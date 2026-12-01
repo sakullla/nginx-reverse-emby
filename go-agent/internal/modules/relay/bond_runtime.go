@@ -414,6 +414,53 @@ func dialBondLane(ctx context.Context, mode string, hop Hop, provider TLSMateria
 	return authenticatedBondTransport(tc, tc.ConnectionState())
 }
 
+// Open exactly two independent, authenticated physical lanes. No prepare,
+// join, target address, or payload is emitted by either handshake.
+func dialBondPair(ctx context.Context, mode string, hop Hop, provider TLSMaterialProvider, opts DialOptions) (*bondTransport, *bondTransport, error) {
+	type result struct {
+		conn *bondTransport
+		err  error
+	}
+	second := make(chan result, 1)
+	speculative, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		conn, err := dialBondLane(speculative, mode, hop, provider, opts)
+		second <- result{conn: conn, err: err}
+	}()
+	first, firstErr := dialBondLane(ctx, mode, hop, provider, opts)
+	if firstErr != nil && !errors.Is(firstErr, errBondUnsupported) && !bondTransportUnavailable(firstErr) {
+		cancel()
+	}
+	other := <-second
+	if firstErr == nil && other.err == nil {
+		return first, other.conn, nil
+	}
+	if first != nil {
+		_ = first.Close()
+	}
+	if other.conn != nil {
+		_ = other.conn.Close()
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	// Certificate/identity failures are terminal. A fallback is allowed
+	// only from consistent, side-effect-free preparatory outcomes.
+	for _, err := range []error{firstErr, other.err} {
+		if err != nil && !errors.Is(err, errBondUnsupported) && !bondTransportUnavailable(err) {
+			return nil, nil, err
+		}
+	}
+	// Preserve the existing primary's pure negotiation/transport fallback.
+	// A secondary failure after a successful primary cannot initiate retry
+	// through another transport or turn into an ordinary business request.
+	if firstErr != nil {
+		return nil, nil, firstErr
+	}
+	return nil, nil, fmt.Errorf("second physical lane preparation failed: %v", other.err)
+}
+
 func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TLSMaterialProvider, opts DialOptions) (net.Conn, DialResult, error) {
 	if !reserveBond() {
 		return nil, DialResult{TransportMode: mode}, errBondCapacity
@@ -426,16 +473,22 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 		}
 	}()
 	hop := chain[0]
-	first, err := dialBondLane(ctx, mode, hop, provider, opts)
+	first, second, err := dialBondPair(ctx, mode, hop, provider, opts)
 	if mode == ListenerTransportModeQUIC && err != nil && hop.Listener.AllowTransportFallback && ctx.Err() == nil && bondTransportUnavailable(err) {
 		observeRelayQUICFailureIfTransportError(hop, ctx, err)
 		mode = ListenerTransportModeTLSTCP
-		first, err = dialBondLane(ctx, mode, hop, provider, opts)
+		first, second, err = dialBondPair(ctx, mode, hop, provider, opts)
 	}
 	result := DialResult{TransportMode: mode}
 	if err != nil {
 		return nil, result, err
 	}
+	secondJoined := false
+	defer func() {
+		if !secondJoined {
+			_ = second.Close()
+		}
+	}()
 	stopFirst := context.AfterFunc(ctx, func() { _ = first.Close() })
 	defer stopFirst()
 	var key bond.Key
@@ -465,25 +518,20 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 	transferred = true
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	second, err := dialBondLane(ctx, mode, hop, provider, opts)
+	stopJoin := context.AfterFunc(ctx, func() { _ = second.Close() })
+	err = withFrameDeadline(second, func() error {
+		request := append([]byte{bondJoin}, key[:]...)
+		request = append(request, bondJoinProof(first.binding, second.binding, key)...)
+		if err := writeAll(second, request); err != nil {
+			return err
+		}
+		return readBondAccepted(second)
+	})
+	stopJoin()
 	if err == nil {
-		stopJoin := context.AfterFunc(ctx, func() { _ = second.Close() })
-		err = withFrameDeadline(second, func() error {
-			request := append([]byte{bondJoin}, key[:]...)
-			request = append(request, bondJoinProof(first.binding, second.binding, key)...)
-			if err := writeAll(second, request); err != nil {
-				return err
-			}
-			return readBondAccepted(second)
-		})
-		stopJoin()
-		if err == nil {
-			err = c.Join(key, second)
-		}
-		if err != nil {
-			_ = second.Close()
-		}
+		err = c.Join(key, second)
 	}
+	secondJoined = err == nil
 	if err != nil {
 		_ = c.Close()
 		// The first peer supported the extension. A join sent elsewhere
