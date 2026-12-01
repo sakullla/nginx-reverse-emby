@@ -191,21 +191,13 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 	if err != nil {
 		return
 	}
-	var proof [sha256.Size]byte
+	// The first authenticated lane may be waiting for its sibling to finish
+	// dialing and authenticating. No target is opened during this wait.
 	var op [1]byte
 	var key bond.Key
-	err = withFrameDeadline(raw, func() error {
-		if _, err := io.ReadFull(raw, op[:]); err != nil {
-			return err
-		}
-		if op[0] == bondJoin {
-			if _, err := io.ReadFull(raw, key[:]); err != nil {
-				return err
-			}
-			_, err := io.ReadFull(raw, proof[:])
-			return err
-		}
-		return nil
+	err = withConnDeadline(raw, relayOpenTimeout(1), func() error {
+		_, err := io.ReadFull(raw, op[:])
+		return err
 	})
 	if err != nil {
 		return
@@ -214,6 +206,17 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 	defer l.Close()
 	switch op[0] {
 	case bondJoin:
+		var proof [sha256.Size]byte
+		err := withFrameDeadline(raw, func() error {
+			if _, err := io.ReadFull(raw, key[:]); err != nil {
+				return err
+			}
+			_, err := io.ReadFull(raw, proof[:])
+			return err
+		})
+		if err != nil {
+			return
+		}
 		s.bondSessions.mu.Lock()
 		entry, exists := s.bondSessions.entries[key]
 		s.bondSessions.mu.Unlock()

@@ -191,3 +191,73 @@ func TestBondPartialAuthenticationReleasesBothLanes(t *testing.T) {
 		t.Fatalf("target accepts %d", accepts.Load())
 	}
 }
+
+// A completed TLS handshake can precede its peer's dial or handshake. Only
+// the first operation waits for the pair; the body of a join is a control frame.
+func TestBondLanePreparationBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS and PKI")
+	}
+	restore := ConfigureTimeouts(TimeoutConfig{
+		DialTimeout: time.Second, HandshakeTimeout: time.Second,
+		FrameTimeout: 100 * time.Millisecond, IdleTimeout: time.Second,
+	})
+	defer restore()
+	p := testBondPKI(t)
+	listener, hop := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	server, err := Start(t.Context(), []Listener{listener}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	target, accepts, _ := bondCountedTarget(t)
+	t.Run("asymmetric handshakes", func(t *testing.T) {
+		original := relayDialContext
+		defer func() { relayDialContext = original }()
+		var dials atomic.Int32
+		relayDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			if dials.Add(1) == 2 {
+				select {
+				case <-time.After(300 * time.Millisecond):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return original(ctx, network, address)
+		}
+		conn, err := Dial(t.Context(), "tcp", target, []Hop{hop}, p)
+		if err != nil {
+			t.Fatalf("two healthy lanes within their dial budgets: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := conn.Write([]byte("ok")); err != nil {
+			t.Fatal(err)
+		}
+		var body [2]byte
+		if _, err := io.ReadFull(conn, body[:]); err != nil || string(body[:]) != "ok" || accepts.Load() != 1 {
+			t.Fatalf("echo %q, accepts %d: %v", body, accepts.Load(), err)
+		}
+	})
+	t.Run("join body still expires", func(t *testing.T) {
+		before := accepts.Load()
+		conn, err := dialBondLane(t.Context(), ListenerTransportModeTLSTCP, hop, p, DialOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.Write([]byte{bondJoin}); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		var b [1]byte
+		_, err = conn.Read(b[:])
+		var ne net.Error
+		if err == nil || (errors.As(err, &ne) && ne.Timeout()) {
+			t.Fatalf("partial join exceeded its control-frame budget: %v", err)
+		}
+		if accepts.Load() != before {
+			t.Fatalf("partial join opened a target: %d", accepts.Load())
+		}
+	})
+}
