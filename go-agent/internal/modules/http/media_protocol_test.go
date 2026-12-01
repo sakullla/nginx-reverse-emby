@@ -557,3 +557,86 @@ func TestIntegrationMediaHeadCloseBeforeOpenAcknowledgement(t *testing.T) {
 		t.Fatalf("HEAD control opened %d additional origins", calls.Load()-1)
 	}
 }
+
+func TestIntegrationMediaExtendedPrefixDoesNotWaitForFullPrefix(t *testing.T) {
+	t.Run("completed", func(t *testing.T) { verifyExtendedPrefix(t, false) })
+	t.Run("interrupted", func(t *testing.T) { verifyExtendedPrefix(t, true) })
+}
+
+func verifyExtendedPrefix(t *testing.T, interrupt bool) {
+	t.Helper()
+	const begin = 1024
+	const prefixLength = 256 << 10
+	data := make([]byte, 512<<10)
+	for i := range data {
+		data[i] = byte(i % 251)
+	}
+	release := make(chan struct{})
+	releaseTail := sync.OnceFunc(func() { close(release) })
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", begin, len(data)-1, len(data)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)-begin))
+		w.Header().Set("Content-Type", "video/mp4")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[begin : begin+4096])
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+			_, _ = w.Write(data[begin+4096:])
+		case <-r.Context().Done():
+		}
+	}))
+	defer origin.Close()
+	entry := httptest.NewTLSServer(testMediaServer(origin.URL, true))
+	defer entry.Close()
+	defer releaseTail()
+	client := entry.Client()
+	client.Timeout = 5 * time.Second
+	id := testMediaID()
+	req, err := http.NewRequest(http.MethodGet, entry.URL+"/movie", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(mediaHeader, "open/1")
+	req.Header.Set(mediaHeader+"-Session", id)
+	req.Header.Set(mediaHeader+"-Prefix-Max", "1048576")
+	req.Header.Set("Range", "bytes=1024-")
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Authorization", "user")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	key := resp.Header.Get(mediaHeader + "-Key")
+	defer mediaRequest(client, entry.URL+"/movie", "close/1", id, key, "user", nil)
+	if key == "" || resp.ContentLength != prefixLength || resp.StatusCode != http.StatusPartialContent || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", begin, begin+prefixLength-1, len(data)) {
+		t.Fatalf("invalid negotiated prefix status=%d length=%d range=%q", resp.StatusCode, resp.ContentLength, resp.Header.Get("Content-Range"))
+	}
+	first := make([]byte, 4096)
+	if _, err := io.ReadFull(resp.Body, first); err != nil || !bytes.Equal(first, data[begin:begin+4096]) {
+		t.Fatalf("first segment: %v", err)
+	}
+	if interrupt {
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		releaseTail()
+		lane := mediaRequest(client, entry.URL+"/movie", "read/1", id, key, "user", mediaInterval(len(first), prefixLength-len(first), len(first)))
+		if lane.status != 200 || !bytes.Equal(lane.body, data[begin+len(first):begin+prefixLength]) || calls.Load() != 1 {
+			t.Fatalf("interrupted prefix recovery: status=%d bytes=%d origins=%d", lane.status, len(lane.body), calls.Load())
+		}
+		return
+	}
+	releaseTail()
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil || !bytes.Equal(rest, data[begin+4096:begin+prefixLength]) {
+		t.Fatalf("tail length=%d error=%v", len(rest), err)
+	}
+	lane := mediaRequest(client, entry.URL+"/movie", "read/1", id, key, "user", mediaInterval(prefixLength, 2048, prefixLength))
+	if lane.status != 200 || !bytes.Equal(lane.body, data[begin+prefixLength:begin+prefixLength+2048]) || calls.Load() != 1 {
+		t.Fatalf("join status=%d origin reads=%d", lane.status, calls.Load())
+	}
+}

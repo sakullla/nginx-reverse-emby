@@ -70,9 +70,11 @@ func mediaCreated(id string) (time.Time, bool) {
 }
 
 type mediaOpen struct {
-	session *mediaSession
-	adopted bool
-	detach  func() bool
+	session   *mediaSession
+	adopted   bool
+	prefixMax int64
+	clientCtx context.Context
+	detach    func() bool
 }
 
 func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, headers http.Header) error {
@@ -106,7 +108,11 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 			return nil
 		}
 		stopBridge := context.AfterFunc(req.Context(), session.stop)
-		open := &mediaOpen{session: session, detach: stopBridge}
+		open := &mediaOpen{session: session, detach: stopBridge, clientCtx: req.Context()}
+		// Older clients expect a single immediately available, at-most-32 KiB prefix.
+		if n, err := strconv.ParseUint(headers.Get(mediaHeader+"-Prefix-Max"), 10, 32); err == nil && n > 0 {
+			open.prefixMax = int64(min(n, 256<<10))
+		}
 		defer func() {
 			stopBridge()
 			if !open.adopted {
@@ -169,10 +175,18 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 	w.Header().Set(mediaHeader, "data/1")
 	w.Header().Set(mediaHeader+"-Offset", strconv.FormatInt(offset, 10))
 	w.WriteHeader(http.StatusOK)
+	return e.writeMediaInterval(w, req.Context(), s, buf, n, offset, length)
+}
+
+// Writes available bytes immediately, retaining only a per-request copy buffer.
+func (e *routeEntry) writeMediaInterval(w http.ResponseWriter, ctx context.Context, s *mediaSession, buf []byte, n int, offset, length int64) error {
+	stopWake := context.AfterFunc(ctx, s.wake)
+	defer stopWake()
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	recorder := traffic.NewHTTPRuleRecorder(e.rule.ID)
 	defer recorder.Close()
+	var err error
 	for {
 		_ = controller.SetWriteDeadline(time.Now().Add(s.route.idle))
 		written, writeErr := w.Write(buf[:n])
@@ -188,7 +202,7 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 		if flushErr := flushBufferedResponse(w); flushErr != nil {
 			return nil
 		}
-		n, err = s.readAt(req.Context(), buf[:min(int64(len(buf)), length)], offset)
+		n, err = s.readAt(ctx, buf[:min(int64(len(buf)), length)], offset)
 		if err != nil {
 			return newStartedResponseError(err)
 		}
@@ -247,7 +261,11 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 		}
 		s.finish(err)
 	}()
-	prefix := make([]byte, mediaPrefix)
+	firstRead := int64(mediaPrefix)
+	if open.prefixMax > 0 {
+		firstRead = min(firstRead, open.prefixMax)
+	}
+	prefix := make([]byte, firstRead)
 	n, err := s.readAt(req.Context(), prefix, 0)
 	if err != nil {
 		s.stop()
@@ -267,20 +285,19 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 	w.Header().Set(mediaHeader+"-Length", strconv.FormatInt(resp.ContentLength, 10))
 	w.Header().Set(mediaHeader+"-Window", strconv.Itoa(mediaWindow))
 	w.Header().Set(mediaHeader+"-Max-Read", strconv.Itoa(mediaMaxRead))
+	length := int64(n)
+	if open.prefixMax > 0 {
+		length = min(open.prefixMax, resp.ContentLength)
+	}
 	if resp.StatusCode == http.StatusPartialContent {
 		fullRange := resp.Header.Get("Content-Range")
 		begin, _, total, _ := parseContentRange(fullRange)
 		w.Header().Set(mediaHeader+"-Range", fullRange)
-		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(begin, 10)+"-"+strconv.FormatInt(begin+int64(n)-1, 10)+"/"+strconv.FormatInt(total, 10))
+		w.Header().Set("Content-Range", "bytes "+strconv.FormatInt(begin, 10)+"-"+strconv.FormatInt(begin+length-1, 10)+"/"+strconv.FormatInt(total, 10))
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(n))
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	w.WriteHeader(resp.StatusCode)
-	written, _ := w.Write(prefix[:n])
-	recorder := traffic.NewHTTPRuleRecorder(e.rule.ID)
-	recorder.Add(0, int64(written))
-	recorder.Close()
-	_ = flushBufferedResponse(w)
-	return nil
+	return e.writeMediaInterval(w, open.clientCtx, s, prefix, n, 0, length)
 }
 
 // A reused HTTP/1 connection permits an automatic GET replay when the first
