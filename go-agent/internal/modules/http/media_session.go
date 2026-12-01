@@ -1,0 +1,319 @@
+package http
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"io"
+	"sync"
+	"time"
+)
+
+const (
+	mediaWindow       = 4 << 20
+	mediaMaxRead      = 2 << 20
+	mediaPrefix       = 32 << 10
+	mediaMaxSessions  = 32
+	mediaMaxLanes     = 4
+	mediaMaxIDs       = 4096
+	mediaOpenLifetime = 2 * time.Minute
+	mediaIdleTimeout  = 45 * time.Second
+)
+
+// Registry identity and byte budgets are process-wide, including retiring generations.
+var mediaRegistry = struct {
+	sync.Mutex
+	live   map[string]*mediaSession
+	recent map[string]mediaTombstone
+}{live: make(map[string]*mediaSession), recent: make(map[string]mediaTombstone)}
+
+type mediaTombstone struct {
+	binding [32]byte
+	expires time.Time
+}
+
+type mediaRoute struct {
+	retired, blocked bool // protected by mediaRegistry
+	idle             time.Duration
+}
+
+type mediaSession struct {
+	route   *mediaRoute
+	id, key string
+	binding [32]byte
+	cancel  context.CancelFunc
+	done    chan struct{}
+
+	mu                    sync.Mutex
+	changed               *sync.Cond
+	timer                 *time.Timer
+	expires               time.Time
+	window                []byte
+	length, ack, produced int64
+	lanes                 int
+	closed, sourceDone    bool
+	sourceErr             error
+}
+
+func (r *mediaRoute) reserve(id, key string, binding [32]byte, cancel context.CancelFunc, created, now time.Time) (*mediaSession, int) {
+	mediaRegistry.Lock()
+	defer mediaRegistry.Unlock()
+	if r.retired || r.blocked || len(mediaRegistry.live) >= mediaMaxSessions {
+		return nil, 503
+	}
+	if created.Before(now.Add(-mediaOpenLifetime)) || created.After(now.Add(mediaOpenLifetime)) {
+		return nil, 400
+	}
+	pruneRetiredMediaIDs(now)
+	if _, exists := mediaRegistry.live[id]; exists {
+		return nil, 409
+	}
+	if _, exists := mediaRegistry.recent[id]; exists {
+		return nil, 409
+	}
+	if len(mediaRegistry.live)+len(mediaRegistry.recent) >= mediaMaxIDs {
+		return nil, 503
+	}
+	s := &mediaSession{route: r, id: id, key: key, binding: binding, cancel: cancel, done: make(chan struct{})}
+	s.changed = sync.NewCond(&s.mu)
+	s.expires = now.Add(r.idle)
+	s.mu.Lock()
+	s.timer = time.AfterFunc(r.idle, s.expire)
+	s.mu.Unlock()
+	mediaRegistry.live[id] = s
+	return s, 0
+}
+
+func (s *mediaSession) expire() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if remaining := time.Until(s.expires); remaining > 0 {
+		s.timer.Reset(remaining)
+		s.mu.Unlock()
+		return
+	}
+	s.closeLocked()
+	s.mu.Unlock()
+}
+
+func (s *mediaSession) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLocked()
+}
+
+func (s *mediaSession) closeLocked() {
+	if s.closed {
+		return
+	}
+	s.closed = true
+	s.cancel()
+	s.window = nil
+	s.timer.Stop()
+	s.changed.Broadcast()
+	if s.sourceDone {
+		s.retireLocked()
+	}
+}
+
+// Keep the ID reserved through upstream Body.Close/producer exit, then fence
+// its replay until its timestamp is too old to open another source.
+func (s *mediaSession) retireLocked() {
+	mediaRegistry.Lock()
+	delete(mediaRegistry.live, s.id)
+	mediaRegistry.recent[s.id] = mediaTombstone{s.binding, time.Now().Add(2*mediaOpenLifetime + time.Second)}
+	mediaRegistry.Unlock()
+}
+
+func (s *mediaSession) finish(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sourceDone = true
+	s.sourceErr = err
+	if s.window != nil && s.produced != s.length && err == nil {
+		s.sourceErr = io.ErrUnexpectedEOF
+	}
+	s.changed.Broadcast()
+	if s.closed {
+		s.retireLocked()
+	}
+	close(s.done)
+}
+
+func (r *mediaRoute) setState(blocked, retire bool) {
+	if r == nil {
+		return
+	}
+	mediaRegistry.Lock()
+	r.blocked = blocked
+	if retire {
+		r.retired = true
+	}
+	if !r.blocked && !r.retired {
+		mediaRegistry.Unlock()
+		return
+	}
+	var sessions []*mediaSession
+	for _, s := range mediaRegistry.live {
+		if s.route == r {
+			sessions = append(sessions, s)
+		}
+	}
+	mediaRegistry.Unlock()
+	for _, s := range sessions {
+		s.stop()
+	}
+}
+
+func (r *mediaRoute) lookup(id, key string, binding [32]byte) *mediaSession {
+	mediaRegistry.Lock()
+	defer mediaRegistry.Unlock()
+	s := mediaRegistry.live[id]
+	if s == nil || s.route != r || s.binding != binding || subtle.ConstantTimeCompare([]byte(s.key), []byte(key)) != 1 {
+		return nil
+	}
+	return s
+}
+
+func (s *mediaSession) publish(length int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.length = length
+	s.window = make([]byte, min(length, mediaWindow))
+	return true
+}
+
+func (s *mediaSession) Write(data []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if int64(len(data)) > s.length-s.produced {
+		return 0, errors.New("media response exceeds declared length")
+	}
+	n := 0
+	for n < len(data) {
+		for !s.closed && s.produced-s.ack == int64(len(s.window)) {
+			s.changed.Wait()
+		}
+		if s.closed {
+			return n, context.Canceled
+		}
+		free := int64(len(s.window)) - (s.produced - s.ack)
+		pos := s.produced % int64(len(s.window))
+		written := copy(s.window[pos:], data[n:n+int(min(int64(len(data)-n), free))])
+		n += written
+		s.produced += int64(written)
+		s.changed.Broadcast()
+	}
+	return n, nil
+}
+
+func (s *mediaSession) startLane(offset, length, ack int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.window == nil {
+		return 410
+	}
+	if ack < 0 || ack > offset || ack > s.produced || offset < s.ack || length <= 0 || length > mediaMaxRead || offset > s.length-length {
+		return 416
+	}
+	if s.lanes >= mediaMaxLanes {
+		return 429
+	}
+	newAck := max(ack, s.ack)
+	if offset-newAck+length > int64(len(s.window)) {
+		return 416
+	}
+	s.ack = newAck
+	s.lanes++
+	s.expires = time.Now().Add(s.route.idle)
+	s.changed.Broadcast()
+	return 0
+}
+
+func (s *mediaSession) endLane() {
+	s.mu.Lock()
+	s.lanes--
+	s.mu.Unlock()
+}
+
+// readAt waits only for the next available bytes. A slow producer must not
+// delay the first data on a lane until a full request-sized block is buffered.
+func (s *mediaSession) readAt(ctx context.Context, p []byte, offset int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for !s.closed && offset >= s.produced && !s.sourceDone && ctx.Err() == nil {
+		s.changed.Wait()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if s.closed || offset < s.ack {
+		return 0, io.ErrClosedPipe
+	}
+	if offset >= s.produced {
+		if s.sourceErr != nil {
+			return 0, s.sourceErr
+		}
+		return 0, io.EOF
+	}
+	pos := offset % int64(len(s.window))
+	n := copy(p[:min(int64(len(p)), s.produced-offset)], s.window[pos:])
+	s.expires = time.Now().Add(s.route.idle)
+	return n, nil
+}
+
+func (s *mediaSession) wake() {
+	s.mu.Lock()
+	s.changed.Broadcast()
+	s.mu.Unlock()
+}
+
+// An opener may be canceled before its response (and server key) reaches the
+// client. Only cancellation accepts the client nonce plus the original binding.
+func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created time.Time) (*mediaSession, int) {
+	mediaRegistry.Lock()
+	defer mediaRegistry.Unlock()
+	if s := mediaRegistry.live[id]; s != nil {
+		if s.route != r || s.binding != binding || (key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(s.key)) != 1) {
+			return nil, 404
+		}
+		return s, 204
+	}
+	if tomb, ok := mediaRegistry.recent[id]; ok {
+		if tomb.binding != binding {
+			return nil, 404
+		}
+		return nil, 204
+	}
+	// A delivered close can overtake an open on another physical connection.
+	// Fence that ID for its entire remaining admission interval.
+	now := time.Now()
+	if created.After(now.Add(mediaOpenLifetime)) {
+		return nil, 400
+	}
+	if !created.Before(now.Add(-mediaOpenLifetime)) {
+		if len(mediaRegistry.live)+len(mediaRegistry.recent) >= mediaMaxIDs {
+			pruneRetiredMediaIDs(now)
+		}
+		if len(mediaRegistry.live)+len(mediaRegistry.recent) >= mediaMaxIDs {
+			return nil, 503
+		}
+		mediaRegistry.recent[id] = mediaTombstone{binding, created.Add(mediaOpenLifetime + time.Second)}
+	}
+	return nil, 204
+}
+
+// Caller holds mediaRegistry.
+func pruneRetiredMediaIDs(now time.Time) {
+	for id, tomb := range mediaRegistry.recent {
+		if !tomb.expires.After(now) {
+			delete(mediaRegistry.recent, id)
+		}
+	}
+}

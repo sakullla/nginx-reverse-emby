@@ -199,6 +199,7 @@ func (r *Runtime) Close() error {
 		r.ingressLeases = nil
 		r.mu.Unlock()
 
+		retireHTTPMedia(servers)
 		drainContext, cancelDrain := context.WithTimeout(context.Background(), r.generationDrainTimeout())
 		_ = waitHTTPPendingDispatches(drainContext, leases)
 		for _, server := range servers {
@@ -461,4 +462,17 @@ func newTLSListener(ctx context.Context, listener net.Listener, spec runtimeList
 	}
 	config.NextProtos = []string{"h2", "http/1.1"}
 	return tls.NewListener(listener, config), nil
+}
+
+func retireHTTPMedia(servers []*http.Server) {
+	for _, server := range servers {
+		switch handler := server.Handler.(type) {
+		case *Server:
+			handler.setMediaState(false, true)
+		case *generationHTTPHandler:
+			if handler.server != nil {
+				handler.server.setMediaState(false, true)
+			}
+		}
+	}
 }

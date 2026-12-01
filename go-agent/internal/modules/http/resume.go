@@ -59,6 +59,10 @@ func (e *routeEntry) shouldResumeResponse(req *http.Request, resp *http.Response
 }
 
 func (e *routeEntry) copyResumableResponse(w http.ResponseWriter, req *http.Request, resp *http.Response, state resumableResponse, recorder *traffic.Recorder) (int64, error) {
+	return e.copyResumableBody(w, req, resp, state, recorder, false)
+}
+
+func (e *routeEntry) copyResumableBody(w http.ResponseWriter, req *http.Request, resp *http.Response, state resumableResponse, recorder *traffic.Recorder, exclusive bool) (int64, error) {
 	copyProxyResponseHeaders(w.Header(), resp.Header, resp.StatusCode)
 	w.Header().Set("Content-Length", strconv.FormatInt(state.responseLength(), 10))
 	w.WriteHeader(resp.StatusCode)
@@ -112,9 +116,9 @@ func (e *routeEntry) copyResumableResponse(w http.ResponseWriter, req *http.Requ
 				return fail("request_build", attempts, sentBytes, err)
 			}
 			attempts++
-			nextResp, err := e.transportForRequest(nextReq).RoundTrip(nextReq)
+			nextResp, err := e.roundTripRead(nextReq, exclusive)
 			if err != nil {
-				if attempts < e.resilience.ResumeMaxAttempts && isBackendRetryable(nextReq, err) {
+				if !exclusive && attempts < e.resilience.ResumeMaxAttempts && isBackendRetryable(nextReq, err) {
 					continue
 				}
 				return fail("resume_roundtrip", attempts, sentBytes, err)

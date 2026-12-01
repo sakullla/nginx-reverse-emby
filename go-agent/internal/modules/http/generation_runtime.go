@@ -974,6 +974,7 @@ func (r *Runtime) BeginDrain() {
 		http3Servers := append([]*http3ServerHandle(nil), r.http3Servers...)
 		leases := append([]*httpIngressLease(nil), r.ingressLeases...)
 		r.mu.Unlock()
+		retireHTTPMedia(servers)
 		go func() {
 			drainContext, cancelDrain := context.WithTimeout(context.Background(), r.generationDrainTimeout())
 			defer cancelDrain()
