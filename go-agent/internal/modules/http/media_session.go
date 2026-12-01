@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"io"
@@ -10,14 +11,15 @@ import (
 )
 
 const (
-	mediaWindow       = 4 << 20
-	mediaMaxRead      = 2 << 20
-	mediaPrefix       = 32 << 10
-	mediaMaxSessions  = 32
-	mediaMaxLanes     = 4
-	mediaMaxIDs       = 4096
-	mediaOpenLifetime = 2 * time.Minute
-	mediaIdleTimeout  = 45 * time.Second
+	mediaWindow                 = 4 << 20
+	mediaMaxRead                = 2 << 20
+	mediaPrefix                 = 32 << 10
+	mediaMaxSessions            = 32
+	mediaMaxLanes               = 4
+	mediaMaxIDs                 = 4096
+	mediaMaxEarlyClosesPerRoute = 64
+	mediaOpenLifetime           = 2 * time.Minute
+	mediaIdleTimeout            = 45 * time.Second
 )
 
 // Registry identity and byte budgets are process-wide, including retiring generations.
@@ -28,12 +30,20 @@ var mediaRegistry = struct {
 }{live: make(map[string]*mediaSession), recent: make(map[string]mediaTombstone)}
 
 type mediaTombstone struct {
+	route   *mediaRoute
+	keyHash [32]byte
 	binding [32]byte
 	expires time.Time
 }
 
+type mediaEarlyClose struct {
+	id      string
+	binding [32]byte
+}
+
 type mediaRoute struct {
-	retired, blocked bool // protected by mediaRegistry
+	early            map[mediaEarlyClose]time.Time // protected by mediaRegistry
+	retired, blocked bool                          // protected by mediaRegistry
 	idle             time.Duration
 }
 
@@ -65,6 +75,9 @@ func (r *mediaRoute) reserve(id, key string, binding [32]byte, cancel context.Ca
 		return nil, 400
 	}
 	pruneRetiredMediaIDs(now)
+	if until := r.early[mediaEarlyClose{id, binding}]; until.After(now) {
+		return nil, 409
+	}
 	if _, exists := mediaRegistry.live[id]; exists {
 		return nil, 409
 	}
@@ -124,7 +137,7 @@ func (s *mediaSession) closeLocked() {
 func (s *mediaSession) retireLocked() {
 	mediaRegistry.Lock()
 	delete(mediaRegistry.live, s.id)
-	mediaRegistry.recent[s.id] = mediaTombstone{s.binding, time.Now().Add(2*mediaOpenLifetime + time.Second)}
+	mediaRegistry.recent[s.id] = mediaTombstone{route: s.route, binding: s.binding, keyHash: sha256.Sum256([]byte(s.key)), expires: time.Now().Add(2*mediaOpenLifetime + time.Second)}
 	mediaRegistry.Unlock()
 }
 
@@ -285,28 +298,33 @@ func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created ti
 		}
 		return s, 204
 	}
-	if tomb, ok := mediaRegistry.recent[id]; ok {
-		if tomb.binding != binding {
-			return nil, 404
-		}
-		return nil, 204
-	}
-	// A delivered close can overtake an open on another physical connection.
-	// Fence that ID for its entire remaining admission interval.
 	now := time.Now()
-	if created.After(now.Add(mediaOpenLifetime)) {
-		return nil, 400
-	}
-	if !created.Before(now.Add(-mediaOpenLifetime)) {
-		if len(mediaRegistry.live)+len(mediaRegistry.recent) >= mediaMaxIDs {
-			pruneRetiredMediaIDs(now)
+	if tomb, ok := mediaRegistry.recent[id]; ok {
+		hash := sha256.Sum256([]byte(key))
+		if tomb.route == r && tomb.binding == binding && tomb.expires.After(now) && key != "" && subtle.ConstantTimeCompare(hash[:], tomb.keyHash[:]) == 1 {
+			return nil, 204
 		}
-		if len(mediaRegistry.live)+len(mediaRegistry.recent) >= mediaMaxIDs {
-			return nil, 503
-		}
-		mediaRegistry.recent[id] = mediaTombstone{binding, created.Add(mediaOpenLifetime + time.Second)}
+		return nil, 404
 	}
-	return nil, 204
+	// A different instance could still own this read. An unknown ID never
+	// establishes retirement. For an unkeyed close that beat its open, fence
+	// the late operation locally, independently of live/verified ID capacity.
+	if key == "" && !r.retired && !created.Before(now.Add(-mediaOpenLifetime)) && !created.After(now.Add(mediaOpenLifetime)) {
+		if r.early == nil {
+			r.early = make(map[mediaEarlyClose]time.Time)
+		}
+		if len(r.early) >= mediaMaxEarlyClosesPerRoute {
+			for entry, until := range r.early {
+				if !until.After(now) {
+					delete(r.early, entry)
+				}
+			}
+		}
+		if len(r.early) < mediaMaxEarlyClosesPerRoute {
+			r.early[mediaEarlyClose{id, binding}] = created.Add(mediaOpenLifetime + time.Second)
+		}
+	}
+	return nil, 404
 }
 
 // Caller holds mediaRegistry.

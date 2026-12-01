@@ -288,7 +288,7 @@ func TestIntegrationMediaTruncationAndEarlyCancel(t *testing.T) {
 	defer front.Close()
 	url, id := front.URL+"/movie", testMediaID()
 	client := front.Client()
-	if got := mediaRequest(client, url, "close/1", id, "", "user", nil); got.status != 204 {
+	if got := mediaRequest(client, url, "close/1", id, "", "user", nil); got.status != 404 {
 		t.Fatalf("early cancel %d", got.status)
 	}
 	if got := mediaRequest(client, url, "open/1", id, "", "user", nil); got.status != 409 || calls.Load() != 0 {
@@ -395,4 +395,84 @@ func TestIntegrationMediaWindowWrapAndSerialOriginResume(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("origin calls=%d", calls.Load())
 	}
+}
+
+func TestIntegrationMediaRetirementRequiresOriginalRouteAndKey(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Length", "1048576")
+		_, _ = w.Write(make([]byte, 65536))
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	defer origin.Close()
+	a, b := testMediaServer(origin.URL, true), testMediaServer(origin.URL, true)
+	var current atomic.Pointer[Server]
+	current.Store(a)
+	// The same public authority and credentials can route to either instance.
+	front := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
+	defer front.Close()
+	url, id := front.URL+"/movie", testMediaID()
+	client := front.Client()
+	open := mediaRequest(client, url, "open/1", id, "", "user", nil)
+	key := open.headers.Get(mediaHeader + "-Key")
+	if key == "" {
+		t.Fatal("missing session key")
+	}
+	defer mediaRequest(client, url, "close/1", id, key, "user", nil)
+	closeAt := func(s *Server, secret, auth string, expected int) {
+		t.Helper()
+		current.Store(s)
+		if got := mediaRequest(client, url, "close/1", id, secret, auth, nil); got.status != expected {
+			t.Fatalf("close on expected route=%t expected key=%t got %d want %d", s == a, secret == key, got.status, expected)
+		}
+	}
+	closeAt(b, key, "user", 404)
+	closeAt(a, key, "other", 404)
+	closeAt(a, "wrong", "user", 404)
+	read := mediaRequest(client, url, "read/1", id, key, "user", mediaInterval(0, 16, 0))
+	if read.status != 200 || len(read.body) != 16 {
+		t.Fatal("wrong entry retired a live origin")
+	}
+	closeAt(a, key, "user", 204)
+	closeAt(a, key, "user", 204)
+	closeAt(a, "wrong", "user", 404)
+	closeAt(a, "", "user", 404)
+	closeAt(a, key, "other", 404)
+	closeAt(b, key, "user", 404)
+}
+
+func TestMediaEarlyCloseCannotExhaustOtherRoutes(t *testing.T) {
+	a, b := &mediaRoute{idle: mediaIdleTimeout}, &mediaRoute{idle: mediaIdleTimeout}
+	var binding [32]byte
+	now := time.Now()
+	mediaRegistry.Lock()
+	before := len(mediaRegistry.recent)
+	mediaRegistry.Unlock()
+	for i := 0; i < mediaMaxIDs+1; i++ {
+		if _, code := a.closingSession(testMediaID(), "", binding, now); code != 404 {
+			t.Fatalf("unknown close confirmed: %d", code)
+		}
+	}
+	mediaRegistry.Lock()
+	after := len(mediaRegistry.recent)
+	mediaRegistry.Unlock()
+	if after != before || len(a.early) != mediaMaxEarlyClosesPerRoute {
+		t.Fatalf("unknown closes changed quotas: recent %d -> %d, early=%d", before, after, len(a.early))
+	}
+	// Use an actually fenced nonce and identical credentials on another rule.
+	var id string
+	for early := range a.early {
+		id = early.id
+		break
+	}
+	if _, code := a.reserve(id, "secret", binding, func() {}, now, time.Now()); code != 409 {
+		t.Fatal("early close allowed late open on the same route")
+	}
+	session, code := b.reserve(id, "other-secret", binding, func() {}, now, time.Now())
+	if code != 0 {
+		t.Fatalf("independent rule unable to open: %d", code)
+	}
+	session.stop()
+	session.finish(nil)
 }
