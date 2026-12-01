@@ -171,7 +171,7 @@ func bondJoinProof(first, current [sha256.Size]byte, key bond.Key) []byte {
 	return h.Sum(nil)
 }
 
-func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.ConnectionState) {
+func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.ConnectionState, startBy time.Time) {
 	tracked, ok := s.sessions.startChild(relayListenerEntityID(listener), "bond-lane", raw.Close)
 	if !ok {
 		return
@@ -195,10 +195,11 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 	// dialing and authenticating. No target is opened during this wait.
 	var op [1]byte
 	var key bond.Key
-	err = withConnDeadline(raw, relayOpenTimeout(1), func() error {
-		_, err := io.ReadFull(raw, op[:])
-		return err
-	})
+	if err := raw.SetReadDeadline(startBy); err != nil {
+		return
+	}
+	_, err = io.ReadFull(raw, op[:])
+	_ = raw.SetReadDeadline(time.Time{})
 	if err != nil {
 		return
 	}

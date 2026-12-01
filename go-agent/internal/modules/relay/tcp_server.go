@@ -105,7 +105,7 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 		relayClientConn = wrapConnWithEarlyWindowMask(clientConn, defaultEarlyWindowMaskConfig())
 	}
 	if state := clientConn.ConnectionState(); state.NegotiatedProtocol == relayBondALPN {
-		s.handleBondLane(relayClientConn, listener, state)
+		s.handleBondLane(relayClientConn, listener, state, time.Now().Add(relayOpenTimeout(1)))
 		return
 	}
 	s.handleMuxTLSTCPConn(relayClientConn, listener)

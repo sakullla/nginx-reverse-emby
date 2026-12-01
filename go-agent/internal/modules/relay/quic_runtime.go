@@ -136,11 +136,14 @@ func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 	defer s.untrackQUICConn(conn)
 	if conn.ConnectionState().TLS.NegotiatedProtocol == relayBondALPN {
 		defer conn.CloseWithError(0, "relay bond lane finished")
-		ctx, cancel := context.WithTimeout(s.ctx, getRelayFrameTimeout())
+		// QUIC does not expose an opened stream to the receiver until the
+		// peer sends on it. Share one preparation deadline with the first byte.
+		startBy := time.Now().Add(relayOpenTimeout(1))
+		ctx, cancel := context.WithDeadline(s.ctx, startBy)
 		stream, err := conn.AcceptStream(ctx)
 		cancel()
 		if err == nil {
-			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS)
+			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy)
 		}
 		return
 	}

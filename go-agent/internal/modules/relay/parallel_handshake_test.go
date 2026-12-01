@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/quic-go/quic-go"
 )
 
 func TestBondParallelWrongPeerDoesNotFallback(t *testing.T) {
@@ -203,8 +205,15 @@ func TestBondLanePreparationBudget(t *testing.T) {
 		FrameTimeout: 100 * time.Millisecond, IdleTimeout: time.Second,
 	})
 	defer restore()
+	for _, mode := range []string{ListenerTransportModeTLSTCP, ListenerTransportModeQUIC} {
+		t.Run(mode, func(t *testing.T) { testBondLanePreparationBudget(t, mode) })
+	}
+}
+
+func testBondLanePreparationBudget(t *testing.T, mode string) {
+	t.Helper()
 	p := testBondPKI(t)
-	listener, hop := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	listener, hop := bondTestListener(t, 71, mode, true)
 	server, err := Start(t.Context(), []Listener{listener}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -212,19 +221,7 @@ func TestBondLanePreparationBudget(t *testing.T) {
 	defer server.Close()
 	target, accepts, _ := bondCountedTarget(t)
 	t.Run("asymmetric handshakes", func(t *testing.T) {
-		original := relayDialContext
-		defer func() { relayDialContext = original }()
-		var dials atomic.Int32
-		relayDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-			if dials.Add(1) == 2 {
-				select {
-				case <-time.After(300 * time.Millisecond):
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}
-			return original(ctx, network, address)
-		}
+		delaySecondPhysicalDial(t, mode, 300*time.Millisecond)
 		conn, err := Dial(t.Context(), "tcp", target, []Hop{hop}, p)
 		if err != nil {
 			t.Fatalf("two healthy lanes within their dial budgets: %v", err)
@@ -241,7 +238,7 @@ func TestBondLanePreparationBudget(t *testing.T) {
 	})
 	t.Run("join body still expires", func(t *testing.T) {
 		before := accepts.Load()
-		conn, err := dialBondLane(t.Context(), ListenerTransportModeTLSTCP, hop, p, DialOptions{})
+		conn, err := dialBondLane(t.Context(), mode, hop, p, DialOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,4 +257,39 @@ func TestBondLanePreparationBudget(t *testing.T) {
 			t.Fatalf("partial join opened a target: %d", accepts.Load())
 		}
 	})
+}
+
+func delaySecondPhysicalDial(t *testing.T, mode string, delay time.Duration) {
+	t.Helper()
+	var dials atomic.Int32
+	wait := func(ctx context.Context) error {
+		if dials.Add(1) != 2 {
+			return nil
+		}
+		select {
+		case <-time.After(delay):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if mode == ListenerTransportModeQUIC {
+		original := quicDialAddr
+		t.Cleanup(func() { quicDialAddr = original })
+		quicDialAddr = func(ctx context.Context, address string, cfg *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+			if err := wait(ctx); err != nil {
+				return nil, err
+			}
+			return original(ctx, address, cfg, qc)
+		}
+		return
+	}
+	original := relayDialContext
+	t.Cleanup(func() { relayDialContext = original })
+	relayDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if err := wait(ctx); err != nil {
+			return nil, err
+		}
+		return original(ctx, network, address)
+	}
 }
