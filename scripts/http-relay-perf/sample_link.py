@@ -17,7 +17,7 @@ def checksum(data):
     return ~(total + (total >> 16)) & 65535
 
 
-def rtt(target):
+def rtt(target, timeout=1.5):
     result = []
     identifier = os.getpid() & 65535
     with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as sock:
@@ -28,8 +28,8 @@ def rtt(target):
             start = time.monotonic()
             sock.sendto(header+body, (target, 0))
             delay = None
-            while time.monotonic() < start + 1.5:
-                sock.settimeout(max(.001, start + 1.5 - time.monotonic()))
+            while time.monotonic() < start + timeout:
+                sock.settimeout(max(.001, start + timeout - time.monotonic()))
                 try:
                     packet, peer = sock.recvfrom(512)
                 except socket.timeout:
@@ -161,7 +161,7 @@ def observe(left, right, service_port, destination, trigger=None):
 
 if __name__ == "__main__":
     if sys.argv[1] == "rtt":
-        rtt(sys.argv[2])
+        rtt(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 1.5)
     elif sys.argv[1] == "observe":
         observe(sys.argv[2], sys.argv[3], int(sys.argv[4]), Path(sys.argv[5]),
                 Path(sys.argv[6]) if len(sys.argv) > 6 else None)
