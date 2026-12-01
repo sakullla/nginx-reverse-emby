@@ -235,16 +235,21 @@ def prepare(args, refs, out, linux):
 
 
 def native_app(args, ref, label, out):
+    from build_native_fixture import validated_build
+
     supplied = args.native_base_app if label == "baseline" else args.native_candidate_app
-    if supplied:
-        app = supplied.resolve(strict=True)
-        source = app.parents[5]
-    else:
-        source = out / ("macos-src-" + label)
+    source = supplied.resolve(strict=True).parents[5] if supplied else out / ("macos-src-" + label)
+    if not supplied:
         archive(args.rillight_root, ref, source)
-        tool = args.rillight_root / "tool/network_harness/prepare_native.py"
         logged(
-            [sys.executable, tool, "--checkout", source, "--ref", ref],
+            [
+                sys.executable,
+                args.rillight_root / "tool/network_harness/prepare_native.py",
+                "--checkout",
+                source,
+                "--ref",
+                ref,
+            ],
             out / (label + "-overlay.log"),
         )
         for key in (
@@ -253,53 +258,19 @@ def native_app(args, ref, label, out):
             "RILLIGHT_MACOS_CORE_SHA256",
         ):
             if not os.environ.get(key):
-                raise ValueError(
-                    "Native target needs the verified macOS SDK/core environment, existing --native-*-app or --native-receipt"
-                )
-        logged(["flutter", "pub", "get"], out / (label + "-flutter-pub.log"), cwd=source)
+                raise ValueError("Supply macOS native SDK/core or an attested app")
         logged(
             [
                 "flutter",
-                "build",
-                "macos",
-                "--release",
-                "--no-pub",
-                "--target",
-                "tool/acceleration_playback_smoke.dart",
+                "pub",
+                "get",
+                "--enforce-lockfile",
+                *(["--offline"] if os.environ.get("NRE_MATRIX_OFFLINE") == "1" else []),
             ],
-            out / (label + "-app.log"),
+            out / (label + "-flutter-pub.log"),
             cwd=source,
         )
-        app = source / "build/macos/Build/Products/Release/Rillight.app"
-    overlay = read(source / "fixture-overlay.json")
-    original = output(["git", "-C", args.rillight_root, "rev-parse", ref])
-    source_file = overlay["path"]
-    if (
-        source_file != "lib/player/playback_transport_session.dart"
-        or overlay["revision"] != original
-    ):
-        raise ValueError(f"{label}: native app overlay source mismatch")
-    before = subprocess.check_output(
-        ["git", "-C", args.rillight_root, "show", ref + ":" + source_file]
-    )
-    patched = (source / source_file).read_bytes()
-    added = overlay["onlyProductionOverlay"].encode()
-    if (
-        not added
-        or patched.count(added) != 1
-        or patched.replace(added, b"", 1) != before
-        or sha(source / source_file) != overlay["patchedSHA256"]
-    ):
-        raise ValueError(f"{label}: unexpected production edits in trust overlay")
-    for harness in (
-        "tool/acceleration_playback_smoke.dart",
-        "tool/network_harness/segmented_client.dart",
-    ):
-        if sha(source / harness) != sha(args.rillight_root / harness):
-            raise ValueError(f"{label}: app uses a different native measurement target")
-    return app, {
-        "rillight": ref,
-        "trustOverlaySHA256": sha(source / "fixture-overlay.json"),
-        "appAotSHA256": sha(app / "Contents/Frameworks/App.framework/App"),
-        "coreSHA256": sha(app / "Contents/Frameworks/librillight_core.dylib"),
-    }
+    app, record = validated_build(source, args.rillight_root, ref, "macos", not supplied)
+    if supplied and app != supplied.resolve():
+        raise ValueError("Unexpected supplied macOS app path")
+    return app, record

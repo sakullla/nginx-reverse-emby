@@ -24,7 +24,7 @@ def stop(p):
             p.wait()
 
 
-def capture(pid, target, evidence, stage):
+def capture(pid, target, evidence, stage, probe=False):
     from PIL import Image
 
     if Path(f"/proc/{pid}/exe").resolve() != target:
@@ -44,11 +44,14 @@ def capture(pid, target, evidence, stage):
         if w >= 320 and h >= 180:
             candidates.append((w * h, window))
     if not candidates:
+        if probe:
+            return None
         raise ValueError("no visible Rillight window belonging to validation PID")
     window = max(candidates)[1]
     # Never take a root-window or desktop image. Exclude window edges from the
     # pixel evidence to avoid measuring decorations instead of decoded video.
     data = subprocess.check_output(["xwd", "-silent", "-id", window])
+    sampled_ns = time.monotonic_ns()
     header = struct.unpack(">25I", data[:100])
     if (
         header[1] != 7
@@ -64,12 +67,14 @@ def capture(pid, target, evidence, stage):
     )
     video = image.crop((width // 5, height // 5, width * 4 // 5, height * 4 // 5))
     video.thumbnail((512, 288))
-    video.save(evidence / ("texture-" + stage + ".png"))
     samples = list(video.getdata())
     bins = {(r >> 4, g >> 4, b >> 4) for r, g, b in samples}
     colored = sum(max(rgb) - min(rgb) > 24 for rgb in samples)
-    if colored / len(samples) < 0.05:
+    if colored / len(samples) < 0.05 or len(bins) < 4:
+        if probe:
+            return None
         raise ValueError("too few colored pixels in the displayed video area")
+    video.save(evidence / ("texture-" + stage + ".png"))
     result = {
         "width": video.width,
         "height": video.height,
@@ -80,6 +85,7 @@ def capture(pid, target, evidence, stage):
     tmp = evidence / ("x11-" + stage + ".tmp")
     tmp.write_text(json.dumps(result))
     tmp.replace(evidence / ("x11-" + stage + ".json"))
+    return sampled_ns
 
 
 def display_client(args):
@@ -120,6 +126,7 @@ def display_client(args):
             SAMPLE_ROUTE="online",
             SAMPLE_NRE=env["HARNESS_CLIENT_ACCELERATION"],
             SAMPLE_INSTALL_FIXTURE_CA="1",
+            SAMPLE_VISIBLE_START="1",
             SAMPLE_SEEK_MS=str(args.seek_ms),
             SAMPLE_WINDOW_SECONDS=str(args.window_seconds),
             SAMPLE_OPEN_LIMIT="95",
@@ -175,7 +182,23 @@ def display_client(args):
             stack.callback(stop, player)
             end = time.monotonic() + int(env["SAMPLE_TIMEOUT"]) - 1
             captured = set()
+            play_action_ns = None
+            first_visible_ns = None
+            last_probe_ns = 0
+            last_empty_ms = 0
+            probes = 0
             while player.poll() is None and time.monotonic() < end:
+                if play_action_ns is None:
+                    ready = evidence / "play-ready"
+                    if ready.is_file() and ready.read_text() == str(player.pid):
+                        play_action_ns = time.monotonic_ns()
+                        (evidence / "play-action").write_text(str(play_action_ns))
+                if play_action_ns is not None and first_visible_ns is None and time.monotonic_ns() - last_probe_ns >= 60_000_000:
+                    last_probe_ns = time.monotonic_ns()
+                    probes += 1
+                    first_visible_ns = capture(player.pid, target, evidence, "first-visible", probe=True)
+                    if first_visible_ns is None:
+                        last_empty_ms = (last_probe_ns - play_action_ns) / 1e6
                 for stage in ("before", "after"):
                     marker = evidence / ("request-" + stage)
                     if (
@@ -192,6 +215,14 @@ def display_client(args):
             if row.is_file():
                 result.update(json.loads(row.read_text()))
             result["appExit"] = player.returncode
+            result["backendFirstFrameMs"] = result.get("firstFrameMs")
+            result["visibleFirstFrameMs"] = ((first_visible_ns - play_action_ns) / 1e6
+                                             if first_visible_ns is not None and play_action_ns is not None else None)
+            result["visibleFirstFrame"] = {"action": "observer releases play before backend.open",
+                "actionNs": play_action_ns, "sampleNs":first_visible_ns, "probes":probes,
+                "lastEmptyProbeMs":last_empty_ms, "clock":"Linux monotonic"}
+            if not result["visibleFirstFrameMs"]:
+                raise RuntimeError("missing visible startup evidence in the validation window")
             if player.returncode or not result["complete"] or captured != {"before", "after"}:
                 raise RuntimeError(
                     result.get("error", "missing genuine Linux playback or display samples")

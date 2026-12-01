@@ -324,7 +324,8 @@ def collect_trial(args, media, digest, out, result):
             path = out/f"{segment}-flows.json"
             monitor = net.process(sender, [sys.executable, str(HERE/"sample_link.py"), "observe",
                                   NODES[sender], NODES[receiver], str(ports[segment]), str(path),
-                                  *([str(out/"cut-tuple.json")] if segment == args.drop_lane else [])],
+                                  *([str(out/"cut-tuple.json")] if segment == args.drop_lane else []),
+                                  *([str(out/"outage-ready")] if segment == args.drop_lane and args.native_drop else [])],
                                   env, out/f"{segment}-observer.log")
             monitors[segment] = (monitor, path)
             deadline = time.monotonic() + 3
@@ -335,7 +336,7 @@ def collect_trial(args, media, digest, out, result):
         labels = ["origin", "master", "relay-b", "relay-c", "agent-a"]
         cpu_before = [process_resources(proc)["cpuSeconds"] for proc in commands]
         cmd = args.client_command or [sys.executable, str(HERE/"sample_transfer.py"), "client"]
-        if args.outage_ms:
+        if args.outage_ms or args.native_drop:
             env.update(SAMPLE_OUTAGE_READY=str(out/"outage-ready"), SAMPLE_OUTAGE_RESTORED=str(out/"outage-restored.json"),
                        SAMPLE_OUTAGE_ACK=str(out/"playback-resumed"), SAMPLE_RECOVERY_LIMIT_SECONDS=str(args.recovery_seconds))
         client = net.process("client", cmd, {**env, "SAMPLE_URL": url, "SAMPLE_HTTP_URL": http_url,
@@ -368,8 +369,26 @@ def collect_trial(args, media, digest, out, result):
                 if not trigger.exists() or client.poll() is not None:
                     raise RuntimeError("a pair of payload-bearing lanes did not reach the fault trigger")
                 flow = json.loads(trigger.read_text())
+                origin_at_cut = json.loads(request(net,"client", stats_url)) if args.native_drop else {}
                 drop_lane(net, args.drop_lane, flow)
                 result["fault"] = {**flow, "segment": args.drop_lane, "timeNs": time.monotonic_ns()}
+                if args.native_drop:
+                    f=result["fault"]
+                    save(out/"outage-restored.json",{"laneCutNs":f["timeNs"]})
+                    ack=out/"playback-resumed";survivor=out/"surviving-flow.json"
+                    while client.poll() is None and time.monotonic_ns()-f["timeNs"] < args.recovery_seconds*10**9:
+                        if ack.exists() and "confirmedPlaybackProgressMs" not in f:
+                            f["confirmedPlaybackProgressMs"]=(time.monotonic_ns()-f["timeNs"])/1e6
+                        if survivor.exists() and "confirmedPlaybackProgressMs" in f:break
+                        time.sleep(.015)
+                    if not survivor.exists() or "confirmedPlaybackProgressMs" not in f:
+                        raise RuntimeError("active native playback or surviving preexisting lane did not advance after one connection was cut")
+                    f["survivor"]=json.loads(survivor.read_text())
+                    after_cut=json.loads(request(net,"client",stats_url))
+                    f["originAtCut"]={k:origin_at_cut[k] for k in ("attempts","httpAccepts","peak","rejected")}
+                    f["originAtRecovery"]={k:after_cut[k] for k in ("attempts","httpAccepts","peak","rejected")}
+                    if f["originAtCut"]!=f["originAtRecovery"] or after_cut["peak"]!=1 or after_cut["rejected"]:
+                        raise RuntimeError("source read/connection changed while recovering the active native session")
                 exit_code = client.wait(timeout=max(.01, limit - time.monotonic()))
             else:
                 exit_code = client.wait(timeout=args.timeout)
@@ -453,6 +472,7 @@ def main():
     p.add_argument("--expect-legacy-hop", choices=("relay","relay2"), help="Require ordinary TLS/QUIC transfer on this enabled mixed-version hop")
     p.add_argument("--transport", choices=("tls_tcp", "quic"), default="tls_tcp")
     p.add_argument("--acceleration", choices=("none", "client", "relay", "both"), default="none")
+    p.add_argument("--native-drop",action="store_true",help="Arm the lane cut after actual native frames, verify a surviving existing connection plus frame progress and unchanged source lease")
     p.add_argument("--outage-ms",type=int,default=0,help="Blackhole both directions after the real native presenter signals readiness, then restore the original netem settings")
     p.add_argument("--recovery-seconds",type=int,default=45,help="Maximum observed recovery after restoring the segment")
     p.add_argument("--drop-lane", choices=SEGMENTS, help="Disconnect one payload-bearing lane during the transfer")
@@ -487,6 +507,8 @@ def main():
         p.error("the selected topology does not traverse the accelerated hop")
     if args.acceleration in ("client", "both") and not (args.https and args.client_command and args.protocol == "http"):
         p.error("client acceleration requires an HTTPS route and a protocol-aware client command")
+    if args.native_drop and (args.drop_lane!="client" or not args.client_command or args.protocol!="http"):
+        p.error("native single-lane fault requires a protocol-aware HTTP player and --drop-lane client")
     if args.outage_ms and (args.outage_ms<1 or args.outage_ms>60000 or not args.client_command or args.drop_lane or args.recovery_seconds<=0):
         p.error("bounded-outage tests require a native client marker, 1..60000ms, positive recovery limit and no simultaneous lane cut")
     if args.drop_lane:

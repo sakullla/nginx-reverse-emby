@@ -93,7 +93,7 @@ def capture_buffers(sock, left, right):
     return sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
 
 
-def observe(left, right, service_port, destination, trigger=None):
+def observe(left, right, service_port, destination, trigger=None, native_ready=None):
     # Only packet headers are read. Results identify synthetic 5-tuples and
     # ciphertext/transport volumes; application-level offsets are checked at the endpoints.
     done = False
@@ -104,6 +104,13 @@ def observe(left, right, service_port, destination, trigger=None):
 
     signal.signal(signal.SIGTERM, stop)
     results, unique, choices = {}, {}, {}
+    armed = native_ready is None
+    previous = {}
+    survivor_keys = set()
+    cut_baseline = None
+    cut_key = None
+    next_poll = 0
+
     ips = {socket.inet_aton(left), socket.inet_aton(right)}
     with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0003)) as sock:
         buffer_bytes = capture_buffers(sock, left, right)
@@ -143,14 +150,33 @@ def observe(left, right, service_port, destination, trigger=None):
                 if key not in unique:
                     unique[key] = SequenceBytes()
                 unique[key].add(seq, length)
-            if trigger and source == right and src == service_port:
+            if native_ready is not None and now >= next_poll:
+                next_poll = now + 20_000_000
+                if not armed and native_ready.exists():
+                    armed = True
+                    previous = {k:v.total() for k,v in unique.items()}
+                cut = native_ready.parent/"outage-restored.json"
+                if survivor_keys and cut_baseline is None and cut.exists():
+                    cut_baseline = {k:unique[k].total() for k in survivor_keys if k != cut_key}
+            if cut_baseline is not None and key in cut_baseline:
+                delta = unique[key].total() - cut_baseline[key]
+                if delta >= 16384:
+                    survivor = native_ready.parent/"surviving-flow.json"
+                    tmp=survivor.with_suffix(".tmp")
+                    tmp.write_text(json.dumps({"flow":key,"uniqueBytesAfterCut":delta,"sampleNs":now}))
+                    tmp.replace(survivor)
+                    cut_baseline = {}
+            if armed and trigger and source == right and src == service_port:
                 volume = unique[key].total() if proto == 6 else entry["wirePayloadBytes"]
-                if volume >= 16384:
+                if volume - previous.get(key,0) >= 16384:
                     choices[key] = {"protocol": "tcp" if proto == 6 else "udp", "server": right,
                                     "client": left, "port": src, "clientPort": dst, "wireBytes": volume}
-                if len(choices) >= 2 and volume >= 65536:
+                if len(choices) >= 2 and volume - previous.get(key,0) >= 65536:
                     temp = trigger.with_suffix(".tmp")
-                    temp.write_text(json.dumps(choices[key]))
+                    survivor_keys=set(choices)
+                    cut_key=key
+                    temp.write_text(json.dumps({**choices[key],"cutFlow":key,
+                        "preexistingPayloadFlows":sorted(survivor_keys)}))
                     temp.replace(trigger)
                     trigger = None
         _, dropped = struct.unpack("=II", sock.getsockopt(263, 6, 8))
@@ -164,6 +190,7 @@ if __name__ == "__main__":
         rtt(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 1.5)
     elif sys.argv[1] == "observe":
         observe(sys.argv[2], sys.argv[3], int(sys.argv[4]), Path(sys.argv[5]),
-                Path(sys.argv[6]) if len(sys.argv) > 6 else None)
+                Path(sys.argv[6]) if len(sys.argv) > 6 else None,
+                Path(sys.argv[7]) if len(sys.argv) > 7 else None)
     else:
         sys.exit("expected rtt or observe")

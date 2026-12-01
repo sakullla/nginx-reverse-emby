@@ -10,11 +10,11 @@ from matrix_inputs import HERE, archive, logged, read, sha
 
 
 def prepare_linux_view(args, ref, label, out):
+    from build_native_fixture import validated_build
+
     supplied = args.native_base_app if label == "baseline" else args.native_candidate_app
-    if supplied:
-        bundle = supplied.resolve(strict=True)
-    else:
-        source = out / ("linux-src-" + label)
+    source = supplied.resolve(strict=True).parents[4] if supplied else out / ("linux-src-" + label)
+    if not supplied:
         archive(args.rillight_root, ref, source)
         logged(
             [
@@ -31,61 +31,27 @@ def prepare_linux_view(args, ref, label, out):
         )
         if not os.environ.get("RILLIGHT_CORE_PREFIX"):
             raise ValueError(
-                "Set RILLIGHT_CORE_PREFIX to the verified Linux FFmpeg SDK or pass existing --native-*-app bundles"
+                "Set RILLIGHT_CORE_PREFIX to the verified FFmpeg SDK or pass attested --native-*-app bundles"
             )
-        logged(["flutter", "pub", "get"], out / (label + "-flutter-pub.log"), cwd=source)
         logged(
             [
                 "flutter",
-                "build",
-                "linux",
-                "--release",
-                "--no-pub",
-                "--target",
-                "tool/acceleration_playback_smoke.dart",
+                "pub",
+                "get",
+                "--enforce-lockfile",
+                *(["--offline"] if os.environ.get("NRE_MATRIX_OFFLINE") == "1" else []),
             ],
-            out / (label + "-linux-build.log"),
+            out / (label + "-flutter-pub.log"),
             cwd=source,
         )
-        bundle = source / "build/linux/x64/release/bundle"
-    # bundle, release, x64, linux, build, source
-    source = bundle.parents[4]
-    overlay = read(source / "fixture-overlay.json")
-    before = subprocess.check_output(
-        [
-            "git",
-            "-C",
-            args.rillight_root,
-            "show",
-            ref + ":lib/player/playback_transport_session.dart",
-        ]
-    )
-    file = source / "lib/player/playback_transport_session.dart"
-    if (
-        overlay["revision"] != ref
-        or sha(file) != overlay["patchedSHA256"]
-        or file.read_bytes().replace(overlay["onlyProductionOverlay"].encode(), b"", 1) != before
-    ):
-        raise ValueError("Unexpected Linux native worker source or trust overlay")
-    for driver in (
-        "tool/acceleration_playback_smoke.dart",
-        "tool/network_harness/segmented_client.dart",
-    ):
-        if sha(source / driver) != sha(args.rillight_root / driver):
-            raise ValueError("Linux bundle measurement target differs")
+    app, record = validated_build(source, args.rillight_root, ref, "linux", not supplied)
+    if supplied and app != supplied.resolve():
+        raise ValueError("Unexpected bundle path for the supplied source")
     logged(
-        [sys.executable, source / "tool/linux_release_checks.py", "verify", bundle],
+        [sys.executable, source / "tool/linux_release_checks.py", "verify", app],
         out / (label + "-linux-closure.log"),
     )
-    cores = list((bundle / "lib").glob("librillight_core.so*"))
-    if not cores:
-        raise ValueError("Linux bundle has no FFmpeg core")
-    return bundle, {
-        "rillight": ref,
-        "appAotSHA256": sha(bundle / "lib/libapp.so"),
-        "coreSHA256": sha(cores[0]),
-        "trustOverlaySHA256": sha(source / "fixture-overlay.json"),
-    }
+    return app, record
 
 
 def measure_linux(args, group, trial, profile, outage, app, node, harness, media, out, prefix):
@@ -107,7 +73,7 @@ def measure_linux(args, group, trial, profile, outage, app, node, harness, media
         "http",
         "--https",
         "--profile",
-        profile,
+        profile.removesuffix("-lane"),
         "--media",
         media,
         "--media-type",
@@ -127,6 +93,8 @@ def measure_linux(args, group, trial, profile, outage, app, node, harness, media
             cmd += ["--require-seed"]
     if outage:
         cmd += ["--outage-ms", "2500"]
+    if profile.endswith("-lane"):
+        cmd += ["--drop-lane", "client", "--native-drop"]
     cmd += [
         "--client-command",
         "python3",
@@ -143,52 +111,198 @@ def measure_linux(args, group, trial, profile, outage, app, node, harness, media
     return read(out / "trial-1/result.json"), read(out / "manifest.json")
 
 
-def export_native_row(group, trial, profile, engine, raw, meta, binding, out):
+def experiment(args, group, trial, profile, engine):
+    from segmented import PROFILES
+
+    physical = profile.removesuffix("-lane")
+    long = profile.startswith("ultra")
+    delay, jitter, loss, rate = PROFILES[physical]
+    seed = (
+        (args.seed_base + 98317 * (trial - 1)) % (1 << 32)
+        if engine == "Linux" and args.seed_mode != "off"
+        else None
+    )
+    return {
+        "profile": physical,
+        "topology": "direct",
+        "segment": "client",
+        "protocol": "http",
+        "https": True,
+        "acceleration": "client" if group == "on" else "none",
+        "transport": "tls_tcp",
+        "drop_lane": "client" if profile.endswith("-lane") else None,
+        "native_drop": profile.endswith("-lane"),
+        "outage_ms": 2500 if profile == "ultra1500" else 0,
+        "recovery_seconds": 45,
+        "windowSeconds": 25 if long else 2,
+        "seekMs": 55000 if long else 6000,
+        "netem_seed": seed,
+        "require_seed": bool(engine == "Linux" and args.seed_mode == "required"),
+        "timeout": max(args.timeout, 300) if engine == "Linux" else 155,
+        "oneWayDelayMs": delay,
+        "oneWayJitterMs": jitter,
+        "lossPercentPerDirection": loss,
+        "sharedMbitPerDirection": rate,
+        "mtu": 1500,
+    }
+
+
+def network_inputs(meta, raw, system):
+    a = meta["arguments"]
+    cfg = {
+        k: a[k]
+        for k in (
+            "profile",
+            "topology",
+            "segment",
+            "protocol",
+            "https",
+            "acceleration",
+            "transport",
+            "drop_lane",
+            "native_drop",
+            "outage_ms",
+            "recovery_seconds",
+            "netem_seed",
+            "require_seed",
+            "timeout",
+        )
+    }
+    cfg.update(
+        {
+            k: meta[k]
+            for k in (
+                "oneWayDelayMs",
+                "oneWayJitterMs",
+                "lossPercentPerDirection",
+                "sharedMbitPerDirection",
+                "mtu",
+            )
+        }
+    )
+    if system == "Linux":
+        cmd = a["client_command"]
+        for flag, key in (("--window-seconds", "windowSeconds"), ("--seek-ms", "seekMs")):
+            if flag not in cmd:
+                raise ValueError("missing native measurement setting " + flag)
+            cfg[key] = int(cmd[cmd.index(flag) + 1])
+    else:
+        cfg.update(windowSeconds=2, seekMs=6000)
+    return cfg
+
+
+def delivery_checks(raw, profile, group, engine, cfg):
+    if not raw.get("passed"):
+        return None
     c = raw.get("client", {})
+    o = raw.get("origin", {})
+    if o.get("peak") != 1 or o.get("rejected") != 0:
+        return "source single-read invariant missing"
+    facts = c.get("transportDiagnostics", {})
+    if (
+        c.get("routeMode") != "online"
+        or facts.get("transportAttached") is not True
+        or facts.get("transportWorkerExited") is not False
+        or not facts.get("continuousTransfers")
+    ):
+        return "missing actual online playback isolate"
+    if (
+        not c.get("changingFlutterTexturePixels")
+        or not isinstance(c.get("firstFrameMs"), (int, float))
+        or c.get("seekTargetMs") != cfg["seekMs"]
+        or not isinstance(c.get("seekRecoveryMs"), (int, float))
+    ):
+        return "missing genuine playback surface or seek evidence"
+    if group == "on" and not (
+        facts.get("nreSessions", 0) > 0
+        and facts.get("nreLane0Bytes", 0) > 0
+        and facts.get("nreLane1Bytes", 0) > 0
+    ):
+        return "missing negotiated lanes"
+    if group != "on" and facts.get("nreSessions", 0) != 0:
+        return "unexpected negotiation in control group"
+    for phase in ("beforeSeek", "afterSeek"):
+        w = c.get(phase, {})
+        if (
+            w.get("sampleMs", 0) < cfg["windowSeconds"] * 1000
+            or w.get("framesAfter", 0) <= w.get("framesBefore", 0)
+            or (engine == "Linux" and w.get("frameCounter") != "presentedFrames")
+        ):
+            return "actual sustained playback sampling settings did not match requested window"
+    if engine == "Linux":
+        timing = c.get("visibleFirstFrame", {})
+        if not (
+            isinstance(c.get("visibleFirstFrameMs"), (int, float))
+            and timing.get("probes", 0) > 0
+            and timing.get("sampleNs", 0) > timing.get("actionNs", 0) > 0
+            and abs((timing["sampleNs"] - timing["actionNs"]) / 1e6 - c["visibleFirstFrameMs"])
+            < 0.001
+        ):
+            return "missing independent startup-to-visible-pixels timing"
+        if cfg["netem_seed"] is not None:
+            seeds = raw.get("netemSeeds", {})
+            for i, dest in enumerate(("agent-a", "client")):
+                seed = (cfg["netem_seed"] + i) % (1 << 32)
+                rec = seeds.get(dest, {})
+                if rec.get("applied") != seed and (
+                    cfg["require_seed"]
+                    or rec.get("requested") != seed
+                    or not rec.get("unsupported")
+                ):
+                    return "actual qdisc seed does not match requested trial"
+    if cfg["outage_ms"]:
+        f = raw.get("outage", {})
+        if not (
+            f.get("requestedMs") == cfg["outage_ms"]
+            and f.get("drops", 0) > 0
+            and f.get("receiverBytesAfterRestore", 0) > 0
+            and 0 <= f.get("confirmedRecoveryMs", 1e30) <= cfg["recovery_seconds"] * 1000
+        ):
+            return "bounded path outage did not demonstrate recovery"
+    elif raw.get("outage"):
+        return "unexpected path outage"
+    if cfg["native_drop"]:
+        f = raw.get("fault", {})
+        survivor = f.get("survivor", {})
+        origin = f.get("originAtCut", {})
+        pre, post = c.get("initial", {}), c.get("beforeSeek", {}).get("last", {})
+        if not (
+            f.get("segment") == "client"
+            and f.get("protocol") == "tcp"
+            and f.get("cutFlow") != survivor.get("flow")
+            and survivor.get("flow") in f.get("preexistingPayloadFlows", [])
+            and survivor.get("uniqueBytesAfterCut", 0) >= 16384
+            and origin == f.get("originAtRecovery")
+            and origin.get("peak") == 1
+            and origin.get("attempts", 0) > 0
+            and origin.get("rejected") == 0
+            and 0 <= f.get("confirmedPlaybackProgressMs", 1e30) <= cfg["recovery_seconds"] * 1000
+            and pre.get("coreSession")
+            and pre.get("coreSession") == post.get("coreSession")
+            and pre.get("timeline") is not None
+            and pre.get("timeline") == post.get("timeline")
+        ):
+            return "missing retained playback session, surviving original lane, single-source continuity or actual native progress"
+    elif raw.get("fault"):
+        return "unexpected lane fault"
+    return None
+
+
+def export_native_row(group, trial, profile, engine, raw, meta, binding, out, args):
+    from build_native_fixture import digest
+
     if (
         meta["nodeSHA256"] != binding["nodeSHA256"]
         or meta["harnessSHA256"] != binding["harnessSHA256"]
     ):
         raise ValueError("Native fixture binary identity mismatch")
-    failure = None
-    if raw.get("passed"):
-        facts = c.get("transportDiagnostics", {})
-        if (
-            c.get("routeMode") != "online"
-            or facts.get("transportAttached") is not True
-            or facts.get("transportWorkerExited") is not False
-        ):
-            failure = "missing actual online playback isolate"
-        elif (
-            not c.get("changingFlutterTexturePixels")
-            or c.get("firstFrameMs") is None
-            or c.get("seekRecoveryMs") is None
-        ):
-            failure = "missing frame, seek, or visible pixel evidence"
-        elif group == "on" and (
-            not facts.get("nreSessions")
-            or not facts.get("nreLane0Bytes")
-            or not facts.get("nreLane1Bytes")
-        ):
-            failure = "missing negotiated lanes"
-        if profile.startswith("ultra") and engine == "Linux":
-            for phase in ("beforeSeek", "afterSeek"):
-                w = c.get(phase, {})
-                if w.get("sampleMs", 0) < 25000 or w.get("framesAfter", 0) <= w.get(
-                    "framesBefore", 0
-                ):
-                    failure = "long playback window did not show sustained real frames"
-            if profile == "ultra1500":
-                f = raw.get("outage", {})
-                if not (
-                    f.get("drops", 0) > 0
-                    and f.get("receiverBytesAfterRestore", 0) > 0
-                    and 0 <= f.get("confirmedRecoveryMs", 1e30) <= 45000
-                ):
-                    failure = "bounded path outage did not demonstrate recovery"
-        if failure:
-            raw = {**raw, "passed": False, "failure": failure}
-    return {
+    cfg = network_inputs(meta, raw, engine)
+    if cfg != experiment(args, group, trial, profile, engine):
+        raise ValueError("Actual native media/network profile differs from requested settings")
+    failure = delivery_checks(raw, profile, group, engine, cfg)
+    if failure:
+        raw = {**raw, "passed": False, "failure": failure}
+    row = {
         "label": group,
         "trial": trial,
         "profile": profile,
@@ -197,10 +311,30 @@ def export_native_row(group, trial, profile, engine, raw, meta, binding, out):
             **binding,
             "mediaSHA256": meta["mediaSHA256"],
             "mediaBytes": meta["mediaBytes"],
+            "networkDriverSHA256": meta["driverSHA256"],
+            "nativeLauncherSHA256": (
+                sha(HERE / "linux_native_client.py")
+                if engine == "Linux"
+                else sha(args.rillight_root / "tool/acceleration_playback_smoke.py")
+            ),
         },
+        "experiment": cfg,
         "raw": raw,
-        "rawDigest": hashlib.sha256(
-            json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest(),
+        "rawDigest": digest(raw),
         "directory": out.name,
     }
+    row["sampleDigest"] = digest(
+        {
+            k: row[k]
+            for k in (
+                "label",
+                "trial",
+                "profile",
+                "platform",
+                "bindings",
+                "experiment",
+                "rawDigest",
+            )
+        }
+    )
+    return row

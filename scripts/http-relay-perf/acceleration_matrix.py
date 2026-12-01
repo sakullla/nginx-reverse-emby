@@ -478,6 +478,44 @@ READ_METRICS = (
 )
 
 
+def paired_effect(before, after, higher_is_better):
+    """Separate the paired direction from evidence above empirical run variation."""
+    if len(before) < 3 or len(before) != len(after) or any(v is None for v in before + after):
+        return {"evidence": "insufficient"}
+    median = statistics.median
+
+    def mad(values):
+        center = median(values)
+        return median(abs(v - center) for v in values)
+
+    delta = [(a - b) * (1 if higher_is_better else -1) for b, a in zip(before, after)]
+    center = median(delta)
+    spread = max(mad(before), mad(after), mad(delta))
+    direction = "favorable" if center > 0 else "adverse" if center < 0 else "flat"
+    if all(v == 0 for v in before + after):
+        effect = "unchanged-at-zero"
+    elif min(before) == max(before) == min(after) == max(after):
+        effect = "unchanged"
+    elif abs(center) <= spread:
+        effect = "within-observed-variation"
+    elif sum(v > 0 for v in delta) > len(delta) / 2 and center > 0:
+        effect = "favorable-beyond-observed-variation"
+    elif sum(v < 0 for v in delta) > len(delta) / 2 and center < 0:
+        effect = "adverse-beyond-observed-variation"
+    else:
+        effect = "mixed"
+    return {
+        "pairedDirection": direction,
+        "benefitMedian": center,
+        "observedVariationMAD": spread,
+        "offMAD": mad(before),
+        "onMAD": mad(after),
+        "deltaMAD": mad(delta),
+        "pairedBenefits": delta,
+        "evidence": effect,
+    }
+
+
 def summarize(rows, plan):
     summary = []
     for case in plan:
@@ -538,22 +576,47 @@ def summarize(rows, plan):
                 for label in ("off", "on")
                 for r in by[label].values()
             )
+            keys = sorted(set(by["off"]) & set(by["on"]))
+            effects = {
+                k: paired_effect(
+                    [by["off"][i]["client"].get(k) for i in keys],
+                    [by["on"][i]["client"].get(k) for i in keys],
+                    higher,
+                )
+                for k, higher in (
+                    ("steadyMiBps", True),
+                    ("gapTotalMs", False),
+                    ("gapsOver500ms", False),
+                )
+            }
+            speed_e = effects["steadyMiBps"]["evidence"]
+            gap_e = effects["gapTotalMs"]["evidence"]
             if not complete or any(v is None for v in speed + gaps):
                 assessment = "insufficient"
                 direction = "incomplete paired samples"
-            elif statistics.median(speed) > 0 and (statistics.median(gaps) < 0 or clean):
-                assessment = "improved"
-                direction = (
-                    "positive median speed; no measured delivery stalls in either group"
-                    if clean
-                    else "positive median steady-speed change and reduced cumulative delivery stalls"
-                )
-            elif statistics.median(speed) < 0 or statistics.median(gaps) > 0:
+            elif (
+                speed_e == "adverse-beyond-observed-variation"
+                or gap_e == "adverse-beyond-observed-variation"
+            ):
                 assessment = "regressed"
-                direction = "one or both target medians regressed"
+                direction = "adverse paired change beyond observed run variation"
+            elif (
+                speed_e == "favorable-beyond-observed-variation"
+                and gap_e == "favorable-beyond-observed-variation"
+            ):
+                assessment = "improved"
+                direction = "both transfer speed and cumulative delivery stalls improved above observed variation"
+            elif (
+                speed_e == "favorable-beyond-observed-variation"
+                and gap_e == "unchanged-at-zero"
+                and clean
+            ):
+                assessment = "throughput-improved-no-stalls-observed"
+                direction = "transfer speed improved above variation; no stalls observed in either group; a reduction cannot be measured"
             else:
                 assessment = "insufficient"
-                direction = "target median improvement not demonstrated"
+                direction = "paired direction is descriptive; speed and pause improvement above variation not established"
+            result["empiricalEffects"] = effects
             overlaps = {}
             for k in READ_METRICS:
                 if k in groups["off"]["range"] and k in groups["on"]["range"]:
@@ -611,66 +674,102 @@ def native_bindings(refs, paths, args):
     }
 
 
-def import_native_receipt(path, expected, media_sha, system):
-    # A receipt copied from another machine includes its source program IDs and
-    # raw per-trial evidence; a standalone summary cannot substitute for them.
-    import hashlib
+def import_native_receipt(path, expected, media, system, args):
+    from build_native_fixture import digest, expected_inputs, COMMAND
+    from matrix_native import experiment, delivery_checks
 
     doc = read(path)
-    if doc.get("format") != "nre-native-samples/1":
-        raise ValueError("Unsupported native receipt format")
+    if doc.get("format") != "nre-native-samples/2":
+        raise ValueError(
+            "This receipt predates source/build/experiment-bound native acceptance; keep it as historical evidence"
+        )
+    media_info = {k: (sha(p), p.stat().st_size) for k, p in media.items()}
+    selected = {name for name, _ in args.views}
     accepted = []
+    seen = set()
+    build_inputs = {}
     for row in doc["samples"]:
         group = row["label"]
-        if group == "reject":
+        profile = row["profile"]
+        trial = row["trial"]
+        if profile not in selected or trial > args.native_trials:
             continue
-        if group not in GROUP:
-            raise ValueError("Bad native receipt label")
-        binding = row["bindings"]
+        key = (profile, trial, group)
+        if (
+            key in seen
+            or trial < 1
+            or group not in GROUP
+            or (profile.endswith("-lane") and group != "on")
+        ):
+            raise ValueError("Unexpected or duplicate native receipt sample")
+        seen.add(key)
+        if row.get("platform") != system:
+            raise ValueError("Native sample platform mismatch")
+        cfg = experiment(args, group, trial, profile, system)
+        if row.get("experiment") != cfg:
+            raise ValueError("Native profile, seed, fault, or window mismatch")
+        b = row["bindings"]
         want = expected["baseline" if group == "base" else "candidate"]
-        for key in ("nreProduction", "rillightProduction", "harnessSHA256", "nodeSHA256"):
-            if binding.get(key) != want[key]:
-                raise ValueError(f"{path}: {key} does not match measured production inputs")
-        if not binding.get("appAotSHA256") or not binding.get("coreSHA256"):
-            raise ValueError("Native program/core identity missing")
-        raw = row["raw"]
-        digest = hashlib.sha256(
-            json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
-        if digest != row["rawDigest"] or binding["mediaSHA256"] != media_sha:
-            raise ValueError("Changed raw native evidence or differing media file")
-        if system == "Linux" and row.get("platform") != "Linux":
-            raise ValueError(
-                "The Linux result requires actual Linux playback; macOS evidence is auxiliary"
-            )
-        c = raw.get("client", {})
-        if (
-            c.get("routeMode") != "online"
-            or raw.get("origin", {}).get("peak") != 1
-            or raw.get("origin", {}).get("rejected")
+        if any(
+            b.get(k) != want[k]
+            for k in ("nreProduction", "rillightProduction", "harnessSHA256", "nodeSHA256")
         ):
-            raise ValueError(
-                "Receipt does not demonstrate the online player against a single-read origin"
-            )
-        d = c.get("transportDiagnostics", {})
-        if (
-            not d.get("transportAttached")
-            or d.get("transportWorkerExited") is not False
-            or not d.get("continuousTransfers")
-        ):
-            raise ValueError("Live transport isolate evidence missing")
-        if group == "on" and not (
-            d.get("nreSessions", 0) > 0
-            and d.get("nreLane0Bytes", 0) > 0
-            and d.get("nreLane1Bytes", 0) > 0
-        ):
-            raise ValueError("Native receipt has no negotiated multi-lane delivery")
+            raise ValueError("Native sample source/helper/node identity mismatch")
+        if (b.get("mediaSHA256"), b.get("mediaBytes")) != media_info[profile.startswith("ultra")]:
+            raise ValueError("Native sample media mismatch for its profile")
+        platform_name = system.lower().replace("darwin", "macos")
+        ref = want["rillightRef"]
+        if ref not in build_inputs:
+            build_inputs[ref] = expected_inputs(args.rillight_root, ref, platform_name)
+        build = b.get("nativeBuild", {})
+        outputs = build.get("outputs", {})
         if not (
-            isinstance(c.get("firstFrameMs"), (int, float))
-            and isinstance(c.get("seekRecoveryMs"), (int, float))
-            and c.get("changingFlutterTexturePixels") is True
+            build.get("format") == "nre-native-build/1"
+            and build.get("exitCode") == 0
+            and all(
+                build.get("inputs", {}).get(k) == v
+                for k, v in build_inputs[ref].items()
+                if k != "ref"
+            )
+            and build.get("command") == [i.replace("{platform}", platform_name) for i in COMMAND]
+            and build.get("sdkManifestSHA256")
+            and build.get("buildLogSHA256")
+            and outputs.get("bundleTreeSHA256")
+            and outputs.get("executableSHA256")
+            and outputs.get("appAotSHA256") == b.get("appAotSHA256")
+            and b.get("appAotSHA256")
+            and outputs.get("coreSHA256") == b.get("coreSHA256")
+            and b.get("coreSHA256")
+            and b.get("nativeBuildDigest") == digest(build)
         ):
-            raise ValueError("Native receipt has no genuine frame and seek evidence")
+            raise ValueError("Native receipt lacks matching real build/source/output provenance")
+        launcher = (
+            HERE / "linux_native_client.py"
+            if system == "Linux"
+            else args.rillight_root / "tool/acceleration_playback_smoke.py"
+        )
+        if b.get("nativeLauncherSHA256") != sha(launcher) or b.get("networkDriverSHA256") != {
+            f: sha(HERE / f) for f in ("segmented.py", "sample_link.py", "sample_transfer.py")
+        }:
+            raise ValueError("Native receipt was captured with different measurement code")
+        if digest(row["raw"]) != row["rawDigest"] or digest(
+            {
+                k: row[k]
+                for k in (
+                    "label",
+                    "trial",
+                    "profile",
+                    "platform",
+                    "bindings",
+                    "experiment",
+                    "rawDigest",
+                )
+            }
+        ) != row.get("sampleDigest"):
+            raise ValueError("Changed native trial or experimental bindings")
+        problem = delivery_checks(row["raw"], profile, group, system, cfg)
+        if problem:
+            raise ValueError("Unusable native receipt: " + problem)
         accepted.append(row)
     return accepted
 
@@ -734,6 +833,7 @@ def native_cases(suite):
     return normal + [
         ("ultra800-clean", False),
         ("ultra800", False),
+        ("ultra800-lane", False),
         ("ultra1500-clean", False),
         ("ultra1500", True),
     ]
@@ -749,11 +849,18 @@ def run_views(args, refs, paths, prefix, out):
     if args.suite == "linux-native" and engine != "Linux":
         raise ValueError("Run --suite linux-native on the Debian Linux machine")
     expected = native_bindings(refs, paths, args)
-    media = {False: sample_media(args, out), True: sample_media(args, out, True)}
+    media = {
+        long: sample_media(args, out, long)
+        for long in {
+            p.startswith("ultra")
+            for p, _ in args.views
+            if system != "Darwin" or not p.startswith("ultra")
+        }
+    }
     existing = []
     if args.native_receipt:
         receipt = read(args.native_receipt)
-        if receipt.get("format") != "nre-native-samples/1":
+        if receipt.get("format") not in ("nre-native-samples/1", "nre-native-samples/2"):
             raise ValueError("Unsupported native sample receipt")
         if engine == "Linux" and any(
             r.get("platform", "Darwin") != "Linux" for r in receipt["samples"]
@@ -780,9 +887,7 @@ def run_views(args, refs, paths, prefix, out):
             if args.native_receipt_harness:
                 for item in expected.values():
                     item["harnessSHA256"] = sha(args.native_receipt_harness)
-            existing = import_native_receipt(
-                args.native_receipt, expected, sha(media[False]), engine
-            )
+            existing = import_native_receipt(args.native_receipt, expected, media, engine, args)
             for item in expected.values():
                 item["harnessSHA256"] = sha(paths["harness"])
 
@@ -794,6 +899,8 @@ def run_views(args, refs, paths, prefix, out):
         long = profile.startswith("ultra")
         for trial in range(1, args.native_trials + 1):
             for group in NATIVE_ORDERS[(trial - 1) % len(NATIVE_ORDERS)]:
+                if profile.endswith("-lane") and group != "on":
+                    continue
                 key = "baseline" if group == "base" else "candidate"
                 match = next(
                     (
@@ -855,7 +962,15 @@ def run_views(args, refs, paths, prefix, out):
                         raw = read(d / "network/trial-1/result.json")
                         meta = read(d / "network/manifest.json")
                     row = export_native_row(
-                        group, trial, profile, engine, raw, meta, {**expected[key], **app_id}, d
+                        group,
+                        trial,
+                        profile,
+                        engine,
+                        raw,
+                        meta,
+                        {**expected[key], **app_id},
+                        d,
+                        args,
                     )
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                     row = {
@@ -868,9 +983,9 @@ def run_views(args, refs, paths, prefix, out):
                     }
                 rows.append(row)
                 write(
-                    out / "native-receipt.json", {"format": "nre-native-samples/1", "samples": rows}
+                    out / "native-receipt.json", {"format": "nre-native-samples/2", "samples": rows}
                 )
-    write(out / "native-receipt.json", {"format": "nre-native-samples/1", "samples": rows})
+    write(out / "native-receipt.json", {"format": "nre-native-samples/2", "samples": rows})
     return rows
 
 
@@ -880,13 +995,18 @@ def summarize_views(views):
         c = raw["client"]
         phases = [c["beforeSeek"], c["afterSeek"]]
         return {
-            "firstFrameMs": c["firstFrameMs"],
+            "firstFrameMs": (
+                c["visibleFirstFrameMs"] if row["platform"] == "Linux" else c["firstFrameMs"]
+            ),
+            "backendFirstFrameMs": c.get("backendFirstFrameMs", c["firstFrameMs"]),
             "seekMs": c["seekRecoveryMs"],
             "observedMs": sum(p["sampleMs"] for p in phases),
             "frameGapCount": sum(p["sampledFrameGapsOver500ms"] for p in phases),
             "frameGapMs": sum(p["frameGapTotalMs"] for p in phases),
             "bufferingMs": sum(p["sampledBufferingMs"] for p in phases),
-            "recoveryMs": raw.get("outage", {}).get("confirmedRecoveryMs"),
+            "recoveryMs": raw.get("outage", {}).get(
+                "confirmedRecoveryMs", raw.get("fault", {}).get("confirmedPlaybackProgressMs")
+            ),
         }
 
     result = []
@@ -908,23 +1028,62 @@ def summarize_views(views):
             }
         off, on = groups["off"], groups["on"]
         paired = {k: on["median"][k] - v for k, v in off["median"].items() if k in on["median"]}
+        native_pairs = {
+            g: {
+                r["trial"]: metrics(r)
+                for r in views
+                if r["profile"] == profile and r["label"] == g and r["raw"].get("passed")
+            }
+            for g in ("off", "on")
+        }
+        common = sorted(set(native_pairs["off"]) & set(native_pairs["on"]))
+        effects = {
+            k: paired_effect(
+                [native_pairs["off"][i][k] for i in common],
+                [native_pairs["on"][i][k] for i in common],
+                False,
+            )
+            for k in ("firstFrameMs", "seekMs", "frameGapMs", "bufferingMs", "recoveryMs")
+        }
         outcome = "descriptive"
-        if profile.startswith("ultra"):
+        if profile.endswith("-lane"):
+            outcome = (
+                "actual single-lane fault recovery"
+                if groups["on"]["completed"] == groups["on"]["trials"]
+                and groups["on"]["trials"] > 0
+                else "recovery unverified"
+            )
+        elif profile.startswith("ultra"):
             if not paired or not all(
                 g["trials"] == g["completed"] and g["trials"] >= 3 for g in (off, on)
             ):
                 outcome = "insufficient"
-            elif paired["firstFrameMs"] > 0 or paired["frameGapMs"] > 0:
+            elif any(
+                effects[k]["evidence"] == "adverse-beyond-observed-variation"
+                for k in ("firstFrameMs", "frameGapMs")
+            ):
                 outcome = "startup or sustained playback median regression"
             elif profile == "ultra1500" and "recoveryMs" not in paired:
                 outcome = "recovery unverified"
+            elif effects["firstFrameMs"][
+                "evidence"
+            ] == "favorable-beyond-observed-variation" and effects["frameGapMs"]["evidence"] in (
+                "unchanged-at-zero",
+                "favorable-beyond-observed-variation",
+            ):
+                outcome = (
+                    "visible startup improved; no stalls observed in either group"
+                    if effects["frameGapMs"]["evidence"] == "unchanged-at-zero"
+                    else "visible startup and sustained playback improved above variation"
+                )
             else:
-                outcome = "startup and sustained playback medians preserved or improved"
+                outcome = "native improvements not established above observed variation"
         result.append(
             {
                 "profile": profile,
                 "groups": groups,
                 "medianOnMinusOff": paired,
+                "pairedEmpiricalEffects": effects,
                 "assessment": outcome,
             }
         )
@@ -963,13 +1122,26 @@ def render_report(out, summary, views, status, native_summary):
     content += [
         f"- {s['case']}: {s['observedDirection']}." for s in summary if "observedDirection" in s
     ]
+    for s in summary:
+        effects = s.get("empiricalEffects", {})
+        if effects:
+            for label, key in (
+                ("Steady speed", "steadyMiBps"),
+                ("Cumulative pauses", "gapTotalMs"),
+            ):
+                e = effects[key]
+                content.append(
+                    f"  - {label}: paired direction {e.get('pairedDirection','unknown')}, "
+                    f"benefit median {fmt(e.get('benefitMedian'))}, observed variation {fmt(e.get('observedVariationMAD'))}; "
+                    f"{e['evidence']}."
+                )
     if views:
         content += [
             "",
             "## Actual native playback",
             "",
-            "| Profile | Group | Trial | First frame ms | Seek ms | Frame gaps ≥500 ms | Buffering ms | Recovery ms | Result |",
-            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+            "| Profile | Group | Trial | Visible first frame ms (Linux) | Backend first frame ms | Seek ms | Frame gaps ≥500 ms | Buffering ms | Recovery ms | Result |",
+            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
         for v in views:
             r = v["raw"]
@@ -982,7 +1154,8 @@ def render_report(out, summary, views, status, native_summary):
                         v["profile"],
                         v["label"],
                         str(v["trial"]),
-                        fmt(c.get("firstFrameMs")),
+                        fmt(c.get("visibleFirstFrameMs")),
+                        fmt(c.get("backendFirstFrameMs", c.get("firstFrameMs"))),
                         fmt(c.get("seekRecoveryMs")),
                         (
                             fmt(sum(p.get("sampledFrameGapsOver500ms", 0) for p in w))
@@ -1046,7 +1219,14 @@ def main():
     p.add_argument(
         "--native-profile",
         action="append",
-        choices=("loss1", "ultra800-clean", "ultra800", "ultra1500-clean", "ultra1500"),
+        choices=(
+            "loss1",
+            "ultra800-clean",
+            "ultra800",
+            "ultra800-lane",
+            "ultra1500-clean",
+            "ultra1500",
+        ),
     )
     p.add_argument("--long-media-sha256", default=os.environ.get("NRE_MATRIX_LONG_MEDIA_SHA256"))
     p.add_argument("--media-sha256", default=os.environ.get("NRE_MATRIX_MEDIA_SHA256"))
@@ -1148,6 +1328,10 @@ def main():
                         HERE / "acceleration_matrix.py",
                         HERE / "matrix_inputs.py",
                         HERE / "matrix_native.py",
+                        HERE / "build_native_fixture.py",
+                        HERE / "linux_native_client.py",
+                        HERE / "sample_link.py",
+                        HERE / "sample_transfer.py",
                         HERE / "segmented.py",
                     )
                 },
@@ -1197,9 +1381,19 @@ def main():
         s["profile"]
         for s in native_summary
         if s["assessment"]
-        not in ("descriptive", "startup and sustained playback medians preserved or improved")
+        not in (
+            "descriptive",
+            "visible startup improved; no stalls observed in either group",
+            "visible startup and sustained playback improved above variation",
+            "actual single-lane fault recovery",
+        )
     ]
-    targets = [s for s in summary if s.get("assessment") and s["assessment"] != "improved"]
+    targets = [
+        s
+        for s in summary
+        if s.get("assessment")
+        and s["assessment"] not in ("improved", "throughput-improved-no-stalls-observed")
+    ]
     if not a.measurement_only and status == "measurements-complete" and (targets or native_targets):
         status = "performance-goal-not-demonstrated"
     if platform.system() != "Linux" and a.suite == "full" and status == "measurements-complete":

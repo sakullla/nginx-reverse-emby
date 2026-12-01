@@ -1,4 +1,5 @@
 import unittest
+from acceleration_matrix import paired_effect
 from acceleration_matrix import (
     cases,
     selected,
@@ -55,12 +56,38 @@ class MatrixTests(unittest.TestCase):
                     }
                 )
         s = summarize(rows, [case])[0]
-        self.assertEqual(s["assessment"], "improved")
+        self.assertEqual(s["assessment"], "insufficient")
+        self.assertEqual(s["empiricalEffects"]["gapTotalMs"]["evidence"], "unchanged-at-zero")
         self.assertTrue(s["zeroStallsInBoth"])
         self.assertTrue(s["overlappingObservedRanges"]["steadyMiBps"])
         self.assertEqual(s["groups"]["base"]["completed"], 2)
         rows[-1]["passed"] = False
         self.assertEqual(summarize(rows, [case])[0]["assessment"], "insufficient")
+
+    def test_empirical_direction_is_distinct_from_gain(self):
+        within = paired_effect([1.0, 2.0, 3.0], [1.01, 2.02, 3.01], True)
+        self.assertEqual(within["pairedDirection"], "favorable")
+        self.assertEqual(within["evidence"], "within-observed-variation")
+        strong = paired_effect([100, 103, 94], [110, 112, 92], True)
+        self.assertEqual(strong["evidence"], "favorable-beyond-observed-variation")
+        self.assertLess(strong["pairedBenefits"][-1], 0)
+        self.assertEqual(
+            paired_effect([0, 0, 0], [0, 0, 0], False)["evidence"], "unchanged-at-zero"
+        )
+
+    def test_clear_speed_gain_with_stall_free_controls_is_not_a_stall_reduction(self):
+        case = cases()[0][0]
+        rows = []
+        for i in range(3):
+            for label in ("base", "off", "on"):
+                m = dict.fromkeys(READ_METRICS, 0)
+                m["steadyMiBps"] = (8 if label == "on" else 1) + i / 10
+                rows.append(
+                    {"case": case.name, "label": label, "trial": i, "client": m, "passed": True}
+                )
+        result = summarize(rows, [case])[0]
+        self.assertEqual(result["assessment"], "throughput-improved-no-stalls-observed")
+        self.assertEqual(result["empiricalEffects"]["gapTotalMs"]["evidence"], "unchanged-at-zero")
 
 
 if __name__ == "__main__":
