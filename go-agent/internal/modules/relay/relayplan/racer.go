@@ -72,6 +72,9 @@ func (r Racer) Race(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("relay paths exceed maximum %d", r.MaxPaths)
 	}
 	paths = r.filterBackedOffPaths(req, paths)
+	if len(paths) == 1 {
+		return r.dialOnlyPath(ctx, req, paths[0])
+	}
 	concurrency := r.Concurrency
 	if concurrency <= 0 || concurrency > len(paths) {
 		concurrency = len(paths)
@@ -92,22 +95,7 @@ func (r Racer) Race(ctx context.Context, req Request) (Result, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			startedAt := time.Now()
-			conn, dialResult, err := r.Dialer.DialPath(raceCtx, req, path)
-			attempt := Attempt{Path: path, Latency: time.Since(startedAt)}
-			if err != nil {
-				attempt.Error = err.Error()
-				attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && raceCtx.Err() != nil
-				results <- raceAttemptResult{attempt: attempt}
-				return
-			}
-			if conn == nil {
-				attempt.Error = "relay path dialer returned nil connection"
-				results <- raceAttemptResult{attempt: attempt}
-				return
-			}
-			attempt.Success = true
-			results <- raceAttemptResult{attempt: attempt, conn: conn, dialResult: dialResult}
+			results <- r.dialPath(raceCtx, req, path)
 		}()
 	}
 
@@ -153,6 +141,50 @@ func (r Racer) Race(ctx context.Context, req Request) (Result, error) {
 	return Result{Attempts: attempts}, fmt.Errorf("%w: %s", ErrNoRelayPathSucceeded, strings.Join(failures, "; "))
 }
 
+func (r Racer) dialPath(ctx context.Context, req Request, path Path) raceAttemptResult {
+	start := time.Now()
+	conn, dialResult, err := r.Dialer.DialPath(ctx, req, path)
+	attempt := Attempt{Path: path, Latency: time.Since(start)}
+	switch {
+	case err != nil:
+		if conn != nil {
+			_ = conn.Close()
+			conn = nil
+		}
+		attempt.Error = err.Error()
+		attempt.Canceled = errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil
+	case conn == nil:
+		attempt.Error = "relay path dialer returned nil connection"
+	default:
+		attempt.Success = true
+	}
+	return raceAttemptResult{attempt: attempt, conn: conn, dialResult: dialResult}
+}
+
+func (r Racer) dialOnlyPath(ctx context.Context, req Request, path Path) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	dialCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := r.dialPath(dialCtx, req, path)
+	r.observeAttempt(req, result.attempt)
+	if err := ctx.Err(); err != nil {
+		if result.conn != nil {
+			_ = result.conn.Close()
+		}
+		return Result{}, err
+	}
+	attempts := []Attempt{result.attempt}
+	if result.attempt.Success {
+		return Result{Conn: result.conn, Selected: path, DialResult: result.dialResult, Attempts: attempts}, nil
+	}
+	if result.attempt.Canceled || result.attempt.Error == "" {
+		return Result{Attempts: attempts}, ErrNoRelayPathSucceeded
+	}
+	return Result{Attempts: attempts}, fmt.Errorf("%w: %s", ErrNoRelayPathSucceeded, result.attempt.Error)
+}
+
 func (r Racer) drainRaceResults(req Request, results <-chan raceAttemptResult) {
 	for result := range results {
 		if result.conn != nil {
@@ -177,7 +209,7 @@ func (r Racer) observeAttempt(req Request, attempt Attempt) {
 }
 
 func (r Racer) orderPaths(req Request) []Path {
-	paths := append([]Path(nil), req.Paths...)
+	paths := req.Paths
 	if r.Cache == nil || len(paths) <= 1 {
 		return paths
 	}

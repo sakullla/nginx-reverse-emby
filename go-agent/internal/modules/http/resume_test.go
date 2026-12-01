@@ -279,19 +279,17 @@ func resumableTestRouteEntry(t *testing.T, backendRawURL string) *routeEntry {
 	t.Helper()
 
 	backendURL := mustParseBackendURL(t, backendRawURL)
+	rule := model.HTTPRule{
+		FrontendURL:   "http://edge.example.test",
+		LoadBalancing: model.LoadBalancing{Strategy: "round_robin"},
+	}
+	const scope = "edge.example.test"
 	return &routeEntry{
-		rule: model.HTTPRule{
-			FrontendURL: "http://edge.example.test",
-			LoadBalancing: model.LoadBalancing{
-				Strategy: "round_robin",
-			},
-		},
-		backends: []httpBackend{
-			{target: backendURL, backendHost: backendURL.Host},
-		},
+		rule:           rule,
+		backends:       newBackendSelection([]httpBackend{{target: backendURL, backendHost: backendURL.Host}}, rule, scope),
 		backendCache:   model.NewCache(model.BackendCacheConfig{}),
 		transport:      NewSharedTransport(),
-		selectionScope: "edge.example.test",
+		selectionScope: scope,
 	}
 }
 

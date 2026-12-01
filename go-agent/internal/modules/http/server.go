@@ -51,7 +51,7 @@ type Providers struct {
 
 type routeEntry struct {
 	rule                       model.HTTPRule
-	backends                   []httpBackend
+	backends                   backendSelection
 	backendCache               *model.Cache
 	transport                  *http.Transport
 	directInteractiveTransport *http.Transport
@@ -249,9 +249,10 @@ func newServerWithResilience(
 		}
 
 		frontendBaseURL := FrontendOriginFromRule(rule)
+		scope := strings.ToLower(strings.TrimSpace(rule.FrontendURL))
 		s.routes[hostKey] = append(s.routes[hostKey], &routeEntry{
 			rule:                       rule,
-			backends:                   targets,
+			backends:                   newBackendSelection(targets, rule, scope),
 			backendCache:               backendCache,
 			transport:                  transport,
 			directInteractiveTransport: entryDirectInteractiveTransport,
@@ -260,7 +261,7 @@ func newServerWithResilience(
 			relayBulkTransport:         relayBulkTransport,
 			resilience:                 resilience,
 			modifyResp:                 makeModifyResponse(frontendBaseURL, rule.ProxyRedirect, targets[0].backendHost, normalizeURLPath(targets[0].target.Path), nil),
-			selectionScope:             strings.ToLower(strings.TrimSpace(rule.FrontendURL)),
+			selectionScope:             scope,
 			frontendPath:               FrontendPathFromRule(rule),
 			providerSessions:           providers.providerSessions,
 			providerGeneration:         providers.providerGeneration,

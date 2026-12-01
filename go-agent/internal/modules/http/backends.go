@@ -130,91 +130,105 @@ type httpCandidate struct {
 	probeBackoff          bool
 }
 
+// A selection plan is immutable after the route generation is published.
+// The candidate's URL is cloned when constructing each outbound request.
+type backendSelection struct {
+	order []model.Candidate
+	byID  map[string][]configuredHTTPBackend
+}
+
+type configuredHTTPBackend struct {
+	candidate       httpCandidate
+	endpoint        model.Endpoint
+	relayBackoffKey string
+}
+
+func newBackendSelection(targets []httpBackend, rule model.HTTPRule, scope string) backendSelection {
+	plan := backendSelection{
+		order: make([]model.Candidate, 0, len(targets)),
+		byID:  make(map[string][]configuredHTTPBackend, len(targets)),
+	}
+	for _, target := range targets {
+		id := target.providerKey
+		backend := configuredHTTPBackend{candidate: httpCandidate{
+			target: target.target, backendHost: target.backendHost,
+			provider: target.provider, providerKey: target.providerKey,
+			backendObservationKey: target.providerKey,
+		}}
+		if target.provider == nil {
+			id = model.StableBackendID(target.target.String())
+			backend.candidate.backendObservationKey = model.BackendObservationKey(scope, id)
+			if ruleUsesRelay(rule) {
+				// The final hop resolves the configured hostname.
+				backend.candidate.dialAddress = httpBackendDialAddress(target.target)
+				backend.relayBackoffKey = model.RelayBackoffKeyForLayers(nil, rule.RelayLayers, backend.candidate.dialAddress)
+			} else {
+				backend.endpoint = model.Endpoint{Host: target.target.Hostname(), Port: portWithDefault(target.target)}
+			}
+		}
+		plan.order = append(plan.order, model.Candidate{Address: id})
+		plan.byID[id] = append(plan.byID[id], backend)
+	}
+	return plan
+}
+
 func (e *routeEntry) candidates(ctx context.Context) ([]httpCandidate, error) {
 	if e.backendCache == nil {
 		return nil, fmt.Errorf("backend cache is required")
 	}
 
-	placeholders := make([]model.Candidate, 0, len(e.backends))
-	indexesByID := make(map[string][]int, len(e.backends))
-	for i := range e.backends {
-		backendID := e.backends[i].providerKey
-		if backendID == "" {
-			backendID = model.StableBackendID(e.backends[i].target.String())
-		}
-		placeholders = append(placeholders, model.Candidate{Address: backendID})
-		indexesByID[backendID] = append(indexesByID[backendID], i)
+	order := e.backends.order
+	if len(order) > 1 {
+		order = e.backendCache.Order(e.selectionScope, e.rule.LoadBalancing.Strategy, order)
 	}
-
-	strategy := e.rule.LoadBalancing.Strategy
-	orderedBackends := e.backendCache.Order(e.selectionScope, strategy, placeholders)
-	out := make([]httpCandidate, 0, len(e.backends))
-	backedOff := make([]httpCandidate, 0, len(e.backends))
-	for _, ordered := range orderedBackends {
-		indexes := indexesByID[ordered.Address]
-		if len(indexes) == 0 {
-			continue
-		}
-		backendIndex := indexes[0]
-		indexesByID[ordered.Address] = indexes[1:]
-		backend := e.backends[backendIndex]
-		if backend.provider != nil {
-			out = append(out, httpCandidate{target: cloneURL(backend.target), backendHost: backend.backendHost,
-				backendObservationKey: backend.providerKey, provider: backend.provider, providerKey: backend.providerKey})
-			continue
-		}
-		backendObservationKey := model.BackendObservationKey(e.selectionScope, model.StableBackendID(backend.target.String()))
-		if ruleUsesRelay(e.rule) {
-			// Preserve the configured host for relay chains so the final hop resolves DNS.
-			dialAddress := httpBackendDialAddress(backend.target)
-			resolvedCandidate := httpCandidate{
-				target:                cloneURL(backend.target),
-				dialAddress:           dialAddress,
-				backendHost:           backend.backendHost,
-				backendObservationKey: backendObservationKey,
+	out := make([]httpCandidate, 0, len(order))
+	var probe httpCandidate
+	add := func(candidate httpCandidate, backoffKey string) {
+		if e.backendCache.IsInBackoff(backoffKey) {
+			if probe.target == nil {
+				probe = candidate
 			}
-			if e.backendCache.IsInBackoff(model.RelayBackoffKeyForLayers(nil, e.rule.RelayLayers, dialAddress)) {
-				backedOff = append(backedOff, resolvedCandidate)
-				continue
-			}
-			out = append(out, resolvedCandidate)
-			continue
+			return
 		}
-		endpoint := model.Endpoint{
-			Host: backend.target.Hostname(),
-			Port: portWithDefault(backend.target),
+		out = append(out, candidate)
+	}
+	// Colliding stable IDs (e.g. case-sensitive URL paths) retain their
+	// configured relative order, even when round-robin rotates the IDs.
+	used := map[string]int{}
+	for _, id := range order {
+		group := e.backends.byID[id.Address]
+		backend := &group[0]
+		if len(group) > 1 {
+			backend = &group[used[id.Address]]
+			used[id.Address]++
 		}
-		resolved, err := e.backendCache.Resolve(ctx, endpoint)
-		if err != nil {
-			if ctx != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-					return nil, ctxErr
+		switch {
+		case backend.candidate.provider != nil:
+			out = append(out, backend.candidate)
+		case backend.relayBackoffKey != "":
+			add(backend.candidate, backend.relayBackoffKey)
+		default:
+			resolved, err := e.backendCache.Resolve(ctx, backend.endpoint)
+			if err != nil {
+				if ctx != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+					return nil, ctx.Err()
 				}
-			}
-			continue
-		}
-		resolved = e.backendCache.PreferResolvedCandidates(resolved)
-		for _, candidate := range resolved {
-			resolvedCandidate := httpCandidate{
-				target:                cloneURL(backend.target),
-				dialAddress:           candidate.Address,
-				backendHost:           backend.backendHost,
-				backendObservationKey: backendObservationKey,
-			}
-			if e.backendCache.IsInBackoff(candidate.Address) {
-				backedOff = append(backedOff, resolvedCandidate)
 				continue
 			}
-			out = append(out, resolvedCandidate)
+			if len(resolved) > 1 {
+				resolved = e.backendCache.PreferResolvedCandidates(resolved)
+			}
+			for _, endpoint := range resolved {
+				candidate := backend.candidate
+				candidate.dialAddress = endpoint.Address
+				add(candidate, endpoint.Address)
+			}
 		}
 	}
-	if len(out) == 0 && len(backedOff) > 0 {
-		// Backoff ranks unhealthy candidates but must not turn a transient or
-		// stale observation into a hard outage. Probe the best-ranked candidate;
-		// success clears its backoff immediately, while failure reapplies it.
-		probe := backedOff[0]
+	if len(out) == 0 && probe.target != nil {
+		// Probe the best-ranked backed-off candidate if no healthy one remains.
 		probe.probeBackoff = true
-		return []httpCandidate{probe}, nil
+		out = append(out, probe)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no healthy backend candidates for %s", e.rule.FrontendURL)
