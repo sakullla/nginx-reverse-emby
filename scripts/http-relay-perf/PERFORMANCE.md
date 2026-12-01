@@ -77,3 +77,5 @@ Windows 首轮 fast 检查曾出现心跳等待和监听端口释放失败，两
 具体运行参数与清理命令见 [README.md](README.md)。基线镜像使用上述 Git OID，加上相同的 integration fixture；候选镜像 `nre-http-l4-candidate:local` 的镜像 ID 为 `sha256:5475cbb327579aeff62830ab3df49089eef1b455e1bf6162704e03962bf961af`，基线为 `sha256:bd029cfb731fd190527c8c9de952fc4a8bbf938e69bbbbb389770ec852ed591c`。镜像是本地验证产物，不是发布镜像。
 
 单核对照使用 `docker compose config --format json` 导出同一配置，仅向各 service 的 environment 加入 `GOMAXPROCS=1`；以 `run.ps1 -ComposeFile <json> -SkipBuild -ModuleFixture -AgentImage <image>` 启动，所有延迟设为 0、`HARNESS_BENCHMARKS=http_direct_c1`、C1 duration 为 20 秒。
+
+长程线路的单流试验见[分段弱网夹具](SEGMENTED.md)、[固化基线实测](SEGMENTED_PERFORMANCE.md)和[两仓完整验收矩阵](MATRIX.md)。
