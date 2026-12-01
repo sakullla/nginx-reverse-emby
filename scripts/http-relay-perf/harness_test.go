@@ -90,3 +90,27 @@ func snapshotHasRelayListener(snap snapshot, id int) bool {
 	}
 	return false
 }
+
+func TestSampleSnapshotConfiguresOnlySelectedSegments(t *testing.T) {
+	cfg := loadConfig()
+	t.Setenv("HARNESS_CLIENT_ACCELERATION", "1")
+	t.Setenv("HARNESS_ACCELERATED_HOP", "second")
+	t.Setenv("HARNESS_RELAY_PKI", "1")
+	snaps := buildSnapshots(cfg, "cert", "key", "pin")
+	if err := configureSampleSnapshots(snaps); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range snaps["agent-a"].Rules {
+		if !rule.RillightAcceleration {
+			t.Fatalf("rule %d disabled", rule.ID)
+		}
+	}
+	for agent, snap := range snaps {
+		for _, l := range snap.RelayListeners {
+			if l.RelayAcceleration != (l.ID == 2) || l.TLSMode != "pki_mtls" ||
+				l.PKIIdentityID == "" || l.CertificateID != nil || len(l.PinSet) != 0 || l.AllowSelfSigned {
+				t.Fatalf("%s listener %+v", agent, l)
+			}
+		}
+	}
+}
