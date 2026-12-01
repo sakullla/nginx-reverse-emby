@@ -105,6 +105,7 @@ type tlsTCPLogicalStream struct {
 	readErr           error
 	readErrSet        bool
 	writeClosed       bool
+	resetStream       bool
 	readDeadline      time.Time
 	writeDeadline     time.Time
 
@@ -870,6 +871,9 @@ func (t *tlsTCPTunnel) readLoop() {
 	for {
 		frame, err := readMuxFrame(t.reader)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
 			t.failAllStreams(err)
 			_ = t.close()
 			return
@@ -895,11 +899,9 @@ func (t *tlsTCPTunnel) readLoop() {
 		case muxFrameTypeFin:
 			frame.releasePayload()
 			stream.setReadError(io.EOF)
-			t.removeStream(frame.StreamID)
 		case muxFrameTypeRst:
 			frame.releasePayload()
-			stream.setReadError(io.ErrClosedPipe)
-			t.removeStream(frame.StreamID)
+			stream.reset(false)
 		default:
 			frame.releasePayload()
 		}
@@ -1044,7 +1046,8 @@ func (s *tlsTCPLogicalStream) Read(p []byte) (int, error) {
 				if !timer.Stop() {
 					<-timer.C
 				}
-				return 0, io.EOF
+				s.setReadError(io.ErrUnexpectedEOF)
+				continue
 			case <-timer.C:
 				return 0, deadlineExceededError{}
 			}
@@ -1054,7 +1057,8 @@ func (s *tlsTCPLogicalStream) Read(p []byte) (int, error) {
 		select {
 		case <-s.readCh:
 		case <-s.tunnel.closed:
-			return 0, io.EOF
+			s.setReadError(io.ErrUnexpectedEOF)
+			continue
 		}
 	}
 }
@@ -1239,7 +1243,8 @@ func (s *tlsTCPLogicalStream) WriteTo(w io.Writer) (int64, error) {
 		select {
 		case <-s.readCh:
 		case <-s.tunnel.closed:
-			return total, io.EOF
+			s.setReadError(io.ErrUnexpectedEOF)
+			continue
 		}
 	}
 }
@@ -1255,6 +1260,25 @@ func (s *tlsTCPLogicalStream) prependReadChunk(chunk tlsTCPReadChunk) {
 	s.readBufferedBytes += len(chunk.payload)
 	s.readMu.Unlock()
 	s.notifyReadable()
+}
+
+// A reset terminates both directions. It can follow a directional FIN.
+func (s *tlsTCPLogicalStream) reset(notifyPeer bool) {
+	s.readMu.Lock()
+	if s.resetStream {
+		s.readMu.Unlock()
+		return
+	}
+	s.resetStream = true
+	s.writeClosed = true
+	s.readMu.Unlock()
+	s.setReadError(io.ErrClosedPipe)
+	s.tunnel.removeStream(s.streamID)
+	if notifyPeer {
+		if err := s.tunnel.writeFrame(context.Background(), muxFrame{Type: muxFrameTypeRst, StreamID: s.streamID}); err != nil {
+			_ = s.tunnel.close()
+		}
+	}
 }
 
 func (s *tlsTCPLogicalStream) Close() error {

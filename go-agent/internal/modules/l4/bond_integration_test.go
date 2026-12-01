@@ -4,16 +4,20 @@ package l4
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	nrehttp "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/http"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
@@ -93,4 +97,184 @@ func TestIntegrationBondHTTPAndL4SingleBusinessConnection(t *testing.T) {
 			t.Fatalf("L4 got %d bytes, accepts=%d, lanes=%d, err=%v", len(got), accepts.Load(), nLanes.Load()-before, err)
 		}
 	})
+}
+
+// A physical TCP forwarder lets the test reset every lane of one selected
+// segment without touching the media origin or either relay process.
+func bondFaultSegment(t *testing.T, target string) (int, func() int) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var sockets []net.Conn
+	acceptDone := make(chan struct{})
+	var workers sync.WaitGroup
+	go func() {
+		defer close(acceptDone)
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			upstream, err := net.DialTimeout("tcp4", target, time.Second)
+			if err != nil {
+				_ = client.Close()
+				continue
+			}
+			mu.Lock()
+			sockets = append(sockets, client, upstream)
+			mu.Unlock()
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				defer upstream.Close()
+				defer client.Close()
+				done := make(chan struct{})
+				go func() { _, _ = io.Copy(upstream, client); _ = upstream.(*net.TCPConn).CloseWrite(); close(done) }()
+				_, _ = io.Copy(client, upstream)
+				_ = client.(*net.TCPConn).CloseWrite()
+				<-done
+			}()
+		}
+	}()
+	cut := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range sockets {
+			_ = c.(*net.TCPConn).SetLinger(0)
+			_ = c.Close()
+		}
+		return len(sockets) / 2
+	}
+	t.Cleanup(func() { _ = ln.Close(); <-acceptDone; cut(); workers.Wait() })
+	return ln.Addr().(*net.TCPAddr).Port, cut
+}
+
+func TestIntegrationGenerationBondFailureAndHalfClose(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		segments     []bool
+		cut, clean   bool
+		ordinaryQUIC bool
+	}{
+		{"source-reset-direct-bond", []bool{true}, false, false, false},
+		{"source-reset-bond-to-mux", []bool{true, false}, false, false, false},
+		{"source-reset-mux-to-bond", []bool{false, true}, false, false, false},
+		{"all-bond-lanes-lost-behind-mux", []bool{false, true}, true, false, false},
+		{"ordinary-tunnel-lost-behind-bond", []bool{true, false}, true, false, false},
+		{"client-half-close-mixed", []bool{false, true}, false, true, false},
+		{"source-reset-over-ordinary-quic", []bool{false, true}, false, false, true},
+		{"source-reset-from-ordinary-quic", []bool{true, false}, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Exercise peers offering MPTCP as well as ordinary TCP. In
+			// particular, Linux must not turn a last-subflow RST into EOF.
+			var originListen net.ListenConfig
+			originListen.SetMultipathTCP(true)
+			origin, err := originListen.Listen(t.Context(), "tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer origin.Close()
+			release := make(chan struct{})
+			var once sync.Once
+			resume := func() { once.Do(func() { close(release) }) }
+			defer resume()
+			go func() {
+				c, err := origin.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				if tc.clean {
+					b, err := io.ReadAll(c)
+					if err == nil && string(b) == "request" {
+						_, _ = c.Write([]byte("after FIN"))
+					}
+					return
+				}
+				_, _ = c.Write([]byte("first"))
+				<-release
+				_ = c.(*net.TCPConn).SetLinger(0)
+			}()
+			cert := mustIssueL4RelayCertificate(t, "bond.test")
+			p := &relayAdmissionMaterial{certificate: cert}
+			var listeners []model.RelayListener
+			var layers [][]int
+			var cut func() int
+			for i, enabled := range tc.segments {
+				id := 55 + i
+				port := pickFreeTCPPort(t)
+				mode := relay.ListenerTransportModeTLSTCP
+				if tc.ordinaryQUIC && !enabled {
+					mode = relay.ListenerTransportModeQUIC
+					port = pickFreeUDPPort(t)
+				}
+				l := model.RelayListener{ID: id, AgentID: "edge", Name: "relay", ListenHost: "127.0.0.1", ListenPort: port, PublicHost: "127.0.0.1", PublicPort: port, Enabled: true, CertificateID: &id, TLSMode: "pin_only", PinSet: []model.RelayPin{{Type: "sha256", Value: mustL4RelaySPKIPin(t, cert)}}, TransportMode: mode, RelayAcceleration: enabled}
+				if tc.cut && i == len(tc.segments)-1 {
+					l.PublicPort, cut = bondFaultSegment(t, fmt.Sprintf("127.0.0.1:%d", port))
+				}
+				listeners = append(listeners, l)
+				layers = append(layers, []int{id})
+			}
+			server, err := relay.Start(t.Context(), listeners, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			frontPort := pickFreeTCPPort(t)
+			rule := l4GenerationSnapshot(1, "tcp", frontPort, origin.Addr().(*net.TCPAddr).Port).L4Rules[0]
+			rule.RelayLayers = layers
+			manager := newL4IngressManager()
+			front, err := newServerWithOptions(t.Context(), []model.L4Rule{rule}, listeners, p, serverOptions{generationID: "active", ingress: manager})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer front.Close()
+			lease := front.ingressLeases[0]
+			lease.binding.stream.SetSelector(func() *ingress.StreamEndpoint { return lease.stream })
+			dialer := net.Dialer{Timeout: time.Second}
+			dialer.SetMultipathTCP(true)
+			c, err := dialer.DialContext(t.Context(), "tcp4", fmt.Sprintf("127.0.0.1:%d", frontPort))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+			if _, err := c.Write([]byte("request")); err != nil {
+				t.Fatal(err)
+			}
+			if tc.clean {
+				if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				tail, err := io.ReadAll(c)
+				if err != nil || string(tail) != "after FIN" {
+					t.Fatalf("half-close response %q, %v", tail, err)
+				}
+				return
+			}
+			var prefix [5]byte
+			if _, err := io.ReadFull(c, prefix[:]); err != nil || string(prefix[:]) != "first" {
+				t.Fatalf("prefix %q, %v", prefix, err)
+			}
+			if cut != nil {
+				want := 1
+				if tc.segments[len(tc.segments)-1] {
+					want = 2
+				}
+				if n := cut(); n != want {
+					t.Fatalf("cut %d connections, want %d", n, want)
+				}
+			} else {
+				resume()
+			}
+			tail, err := io.ReadAll(c)
+			if err == nil || errors.Is(err, os.ErrDeadlineExceeded) || len(tail) != 0 {
+				t.Fatalf("expected immediate abnormal termination after prefix; got %q, %v", tail, err)
+			}
+		})
+	}
 }

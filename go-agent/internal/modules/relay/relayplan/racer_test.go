@@ -114,3 +114,39 @@ func TestAcceleratedPathsCommitOnlyOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestCanceledSingleOpenRetainsCommittedOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		cancelOuter, returnConn bool
+		cause                   error
+	}{
+		{"inner cancellation", false, false, context.Canceled},
+		{"inner deadline", false, false, context.DeadlineExceeded},
+		{"outer cancellation", true, false, context.Canceled},
+		{"late connected socket", true, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			count := 0
+			r := Racer{Dialer: pathDialFunc(func(context.Context, Request, Path) (net.Conn, relay.DialResult, error) {
+				count++
+				if tc.cancelOuter {
+					cancel()
+				}
+				if tc.returnConn {
+					conn, peer := net.Pipe()
+					t.Cleanup(func() { peer.Close() })
+					return conn, relay.DialResult{}, nil
+				}
+				return nil, relay.DialResult{}, errors.Join(relay.ErrOpenCommitted, tc.cause)
+			})}
+			paths := []Path{{Key: "a", Hops: []relay.Hop{{Listener: relay.Listener{RelayAcceleration: true}}}}, {Key: "b"}}
+			_, err := r.Race(ctx, Request{Network: "tcp", Paths: paths})
+			if count != 1 || !errors.Is(err, relay.ErrOpenCommitted) || (tc.cancelOuter && !errors.Is(err, context.Canceled)) {
+				t.Fatalf("%d attempts, error %v", count, err)
+			}
+		})
+	}
+}

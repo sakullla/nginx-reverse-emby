@@ -43,33 +43,35 @@ func newProcessStreamListener(listener net.Listener, active bool) *processStream
 }
 
 func (l *processStreamListener) Accept() (net.Conn, error) {
-	if l == nil || l.listener == nil {
-		return nil, net.ErrClosed
-	}
 	l.mu.Lock()
-	for !l.active && !l.closed {
-		l.cond.Wait()
-	}
-	if l.closed {
+	defer l.mu.Unlock()
+	for {
+		for !l.active && !l.closed {
+			l.cond.Wait()
+		}
+		if l.closed {
+			return nil, net.ErrClosed
+		}
+		physical := l.listener
+		l.accepting = true
 		l.mu.Unlock()
-		return nil, net.ErrClosed
+		c, err := physical.Accept()
+		l.mu.Lock()
+		l.accepting = false
+		l.cond.Broadcast()
+		if physical == l.listener {
+			return c, err
+		}
+		// The old backlog is no longer eligible for the new socket mode.
+		if c != nil {
+			_ = c.Close()
+		}
 	}
-	l.accepting = true
-	l.mu.Unlock()
-
-	conn, err := l.listener.Accept()
-
-	l.mu.Lock()
-	l.accepting = false
-	l.cond.Broadcast()
-	l.mu.Unlock()
-	return conn, err
 }
 
 func (l *processStreamListener) Addr() net.Addr {
-	if l == nil || l.listener == nil {
-		return nil
-	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.listener.Addr()
 }
 
@@ -91,7 +93,7 @@ func (l *processStreamListener) Close() error {
 }
 
 func (l *processStreamListener) pause() error {
-	if l == nil || l.listener == nil {
+	if l == nil {
 		return net.ErrClosed
 	}
 	l.mu.Lock()
@@ -124,7 +126,7 @@ func (l *processStreamListener) pause() error {
 }
 
 func (l *processStreamListener) resume() error {
-	if l == nil || l.listener == nil {
+	if l == nil {
 		return net.ErrClosed
 	}
 	l.mu.Lock()
@@ -143,9 +145,8 @@ func (l *processStreamListener) resume() error {
 }
 
 func (l *processStreamListener) physical() net.Listener {
-	if l == nil {
-		return nil
-	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.listener
 }
 
@@ -382,7 +383,7 @@ func (r *ProcessStreamRegistry) Export() (*hotrestart.StreamBundle, error) {
 		}
 		listeners[id] = physical.physical()
 	}
-	r.mu.Unlock()
+	defer r.mu.Unlock()
 	return hotrestart.ExportStreamListeners(listeners)
 }
 

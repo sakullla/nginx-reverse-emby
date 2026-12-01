@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +119,15 @@ func (s *finalHopSelector) dialFinalHopTCP(ctx context.Context, address string, 
 			return nil, rejectUnresolvedEgressProfile(options)
 		}
 		return s.finalHopDialer.DialTCP(ctx, address, options.EgressProfileID)
+	}
+	if options.SingleOpen && runtime.GOOS == "linux" {
+		// A Linux MPTCP meta-socket can report EOF on the final subflow
+		// reset. This leg is an ordinary single target TCP connection.
+		var dialer net.Dialer
+		dialer.SetMultipathTCP(false)
+		ctx, cancel := context.WithTimeout(ctx, getRelayDialTimeout())
+		defer cancel()
+		return dialer.DialContext(ctx, "tcp", address)
 	}
 	return dialTCP(ctx, address)
 }

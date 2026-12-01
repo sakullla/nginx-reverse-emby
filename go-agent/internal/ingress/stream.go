@@ -137,6 +137,29 @@ func (c *pendingStreamConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+// Preserve the socket's directional close and abort semantics through the
+// generation wrapper, including while dispatch acknowledgement is deferred.
+func (c *pendingStreamConn) CloseWrite() error {
+	if closer, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return closer.CloseWrite()
+	}
+	return c.Close()
+}
+
+func (c *pendingStreamConn) CloseRead() error {
+	if closer, ok := c.Conn.(interface{ CloseRead() error }); ok {
+		return closer.CloseRead()
+	}
+	return nil
+}
+
+func (c *pendingStreamConn) SetLinger(seconds int) error {
+	if socket, ok := c.Conn.(interface{ SetLinger(int) error }); ok {
+		return socket.SetLinger(seconds)
+	}
+	return errors.ErrUnsupported
+}
+
 func (c *pendingStreamConn) Close() error {
 	if c == nil {
 		return nil
@@ -264,6 +287,39 @@ func (b *StreamBroker) Activate(endpoint *StreamEndpoint) (*StreamEndpoint, erro
 		previous.listener.Deactivate()
 	}
 	return previous, nil
+}
+
+// TCPListenerChange holds a same-address replacement until generation
+// publication. Accepted connections and virtual endpoints stay on the broker.
+type TCPListenerChange struct {
+	broker    *StreamBroker
+	old, next net.Listener
+	restore   func(net.Listener)
+	once      sync.Once
+}
+
+func (c *TCPListenerChange) Publish() {
+	c.once.Do(func() {
+		if r := c.broker.processRegistry; r != nil {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+		}
+		gate := c.broker.listener.(*processStreamListener)
+		gate.mu.Lock()
+		if gate.closed || gate.listener != c.old {
+			gate.mu.Unlock()
+			_ = c.next.Close()
+			return
+		}
+		gate.listener = c.next
+		gate.mu.Unlock()
+		_ = c.old.Close() // wake the accept currently using the retired fd
+		c.restore(c.next)
+	})
+}
+
+func (c *TCPListenerChange) Abort() {
+	c.once.Do(func() { _ = c.next.Close(); c.restore(c.old) })
 }
 
 func (b *StreamBroker) Active() *StreamEndpoint {

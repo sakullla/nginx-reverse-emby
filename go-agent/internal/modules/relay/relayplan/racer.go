@@ -196,13 +196,23 @@ func (r Racer) dialOnlyPath(ctx context.Context, req Request, path Path) (Result
 	defer cancel()
 	result := r.dialPath(dialCtx, req, path)
 	r.observeAttempt(req, result.attempt)
-	if err := ctx.Err(); err != nil {
+	attempts := []Attempt{result.attempt}
+	if callerErr := ctx.Err(); callerErr != nil {
+		err := callerErr
 		if result.conn != nil {
 			_ = result.conn.Close()
+			if len(req.Options) > 0 && req.Options[0].SingleOpen {
+				err = errors.Join(err, relay.ErrOpenCommitted)
+			}
 		}
-		return Result{}, err
+		if errors.Is(result.err, relay.ErrOpenCommitted) {
+			err = errors.Join(err, result.err)
+		}
+		return Result{Attempts: attempts}, err
 	}
-	attempts := []Attempt{result.attempt}
+	if errors.Is(result.err, relay.ErrOpenCommitted) {
+		return Result{Attempts: attempts}, fmt.Errorf("%w: %w", ErrNoRelayPathSucceeded, result.err)
+	}
 	if result.attempt.Success {
 		return Result{Conn: result.conn, Selected: path, DialResult: result.dialResult, Attempts: attempts}, nil
 	}

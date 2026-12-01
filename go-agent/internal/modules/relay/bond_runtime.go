@@ -297,7 +297,7 @@ func (s *Server) serveBondCommit(c *bond.Conn, listener Listener) {
 	s.trackConn(up)
 	defer s.untrackConn(up)
 	defer up.Close()
-	stop := context.AfterFunc(ctx, func() { abortBondTarget(up) })
+	stop := context.AfterFunc(ctx, func() { AbortTCP(up) })
 	defer stop()
 	if err := withWriteDeadline(up, getRelayFrameTimeout(), func() error { return writeAll(up, req.InitialData) }); err != nil {
 		return
@@ -326,7 +326,7 @@ func (s *Server) serveBondCommit(c *bond.Conn, listener Listener) {
 			// An incomplete bonded stream must never be translated into a
 			// successful FIN on the opposite leg.
 			_ = c.Close()
-			abortBondTarget(up)
+			AbortTCP(up)
 			return false
 		}
 		return true
@@ -348,13 +348,6 @@ func (s *Server) serveBondCommit(c *bond.Conn, listener Listener) {
 		case <-timer.C:
 		}
 	}
-}
-
-func abortBondTarget(c net.Conn) {
-	if tcp, ok := c.(*net.TCPConn); ok {
-		_ = tcp.SetLinger(0)
-	}
-	_ = c.Close()
 }
 
 type ownedBondQUICStream struct{ *quicStreamConn }

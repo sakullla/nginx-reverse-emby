@@ -110,7 +110,7 @@ func bondTestListener(t *testing.T, id int, mode string, enabled bool) (Listener
 }
 
 // Echo the request, then append a byte only after the client's half-close.
-func bondCountedTarget(t *testing.T) (string, *atomic.Int32) {
+func bondCountedTarget(t *testing.T) (string, *atomic.Int32, <-chan struct{}) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -118,13 +118,16 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32) {
 	}
 	t.Cleanup(func() { ln.Close() })
 	count := new(atomic.Int32)
+	first := make(chan struct{})
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			count.Add(1)
+			if count.Add(1) == 1 {
+				close(first)
+			}
 			go func() {
 				defer c.Close()
 				if _, err := io.Copy(c, c); err == nil {
@@ -133,7 +136,7 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32) {
 			}()
 		}
 	}()
-	return ln.Addr().String(), count
+	return ln.Addr().String(), count, first
 }
 
 func TestBondProductionTransport(t *testing.T) {
@@ -149,7 +152,7 @@ func TestBondProductionTransport(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { s.Close() })
-			target, accepts := bondCountedTarget(t)
+			target, accepts, _ := bondCountedTarget(t)
 			prefix := []byte("initial bytes")
 			conn, _, err := DialWithResult(t.Context(), "tcp", target, []Hop{hop}, p, DialOptions{InitialPayload: prefix})
 			if err != nil {
@@ -235,7 +238,7 @@ func TestBondMixedChainAndOldPeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			target, count := bondCountedTarget(t)
+			target, count, _ := bondCountedTarget(t)
 			c, err := Dial(t.Context(), "tcp", target, []Hop{h1, h2}, p)
 			if err != nil {
 				t.Fatal(err)
@@ -353,7 +356,7 @@ func TestBondRejectsUnverifiableIntermediateBeforeTargetOpen(t *testing.T) {
 		n, _ := c.Read(b[:])
 		observed <- n
 	}()
-	target, count := bondCountedTarget(t)
+	target, count, _ := bondCountedTarget(t)
 	_, _, err = DialWithResult(t.Context(), "tcp", target, []Hop{hop, next}, p)
 	if !errors.Is(err, errLegacyIntermediate) {
 		t.Fatalf("unexpected error: %v", err)
@@ -374,7 +377,7 @@ func TestBondSecurityFenceClosesAdmittedConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	target, _ := bondCountedTarget(t)
+	target, _, _ := bondCountedTarget(t)
 	scope := newRelayPoolScope()
 	opts := DialOptions{poolScope: scope}
 	conn, err := Dial(t.Context(), "tcp", target, []Hop{h}, p, opts)
@@ -396,14 +399,13 @@ func TestBondSecurityFenceClosesAdmittedConnection(t *testing.T) {
 	}
 }
 
-type cancelCommitDialer struct{ accepted chan struct{} }
+type cancelCommitDialer struct{}
 
 func (d cancelCommitDialer) DialTCP(ctx context.Context, address string, _ *int) (net.Conn, error) {
 	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
-	close(d.accepted)
 	// Simulate an origin that has accepted, but whose open result has not
 	// reached the client before every acceleration lane is lost.
 	<-ctx.Done()
@@ -420,7 +422,7 @@ func TestBondCancellationAfterCommitNeverRedialsTarget(t *testing.T) {
 	}
 	p := testBondPKI(t)
 	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
-	d := cancelCommitDialer{accepted: make(chan struct{})}
+	d := cancelCommitDialer{}
 	s, err := StartWithOptions(t.Context(), []Listener{l}, p, StartOptions{FinalHopDialer: d})
 	if err != nil {
 		t.Fatal(err)
@@ -428,7 +430,7 @@ func TestBondCancellationAfterCommitNeverRedialsTarget(t *testing.T) {
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	target, count := bondCountedTarget(t)
+	target, count, accepted := bondCountedTarget(t)
 	done := make(chan error, 1)
 	profile := 17
 	go func() {
@@ -436,7 +438,7 @@ func TestBondCancellationAfterCommitNeverRedialsTarget(t *testing.T) {
 		done <- err
 	}()
 	select {
-	case <-d.accepted:
+	case <-accepted:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -513,7 +515,7 @@ func TestBondFallsBackToLegacyFinalHopOnce(t *testing.T) {
 			} else {
 				startBondLegacyMux(t, p, l1)
 			}
-			target, count := bondCountedTarget(t)
+			target, count, _ := bondCountedTarget(t)
 			c, err := Dial(t.Context(), "tcp", target, []Hop{h1, h2}, p)
 			if err != nil {
 				t.Fatal(err)
@@ -544,7 +546,7 @@ func TestBondIntermediateReportsUnsubmittedBeforeTryingOtherRoute(t *testing.T) 
 	}
 	defer s.Close()
 	_, h3 := newRelayEndpoint(t, p.fakeTLSMaterialProvider, 73, "tail", "pin_only", true, false)
-	target, count := bondCountedTarget(t)
+	target, count, _ := bondCountedTarget(t)
 	_, err = Dial(t.Context(), "tcp", target, []Hop{h1, h2, h3}, p)
 	if err == nil || errors.Is(err, ErrOpenCommitted) || !strings.Contains(err.Error(), errLegacyIntermediate.Error()) || count.Load() != 0 {
 		t.Fatalf("unsafe failure %v, accepts %d", err, count.Load())
