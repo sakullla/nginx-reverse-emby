@@ -281,6 +281,15 @@
         </div>
 
         <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.rillight_acceleration }">
+            <input v-model="form.rillight_acceleration" name="rillight_acceleration" type="checkbox" class="toggle__input">
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">Rillight 播放加速</span>
+              <span class="option-row__desc">允许播放器通过多条连接接收同一路回源视频</span>
+            </span>
+          </label>
+
           <label class="option-row" :class="{ 'option-row--active': form.proxy_redirect }">
             <input
               v-model="form.proxy_redirect"
@@ -762,6 +771,7 @@ const hasRequestHeaderConfig = computed(() => {
     form.value.user_agent.trim()
     || hasCustomHeaderConfig
     || form.value.pass_proxy_headers === true
+    || form.value.rillight_acceleration
     || form.value.proxy_redirect === false
     || (Number(form.value.egress_profile_id) || 0) > 0
   )
@@ -888,6 +898,7 @@ function createDefaultForm() {
     load_balancing: { strategy: 'adaptive' },
     tags: [],
     enabled: true,
+    rillight_acceleration: false,
     proxy_redirect: true,
     pass_proxy_headers: false,
     user_agent: '',
@@ -972,6 +983,7 @@ function createFormState(initialData) {
     },
     tags: Array.isArray(initialData.tags) ? [...initialData.tags] : [],
     enabled: initialData.enabled !== false,
+    rillight_acceleration: initialData.rillight_acceleration === true,
     proxy_redirect: initialData.proxy_redirect !== false,
     pass_proxy_headers: initialData.pass_proxy_headers !== false,
     user_agent: String(initialData.user_agent || ''),
@@ -1353,6 +1365,7 @@ async function handleSubmit() {
       },
       tags: [...form.value.tags],
       enabled: form.value.enabled,
+      rillight_acceleration: form.value.rillight_acceleration,
       proxy_redirect: form.value.proxy_redirect,
       pass_proxy_headers: form.value.pass_proxy_headers,
       user_agent: form.value.user_agent.trim(),

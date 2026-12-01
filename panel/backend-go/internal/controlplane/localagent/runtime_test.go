@@ -63,3 +63,15 @@ func TestEmbeddedPolicyRefProjectsCompositionMetadata(t *testing.T) {
 		t.Fatal("embedded policy overlay aliases storage snapshot")
 	}
 }
+
+func TestEmbeddedSnapshotProjectsAccelerationOptions(t *testing.T) {
+	snapshot := Snapshot{
+		Rules:          []storage.HTTPRule{{}, {RillightAcceleration: true}},
+		RelayListeners: []storage.RelayListener{{RelayAcceleration: true}, {}},
+	}
+	got := toEmbeddedSnapshot(snapshot)
+	if got.Rules[0].RillightAcceleration || !got.Rules[1].RillightAcceleration ||
+		!got.RelayListeners[0].RelayAcceleration || got.RelayListeners[1].RelayAcceleration {
+		t.Fatalf("embedded acceleration flags: rules=%+v listeners=%+v", got.Rules, got.RelayListeners)
+	}
+}

@@ -618,23 +618,24 @@ type PluginPolicy struct {
 }
 
 type HTTPRule struct {
-	ID                 int           `json:"id,omitempty"`
-	AgentID            string        `json:"agent_id,omitempty"`
-	FrontendURL        string        `json:"frontend_url"`
-	BackendURL         string        `json:"-"`
-	Backends           []HTTPBackend `json:"backends,omitempty"`
-	LoadBalancing      LoadBalancing `json:"load_balancing,omitempty"`
-	ProxyRedirect      bool          `json:"proxy_redirect,omitempty"`
-	PassProxyHeaders   bool          `json:"pass_proxy_headers,omitempty"`
-	UserAgent          string        `json:"user_agent,omitempty"`
-	CustomHeaders      []HTTPHeader  `json:"custom_headers,omitempty"`
-	EgressProfileID    *int          `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges []string      `json:"trusted_proxy_ranges,omitempty"`
-	RelayChain         []int         `json:"-"`
-	RelayLayers        [][]int       `json:"relay_layers,omitempty"`
-	RelayObfs          bool          `json:"relay_obfs,omitempty"`
-	PolicyRef          *PolicyRef    `json:"policy_ref,omitempty"`
-	Revision           int64         `json:"revision,omitempty"`
+	ID                   int           `json:"id,omitempty"`
+	AgentID              string        `json:"agent_id,omitempty"`
+	FrontendURL          string        `json:"frontend_url"`
+	BackendURL           string        `json:"-"`
+	Backends             []HTTPBackend `json:"backends,omitempty"`
+	LoadBalancing        LoadBalancing `json:"load_balancing,omitempty"`
+	ProxyRedirect        bool          `json:"proxy_redirect,omitempty"`
+	RillightAcceleration bool          `json:"rillight_acceleration,omitempty"`
+	PassProxyHeaders     bool          `json:"pass_proxy_headers,omitempty"`
+	UserAgent            string        `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPHeader  `json:"custom_headers,omitempty"`
+	EgressProfileID      *int          `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string      `json:"trusted_proxy_ranges,omitempty"`
+	RelayChain           []int         `json:"-"`
+	RelayLayers          [][]int       `json:"relay_layers,omitempty"`
+	RelayObfs            bool          `json:"relay_obfs,omitempty"`
+	PolicyRef            *PolicyRef    `json:"policy_ref,omitempty"`
+	Revision             int64         `json:"revision,omitempty"`
 }
 
 type L4Backend struct {
@@ -700,6 +701,7 @@ type RelayListener struct {
 	TLSMode                 string     `json:"tls_mode"`
 	TransportMode           string     `json:"transport_mode"`
 	AllowTransportFallback  bool       `json:"allow_transport_fallback"`
+	RelayAcceleration       bool       `json:"relay_acceleration,omitempty"`
 	ObfsMode                string     `json:"obfs_mode"`
 	PinSet                  []RelayPin `json:"pin_set"`
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`

@@ -725,17 +725,18 @@ func ensureAccessServiceTag(tags []string, serviceID string) []string {
 }
 
 type accessRuleBaseline struct {
-	Backends           []HTTPRuleBackend  `json:"backends"`
-	RelayLayers        [][]int            `json:"relay_layers"`
-	RelayObfs          bool               `json:"relay_obfs"`
-	UserAgent          string             `json:"user_agent"`
-	CustomHeaders      []HTTPCustomHeader `json:"custom_headers"`
-	EgressProfileID    *int               `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges []string           `json:"trusted_proxy_ranges,omitempty"`
-	LoadBalancing      HTTPLoadBalancing  `json:"load_balancing"`
-	PolicyRefID        string             `json:"policy_ref_id,omitempty"`
-	ProxyRedirect      bool               `json:"proxy_redirect"`
-	PassProxyHeaders   bool               `json:"pass_proxy_headers"`
+	Backends             []HTTPRuleBackend  `json:"backends"`
+	RelayLayers          [][]int            `json:"relay_layers"`
+	RelayObfs            bool               `json:"relay_obfs"`
+	UserAgent            string             `json:"user_agent"`
+	CustomHeaders        []HTTPCustomHeader `json:"custom_headers"`
+	EgressProfileID      *int               `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string           `json:"trusted_proxy_ranges,omitempty"`
+	LoadBalancing        HTTPLoadBalancing  `json:"load_balancing"`
+	PolicyRefID          string             `json:"policy_ref_id,omitempty"`
+	ProxyRedirect        bool               `json:"proxy_redirect"`
+	RillightAcceleration bool               `json:"rillight_acceleration"`
+	PassProxyHeaders     bool               `json:"pass_proxy_headers"`
 }
 
 func (s *AccessService) storeBaseline(row *storage.AccessServiceRow, rule HTTPRule) error {
@@ -756,7 +757,8 @@ func accessBaselineFromRule(rule HTTPRule) accessRuleBaseline {
 		Backends: rule.Backends, RelayLayers: rule.RelayLayers, RelayObfs: rule.RelayObfs,
 		UserAgent: rule.UserAgent, CustomHeaders: rule.CustomHeaders, EgressProfileID: rule.EgressProfileID,
 		TrustedProxyRanges: rule.TrustedProxyRanges, LoadBalancing: rule.LoadBalancing,
-		PolicyRefID: policyID, ProxyRedirect: rule.ProxyRedirect, PassProxyHeaders: rule.PassProxyHeaders,
+		RillightAcceleration: rule.RillightAcceleration,
+		PolicyRefID:          policyID, ProxyRedirect: rule.ProxyRedirect, PassProxyHeaders: rule.PassProxyHeaders,
 	})
 }
 

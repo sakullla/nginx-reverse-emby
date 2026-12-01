@@ -50,6 +50,7 @@ type RelayListener struct {
 	TransportMode string   `json:"transport_mode"`
 
 	AllowTransportFallback  bool       `json:"allow_transport_fallback"`
+	RelayAcceleration       bool       `json:"relay_acceleration"`
 	ObfsMode                string     `json:"obfs_mode"`
 	PinSet                  []RelayPin `json:"pin_set"`
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`
@@ -72,6 +73,7 @@ type RelayListenerInput struct {
 	TransportMode *string   `json:"transport_mode,omitempty"`
 
 	AllowTransportFallback     *bool       `json:"allow_transport_fallback,omitempty"`
+	RelayAcceleration          *bool       `json:"relay_acceleration,omitempty"`
 	ObfsMode                   *string     `json:"obfs_mode,omitempty"`
 	PinSet                     *[]RelayPin `json:"pin_set,omitempty"`
 	TrustedCACertificateIDs    *[]int      `json:"trusted_ca_certificate_ids,omitempty"`
@@ -1922,6 +1924,11 @@ func normalizeRelayListenerInput(input RelayListenerInput, fallback RelayListene
 	}
 	listenHost = bindHosts[0]
 
+	relayAcceleration := fallback.RelayAcceleration
+	if input.RelayAcceleration != nil {
+		relayAcceleration = *input.RelayAcceleration
+	}
+
 	allowTransportFallback := fallback.AllowTransportFallback
 	if fallback.ID <= 0 {
 		allowTransportFallback = true
@@ -2005,6 +2012,7 @@ func normalizeRelayListenerInput(input RelayListenerInput, fallback RelayListene
 		TLSMode:                 tlsMode,
 		TransportMode:           transportMode,
 		AllowTransportFallback:  allowTransportFallback,
+		RelayAcceleration:       relayAcceleration,
 		ObfsMode:                obfsMode,
 		PinSet:                  pinSet,
 		TrustedCACertificateIDs: trustedCAIDs,
@@ -2660,6 +2668,7 @@ func relayListenerFromRow(row storage.RelayListenerRow) RelayListener {
 
 		ObfsMode:               defaultString(row.ObfsMode, "off"),
 		AllowTransportFallback: row.AllowTransportFallback,
+		RelayAcceleration:      row.RelayAcceleration,
 		AllowSelfSigned:        row.AllowSelfSigned,
 		Tags:                   parseStringArray(row.TagsJSON),
 		Revision:               row.Revision,
@@ -2719,6 +2728,7 @@ func relayListenerToRow(listener RelayListener) storage.RelayListenerRow {
 		TransportMode: listener.TransportMode,
 
 		AllowTransportFallback:  listener.AllowTransportFallback,
+		RelayAcceleration:       listener.RelayAcceleration,
 		ObfsMode:                listener.ObfsMode,
 		PinSetJSON:              marshalJSON(listener.PinSet, "[]"),
 		TrustedCACertificateIDs: marshalJSON(listener.TrustedCACertificateIDs, "[]"),

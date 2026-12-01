@@ -467,6 +467,8 @@ for (const width of widths) {
       await page.getByRole('button', { name: '添加规则' }).click()
       await page.getByRole('dialog').waitFor()
       await capture('rules-create')
+      await page.locator('[data-tab="headers"]').click()
+      await capture('rules-proxy-behavior')
       await closeDialog()
       await page.getByRole('button', { name: '筛选' }).click()
       await capture('rules-filter')
@@ -535,6 +537,8 @@ for (const width of widths) {
       await page.getByRole('button', { name: '新建监听器' }).click()
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
+      await page.getByText('监听证书来源', { exact: true }).scrollIntoViewIfNeeded()
+      await capture('relays-transport')
       await closeDialog()
     })
 

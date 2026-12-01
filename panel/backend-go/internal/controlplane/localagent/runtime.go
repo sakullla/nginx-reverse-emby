@@ -407,19 +407,20 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	embedded.Rules = make([]goagentembedded.HTTPRule, 0, len(snapshot.Rules))
 	for _, rule := range snapshot.Rules {
 		embedded.Rules = append(embedded.Rules, goagentembedded.HTTPRule{
-			ID:                 rule.ID,
-			Enabled:            true,
-			FrontendURL:        rule.FrontendURL,
-			Backends:           toEmbeddedHTTPBackends(rule.Backends),
-			LoadBalancing:      goagentembedded.LoadBalancing{Strategy: rule.LoadBalancing.Strategy},
-			ProxyRedirect:      rule.ProxyRedirect,
-			PassProxyHeaders:   rule.PassProxyHeaders,
-			UserAgent:          rule.UserAgent,
-			CustomHeaders:      toEmbeddedHTTPHeaders(rule.CustomHeaders),
-			TrustedProxyRanges: append([]string(nil), rule.TrustedProxyRanges...),
-			PolicyRef:          toEmbeddedPolicyRef(rule.PolicyRef),
-			RelayLayers:        cloneRelayLayers(rule.RelayLayers),
-			Revision:           rule.Revision,
+			ID:                   rule.ID,
+			Enabled:              true,
+			FrontendURL:          rule.FrontendURL,
+			Backends:             toEmbeddedHTTPBackends(rule.Backends),
+			LoadBalancing:        goagentembedded.LoadBalancing{Strategy: rule.LoadBalancing.Strategy},
+			ProxyRedirect:        rule.ProxyRedirect,
+			RillightAcceleration: rule.RillightAcceleration,
+			PassProxyHeaders:     rule.PassProxyHeaders,
+			UserAgent:            rule.UserAgent,
+			CustomHeaders:        toEmbeddedHTTPHeaders(rule.CustomHeaders),
+			TrustedProxyRanges:   append([]string(nil), rule.TrustedProxyRanges...),
+			PolicyRef:            toEmbeddedPolicyRef(rule.PolicyRef),
+			RelayLayers:          cloneRelayLayers(rule.RelayLayers),
+			Revision:             rule.Revision,
 		})
 	}
 	embedded.L4Rules = make([]goagentembedded.L4Rule, 0, len(snapshot.L4Rules))
@@ -470,6 +471,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			TLSMode:                 listener.TLSMode,
 			TransportMode:           listener.TransportMode,
 			AllowTransportFallback:  listener.AllowTransportFallback,
+			RelayAcceleration:       listener.RelayAcceleration,
 			ObfsMode:                listener.ObfsMode,
 			PinSet:                  toEmbeddedRelayPins(listener.PinSet),
 			TrustedCACertificateIDs: append([]int(nil), listener.TrustedCACertificateIDs...),

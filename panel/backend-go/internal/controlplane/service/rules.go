@@ -216,23 +216,24 @@ func runConfigPostCommitActions(actions []func()) {
 }
 
 type HTTPRuleInput struct {
-	ID                 *int                `json:"id,omitempty"`
-	FrontendURL        *string             `json:"frontend_url,omitempty"`
-	BackendURL         *string             `json:"backend_url,omitempty"`
-	Backends           *[]HTTPRuleBackend  `json:"backends,omitempty"`
-	LoadBalancing      *HTTPLoadBalancing  `json:"load_balancing,omitempty"`
-	Enabled            *bool               `json:"enabled,omitempty"`
-	Tags               *[]string           `json:"tags,omitempty"`
-	ProxyRedirect      *bool               `json:"proxy_redirect,omitempty"`
-	RelayChain         *[]int              `json:"relay_chain,omitempty"`
-	RelayLayers        *[][]int            `json:"relay_layers,omitempty"`
-	RelayObfs          *bool               `json:"relay_obfs,omitempty"`
-	PassProxyHeaders   *bool               `json:"pass_proxy_headers,omitempty"`
-	UserAgent          *string             `json:"user_agent,omitempty"`
-	CustomHeaders      *[]HTTPCustomHeader `json:"custom_headers,omitempty"`
-	EgressProfileID    *int                `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges *[]string           `json:"trusted_proxy_ranges,omitempty"`
-	PolicyRef          *storage.PolicyRef  `json:"policy_ref,omitempty"`
+	ID                   *int                `json:"id,omitempty"`
+	FrontendURL          *string             `json:"frontend_url,omitempty"`
+	BackendURL           *string             `json:"backend_url,omitempty"`
+	Backends             *[]HTTPRuleBackend  `json:"backends,omitempty"`
+	LoadBalancing        *HTTPLoadBalancing  `json:"load_balancing,omitempty"`
+	Enabled              *bool               `json:"enabled,omitempty"`
+	Tags                 *[]string           `json:"tags,omitempty"`
+	ProxyRedirect        *bool               `json:"proxy_redirect,omitempty"`
+	RillightAcceleration *bool               `json:"rillight_acceleration,omitempty"`
+	RelayChain           *[]int              `json:"relay_chain,omitempty"`
+	RelayLayers          *[][]int            `json:"relay_layers,omitempty"`
+	RelayObfs            *bool               `json:"relay_obfs,omitempty"`
+	PassProxyHeaders     *bool               `json:"pass_proxy_headers,omitempty"`
+	UserAgent            *string             `json:"user_agent,omitempty"`
+	CustomHeaders        *[]HTTPCustomHeader `json:"custom_headers,omitempty"`
+	EgressProfileID      *int                `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   *[]string           `json:"trusted_proxy_ranges,omitempty"`
+	PolicyRef            *storage.PolicyRef  `json:"policy_ref,omitempty"`
 }
 
 type ruleStore interface {
@@ -1855,6 +1856,11 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 		tags = normalizeTags(*input.Tags)
 	}
 
+	rillightAcceleration := fallback.RillightAcceleration
+	if input.RillightAcceleration != nil {
+		rillightAcceleration = *input.RillightAcceleration
+	}
+
 	proxyRedirect := true
 	if fallback.ID > 0 {
 		proxyRedirect = fallback.ProxyRedirect
@@ -1938,25 +1944,26 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 	}
 
 	return HTTPRule{
-		ID:                 id,
-		AgentID:            fallback.AgentID,
-		FrontendURL:        frontendURL,
-		BackendURL:         backendURL,
-		Backends:           backends,
-		LoadBalancing:      loadBalancing,
-		Enabled:            enabled,
-		Tags:               tags,
-		ProxyRedirect:      proxyRedirect,
-		RelayChain:         relayChain,
-		RelayLayers:        relayLayers,
-		RelayObfs:          relayObfs,
-		PassProxyHeaders:   passProxyHeaders,
-		UserAgent:          userAgent,
-		CustomHeaders:      customHeaders,
-		EgressProfileID:    egressProfileID,
-		TrustedProxyRanges: trustedProxyRanges,
-		PolicyRef:          policyRef,
-		Revision:           fallback.Revision,
+		ID:                   id,
+		AgentID:              fallback.AgentID,
+		FrontendURL:          frontendURL,
+		BackendURL:           backendURL,
+		Backends:             backends,
+		LoadBalancing:        loadBalancing,
+		Enabled:              enabled,
+		Tags:                 tags,
+		ProxyRedirect:        proxyRedirect,
+		RillightAcceleration: rillightAcceleration,
+		RelayChain:           relayChain,
+		RelayLayers:          relayLayers,
+		RelayObfs:            relayObfs,
+		PassProxyHeaders:     passProxyHeaders,
+		UserAgent:            userAgent,
+		CustomHeaders:        customHeaders,
+		EgressProfileID:      egressProfileID,
+		TrustedProxyRanges:   trustedProxyRanges,
+		PolicyRef:            policyRef,
+		Revision:             fallback.Revision,
 	}, nil
 }
 
@@ -2431,25 +2438,26 @@ func httpRuleFromRow(row storage.HTTPRuleRow) HTTPRule {
 	backends := parseBackends(row.BackendsJSON)
 
 	return HTTPRule{
-		ID:                 row.ID,
-		AgentID:            row.AgentID,
-		FrontendURL:        row.FrontendURL,
-		BackendURL:         "",
-		Backends:           backends,
-		LoadBalancing:      parseLoadBalancing(row.LoadBalancingJSON),
-		Enabled:            row.Enabled,
-		Tags:               parseStringArray(row.TagsJSON),
-		ProxyRedirect:      row.ProxyRedirect,
-		RelayChain:         []int{},
-		RelayLayers:        parseIntLayers(row.RelayLayersJSON),
-		RelayObfs:          row.RelayObfs,
-		PassProxyHeaders:   row.PassProxyHeaders,
-		UserAgent:          row.UserAgent,
-		CustomHeaders:      parseCustomHeaders(row.CustomHeadersJSON),
-		EgressProfileID:    normalizeOptionalPositiveInt(row.EgressProfileID),
-		TrustedProxyRanges: parseStringArray(row.TrustedProxyRangesJSON),
-		PolicyRef:          parseRulePolicyRef(row.PolicyRefJSON),
-		Revision:           row.Revision,
+		ID:                   row.ID,
+		AgentID:              row.AgentID,
+		FrontendURL:          row.FrontendURL,
+		BackendURL:           "",
+		Backends:             backends,
+		LoadBalancing:        parseLoadBalancing(row.LoadBalancingJSON),
+		Enabled:              row.Enabled,
+		Tags:                 parseStringArray(row.TagsJSON),
+		ProxyRedirect:        row.ProxyRedirect,
+		RillightAcceleration: row.RillightAcceleration,
+		RelayChain:           []int{},
+		RelayLayers:          parseIntLayers(row.RelayLayersJSON),
+		RelayObfs:            row.RelayObfs,
+		PassProxyHeaders:     row.PassProxyHeaders,
+		UserAgent:            row.UserAgent,
+		CustomHeaders:        parseCustomHeaders(row.CustomHeadersJSON),
+		EgressProfileID:      normalizeOptionalPositiveInt(row.EgressProfileID),
+		TrustedProxyRanges:   parseStringArray(row.TrustedProxyRangesJSON),
+		PolicyRef:            parseRulePolicyRef(row.PolicyRefJSON),
+		Revision:             row.Revision,
 	}
 }
 
@@ -2464,6 +2472,7 @@ func httpRuleToRow(rule HTTPRule) storage.HTTPRuleRow {
 		Enabled:                rule.Enabled,
 		TagsJSON:               marshalJSON(rule.Tags, "[]"),
 		ProxyRedirect:          rule.ProxyRedirect,
+		RillightAcceleration:   rule.RillightAcceleration,
 		RelayChainJSON:         "[]",
 		RelayLayersJSON:        marshalJSON(rule.RelayLayers, "[]"),
 		RelayObfs:              rule.RelayObfs,

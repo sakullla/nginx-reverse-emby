@@ -106,12 +106,29 @@ describe('RelayListenerForm transport behavior', () => {
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.createMutateAsync.mock.calls[0][0]).toMatchObject({
       name: 'relay-main',
+      relay_acceleration: false,
       transport_mode: 'tls_tcp',
       allow_transport_fallback: true,
       obfs_mode: 'off',
       certificate_source: 'auto_relay_ca',
       trust_mode_source: 'auto',
       tls_mode: 'pin_and_ca'
+    })
+  })
+
+  it('loads and clears node acceleration independently of the transport', async () => {
+    const wrapper = mountForm({ initialData: baseInitialData({ relay_acceleration: true }) })
+    const toggle = wrapper.get('input[name="relay_acceleration"]')
+
+    expect(toggle.element.checked).toBe(true)
+    await selectByLabel(wrapper, 'Relay Transport').setValue('quic')
+    await toggle.setValue(false)
+    await submit(wrapper)
+
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
+      relay_acceleration: false,
+      transport_mode: 'quic',
+      allow_transport_fallback: true
     })
   })
 

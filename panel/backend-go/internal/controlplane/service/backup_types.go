@@ -70,25 +70,26 @@ type BackupAgent struct {
 }
 
 type BackupHTTPRule struct {
-	ID                 int                `json:"id"`
-	AgentID            string             `json:"agent_id"`
-	FrontendURL        string             `json:"frontend_url"`
-	BackendURL         string             `json:"backend_url,omitempty"`
-	Backends           []HTTPRuleBackend  `json:"backends,omitempty"`
-	LoadBalancing      HTTPLoadBalancing  `json:"load_balancing,omitempty"`
-	Enabled            bool               `json:"enabled"`
-	Tags               []string           `json:"tags,omitempty"`
-	ProxyRedirect      bool               `json:"proxy_redirect"`
-	RelayChain         []int              `json:"relay_chain,omitempty"`
-	RelayLayers        [][]int            `json:"relay_layers,omitempty"`
-	RelayObfs          bool               `json:"relay_obfs,omitempty"`
-	PassProxyHeaders   bool               `json:"pass_proxy_headers"`
-	UserAgent          string             `json:"user_agent,omitempty"`
-	CustomHeaders      []HTTPCustomHeader `json:"custom_headers,omitempty"`
-	EgressProfileID    *int               `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges []string           `json:"trusted_proxy_ranges,omitempty"`
-	PolicyRef          *storage.PolicyRef `json:"policy_ref,omitempty"`
-	Revision           int                `json:"revision,omitempty"`
+	ID                   int                `json:"id"`
+	AgentID              string             `json:"agent_id"`
+	FrontendURL          string             `json:"frontend_url"`
+	BackendURL           string             `json:"backend_url,omitempty"`
+	Backends             []HTTPRuleBackend  `json:"backends,omitempty"`
+	LoadBalancing        HTTPLoadBalancing  `json:"load_balancing,omitempty"`
+	Enabled              bool               `json:"enabled"`
+	Tags                 []string           `json:"tags,omitempty"`
+	ProxyRedirect        bool               `json:"proxy_redirect"`
+	RillightAcceleration bool               `json:"rillight_acceleration"`
+	RelayChain           []int              `json:"relay_chain,omitempty"`
+	RelayLayers          [][]int            `json:"relay_layers,omitempty"`
+	RelayObfs            bool               `json:"relay_obfs,omitempty"`
+	PassProxyHeaders     bool               `json:"pass_proxy_headers"`
+	UserAgent            string             `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPCustomHeader `json:"custom_headers,omitempty"`
+	EgressProfileID      *int               `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string           `json:"trusted_proxy_ranges,omitempty"`
+	PolicyRef            *storage.PolicyRef `json:"policy_ref,omitempty"`
+	Revision             int                `json:"revision,omitempty"`
 }
 
 type BackupL4Rule struct {
@@ -132,6 +133,7 @@ type BackupRelayListener struct {
 	TLSMode                 string     `json:"tls_mode"`
 	TransportMode           string     `json:"transport_mode"`
 	AllowTransportFallback  bool       `json:"allow_transport_fallback"`
+	RelayAcceleration       bool       `json:"relay_acceleration"`
 	ObfsMode                string     `json:"obfs_mode"`
 	PinSet                  []RelayPin `json:"pin_set"`
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`

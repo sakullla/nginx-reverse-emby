@@ -471,6 +471,23 @@ describe('RuleForm usability', () => {
     return wrapper.get(`.form-tabs__btn[data-tab="${tab}"]`)
   }
 
+  it.each([undefined, true])('edits Rillight acceleration from its stored value %s', async (stored) => {
+    const wrapper = mountForm({
+      id: 41,
+      frontend_url: 'https://media.example.com',
+      backends: [{ url: 'https://origin.example.net' }],
+      rillight_acceleration: stored
+    })
+    await tabButton(wrapper, 'headers').trigger('click')
+    const toggle = wrapper.get('input[name="rillight_acceleration"]')
+    expect(toggle.element.checked).toBe(stored === true)
+
+    await toggle.setValue(stored !== true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync.mock.calls[0][0].rillight_acceleration).toBe(stored !== true)
+  })
+
   it('places the add-backend action below the backend list and appends a row', async () => {
     const wrapper = mountForm()
     await flushPromises()
