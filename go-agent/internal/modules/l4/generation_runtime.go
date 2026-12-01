@@ -158,6 +158,16 @@ func (t *l4TCPModeTransaction) PrepareGenerationPublication(ctx context.Context)
 	return nil
 }
 
+func (t *l4TCPModeTransaction) ActivateGenerationPublication() error {
+	for _, c := range t.changes {
+		if err := c.Activate(); err != nil {
+			t.abortModeChanges()
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *l4TCPModeTransaction) abortModeChanges() {
 	for _, c := range t.changes {
 		c.Abort()
@@ -168,7 +178,7 @@ func (t *l4TCPModeTransaction) abortModeChanges() {
 
 func (t *l4TCPModeTransaction) publishModes() {
 	for _, c := range t.changes {
-		c.Publish()
+		c.Finalize()
 	}
 	t.changes = nil
 	m := t.module.ingress
@@ -188,6 +198,9 @@ func (t *l4TCPModeTransaction) FinalizeGenerationPublication() {
 
 func (t *l4TCPModeTransaction) Commit() error {
 	if err := t.PrepareGenerationPublication(context.Background()); err != nil {
+		return err
+	}
+	if err := t.ActivateGenerationPublication(); err != nil {
 		return err
 	}
 	return t.l4GenerationTransaction.Commit()

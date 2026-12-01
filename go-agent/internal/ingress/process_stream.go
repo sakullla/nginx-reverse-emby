@@ -20,7 +20,10 @@ type processDeadlineListener interface {
 }
 
 type processStreamListener struct {
-	listener net.Listener
+	listener  net.Listener
+	pending   *TCPListenerChange
+	preparing *TCPListenerChange
+	retiring  <-chan struct{}
 
 	mu        sync.Mutex
 	cond      *sync.Cond
@@ -29,11 +32,6 @@ type processStreamListener struct {
 	closed    bool
 	closeOnce sync.Once
 	closeErr  error
-}
-
-type processStreamGate interface {
-	pause() error
-	resume() error
 }
 
 func newProcessStreamListener(listener net.Listener, active bool) *processStreamListener {
@@ -59,13 +57,11 @@ func (l *processStreamListener) Accept() (net.Conn, error) {
 		l.mu.Lock()
 		l.accepting = false
 		l.cond.Broadcast()
-		if physical == l.listener {
+		if c != nil || physical == l.listener {
 			return c, err
 		}
-		// The old backlog is no longer eligible for the new socket mode.
-		if c != nil {
-			_ = c.Close()
-		}
+		// A retirement interrupts the old Accept. Loop onto the new
+		// listener, preserving any successfully accepted connection.
 	}
 }
 
@@ -84,6 +80,13 @@ func (l *processStreamListener) Close() error {
 		l.closed = true
 		l.active = false
 		l.cond.Broadcast()
+		if l.preparing != nil {
+			l.preparing.abortLocked()
+		}
+		if l.pending != nil {
+			l.pending.abortLocked()
+			l.pending = nil
+		}
 		l.mu.Unlock()
 		if l.listener != nil {
 			l.closeErr = l.listener.Close()
@@ -96,8 +99,14 @@ func (l *processStreamListener) pause() error {
 	if l == nil {
 		return net.ErrClosed
 	}
+	if err := l.waitRetirement(context.Background()); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	for l.preparing != nil && !l.closed {
+		l.cond.Wait()
+	}
 	if l.closed {
 		return net.ErrClosed
 	}
@@ -125,22 +134,59 @@ func (l *processStreamListener) pause() error {
 	return nil
 }
 
+// The winner keeps accepting while handshakes predating a steering
+// change finish on the other socket. Only operations transferring or
+// replacing this specific physical binding need to wait for its retirement.
+func (l *processStreamListener) waitRetirement(ctx context.Context) error {
+	l.mu.Lock()
+	done := l.retiring
+	l.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (l *processStreamListener) prepareResumeLocked() error {
+	if l.closed {
+		return net.ErrClosed
+	}
+	target := l.listener
+	if l.pending != nil {
+		if err := l.pending.startLocked(l); err != nil {
+			return err
+		}
+		target = l.pending.next
+	}
+	if deadline, ok := target.(processDeadlineListener); ok {
+		return deadline.SetDeadline(time.Time{})
+	}
+	return nil
+}
+func (l *processStreamListener) finishResumeLocked() {
+	if l.pending != nil {
+		l.pending.installLocked(l)
+	}
+	l.active = true
+	l.cond.Broadcast()
+}
 func (l *processStreamListener) resume() error {
 	if l == nil {
 		return net.ErrClosed
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed {
-		return net.ErrClosed
+	for l.preparing != nil && !l.closed {
+		l.cond.Wait()
 	}
-	if deadline, ok := l.listener.(processDeadlineListener); ok {
-		if err := deadline.SetDeadline(time.Time{}); err != nil {
-			return err
-		}
+	if err := l.prepareResumeLocked(); err != nil {
+		return err
 	}
-	l.active = true
-	l.cond.Broadcast()
+	l.finishResumeLocked()
 	return nil
 }
 
@@ -155,7 +201,7 @@ type ProcessStreamRegistry struct {
 
 	brokers         map[string]*StreamBroker
 	imported        *hotrestart.StreamSet
-	claimed         []processStreamGate
+	claimed         []*processStreamListener
 	exportSources   map[string]net.Listener
 	strict          bool
 	importValidated bool
@@ -346,18 +392,49 @@ func (r *ProcessStreamRegistry) ActivateImported() error {
 		return err
 	}
 	r.mu.Lock()
-	claimed := append([]processStreamGate(nil), r.claimed...)
+	claimed := append([]*processStreamListener(nil), r.claimed...)
 	r.mu.Unlock()
-	resumed := make([]processStreamGate, 0, len(claimed))
-	for _, gate := range claimed {
-		if err := gate.resume(); err != nil {
-			activationErr := err
-			for index := len(resumed) - 1; index >= 0; index-- {
-				activationErr = errors.Join(activationErr, resumed[index].pause())
+	// No inherited listener is retired until every gate is ready. This
+	// preserves the parent's original descriptors if any listen fails.
+	// Wait without holding any sibling gate lock: a pending generation
+	// publication can finalize those descriptors in a different order.
+	for {
+		var busy *processStreamListener
+		for _, g := range claimed {
+			g.mu.Lock()
+			if g.preparing != nil {
+				busy = g
 			}
-			return activationErr
 		}
-		resumed = append(resumed, gate)
+		if busy == nil {
+			break
+		}
+		for i := len(claimed) - 1; i >= 0; i-- {
+			claimed[i].mu.Unlock()
+		}
+		busy.mu.Lock()
+		for busy.preparing != nil && !busy.closed {
+			busy.cond.Wait()
+		}
+		busy.mu.Unlock()
+	}
+	defer func() {
+		for i := len(claimed) - 1; i >= 0; i-- {
+			claimed[i].mu.Unlock()
+		}
+	}()
+	for _, g := range claimed {
+		if err := g.prepareResumeLocked(); err != nil {
+			for _, prior := range claimed {
+				if prior.pending != nil {
+					prior.pending.abortLocked()
+				}
+			}
+			return err
+		}
+	}
+	for _, g := range claimed {
+		g.finishResumeLocked()
 	}
 	return nil
 }
@@ -380,6 +457,10 @@ func (r *ProcessStreamRegistry) Export() (*hotrestart.StreamBundle, error) {
 		if !ok || physical.physical() == nil {
 			r.mu.Unlock()
 			return nil, fmt.Errorf("process stream binding %q has no exportable listener", id)
+		}
+		if err := physical.waitRetirement(context.Background()); err != nil {
+			r.mu.Unlock()
+			return nil, err
 		}
 		listeners[id] = physical.physical()
 	}
