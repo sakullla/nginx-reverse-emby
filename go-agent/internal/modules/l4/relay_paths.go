@@ -2,6 +2,7 @@ package l4
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -60,6 +61,9 @@ func (s *Server) dialTCPUpstreamCandidates(rule model.L4Rule, dialOptions relay.
 				return nil, l4Candidate{}, 0, ctxErr
 			}
 			s.observeCandidateFailure(candidate)
+			if errors.Is(err, relay.ErrOpenCommitted) {
+				return nil, l4Candidate{}, 0, err
+			}
 			lastErr = err
 			continue
 		}

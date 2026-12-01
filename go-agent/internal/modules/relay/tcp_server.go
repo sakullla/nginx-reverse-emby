@@ -91,6 +91,10 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 		return
 	}
 
+	tlsConfig.NextProtos = []string{relayStrictALPN}
+	if listener.RelayAcceleration {
+		tlsConfig.NextProtos = []string{relayBondALPN, relayStrictALPN}
+	}
 	clientConn := tls.Server(rawConn, tlsConfig)
 	if err := handshakeTLS(s.ctx, clientConn); err != nil {
 		return
@@ -99,6 +103,10 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 	relayClientConn := net.Conn(clientConn)
 	if listenerUsesEarlyWindowMask(listener) {
 		relayClientConn = wrapConnWithEarlyWindowMask(clientConn, defaultEarlyWindowMaskConfig())
+	}
+	if state := clientConn.ConnectionState(); state.NegotiatedProtocol == relayBondALPN {
+		s.handleBondLane(relayClientConn, listener, state)
+		return
 	}
 	s.handleMuxTLSTCPConn(relayClientConn, listener)
 }

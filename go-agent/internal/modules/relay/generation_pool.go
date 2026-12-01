@@ -28,10 +28,11 @@ type relayPoolLease struct {
 }
 
 type relayPoolScope struct {
-	quic *sessionPool
-	tls  *tlsTCPSessionPool
-	once sync.Once
-	err  error
+	bonds bondOutboundSet
+	quic  *sessionPool
+	tls   *tlsTCPSessionPool
+	once  sync.Once
+	err   error
 }
 
 func newRelayPoolScope() *relayPoolScope {
@@ -43,6 +44,7 @@ func (s *relayPoolScope) Close() error {
 		return nil
 	}
 	s.once.Do(func() {
+		s.bonds.close()
 		s.err = errors.Join(s.quic.close(), s.tls.close())
 	})
 	return s.err

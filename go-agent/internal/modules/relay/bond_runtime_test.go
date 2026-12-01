@@ -1,0 +1,561 @@
+//go:build !integration
+
+package relay
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"io"
+	"maps"
+	"math/big"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/bond"
+)
+
+type bondTestPKI struct {
+	*fakeTLSMaterialProvider
+	security TunnelSecurityState
+	metas    map[string]TunnelCredentialMetadata
+	certs    map[string]tls.Certificate
+}
+
+func (p *bondTestPKI) InstallTunnelCertificate(ctx context.Context, id string, c *tls.Config) (TunnelCredentialMetadata, error) {
+	m, err := p.LoadTunnelCredential(ctx, id)
+	if err != nil {
+		return m, err
+	}
+	c.Certificates = []tls.Certificate{p.certs[id]}
+	return m, nil
+}
+func (p *bondTestPKI) LoadTunnelCredential(_ context.Context, id string) (TunnelCredentialMetadata, error) {
+	m, ok := p.metas[id]
+	if !ok {
+		return m, errors.New("missing test identity")
+	}
+	return m, nil
+}
+func (p *bondTestPKI) LoadTunnelSecurity(context.Context) (TunnelSecurityState, error) {
+	return p.security, nil
+}
+
+func testBondPKI(t *testing.T) *bondTestPKI {
+	t.Helper()
+	p := &bondTestPKI{fakeTLSMaterialProvider: newFakeTLSMaterialProvider(), certs: make(map[string]tls.Certificate), metas: make(map[string]TunnelCredentialMetadata)}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
+	raw, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	p.security = TunnelSecurityState{Hash: "bond-test", Snapshot: model.PKISecuritySnapshot{PKIDomainID: "bond.test", PKIEpoch: 1, SecurityRevision: 2, Full: true, TrustRoots: []model.PKITrustRoot{{AuthorityID: "test", Generation: 1, Status: "active", FingerprintSHA256: hex.EncodeToString(digest[:]), CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw}))}}}}
+	for i, id := range []string{AgentTunnelCredentialIdentity, "listener-71", "listener-72", "other-client"} {
+		agent := "edge"
+		purpose, usage := model.PKICertificatePurposeClient, x509.ExtKeyUsageClientAuth
+		listener := ""
+		switch id {
+		case "listener-71", "listener-72":
+			purpose, usage = model.PKICertificatePurposeServer, x509.ExtKeyUsageServerAuth
+			listener = id[len("listener-"):]
+		case "other-client":
+			agent = "other"
+		}
+		uri := &url.URL{Scheme: "spiffe", Host: "bond.test", Path: "/agent/" + agent}
+		if listener != "" {
+			uri.Path += "/listener/" + listener
+		}
+		leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf := x509.Certificate{SerialNumber: big.NewInt(int64(i + 2)), NotBefore: template.NotBefore, NotAfter: template.NotAfter, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}, URIs: []*url.URL{uri}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}}
+		der, err := x509.CreateCertificate(rand.Reader, &leaf, &template, &leafKey.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fingerprint := sha256.Sum256(der)
+		p.certs[id] = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: leafKey}
+		p.metas[id] = TunnelCredentialMetadata{Generation: id, CredentialFingerprintSHA256: hex.EncodeToString(fingerprint[:]), IdentityID: id, CertificateID: id + "-cert", Purpose: purpose, AuthorityID: "test", CAGeneration: 1, PKIDomainID: "bond.test", PKIEpoch: 1, SecurityRevision: 2, AgentID: agent, ListenerID: listener}
+	}
+	return p
+}
+
+func bondTestListener(t *testing.T, id int, mode string, enabled bool) (Listener, Hop) {
+	t.Helper()
+	port := pickFreeDualStackPort(t)
+	identity := relayListenerStorageIdentity(id)
+	l := Listener{ID: id, AgentID: "edge", Name: identity, Enabled: true, ListenHost: "127.0.0.1", ListenPort: port, PublicHost: "127.0.0.1", PublicPort: port, TLSMode: TLSModePKIMTLS, TransportMode: mode, PKIIdentityID: identity, PKIIdentityState: PKIIdentityStateActive, PKICertificateID: identity + "-cert", RelayAcceleration: enabled}
+	return l, Hop{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Listener: l, ServerName: "127.0.0.1"}
+}
+
+// Echo the request, then append a byte only after the client's half-close.
+func bondCountedTarget(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	count := new(atomic.Int32)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			count.Add(1)
+			go func() {
+				defer c.Close()
+				if _, err := io.Copy(c, c); err == nil {
+					_, _ = c.Write([]byte{42})
+				}
+			}()
+		}
+	}()
+	return ln.Addr().String(), count
+}
+
+func TestBondProductionTransport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS/QUIC and PKI")
+	}
+	for _, mode := range []string{ListenerTransportModeTLSTCP, ListenerTransportModeQUIC} {
+		t.Run(mode, func(t *testing.T) {
+			p := testBondPKI(t)
+			l, hop := bondTestListener(t, 71, mode, true)
+			s, err := Start(t.Context(), []Listener{l}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			target, accepts := bondCountedTarget(t)
+			prefix := []byte("initial bytes")
+			conn, _, err := DialWithResult(t.Context(), "tcp", target, []Hop{hop}, p, DialOptions{InitialPayload: prefix})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			c, ok := conn.(*bond.Conn)
+			if !ok {
+				t.Fatalf("wrong transport %T", conn)
+			}
+			if err := c.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			expected := bytes.Repeat([]byte{2, 3, 4, 5}, 1<<18)
+			got := make([]byte, len(prefix))
+			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(prefix, got) {
+				t.Fatalf("initial data %q, %v", got, err)
+			}
+			assertRoundTrip(t, c, expected)
+			lanes := c.LaneStats()
+			if len(lanes) != 2 || lanes[0].LocalAddr == lanes[1].LocalAddr || lanes[0].SentBytes < 32<<10 || lanes[1].SentBytes < 32<<10 {
+				t.Fatalf("lane statistics: %+v", lanes)
+			}
+			// Cut one real socket (or QUIC connection), including its control
+			// path, while keeping the logical stream and destination alive.
+			_, victim, _ := net.SplitHostPort(lanes[0].LocalAddr)
+			s.mu.Lock()
+			var cut func()
+			for raw := range s.conns {
+				if _, port, _ := net.SplitHostPort(raw.RemoteAddr().String()); port == victim {
+					cut = func() { _ = raw.Close() }
+					break
+				}
+			}
+			for session := range s.quicConns {
+				if _, port, _ := net.SplitHostPort(session.RemoteAddr().String()); port == victim {
+					cut = func() { _ = session.CloseWithError(0, "injected lane failure") }
+					break
+				}
+			}
+			s.mu.Unlock()
+			if cut == nil {
+				t.Fatal("physical lane not found")
+			}
+			cut()
+			assertRoundTrip(t, c, expected)
+			if err := c.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			tail, err := io.ReadAll(c)
+			if err != nil || !bytes.Equal(tail, []byte{42}) {
+				t.Fatalf("half-close tail=%v err=%v", tail, err)
+			}
+			if n := accepts.Load(); n != 1 {
+				t.Fatalf("target accepted %d connections", n)
+			}
+		})
+	}
+}
+
+func TestBondMixedChainAndOldPeer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS and PKI")
+	}
+	for _, tc := range []struct {
+		name                 string
+		first, second, stale bool
+	}{
+		{"first accelerated", true, false, false},
+		{"second accelerated", false, true, false},
+		{"both accelerated", true, true, false},
+		{"legacy final listener", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testBondPKI(t)
+			l1, h1 := bondTestListener(t, 71, ListenerTransportModeTLSTCP, tc.first)
+			l2, h2 := bondTestListener(t, 72, ListenerTransportModeTLSTCP, tc.second)
+			if tc.stale {
+				h2.Listener.RelayAcceleration = true
+			}
+			s, err := Start(t.Context(), []Listener{l1, l2}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			target, count := bondCountedTarget(t)
+			c, err := Dial(t.Context(), "tcp", target, []Hop{h1, h2}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if err := c.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			assertRoundTrip(t, c, bytes.Repeat([]byte{7}, 512<<10))
+			if n := count.Load(); n != 1 {
+				t.Fatalf("target accepts %d", n)
+			}
+		})
+	}
+}
+
+func TestBondJoinBindsVerifiedIdentityListenerAndTransport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	l2, h2 := bondTestListener(t, 72, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l, l2}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, err := dialBondLane(t.Context(), l.TransportMode, h, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := writeAll(first, []byte{bondPrepare}); err != nil {
+		t.Fatal(err)
+	}
+	if err := readBondAccepted(first); err != nil {
+		t.Fatal(err)
+	}
+	var key bond.Key
+	if _, err := io.ReadFull(first, key[:]); err != nil {
+		t.Fatal(err)
+	}
+	other := *p
+	other.certs = maps.Clone(p.certs)
+	other.metas = maps.Clone(p.metas)
+	other.certs[AgentTunnelCredentialIdentity] = p.certs["other-client"]
+	other.metas[AgentTunnelCredentialIdentity] = p.metas["other-client"]
+	for _, tc := range []struct {
+		name     string
+		hop      Hop
+		provider *bondTestPKI
+		badProof bool
+	}{
+		{"different agent certificate", h, &other, false},
+		{"different listener", h2, p, false},
+		{"stolen session ID", h, p, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lane, err := dialBondLane(t.Context(), l.TransportMode, tc.hop, tc.provider, DialOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lane.Close()
+			proof := bondJoinProof(first.binding, lane.binding, key)
+			if tc.badProof {
+				proof[0] ^= 1
+			}
+			request := append([]byte{bondJoin}, key[:]...)
+			request = append(request, proof...)
+			_ = lane.SetDeadline(time.Now().Add(time.Second))
+			if err := writeAll(lane, request); err != nil {
+				t.Fatal(err)
+			}
+			if err := readBondAccepted(lane); err == nil {
+				t.Fatal("invalid join admitted")
+			}
+		})
+	}
+	s.bondSessions.mu.Lock()
+	entry := s.bondSessions.entries[key]
+	s.bondSessions.mu.Unlock()
+	if entry.conn == nil || len(entry.conn.LaneStats()) != 1 {
+		t.Fatal("invalid joins changed the session")
+	}
+}
+
+func TestBondRejectsUnverifiableIntermediateBeforeTargetOpen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("old TLS peer on loopback")
+	}
+	p := testBondPKI(t)
+	l, hop := bondTestListener(t, 71, ListenerTransportModeTLSTCP, false)
+	_, next := bondTestListener(t, 72, ListenerTransportModeTLSTCP, true)
+	// Emulate the previous TLS/mux binary: authenticated TLS, no
+	// single-open ALPN and no support for the forwarding metadata.
+	cfg, err := serverTLSConfig(t.Context(), p, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp4", hop.Address, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	observed := make(chan int, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		var b [1]byte
+		n, _ := c.Read(b[:])
+		observed <- n
+	}()
+	target, count := bondCountedTarget(t)
+	_, _, err = DialWithResult(t.Context(), "tcp", target, []Hop{hop, next}, p)
+	if !errors.Is(err, errLegacyIntermediate) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if n := <-observed; n != 0 || count.Load() != 0 {
+		t.Fatalf("legacy application bytes %d, target accepts %d", n, count.Load())
+	}
+}
+
+func TestBondSecurityFenceClosesAdmittedConnection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS and PKI")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	target, _ := bondCountedTarget(t)
+	scope := newRelayPoolScope()
+	opts := DialOptions{poolScope: scope}
+	conn, err := Dial(t.Context(), "tcp", target, []Hop{h}, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := conn.(*bond.Conn)
+	select {
+	case <-c.Done():
+	case <-time.After(time.Second):
+		t.Fatal("outbound security fence left active bond")
+	}
+	if _, err := Dial(t.Context(), "tcp", target, []Hop{h}, p, opts); err == nil {
+		t.Fatal("fenced generation admitted new bond")
+	}
+}
+
+type cancelCommitDialer struct{ accepted chan struct{} }
+
+func (d cancelCommitDialer) DialTCP(ctx context.Context, address string, _ *int) (net.Conn, error) {
+	conn, err := new(net.Dialer).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	close(d.accepted)
+	// Simulate an origin that has accepted, but whose open result has not
+	// reached the client before every acceleration lane is lost.
+	<-ctx.Done()
+	_ = conn.Close()
+	return nil, ctx.Err()
+}
+func (cancelCommitDialer) OpenUDP(context.Context, string, *int) (UDPPacketPeer, error) {
+	return nil, errors.New("unexpected UDP dial")
+}
+
+func TestBondCancellationAfterCommitNeverRedialsTarget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS and PKI")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	d := cancelCommitDialer{accepted: make(chan struct{})}
+	s, err := StartWithOptions(t.Context(), []Listener{l}, p, StartOptions{FinalHopDialer: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	target, count := bondCountedTarget(t)
+	done := make(chan error, 1)
+	profile := 17
+	go func() {
+		_, _, err := DialWithResult(ctx, "tcp", target, []Hop{h}, p, DialOptions{EgressProfileID: &profile, InitialPayload: []byte("once")})
+		done <- err
+	}()
+	select {
+	case <-d.accepted:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrOpenCommitted) {
+			t.Fatalf("outcome lost: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not stop open")
+	}
+	if count.Load() != 1 {
+		t.Fatalf("accepted %d times", count.Load())
+	}
+}
+
+// Start the baseline TLS/mux wire path, whose TLS listener negotiated no
+// ALPN. This exercises fallback at the actual version boundary.
+func startBondLegacyMux(t *testing.T, p *bondTestPKI, l Listener) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	old := newRelayServer(ctx, p, StartOptions{})
+	cfg, err := serverTLSConfig(ctx, p, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(l.ListenPort)), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	listenerDone := make(chan struct{})
+	go func() {
+		defer close(listenerDone)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			old.trackConn(c)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer old.untrackConn(c)
+				defer c.Close()
+				tlsConn := c.(*tls.Conn)
+				if err := handshakeTLS(ctx, tlsConn); err == nil {
+					old.handleMuxTLSTCPConn(c, l)
+				}
+			}()
+		}
+	}()
+	t.Cleanup(func() { ln.Close(); <-listenerDone; cancel(); old.Close(); wg.Wait() })
+}
+
+func TestBondFallsBackToLegacyFinalHopOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS and PKI")
+	}
+	for _, newFirst := range []bool{false, true} {
+		t.Run(strconv.FormatBool(newFirst), func(t *testing.T) {
+			p := testBondPKI(t)
+			l1, h1 := bondTestListener(t, 71, ListenerTransportModeTLSTCP, newFirst)
+			l2, h2 := bondTestListener(t, 72, ListenerTransportModeTLSTCP, false)
+			startBondLegacyMux(t, p, l2)
+			if newFirst {
+				s, err := Start(t.Context(), []Listener{l1}, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				h2.Listener.RelayAcceleration = true
+			} else {
+				startBondLegacyMux(t, p, l1)
+			}
+			target, count := bondCountedTarget(t)
+			c, err := Dial(t.Context(), "tcp", target, []Hop{h1, h2}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if err := c.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			assertRoundTrip(t, c, []byte("legacy path"))
+			if count.Load() != 1 {
+				t.Fatalf("target accepts %d", count.Load())
+			}
+		})
+	}
+}
+
+func TestBondIntermediateReportsUnsubmittedBeforeTryingOtherRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS before legacy intermediate")
+	}
+	p := testBondPKI(t)
+	l1, h1 := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	l2, h2 := bondTestListener(t, 72, ListenerTransportModeTLSTCP, false)
+	startBondLegacyMux(t, p, l2)
+	s, err := Start(t.Context(), []Listener{l1}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, h3 := newRelayEndpoint(t, p.fakeTLSMaterialProvider, 73, "tail", "pin_only", true, false)
+	target, count := bondCountedTarget(t)
+	_, err = Dial(t.Context(), "tcp", target, []Hop{h1, h2, h3}, p)
+	if err == nil || errors.Is(err, ErrOpenCommitted) || !strings.Contains(err.Error(), errLegacyIntermediate.Error()) || count.Load() != 0 {
+		t.Fatalf("unsafe failure %v, accepts %d", err, count.Load())
+	}
+	c, err := Dial(t.Context(), "tcp", target, []Hop{h1}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	assertRoundTrip(t, c, []byte("selected alternative"))
+	if count.Load() != 1 {
+		t.Fatalf("expected one final target, got %d", count.Load())
+	}
+}

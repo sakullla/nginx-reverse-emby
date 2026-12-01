@@ -81,3 +81,36 @@ func TestSinglePathCancellationClosesLateConnection(t *testing.T) {
 		t.Fatalf("canceled connection was not closed: %v", err)
 	}
 }
+
+func TestAcceleratedPathsCommitOnlyOnce(t *testing.T) {
+	paths := []Path{{Key: "first", Hops: []relay.Hop{{Listener: relay.Listener{RelayAcceleration: true}}}}, {Key: "second"}}
+	for _, committed := range []bool{true, false} {
+		calls := 0
+		r := Racer{Concurrency: 2, Dialer: pathDialFunc(func(_ context.Context, req Request, path Path) (net.Conn, relay.DialResult, error) {
+			calls++
+			if len(req.Options) != 1 || !req.Options[0].SingleOpen {
+				t.Fatal("missing single open constraint")
+			}
+			if path.Key == "first" {
+				if committed {
+					return nil, relay.DialResult{}, relay.ErrOpenCommitted
+				}
+				return nil, relay.DialResult{}, errors.New("prepare failed")
+			}
+			c, other := net.Pipe()
+			other.Close()
+			return c, relay.DialResult{}, nil
+		})}
+		res, err := r.Race(t.Context(), Request{Network: "tcp", Paths: paths})
+		if committed {
+			if calls != 1 || !errors.Is(err, relay.ErrOpenCommitted) {
+				t.Fatalf("ambiguous outcome: %d calls, %v", calls, err)
+			}
+		} else {
+			if err != nil || calls != 2 || res.Selected.Key != "second" {
+				t.Fatalf("preparation failed: %d calls, %v", calls, err)
+			}
+			res.Conn.Close()
+		}
+	}
+}

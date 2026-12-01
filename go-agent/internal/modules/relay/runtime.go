@@ -17,11 +17,14 @@ import (
 )
 
 type DialOptions struct {
-	InitialPayload   []byte
-	TrafficClass     model.TrafficClass
-	OutboundProxyURL string
-	EgressProfileID  *int
-	poolScope        *relayPoolScope
+	// SingleOpen prevents retrying a target open with an uncertain outcome.
+	SingleOpen           bool
+	requireSingleForward bool
+	InitialPayload       []byte
+	TrafficClass         model.TrafficClass
+	OutboundProxyURL     string
+	EgressProfileID      *int
+	poolScope            *relayPoolScope
 }
 
 type FinalHopDialer interface {
@@ -43,26 +46,12 @@ type StartOptions struct {
 }
 
 func (o DialOptions) clone() DialOptions {
-	var egressProfileID *int
 	if o.EgressProfileID != nil {
-		profileID := *o.EgressProfileID
-		egressProfileID = &profileID
+		profile := *o.EgressProfileID
+		o.EgressProfileID = &profile
 	}
-	if len(o.InitialPayload) == 0 {
-		return DialOptions{
-			TrafficClass:     o.TrafficClass,
-			OutboundProxyURL: o.OutboundProxyURL,
-			EgressProfileID:  egressProfileID,
-			poolScope:        o.poolScope,
-		}
-	}
-	return DialOptions{
-		InitialPayload:   append([]byte(nil), o.InitialPayload...),
-		TrafficClass:     o.TrafficClass,
-		OutboundProxyURL: o.OutboundProxyURL,
-		EgressProfileID:  egressProfileID,
-		poolScope:        o.poolScope,
-	}
+	o.InitialPayload = append([]byte(nil), o.InitialPayload...)
+	return o
 }
 
 type Server struct {
@@ -91,6 +80,7 @@ type Server struct {
 	poolLease              *relayPoolLease
 	outboundProxyURL       string
 
+	bondSessions      bondRegistry
 	trafficBlockState trafficBlockStateValue
 }
 

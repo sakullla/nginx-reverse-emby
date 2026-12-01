@@ -14,8 +14,16 @@ import (
 // Key identifies an already authenticated session on a particular relay.
 type Key [32]byte
 
-// Stats counts complete data-frame payloads written to physical transports.
-// ReplayBytes is the subset sent after an earlier attempt at the same frame.
+// LaneStats describes an active physical transport, including complete
+// data-frame payloads transmitted in each direction. Retries count attempts
+// after the first assignment of a frame offset, even if that attempt failed.
+type LaneStats struct {
+	LocalAddr, RemoteAddr                 string
+	SentBytes, ReceivedBytes, ReplayBytes uint64
+}
+
+// Stats counts complete payloads written to physical transports. ReplayBytes
+// is the subset sent after an earlier attempt at the same frame.
 type Stats struct {
 	DataBytes, ReplayBytes uint64
 }
@@ -70,6 +78,7 @@ type lane struct {
 	busy            bool
 	lastPick        uint64
 	pending         int
+	counts          LaneStats
 	ackSeq, readSeq uint64
 }
 
@@ -102,7 +111,7 @@ func (c *Conn) Join(key Key, transport net.Conn) error {
 		if l != nil {
 			continue
 		}
-		l = &lane{Conn: transport, bit: 1 << i}
+		l = &lane{Conn: transport, bit: 1 << i, counts: LaneStats{LocalAddr: transport.LocalAddr().String(), RemoteAddr: transport.RemoteAddr().String()}}
 		c.lanes[i] = l
 		c.laneCount++
 		c.armRetryLocked()
@@ -112,6 +121,18 @@ func (c *Conn) Join(key Key, transport net.Conn) error {
 		return nil
 	}
 	return ErrJoin
+}
+
+func (c *Conn) LaneStats() []LaneStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]LaneStats, 0, c.laneCount)
+	for _, l := range c.lanes {
+		if l != nil {
+			out = append(out, l.counts)
+		}
+	}
+	return out
 }
 
 func (c *Conn) Stats() Stats {
@@ -144,6 +165,9 @@ func (c *Conn) readLane(l *lane) {
 			err = c.ackLocked(f)
 		} else {
 			err = c.receiveLocked(f)
+			if err == nil {
+				l.counts.ReceivedBytes += uint64(len(f.body))
+			}
 		}
 		if err != nil {
 			lanes := c.abortLocked(err)
@@ -264,8 +288,10 @@ func (c *Conn) writeLane(l *lane) {
 		case dataFrame:
 			n := uint64(len(wire) - headerSize)
 			c.stats.DataBytes += n
+			l.counts.SentBytes += n
 			if replay {
 				c.stats.ReplayBytes += n
+				l.counts.ReplayBytes += n
 			}
 		}
 		l.busy = false

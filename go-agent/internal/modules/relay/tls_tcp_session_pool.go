@@ -77,11 +77,10 @@ type tlsTCPTunnel struct {
 	writer     io.Writer
 	closeOuter func() error
 
-	writeMu           sync.Mutex
-	writeDeadlineNext time.Time
-	writeBuf          []byte
-	writeReqCh        chan *tlsTCPWriteRequest
-	writePumpOnce     sync.Once
+	writeMu       sync.Mutex
+	writeBuf      []byte
+	writeReqCh    chan *tlsTCPWriteRequest
+	writePumpOnce sync.Once
 
 	streamsMu      sync.Mutex
 	streams        map[uint32]*tlsTCPLogicalStream
@@ -361,6 +360,10 @@ func dialTLSTCPMuxWithResult(ctx context.Context, network, target string, chain 
 	if err != nil {
 		return nil, DialResult{}, err
 	}
+	if options.SingleOpen && len(chain) > 1 {
+		options.requireSingleForward = true
+		sessionKey += "|single-open-forward"
+	}
 	trafficClass := relayDialTrafficClass(network, options)
 	pool := globalRelayPoolScope().tls
 	if options.poolScope != nil {
@@ -391,6 +394,12 @@ func dialTLSTCPMuxWithResult(ctx context.Context, network, target string, chain 
 			return conn, DialResult{SelectedAddress: result.SelectedAddress}, nil
 		}
 		lastResult = result
+		if options.SingleOpen {
+			if result.NotSubmitted {
+				return nil, DialResult{SelectedAddress: result.SelectedAddress}, err
+			}
+			return nil, DialResult{SelectedAddress: result.SelectedAddress}, errors.Join(ErrOpenCommitted, err)
+		}
 		lastErr = err
 		if !shouldRetryTLSTCPMuxOpen(ctx, err, options) {
 			break
@@ -471,10 +480,17 @@ func dialNewTLSTCPTunnelWithOptions(ctx context.Context, hop Hop, provider TLSMa
 		return nil, err
 	}
 
+	if options.requireSingleForward {
+		tlsConfig.NextProtos = []string{relayStrictALPN}
+	}
 	relayConn := tls.Client(rawConn, tlsConfig)
 	if err := handshakeTLS(ctx, relayConn); err != nil {
 		_ = rawConn.Close()
 		return nil, err
+	}
+	if options.requireSingleForward && relayConn.ConnectionState().NegotiatedProtocol != relayStrictALPN {
+		_ = relayConn.Close()
+		return nil, errLegacyIntermediate
 	}
 	conn = relayConn
 
@@ -610,69 +626,101 @@ func (t *tlsTCPTunnel) writeFrame(ctx context.Context, frame muxFrame) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
-	if err := t.refreshWriteDeadlineLocked(ctx); err != nil {
-		return err
-	}
-	// This synchronous path owns frame payload lifetime. Queued writers hand
-	// payload release to the write pump via writeRequestBatch/enqueueWriteFrame.
-	err := t.writeMuxFrameLocked(frame)
-	frame.releasePayload()
-	return err
+	// Synchronous callers own their frame; the pump releases queued frames.
+	defer frame.releasePayload()
+	return t.writeMuxFrameLocked(ctx, frame)
 }
 
-func (t *tlsTCPTunnel) writeMuxFrameLocked(frame muxFrame) error {
+func (t *tlsTCPTunnel) writeMuxFrameLocked(ctx context.Context, frame muxFrame) error {
+	writer := t.writer
+	var data muxPayloadWriter
+	if frame.Type == muxFrameTypeData {
+		// ReadFrom may queue frames ahead of the physical writer. Consult
+		// the stream's absolute deadline at dispatch as well as caller ctx.
+		var streamDeadline time.Time
+		if stream := t.getStream(frame.StreamID); stream != nil {
+			stream.readMu.Lock()
+			streamDeadline = stream.writeDeadline
+			stream.readMu.Unlock()
+		}
+		data = muxPayloadWriter{tunnel: t, ctx: ctx, streamDeadline: streamDeadline, idle: getRelayIdleTimeout()}
+		writer = &data
+	} else if err := t.setMuxWriteDeadline(ctx, time.Time{}, getRelayFrameTimeout()); err != nil {
+		return err
+	}
+	var err error
 	if len(frame.Payload) <= tlsTCPBulkFrameSize {
 		if cap(t.writeBuf) < muxFrameHeaderSize+tlsTCPBulkFrameSize {
 			t.writeBuf = make([]byte, muxFrameHeaderSize+tlsTCPBulkFrameSize)
 		}
-		return writeMuxFrameBuffered(t.writer, frame, t.writeBuf)
+		err = writeMuxFrameBuffered(writer, frame, t.writeBuf)
+	} else {
+		err = writeMuxFrame(writer, frame)
 	}
-	return writeMuxFrame(t.writer, frame)
+	if err != nil && data.attempted && t.closeOuter != nil {
+		// A partial frame cannot be followed by another stream's header.
+		_ = t.close()
+	}
+	return err
 }
 
-func (t *tlsTCPTunnel) refreshWriteDeadlineLocked(ctx context.Context) error {
+// A TLS application record holds at most 16 KiB of plaintext. Refresh the
+// inactivity budget as records make progress, including within one large mux
+// frame. Control-frame latency budgets do not bound an entire media download.
+type muxPayloadWriter struct {
+	idle           time.Duration
+	attempted      bool
+	tunnel         *tlsTCPTunnel
+	ctx            context.Context
+	streamDeadline time.Time
+}
+
+func (w *muxPayloadWriter) Write(payload []byte) (int, error) {
+	written := 0
+	for len(payload) > 0 {
+		if err := w.tunnel.setMuxWriteDeadline(w.ctx, w.streamDeadline, w.idle); err != nil {
+			return written, err
+		}
+		part := payload[:min(len(payload), 16<<10)]
+		w.attempted = true
+		n, err := w.tunnel.writer.Write(part)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n != len(part) {
+			return written, io.ErrShortWrite
+		}
+		payload = payload[n:]
+	}
+	return written, nil
+}
+
+func (t *tlsTCPTunnel) setMuxWriteDeadline(ctx context.Context, streamDeadline time.Time, budget time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
-	}
-	timeout := getRelayFrameTimeout()
-	if timeout <= 0 && t.rawConn == nil {
-		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	now := time.Now()
+	deadline := streamDeadline
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	if !deadline.IsZero() && !deadline.After(now) {
+		return os.ErrDeadlineExceeded
+	}
+	if budget > 0 {
+		next := now.Add(budget)
+		if deadline.IsZero() || next.Before(deadline) {
+			deadline = next
+		}
+	}
 	if t.rawConn == nil {
 		return nil
 	}
-
-	now := time.Now()
-	ctxDeadline, hasCtxDeadline := ctx.Deadline()
-	if hasCtxDeadline && !ctxDeadline.After(now) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return os.ErrDeadlineExceeded
-	}
-
-	if !hasCtxDeadline && timeout > 0 && !t.writeDeadlineNext.IsZero() && now.Before(t.writeDeadlineNext.Add(-(timeout / 4))) {
-		return nil
-	}
-
-	var next time.Time
-	if timeout > 0 {
-		next = now.Add(timeout)
-	}
-	if hasCtxDeadline && (next.IsZero() || ctxDeadline.Before(next)) {
-		next = ctxDeadline
-	}
-	if next.IsZero() {
-		return nil
-	}
-	if err := t.rawConn.SetWriteDeadline(next); err != nil {
-		return err
-	}
-	t.writeDeadlineNext = next
-	return nil
+	return t.rawConn.SetWriteDeadline(deadline)
 }
 
 func (t *tlsTCPTunnel) startWritePump() {
@@ -721,17 +769,9 @@ func (t *tlsTCPTunnel) writeRequestBatch(batch []*tlsTCPWriteRequest) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
-	if err := t.refreshWriteDeadlineLocked(context.Background()); err != nil {
-		for _, req := range batch {
-			t.queuedWrites.Add(-1)
-			t.bufferedBytes.Add(-int64(len(req.frame.Payload)))
-			req.frame.releasePayload()
-		}
-		return err
-	}
 	for i, req := range batch {
 		payloadSize := int64(len(req.frame.Payload))
-		if err := t.writeMuxFrameLocked(req.frame); err != nil {
+		if err := t.writeMuxFrameLocked(context.Background(), req.frame); err != nil {
 			t.queuedWrites.Add(-1)
 			t.bufferedBytes.Add(-payloadSize)
 			req.frame.releasePayload()

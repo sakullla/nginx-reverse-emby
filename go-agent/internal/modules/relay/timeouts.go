@@ -326,6 +326,9 @@ func (c *idleDeadlineConn) ReadFrom(r io.Reader) (int64, error) {
 
 func (c *idleDeadlineConn) ReadFromWithProgress(r io.Reader, onWritten func(int64)) (int64, error) {
 	if stream, ok := c.Conn.(*tlsTCPLogicalStream); ok {
+		// Ordinary Write set an absolute inactivity deadline. The streaming
+		// writer now renews its own idle budget on every record of progress.
+		_ = stream.SetWriteDeadline(time.Time{})
 		return stream.ReadFromWithProgress(r, onWritten)
 	}
 
@@ -362,8 +365,8 @@ func (c *idleDeadlineConn) WriteTo(w io.Writer) (int64, error) {
 		return stream.WriteTo(w)
 	}
 	if dst, ok := w.(*idleDeadlineConn); ok {
-		if stream, ok := dst.Conn.(*tlsTCPLogicalStream); ok {
-			return stream.ReadFrom(c)
+		if _, ok := dst.Conn.(*tlsTCPLogicalStream); ok {
+			return dst.ReadFromWithProgress(c, nil)
 		}
 	}
 

@@ -20,12 +20,16 @@ func (s *Server) openUpstream(network, target string, chain []Hop, options DialO
 }
 
 func (s *Server) openUpstreamWithResult(network, target string, chain []Hop, options DialOptions) (net.Conn, DialResult, error) {
+	return s.openUpstreamWithContext(s.ctx, network, target, chain, options)
+}
+
+func (s *Server) openUpstreamWithContext(ctx context.Context, network, target string, chain []Hop, options DialOptions) (net.Conn, DialResult, error) {
 	options.poolScope = s.outboundPoolScope()
 	if strings.TrimSpace(options.OutboundProxyURL) == "" {
 		options.OutboundProxyURL = s.currentOutboundProxyURL()
 	}
 	if len(chain) > 0 {
-		conn, result, err := DialWithResult(s.ctx, network, target, chain, s.provider, options)
+		conn, result, err := DialWithResult(ctx, network, target, chain, s.provider, options)
 		if err != nil {
 			return nil, result, err
 		}
@@ -41,7 +45,7 @@ func (s *Server) openUpstreamWithResult(network, target string, chain []Hop, opt
 		// Start() initializes the selector; keep a fallback for tests/manual Server construction.
 		selector = newFinalHopSelector(finalHopSelectorConfig{})
 	}
-	conn, selectedAddress, err := selector.dialTCP(s.ctx, target, options)
+	conn, selectedAddress, err := selector.dialTCP(ctx, target, options)
 	return conn, DialResult{SelectedAddress: selectedAddress}, err
 }
 
@@ -121,6 +125,12 @@ func DialWithResult(ctx context.Context, network, target string, chain []Hop, pr
 	if _, _, err := net.SplitHostPort(target); err != nil {
 		return nil, DialResult{}, fmt.Errorf("invalid relay target %q: %w", target, err)
 	}
+	if strings.EqualFold(network, "tcp") && ChainUsesAcceleration(chain) {
+		options.SingleOpen = true
+	}
+	if options.SingleOpen && options.poolScope == nil {
+		options.poolScope = globalRelayPoolScope()
+	}
 	firstHop := chain[0]
 	if err := ValidateListener(firstHop.Listener); err != nil {
 		return nil, DialResult{}, fmt.Errorf("relay hop listener %d: %w", firstHop.Listener.ID, err)
@@ -145,13 +155,28 @@ func DialWithResult(ctx context.Context, network, target string, chain []Hop, pr
 		transportMode = ListenerTransportModeTLSTCP
 	}
 
-	if transportMode == ListenerTransportModeQUIC {
-		if !consumeRelayQUICProbe(firstHop) {
-			transportMode = selectRelayRuntimeTransport(firstHop)
-			if transportMode != ListenerTransportModeQUIC {
-				goto tlsTCPDial
+	if transportMode == ListenerTransportModeQUIC && !consumeRelayQUICProbe(firstHop) {
+		transportMode = selectRelayRuntimeTransport(firstHop)
+	}
+	if strings.EqualFold(network, "tcp") && firstHop.Listener.RelayAcceleration {
+		conn, result, bondErr := dialBond(ctx, transportMode, target, chain, provider, options)
+		if bondErr == nil {
+			if result.TransportMode == ListenerTransportModeQUIC {
+				observeRelayQUICSuccessForHop(firstHop)
+			} else {
+				markRelayVerifiedFallback(firstHop)
 			}
+			return conn, result, nil
 		}
+		if !errors.Is(bondErr, errBondUnsupported) && !errors.Is(bondErr, errBondCapacity) {
+			return nil, result, bondErr
+		}
+		transportMode = result.TransportMode
+		// Lack of capability or session capacity is known before a
+		// target open. The ordinary path can safely submit it once.
+	}
+
+	if transportMode == ListenerTransportModeQUIC {
 		if err := requireTLSMaterialProvider(provider); err != nil {
 			return nil, DialResult{}, err
 		}
@@ -160,11 +185,14 @@ func DialWithResult(ctx context.Context, network, target string, chain []Hop, pr
 			result.TransportMode = transportMode
 			return conn, result, nil
 		}
+		if errors.Is(err, ErrOpenCommitted) {
+			return nil, result, err
+		}
 		var appErr *relayApplicationError
 		if errors.As(err, &appErr) {
 			return nil, DialResult{SelectedAddress: result.SelectedAddress}, err
 		}
-		if !firstHop.Listener.AllowTransportFallback {
+		if !firstHop.Listener.AllowTransportFallback || (options.SingleOpen && !bondTransportUnavailable(err) && !errors.Is(err, errLegacyIntermediate)) {
 			return nil, DialResult{}, err
 		}
 
@@ -183,7 +211,6 @@ func DialWithResult(ctx context.Context, network, target string, chain []Hop, pr
 		return fallbackConn, fallbackResult, nil
 	}
 
-tlsTCPDial:
 	if err := requireTLSMaterialProvider(provider); err != nil {
 		return nil, DialResult{}, err
 	}
@@ -274,6 +301,9 @@ func relayDialTrafficClass(network string, options DialOptions) model.TrafficCla
 func relayMetadataForDialOptions(network string, options DialOptions) map[string]any {
 	class := relayDialTrafficClass(network, options)
 	metadata := make(map[string]any)
+	if options.SingleOpen {
+		metadata["single_open"] = true
+	}
 	if class != model.TrafficClassUnknown {
 		metadata[relayMetadataTrafficClass] = string(class)
 	}
@@ -291,7 +321,9 @@ func relayDialOptionsFromMetadata(network string, metadata map[string]any) DialO
 	if class == model.TrafficClassUnknown {
 		class = relayDialTrafficClass(network, DialOptions{})
 	}
+	single, _ := metadata["single_open"].(bool)
 	return DialOptions{
+		SingleOpen:      single,
 		TrafficClass:    class,
 		EgressProfileID: relayEgressProfileIDFromMetadata(metadata),
 	}

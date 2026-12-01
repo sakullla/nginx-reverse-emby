@@ -55,6 +55,7 @@ type Racer struct {
 }
 
 type raceAttemptResult struct {
+	err        error
 	attempt    Attempt
 	conn       net.Conn
 	dialResult relay.DialResult
@@ -72,6 +73,32 @@ func (r Racer) Race(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("relay paths exceed maximum %d", r.MaxPaths)
 	}
 	paths = r.filterBackedOffPaths(req, paths)
+	if strings.EqualFold(req.Network, "tcp") {
+		for _, path := range req.Paths {
+			if relay.ChainUsesAcceleration(path.Hops) {
+				// Candidate ordering/backoff is side-effect-free. Only the
+				// selected path is allowed to commit an upstream open.
+				opt := relay.DialOptions{}
+				if len(req.Options) > 0 {
+					opt = req.Options[0]
+				}
+				opt.SingleOpen = true
+				req.Options = []relay.DialOptions{opt}
+				var attempts []Attempt
+				var last error
+				for _, candidate := range paths {
+					result, err := r.dialOnlyPath(ctx, req, candidate)
+					attempts = append(attempts, result.Attempts...)
+					result.Attempts = attempts
+					if err == nil || ctx.Err() != nil || errors.Is(err, relay.ErrOpenCommitted) {
+						return result, err
+					}
+					last = err
+				}
+				return Result{Attempts: attempts}, last
+			}
+		}
+	}
 	if len(paths) == 1 {
 		return r.dialOnlyPath(ctx, req, paths[0])
 	}
@@ -158,7 +185,7 @@ func (r Racer) dialPath(ctx context.Context, req Request, path Path) raceAttempt
 	default:
 		attempt.Success = true
 	}
-	return raceAttemptResult{attempt: attempt, conn: conn, dialResult: dialResult}
+	return raceAttemptResult{attempt: attempt, conn: conn, dialResult: dialResult, err: err}
 }
 
 func (r Racer) dialOnlyPath(ctx context.Context, req Request, path Path) (Result, error) {
@@ -181,6 +208,9 @@ func (r Racer) dialOnlyPath(ctx context.Context, req Request, path Path) (Result
 	}
 	if result.attempt.Canceled || result.attempt.Error == "" {
 		return Result{Attempts: attempts}, ErrNoRelayPathSucceeded
+	}
+	if result.err != nil {
+		return Result{Attempts: attempts}, fmt.Errorf("%w: %w", ErrNoRelayPathSucceeded, result.err)
 	}
 	return Result{Attempts: attempts}, fmt.Errorf("%w: %s", ErrNoRelayPathSucceeded, result.attempt.Error)
 }
