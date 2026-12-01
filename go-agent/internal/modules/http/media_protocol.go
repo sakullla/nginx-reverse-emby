@@ -81,7 +81,8 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 		return e.serveHTTP(w, req)
 	}
 	w.Header().Set("Cache-Control", "no-store, private")
-	if req.Method != http.MethodGet || req.TLS == nil || e.media == nil {
+	closeHead := op == "close/1" && req.Method == http.MethodHead
+	if (req.Method != http.MethodGet && !closeHead) || req.TLS == nil || e.media == nil {
 		http.NotFound(w, req)
 		return nil
 	}
@@ -117,7 +118,7 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 	}
 	key := headers.Get(mediaHeader + "-Key")
 	if op == "close/1" {
-		s, code := e.media.closingSession(id, key, binding, created)
+		s, code := e.media.closingSession(id, key, binding, created, closeHead)
 		if s != nil {
 			s.stop()
 			select {
@@ -125,6 +126,10 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 			case <-req.Context().Done():
 				return req.Context().Err()
 			}
+		}
+		if code == http.StatusNoContent {
+			w.Header().Set(mediaHeader, "closed/1")
+			w.Header().Set(mediaHeader+"-Session", id)
 		}
 		w.WriteHeader(code)
 		return nil

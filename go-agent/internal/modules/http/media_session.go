@@ -42,6 +42,7 @@ type mediaEarlyClose struct {
 }
 
 type mediaRoute struct {
+	earlyThrough     time.Time                     // highest creation timestamp of an unrecordable early close
 	early            map[mediaEarlyClose]time.Time // protected by mediaRegistry
 	retired, blocked bool                          // protected by mediaRegistry
 	idle             time.Duration
@@ -75,7 +76,7 @@ func (r *mediaRoute) reserve(id, key string, binding [32]byte, cancel context.Ca
 		return nil, 400
 	}
 	pruneRetiredMediaIDs(now)
-	if until := r.early[mediaEarlyClose{id, binding}]; until.After(now) {
+	if until := r.early[mediaEarlyClose{id, binding}]; until.After(now) || !created.After(r.earlyThrough) {
 		return nil, 409
 	}
 	if _, exists := mediaRegistry.live[id]; exists {
@@ -289,7 +290,7 @@ func (s *mediaSession) wake() {
 
 // An opener may be canceled before its response (and server key) reaches the
 // client. Only cancellation accepts the client nonce plus the original binding.
-func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created time.Time) (*mediaSession, int) {
+func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created time.Time, closeHead bool) (*mediaSession, int) {
 	mediaRegistry.Lock()
 	defer mediaRegistry.Unlock()
 	if s := mediaRegistry.live[id]; s != nil {
@@ -301,7 +302,8 @@ func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created ti
 	now := time.Now()
 	if tomb, ok := mediaRegistry.recent[id]; ok {
 		hash := sha256.Sum256([]byte(key))
-		if tomb.route == r && tomb.binding == binding && tomb.expires.After(now) && key != "" && subtle.ConstantTimeCompare(hash[:], tomb.keyHash[:]) == 1 {
+		verified := key != "" && subtle.ConstantTimeCompare(hash[:], tomb.keyHash[:]) == 1
+		if tomb.route == r && tomb.binding == binding && tomb.expires.After(now) && (verified || closeHead && key == "") {
 			return nil, 204
 		}
 		return nil, 404
@@ -322,6 +324,10 @@ func (r *mediaRoute) closingSession(id, key string, binding [32]byte, created ti
 		}
 		if len(r.early) < mediaMaxEarlyClosesPerRoute {
 			r.early[mediaEarlyClose{id, binding}] = created.Add(mediaOpenLifetime + time.Second)
+		} else if _, alreadyFenced := r.early[mediaEarlyClose{id, binding}]; !alreadyFenced && created.After(r.earlyThrough) {
+			// Frozen nonce creation times let one scalar fence late opens even
+			// after the individual table fills. Newer nonces remain admissible.
+			r.earlyThrough = created
 		}
 	}
 	return nil, 404

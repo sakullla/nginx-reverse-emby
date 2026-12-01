@@ -35,7 +35,10 @@ type mediaReply struct {
 }
 
 func mediaRequest(client *http.Client, url, op, id, key, auth string, extra http.Header) mediaReply {
-	req, err := http.NewRequest("GET", url, nil)
+	return mediaMethod(client, http.MethodGet, url, op, id, key, auth, extra)
+}
+func mediaMethod(client *http.Client, method, url, op, id, key, auth string, extra http.Header) mediaReply {
+	req, err := http.NewRequest(method, url, nil)
 	if err != nil {
 		return mediaReply{err: err}
 	}
@@ -450,7 +453,7 @@ func TestMediaEarlyCloseCannotExhaustOtherRoutes(t *testing.T) {
 	before := len(mediaRegistry.recent)
 	mediaRegistry.Unlock()
 	for i := 0; i < mediaMaxIDs+1; i++ {
-		if _, code := a.closingSession(testMediaID(), "", binding, now); code != 404 {
+		if _, code := a.closingSession(testMediaID(), "", binding, now, true); code != 404 {
 			t.Fatalf("unknown close confirmed: %d", code)
 		}
 	}
@@ -460,6 +463,21 @@ func TestMediaEarlyCloseCannotExhaustOtherRoutes(t *testing.T) {
 	if after != before || len(a.early) != mediaMaxEarlyClosesPerRoute {
 		t.Fatalf("unknown closes changed quotas: recent %d -> %d, early=%d", before, after, len(a.early))
 	}
+	overflowID := testMediaID()
+	if _, code := a.closingSession(overflowID, "", binding, now, true); code != 404 {
+		t.Fatal("overflow early close confirmed")
+	}
+	if _, code := a.reserve(overflowID, "secret", binding, func() {}, now, time.Now()); code != 409 {
+		t.Fatal("unrecordable late open reached origin admission")
+	}
+	// A nonce created later than the overflow fence cannot be a late canceled open.
+	next := now.Add(time.Second)
+	newer, code := a.reserve(testMediaID(), "secret", binding, func() {}, next, next)
+	if code != 0 {
+		t.Fatalf("later nonce blocked: %d", code)
+	}
+	newer.stop()
+	newer.finish(nil)
 	// Use an actually fenced nonce and identical credentials on another rule.
 	var id string
 	for early := range a.early {
@@ -475,4 +493,67 @@ func TestMediaEarlyCloseCannotExhaustOtherRoutes(t *testing.T) {
 	}
 	session.stop()
 	session.finish(nil)
+}
+
+func TestIntegrationMediaHeadCloseBeforeOpenAcknowledgement(t *testing.T) {
+	opened := make(chan struct{})
+	exited := make(chan struct{})
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(opened)
+			defer close(exited)
+		}
+		<-r.Context().Done()
+	}))
+	defer origin.Close()
+	a, b := testMediaServer(origin.URL, true), testMediaServer(origin.URL, true)
+	var current atomic.Pointer[Server]
+	current.Store(a)
+	front := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
+	defer front.Close()
+	url, id := front.URL+"/video", testMediaID()
+	client := front.Client()
+	done := make(chan mediaReply, 1)
+	go func() { done <- mediaRequest(client, url, "open/1", id, "", "user", nil) }()
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("origin did not see open")
+	}
+	headClose := func(server *Server, nonce, key string, code int) {
+		t.Helper()
+		current.Store(server)
+		got := mediaMethod(client, http.MethodHead, url, "close/1", nonce, key, "user", nil)
+		if got.err != nil || got.status != code || len(got.body) != 0 {
+			t.Fatalf("HEAD close status=%d bytes=%d err=%v", got.status, len(got.body), got.err)
+		}
+		if code == 204 {
+			if got.headers.Get(mediaHeader) != "closed/1" || got.headers.Get(mediaHeader+"-Session") != nonce {
+				t.Fatal("unbound retirement receipt")
+			}
+		} else if got.headers.Get(mediaHeader) != "" || got.headers.Get(mediaHeader+"-Session") != "" {
+			t.Fatal("unsuccessful close exposed retirement receipt")
+		}
+	}
+	headClose(b, id, "", 404)
+	headClose(a, id, "wrong", 404)
+	headClose(a, id, "", 204)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("opener not retired")
+	}
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("source not released")
+	}
+	headClose(a, id, "", 204)
+	headClose(a, id, "wrong", 404)
+	headClose(b, id, "", 404)
+	headClose(a, testMediaID(), "", 404)
+	if calls.Load() != 1 {
+		t.Fatalf("HEAD control opened %d additional origins", calls.Load()-1)
+	}
 }
