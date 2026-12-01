@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -139,6 +140,67 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32, <-chan struct{}) {
 	return ln.Addr().String(), count, first
 }
 
+// A single small write fits entirely in a bond window. One ready socket may
+// finish that burst while another is writing a control frame. Keep one
+// business transfer backlogged across windows and drain its echo concurrently.
+func checkSustainedBondTransfer(t *testing.T, c *bond.Conn) []bond.LaneStats {
+	t.Helper()
+	before := c.LaneStats()
+	if len(before) != 2 || before[0].LocalAddr == before[1].LocalAddr {
+		t.Fatalf("expected two physical connections: %+v", before)
+	}
+	data := make([]byte, 16<<20)
+	for offset := 0; offset < len(data); offset += 8 {
+		binary.LittleEndian.PutUint64(data[offset:], uint64(offset))
+	}
+	wrote := make(chan error, 1)
+	go func() {
+		n, err := c.Write(data)
+		if n != len(data) && err == nil {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			_ = c.Close()
+		}
+		wrote <- err
+	}()
+	got := make([]byte, len(data))
+	_, readErr := io.ReadFull(c, got)
+	if readErr != nil {
+		_ = c.Close()
+	}
+	if writeErr := <-wrote; writeErr != nil || readErr != nil || !bytes.Equal(got, data) {
+		t.Fatalf("sustained echo differs or incomplete: write=%v read=%v", writeErr, readErr)
+	}
+	after := c.LaneStats()
+	if len(after) != len(before) {
+		t.Fatalf("lost a physical connection: %+v", after)
+	}
+	var received uint64
+	for i, l := range after {
+		if l.LocalAddr != before[i].LocalAddr || l.RemoteAddr != before[i].RemoteAddr {
+			t.Fatalf("physical connection changed: %+v -> %+v", before, after)
+		}
+		received += l.ReceivedBytes - before[i].ReceivedBytes
+	}
+	if received < uint64(len(data)) {
+		t.Fatalf("received byte accounting %d < %d", received, len(data))
+	}
+	// The echo contained exactly len(data) distinct byte positions. Even
+	// charging all received duplicates against the smaller lane must leave
+	// at least one frame's useful data on each socket in each direction.
+	duplicates := received - uint64(len(data))
+	const useful = 32 << 10
+	for i, l := range after {
+		sent := l.SentBytes - before[i].SentBytes
+		replayed := l.ReplayBytes - before[i].ReplayBytes
+		if sent < replayed+useful || l.ReceivedBytes-before[i].ReceivedBytes < duplicates+useful {
+			t.Fatalf("insufficient distinct payload on lane %d; before=%+v after=%+v duplicate echo bytes=%d", i, before, after, duplicates)
+		}
+	}
+	return after
+}
+
 func TestBondProductionTransport(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real TLS/QUIC and PKI")
@@ -171,11 +233,7 @@ func TestBondProductionTransport(t *testing.T) {
 			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(prefix, got) {
 				t.Fatalf("initial data %q, %v", got, err)
 			}
-			assertRoundTrip(t, c, expected)
-			lanes := c.LaneStats()
-			if len(lanes) != 2 || lanes[0].LocalAddr == lanes[1].LocalAddr || lanes[0].SentBytes < 32<<10 || lanes[1].SentBytes < 32<<10 {
-				t.Fatalf("lane statistics: %+v", lanes)
-			}
+			lanes := checkSustainedBondTransfer(t, c)
 			// Cut one real socket (or QUIC connection), including its control
 			// path, while keeping the logical stream and destination alive.
 			_, victim, _ := net.SplitHostPort(lanes[0].LocalAddr)
