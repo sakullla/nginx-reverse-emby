@@ -339,15 +339,24 @@ func (r *PKIAuthorityRuntime) reconcileNormal(ctx context.Context, operationID s
 		if !newFound || !oldFound {
 			return r.failNormal(ctx, row, fmt.Errorf("%w: rotation authority facts are incomplete", ErrPKILifecycleInvalid))
 		}
-		participants, err := r.rotationParticipants(ctx, state, payload.Rotation, payload.Migration)
-		if err != nil {
-			return err
+		// The retired status and the snapshot without the old root are
+		// committed together. Vault deletion can be retried independently.
+		trustRemoved := oldAuthority.Status == "retired"
+		var participants []PKICARotationParticipant
+		if payload.Rotation.Phase != PKICARotationPhaseRetire || !trustRemoved {
+			participants, err = r.rotationParticipants(ctx, state, payload.Rotation, payload.Migration)
+			if err != nil {
+				return err
+			}
 		}
-		retired := oldAuthority.Status == "retired" && oldAuthority.PrivateKeyDestroyedAt != nil
 		nextJob, action, err := AdvancePKICARotation(payload.Rotation, PKICARotationInput{
-			Now: r.clock().UTC(), HeartbeatInterval: r.heartbeatInterval,
-			Prepared: newAuthority.Status == "staged" || newAuthority.Status == "prepared" || newAuthority.Status == "active",
-			Retired:  retired, Participants: participants, RequireAllParticipants: payload.Migration,
+			Now:                    r.clock().UTC(),
+			HeartbeatInterval:      r.heartbeatInterval,
+			Prepared:               newAuthority.Status == "staged" || newAuthority.Status == "prepared" || newAuthority.Status == "active",
+			OldTrustRemoved:        trustRemoved,
+			OldPrivateKeyDestroyed: oldAuthority.PrivateKeyDestroyedAt != nil,
+			Participants:           participants,
+			RequireAllParticipants: payload.Migration,
 		})
 		if err != nil {
 			return r.failNormal(ctx, row, err)

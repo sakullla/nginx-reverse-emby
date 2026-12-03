@@ -60,7 +60,8 @@ type PKICARotationInput struct {
 	Now                    time.Time
 	HeartbeatInterval      time.Duration
 	Prepared               bool
-	Retired                bool
+	OldTrustRemoved        bool
+	OldPrivateKeyDestroyed bool
 	Participants           []PKICARotationParticipant
 	RequireAllParticipants bool
 }
@@ -172,7 +173,7 @@ func AdvancePKICARotation(job PKICARotationJob, input PKICARotationInput) (PKICA
 		setPKICARetireAction(&action, job.NewGeneration)
 		return job, action, nil
 	case PKICARotationPhaseRetire:
-		if !input.Retired {
+		if !input.OldTrustRemoved {
 			if input.RequireAllParticipants {
 				missing := missingOnlinePKIAcks(input, func(participant PKICARotationParticipant) bool { return participant.CutoverAcked })
 				if len(missing) > 0 {
@@ -183,6 +184,10 @@ func AdvancePKICARotation(job PKICARotationJob, input PKICARotationInput) (PKICA
 				}
 			}
 			setPKICARetireAction(&action, job.NewGeneration)
+			return job, action, nil
+		}
+		if !input.OldPrivateKeyDestroyed {
+			action.DestroyOldPrivateKey = true
 			return job, action, nil
 		}
 		job.Phase = PKICARotationPhaseSucceeded
