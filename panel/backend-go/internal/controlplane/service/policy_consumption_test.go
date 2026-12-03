@@ -3,18 +3,22 @@
 package service
 
 import (
+	"bytes"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"bytes"
-	"fmt"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/datasets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
@@ -24,7 +28,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
-	"runtime"
+	"go.yaml.in/yaml/v4"
 )
 
 func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabilityManager, pluginhost.Candidate) {
@@ -50,23 +54,35 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		pluginID = "routing-plugin"
 		instanceID = "routing-default"
 	}
-	publicKey := plugins.DefaultTrustedSigners()[plugins.OfficialSignatureKeyID]
-	encodedKey := base64.StdEncoding.EncodeToString(publicKey)
-	fingerprintSum := sha256.Sum256(publicKey)
-	fingerprint := hex.EncodeToString(fingerprintSum[:])
-	digest := strings.Repeat("a", 64)
-	sourceID := marketplace.OfficialSourceID
-	identity := storage.PluginPackageIdentity(digest, sourceID, fingerprint)
 	cacheRoot := filepath.Join(root, "plugins", "packages")
-	wasm := []byte("waf-policy-wasm-" + pluginID)
+	wasmHex, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "plugin-sdk", "policy", "v1", "testdata", "compatible_guest.wasm.hex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasm, err := hex.DecodeString(strings.TrimSpace(string(wasmHex)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	wasmDigest := sha256.Sum256(wasm)
-	rpcDigest := sha256.Sum256([]byte("rpc-" + pluginID))
+	nativePath := "/bin/true"
+	pluginName := "plugin"
+	if runtime.GOOS == "windows" {
+		nativePath = filepath.Join(os.Getenv("SystemRoot"), "System32", "where.exe")
+		pluginName += ".exe"
+	}
+	rpc, err := os.ReadFile(nativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcDigest := sha256.Sum256(rpc)
+	rpcPath := "artifacts/" + runtime.GOOS + "-" + runtime.GOARCH + "/" + pluginName
 	artifacts := []plugins.Artifact{
-		{Path: "artifacts/linux-amd64/plugin", SHA256: hex.EncodeToString(rpcDigest[:]), Size: int64(len("rpc-" + pluginID)), Mode: "executable", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
+		{Path: rpcPath, SHA256: hex.EncodeToString(rpcDigest[:]), Size: int64(len(rpc)), Mode: "executable", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
 		{Path: "artifacts/policy.wasm", SHA256: hex.EncodeToString(wasmDigest[:]), Size: int64(len(wasm)), Mode: "wasm"},
 	}
 	manifest := plugins.Manifest{
 		SchemaVersion: 1, ID: pluginID, Version: "1.0.0", Name: pluginID,
+		Compatibility: plugins.Compatibility{Host: "*", Agent: "*"}, ConfigSchema: plugins.ConfigSchemaFile,
 		Runtime: plugins.Runtime{
 			Kind: pluginsdk.RuntimeRPCService, ABI: pluginsdk.RPCABIV1,
 			HostScope: pluginsdk.HostScopeControlPlane, Entry: "plugin", PolicyKind: "ip",
@@ -83,7 +99,10 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		Permissions:     []plugins.Permission{{Name: "dataset.bind"}, {Name: "policy.control"}, {Name: "policy.entry-overlays"}, {Name: "storage.write"}},
 		ResourceBudget:  plugins.ResourceBudget{TimeoutMS: 2000, MemoryBytes: 1048576, Concurrency: 8, InputBytes: 65536, OutputBytes: 4096, CPUMillis: 100, Restarts: 1},
 		FailurePolicy:   plugins.FailurePolicy{OnError: "fail-closed", OnBudget: "fail-closed", Restart: "on-failure", CoreFallback: "preserve"},
-		Signature:       plugins.Signature{Algorithm: "ed25519", KeyID: plugins.OfficialSignatureKeyID},
+		UIRouteID:       pluginID,
+		Cleanup: pluginsdk.CleanupPolicy{
+			Instances: "delete", Config: "delete", OwnedData: "delete", Grants: "delete", SharedRefs: "retain", AuditEvents: "retain",
+		},
 	}
 	if len(rpcFace) > 0 && rpcFace[0] {
 		manifest.Runtime.Policy = nil
@@ -93,41 +112,8 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 		manifest.Artifacts = manifest.Artifacts[:1]
 		manifest.ExtensionPoints = []string{pluginsdk.ExtensionUIRoute}
 	}
-	manifestJSON, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := storage.PluginPackageRow{
-		Identity: identity, Digest: digest, PluginID: pluginID, Version: manifest.Version,
-		SignatureKeyID: plugins.OfficialSignatureKeyID, SignaturePublicKey: encodedKey, SignatureFingerprint: fingerprint,
-		SourceID: sourceID, SourceKind: marketplace.SourceKindOfficial, ManifestJSON: string(manifestJSON),
-		SignatureVerdict: "verified", ConfigSchemaJSON: `{"type":"object","properties":{"rules":{"type":"string"}},"additionalProperties":false}`, VerifiedAt: now,
-	}
-	projected, projectedArtifacts, err := storage.ProjectPluginPackage(row, manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cachePath, err := marketplace.SignerCachePath(cacheRoot, digest, fingerprint)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(cachePath, "artifacts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cachePath, "artifacts", "policy.wasm"), wasm, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(cachePath, "artifacts", "linux-amd64"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cachePath, "artifacts", "linux-amd64", "plugin"), []byte("rpc-"+pluginID), 0600); err != nil {
-		t.Fatal(err)
-	}
-	projected.CachePath = cachePath
-	if _, err := marketplace.NewVerifiedCache(cacheRoot, plugins.NewValidator(plugins.ValidatorOptions{}), nil); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
+	projected, projectedArtifacts := signedPolicyConsumptionPackage(t, store, root, cacheRoot, manifest, rpcPath, rpc, wasm, now)
+	digest, identity := projected.Digest, projected.Identity
 
 	installOp := storage.PluginOperationRow{
 		ID: "op-install-" + pluginID, PluginID: pluginID, Kind: "install", Status: "succeeded",
@@ -195,6 +181,117 @@ func newPolicyConsumptionFixture(t *testing.T, rpcFace ...bool) (*PluginCapabili
 	datasets := NewDatasetService(service.cfg, store)
 	t.Cleanup(func() { _ = datasets.Close() })
 	return &PluginCapabilityManager{store: store, plugins: service, datasets: datasets}, candidate
+}
+
+func signedPolicyConsumptionPackage(t *testing.T, store *storage.GormStore, root, cacheRoot string, manifest plugins.Manifest, rpcPath string, rpc, wasm []byte, now time.Time) (storage.PluginPackageRow, []storage.PluginArtifactRow) {
+	t.Helper()
+	source := marketplace.OfficialSource()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const signer = "official-policy-consumption-fixture"
+	lock := marketplace.OfficialMarketLock{
+		SchemaVersion: 1, Repository: source.URL, RefKind: source.RefKind, RefName: source.RefName,
+		SDKABIs: []string{pluginsdk.PolicyABIV1, pluginsdk.RPCABIV1}, SignatureKeyID: plugins.OfficialSignatureKeyID,
+		PostQuantumSigner: &marketplace.OfficialMarketSigner{
+			KeyID: signer, PublicKey: base64.StdEncoding.EncodeToString(key.Public().(*mldsa.PublicKey).Bytes()),
+		},
+	}
+	lockData, err := yaml.Marshal(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(root, marketplace.OfficialMarketLockFile)
+	writeOfficialFixture(t, lockPath, lockData)
+	t.Setenv(marketplace.OfficialMarketLockPathEnv, lockPath)
+	manifest.Signature = plugins.Signature{Algorithm: pluginsdk.OfficialSignatureAlgorithmV2, KeyID: signer, File: plugins.OfficialPackageSignatureFile}
+	manifestData, err := yaml.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		plugins.PackageManifestFile: manifestData, rpcPath: rpc,
+		plugins.ConfigSchemaFile: []byte(`{"type":"object","properties":{"rules":{"type":"string"}},"additionalProperties":false}`),
+		"NOTICE":                 []byte("Isolated policy consumption fixture"), "sbom.spdx.json": []byte("{}"),
+	}
+	if manifest.Runtime.Policy != nil {
+		files[manifest.Runtime.Policy.Entry] = wasm
+	}
+	records := func() ([32]byte, []any) {
+		hasher := sha256.New()
+		result := make([]any, 0, len(files))
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			mode := "0644"
+			if name == rpcPath {
+				mode = "0755"
+			}
+			data := files[name]
+			digest := fmt.Sprintf("%x", sha256.Sum256(data))
+			fmt.Fprintf(hasher, "%s\x00%s\x00%d\x00%s\n", name, mode, len(data), digest)
+			result = append(result, map[string]any{"path": name, "mode": mode, "size": len(data), "sha256": digest})
+		}
+		return [32]byte(hasher.Sum(nil)), result
+	}
+	payloadDigest, fileRecords := records()
+	files[plugins.OfficialPackageFilesFile] = officialFixtureJSON(t, map[string]any{
+		"schema_version": 1, "payload_sha256": hex.EncodeToString(payloadDigest[:]), "files": fileRecords,
+	})
+	files[plugins.OfficialPackageSignatureFile] = officialFixtureSignature(t, key, signer, pluginsdk.OfficialSignaturePurposePackage, payloadDigest)
+	packageDigest, _ := records()
+	digest := hex.EncodeToString(packageDigest[:])
+	staging := t.TempDir()
+	for name, data := range files {
+		path := filepath.Join(staging, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeOfficialFixture(t, path, data)
+	}
+	base := plugins.NewValidator(plugins.ValidatorOptions{})
+	validator, err := lock.Validator(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := validator.ValidatePackage(staging, plugins.PackageExpectation{ID: manifest.ID, Version: manifest.Version, SHA256: digest, SignatureKeyID: signer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := lock.SignatureTrust(signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachePath, err := marketplace.ImportVerifiedPackage(cacheRoot, verified, validator, trust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
+	const snapshotID = "snapshot_policy_consumption_fixture"
+	snapshot := marketplace.Snapshot{
+		ID: snapshotID, SourceID: source.ID, Commit: strings.Repeat("1", 40), ValidatedAt: time.Now().UTC(),
+		Path: filepath.Join(root, "marketplace", "snapshots", source.ID, snapshotID),
+		Official: &marketplace.OfficialSnapshotEvidence{
+			PolicyID: validator.OfficialPolicyID(), SignerKeyID: signer, SignerFingerprint: trust.Fingerprint,
+			ProvenanceSHA256: strings.Repeat("2", 64), PackageSigners: map[string]marketplace.SignatureTrust{signer: trust},
+		},
+		Entries: []plugins.MarketEntry{{
+			ID: manifest.ID, Version: manifest.Version, PackageSHA256: digest,
+			BlobSHA256: strings.Repeat("3", 64), SignatureKeyID: signer, Official: true,
+		}},
+	}
+	if err := store.PromoteSnapshot(t.Context(), source, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	pkg := storage.PluginPackageRow{
+		Digest: digest, PluginID: manifest.ID, Version: manifest.Version, CachePath: cachePath,
+		SourceID: source.ID, SourceKind: source.Kind, SignaturePublicKey: trust.PublicKey, SignatureFingerprint: trust.Fingerprint,
+		ManifestJSON: string(officialFixtureJSON(t, verified.Manifest)), ConfigSchemaJSON: string(officialFixtureJSON(t, verified.ConfigSchema)), VerifiedAt: now,
+	}
+	pkg, artifacts, err := storage.ProjectPluginPackage(pkg, verified.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pkg, artifacts
 }
 
 func TestPolicyConsumptionTransactionsAndPublishedSnapshots(t *testing.T) {

@@ -132,6 +132,7 @@ type Validator struct {
 	allowRetiredCapabilities bool
 	snapshotHook             func(stage, sourceRoot, snapshotRoot string)
 	officialPolicy           *officialMarketPolicy
+	historicalOfficialSigner *historicalOfficialSigner
 }
 
 // SignerIdentity is an immutable projection of a trusted signing root.
@@ -268,7 +269,11 @@ func DefaultTrustedSigners() map[string]ed25519.PublicKey {
 	return map[string]ed25519.PublicKey{official.KeyID: append(ed25519.PublicKey(nil), official.PublicKey...)}
 }
 
-func (v *Validator) ValidatePackage(root string, expected PackageExpectation) (result ValidatedPackage, resultErr error) {
+func (v *Validator) ValidatePackage(root string, expected PackageExpectation) (ValidatedPackage, error) {
+	return v.validatePackage(root, expected, v.validatePackageSnapshot)
+}
+
+func (v *Validator) validatePackage(root string, expected PackageExpectation, validateSnapshot func(string, string, PackageExpectation) (ValidatedPackage, error)) (result ValidatedPackage, resultErr error) {
 	snapshot, err := createPackageSnapshot(root, v.options)
 	if err != nil {
 		return ValidatedPackage{}, err
@@ -280,7 +285,7 @@ func (v *Validator) ValidatePackage(root string, expected PackageExpectation) (r
 		}
 	}()
 	v.runSnapshotHook("copied", snapshot.sourceRoot, snapshot.packageRoot)
-	result, resultErr = v.validatePackageSnapshot(snapshot.packageRoot, snapshot.sourceRoot, expected)
+	result, resultErr = validateSnapshot(snapshot.packageRoot, snapshot.sourceRoot, expected)
 	if resultErr != nil {
 		return ValidatedPackage{}, resultErr
 	}
@@ -473,13 +478,17 @@ func (v *Validator) verifyPackageSignature(root string, manifest Manifest, diges
 // in this mode so an already-installed package can be inspected, upgraded, or
 // removed without making those identifiers available to new packages.
 func (v *Validator) ValidatePackageIntegrity(root string, expected PackageExpectation) (ValidatedPackage, error) {
-	options := v.options
+	validator := packageIntegrityValidator(v.options)
+	validator.officialPolicy = v.officialPolicy
+	return validator.ValidatePackage(root, expected)
+}
+
+func packageIntegrityValidator(options ValidatorOptions) *Validator {
 	options.HostVersion = ""
 	options.AgentVersion = ""
 	validator := NewValidator(options)
-	validator.officialPolicy = v.officialPolicy
 	validator.allowRetiredCapabilities = true
-	return validator.ValidatePackage(root, expected)
+	return validator
 }
 
 func (v *Validator) ValidateMarket(root string, officialSource bool) (ValidatedMarket, error) {

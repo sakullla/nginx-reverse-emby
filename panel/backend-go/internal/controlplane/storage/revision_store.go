@@ -72,10 +72,10 @@ type revisionRuntimeArtifactIdentity struct {
 // issued snapshot into the immutable revision ledger. The copy makes retries
 // independent of later package lifecycle and cache cleanup.
 func (s *GormStore) BuildAgentRevisionPolicyArtifacts(ctx context.Context, agentID string, revision int64, snapshot Snapshot, now time.Time) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
-	return buildAgentRevisionPolicyArtifacts(ctx, s.db, s.dataRoot, agentID, revision, snapshot, now)
+	return buildAgentRevisionPolicyArtifacts(ctx, s.db, s.dataRoot, agentID, revision, snapshot, now, &officialAgentPackageVerifier{})
 }
 
-func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoot, agentID string, revision int64, snapshot Snapshot, now time.Time) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
+func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoot, agentID string, revision int64, snapshot Snapshot, now time.Time, official *officialAgentPackageVerifier) ([]GenerationArtifactRow, []AgentRevisionArtifactRow, error) {
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" || revision <= 0 || snapshot.Revision != revision {
 		return nil, nil, fmt.Errorf("agent revision policy artifact identity is invalid")
@@ -118,7 +118,7 @@ func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoo
 	sort.Strings(artifactIDs)
 	for _, artifactID := range artifactIDs {
 		stage, identity := stages[artifactID], identities[artifactID]
-		payload, err := loadIssuedPolicyArtifact(ctx, db, stage)
+		payload, err := loadIssuedPolicyArtifact(ctx, db, dataRoot, stage, official)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -162,7 +162,7 @@ func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoo
 	sort.Strings(runtimeArtifactIDs)
 	for _, artifactID := range runtimeArtifactIDs {
 		generation, identity := runtimeGenerations[artifactID], runtimeIdentities[artifactID]
-		payload, err := loadIssuedRuntimeArtifact(ctx, db, generation)
+		payload, err := loadIssuedRuntimeArtifact(ctx, db, dataRoot, generation, official)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -196,7 +196,7 @@ func buildAgentRevisionPolicyArtifacts(ctx context.Context, db *gorm.DB, dataRoo
 	return artifacts, refs, nil
 }
 
-func loadIssuedPolicyArtifact(ctx context.Context, db *gorm.DB, stage PolicyStage) ([]byte, error) {
+func loadIssuedPolicyArtifact(ctx context.Context, db *gorm.DB, dataRoot string, stage PolicyStage, official *officialAgentPackageVerifier) ([]byte, error) {
 	source := stage.ArtifactSource
 	var packageRow PluginPackageRow
 	if err := db.WithContext(ctx).Where("identity = ?", source.PackageIdentity).First(&packageRow).Error; err != nil {
@@ -205,6 +205,12 @@ func loadIssuedPolicyArtifact(ctx context.Context, db *gorm.DB, stage PolicyStag
 	if !strings.EqualFold(packageRow.Digest, source.PackageDigest) ||
 		!strings.EqualFold(packageRow.SignatureFingerprint, stage.SignerFingerprint) {
 		return nil, fmt.Errorf("policy artifact %q package evidence differs from snapshot", source.ArtifactID)
+	}
+	if official != nil && packageRow.SourceKind == "official" && packageRow.SignatureKeyID != stage.SignerKeyID {
+		return nil, fmt.Errorf("policy artifact %q signer differs from snapshot", source.ArtifactID)
+	}
+	if err := official.verify(ctx, db, dataRoot, packageRow); err != nil {
+		return nil, fmt.Errorf("verify package for policy artifact %q: %w", source.ArtifactID, err)
 	}
 	var artifact PluginArtifactRow
 	if err := db.WithContext(ctx).Where("id = ? AND package_identity = ?", source.ArtifactID, source.PackageIdentity).First(&artifact).Error; err != nil {
@@ -237,7 +243,7 @@ func loadIssuedPolicyArtifact(ctx context.Context, db *gorm.DB, stage PolicyStag
 	return payload.Bytes(), nil
 }
 
-func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, generation PluginGeneration) ([]byte, error) {
+func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, dataRoot string, generation PluginGeneration, official *officialAgentPackageVerifier) ([]byte, error) {
 	descriptor := generation.Artifact
 	var packageRow PluginPackageRow
 	if err := db.WithContext(ctx).Where("identity = ?", descriptor.PackageIdentity).First(&packageRow).Error; err != nil {
@@ -246,6 +252,9 @@ func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, generation Plug
 	if !strings.EqualFold(packageRow.Digest, generation.PackageDigest) || packageRow.SignatureVerdict != "verified" ||
 		packageRow.SignatureKeyID != descriptor.SignerKeyID || !strings.EqualFold(packageRow.SignatureFingerprint, descriptor.SignerFingerprint) {
 		return nil, fmt.Errorf("plugin runtime artifact %q package evidence differs from snapshot", descriptor.ArtifactID)
+	}
+	if err := official.verify(ctx, db, dataRoot, packageRow); err != nil {
+		return nil, fmt.Errorf("verify package for plugin runtime artifact %q: %w", descriptor.ArtifactID, err)
 	}
 	var artifact PluginArtifactRow
 	if err := db.WithContext(ctx).Where("id = ? AND package_identity = ?", descriptor.ArtifactID, descriptor.PackageIdentity).First(&artifact).Error; err != nil {
@@ -291,7 +300,7 @@ func loadIssuedRuntimeArtifact(ctx context.Context, db *gorm.DB, generation Plug
 // same bytes through the revision artifact endpoint.
 func (s *GormStore) ResolveLocalPluginGenerationArtifact(ctx context.Context, generation PluginGeneration) (string, error) {
 	resolve := func(scoped *GormStore) (string, error) {
-		if _, err := loadIssuedRuntimeArtifact(ctx, scoped.db, generation); err != nil {
+		if _, err := loadIssuedRuntimeArtifact(ctx, scoped.db, scoped.dataRoot, generation, nil); err != nil {
 			return "", err
 		}
 		var packageRow PluginPackageRow
@@ -350,7 +359,9 @@ func (s *GormStore) EnsureAgentHeartbeatRevision(ctx context.Context, agentID st
 				return err
 			}
 			if !complete {
-				policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now)
+				// This repairs missing copies for an already issued immutable
+				// revision using the evidence committed with that revision.
+				policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, nil)
 				if err != nil {
 					return err
 				}
@@ -376,7 +387,7 @@ func (s *GormStore) EnsureAgentHeartbeatRevision(ctx context.Context, agentID st
 			return err
 		}
 
-		policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now)
+		policyArtifacts, policyRefs, err := buildAgentRevisionPolicyArtifacts(ctx, tx, s.dataRoot, agentID, snapshot.Revision, snapshot, now, &officialAgentPackageVerifier{})
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/marketplace"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
@@ -52,6 +53,86 @@ func snapshotPackageSigner(snapshot *marketplace.OfficialSnapshotEvidence, defau
 		return marketplace.SignatureTrust{}, errors.New("marketplace entry signer differs from its source-bound signer")
 	}
 	return defaultTrust, nil
+}
+
+func loadRetainedOfficialAcquisitions(tx *gorm.DB, acquisitions []PluginPackageAcquisitionRow, current map[string]MarketSnapshotRow) (map[string]MarketSnapshotRow, error) {
+	ids := make(map[string]struct{})
+	for _, acquisition := range acquisitions {
+		if acquisition.SourceID == marketplace.OfficialSourceID && acquisition.Status == "catalog" && acquisition.SnapshotID != "" {
+			if _, current := current[acquisition.SnapshotID]; !current {
+				ids[acquisition.SnapshotID] = struct{}{}
+			}
+		}
+	}
+	result := make(map[string]MarketSnapshotRow, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	list := make([]string, 0, len(ids))
+	for id := range ids {
+		list = append(list, id)
+	}
+	var snapshots []MarketSnapshotRow
+	if err := tx.Where("id IN ? AND source_id = ?", list, marketplace.OfficialSourceID).Find(&snapshots).Error; err != nil {
+		return nil, err
+	}
+	for _, snapshot := range snapshots {
+		result[snapshot.ID] = snapshot
+	}
+	return result, nil
+}
+
+func validateOfficialAcquisitionSnapshot(tx *gorm.DB, acquisition PluginPackageAcquisitionRow, snapshot MarketSnapshotRow, defaultTrust marketplace.SignatureTrust) error {
+	if snapshot.ID == "" || snapshot.ID != acquisition.SnapshotID || snapshot.SourceID != acquisition.SourceID {
+		return fmt.Errorf("official acquisition %s retained snapshot is unavailable", acquisition.Digest)
+	}
+	evidence, err := officialSnapshotEvidence(snapshot)
+	if err != nil {
+		return err
+	}
+	if evidence == nil {
+		return validatePluginAcquisitionTrust(acquisition, defaultTrust)
+	}
+	var entries []plugins.MarketEntry
+	if err := json.Unmarshal([]byte(snapshot.EntriesJSON), &entries); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !strings.EqualFold(entry.PackageSHA256, acquisition.Digest) {
+			continue
+		}
+		trust, err := snapshotPackageSigner(evidence, defaultTrust, entry.SignatureKeyID)
+		if err != nil {
+			return err
+		}
+		if err := validatePluginAcquisitionTrust(acquisition, trust); err != nil {
+			return err
+		}
+		if (acquisition.SourceRevision != 0 && acquisition.SourceRevision != snapshot.SourceRevision) ||
+			(acquisition.RefKind != "" && acquisition.RefKind != snapshot.RefKind) ||
+			(acquisition.RefName != "" && acquisition.RefName != snapshot.RefName) ||
+			(acquisition.ResolvedOID != "" && !strings.EqualFold(acquisition.ResolvedOID, snapshot.Commit)) {
+			return fmt.Errorf("official acquisition %s repository evidence differs from its retained snapshot", acquisition.Digest)
+		}
+		publication, err := loadOfficialPackageVersion(tx, entry.ID, entry.Version, entry.PackageSHA256, entry.SignatureKeyID)
+		if err != nil {
+			return err
+		}
+		if publication.BlobDigest != entry.BlobSHA256 {
+			return errors.New("official acquisition blob differs from its immutable publication")
+		}
+		if acquisition.SourceKind == trust.SourceKind && acquisition.SignatureKeyID == trust.KeyID &&
+			acquisition.SignaturePublicKey == trust.PublicKey && acquisition.SignatureFingerprint == trust.Fingerprint &&
+			acquisition.SourceRevision == snapshot.SourceRevision && acquisition.RefKind == snapshot.RefKind &&
+			acquisition.RefName == snapshot.RefName && acquisition.ResolvedOID == snapshot.Commit {
+			return nil
+		}
+		return tx.Model(&PluginPackageAcquisitionRow{}).Where("source_id = ? AND digest = ? AND snapshot_id = ?", acquisition.SourceID, acquisition.Digest, snapshot.ID).Updates(map[string]any{
+			"source_kind": trust.SourceKind, "signature_key_id": trust.KeyID, "signature_public_key": trust.PublicKey, "signature_fingerprint": trust.Fingerprint,
+			"source_revision": snapshot.SourceRevision, "ref_kind": snapshot.RefKind, "ref_name": snapshot.RefName, "resolved_oid": snapshot.Commit,
+		}).Error
+	}
+	return fmt.Errorf("official acquisition %s is absent from its retained snapshot", acquisition.Digest)
 }
 
 func advanceOfficialPackageHistory(tx *gorm.DB, source MarketplaceSourceRow, snapshot marketplace.Snapshot) error {
@@ -117,13 +198,22 @@ func retainOfficialPackageVersion(tx *gorm.DB, row OfficialPackageVersionRow) er
 }
 
 func (s *GormStore) VerifyOfficialPackageVersion(ctx context.Context, id, version, digest, keyID string) error {
+	return verifyOfficialPackageVersion(s.db.WithContext(ctx), id, version, digest, keyID)
+}
+
+func verifyOfficialPackageVersion(db *gorm.DB, id, version, digest, keyID string) error {
+	_, err := loadOfficialPackageVersion(db, id, version, digest, keyID)
+	return err
+}
+
+func loadOfficialPackageVersion(db *gorm.DB, id, version, digest, keyID string) (OfficialPackageVersionRow, error) {
 	var row OfficialPackageVersionRow
-	err := s.db.WithContext(ctx).Where("plugin_id = ? AND version = ?", id, version).First(&row).Error
+	err := db.Where("plugin_id = ? AND version = ?", id, version).First(&row).Error
 	if err != nil {
-		return fmt.Errorf("official package publication record: %w", err)
+		return OfficialPackageVersionRow{}, fmt.Errorf("official package publication record: %w", err)
 	}
 	if row.PackageDigest != digest || row.SignerKeyID != keyID {
-		return errors.New("installed official package differs from its immutable publication")
+		return OfficialPackageVersionRow{}, errors.New("official package differs from its immutable publication")
 	}
-	return nil
+	return row, nil
 }

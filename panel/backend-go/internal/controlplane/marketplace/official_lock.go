@@ -165,7 +165,7 @@ func (lock OfficialMarketLock) SignatureTrust(keyID string) (SignatureTrust, err
 	}
 	signer := lock.PostQuantumSigner
 	if signer == nil || signer.KeyID != keyID {
-		return SignatureTrust{}, errors.New("official market signer is absent from the configured trust policy")
+		return SignatureTrust{}, fmt.Errorf("%w: official market signer is absent from the configured trust policy", plugins.ErrOfficialPackageNotAuthorized)
 	}
 	// ValidateOfficialMarketLock has already checked the canonical encoding.
 	raw, err := base64.StdEncoding.DecodeString(signer.PublicKey)

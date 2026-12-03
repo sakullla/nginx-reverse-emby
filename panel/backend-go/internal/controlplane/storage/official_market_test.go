@@ -93,6 +93,64 @@ func TestOfficialProvenanceActivationSurvivesRefChangeAndMigration(t *testing.T)
 	}
 }
 
+func TestOfficialModernAcquisitionSurvivesRefReconciliationAndBootstrap(t *testing.T) {
+	root := t.TempDir()
+	store, err := newStorageTestSQLiteStore(t, root, "local", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	source := marketplace.OfficialSource()
+	modern, _ := officialStoreSignerFixture(t, source)
+	snapshot := officialStoreSnapshot(root, source, "snapshot_previous_ref", "a", modern, modern, "1.0.0", "b")
+	if err := store.PromoteSnapshot(t.Context(), source, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	source.RefName = "alternate-official-market"
+	source, err = store.ReconcileOfficialMarketplaceSource(t.Context(), source)
+	if err != nil || source.CurrentSnapshot != "" {
+		t.Fatalf("reconcile: current=%q, err=%v", source.CurrentSnapshot, err)
+	}
+	digest := snapshot.Entries[0].PackageSHA256
+	if err := store.db.Model(&PluginPackageAcquisitionRow{}).Where("source_id = ? AND digest = ?", source.ID, digest).
+		Updates(map[string]any{"signature_public_key": "", "signature_fingerprint": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(StoreConfig{Driver: "sqlite", DataRoot: root, LocalAgentID: "local", TrafficStatsEnabled: true})
+	if err != nil {
+		t.Fatalf("bootstrap with a retained ML-DSA acquisition: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if _, found, err := reopened.CurrentPackageAcquisition(t.Context(), source.ID, digest); err != nil || found {
+		t.Fatalf("old acquisition became current: found=%t, err=%v", found, err)
+	}
+	var restored PluginPackageAcquisitionRow
+	if err := reopened.db.Where("source_id = ? AND digest = ?", source.ID, digest).First(&restored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restored.SnapshotID != snapshot.ID || restored.RefName != snapshot.RefName ||
+		restored.SignatureKeyID != modern.KeyID || restored.SignaturePublicKey != modern.PublicKey || restored.SignatureFingerprint != modern.Fingerprint {
+		t.Fatalf("retained acquisition evidence was not restored: ref=%q, signer=%q", restored.RefName, restored.SignatureKeyID)
+	}
+	if err := reopened.db.Model(&restored).Update("signature_fingerprint", strings.Repeat("9", 64)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conflicted, err := NewStore(StoreConfig{Driver: "sqlite", DataRoot: root, LocalAgentID: "local", TrafficStatsEnabled: true})
+	if err == nil {
+		_ = conflicted.Close()
+		t.Fatal("bootstrap silently accepted conflicting retained signature evidence")
+	}
+	if !strings.Contains(err.Error(), "signature fingerprint differs") {
+		t.Fatalf("bootstrap failed for an unexpected reason: %v", err)
+	}
+}
+
 func officialStoreSignerFixture(t *testing.T, source marketplace.Source) (modern, legacy marketplace.SignatureTrust) {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -120,6 +178,7 @@ func officialStoreSignerFixture(t *testing.T, source marketplace.Source) (modern
 func officialStoreSnapshot(root string, source marketplace.Source, id, commit string, provenance, packageTrust marketplace.SignatureTrust, version, digest string) marketplace.Snapshot {
 	return marketplace.Snapshot{
 		ID: id, SourceID: source.ID, Commit: strings.Repeat(commit, 40), ValidatedAt: time.Now().UTC(),
+		SourceRevision: source.ConfigRevision, RefName: source.RefName, RefKind: source.RefKind,
 		Path: filepath.Join(root, "marketplace", "snapshots", source.ID, id),
 		Official: &marketplace.OfficialSnapshotEvidence{
 			PolicyID: strings.Repeat("1", 64), ProvenanceSHA256: strings.Repeat("2", 64),
@@ -129,6 +188,9 @@ func officialStoreSnapshot(root string, source marketplace.Source, id, commit st
 		Entries: []plugins.MarketEntry{{
 			ID: "official.fixture", Version: version, PackageSHA256: strings.Repeat(digest, 64),
 			BlobSHA256: strings.Repeat(digest, 64), SignatureKeyID: packageTrust.KeyID, Official: true,
+			Runtime:    plugins.RuntimeIndex{Kind: "wasm-policy", ABI: "nre:policy/v1", HostScope: "agent", PolicyKind: "waf"},
+			Artifacts:  []plugins.ArtifactIndex{{SHA256: strings.Repeat("3", 64), Size: 100}},
+			Provenance: "official-test-fixture",
 		}},
 	}
 }

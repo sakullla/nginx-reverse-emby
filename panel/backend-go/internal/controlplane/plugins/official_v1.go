@@ -288,8 +288,8 @@ func (v *Validator) verifyOfficialSignature(data []byte, signerID, purpose strin
 	if err := jsonv2.Unmarshal(data, &signature, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("%w: %w", errOfficialSignatureEnvelope, err)
 	}
-	if v.officialSignatureAlgorithm(signerID) == pluginsdk.OfficialSignatureAlgorithmV2 {
-		return pluginsdk.VerifyOfficialSignatureV2(signature, signerID, purpose, digest, v.officialPolicy.modernKey)
+	if key := v.officialMLDSAKey(signerID); key != nil {
+		return pluginsdk.VerifyOfficialSignatureV2(signature, signerID, purpose, digest, key)
 	}
 	publicKey, trusted := v.trustedSigners[signerID]
 	if !trusted || signature.SchemaVersion != 1 || signature.Algorithm != "ed25519" || signature.Purpose != "" ||

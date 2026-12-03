@@ -68,6 +68,7 @@ func (s *GormStore) loadAgentPluginGenerations(ctx context.Context, agentID, pla
 		return nil, err
 	}
 	result := make([]PluginGeneration, 0)
+	var official officialAgentPackageVerifier
 	for _, plugin := range installed {
 		var instances []PluginInstanceRow
 		if err := s.db.WithContext(ctx).Where("plugin_id = ? AND desired_enabled = ?", plugin.PluginID, true).Order("id").Find(&instances).Error; err != nil {
@@ -133,8 +134,11 @@ func (s *GormStore) loadAgentPluginGenerations(ctx context.Context, agentID, pla
 		if !pluginsdk.RuntimeProjectsAgentRPC(manifest.Runtime) {
 			continue
 		}
-		if len(targetedInstances) == 0 {
-			continue
+		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
+			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
+				continue
+			}
+			return nil, fmt.Errorf("verify plugin %s for Agent generation: %w", plugin.PluginID, err)
 		}
 		artifact, err := s.selectPluginGenerationArtifact(ctx, packageRow, manifest, platform)
 		if err != nil {

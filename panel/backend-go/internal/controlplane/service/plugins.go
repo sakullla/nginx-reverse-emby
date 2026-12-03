@@ -459,7 +459,8 @@ func (s *PluginService) Detail(ctx context.Context, pluginID string) (PluginDeta
 	if !ok {
 		return PluginDetail{}, errors.New("active plugin package is unavailable")
 	}
-	if err := s.validateStoredPackageIntegrity(ctx, packageRow); err != nil {
+	validated, err := s.loadInstalledPackageMaintenanceMetadata(ctx, installed, packageRow)
+	if err != nil {
 		return PluginDetail{}, err
 	}
 	instances, err := s.store.ListPluginInstances(ctx, pluginID)
@@ -479,9 +480,11 @@ func (s *PluginService) Detail(ctx context.Context, pluginID string) (PluginDeta
 		return PluginDetail{}, err
 	}
 	if packageDetail.DeclarativeUI == nil && packageDetail.Manifest.UISchema != "" {
-		validated, err := s.loadValidatedCapabilityPackage(ctx, packageRow)
-		if err != nil {
-			return PluginDetail{}, err
+		if packageRow.SourceKind != marketplace.SourceKindOfficial {
+			validated, err = s.loadValidatedCapabilityPackage(ctx, packageRow)
+			if err != nil {
+				return PluginDetail{}, err
+			}
 		}
 		packageDetail.DeclarativeUI = validated.DeclarativeUI
 	}
@@ -3595,14 +3598,7 @@ func (s *PluginService) Upgrade(ctx context.Context, request PluginUpgradeReques
 	if !exists {
 		return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, errors.New("active plugin package is unavailable"))
 	}
-	if err := s.validateStoredPackageIntegrity(ctx, activePackage); err != nil {
-		return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, err)
-	}
-	var activeManifest plugins.Manifest
-	if err := json.Unmarshal([]byte(activePackage.ManifestJSON), &activeManifest); err != nil {
-		return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, err)
-	}
-	activeSchema, err := plugins.DecodeConfigSchema([]byte(activePackage.ConfigSchemaJSON))
+	active, err := s.loadInstalledPackageMaintenanceMetadata(ctx, installed, activePackage)
 	if err != nil {
 		return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, err)
 	}
@@ -3616,12 +3612,12 @@ func (s *PluginService) Upgrade(ctx context.Context, request PluginUpgradeReques
 	}
 	operation.TargetRevision = pluginLifecycleTargetRevision(s.revisionNumbers, int64(installed.StateVersion+1))
 	for index := range instances {
-		staged, handles, err := s.materializeStoredPluginConfig(ctx, activeSchema, instances[index].ConfigJSON, instances[index].SecretHandlesJSON, instances[index].ResourceGroupID, request.ActorID, operation.CorrelationID)
+		staged, handles, err := s.materializeStoredPluginConfig(ctx, active.ConfigSchema, instances[index].ConfigJSON, instances[index].SecretHandlesJSON, instances[index].ResourceGroupID, request.ActorID, operation.CorrelationID)
 		if err != nil {
 			return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, err)
 		}
 		if len(request.Package.Package.Manifest.Migrations) > 0 {
-			staged, err = plugins.ApplyMigrationChain(request.Package.CachePath, request.Package.Package.Manifest, activeManifest.Version, staged)
+			staged, err = plugins.ApplyMigrationChain(request.Package.CachePath, request.Package.Package.Manifest, active.Manifest.Version, staged)
 			if err != nil {
 				return storage.InstalledPluginRow{}, s.recordFailure(ctx, operation, request.ActorID, err)
 			}
@@ -4018,18 +4014,15 @@ func (s *PluginService) Uninstall(ctx context.Context, request PluginUninstallRe
 	if err := uninstallReady(installed, len(instances)); err != nil {
 		return s.recordFailure(ctx, operation, request.ActorID, err)
 	}
-	if err := s.validateStoredPackageIntegrity(ctx, packageRow); err != nil {
+	validated, err := s.loadInstalledPackageMaintenanceMetadata(ctx, installed, packageRow)
+	if err != nil {
 		return s.recordFailure(ctx, operation, request.ActorID, err)
 	}
-	var manifest plugins.Manifest
-	if err := json.Unmarshal([]byte(packageRow.ManifestJSON), &manifest); err != nil {
-		return s.recordFailure(ctx, operation, request.ActorID, err)
-	}
+	cleanup := validated.Manifest.Cleanup
 	var projectedCleanup plugins.CleanupPolicy
-	if err := json.Unmarshal([]byte(installed.CleanupPolicyJSON), &projectedCleanup); err != nil || projectedCleanup != manifest.Cleanup {
+	if err := json.Unmarshal([]byte(installed.CleanupPolicyJSON), &projectedCleanup); err != nil || projectedCleanup != cleanup {
 		return s.recordFailure(ctx, operation, request.ActorID, errors.New("persisted plugin cleanup policy differs from verified package"))
 	}
-	cleanup := manifest.Cleanup
 	now := s.now()
 	operation.Status, operation.CompletedAt = "succeeded", &now
 	if err := s.detachOfficialWAFHTTPPolicyRefs(ctx, pluginInstanceIDs(instances)); err != nil {
@@ -4366,38 +4359,87 @@ func (s *PluginService) validateStoredPackage(ctx context.Context, row storage.P
 }
 
 func (s *PluginService) validateStoredPackageIntegrity(ctx context.Context, row storage.PluginPackageRow) error {
+	_, err := s.loadStoredPackageIntegrity(ctx, row, nil)
+	return err
+}
+
+// loadInstalledPackageMaintenanceMetadata authenticates the old active package
+// for read-only metadata, upgrade migration input, and uninstall cleanup.
+// Its historical verification cannot authorize launch or rollback.
+func (s *PluginService) loadInstalledPackageMaintenanceMetadata(ctx context.Context, installed storage.InstalledPluginRow, row storage.PluginPackageRow) (plugins.ValidatedPackage, error) {
+	if installed.ActiveSourceKind != marketplace.SourceKindOfficial && row.SourceKind != marketplace.SourceKindOfficial {
+		return s.loadStoredPackageIntegrity(ctx, row, nil)
+	}
+	trust := storedPackageSignatureTrust(row)
+	if trust.SourceKind != marketplace.SourceKindOfficial || trust.SourceKind != installed.ActiveSourceKind || trust.SourceID != installed.ActiveSourceID ||
+		row.PluginID != installed.PluginID || row.Identity != installed.ActivePackageIdentity || row.Digest != installed.ActivePackageDigest ||
+		row.Identity != storage.PluginPackageIdentity(row.Digest, trust.SourceID, trust.Fingerprint) || row.SignatureVerdict != "verified" ||
+		trust.KeyID != installed.ActiveSignatureKeyID || trust.PublicKey != installed.ActiveSignaturePublicKey || trust.Fingerprint != installed.ActiveSignatureFingerprint {
+		return plugins.ValidatedPackage{}, errors.New("official package identity or signer binding differs from installed state")
+	}
+	if err := marketplace.ValidateSignatureTrust(trust); err != nil {
+		return plugins.ValidatedPackage{}, err
+	}
+	if err := s.verifyStoredOfficialPackagePublication(ctx, row); err != nil {
+		return plugins.ValidatedPackage{}, err
+	}
+	return s.loadStoredPackageIntegrity(ctx, row, &trust)
+}
+
+func (s *PluginService) loadStoredPackageIntegrity(ctx context.Context, row storage.PluginPackageRow, historicalTrust *marketplace.SignatureTrust) (plugins.ValidatedPackage, error) {
 	if err := marketplace.ValidateCachePath(s.cacheRoot, row.CachePath, row.Digest, row.SignatureFingerprint); err != nil {
-		return fmt.Errorf("validate installed package cache path: %w", err)
+		return plugins.ValidatedPackage{}, fmt.Errorf("validate installed package cache path: %w", err)
 	}
-	validator, err := s.packageBoundValidator(ctx, row)
-	if err != nil {
-		return err
+	expectation := plugins.PackageExpectation{ID: row.PluginID, Version: row.Version, SHA256: row.Digest, SignatureKeyID: row.SignatureKeyID}
+	var validated plugins.ValidatedPackage
+	var err error
+	if historicalTrust != nil {
+		if s.validator == nil {
+			return plugins.ValidatedPackage{}, errors.New("plugin compatibility validator is unavailable")
+		}
+		validated, err = s.validator.VerifyHistoricalOfficialPackageIntegrity(row.CachePath, expectation, historicalTrust.PublicKey)
+	} else {
+		validator, bindErr := s.packageBoundValidator(ctx, row)
+		if bindErr != nil {
+			return plugins.ValidatedPackage{}, bindErr
+		}
+		validated, err = validator.ValidatePackageIntegrity(row.CachePath, expectation)
 	}
-	validated, err := validator.ValidatePackageIntegrity(row.CachePath, plugins.PackageExpectation{ID: row.PluginID, Version: row.Version, SHA256: row.Digest, SignatureKeyID: row.SignatureKeyID})
 	if err != nil {
-		return fmt.Errorf("revalidate installed package integrity: %w", err)
+		return plugins.ValidatedPackage{}, fmt.Errorf("revalidate installed package integrity: %w", err)
 	}
 	artifacts, err := s.storedArtifacts(ctx, row.Identity, row.Digest)
 	if err != nil {
-		return err
+		return plugins.ValidatedPackage{}, err
 	}
-	return validateStoredPackageProjection(row, artifacts, validated)
+	if err := validateStoredPackageProjection(row, artifacts, validated); err != nil {
+		return plugins.ValidatedPackage{}, err
+	}
+	return validated, nil
 }
 
 func (s *PluginService) packageBoundValidator(ctx context.Context, row storage.PluginPackageRow) (*plugins.Validator, error) {
-	trust := marketplace.SignatureTrust{SourceID: row.SourceID, SourceKind: row.SourceKind, KeyID: row.SignatureKeyID, PublicKey: row.SignaturePublicKey, Fingerprint: row.SignatureFingerprint}
-	if trust.SourceKind == marketplace.SourceKindOfficial && trust.KeyID != plugins.OfficialSignatureKeyID {
-		store, ok := s.store.(interface {
-			VerifyOfficialPackageVersion(context.Context, string, string, string, string) error
-		})
-		if !ok {
-			return nil, errors.New("official package publication record is unavailable")
-		}
-		if err := store.VerifyOfficialPackageVersion(ctx, row.PluginID, row.Version, row.Digest, trust.KeyID); err != nil {
-			return nil, err
-		}
+	if err := s.verifyStoredOfficialPackagePublication(ctx, row); err != nil {
+		return nil, err
 	}
-	return marketplace.ValidatorForSignatureTrustWithBase(s.validator, trust)
+	return marketplace.ValidatorForSignatureTrustWithBase(s.validator, storedPackageSignatureTrust(row))
+}
+
+func storedPackageSignatureTrust(row storage.PluginPackageRow) marketplace.SignatureTrust {
+	return marketplace.SignatureTrust{SourceID: row.SourceID, SourceKind: row.SourceKind, KeyID: row.SignatureKeyID, PublicKey: row.SignaturePublicKey, Fingerprint: row.SignatureFingerprint}
+}
+
+func (s *PluginService) verifyStoredOfficialPackagePublication(ctx context.Context, row storage.PluginPackageRow) error {
+	if row.SourceKind != marketplace.SourceKindOfficial || row.SignatureKeyID == plugins.OfficialSignatureKeyID {
+		return nil
+	}
+	store, ok := s.store.(interface {
+		VerifyOfficialPackageVersion(context.Context, string, string, string, string) error
+	})
+	if !ok {
+		return errors.New("official package publication record is unavailable")
+	}
+	return store.VerifyOfficialPackageVersion(ctx, row.PluginID, row.Version, row.Digest, row.SignatureKeyID)
 }
 
 func validateStoredPackageProjection(row storage.PluginPackageRow, artifacts []storage.PluginArtifactRow, validated plugins.ValidatedPackage) error {
@@ -4850,6 +4892,11 @@ func (s *PluginService) pluginSummaryProjection(ctx context.Context, row storage
 		return PluginSummary{}, errors.New("rollback plugin package is unavailable")
 	}
 	if err := s.validateStoredPackageIntegrity(ctx, packageRow); err != nil {
+		if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
+			summary.RollbackPackageDigest, summary.RollbackSourceID, summary.RollbackSourceKind, summary.RollbackSourceRiskLabel = "", "", "", ""
+			summary.RollbackSourceRevision, summary.RollbackSourceRefKind, summary.RollbackSourceRefName, summary.RollbackSourceResolvedOID = 0, "", "", ""
+			return summary, nil
+		}
 		return PluginSummary{}, fmt.Errorf("validate rollback plugin package: %w", err)
 	}
 	permissions, err := pluginPackagePermissions(packageRow)

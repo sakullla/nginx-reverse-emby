@@ -729,6 +729,10 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 		if err := tx.Find(&existingAcquisitions).Error; err != nil {
 			return err
 		}
+		retainedOfficialAcquisitions, err := loadRetainedOfficialAcquisitions(tx, existingAcquisitions, snapshotByID)
+		if err != nil {
+			return err
+		}
 		missingSourceIDs := make([]string, 0)
 		seenMissingSources := make(map[string]struct{})
 		for _, acquisition := range existingAcquisitions {
@@ -757,6 +761,16 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 			trust, ok := trustBySource[acquisition.SourceID]
 			if !ok {
 				return fmt.Errorf("plugin package acquisition %s source trust is unavailable", acquisition.Digest)
+			}
+			if acquisition.SourceID == marketplace.OfficialSourceID && acquisition.Status == "catalog" && acquisition.SnapshotID != "" {
+				snapshot, ok := snapshotByID[acquisition.SnapshotID]
+				if !ok {
+					snapshot = retainedOfficialAcquisitions[acquisition.SnapshotID]
+				}
+				if err := validateOfficialAcquisitionSnapshot(tx, acquisition, snapshot, trust); err != nil {
+					return err
+				}
+				continue
 			}
 			if evidence := officialBySnapshot[acquisition.SnapshotID]; evidence != nil {
 				var err error
@@ -799,7 +813,18 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 				}
 			}
 		}
-		if err := tx.Where("1 = 1").Delete(&PluginPackageAcquisitionRow{}).Error; err != nil {
+		// A ref reconciliation clears the current pointer while its previous
+		// catalog remains retained. Keep that catalog's verified acquisition
+		// records for retirement after the next successful refresh.
+		deleteAcquisitions := tx.Where("1 = 1")
+		if len(retainedOfficialAcquisitions) != 0 {
+			retainedIDs := make([]string, 0, len(retainedOfficialAcquisitions))
+			for id := range retainedOfficialAcquisitions {
+				retainedIDs = append(retainedIDs, id)
+			}
+			deleteAcquisitions = tx.Where("source_id <> ? OR status <> ? OR snapshot_id NOT IN ?", marketplace.OfficialSourceID, "catalog", retainedIDs)
+		}
+		if err := deleteAcquisitions.Delete(&PluginPackageAcquisitionRow{}).Error; err != nil {
 			return err
 		}
 		for _, entry := range entries {
@@ -1174,6 +1199,7 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		kinds      map[string]string
 	}
 	chains := make(map[string]*chainProjection)
+	var official officialAgentPackageVerifier
 	for _, instance := range instances {
 		if err := ValidatePluginPolicyIdentity(instance.ID); err != nil {
 			return nil, fmt.Errorf("plugin instance identity %q: %w", instance.ID, err)
@@ -1228,6 +1254,12 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		}
 		if !applies {
 			continue
+		}
+		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
+			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
+				continue
+			}
+			return nil, fmt.Errorf("verify plugin instance %s for Agent policy: %w", instance.ID, err)
 		}
 		projected, expectedArtifacts, err := ProjectPluginPackage(packageRow, manifest)
 		if err != nil {

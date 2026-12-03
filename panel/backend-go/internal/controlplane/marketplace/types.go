@@ -329,7 +329,7 @@ func ValidatorForSignatureTrustWithBase(base *plugins.Validator, trust Signature
 			return nil, err
 		}
 		if expected != trust {
-			return nil, errors.New("official package signer differs from the configured policy")
+			return nil, fmt.Errorf("%w: official package signer differs from the configured policy", plugins.ErrOfficialPackageNotAuthorized)
 		}
 		return lock.Validator(base)
 	}
