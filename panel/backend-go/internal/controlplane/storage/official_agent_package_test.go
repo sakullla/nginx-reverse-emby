@@ -105,6 +105,217 @@ func TestOfficialAgentRevisionRevalidatesPolicyAndPreservesIssuedArtifacts(t *te
 	}
 }
 
+func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *testing.T) {
+	store, lockPath, platform := setupOfficialAgentEntryFixture(t)
+	ctx, now := t.Context(), time.Now().UTC()
+	oldKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLock := writeAgentOfficialPolicy(t, lockPath, oldKey)
+	retired, retiredAssets := officialAgentFixtureManifest(t, pluginsdk.RuntimeWASMPolicy)
+	retired.ID, retired.Runtime.PolicyKind = "official.retired-rate", "rate"
+	retired.ExtensionPoints = []string{pluginsdk.ExtensionHTTPRequest, pluginsdk.ExtensionL4Accept}
+	retiredArtifact := seedOfficialAgentFixture(t, store, oldLock, oldKey, retired, retiredAssets, PluginInstanceRow{
+		ID: "retired-rate", PolicyChainsJSON: `["retired-chain","partial-chain"]`,
+	}, now)
+	if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{
+		{ID: 1, Enabled: true, FrontendURL: "http://revoked.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"retired-chain"}`},
+		{ID: 2, Enabled: true, FrontendURL: "http://partial.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"partial-chain"}`},
+		{ID: 3, Enabled: true, FrontendURL: "http://unchanged.example/", BackendURL: "http://127.0.0.1:8080"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveL4Rules(ctx, "edge", []L4RuleRow{
+		{ID: 1, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"retired-chain"}`},
+		{ID: 2, Enabled: true, Protocol: "udp", ListenHost: "127.0.0.1", ListenPort: 4242, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"partial-chain"}`},
+		{ID: 3, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4243, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	input := AgentSnapshotInput{Platform: platform, DesiredRevision: 9}
+	before, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
+	if err != nil || len(before.Rules) != 3 || len(before.L4Rules) != 3 || len(before.PluginPolicies) != 2 {
+		t.Fatalf("authorized snapshot did not contain the configured entries and chains: HTTP=%d L4=%d policies=%d: %v", len(before.Rules), len(before.L4Rules), len(before.PluginPolicies), err)
+	}
+	beforePayload := officialAgentFixtureJSON(t, before)
+	beforeDigest := fmt.Sprintf("%x", sha256.Sum256(beforePayload))
+	issued, err := store.EnsureAgentHeartbeatRevision(ctx, "edge", before, beforePayload, beforeDigest, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	replacement, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newLock := writeAgentOfficialPolicy(t, lockPath, replacement)
+	remaining, remainingAssets := officialAgentFixtureManifest(t, pluginsdk.RuntimeWASMPolicy)
+	remaining.ID, remaining.Runtime.PolicyKind = "official.remaining-ip", "ip"
+	remaining.ExtensionPoints = retired.ExtensionPoints
+	seedOfficialAgentFixture(t, store, newLock, replacement, remaining, remainingAssets, PluginInstanceRow{
+		ID: "remaining-ip", PolicyChainsJSON: `["partial-chain","unrelated-chain"]`,
+	}, now)
+	managed, managedAssets := officialAgentFixtureManifest(t, pluginsdk.RuntimeRPCService)
+	managed.ID = "official.managed-network"
+	managed.Permissions = append(managed.Permissions, plugins.Permission{Name: pluginsdk.PermissionManagedNetworkListen})
+	artifact := seedOfficialAgentFixture(t, store, newLock, replacement, managed, managedAssets, PluginInstanceRow{
+		ID: "managed-protected", PolicyChainsJSON: `["partial-chain"]`,
+	}, now)
+	if err := store.db.Create(&PluginGrantRow{
+		ID: "managed-network", PluginID: managed.ID, PackageDigest: artifact.PackageDigest, PackageIdentity: artifact.PackageIdentity,
+		Permission: pluginsdk.PermissionManagedNetworkListen, ResourceSelector: "tcp://127.0.0.1:4341",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Create(&PluginInstanceRow{
+		ID: "managed-unrelated", IncarnationID: "inc-managed-unrelated", PluginID: managed.ID, ResourceGroupID: "default", ConfigVersion: 1, ConfigJSON: "{}",
+		TargetJSON: `["edge"]`, PolicyChainsJSON: `["unrelated-chain"]`, DesiredEnabled: true, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Model(&InstalledPluginRow{}).Where("plugin_id = ?", managed.ID).Update("pending_operation_id", "managed-pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Create(&PluginInstanceRow{
+		ID: "managed-pending", IncarnationID: "inc-managed-pending", PluginID: managed.ID, ResourceGroupID: "default", ConfigVersion: 1, ConfigJSON: "{}",
+		TargetJSON: `["edge"]`, PolicyChainsJSON: `["unrelated-chain"]`, DesiredEnabled: true, UpdatedAt: now,
+		PendingOperationID: "managed-pending", PendingConfigJSON: "{}", PendingVersion: 2, PendingPolicyChainsJSON: `["retired-chain"]`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	input.DesiredRevision++
+	after, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
+	if err != nil {
+		t.Fatalf("withdrawn chain blocked an unrelated Agent update: %v", err)
+	}
+	if len(after.Rules) != 1 || after.Rules[0].ID != 3 || len(after.L4Rules) != 1 || after.L4Rules[0].ID != 3 {
+		t.Fatalf("revoked/partial chain listener survived or unrelated rule disappeared: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
+	}
+	if len(after.PluginPolicies) != 1 || after.PluginPolicies[0].ID != "unrelated-chain" || len(after.PluginPolicies[0].Stages) != 1 || after.PluginPolicies[0].Stages[0].InstanceID != "remaining-ip" {
+		t.Fatalf("an incomplete chain was published, or the authorized policy disappeared: %+v", after.PluginPolicies)
+	}
+	if len(after.PluginGenerations) != 1 || after.PluginGenerations[0].InstanceID != "managed-unrelated" ||
+		after.PluginGenerations[0].ManagedNetworkPolicies["tcp"] == nil || after.PluginGenerations[0].ManagedNetworkPolicies["udp"] == nil {
+		t.Fatalf("affected managed generation survived or unrelated managed generation disappeared: %+v", after.PluginGenerations)
+	}
+	storedHTTP, found, err := store.GetHTTPRule(ctx, "edge", 1)
+	if err != nil || !found || !storedHTTP.Enabled || storedHTTP.PolicyRefJSON != `{"id":"retired-chain"}` {
+		t.Fatalf("desired HTTP binding did not survive projection: %+v, err=%v", storedHTTP, err)
+	}
+	storedL4, found, err := store.GetL4Rule(ctx, "edge", 2)
+	if err != nil || !found || !storedL4.Enabled || storedL4.PolicyRefJSON != `{"id":"partial-chain"}` {
+		t.Fatalf("desired L4 binding did not survive projection: %+v, err=%v", storedL4, err)
+	}
+	storedRPC, found, err := store.GetPluginInstance(ctx, "managed-protected")
+	if err != nil || !found || !storedRPC.DesiredEnabled || storedRPC.PolicyChainsJSON != `["partial-chain"]` {
+		t.Fatalf("desired managed binding did not survive projection: %+v, err=%v", storedRPC, err)
+	}
+	afterPayload := officialAgentFixtureJSON(t, after)
+	afterDigest := fmt.Sprintf("%x", sha256.Sum256(afterPayload))
+	retry, err := store.EnsureAgentHeartbeatRevision(ctx, "edge", before, beforePayload, beforeDigest, now)
+	if err != nil || retry.SnapshotDigest != issued.SnapshotDigest {
+		t.Fatalf("replaying the issued snapshot changed its immutable payload: %+v, err=%v", retry, err)
+	}
+	if _, err := store.EnsureAgentHeartbeatRevision(ctx, "edge", after, afterPayload, afterDigest, now); err != nil {
+		t.Fatalf("publish unaffected entries under the current policy: %v", err)
+	}
+	immutable, found, err := store.ResolveAgentRevisionPolicyArtifact(ctx, "edge", issued.Revision, issued.SnapshotDigest, retiredArtifact.ID)
+	if err != nil || !found || fmt.Sprintf("%x", sha256.Sum256(immutable.Payload)) != retiredArtifact.SHA256 {
+		t.Fatalf("issuing a new revision changed the old revision's artifact: found=%t, err=%v", found, err)
+	}
+}
+
+func TestOfficialAgentRevisionWithholdsEntriesThatLoseDefaultPolicy(t *testing.T) {
+	for _, kind := range []string{"ip", "waf"} {
+		t.Run(kind, func(t *testing.T) {
+			store, lockPath, platform := setupOfficialAgentEntryFixture(t)
+			ctx, now := t.Context(), time.Now().UTC()
+			oldKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldLock := writeAgentOfficialPolicy(t, lockPath, oldKey)
+			policy, policyAssets := officialAgentFixtureManifest(t, pluginsdk.RuntimeWASMPolicy)
+			defaultPolicy, payloads := officialAgentFixtureManifest(t, pluginsdk.RuntimeRPCService)
+			defaultPolicy.ID = "official.default-waf"
+			defaultPolicy.Runtime.HostScope, defaultPolicy.Runtime.PolicyKind = pluginsdk.HostScopeControlPlane, kind
+			defaultPolicy.Runtime.Policy = &pluginsdk.RuntimePolicy{
+				Kind: pluginsdk.RuntimeWASMPolicy, ABI: pluginsdk.PolicyABIV1, HostScope: pluginsdk.HostScopeAgent,
+				Entry: policy.Runtime.Entry, ResourceBudget: policy.ResourceBudget, FailurePolicy: policy.FailurePolicy,
+			}
+			defaultPolicy.ExtensionPoints = []string{pluginsdk.ExtensionUIRoute, pluginsdk.ExtensionHTTPRequest}
+			defaultPolicy.Permissions = policy.Permissions
+			if kind == "ip" {
+				defaultPolicy.ID = "ip-policy"
+				defaultPolicy.ExtensionPoints = append(defaultPolicy.ExtensionPoints, pluginsdk.ExtensionL4Accept)
+				defaultPolicy.Metadata = map[string]string{pluginsdk.PolicyModeHandlingMetadataKey: string(pluginsdk.PolicyModeHandlingRaw)}
+			}
+			defaultPolicy.UIRouteID = defaultPolicy.ID
+			defaultPolicy.Artifacts = append(defaultPolicy.Artifacts, policy.Artifacts...)
+			maps.Copy(payloads, policyAssets)
+			seedOfficialAgentFixture(t, store, oldLock, oldKey, defaultPolicy, payloads, PluginInstanceRow{ID: "default-" + kind}, now)
+			if kind == "ip" {
+				if err := store.PutPluginPolicySettings(ctx, PluginPolicySettingsRow{InstanceID: "default-ip", Revision: 1, DefaultMode: string(pluginsdk.PolicyModeEnforce)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			httpRule := HTTPRuleRow{ID: 1, Enabled: true, FrontendURL: "http://default.example/", BackendURL: "http://127.0.0.1:8080"}
+			if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{httpRule}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveL4Rules(ctx, "edge", []L4RuleRow{
+				{ID: 1, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input := AgentSnapshotInput{Platform: platform, DesiredRevision: 9}
+			before, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
+			if err != nil || len(before.Rules) != 1 || before.Rules[0].PolicyRef == nil || len(before.L4Rules) != 1 || (before.L4Rules[0].PolicyRef != nil) != (kind == "ip") {
+				t.Fatalf("authorized default %s was not applied to the expected entries: HTTP=%+v L4=%+v, err=%v", kind, before.Rules, before.L4Rules, err)
+			}
+			replacement, err := mldsa.GenerateKey(mldsa.MLDSA65())
+			if err != nil {
+				t.Fatal(err)
+			}
+			newLock := writeAgentOfficialPolicy(t, lockPath, replacement)
+			if kind == "waf" {
+				policy.ID = "official.override-waf"
+				seedOfficialAgentFixture(t, store, newLock, replacement, policy, policyAssets, PluginInstanceRow{
+					ID: "override-waf", PolicyChainsJSON: `["override-waf"]`,
+				}, now)
+				override := HTTPRuleRow{ID: 2, Enabled: true, FrontendURL: "http://override.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"override-waf"}`}
+				if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{httpRule, override}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "ip" && (len(after.Rules) != 0 || len(after.L4Rules) != 0 || len(after.PluginPolicies) != 0) {
+				t.Fatalf("entries that relied on the revoked default IP were still projected: HTTP=%+v L4=%+v policies=%+v", after.Rules, after.L4Rules, after.PluginPolicies)
+			}
+			if kind == "waf" && (len(after.Rules) != 1 || after.Rules[0].ID != 2 || after.Rules[0].PolicyRef == nil || after.Rules[0].PolicyRef.ID != "override-waf" || len(after.L4Rules) != 1) {
+				t.Fatalf("revoked default WAF did not close only affected HTTP entries: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
+			}
+		})
+	}
+}
+
+func setupOfficialAgentEntryFixture(t *testing.T) (*GormStore, string, string) {
+	t.Helper()
+	store := newStorageMigrationTestStore(t, "local")
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	if err := store.SaveAgent(t.Context(), AgentRow{ID: "edge", Name: "Edge", Platform: platform}); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(store.dataRoot, marketplace.OfficialMarketLockFile)
+	t.Setenv(marketplace.OfficialMarketLockPathEnv, lockPath)
+	return store, lockPath, platform
+}
+
 func writeAgentOfficialPolicy(t *testing.T, path string, key *mldsa.PrivateKey) marketplace.OfficialMarketLock {
 	t.Helper()
 	source := marketplace.OfficialSource()
@@ -125,19 +336,24 @@ func writeAgentOfficialPolicy(t *testing.T, path string, key *mldsa.PrivateKey) 
 
 func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.OfficialMarketLock, key *mldsa.PrivateKey, runtimeKind string, now time.Time) PluginArtifactRow {
 	t.Helper()
-	const pluginID = "official.agent-fixture"
-	const version = "1.0.0"
+	manifest, payloads := officialAgentFixtureManifest(t, runtimeKind)
+	return seedOfficialAgentFixture(t, store, lock, key, manifest, payloads, PluginInstanceRow{
+		ID: "agent-fixture", PolicyChainsJSON: `["agent-fixture"]`,
+	}, now)
+}
+
+func officialAgentFixtureManifest(t *testing.T, runtimeKind string) (plugins.Manifest, map[string][]byte) {
+	t.Helper()
 	wasm := runtimeKind == pluginsdk.RuntimeWASMPolicy
 	artifact, payload := officialAgentFixtureArtifact(t, wasm)
 	manifest := plugins.Manifest{
-		SchemaVersion: 1, ID: pluginID, Version: version, Name: "Official Agent fixture",
+		SchemaVersion: 1, ID: "official.agent-fixture", Version: "1.0.0", Name: "Official Agent fixture",
 		Compatibility: plugins.Compatibility{Host: "*", Agent: "*"},
 		Runtime:       plugins.Runtime{Kind: runtimeKind, ABI: pluginsdk.PolicyABIV1, HostScope: "agent", Entry: artifact.Path, PolicyKind: "waf"},
 		Artifacts:     []plugins.Artifact{artifact}, ExtensionPoints: []string{"http.request"},
 		Permissions: []plugins.Permission{{Name: "http.inspect"}}, ConfigSchema: plugins.ConfigSchemaFile,
 		ResourceBudget: plugins.ResourceBudget{TimeoutMS: 2, MemoryBytes: 1048576, Concurrency: 8, InputBytes: 65536, OutputBytes: 4096},
 		FailurePolicy:  plugins.FailurePolicy{OnError: "fail-open", OnBudget: "fail-open", Restart: "never", CoreFallback: "preserve"},
-		Signature:      plugins.Signature{Algorithm: pluginsdk.OfficialSignatureAlgorithmV2, KeyID: lock.PostQuantumSigner.KeyID, File: plugins.OfficialPackageSignatureFile},
 		Cleanup:        pluginsdk.CleanupPolicy{Instances: "delete", Config: "delete", OwnedData: "delete", Grants: "delete", SharedRefs: "retain", AuditEvents: "retain"},
 	}
 	if !wasm {
@@ -148,17 +364,26 @@ func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.O
 		manifest.ResourceBudget.TimeoutMS, manifest.ResourceBudget.CPUMillis = 2000, 100
 		manifest.FailurePolicy.OnError, manifest.FailurePolicy.OnBudget = "fail-closed", "fail-closed"
 	}
+	return manifest, map[string][]byte{artifact.Path: payload}
+}
+
+func seedOfficialAgentFixture(t *testing.T, store *GormStore, lock marketplace.OfficialMarketLock, key *mldsa.PrivateKey, manifest plugins.Manifest, payloads map[string][]byte, instance PluginInstanceRow, now time.Time) PluginArtifactRow {
+	t.Helper()
+	manifest.Signature = plugins.Signature{Algorithm: pluginsdk.OfficialSignatureAlgorithmV2, KeyID: lock.PostQuantumSigner.KeyID, File: plugins.OfficialPackageSignatureFile}
 	manifestData, err := yaml.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
 		plugins.PackageManifestFile: manifestData, plugins.ConfigSchemaFile: []byte(`{"type":"object"}`),
-		artifact.Path: payload, "NOTICE": []byte("Isolated Agent fixture"), "sbom.spdx.json": []byte("{}"),
+		"NOTICE": []byte("Isolated Agent fixture"), "sbom.spdx.json": []byte("{}"),
 	}
+	maps.Copy(files, payloads)
 	modes := map[string]string{}
-	if !wasm {
-		modes[artifact.Path] = "0755"
+	for _, artifact := range manifest.Artifacts {
+		if artifact.Mode == "executable" {
+			modes[artifact.Path] = "0755"
+		}
 	}
 	payloadDigest, records := officialAgentFixtureRecords(files, modes)
 	files[plugins.OfficialPackageFilesFile] = officialAgentFixtureJSON(t, map[string]any{
@@ -192,7 +417,7 @@ func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.O
 	if err != nil {
 		t.Fatal(err)
 	}
-	verified, err := validator.ValidatePackage(staging, plugins.PackageExpectation{ID: pluginID, Version: version, SHA256: digest, SignatureKeyID: trust.KeyID})
+	verified, err := validator.ValidatePackage(staging, plugins.PackageExpectation{ID: manifest.ID, Version: manifest.Version, SHA256: digest, SignatureKeyID: trust.KeyID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,13 +428,13 @@ func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.O
 	}
 	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
 	source := marketplace.OfficialSource()
-	catalog := officialStoreSnapshot(store.dataRoot, source, "snapshot_agent_fixture", "a", trust, trust, version, "b")
-	catalog.Entries[0].ID, catalog.Entries[0].PackageSHA256 = pluginID, digest
+	catalog := officialStoreSnapshot(store.dataRoot, source, "snapshot_"+strings.ReplaceAll(manifest.ID, ".", "-"), "a", trust, trust, manifest.Version, "b")
+	catalog.Entries[0].ID, catalog.Entries[0].PackageSHA256 = manifest.ID, digest
 	if err := store.PromoteSnapshot(t.Context(), source, catalog); err != nil {
 		t.Fatal(err)
 	}
 	pkg := PluginPackageRow{
-		Digest: digest, PluginID: pluginID, Version: version, CachePath: cachePath,
+		Digest: digest, PluginID: manifest.ID, Version: manifest.Version, CachePath: cachePath,
 		SourceID: source.ID, SourceKind: source.Kind, SignaturePublicKey: trust.PublicKey, SignatureFingerprint: trust.Fingerprint,
 		ManifestJSON: string(officialAgentFixtureJSON(t, verified.Manifest)), ConfigSchemaJSON: string(officialAgentFixtureJSON(t, verified.ConfigSchema)), VerifiedAt: now,
 	}
@@ -218,19 +443,20 @@ func seedOfficialAgentPackage(t *testing.T, store *GormStore, lock marketplace.O
 		t.Fatal(err)
 	}
 	installed := InstalledPluginRow{
-		PluginID: pluginID, ActivePackageDigest: pkg.Digest, ActivePackageIdentity: pkg.Identity,
+		PluginID: manifest.ID, ActivePackageDigest: pkg.Digest, ActivePackageIdentity: pkg.Identity,
 		RuntimeKind: pkg.RuntimeKind, RuntimeABI: pkg.RuntimeABI, HostScope: pkg.HostScope,
 		ActiveSourceID: source.ID, ActiveSourceKind: source.Kind,
 		ActiveSignatureKeyID: trust.KeyID, ActiveSignaturePublicKey: trust.PublicKey, ActiveSignatureFingerprint: trust.Fingerprint,
 		DesiredLifecycle: "enabled", CurrentLifecycle: "active", LastOperationID: "fixture-install",
 		CleanupPolicyJSON: string(officialAgentFixtureJSON(t, verified.Manifest.Cleanup)), InstalledAt: now, UpdatedAt: now,
 	}
-	instance := PluginInstanceRow{
-		ID: "agent-fixture", PluginID: pluginID, ResourceGroupID: "default", ConfigVersion: 1,
-		ConfigJSON: "{}", TargetJSON: `["edge"]`, PolicyChainsJSON: `["agent-fixture"]`,
-		DesiredEnabled: true, UpdatedAt: now,
+	instance.PluginID, instance.ResourceGroupID, instance.ConfigVersion = manifest.ID, "default", 1
+	instance.IncarnationID = "inc-" + instance.ID
+	instance.ConfigJSON, instance.TargetJSON, instance.DesiredEnabled, instance.UpdatedAt = "{}", `["edge"]`, true, now
+	if pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) {
+		instance.TargetJSON = `[]`
 	}
-	for _, row := range []any{&pkg, &artifacts[0], &installed, &instance} {
+	for _, row := range []any{&pkg, &artifacts, &installed, &instance} {
 		if err := store.db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}

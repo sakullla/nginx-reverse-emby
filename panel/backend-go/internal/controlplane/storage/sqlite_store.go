@@ -490,7 +490,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	pluginPolicies, err := s.loadAgentPluginPolicies(ctx, resolvedAgentID)
+	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -502,41 +502,34 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshotRules := snapshotHTTPRules(httpRows, !runtimeFiltered)
-	snapshotL4 := snapshotL4Rules(l4Rows, !runtimeFiltered)
-	pluginPolicies, err = s.composeSnapshotEntryPolicies(ctx, resolvedAgentID, pluginPolicies, snapshotRules, snapshotL4, pluginGenerations)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snapshotRules = filterUnavailablePluginProviderRules(snapshotRules, pluginGenerations)
-	pluginDependencies, err := s.loadAgentPluginDependencies(ctx, resolvedAgentID, pluginGenerations, snapshotRules, snapshotL4)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	desiredRevision := int64(computeDesiredRevision(revisionState, httpRows, l4Rows, relayRows, egressRows, relevantCertRows, egressScopeRevision, highestPluginPolicyRevision(pluginPolicies), highestPluginGenerationRevision(pluginGenerations)))
-	for index := range pluginGenerations {
-		pluginGenerations[index].Revision = desiredRevision
-	}
-	datasetSnapshots = activeDatasetSnapshots(datasetSnapshots, pluginPolicies, pluginGenerations)
-
-	return Snapshot{
+	snapshot := Snapshot{
 		DesiredVersion:      strings.TrimSpace(input.DesiredVersion),
-		Revision:            desiredRevision,
 		VersionPackage:      resolveVersionPackageForPlatform(versionPolicies, input.DesiredVersion, input.Platform),
 		AgentConfig:         agentConfig,
 		DDNSConfig:          s.loadDDNSConfigForSnapshot(ctx, resolvedAgentID),
-		Rules:               snapshotRules,
-		L4Rules:             snapshotL4,
+		Rules:               snapshotHTTPRules(httpRows, !runtimeFiltered),
+		L4Rules:             snapshotL4Rules(l4Rows, !runtimeFiltered),
 		RelayListeners:      snapshotRelayListeners(relayRows, agentNames),
 		EgressProfiles:      snapshotEgressProfiles(egressRows, !runtimeFiltered),
 		Certificates:        certBundles,
 		CertificatePolicies: snapshotCertificatePolicies(relevantCertRows, resolvedAgentID, certMaterialDomains, !runtimeFiltered),
 		PluginGenerations:   pluginGenerations,
-		PluginDependencies:  pluginDependencies,
-		PluginPolicies:      pluginPolicies,
-		Datasets:            datasetSnapshots,
 		PKISecurity:         pkiSecurity,
-	}, nil
+	}
+	if err := s.composeSnapshotEntryPolicies(ctx, resolvedAgentID, policyCatalog, &snapshot); err != nil {
+		return Snapshot{}, err
+	}
+	snapshot.Rules = filterUnavailablePluginProviderRules(snapshot.Rules, snapshot.PluginGenerations)
+	snapshot.PluginDependencies, err = s.loadAgentPluginDependencies(ctx, resolvedAgentID, snapshot.PluginGenerations, snapshot.Rules, snapshot.L4Rules)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot.Revision = int64(computeDesiredRevision(revisionState, httpRows, l4Rows, relayRows, egressRows, relevantCertRows, egressScopeRevision, highestPluginPolicyRevision(snapshot.PluginPolicies), highestPluginGenerationRevision(snapshot.PluginGenerations)))
+	for index := range snapshot.PluginGenerations {
+		snapshot.PluginGenerations[index].Revision = snapshot.Revision
+	}
+	snapshot.Datasets = activeDatasetSnapshots(datasetSnapshots, snapshot.PluginPolicies, snapshot.PluginGenerations)
+	return snapshot, nil
 }
 
 func highestPluginGenerationRevision(generations []PluginGeneration) int {

@@ -597,7 +597,7 @@ func copyPluginCacheGCIntentRows(ctx context.Context, source, target *GormStore,
 			if err != nil {
 				return err
 			}
-			if !referenced {
+			if !referenced && claim.SourceID != marketplace.OfficialSourceID {
 				for _, object := range objects {
 					if err := copyPreparedPackageGCObject(sourceRoot, targetRoot, claim, object, journal); err != nil {
 						return err
@@ -616,10 +616,11 @@ func copyPluginCacheGCIntentRows(ctx context.Context, source, target *GormStore,
 			if err != nil {
 				return err
 			}
-			if referenced {
+			if referenced || rows[index].SourceID == marketplace.OfficialSourceID {
 				// The quarantine copy is the only verified source for a claimed
 				// digest. Restore it to the target live namespace below and leave
-				// the pending intent ready to re-evaluate durable references.
+				// the pending intent ready to re-evaluate durable references. An
+				// unreferenced official object can be left behind with the source.
 				rows[index].QuarantinePath = ""
 			} else if rows[index].SignerFingerprint != "" {
 				if err := migrateScalarPackageGCQuarantine(ctx, source, targetRoot, sourcePath, relative, &rows[index], journal); err != nil {
@@ -843,7 +844,7 @@ func validateExactPackageGCObject(path string, claim marketplace.PackageGCClaim)
 	return nil
 }
 
-func locatePreparedPackageGCObject(sourceRoot string, claim marketplace.PackageGCClaim, objects []marketplace.PackageGCObject) (string, error) {
+func locatePreparedPackageGCObject(sourceRoot string, objects []marketplace.PackageGCObject, verify func(string) error) (string, error) {
 	selected := ""
 	for _, object := range objects {
 		_, livePath, err := relativePluginCachePath(sourceRoot, object.Path)
@@ -872,7 +873,7 @@ func locatePreparedPackageGCObject(sourceRoot string, claim marketplace.PackageG
 			candidate = quarantinePath
 		}
 		if candidate != "" {
-			if err := validateExactPackageGCObject(candidate, claim); err != nil {
+			if err := verify(candidate); err != nil {
 				return "", err
 			}
 			if selected == "" {
@@ -1157,6 +1158,17 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		}
 	}
 	variants := map[packageVariant]variantSource{}
+	archived := map[packageVariant]plugins.PackageExpectation{}
+	registerArchived := func(key packageVariant, expectation plugins.PackageExpectation) error {
+		if expectation.ID == "" {
+			return nil
+		}
+		if previous, ok := archived[key]; ok && (previous.ID != expectation.ID || previous.Version != expectation.Version || previous.SignatureKeyID != expectation.SignatureKeyID) {
+			return fmt.Errorf("official package %s has conflicting historical identities", key.digest)
+		}
+		archived[key] = expectation
+		return nil
+	}
 	registerVariant := func(key packageVariant, path string, trust marketplace.SignatureTrust) error {
 		if !marketplace.IsDigest(key.digest) {
 			return errors.New("plugin package migration contains an invalid digest")
@@ -1203,6 +1215,15 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		if err := registerVariant(key, rows[index].CachePath, trust); err != nil {
 			return err
 		}
+		if trust.SourceID == marketplace.OfficialSourceID || trust.SourceKind == marketplace.SourceKindOfficial {
+			expectation, err := migrationInstalledOfficialPackage(source.db.WithContext(ctx), rows[index], trust)
+			if err != nil {
+				return err
+			}
+			if err := registerArchived(key, expectation); err != nil {
+				return err
+			}
+		}
 	}
 	var acquisitions []PluginPackageAcquisitionRow
 	if err := source.db.WithContext(ctx).Find(&acquisitions).Error; err != nil {
@@ -1228,6 +1249,15 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 			lazyOfficial[key] = acquisition.SourceKind == marketplace.SourceKindOfficial && acquisition.Status == "catalog"
 		} else if err := registerVariant(key, "", trust); err != nil {
 			return err
+		}
+		if trust.SourceID == marketplace.OfficialSourceID && acquisition.Status == "catalog" {
+			expectation, err := migrationAcquiredOfficialPackage(source.db.WithContext(ctx), acquisition, trust)
+			if err != nil {
+				return err
+			}
+			if err := registerArchived(key, expectation); err != nil {
+				return err
+			}
 		}
 	}
 	var stagingRows []PluginPackageStagingRow
@@ -1288,13 +1318,34 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 	for _, intent := range intents {
 		identity := physicalKey(intent.Digest, intent.SignerFingerprint)
 		physicalHasIntent[identity] = true
+		key := variantKey(intent.SourceID, intent.Digest, intent.SignerFingerprint)
+		if intent.SourceID == marketplace.OfficialSourceID {
+			referenced, err := pluginVariantReferencedForMigration(ctx, source, intent.SourceID, intent.Digest, intent.SignerFingerprint)
+			if err != nil {
+				return err
+			}
+			if !referenced {
+				continue
+			}
+		}
 		path := ""
 		if intent.ObjectsPrepared {
 			claim, objects, err := preparedPackageGCClaim(intent)
 			if err != nil {
 				return err
 			}
-			path, err = locatePreparedPackageGCObject(sourceRoot, claim, objects)
+			verify := func(path string) error { return validateExactPackageGCObject(path, claim) }
+			if expectation, ok := archived[key]; ok {
+				if claim.Trust != variants[key].trust {
+					return errors.New("official package GC trust differs from its historical package evidence")
+				}
+				base := plugins.NewValidator(plugins.ValidatorOptions{})
+				verify = func(path string) error {
+					_, err := base.VerifyHistoricalOfficialPackageIntegrity(path, expectation, claim.Trust.PublicKey)
+					return err
+				}
+			}
+			path, err = locatePreparedPackageGCObject(sourceRoot, objects, verify)
 			if err != nil {
 				return err
 			}
@@ -1401,7 +1452,17 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 				continue
 			}
 		}
-		storedPath, validated, err := importVerifiedPackageDirectory(variant.path, targetRoot, key.digest, variant.trust, journal)
+		expectation, historical := archived[key]
+		if key.sourceID == marketplace.OfficialSourceID && !historical {
+			referenced, err := pluginVariantReferencedForMigration(ctx, source, key.sourceID, key.digest, key.signerFingerprint)
+			if err != nil {
+				return err
+			}
+			if !referenced {
+				continue
+			}
+		}
+		storedPath, validated, err := importVerifiedPackageDirectory(variant.path, targetRoot, key.digest, variant.trust, expectation, journal)
 		if err != nil {
 			return err
 		}
@@ -1469,16 +1530,90 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 	})
 }
 
-func importVerifiedPackageDirectory(sourcePath, targetRoot, digest string, trust marketplace.SignatureTrust, journal *pluginMigrationFilesystemJournal) (string, plugins.ValidatedPackage, error) {
-	validator, err := marketplace.ValidatorForSignatureTrust(trust)
-	if err != nil {
-		return "", plugins.ValidatedPackage{}, fmt.Errorf("plugin package %s source signer verification failed: %w", digest, err)
+func migrationInstalledOfficialPackage(db *gorm.DB, pkg PluginPackageRow, trust marketplace.SignatureTrust) (plugins.PackageExpectation, error) {
+	if err := marketplace.ValidateSignatureTrust(trust); err != nil {
+		return plugins.PackageExpectation{}, err
 	}
-	expectation := plugins.PackageExpectation{SHA256: digest, SignatureKeyID: trust.KeyID}
-	validated, err := validator.ValidatePackageIntegrity(sourcePath, expectation)
-	if err != nil {
-		return "", plugins.ValidatedPackage{}, fmt.Errorf("plugin package %s source digest/signature verification failed: %w", digest, err)
+	var installed InstalledPluginRow
+	err := db.Where("plugin_id = ?", pkg.PluginID).First(&installed).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return plugins.PackageExpectation{}, nil
 	}
+	if err != nil {
+		return plugins.PackageExpectation{}, err
+	}
+	found := false
+	for _, binding := range []struct {
+		identity, digest, source, kind, key, publicKey, fingerprint string
+	}{
+		{installed.ActivePackageIdentity, installed.ActivePackageDigest, installed.ActiveSourceID, installed.ActiveSourceKind, installed.ActiveSignatureKeyID, installed.ActiveSignaturePublicKey, installed.ActiveSignatureFingerprint},
+		{installed.StagedPackageIdentity, installed.StagedPackageDigest, installed.StagedSourceID, installed.StagedSourceKind, installed.StagedSignatureKeyID, installed.StagedSignaturePublicKey, installed.StagedSignatureFingerprint},
+		{installed.RollbackPackageIdentity, installed.RollbackPackageDigest, installed.RollbackSourceID, installed.RollbackSourceKind, installed.RollbackSignatureKeyID, installed.RollbackSignaturePublicKey, installed.RollbackSignatureFingerprint},
+	} {
+		if binding.identity == "" || binding.identity != pkg.Identity {
+			continue
+		}
+		if binding.digest != pkg.Digest || binding.source != trust.SourceID || binding.kind != trust.SourceKind ||
+			binding.key != trust.KeyID || binding.publicKey != trust.PublicKey || binding.fingerprint != trust.Fingerprint {
+			return plugins.PackageExpectation{}, errors.New("official package differs from its immutable installation signer or digest")
+		}
+		found = true
+	}
+	if !found {
+		return plugins.PackageExpectation{}, nil
+	}
+	if pkg.SignatureVerdict != "verified" || pkg.Identity != PluginPackageIdentity(pkg.Digest, trust.SourceID, trust.Fingerprint) {
+		return plugins.PackageExpectation{}, errors.New("official package has no verified installation identity")
+	}
+	if trust.KeyID != plugins.OfficialSignatureKeyID {
+		if err := verifyOfficialPackageVersion(db, pkg.PluginID, pkg.Version, pkg.Digest, trust.KeyID); err != nil {
+			return plugins.PackageExpectation{}, err
+		}
+	}
+	return plugins.PackageExpectation{ID: pkg.PluginID, Version: pkg.Version, SHA256: pkg.Digest, SignatureKeyID: trust.KeyID}, nil
+}
+
+func migrationAcquiredOfficialPackage(db *gorm.DB, acquisition PluginPackageAcquisitionRow, trust marketplace.SignatureTrust) (plugins.PackageExpectation, error) {
+	var snapshot MarketSnapshotRow
+	if err := db.Where("id = ? AND source_id = ?", acquisition.SnapshotID, acquisition.SourceID).First(&snapshot).Error; err != nil {
+		return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s has no retained snapshot: %w", acquisition.Digest, err)
+	}
+	evidence, err := officialSnapshotEvidence(snapshot)
+	if err != nil {
+		return plugins.PackageExpectation{}, err
+	}
+	if evidence == nil && trust.KeyID == plugins.OfficialSignatureKeyID {
+		// Let the strict frozen-history policy handle pre-evidence catalogs.
+		return plugins.PackageExpectation{}, nil
+	}
+	if evidence == nil || evidence.PackageSigners[trust.KeyID] != trust || acquisition.SourceRevision != snapshot.SourceRevision ||
+		acquisition.RefKind != snapshot.RefKind || acquisition.RefName != snapshot.RefName || acquisition.ResolvedOID != snapshot.Commit {
+		return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s differs from its retained snapshot evidence", acquisition.Digest)
+	}
+	var entries []plugins.MarketEntry
+	if err := json.Unmarshal([]byte(snapshot.EntriesJSON), &entries); err != nil {
+		return plugins.PackageExpectation{}, err
+	}
+	for _, entry := range entries {
+		if entry.PackageSHA256 != acquisition.Digest {
+			continue
+		}
+		if !entry.Official || entry.SignatureKeyID != trust.KeyID {
+			return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s differs from its retained snapshot entry", acquisition.Digest)
+		}
+		publication, err := loadOfficialPackageVersion(db, entry.ID, entry.Version, entry.PackageSHA256, entry.SignatureKeyID)
+		if err != nil {
+			return plugins.PackageExpectation{}, err
+		}
+		if publication.BlobDigest != entry.BlobSHA256 {
+			return plugins.PackageExpectation{}, errors.New("official acquisition blob differs from its immutable publication")
+		}
+		return plugins.PackageExpectation{ID: entry.ID, Version: entry.Version, SHA256: entry.PackageSHA256, SignatureKeyID: entry.SignatureKeyID}, nil
+	}
+	return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s is absent from its retained snapshot", acquisition.Digest)
+}
+
+func importVerifiedPackageDirectory(sourcePath, targetRoot, digest string, trust marketplace.SignatureTrust, archived plugins.PackageExpectation, journal *pluginMigrationFilesystemJournal) (string, plugins.ValidatedPackage, error) {
 	targetPath, err := marketplace.SignerCachePath(targetRoot, digest, trust.Fingerprint)
 	if err != nil {
 		return "", plugins.ValidatedPackage{}, err
@@ -1492,9 +1627,26 @@ func importVerifiedPackageDirectory(sourcePath, targetRoot, digest string, trust
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return "", plugins.ValidatedPackage{}, statErr
 	}
-	storedPath, err := marketplace.ImportVerifiedPackage(targetRoot, validated, validator, trust)
+	var storedPath string
+	var validated plugins.ValidatedPackage
+	if archived.ID != "" {
+		if archived.SHA256 != digest {
+			return "", plugins.ValidatedPackage{}, errors.New("historical package digest differs from the cache variant")
+		}
+		storedPath, validated, err = marketplace.ImportHistoricalOfficialPackage(targetRoot, sourcePath, archived, trust)
+	} else {
+		validator, bindErr := marketplace.ValidatorForSignatureTrust(trust)
+		if bindErr != nil {
+			return "", plugins.ValidatedPackage{}, fmt.Errorf("plugin package %s source signer verification failed: %w", digest, bindErr)
+		}
+		expectation := plugins.PackageExpectation{SHA256: digest, SignatureKeyID: trust.KeyID}
+		validated, err = validator.ValidatePackageIntegrity(sourcePath, expectation)
+		if err == nil {
+			storedPath, err = marketplace.ImportVerifiedPackage(targetRoot, validated, validator, trust)
+		}
+	}
 	if err != nil {
-		return "", plugins.ValidatedPackage{}, err
+		return "", plugins.ValidatedPackage{}, fmt.Errorf("plugin package %s migration digest/signature verification failed: %w", digest, err)
 	}
 	if !targetExisted {
 		journal.recordCreated(storedPath)

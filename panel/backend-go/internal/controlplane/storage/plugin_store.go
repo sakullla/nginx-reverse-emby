@@ -1170,16 +1170,33 @@ func pluginInstanceExplicitTargets(raw string) ([]string, error) {
 	return targets, nil
 }
 
+type agentPluginPolicyCatalog struct {
+	policies              []PluginPolicy
+	automatic             []PolicyStage
+	revision              int64
+	unauthorizedChains    map[string]struct{}
+	unavailableDefaultIP  bool
+	unavailableDefaultWAF bool
+}
+
 func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string) ([]PluginPolicy, error) {
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.policies, nil
+}
+
+func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string) (*agentPluginPolicyCatalog, error) {
 	if !s.transactionScoped {
-		var policies []PluginPolicy
+		var catalog *agentPluginPolicyCatalog
 		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			scoped := s.transactionView(tx)
 			var err error
-			policies, err = scoped.loadAgentPluginPolicies(ctx, agentID)
+			catalog, err = scoped.loadAgentPluginPolicyCatalog(ctx, agentID)
 			return err
 		}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		return policies, err
+		return catalog, err
 	}
 	agentID = s.resolveAgentID(agentID)
 	var instances []PluginInstanceRow
@@ -1199,6 +1216,8 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		kinds      map[string]string
 	}
 	chains := make(map[string]*chainProjection)
+	catalog := &agentPluginPolicyCatalog{revision: catalogRevision.Revision, unauthorizedChains: make(map[string]struct{})}
+	firstUnauthorizedWAF := ""
 	var official officialAgentPackageVerifier
 	for _, instance := range instances {
 		if err := ValidatePluginPolicyIdentity(instance.ID); err != nil {
@@ -1255,8 +1274,23 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		if !applies {
 			continue
 		}
+		kind, err := policyKindFromManifest(manifest)
+		if err != nil {
+			return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
+		}
+		automatic := installed.ActiveSourceKind == marketplace.SourceKindOfficial && pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) && (kind == "waf" || (kind == "ip" && manifest.ID == "ip-policy"))
 		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
 			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
+				for _, chainID := range memberships {
+					catalog.unauthorizedChains[chainID] = struct{}{}
+				}
+				if automatic {
+					if kind == "ip" {
+						catalog.unavailableDefaultIP = true
+					} else if firstUnauthorizedWAF == "" || instance.ID < firstUnauthorizedWAF {
+						firstUnauthorizedWAF = instance.ID
+					}
+				}
 				continue
 			}
 			return nil, fmt.Errorf("verify plugin instance %s for Agent policy: %w", instance.ID, err)
@@ -1272,10 +1306,6 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		sort.Slice(expectedArtifacts, func(i, j int) bool { return expectedArtifacts[i].Path < expectedArtifacts[j].Path })
 		if projected.RuntimeKind != packageRow.RuntimeKind || projected.RuntimeABI != packageRow.RuntimeABI || projected.HostScope != packageRow.HostScope || projected.PolicyKind != packageRow.PolicyKind || projected.EntryPath != packageRow.EntryPath || projected.SignatureKeyID != packageRow.SignatureKeyID || projected.ResourceBudgetJSON != packageRow.ResourceBudgetJSON || projected.FailurePolicyJSON != packageRow.FailurePolicyJSON || !samePluginArtifactRows(artifacts, expectedArtifacts) {
 			return nil, fmt.Errorf("plugin instance %s active package projection differs from its verified manifest", instance.ID)
-		}
-		kind, err := policyKindFromManifest(manifest)
-		if err != nil {
-			return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
 		}
 		policyProjection, ok := pluginsdk.ProjectAgentPolicy(manifest)
 		if !ok {
@@ -1342,7 +1372,10 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 		if settings.Settings.Handling != pluginsdk.PolicyModeHandlingLegacy {
 			stage.PolicySettings = &settings
 		}
-		stage.Automatic = installed.ActiveSourceKind == "official" && pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) && (kind == "waf" || (kind == "ip" && manifest.ID == "ip-policy"))
+		stage.Automatic = automatic
+		if automatic {
+			catalog.automatic = append(catalog.automatic, stage)
+		}
 		for _, chainID := range memberships {
 			chain := chains[chainID]
 			if chain == nil {
@@ -1358,8 +1391,11 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 			chain.stages = append(chain.stages, stage)
 		}
 	}
-	policies := make([]PluginPolicy, 0, len(chains))
+	catalog.policies = make([]PluginPolicy, 0, len(chains))
 	for chainID, chain := range chains {
+		if _, unauthorized := catalog.unauthorizedChains[chainID]; unauthorized {
+			continue
+		}
 		sort.Slice(chain.stages, func(i, j int) bool {
 			left, right := policyStageOrder(chain.stages[i].Kind), policyStageOrder(chain.stages[j].Kind)
 			if left != right {
@@ -1367,10 +1403,19 @@ func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string)
 			}
 			return chain.stages[i].InstanceID < chain.stages[j].InstanceID
 		})
-		policies = append(policies, PluginPolicy{ID: chainID, Revision: catalogRevision.Revision, Stages: chain.stages})
+		catalog.policies = append(catalog.policies, PluginPolicy{ID: chainID, Revision: catalog.revision, Stages: chain.stages})
 	}
-	sort.Slice(policies, func(i, j int) bool { return policies[i].ID < policies[j].ID })
-	return policies, nil
+	// ComposeEntryPolicy chooses the first default WAF by policy ID. An
+	// unavailable lower-priority default does not change the entry's policy.
+	catalog.unavailableDefaultWAF = firstUnauthorizedWAF != ""
+	for _, stage := range catalog.automatic {
+		if stage.Kind == "waf" && stage.PolicyID < firstUnauthorizedWAF {
+			catalog.unavailableDefaultWAF = false
+			break
+		}
+	}
+	sort.Slice(catalog.policies, func(i, j int) bool { return catalog.policies[i].ID < catalog.policies[j].ID })
+	return catalog, nil
 }
 
 func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow) error {

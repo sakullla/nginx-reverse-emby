@@ -66,6 +66,37 @@ func ImportVerifiedPackage(root string, validated plugins.ValidatedPackage, vali
 	return cache.StoreWithTrust(validated, validator, trust)
 }
 
+// ImportHistoricalOfficialPackage preserves an archived package during
+// migration. The caller must authenticate the exact package identity and
+// signer from durable historical records before importing it. This path
+// does not stamp the package as authorized by the current official policy.
+func ImportHistoricalOfficialPackage(root, sourcePath string, expected plugins.PackageExpectation, trust SignatureTrust) (string, plugins.ValidatedPackage, error) {
+	if trust.SourceKind != SourceKindOfficial || trust.KeyID != expected.SignatureKeyID {
+		return "", plugins.ValidatedPackage{}, errors.New("historical import requires exact official package trust")
+	}
+	if err := ValidateSignatureTrust(trust); err != nil {
+		return "", plugins.ValidatedPackage{}, err
+	}
+	base := plugins.NewValidator(plugins.ValidatorOptions{})
+	verify := func(path string, expectation plugins.PackageExpectation) (plugins.ValidatedPackage, error) {
+		return base.VerifyHistoricalOfficialPackageIntegrity(path, expectation, trust.PublicKey)
+	}
+	validated, err := verify(sourcePath, expected)
+	if err != nil {
+		return "", plugins.ValidatedPackage{}, err
+	}
+	cache, err := NewVerifiedCache(root, base, nil)
+	if err != nil {
+		return "", plugins.ValidatedPackage{}, err
+	}
+	storedPath, err := cache.storeWithVerification(validated, trust.Fingerprint, verify)
+	if err != nil {
+		return "", plugins.ValidatedPackage{}, err
+	}
+	validated.Root = storedPath
+	return storedPath, validated, nil
+}
+
 func (c *VerifiedCache) Path(digest string) (string, error) {
 	return CachePath(c.root, digest)
 }
@@ -173,6 +204,10 @@ func (c *VerifiedCache) store(validated plugins.ValidatedPackage, validator *plu
 	if validator == nil {
 		return "", errors.New("plugin validator is required")
 	}
+	return c.storeWithVerification(validated, signerFingerprint, validator.ValidatePackage)
+}
+
+func (c *VerifiedCache) storeWithVerification(validated plugins.ValidatedPackage, signerFingerprint string, verify func(string, plugins.PackageExpectation) (plugins.ValidatedPackage, error)) (string, error) {
 	target, err := SignerCachePath(c.root, validated.Digest, signerFingerprint)
 	if err != nil {
 		return "", err
@@ -180,7 +215,7 @@ func (c *VerifiedCache) store(validated plugins.ValidatedPackage, validator *plu
 	err = withCacheRootLock(c.root, func(root string) (resultErr error) {
 		container := filepath.Dir(target)
 		if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
-			if err := validateCachedPackage(target, validated, validator); err != nil {
+			if err := validateCachedPackage(target, validated, verify); err != nil {
 				return err
 			}
 			// Heal a signer container restored by migration or an interrupted
@@ -253,7 +288,7 @@ func (c *VerifiedCache) store(validated plugins.ValidatedPackage, validator *plu
 		if err := copyRegularTree(validated.Root, temporary); err != nil {
 			return err
 		}
-		revalidated, err := validator.ValidatePackage(temporary, plugins.PackageExpectation{
+		revalidated, err := verify(temporary, plugins.PackageExpectation{
 			ID: validated.Manifest.ID, Version: validated.Manifest.Version, SHA256: validated.Digest,
 			SignatureKeyID: validated.Manifest.Signature.KeyID,
 		})
@@ -283,7 +318,7 @@ func (c *VerifiedCache) store(validated plugins.ValidatedPackage, validator *plu
 			published = publishErr == nil
 			if publishErr != nil {
 				if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
-					publishErr = validateCachedPackage(target, validated, validator)
+					publishErr = validateCachedPackage(target, validated, verify)
 					if publishErr != nil {
 						publishErr = errors.New("concurrent verified cache entry is corrupt")
 					}
@@ -310,8 +345,8 @@ func publishSealedCacheTree(staging, target string) error {
 	return os.Rename(staging, target)
 }
 
-func validateCachedPackage(target string, validated plugins.ValidatedPackage, validator *plugins.Validator) error {
-	cached, err := validator.ValidatePackage(target, plugins.PackageExpectation{ID: validated.Manifest.ID, Version: validated.Manifest.Version, SHA256: validated.Digest, SignatureKeyID: validated.Manifest.Signature.KeyID})
+func validateCachedPackage(target string, validated plugins.ValidatedPackage, verify func(string, plugins.PackageExpectation) (plugins.ValidatedPackage, error)) error {
+	cached, err := verify(target, plugins.PackageExpectation{ID: validated.Manifest.ID, Version: validated.Manifest.Version, SHA256: validated.Digest, SignatureKeyID: validated.Manifest.Signature.KeyID})
 	if err != nil || !strings.EqualFold(cached.Digest, validated.Digest) {
 		return errors.New("verified cache entry is corrupt")
 	}

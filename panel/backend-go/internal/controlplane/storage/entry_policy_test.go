@@ -69,6 +69,28 @@ func TestComposedEntryPolicyIsolationAndCompatibility(t *testing.T) {
 	}
 }
 
+func TestSnapshotEntryKeepsVerifiedDefaultOutsideUnauthorizedChain(t *testing.T) {
+	store := newTrafficTestStore(t, true)
+	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1}, {ID: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	catalog := &agentPluginPolicyCatalog{
+		revision: 7, unauthorizedChains: map[string]struct{}{"revoked-chain": {}},
+		automatic: []PolicyStage{{Kind: "waf", PolicyID: "default-waf", InstanceID: "default-waf", Automatic: true}},
+	}
+	snapshot := Snapshot{Rules: []HTTPRule{{ID: 1}, {ID: 2, PolicyRef: &PolicyRef{ID: "revoked-chain"}}}}
+	if err := store.composeSnapshotEntryPolicies(t.Context(), "local", catalog, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Rules) != 1 || snapshot.Rules[0].ID != 1 || snapshot.Rules[0].PolicyRef == nil || len(snapshot.PluginPolicies) != 1 {
+		t.Fatalf("automatic WAF disappeared along with the explicitly incomplete chain: %+v", snapshot)
+	}
+	policy := snapshot.PluginPolicies[0]
+	if policy.ID != snapshot.Rules[0].PolicyRef.ID || policy.Revision != 7 || len(policy.Stages) != 1 || policy.Stages[0].InstanceID != "default-waf" {
+		t.Fatalf("unrelated entry did not retain the verified WAF default: %+v", policy)
+	}
+}
+
 func TestPolicyEntryTokensPersistAndRotateWithEntryIncarnation(t *testing.T) {
 	store := newTrafficTestStore(t, true)
 	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1}}); err != nil {
