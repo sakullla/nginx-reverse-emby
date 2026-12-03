@@ -613,11 +613,13 @@ func applyLinuxLandlock(protocol linuxLaunchProtocol) error {
 	if abi >= 3 {
 		handled |= unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	attr := unix.LandlockRulesetAttr{Access_fs: handled}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled}
 	if protocol.SandboxUID == 0 && abi >= linuxLandlockSignalABI {
 		attr.Scoped = unix.LANDLOCK_SCOPE_SIGNAL
 	}
-	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
+	// Preserve the ruleset layout through the last field this launcher uses.
+	rulesetSize := unsafe.Offsetof(attr.Scoped) + unsafe.Sizeof(attr.Scoped)
+	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), rulesetSize, 0)
 	if errno != 0 {
 		return fmt.Errorf("create plugin Landlock ruleset: %w", errno)
 	}

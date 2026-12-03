@@ -1,4 +1,4 @@
-FROM golang:1.27.0-trixie AS builder
+FROM golang:1.27.4-trixie AS builder
 WORKDIR /work
 COPY harness.go verification.go ./
 RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -o /out/perf harness.go verification.go

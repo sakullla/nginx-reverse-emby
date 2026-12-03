@@ -137,7 +137,7 @@ func TestPruneRevisionHistoryRemovesOrphanedArtifactReferencesAndFiles(t *testin
 	}
 	if err := store.db.Create(&GenerationArtifactRow{
 		ID: "orphan-artifact", Kind: revisionRuntimeArtifactKind, SHA256: digest,
-		ExternalPath: relative, SizeBytes: int64(len(payload)), CreatedAt: old,
+		Payload: []byte{}, ExternalPath: relative, SizeBytes: int64(len(payload)), CreatedAt: old,
 	}).Error; err != nil {
 		t.Fatalf("seed generation artifact: %v", err)
 	}

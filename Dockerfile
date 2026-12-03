@@ -1,4 +1,4 @@
-FROM node:24-trixie-slim AS node-base
+FROM node:26-trixie-slim AS node-base
 
 FROM node-base AS frontend-builder
 WORKDIR /build
@@ -7,7 +7,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY panel/frontend/ ./
 RUN npm run build
 
-FROM golang:1.27.0-trixie AS go-builder
+FROM golang:1.27.4-trixie AS go-builder
+ENV GOTOOLCHAIN=local
 ARG GO_AGENT_LDFLAGS="-s -w"
 WORKDIR /src
 COPY plugin-sdk/go.mod plugin-sdk/go.sum ./plugin-sdk/
@@ -37,10 +38,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "${GO_AGENT_LDFLAGS}" -o /out/nre-agent ./cmd/nre-agent
 
-FROM golang:1.27.0-trixie AS backend-go-builder
+FROM golang:1.27.4-trixie AS backend-go-builder
 ARG APP_VERSION=dev
 ARG BUILD_TIME=dev
-ARG GO_VERSION=dev
+ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY plugin-sdk/go.mod plugin-sdk/go.sum ./plugin-sdk/
 COPY go-agent/go.mod go-agent/go.sum ./go-agent/
@@ -55,7 +56,7 @@ WORKDIR /src/panel/backend-go
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build \
-      -ldflags "-s -w -X main.appVersion=${APP_VERSION} -X main.buildTime=${BUILD_TIME} -X main.goVersion=${GO_VERSION}" \
+      -ldflags "-s -w -X main.appVersion=${APP_VERSION} -X main.buildTime=${BUILD_TIME}" \
       -o /out/nre-control-plane ./cmd/nre-control-plane
 
 FROM gcr.io/distroless/static-debian12 AS go-agent-runtime

@@ -249,7 +249,7 @@ func buildSSProcessClient(t *testing.T, work, pluginRoot string) string {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	module := fmt.Sprintf("module nre-ss-process-client\n\ngo 1.27.0\n\nrequire github.com/sakullla/sakullla-plugins v0.0.0\nreplace github.com/sakullla/sakullla-plugins => %s\n", pluginRoot)
+	module := fmt.Sprintf("module nre-ss-process-client\n\ngo 1.27.4\n\nrequire github.com/sakullla/sakullla-plugins v0.0.0\nreplace github.com/sakullla/sakullla-plugins => %s\n", pluginRoot)
 	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0o600); err != nil {
 		t.Fatal(err)
 	}

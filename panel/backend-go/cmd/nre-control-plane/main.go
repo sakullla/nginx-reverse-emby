@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -27,7 +28,6 @@ import (
 var (
 	appVersion = "dev"
 	buildTime  = "dev"
-	goVersion  = "dev"
 )
 
 type localAgentRuntime interface {
@@ -82,7 +82,7 @@ var runControlPlaneFromEnv = func() error {
 	}
 	cfg.AppVersion = appVersion
 	cfg.BuildTime = buildTime
-	cfg.GoVersion = goVersion
+	cfg.GoVersion = runtime.Version()
 	logPanelTokenWarning(log.Default(), cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
