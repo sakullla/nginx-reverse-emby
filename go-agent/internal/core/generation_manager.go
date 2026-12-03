@@ -152,7 +152,19 @@ func (m *GenerationManager) apply(ctx context.Context, previous, next model.Snap
 		}
 	}
 	publicationDone := m.beginPublication(generationContext.ID())
-	active, retired := candidate.Publish()
+	var active, retired *module.GenerationView
+	if checked, ok := candidate.(interface {
+		PublishChecked() (*module.GenerationView, *module.GenerationView, error)
+	}); ok {
+		active, retired, err = checked.PublishChecked()
+		if err != nil {
+			m.endPublication(publicationDone)
+			destroyErr := candidate.Destroy(context.WithoutCancel(ctx))
+			return GenerationCutover{}, errors.Join(fmt.Errorf("generation %s cutover: %w", generationContext.ID(), err), destroyErr)
+		}
+	} else {
+		active, retired = candidate.Publish()
+	}
 	if retired != nil && m.drain == nil {
 		m.retired = append(m.retired, retired)
 	}

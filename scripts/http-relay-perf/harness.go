@@ -64,14 +64,15 @@ type snapshot struct {
 }
 
 type httpRule struct {
-	ID            int           `json:"id"`
-	AgentID       string        `json:"agent_id"`
-	FrontendURL   string        `json:"frontend_url"`
-	Backends      []httpBackend `json:"backends"`
-	RelayLayers   [][]int       `json:"relay_layers,omitempty"`
-	ProxyRedirect bool          `json:"proxy_redirect,omitempty"`
-	Enabled       bool          `json:"enabled"`
-	Revision      int64         `json:"revision"`
+	ID                   int           `json:"id"`
+	AgentID              string        `json:"agent_id"`
+	FrontendURL          string        `json:"frontend_url"`
+	Backends             []httpBackend `json:"backends"`
+	RelayLayers          [][]int       `json:"relay_layers,omitempty"`
+	ProxyRedirect        bool          `json:"proxy_redirect,omitempty"`
+	RillightAcceleration bool          `json:"rillight_acceleration,omitempty"`
+	Enabled              bool          `json:"enabled"`
+	Revision             int64         `json:"revision"`
 }
 
 type httpBackend struct {
@@ -92,6 +93,9 @@ type relayListener struct {
 	TLSMode                 string     `json:"tls_mode"`
 	TransportMode           string     `json:"transport_mode"`
 	AllowTransportFallback  bool       `json:"allow_transport_fallback"`
+	RelayAcceleration       bool       `json:"relay_acceleration,omitempty"`
+	PKIIdentityID           string     `json:"pki_identity_id,omitempty"`
+	PKIIdentityState        string     `json:"pki_identity_state,omitempty"`
 	ObfsMode                string     `json:"obfs_mode"`
 	PinSet                  []relayPin `json:"pin_set"`
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`
@@ -156,10 +160,19 @@ func main() {
 	}
 
 	ctx := context.Background()
-	if err := startMaster(ctx, cfg.masterAddr, buildSnapshots(cfg, certPEM, keyPEM, pin)); err != nil {
+	snaps := buildSnapshots(cfg, certPEM, keyPEM, pin)
+	if cfg.mode == "sample-master" {
+		if err := configureSampleSnapshots(snaps); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if err := startMaster(ctx, cfg.masterAddr, snaps); err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("mock master listening on %s", cfg.masterAddr)
+	if cfg.mode == "sample-master" {
+		select {}
+	}
 	if envString("HARNESS_WAIT_FOR_START", "") == "1" {
 		select {
 		case <-measurementStart:
@@ -378,6 +391,14 @@ func certIDForRelay(id int) int {
 func startMaster(ctx context.Context, address string, snapshots map[string]snapshot) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/node-ready", markNodeReady)
+	mux.HandleFunc("/sample-ready", func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-nodesReady:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
 	mux.HandleFunc("/start", func(w http.ResponseWriter, _ *http.Request) {
 		measurementOnce.Do(func() { close(measurementStart) })
 		w.WriteHeader(http.StatusOK)

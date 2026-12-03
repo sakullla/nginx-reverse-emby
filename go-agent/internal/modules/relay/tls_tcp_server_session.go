@@ -38,6 +38,10 @@ func (s *serverTLSTCPSession) run(listener Listener) {
 	for {
 		frame, err := readMuxFrame(s.tunnel.reader)
 		if err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			s.tunnel.failAllStreams(err)
 			_ = s.tunnel.close()
 			return
 		}
@@ -91,13 +95,11 @@ func (s *serverTLSTCPSession) run(listener Listener) {
 			frame.releasePayload()
 			if stream := s.tunnel.getStream(frame.StreamID); stream != nil {
 				stream.setReadError(io.EOF)
-				s.tunnel.removeStream(frame.StreamID)
 			}
 		case muxFrameTypeRst:
 			frame.releasePayload()
 			if stream := s.tunnel.getStream(frame.StreamID); stream != nil {
-				stream.setReadError(io.ErrClosedPipe)
-				s.tunnel.removeStream(frame.StreamID)
+				stream.reset(false)
 			}
 		default:
 			frame.releasePayload()
@@ -136,7 +138,7 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 
 	upstream, upstreamResult, err := s.server.openUpstreamWithResult(request.Kind, request.Target, request.Chain, options)
 	if err != nil {
-		_ = s.writeOpenResult(stream.streamID, muxOpenResult{OK: false, Error: err.Error(), SelectedAddress: upstreamResult.SelectedAddress})
+		_ = s.writeOpenResult(stream.streamID, muxOpenResult{OK: false, Error: err.Error(), SelectedAddress: upstreamResult.SelectedAddress, NotSubmitted: knownUnsubmitted(request, err)})
 		s.tunnel.removeStream(stream.streamID)
 		return
 	}

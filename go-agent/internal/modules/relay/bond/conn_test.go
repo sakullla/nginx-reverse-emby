@@ -1,0 +1,465 @@
+package bond
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+)
+
+// observedLane records the original offsets carried by one physical transport.
+type observedLane struct {
+	net.Conn
+	mu        sync.Mutex
+	offsets   map[uint64]bool
+	block     chan struct{}
+	entered   chan struct{}
+	once      sync.Once
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func observe(c net.Conn) *observedLane {
+	return &observedLane{Conn: c, offsets: make(map[uint64]bool), entered: make(chan struct{}), closed: make(chan struct{})}
+}
+func (l *observedLane) Write(p []byte) (int, error) {
+	f, err := readFrame(bytes.NewReader(p))
+	if err != nil {
+		return 0, err
+	}
+	if f.kind == dataFrame {
+		l.mu.Lock()
+		l.offsets[f.offset] = true
+		l.mu.Unlock()
+		l.once.Do(func() { close(l.entered) })
+		if l.block != nil {
+			select {
+			case <-l.block:
+			case <-l.closed:
+				return 0, net.ErrClosed
+			}
+		}
+	}
+	return l.Conn.Write(p)
+}
+func (l *observedLane) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return l.Conn.Close()
+}
+func (l *observedLane) seen() map[uint64]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	v := make(map[uint64]bool)
+	for k := range l.offsets {
+		v[k] = true
+	}
+	return v
+}
+
+type pair struct {
+	left, right *Conn
+	lanes       [2]*observedLane
+}
+
+func newPair(t *testing.T, blocked bool) pair {
+	t.Helper()
+	key := Key{7}
+	var p pair
+	for i := range p.lanes {
+		a, b := net.Pipe()
+		l := observe(a)
+		if blocked && i == 0 {
+			l.block = make(chan struct{})
+		}
+		p.lanes[i] = l
+		if i == 0 {
+			var err error
+			p.left, err = New(key, l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.right, err = New(key, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := p.left.Join(key, l); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.right.Join(key, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() { p.left.Close(); p.right.Close() })
+	if err := p.left.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.right.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func patterned(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*19 + i/payloadSize)
+	}
+	return b
+}
+func send(c *Conn, b []byte) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		n, err := c.Write(b)
+		if err == nil && n != len(b) {
+			err = io.ErrShortWrite
+		}
+		if err == nil {
+			err = c.CloseWrite()
+		}
+		done <- err
+	}()
+	return done
+}
+
+func TestIndependentLanesAndHalfClose(t *testing.T) {
+	p := newPair(t, false)
+	b := patterned(20*payloadSize + 17)
+	done := send(p.left, b)
+	got, err := io.ReadAll(p.right)
+	if err != nil || !bytes.Equal(got, b) {
+		t.Fatalf("request bytes=%d err=%v", len(got), err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	first, second := p.lanes[0].seen(), p.lanes[1].seen()
+	if len(first) == 0 || len(second) == 0 {
+		t.Fatalf("lane payload frame counts %d, %d", len(first), len(second))
+	}
+	unique := 0
+	for offset := range first {
+		if !second[offset] {
+			unique++
+		}
+	}
+	secondUnique := 0
+	for offset := range second {
+		if !first[offset] {
+			secondUnique++
+		}
+	}
+	if unique == 0 || secondUnique == 0 {
+		t.Fatal("missing distinct bytes per lane")
+	}
+	if _, err := p.left.Write([]byte{1}); !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	reply := []byte("response after receiving FIN")
+	done = send(p.right, reply)
+	got, err = io.ReadAll(p.left)
+	if err != nil || !bytes.Equal(got, reply) {
+		t.Fatalf("response=%q err=%v", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSurvivesStalledOrFailedLane(t *testing.T) {
+	for _, mode := range []string{"drop", "stall"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newPair(t, true)
+			b := patterned(40*payloadSize + 57)
+			done := send(p.left, b)
+			select {
+			case <-p.lanes[0].entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("blocked lane carried no data")
+			}
+			select {
+			case <-p.lanes[1].entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("other lane did not transmit concurrently")
+			}
+			if mode == "drop" {
+				_ = p.lanes[0].Close()
+			}
+			got, err := io.ReadAll(p.right)
+			if err != nil || !bytes.Equal(got, b) {
+				t.Fatalf("bytes=%d error=%v", len(got), err)
+			}
+			if mode == "stall" {
+				close(p.lanes[0].block)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if stats := p.left.Stats(); stats.ReplayBytes == 0 || stats.DataBytes < uint64(len(b)) {
+				t.Fatalf("failover stats %+v", stats)
+			}
+			done = send(p.right, []byte("reverse direction"))
+			got, err = io.ReadAll(p.left)
+			if err != nil || string(got) != "reverse direction" {
+				t.Fatalf("reply=%q error=%v", got, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestWindowUsesConsumedCreditsAndDeadline(t *testing.T) {
+	p := newPair(t, false)
+	// Use small frames. No reads at the peer means no additional credit,
+	// even after it has acknowledged receipt of the entire window.
+	for range window - 1 {
+		if _, err := p.left.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { _, err := p.left.Write([]byte{2}); done <- err }()
+	if err := p.left.SetWriteDeadline(time.Now().Add(25 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := p.left.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1)
+	if _, err := io.ReadFull(p.right, buf); err != nil || buf[0] != 1 {
+		t.Fatalf("%v %v", buf, err)
+	}
+	if _, err := p.left.Write([]byte{3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.left.SetReadDeadline(time.Now().Add(time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.left.Read(buf); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := p.left.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.right.Write([]byte{4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(p.left, buf); err != nil || buf[0] != 4 {
+		t.Fatalf("%v %v", buf, err)
+	}
+}
+
+func TestFailureClosesWaitersAndRejectsJoin(t *testing.T) {
+	p := newPair(t, false)
+	other, peer := net.Pipe()
+	defer other.Close()
+	defer peer.Close()
+	if err := p.left.Join(Key{8}, other); !errors.Is(err, ErrJoin) {
+		t.Fatal(err)
+	}
+	for _, l := range p.lanes {
+		_ = l.Close()
+	}
+	select {
+	case <-p.left.Done():
+	case <-time.After(time.Second):
+		t.Fatal("loss did not close session")
+	}
+	if _, err := p.left.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("truncated stream returned %v", err)
+	}
+	if _, err := p.left.Write([]byte{1}); err == nil {
+		t.Fatal("write after lane loss succeeded")
+	}
+	if err := p.left.Join(Key{7}, other); !errors.Is(err, ErrJoin) {
+		t.Fatal(err)
+	}
+}
+
+func TestWireOrderDuplicatesAndFinalOffset(t *testing.T) {
+	a, b := net.Pipe()
+	c, err := New(Key{1}, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	defer b.Close()
+	if err := c.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	go io.Copy(io.Discard, b)
+	first := encode(dataFrame, 0, 0, []byte("ab"))
+	second := encode(dataFrame, 1, 2, []byte("cd"))
+	fin := encode(finFrame, 2, 4, nil)
+	for _, wire := range [][]byte{fin, second, second, first} {
+		if _, err := b.Write(wire); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buf, err := io.ReadAll(c)
+	if err != nil || !slices.Equal(buf, []byte("abcd")) {
+		t.Fatalf("read=%q err=%v", buf, err)
+	}
+}
+
+func TestRejectsInvalidWire(t *testing.T) {
+	for name, frames := range map[string][][]byte{
+		"offset":                {encode(dataFrame, 0, 9, []byte("x"))},
+		"ack":                   {encode(ackFrame, 1, 0, nil)},
+		"window":                {encode(dataFrame, window, 0, []byte("x"))},
+		"past-fin":              {encode(dataFrame, 1, 0, []byte("x")), encode(finFrame, 0, 0, nil)},
+		"conflicting-duplicate": {encode(dataFrame, 1, 1, []byte("x")), encode(dataFrame, 1, 1, []byte("y"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := net.Pipe()
+			c, err := New(Key{1}, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			defer b.Close()
+			for _, f := range frames {
+				if _, err := b.Write(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-c.Done():
+			case <-time.After(time.Second):
+				t.Fatal("invalid frame accepted")
+			}
+			if _, err := c.Write([]byte("x")); !errors.Is(err, errProtocol) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestBothDirectionsCanHalfCloseAtFullWindow(t *testing.T) {
+	p := newPair(t, false)
+	for range window - 1 {
+		if _, err := p.left.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.right.Write([]byte{2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 2)
+	go func() { done <- p.left.CloseWrite() }()
+	go func() { done <- p.right.CloseWrite() }()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []*Conn{p.left, p.right} {
+		got, err := io.ReadAll(c)
+		if err != nil || len(got) != window-1 {
+			t.Fatalf("read %d, %v", len(got), err)
+		}
+	}
+}
+
+func TestCloseCancelsConcurrentBlockedIO(t *testing.T) {
+	p := newPair(t, false)
+	for range window - 1 {
+		if _, err := p.left.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 2)
+	go func() { _, err := p.left.Write([]byte{1}); done <- err }()
+	go func() { _, err := p.left.Read(make([]byte, 1)); done <- err }()
+	if err := p.left.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-done:
+			if !errors.Is(err, net.ErrClosed) {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Close left blocked IO")
+		}
+	}
+}
+
+func TestIndependentTCPTransports(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires loopback TCP sockets")
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var left, right *Conn
+	var lanes [2]*observedLane
+	for i := range lanes {
+		socket, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { socket.Close() })
+		peer, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { peer.Close() })
+		lanes[i] = observe(socket)
+		if i == 0 {
+			left, err = New(Key{9}, lanes[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { left.Close() })
+			right, err = New(Key{9}, peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { right.Close() })
+		} else {
+			if err := left.Join(Key{9}, lanes[i]); err != nil {
+				t.Fatal(err)
+			}
+			if err := right.Join(Key{9}, peer); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if lanes[0].LocalAddr().String() == lanes[1].LocalAddr().String() {
+		t.Fatal("expected distinct TCP connections")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	if err := left.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	payload := patterned(3 << 20)
+	done := send(left, payload)
+	got, err := io.ReadAll(right)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("read %d, %v", len(got), err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes[0].seen()) == 0 || len(lanes[1].seen()) == 0 {
+		t.Fatal("one TCP connection carried no payload")
+	}
+}

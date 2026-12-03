@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,7 +98,7 @@ func (m *Module) prepareGeneration(
 		return nil, err
 	}
 	server.SetTrafficBlockState(currentBlockState)
-	return &l4GenerationTransaction{
+	tx := &l4GenerationTransaction{
 		module:         m,
 		server:         server,
 		previousServer: previousServer,
@@ -116,7 +117,108 @@ func (m *Module) prepareGeneration(
 		manageDrain:        m.manageDrain,
 		revokedEntities:    revokedL4RuleEntities(req.Previous.L4Rules, req.Next.L4Rules),
 		entityChanges:      l4RuleEntityChanges(req.Previous.L4Rules, req.Next.L4Rules),
-	}, nil
+	}
+	for _, lease := range server.ingressLeases {
+		if lease.tcpModeChanged {
+			return &l4TCPModeTransaction{l4GenerationTransaction: tx}, nil
+		}
+	}
+	return tx, nil
+}
+
+// Only a changed Linux socket mode needs a fallible pre-publication step.
+type l4TCPModeTransaction struct {
+	*l4GenerationTransaction
+	changes  []*ingress.TCPListenerChange
+	prepared bool
+}
+
+func (t *l4TCPModeTransaction) PrepareGenerationPublication(ctx context.Context) error {
+	if t.prepared {
+		return nil
+	}
+	for _, lease := range t.server.ingressLeases {
+		if !lease.tcpModeChanged {
+			continue
+		}
+		var cfg net.ListenConfig
+		if lease.singleTCP {
+			cfg.SetMultipathTCP(false)
+		}
+		change, err := lease.binding.stream.PrepareTCPMode(ctx, cfg.MultipathTCP())
+		if err != nil {
+			t.abortModeChanges()
+			return err
+		}
+		if change != nil {
+			t.changes = append(t.changes, change)
+		}
+	}
+	t.prepared = true
+	return nil
+}
+
+func (t *l4TCPModeTransaction) ActivateGenerationPublication() error {
+	for _, c := range t.changes {
+		if err := c.Activate(); err != nil {
+			t.abortModeChanges()
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *l4TCPModeTransaction) abortModeChanges() {
+	for _, c := range t.changes {
+		c.Abort()
+	}
+	t.changes = nil
+	t.prepared = false
+}
+
+func (t *l4TCPModeTransaction) publishModes() {
+	for _, c := range t.changes {
+		c.Finalize()
+	}
+	t.changes = nil
+	m := t.module.ingress
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range t.server.ingressLeases {
+		if l.tcpModeChanged {
+			l.binding.singleTCP = l.singleTCP
+		}
+	}
+}
+
+func (t *l4TCPModeTransaction) FinalizeGenerationPublication() {
+	t.publishModes()
+	t.l4GenerationTransaction.FinalizeGenerationPublication()
+}
+
+func (t *l4TCPModeTransaction) Commit() error {
+	if err := t.PrepareGenerationPublication(context.Background()); err != nil {
+		return err
+	}
+	if err := t.ActivateGenerationPublication(); err != nil {
+		return err
+	}
+	return t.l4GenerationTransaction.Commit()
+}
+
+func (t *l4TCPModeTransaction) FinalizeCommitSuccess() {
+	t.publishModes()
+	t.l4GenerationTransaction.FinalizeCommitSuccess()
+}
+
+func (t *l4TCPModeTransaction) Destroy(ctx context.Context) error {
+	t.abortModeChanges()
+	return t.l4GenerationTransaction.Destroy(ctx)
+}
+
+func (t *l4TCPModeTransaction) Rollback() error {
+	t.abortModeChanges()
+	return t.l4GenerationTransaction.Rollback()
 }
 
 func (t *l4GenerationTransaction) RegisterProviders(reg module.ProviderRegistry) error {
@@ -543,6 +645,7 @@ type l4IngressManager struct {
 }
 
 type l4IngressBinding struct {
+	singleTCP   bool
 	key         string
 	stream      *ingress.StreamBroker
 	packet      *ingress.PacketBroker
@@ -551,11 +654,12 @@ type l4IngressBinding struct {
 }
 
 type l4IngressLease struct {
-	manager     *l4IngressManager
-	binding     *l4IngressBinding
-	stream      *ingress.StreamEndpoint
-	packet      *ingress.PacketEndpoint
-	transparent bool
+	singleTCP, tcpModeChanged bool
+	manager                   *l4IngressManager
+	binding                   *l4IngressBinding
+	stream                    *ingress.StreamEndpoint
+	packet                    *ingress.PacketEndpoint
+	transparent               bool
 
 	releaseOnce sync.Once
 	releaseErr  error
@@ -632,8 +736,10 @@ func (m *l4IngressManager) acquire(ctx context.Context, generationID string, rul
 		return nil, errors.New("L4 packet ingress cannot join stream-only hot restart")
 	}
 	binding := m.bindings[key]
+	inherited := binding == nil && m.processStreams != nil && m.processStreams.ImportPending()
+	wantSingle := server.requiresSingleTCP(rule)
 	if binding == nil {
-		binding = &l4IngressBinding{key: key}
+		binding = &l4IngressBinding{key: key, singleTCP: wantSingle}
 		var err error
 		switch {
 		case l4RuleIsTCP(rule):
@@ -693,7 +799,7 @@ func (m *l4IngressManager) acquire(ctx context.Context, generationID string, rul
 		}
 	}
 
-	lease := &l4IngressLease{manager: m, binding: binding, transparent: binding.transparent}
+	lease := &l4IngressLease{manager: m, binding: binding, transparent: binding.transparent, singleTCP: wantSingle, tcpModeChanged: runtime.GOOS == "linux" && binding.stream != nil && (binding.singleTCP != wantSingle || inherited)}
 	if binding.stream != nil {
 		lease.stream = binding.stream.NewEndpoint(generationID, l4IngressBacklog)
 		if lease.stream == nil {

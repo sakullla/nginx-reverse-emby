@@ -1,7 +1,7 @@
 FROM golang:1.27.4-trixie AS builder
 WORKDIR /work
-COPY harness.go verification.go ./
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -o /out/perf harness.go verification.go
+COPY harness.go sample_snapshots.go verification.go ./
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -o /out/perf harness.go sample_snapshots.go verification.go
 
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2 wget && rm -rf /var/lib/apt/lists/*

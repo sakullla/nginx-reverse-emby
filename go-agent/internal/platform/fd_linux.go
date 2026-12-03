@@ -5,6 +5,7 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"net"
 	"os"
 	"runtime"
@@ -88,6 +89,25 @@ func AcquireFileLock(path string, timeout time.Duration) (func() error, error) {
 func ListenerFile(listener net.Listener) (*os.File, error) {
 	if !SupportsHotRestart() {
 		return nil, errors.New("hot restart is unsupported on this linux architecture")
+	}
+	// TCPListener.File returns an os.File whose Fd method clears
+	// O_NONBLOCK on the shared open-file description. A concurrent parent
+	// accept4 could then block inside the kernel even after a pause deadline.
+	// NewFile preserves the nonblocking mode of a descriptor we supply.
+	if socket, ok := listener.(syscall.Conn); ok {
+		raw, err := socket.SyscallConn()
+		if err != nil {
+			return nil, err
+		}
+		var fd int
+		var dupErr error
+		if err := raw.Control(func(original uintptr) { fd, dupErr = unix.FcntlInt(original, unix.F_DUPFD_CLOEXEC, 0) }); err != nil {
+			return nil, err
+		}
+		if dupErr != nil {
+			return nil, dupErr
+		}
+		return os.NewFile(uintptr(fd), "inherited listener"), nil
 	}
 	fileListener, ok := listener.(interface {
 		File() (*os.File, error)

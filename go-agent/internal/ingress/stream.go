@@ -137,6 +137,29 @@ func (c *pendingStreamConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+// Preserve the socket's directional close and abort semantics through the
+// generation wrapper, including while dispatch acknowledgement is deferred.
+func (c *pendingStreamConn) CloseWrite() error {
+	if closer, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return closer.CloseWrite()
+	}
+	return c.Close()
+}
+
+func (c *pendingStreamConn) CloseRead() error {
+	if closer, ok := c.Conn.(interface{ CloseRead() error }); ok {
+		return closer.CloseRead()
+	}
+	return nil
+}
+
+func (c *pendingStreamConn) SetLinger(seconds int) error {
+	if socket, ok := c.Conn.(interface{ SetLinger(int) error }); ok {
+		return socket.SetLinger(seconds)
+	}
+	return errors.ErrUnsupported
+}
+
 func (c *pendingStreamConn) Close() error {
 	if c == nil {
 		return nil
@@ -264,6 +287,164 @@ func (b *StreamBroker) Activate(endpoint *StreamEndpoint) (*StreamEndpoint, erro
 		previous.listener.Deactivate()
 	}
 	return previous, nil
+}
+
+// TCPListenerChange holds a same-address replacement until generation
+// publication. Accepted connections and virtual endpoints stay on the broker.
+type TCPListenerChange struct {
+	broker    *StreamBroker
+	old, next net.Listener
+	// A separate file descriptor allows a cutover accept loop to be
+	// interrupted without disturbing the new broker's read deadline.
+	stage   net.Listener
+	restore func(net.Listener)
+	listen  func() error
+	retire  func(net.Listener, bool, func()) <-chan struct{}
+	steer   func(bool) error
+	// The process listener's mutex protects the change throughout a
+	// possible inherited-FD pause/resume.
+	listening, published, aborted bool
+}
+
+func (c *TCPListenerChange) startLocked(g *processStreamListener) error {
+	if c.aborted || g.closed || g.listener != c.old || (g.preparing != nil && g.preparing != c) {
+		return net.ErrClosed
+	}
+	if c.listening {
+		return nil
+	}
+	if err := c.listen(); err != nil {
+		return fmt.Errorf("activate replacement TCP listener %s: %w", c.old.Addr(), err)
+	}
+	c.listening = true
+
+	if g.active {
+		// Another transaction can still fail before the view swap. During
+		// that interval both listening sockets dispatch to the selected view.
+		c.broker.wg.Add(1)
+		go func() { defer c.broker.wg.Done(); c.serveStaged() }()
+	}
+	// Both sockets now have readers (or the parent is paused for takeover).
+	// Direct subsequent handshakes to the winner before retiring either fd.
+	if err := c.steer(true); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *TCPListenerChange) serveStaged() {
+	for {
+		conn, err := c.stage.Accept()
+		if err != nil {
+			return
+		}
+		c.broker.accepted.Add(1)
+		if err := c.broker.deliverStream(conn); err != nil {
+			c.broker.dropped.Add(1)
+			_ = conn.Close()
+		}
+	}
+}
+
+func (c *TCPListenerChange) Activate() error {
+	g := c.broker.listener.(*processStreamListener)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c.published {
+		return nil
+	}
+	if c.aborted || g.closed || g.listener != c.old || (g.pending != nil && g.pending != c) || (g.preparing != nil && g.preparing != c) {
+		return net.ErrClosed
+	}
+	if g.active {
+		if err := c.startLocked(g); err != nil {
+			return err
+		}
+	}
+	// Keep pause/resume from changing the ownership decision between
+	// the global fallible activation and its infallible finalizer.
+	g.preparing = c
+	return nil
+}
+
+func (c *TCPListenerChange) installLocked(g *processStreamListener) {
+	if g.preparing == c {
+		g.preparing = nil
+		g.cond.Broadcast()
+	}
+	g.listener = c.next
+	g.pending = nil
+	if !g.active {
+		c.restore(c.old)
+	}
+	if old, ok := c.old.(processDeadlineListener); ok {
+		_ = old.SetDeadline(time.Now())
+	}
+	_ = c.stage.Close()
+	g.retiring = c.retire(c.old, g.active, func() { c.restore(c.next) })
+}
+
+// Finalize installs an activated reservation once the generation is visible.
+// All socket creation, registration and activation checks have completed.
+func (c *TCPListenerChange) Finalize() {
+	if r := c.broker.processRegistry; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	}
+	g := c.broker.listener.(*processStreamListener)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c.published || g.closed || c.aborted {
+		return
+	}
+	if g.preparing != c {
+		panic("ingress: listener published before activation")
+	}
+	if c.listening {
+		c.installLocked(g)
+	} else {
+		g.pending = c
+		g.preparing = nil
+		g.cond.Broadcast()
+	}
+	c.published = true
+}
+
+func (c *TCPListenerChange) Publish() error {
+	if err := c.Activate(); err != nil {
+		return err
+	}
+	c.Finalize()
+	return nil
+}
+
+func (c *TCPListenerChange) abortLocked() {
+	if c.aborted {
+		return
+	}
+	c.aborted = true
+	g := c.broker.listener.(*processStreamListener)
+	if g.preparing == c {
+		g.preparing = nil
+		g.cond.Broadcast()
+	}
+	if c.listening {
+		_ = c.steer(false)
+		_ = c.stage.Close()
+		g.retiring = c.retire(c.next, true, func() { c.restore(c.old) })
+	} else {
+		_ = c.next.Close()
+		_ = c.stage.Close()
+		c.restore(c.old)
+	}
+}
+func (c *TCPListenerChange) Abort() {
+	g := c.broker.listener.(*processStreamListener)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !c.published && !c.aborted {
+		c.abortLocked()
+	}
 }
 
 func (b *StreamBroker) Active() *StreamEndpoint {

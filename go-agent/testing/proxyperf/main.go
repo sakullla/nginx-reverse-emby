@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -21,11 +22,18 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/certs"
 	httpmodule "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/http"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/l4"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--issue-fixture-pki" {
+		if err := issueFixtureStore(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	agentID := os.Getenv("NRE_AGENT_ID")
@@ -57,7 +65,36 @@ func main() {
 	registry := module.NewRegistry()
 	maxConns, _ := strconv.Atoi(os.Getenv("NRE_HTTP_MAX_CONNS_PER_HOST"))
 	httpConfig := httpmodule.Config{AgentID: agentID, Transport: httpmodule.TransportOptions{DialTimeout: envDuration("NRE_HTTP_DIAL_TIMEOUT"), TLSHandshakeTimeout: envDuration("NRE_HTTP_TLS_HANDSHAKE_TIMEOUT"), ResponseHeaderTimeout: envDuration("NRE_HTTP_RESPONSE_HEADER_TIMEOUT"), IdleConnTimeout: envDuration("NRE_HTTP_IDLE_CONN_TIMEOUT"), KeepAlive: envDuration("NRE_HTTP_KEEP_ALIVE"), MaxConnsPerHost: maxConns}}
-	for _, mod := range []module.Module{certModule, relay.NewModule(relay.Config{AgentID: agentID}), httpmodule.NewModule(httpConfig), l4.NewModule(l4.Config{AgentID: agentID})} {
+	relayModule := relay.NewModule(relay.Config{AgentID: agentID})
+	trust := "ephemeral pinned TLS"
+	if dir := os.Getenv("NRE_PERF_PKI_DIR"); dir != "" {
+		switch agentID {
+		case "agent-a", "relay-b", "relay-c":
+		default:
+			log.Fatal("unsupported fixture node")
+		}
+		store, err := pki.NewStore(filepath.Join(dir, agentID))
+		if err != nil {
+			log.Fatal(err)
+		}
+		provider := fixtureCredentials{store: store}
+		security, err := provider.LoadTunnelSecurity(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if security.Snapshot.PKIDomainID != fixtureDomain {
+			log.Fatal("unexpected fixture PKI domain")
+		}
+		identity, err := provider.LoadTunnelCredential(ctx, relay.AgentTunnelCredentialIdentity)
+		if err != nil || identity.AgentID != agentID {
+			log.Fatalf("fixture agent credential mismatch: %v", err)
+		}
+		relayModule.SetTunnelCredentialProvider(provider)
+		relay.SetProcessTunnelCredentialProvider(provider)
+		defer relay.SetProcessTunnelCredentialProvider(nil)
+		trust = "verified mTLS domain " + security.Snapshot.PKIDomainID
+	}
+	for _, mod := range []module.Module{certModule, relayModule, httpmodule.NewModule(httpConfig), l4.NewModule(l4.Config{AgentID: agentID})} {
 		if err := registry.Register(mod); err != nil {
 			log.Fatal(err)
 		}
@@ -65,7 +102,7 @@ func main() {
 	if err := registry.Apply(ctx, model.Snapshot{}, reply.Sync); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("forwarding fixture %s ready (production modules, ephemeral pinned TLS)", agentID)
+	log.Printf("forwarding fixture %s ready (production modules, %s)", agentID, trust)
 	ready, err := client.Post(os.Getenv("NRE_MASTER_URL")+"/node-ready?id="+agentID, "text/plain", nil)
 	if err != nil {
 		log.Fatal(err)

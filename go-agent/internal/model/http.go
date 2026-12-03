@@ -22,14 +22,15 @@ type HTTPRule struct {
 	AgentID     string `json:"agent_id,omitempty"`
 	FrontendURL string `json:"frontend_url"`
 	// BackendURL is retained only to ignore legacy payloads; runtime uses Backends.
-	BackendURL       string        `json:"backend_url"`
-	Backends         []HTTPBackend `json:"backends,omitempty"`
-	LoadBalancing    LoadBalancing `json:"load_balancing,omitempty"`
-	ProxyRedirect    bool          `json:"proxy_redirect,omitempty"`
-	PassProxyHeaders bool          `json:"pass_proxy_headers,omitempty"`
-	UserAgent        string        `json:"user_agent,omitempty"`
-	CustomHeaders    []HTTPHeader  `json:"custom_headers,omitempty"`
-	EgressProfileID  *int          `json:"egress_profile_id,omitempty"`
+	BackendURL           string        `json:"backend_url"`
+	Backends             []HTTPBackend `json:"backends,omitempty"`
+	LoadBalancing        LoadBalancing `json:"load_balancing,omitempty"`
+	ProxyRedirect        bool          `json:"proxy_redirect,omitempty"`
+	RillightAcceleration bool          `json:"rillight_acceleration,omitempty"`
+	PassProxyHeaders     bool          `json:"pass_proxy_headers,omitempty"`
+	UserAgent            string        `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPHeader  `json:"custom_headers,omitempty"`
+	EgressProfileID      *int          `json:"egress_profile_id,omitempty"`
 	// TrustedProxyRanges is the explicit physical-peer allowlist allowed to
 	// contribute X-Forwarded-For source metadata to policy evaluation.
 	TrustedProxyRanges []string `json:"trusted_proxy_ranges,omitempty"`

@@ -92,6 +92,7 @@ type HTTPRuleRow struct {
 	Enabled                bool   `gorm:"column:enabled"`
 	TagsJSON               string `gorm:"column:tags"`
 	ProxyRedirect          bool   `gorm:"column:proxy_redirect"`
+	RillightAcceleration   bool   `gorm:"column:rillight_acceleration;not null;default:false"`
 	RelayChainJSON         string `gorm:"column:relay_chain"`
 	RelayLayersJSON        string `gorm:"column:relay_layers"`
 	RelayObfs              bool   `gorm:"column:relay_obfs"`
@@ -164,6 +165,7 @@ type RelayListenerRow struct {
 	TLSMode                 string `gorm:"column:tls_mode"`
 	TransportMode           string `gorm:"column:transport_mode"`
 	AllowTransportFallback  bool   `gorm:"column:allow_transport_fallback"`
+	RelayAcceleration       bool   `gorm:"column:relay_acceleration;not null;default:false"`
 	ObfsMode                string `gorm:"column:obfs_mode"`
 	PinSetJSON              string `gorm:"column:pin_set"`
 	TrustedCACertificateIDs string `gorm:"column:trusted_ca_certificate_ids"`

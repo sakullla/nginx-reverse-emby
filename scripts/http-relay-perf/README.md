@@ -75,3 +75,5 @@ HTTP/L4 TCP 校验 1 MiB 上传和下载的 SHA-256；流式端点在首段送�
     docker compose -f scripts/http-relay-perf/docker-compose.yaml down -v
 
 本轮实测和限制见 [PERFORMANCE.md](PERFORMANCE.md)。
+
+长程线路的单流试验见[分段弱网夹具](SEGMENTED.md)、[固化基线实测](SEGMENTED_PERFORMANCE.md)和[两仓完整验收矩阵](MATRIX.md)。

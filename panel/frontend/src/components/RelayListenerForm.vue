@@ -166,6 +166,15 @@
           </div>
         </div>
 
+        <label class="option-row option-row--acceleration" :class="{ 'option-row--active': form.relay_acceleration }">
+          <input v-model="form.relay_acceleration" name="relay_acceleration" type="checkbox" class="toggle__input">
+          <span class="toggle__slider"></span>
+          <span class="option-row__content">
+            <span class="option-row__label">节点间多连接加速</span>
+            <span class="option-row__desc">允许上游节点通过多条连接向此监听器转发同一路 TCP 流量</span>
+          </span>
+        </label>
+
         <div v-if="isPkiManaged" class="path-chip">
           <span class="path-chip__dot"></span>
           <span>内部 PKI（双向 TLS）：监听证书与信任由系统托管，可在「证书中心 → 内部 PKI」查看和管理。</span>
@@ -484,6 +493,7 @@ function createDefaultForm() {
     public_endpoint: '',
     listen_port: null,
     transport_mode: 'tls_tcp',
+    relay_acceleration: false,
     allow_transport_fallback: true,
     obfs_mode: 'off',
     enabled: true,
@@ -542,6 +552,7 @@ function createFormState(initialData) {
     public_endpoint: buildPublicEndpoint(initialData),
     listen_port: normalizeListenPort(initialData.listen_port),
     transport_mode: transportMode,
+    relay_acceleration: initialData.relay_acceleration === true,
     allow_transport_fallback: initialData.allow_transport_fallback !== false,
     obfs_mode: normalizeObfsMode(initialData.obfs_mode, transportMode),
     enabled: initialData.enabled !== false,
@@ -706,6 +717,7 @@ async function handleSubmit() {
     name: form.value.name.trim(),
     listen_port: listenPort,
     transport_mode: form.value.transport_mode,
+    relay_acceleration: form.value.relay_acceleration,
     allow_transport_fallback: form.value.transport_mode === 'quic'
       ? form.value.allow_transport_fallback === true
       : true,
@@ -980,6 +992,19 @@ async function handleSubmit() {
   transition:
     border-color var(--duration-fast) var(--ease-default),
     background var(--duration-fast) var(--ease-default);
+}
+
+.option-row--acceleration .option-row__content {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.option-row--acceleration .option-row__desc {
+  white-space: normal;
+}
+
+.option-row--acceleration .option-row__desc::before {
+  content: none;
 }
 
 .option-row--compact {

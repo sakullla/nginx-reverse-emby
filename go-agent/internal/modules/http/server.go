@@ -50,8 +50,9 @@ type Providers struct {
 }
 
 type routeEntry struct {
+	media                      *mediaRoute
 	rule                       model.HTTPRule
-	backends                   []httpBackend
+	backends                   backendSelection
 	backendCache               *model.Cache
 	transport                  *http.Transport
 	directInteractiveTransport *http.Transport
@@ -249,9 +250,15 @@ func newServerWithResilience(
 		}
 
 		frontendBaseURL := FrontendOriginFromRule(rule)
+		var media *mediaRoute
+		if rule.RillightAcceleration {
+			media = &mediaRoute{idle: mediaIdleTimeout}
+		}
+		scope := strings.ToLower(strings.TrimSpace(rule.FrontendURL))
 		s.routes[hostKey] = append(s.routes[hostKey], &routeEntry{
 			rule:                       rule,
-			backends:                   targets,
+			media:                      media,
+			backends:                   newBackendSelection(targets, rule, scope),
 			backendCache:               backendCache,
 			transport:                  transport,
 			directInteractiveTransport: entryDirectInteractiveTransport,
@@ -260,7 +267,7 @@ func newServerWithResilience(
 			relayBulkTransport:         relayBulkTransport,
 			resilience:                 resilience,
 			modifyResp:                 makeModifyResponse(frontendBaseURL, rule.ProxyRedirect, targets[0].backendHost, normalizeURLPath(targets[0].target.Path), nil),
-			selectionScope:             strings.ToLower(strings.TrimSpace(rule.FrontendURL)),
+			selectionScope:             scope,
 			frontendPath:               FrontendPathFromRule(rule),
 			providerSessions:           providers.providerSessions,
 			providerGeneration:         providers.providerGeneration,
@@ -298,11 +305,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, body, http.StatusTooManyRequests)
 			return
 		}
+		control, req := takeMediaHeaders(req)
 		if decision, allowed := s.allowPolicyRequest(req, entry.rule); !allowed {
 			writeHTTPPolicyDecision(w, decision)
 			return
 		}
-		if err := entry.serveHTTP(w, req); err != nil {
+		if err := entry.serveMedia(w, req, control); err != nil {
 			log.Printf("[proxy] bad gateway for %s %s (host=%s frontend=%s): %v", req.Method, req.URL.Path, host, entry.rule.FrontendURL, err)
 			var startedErr *startedResponseError
 			if errors.As(err, &startedErr) {
@@ -327,6 +335,7 @@ func (s *Server) SetTrafficBlockState(state TrafficBlockState) {
 		return
 	}
 	s.trafficBlockState.Store(state)
+	s.setMediaState(state.Blocked, false)
 }
 
 func (s *Server) routeFor(host string, requestPath string) *routeEntry {
@@ -359,7 +368,19 @@ func (s *Server) routeFor(host string, requestPath string) *routeEntry {
 	return best
 }
 
+func (s *Server) setMediaState(blocked, retire bool) {
+	for _, routes := range s.routes {
+		for _, route := range routes {
+			route.media.setState(blocked, retire)
+		}
+	}
+}
+
 func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
+	return e.proxyRequest(w, req, nil)
+}
+
+func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open *mediaOpen) error {
 	if req.Body != nil && req.Body != http.NoBody {
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return fmt.Errorf("enable full-duplex proxy request: %w", err)
@@ -417,6 +438,7 @@ func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
 			if e.backendCache.IsInBackoff(backoffAddr) && !candidate.probeBackoff {
 				break
 			}
+			stripMediaHeaders(attemptReq.Header)
 			attemptReq, providerLease, providerScope, err := e.acquireProviderRequest(w, attemptReq, candidate)
 			if err != nil {
 				return err
@@ -431,7 +453,7 @@ func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
 					Scheme: requestScheme(req), Host: req.Host, ClientAddress: req.RemoteAddr,
 				})
 			} else {
-				resp, err = e.transportForRequest(attemptReq).RoundTrip(attemptReq)
+				resp, err = e.roundTripRead(attemptReq, open != nil)
 			}
 			if err != nil {
 				if providerScope != nil {
@@ -441,7 +463,7 @@ func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
 					_ = providerLease.Close()
 				}
 				log.Printf("[proxy] roundtrip error for %s -> %s: %v", e.rule.FrontendURL, candidate.target, err)
-				if !isBackendRetryable(attemptReq, err) {
+				if open != nil || !isBackendRetryable(attemptReq, err) {
 					return backendRetryError(attemptReq, err)
 				}
 				if attempt+1 < maxSameBackendAttempts {
@@ -453,6 +475,7 @@ func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
 				e.markCandidateFailure(candidate, attemptReq, backoffAddr)
 				break
 			}
+			stripMediaHeaders(resp.Header)
 			if providerScope != nil {
 				providerScope.wrapResponse(resp)
 			}
@@ -480,6 +503,16 @@ func (e *routeEntry) serveHTTP(w http.ResponseWriter, req *http.Request) error {
 					log.Printf("[proxy] modify response error for %s: %v", e.rule.FrontendURL, err)
 					return err
 				}
+			}
+			if open != nil {
+				if candidate.provider == nil && mediaRepresentation(attemptReq, resp) {
+					return e.publishMedia(w, open, attemptReq, resp, candidate, backoffAddr, start, headerLatency)
+				}
+				// A normal response stays tied to the original request until EOF.
+				// It may be a long-lived stream with no acceleration controls.
+				open.session.mu.Lock()
+				open.session.timer.Stop()
+				open.session.mu.Unlock()
 			}
 			if resp.StatusCode == http.StatusSwitchingProtocols {
 				responseWriter := w

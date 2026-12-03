@@ -134,6 +134,19 @@ func (s *Server) acceptQUICLoop(ln *quic.Listener, listener Listener, releaseAss
 
 func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 	defer s.untrackQUICConn(conn)
+	if conn.ConnectionState().TLS.NegotiatedProtocol == relayBondALPN {
+		defer conn.CloseWithError(0, "relay bond lane finished")
+		// QUIC does not expose an opened stream to the receiver until the
+		// peer sends on it. Share one preparation deadline with the first byte.
+		startBy := time.Now().Add(relayOpenTimeout(1))
+		ctx, cancel := context.WithDeadline(s.ctx, startBy)
+		stream, err := conn.AcceptStream(ctx)
+		cancel()
+		if err == nil {
+			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy)
+		}
+		return
+	}
 
 	for {
 		stream, err := conn.AcceptStream(s.ctx)
@@ -229,7 +242,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 	)
 	if err != nil {
 		_ = withFrameDeadline(clientConn, func() error {
-			return writeRelayResponse(clientConn, relayResponse{OK: false, Error: err.Error(), SelectedAddress: upstreamResult.SelectedAddress})
+			return writeRelayResponse(clientConn, relayResponse{OK: false, Error: err.Error(), SelectedAddress: upstreamResult.SelectedAddress, NotSubmitted: knownUnsubmitted(request, err)})
 		})
 		cancelStream = false
 		return
@@ -364,12 +377,22 @@ func dialQUICWithResult(ctx context.Context, network, target string, chain []Hop
 		return nil, DialResult{}, err
 	}
 
+	strictForward := options.SingleOpen && len(chain) > 1
+	if strictForward {
+		tlsConfig.NextProtos = []string{relayStrictALPN, relayQUICALPN}
+		sessionKey += "|single-open-forward"
+	}
 	pool := globalRelayPoolScope().quic
 	if options.poolScope != nil {
 		pool = options.poolScope.quic
 	}
 	session, stream, err := openQUICStreamFromPool(ctx, pool, sessionKey, func(dialCtx context.Context) (*quic.Conn, error) {
-		return dialQUICRelayHop(dialCtx, firstHop.Address, tlsConfig)
+		session, err := dialQUICRelayHop(dialCtx, firstHop.Address, tlsConfig)
+		if err == nil && strictForward && session.ConnectionState().TLS.NegotiatedProtocol != relayStrictALPN {
+			_ = session.CloseWithError(0, "single open forwarding unsupported")
+			return nil, errLegacyIntermediate
+		}
+		return session, err
 	})
 	if err != nil {
 		observeRelayQUICFailureIfTransportError(firstHop, ctx, err)
@@ -387,6 +410,12 @@ func dialQUICWithResult(ctx context.Context, network, target string, chain []Hop
 	response, err := exchangeRelayOpenFrame(conn, request)
 	if err != nil {
 		conn.Close()
+		if options.SingleOpen {
+			if response.NotSubmitted {
+				return nil, DialResult{}, relayApplicationFailure("relay connection", response)
+			}
+			return nil, DialResult{}, errors.Join(ErrOpenCommitted, err)
+		}
 		if !response.OK {
 			return nil, DialResult{SelectedAddress: response.SelectedAddress}, relayApplicationFailure("relay connection", response)
 		}
@@ -521,7 +550,12 @@ func serverQUICTLSConfig(ctx context.Context, provider TLSMaterialProvider, list
 	if err != nil {
 		return nil, err
 	}
-	return relayQUICTLSConfig(base), nil
+	cfg := relayQUICTLSConfig(base)
+	cfg.NextProtos = []string{relayStrictALPN, relayQUICALPN}
+	if listener.RelayAcceleration {
+		cfg.NextProtos = []string{relayBondALPN, relayStrictALPN, relayQUICALPN}
+	}
+	return cfg, nil
 }
 
 func clientQUICTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener Listener, address, serverNameOverride string) (*tls.Config, error) {

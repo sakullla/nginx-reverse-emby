@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -32,7 +33,26 @@ func (s *Server) startTCPListenerOn(ln net.Listener, rule model.L4Rule) {
 }
 
 func (s *Server) listenTCP(rule model.L4Rule, addr string) (net.Listener, error) {
-	return net.Listen("tcp", addr)
+	var config net.ListenConfig
+	if s.requiresSingleTCP(rule) {
+		// Preserve reset versus FIN on the business socket of an accelerated rule.
+		config.SetMultipathTCP(false)
+	}
+	return config.Listen(s.ctx, "tcp", addr)
+}
+
+func (s *Server) requiresSingleTCP(rule model.L4Rule) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, layer := range rule.RelayLayers {
+		for _, id := range layer {
+			if s.relayListenersByID[id].RelayAcceleration {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Server) tcpAcceptLoop(ln net.Listener, rule model.L4Rule) {
@@ -118,22 +138,11 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 	}
 	s.observeCandidateSuccess(candidate, connectDuration)
 
-	done := make(chan struct{})
-	go func() {
-		if len(initialPayload) > 0 {
-			recorder.Add(int64(len(initialPayload)), 0)
-			recorder.FlushIfPendingBelow(32 * 1024)
-		}
-		_, _ = copyL4TCP(upstream, downstreamSource, true, recorder)
-		closeTCPWrite(upstream)
-		closeTCPRead(client)
-		close(done)
-	}()
-	_, _ = copyL4TCP(client, upstream, false, recorder)
-	closeTCPWrite(client)
-	closeTCPRead(upstream)
-	<-done
-	recorder.Flush()
+	if len(initialPayload) > 0 {
+		recorder.Add(int64(len(initialPayload)), 0)
+		recorder.FlushIfPendingBelow(32 * 1024)
+	}
+	copyBidirectionalTCPFrom(client, downstreamSource, upstream, recorder)
 }
 
 func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, recorder *traffic.Recorder) {
@@ -215,18 +224,26 @@ func (s *Server) dialProxyEntryUpstream(rule model.L4Rule, target string) (net.C
 }
 
 func copyBidirectionalTCP(a net.Conn, b net.Conn, recorder *traffic.Recorder) {
-	recorder = l4RecorderOrAggregate(recorder)
+	copyBidirectionalTCPFrom(a, a, b, recorder)
+}
 
+func copyBidirectionalTCPFrom(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder) {
+	recorder = l4RecorderOrAggregate(recorder)
 	done := make(chan struct{})
-	go func() {
-		_, _ = copyL4TCP(b, a, true, recorder)
-		closeTCPWrite(b)
-		closeTCPRead(a)
-		close(done)
-	}()
-	_, _ = copyL4TCP(a, b, false, recorder)
-	closeTCPWrite(a)
-	closeTCPRead(b)
+	copySide := func(dst, src net.Conn, reader io.Reader, inbound bool) {
+		_, err := copyL4TCP(dst, reader, inbound, recorder)
+		if err == nil {
+			err = closeTCPWrite(dst)
+		}
+		if err != nil {
+			relay.AbortTCP(client)
+			relay.AbortTCP(upstream)
+			return
+		}
+		closeTCPRead(src)
+	}
+	go func() { copySide(upstream, client, clientSource, true); close(done) }()
+	copySide(client, upstream, upstream, false)
 	<-done
 	recorder.Flush()
 }
@@ -364,15 +381,14 @@ func cloneTCPAddr(addr *net.TCPAddr) *net.TCPAddr {
 	return &out
 }
 
-func closeTCPWrite(conn net.Conn) {
+func closeTCPWrite(conn net.Conn) error {
 	if conn == nil {
-		return
+		return nil
 	}
 	if closer, ok := conn.(interface{ CloseWrite() error }); ok {
-		_ = closer.CloseWrite()
-		return
+		return closer.CloseWrite()
 	}
-	_ = conn.Close()
+	return conn.Close()
 }
 
 func closeTCPRead(conn net.Conn) {

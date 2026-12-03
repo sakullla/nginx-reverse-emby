@@ -69,6 +69,7 @@ type relayOpenFrame struct {
 }
 
 type relayResponse struct {
+	NotSubmitted       bool          `json:"not_submitted,omitempty"`
 	OK                 bool          `json:"ok"`
 	Error              string        `json:"error,omitempty"`
 	SelectedAddress    string        `json:"selected_address,omitempty"`

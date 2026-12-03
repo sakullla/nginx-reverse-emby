@@ -1,0 +1,597 @@
+package bond
+
+import (
+	"bytes"
+	"crypto/subtle"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
+
+// Key identifies an already authenticated session on a particular relay.
+type Key [32]byte
+
+// LaneStats describes an active physical transport, including complete
+// data-frame payloads transmitted in each direction. Retries count attempts
+// after the first assignment of a frame offset, even if that attempt failed.
+type LaneStats struct {
+	LocalAddr, RemoteAddr                 string
+	SentBytes, ReceivedBytes, ReplayBytes uint64
+}
+
+// Stats counts complete payloads written to physical transports. ReplayBytes
+// is the subset sent after an earlier attempt at the same frame.
+type Stats struct {
+	DataBytes, ReplayBytes uint64
+}
+
+var (
+	ErrJoin      = errors.New("relay bond join rejected")
+	errLanesLost = errors.New("relay bond lost every transport")
+)
+
+// Conn accepts a bounded window of frames in each direction. Two goroutines
+// per lane move frames independently; no physical I/O holds the session lock.
+type Conn struct {
+	mu            sync.Mutex
+	writeMu       sync.Mutex
+	changed       *sync.Cond
+	key           Key
+	lanes         [MaxLanes]*lane
+	laneCount     int
+	local, remote net.Addr
+	err           error
+	done          chan struct{}
+
+	tx                  [window]outgoing
+	nextSeq, nextOffset uint64
+	ackSeq, peerRead    uint64
+	writeClosed         bool
+	schedule            uint64
+	stats               Stats
+	retry               *time.Timer
+	retryAfter          time.Duration
+
+	rx                           [window]frame
+	recvSeq, recvOffset, readSeq uint64
+	ackSent                      uint64
+	readAt                       int
+	recvFIN                      bool
+
+	readDeadline, writeDeadline time.Time
+	readTimer, writeTimer       *time.Timer
+}
+
+type outgoing struct {
+	wire     []byte
+	copies   uint8 // bit per physical lane with this frame in flight
+	sent     time.Time
+	replayed bool
+}
+
+type lane struct {
+	net.Conn
+	bit             uint8
+	busy            bool
+	lastPick        uint64
+	pending         int
+	counts          LaneStats
+	ackSeq, readSeq uint64
+}
+
+var _ net.Conn = (*Conn)(nil)
+
+// New takes ownership of first on success. Both peers must finish the
+// external version, identity and session-key handshake before attaching it.
+func New(key Key, first net.Conn) (*Conn, error) {
+	if key == (Key{}) || first == nil {
+		return nil, ErrJoin
+	}
+	c := &Conn{key: key, retryAfter: initialRetryDelay, local: first.LocalAddr(), remote: first.RemoteAddr(), done: make(chan struct{})}
+	c.changed = sync.NewCond(&c.mu)
+	if err := c.Join(key, first); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Join attaches an independently established physical connection. The caller
+// retains it on error. Authentication and rule-generation binding belong to
+// the relay listener, which must verify them before calling Join.
+func (c *Conn) Join(key Key, transport net.Conn) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if subtle.ConstantTimeCompare(key[:], c.key[:]) != 1 || transport == nil || c.err != nil || c.laneCount >= MaxLanes {
+		return ErrJoin
+	}
+	for i, l := range c.lanes {
+		if l != nil {
+			continue
+		}
+		l = &lane{Conn: transport, bit: 1 << i, counts: LaneStats{LocalAddr: transport.LocalAddr().String(), RemoteAddr: transport.RemoteAddr().String()}}
+		c.lanes[i] = l
+		c.laneCount++
+		c.armRetryLocked()
+		c.changed.Broadcast()
+		go c.readLane(l)
+		go c.writeLane(l)
+		return nil
+	}
+	return ErrJoin
+}
+
+func (c *Conn) LaneStats() []LaneStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]LaneStats, 0, c.laneCount)
+	for _, l := range c.lanes {
+		if l != nil {
+			out = append(out, l.counts)
+		}
+	}
+	return out
+}
+
+func (c *Conn) Stats() Stats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
+
+func (c *Conn) Done() <-chan struct{} { return c.done }
+func (c *Conn) LocalAddr() net.Addr   { return c.local }
+func (c *Conn) RemoteAddr() net.Addr  { return c.remote }
+
+func (c *Conn) readLane(l *lane) {
+	for {
+		f, err := readFrame(l)
+		if err != nil {
+			if errors.Is(err, errProtocol) {
+				c.abort(err)
+			} else {
+				c.drop(l)
+			}
+			return
+		}
+		c.mu.Lock()
+		if !c.liveLocked(l) {
+			c.mu.Unlock()
+			return
+		}
+		if f.kind == ackFrame {
+			err = c.ackLocked(f)
+		} else {
+			err = c.receiveLocked(f)
+			if err == nil {
+				l.counts.ReceivedBytes += uint64(len(f.body))
+			}
+		}
+		if err != nil {
+			lanes := c.abortLocked(err)
+			c.mu.Unlock()
+			closeLanes(lanes)
+			return
+		}
+		c.changed.Broadcast()
+		c.mu.Unlock()
+	}
+}
+
+func (c *Conn) liveLocked(l *lane) bool {
+	for _, live := range c.lanes {
+		if live == l {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Conn) receiveLocked(f frame) error {
+	// A delayed duplicate of an already consumed frame needs no storage.
+	if f.seq < c.readSeq {
+		return nil
+	}
+	if f.seq-c.readSeq >= window || f.seq == ^uint64(0) {
+		return errProtocol
+	}
+	s := &c.rx[f.seq%window]
+	if s.kind != 0 {
+		if f.kind != s.kind || f.offset != s.offset || !bytes.Equal(f.body, s.body) {
+			return errProtocol
+		}
+		return nil
+	}
+	if c.recvFIN {
+		return errProtocol
+	}
+	*s = f
+	for {
+		next := c.rx[c.recvSeq%window]
+		if next.kind == 0 || next.seq != c.recvSeq {
+			break
+		}
+		if c.recvFIN || next.offset != c.recvOffset || ^uint64(0)-next.offset < uint64(len(next.body)) {
+			return errProtocol
+		}
+		c.recvSeq++
+		c.recvOffset += uint64(len(next.body))
+		if next.kind == finFrame {
+			c.recvFIN = true
+			for _, buffered := range c.rx {
+				if buffered.kind != 0 && buffered.seq >= c.recvSeq {
+					return errProtocol
+				}
+			}
+			break
+		}
+	}
+	return nil
+}
+
+func (c *Conn) ackLocked(f frame) error {
+	if f.seq > c.nextSeq || f.offset > f.seq {
+		return errProtocol
+	}
+	var last outgoing
+	for seq := c.ackSeq; seq < f.seq; seq++ {
+		s := &c.tx[seq%window]
+		if s.sent.IsZero() {
+			return errProtocol
+		}
+		for _, l := range c.lanes {
+			if l != nil && s.copies&l.bit != 0 {
+				l.pending--
+			}
+		}
+		last = *s
+		*s = outgoing{}
+	}
+	if f.seq > c.ackSeq {
+		// Include queueing on the transport. Ambiguous retransmitted
+		// samples can raise the timeout, but cannot make it more aggressive.
+		target := min(max(3*time.Since(last.sent), 250*time.Millisecond), 12*time.Second)
+		if !last.replayed || target > c.retryAfter {
+			c.retryAfter = (7*c.retryAfter + target) / 8
+		}
+		c.ackSeq = f.seq
+		c.armRetryLocked()
+	}
+	c.peerRead = max(c.peerRead, f.offset)
+	return nil
+}
+
+func (c *Conn) writeLane(l *lane) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.liveLocked(l) {
+		wire, replay := c.nextWireLocked(l)
+		if wire == nil {
+			c.changed.Wait()
+			continue
+		}
+		l.busy = true
+		ack := l.ackSeq
+		c.mu.Unlock()
+		n, err := l.Write(wire)
+		if err != nil || n != len(wire) {
+			c.drop(l)
+			c.mu.Lock()
+			return
+		}
+		c.mu.Lock()
+		switch wire[0] {
+		case ackFrame:
+			c.ackSent = max(c.ackSent, ack)
+		case dataFrame:
+			n := uint64(len(wire) - headerSize)
+			c.stats.DataBytes += n
+			l.counts.SentBytes += n
+			if replay {
+				c.stats.ReplayBytes += n
+				l.counts.ReplayBytes += n
+			}
+		}
+		l.busy = false
+		c.changed.Broadcast()
+	}
+}
+
+// A secondary copy is only needed when its original transport failed, or an
+// older frame has stalled while an independent transport remains writable.
+const initialRetryDelay = 750 * time.Millisecond
+
+func (c *Conn) armRetryLocked() {
+	if c.retry != nil {
+		c.retry.Stop()
+	}
+	if c.laneCount < 2 || c.ackSeq == c.nextSeq {
+		return
+	}
+	s := &c.tx[c.ackSeq%window]
+	if s.sent.IsZero() {
+		return
+	}
+	delay := time.Until(s.sent.Add(c.retryAfter))
+	if delay <= 0 {
+		c.changed.Broadcast()
+		return
+	}
+	if c.retry == nil {
+		c.retry = time.AfterFunc(delay, c.wake)
+	} else {
+		c.retry.Reset(delay)
+	}
+}
+
+func (c *Conn) wake() {
+	c.mu.Lock()
+	c.changed.Broadcast()
+	c.mu.Unlock()
+}
+
+func (c *Conn) nextWireLocked(l *lane) ([]byte, bool) {
+	if l.ackSeq != c.recvSeq || l.readSeq != c.readSeq {
+		l.ackSeq, l.readSeq = c.recvSeq, c.readSeq
+		return encode(ackFrame, c.recvSeq, c.readSeq, nil), false
+	}
+	if c.ackSeq == c.nextSeq {
+		return nil, false
+	}
+	now := time.Now()
+	for seq := c.ackSeq; seq < c.nextSeq; seq++ {
+		s := &c.tx[seq%window]
+		if s.copies != 0 {
+			if s.copies&l.bit != 0 || now.Sub(s.sent) < c.retryAfter {
+				continue
+			}
+		} else {
+			// Give each idle transport its turn. A slow write never prevents
+			// new frames from being claimed by a ready transport.
+			for _, peer := range c.lanes {
+				if peer != nil && !peer.busy && (peer.pending < l.pending || (peer.pending == l.pending && peer.lastPick < l.lastPick)) {
+					return nil, false
+				}
+			}
+		}
+		c.schedule++
+		l.lastPick = c.schedule
+		s.copies |= l.bit
+		l.pending++
+		replay := !s.sent.IsZero()
+		s.replayed = replay
+		if !replay {
+			s.sent = now
+			if seq == c.ackSeq {
+				c.armRetryLocked()
+			}
+		}
+		c.changed.Broadcast()
+		return s.wire, replay
+	}
+	return nil, false
+}
+
+func (c *Conn) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		if c.err != nil && c.err != errLanesLost {
+			return 0, c.err
+		}
+		if !c.readDeadline.IsZero() && !time.Now().Before(c.readDeadline) {
+			return 0, os.ErrDeadlineExceeded
+		}
+		if len(p) == 0 {
+			return 0, nil
+		}
+		if c.readSeq < c.recvSeq {
+			s := &c.rx[c.readSeq%window]
+			if s.kind == finFrame {
+				// Applications commonly Close immediately after EOF. Let the
+				// sender finish CloseWrite before allowing that final Close.
+				if c.ackSent < c.recvSeq && c.err == nil {
+					c.changed.Wait()
+					continue
+				}
+				return 0, io.EOF
+			}
+			n := copy(p, s.body[c.readAt:])
+			c.readAt += n
+			if c.readAt == len(s.body) {
+				*s = frame{}
+				c.readSeq++
+				c.readAt = 0
+				c.changed.Broadcast()
+			}
+			return n, nil
+		}
+		if c.err != nil {
+			return 0, c.err
+		}
+		c.changed.Wait()
+	}
+}
+
+func (c *Conn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return 0, c.err
+	}
+	if c.writeClosed {
+		return 0, net.ErrClosed
+	}
+	written := 0
+	for len(p) > 0 {
+		if err := c.waitCreditLocked(window - 1); err != nil {
+			return written, err
+		}
+		n := min(len(p), payloadSize)
+		c.enqueueLocked(dataFrame, p[:n])
+		written += n
+		p = p[n:]
+	}
+	return written, nil
+}
+
+// Reserve the last slot for FIN even when the application has not yet read
+// its peer's complete data window.
+func (c *Conn) waitCreditLocked(limit uint64) error {
+	for {
+		if c.err != nil {
+			return c.err
+		}
+		if !c.writeDeadline.IsZero() && !time.Now().Before(c.writeDeadline) {
+			return os.ErrDeadlineExceeded
+		}
+		if c.nextSeq-c.peerRead < limit {
+			return nil
+		}
+		c.changed.Wait()
+	}
+}
+
+func (c *Conn) enqueueLocked(kind byte, p []byte) {
+	c.tx[c.nextSeq%window] = outgoing{wire: encode(kind, c.nextSeq, c.nextOffset, p)}
+	c.nextSeq++
+	c.nextOffset += uint64(len(p))
+	c.changed.Broadcast()
+}
+
+// CloseWrite delivers the final byte offset and waits for the peer transport
+// to accept it. Application reads at the peer may still be pending. The
+// write deadline also bounds this wait and can be reset for a later call.
+func (c *Conn) CloseWrite() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.writeClosed {
+		if err := c.waitCreditLocked(window); err != nil {
+			return err
+		}
+		c.writeClosed = true
+		c.enqueueLocked(finFrame, nil)
+	}
+	for c.ackSeq < c.nextSeq {
+		if c.err != nil {
+			return c.err
+		}
+		if !c.writeDeadline.IsZero() && !time.Now().Before(c.writeDeadline) {
+			return os.ErrDeadlineExceeded
+		}
+		c.changed.Wait()
+	}
+	return nil
+}
+
+func (c *Conn) Close() error { c.abort(net.ErrClosed); return nil }
+
+func (c *Conn) drop(l *lane) {
+	c.mu.Lock()
+	for i, live := range c.lanes {
+		if live != l {
+			continue
+		}
+		c.lanes[i] = nil
+		c.laneCount--
+		for seq := c.ackSeq; seq < c.nextSeq; seq++ {
+			c.tx[seq%window].copies &^= l.bit
+		}
+		if c.laneCount == 0 {
+			c.finishLocked(errLanesLost)
+		} else {
+			c.armRetryLocked()
+		}
+		c.changed.Broadcast()
+		break
+	}
+	c.mu.Unlock()
+	_ = l.Close()
+}
+
+func (c *Conn) finishLocked(err error) {
+	c.err = err
+	c.tx = [window]outgoing{}
+	for i := range c.rx {
+		if err != errLanesLost || c.rx[i].seq >= c.recvSeq {
+			c.rx[i] = frame{}
+		}
+	}
+	for _, timer := range []*time.Timer{c.retry, c.readTimer, c.writeTimer} {
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+	close(c.done)
+	c.changed.Broadcast()
+}
+
+func (c *Conn) abort(err error) {
+	c.mu.Lock()
+	lanes := c.abortLocked(err)
+	c.mu.Unlock()
+	closeLanes(lanes)
+}
+
+func (c *Conn) abortLocked(err error) [MaxLanes]*lane {
+	lanes := c.lanes
+	if c.err != nil {
+		if err == net.ErrClosed {
+			c.err = err
+			c.rx = [window]frame{}
+			c.changed.Broadcast()
+		}
+		return lanes
+	}
+	c.lanes = [MaxLanes]*lane{}
+	c.laneCount = 0
+	c.finishLocked(err)
+	return lanes
+}
+
+func closeLanes(lanes [MaxLanes]*lane) {
+	for _, l := range lanes {
+		if l != nil {
+			_ = l.Close()
+		}
+	}
+}
+
+func (c *Conn) SetDeadline(t time.Time) error      { return c.setDeadline(t, true, true) }
+func (c *Conn) SetReadDeadline(t time.Time) error  { return c.setDeadline(t, true, false) }
+func (c *Conn) SetWriteDeadline(t time.Time) error { return c.setDeadline(t, false, true) }
+
+func (c *Conn) setDeadline(t time.Time, read, write bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	update := func(d *time.Time, timer **time.Timer) {
+		if *timer != nil {
+			(*timer).Stop()
+		}
+		*d = t
+		if delay := time.Until(t); !t.IsZero() && delay > 0 {
+			if *timer == nil {
+				*timer = time.AfterFunc(delay, c.wake)
+			} else {
+				(*timer).Reset(delay)
+			}
+		}
+	}
+	if read {
+		update(&c.readDeadline, &c.readTimer)
+	}
+	if write {
+		update(&c.writeDeadline, &c.writeTimer)
+	}
+	c.changed.Broadcast()
+	return nil
+}

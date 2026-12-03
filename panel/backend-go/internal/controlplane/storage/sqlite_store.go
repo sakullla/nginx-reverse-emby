@@ -2595,15 +2595,16 @@ func snapshotHTTPRules(rows []HTTPRuleRow, intent bool) []HTTPRule {
 			backends = parseHTTPBackendsForIntent(row.BackendsJSON)
 		}
 		rules = append(rules, HTTPRule{
-			ID:               row.ID,
-			AgentID:          row.AgentID,
-			FrontendURL:      row.FrontendURL,
-			Backends:         backends,
-			LoadBalancing:    parseLoadBalancingStrategy(row.LoadBalancingJSON),
-			ProxyRedirect:    row.ProxyRedirect,
-			PassProxyHeaders: row.PassProxyHeaders,
-			UserAgent:        row.UserAgent,
-			CustomHeaders:    parseHTTPHeaders(row.CustomHeadersJSON),
+			ID:                   row.ID,
+			AgentID:              row.AgentID,
+			FrontendURL:          row.FrontendURL,
+			Backends:             backends,
+			LoadBalancing:        parseLoadBalancingStrategy(row.LoadBalancingJSON),
+			ProxyRedirect:        row.ProxyRedirect,
+			RillightAcceleration: row.RillightAcceleration,
+			PassProxyHeaders:     row.PassProxyHeaders,
+			UserAgent:            row.UserAgent,
+			CustomHeaders:        parseHTTPHeaders(row.CustomHeadersJSON),
 
 			EgressProfileID:    copyOptionalPositiveInt(row.EgressProfileID),
 			TrustedProxyRanges: parseStringSlice(row.TrustedProxyRangesJSON),
@@ -2735,6 +2736,7 @@ func snapshotRelayListeners(rows []RelayListenerRow, agentNames map[string]strin
 			TransportMode: defaultString(row.TransportMode, "tls_tcp"),
 
 			AllowTransportFallback:  row.AllowTransportFallback,
+			RelayAcceleration:       row.RelayAcceleration,
 			ObfsMode:                defaultString(row.ObfsMode, "off"),
 			PinSet:                  parseRelayPins(row.PinSetJSON),
 			TrustedCACertificateIDs: parseIntSlice(row.TrustedCACertificateIDs),

@@ -323,7 +323,8 @@ func pluginHostChannelListenerFromRow(row storage.RelayListenerRow) storage.Rela
 		ListenPort: row.ListenPort, PublicHost: strings.TrimSpace(row.PublicHost), PublicPort: row.PublicPort,
 		Enabled: true, TLSMode: strings.TrimSpace(row.TLSMode),
 		TransportMode: strings.TrimSpace(row.TransportMode), AllowTransportFallback: row.AllowTransportFallback,
-		ObfsMode: strings.TrimSpace(row.ObfsMode), PinSet: pluginHostChannelRelayPins(row.PinSetJSON),
+		RelayAcceleration: row.RelayAcceleration,
+		ObfsMode:          strings.TrimSpace(row.ObfsMode), PinSet: pluginHostChannelRelayPins(row.PinSetJSON),
 		TrustedCACertificateIDs: pluginHostChannelIntSlice(row.TrustedCACertificateIDs), AllowSelfSigned: row.AllowSelfSigned,
 		Tags: pluginHostChannelStringSlice(row.TagsJSON), Revision: int64(row.Revision),
 	}

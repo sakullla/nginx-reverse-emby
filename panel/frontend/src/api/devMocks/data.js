@@ -434,6 +434,7 @@ function normalizeHttpRulePayloadObject(payload = {}, options = {}) {
     },
     tags: payload.tags != null ? payload.tags : undefined,
     enabled: payload.enabled !== false,
+    rillight_acceleration: payload.rillight_acceleration === true,
     proxy_redirect: payload.proxy_redirect !== false,
     pass_proxy_headers: payload.pass_proxy_headers === true,
     user_agent: String(payload.user_agent || ''),
@@ -2017,6 +2018,7 @@ function normalizeMockRelayListenerRecord(record = {}) {
     ...rest,
     bind_hosts: normalizeRelayBindHosts(rawBindHosts, legacyListenHost),
     transport_mode: transportMode,
+    relay_acceleration: record.relay_acceleration === true,
     allow_transport_fallback: record.allow_transport_fallback !== false,
     obfs_mode: normalizeRelayObfsMode(record.obfs_mode, transportMode)
   }

@@ -20,6 +20,7 @@ type RelayListener struct {
 	TLSMode                 string     `json:"tls_mode"`
 	TransportMode           string     `json:"transport_mode"`
 	AllowTransportFallback  bool       `json:"allow_transport_fallback"`
+	RelayAcceleration       bool       `json:"relay_acceleration,omitempty"`
 	ObfsMode                string     `json:"obfs_mode"`
 	PinSet                  []RelayPin `json:"pin_set"`
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`

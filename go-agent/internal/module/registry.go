@@ -610,14 +610,27 @@ func (c *generationCandidate) PreparePublication(ctx context.Context) error {
 	return nil
 }
 
+// Publish is the original non-error-returning API. A failed cutover leaves
+// the prior view active, cleans up the candidate and returns no new view.
 func (c *generationCandidate) Publish() (active, previous *GenerationView) {
+	active, previous, err := c.PublishChecked()
+	if err != nil {
+		_ = c.Destroy(context.Background())
+		if c.registry != nil {
+			previous = c.registry.ActiveGeneration()
+		}
+	}
+	return active, previous
+}
+
+func (c *generationCandidate) PublishChecked() (active, previous *GenerationView, err error) {
 	if c == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.completed {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if !c.ready {
 		panic("module: publish called before generation readiness")
@@ -630,6 +643,15 @@ func (c *generationCandidate) Publish() (active, previous *GenerationView) {
 		}
 	}
 
+	// Finish fallible activation across all transactions before publishing
+	// any provider or generation. Destroy rolls back a partially started set.
+	for _, item := range c.transactions {
+		if a, ok := item.transaction.(interface{ ActivateGenerationPublication() error }); ok {
+			if err := a.ActivateGenerationPublication(); err != nil {
+				return nil, nil, fmt.Errorf("module %s cutover: %w", item.name, err)
+			}
+		}
+	}
 	active = &GenerationView{
 		context:      c.context,
 		providers:    c.providers,
@@ -646,7 +668,7 @@ func (c *generationCandidate) Publish() (active, previous *GenerationView) {
 		c.registry.generationMu.Unlock()
 	}
 	c.completed = true
-	return active, previous
+	return active, previous, nil
 }
 
 func (c *generationCandidate) Destroy(ctx context.Context) error {
