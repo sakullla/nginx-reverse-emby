@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/grpc"
@@ -35,6 +36,7 @@ type DialConfig struct {
 	Address              string
 	Cookie               string
 	TLSConfig            *tls.Config
+	transportMode        pkicrypto.TransportMode
 	Deadline             time.Duration
 	RuntimeRoot          string
 	UIRoute              bool
@@ -80,6 +82,9 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
 	transport := credentials.TransportCredentials(insecure.NewCredentials())
 	if cfg.TLSConfig != nil {
 		transport = credentials.NewTLS(cfg.TLSConfig.Clone())
+		if cfg.transportMode == pkicrypto.TransportStrict {
+			transport = pkicrypto.StrictPluginClientCredentials(cfg.TLSConfig)
+		}
 	}
 	dialer := func(ctx context.Context, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, cfg.Address)

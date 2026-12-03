@@ -69,7 +69,7 @@ func NewEmbedded(cfg Config, st core.Store, client SyncClient) (*App, error) {
 	)
 	app.setConfiguredModules(modules)
 	app.pkiStore = pkiStore
-	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore}
+	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore, mode: cfg.ControlTransportMode}
 	channelManager, channelErr := modulechannel.NewManager(modulechannel.Config{
 		AgentID:           cfg.AgentID,
 		Credentials:       app.relayTunnelCredentials,

@@ -46,10 +46,12 @@ type remotePKIHeartbeatHandler struct {
 	store   remotePKIStore
 	agentID string
 
-	mu        sync.Mutex
-	inflight  map[string]modulepki.PendingEnrollment
-	listeners []model.RelayListener
-	now       func() time.Time
+	mu                     sync.Mutex
+	inflight               map[string]modulepki.PendingEnrollment
+	listeners              []model.RelayListener
+	now                    func() time.Time
+	checkControlCredential func(context.Context, modulepki.ActivateRequest) error
+	reconnectControl       func()
 }
 
 func (h *remotePKIHeartbeatHandler) observeRelayListeners(listeners []model.RelayListener) {
@@ -313,7 +315,7 @@ func (h *remotePKIHeartbeatHandler) ApplyHeartbeat(ctx context.Context, reply co
 		if agentID == "" {
 			agentID = h.agentID
 		}
-		active, err := h.store.ActivateCredential(ctx, modulepki.ActivateRequest{
+		request := modulepki.ActivateRequest{
 			StorageIdentity: pending.StorageIdentity,
 			RequestID:       pending.Request.RequestID,
 			Credential:      candidate.response.Credential,
@@ -324,10 +326,20 @@ func (h *remotePKIHeartbeatHandler) ApplyHeartbeat(ctx context.Context, reply co
 				Purpose: pending.Request.Purpose, DNSNames: append([]string(nil), pending.Request.DNSNames...),
 				IPAddresses: append([]string(nil), pending.Request.IPAddresses...),
 			},
-		})
+		}
+		if pending.StorageIdentity == remoteAgentPKIStorageIdentity && h.checkControlCredential != nil {
+			if err := h.checkControlCredential(ctx, request); err != nil {
+				activationErr = errors.Join(activationErr, fmt.Errorf("verify Agent control credential before activation: %w", err))
+				continue
+			}
+		}
+		active, err := h.store.ActivateCredential(ctx, request)
 		if err != nil {
 			activationErr = errors.Join(activationErr, fmt.Errorf("activate PKI credential %q: %w", pending.Request.RequestID, err))
 			continue
+		}
+		if pending.StorageIdentity == remoteAgentPKIStorageIdentity && h.reconnectControl != nil {
+			h.reconnectControl()
 		}
 		if _, err := h.persistHealthyRenewalStateFor(active, pending.StorageIdentity, renewalScheduleIdentity(h.agentID, pending.Request)); err != nil {
 			activationErr = errors.Join(activationErr, fmt.Errorf("reset PKI renewal state after credential activation: %w", err))

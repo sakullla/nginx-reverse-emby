@@ -220,6 +220,8 @@ type Dependencies struct {
 	TaskService                  TaskService
 	BackupService                BackupService
 	PKIService                   PKIService
+	AgentControlTLS              *service.AgentControlTLS
+	BindAgentControlHandler      func(http.Handler)
 	TrafficService               TrafficService
 	AccessService                AccessServiceAPI
 	RevisionService              RevisionService
@@ -394,6 +396,7 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	agentControl := resolved.registerAgentControlRoutes(mux)
 	for _, prefix := range []string{"/panel-api", "/api"} {
 		mux.Handle(prefix+"/health", http.HandlerFunc(resolved.handleHealth))
 		mux.Handle(prefix+"/auth/login", http.HandlerFunc(resolved.handleLogin))
@@ -420,13 +423,6 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/info", resolved.requirePanelToken(http.HandlerFunc(resolved.handleInfo)))
 		mux.Handle(prefix+"/public/join-agent.sh", http.HandlerFunc(resolved.handleJoinAgentScript))
 		mux.Handle(prefix+"/public/agent-assets/", http.HandlerFunc(resolved.handlePublicAgentAsset))
-		mux.Handle(prefix+"/agents/register", http.HandlerFunc(resolved.handleRegisterAgent))
-		mux.Handle(prefix+"/agents/heartbeat", http.HandlerFunc(resolved.handleHeartbeat))
-		mux.Handle(prefix+"/agent-revisions/pull", http.HandlerFunc(resolved.handleRemoteRevisionPull))
-		mux.Handle(prefix+"/agent-revisions/{revision}/start", http.HandlerFunc(resolved.handleRemoteRevisionStart))
-		mux.Handle(prefix+"/agent-revisions/{revision}/report", http.HandlerFunc(resolved.handleRemoteRevisionReport))
-		mux.Handle(prefix+"/agent-plugin-artifacts/{artifactID}", http.HandlerFunc(resolved.handleAgentPluginArtifact))
-		mux.Handle(prefix+"/agent-dataset-artifacts/{artifactID}", http.HandlerFunc(resolved.handleAgentDatasetArtifact))
 		mux.Handle(prefix+"/datasets", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasets)))
 		mux.Handle(prefix+"/datasets/control", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasetControl)))
 		mux.Handle(prefix+"/datasets/{sourceID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasetSource)))
@@ -434,10 +430,9 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/datasets/{sourceID}/status", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasetStatus)))
 		mux.Handle(prefix+"/datasets/{sourceID}/bindings", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasetBinding)))
 		mux.Handle(prefix+"/datasets/{sourceID}/uploads", resolved.requirePanelToken(http.HandlerFunc(resolved.handleDatasetUpload)))
-		mux.Handle(prefix+"/agent-plugin-secrets/redeem", http.HandlerFunc(resolved.handleAgentPluginSecretRedemption))
-		mux.Handle(prefix+"/agents/task-session", http.HandlerFunc(resolved.handleAgentTaskSession))
-		mux.Handle(prefix+"/agents/task-stream", http.HandlerFunc(resolved.handleAgentTaskStream))
-		mux.Handle(prefix+"/agent-tasks/{taskID}/updates", http.HandlerFunc(resolved.handleAgentTaskUpdate))
+		if agentControl != nil {
+			mux.Handle("GET "+prefix+"/pki/agent-control", resolved.requirePanelToken(http.HandlerFunc(agentControl.status)))
+		}
 		if resolved.BackupService != nil {
 			mux.Handle(prefix+"/system/backup/export", resolved.requirePanelToken(http.HandlerFunc(resolved.handleBackupExport)))
 			mux.Handle(prefix+"/system/backup/import", resolved.requirePanelToken(http.HandlerFunc(resolved.handleBackupImport)))

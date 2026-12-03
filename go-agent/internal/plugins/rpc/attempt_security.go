@@ -2,17 +2,11 @@ package rpc
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
@@ -41,8 +36,9 @@ type attemptSecurity struct {
 }
 
 type attemptSecurityOps struct {
-	writeTLS func(string) (*tls.Config, []string, error)
-	cleanup  func(string, string) error
+	writeTLS      func(string) (*tls.Config, []string, error)
+	cleanup       func(string, string) error
+	transportMode pkicrypto.TransportMode
 }
 
 func provisionAttemptSecurity(runtimeDirectory string, dial DialConfig) (attemptSecurity, error) {
@@ -199,7 +195,9 @@ func provisionAttemptSecurityForIdentityWithOps(runtimeDirectory string, dial Di
 	if strings.EqualFold(dial.Network, "tcp") {
 		writeTLS := ops.writeTLS
 		if writeTLS == nil {
-			writeTLS = writeAttemptTLS
+			writeTLS = func(directory string) (*tls.Config, []string, error) {
+				return pkicrypto.WritePluginAttemptTLS(directory, ops.transportMode)
+			}
 		}
 		clientTLS, tlsEnvironment, err := writeTLS(credentialDirectory)
 		if err != nil {
@@ -209,6 +207,7 @@ func provisionAttemptSecurityForIdentityWithOps(runtimeDirectory string, dial Di
 			return security, err
 		}
 		dial.TLSConfig = clientTLS
+		dial.transportMode = ops.transportMode
 		environment = append(environment, tlsEnvironment...)
 	}
 	security.dial = dial
@@ -243,80 +242,6 @@ func cleanupAttemptDirectory(runtimeDirectory, root string) error {
 		}
 	}
 	return removeErr
-}
-
-func writeAttemptTLS(directory string) (*tls.Config, []string, error) {
-	now := time.Now().UTC()
-	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, nil, err
-	}
-	caTemplate := &x509.Certificate{SerialNumber: randomSerial(), Subject: pkix.Name{CommonName: "nre-plugin-attempt-ca"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	caCert, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return nil, nil, err
-	}
-	serverCert, serverKey, err := signedAttemptCertificate(caCert, caKey, "nre-plugin", true, now)
-	if err != nil {
-		return nil, nil, err
-	}
-	clientCert, clientKey, err := signedAttemptCertificate(caCert, caKey, "nre-host", false, now)
-	if err != nil {
-		return nil, nil, err
-	}
-	caPath := filepath.Join(directory, "ca.crt")
-	serverCertPath := filepath.Join(directory, "server.crt")
-	serverKeyPath := filepath.Join(directory, "server.key")
-	if err := writePEM(caPath, "CERTIFICATE", caDER, 0o600); err != nil {
-		return nil, nil, err
-	}
-	if err := writePEM(serverCertPath, "CERTIFICATE", serverCert, 0o600); err != nil {
-		return nil, nil, err
-	}
-	if err := writePEM(serverKeyPath, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(serverKey), 0o600); err != nil {
-		return nil, nil, err
-	}
-	clientPair, err := tls.X509KeyPair(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientCert}), pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(clientKey)}))
-	if err != nil {
-		return nil, nil, err
-	}
-	roots := x509.NewCertPool()
-	roots.AddCert(caCert)
-	config := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: "nre-plugin", Certificates: []tls.Certificate{clientPair}, RootCAs: roots}
-	environment := []string{"NRE_PLUGIN_TLS_CA_FILE=" + caPath, "NRE_PLUGIN_TLS_CERT_FILE=" + serverCertPath, "NRE_PLUGIN_TLS_KEY_FILE=" + serverKeyPath}
-	return config, environment, nil
-}
-
-func signedAttemptCertificate(ca *x509.Certificate, caKey *rsa.PrivateKey, commonName string, server bool, now time.Time) ([]byte, *rsa.PrivateKey, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, nil, err
-	}
-	usage := x509.ExtKeyUsageClientAuth
-	template := &x509.Certificate{SerialNumber: randomSerial(), Subject: pkix.Name{CommonName: commonName}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
-	if server {
-		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-		template.DNSNames = []string{"nre-plugin"}
-		template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
-	return der, key, err
-}
-
-func randomSerial() *big.Int {
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
-	if err != nil {
-		return big.NewInt(time.Now().UnixNano())
-	}
-	return serial
-}
-
-func writePEM(path, blockType string, der []byte, mode os.FileMode) error {
-	return os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}), mode)
 }
 
 func replaceGeneratedEnvironment(current, replacement []string) []string {

@@ -2,8 +2,7 @@ package channel
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 // testCA is one in-memory tunnel authority issuing credentials with the
@@ -29,7 +29,7 @@ type testCA struct {
 	t      *testing.T
 	domain string
 	cert   *x509.Certificate
-	key    *ecdsa.PrivateKey
+	key    crypto.Signer
 	root   model.PKITrustRoot
 
 	mu     sync.Mutex
@@ -38,7 +38,12 @@ type testCA struct {
 
 func newTestCA(t *testing.T, domain string) *testCA {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return newTestCAWithProfile(t, domain, pkicrypto.P256)
+}
+
+func newTestCAWithProfile(t *testing.T, domain, profile string) *testCA {
+	t.Helper()
+	key, err := pkicrypto.GenerateKey(profile, rand.Reader)
 	if err != nil {
 		t.Fatalf("generate test CA key: %v", err)
 	}
@@ -52,7 +57,7 @@ func newTestCA(t *testing.T, domain string) *testCA {
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatalf("create test CA certificate: %v", err)
 	}
@@ -94,7 +99,7 @@ func (ca *testCA) securityState() relay.TunnelSecurityState {
 
 func (ca *testCA) issueLeaf(uris []*url.URL, dnsNames []string, usage x509.ExtKeyUsage) *tls.Certificate {
 	ca.t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pkicrypto.GenerateKey(pkicrypto.KeyProfile(ca.key.Public()), rand.Reader)
 	if err != nil {
 		ca.t.Fatalf("generate leaf key: %v", err)
 	}
@@ -112,7 +117,7 @@ func (ca *testCA) issueLeaf(uris []*url.URL, dnsNames []string, usage x509.ExtKe
 		URIs:                  uris,
 		DNSNames:              dnsNames,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
+	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, key.Public(), ca.key)
 	if err != nil {
 		ca.t.Fatalf("issue leaf certificate: %v", err)
 	}
@@ -236,6 +241,8 @@ func (p *testTunnelPKI) LoadTunnelCredential(_ context.Context, storageIdentity 
 }
 
 func (p *testTunnelPKI) LoadTunnelSecurity(context.Context) (relay.TunnelSecurityState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.security, nil
 }
 

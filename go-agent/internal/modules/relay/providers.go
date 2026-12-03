@@ -8,11 +8,16 @@ import (
 	"net"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type moduleTLSMaterialProvider struct {
 	legacy TLSMaterialProvider
 	module *Module
+}
+
+func (p moduleTLSMaterialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	return configuredTunnelMode(p.module.tunnelCredentialProvider())
 }
 
 func (p moduleTLSMaterialProvider) ServerCertificate(ctx context.Context, certificateID int) (*tls.Certificate, error) {

@@ -12,6 +12,10 @@ import (
 const maxAgentRegistrationBodyBytes int64 = 1 << 20
 
 func (d Dependencies) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
+	d.registerAgent(w, r, false)
+}
+
+func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, bootstrap bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAgentRegistrationBodyBytes)
 	var body map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -29,6 +33,12 @@ func (d Dependencies) handleRegisterAgent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_, payload.HasCapabilities = body["capabilities"]
+	if bootstrap {
+		if err := service.ValidateAgentControlBootstrapCSR(payload.TunnelCSRPEM, d.Config.ControlTransportMode); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
+			return
+		}
+	}
 	// A CSR-bearing request uses the canonical one-time PKI token inside the
 	// enrollment transaction. Legacy registration keeps the configured static
 	// register-token check for compatibility; neither path adds a listener.

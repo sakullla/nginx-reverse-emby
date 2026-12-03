@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/sanitize"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
@@ -73,6 +74,7 @@ type ProcessBudget struct {
 type Endpoint struct {
 	Network, Address, Cookie string
 	TLSConfig                *tls.Config
+	transportMode            pkicrypto.TransportMode
 }
 
 type RPCClient interface {
@@ -252,7 +254,7 @@ type Instance struct {
 	setupOnce                  sync.Once
 }
 
-func New(runtimeRoot string, launcher Launcher, dialer RPCDialer, logs io.Writer) (*Host, error) {
+func New(runtimeRoot string, launcher Launcher, dialer RPCDialer, logs io.Writer, transportModes ...pkicrypto.TransportMode) (*Host, error) {
 	if strings.TrimSpace(runtimeRoot) == "" {
 		return nil, errors.New("control-plane plugin runtime root is required")
 	}
@@ -265,8 +267,22 @@ func New(runtimeRoot string, launcher Launcher, dialer RPCDialer, logs io.Writer
 	if logs == nil {
 		logs = io.Discard
 	}
+	var mode pkicrypto.TransportMode
+	if len(transportModes) > 1 {
+		return nil, errors.New("RPC plugin host accepts one TLS transport mode")
+	}
+	if len(transportModes) == 1 {
+		var err error
+		mode, err = pkicrypto.ParseTransportMode(string(transportModes[0]))
+		if err != nil {
+			return nil, err
+		}
+	}
+	provision := func(directory string, endpoint Endpoint) (controlAttemptSecurity, error) {
+		return provisionControlAttemptSecurityWithOps(directory, endpoint, controlAttemptSecurityOps{transportMode: mode})
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{ctx: ctx, cancel: cancel, runtimeRoot: runtimeRoot, launcher: launcher, dialer: dialer, authorize: authorizeSandbox, provision: provisionControlAttemptSecurity, logs: logs, active: make(map[string]*Instance), prepared: make(map[*Instance]struct{}), observerErrors: make(map[string]error)}, nil
+	return &Host{ctx: ctx, cancel: cancel, runtimeRoot: runtimeRoot, launcher: launcher, dialer: dialer, authorize: authorizeSandbox, provision: provision, logs: logs, active: make(map[string]*Instance), prepared: make(map[*Instance]struct{}), observerErrors: make(map[string]error)}, nil
 }
 
 func (h *Host) SetStatusObserver(observer func(RuntimeStatus) error) {

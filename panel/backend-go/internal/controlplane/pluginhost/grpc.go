@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/grpc"
@@ -50,6 +51,9 @@ func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Durat
 	transport := credentials.TransportCredentials(insecure.NewCredentials())
 	if endpoint.TLSConfig != nil {
 		transport = credentials.NewTLS(endpoint.TLSConfig.Clone())
+		if endpoint.transportMode == pkicrypto.TransportStrict {
+			transport = pkicrypto.StrictPluginClientCredentials(endpoint.TLSConfig)
+		}
 	}
 	conn, err := grpc.NewClient("passthrough:///nre-control-plane-plugin", grpc.WithTransportCredentials(transport), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, endpoint.Address)

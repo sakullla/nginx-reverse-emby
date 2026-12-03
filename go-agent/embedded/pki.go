@@ -4,6 +4,7 @@ import (
 	"context"
 
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 // These aliases keep the embedded bridge importable by the control-plane
@@ -37,6 +38,7 @@ var (
 // pointer with a remote agent rooted directly at DataDir/pki.
 type CredentialStore struct {
 	delegate *modulepki.Store
+	mode     pkicrypto.TransportMode
 }
 
 func (r *Runtime) TunnelCredentialStore() *CredentialStore {

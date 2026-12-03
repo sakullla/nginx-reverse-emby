@@ -17,6 +17,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/ingress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const relayIngressBacklog = 256
@@ -579,6 +580,10 @@ func (p relayGenerationProvider) LoadTunnelSecurity(ctx context.Context) (Tunnel
 		return TunnelSecurityState{}, errors.New("tunnel credential provider is required")
 	}
 	return provider.LoadTunnelSecurity(ctx)
+}
+
+func (p relayGenerationProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	return configuredTunnelMode(p.tls)
 }
 
 type relayGenerationTransaction struct {

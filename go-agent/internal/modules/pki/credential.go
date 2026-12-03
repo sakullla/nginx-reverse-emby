@@ -504,6 +504,52 @@ func (s *Store) InstallTLSCertificate(storageIdentity string, config *tls.Config
 	return cloneCredentialMetadata(active.metadata), nil
 }
 
+// InstallPendingClientCertificate prepares an authenticated trial connection
+// using the pending key without publishing or acknowledging the candidate.
+func (s *Store) InstallPendingClientCertificate(request ActivateRequest, config *tls.Config) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock().UTC()
+	expectation, err := normalizeCredentialExpectation(request.Expectation)
+	if err != nil {
+		return err
+	}
+	if expectation.Purpose != model.PKICertificatePurposeClient {
+		return fmt.Errorf("%w: expected an Agent client credential", ErrCredentialInvalid)
+	}
+	security, err := validateSecuritySnapshot(request.Security, nil, now)
+	if err != nil {
+		return err
+	}
+	directory, pending, err := s.openValidatedPending(request.StorageIdentity)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	if pending.Request.RequestID != request.RequestID {
+		return ErrPendingConflict
+	}
+	if err := bindExpectationToPending(pending, expectation); err != nil {
+		return err
+	}
+	privatePEM, err := readPrivateRootFile(directory, pendingKeyName)
+	if err != nil {
+		return err
+	}
+	validated, err := validateCredential(privatePEM, request.Credential, security, expectation, now, false)
+	if err != nil {
+		return err
+	}
+	config.GetClientCertificate = func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		certificate := validated.tlsCertificate
+		if err := info.SupportsCertificate(&certificate); err != nil {
+			return nil, err
+		}
+		return &certificate, nil
+	}
+	return nil
+}
+
 func (s *Store) loadActiveCredentialLocked(storageIdentity string) (activeCredential, error) {
 	identityRoot, err := s.identityRoot(storageIdentity)
 	if err != nil {

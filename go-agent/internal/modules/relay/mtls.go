@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 var processTunnelCredentials struct {
@@ -84,23 +85,23 @@ func serverTunnelTLSConfig(ctx context.Context, provider TLSMaterialProvider, li
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true,
 	}
+	applyTunnelTLSPolicy(config, security)
 	config.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		certificateCtx := context.Background()
 		if hello != nil {
 			certificateCtx = hello.Context()
 		}
-		return loadTunnelServerCertificate(certificateCtx, tunnel, storageIdentity)
+		return loadTunnelServerCertificate(certificateCtx, tunnel, storageIdentity, security.TransportMode)
 	}
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		current, err := tunnel.LoadTunnelSecurity(context.Background())
 		if err != nil {
 			return fmt.Errorf("load current tunnel security state: %w", err)
 		}
-		_, err = verifyTunnelPeer(state.PeerCertificates, current, tunnelPeerExpectation{
+		return verifyTunnelConnection(state, security.TransportMode, current, tunnelPeerExpectation{
 			purpose: model.PKICertificatePurposeClient,
 			domain:  current.Snapshot.PKIDomainID,
 		})
-		return err
 	}
 	return config, nil
 }
@@ -139,19 +140,20 @@ func clientTunnelTLSConfig(ctx context.Context, provider TLSMaterialProvider, li
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true,
 	}
+	applyTunnelTLSPolicy(config, security)
 	config.GetClientCertificate = func(request *tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		certificateCtx := context.Background()
 		if request != nil {
 			certificateCtx = request.Context()
 		}
-		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity)
+		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity, security.TransportMode)
 	}
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		current, err := tunnel.LoadTunnelSecurity(context.Background())
 		if err != nil {
 			return fmt.Errorf("load current tunnel security state: %w", err)
 		}
-		_, err = verifyTunnelPeer(state.PeerCertificates, current, tunnelPeerExpectation{
+		return verifyTunnelConnection(state, security.TransportMode, current, tunnelPeerExpectation{
 			purpose:            model.PKICertificatePurposeServer,
 			domain:             current.Snapshot.PKIDomainID,
 			agentID:            strings.TrimSpace(listener.AgentID),
@@ -160,7 +162,6 @@ func clientTunnelTLSConfig(ctx context.Context, provider TLSMaterialProvider, li
 			verificationName:   serverName,
 			expectedCredential: strings.TrimSpace(listener.PKICertificateID),
 		})
-		return err
 	}
 	return config, nil
 }
@@ -195,34 +196,74 @@ func validateInstalledTunnelCertificate(
 	return metadata, nil
 }
 
-func loadTunnelServerCertificate(ctx context.Context, provider TunnelCredentialProvider, storageIdentity string) (*tls.Certificate, error) {
+func loadTunnelServerCertificate(ctx context.Context, provider TunnelCredentialProvider, storageIdentity string, mode pkicrypto.TransportMode) (*tls.Certificate, error) {
 	temporary := &tls.Config{MinVersion: tls.VersionTLS13}
 	if _, err := provider.InstallTunnelCertificate(ctx, storageIdentity, temporary); err != nil {
 		return nil, err
 	}
 	if temporary.GetCertificate != nil {
-		return temporary.GetCertificate(nil)
+		certificate, err := temporary.GetCertificate(nil)
+		return validatePresentedTunnelCertificate(certificate, err, mode)
 	}
 	if len(temporary.Certificates) == 0 {
 		return nil, errors.New("tunnel server certificate is unavailable")
 	}
 	certificate := temporary.Certificates[0]
-	return &certificate, nil
+	return validatePresentedTunnelCertificate(&certificate, nil, mode)
 }
 
-func loadTunnelClientCertificate(ctx context.Context, provider TunnelCredentialProvider, storageIdentity string) (*tls.Certificate, error) {
+func loadTunnelClientCertificate(ctx context.Context, provider TunnelCredentialProvider, storageIdentity string, mode pkicrypto.TransportMode) (*tls.Certificate, error) {
 	temporary := &tls.Config{MinVersion: tls.VersionTLS13}
 	if _, err := provider.InstallTunnelCertificate(ctx, storageIdentity, temporary); err != nil {
 		return nil, err
 	}
 	if temporary.GetClientCertificate != nil {
-		return temporary.GetClientCertificate(nil)
+		certificate, err := temporary.GetClientCertificate(nil)
+		return validatePresentedTunnelCertificate(certificate, err, mode)
 	}
 	if len(temporary.Certificates) == 0 {
 		return nil, errors.New("tunnel client certificate is unavailable")
 	}
 	certificate := temporary.Certificates[0]
-	return &certificate, nil
+	return validatePresentedTunnelCertificate(&certificate, nil, mode)
+}
+
+func validatePresentedTunnelCertificate(certificate *tls.Certificate, err error, mode pkicrypto.TransportMode) (*tls.Certificate, error) {
+	if err != nil || mode != pkicrypto.TransportStrict {
+		return certificate, err
+	}
+	if certificate == nil || len(certificate.Certificate) == 0 {
+		return nil, errors.New("strict tunnel TLS requires a local ML-DSA-65 credential")
+	}
+	for _, der := range certificate.Certificate {
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf("parse local tunnel certificate: %w", err)
+		}
+		if err := pkicrypto.ValidateMLDSAChain([]*x509.Certificate{parsed}); err != nil {
+			return nil, fmt.Errorf("local tunnel credential: %w", err)
+		}
+	}
+	return certificate, nil
+}
+
+func applyTunnelTLSPolicy(config *tls.Config, security TunnelSecurityState) {
+	if security.TransportMode == pkicrypto.TransportStrict {
+		pkicrypto.ApplyStrictTLS(config)
+	}
+}
+
+func verifyTunnelConnection(state tls.ConnectionState, configuredMode pkicrypto.TransportMode, security TunnelSecurityState, expected tunnelPeerExpectation) error {
+	if (configuredMode == pkicrypto.TransportStrict) != (security.TransportMode == pkicrypto.TransportStrict) {
+		return errors.New("tunnel TLS transport policy changed")
+	}
+	if configuredMode == pkicrypto.TransportStrict {
+		if err := pkicrypto.ValidateStrictNegotiation(state); err != nil {
+			return err
+		}
+	}
+	_, err := verifyTunnelPeer(state.PeerCertificates, security, expected)
+	return err
 }
 
 func validateTunnelCredentialMetadata(metadata TunnelCredentialMetadata, security TunnelSecurityState, purpose string) error {
@@ -243,6 +284,15 @@ func validateTunnelCredentialMetadata(metadata TunnelCredentialMetadata, securit
 	if !ok || root.AuthorityID != metadata.AuthorityID || !tunnelTrustRootUsable(root.Status) || !root.BeforeRetirement(time.Now()) {
 		return errors.New("active tunnel credential CA generation is not usable")
 	}
+	if security.TransportMode == pkicrypto.TransportStrict {
+		certificate, err := parseFirstCertificatePEM(root.CertificatePEM)
+		if err != nil {
+			return err
+		}
+		if err := pkicrypto.ValidateMLDSAChain([]*x509.Certificate{certificate}); err != nil {
+			return fmt.Errorf("active tunnel credential root: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -262,6 +312,9 @@ func validateTunnelSecurityState(security TunnelSecurityState) error {
 }
 
 func validateTunnelSecurityStateAt(security TunnelSecurityState, now time.Time) error {
+	if _, err := pkicrypto.ParseTransportMode(string(security.TransportMode)); err != nil {
+		return err
+	}
 	snapshot := security.Snapshot
 	if strings.TrimSpace(security.Hash) == "" || strings.TrimSpace(snapshot.PKIDomainID) == "" ||
 		snapshot.PKIEpoch < 0 || snapshot.SecurityRevision < 0 || len(snapshot.TrustRoots) == 0 {
@@ -335,6 +388,11 @@ func verifyTunnelPeerAt(peerCertificates []*x509.Certificate, security TunnelSec
 	for _, chain := range chains {
 		if len(chain) < 2 {
 			return tunnelPeerIdentity{}, errors.New("tunnel peer did not present a CA-issued chain")
+		}
+		if security.TransportMode == pkicrypto.TransportStrict {
+			if err := pkicrypto.ValidateMLDSAChain(chain); err != nil {
+				return tunnelPeerIdentity{}, err
+			}
 		}
 		root := chain[len(chain)-1]
 		digest := sha256.Sum256(root.Raw)
@@ -473,7 +531,7 @@ func tunnelPoolSecurityBinding(ctx context.Context, provider TLSMaterialProvider
 		return "", err
 	}
 	if mode != tlsModePKIMTLS {
-		return "", nil
+		return "", validateLegacyRelayTLSPolicy(provider)
 	}
 	tunnel, err := tunnelCredentialProvider(provider)
 	if err != nil {
@@ -500,11 +558,12 @@ func tunnelPoolSecurityBinding(ctx context.Context, provider TLSMaterialProvider
 			retired = append(retired, root.Generation)
 		}
 	}
-	return fmt.Sprintf("%s|%d|%d|%s|%s|%s|%s|%s|%s|%s|%v",
+	return fmt.Sprintf("%s|%d|%d|%s|%s|%s|%s|%s|%s|%s|%s|%v",
 		security.Snapshot.PKIDomainID,
 		security.Snapshot.PKIEpoch,
 		security.Snapshot.SecurityRevision,
 		strings.TrimSpace(security.Hash),
+		security.TransportMode,
 		strings.TrimSpace(credential.Generation),
 		normalizeTunnelFingerprint(credential.CredentialFingerprintSHA256),
 		strings.TrimSpace(credential.IdentityID),
@@ -572,11 +631,16 @@ func tunnelSecurityRequiresFence(previous, next TunnelSecurityState) bool {
 	return tunnelSecurityFenceMode(previous, next) != tunnelFenceNone
 }
 
+func tunnelTransportPolicyChanged(previous, next TunnelSecurityState) bool {
+	return (previous.TransportMode == pkicrypto.TransportStrict) != (next.TransportMode == pkicrypto.TransportStrict)
+}
+
 func tunnelSecurityFenceMode(previous, next TunnelSecurityState) tunnelFenceMode {
 	if previous.Snapshot.PKIDomainID == "" {
 		return tunnelFenceNone
 	}
 	if previous.Snapshot.PKIDomainID != next.Snapshot.PKIDomainID || previous.Snapshot.PKIEpoch != next.Snapshot.PKIEpoch ||
+		tunnelTransportPolicyChanged(previous, next) ||
 		next.Snapshot.SecurityRevision < previous.Snapshot.SecurityRevision {
 		return tunnelFenceListeners
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/app"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	httpapi "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/http"
@@ -639,11 +641,17 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	if logger == nil {
 		logger = log.Default()
 	}
+	if err := cfg.ValidateAgentControl(); err != nil {
+		return nil, err
+	}
+	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+		return nil, err
+	}
 	serviceStore, err := openConfiguredStore(cfg)
 	if err != nil {
 		return nil, err
 	}
-	rpcProcessHost, err := pluginhost.New(filepath.Join(cfg.DataDir, "plugins", "rpc-runtime"), nil, pluginhost.GRPCDialer{}, logger.Writer())
+	rpcProcessHost, err := pluginhost.New(filepath.Join(cfg.DataDir, "plugins", "rpc-runtime"), nil, pluginhost.GRPCDialer{}, logger.Writer(), cfg.ControlTransportMode)
 	if err != nil {
 		_ = serviceStore.Close()
 		return nil, err
@@ -690,7 +698,11 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	pkiErr := pkiSupervisor.Bootstrap(startupPKICtx)
 	cancelStartupPKI()
 	if pkiErr != nil {
-		logger.Printf("[pki] runtime unavailable; existing token control protocol remains online and PKI mutations are disabled: %v", pkiErr)
+		logger.Printf("[pki] runtime unavailable (Agent control mode %q): %v", cfg.ControlTransportMode, pkiErr)
+	}
+	var agentControlTLS *service.AgentControlTLS
+	if cfg.AgentControlListen != "" {
+		agentControlTLS = service.NewAgentControlTLS(cfg.ControlTransportMode, cfg.AgentControlHostname, serviceStore, pkiSupervisor)
 	}
 	agentSvc.SetPKIController(pkiProxy)
 	agentSvc.SetPKIAgentRevoker(pkiProxy.RevokeAgentForDeletion)
@@ -749,6 +761,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	}
 
 	accessSvc := service.NewAccessService(serviceStore, ruleSvc, l4Svc, relaySvc, agentSvc, certSvc, taskSvc, trafficSvc)
+	var agentControlHandler http.Handler
 	handler, err := newHandlerWithDependencies(cfg, httpapi.Dependencies{
 		SystemService:           systemSvc,
 		AgentService:            agentSvc,
@@ -760,6 +773,8 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		CertificateService:      certSvc,
 		BackupService:           service.NewBackupService(cfg, serviceStore),
 		PKIService:              pkiHTTPService,
+		AgentControlTLS:         agentControlTLS,
+		BindAgentControlHandler: func(handler http.Handler) { agentControlHandler = handler },
 		TaskService:             taskSvc,
 		TrafficService:          trafficSvc,
 		AccessService:           accessSvc,
@@ -769,6 +784,10 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	if err != nil {
 		_ = closeServices()
 		return nil, err
+	}
+	if agentControlTLS != nil && agentControlHandler == nil {
+		_ = closeServices()
+		return nil, errors.New("dedicated Agent control routes are unavailable")
 	}
 	closeApp := closeServices
 	if cleanup, ok := handler.(interface{ Close() error }); ok {
@@ -786,6 +805,10 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	revisionReconciler.Start()
 
 	controlPlaneApp := app.New(cfg, handler, logger, runLocalAgent)
+	if agentControlHandler != nil {
+		controlPlaneApp.SetAgentControlServer(cfg.AgentControlListen, agentControlHandler, agentControlTLS.Config())
+		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)
+	}
 	controlPlaneApp.SetPKIMaintainer(pkiSupervisor.Run)
 	controlPlaneApp.SetCleanup(closeApp)
 	return controlPlaneApp, nil
@@ -805,6 +828,7 @@ type controlPlanePKIRuntime struct {
 	service *service.InternalPKIService
 	lease   *service.PKILeaseService
 	vault   *service.PKIVault
+	signer  service.PKIEnrollmentAuthoritySigner
 }
 
 type controlPlanePKIRuntimeFactory func(
@@ -879,6 +903,16 @@ func (s *controlPlanePKISupervisor) Bootstrap(ctx context.Context) error {
 		s.proxy.SetUnavailable(ctx.Err())
 		return ctx.Err()
 	}
+}
+
+func (s *controlPlanePKISupervisor) LoadSigner(ctx context.Context, authority storage.PKIAuthorityRow) (crypto.Signer, error) {
+	s.mu.Lock()
+	current := s.runtime
+	s.mu.Unlock()
+	if current == nil || current.signer == nil {
+		return nil, service.ErrPKIRuntimeUnavailable
+	}
+	return current.signer.LoadSigner(ctx, authority)
 }
 
 func (s *controlPlanePKISupervisor) Run(ctx context.Context) error {
@@ -1156,7 +1190,7 @@ func newControlPlanePKIRuntime(
 	if err != nil {
 		return fail(err)
 	}
-	return controlPlanePKIRuntime{service: pkiService, lease: lease, vault: vault}, nil
+	return controlPlanePKIRuntime{service: pkiService, lease: lease, vault: vault, signer: leaseSigner}, nil
 }
 
 func fenceExistingPKIListenerDeletion(

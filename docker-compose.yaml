@@ -33,6 +33,11 @@ services:
       # 仅当上游反代会清洗并重写 X-Forwarded-* 头时开启
       NRE_TRUST_FORWARDED_HEADERS: "${NRE_TRUST_FORWARDED_HEADERS:-false}"
 
+      # 可选的远程 Agent 专用 TLS 入口，使用内部 PKI，不经过面板 HTTP 反代。
+      NRE_AGENT_CONTROL_LISTEN: ${NRE_AGENT_CONTROL_LISTEN:-}
+      NRE_AGENT_CONTROL_HOSTNAME: ${NRE_AGENT_CONTROL_HOSTNAME:-}
+      NRE_CONTROL_TRANSPORT_MODE: ${NRE_CONTROL_TRANSPORT_MODE:-compat}
+
       # Master 内嵌 local agent（默认启用）
       NRE_ENABLE_LOCAL_AGENT: "1"
       NRE_LOCAL_AGENT_ID: local

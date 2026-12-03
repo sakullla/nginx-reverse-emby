@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type SyncClientConfig struct {
 	// has been downloaded and verified into this directory.
 	PluginCacheDir string
 	HTTPTransport  HTTPTransportConfig
+	AgentTLS       *tls.Config
 	// DDNSReporter supplies the agent's last-extracted IPv4/IPv6 for the
 	// heartbeat. Nil when DDNS extraction is unavailable; the heartbeat then
 	// omits the fields and the master retains any previously stored value.
@@ -88,7 +90,15 @@ func NewSyncClient(cfg SyncClientConfig, httpClient *http.Client) *SyncClient {
 		Transport: transport,
 		Timeout:   60 * time.Second,
 	}
+	if cfg.AgentTLS != nil {
+		transport.TLSClientConfig = cfg.AgentTLS
+		client.CheckRedirect = disallowControlRedirects
+	}
 	return &SyncClient{cfg: cfg, client: client, transport: transport}
+}
+
+func (c *SyncClient) RefreshConnections() {
+	c.discardConnections()
 }
 
 func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, error) {

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const (
@@ -36,6 +38,9 @@ type Config struct {
 	AgentName               string
 	AgentToken              string
 	MasterURL               string
+	AgentControlURL         string
+	AgentControlCASHA256    string
+	ControlTransportMode    pkicrypto.TransportMode
 	DataDir                 string
 	TrafficInterfaces       []string
 	HeartbeatInterval       time.Duration
@@ -222,11 +227,14 @@ func loadFromEnvForExecutable(executablePath string) (Config, error) {
 	}
 
 	master := strings.TrimSpace(os.Getenv("NRE_MASTER_URL"))
-	if master == "" {
+	if err := cfg.LoadAgentControlEnv(); err != nil {
+		return Config{}, err
+	}
+	if master == "" && cfg.AgentControlURL == "" {
 		return Config{}, errors.New("NRE_MASTER_URL is required")
 	}
 	trimmed := strings.TrimRight(master, "/")
-	if trimmed == "" {
+	if trimmed == "" && master != "" {
 		trimmed = "/"
 	}
 	cfg.MasterURL = trimmed

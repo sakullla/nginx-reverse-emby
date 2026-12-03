@@ -32,6 +32,9 @@ Required for join and migrate-from-main:
 
 Optional:
   --master-url URL         Master control-plane URL (default: embedded panel URL)
+  --control-url URL        Dedicated Agent HTTPS origin
+  --control-ca-sha256 HEX  SHA-256 fingerprint of the enrollment CA certificate
+  --control-transport-mode MODE  Agent transport policy (compat or strict)
   --asset-base-url URL     Control-plane asset base URL (default: embedded asset URL)
   --agent-name NAME        Agent name, default: current hostname
   --agent-token TOKEN      Agent heartbeat token, default: auto-generated
@@ -684,6 +687,13 @@ NRE_AGENT_CAPABILITIES=$(shell_quote "$AGENT_CAPABILITIES")
 NRE_DATA_DIR=$(shell_quote "$DATA_DIR")
 NRE_PKI_DOMAIN_ID=$(shell_quote "$PKI_DOMAIN_ID")
 EOF
+    if [ -n "${CONTROL_URL:-}" ]; then
+        cat >> "$env_tmp" <<EOF
+NRE_AGENT_CONTROL_URL=$(shell_quote "$CONTROL_URL")
+NRE_AGENT_CONTROL_CA_SHA256=$(shell_quote "$CONTROL_CA_SHA256")
+NRE_CONTROL_TRANSPORT_MODE=$(shell_quote "$CONTROL_TRANSPORT_MODE")
+EOF
+    fi
     restrict_private_path "$env_tmp" file
     mv "$env_tmp" "$env_file"
     restrict_private_path "$env_file" file
@@ -1260,6 +1270,16 @@ register_agent() {
         return 0
     fi
     PAYLOAD=$(build_register_payload)
+    if [ -n "${CONTROL_URL:-}" ]; then
+        echo "[JOIN] Registering Go agent at $CONTROL_URL"
+        set -- enroll-control
+        if [ "$FORCE_PKI_REENROLL" = "1" ]; then
+            set -- "$@" --reenroll
+        fi
+        REGISTER_RESPONSE=$(printf '%s' "$PAYLOAD" | run_agent_control_command "$BIN_TMP_PATH" "$@")
+        stage_pki_registration_response
+        return 0
+    fi
     registration_agent_token="${REGISTRATION_AGENT_TOKEN:-$AGENT_TOKEN}"
     [ -n "$registration_agent_token" ] || {
         echo "Registration control token is unavailable" >&2
@@ -1284,6 +1304,51 @@ register_agent() {
     else
         stage_pki_registration_response
     fi
+}
+
+run_agent_control_command() {
+    NRE_AGENT_CONTROL_URL="$CONTROL_URL" \
+    NRE_AGENT_CONTROL_CA_SHA256="$CONTROL_CA_SHA256" \
+    NRE_CONTROL_TRANSPORT_MODE="$CONTROL_TRANSPORT_MODE" \
+    NRE_DATA_DIR="$DATA_DIR" NRE_AGENT_ID="$AGENT_ID" NRE_AGENT_TOKEN="$AGENT_TOKEN" "$@"
+}
+
+prepare_agent_registration() {
+    case "$CONTROL_TRANSPORT_MODE" in
+        ""|compat|strict) ;;
+        *) echo "Invalid --control-transport-mode: $CONTROL_TRANSPORT_MODE" >&2; exit 1 ;;
+    esac
+    if [ -e "$DATA_DIR/.strict-control-transport" ] || [ -L "$DATA_DIR/.strict-control-transport" ]; then
+        [ "$CONTROL_TRANSPORT_MODE" = "strict" ] || {
+            echo "Persisted Agent transport policy requires strict mode" >&2
+            exit 1
+        }
+    fi
+    if [ -n "$CONTROL_URL$CONTROL_CA_SHA256" ] || [ "$CONTROL_TRANSPORT_MODE" = "strict" ]; then
+        [ -n "$CONTROL_URL" ] && [ -n "$CONTROL_CA_SHA256" ] || {
+            echo "Dedicated Agent enrollment requires --control-url and --control-ca-sha256" >&2
+            exit 1
+        }
+        [ "$FIXED_REGISTER_TOKEN" = "0" ] || {
+            echo "Dedicated Agent enrollment requires a one-time enrollment token" >&2
+            exit 1
+        }
+        ensure_tunnel_pki_directory_chain
+        reject_unsafe_pending_directory "$DATA_DIR/pki/identities/agent/pending"
+        if [ "$FORCE_PKI_REENROLL" = "0" ]; then
+            load_staged_registration_if_present
+        fi
+        copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
+        if [ "$FORCE_PKI_REENROLL" = "0" ] && [ "$PKI_STAGED_REGISTRATION_PRESENT" = "0" ] &&
+           [ -n "$AGENT_ID" ] && run_agent_control_command "$BIN_TMP_PATH" check-control; then
+            PKI_ACTIVE_REGISTRATION_PRESENT="1"
+        fi
+    elif [ "$FIXED_REGISTER_TOKEN" = "1" ]; then
+        [ "$FORCE_PKI_REENROLL" = "0" ] || { echo "--fixed-register-token cannot be combined with --force-pki-reenroll" >&2; exit 1; }
+    else
+        prepare_tunnel_enrollment
+    fi
+    prepare_registration_control_token
 }
 
 install_systemd_service() {
@@ -1421,6 +1486,9 @@ load_existing_agent_env_if_present() {
     NRE_AGENT_CAPABILITIES=""
     NRE_AGENT_ID=""
     NRE_PKI_DOMAIN_ID=""
+    NRE_AGENT_CONTROL_URL=""
+    NRE_AGENT_CONTROL_CA_SHA256=""
+    NRE_CONTROL_TRANSPORT_MODE=""
 
     set -a
     . "$env_file"
@@ -1444,6 +1512,9 @@ load_existing_agent_env_if_present() {
     AGENT_CAPABILITIES="${AGENT_CAPABILITIES:-$NRE_AGENT_CAPABILITIES}"
     AGENT_ID="${AGENT_ID:-$NRE_AGENT_ID}"
     PKI_DOMAIN_ID="${PKI_DOMAIN_ID:-$NRE_PKI_DOMAIN_ID}"
+    CONTROL_URL="${CONTROL_URL:-$NRE_AGENT_CONTROL_URL}"
+    CONTROL_CA_SHA256="${CONTROL_CA_SHA256:-$NRE_AGENT_CONTROL_CA_SHA256}"
+    CONTROL_TRANSPORT_MODE="${CONTROL_TRANSPORT_MODE:-$NRE_CONTROL_TRANSPORT_MODE}"
 }
 
 # A failed migrate may already have completed registration and credential
@@ -1464,6 +1535,9 @@ load_migration_recovery_env_if_present() {
     NRE_AGENT_CAPABILITIES=""
     NRE_DATA_DIR=""
     NRE_PKI_DOMAIN_ID=""
+    NRE_AGENT_CONTROL_URL=""
+    NRE_AGENT_CONTROL_CA_SHA256=""
+    NRE_CONTROL_TRANSPORT_MODE=""
     set -a
     . "$env_file"
     set +a
@@ -1488,6 +1562,9 @@ load_migration_recovery_env_if_present() {
     AGENT_VERSION="${AGENT_VERSION:-$NRE_AGENT_VERSION}"
     AGENT_TAGS="${AGENT_TAGS:-$NRE_AGENT_TAGS}"
     AGENT_CAPABILITIES="${AGENT_CAPABILITIES:-$NRE_AGENT_CAPABILITIES}"
+    CONTROL_URL="${CONTROL_URL:-$NRE_AGENT_CONTROL_URL}"
+    CONTROL_CA_SHA256="${CONTROL_CA_SHA256:-$NRE_AGENT_CONTROL_CA_SHA256}"
+    CONTROL_TRANSPORT_MODE="${CONTROL_TRANSPORT_MODE:-$NRE_CONTROL_TRANSPORT_MODE}"
 }
 
 systemd_unit_exists() {
@@ -1542,6 +1619,10 @@ verify_systemd_service_active() {
 }
 
 verify_master_connectivity() {
+    if [ -n "${CONTROL_URL:-}" ]; then
+        run_agent_control_command "$BIN_PATH" check-control
+        return
+    fi
     attempts=0
     while [ "$attempts" -lt 6 ]; do
         if curl -fsS -o /dev/null "$MASTER_URL/panel-api/health" 2>/dev/null; then
@@ -1571,6 +1652,10 @@ verify_agent_heartbeat() {
         fi
     fi
 
+    if [ -n "${CONTROL_URL:-}" ]; then
+        run_agent_control_command "$BIN_PATH" check-control
+        return
+    fi
     echo "[MIGRATE] Probing heartbeat endpoint with agent credentials to confirm registration"
     heartbeat_resp="$(curl -fsS -o /dev/null -w '%{http_code}' \
         -H "X-Agent-Token: $AGENT_TOKEN" \
@@ -1808,21 +1893,17 @@ run_join() {
 
     mkdir -p "$BIN_DIR"
     echo "[JOIN] Installing nre-agent to: $BIN_PATH"
-    if [ "$FIXED_REGISTER_TOKEN" = "1" ]; then
-        [ "$FORCE_PKI_REENROLL" = "0" ] || { echo "--fixed-register-token cannot be combined with --force-pki-reenroll" >&2; exit 1; }
-    else
-        prepare_tunnel_enrollment
-    fi
-    prepare_registration_control_token
+    prepare_agent_registration
     write_agent_env "$ENV_FILE"
     register_agent
     write_agent_env "$ENV_FILE"
 
     # Consume the short-lived enrollment token before downloading the agent
     # package. Registration is durably replayable if the later download fails.
-    rm -f "$BIN_TMP_PATH"
-    rm -f "$BIN_TMP_PATH.manifest.json"
-    copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
+    if [ -z "$CONTROL_URL" ]; then
+        rm -f "$BIN_TMP_PATH" "$BIN_TMP_PATH.manifest.json"
+        copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
+    fi
     persist_installed_join_script
 
     echo "[JOIN] Agent binary: $BIN_PATH"
@@ -1890,12 +1971,7 @@ run_migrate_from_main() {
 
     mkdir -p "$BIN_DIR"
     echo "[MIGRATE] Preparing go-agent install: $BIN_PATH"
-    if [ "$FIXED_REGISTER_TOKEN" = "1" ]; then
-        [ "$FORCE_PKI_REENROLL" = "0" ] || { echo "--fixed-register-token cannot be combined with --force-pki-reenroll" >&2; exit 1; }
-    else
-        prepare_tunnel_enrollment
-    fi
-    prepare_registration_control_token
+    prepare_agent_registration
     write_agent_env "$ENV_FILE"
 
     SUDO_BIN="$(require_root_or_sudo)" || {
@@ -1908,9 +1984,10 @@ run_migrate_from_main() {
 
     # Do not spend the one-time enrollment token lifetime on a slow package
     # download. A retry replays the durable registration request safely.
-    rm -f "$BIN_TMP_PATH"
-    rm -f "$BIN_TMP_PATH.manifest.json"
-    copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
+    if [ -z "$CONTROL_URL" ]; then
+        rm -f "$BIN_TMP_PATH" "$BIN_TMP_PATH.manifest.json"
+        copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
+    fi
     persist_installed_join_script
 
     echo "[MIGRATE] Backing up legacy unit files"
@@ -2027,6 +2104,9 @@ run_uninstall_agent() {
 
 COMMAND="join"
 MASTER_URL="$DEFAULT_MASTER_URL"
+CONTROL_URL="${NRE_AGENT_CONTROL_URL:-}"
+CONTROL_CA_SHA256="${NRE_AGENT_CONTROL_CA_SHA256:-}"
+CONTROL_TRANSPORT_MODE="${NRE_CONTROL_TRANSPORT_MODE:-}"
 ASSET_BASE_URL="$DEFAULT_ASSET_BASE_URL"
 REGISTER_TOKEN=""
 AGENT_NAME=""
@@ -2078,6 +2158,9 @@ fi
 while [ $# -gt 0 ]; do
     case "$1" in
         --master-url) MASTER_URL="$2"; shift 2 ;;
+        --control-url) CONTROL_URL="$2"; shift 2 ;;
+        --control-ca-sha256) CONTROL_CA_SHA256="$2"; shift 2 ;;
+        --control-transport-mode) CONTROL_TRANSPORT_MODE="$2"; shift 2 ;;
         --asset-base-url) ASSET_BASE_URL="$2"; shift 2 ;;
         --register-token) REGISTER_TOKEN="$2"; shift 2 ;;
         --agent-name) AGENT_NAME="$2"; shift 2 ;;

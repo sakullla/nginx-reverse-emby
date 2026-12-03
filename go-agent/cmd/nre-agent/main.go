@@ -18,9 +18,27 @@ func main() {
 	if filepath.Base(os.Args[0]) == "docker" && os.Getenv(dockerproxy.EndpointEnv) != "" {
 		os.Exit(dockerproxy.RunCLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "enroll-control" {
+		replacePending := len(os.Args) == 3 && os.Args[2] == "--reenroll"
+		if len(os.Args) != 2 && !replacePending {
+			log.Fatal("usage: nre-agent enroll-control [--reenroll]")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := app.EnrollAgentControl(ctx, os.Stdin, os.Stdout, replacePending); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cfg, err := model.LoadFromEnv()
 	if err != nil {
 		log.Fatal(err)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "check-control" {
+		if err := app.CheckAgentControl(context.Background(), cfg); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	child, isChild, err := hotrestart.OpenChildSessionFromEnvironment()

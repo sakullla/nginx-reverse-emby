@@ -15,6 +15,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	pluginprocess "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/process"
 	pluginrpc "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/rpc"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type Snapshot = model.Snapshot
@@ -105,6 +106,7 @@ type StateSink interface {
 
 type Config struct {
 	AgentID                 string
+	ControlTransportMode    pkicrypto.TransportMode
 	AgentName               string
 	DataDir                 string
 	CurrentVersion          string
@@ -206,10 +208,11 @@ func New(cfg Config, source SyncSource, sink StateSink) (*Runtime, error) {
 	ready := make(chan struct{})
 	var readyOnce sync.Once
 	runtimeApp, err := newEmbeddedApp(agentapp.Config{
-		AgentID:           cfg.AgentID,
-		AgentName:         cfg.AgentName,
-		DataDir:           cfg.DataDir,
-		HeartbeatInterval: cfg.HeartbeatInterval,
+		AgentID:              cfg.AgentID,
+		ControlTransportMode: cfg.ControlTransportMode,
+		AgentName:            cfg.AgentName,
+		DataDir:              cfg.DataDir,
+		HeartbeatInterval:    cfg.HeartbeatInterval,
 		DDNS: model.DDNSRuntimeConfig{
 			IPProbeInterval: cfg.DDNSIPProbeInterval,
 		},
@@ -254,7 +257,7 @@ func New(cfg Config, source SyncSource, sink StateSink) (*Runtime, error) {
 		return nil, err
 	}
 
-	return &Runtime{app: runtimeApp, ready: ready, credentials: &CredentialStore{delegate: credentialStore}}, nil
+	return &Runtime{app: runtimeApp, ready: ready, credentials: &CredentialStore{delegate: credentialStore, mode: cfg.ControlTransportMode}}, nil
 }
 
 func (r *Runtime) Run(ctx context.Context) error {

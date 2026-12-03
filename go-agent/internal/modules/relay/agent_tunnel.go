@@ -39,7 +39,8 @@ func AgentTunnelServerTLSConfig(ctx context.Context, provider TunnelCredentialPr
 	if err := validateTunnelSecurityState(security); err != nil {
 		return nil, err
 	}
-	if _, err := validateInstalledTunnelCertificate(ctx, tunnel, AgentTunnelCredentialIdentity, model.PKICertificatePurposeClient, security, nil); err != nil {
+	credential, err := validateInstalledTunnelCertificate(ctx, tunnel, AgentTunnelCredentialIdentity, model.PKICertificatePurposeClient, security, nil)
+	if err != nil {
 		return nil, err
 	}
 	clientCAs, _, err := tunnelTrustPool(security.Snapshot)
@@ -55,6 +56,7 @@ func AgentTunnelServerTLSConfig(ctx context.Context, provider TunnelCredentialPr
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true,
 	}
+	applyTunnelTLSPolicy(config, security)
 	// Agent identities are issued with the client-auth purpose, so the PKI store
 	// only installs a client-certificate callback. The tunnel serves with that
 	// same credential: the TLS server never validates its own chain, and peers
@@ -64,19 +66,21 @@ func AgentTunnelServerTLSConfig(ctx context.Context, provider TunnelCredentialPr
 		if hello != nil {
 			certificateCtx = hello.Context()
 		}
-		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity)
+		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity, security.TransportMode)
 	}
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		current, err := tunnel.LoadTunnelSecurity(context.Background())
 		if err != nil {
 			return errors.New("load current tunnel security state: " + err.Error())
 		}
-		_, err = verifyTunnelPeer(state.PeerCertificates, current, tunnelPeerExpectation{
+		if err := validateCurrentAgentTunnelCredential(tunnel, current, credential); err != nil {
+			return err
+		}
+		return verifyTunnelConnection(state, security.TransportMode, current, tunnelPeerExpectation{
 			purpose: model.PKICertificatePurposeClient,
 			domain:  current.Snapshot.PKIDomainID,
 			agentID: expectedPeerAgentID,
 		})
-		return err
 	}
 	return config, nil
 }
@@ -101,7 +105,8 @@ func AgentTunnelClientTLSConfig(ctx context.Context, provider TunnelCredentialPr
 	if err := validateTunnelSecurityState(security); err != nil {
 		return nil, err
 	}
-	if _, err := validateInstalledTunnelCertificate(ctx, tunnel, AgentTunnelCredentialIdentity, model.PKICertificatePurposeClient, security, nil); err != nil {
+	credential, err := validateInstalledTunnelCertificate(ctx, tunnel, AgentTunnelCredentialIdentity, model.PKICertificatePurposeClient, security, nil)
+	if err != nil {
 		return nil, err
 	}
 
@@ -115,24 +120,38 @@ func AgentTunnelClientTLSConfig(ctx context.Context, provider TunnelCredentialPr
 		SessionTicketsDisabled:      true,
 		DynamicRecordSizingDisabled: true,
 	}
+	applyTunnelTLSPolicy(config, security)
 	config.GetClientCertificate = func(request *tls.CertificateRequestInfo) (*tls.Certificate, error) {
 		certificateCtx := context.Background()
 		if request != nil {
 			certificateCtx = request.Context()
 		}
-		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity)
+		return loadTunnelClientCertificate(certificateCtx, tunnel, AgentTunnelCredentialIdentity, security.TransportMode)
 	}
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		current, err := tunnel.LoadTunnelSecurity(context.Background())
 		if err != nil {
 			return errors.New("load current tunnel security state: " + err.Error())
 		}
-		_, err = verifyTunnelPeer(state.PeerCertificates, current, tunnelPeerExpectation{
+		if err := validateCurrentAgentTunnelCredential(tunnel, current, credential); err != nil {
+			return err
+		}
+		return verifyTunnelConnection(state, security.TransportMode, current, tunnelPeerExpectation{
 			purpose: model.PKICertificatePurposeClient,
 			domain:  current.Snapshot.PKIDomainID,
 			agentID: expectedAgentID,
 		})
-		return err
 	}
 	return config, nil
+}
+
+func validateCurrentAgentTunnelCredential(provider TunnelCredentialProvider, security TunnelSecurityState, issued TunnelCredentialMetadata) error {
+	metadata, err := provider.LoadTunnelCredential(context.Background(), AgentTunnelCredentialIdentity)
+	if err != nil {
+		return err
+	}
+	if metadata.CredentialFingerprintSHA256 != issued.CredentialFingerprintSHA256 || metadata.Generation != issued.Generation {
+		return errors.New("local agent tunnel credential changed")
+	}
+	return validateTunnelCredentialMetadata(metadata, security, model.PKICertificatePurposeClient)
 }

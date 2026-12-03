@@ -1,0 +1,173 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
+)
+
+const maxAgentEnrollmentJSON = 1 << 20
+
+// EnrollAgentControl uses the local pending-key journal and returns the public
+// registration response to the installer, which persists the token separately.
+func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, replacePending bool) error {
+	cfg := model.Default()
+	if err := cfg.LoadAgentControlEnv(); err != nil {
+		return err
+	}
+	if cfg.AgentControlURL == "" {
+		return errors.New("NRE_AGENT_CONTROL_URL is required for dedicated Agent enrollment")
+	}
+	if dataDir := strings.TrimSpace(os.Getenv("NRE_DATA_DIR")); dataDir != "" {
+		cfg.DataDir = dataDir
+	}
+	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+		return err
+	}
+	var payload map[string]json.RawMessage
+	if err := json.NewDecoder(io.LimitReader(input, maxAgentEnrollmentJSON)).Decode(&payload); err != nil || payload == nil {
+		return errors.New("invalid Agent enrollment input")
+	}
+	var registerToken, agentID string
+	if err := json.Unmarshal(payload["register_token"], &registerToken); err != nil || strings.TrimSpace(registerToken) == "" {
+		return errors.New("a one-time Agent enrollment token is required")
+	}
+	if raw, exists := payload["agent_id"]; exists {
+		if err := json.Unmarshal(raw, &agentID); err != nil {
+			return errors.New("invalid Agent enrollment identity")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	transportTLS := control.AgentTLS{Endpoint: cfg.AgentControlURL, RootPin: cfg.AgentControlCASHA256, Mode: cfg.ControlTransportMode}
+	client := control.NewAgentControlClient(cfg.HTTPTransport, transportTLS.Config())
+	defer client.CloseIdleConnections()
+	endpoint := cfg.AgentControlURL + "/api/agent-control/bootstrap"
+	discovery, err := http.NewRequestWithContext(ctx, http.MethodHead, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	peer, err := client.Do(discovery)
+	if err != nil {
+		return fmt.Errorf("confirm pinned Agent control endpoint: %w", err)
+	}
+	_ = peer.Body.Close()
+	if peer.StatusCode != http.StatusNoContent || peer.TLS == nil || len(peer.TLS.PeerCertificates) < 2 {
+		return errors.New("the configured Agent control endpoint does not support dedicated enrollment")
+	}
+	server := peer.TLS.PeerCertificates[0]
+	domain := server.URIs[0].Host
+	profile := pkicrypto.KeyProfile(server.PublicKey)
+	if profile == "" {
+		return errors.New("the Agent control endpoint has an unsupported PKI profile")
+	}
+
+	store, err := modulepki.NewStore(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	spec := modulepki.EnrollmentSpec{
+		StorageIdentity: remoteAgentPKIStorageIdentity,
+		Kind:            model.PKIIdentityKindAgent, Purpose: model.PKICertificatePurposeClient, KeyProfile: profile,
+	}
+	if agentID = strings.TrimSpace(agentID); agentID != "" {
+		spec.AgentID, spec.DomainID = agentID, domain
+	}
+	existing, err := store.LoadPending(spec.StorageIdentity)
+	switch {
+	case err == nil:
+		if existing.AgentID == "" && !replacePending {
+			// A crash after writing agent.env can expose the assigned ID before
+			// the anonymous response sidecar is published. Replay its same CSR.
+			spec.AgentID, spec.DomainID = "", ""
+		}
+		if replacePending && (existing.AgentID != spec.AgentID || existing.DomainID != spec.DomainID || existing.KeyProfile != profile) {
+			if err := store.RejectPendingEnrollment(existing.StorageIdentity, existing.Request.RequestID, "bootstrap_reenrollment"); err != nil {
+				return err
+			}
+		}
+	case !errors.Is(err, modulepki.ErrPendingNotFound):
+		return err
+	}
+	pending, err := store.PrepareEnrollment(ctx, spec)
+	if err != nil {
+		return err
+	}
+	payload["agent_id"], _ = json.Marshal(pending.AgentID)
+	payload["pki_enrollment_request_id"], _ = json.Marshal(pending.Request.RequestID)
+	payload["tunnel_csr_pem"], _ = json.Marshal(pending.Request.CSRPEM)
+	delete(payload, "pki_security_ack")
+	if replacePending {
+		// The enrollment transaction preserves a still-valid token or issues a
+		// replacement when revocation cleared it.
+		delete(payload, "agent_token")
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("register Agent control credential: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("Agent enrollment failed: %s", response.Status)
+	}
+	encoded, err := io.ReadAll(io.LimitReader(response.Body, maxAgentEnrollmentJSON+1))
+	if err != nil || len(encoded) > maxAgentEnrollmentJSON {
+		return errors.New("Agent enrollment response exceeds the allowed size or could not be read")
+	}
+	var reply struct {
+		PKI model.PKIRegistrationReply `json:"pki"`
+	}
+	if err := json.Unmarshal(encoded, &reply); err != nil {
+		return errors.New("invalid Agent enrollment response")
+	}
+	security := reply.PKI.SecuritySnapshot
+	if reply.PKI.AgentID == "" || reply.PKI.AgentToken == "" || security.PKIDomainID != domain ||
+		(pending.AgentID != "" && pending.AgentID != reply.PKI.AgentID) {
+		return errors.New("Agent enrollment response identity does not match the verified endpoint")
+	}
+	pinnedSigner := false
+	for _, root := range security.TrustRoots {
+		pinnedSigner = pinnedSigner || root.Generation == security.SignerGeneration && strings.EqualFold(root.FingerprintSHA256, cfg.AgentControlCASHA256)
+	}
+	if !pinnedSigner {
+		return errors.New("Agent enrollment snapshot was not signed by the pinned CA")
+	}
+	var material tls.Config
+	if err := store.InstallPendingClientCertificate(modulepki.ActivateRequest{
+		StorageIdentity: pending.StorageIdentity, RequestID: pending.Request.RequestID,
+		Credential: reply.PKI.TunnelCredential, Security: security,
+		Expectation: modulepki.CredentialExpectation{
+			DomainID: domain, AgentID: reply.PKI.AgentID, Kind: model.PKIIdentityKindAgent, Purpose: model.PKICertificatePurposeClient,
+		},
+	}, &material); err != nil {
+		return err
+	}
+	transportTLS.ClientCert = material.GetClientCertificate
+	if err := probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, reply.PKI.AgentToken); err != nil {
+		return fmt.Errorf("verify newly enrolled Agent control credential: %w", err)
+	}
+	_, err = output.Write(encoded)
+	return err
+}

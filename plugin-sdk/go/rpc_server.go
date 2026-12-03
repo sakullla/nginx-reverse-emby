@@ -14,6 +14,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/protoschema"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -51,8 +52,8 @@ func ServeRPCPlugin(ctx context.Context, lifecycle RPCLifecycle) error {
 	}
 	endpoint := strings.TrimSpace(os.Getenv(EnvPluginEndpoint))
 	network, address, ok := strings.Cut(endpoint, ":")
-	if !ok || network != "unix" || !filepath.IsAbs(address) {
-		return errors.New("NRE_PLUGIN_ENDPOINT must use an absolute unix socket")
+	if !ok || (network != "unix" && network != "tcp") || (network == "unix" && !filepath.IsAbs(address)) {
+		return errors.New("NRE_PLUGIN_ENDPOINT must use an absolute unix socket or loopback tcp")
 	}
 	cookiePath := strings.TrimSpace(os.Getenv(EnvPluginCookieFile))
 	if cookiePath == "" || !filepath.IsAbs(cookiePath) {
@@ -65,28 +66,36 @@ func ServeRPCPlugin(ctx context.Context, lifecycle RPCLifecycle) error {
 	if len(cookie) == 0 || len(cookie) > 4096 || strings.TrimSpace(string(cookie)) == "" {
 		return errors.New("RPC plugin cookie is invalid")
 	}
-	if stat, statErr := os.Lstat(address); statErr == nil {
-		if stat.Mode()&os.ModeSocket == 0 {
-			return errors.New("RPC plugin endpoint exists and is not a socket")
-		}
-		if err := os.Remove(address); err != nil {
+	var listener net.Listener
+	var options []grpc.ServerOption
+	if network == "tcp" {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
 			return err
 		}
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return statErr
+		if host == "localhost" {
+			host = "127.0.0.1"
+		}
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return errors.New("RPC plugin tcp endpoint must be loopback")
+		}
+		config, err := rpcServerTLSConfig()
+		if err != nil {
+			return err
+		}
+		listener, err = net.Listen("tcp", net.JoinHostPort(host, port))
+		if err != nil {
+			return err
+		}
+		options = append(options, grpc.Creds(credentials.NewTLS(config)))
+	} else {
+		listener, err = listenRPCUnix(address)
 	}
-	listener, err := net.Listen("unix", address)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = listener.Close()
-		_ = os.Remove(address)
-	}()
-	if err := os.Chmod(address, 0o600); err != nil {
-		return err
-	}
-	server := grpc.NewServer()
+	defer listener.Close()
+	server := grpc.NewServer(options...)
 	server.RegisterService(rpcLifecycleServiceDesc(string(cookie), lifecycle), lifecycle)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
@@ -106,6 +115,28 @@ func ServeRPCPlugin(ctx context.Context, lifecycle RPCLifecycle) error {
 		}
 		return err
 	}
+}
+
+func listenRPCUnix(address string) (net.Listener, error) {
+	if stat, err := os.Lstat(address); err == nil {
+		if stat.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("RPC plugin endpoint exists and is not a socket")
+		}
+		if err := os.Remove(address); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", address)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(address, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }
 
 func rpcLifecycleServiceDesc(cookie string, lifecycle RPCLifecycle) *grpc.ServiceDesc {

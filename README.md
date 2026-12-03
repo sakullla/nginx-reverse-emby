@@ -222,6 +222,15 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 Agent 会主动连接面板拉取配置，因此即使节点在内网或 NAT 后面也能工作。Windows 安装方式见 [Agent 指南](https://sakullla.github.io/nginx-reverse-emby/guides/agents)。
 
+### 远程 Agent 专用 TLS 入口
+
+1. Master 保持 `NRE_CONTROL_TRANSPORT_MODE=compat`，设置 `NRE_AGENT_CONTROL_LISTEN=0.0.0.0:8444` 和 `NRE_AGENT_CONTROL_HOSTNAME=agent-control.example.com`，然后重启。主机名可填写 DNS 名称或 IP，必须与 Agent 的 HTTPS 地址匹配。外部负载均衡器使用 TCP 四层透传，由 Master 校验客户端证书。
+2. 通过已受信任的管理通道访问 `GET /panel-api/pki/agent-control`，记录 `ca_sha256`。把专用地址与此指纹写入已升级 Agent 的 `agent.env`，分别使用 `NRE_AGENT_CONTROL_URL=https://agent-control.example.com:8444` 和 `NRE_AGENT_CONTROL_CA_SHA256`，然后重启 Agent。正式请求使用已持久化的签名安全快照验证服务端。新节点安装时给现有加入命令加上 `--control-url` 和 `--control-ca-sha256`，并使用一次性注册令牌。凭据丢失时使用绑定 Agent 的重入网令牌和 `--force-pki-reenroll`。引导会先校验服务端，再提交 CSR 和注册授权，验证新证书能建立正常连接后才交给 Agent 激活。
+3. 按内部 PKI 流程完成 ML-DSA-65 CA 和身份轮换。检查管理接口上的 CA 代际，以及每个远程节点近期记录的 TLS 版本、协商组、证书签名和 `strict_ready`。未观测到握手的节点会显示为未就绪。响应中的记录在 Master 重启后由节点重连刷新。
+4. 明确切换时在 Master 和远程 Agent 配置 `NRE_CONTROL_TRANSPORT_MODE=strict`，新节点加入时传 `--control-transport-mode strict` 并使用当前 ML-DSA-65 CA 指纹。重启关闭旧会话，远程控制协议要求 TLS 1.3、混合 ML-KEM 和 ML-DSA-65 双向认证。面板入口会拒绝两种旧 Agent API 前缀的远程业务请求。内嵌 Agent 通过进程内接口运行。
+
+首次以严格模式启动后，数据目录中的 `.strict-control-transport` 标记会阻止后续配置回退。保留该标记和 Agent 的 PKI 状态，切换后身份或握手失败时使用专用地址排查，必要时用绑定令牌恢复。
+
 ## 安全须知
 
 * **令牌要足够长且随机**：`API_TOKEN` 与 `MASTER_REGISTER_TOKEN` 用 32 位以上随机字符串，两者不能相同。

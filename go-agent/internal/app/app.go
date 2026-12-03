@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
@@ -27,6 +28,7 @@ import (
 	pluginprocess "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/process"
 	pluginrpc "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/rpc"
 	pluginwasm "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/wasm"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"log"
 	"os"
 	"path/filepath"
@@ -425,6 +427,12 @@ func newCapabilityModuleRegistry(cfg Config) (*agentmodule.Registry, error) {
 
 func New(cfg Config) (*App, error) {
 	cfg = normalizeConstructorConfig(cfg)
+	if err := cfg.ValidateAgentControl(); err != nil {
+		return nil, err
+	}
+	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+		return nil, err
+	}
 
 	resetRelayTimeouts := modulerelay.ConfigureTimeouts(modulerelay.TimeoutConfig{
 		DialTimeout:      cfg.RelayTimeouts.DialTimeout,
@@ -456,9 +464,15 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("open tunnel PKI store: %w", err)
 	}
 	pkiHeartbeatHandler := newRemotePKIHeartbeatHandler(pkiStore, cfg.AgentID)
+	masterURL := cfg.MasterURL
+	var controlTLS *tls.Config
+	if cfg.AgentControlURL != "" {
+		masterURL = cfg.AgentControlURL
+		controlTLS = agentControlTLS(cfg, pkiStore).Config()
+	}
 	capabilities := core.CapabilityNames(appCapabilitySource{cfg: cfg, registry: modules.registry})
 	client := control.NewSyncClient(control.SyncClientConfig{
-		MasterURL:      cfg.MasterURL,
+		MasterURL:      masterURL,
 		AgentToken:     cfg.AgentToken,
 		AgentID:        cfg.AgentID,
 		AgentName:      cfg.AgentName,
@@ -473,12 +487,13 @@ func New(cfg Config) (*App, error) {
 			SHA256:   cfg.RuntimePackageSHA256,
 		},
 		HTTPTransport:       cfg.HTTPTransport,
+		AgentTLS:            controlTLS,
 		DDNSReporter:        modules.ddns,
 		PKIHeartbeatHandler: pkiHeartbeatHandler,
 	}, nil)
 	taskHandler := newRemoteAgentTaskHandler(modules.diagnostics, pkiHeartbeatHandler)
 	taskClient := control.NewTaskClient(control.TaskClientConfig{
-		MasterURL:     cfg.MasterURL,
+		MasterURL:     masterURL,
 		AgentToken:    cfg.AgentToken,
 		AgentID:       cfg.AgentID,
 		AgentName:     cfg.AgentName,
@@ -486,8 +501,24 @@ func New(cfg Config) (*App, error) {
 		Capabilities:  capabilities,
 		ReconnectWait: time.Second,
 		HTTPTransport: cfg.HTTPTransport,
+		AgentTLS:      controlTLS,
 		Handler:       taskHandler,
 	})
+	if controlTLS != nil {
+		pkiHeartbeatHandler.checkControlCredential = func(ctx context.Context, request modulepki.ActivateRequest) error {
+			transportTLS := agentControlTLS(cfg, pkiStore)
+			var material tls.Config
+			if err := pkiStore.InstallPendingClientCertificate(request, &material); err != nil {
+				return err
+			}
+			transportTLS.ClientCert = material.GetClientCertificate
+			return probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, cfg.AgentToken)
+		}
+		pkiHeartbeatHandler.reconnectControl = func() {
+			client.RefreshConnections()
+			taskClient.Reconnect()
+		}
+	}
 	app := newAppWithAllDeps(
 		cfg,
 		st,
@@ -506,7 +537,7 @@ func New(cfg Config) (*App, error) {
 	app.setConfiguredModules(modules)
 	app.pkiStore = pkiStore
 	app.remotePKIHeartbeat = pkiHeartbeatHandler
-	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore}
+	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore, mode: cfg.ControlTransportMode}
 	channelManager, channelErr := modulechannel.NewManager(modulechannel.Config{
 		AgentID:           cfg.AgentID,
 		Credentials:       app.relayTunnelCredentials,
@@ -591,7 +622,7 @@ func newAppWithAllDeps(
 	}
 	rpcProcesses := pluginprocess.NewSupervisor(nil, nil, nil)
 	rpcProcesses.SetRuntimeLogSink(core.NewPluginRuntimeLogSink(st))
-	rpcHost, _ := pluginrpc.NewHost(pluginprocess.Installer{RuntimeRoot: rpcProcessRuntimeRoot(cfg.DataDir, os.Getpid())}, rpcProcesses, nil)
+	rpcHost, _ := pluginrpc.NewHost(pluginprocess.Installer{RuntimeRoot: rpcProcessRuntimeRoot(cfg.DataDir, os.Getpid())}, rpcProcesses, nil, cfg.ControlTransportMode)
 	if err := rpcHost.SetRevocationPath(filepath.Join(cfg.DataDir, "plugin-resources", "revoked-generations.json")); err != nil {
 		_ = rpcHost.Close(context.Background())
 	}

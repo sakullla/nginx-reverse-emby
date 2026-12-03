@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	certs "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/certs"
 	managed "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/network"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	sdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
@@ -89,6 +91,64 @@ func TestPublicCertificateTLSUsesOnlyTheRequestedCertificate(t *testing.T) {
 	again := host.dispatchHostRuntime(ctx, publicCertificateCandidate(owner), owner, attempt, publicCertificateCall(parent, 2))
 	if again.Error == nil || again.Error.Message != "managed stream is reserved" {
 		t.Fatalf("second terminate = %+v", again.Error)
+	}
+}
+
+func TestIntegrationHostManagedPublicTLSNegotiation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires a loopback TLS listener")
+	}
+	const name = "public-bridge.example.test"
+	manager := newPublicCertificateManager(t)
+	leaf, cert, key := publicCertificatePEM(t, name)
+	applyPublicCertificates(t, manager, []model.ManagedCertificateBundle{{ID: 1, Domain: name, CertPEM: cert, KeyPEM: key}},
+		[]model.ManagedCertificatePolicy{{ID: 1, Domain: name, Enabled: true, Usage: "https", CertificateType: "uploaded", Scope: "domain"}})
+	host := &Host{}
+	certs.NewModule(manager).BindPublicCertificateTLS(host.SetPublicCertificateTLS)
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	for _, hybrid := range []bool{true, false} {
+		t.Run(fmt.Sprintf("hybrid=%t", hybrid), func(t *testing.T) {
+			owner := newPublicCertificateOwner(t)
+			attempt := &hostAttempt{}
+			parent, raw := acceptPublicCertificateTCP(t, owner)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make(chan sdk.HostRuntimeResponse, 1)
+			go func() {
+				done <- host.dispatchHostRuntime(ctx, publicCertificateCandidate(owner), owner, attempt, publicCertificateCall(parent, 1))
+			}()
+			config := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: name, RootCAs: roots}
+			if !hybrid {
+				config.CurvePreferences = []tls.CurveID{tls.X25519}
+			}
+			client := tls.Client(raw, config)
+			defer client.Close()
+			if err := client.HandshakeContext(ctx); err != nil {
+				t.Fatal(err)
+			}
+			state := client.ConnectionState()
+			if state.Version != tls.VersionTLS13 || pkicrypto.IsHybridGroup(state.CurveID) != hybrid ||
+				(!hybrid && state.CurveID != tls.X25519) || len(state.VerifiedChains) != 1 || !state.PeerCertificates[0].Equal(leaf) {
+				t.Fatalf("unexpected public TLS state: version=%x group=%s chains=%d", state.Version, state.CurveID, len(state.VerifiedChains))
+			}
+			t.Logf("TLS version %x, group %s, certificate signature %s", state.Version, state.CurveID, state.PeerCertificates[0].SignatureAlgorithm)
+			response := <-done
+			if response.Error != nil {
+				t.Fatal(response.Error.Message)
+			}
+			var stream sdk.PublicCertificateTLSResponse
+			if err := json.Unmarshal(response.Payload, &stream); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Write([]byte("public request")); err != nil {
+				t.Fatal(err)
+			}
+			read := dispatchManaged(t, ctx, host, owner, attempt, managedRequest(sdk.ManagedNetworkRead, stream.Handle, nil))
+			if read.Error != nil || string(mustManagedData(t, read)) != "public request" {
+				t.Fatalf("TLS bridge did not deliver authenticated application data: %+v", read.Error)
+			}
+		})
 	}
 }
 

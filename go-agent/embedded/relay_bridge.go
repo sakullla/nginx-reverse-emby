@@ -14,6 +14,7 @@ import (
 
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type RelayHop struct {
@@ -32,16 +33,16 @@ type RelayTLSMaterialProvider interface {
 // provider keeps legacy relay modes compatible while making pki_mtls usable
 // without relying on process-global initialization order.
 func WithRelayTunnelCredentials(provider RelayTLSMaterialProvider, credentials *CredentialStore) RelayTLSMaterialProvider {
-	var tunnel relay.TunnelCredentialProvider
+	var tunnel embeddedRelayTunnelCredentialProvider
 	if credentials != nil && credentials.delegate != nil {
-		tunnel = embeddedRelayTunnelCredentialProvider{store: credentials.delegate}
+		tunnel = embeddedRelayTunnelCredentialProvider{store: credentials.delegate, mode: credentials.mode}
 	}
 	return relayCompositeTLSMaterialProvider{legacy: provider, tunnel: tunnel}
 }
 
 type relayCompositeTLSMaterialProvider struct {
 	legacy RelayTLSMaterialProvider
-	tunnel relay.TunnelCredentialProvider
+	tunnel embeddedRelayTunnelCredentialProvider
 }
 
 func (p relayCompositeTLSMaterialProvider) ServerCertificate(ctx context.Context, certificateID int) (*tls.Certificate, error) {
@@ -59,24 +60,28 @@ func (p relayCompositeTLSMaterialProvider) TrustedCAPool(ctx context.Context, ce
 }
 
 func (p relayCompositeTLSMaterialProvider) InstallTunnelCertificate(ctx context.Context, storageIdentity string, config *tls.Config) (relay.TunnelCredentialMetadata, error) {
-	if p.tunnel == nil {
+	if p.tunnel.store == nil {
 		return relay.TunnelCredentialMetadata{}, errors.New("embedded tunnel credential store is unavailable")
 	}
 	return p.tunnel.InstallTunnelCertificate(ctx, storageIdentity, config)
 }
 
 func (p relayCompositeTLSMaterialProvider) LoadTunnelCredential(ctx context.Context, storageIdentity string) (relay.TunnelCredentialMetadata, error) {
-	if p.tunnel == nil {
+	if p.tunnel.store == nil {
 		return relay.TunnelCredentialMetadata{}, errors.New("embedded tunnel credential store is unavailable")
 	}
 	return p.tunnel.LoadTunnelCredential(ctx, storageIdentity)
 }
 
 func (p relayCompositeTLSMaterialProvider) LoadTunnelSecurity(ctx context.Context) (relay.TunnelSecurityState, error) {
-	if p.tunnel == nil {
+	if p.tunnel.store == nil {
 		return relay.TunnelSecurityState{}, errors.New("embedded tunnel credential store is unavailable")
 	}
 	return p.tunnel.LoadTunnelSecurity(ctx)
+}
+
+func (p relayCompositeTLSMaterialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	return p.tunnel.TunnelTransportMode()
 }
 
 type relayTunnelCredentialStore interface {
@@ -87,6 +92,11 @@ type relayTunnelCredentialStore interface {
 
 type embeddedRelayTunnelCredentialProvider struct {
 	store relayTunnelCredentialStore
+	mode  pkicrypto.TransportMode
+}
+
+func (p embeddedRelayTunnelCredentialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	return p.mode
 }
 
 func (p embeddedRelayTunnelCredentialProvider) InstallTunnelCertificate(ctx context.Context, storageIdentity string, config *tls.Config) (relay.TunnelCredentialMetadata, error) {
@@ -128,7 +138,7 @@ func (p embeddedRelayTunnelCredentialProvider) LoadTunnelSecurity(ctx context.Co
 	if err != nil {
 		return relay.TunnelSecurityState{}, err
 	}
-	return relay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot}, nil
+	return relay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.mode}, nil
 }
 
 func embeddedRelayTunnelCredentialMetadata(metadata modulepki.CredentialMetadata) (relay.TunnelCredentialMetadata, error) {

@@ -20,6 +20,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/dockerproxy"
 	managed "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/network"
 	pluginprocess "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/process"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
@@ -182,6 +183,7 @@ type Host struct {
 	installer               pluginprocess.Installer
 	install                 func(context.Context, string, pluginprocess.Artifact) (string, error)
 	supervisor              *pluginprocess.Supervisor
+	transportMode           pkicrypto.TransportMode
 	dial                    DialFunc
 	provision               func(string, DialConfig) (attemptSecurity, error)
 	redeemer                SecretRedeemer
@@ -205,9 +207,20 @@ type PreparedHostGeneration struct {
 	done      bool
 }
 
-func NewHost(installer pluginprocess.Installer, supervisor *pluginprocess.Supervisor, dial DialFunc) (*Host, error) {
+func NewHost(installer pluginprocess.Installer, supervisor *pluginprocess.Supervisor, dial DialFunc, transportModes ...pkicrypto.TransportMode) (*Host, error) {
 	if strings.TrimSpace(installer.RuntimeRoot) == "" || supervisor == nil {
 		return nil, errors.New("RPC plugin installer and supervisor are required")
+	}
+	var mode pkicrypto.TransportMode
+	if len(transportModes) > 1 {
+		return nil, errors.New("RPC plugin host accepts one TLS transport mode")
+	}
+	if len(transportModes) == 1 {
+		var err error
+		mode, err = pkicrypto.ParseTransportMode(string(transportModes[0]))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if dial == nil {
 		dial = func(ctx context.Context, cfg DialConfig) (LifecycleClient, io.Closer, error) {
@@ -219,7 +232,7 @@ func NewHost(installer pluginprocess.Installer, supervisor *pluginprocess.Superv
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{ctx: ctx, cancel: cancel, installer: installer, install: installer.InstallContext, supervisor: supervisor, dial: dial, active: map[string]*HostedInstance{}, pending: map[*HostedInstance]struct{}{}, managed: managed.NewManager(), instances: map[*HostedInstance]struct{}{}, revoked: map[string]model.PluginGenerationRevokeRequest{}}, nil
+	return &Host{ctx: ctx, cancel: cancel, installer: installer, install: installer.InstallContext, supervisor: supervisor, dial: dial, transportMode: mode, active: map[string]*HostedInstance{}, pending: map[*HostedInstance]struct{}{}, managed: managed.NewManager(), instances: map[*HostedInstance]struct{}{}, revoked: map[string]model.PluginGenerationRevokeRequest{}}, nil
 }
 
 func (h *Host) SetSecretRedeemer(redeemer SecretRedeemer) {
@@ -690,7 +703,7 @@ func (h *Host) startAttemptMode(ctx context.Context, candidate HostCandidate, la
 		if len(candidate.Process.Security.DirectoryBindings) > 0 || dockerProxy {
 			identity = candidate.InstanceID
 		}
-		security, err = provisionAttemptSecurityForIdentity(filepath.Dir(candidate.Process.Executable), candidate.Dial, identity)
+		security, err = provisionAttemptSecurityForIdentityWithOps(filepath.Dir(candidate.Process.Executable), candidate.Dial, identity, attemptSecurityOps{transportMode: h.transportMode})
 	}
 	var attempt *hostAttempt
 	if security.cleanup != nil {

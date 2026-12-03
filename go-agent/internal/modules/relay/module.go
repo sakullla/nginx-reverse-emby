@@ -13,6 +13,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/generation"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const ProviderRuntime module.ProviderRef = "relay.runtime"
@@ -351,6 +352,9 @@ func validateRelayListenerTLSMaterial(ctx context.Context, provider TLSMaterialP
 		_, err := serverTunnelTLSConfig(ctx, provider, listener)
 		return err
 	}
+	if err := validateLegacyRelayTLSPolicy(provider); err != nil {
+		return err
+	}
 	if listener.CertificateID == nil {
 		return errors.New("certificate_id is required")
 	}
@@ -412,6 +416,9 @@ func (m *Module) ReconcileTunnelSecurity(ctx context.Context) error {
 	}
 	if !hadPrevious {
 		return nil
+	}
+	if tunnelTransportPolicyChanged(previous, next) {
+		return errors.Join(m.refreshTunnelSessions(), m.FenceTunnelListeners(ctx, nil, "tunnel TLS transport policy changed"))
 	}
 	switch tunnelSecurityFenceMode(previous, next) {
 	case tunnelFenceListeners:
@@ -498,7 +505,8 @@ func (m *Module) refreshTunnelSessions() error {
 // runtimes rotate their private downstream pools even when their own ingress
 // is legacy, while HTTP/L4 callers use the process-global pools; both sides
 // must be fenced to prevent stale-generation reuse. An empty listenerIDs slice
-// means every tracked pki_mtls runtime.
+// means every tracked pki_mtls runtime, including legacy runtimes when the
+// configured transport mode requires strict TLS.
 func (m *Module) FenceTunnelListeners(_ context.Context, listenerIDs []int, _ string) error {
 	if m == nil {
 		return nil
@@ -507,6 +515,7 @@ func (m *Module) FenceTunnelListeners(_ context.Context, listenerIDs []int, _ st
 	for _, listenerID := range listenerIDs {
 		selected[listenerID] = struct{}{}
 	}
+	fenceAll := len(selected) == 0 && configuredTunnelMode(m.tunnelCredentialProvider()) == pkicrypto.TransportStrict
 	m.mu.Lock()
 	tracked := make([]*Server, 0, len(m.runtimes))
 	for runtime := range m.runtimes {
@@ -521,7 +530,7 @@ func (m *Module) FenceTunnelListeners(_ context.Context, listenerIDs []int, _ st
 	}
 	runtimes := make([]*Server, 0, len(tracked))
 	for _, runtime := range tracked {
-		if runtime != nil && runtime.hasTunnelListeners(selected) {
+		if runtime != nil && (fenceAll || runtime.hasTunnelListeners(selected)) {
 			runtimes = append(runtimes, runtime)
 		}
 	}

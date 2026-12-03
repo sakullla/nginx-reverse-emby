@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type Listener = model.RelayListener
@@ -60,8 +61,9 @@ type TunnelCredentialMetadata struct {
 }
 
 type TunnelSecurityState struct {
-	Hash     string
-	Snapshot model.PKISecuritySnapshot
+	Hash          string
+	Snapshot      model.PKISecuritySnapshot
+	TransportMode pkicrypto.TransportMode
 }
 
 // TunnelCredentialProvider is deliberately separate from TLSMaterialProvider:

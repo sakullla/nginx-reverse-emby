@@ -113,7 +113,8 @@ func NewRuntime(cfg config.Config, store Store) (*Runtime, error) {
 func embeddedConfig(cfg config.Config) goagentembedded.Config {
 	return goagentembedded.Config{
 		AgentID: cfg.LocalAgentID, AgentName: cfg.LocalAgentName, DataDir: cfg.DataDir,
-		HeartbeatInterval: cfg.HeartbeatInterval, DDNSIPProbeInterval: cfg.LocalAgentDDNSIPProbeInterval,
+		ControlTransportMode: cfg.ControlTransportMode,
+		HeartbeatInterval:    cfg.HeartbeatInterval, DDNSIPProbeInterval: cfg.LocalAgentDDNSIPProbeInterval,
 		HTTP3Enabled: cfg.LocalAgentHTTP3Enabled, TrafficStatsEnabled: cfg.LocalAgentTrafficStatsEnabled,
 		TrafficStatsExplicit: cfg.LocalAgentTrafficStatsExplicit, CapabilityAudit: cfg.LocalAgentPluginCapabilityAudit,
 		HTTPTransport: goagentembedded.HTTPTransportConfig{

@@ -9,7 +9,33 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
+
+func configuredTunnelMode(provider any) pkicrypto.TransportMode {
+	if configured, ok := provider.(interface {
+		TunnelTransportMode() pkicrypto.TransportMode
+	}); ok {
+		return configured.TunnelTransportMode()
+	}
+	return ""
+}
+
+func validateLegacyRelayTLSPolicy(provider TLSMaterialProvider) error {
+	mode := configuredTunnelMode(provider)
+	if mode == "" {
+		mode = configuredTunnelMode(processTunnelCredentialProvider())
+	}
+	mode, err := pkicrypto.ParseTransportMode(string(mode))
+	if err != nil {
+		return err
+	}
+	if mode == pkicrypto.TransportStrict {
+		return fmt.Errorf("strict Relay TLS requires %s mutual authentication", TLSModePKIMTLS)
+	}
+	return nil
+}
 
 func serverTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener Listener) (*tls.Config, error) {
 	mode, err := normalizeTLSMode(listener.TLSMode)
@@ -18,6 +44,9 @@ func serverTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener
 	}
 	if mode == tlsModePKIMTLS {
 		return serverTunnelTLSConfig(ctx, provider, listener)
+	}
+	if err := validateLegacyRelayTLSPolicy(provider); err != nil {
+		return nil, err
 	}
 	if provider == nil {
 		return nil, fmt.Errorf("tls material provider is required")
@@ -38,6 +67,9 @@ func serverTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener
 		Certificates:                []tls.Certificate{*cert},
 		MinVersion:                  tls.VersionTLS12,
 		DynamicRecordSizingDisabled: true,
+		VerifyConnection: func(tls.ConnectionState) error {
+			return validateLegacyRelayTLSPolicy(provider)
+		},
 	}, nil
 }
 
@@ -52,6 +84,9 @@ func clientTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener
 	}
 	if mode == tlsModePKIMTLS {
 		return clientTunnelTLSConfig(ctx, provider, listener, address, serverNameOverride)
+	}
+	if err := validateLegacyRelayTLSPolicy(provider); err != nil {
+		return nil, err
 	}
 
 	rootCAs, err := provider.TrustedCAPool(ctx, listener.TrustedCACertificateIDs)
@@ -72,6 +107,9 @@ func clientTLSConfig(ctx context.Context, provider TLSMaterialProvider, listener
 		ServerName:                  serverName,
 		DynamicRecordSizingDisabled: true,
 		VerifyConnection: func(state tls.ConnectionState) error {
+			if err := validateLegacyRelayTLSPolicy(provider); err != nil {
+				return err
+			}
 			peerCertificates := state.PeerCertificates
 			pinErr := verifyPinSet(listener, peerCertificates)
 			caErr := verifyCertificateAuthority(listener, rootCAs, serverName, peerCertificates)

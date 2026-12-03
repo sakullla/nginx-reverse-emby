@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 // Manager owns the reverse channel sessions of one agent. Sessions are applied
@@ -244,7 +245,7 @@ type entryRuntime struct {
 }
 
 func startEntryRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*entryRuntime, error) {
-	tlsConfig, err := relay.AgentTunnelServerTLSConfig(ctx, cfg.Credentials, spec.ExitAgentID)
+	_, err := relay.AgentTunnelServerTLSConfig(ctx, cfg.Credentials, spec.ExitAgentID)
 	if err != nil {
 		return nil, fmt.Errorf("channel entry tunnel tls: %w", err)
 	}
@@ -285,7 +286,7 @@ func startEntryRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*entr
 	runtime.wg.Add(1)
 	go func() {
 		defer runtime.wg.Done()
-		runtime.acceptIngress(runtimeCtx, tlsConfig)
+		runtime.acceptIngress(runtimeCtx)
 	}()
 	if runtime.bridge != nil {
 		runtime.wg.Add(1)
@@ -350,7 +351,7 @@ func (r *entryRuntime) status() SessionStatus {
 	return status
 }
 
-func (r *entryRuntime) acceptIngress(ctx context.Context, tlsConfig *tls.Config) {
+func (r *entryRuntime) acceptIngress(ctx context.Context) {
 	for {
 		conn, err := r.ingress.Accept()
 		if err != nil {
@@ -362,18 +363,26 @@ func (r *entryRuntime) acceptIngress(ctx context.Context, tlsConfig *tls.Config)
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			r.serveIngressConn(ctx, tlsConfig, conn)
+			r.serveIngressConn(ctx, conn)
 		}()
 	}
 }
 
-func (r *entryRuntime) serveIngressConn(ctx context.Context, tlsConfig *tls.Config, conn net.Conn) {
-	tlsConn := tls.Server(conn, tlsConfig)
+func (r *entryRuntime) serveIngressConn(ctx context.Context, conn net.Conn) {
 	handshakeCtx, cancel := context.WithTimeout(ctx, r.cfg.ConnectTimeout)
-	err := tlsConn.HandshakeContext(handshakeCtx)
+	tlsConfig, err := relay.AgentTunnelServerTLSConfig(handshakeCtx, r.cfg.Credentials, r.spec.ExitAgentID)
+	if err != nil {
+		cancel()
+		_ = conn.Close()
+		r.setError("channel entry tunnel TLS: " + err.Error())
+		return
+	}
+	tlsConn := tls.Server(conn, tlsConfig)
+	err = tlsConn.HandshakeContext(handshakeCtx)
 	cancel()
 	if err != nil {
 		_ = tlsConn.Close()
+		r.setError("channel entry handshake: " + err.Error())
 		return
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
@@ -386,19 +395,37 @@ func (r *entryRuntime) serveIngressConn(ctx context.Context, tlsConfig *tls.Conf
 	if previous != nil {
 		_ = previous.Close()
 	}
-	select {
-	case <-muxConn.Done():
-	case <-ctx.Done():
-	}
+	securityErr := watchTunnelSecurity(ctx, muxConn, tlsConfig, tlsConn.ConnectionState())
 	r.mu.Lock()
 	if r.active == muxConn {
 		r.active = nil
-		if err := muxConn.Err(); err != nil && !errors.Is(err, errMuxClosed) && ctx.Err() == nil {
+		if securityErr != nil {
+			r.lastError = "channel security changed: " + securityErr.Error()
+		} else if err := muxConn.Err(); err != nil && !errors.Is(err, errMuxClosed) && ctx.Err() == nil {
 			r.lastError = "channel closed: " + err.Error()
 		}
 	}
 	r.mu.Unlock()
 	_ = muxConn.Close()
+}
+
+func watchTunnelSecurity(ctx context.Context, session *mux, config *tls.Config, state tls.ConnectionState) error {
+	// TLS has no reauthentication for a live mux. Recheck the authenticated
+	// peer against current revocations, trust deadlines and transport policy.
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-session.Done():
+			return nil
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := config.VerifyConnection(state); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func (r *entryRuntime) setError(message string) {
@@ -743,19 +770,24 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 	defer muxConn.Close()
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
+	securityError := make(chan error, 1)
 	go func() {
-		select {
-		case <-muxConn.Done():
-			cancelServe()
-		case <-serveCtx.Done():
-			_ = muxConn.Close()
+		if err := watchTunnelSecurity(serveCtx, muxConn, tlsConfig, tlsConn.ConnectionState()); err != nil {
+			securityError <- err
 		}
+		cancelServe()
+		_ = muxConn.Close()
 	}()
 	for {
 		stream, acceptErr := muxConn.AcceptStream()
 		if acceptErr != nil {
 			if ctx.Err() != nil {
 				return time.Since(establishedAt), nil
+			}
+			select {
+			case err := <-securityError:
+				return time.Since(establishedAt), fmt.Errorf("channel security changed: %w", err)
+			default:
 			}
 			return time.Since(establishedAt), fmt.Errorf("channel mux accept: %w", muxConn.Err())
 		}
@@ -881,4 +913,13 @@ func (p tunnelOnlyMaterialProvider) LoadTunnelCredential(ctx context.Context, st
 
 func (p tunnelOnlyMaterialProvider) LoadTunnelSecurity(ctx context.Context) (relay.TunnelSecurityState, error) {
 	return p.tunnel.LoadTunnelSecurity(ctx)
+}
+
+func (p tunnelOnlyMaterialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	if provider, ok := p.tunnel.(interface {
+		TunnelTransportMode() pkicrypto.TransportMode
+	}); ok {
+		return provider.TunnelTransportMode()
+	}
+	return ""
 }

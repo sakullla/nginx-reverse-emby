@@ -13,6 +13,7 @@ import (
 	_ "time/tzdata"
 
 	goagentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const (
@@ -36,6 +37,9 @@ const (
 
 type Config struct {
 	ListenAddr                        string
+	AgentControlListen                string
+	AgentControlHostname              string
+	ControlTransportMode              pkicrypto.TransportMode
 	DataDir                           string
 	PKIMasterKeyFile                  string
 	PanelToken                        string
@@ -218,6 +222,16 @@ func LoadFromEnv() (Config, error) {
 	}
 	if val := strings.TrimSpace(os.Getenv("NRE_PKI_MASTER_KEY_FILE")); val != "" {
 		cfg.PKIMasterKeyFile = val
+	}
+	mode, err := pkicrypto.ParseTransportMode(strings.TrimSpace(os.Getenv("NRE_CONTROL_TRANSPORT_MODE")))
+	if err != nil {
+		return Config{}, fmt.Errorf("NRE_CONTROL_TRANSPORT_MODE: %w", err)
+	}
+	cfg.ControlTransportMode = mode
+	cfg.AgentControlListen = strings.TrimSpace(os.Getenv("NRE_AGENT_CONTROL_LISTEN"))
+	cfg.AgentControlHostname = strings.TrimSpace(os.Getenv("NRE_AGENT_CONTROL_HOSTNAME"))
+	if err := cfg.ValidateAgentControl(); err != nil {
+		return Config{}, err
 	}
 	if val := strings.TrimSpace(os.Getenv("NRE_DATABASE_DRIVER")); val != "" {
 		driver := strings.ToLower(val)

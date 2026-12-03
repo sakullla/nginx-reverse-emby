@@ -3,6 +3,7 @@ package channel
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 func testManagerConfig(agentID string, credentials relay.TunnelCredentialProvider) Config {
@@ -186,6 +188,67 @@ func TestChannelTCPEndToEndDirect(t *testing.T) {
 	}
 	waitForStatus(t, rig.entry, "session-1", StateOnline)
 	assertBridgeEcho(t, rig.bridge, "hello reverse channel")
+}
+
+func TestIntegrationChannelStrictSwitchClosesActiveMux(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires live TLS and bridged TCP sessions")
+	}
+	rig := newChannelTestRig(t, newTestCAWithProfile(t, "strict-channel.test", pkicrypto.MLDSA65), ProtocolTCP, startTCPEcho(t))
+	if status := rig.ensureExit(t); status.State != StateOnline {
+		t.Fatalf("compatibility channel status = %+v", status)
+	}
+	waitForStatus(t, rig.entry, "session-1", StateOnline)
+	old, err := net.DialTimeout("tcp", rig.bridge, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	_ = old.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err := old.Write([]byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 3)
+	if _, err := io.ReadFull(old, buf); err != nil || string(buf) != "old" {
+		t.Fatalf("compatibility channel returned %q: %v", buf, err)
+	}
+	for _, manager := range []*Manager{rig.entry, rig.exit} {
+		provider := manager.cfg.Credentials.(*testTunnelPKI)
+		provider.mu.Lock()
+		provider.security.TransportMode = pkicrypto.TransportStrict
+		provider.mu.Unlock()
+	}
+	if _, err := old.Read(buf); err == nil {
+		t.Fatal("compatibility stream survived transport policy change")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("policy change did not close compatibility stream")
+	}
+	waitForStatus(t, rig.entry, "session-1", StateOnline)
+	assertBridgeEcho(t, rig.bridge, "strict channel reconnected")
+	rig.entry.mu.Lock()
+	entry := rig.entry.sessions["session-1"].runtime.(*entryRuntime)
+	rig.entry.mu.Unlock()
+	active := entry.currentMux()
+	if active == nil {
+		t.Fatal("strict connection disappeared before TLS state inspection")
+	}
+	state := active.conn.(*tls.Conn).ConnectionState()
+	if err := pkicrypto.ValidateStrictNegotiation(state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.PeerCertificates) != 2 || state.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA65 || state.PeerCertificates[1].SignatureAlgorithm != x509.MLDSA65 {
+		t.Fatal("strict Channel did not present an ML-DSA-65 chain")
+	}
+	t.Logf("Channel reconnected with TLS version %x, group %s, signature %s", state.Version, state.CurveID, state.PeerCertificates[0].SignatureAlgorithm)
+	client, err := relay.AgentTunnelClientTLSConfig(context.Background(), rig.exit.cfg.Credentials, "entry-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.CurvePreferences = []tls.CurveID{tls.X25519}
+	if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", rig.ingress, client); err == nil {
+		_ = conn.Close()
+		t.Fatal("strict Channel accepted a client with only a traditional group")
+	}
 }
 
 func TestChannelUDPEndToEndDirect(t *testing.T) {

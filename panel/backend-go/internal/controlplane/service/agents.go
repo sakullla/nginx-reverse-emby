@@ -1869,6 +1869,7 @@ func (s *agentService) findAgentByToken(ctx context.Context, agentToken string) 
 	if err != nil {
 		return storage.AgentRow{}, err
 	}
+	tlsAgentID, _ := ctx.Value(remoteAgentIdentityKey{}).(string)
 	for _, row := range rows {
 		// Local snapshots contain control-plane-owned secrets and are consumed
 		// exclusively through the in-process bridge. Local rows must therefore
@@ -1878,7 +1879,7 @@ func (s *agentService) findAgentByToken(ctx context.Context, agentToken string) 
 		if row.IsLocal || row.ID == s.cfg.LocalAgentID || strings.EqualFold(strings.TrimSpace(row.Mode), "local") {
 			continue
 		}
-		if row.AgentToken == agentToken {
+		if row.AgentToken == agentToken && (tlsAgentID == "" || tlsAgentID == row.ID) {
 			return row, nil
 		}
 	}

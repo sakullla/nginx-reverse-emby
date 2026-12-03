@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -16,6 +18,7 @@ var ErrLocalAgentExitedUnexpectedly = errors.New("embedded local agent exited un
 
 type App struct {
 	server              *http.Server
+	agentControlServer  *http.Server
 	enableLocalAgent    bool
 	startLocalAgent     LocalAgentStarter
 	startPKIMaintenance LocalAgentStarter
@@ -59,6 +62,13 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
+	serverContext := func(net.Listener) context.Context { return runCtx }
+	a.server.BaseContext = serverContext
+	var agentControlErrCh <-chan error
+	if a.agentControlServer != nil {
+		a.agentControlServer.BaseContext = serverContext
+		agentControlErrCh = serveHTTP(a.agentControlServer, true)
+	}
 
 	pkiMaintenanceErrCh := make(chan error, 1)
 	if a.startPKIMaintenance != nil {
@@ -78,15 +88,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		}()
 	}
 
-	serverErrCh := make(chan error, 1)
-	go func() {
-		err := a.server.ListenAndServe()
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErrCh <- err
-			return
-		}
-		serverErrCh <- nil
-	}()
+	serverErrCh := serveHTTP(a.server, false)
 
 	localEnabled := a.enableLocalAgent && a.startLocalAgent != nil
 	localAgentErrCh := make(chan error, 1)
@@ -99,7 +101,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	select {
 	case <-ctx.Done():
 		cancelRun()
-		serverErr := a.shutdownServerAndWait(serverErrCh)
+		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
 		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
 		if serverErr != nil {
 			return serverErr
@@ -110,6 +112,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		return localErr
 	case err := <-serverErrCh:
 		cancelRun()
+		err = errors.Join(err, shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
 		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
 		if err != nil {
 			return err
@@ -124,9 +127,20 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 			return nil
 		}
 		return localErr
+	case err := <-agentControlErrCh:
+		cancelRun()
+		panelErr := shutdownServerAndWait(a.server, serverErrCh)
+		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
+		if errors.Is(localErr, context.Canceled) {
+			localErr = nil
+		}
+		if err == nil && ctx.Err() == nil {
+			err = errors.New("Agent control TLS server exited unexpectedly")
+		}
+		return errors.Join(err, panelErr, localErr)
 	case err := <-localAgentErrCh:
 		cancelRun()
-		serverErr := a.shutdownServerAndWait(serverErrCh)
+		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
 		if serverErr != nil {
 			return serverErr
 		}
@@ -138,6 +152,29 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		}
 		return err
 	}
+}
+
+func (a *App) SetAgentControlServer(addr string, handler http.Handler, config *tls.Config) {
+	a.agentControlServer = &http.Server{
+		Addr: addr, Handler: handler, TLSConfig: config, ErrorLog: a.logger,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+}
+
+func serveHTTP(server *http.Server, useTLS bool) <-chan error {
+	result := make(chan error, 1)
+	go func() {
+		start := server.ListenAndServe
+		if useTLS {
+			start = func() error { return server.ListenAndServeTLS("", "") }
+		}
+		err := start()
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		result <- err
+	}()
+	return result
 }
 
 func (a *App) SetCleanup(cleanup func() error) {
@@ -158,11 +195,14 @@ func waitLocalAgent(localAgentErrCh <-chan error, enabled bool) error {
 	return <-localAgentErrCh
 }
 
-func (a *App) shutdownServerAndWait(serverErrCh <-chan error) error {
+func shutdownServerAndWait(server *http.Server, serverErrCh <-chan error) error {
+	if server == nil {
+		return nil
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := a.server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return errors.Join(err, server.Close())
 	}
 	return <-serverErrCh
 }

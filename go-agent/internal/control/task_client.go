@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ type TaskClientConfig struct {
 	TaskStreamPingInterval    time.Duration
 	TaskStreamLivenessTimeout time.Duration
 	HTTPTransport             HTTPTransportConfig
+	AgentTLS                  *tls.Config
 	HTTPClient                *http.Client
 	Handler                   TaskHandler
 	PluginCaller              PluginCaller
@@ -66,9 +68,11 @@ func (e streamStatusError) Error() string {
 }
 
 type TaskClient struct {
-	cfg        TaskClientConfig
-	transport  *http.Transport
-	sessionSeq uint64
+	cfg           TaskClientConfig
+	transport     *http.Transport
+	sessionSeq    uint64
+	sessionMu     sync.Mutex
+	cancelSession context.CancelFunc
 }
 
 func NewTaskClient(cfg TaskClientConfig) *TaskClient {
@@ -88,7 +92,19 @@ func NewTaskClient(cfg TaskClientConfig) *TaskClient {
 	}
 	transport := newHTTPTransport(cfg.HTTPTransport)
 	cfg.HTTPClient = &http.Client{Transport: transport}
+	if cfg.AgentTLS != nil {
+		transport.TLSClientConfig = cfg.AgentTLS
+		cfg.HTTPClient.CheckRedirect = disallowControlRedirects
+	}
 	return &TaskClient{cfg: cfg, transport: transport}
+}
+
+func (c *TaskClient) Reconnect() {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.cancelSession != nil {
+		c.cancelSession()
+	}
 }
 
 func (c *TaskClient) SetPluginCaller(caller PluginCaller) {
@@ -110,7 +126,11 @@ func (c *TaskClient) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := c.runStreamSession(ctx)
+		attemptCtx, cancel := context.WithCancel(ctx)
+		c.sessionMu.Lock()
+		c.cancelSession = cancel
+		c.sessionMu.Unlock()
+		err := c.runStreamSession(attemptCtx)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("[agent] task stream session ended: %v", err)
 		}
@@ -122,9 +142,16 @@ func (c *TaskClient) Run(ctx context.Context) error {
 			// closing idle connections is racy while HTTP/2 retires the stream.
 			c.rotateTransport()
 		}
-		if err != nil && ctx.Err() == nil && isStreamUnavailable(err) {
-			err = c.runSSESession(ctx)
+		if err != nil && attemptCtx.Err() == nil && isStreamUnavailable(err) {
+			err = c.runSSESession(attemptCtx)
+			if ctx.Err() == nil && c.cfg.AgentTLS != nil {
+				c.rotateTransport()
+			}
 		}
+		cancel()
+		c.sessionMu.Lock()
+		c.cancelSession = nil
+		c.sessionMu.Unlock()
 		if err != nil && ctx.Err() == nil {
 			timer := time.NewTimer(c.cfg.ReconnectWait)
 			select {
@@ -687,6 +714,7 @@ func (c *TaskClient) rotateTransport() {
 	var nextTransport *http.Transport
 	if c.transport != nil {
 		nextTransport = newHTTPTransport(c.cfg.HTTPTransport)
+		nextTransport.TLSClientConfig = c.cfg.AgentTLS
 		c.transport = nextTransport
 	} else {
 		nextTransport = currentTransport.Clone()

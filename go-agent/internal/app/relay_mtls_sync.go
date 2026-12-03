@@ -18,6 +18,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
 	modulerelay "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type relayTunnelCredentialStore interface {
@@ -28,6 +29,11 @@ type relayTunnelCredentialStore interface {
 
 type appRelayTunnelCredentialProvider struct {
 	store relayTunnelCredentialStore
+	mode  pkicrypto.TransportMode
+}
+
+func (p appRelayTunnelCredentialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	return p.mode
 }
 
 func (p appRelayTunnelCredentialProvider) InstallTunnelCertificate(ctx context.Context, storageIdentity string, config *tls.Config) (modulerelay.TunnelCredentialMetadata, error) {
@@ -69,7 +75,7 @@ func (p appRelayTunnelCredentialProvider) LoadTunnelSecurity(ctx context.Context
 	if err != nil {
 		return modulerelay.TunnelSecurityState{}, err
 	}
-	return modulerelay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot}, nil
+	return modulerelay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.mode}, nil
 }
 
 func relayTunnelCredentialMetadata(metadata modulepki.CredentialMetadata) (modulerelay.TunnelCredentialMetadata, error) {
