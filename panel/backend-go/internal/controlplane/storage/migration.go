@@ -1230,6 +1230,7 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		return err
 	}
 	lazyOfficial := make(map[packageVariant]bool)
+	outsideFrozen := make(map[packageVariant]bool)
 	for _, acquisition := range acquisitions {
 		digest := strings.ToLower(strings.TrimSpace(acquisition.Digest))
 		if !marketplace.IsDigest(digest) {
@@ -1251,9 +1252,12 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 			return err
 		}
 		if trust.SourceID == marketplace.OfficialSourceID && acquisition.Status == "catalog" {
-			expectation, err := migrationAcquiredOfficialPackage(source.db.WithContext(ctx), acquisition, trust)
+			expectation, excludedLegacy, err := migrationAcquiredOfficialPackage(source.db.WithContext(ctx), acquisition, trust)
 			if err != nil {
 				return err
+			}
+			if excludedLegacy {
+				outsideFrozen[key] = true
 			}
 			if err := registerArchived(key, expectation); err != nil {
 				return err
@@ -1298,6 +1302,30 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 			return err
 		}
 	}
+	discardedLegacy := make(map[packageVariant]bool)
+	for key := range outsideFrozen {
+		if !lazyOfficial[key] {
+			continue
+		}
+		// The old catalog can preserve the lookup history without obliging
+		// migration to copy a download that the frozen policy cannot use.
+		// Check both databases because migration merges into the destination.
+		inUse, err := migrationLegacyCacheHasExecutionReference(ctx, source, key.digest, key.signerFingerprint)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			continue
+		}
+		inUse, err = migrationLegacyCacheHasExecutionReference(ctx, target, key.digest, key.signerFingerprint)
+		if err != nil {
+			return err
+		}
+		if !inUse {
+			discardedLegacy[key] = true
+			delete(variants, key)
+		}
+	}
 	type physicalCacheIdentity struct {
 		digest, signerFingerprint string
 	}
@@ -1319,6 +1347,9 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		identity := physicalKey(intent.Digest, intent.SignerFingerprint)
 		physicalHasIntent[identity] = true
 		key := variantKey(intent.SourceID, intent.Digest, intent.SignerFingerprint)
+		if discardedLegacy[key] {
+			continue
+		}
 		if intent.SourceID == marketplace.OfficialSourceID {
 			referenced, err := pluginVariantReferencedForMigration(ctx, source, intent.SourceID, intent.Digest, intent.SignerFingerprint)
 			if err != nil {
@@ -1369,6 +1400,9 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 	for _, intent := range intents {
 		digest := strings.ToLower(strings.TrimSpace(intent.Digest))
 		key := variantKey(intent.SourceID, digest, intent.SignerFingerprint)
+		if discardedLegacy[key] {
+			continue
+		}
 		referenced, err := pluginVariantReferencedForMigration(ctx, source, intent.SourceID, digest, intent.SignerFingerprint)
 		if err != nil {
 			return err
@@ -1573,44 +1607,129 @@ func migrationInstalledOfficialPackage(db *gorm.DB, pkg PluginPackageRow, trust 
 	return plugins.PackageExpectation{ID: pkg.PluginID, Version: pkg.Version, SHA256: pkg.Digest, SignatureKeyID: trust.KeyID}, nil
 }
 
-func migrationAcquiredOfficialPackage(db *gorm.DB, acquisition PluginPackageAcquisitionRow, trust marketplace.SignatureTrust) (plugins.PackageExpectation, error) {
+func migrationAcquiredOfficialPackage(db *gorm.DB, acquisition PluginPackageAcquisitionRow, trust marketplace.SignatureTrust) (plugins.PackageExpectation, bool, error) {
 	var snapshot MarketSnapshotRow
 	if err := db.Where("id = ? AND source_id = ?", acquisition.SnapshotID, acquisition.SourceID).First(&snapshot).Error; err != nil {
-		return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s has no retained snapshot: %w", acquisition.Digest, err)
+		return plugins.PackageExpectation{}, false, fmt.Errorf("official acquisition %s has no retained snapshot: %w", acquisition.Digest, err)
 	}
 	evidence, err := officialSnapshotEvidence(snapshot)
 	if err != nil {
-		return plugins.PackageExpectation{}, err
+		return plugins.PackageExpectation{}, false, err
 	}
 	if evidence == nil && trust.KeyID == plugins.OfficialSignatureKeyID {
-		// Let the strict frozen-history policy handle pre-evidence catalogs.
-		return plugins.PackageExpectation{}, nil
+		excluded, err := migrationLegacyCatalogOutsideFrozen(snapshot, acquisition, trust)
+		return plugins.PackageExpectation{}, excluded, err
 	}
 	if evidence == nil || evidence.PackageSigners[trust.KeyID] != trust || acquisition.SourceRevision != snapshot.SourceRevision ||
 		acquisition.RefKind != snapshot.RefKind || acquisition.RefName != snapshot.RefName || acquisition.ResolvedOID != snapshot.Commit {
-		return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s differs from its retained snapshot evidence", acquisition.Digest)
+		return plugins.PackageExpectation{}, false, fmt.Errorf("official acquisition %s differs from its retained snapshot evidence", acquisition.Digest)
 	}
 	var entries []plugins.MarketEntry
 	if err := json.Unmarshal([]byte(snapshot.EntriesJSON), &entries); err != nil {
-		return plugins.PackageExpectation{}, err
+		return plugins.PackageExpectation{}, false, err
 	}
 	for _, entry := range entries {
 		if entry.PackageSHA256 != acquisition.Digest {
 			continue
 		}
 		if !entry.Official || entry.SignatureKeyID != trust.KeyID {
-			return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s differs from its retained snapshot entry", acquisition.Digest)
+			return plugins.PackageExpectation{}, false, fmt.Errorf("official acquisition %s differs from its retained snapshot entry", acquisition.Digest)
 		}
 		publication, err := loadOfficialPackageVersion(db, entry.ID, entry.Version, entry.PackageSHA256, entry.SignatureKeyID)
 		if err != nil {
-			return plugins.PackageExpectation{}, err
+			return plugins.PackageExpectation{}, false, err
 		}
 		if publication.BlobDigest != entry.BlobSHA256 {
-			return plugins.PackageExpectation{}, errors.New("official acquisition blob differs from its immutable publication")
+			return plugins.PackageExpectation{}, false, errors.New("official acquisition blob differs from its immutable publication")
 		}
-		return plugins.PackageExpectation{ID: entry.ID, Version: entry.Version, SHA256: entry.PackageSHA256, SignatureKeyID: entry.SignatureKeyID}, nil
+		return plugins.PackageExpectation{ID: entry.ID, Version: entry.Version, SHA256: entry.PackageSHA256, SignatureKeyID: entry.SignatureKeyID}, false, nil
 	}
-	return plugins.PackageExpectation{}, fmt.Errorf("official acquisition %s is absent from its retained snapshot", acquisition.Digest)
+	return plugins.PackageExpectation{}, false, fmt.Errorf("official acquisition %s is absent from its retained snapshot", acquisition.Digest)
+}
+
+func migrationLegacyCatalogOutsideFrozen(snapshot MarketSnapshotRow, acquisition PluginPackageAcquisitionRow, trust marketplace.SignatureTrust) (bool, error) {
+	if err := marketplace.ValidateSignatureTrust(trust); err != nil {
+		return false, err
+	}
+	var entries []plugins.MarketEntry
+	if err := json.Unmarshal([]byte(snapshot.EntriesJSON), &entries); err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.PackageSHA256 != acquisition.Digest || entry.SignatureKeyID != trust.KeyID || !entry.Official {
+			continue
+		}
+		validator, err := plugins.NewValidator(plugins.ValidatorOptions{}).WithOfficialMarketTrust("", "")
+		if err != nil {
+			return false, err
+		}
+		err = validator.AuthorizeOfficialPackage(entry.ID, entry.Version, entry.PackageSHA256, trust.KeyID)
+		return errors.Is(err, plugins.ErrOfficialPackageNotAuthorized), nil
+	}
+	return false, nil
+}
+
+func migrationLegacyCacheHasExecutionReference(ctx context.Context, store *GormStore, digest, signerFingerprint string) (bool, error) {
+	db := store.db.WithContext(ctx)
+	for _, reference := range []struct {
+		model any
+		where string
+		args  []any
+	}{
+		{&InstalledPluginRow{}, "active_package_digest = ? OR staged_package_digest = ? OR rollback_package_digest = ? OR pending_target_digest = ?", []any{digest, digest, digest, digest}},
+		{&PluginOperationRow{}, "target_package_digest = ? AND completed_at IS NULL AND status NOT IN ?", []any{digest, []string{"succeeded", "failed"}}},
+		{&PluginPackageStagingRow{}, "digest = ?", []any{digest}},
+		{&PluginGrantRow{}, "package_digest = ?", []any{digest}},
+		{&PluginRuntimeInstanceRow{}, "active_package_digest = ? OR candidate_package_digest = ?", []any{digest, digest}},
+		{&PluginAgentRuntimeStatusRow{}, "package_digest = ?", []any{digest}},
+	} {
+		if !db.Migrator().HasTable(reference.model) {
+			continue
+		}
+		var found struct{ Present int }
+		query := db.Model(reference.model).Select("1 AS present").Where(reference.where, reference.args...).Limit(1).Find(&found)
+		if query.Error != nil || query.RowsAffected != 0 {
+			return query.RowsAffected != 0, query.Error
+		}
+	}
+	if !db.Migrator().HasTable(&AgentRevisionRow{}) {
+		return false, nil
+	}
+	var artifactIDs []string
+	if err := db.Model(&AgentRevisionRow{}).Where("snapshot_artifact_id <> ?", "").Distinct().Pluck("snapshot_artifact_id", &artifactIDs).Error; err != nil {
+		return false, err
+	}
+	identity := PluginPackageIdentity(digest, marketplace.OfficialSourceID, signerFingerprint)
+	matches := func(packageDigest, packageIdentity string) bool {
+		return strings.EqualFold(packageDigest, digest) || strings.EqualFold(packageIdentity, identity) || strings.EqualFold(packageIdentity, digest)
+	}
+	for _, id := range artifactIDs {
+		var artifact GenerationArtifactRow
+		if err := db.Where("id = ?", id).First(&artifact).Error; err != nil {
+			return false, fmt.Errorf("check issued revision package references: %w", err)
+		}
+		artifact, err := store.materializeGenerationArtifact(artifact)
+		if err != nil {
+			return false, err
+		}
+		var snapshot Snapshot
+		if err := json.Unmarshal(artifact.Payload, &snapshot); err != nil {
+			return false, fmt.Errorf("decode issued snapshot %s: %w", id, err)
+		}
+		for _, policy := range snapshot.PluginPolicies {
+			for _, stage := range policy.Stages {
+				if matches(stage.PackageDigest, stage.ArtifactSource.PackageIdentity) || strings.EqualFold(stage.ArtifactSource.PackageDigest, digest) {
+					return true, nil
+				}
+			}
+		}
+		for _, generation := range snapshot.PluginGenerations {
+			if matches(generation.PackageDigest, generation.Artifact.PackageIdentity) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func importVerifiedPackageDirectory(sourcePath, targetRoot, digest string, trust marketplace.SignatureTrust, archived plugins.PackageExpectation, journal *pluginMigrationFilesystemJournal) (string, plugins.ValidatedPackage, error) {

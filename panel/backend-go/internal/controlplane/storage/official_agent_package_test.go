@@ -120,9 +120,13 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 		ID: "retired-rate", PolicyChainsJSON: `["retired-chain","partial-chain"]`,
 	}, now)
 	if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{
-		{ID: 1, Enabled: true, FrontendURL: "http://revoked.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"retired-chain"}`},
+		{ID: 1, Enabled: true, FrontendURL: "http://revoked.example/admin", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"retired-chain"}`},
 		{ID: 2, Enabled: true, FrontendURL: "http://partial.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"partial-chain"}`},
 		{ID: 3, Enabled: true, FrontendURL: "http://unchanged.example/", BackendURL: "http://127.0.0.1:8080"},
+		{ID: 4, Enabled: true, FrontendURL: "http://REVOKED.example:80/", BackendURL: "http://127.0.0.1:8080"},
+		{ID: 5, Enabled: true, FrontendURL: "http://revoked.example/administrator", BackendURL: "http://127.0.0.1:8080"},
+		{ID: 6, Enabled: true, FrontendURL: "http://revoked.example/admin/old/../health", BackendURL: "http://127.0.0.1:8080"},
+		{ID: 7, Enabled: true, FrontendURL: "http://revoked.example:8081/", BackendURL: "http://127.0.0.1:8080"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +139,7 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	}
 	input := AgentSnapshotInput{Platform: platform, DesiredRevision: 9}
 	before, err := store.LoadAgentIntentSnapshot(ctx, "edge", input)
-	if err != nil || len(before.Rules) != 3 || len(before.L4Rules) != 3 || len(before.PluginPolicies) != 2 {
+	if err != nil || len(before.Rules) != 7 || len(before.L4Rules) != 3 || len(before.PluginPolicies) != 2 {
 		t.Fatalf("authorized snapshot did not contain the configured entries and chains: HTTP=%d L4=%d policies=%d: %v", len(before.Rules), len(before.L4Rules), len(before.PluginPolicies), err)
 	}
 	beforePayload := officialAgentFixtureJSON(t, before)
@@ -189,8 +193,12 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	if err != nil {
 		t.Fatalf("withdrawn chain blocked an unrelated Agent update: %v", err)
 	}
-	if len(after.Rules) != 1 || after.Rules[0].ID != 3 || len(after.L4Rules) != 1 || after.L4Rules[0].ID != 3 {
-		t.Fatalf("revoked/partial chain listener survived or unrelated rule disappeared: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
+	var httpRuleIDs []int
+	for _, rule := range after.Rules {
+		httpRuleIDs = append(httpRuleIDs, rule.ID)
+	}
+	if !slices.Equal(httpRuleIDs, []int{3, 5, 6, 7}) || len(after.L4Rules) != 1 || after.L4Rules[0].ID != 3 {
+		t.Fatalf("revoked chain or fallback survived, or a disjoint rule disappeared: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
 	}
 	if len(after.PluginPolicies) != 1 || after.PluginPolicies[0].ID != "unrelated-chain" || len(after.PluginPolicies[0].Stages) != 1 || after.PluginPolicies[0].Stages[0].InstanceID != "remaining-ip" {
 		t.Fatalf("an incomplete chain was published, or the authorized policy disappeared: %+v", after.PluginPolicies)
@@ -200,8 +208,12 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 		t.Fatalf("affected managed generation survived or unrelated managed generation disappeared: %+v", after.PluginGenerations)
 	}
 	storedHTTP, found, err := store.GetHTTPRule(ctx, "edge", 1)
-	if err != nil || !found || !storedHTTP.Enabled || storedHTTP.PolicyRefJSON != `{"id":"retired-chain"}` {
+	if err != nil || !found || !storedHTTP.Enabled || storedHTTP.FrontendURL != "http://revoked.example/admin" || storedHTTP.PolicyRefJSON != `{"id":"retired-chain"}` {
 		t.Fatalf("desired HTTP binding did not survive projection: %+v, err=%v", storedHTTP, err)
+	}
+	storedFallback, found, err := store.GetHTTPRule(ctx, "edge", 4)
+	if err != nil || !found || !storedFallback.Enabled {
+		t.Fatalf("fallback was removed from desired storage: %+v, err=%v", storedFallback, err)
 	}
 	storedL4, found, err := store.GetL4Rule(ctx, "edge", 2)
 	if err != nil || !found || !storedL4.Enabled || storedL4.PolicyRefJSON != `{"id":"partial-chain"}` {

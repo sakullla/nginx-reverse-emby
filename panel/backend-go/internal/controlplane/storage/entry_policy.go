@@ -289,11 +289,8 @@ func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent stri
 		}
 		return ref, nil
 	}
-	rules := snapshot.Rules[:0]
-	for _, rule := range snapshot.Rules {
-		if !catalog.allowsEntry(sdk.PolicyEntryHTTP, rule.PolicyRef) {
-			continue
-		}
+	rules := filterUnauthorizedHTTPPolicyRoutes(snapshot.Rules, catalog)
+	for i, rule := range rules {
 		stored, found, err := s.GetHTTPRule(ctx, agent, rule.ID)
 		if err != nil {
 			return err
@@ -305,8 +302,7 @@ func (s *GormStore) composeSnapshotEntryPolicies(ctx context.Context, agent stri
 		if err != nil {
 			return err
 		}
-		rule.PolicyRef = ref
-		rules = append(rules, rule)
+		rules[i].PolicyRef = ref
 	}
 	l4 := snapshot.L4Rules[:0]
 	for _, rule := range snapshot.L4Rules {
