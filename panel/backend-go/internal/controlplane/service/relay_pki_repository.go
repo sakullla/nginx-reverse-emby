@@ -342,6 +342,19 @@ func (s *PKIVaultSecuritySnapshotSigner) SignPKIProjectedSecuritySnapshot(
 	if err != nil {
 		return PKISignedSecuritySnapshot{}, err
 	}
+	if version == pkicrypto.SnapshotV2 {
+		unsigned.TrustRoots = slices.Clone(unsigned.TrustRoots)
+		for index, row := range trusted {
+			if row.Generation != unsigned.TrustRoots[index].Generation {
+				return PKISignedSecuritySnapshot{}, fmt.Errorf("%w: projected trust generation does not match its descriptor", ErrPKILifecycleInvalid)
+			}
+			unsigned.TrustRoots[index].RetireDeadline = nil
+			if row.Status == "retiring" && row.RetireDeadline != nil {
+				deadline := row.RetireDeadline.UTC()
+				unsigned.TrustRoots[index].RetireDeadline = &deadline
+			}
+		}
+	}
 	signed, err := s.signSnapshotProjection(ctx, unsigned, authority, version)
 	if err != nil || len(legacyAuthorities) == 0 {
 		return signed, err
@@ -357,7 +370,44 @@ func (s *PKIVaultSecuritySnapshotSigner) SignPKIProjectedSecuritySnapshot(
 		return PKISignedSecuritySnapshot{}, err
 	}
 	signed.LegacyProjection = &projection
+	if authority.Generation != legacySigner.Generation {
+		// A node admitted through the legacy projection after promotion has
+		// not seen the prepared root. Authenticate this exact revision with
+		// the legacy signer it already trusts before it switches to V2.
+		proof, err := s.signMigrationProof(ctx, unsigned, legacySigner)
+		if err != nil {
+			return PKISignedSecuritySnapshot{}, err
+		}
+		signed.MigrationProof = proof
+	}
 	return signed, nil
+}
+
+func (s *PKIVaultSecuritySnapshotSigner) signMigrationProof(
+	ctx context.Context,
+	unsigned PKIUnsignedSecuritySnapshot,
+	legacySigner storage.PKIAuthorityRow,
+) (*storage.PKISnapshotMigrationProof, error) {
+	certificate, err := parsePKIAuthorityCertificate(legacySigner.CertificatePEM)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := s.signer.LoadSigner(ctx, legacySigner)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePKIAuthoritySigner(signer, certificate); err != nil {
+		return nil, err
+	}
+	payload, err := marshalPKIUnsignedSecuritySnapshot(unsigned)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := pkicrypto.SignSnapshotMigration(s.random, signer, payload)
+	if err != nil {
+		return nil, err
+	}
+	return &storage.PKISnapshotMigrationProof{SignerGeneration: legacySigner.Generation, Signature: signature}, nil
 }
 
 func (s *PKIVaultSecuritySnapshotSigner) signSnapshotProjection(
@@ -583,6 +633,7 @@ func storagePKISnapshotProjection(authorities []storage.PKIAuthorityRow, signed 
 			AuthorityID: authority.ID, Generation: authority.Generation, Status: authority.Status,
 			CertificatePEM: authority.CertificatePEM, FingerprintSHA256: authority.FingerprintSHA256,
 			NotBefore: authority.NotBefore, NotAfter: authority.NotAfter,
+			RetireDeadline: descriptor.RetireDeadline,
 		})
 	}
 	sort.Slice(roots, func(i, j int) bool { return roots[i].Generation < roots[j].Generation })
@@ -597,5 +648,6 @@ func storagePKISnapshotProjection(authorities []storage.PKIAuthorityRow, signed 
 		RevokedIdentityIDs: append([]string{}, signed.RevokedIdentityIDs...),
 		RevokedSerials:     append([]string{}, signed.RevokedSerials...),
 		SignerGeneration:   signed.SignerGeneration, Signature: slices.Clone(signed.Signature),
+		MigrationProof: signed.MigrationProof,
 	}, nil
 }

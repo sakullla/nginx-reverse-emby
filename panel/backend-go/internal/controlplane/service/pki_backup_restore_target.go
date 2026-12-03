@@ -94,6 +94,9 @@ func (t *ProductionPKIBackupRestoreTarget) CurrentPKIBackupTarget(ctx context.Co
 		if err != nil {
 			return PKIBackupTargetState{}, err
 		}
+		if active, found := activePKIAuthority(stage.State.Authorities); found {
+			target.ActiveSignerFingerprint = active.FingerprintSHA256
+		}
 	}
 	return target, nil
 }

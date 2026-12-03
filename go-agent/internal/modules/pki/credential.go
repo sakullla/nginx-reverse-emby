@@ -807,6 +807,9 @@ func validateCredential(privatePEM []byte, credential model.PKITunnelCredential,
 	issuerMetadataAvailable := false
 	issuerLifecycleAllowed := false
 	for _, root := range security.TrustRoots {
+		if !root.BeforeRetirement(now) {
+			continue
+		}
 		certificate, parseErr := parseCertificatePEM(root.CertificatePEM)
 		if parseErr != nil {
 			return activeCredential{}, credentialInvalidf(CredentialInvalidProfile, "parse trust root: %v", parseErr)

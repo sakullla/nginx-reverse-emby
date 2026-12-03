@@ -200,31 +200,40 @@ type PKIListenerCredentialAcknowledgement struct {
 // PKITrustRoot is public trust material only. Endpoint and listener private
 // keys are deliberately absent from every control snapshot.
 type PKITrustRoot struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	CertificatePEM    string    `json:"certificate_pem"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	CertificatePEM    string     `json:"certificate_pem"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
 }
 
 // PKISecuritySnapshot is carried by registration, heartbeat and revision
 // responses on the existing control listener. Signature is base64 encoded by
 // encoding/json; no endpoint private key is part of this contract.
 type PKISecuritySnapshot struct {
-	FormatVersion      int                  `json:"format_version,omitempty"`
-	PKIDomainID        string               `json:"pki_domain_id"`
-	PKIEpoch           int64                `json:"pki_epoch"`
-	SecurityRevision   int64                `json:"security_revision"`
-	Full               bool                 `json:"full"`
-	IssuedAt           time.Time            `json:"issued_at"`
-	TrustRoots         []PKITrustRoot       `json:"trust_roots"`
-	RevokedIdentityIDs []string             `json:"revoked_identity_ids"`
-	RevokedSerials     []string             `json:"revoked_serials"`
-	SignerGeneration   int64                `json:"signer_generation"`
-	Signature          []byte               `json:"signature"`
-	LegacyProjection   *PKISecuritySnapshot `json:"legacy_projection,omitempty"`
+	FormatVersion      int                        `json:"format_version,omitempty"`
+	PKIDomainID        string                     `json:"pki_domain_id"`
+	PKIEpoch           int64                      `json:"pki_epoch"`
+	SecurityRevision   int64                      `json:"security_revision"`
+	Full               bool                       `json:"full"`
+	IssuedAt           time.Time                  `json:"issued_at"`
+	TrustRoots         []PKITrustRoot             `json:"trust_roots"`
+	RevokedIdentityIDs []string                   `json:"revoked_identity_ids"`
+	RevokedSerials     []string                   `json:"revoked_serials"`
+	SignerGeneration   int64                      `json:"signer_generation"`
+	Signature          []byte                     `json:"signature"`
+	LegacyProjection   *PKISecuritySnapshot       `json:"legacy_projection,omitempty"`
+	MigrationProof     *PKISnapshotMigrationProof `json:"migration_proof,omitempty"`
+}
+
+// PKISnapshotMigrationProof authorizes the modern snapshot with the
+// previously trusted legacy signer. It is never part of the legacy wire view.
+type PKISnapshotMigrationProof struct {
+	SignerGeneration int64  `json:"signer_generation"`
+	Signature        []byte `json:"signature"`
 }
 
 // AgentProjections separates the persisted legacy projection from the

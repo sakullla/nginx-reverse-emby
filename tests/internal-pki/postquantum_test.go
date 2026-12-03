@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,7 +53,17 @@ type legacySecuritySnapshotWire struct {
 
 type modernSecuritySnapshotWire struct {
 	legacySecuritySnapshotWire
-	FormatVersion int `json:"format_version"`
+	FormatVersion  int                      `json:"format_version"`
+	TrustRoots     []modernSnapshotRootWire `json:"trust_roots"`
+	MigrationProof *struct {
+		SignerGeneration int64  `json:"signer_generation"`
+		Signature        []byte `json:"signature"`
+	} `json:"migration_proof"`
+}
+
+type modernSnapshotRootWire struct {
+	snapshotRootWire
+	RetireDeadline *time.Time `json:"retire_deadline"`
 }
 
 func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
@@ -111,7 +122,12 @@ func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
 		return op.Phase == "distribute_trust" && op.State == "running"
 	})
 	h.assertPKIAuthorityStatuses(control, map[int64]string{1: "active", 2: "prepared"})
-	legacy, modern := h.preparedAuthorityWireViews(control, agentID, agentToken)
+	legacy, modern := h.authorityWireViews(control, agentID, agentToken)
+	if legacy.SignerGeneration != 1 || modern.SignerGeneration != 1 || len(legacy.TrustRoots) != 1 || len(modern.TrustRoots) != 2 {
+		t.Fatal("unexpected signer or roots in the prepared legacy and modern projections")
+	}
+	assertRootWireProfile(t, legacy.TrustRoots[0], 1, "active", x509.ECDSAWithSHA256)
+	assertRootWireProfile(t, modern.TrustRoots[1].snapshotRootWire, 2, "prepared", x509.MLDSA65)
 	if legacyAgentBin != "" {
 		waitForPersistedPKISnapshot(t, ctx, agentData, func(snapshot modernSecuritySnapshotWire) bool {
 			return snapshot.FormatVersion == 0 && snapshot.SecurityRevision >= legacy.SecurityRevision && snapshot.SignerGeneration == 1
@@ -129,6 +145,18 @@ func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
 	waitForPersistedPKISnapshot(t, ctx, agentData, func(snapshot modernSecuritySnapshotWire) bool {
 		return snapshot.FormatVersion == 2 && snapshot.SignerGeneration == 2 && snapshot.SecurityRevision > modern.SecurityRevision
 	})
+	promotedLegacy, promoted := h.authorityWireViews(control, agentID, agentToken)
+	if promotedLegacy.SignerGeneration != 1 || promoted.SignerGeneration != 2 ||
+		len(promotedLegacy.TrustRoots) != 1 || len(promoted.TrustRoots) != 2 ||
+		promoted.MigrationProof == nil || promoted.MigrationProof.SignerGeneration != 1 || len(promoted.MigrationProof.Signature) == 0 {
+		t.Fatal("promoted snapshot did not carry an old-root migration proof beside the original legacy projection")
+	}
+	assertRootWireProfile(t, promotedLegacy.TrustRoots[0], 1, "active", x509.ECDSAWithSHA256)
+	assertRootWireProfile(t, promoted.TrustRoots[0].snapshotRootWire, 1, "retiring", x509.ECDSAWithSHA256)
+	if promoted.TrustRoots[0].RetireDeadline == nil || !promoted.TrustRoots[0].RetireDeadline.After(promoted.IssuedAt) {
+		t.Fatal("promoted snapshot did not carry the signed legacy retirement deadline")
+	}
+	h.assertNewLegacyEnrollmentClosed(control)
 
 	agent.stop()
 	control.process.stop()
@@ -164,7 +192,7 @@ func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
 	}
 }
 
-func (h *testHarness) preparedAuthorityWireViews(control controlInstance, agentID, agentToken string) (legacySecuritySnapshotWire, modernSecuritySnapshotWire) {
+func (h *testHarness) authorityWireViews(control controlInstance, agentID, agentToken string) (legacySecuritySnapshotWire, modernSecuritySnapshotWire) {
 	h.t.Helper()
 	currentRevision := h.currentAgentRevision(control, agentID)
 	response := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/agents/heartbeat", map[string]any{
@@ -193,16 +221,70 @@ func (h *testHarness) preparedAuthorityWireViews(control controlInstance, agentI
 	if legacy.PKIDomainID != modern.PKIDomainID || legacy.PKIEpoch != modern.PKIEpoch ||
 		legacy.SecurityRevision != modern.SecurityRevision || !legacy.IssuedAt.Equal(modern.IssuedAt) ||
 		!slices.Equal(legacy.RevokedIdentityIDs, modern.RevokedIdentityIDs) || !slices.Equal(legacy.RevokedSerials, modern.RevokedSerials) ||
-		legacy.SignerGeneration != 1 || modern.SignerGeneration != 1 || modern.FormatVersion != 2 ||
+		modern.FormatVersion != 2 ||
 		len(legacy.Signature) == 0 || len(modern.Signature) == 0 {
-		h.t.Fatal("legacy projection and prepared version-two snapshot do not describe the same security revision")
+		h.t.Fatal("legacy projection and version-two snapshot do not describe the same security revision")
 	}
-	if len(legacy.TrustRoots) != 1 || len(modern.TrustRoots) != 2 {
-		h.t.Fatalf("unexpected trust-set sizes: legacy=%d modern=%d", len(legacy.TrustRoots), len(modern.TrustRoots))
-	}
-	assertRootWireProfile(h.t, legacy.TrustRoots[0], 1, "active", x509.ECDSAWithSHA256)
-	assertRootWireProfile(h.t, modern.TrustRoots[1], 2, "prepared", x509.MLDSA65)
 	return legacy, modern
+}
+
+func (h *testHarness) assertNewLegacyEnrollmentClosed(control controlInstance) {
+	h.t.Helper()
+	headers := map[string]string{"X-Panel-Token": h.panelToken}
+	before := h.mustJSON(http.MethodGet, control.baseURL+"/panel-api/agents", nil, headers)
+	identityBefore := h.mustJSON(http.MethodGet, control.baseURL+"/panel-api/pki/identities", nil, headers)
+	token := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/pki/enrollment-tokens", map[string]string{"scope": "new_agent"}, headers)
+	var enrollment struct {
+		EnrollmentToken struct {
+			Token string `json:"token"`
+		} `json:"enrollment_token"`
+	}
+	if token.Status != http.StatusCreated || json.Unmarshal(token.Body, &enrollment) != nil || enrollment.EnrollmentToken.Token == "" {
+		h.t.Fatalf("prepare token for registration fence test: status=%d", token.Status)
+	}
+	pending := prepareAnonymousAgentEnrollment(h.t, filepath.Join(h.tempRoot, "late-legacy"))
+	request := map[string]any{
+		"name": "late-p256-agent", "register_token": enrollment.EnrollmentToken.Token,
+		"version": "e2e", "platform": runtime.GOOS, "capabilities": []string{"relay"}, "mode": "pull",
+		"pki_enrollment_request_id": pending.Request.RequestID, "tunnel_csr_pem": pending.Request.CSRPEM,
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		denied := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/agents/register", request, nil)
+		var rejection struct {
+			Message string          `json:"message"`
+			PKI     json.RawMessage `json:"pki"`
+		}
+		if denied.Status != http.StatusBadRequest || json.Unmarshal(denied.Body, &rejection) != nil || len(rejection.PKI) != 0 ||
+			!strings.Contains(rejection.Message, "upgrade the agent") {
+			h.t.Fatalf("new P-256 registration did not fail with upgrade guidance and no credential: status=%d message=%q", denied.Status, rejection.Message)
+		}
+	}
+	after := h.mustJSON(http.MethodGet, control.baseURL+"/panel-api/agents", nil, headers)
+	identityAfter := h.mustJSON(http.MethodGet, control.baseURL+"/panel-api/pki/identities", nil, headers)
+	if !slices.Equal(observePKIIDs(h.t, before, "agents"), observePKIIDs(h.t, after, "agents")) ||
+		!slices.Equal(observePKIIDs(h.t, identityBefore, "identities"), observePKIIDs(h.t, identityAfter, "identities")) {
+		h.t.Fatal("failed post-promotion enrollment created an agent or a certificate identity")
+	}
+}
+
+func observePKIIDs(t *testing.T, response apiResponse, key string) []string {
+	t.Helper()
+	var body map[string]json.RawMessage
+	if response.Status != http.StatusOK || json.Unmarshal(response.Body, &body) != nil {
+		t.Fatalf("list %s: unexpected status %d", key, response.Status)
+	}
+	var records []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body[key], &records); err != nil {
+		t.Fatalf("list %s: %v", key, err)
+	}
+	var ids []string
+	for _, record := range records {
+		ids = append(ids, record.ID)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func assertRootWireProfile(t *testing.T, root snapshotRootWire, generation int64, status string, algorithm x509.SignatureAlgorithm) {

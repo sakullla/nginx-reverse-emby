@@ -42,6 +42,8 @@ type Module struct {
 	tunnelState        TunnelSecurityState
 	tunnelReady        bool
 	tunnelFencePending bool
+	tunnelRetirementAt time.Time
+	tunnelRetirement   *time.Timer
 	runtimes           map[*Server]struct{}
 
 	blockState trafficBlockStateValue
@@ -187,6 +189,11 @@ func (m *Module) Stop(context.Context) error {
 	m.mu.Lock()
 	runtime := m.runtime
 	m.runtime = nil
+	if m.tunnelRetirement != nil {
+		m.tunnelRetirement.Stop()
+		m.tunnelRetirement = nil
+		m.tunnelRetirementAt = time.Time{}
+	}
 	m.mu.Unlock()
 	if runtime == nil && m.ingress != nil {
 		runtime = m.ingress.currentRuntime()
@@ -398,6 +405,7 @@ func (m *Module) ReconcileTunnelSecurity(ctx context.Context) error {
 	fencePending := m.tunnelFencePending
 	m.tunnelState = cloneTunnelSecurityState(next)
 	m.tunnelReady = true
+	retirementElapsed := m.scheduleTunnelRetirementLocked(time.Now())
 	m.mu.Unlock()
 	if fencePending {
 		return m.FenceTunnelListeners(ctx, nil, "tunnel security generation requires an emergency fence")
@@ -412,8 +420,53 @@ func (m *Module) ReconcileTunnelSecurity(ctx context.Context) error {
 		log.Printf("[relay] tunnel security revocation dropped active sessions; listeners stay bound")
 		return m.refreshTunnelSessions()
 	default:
+		if retirementElapsed {
+			return m.refreshTunnelSessions()
+		}
 		return nil
 	}
+}
+
+func (m *Module) scheduleTunnelRetirementLocked(now time.Time) bool {
+	elapsed := !m.tunnelRetirementAt.IsZero() && !now.Before(m.tunnelRetirementAt)
+	var next time.Time
+	for _, root := range m.tunnelState.Snapshot.TrustRoots {
+		if deadline := root.RetireDeadline; deadline != nil && now.Before(*deadline) && (next.IsZero() || deadline.Before(next)) {
+			next = *deadline
+		}
+	}
+	if next.Equal(m.tunnelRetirementAt) {
+		return elapsed
+	}
+	if m.tunnelRetirement != nil {
+		m.tunnelRetirement.Stop()
+		m.tunnelRetirement = nil
+	}
+	m.tunnelRetirementAt = next
+	if next.IsZero() {
+		return elapsed
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(next.Sub(now), func() {
+		m.mu.Lock()
+		if m.tunnelRetirement != timer {
+			m.mu.Unlock()
+			return
+		}
+		// Clear the consumed timer even if the wall clock moved backwards.
+		retired := !time.Now().Before(next)
+		m.tunnelRetirement = nil
+		m.tunnelRetirementAt = time.Time{}
+		m.scheduleTunnelRetirementLocked(time.Now())
+		m.mu.Unlock()
+		if retired {
+			if err := m.refreshTunnelSessions(); err != nil {
+				log.Printf("[relay] fence sessions after CA retirement: %v", err)
+			}
+		}
+	})
+	m.tunnelRetirement = timer
+	return elapsed
 }
 
 // refreshTunnelSessions retires pooled and accepted relay sessions without

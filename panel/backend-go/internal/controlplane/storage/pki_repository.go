@@ -595,6 +595,33 @@ func (tx *PKITransaction) SavePKISecurityAcknowledgement(ctx context.Context, ag
 	return nil
 }
 
+// LoadPKIRotationAcknowledgementsForUpdate locks the delivery facts used by a
+// fenced CA promotion or retirement. Read these inside the same transaction
+// that changes trust so a concurrent renewal cannot invalidate the decision.
+func (tx *PKITransaction) LoadPKIRotationAcknowledgementsForUpdate(ctx context.Context) ([]AgentRow, []RelayListenerRow, LocalAgentStateRow, error) {
+	var agents []AgentRow
+	var listeners []RelayListenerRow
+	var local LocalAgentStateRow
+	lock := clause.Locking{Strength: "UPDATE"}
+	if err := tx.db.WithContext(ctx).Clauses(lock).
+		Select("id", "agent_token", "last_seen_at", "is_local", "pki_security_ack", "pki_security_ack_at").
+		Order("id").Find(&agents).Error; err != nil {
+		return nil, nil, local, err
+	}
+	if err := tx.db.WithContext(ctx).Clauses(lock).Order("agent_id, id").Find(&listeners).Error; err != nil {
+		return nil, nil, local, err
+	}
+	for index := range listeners {
+		normalizeRelayListenerRow(&listeners[index])
+	}
+	if err := tx.db.WithContext(ctx).Clauses(lock).
+		Select("id", "pki_security_ack", "pki_security_ack_at").First(&local, 1).Error; err != nil &&
+		!errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, local, err
+	}
+	return agents, listeners, local, nil
+}
+
 func (tx *PKITransaction) GetPKISettings(ctx context.Context) (PKISettingsRow, bool, error) {
 	var row PKISettingsRow
 	err := tx.db.WithContext(ctx).First(&row, PKISettingsSingletonID).Error
@@ -1368,14 +1395,26 @@ func ValidateCanonicalPKISecuritySnapshot(state PKICanonicalState) (PKISecurityS
 	if err := validatePKISnapshotProjection(snapshot, trusted); err != nil {
 		return PKISecuritySnapshot{}, err
 	}
+	if proof := snapshot.MigrationProof; proof != nil &&
+		(snapshot.LegacyProjection == nil || snapshot.LegacyProjection.SignerGeneration != proof.SignerGeneration) {
+		return PKISecuritySnapshot{}, pkiInvariant("security snapshot migration proof does not match the legacy signer")
+	}
 	if legacy := snapshot.LegacyProjection; len(legacyAuthorities) != 0 {
-		if legacy == nil || legacy.LegacyProjection != nil || legacy.FormatVersion != pkicrypto.SnapshotLegacy ||
+		if legacy == nil || legacy.LegacyProjection != nil || legacy.MigrationProof != nil ||
+			legacy.FormatVersion != pkicrypto.SnapshotLegacy ||
 			legacy.PKIDomainID != snapshot.PKIDomainID || legacy.PKIEpoch != snapshot.PKIEpoch ||
 			legacy.SecurityRevision != snapshot.SecurityRevision || legacy.Full != snapshot.Full ||
 			!legacy.IssuedAt.Equal(snapshot.IssuedAt) ||
 			!equalCanonicalPKIStringsExact(legacy.RevokedIdentityIDs, snapshot.RevokedIdentityIDs) ||
 			!equalCanonicalPKIStringsExact(legacy.RevokedSerials, snapshot.RevokedSerials) {
 			return PKISecuritySnapshot{}, pkiInvariant("legacy security snapshot does not match the canonical revision")
+		}
+		if legacy.SignerGeneration != snapshot.SignerGeneration && snapshot.MigrationProof == nil {
+			for _, root := range snapshot.TrustRoots {
+				if root.Generation == legacy.SignerGeneration && root.RetireDeadline != nil {
+					return PKISecuritySnapshot{}, pkiInvariant("modern security snapshot is missing its migration proof")
+				}
+			}
 		}
 		if err := validatePKISnapshotProjection(*legacy, legacyAuthorities); err != nil {
 			return PKISecuritySnapshot{}, err
@@ -1453,6 +1492,7 @@ func validatePKISnapshotProjection(snapshot PKISecuritySnapshot, trusted []PKIAu
 	trustGenerations := make([]int64, len(trusted))
 	trustDescriptors := make([]canonicalPKISnapshotTrustRoot, len(trusted))
 	var signerCertificate *x509.Certificate
+	var migrationCertificate *x509.Certificate
 	for index, authority := range trusted {
 		root := snapshot.TrustRoots[index]
 		if root.AuthorityID != authority.ID || root.Generation != authority.Generation || root.Status != authority.Status ||
@@ -1464,10 +1504,16 @@ func validatePKISnapshotProjection(snapshot PKISecuritySnapshot, trusted []PKIAu
 		if err != nil {
 			return err
 		}
+		if root.RetireDeadline != nil && (snapshot.FormatVersion != pkicrypto.SnapshotV2 ||
+			authority.Status != "retiring" || authority.RetireDeadline == nil ||
+			!root.RetireDeadline.Equal(*authority.RetireDeadline)) {
+			return pkiInvariant("signed retirement deadline does not match canonical authority")
+		}
 		trustGenerations[index] = authority.Generation
 		trustDescriptors[index] = canonicalPKISnapshotTrustRoot{
 			AuthorityID: authority.ID, Generation: authority.Generation, Status: authority.Status,
 			FingerprintSHA256: strings.ToLower(authority.FingerprintSHA256), NotBefore: authority.NotBefore.UTC(), NotAfter: authority.NotAfter.UTC(),
+			RetireDeadline: root.RetireDeadline,
 		}
 		if authority.Generation == snapshot.SignerGeneration {
 			if authority.Status != "active" || snapshot.IssuedAt.Before(parsed.NotBefore) ||
@@ -1475,6 +1521,14 @@ func validatePKISnapshotProjection(snapshot PKISecuritySnapshot, trusted []PKIAu
 				return pkiInvariant("signed security snapshot signer is not active and valid")
 			}
 			signerCertificate = parsed
+		}
+		if proof := snapshot.MigrationProof; proof != nil && authority.Generation == proof.SignerGeneration {
+			if authority.Status != "retiring" || root.RetireDeadline == nil ||
+				pkicrypto.KeyProfile(parsed.PublicKey) != pkicrypto.P256 ||
+				snapshot.IssuedAt.Before(parsed.NotBefore) || snapshot.IssuedAt.After(parsed.NotAfter) {
+				return pkiInvariant("security snapshot migration proof signer is invalid")
+			}
+			migrationCertificate = parsed
 		}
 	}
 	if signerCertificate == nil {
@@ -1497,6 +1551,12 @@ func validatePKISnapshotProjection(snapshot PKISecuritySnapshot, trusted []PKIAu
 	if pkicrypto.VerifySnapshot(signerCertificate.PublicKey, snapshot.FormatVersion, payload, snapshot.Signature) != nil {
 		return pkiInvariant("signed security snapshot signature is invalid")
 	}
+	if proof := snapshot.MigrationProof; proof != nil {
+		if snapshot.FormatVersion != pkicrypto.SnapshotV2 || pkicrypto.KeyProfile(signerCertificate.PublicKey) != pkicrypto.MLDSA65 ||
+			migrationCertificate == nil || pkicrypto.VerifySnapshotMigration(migrationCertificate.PublicKey, payload, proof.Signature) != nil {
+			return pkiInvariant("security snapshot migration proof signature is invalid")
+		}
+	}
 	return nil
 }
 
@@ -1511,12 +1571,13 @@ type canonicalPKISnapshotVersion struct {
 }
 
 type canonicalPKISnapshotTrustRoot struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
 }
 
 type canonicalPKISnapshotPayload struct {

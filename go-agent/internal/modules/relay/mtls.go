@@ -240,7 +240,7 @@ func validateTunnelCredentialMetadata(metadata TunnelCredentialMetadata, securit
 		return errors.New("active tunnel identity is revoked")
 	}
 	root, ok := tunnelTrustRootByGeneration(security.Snapshot, metadata.CAGeneration)
-	if !ok || root.AuthorityID != metadata.AuthorityID || !tunnelTrustRootUsable(root.Status) {
+	if !ok || root.AuthorityID != metadata.AuthorityID || !tunnelTrustRootUsable(root.Status) || !root.BeforeRetirement(time.Now()) {
 		return errors.New("active tunnel credential CA generation is not usable")
 	}
 	return nil
@@ -258,12 +258,16 @@ func validateTunnelListenerMetadata(metadata TunnelCredentialMetadata, listener 
 }
 
 func validateTunnelSecurityState(security TunnelSecurityState) error {
+	return validateTunnelSecurityStateAt(security, time.Now())
+}
+
+func validateTunnelSecurityStateAt(security TunnelSecurityState, now time.Time) error {
 	snapshot := security.Snapshot
 	if strings.TrimSpace(security.Hash) == "" || strings.TrimSpace(snapshot.PKIDomainID) == "" ||
 		snapshot.PKIEpoch < 0 || snapshot.SecurityRevision < 0 || len(snapshot.TrustRoots) == 0 {
 		return errors.New("tunnel security state is incomplete")
 	}
-	_, _, err := tunnelTrustPool(snapshot)
+	_, _, err := tunnelTrustPoolAt(snapshot, now)
 	return err
 }
 
@@ -285,7 +289,11 @@ type tunnelPeerIdentity struct {
 }
 
 func verifyTunnelPeer(peerCertificates []*x509.Certificate, security TunnelSecurityState, expected tunnelPeerExpectation) (tunnelPeerIdentity, error) {
-	if err := validateTunnelSecurityState(security); err != nil {
+	return verifyTunnelPeerAt(peerCertificates, security, expected, time.Now())
+}
+
+func verifyTunnelPeerAt(peerCertificates []*x509.Certificate, security TunnelSecurityState, expected tunnelPeerExpectation, now time.Time) (tunnelPeerIdentity, error) {
+	if err := validateTunnelSecurityStateAt(security, now); err != nil {
 		return tunnelPeerIdentity{}, err
 	}
 	if len(peerCertificates) == 0 || peerCertificates[0] == nil {
@@ -303,7 +311,7 @@ func verifyTunnelPeer(peerCertificates []*x509.Certificate, security TunnelSecur
 		return tunnelPeerIdentity{}, errors.New("tunnel peer certificate EKU is invalid")
 	}
 
-	roots, rootsByFingerprint, err := tunnelTrustPool(security.Snapshot)
+	roots, rootsByFingerprint, err := tunnelTrustPoolAt(security.Snapshot, now)
 	if err != nil {
 		return tunnelPeerIdentity{}, err
 	}
@@ -317,7 +325,7 @@ func verifyTunnelPeer(peerCertificates []*x509.Certificate, security TunnelSecur
 		DNSName:       expected.verificationName,
 		Roots:         roots,
 		Intermediates: intermediates,
-		CurrentTime:   time.Now(),
+		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{expectedUsage},
 	})
 	if err != nil {
@@ -403,10 +411,14 @@ func parseTunnelIdentityURI(certificate *x509.Certificate, domain string) (strin
 }
 
 func tunnelTrustPool(snapshot model.PKISecuritySnapshot) (*x509.CertPool, map[string]model.PKITrustRoot, error) {
+	return tunnelTrustPoolAt(snapshot, time.Now())
+}
+
+func tunnelTrustPoolAt(snapshot model.PKISecuritySnapshot, now time.Time) (*x509.CertPool, map[string]model.PKITrustRoot, error) {
 	pool := x509.NewCertPool()
 	byFingerprint := make(map[string]model.PKITrustRoot)
 	for _, descriptor := range snapshot.TrustRoots {
-		if !tunnelTrustRootUsable(descriptor.Status) {
+		if !tunnelTrustRootUsable(descriptor.Status) || !descriptor.BeforeRetirement(now) {
 			continue
 		}
 		certificate, err := parseFirstCertificatePEM(descriptor.CertificatePEM)
@@ -481,7 +493,14 @@ func tunnelPoolSecurityBinding(ctx context.Context, provider TLSMaterialProvider
 	if err := validateTunnelCredentialMetadata(credential, security, model.PKICertificatePurposeClient); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s|%d|%d|%s|%s|%s|%s|%s|%s|%s",
+	var retired []int64
+	now := time.Now()
+	for _, root := range security.Snapshot.TrustRoots {
+		if !root.BeforeRetirement(now) {
+			retired = append(retired, root.Generation)
+		}
+	}
+	return fmt.Sprintf("%s|%d|%d|%s|%s|%s|%s|%s|%s|%s|%v",
 		security.Snapshot.PKIDomainID,
 		security.Snapshot.PKIEpoch,
 		security.Snapshot.SecurityRevision,
@@ -492,6 +511,7 @@ func tunnelPoolSecurityBinding(ctx context.Context, provider TLSMaterialProvider
 		strings.TrimSpace(listener.PKIIdentityID),
 		strings.TrimSpace(listener.PKICertificateID),
 		strings.TrimSpace(listener.AgentID),
+		retired,
 	), nil
 }
 
@@ -523,9 +543,20 @@ func bindTunnelSecurityToFirstHop(ctx context.Context, provider TLSMaterialProvi
 func cloneTunnelSecurityState(source TunnelSecurityState) TunnelSecurityState {
 	cloned := source
 	cloned.Snapshot.TrustRoots = slices.Clone(source.Snapshot.TrustRoots)
+	for index := range cloned.Snapshot.TrustRoots {
+		if deadline := cloned.Snapshot.TrustRoots[index].RetireDeadline; deadline != nil {
+			value := *deadline
+			cloned.Snapshot.TrustRoots[index].RetireDeadline = &value
+		}
+	}
 	cloned.Snapshot.RevokedIdentityIDs = slices.Clone(source.Snapshot.RevokedIdentityIDs)
 	cloned.Snapshot.RevokedSerials = slices.Clone(source.Snapshot.RevokedSerials)
 	cloned.Snapshot.Signature = slices.Clone(source.Snapshot.Signature)
+	if source.Snapshot.MigrationProof != nil {
+		proof := *source.Snapshot.MigrationProof
+		proof.Signature = slices.Clone(proof.Signature)
+		cloned.Snapshot.MigrationProof = &proof
+	}
 	return cloned
 }
 

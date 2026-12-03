@@ -100,17 +100,44 @@ func TestPKIProfileMigrationPersistsCompatibleSignedSnapshots(t *testing.T) {
 	}
 
 	legacy.Status = "retiring"
+	deadline := now.Add(PKIMaxCAOverlap)
+	legacy.RetireDeadline = &deadline
 	modern.Status = "active"
 	overlap := write([]storage.PKIAuthorityRow{legacy, modern}, modern)
 	legacyView, modernView = overlap.AgentProjections()
 	if legacyView == nil || modernView == nil || legacyView.SignerGeneration != 1 ||
-		legacyView.TrustRoots[0].Status != "active" || modernView.SignerGeneration != 2 {
+		legacyView.TrustRoots[0].Status != "active" || legacyView.TrustRoots[0].RetireDeadline != nil ||
+		legacyView.MigrationProof != nil || modernView.SignerGeneration != 2 ||
+		modernView.TrustRoots[0].RetireDeadline == nil || !modernView.TrustRoots[0].RetireDeadline.Equal(deadline) ||
+		modernView.MigrationProof == nil || modernView.MigrationProof.SignerGeneration != 1 {
 		t.Fatal("invalid signed overlap profiles")
 	}
+	for _, corruption := range []string{"remove proof", "tamper proof", "extend deadline"} {
+		tampered := overlap
+		switch corruption {
+		case "remove proof":
+			tampered.MigrationProof = nil
+		case "tamper proof":
+			proof := *overlap.MigrationProof
+			proof.Signature = slices.Clone(proof.Signature)
+			proof.Signature[0] ^= 1
+			tampered.MigrationProof = &proof
+		case "extend deadline":
+			tampered.TrustRoots = slices.Clone(overlap.TrustRoots)
+			later := deadline.Add(time.Second)
+			tampered.TrustRoots[0].RetireDeadline = &later
+		}
+		state.SecuritySnapshot = pkiProfileSnapshotRow(t, tampered)
+		if _, err := storage.ValidateCanonicalPKISecuritySnapshot(state); !errors.Is(err, storage.ErrPKIInvariant) {
+			t.Fatalf("invalid migration projection (%s) accepted: %v", corruption, err)
+		}
+	}
 	legacy.Status = "retired"
+	legacy.RetireDeadline = nil
 	retired := write([]storage.PKIAuthorityRow{legacy, modern}, modern)
 	legacyView, modernView = retired.AgentProjections()
-	if legacyView != nil || modernView == nil || !slices.Equal(pkiSecurityTrustGenerations(*modernView), []int64{2}) {
+	if legacyView != nil || modernView == nil || modernView.MigrationProof != nil ||
+		!slices.Equal(pkiSecurityTrustGenerations(*modernView), []int64{2}) {
 		t.Fatal("retired legacy authority remained on the wire")
 	}
 }
@@ -144,6 +171,16 @@ func TestPKIMLDSAVaultAndBackupPreserveAuthorityProfile(t *testing.T) {
 	current := PKIBackupTargetState{SnapshotFormat: pkicrypto.SnapshotV2, ActiveKeyProfile: pkicrypto.MLDSA65}
 	if err := validatePKIBackupProfileContinuity(current, storage.PKICanonicalState{Authorities: []storage.PKIAuthorityRow{legacy}}); !errors.Is(err, ErrPKIBackupActivation) {
 		t.Fatalf("protected restore accepted profile downgrade: %v", err)
+	}
+	state.Settings = &storage.PKISettingsRow{PKIDomainID: modern.PKIDomainID}
+	current.PKIDomainID = state.Settings.PKIDomainID
+	current.ActiveSignerFingerprint = modern.FingerprintSHA256
+	if err := validatePKIBackupProfileContinuity(current, state); err != nil {
+		t.Fatalf("protected restore rejected a related modern snapshot: %v", err)
+	}
+	current.ActiveSignerFingerprint = legacy.FingerprintSHA256
+	if err := validatePKIBackupProfileContinuity(current, state); !errors.Is(err, ErrPKIBackupActivation) {
+		t.Fatalf("protected restore accepted a different modern signer: %v", err)
 	}
 
 	uri, err := url.Parse("spiffe://" + modern.PKIDomainID + "/agent/edge")
@@ -213,6 +250,34 @@ func TestPKIProfileMigrationWaitsForOfflineParticipants(t *testing.T) {
 	next, action, err = AdvancePKICARotation(next, input)
 	if err != nil || next.Phase != PKICARotationPhaseReissue || !action.RequestReissue {
 		t.Fatalf("trust acknowledgement did not resume migration: next=%+v action=%+v error=%v", next, action, err)
+	}
+}
+
+func TestPKIProfileMigrationRechecksAcknowledgementsAtRetirement(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	job := PKICARotationJob{
+		ID: "migration", Phase: PKICARotationPhaseOverlap, State: PKICARotationStateRunning,
+		CurrentGeneration: 1, CurrentKeyFingerprint: "old-key", CurrentCertFingerprint: "old-cert",
+		NewGeneration: 2, CutoverAt: now.Add(-PKIMaxCAOverlap), RetireDeadline: now,
+	}
+	input := PKICARotationInput{
+		Now: now, HeartbeatInterval: time.Second, RequireAllParticipants: true,
+		Participants: []PKICARotationParticipant{
+			{IdentityID: "old-runner", CanReceiveRevision: true},
+			{IdentityID: "ready", CutoverAcked: true},
+		},
+	}
+	next, action, err := AdvancePKICARotation(job, input)
+	if err != nil || next.State != PKICARotationStateBlocked || action.RemoveOldTrust ||
+		!action.RequestCutover || !next.RetireDeadline.Equal(job.RetireDeadline) ||
+		!slices.Equal(next.BlockedIdentityIDs, []string{"old-runner"}) {
+		t.Fatalf("unmigrated identity did not hold old signer at original deadline: next=%+v action=%+v error=%v", next, action, err)
+	}
+	input.Participants[0].Revoked = true
+	next, action, err = AdvancePKICARotation(next, input)
+	if err != nil || next.Phase != PKICARotationPhaseRetire || !action.RemoveOldTrust || !action.DestroyOldPrivateKey {
+		t.Fatalf("explicit revocation did not unblock retirement: next=%+v action=%+v error=%v", next, action, err)
 	}
 }
 

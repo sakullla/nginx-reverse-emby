@@ -76,6 +76,7 @@ type PKICARotationAction struct {
 	RemoveOldTrust           bool
 	DestroyOldPrivateKey     bool
 	ExpireOldCertificates    bool
+	RefreshMigrationSnapshot bool
 	TrustGenerations         []int64
 	BlockedIdentityIDs       []string
 	Alerts                   []PKIAlertFact
@@ -156,11 +157,31 @@ func AdvancePKICARotation(job PKICARotationJob, input PKICARotationInput) (PKICA
 			action.TrustGenerations = []int64{job.CurrentGeneration, job.NewGeneration}
 			return job, action, nil
 		}
+		if input.RequireAllParticipants {
+			missing := missingOnlinePKIAcks(input, func(participant PKICARotationParticipant) bool { return participant.CutoverAcked })
+			if len(missing) > 0 {
+				// The old transport deadline stays fixed. Retain the signing
+				// key for continuity while the remaining identities migrate.
+				job.AckDeadline = job.RetireDeadline
+				action.RequestReissue = true
+				action.RequestCutover = true
+				return blockOrRetryPKICARotation(job, action, input.Now, missing, "identity must acknowledge modern CA before removing legacy trust")
+			}
+		}
 		advancePKICARotationPhase(&job, PKICARotationPhaseRetire, input.Now, false)
 		setPKICARetireAction(&action, job.NewGeneration)
 		return job, action, nil
 	case PKICARotationPhaseRetire:
 		if !input.Retired {
+			if input.RequireAllParticipants {
+				missing := missingOnlinePKIAcks(input, func(participant PKICARotationParticipant) bool { return participant.CutoverAcked })
+				if len(missing) > 0 {
+					job.AckDeadline = job.RetireDeadline
+					action.RequestReissue = true
+					action.RequestCutover = true
+					return blockOrRetryPKICARotation(job, action, input.Now, missing, "identity must acknowledge modern CA before removing legacy trust")
+				}
+			}
 			setPKICARetireAction(&action, job.NewGeneration)
 			return job, action, nil
 		}

@@ -339,7 +339,7 @@ func (r *PKIAuthorityRuntime) reconcileNormal(ctx context.Context, operationID s
 		if !newFound || !oldFound {
 			return r.failNormal(ctx, row, fmt.Errorf("%w: rotation authority facts are incomplete", ErrPKILifecycleInvalid))
 		}
-		participants, err := r.rotationParticipants(ctx, state, payload.Rotation)
+		participants, err := r.rotationParticipants(ctx, state, payload.Rotation, payload.Migration)
 		if err != nil {
 			return err
 		}
@@ -352,14 +352,23 @@ func (r *PKIAuthorityRuntime) reconcileNormal(ctx context.Context, operationID s
 		if err != nil {
 			return r.failNormal(ctx, row, err)
 		}
-		changed := !equalPKICARotationJob(payload.Rotation, nextJob)
+		if payload.Migration && !action.RemoveOldTrust && oldAuthority.Status == "retiring" &&
+			newAuthority.Status == "active" && state.Settings != nil &&
+			oldAuthority.NotAfter.After(r.clock().UTC()) {
+			snapshot, valid := persistedPKISecuritySnapshot(state, *state.Settings)
+			// An in-progress overlap created by a previous build may already
+			// be active without the proof or cutoff metadata. Publish both in
+			// one new canonical revision, leaving accepted older bytes intact.
+			action.RefreshMigrationSnapshot = valid && snapshot.LegacyProjection != nil && snapshot.MigrationProof == nil
+		}
+		changed := !equalPKICARotationJob(payload.Rotation, nextJob) || action.RefreshMigrationSnapshot
 		phaseChanged := payload.Rotation.Phase != nextJob.Phase || payload.Rotation.State != nextJob.State
 		if changed {
 			if err := r.commitNormalTransition(ctx, state, row, payload, nextJob, action, oldAuthority, newAuthority); err != nil {
 				return err
 			}
 		}
-		if action.DistributeTrust {
+		if action.DistributeTrust || action.PromoteNewAuthority || action.RemoveOldTrust || action.RefreshMigrationSnapshot {
 			r.publishCanonicalSnapshotBestEffort(ctx)
 		}
 		dispatchRequested := action.RequestReissue || action.RequestCutover
@@ -563,7 +572,7 @@ func (r *PKIAuthorityRuntime) commitNormalTransition(
 		return err
 	}
 	projected := slices.Clone(state.Authorities)
-	needsSnapshot := false
+	needsSnapshot := action.RefreshMigrationSnapshot
 	if action.DistributeTrust && newAuthority.Status == "staged" {
 		setProjectedAuthorityStatus(projected, newAuthority.ID, "prepared", nil)
 		needsSnapshot = true
@@ -604,12 +613,39 @@ func (r *PKIAuthorityRuntime) commitNormalTransition(
 		if err := requirePKIAuthorityLeaseFence(ctx, tx, grant); err != nil {
 			return err
 		}
+		recheckCutover := payload.Migration && (action.PromoteNewAuthority || action.RemoveOldTrust)
+		if recheckCutover {
+			currentSettings, found, err := tx.GetPKISettingsForUpdate(ctx)
+			if err != nil {
+				return err
+			}
+			if !found || state.Settings == nil || currentSettings.PKIDomainID != state.Settings.PKIDomainID ||
+				currentSettings.PKIEpoch != state.Settings.PKIEpoch || currentSettings.SecurityRevision != state.Settings.SecurityRevision {
+				return ErrPKILifecycleConflict
+			}
+		}
 		previous, found, err := tx.GetPKILifecycleJobForUpdate(ctx, row.ID)
 		if err != nil {
 			return err
 		}
 		if !found || previous.UpdatedAt != row.UpdatedAt || previous.RuntimeJSON != row.RuntimeJSON {
 			return ErrPKILifecycleConflict
+		}
+		if recheckCutover {
+			current, err := tx.LoadPKICanonicalState(ctx)
+			if err != nil {
+				return err
+			}
+			agents, listeners, local, err := tx.LoadPKIRotationAcknowledgementsForUpdate(ctx)
+			if err != nil {
+				return err
+			}
+			participants := pkiRotationParticipants(current, previousJob, agents, listeners, r.store.LocalAgentID(), local, now, true)
+			if missing := missingOnlinePKIAcks(PKICARotationInput{
+				Now: now, HeartbeatInterval: r.heartbeatInterval, Participants: participants, RequireAllParticipants: true,
+			}, func(participant PKICARotationParticipant) bool { return participant.CutoverAcked }); len(missing) != 0 {
+				return fmt.Errorf("%w: migration acknowledgements changed before authority transition", ErrPKILifecycleConflict)
+			}
 		}
 		if action.DistributeTrust && payload.Rotation.Phase == PKICARotationPhaseDistributeTrust && newAuthority.Status == "staged" {
 			if err := tx.TransitionPKIAuthority(ctx, newAuthority.ID, "staged", "prepared", payload.Reason, nil, now); err != nil {
@@ -743,6 +779,7 @@ func (r *PKIAuthorityRuntime) rotationParticipants(
 	ctx context.Context,
 	state storage.PKICanonicalState,
 	job PKICARotationJob,
+	migration bool,
 ) ([]PKICARotationParticipant, error) {
 	agents, err := r.store.ListAgents(ctx)
 	if err != nil {
@@ -752,6 +789,29 @@ func (r *PKIAuthorityRuntime) rotationParticipants(
 	if err != nil {
 		return nil, err
 	}
+	localAgentID := strings.TrimSpace(r.store.LocalAgentID())
+	var localState storage.LocalAgentStateRow
+	if slices.ContainsFunc(state.Identities, func(identity storage.PKIIdentityRow) bool {
+		return identity.AgentID == localAgentID && identity.State == storage.PKIIdentityStateActive
+	}) {
+		localState, err = r.store.LoadLocalAgentState(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return pkiRotationParticipants(state, job, agents, listenerRows, localAgentID, localState, r.clock().UTC(), migration), nil
+}
+
+func pkiRotationParticipants(
+	state storage.PKICanonicalState,
+	job PKICARotationJob,
+	agents []storage.AgentRow,
+	listenerRows []storage.RelayListenerRow,
+	localAgentID string,
+	localState storage.LocalAgentStateRow,
+	now time.Time,
+	migration bool,
+) []PKICARotationParticipant {
 	supportedListeners := make(map[string]struct{}, len(listenerRows))
 	for _, listener := range supportedPKIRelayListenerRows(listenerRows) {
 		supportedListeners[listener.AgentID+"\x00"+strconv.Itoa(listener.ID)] = struct{}{}
@@ -772,12 +832,7 @@ func (r *PKIAuthorityRuntime) rotationParticipants(
 		}
 		identitiesByAgent[identity.AgentID] = append(identitiesByAgent[identity.AgentID], identity)
 	}
-	localAgentID := strings.TrimSpace(r.store.LocalAgentID())
 	if len(identitiesByAgent[localAgentID]) != 0 {
-		localState, err := r.store.LoadLocalAgentState(ctx)
-		if err != nil {
-			return nil, err
-		}
 		localIndex := -1
 		for index := range agents {
 			if agents[index].ID == localAgentID {
@@ -811,12 +866,14 @@ func (r *PKIAuthorityRuntime) rotationParticipants(
 		}
 		participant.LastHeartbeatAt = parsePKIAgentHeartbeat(agent.LastSeenAt)
 		if agent.IsLocal && participant.LastHeartbeatAt.IsZero() {
-			participant.LastHeartbeatAt = r.clock().UTC()
+			participant.LastHeartbeatAt = now
 		}
 		var acknowledgement storage.PKISecurityAcknowledgement
 		ackValid := json.Unmarshal([]byte(agent.PKISecurityAckJSON), &acknowledgement) == nil && state.Settings != nil &&
 			acknowledgement.PKIDomainID == state.Settings.PKIDomainID && acknowledgement.PKIEpoch == state.Settings.PKIEpoch &&
-			acknowledgement.SecurityRevision >= state.Settings.SecurityRevision && acknowledgement.Full
+			acknowledgement.SecurityRevision >= state.Settings.SecurityRevision && acknowledgement.Full &&
+			(!migration || acknowledgement.FormatVersion == pkicrypto.SnapshotV2 &&
+				acknowledgement.SecurityRevision == state.Settings.SecurityRevision)
 		participant.TrustAcked = ackValid && slices.Contains(acknowledgement.TrustGenerations, job.CurrentGeneration) &&
 			slices.Contains(acknowledgement.TrustGenerations, job.NewGeneration)
 		listenerAcknowledgements := make(map[string]storage.PKIListenerCredentialAcknowledgement, len(acknowledgement.ListenerCredentials))
@@ -849,7 +906,7 @@ func (r *PKIAuthorityRuntime) rotationParticipants(
 			acknowledgement.CertificateID == agentCertificateID && listenersCutoverAcked
 		participants = append(participants, participant)
 	}
-	return participants, nil
+	return participants
 }
 
 func (r *PKIAuthorityRuntime) dispatchRotation(

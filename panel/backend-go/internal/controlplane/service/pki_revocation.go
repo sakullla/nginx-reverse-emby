@@ -29,12 +29,13 @@ type PKIUnsignedSecuritySnapshot struct {
 // are represented by FingerprintSHA256 so a same-generation substitution
 // cannot be accepted without invalidating the snapshot signature.
 type PKISecurityTrustRootDescriptor struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
 }
 
 type PKISignedSecuritySnapshot struct {
@@ -43,6 +44,7 @@ type PKISignedSecuritySnapshot struct {
 	SignerGeneration int64
 	Signature        []byte
 	LegacyProjection *PKISignedSecuritySnapshot
+	MigrationProof   *storage.PKISnapshotMigrationProof
 }
 
 type PKIRevocationRequest struct {
@@ -334,6 +336,7 @@ func signedPKISecuritySnapshotFromStorage(snapshot storage.PKISecuritySnapshot) 
 		trustRoots = append(trustRoots, PKISecurityTrustRootDescriptor{
 			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
 			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore, NotAfter: root.NotAfter,
+			RetireDeadline: root.RetireDeadline,
 		})
 	}
 	signed := PKISignedSecuritySnapshot{
@@ -349,6 +352,7 @@ func signedPKISecuritySnapshotFromStorage(snapshot storage.PKISecuritySnapshot) 
 		legacy := signedPKISecuritySnapshotFromStorage(*snapshot.LegacyProjection)
 		signed.LegacyProjection = &legacy
 	}
+	signed.MigrationProof = snapshot.MigrationProof
 	return signed
 }
 

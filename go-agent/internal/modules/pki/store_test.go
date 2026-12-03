@@ -416,12 +416,13 @@ type backendSecuritySnapshotVersionFixture struct {
 }
 
 type backendSecurityTrustDescriptorFixture struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
 }
 
 type backendSecurityPayloadFixture struct {

@@ -80,6 +80,7 @@ type ManagedCertificatePolicy = model.ManagedCertificatePolicy
 type PKISecurityAcknowledgement = model.PKISecurityAcknowledgement
 type PKITrustRoot = model.PKITrustRoot
 type PKISecuritySnapshot = model.PKISecuritySnapshot
+type PKISnapshotMigrationProof = model.PKISnapshotMigrationProof
 type PKITunnelCredential = model.PKITunnelCredential
 type PKIEnrollmentRequest = model.PKIEnrollmentRequest
 type SyncRequest = agentapp.SyncRequest

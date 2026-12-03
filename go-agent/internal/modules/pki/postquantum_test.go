@@ -145,6 +145,78 @@ func TestMLDSAIdentityTrustTransitionAndRestart(t *testing.T) {
 	}
 }
 
+func TestPreviouslyAdmittedLegacyAgentVerifiesSignedMigrationAndRetirement(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	dataRoot := t.TempDir()
+	store, err := NewStore(dataRoot, WithClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := newTestAuthority(t, now, "legacy-root", 1)
+	key, err := pkicrypto.GenerateKey(pkicrypto.MLDSA65, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modern := newTestAuthorityWithKey(t, now, "modern-root", 2, key, x509.MLDSA65, nil)
+	const domain = "domain-a"
+	legacyView := legacy.snapshot(t, domain, 0, 7, true, nil, nil, now)
+	expectation := CredentialExpectation{DomainID: domain, AgentID: "agent-a", Kind: model.PKIIdentityKindAgent, Purpose: model.PKICertificatePurposeClient}
+	pending := prepareKnownAgent(t, store, expectation)
+	oldCredential := legacy.issueCredential(t, pending, expectation, "already-admitted", "legacy-certificate", now)
+	if _, err := store.ActivateCredential(t.Context(), ActivateRequest{
+		StorageIdentity: "agent", RequestID: pending.Request.RequestID, Credential: oldCredential,
+		Security: legacyView, Expectation: expectation,
+	}); err != nil {
+		t.Fatalf("persist the old projection from overlap enrollment: %v", err)
+	}
+
+	deadline := now.Add(time.Hour)
+	retiring := legacy.root
+	retiring.Status = "retiring"
+	retiring.RetireDeadline = &deadline
+	active := signV2Fixture(t, modern, legacyView, []model.PKITrustRoot{retiring, modern.root}, 7, nil)
+	if _, err := store.ApplySecuritySnapshot(active); !errors.Is(err, ErrSecurityInvalid) {
+		t.Fatalf("unknown active ML-DSA root without prior trust or a proof = %v", err)
+	}
+	proofSignature, err := pkicrypto.SignSnapshotMigration(rand.Reader, legacy.key, v2FixturePayload(t, active))
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.MigrationProof = &model.PKISnapshotMigrationProof{SignerGeneration: 1, Signature: proofSignature}
+	differentRevision := signV2Fixture(t, modern, active, active.TrustRoots, 8, nil)
+	if _, err := store.ApplySecuritySnapshot(differentRevision); !errors.Is(err, ErrSecurityInvalid) {
+		t.Fatalf("valid migration proof replay from another revision = %v", err)
+	}
+	if _, err := store.ApplySecuritySnapshot(active); err != nil {
+		t.Fatalf("authorize the already-active root from the same legacy revision: %v", err)
+	}
+	store, err = NewStore(dataRoot, WithClock(clock))
+	if err != nil {
+		t.Fatalf("reopen durable legacy-to-active transition: %v", err)
+	}
+	ack, err := store.SecurityAcknowledgement("agent")
+	if err != nil || ack.FormatVersion != pkicrypto.SnapshotV2 || ack.CertificateID != oldCredential.CertificateID {
+		t.Fatalf("modern reader lost the old leaf during overlap: %+v %v", ack, err)
+	}
+	extendedDeadline := deadline.Add(time.Hour)
+	extended := retiring
+	extended.RetireDeadline = &extendedDeadline
+	extendedView := signV2Fixture(t, modern, legacyView, []model.PKITrustRoot{extended, modern.root}, 8, nil)
+	if _, err := store.ApplySecuritySnapshot(extendedView); !errors.Is(err, ErrSecurityInvalid) {
+		t.Fatalf("extension of the signed retirement deadline = %v", err)
+	}
+	now = deadline
+	if _, err := store.LoadActiveCredential("agent"); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("otherwise unexpired legacy credential remained usable at retirement: %v", err)
+	}
+	state, err := store.LoadSecuritySnapshot()
+	if err != nil || state.Snapshot.FormatVersion != pkicrypto.SnapshotV2 || state.Snapshot.MigrationProof == nil {
+		t.Fatalf("last verified transition was lost with legacy credential expiry: %+v %v", state.Snapshot.MigrationProof, err)
+	}
+}
+
 func signV2Fixture(t *testing.T, authority testAuthority, template model.PKISecuritySnapshot, roots []model.PKITrustRoot, revision int64, revoked []string) model.PKISecuritySnapshot {
 	t.Helper()
 	template.FormatVersion = pkicrypto.SnapshotV2
@@ -152,27 +224,34 @@ func signV2Fixture(t *testing.T, authority testAuthority, template model.PKISecu
 	template.SecurityRevision = revision
 	template.SignerGeneration = authority.root.Generation
 	template.RevokedIdentityIDs = revoked
-	var generations []int64
-	var descriptors []backendSecurityTrustDescriptorFixture
-	for _, root := range roots {
-		generations = append(generations, root.Generation)
-		descriptors = append(descriptors, backendSecurityTrustDescriptorFixture{
-			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
-			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore.UTC(), NotAfter: root.NotAfter.UTC(),
-		})
-	}
-	payload, err := json.Marshal(backendSecurityPayloadFixture{
-		PKIDomainID: template.PKIDomainID,
-		Version:     backendSecuritySnapshotVersionFixture{Version: backendSecurityVersionFixture{PKIEpoch: template.PKIEpoch, SecurityRevision: revision}, Full: template.Full},
-		IssuedAt:    template.IssuedAt.UTC(), TrustGenerations: generations, TrustRoots: descriptors,
-		RevokedIdentityIDs: revoked, RevokedSerials: template.RevokedSerials,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	template.Signature, err = pkicrypto.SignSnapshot(rand.Reader, authority.key, pkicrypto.SnapshotV2, payload)
+	var err error
+	template.Signature, err = pkicrypto.SignSnapshot(rand.Reader, authority.key, pkicrypto.SnapshotV2, v2FixturePayload(t, template))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return template
+}
+
+func v2FixturePayload(t *testing.T, snapshot model.PKISecuritySnapshot) []byte {
+	t.Helper()
+	var generations []int64
+	var descriptors []backendSecurityTrustDescriptorFixture
+	for _, root := range snapshot.TrustRoots {
+		generations = append(generations, root.Generation)
+		descriptors = append(descriptors, backendSecurityTrustDescriptorFixture{
+			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
+			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore.UTC(), NotAfter: root.NotAfter.UTC(),
+			RetireDeadline: root.RetireDeadline,
+		})
+	}
+	payload, err := json.Marshal(backendSecurityPayloadFixture{
+		PKIDomainID: snapshot.PKIDomainID,
+		Version:     backendSecuritySnapshotVersionFixture{Version: backendSecurityVersionFixture{PKIEpoch: snapshot.PKIEpoch, SecurityRevision: snapshot.SecurityRevision}, Full: snapshot.Full},
+		IssuedAt:    snapshot.IssuedAt.UTC(), TrustGenerations: generations, TrustRoots: descriptors,
+		RevokedIdentityIDs: snapshot.RevokedIdentityIDs, RevokedSerials: snapshot.RevokedSerials,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload
 }

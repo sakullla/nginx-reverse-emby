@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	P256              = "p256"
-	MLDSA65           = "ml-dsa-65"
-	SnapshotLegacy    = 0
-	SnapshotV2        = 2
-	snapshotV2Context = "nre-internal-pki-security-snapshot-v2"
+	P256                     = "p256"
+	MLDSA65                  = "ml-dsa-65"
+	SnapshotLegacy           = 0
+	SnapshotV2               = 2
+	snapshotV2Context        = "nre-internal-pki-security-snapshot-v2"
+	snapshotMigrationContext = "nre-internal-pki-security-snapshot-migration-v2"
 )
 
 func GenerateKey(profile string, random io.Reader) (crypto.Signer, error) {
@@ -121,6 +122,25 @@ func VerifySnapshot(public crypto.PublicKey, version int, payload, signature []b
 	return errors.New("invalid PKI snapshot signature")
 }
 
+// SignSnapshotMigration authorizes one exact V2 snapshot with the previously
+// trusted P-256 authority, separately from either snapshot signature format.
+func SignSnapshotMigration(random io.Reader, signer crypto.Signer, payload []byte) ([]byte, error) {
+	if KeyProfile(signer.Public()) != P256 {
+		return nil, errors.New("PKI migration proof requires a P-256 signer")
+	}
+	return signer.Sign(random, snapshotPurposeDigest(snapshotMigrationContext, payload), crypto.SHA256)
+}
+
+func VerifySnapshotMigration(public crypto.PublicKey, payload, signature []byte) error {
+	if KeyProfile(public) != P256 {
+		return errors.New("PKI migration proof requires a P-256 public key")
+	}
+	if !ecdsa.VerifyASN1(public.(*ecdsa.PublicKey), snapshotPurposeDigest(snapshotMigrationContext, payload), signature) {
+		return errors.New("invalid PKI snapshot migration proof")
+	}
+	return nil
+}
+
 func snapshotSignatureInput(public crypto.PublicKey, version int, payload []byte) ([]byte, crypto.SignerOpts, error) {
 	profile := KeyProfile(public)
 	switch {
@@ -128,13 +148,17 @@ func snapshotSignatureInput(public crypto.PublicKey, version int, payload []byte
 		digest := sha256.Sum256(payload)
 		return digest[:], crypto.SHA256, nil
 	case version == SnapshotV2 && profile == P256:
-		hash := sha256.New()
-		hash.Write([]byte(snapshotV2Context + "\x00"))
-		hash.Write(payload)
-		return hash.Sum(nil), crypto.SHA256, nil
+		return snapshotPurposeDigest(snapshotV2Context, payload), crypto.SHA256, nil
 	case version == SnapshotV2 && profile == MLDSA65:
 		return payload, &mldsa.Options{Context: snapshotV2Context}, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported PKI snapshot version %d and signer profile %q", version, profile)
 	}
+}
+
+func snapshotPurposeDigest(purpose string, payload []byte) []byte {
+	hash := sha256.New()
+	hash.Write([]byte(purpose + "\x00"))
+	hash.Write(payload)
+	return hash.Sum(nil)
 }

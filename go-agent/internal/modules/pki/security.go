@@ -42,12 +42,13 @@ type securitySnapshotVersion struct {
 }
 
 type securityTrustDescriptor struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
 }
 
 type securitySignaturePayload struct {
@@ -579,9 +580,20 @@ func cloneSecurityState(state SecurityState) SecurityState {
 func cloneSecuritySnapshot(snapshot model.PKISecuritySnapshot) model.PKISecuritySnapshot {
 	cloned := snapshot
 	cloned.TrustRoots = slices.Clone(snapshot.TrustRoots)
+	for index := range cloned.TrustRoots {
+		if deadline := cloned.TrustRoots[index].RetireDeadline; deadline != nil {
+			value := *deadline
+			cloned.TrustRoots[index].RetireDeadline = &value
+		}
+	}
 	cloned.RevokedIdentityIDs = slices.Clone(snapshot.RevokedIdentityIDs)
 	cloned.RevokedSerials = slices.Clone(snapshot.RevokedSerials)
 	cloned.Signature = slices.Clone(snapshot.Signature)
+	if snapshot.MigrationProof != nil {
+		proof := *snapshot.MigrationProof
+		proof.Signature = slices.Clone(proof.Signature)
+		cloned.MigrationProof = &proof
+	}
 	return cloned
 }
 
@@ -655,6 +667,8 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	trustGenerations := make([]int64, len(snapshot.TrustRoots))
 	seenGeneration := make(map[int64]struct{}, len(snapshot.TrustRoots))
 	var signerCertificate *x509.Certificate
+	var migrationRoot *model.PKITrustRoot
+	var migrationCertificate *x509.Certificate
 	activeRoots := 0
 	var hasMLDSA bool
 	var legacyRoots []model.PKITrustRoot
@@ -694,6 +708,13 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 		}
 		root.NotBefore = root.NotBefore.UTC()
 		root.NotAfter = root.NotAfter.UTC()
+		if root.RetireDeadline != nil {
+			if snapshot.FormatVersion != pkicrypto.SnapshotV2 || root.Status != "retiring" || root.RetireDeadline.IsZero() {
+				return model.PKISecuritySnapshot{}, fmt.Errorf("%w: trust root retirement deadline is invalid", ErrSecurityInvalid)
+			}
+			deadline := root.RetireDeadline.UTC()
+			root.RetireDeadline = &deadline
+		}
 		if profile == pkicrypto.MLDSA65 {
 			hasMLDSA = true
 		} else if augmentation {
@@ -703,6 +724,10 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 		descriptors[index] = securityTrustDescriptor{
 			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
 			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore, NotAfter: root.NotAfter,
+			RetireDeadline: root.RetireDeadline,
+		}
+		if snapshot.MigrationProof != nil && root.Generation == snapshot.MigrationProof.SignerGeneration {
+			migrationRoot, migrationCertificate = root, certificate
 		}
 		if root.Generation == snapshot.SignerGeneration {
 			if root.Status != "active" || signerValidationTime.Before(certificate.NotBefore) || signerValidationTime.After(certificate.NotAfter) {
@@ -717,22 +742,8 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	if snapshot.FormatVersion == pkicrypto.SnapshotV2 && !hasMLDSA {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version two requires an ML-DSA-65 trust root", ErrSecurityInvalid)
 	}
-	if augmentation && (snapshot.SignerGeneration != previous.SignerGeneration || snapshot.Full != previous.Full ||
-		!snapshot.IssuedAt.Equal(previous.IssuedAt) || !slices.Equal(legacyRoots, previous.TrustRoots) ||
-		!slices.Equal(snapshot.RevokedIdentityIDs, previous.RevokedIdentityIDs) ||
-		!slices.Equal(snapshot.RevokedSerials, previous.RevokedSerials)) {
-		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version-two augmentation changes the accepted legacy projection", ErrSecurityInvalid)
-	}
 	if signerCertificate == nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot signer generation is not trusted", ErrSecurityInvalid)
-	}
-	if previous != nil && !previousTrustsSigner(*previous, snapshot) {
-		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot signer has no last-known-good trust continuity", ErrSecurityInvalid)
-	}
-	if previous != nil {
-		if err := validateTrustRootTransitions(*previous, snapshot); err != nil {
-			return model.PKISecuritySnapshot{}, err
-		}
 	}
 	payload, err := json.Marshal(securitySignaturePayload{
 		PKIDomainID: snapshot.PKIDomainID,
@@ -747,6 +758,37 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	if err := pkicrypto.VerifySnapshot(publicKey, snapshot.FormatVersion, payload, snapshot.Signature); err != nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: signature verification failed", ErrSecurityInvalid)
 	}
+	migrating, err := verifySnapshotMigration(snapshot, previous, signerCertificate, migrationRoot, migrationCertificate, payload)
+	if err != nil {
+		return model.PKISecuritySnapshot{}, err
+	}
+	if augmentation {
+		projectedSigner := snapshot.SignerGeneration
+		if migrating {
+			projectedSigner = migrationRoot.Generation
+			for index := range legacyRoots {
+				root := &legacyRoots[index]
+				root.RetireDeadline = nil
+				if root.Generation == projectedSigner {
+					root.Status = "active"
+				}
+			}
+		}
+		if projectedSigner != previous.SignerGeneration || snapshot.Full != previous.Full ||
+			!snapshot.IssuedAt.Equal(previous.IssuedAt) || !slices.Equal(legacyRoots, previous.TrustRoots) ||
+			!slices.Equal(snapshot.RevokedIdentityIDs, previous.RevokedIdentityIDs) ||
+			!slices.Equal(snapshot.RevokedSerials, previous.RevokedSerials) {
+			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version-two augmentation changes the accepted legacy projection", ErrSecurityInvalid)
+		}
+	}
+	if previous != nil {
+		if !migrating && !previousTrustsSigner(*previous, snapshot) {
+			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot signer has no last-known-good trust continuity", ErrSecurityInvalid)
+		}
+		if err := validateTrustRootTransitions(*previous, snapshot, migrating); err != nil {
+			return model.PKISecuritySnapshot{}, err
+		}
+	}
 	canonicalSignature, err := canonicalizeSnapshotSignature(publicKey, snapshot.Signature)
 	if err != nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: signature encoding is invalid", ErrSecurityInvalid)
@@ -754,8 +796,16 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	comparison := cloneSecuritySnapshot(snapshot)
 	comparison.Signature = canonicalSignature
 	comparison.IssuedAt = comparison.IssuedAt.UTC()
+	if comparison.MigrationProof != nil {
+		proofSignature, err := canonicalizeSnapshotSignature(migrationCertificate.PublicKey, comparison.MigrationProof.Signature)
+		if err != nil {
+			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: migration proof encoding is invalid", ErrSecurityInvalid)
+		}
+		comparison.MigrationProof.Signature = proofSignature
+	}
 	if canonicalizeSignature {
 		snapshot.Signature = canonicalSignature
+		snapshot.MigrationProof = comparison.MigrationProof
 	}
 	snapshot.IssuedAt = snapshot.IssuedAt.UTC()
 	if replay {
@@ -774,6 +824,28 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 		return model.PKISecuritySnapshot{}, ErrSecurityDowngrade
 	}
 	return snapshot, nil
+}
+
+func verifySnapshotMigration(snapshot model.PKISecuritySnapshot, previous *model.PKISecuritySnapshot, signer *x509.Certificate, migrationRoot *model.PKITrustRoot, migrationCertificate *x509.Certificate, payload []byte) (bool, error) {
+	proof := snapshot.MigrationProof
+	if proof == nil {
+		return false, nil
+	}
+	if snapshot.FormatVersion != pkicrypto.SnapshotV2 || !snapshot.Full || pkicrypto.KeyProfile(signer.PublicKey) != pkicrypto.MLDSA65 ||
+		migrationRoot == nil || migrationRoot.Status != "retiring" || migrationRoot.Generation >= snapshot.SignerGeneration ||
+		snapshot.IssuedAt.Before(migrationCertificate.NotBefore) || snapshot.IssuedAt.After(migrationCertificate.NotAfter) ||
+		pkicrypto.VerifySnapshotMigration(migrationCertificate.PublicKey, payload, proof.Signature) != nil {
+		return false, fmt.Errorf("%w: invalid legacy authorization for version-two snapshot", ErrSecurityInvalid)
+	}
+	if previous != nil && previous.FormatVersion == pkicrypto.SnapshotLegacy && previous.SignerGeneration == proof.SignerGeneration {
+		for _, root := range previous.TrustRoots {
+			if root.Generation == migrationRoot.Generation && root.AuthorityID == migrationRoot.AuthorityID &&
+				root.Status == "active" && root.FingerprintSHA256 == migrationRoot.FingerprintSHA256 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func validateRegistrationSecurityReset(snapshot model.PKISecuritySnapshot, previous model.PKISecuritySnapshot, validationTime time.Time) (model.PKISecuritySnapshot, error) {
@@ -917,7 +989,7 @@ func previousTrustsSigner(previous model.PKISecuritySnapshot, candidate model.PK
 	return false
 }
 
-func validateTrustRootTransitions(previous, candidate model.PKISecuritySnapshot) error {
+func validateTrustRootTransitions(previous, candidate model.PKISecuritySnapshot, legacyMigrationAuthorized bool) error {
 	if candidate.PKIEpoch != previous.PKIEpoch {
 		return nil
 	}
@@ -937,13 +1009,16 @@ func validateTrustRootTransitions(previous, candidate model.PKISecuritySnapshot)
 			if root.Generation <= maximumPreviousGeneration {
 				return fmt.Errorf("%w: removed trust generation cannot be reintroduced", ErrSecurityInvalid)
 			}
-			if root.Status != "prepared" {
+			if root.Status != "prepared" && !(legacyMigrationAuthorized && root.Status == "active" && root.Generation == candidate.SignerGeneration) {
 				return fmt.Errorf("%w: a new trust generation must enter as prepared", ErrSecurityInvalid)
 			}
 			continue
 		}
 		if prior.AuthorityID != root.AuthorityID || !strings.EqualFold(prior.FingerprintSHA256, root.FingerprintSHA256) {
 			return fmt.Errorf("%w: trust generation identity changed", ErrSecurityInvalid)
+		}
+		if prior.RetireDeadline != nil && root.BeforeRetirement(*prior.RetireDeadline) {
+			return fmt.Errorf("%w: trust generation retirement deadline cannot be extended", ErrSecurityInvalid)
 		}
 		allowed := prior.Status == root.Status ||
 			(prior.Status == "prepared" && root.Status == "active") ||

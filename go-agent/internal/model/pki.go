@@ -35,29 +35,44 @@ type PKIListenerCredentialAcknowledgement struct {
 
 // PKITrustRoot contains public trust material only.
 type PKITrustRoot struct {
-	AuthorityID       string    `json:"authority_id"`
-	Generation        int64     `json:"generation"`
-	Status            string    `json:"status"`
-	CertificatePEM    string    `json:"certificate_pem"`
-	FingerprintSHA256 string    `json:"fingerprint_sha256"`
-	NotBefore         time.Time `json:"not_before"`
-	NotAfter          time.Time `json:"not_after"`
+	AuthorityID       string     `json:"authority_id"`
+	Generation        int64      `json:"generation"`
+	Status            string     `json:"status"`
+	CertificatePEM    string     `json:"certificate_pem"`
+	FingerprintSHA256 string     `json:"fingerprint_sha256"`
+	NotBefore         time.Time  `json:"not_before"`
+	NotAfter          time.Time  `json:"not_after"`
+	RetireDeadline    *time.Time `json:"retire_deadline,omitempty"`
+}
+
+// BeforeRetirement reports whether this root can still authenticate a peer
+// or a local credential. A retiring root may still sign a migration proof.
+func (root PKITrustRoot) BeforeRetirement(at time.Time) bool {
+	return root.RetireDeadline == nil || at.Before(*root.RetireDeadline)
 }
 
 // PKISecuritySnapshot mirrors the control-plane signed security envelope. The
 // Signature field is base64 encoded by encoding/json.
 type PKISecuritySnapshot struct {
-	FormatVersion      int            `json:"format_version,omitempty"`
-	PKIDomainID        string         `json:"pki_domain_id"`
-	PKIEpoch           int64          `json:"pki_epoch"`
-	SecurityRevision   int64          `json:"security_revision"`
-	Full               bool           `json:"full"`
-	IssuedAt           time.Time      `json:"issued_at"`
-	TrustRoots         []PKITrustRoot `json:"trust_roots"`
-	RevokedIdentityIDs []string       `json:"revoked_identity_ids"`
-	RevokedSerials     []string       `json:"revoked_serials"`
-	SignerGeneration   int64          `json:"signer_generation"`
-	Signature          []byte         `json:"signature"`
+	FormatVersion      int                        `json:"format_version,omitempty"`
+	PKIDomainID        string                     `json:"pki_domain_id"`
+	PKIEpoch           int64                      `json:"pki_epoch"`
+	SecurityRevision   int64                      `json:"security_revision"`
+	Full               bool                       `json:"full"`
+	IssuedAt           time.Time                  `json:"issued_at"`
+	TrustRoots         []PKITrustRoot             `json:"trust_roots"`
+	RevokedIdentityIDs []string                   `json:"revoked_identity_ids"`
+	RevokedSerials     []string                   `json:"revoked_serials"`
+	SignerGeneration   int64                      `json:"signer_generation"`
+	Signature          []byte                     `json:"signature"`
+	MigrationProof     *PKISnapshotMigrationProof `json:"migration_proof,omitempty"`
+}
+
+// PKISnapshotMigrationProof lets a current legacy reader authenticate an
+// already promoted post-quantum snapshot under its own trusted signing root.
+type PKISnapshotMigrationProof struct {
+	SignerGeneration int64  `json:"signer_generation"`
+	Signature        []byte `json:"signature"`
 }
 
 // PKITunnelCredential is the public half of an enrolled tunnel identity. The

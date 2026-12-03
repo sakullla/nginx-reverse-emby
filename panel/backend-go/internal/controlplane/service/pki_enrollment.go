@@ -415,6 +415,7 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 
 		var currentCertificate storage.PKICertificateRow
 		currentCertificateFound := false
+		renewingLegacy := false
 		if identityFound && identity.CurrentCertificateID != nil {
 			currentCertificate, currentCertificateFound, err = tx.GetPKICertificateForUpdate(ctx, *identity.CurrentCertificateID)
 			if err != nil {
@@ -433,12 +434,14 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 			if pkicrypto.KeyProfile(current.PublicKey) == pkicrypto.MLDSA65 && csr.keyProfile != pkicrypto.MLDSA65 {
 				return fmt.Errorf("%w: ML-DSA identity cannot be renewed with a legacy key", ErrPKIEnrollmentCSR)
 			}
+			renewingLegacy = pkicrypto.KeyProfile(current.PublicKey) == pkicrypto.P256
 		}
 		if identityFound && identity.State == storage.PKIIdentityStateActive && !currentCertificateFound {
 			return fmt.Errorf("%w: active identity has no current certificate", ErrPKIEnrollmentRequest)
 		}
 
-		authority, transitionAuthority, err := selectPKIEnrollmentAuthorityForUpdate(ctx, tx, settings, csr.keyProfile)
+		issueAt := s.clock().UTC()
+		authority, transitionAuthority, err := selectPKIEnrollmentAuthorityForUpdate(ctx, tx, settings, csr.keyProfile, renewingLegacy, issueAt)
 		if err != nil {
 			return err
 		}
@@ -453,9 +456,12 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 		if err != nil {
 			return err
 		}
-		certificate, err := issuePKIIdentityCertificate(s.random, now, endpointLifetime, authority, transitionAuthority, signer, csr, binding)
+		certificate, err := issuePKIIdentityCertificate(s.random, issueAt, endpointLifetime, authority, transitionAuthority, signer, csr, binding)
 		if err != nil {
 			return err
+		}
+		if authority.Status == "retiring" && !certificate.NotAfter.After(s.clock().UTC()) {
+			return fmt.Errorf("%w: legacy CA overlap has ended; upgrade the agent to enroll with the active ML-DSA CA", ErrPKIEnrollmentCSR)
 		}
 		certificateID, err := s.nextID("certificate")
 		if err != nil {
@@ -468,7 +474,7 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 				return err
 			}
 		}
-		recordedAt := now
+		recordedAt := issueAt
 		if currentCertificateFound && !recordedAt.After(currentCertificate.CreatedAt) {
 			recordedAt = currentCertificate.CreatedAt.Add(time.Nanosecond)
 		}
@@ -646,6 +652,8 @@ func selectPKIEnrollmentAuthorityForUpdate(
 	tx *storage.PKITransaction,
 	settings storage.PKISettingsRow,
 	profile string,
+	renewingLegacy bool,
+	issueAt time.Time,
 ) (storage.PKIAuthorityRow, bool, error) {
 	job, found, err := tx.GetActivePKILifecycleJobByKindForUpdate(ctx, "ca_rotate")
 	if err != nil {
@@ -712,6 +720,12 @@ func selectPKIEnrollmentAuthorityForUpdate(
 		return authority, false, nil
 	}
 	if profile == pkicrypto.P256 && !settings.RelayFailClosed {
+		if !renewingLegacy {
+			return storage.PKIAuthorityRow{}, false, fmt.Errorf(
+				"%w: new legacy identities are closed; upgrade the agent to enroll with the active ML-DSA CA",
+				ErrPKIEnrollmentCSR,
+			)
+		}
 		authorities, err := tx.ListTrustedPKIAuthoritiesForUpdate(ctx, settings.PKIDomainID)
 		if err != nil {
 			return storage.PKIAuthorityRow{}, false, err
@@ -726,6 +740,12 @@ func selectPKIEnrollmentAuthorityForUpdate(
 				return storage.PKIAuthorityRow{}, false, err
 			}
 			if pkicrypto.KeyProfile(certificate.PublicKey) == pkicrypto.P256 {
+				if candidate.RetireDeadline == nil || !issueAt.Before(*candidate.RetireDeadline) {
+					return storage.PKIAuthorityRow{}, false, fmt.Errorf(
+						"%w: legacy CA overlap has ended; upgrade the agent to enroll with the active ML-DSA CA",
+						ErrPKIEnrollmentCSR,
+					)
+				}
 				return candidate, true, nil
 			}
 		}

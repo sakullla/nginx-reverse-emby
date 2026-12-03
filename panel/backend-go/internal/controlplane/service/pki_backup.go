@@ -67,13 +67,14 @@ type PKIBackupAuthorityKeySource interface {
 }
 
 type PKIBackupTargetState struct {
-	Initialized         bool
-	PKIDomainID         string
-	Version             PKISecurityVersion
-	SQLiteSchemaVersion int
-	SQLiteSchemaSHA256  string
-	SnapshotFormat      int
-	ActiveKeyProfile    string
+	Initialized             bool
+	PKIDomainID             string
+	Version                 PKISecurityVersion
+	SQLiteSchemaVersion     int
+	SQLiteSchemaSHA256      string
+	SnapshotFormat          int
+	ActiveKeyProfile        string
+	ActiveSignerFingerprint string
 }
 
 type PKIBackupActivationRequest struct {
@@ -736,6 +737,13 @@ func validatePKIBackupProfileContinuity(current PKIBackupTargetState, staged sto
 	if format < current.SnapshotFormat ||
 		(current.ActiveKeyProfile == pkicrypto.MLDSA65 && profile != pkicrypto.MLDSA65) {
 		return fmt.Errorf("%w: backup would downgrade internal PKI trust", ErrPKIBackupActivation)
+	}
+	if current.SnapshotFormat == pkicrypto.SnapshotV2 {
+		active, found := activePKIAuthority(staged.Authorities)
+		if !found || staged.Settings == nil || staged.Settings.PKIDomainID != current.PKIDomainID ||
+			current.ActiveSignerFingerprint == "" || !strings.EqualFold(active.FingerprintSHA256, current.ActiveSignerFingerprint) {
+			return fmt.Errorf("%w: backup replaces active V2 trust without an authenticated transition; use trusted bootstrap for a different root", ErrPKIBackupActivation)
+		}
 	}
 	return nil
 }

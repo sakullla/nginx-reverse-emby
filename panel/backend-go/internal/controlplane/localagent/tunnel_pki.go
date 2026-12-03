@@ -585,9 +585,10 @@ func toEmbeddedPKISnapshot(value storage.PKISecuritySnapshot) goagentembedded.PK
 			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
 			CertificatePEM: root.CertificatePEM, FingerprintSHA256: root.FingerprintSHA256,
 			NotBefore: root.NotBefore, NotAfter: root.NotAfter,
+			RetireDeadline: root.RetireDeadline,
 		})
 	}
-	return goagentembedded.PKISecuritySnapshot{
+	snapshot := goagentembedded.PKISecuritySnapshot{
 		FormatVersion: value.FormatVersion,
 		PKIDomainID:   value.PKIDomainID, PKIEpoch: value.PKIEpoch,
 		SecurityRevision: value.SecurityRevision, Full: value.Full, IssuedAt: value.IssuedAt,
@@ -597,6 +598,13 @@ func toEmbeddedPKISnapshot(value storage.PKISecuritySnapshot) goagentembedded.PK
 		SignerGeneration:   value.SignerGeneration,
 		Signature:          append([]byte(nil), value.Signature...),
 	}
+	if value.MigrationProof != nil {
+		snapshot.MigrationProof = &goagentembedded.PKISnapshotMigrationProof{
+			SignerGeneration: value.MigrationProof.SignerGeneration,
+			Signature:        append([]byte(nil), value.MigrationProof.Signature...),
+		}
+	}
+	return snapshot
 }
 
 func toEmbeddedPKICredential(value storage.PKITunnelCredential) goagentembedded.PKITunnelCredential {
