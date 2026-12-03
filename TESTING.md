@@ -119,10 +119,11 @@ performs all published RPC handshakes in networkless containers, and aggregates
 all package and runtime failures before returning. The Go tests themselves
 never fetch a repository.
 
-The script reads the repository-root lock for its initial branch check. For a
-post-quantum release run, use the same trusted lock for the initial branch
-check and the package validators. The package validator accepts the absolute
-path in `PANEL_OFFICIAL_MARKET_LOCK_FILE` when no explicit lock is supplied.
+The script snapshots one trusted lock for both branch and package validation.
+Pass `-OfficialLock <path>` or set `PANEL_OFFICIAL_MARKET_LOCK_FILE` to test a
+provisioned ML-DSA policy. The default uses the repository-root lock. See the
+[release gate instructions](scripts/official-market-release/README.md) for the
+networkless cross-repository migration replay.
 
 ## Internal PKI Multi-Process E2E
 

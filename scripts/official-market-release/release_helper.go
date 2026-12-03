@@ -37,6 +37,12 @@ type marketDocument struct {
 	Packages      []marketPackage `yaml:"packages"`
 }
 
+type marketSelector struct {
+	Repository string `yaml:"repository" json:"repository"`
+	RefKind    string `yaml:"ref_kind" json:"ref_kind"`
+	RefName    string `yaml:"ref_name" json:"ref_name"`
+}
+
 type marketPackage struct {
 	ID             string            `yaml:"id" json:"id"`
 	Version        string            `yaml:"version" json:"version"`
@@ -133,9 +139,27 @@ func main() {
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("release helper requires market or extract")
+		return errors.New("release helper requires selector, market, extract, or prepare")
 	}
 	switch args[0] {
+	case "selector":
+		flags := flag.NewFlagSet("selector", flag.ContinueOnError)
+		lock := flags.String("official-trust-lock", "", "official lock already validated by the host")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		data, err := os.ReadFile(*lock)
+		if err != nil {
+			return err
+		}
+		var selector marketSelector
+		if err := yaml.Unmarshal(data, &selector); err != nil {
+			return fmt.Errorf("read official Git selector: %w", err)
+		}
+		if selector.Repository == "" || selector.RefKind != "branch" || selector.RefName == "" {
+			return errors.New("official release validation requires a repository and branch")
+		}
+		return json.NewEncoder(stdout).Encode(selector)
 	case "market":
 		flags := flag.NewFlagSet("market", flag.ContinueOnError)
 		root := flags.String("root", "", "validated official market checkout")
@@ -160,10 +184,11 @@ func run(args []string, stdout io.Writer) error {
 		root := flags.String("root", "", "validated official market checkout")
 		destination := flags.String("destination", "", "package download and extraction root")
 		validator := flags.String("validator", "", "nre-plugin-validator executable")
+		trustLock := flags.String("official-trust-lock", "", "trusted official market lock used to validate the branch")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		output, err := preparePackages(*root, *destination, *validator)
+		output, err := preparePackages(*root, *destination, *validator, *trustLock)
 		if err != nil {
 			return err
 		}
@@ -173,13 +198,13 @@ func run(args []string, stdout io.Writer) error {
 	}
 }
 
-func preparePackages(root, destination, validator string) (prepareOutput, error) {
+func preparePackages(root, destination, validator, trustLock string) (prepareOutput, error) {
+	if validator == "" || trustLock == "" {
+		return prepareOutput{}, errors.New("validator and official trust lock are required")
+	}
 	market, err := readMarket(root)
 	if err != nil {
 		return prepareOutput{}, err
-	}
-	if validator == "" {
-		return prepareOutput{}, errors.New("validator is required")
 	}
 	if err := os.Mkdir(destination, 0o755); err != nil {
 		return prepareOutput{}, err
@@ -189,7 +214,7 @@ func preparePackages(root, destination, validator string) (prepareOutput, error)
 		result := preparedPackage{ID: pkg.ID, Version: pkg.Version, Runtime: pkg.Runtime}
 		archive := filepath.Join(destination, pkg.ID+".nrepkg")
 		extracted := filepath.Join(destination, pkg.ID)
-		if err := preparePackage(pkg, archive, extracted, validator, &result); err != nil {
+		if err := preparePackage(pkg, archive, extracted, validator, trustLock, &result); err != nil {
 			result.Errors = []string{err.Error()}
 			output.Failures = append(output.Failures, fmt.Sprintf("package %s: %v", pkg.ID, err))
 		} else {
@@ -210,7 +235,7 @@ func newPrepareOutput(market marketOutput) prepareOutput {
 	}
 }
 
-func preparePackage(pkg marketPackage, archive, extracted, validator string, result *preparedPackage) error {
+func preparePackage(pkg marketPackage, archive, extracted, validator, trustLock string, result *preparedPackage) error {
 	if err := downloadPackage(pkg.PackageURL, archive, pkg.BlobSHA256, pkg.BlobSize); err != nil {
 		return err
 	}
@@ -220,7 +245,7 @@ func preparePackage(pkg marketPackage, archive, extracted, validator string, res
 	if err := extractPackage(archive, extracted); err != nil {
 		return err
 	}
-	command := exec.Command(validator, "--root", extracted, "--id", pkg.ID, "--version", pkg.Version, "--sha256", pkg.PackageSHA256)
+	command := exec.Command(validator, "--official-trust-lock", trustLock, "--root", extracted, "--id", pkg.ID, "--version", pkg.Version, "--sha256", pkg.PackageSHA256)
 	validationJSON, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("validate signed package: %w: %s", err, strings.TrimSpace(string(validationJSON)))

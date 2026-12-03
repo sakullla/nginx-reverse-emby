@@ -13,6 +13,32 @@ import (
 	"testing"
 )
 
+func TestSelectorReadsQuotedValuesFromOfficialLock(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "official-market.lock")
+	const document = `schema_version: 1
+repository: "https://github.com/sakullla/sakullla-plugins.git"
+ref_kind: 'branch' # The host has already validated the trust fields.
+ref_name: "official-market"
+post_quantum_signer:
+  key_id: example-official
+`
+	if err := os.WriteFile(lock, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := run([]string{"selector", "--official-trust-lock", lock}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var got marketSelector
+	if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := marketSelector{Repository: "https://github.com/sakullla/sakullla-plugins.git", RefKind: "branch", RefName: "official-market"}
+	if got != want {
+		t.Fatalf("selector = %+v, want %+v", got, want)
+	}
+}
+
 func TestPrepareOutputMarshalsEmptyCollectionsAsArrays(t *testing.T) {
 	output := newPrepareOutput(marketOutput{SourceCommit: strings.Repeat("a", 40)})
 	encoded, err := json.Marshal(output)

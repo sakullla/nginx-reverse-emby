@@ -1,20 +1,11 @@
 param(
     [string]$RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
-    [switch]$KeepCheckout
+    [switch]$KeepCheckout,
+    [string]$OfficialLock = $env:PANEL_OFFICIAL_MARKET_LOCK_FILE
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-
-function Read-LockScalar {
-    param([string]$Path, [string]$Name)
-
-    $matches = @(Select-String -LiteralPath $Path -Pattern ("^\s*" + [regex]::Escape($Name) + ":\s*(\S+)\s*$"))
-    if ($matches.Count -ne 1) {
-        throw "official market lock must contain exactly one $Name value"
-    }
-    return $matches[0].Matches[0].Groups[1].Value
-}
 
 function Invoke-NativeText {
     param([string]$WorkingDirectory, [string]$FilePath, [string[]]$Arguments)
@@ -50,28 +41,15 @@ function Invoke-BatchStep {
 }
 
 $repositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).Path
-$lockPath = Join-Path $repositoryRoot 'official-market.lock'
+$sourceLockPath = if ([string]::IsNullOrWhiteSpace($OfficialLock)) {
+    Join-Path $repositoryRoot 'official-market.lock'
+}
+else {
+    (Resolve-Path -LiteralPath $OfficialLock).Path
+}
 $backendRoot = Join-Path $repositoryRoot 'panel\backend-go'
-if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
-    throw "official market lock not found: $lockPath"
-}
-
-$repository = Read-LockScalar -Path $lockPath -Name 'repository'
-$refKind = Read-LockScalar -Path $lockPath -Name 'ref_kind'
-$refName = Read-LockScalar -Path $lockPath -Name 'ref_name'
-if ($refKind -ne 'branch') {
-    throw "official release validation requires a branch source, got $refKind"
-}
-
-$validationJSON = Invoke-NativeText -WorkingDirectory $backendRoot -FilePath 'go' -Arguments @(
-    'run', './cmd/nre-plugin-validator', '--official-lock', $lockPath
-)
-$validation = $validationJSON | ConvertFrom-Json
-$validProperty = $validation.PSObject.Properties['valid']
-$commitProperty = $validation.PSObject.Properties['commit']
-if ($null -eq $validProperty -or $null -eq $commitProperty -or -not $validProperty.Value -or
-    [string]$commitProperty.Value -notmatch '^[0-9a-f]{40}$' -or [string]$commitProperty.Value -eq ('0' * 40)) {
-    throw "official market validation did not return a valid full commit: $validationJSON"
+if (-not (Test-Path -LiteralPath $sourceLockPath -PathType Leaf)) {
+    throw "official market lock not found: $sourceLockPath"
 }
 
 $tempParent = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path.TrimEnd([char[]]@(
@@ -98,6 +76,27 @@ try {
         'build', '-o', $validatorPath, './cmd/nre-plugin-validator'
     ) | Out-Null
 
+    $lockPath = Join-Path $tempRoot 'official-market.lock'
+    Copy-Item -LiteralPath $sourceLockPath -Destination $lockPath
+
+    $validationJSON = Invoke-NativeText -WorkingDirectory $backendRoot -FilePath $validatorPath -Arguments @(
+        '--official-lock', $lockPath
+    )
+    $validation = $validationJSON | ConvertFrom-Json
+    $validProperty = $validation.PSObject.Properties['valid']
+    $commitProperty = $validation.PSObject.Properties['commit']
+    if ($null -eq $validProperty -or $null -eq $commitProperty -or -not $validProperty.Value -or
+        [string]$commitProperty.Value -notmatch '^[0-9a-f]{40}$' -or [string]$commitProperty.Value -eq ('0' * 40)) {
+        throw "official market validation did not return a valid full commit: $validationJSON"
+    }
+
+    $selectorJSON = Invoke-NativeText -WorkingDirectory $backendRoot -FilePath $helperPath -Arguments @(
+        'selector', '--official-trust-lock', $lockPath
+    )
+    $selector = $selectorJSON | ConvertFrom-Json
+    $repository = [string]$selector.repository
+    $refName = [string]$selector.ref_name
+
     & git clone --quiet --depth 1 --branch $refName --single-branch $repository $marketCheckout
     if ($LASTEXITCODE -ne 0) {
         throw "git clone official market exited with code $LASTEXITCODE"
@@ -109,7 +108,8 @@ try {
 
     $packagesRoot = Join-Path $tempRoot 'packages'
     $preparedJSON = Invoke-NativeText -WorkingDirectory $backendRoot -FilePath $helperPath -Arguments @(
-        'prepare', '--root', $marketCheckout, '--destination', $packagesRoot, '--validator', $validatorPath
+        'prepare', '--root', $marketCheckout, '--destination', $packagesRoot, '--validator', $validatorPath,
+        '--official-trust-lock', $lockPath
     )
     $prepared = $preparedJSON | ConvertFrom-Json
     $sourceCommit = [string]$prepared.source_commit
