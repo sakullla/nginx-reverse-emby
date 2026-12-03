@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"sync"
 )
 
 const (
@@ -21,6 +22,8 @@ const (
 
 var errProtocol = errors.New("invalid relay bond frame")
 
+var fullFrameBodies = sync.Pool{New: func() any { return new([payloadSize]byte) }}
+
 type frame struct {
 	kind        byte
 	seq, offset uint64
@@ -31,16 +34,19 @@ type frame struct {
 // the next frame the application will consume. Both counters are exclusive.
 func encode(kind byte, seq, offset uint64, body []byte) []byte {
 	b := make([]byte, headerSize+len(body))
-	b[0] = kind
-	binary.BigEndian.PutUint64(b[1:9], seq)
-	binary.BigEndian.PutUint64(b[9:17], offset)
-	binary.BigEndian.PutUint32(b[17:21], uint32(len(body)))
+	encodeHeader(b[:headerSize], kind, seq, offset, len(body))
 	copy(b[headerSize:], body)
 	return b
 }
 
-func readFrame(r io.Reader) (frame, error) {
-	var h [headerSize]byte
+func encodeHeader(b []byte, kind byte, seq, offset uint64, length int) {
+	b[0] = kind
+	binary.BigEndian.PutUint64(b[1:9], seq)
+	binary.BigEndian.PutUint64(b[9:17], offset)
+	binary.BigEndian.PutUint32(b[17:21], uint32(length))
+}
+
+func readFrame(r io.Reader, h *[headerSize]byte) (frame, error) {
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return frame{}, err
 	}
@@ -51,8 +57,13 @@ func readFrame(r io.Reader) (frame, error) {
 		if n == 0 || n > payloadSize {
 			return frame{}, errProtocol
 		}
-		f.body = make([]byte, n)
+		if n == payloadSize {
+			f.body = fullFrameBodies.Get().(*[payloadSize]byte)[:]
+		} else {
+			f.body = make([]byte, n)
+		}
 		if _, err := io.ReadFull(r, f.body); err != nil {
+			f.release()
 			return frame{}, err
 		}
 	case ackFrame, finFrame:
@@ -63,4 +74,12 @@ func readFrame(r io.Reader) (frame, error) {
 		return frame{}, errProtocol
 	}
 	return f, nil
+}
+
+// Only the reader or the receive window owns a frame body at any time.
+func (f *frame) release() {
+	if len(f.body) == payloadSize {
+		fullFrameBodies.Put((*[payloadSize]byte)(f.body))
+	}
+	*f = frame{}
 }

@@ -28,10 +28,12 @@ func observe(c net.Conn) *observedLane {
 	return &observedLane{Conn: c, offsets: make(map[uint64]bool), entered: make(chan struct{}), closed: make(chan struct{})}
 }
 func (l *observedLane) Write(p []byte) (int, error) {
-	f, err := readFrame(bytes.NewReader(p))
+	var header [headerSize]byte
+	f, err := readFrame(bytes.NewReader(p), &header)
 	if err != nil {
 		return 0, err
 	}
+	defer f.release()
 	if f.kind == dataFrame {
 		l.mu.Lock()
 		l.offsets[f.offset] = true
@@ -113,6 +115,51 @@ func patterned(n int) []byte {
 	}
 	return b
 }
+
+func BenchmarkBondTransfer(b *testing.B) {
+	transportA, transportB := net.Pipe()
+	key := Key{7}
+	sender, err := New(key, transportA)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer sender.Close()
+	receiver, err := New(key, transportB)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer receiver.Close()
+	extraA, extraB := net.Pipe()
+	if err := sender.Join(key, extraA); err != nil {
+		b.Fatal(err)
+	}
+	if err := receiver.Join(key, extraB); err != nil {
+		b.Fatal(err)
+	}
+	payload := patterned(256 << 10)
+	dst := make([]byte, len(payload))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, err := sender.Write(payload); err != nil {
+				return
+			}
+		}
+	}()
+	b.Cleanup(func() { <-done })
+	if _, err := io.ReadFull(receiver, dst); err != nil || !bytes.Equal(dst, payload) {
+		b.Fatalf("warmup transfer: %v", err)
+	}
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := io.ReadFull(receiver, dst); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func send(c *Conn, b []byte) <-chan error {
 	done := make(chan error, 1)
 	go func() {

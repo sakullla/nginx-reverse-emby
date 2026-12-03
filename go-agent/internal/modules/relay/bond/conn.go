@@ -80,6 +80,7 @@ type lane struct {
 	pending         int
 	counts          LaneStats
 	ackSeq, readSeq uint64
+	ackWire         [headerSize]byte
 }
 
 var _ net.Conn = (*Conn)(nil)
@@ -146,8 +147,9 @@ func (c *Conn) LocalAddr() net.Addr   { return c.local }
 func (c *Conn) RemoteAddr() net.Addr  { return c.remote }
 
 func (c *Conn) readLane(l *lane) {
+	var header [headerSize]byte
 	for {
-		f, err := readFrame(l)
+		f, err := readFrame(l, &header)
 		if err != nil {
 			if errors.Is(err, errProtocol) {
 				c.abort(err)
@@ -159,16 +161,19 @@ func (c *Conn) readLane(l *lane) {
 		c.mu.Lock()
 		if !c.liveLocked(l) {
 			c.mu.Unlock()
+			f.release()
 			return
 		}
 		if f.kind == ackFrame {
 			err = c.ackLocked(f)
 		} else {
-			err = c.receiveLocked(f)
+			received := len(f.body)
+			err = c.receiveLocked(&f)
 			if err == nil {
-				l.counts.ReceivedBytes += uint64(len(f.body))
+				l.counts.ReceivedBytes += uint64(received)
 			}
 		}
+		f.release()
 		if err != nil {
 			lanes := c.abortLocked(err)
 			c.mu.Unlock()
@@ -189,7 +194,7 @@ func (c *Conn) liveLocked(l *lane) bool {
 	return false
 }
 
-func (c *Conn) receiveLocked(f frame) error {
+func (c *Conn) receiveLocked(f *frame) error {
 	// A delayed duplicate of an already consumed frame needs no storage.
 	if f.seq < c.readSeq {
 		return nil
@@ -207,7 +212,8 @@ func (c *Conn) receiveLocked(f frame) error {
 	if c.recvFIN {
 		return errProtocol
 	}
-	*s = f
+	*s = *f
+	*f = frame{}
 	for {
 		next := c.rx[c.recvSeq%window]
 		if next.kind == 0 || next.seq != c.recvSeq {
@@ -335,7 +341,8 @@ func (c *Conn) wake() {
 func (c *Conn) nextWireLocked(l *lane) ([]byte, bool) {
 	if l.ackSeq != c.recvSeq || l.readSeq != c.readSeq {
 		l.ackSeq, l.readSeq = c.recvSeq, c.readSeq
-		return encode(ackFrame, c.recvSeq, c.readSeq, nil), false
+		encodeHeader(l.ackWire[:], ackFrame, c.recvSeq, c.readSeq, 0)
+		return l.ackWire[:], false
 	}
 	if c.ackSeq == c.nextSeq {
 		return nil, false
@@ -401,7 +408,7 @@ func (c *Conn) Read(p []byte) (int, error) {
 			n := copy(p, s.body[c.readAt:])
 			c.readAt += n
 			if c.readAt == len(s.body) {
-				*s = frame{}
+				s.release()
 				c.readSeq++
 				c.readAt = 0
 				c.changed.Broadcast()
@@ -520,7 +527,7 @@ func (c *Conn) finishLocked(err error) {
 	c.tx = [window]outgoing{}
 	for i := range c.rx {
 		if err != errLanesLost || c.rx[i].seq >= c.recvSeq {
-			c.rx[i] = frame{}
+			c.rx[i].release()
 		}
 	}
 	for _, timer := range []*time.Timer{c.retry, c.readTimer, c.writeTimer} {
@@ -544,7 +551,9 @@ func (c *Conn) abortLocked(err error) [MaxLanes]*lane {
 	if c.err != nil {
 		if err == net.ErrClosed {
 			c.err = err
-			c.rx = [window]frame{}
+			for i := range c.rx {
+				c.rx[i].release()
+			}
 			c.changed.Broadcast()
 		}
 		return lanes

@@ -4,6 +4,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
@@ -68,6 +69,40 @@ func mediaInterval(offset, length, ack int) http.Header {
 }
 func testMediaServer(origin string, enabled bool) *Server {
 	return NewServer(model.HTTPListener{Rules: []model.HTTPRule{{ID: 53, Enabled: true, FrontendURL: "https://127.0.0.1", Backends: []model.HTTPBackend{{URL: origin}}, RillightAcceleration: enabled}}})
+}
+
+func BenchmarkMediaReadInterval(b *testing.B) {
+	const length = 256 << 10
+	entry := &routeEntry{media: &mediaRoute{idle: time.Minute}}
+	id := testMediaID()
+	req := httptest.NewRequest(http.MethodGet, "https://media.example/movie", nil)
+	_, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	now := time.Now()
+	session, code := entry.media.reserve(id, "bench-key", mediaBinding(req), cancel, now.Truncate(time.Second), now)
+	if code != 0 || !session.publish(length) {
+		b.Fatalf("reserve and publish returned %d", code)
+	}
+	defer session.stop()
+	if _, err := session.Write(make([]byte, length)); err != nil {
+		b.Fatal(err)
+	}
+	session.finish(nil)
+	headers := mediaInterval(0, length, 0)
+	headers.Set(mediaHeader, "read/1")
+	headers.Set(mediaHeader+"-Session", id)
+	headers.Set(mediaHeader+"-Key", "bench-key")
+	w := &discardResponseWriter{header: make(http.Header)}
+	b.SetBytes(length)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := entry.serveMedia(w, req, headers); err != nil {
+			b.Fatal(err)
+		}
+		if w.header.Get(mediaHeader) != "data/1" {
+			b.Fatal("media replay did not serve the interval")
+		}
+	}
 }
 
 type throttledMediaWriter struct {

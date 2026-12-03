@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
 
 const mediaHeader = "X-Nre-Media"
+
+var mediaCopyBuffers = sync.Pool{New: func() any { return new([mediaPrefix]byte) }}
 
 func isMediaHeader(name string) bool {
 	return len(name) >= len(mediaHeader) &&
@@ -164,7 +167,9 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 	stopWake := context.AfterFunc(req.Context(), s.wake)
 	defer stopWake()
 	// Wait for the first source bytes before committing a successful response.
-	buf := make([]byte, min(length, mediaPrefix))
+	scratch := mediaCopyBuffers.Get().(*[mediaPrefix]byte)
+	defer mediaCopyBuffers.Put(scratch)
+	buf := scratch[:min(length, mediaPrefix)]
 	n, err := s.readAt(req.Context(), buf, offset)
 	if err != nil {
 		http.Error(w, "media source unavailable", 502)
@@ -265,7 +270,9 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 	if open.prefixMax > 0 {
 		firstRead = min(firstRead, open.prefixMax)
 	}
-	prefix := make([]byte, firstRead)
+	scratch := mediaCopyBuffers.Get().(*[mediaPrefix]byte)
+	defer mediaCopyBuffers.Put(scratch)
+	prefix := scratch[:firstRead]
 	n, err := s.readAt(req.Context(), prefix, 0)
 	if err != nil {
 		s.stop()
