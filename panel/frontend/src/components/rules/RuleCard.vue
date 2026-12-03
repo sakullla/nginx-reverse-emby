@@ -2,10 +2,21 @@
   <BaseListCard
     :status="statusTone"
     :disabled="!rule.enabled"
-    :title="rule.frontend_url || ''"
-    @click="$emit('edit', rule)"
+    :class="{ 'rule-card--selectable': selectable, 'rule-card--selected': selectable && selected }"
+    :aria-selected="selectable ? (selected ? 'true' : 'false') : null"
+    @click="onCardClick"
   >
     <template #header-left>
+      <input
+        v-if="selectable"
+        type="checkbox"
+        class="rule-card__select"
+        :checked="selected"
+        :aria-label="`选择规则 #${rule.id}`"
+        @click.stop="$emit('select', rule)"
+        @keydown.enter.stop
+        @keydown.space.stop
+      />
       <BaseBadge tone="neutral" subtone="secondary" mono>#{{ rule.id }}</BaseBadge>
       <BaseBadge :tone="isHttps ? 'success' : 'primary'" shape="square" mono>
         {{ isHttps ? 'HTTPS' : 'HTTP' }}
@@ -15,7 +26,13 @@
       <AgentBadge v-if="showAgentBadge" :item="rule" :agent="agent" />
     </template>
     <template #header-right>
-      <BaseIconButton tone="warning" :title="rule.enabled ? '停用' : '启用'" @click="$emit('toggle', rule)">
+      <BaseIconButton
+        tone="warning"
+        :title="rule.enabled ? '停用' : '启用'"
+        :disabled="selectable"
+        data-action="toggle"
+        @click="$emit('toggle', rule)"
+      >
         <svg v-if="rule.enabled" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
           <rect x="6" y="4" width="4" height="16" rx="1"/>
           <rect x="14" y="4" width="4" height="16" rx="1"/>
@@ -24,36 +41,42 @@
           <polygon points="5 3 19 12 5 21 5 3"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton title="编辑" @click="$emit('edit', rule)">
+      <BaseIconButton title="编辑" :disabled="selectable" data-action="edit" @click="$emit('edit', rule)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton title="复制" @click="$emit('copy', rule)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="9" y="9" width="13" height="13" rx="2"/>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-        </svg>
-      </BaseIconButton>
-      <BaseIconButton title="诊断" @click="$emit('diagnose', rule)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-        </svg>
-      </BaseIconButton>
-      <BaseIconButton tone="danger" title="删除" @click="$emit('delete', rule)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"/>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-        </svg>
-      </BaseIconButton>
+      <BaseActionMenu v-if="!selectable" :items="menuItems" @select="onMenuSelect" />
     </template>
+
+    <div v-if="frontendUrl" class="rule-card__title-row">
+      <div class="rule-card__title" :class="{ 'rule-card__title--disabled': !rule.enabled }" :title="frontendUrl">
+        <template v-for="(part, index) in frontendUrlParts" :key="index">{{ part }}<wbr v-if="index < frontendUrlParts.length - 1" /></template>
+      </div>
+      <CopyButton
+        v-if="!selectable"
+        :value="frontendUrl"
+        label="复制入口 URL"
+        success-message="已复制入口 URL"
+        size="xs"
+        data-copy-target="frontend"
+      />
+    </div>
 
     <div class="rule-card__mapping">
       <div class="rule-card__url-row">
         <span class="rule-card__url-label">后端</span>
         <code class="rule-card__backend" :title="backendsTooltip">{{ backendPrimary }}</code>
         <span v-if="backendExtraCount > 0" class="rule-card__backend-more">+{{ backendExtraCount }}</span>
+        <CopyButton
+          v-if="!selectable"
+          :value="backendPrimaryCopyValue"
+          label="复制后端地址"
+          success-message="已复制后端地址"
+          size="xs"
+          data-copy-target="backend"
+        />
       </div>
       <div v-if="providerStatus" class="rule-card__provider-status" :class="`rule-card__provider-status--${providerState}`">
         <span class="rule-card__provider-dot" aria-hidden="true"></span>
@@ -67,7 +90,7 @@
       :rx="normalizedTraffic.rx_bytes"
       :tx="normalizedTraffic.tx_bytes"
       :node-total="agentNodeTotal"
-      @click="$emit('traffic-click', rule)"
+      @click="onTrafficClick"
     />
 
     <template v-if="hasTags || serviceLink" #footer>
@@ -84,12 +107,15 @@ import BaseListCard from '../base/BaseListCard.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import BaseIconButton from '../base/BaseIconButton.vue'
+import BaseActionMenu from '../base/BaseActionMenu.vue'
+import CopyButton from '../common/CopyButton.vue'
 import { getRuleEffectiveStatus } from '../../utils/syncStatus.js'
 import { syncStatusLabel, syncStatusTone } from '../../utils/resourceCardStatus.js'
 import TrafficBar from '../traffic/TrafficBar.vue'
 import { normalizeTrafficSummaryBucket } from '../../utils/trafficStats.js'
 import { describeHTTPBackends } from '../../utils/httpBackend.js'
 import { ruleServiceLink } from '../../utils/accessService.js'
+import { breakableUrl } from '../../utils/breakableUrl.js'
 
 const props = defineProps({
   rule: { type: Object, required: true },
@@ -98,15 +124,42 @@ const props = defineProps({
   agentNodeTotal: { type: Number, default: 0 },
   providerCatalog: { type: Array, default: () => [] },
   providerCatalogStatus: { type: String, default: 'ready' },
+  /** Bulk selection mode: card body toggles selection instead of opening the editor. */
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'toggle', 'copy', 'diagnose', 'delete', 'traffic-click'])
+const emit = defineEmits(['edit', 'toggle', 'copy', 'diagnose', 'delete', 'traffic-click', 'select'])
+
+const menuItems = [
+  { id: 'copy', label: '复制' },
+  { id: 'diagnose', label: '诊断' },
+  { id: 'delete', label: '删除', tone: 'danger' },
+]
+
+function onMenuSelect(item) {
+  if (item?.id === 'copy') emit('copy', props.rule)
+  else if (item?.id === 'diagnose') emit('diagnose', props.rule)
+  else if (item?.id === 'delete') emit('delete', props.rule)
+}
+
+function onCardClick() {
+  if (props.selectable) emit('select', props.rule)
+  else emit('edit', props.rule)
+}
+
+function onTrafficClick() {
+  if (props.selectable) emit('select', props.rule)
+  else emit('traffic-click', props.rule)
+}
 
 const status = computed(() => getRuleEffectiveStatus(props.rule, props.agent))
 const statusTone = computed(() => syncStatusTone(status.value))
 const statusLabel = computed(() => syncStatusLabel(status.value))
 
-const isHttps = computed(() => String(props.rule.frontend_url || '').startsWith('https'))
+const frontendUrl = computed(() => String(props.rule.frontend_url || '').trim())
+const frontendUrlParts = computed(() => breakableUrl(frontendUrl.value))
+const isHttps = computed(() => frontendUrl.value.startsWith('https'))
 
 const backendDescriptions = computed(() => describeHTTPBackends(props.rule, props.providerCatalog, props.providerCatalogStatus))
 const backends = computed(() => {
@@ -116,6 +169,10 @@ const backends = computed(() => {
 })
 
 const backendPrimary = computed(() => backends.value[0] || '-')
+const backendPrimaryCopyValue = computed(() => {
+  const first = backendDescriptions.value[0]
+  return first?.kind === 'url' ? first.label : ''
+})
 const backendExtraCount = computed(() => Math.max(0, backends.value.length - 1))
 const backendsTooltip = computed(() => backends.value.join('\n'))
 const providerStatus = computed(() => {
@@ -138,6 +195,49 @@ const serviceLink = computed(() => ruleServiceLink(props.rule))
 </script>
 
 <style scoped>
+.rule-card__select {
+  width: 16px;
+  height: 16px;
+  margin: 0 0.15rem 0 0;
+  flex-shrink: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.rule-card--selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.rule-card__title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rule-card__title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.rule-card__title--disabled {
+  color: var(--color-text-tertiary);
+}
+
 .rule-card__mapping {
   display: flex;
   flex-direction: column;
@@ -147,7 +247,7 @@ const serviceLink = computed(() => ruleServiceLink(props.rule))
 
 .rule-card__url-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.4rem;
   min-width: 0;
 }

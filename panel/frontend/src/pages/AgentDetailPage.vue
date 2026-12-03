@@ -13,10 +13,17 @@
           <div class="agent-detail__identity-primary">
             <span class="agent-detail__name" data-testid="detail-name">{{ agent.name }}</span>
             <AgentStatusBadge :agent="agent" class="agent-detail__status-badge" />
+            <BaseBadge
+              v-if="agent.last_apply_status"
+              class="agent-detail__status-badge"
+              :tone="syncStatusTone"
+              size="sm"
+              data-testid="detail-header-sync"
+            >{{ syncStatusLabel }}</BaseBadge>
           </div>
           <div class="agent-detail__identity-meta">
-            <span v-if="agent.last_seen_at" class="agent-detail__header-meta" data-testid="detail-header-lastseen">{{ timeAgo(agent.last_seen_at) }}</span>
-            <!-- DDNS 域名与解析徽标只在配置后显示;配置入口在右上角 -->
+            <span class="agent-detail__header-meta" data-testid="detail-header-lastseen">{{ lastSeenText }}</span>
+            <!-- DDNS 域名与解析徽标只在配置后显示;配置入口在右上角更多菜单 -->
             <template v-if="agent.ddns_domain">
               <span class="agent-detail__identity-sep" aria-hidden="true">·</span>
               <button
@@ -57,20 +64,6 @@
             <span class="i-mdi-cloud-upload" aria-hidden="true" />
           </BaseIconButton>
           <BaseIconButton
-            data-testid="detail-action-collapse"
-            :title="summaryCollapsed ? detailLabels.actions.expandSummary : detailLabels.actions.collapseSummary"
-            @click="toggleSummaryCollapsed"
-          >
-            <span :class="summaryCollapsed ? 'i-mdi-chevron-down' : 'i-mdi-chevron-up'" aria-hidden="true" />
-          </BaseIconButton>
-          <BaseIconButton
-            data-testid="detail-ddns-summary"
-            :title="detailLabels.ddns.configButtonTitle"
-            @click="ddnsModalVisible = true"
-          >
-            <span class="i-mdi-earth" aria-hidden="true" />
-          </BaseIconButton>
-          <BaseIconButton
             v-if="!agent?.is_local"
             data-testid="detail-action-edit"
             :title="detailLabels.actions.editAgent"
@@ -78,15 +71,11 @@
           >
             <span class="i-mdi-pencil" aria-hidden="true" />
           </BaseIconButton>
-          <BaseIconButton
-            data-testid="detail-action-delete"
-            tone="danger"
-            :title="agent?.is_local ? '本地节点不可删除' : detailLabels.actions.deleteAgent"
-            :disabled="agent?.is_local"
-            @click="showDeleteConfirm"
-          >
-            <span class="i-mdi-delete" aria-hidden="true" />
-          </BaseIconButton>
+          <BaseActionMenu
+            data-testid="detail-action-more"
+            :items="headerMenuItems"
+            @select="onHeaderMenuSelect"
+          />
         </div>
       </template>
 
@@ -97,6 +86,37 @@
             <h3 class="agent-detail__zone-title">{{ detailLabels.zones.overview }}</h3>
           </header>
           <div class="agent-detail__info-grid agent-detail__info-grid--resources" data-testid="detail-info-grid">
+            <!-- 查询失败优先于离线面板:错误可重试;离线/无指标时以单个面板替代 '—' 瓦片,与列表卡片一致 -->
+            <ErrorState
+              v-if="metricsLoadError"
+              compact
+              class="agent-detail__metrics-span agent-detail__stats-error"
+              data-testid="detail-metrics-error"
+              title="指标查询失败"
+              message="暂无可用的主机指标数据"
+              :retrying="metricsRetrying"
+              @retry="retryAgentStats"
+            />
+            <div
+              v-else-if="showOfflinePanel"
+              class="agent-detail__metrics-span agent-detail__offline"
+              data-testid="detail-offline"
+            >
+              <svg class="agent-detail__offline-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="1" y1="1" x2="23" y2="23"/>
+                <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/>
+                <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/>
+                <path d="M10.71 5.05A16 16 0 0 1 22.58 9"/>
+                <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+                <line x1="12" y1="20" x2="12.01" y2="20"/>
+              </svg>
+              <div class="agent-detail__offline-text">
+                <span class="agent-detail__offline-title" data-testid="detail-offline-title">{{ offlineTitle }}</span>
+                <span class="agent-detail__offline-sub" data-testid="detail-offline-last-seen">{{ lastSeenText }}</span>
+              </div>
+            </div>
+            <template v-else>
             <AgentMetricTile
               data-testid="detail-metric-cpu"
               icon="i-mdi-cpu-64-bit"
@@ -124,6 +144,7 @@
               :tone="barTone(agentMetricsData.disk_usage_percent)"
               display-mode="bar"
             />
+            </template>
             <div
               class="agent-detail__info-item agent-detail__info-item--ip"
               :class="{ 'agent-detail__info-item--ip-empty': !displayIPv4 && !displayIPv6 }"
@@ -132,27 +153,29 @@
               <div class="agent-detail__info-ip-head">
                 <span class="agent-detail__info-label">IP</span>
               </div>
-              <span class="agent-detail__info-ip-main" data-testid="detail-info-ipv4">{{ displayIPv4 || '—' }}</span>
-              <span
-                v-if="displayIPv6"
-                class="agent-detail__info-ip-sub"
-                data-testid="detail-info-ipv6"
-              >{{ displayIPv6 }}</span>
+              <div class="agent-detail__info-ip-line">
+                <span class="agent-detail__info-ip-main" data-testid="detail-info-ipv4" :title="displayIPv4 || undefined">{{ displayIPv4 || '—' }}</span>
+                <CopyButton
+                  :value="displayIPv4"
+                  label="复制 IPv4"
+                  success-message="已复制 IPv4"
+                  data-testid="detail-copy-ipv4"
+                />
+              </div>
+              <div v-if="displayIPv6" class="agent-detail__info-ip-line">
+                <span
+                  class="agent-detail__info-ip-sub"
+                  data-testid="detail-info-ipv6"
+                  :title="displayIPv6"
+                >{{ displayIPv6 }}</span>
+                <CopyButton
+                  :value="displayIPv6"
+                  label="复制 IPv6"
+                  success-message="已复制 IPv6"
+                  data-testid="detail-copy-ipv6"
+                />
+              </div>
             </div>
-          </div>
-          <div
-            v-if="metricsLoadError"
-            class="agent-detail__stats-error"
-            role="alert"
-            data-testid="detail-metrics-error"
-          >
-            <span class="agent-detail__stats-error-text">指标查询失败，暂无可用数据</span>
-            <button
-              type="button"
-              class="btn btn--secondary btn--sm"
-              data-testid="detail-metrics-retry"
-              @click="refetchAgentStats"
-            >重试</button>
           </div>
         </section>
 
@@ -373,8 +396,30 @@
               <BaseListCard class="info-card agent-detail__panel agent-detail__panel--inset" :title="detailLabels.systemCards.identity" :clickable="false">
                 <div class="info-grid">
                   <div class="info-row info-row--clean"><span>角色</span><span>{{ getModeLabel(agent.mode) }}</span></div>
-                  <div class="info-row info-row--clean" data-testid="detail-identity-ipv4"><span>IPv4</span><span>{{ displayIPv4 || agent.last_seen_ip || '—' }}</span></div>
-                  <div class="info-row info-row--clean" data-testid="detail-identity-ipv6"><span>IPv6</span><span>{{ displayIPv6 || '—' }}</span></div>
+                  <div class="info-row info-row--clean" data-testid="detail-identity-ipv4">
+                    <span>IPv4</span>
+                    <span class="info-row__value-copy">
+                      <code class="info-row__value-code">{{ identityIPv4 || '—' }}</code>
+                      <CopyButton
+                        :value="identityIPv4"
+                        label="复制 IPv4"
+                        success-message="已复制 IPv4"
+                        data-testid="detail-identity-copy-ipv4"
+                      />
+                    </span>
+                  </div>
+                  <div class="info-row info-row--clean" data-testid="detail-identity-ipv6">
+                    <span>IPv6</span>
+                    <span class="info-row__value-copy">
+                      <code class="info-row__value-code">{{ displayIPv6 || '—' }}</code>
+                      <CopyButton
+                        :value="displayIPv6"
+                        label="复制 IPv6"
+                        success-message="已复制 IPv6"
+                        data-testid="detail-identity-copy-ipv6"
+                      />
+                    </span>
+                  </div>
                   <div class="info-row info-row--clean" data-testid="detail-identity-domain"><span>域名</span><span>{{ agent.ddns_domain || '—' }}</span></div>
                   <div class="info-row info-row--clean" data-testid="detail-identity-ddns-status">
                     <span>解析状态</span>
@@ -638,6 +683,9 @@ import AgentStatusBadge from '../components/AgentStatusBadge.vue'
 import BaseListCard from '../components/base/BaseListCard.vue'
 import BaseBadge from '../components/base/BaseBadge.vue'
 import BaseIconButton from '../components/base/BaseIconButton.vue'
+import BaseActionMenu from '../components/base/BaseActionMenu.vue'
+import ErrorState from '../components/base/ErrorState.vue'
+import CopyButton from '../components/common/CopyButton.vue'
 import AgentMetricTile from '../components/AgentMetricTile.vue'
 import TrafficCollapsibleSection from '../components/traffic/TrafficCollapsibleSection.vue'
 import { useRules } from '../hooks/useRules'
@@ -649,7 +697,7 @@ import { applyConfig, fetchAgentStats, fetchSystemInfo } from '../api'
 import { useCalibrateTraffic, useCleanupTraffic, useTrafficPolicy, useTrafficSummary, useTrafficTrend, useUpdateTrafficPolicy } from '../hooks/useTraffic'
 import { messageStore } from '../stores/messages'
 import { buildOutboundProxyPayload } from './outboundProxyURL'
-import { getAgentStatus, getAgentStatusLabel, getModeLabel, timeAgo } from '../utils/agentHelpers.js'
+import { getAgentStatus, getAgentStatusLabel, getModeLabel, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, cpuUsage } from '../utils/agentMetrics.js'
 import { agentDetailLabels, ddnsStatusBadge } from '../constants/agentDetailLabels'
 import {
@@ -737,7 +785,7 @@ function listMoreLabel(total, key) {
     : `${detailLabels.listFooter.viewAll} ${total} 条`
 }
 
-const { data: agentStatsData, dataUpdatedAt: agentStatsUpdatedAt, isError: agentStatsIsError, refetch: refetchAgentStats } = useQuery({
+const { data: agentStatsData, dataUpdatedAt: agentStatsUpdatedAt, isError: agentStatsIsError, isFetched: agentStatsIsFetched, refetch: refetchAgentStats } = useQuery({
   queryKey: ['agent-stats', agentId],
   queryFn: () => fetchAgentStats(agentId.value),
   enabled: () => !!agentId.value,
@@ -858,7 +906,32 @@ const metricsLoadError = computed(() =>
   agentStatsIsError.value && !(agent.value?.monitor?.metrics || agent.value?.metrics)
 )
 const networkMetrics = computed(() => agentMetricsData.value.network || null)
+// Same rule as AgentMonitorCard: offline or no CPU/memory/disk/network reading → offline panel.
+const detailIsOffline = computed(() => getAgentStatus(agent.value) === 'offline')
+function hasMetricValue(value) {
+  return value !== null && value !== undefined && value !== ''
+}
+const detailMetricsEmpty = computed(() => {
+  const m = agentMetricsData.value
+  const keys = [
+    'cpu_usage_percent', 'cpu_used_cores',
+    'memory_usage_percent', 'memory_used_bytes',
+    'disk_usage_percent', 'disk_used_bytes'
+  ]
+  if (keys.some((key) => hasMetricValue(m[key]))) return false
+  const net = networkMetrics.value
+  return !(net && (hasMetricValue(net.rx_bytes_per_second) || hasMetricValue(net.tx_bytes_per_second)))
+})
+// Online nodes: wait for the first stats response before declaring metrics empty,
+// so the panel does not flash "暂无监控数据" while the initial request is in flight.
+const showOfflinePanel = computed(() => detailIsOffline.value
+  || (detailMetricsEmpty.value && agentStatsIsFetched.value))
+const offlineTitle = computed(() => (detailIsOffline.value ? '节点离线' : '暂无监控数据'))
+const lastSeenText = computed(() => (agent.value?.last_seen_at
+  ? `最后在线 ${timeAgoLong(agent.value.last_seen_at)}`
+  : '从未上报'))
 const displayIPv4 = computed(() => agent.value?.last_seen_ipv4 || agent.value?.ddns_status?.last_resolved_ipv4 || '')
+const identityIPv4 = computed(() => displayIPv4.value || agent.value?.last_seen_ip || '')
 const displayIPv6 = computed(() => agent.value?.last_seen_ipv6 || agent.value?.ddns_status?.last_resolved_ipv6 || '')
 
 const STATUS_TONE = {
@@ -947,6 +1020,38 @@ async function refreshDetail() {
     await Promise.allSettled([refetchAgents?.(), refetchAgentStats()])
   } finally {
     refreshing.value = false
+  }
+}
+
+// Secondary header actions live in the "more" menu; refresh/apply/edit stay visible.
+const headerMenuItems = computed(() => [
+  {
+    id: 'collapse',
+    label: summaryCollapsed.value ? detailLabels.actions.expandSummary : detailLabels.actions.collapseSummary
+  },
+  { id: 'ddns', label: detailLabels.ddns.configButtonTitle },
+  {
+    id: 'delete',
+    label: agent.value?.is_local ? '本地节点不可删除' : detailLabels.actions.deleteAgent,
+    tone: 'danger',
+    disabled: !!agent.value?.is_local
+  }
+])
+
+function onHeaderMenuSelect(item) {
+  if (item.id === 'collapse') toggleSummaryCollapsed()
+  else if (item.id === 'ddns') ddnsModalVisible.value = true
+  else if (item.id === 'delete' && !agent.value?.is_local) showDeleteConfirm()
+}
+
+const metricsRetrying = ref(false)
+async function retryAgentStats() {
+  if (metricsRetrying.value) return
+  metricsRetrying.value = true
+  try {
+    await refetchAgentStats()
+  } finally {
+    metricsRetrying.value = false
   }
 }
 
@@ -1698,22 +1803,43 @@ function packageStatusLabel(status) {
   gap: var(--space-2-5, 0.625rem);
 }
 
-.agent-detail__stats-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, var(--color-border-default));
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-danger) 6%, var(--color-bg-surface));
+.agent-detail__metrics-span {
+  grid-column: span 3;
 }
 
-.agent-detail__stats-error-text {
+.agent-detail__offline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-xl);
+  border: var(--border-width-thin, 1px) dashed var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  min-width: 0;
+}
+
+.agent-detail__offline-icon {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.agent-detail__offline-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.agent-detail__offline-title {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+}
+
+.agent-detail__offline-sub {
   font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--color-danger);
+  color: var(--color-text-tertiary);
 }
 
 .agent-detail__summary-card :deep(.base-list-card__header) {
@@ -1917,9 +2043,15 @@ function packageStatusLabel(status) {
   align-items: center;
   min-height: 1rem;
 }
+.agent-detail__info-ip-line {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
 .agent-detail__info-ip-main {
   display: block;
-  margin-top: 0.125rem;
+  margin-top: 0;
   font-family: var(--font-mono);
   font-size: 0.9375rem;
   font-weight: 700;
@@ -1928,6 +2060,8 @@ function packageStatusLabel(status) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
   line-height: 1.3;
 }
@@ -1937,7 +2071,7 @@ function packageStatusLabel(status) {
 }
 .agent-detail__info-ip-sub {
   display: block;
-  margin-top: 0.2rem;
+  margin-top: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
@@ -1945,6 +2079,8 @@ function packageStatusLabel(status) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
   line-height: 1.3;
 }
@@ -2113,6 +2249,10 @@ function packageStatusLabel(status) {
 @media (max-width: 1024px) {
   .agent-detail__info-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agent-detail__metrics-span {
+    grid-column: 1 / -1;
   }
 }
 
@@ -2583,6 +2723,24 @@ function packageStatusLabel(status) {
   font-weight: 500;
   min-width: 0;
   text-align: right;
+}
+
+.info-row__value-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.info-row__value-code {
+  font-family: var(--font-mono);
+  font-size: inherit;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .agent-detail__loading {

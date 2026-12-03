@@ -10,6 +10,9 @@ const outDir = process.env.NRE_CAPTURE_OUT
 const baseURL = (process.env.NRE_CAPTURE_URL ?? 'http://localhost:5173').replace(/\/$/, '')
 const themes = (process.env.NRE_CAPTURE_THEMES ?? 'sakura-day,sakura-night').split(',').map((item) => item.trim()).filter(Boolean)
 const widths = (process.env.NRE_CAPTURE_WIDTHS ?? '1360,900,390').split(',').map((item) => Number(item.trim())).filter((item) => item > 0)
+const onlySteps = new Set(
+  (process.env.NRE_CAPTURE_STEPS ?? '').split(',').map((item) => item.trim()).filter(Boolean)
+)
 
 fs.mkdirSync(outDir, { recursive: true })
 
@@ -228,6 +231,15 @@ for (const width of widths) {
       await page.getByRole('option', { name: /本机 Agent/ }).click()
     }
 
+    async function chooseAllAgents() {
+      const trigger = page.locator('.agent-search-select__trigger').first()
+      if (!(await trigger.count())) return
+      if ((await trigger.textContent()).includes('全部节点')) return
+      await trigger.click()
+      await page.getByRole('option', { name: '全部节点' }).click()
+      await trigger.filter({ hasText: '全部节点' }).waitFor({ timeout: 4000 })
+    }
+
     async function capture(name) {
       await settle()
       await page.evaluate((activeTheme) => {
@@ -263,6 +275,31 @@ for (const width of widths) {
       await page.getByText(readyText, { exact: false }).first().waitFor({ timeout: 20000 })
     }
 
+    const visibleMenu = () => page.locator('[data-testid="base-action-menu-panel"]:visible')
+
+    async function openFirstMoreMenu(scope) {
+      await scope.getByTitle('更多操作').first().click()
+      await visibleMenu().first().waitFor({ timeout: 4000 })
+    }
+
+    async function closeMenu() {
+      await page.keyboard.press('Escape')
+      await visibleMenu().first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
+    }
+
+    // Enter bulk mode via the page toggle, select the first two rules, capture, then exit.
+    async function captureBulk(name, toggleTestId, checkboxSelector) {
+      await page.locator(`[data-testid="${toggleTestId}"]`).click()
+      const boxes = page.locator(checkboxSelector)
+      await boxes.first().waitFor({ timeout: 4000 })
+      await boxes.nth(0).check()
+      await boxes.nth(1).check()
+      await page.getByRole('toolbar', { name: '批量操作' }).waitFor({ timeout: 4000 })
+      await capture(name)
+      await page.getByRole('toolbar', { name: '批量操作' }).locator('[data-bulk-action="cancel"]').click()
+      await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
+    }
+
     async function closeDialog() {
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
@@ -271,6 +308,7 @@ for (const width of widths) {
     const desktop = width >= 1024
 
     async function step(name, run) {
+      if (onlySteps.size && !onlySteps.has(name)) return
       try {
         await run()
       } catch (error) {
@@ -324,6 +362,14 @@ for (const width of widths) {
     await step('agents', async () => {
       await open('/agents', '节点管理')
       await capture('agents')
+      await page.getByRole('button', { name: '筛选' }).click()
+      await page.getByRole('button', { name: '离线', exact: true }).waitFor({ timeout: 4000 })
+      await capture('agents-filter')
+      await page.getByRole('button', { name: '离线', exact: true }).click()
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(200)
+      await capture('agents-offline')
+      await open('/agents', '节点管理')
       if (!desktop) return
       await page.getByTitle('列表视图').click()
       await page.waitForTimeout(200)
@@ -338,6 +384,63 @@ for (const width of widths) {
     await step('agent-detail', async () => {
       await open('/agents/local', '本机 Agent')
       await capture('agent-detail')
+      await page.locator('[data-testid="detail-action-more"]').getByTitle('更多操作').click()
+      await visibleMenu().first().waitFor({ timeout: 4000 })
+      await capture('agent-detail-more')
+      await closeMenu()
+    })
+
+    await step('services', async () => {
+      await open('/services', '服务')
+      await page.locator('[data-testid="service-card"]').first().waitFor({ timeout: 8000 })
+      await capture('services')
+
+      const searchInput = page.getByPlaceholder('搜索名称 / 入口地址 / 后端 URL...')
+      await searchInput.fill('no-such-service-match')
+      await page.locator('[data-testid="services-filter-empty"]').waitFor({ timeout: 4000 })
+      await capture('services-filter-empty')
+      await page.locator('[data-testid="services-clear-filters"]').click()
+      await page.locator('[data-testid="service-card"]').first().waitFor({ timeout: 4000 })
+
+      await page.locator('[data-testid="services-add"]').click()
+      await page.locator('[data-testid="service-form"]').waitFor({ timeout: 4000 })
+      await page.locator('#service-name').fill('Navidrome 音乐')
+      await page.locator('#service-backend-url').fill('http://127.0.0.1:4533')
+      await page.locator('#service-agent').click()
+      const agentDropdown = page.locator('.agent-search-select__dropdown:visible')
+      await agentDropdown.waitFor({ timeout: 4000 })
+      await capture('services-form-modal')
+      await agentDropdown.getByRole('option', { name: /本机 Agent/ }).first().click()
+      await agentDropdown.waitFor({ state: 'hidden', timeout: 4000 })
+      await page.locator('[data-testid="sync-entry-agent"]').click()
+      await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+      await page.locator('[data-testid="service-form"]').waitFor({ state: 'hidden', timeout: 4000 })
+
+      await page.locator('[data-testid="service-card"]').filter({ hasText: 'Jellyfin 客厅端' }).click()
+      await page.locator('[data-testid="service-detail"]').waitFor({ timeout: 8000 })
+      await capture('services-detail')
+
+      await page.locator('[data-testid="service-detail"]').getByRole('button', { name: '删除' }).click()
+      await page.locator('[data-testid="service-delete"]').waitFor({ timeout: 4000 })
+      await capture('services-delete-modal')
+      await page.getByRole('alertdialog').getByRole('button', { name: '返回' }).click()
+      await page.locator('[data-testid="service-delete"]').waitFor({ state: 'hidden', timeout: 4000 })
+      await page.locator('[data-testid="detail-back"]').click()
+      await page.locator('[data-testid="service-card"]').first().waitFor({ timeout: 4000 })
+
+      await page.route('**/panel-api/services', (route) => json(route, { ok: true, services: [] }))
+      await page.evaluate(() => {
+        localStorage.setItem('panel_dev_mock_flags', JSON.stringify({ emptyAccessServices: true }))
+      })
+      try {
+        await open('/services', '还没有服务')
+        await capture('services-empty')
+      } finally {
+        await page.evaluate(() => {
+          localStorage.removeItem('panel_dev_mock_flags')
+        })
+        await page.unroute('**/panel-api/services')
+      }
     })
 
     await step('rules', async () => {
@@ -346,9 +449,20 @@ for (const width of widths) {
       await chooseLocalAgent()
       await page.getByRole('button', { name: '添加规则' }).waitFor()
       await capture('rules-agent')
+      await openFirstMoreMenu(page.locator('.rules-page'))
+      await capture('rules-card-more')
+      await closeMenu()
+      await openFirstMoreMenu(page.locator('.rules-page'))
+      await visibleMenu().first().locator('[data-testid="base-action-menu-item-diagnose"]').click()
+      await page.getByRole('dialog').waitFor({ timeout: 8000 })
+      await page.locator('.relay-path-card').first().waitFor({ timeout: 10000 })
+      await capture('rules-diagnostic')
+      await closeDialog()
+      await captureBulk('rules-bulk', 'rules-bulk-toggle', 'input.rule-card__select')
       if (desktop) {
         await page.getByTitle('列表视图').click()
         await capture('rules-list')
+        await captureBulk('rules-list-bulk', 'rules-bulk-toggle', 'tbody input.rules-table__checkbox')
       }
       await page.getByRole('button', { name: '添加规则' }).click()
       await page.getByRole('dialog').waitFor()
@@ -363,11 +477,41 @@ for (const width of widths) {
       await open('/l4', 'L4 规则')
       await capture('l4')
       await chooseLocalAgent()
+      await openFirstMoreMenu(page.locator('.rules-page'))
+      await capture('l4-card-more')
+      await closeMenu()
+      await captureBulk('l4-bulk', 'l4-bulk-toggle', 'input.l4-card__checkbox')
+      if (desktop) {
+        await page.getByTitle('列表视图').click()
+        await capture('l4-list')
+        await captureBulk('l4-list-bulk', 'l4-bulk-toggle', 'tbody input.rules-table__checkbox')
+        await page.getByTitle('卡片视图').click()
+      }
       await page.getByRole('button', { name: '添加 L4 规则' }).click()
       await page.getByRole('dialog').waitFor()
       await capture('l4-create')
       await closeDialog()
     })
+
+    // 全部节点 table variants: list view without an agent filter.
+    if (desktop) {
+      await step('rules-list-all', async () => {
+        await open('/rules', 'HTTP 规则')
+        await chooseAllAgents()
+        await page.getByTitle('列表视图').click()
+        await page.locator('table.rules-table tbody tr').first().waitFor({ timeout: 8000 })
+        await capture('rules-list-all')
+        await page.getByTitle('卡片视图').click()
+      })
+      await step('l4-list-all', async () => {
+        await open('/l4', 'L4 规则')
+        await chooseAllAgents()
+        await page.getByTitle('列表视图').click()
+        await page.locator('table.rules-table tbody tr').first().waitFor({ timeout: 8000 })
+        await capture('l4-list-all')
+        await page.getByTitle('卡片视图').click()
+      })
+    }
 
     await step('certs', async () => {
       await open('/certs', '公网证书')
