@@ -199,6 +199,13 @@ func TestIntegrationChannelStrictSwitchClosesActiveMux(t *testing.T) {
 		t.Fatalf("compatibility channel status = %+v", status)
 	}
 	waitForStatus(t, rig.entry, "session-1", StateOnline)
+	rig.entry.mu.Lock()
+	entry := rig.entry.sessions["session-1"].runtime.(*entryRuntime)
+	rig.entry.mu.Unlock()
+	oldMux := entry.currentMux()
+	if oldMux == nil {
+		t.Fatal("compatibility connection disappeared before policy switch")
+	}
 	old, err := net.DialTimeout("tcp", rig.bridge, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -223,14 +230,18 @@ func TestIntegrationChannelStrictSwitchClosesActiveMux(t *testing.T) {
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("policy change did not close compatibility stream")
 	}
-	waitForStatus(t, rig.entry, "session-1", StateOnline)
-	assertBridgeEcho(t, rig.bridge, "strict channel reconnected")
-	rig.entry.mu.Lock()
-	entry := rig.entry.sessions["session-1"].runtime.(*entryRuntime)
-	rig.entry.mu.Unlock()
-	active := entry.currentMux()
-	if active == nil {
-		t.Fatal("strict connection disappeared before TLS state inspection")
+	// The old stream can close before the entry publishes the replacement mux.
+	var active *mux
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		active = entry.currentMux()
+		if active != nil && active != oldMux {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if active == nil || active == oldMux {
+		t.Fatal("entry did not publish a replacement mux after the policy switch")
 	}
 	state := active.conn.(*tls.Conn).ConnectionState()
 	if err := pkicrypto.ValidateStrictNegotiation(state); err != nil {
@@ -239,6 +250,7 @@ func TestIntegrationChannelStrictSwitchClosesActiveMux(t *testing.T) {
 	if len(state.PeerCertificates) != 2 || state.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA65 || state.PeerCertificates[1].SignatureAlgorithm != x509.MLDSA65 {
 		t.Fatal("strict Channel did not present an ML-DSA-65 chain")
 	}
+	assertBridgeEcho(t, rig.bridge, "strict channel reconnected")
 	t.Logf("Channel reconnected with TLS version %x, group %s, signature %s", state.Version, state.CurveID, state.PeerCertificates[0].SignatureAlgorithm)
 	client, err := relay.AgentTunnelClientTLSConfig(context.Background(), rig.exit.cfg.Credentials, "entry-agent")
 	if err != nil {
