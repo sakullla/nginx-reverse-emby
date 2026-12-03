@@ -12,11 +12,15 @@ Docker Compose 默认自带一个 `local` Agent。单机使用时所有规则选
 
 ## 加入新节点
 
-在 **节点管理** 页面点击 **加入节点**，面板会给出对应平台的接入命令。
+在 **节点管理** 页面点击 **加入节点**，获取对应平台的安装命令和一次性登记令牌。使用专用 TLS 入口时，按下文给安装命令补齐控制地址和 CA 指纹。
 
 ![加入节点](/screenshots/panel-join-agent.png)
 
-### Linux
+### 兼容模式下通过面板接入
+
+以下 Linux、macOS 和内网示例适用于 `NRE_CONTROL_TRANSPORT_MODE=compat` 下通过面板入口登记的节点。使用面板生成的一次性登记令牌。
+
+#### Linux
 
 ```bash
 curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- \
@@ -24,7 +28,7 @@ curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- 
   --install-systemd
 ```
 
-### macOS
+#### macOS
 
 ```bash
 curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- \
@@ -36,7 +40,7 @@ curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- 
 
 Linux 安装会随 systemd 服务自动准备插件进程所需的 cgroup v2 子树。插件由 Agent 自身的内建启动器运行，不需要另外安装 bubblewrap、prlimit、Docker、虚拟机或 sidecar。
 
-### 内网 / NAT 环境
+#### 内网 / NAT 环境
 
 Agent 主动连接控制面，所以即使在内网或 NAT 后面，只要 Agent 能访问控制面就能工作。给 NAT 节点起个名字方便管理：
 
@@ -48,12 +52,36 @@ curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- 
   --install-systemd
 ```
 
+### 通过 Agent 专用 TLS 入口接入
+
+1. 在控制面启用专用 TLS 监听器，确认节点能访问它。控制面配置与启用顺序见 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换)。
+2. 通过受信任的面板管理连接请求 `GET /panel-api/pki/agent-control`，从响应读取 `ca_sha256`。严格模式使用当前 ML-DSA-65 CA 的指纹。
+3. 在面板 **加入节点** 中选择一次性登记令牌。把专用地址、CA 指纹和令牌传给安装脚本。以下为 Linux 严格模式的 systemd 安装示例。
+
+```bash
+curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- \
+  --master-url https://panel.example.com \
+  --register-token '<one-time-enrollment-token>' \
+  --control-url https://agent-control.example.com:8444 \
+  --control-ca-sha256 '<ca_sha256>' \
+  --control-transport-mode strict \
+  --install-systemd
+```
+
+脚本和安装包仍从面板入口获取。登记、心跳、修订和任务通过专用 TLS 入口。迁移期间可使用相同命令并将 `--control-transport-mode` 设为 `compat`。macOS 安装去掉 `sudo`，将 `--install-systemd` 改为 `--install-launchd`。
+
+恢复现有 Agent 时，在 **证书中心 → 内部 PKI** 生成绑定原 Agent ID 的一次性重登记令牌。沿用原数据目录，替换上例的令牌并加上 `--data-dir` 和 `--force-pki-reenroll`。
+
 ## join-agent.sh 参数
 
 | 参数 | 说明 |
 | --- | --- |
-| `--register-token` | 必填。控制面的注册令牌 |
-| `--master-url` | 控制面 URL。默认用脚本下载时的地址 |
+| `--register-token` | 必填。专用 TLS 入口使用一次性登记或绑定重登记令牌 |
+| `--master-url` | 面板 URL。默认用脚本下载时的地址 |
+| `--control-url` | Agent 专用 HTTPS 入口，使用与证书匹配的域名或 IP |
+| `--control-ca-sha256` | 从受信面板取得的登记 CA 指纹，和 `--control-url` 配套 |
+| `--control-transport-mode` | 控制传输策略，默认 `compat`，严格模式设为 `strict` |
+| `--force-pki-reenroll` | 在原数据目录用绑定令牌恢复现有 Agent 的 PKI 登记 |
 | `--agent-name` | Agent 显示名称，默认主机名 |
 | `--agent-token` | 心跳认证令牌，默认自动生成 |
 | `--data-dir` | 数据存放目录。Linux 默认 `/var/lib/nre-agent` |
@@ -63,11 +91,11 @@ curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- 
 
 ## Windows 节点
 
-Windows 版 Agent 通过 GitHub Releases 提供客户端安装包。在面板获取注册令牌后，下载客户端，填写面板 URL 和令牌即可。
+兼容模式下可通过 GitHub Releases 获取 Windows 客户端，在客户端填写面板 URL 和注册令牌。
 
 ## 从旧版 Agent 迁移
 
-从旧版轻量 Agent 迁移到当前 Go Agent：
+先在兼容模式下把旧版轻量 Agent 迁移到当前 Go Agent，再按 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换) 迁移至专用 TLS 入口。
 
 ```bash
 curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- \

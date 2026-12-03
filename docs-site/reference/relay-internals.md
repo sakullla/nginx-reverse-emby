@@ -23,7 +23,7 @@ Relay 隧道在 Agent 之间传输流量。配合 HTTP 或 L4 规则使用：规
 
 ## TLS 与信任策略
 
-内部 PKI 激活后，TLS/TCP 和 QUIC 都要求双向证书认证。服务端和客户端会校验当前 PKI domain/epoch、CA generation、Agent/listener identity、EKU/purpose、有效期与撤销状态；任一不匹配都拒绝连接。registration、heartbeat、revision 和 task 不走这条 mTLS 数据面，仍使用现有 panel/control listener 与 token。
+内部 PKI 激活后，TLS/TCP 和 QUIC 都要求双向证书认证。服务端和客户端校验当前 PKI domain/epoch、CA generation、Agent/listener identity、EKU/purpose、有效期与撤销状态。远程 Agent 的登记、心跳、修订与任务使用控制 API。严格模式要求 Agent 通过专用控制 TLS 入口接入。 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换)
 
 旧版本和维护升级前可能仍显示以下兼容模式：
 

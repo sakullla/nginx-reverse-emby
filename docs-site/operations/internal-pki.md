@@ -1,12 +1,8 @@
 # 内部 PKI 升级与运维
 
-内部 PKI 是 Relay 隧道的独立安全域。它为远程 Agent、内嵌 `local` Agent 和 Relay listener 分配独立 tunnel identity，并用双向 TLS 验证 Relay TLS/TCP 与 QUIC 数据面。
+内部 PKI 为远程 Agent、内嵌 `local` Agent 和 Relay listener 签发 tunnel identity，为 Agent 专用控制监听器签发服务端证书。Relay TLS/TCP 和 QUIC 在数据面相互验证。专用控制入口使用 Agent 证书与控制 token 认证远程请求，内嵌 Agent 通过进程内接口通信。
 
-::: warning 边界不能混用
-内部 mTLS **不**认证 registration、heartbeat、revision 或 task 控制请求。这些请求继续走现有 panel/control listener，并使用 `X-Agent-Token`。公网 ACME、面板/API 用户、公开 HTTPS/TCP/UDP 客户端也不属于内部 PKI。
-:::
-
-镜像只暴露现有 8080 panel/control listener。不要为了内部 PKI 新增第二个控制端口，也不要给控制请求配置客户端证书。
+面板与旧 Agent API 默认使用 8080。兼容模式下旧 Agent 仍可用 token 接入。准备切换时，通过单独的端口开放远程 Agent TLS。公网 ACME、面板用户和业务流量各用自己的认证配置。
 
 ## 部署 master key
 
@@ -39,10 +35,10 @@ volumes:
 1. **先升级控制面。** 保持原有 panel/control URL 和 8080 listener，配置 PKI master key，启动后确认内部 PKI overview 为 healthy，并记录 PKI domain、epoch 和活动 CA generation。
 2. **确认 embedded identity。** 内嵌 `local` Agent 由控制面进程内登记，使用独立 tunnel identity 和本地凭据目录；不要为 `local` 创建或传递 enrollment token。
 3. **逐个登记远程 Agent。** 在 **证书中心 → 内部 PKI** 为现有 Agent ID 创建“绑定现有节点”的一次性 token。必须绑定原有稳定 Agent ID，不能用“新节点” token 生成替代身份。
-4. **在原数据目录执行 re-enrollment。** 例如默认 Linux 安装：
+4. **在原数据目录执行 re-enrollment。** 以下命令使用兼容模式的面板入口。使用专用 TLS 的节点按 [Agent 专用 TLS 入网与恢复](../guides/agents.md#通过-agent-专用-tls-入口接入) 增加接入参数。
 
    ```bash
-   curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
+   curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- \
      --master-url https://panel.example.com \
      --register-token '<bound-one-time-token>' \
      --data-dir /var/lib/nre-agent \
@@ -55,7 +51,16 @@ volumes:
 6. **重新签发 listener identity 并验证 Relay。** TLS/TCP 与 QUIC 都必须完成双向验证。缺证书、错误 CA/EKU/identity/domain、过期或撤销证书都应被拒绝。
 7. **最后结束维护状态。** 只有所有必需节点和 listener 都已确认新 generation，且相关 revision applied、旧会话 drained 后，才在内部 PKI 页执行“迁移激活”。页面会先取得绑定 `activate/domain` 的服务端一次性 confirmation nonce，再提交 reason；此时删除旧 Pin Set、pin-only、单向 TLS 和自签名放行配置，不保留隐藏 fallback。
 
-离线或未完成节点会保持 `enrollment_required`，涉及它们的 Relay 路径不可用；这不应促使你恢复旧认证。control token 通道仍可用于节点重新上线后的 bound enrollment 和安全状态下发。
+离线或未完成节点会保持 `enrollment_required`，涉及它们的 Relay 路径不可用。在兼容模式下，可沿现有控制入口完成绑定重登记和安全状态同步。启用专用 TLS 后，重登记可走下文的专用入口；严格模式要求走该入口。
+
+## 远程 Agent 后量子切换
+
+1. 先保持控制面和节点的 `NRE_CONTROL_TRANSPORT_MODE=compat`。在控制面设置 `NRE_AGENT_CONTROL_LISTEN=0.0.0.0:8444` 与 `NRE_AGENT_CONTROL_HOSTNAME=agent-control.example.com`。专用地址使用与证书一致的 DNS 名称或 IP；经过负载均衡时配置 TCP 四层透传，让控制面完成 TLS。
+2. 通过受信任的面板管理连接请求 `GET /panel-api/pki/agent-control`，读取 `ca_sha256`。在已升级节点的 `agent.env` 设置 `NRE_AGENT_CONTROL_URL=https://agent-control.example.com:8444` 和 `NRE_AGENT_CONTROL_CA_SHA256`，再重启。已登记节点用已验证的安全快照校验控制面。首次登记或凭据恢复时用从面板取得的 CA 指纹验证引导连接。
+3. 轮换到 ML-DSA-65 CA 并完成 Agent、Relay listener 换证。检查每台远程 Agent 在专用入口的近期实测握手、`strict_ready` 与证书代际，并确认 TLS/TCP、QUIC 及在用的 TCP 插件 RPC 支持 TLS 1.3、X25519MLKEM768 和 ML-DSA-65 身份链。等待离线节点完成换证。长连接持续打开时，可在节点上使用服务的环境运行 `nre-agent check-control`，建立一次新的认证连接并刷新观察记录。
+4. 安排切换窗口，在控制面和所有远程 Agent 设置 `NRE_CONTROL_TRANSPORT_MODE=strict` 并重启。控制面拒绝旧 Agent API，专用入口要求混合密钥交换与 ML-DSA-65 双向认证。严格启动会在数据目录写入 `.strict-control-transport`。迁移或恢复时保留严格设置、标记和节点 PKI 状态。
+
+在专用入口重登记原 Agent 时，沿用原数据目录与绑定该 Agent ID 的一次性重入网 token。运行现有加入脚本时加上 `--force-pki-reenroll`、`--control-url` 和 `--control-ca-sha256`。严格模式再加 `--control-transport-mode strict`，使用面板公布的当前 ML-DSA-65 CA 指纹。
 
 ## 日常生命周期
 
@@ -170,7 +175,7 @@ curl --fail-with-body \
 4. 在目标挂载预期的 data/key 目录，先部署与源端完全相同的 release/schema，并按“SQLite 恢复前的回滚点”同时保存目标数据库、`dataRoot/pki` 和外置 master key。**先执行受保护恢复，不要先导入普通配置包**：若目标已经初始化为同一 PKI domain，可在页面普通导入；若是空白/不同 domain 目标，按上面的 API 步骤显式发送 `force=true`。普通导入到空白目标必然失败，不要先创建无关 domain。
 5. 核对恢复后的完整 Agent、规则、证书及面板状态，并区分版本语义：普通同-domain 恢复只保证版本不回退并采用 manifest 版本，epoch 可能保持相同、security revision 可能提升，也可能是同版本幂等恢复；只有 force restore 保证 epoch 高于目标和 archive，且 `security_revision=0`。
 6. 只有确实需要叠加 archive 之后的普通配置变化时，才在上述核对完成后预览、导入普通配置包；导入前的任何目标配置都会被受保护恢复覆盖。
-7. 在每台 Agent 更新 `NRE_MASTER_URL` 指向新控制面。地址变化不应重建 Agent ID、tunnel identity 或证书；既有 control token 和关联保持连续。
+7. 在每台 Agent 更新 `NRE_MASTER_URL` 指向目标面板。使用专用 TLS 的节点也要更新 `NRE_AGENT_CONTROL_URL`，确认目标监听器证书与地址匹配，并通过受信管理通道核对引导 CA 指纹。迁移时沿用稳定 Agent ID、tunnel identity、证书、control token 和原关联。
 8. 验证 Agent 接受目标实例发布的当前 epoch、安全 snapshot 和 CA generation，并确认初始响应的 `cleanup_pending=false` 或已完成上述启动恢复清理，再恢复 Relay 流量。恢复验证通过后才能升级目标版本。
 
 以上受保护 archive 流程只适用于 file-backed SQLite。PostgreSQL/MySQL 的搬迁/恢复按[备份与恢复](./backup-restore.md#postgresql-mysql-协同冷恢复)协同处理数据库、vault/data root 和 master key。
@@ -183,7 +188,7 @@ curl --fail-with-body \
 2. 部署与 archive 来源完全相同的 control-plane release/schema，挂载可写的 data/key 目录，并按“SQLite 恢复前的回滚点”同时保存目标数据库、`dataRoot/pki` 和外置 master key；不要先升级或导入普通配置。
 3. 按“导入与 force restore 的实际入口”执行 `force=true` API，输入单次 passphrase 并在本地键入 `FORCE RESTORE`；恢复原因另记受控变更单，当前服务端不会保存 multipart `reason`。面板普通导入不会对空白目标生效。
 4. 核对被整库恢复的 Agent、规则和其他面板状态。新实例必须以 `epoch=max(目标 epoch, archive epoch)+1, security_revision=0` 发布完整安全 snapshot；Agent 会拒绝旧 epoch，即使旧 snapshot 的 security revision 数字更大。
-5. 检查初始响应的 `cleanup_pending`；为 true 或缺失时先按上节重启并确认 journal/backup/staging artifacts 全部清理。随后更新 Agent 的 `NRE_MASTER_URL` 并逐个确认收敛。不要重新运行被隔离的旧实例；恢复验证通过后才能升级目标版本。
+5. 检查初始响应的 `cleanup_pending`；为 true 或缺失时先按上节重启并确认 journal/backup/staging artifacts 全部清理。随后按计划迁移步骤更新 Agent 的面板和专用入口地址，逐个确认收敛。不要重新运行被隔离的旧实例；恢复验证通过后才能升级目标版本。
 
 instance lease 提供共享 canonical state 上的协作式单活，不是分布式共识。两个完全隔离、各持一份数据库副本的实例仍可能各自运行；管理员必须保证旧实例隔离。PKI epoch 让 Agent 拒绝 stale 控制面安全状态，但不能代替外部单活编排。
 

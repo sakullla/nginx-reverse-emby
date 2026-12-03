@@ -66,11 +66,11 @@ PostgreSQL/MySQL 调用受保护导出/导入会返回不支持，不能使用�
 
 如果是有计划地切换数据库后端，应在源控制面停机、目标 PKI 状态为空且版本一致时运行本页前述 `migrate-storage`，并显式提供可访问的 `--from-data-root`/`--to-data-root`。该命令复制 canonical PKI 图和默认 data root 下的 vault；若 master key 通过 `NRE_PKI_MASTER_KEY_FILE` 位于 data root 外，仍须把其私有目录作为同一次迁移操作安全复制或在目标挂载同一受控目录。先用生产副本做影子验证，不要把跨后端迁移与灾难恢复合并执行。
 
-完成任一路径后，把每个 Agent 的 `NRE_MASTER_URL` 改到新控制面地址，但保留稳定 Agent ID、tunnel identity、control token 和规则/listener 关联。离线 Agent 只能继续使用最后验证的安全状态，撤销会在重连同步后收敛；安全敏感时同时从网络层隔离离线节点。
+完成任一路径后，把每个 Agent 的 `NRE_MASTER_URL` 改到新面板地址。使用专用 TLS 的节点还要更新 `NRE_AGENT_CONTROL_URL`，确认目标地址、服务端证书和引导 CA 指纹。沿用稳定 Agent ID、tunnel identity、control token 和规则/listener 关联。离线节点依赖最后验证的安全状态，撤销会在重连同步后收敛；安全敏感时同时从网络层隔离该节点。
 
 ## 从旧版 Agent 迁移
 
-旧版轻量 Agent 升级到当前 Go Agent：
+在控制面使用兼容模式时，将旧版轻量 Agent 升级到当前 Go Agent。全部远程节点完成升级后，再按 [远程 Agent 后量子切换](./internal-pki.md#远程-agent-后量子切换) 迁移至专用 TLS 入口。
 
 **1. 导出旧控制面备份** — 登录旧面板，全选资源导出
 

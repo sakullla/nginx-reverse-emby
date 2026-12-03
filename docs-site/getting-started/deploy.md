@@ -86,7 +86,7 @@ volumes:
   - ./secrets/nre-pki:/run/nre-pki
 ```
 
-先执行 `mkdir -p ./secrets/nre-pki && chmod 700 ./secrets/nre-pki`；若已有 key，再执行 `chmod 600 ./secrets/nre-pki/master.key`。目录必须对容器进程可写，不能改成 `:ro` 单文件挂载或不可变 secret projection，因为 protected restore 会暂存并原子替换 key。恢复后不要让外部同步器回写旧 key。内部 PKI 不新增控制端口；registration、heartbeat、revision 和 task 仍走现有 8080 panel/control listener 与 token 认证。升级或迁移既有 Relay 前，请先阅读[内部 PKI 升级与运维](../operations/internal-pki.md)。
+先执行 `mkdir -p ./secrets/nre-pki && chmod 700 ./secrets/nre-pki`；若已有 key，再执行 `chmod 600 ./secrets/nre-pki/master.key`。目录必须对容器进程可写，不能改成 `:ro` 单文件挂载或不可变 secret projection，因为 protected restore 会暂存并原子替换 key。恢复后不要让外部同步器回写旧 key。默认兼容模式允许旧 Agent 继续访问 8080 上的控制 API。切换严格模式前先部署远程 Agent 专用 TLS 入口。 [内部 PKI 升级与运维](../operations/internal-pki.md)
 
 ## 启动服务
 
