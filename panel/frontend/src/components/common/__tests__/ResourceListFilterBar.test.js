@@ -394,7 +394,7 @@ describe('ResourceListFilterBar', () => {
     const style = panelRoot().style
     expect(style.left).toBe('560px')
     expect(Number.parseInt(style.left, 10)).toBeGreaterThanOrEqual(240)
-    expect(style.transformOrigin).toBe('top left')
+    expect(style.transformOrigin.split(' ').sort()).toEqual(['left', 'top'])
   })
 
   it('clamps the panel inside the content area and the viewport right edge', async () => {
