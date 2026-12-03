@@ -1,6 +1,7 @@
 package control
 
 import (
+	"crypto/tls"
 	"net"
 	"net/http"
 	"strings"
@@ -43,13 +44,15 @@ func resolvedHTTPTransportConfig(cfg model.HTTPTransportConfig) model.HTTPTransp
 	return transportCfg
 }
 
-func newHTTPTransport(cfg model.HTTPTransportConfig) *http.Transport {
+func newHTTPTransport(cfg model.HTTPTransportConfig, tlsConfig *tls.Config) *http.Transport {
 	transportCfg := resolvedHTTPTransportConfig(cfg)
 	return &http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout:   transportCfg.DialTimeout,
 			KeepAlive: transportCfg.KeepAlive,
 		}).DialContext,
+		// HTTP/2 initialization updates NextProtos on the transport's config.
+		TLSClientConfig:       tlsConfig.Clone(),
 		TLSHandshakeTimeout:   transportCfg.TLSHandshakeTimeout,
 		ResponseHeaderTimeout: transportCfg.ResponseHeaderTimeout,
 		IdleConnTimeout:       transportCfg.IdleConnTimeout,

@@ -85,13 +85,12 @@ func NewSyncClient(cfg SyncClientConfig, httpClient *http.Client) *SyncClient {
 	if httpClient != nil {
 		return &SyncClient{cfg: cfg, client: httpClient}
 	}
-	transport := newHTTPTransport(cfg.HTTPTransport)
+	transport := newHTTPTransport(cfg.HTTPTransport, cfg.AgentTLS)
 	client := &http.Client{
 		Transport: transport,
 		Timeout:   60 * time.Second,
 	}
 	if cfg.AgentTLS != nil {
-		transport.TLSClientConfig = cfg.AgentTLS
 		client.CheckRedirect = disallowControlRedirects
 	}
 	return &SyncClient{cfg: cfg, client: client, transport: transport}

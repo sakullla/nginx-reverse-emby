@@ -90,10 +90,11 @@ func NewTaskClient(cfg TaskClientConfig) *TaskClient {
 	if cfg.HTTPClient != nil {
 		return &TaskClient{cfg: cfg}
 	}
-	transport := newHTTPTransport(cfg.HTTPTransport)
+	// Retain a separate TLS template for future transport rotations.
+	cfg.AgentTLS = cfg.AgentTLS.Clone()
+	transport := newHTTPTransport(cfg.HTTPTransport, cfg.AgentTLS)
 	cfg.HTTPClient = &http.Client{Transport: transport}
 	if cfg.AgentTLS != nil {
-		transport.TLSClientConfig = cfg.AgentTLS
 		cfg.HTTPClient.CheckRedirect = disallowControlRedirects
 	}
 	return &TaskClient{cfg: cfg, transport: transport}
@@ -713,8 +714,7 @@ func (c *TaskClient) rotateTransport() {
 
 	var nextTransport *http.Transport
 	if c.transport != nil {
-		nextTransport = newHTTPTransport(c.cfg.HTTPTransport)
-		nextTransport.TLSClientConfig = c.cfg.AgentTLS
+		nextTransport = newHTTPTransport(c.cfg.HTTPTransport, c.cfg.AgentTLS)
 		c.transport = nextTransport
 	} else {
 		nextTransport = currentTransport.Clone()

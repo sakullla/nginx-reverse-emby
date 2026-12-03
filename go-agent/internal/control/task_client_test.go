@@ -436,7 +436,7 @@ func TestTaskClientRestoresServerPushAfterHTTP2StreamEnds(t *testing.T) {
 }
 
 func TestHTTPTransportConfiguresHTTP2LivenessChecks(t *testing.T) {
-	transport := newHTTPTransport(HTTPTransportConfig{})
+	transport := newHTTPTransport(HTTPTransportConfig{}, nil)
 	defer transport.CloseIdleConnections()
 	if transport.HTTP2 == nil {
 		t.Fatal("HTTP/2 liveness configuration is missing")

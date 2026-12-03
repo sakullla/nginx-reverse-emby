@@ -1,14 +1,20 @@
 package http
 
 import (
+	"context"
+	"crypto/tls"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
+
+const agentControlReadinessAge = 5 * time.Minute
 
 type agentControlRoutes struct {
 	deps         Dependencies
@@ -23,6 +29,12 @@ type agentControlObservation struct {
 	Generation  int64     `json:"client_generation,omitempty"`
 	LastSeen    time.Time `json:"last_seen,omitempty"`
 	StrictReady bool      `json:"strict_ready"`
+	HandshakeAt time.Time `json:"handshake_at,omitempty"`
+
+	certificateID string
+	serial        string
+	handshake     service.AgentControlHandshake
+	validUntil    time.Time
 }
 
 func (d Dependencies) registerAgentControlRoutes(panel *http.ServeMux) *agentControlRoutes {
@@ -113,23 +125,56 @@ func (c *agentControlRoutes) authenticate(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusForbidden, errorPayload("embedded Agent identity is not a remote credential"))
 			return
 		}
-		certificate, err := c.deps.AgentControlTLS.Authenticate(r.Context(), *r.TLS, agent.ID)
+		state := *r.TLS
+		handshake := service.AgentControlHandshakeFromContext(r.Context())
+		verify := func(ctx context.Context) (storage.AgentControlCertificate, error) {
+			if err := c.deps.AgentControlTLS.CheckServerHandshake(ctx, handshake, time.Now()); err != nil {
+				return storage.AgentControlCertificate{}, err
+			}
+			return c.deps.AgentControlTLS.Authenticate(ctx, state, agent.ID)
+		}
+		certificate, err := verify(r.Context())
 		if err != nil {
 			log.Printf("[agent-control] rejected Agent %q at %s, TLS group %s: %v", agent.ID, c.deps.Config.AgentControlHostname, r.TLS.CurveID, err)
 			writeJSON(w, http.StatusForbidden, errorPayload("Agent client certificate is not authorized for this token"))
 			return
 		}
-		state := *r.TLS
+		validUntil := agentControlCertificateDeadline(state, handshake, certificate)
 		observation := agentControlObservation{
 			Version: state.Version, Group: state.CurveID.String(), Signature: state.PeerCertificates[0].SignatureAlgorithm.String(),
 			Generation: certificate.CAGeneration, LastSeen: time.Now().UTC(),
-			StrictReady: certificate.ID == certificate.CurrentCertificate && pkicrypto.ValidateStrictConnection(state) == nil,
+			HandshakeAt: handshake.At, StrictReady: handshake.StrictChain && pkicrypto.ValidateStrictConnection(state) == nil,
+			certificateID: certificate.ID, serial: certificate.SerialHex, handshake: handshake, validUntil: validUntil,
 		}
 		c.mu.Lock()
-		c.observations[agent.ID] = observation
+		// A pooled connection using older trust cannot erase a more recent
+		// handshake performed by an explicit readiness check.
+		if !c.observations[agent.ID].HandshakeAt.After(observation.HandshakeAt) {
+			c.observations[agent.ID] = observation
+		}
 		c.mu.Unlock()
-		next.ServeHTTP(w, r.WithContext(service.WithRemoteAgentIdentity(r.Context(), agent.ID)))
+		ctx := service.WithRemoteAgentIdentity(r.Context(), agent.ID)
+		ctx = withAgentControlTaskTrust(ctx, validUntil, func(ctx context.Context) error {
+			_, err := verify(ctx)
+			return err
+		})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func agentControlCertificateDeadline(state tls.ConnectionState, handshake service.AgentControlHandshake, certificate storage.AgentControlCertificate) time.Time {
+	deadline := handshake.ValidUntil
+	for _, chain := range state.VerifiedChains {
+		for _, peer := range chain {
+			if peer.NotAfter.Before(deadline) {
+				deadline = peer.NotAfter
+			}
+		}
+	}
+	if certificate.AuthorityDeadline != nil && certificate.AuthorityDeadline.Before(deadline) {
+		deadline = *certificate.AuthorityDeadline
+	}
+	return deadline
 }
 
 func (c *agentControlRoutes) status(w http.ResponseWriter, r *http.Request) {
@@ -148,15 +193,25 @@ func (c *agentControlRoutes) status(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	for _, agent := range agents {
 		if !agent.IsLocal && agent.ID != c.deps.Config.LocalAgentID {
-			observation := c.observations[agent.ID]
-			observation.StrictReady = observation.StrictReady && profile == pkicrypto.MLDSA65
-			observations[agent.ID] = observation
+			observations[agent.ID] = c.observations[agent.ID]
 		}
 	}
 	c.mu.Unlock()
+	now := time.Now()
+	for agentID, observation := range observations {
+		observation.StrictReady = observation.strictReadyFor(authority, profile, now) &&
+			c.deps.AgentControlTLS.CurrentCertificate(r.Context(), agentID, observation.serial, observation.certificateID, now)
+		observations[agentID] = observation
+	}
 	mode, _ := pkicrypto.ParseTransportMode(string(c.deps.Config.ControlTransportMode))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mode": mode, "hostname": c.deps.Config.AgentControlHostname, "ca_generation": authority.Generation,
 		"ca_sha256": authority.FingerprintSHA256, "ca_profile": profile, "agents": observations,
 	})
+}
+
+func (o agentControlObservation) strictReadyFor(authority storage.PKIAuthorityRow, profile string, now time.Time) bool {
+	return o.StrictReady && !o.HandshakeAt.After(now) && profile == pkicrypto.MLDSA65 && o.handshake.AuthorityID == authority.ID &&
+		strings.EqualFold(o.handshake.AuthoritySHA256, authority.FingerprintSHA256) && !now.Before(authority.NotBefore) &&
+		now.Before(authority.NotAfter) && now.Before(o.validUntil) && now.Sub(o.HandshakeAt) < agentControlReadinessAge
 }

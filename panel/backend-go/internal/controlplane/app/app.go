@@ -154,10 +154,12 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	}
 }
 
-func (a *App) SetAgentControlServer(addr string, handler http.Handler, config *tls.Config) {
+func (a *App) SetAgentControlServer(addr string, handler http.Handler, config *tls.Config,
+	connContext func(context.Context, net.Conn) context.Context, connState func(net.Conn, http.ConnState)) {
 	a.agentControlServer = &http.Server{
 		Addr: addr, Handler: handler, TLSConfig: config, ErrorLog: a.logger,
 		ReadHeaderTimeout: 10 * time.Second,
+		ConnContext:       connContext, ConnState: connState,
 	}
 }
 

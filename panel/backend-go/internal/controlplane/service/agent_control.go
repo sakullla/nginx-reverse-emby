@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -43,6 +44,43 @@ type AgentControlTLS struct {
 	mu                sync.Mutex
 	serverAuthorityID string
 	serverCertificate *tls.Certificate
+	connections       sync.Map
+}
+
+type agentControlHandshakeKey struct{}
+
+// AgentControlHandshake records the local identity selected at negotiation.
+// crypto/tls exposes the peer chain in ConnectionState but not the local one.
+type AgentControlHandshake struct {
+	At              time.Time
+	AuthorityID     string
+	AuthoritySHA256 string
+	ValidUntil      time.Time
+	StrictChain     bool
+}
+
+func (s *AgentControlTLS) ConnContext(ctx context.Context, conn net.Conn) context.Context {
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		handshake := new(AgentControlHandshake)
+		s.connections.Store(tlsConn.NetConn(), handshake)
+		return context.WithValue(ctx, agentControlHandshakeKey{}, handshake)
+	}
+	return ctx
+}
+
+func (s *AgentControlTLS) ConnState(conn net.Conn, state http.ConnState) {
+	if state == http.StateClosed || state == http.StateHijacked {
+		if tlsConn, ok := conn.(*tls.Conn); ok {
+			s.connections.Delete(tlsConn.NetConn())
+		}
+	}
+}
+
+func AgentControlHandshakeFromContext(ctx context.Context) AgentControlHandshake {
+	if handshake, ok := ctx.Value(agentControlHandshakeKey{}).(*AgentControlHandshake); ok {
+		return *handshake
+	}
+	return AgentControlHandshake{}
 }
 
 func ValidateAgentControlBootstrapCSR(encoded string, mode pkicrypto.TransportMode) error {
@@ -101,9 +139,50 @@ func (s *AgentControlTLS) Config() *tls.Config {
 		config.GetConfigForClient = nil
 		config.Certificates = []tls.Certificate{*certificate}
 		config.ClientCAs = roots
+		if value, ok := s.connections.Load(hello.Conn); ok {
+			handshake := value.(*AgentControlHandshake)
+			verify := config.VerifyConnection
+			config.VerifyConnection = func(state tls.ConnectionState) error {
+				if verify != nil {
+					if err := verify(state); err != nil {
+						return err
+					}
+				}
+				*handshake = AgentControlHandshake{
+					At: time.Now().UTC(), AuthorityID: active.ID, AuthoritySHA256: active.FingerprintSHA256,
+					ValidUntil: certificate.Leaf.NotAfter, StrictChain: pkicrypto.KeyProfile(certificate.Leaf.PublicKey) == pkicrypto.MLDSA65,
+				}
+				return nil
+			}
+		}
 		return config, nil
 	}
 	return base
+}
+
+func (s *AgentControlTLS) CheckServerHandshake(ctx context.Context, handshake AgentControlHandshake, now time.Time) error {
+	if handshake.At.IsZero() || !now.Before(handshake.ValidUntil) {
+		return fmt.Errorf("%w: Agent control server certificate expired or unrecorded", ErrAgentUnauthorized)
+	}
+	authorities, err := s.store.ListAgentControlAuthorities(ctx)
+	if err != nil {
+		return err
+	}
+	for _, authority := range authorities {
+		if authority.ID == handshake.AuthorityID && authority.FingerprintSHA256 == handshake.AuthoritySHA256 &&
+			!now.Before(authority.NotBefore) && now.Before(authority.NotAfter) &&
+			agentControlAuthorityUsable(authority.Status, authority.RetireDeadline, now) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: Agent control server authority is no longer trusted", ErrAgentUnauthorized)
+}
+
+func (s *AgentControlTLS) CurrentCertificate(ctx context.Context, agentID, serial, certificateID string, now time.Time) bool {
+	row, err := s.store.LoadAgentControlCertificate(ctx, serial)
+	return err == nil && row.AgentID == agentID && row.ID == certificateID && row.CurrentCertificate == row.ID &&
+		row.Status == storage.PKICertificateStatusActive && !now.Before(row.NotBefore) && now.Before(row.NotAfter) &&
+		agentControlAuthorityUsable(row.AuthorityStatus, row.AuthorityDeadline, now)
 }
 
 func (s *AgentControlTLS) ActiveAuthority(ctx context.Context) (storage.PKIAuthorityRow, string, error) {
@@ -196,7 +275,7 @@ func (s *AgentControlTLS) Authenticate(ctx context.Context, state tls.Connection
 	if row.AgentID != agentID {
 		return storage.AgentControlCertificate{}, fmt.Errorf("%w: certificate owner differs from token owner", ErrAgentUnauthorized)
 	}
-	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) ||
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || now.Before(row.NotBefore) || !now.Before(row.NotAfter) ||
 		!agentControlAuthorityUsable(row.AuthorityStatus, row.AuthorityDeadline, now) {
 		return storage.AgentControlCertificate{}, fmt.Errorf("%w: certificate validity or authority lifecycle", ErrAgentUnauthorized)
 	}
@@ -227,7 +306,11 @@ func (s *AgentControlTLS) Authenticate(ctx context.Context, state tls.Connection
 		if len(chain) < 2 {
 			continue
 		}
-		fingerprint := sha256.Sum256(chain[len(chain)-1].Raw)
+		authority := chain[len(chain)-1]
+		if now.Before(authority.NotBefore) || !now.Before(authority.NotAfter) {
+			continue
+		}
+		fingerprint := sha256.Sum256(authority.Raw)
 		if strings.EqualFold(hex.EncodeToString(fingerprint[:]), row.AuthoritySHA256) &&
 			(s.mode != pkicrypto.TransportStrict || pkicrypto.ValidateMLDSAChain(chain) == nil) {
 			return row, nil

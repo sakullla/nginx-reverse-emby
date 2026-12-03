@@ -240,9 +240,12 @@ func (d Dependencies) handleAgentTaskSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	r, authorize, stopWatching := watchAgentControlTaskStream(w, r)
+	defer stopWatching()
 	sessionCtx, cancelSession := context.WithCancel(r.Context())
 	defer cancelSession()
 	session := newSSETaskSession(w, flusher, cancelSession)
+	session.authorize = authorize
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -303,10 +306,13 @@ func (d Dependencies) handleAgentTaskStream(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	r, authorize, stopWatching := watchAgentControlTaskStream(w, r)
+	defer stopWatching()
 	sessionCtx, cancelSession := context.WithCancel(r.Context())
 	defer cancelSession()
 	r = r.WithContext(sessionCtx)
 	session := newNDJSONTaskSession(w, flusher, cancelSession, r.Body)
+	session.authorize = authorize
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	scanner := newTaskStreamScanner(r.Body)
 	if !scanner.Scan() {
@@ -373,6 +379,11 @@ func (d Dependencies) readTaskStreamUpdatesFromScanner(r *http.Request, scanner 
 		if line == "" {
 			continue
 		}
+		if session != nil && session.authorize != nil {
+			if err := session.authorize(); err != nil {
+				return err
+			}
+		}
 		var message taskStreamMessage
 		if err := json.Unmarshal([]byte(line), &message); err != nil {
 			return err
@@ -437,6 +448,7 @@ type sseTaskSession struct {
 	writeMu      sync.Mutex
 	activeWrites sync.WaitGroup
 	cancel       context.CancelFunc
+	authorize    func() error
 	closed       bool
 }
 
@@ -460,6 +472,11 @@ func (s *sseTaskSession) SendTaskContext(ctx context.Context, task service.TaskE
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if s.authorize != nil {
+		if err := s.authorize(); err != nil {
+			return err
+		}
 	}
 	payload, err := json.Marshal(map[string]any{
 		"task_id":    task.ID,
@@ -546,6 +563,7 @@ type ndjsonTaskSession struct {
 	writeMu      sync.Mutex
 	activeWrites sync.WaitGroup
 	cancel       context.CancelFunc
+	authorize    func() error
 	body         io.Closer
 	closed       bool
 }
@@ -569,6 +587,11 @@ func (s *ndjsonTaskSession) SendTaskContext(ctx context.Context, task service.Ta
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if s.authorize != nil {
+		if err := s.authorize(); err != nil {
+			return err
+		}
 	}
 	payload, err := json.Marshal(map[string]any{
 		"type": "task",

@@ -155,7 +155,7 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 		return errors.New("Agent enrollment snapshot was not signed by the pinned CA")
 	}
 	var material tls.Config
-	if err := store.InstallPendingClientCertificate(modulepki.ActivateRequest{
+	if err := store.InstallPendingRegistrationClientCertificate(modulepki.ActivateRequest{
 		StorageIdentity: pending.StorageIdentity, RequestID: pending.Request.RequestID,
 		Credential: reply.PKI.TunnelCredential, Security: security,
 		Expectation: modulepki.CredentialExpectation{

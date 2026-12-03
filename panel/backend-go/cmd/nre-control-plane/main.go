@@ -806,7 +806,8 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 
 	controlPlaneApp := app.New(cfg, handler, logger, runLocalAgent)
 	if agentControlHandler != nil {
-		controlPlaneApp.SetAgentControlServer(cfg.AgentControlListen, agentControlHandler, agentControlTLS.Config())
+		controlPlaneApp.SetAgentControlServer(cfg.AgentControlListen, agentControlHandler, agentControlTLS.Config(),
+			agentControlTLS.ConnContext, agentControlTLS.ConnState)
 		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)
 	}
 	controlPlaneApp.SetPKIMaintainer(pkiSupervisor.Run)

@@ -126,7 +126,6 @@ func disallowControlRedirects(req *http.Request, via []*http.Request) error {
 }
 
 func NewAgentControlClient(transportConfig HTTPTransportConfig, tlsConfig *tls.Config) *http.Client {
-	transport := newHTTPTransport(transportConfig)
-	transport.TLSClientConfig = tlsConfig
+	transport := newHTTPTransport(transportConfig, tlsConfig)
 	return &http.Client{Transport: transport, CheckRedirect: disallowControlRedirects}
 }

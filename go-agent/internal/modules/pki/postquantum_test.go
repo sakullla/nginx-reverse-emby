@@ -217,6 +217,103 @@ func TestPreviouslyAdmittedLegacyAgentVerifiesSignedMigrationAndRetirement(t *te
 	}
 }
 
+func TestPendingClientProbeReplaysOnlyPreviouslyIssuedRetiringCredential(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+	rootDir := t.TempDir()
+	clock := WithClock(func() time.Time { return now })
+	store, err := NewStore(rootDir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeAuthority := func(name string, generation int64) testAuthority {
+		key, err := pkicrypto.GenerateKey(pkicrypto.MLDSA65, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return newTestAuthorityWithKey(t, now, name, generation, key, x509.MLDSA65, nil)
+	}
+	previous := makeAuthority("previous", 1)
+	next := makeAuthority("next", 2)
+	template := model.PKISecuritySnapshot{PKIDomainID: "trial-domain", PKIEpoch: 1, Full: true, IssuedAt: now}
+	prepared := next.root
+	prepared.Status = "prepared"
+	preparation := signV2Fixture(t, previous, template, []model.PKITrustRoot{previous.root, prepared}, 1, nil)
+	if _, err := store.ApplySecuritySnapshot(preparation); err != nil {
+		t.Fatal(err)
+	}
+	expectation := CredentialExpectation{
+		DomainID: template.PKIDomainID, AgentID: "agent-a", Kind: model.PKIIdentityKindAgent, Purpose: model.PKICertificatePurposeClient,
+	}
+	prepare := func(identity string) PendingEnrollment {
+		pending, err := store.PrepareEnrollment(t.Context(), EnrollmentSpec{
+			StorageIdentity: identity, DomainID: expectation.DomainID, AgentID: expectation.AgentID,
+			Kind: expectation.Kind, Purpose: expectation.Purpose, KeyProfile: pkicrypto.MLDSA65,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+	before := prepare("agent")
+	early := previous.issueCredential(t, before, expectation, "agent-identity", "early", now)
+	now = now.Add(2 * time.Minute)
+	retiring := previous.root
+	deadline := now.Add(10 * time.Minute)
+	retiring.Status, retiring.RetireDeadline = "retiring", &deadline
+	template.IssuedAt = now
+	promoted := signV2Fixture(t, next, template, []model.PKITrustRoot{retiring, next.root}, 2, nil)
+	if _, err := store.ApplySecuritySnapshot(promoted); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewStore(rootDir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ActivateRequest{
+		StorageIdentity: before.StorageIdentity, RequestID: before.Request.RequestID, Credential: early, Expectation: expectation, Security: promoted,
+	}
+	var trial tls.Config
+	if err := store.InstallPendingClientCertificate(request, &trial); err != nil || trial.GetClientCertificate == nil {
+		t.Fatalf("response-loss replay could not prove possession after restart: %v", err)
+	}
+	if _, err := store.LoadActiveCredential("agent"); !errors.Is(err, ErrActiveCredential) {
+		t.Fatalf("trial changed the active credential: %v", err)
+	}
+	if err := store.InstallPendingRegistrationClientCertificate(request, &tls.Config{}); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("bootstrap treated a retiring authority as an installed replay: %v", err)
+	}
+	now = now.Add(2 * time.Minute)
+	late := previous.issueCredential(t, before, expectation, "agent-identity", "late", now)
+	lateRequest := request
+	lateRequest.Credential = late
+	if err := store.InstallPendingClientCertificate(lateRequest, &tls.Config{}); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("late certificate from a retiring signer was allowed: %v", err)
+	}
+	after := prepare("late-agent")
+	lateRequest.StorageIdentity, lateRequest.RequestID = after.StorageIdentity, after.Request.RequestID
+	lateRequest.Credential = previous.issueCredential(t, after, expectation, "agent-identity", "backdated", template.IssuedAt)
+	if err := store.InstallPendingClientCertificate(lateRequest, &tls.Config{}); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("post-cutover request with a backdated cert was allowed: %v", err)
+	}
+	now = deadline
+	if err := store.InstallPendingClientCertificate(request, &tls.Config{}); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("retirement deadline was ignored: %v", err)
+	}
+	template.IssuedAt = now
+	revoked := signV2Fixture(t, next, template, []model.PKITrustRoot{retiring, next.root}, 3, []string{early.IdentityID})
+	if _, err := store.ApplySecuritySnapshot(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InstallPendingClientCertificate(request, &tls.Config{}); !errors.Is(err, ErrSecurityDowngrade) {
+		t.Fatalf("probe accepted stale snapshot after revocation: %v", err)
+	}
+	request.Security = revoked
+	if err := store.InstallPendingClientCertificate(request, &tls.Config{}); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("probe accepted a revoked candidate: %v", err)
+	}
+}
+
 func signV2Fixture(t *testing.T, authority testAuthority, template model.PKISecuritySnapshot, roots []model.PKITrustRoot, revision int64, revoked []string) model.PKISecuritySnapshot {
 	t.Helper()
 	template.FormatVersion = pkicrypto.SnapshotV2

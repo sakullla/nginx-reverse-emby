@@ -505,8 +505,18 @@ func (s *Store) InstallTLSCertificate(storageIdentity string, config *tls.Config
 }
 
 // InstallPendingClientCertificate prepares an authenticated trial connection
-// using the pending key without publishing or acknowledging the candidate.
+// using the pending key and the durably installed security snapshot.
 func (s *Store) InstallPendingClientCertificate(request ActivateRequest, config *tls.Config) error {
+	return s.installPendingClientCertificate(request, config, false)
+}
+
+// InstallPendingRegistrationClientCertificate prepares a trial connection for
+// a response obtained through the separately authenticated bootstrap path.
+func (s *Store) InstallPendingRegistrationClientCertificate(request ActivateRequest, config *tls.Config) error {
+	return s.installPendingClientCertificate(request, config, true)
+}
+
+func (s *Store) installPendingClientCertificate(request ActivateRequest, config *tls.Config, registration bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock().UTC()
@@ -536,7 +546,21 @@ func (s *Store) InstallPendingClientCertificate(request ActivateRequest, config 
 	if err != nil {
 		return err
 	}
-	validated, err := validateCredential(privatePEM, request.Credential, security, expectation, now, false)
+	allowRetiring := false
+	if !registration {
+		current, err := s.loadSecurityStateLocked()
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current.Snapshot, security) {
+			return fmt.Errorf("%w: pending probe snapshot is no longer current", ErrSecurityDowngrade)
+		}
+		allowRetiring, err = s.retiringCredentialReplayAllowedLocked(pending, request.Credential, current)
+		if err != nil {
+			return err
+		}
+	}
+	validated, err := validateCredential(privatePEM, request.Credential, security, expectation, now, allowRetiring)
 	if err != nil {
 		return err
 	}

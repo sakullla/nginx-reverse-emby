@@ -86,6 +86,17 @@ func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
 	upgraded := waitForCompleteActiveCredential(t, ctx, agentData, &first)
 	assertAgentCertificateAlgorithm(t, agentData, x509.MLDSA65)
 	waitForPersistedPKISnapshot(t, ctx, agentData, func(snapshot modernSecuritySnapshotWire) bool { return snapshot.SignerGeneration == 2 })
+	check := exec.CommandContext(ctx, h.agentBin, "check-control")
+	checkEnv := map[string]string{
+		"NRE_AGENT_ID": joined.AgentID, "NRE_AGENT_TOKEN": joined.AgentToken, "NRE_DATA_DIR": agentData,
+	}
+	for key, value := range agentEnv {
+		checkEnv[key] = value
+	}
+	check.Env = mergedEnvironment(checkEnv)
+	if output, err := check.CombinedOutput(); err != nil {
+		t.Fatalf("refresh Agent readiness with a full handshake: %v\n%s", err, sanitizeLog(string(output), joined.AgentToken))
+	}
 	if err := eventually(ctx, processTimeout, func(context.Context) (bool, error) {
 		return h.agentControlStatus(master).Agents[joined.AgentID].StrictReady, nil
 	}); err != nil {
@@ -99,9 +110,15 @@ func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
 	controlEnv["NRE_CONTROL_TRANSPORT_MODE"] = "strict"
 	master = h.startControlWithOverrides(controlData, controlEnv)
 	h.waitForPKI(master)
+	if h.agentControlStatus(master).Agents[joined.AgentID].StrictReady {
+		t.Fatal("strict restart reported readiness before the Agent completed a new handshake")
+	}
 	before := h.agentLastSeen(master, joined.AgentID)
 	agent = h.startRemoteAgentWithOverrides(master, joined.AgentID, joined.AgentToken, agentData, agentEnv)
 	h.waitForRemoteHeartbeatAfter(master, joined.AgentID, before, agent)
+	if !h.agentControlStatus(master).Agents[joined.AgentID].StrictReady {
+		t.Fatal("current strict certificate and fresh handshake were not ready")
+	}
 	active := waitForCompleteActiveCredential(t, ctx, agentData, nil)
 	if active.CertificateID != upgraded.CertificateID {
 		t.Fatal("enabling strict mode unexpectedly changed the persisted client identity")
@@ -151,6 +168,9 @@ func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
 	identity := h.activeAgentPKIIdentity(master, joined.AgentID)
 	revoke := h.invokeConfirmedPKIAction(master, "revoke", identity.ID, "/panel-api/pki/identities/"+url.PathEscape(identity.ID)+"/revoke")
 	h.waitForPKIOperation(master, revoke.ID, func(op pkiOperationObservation) bool { return op.State == "succeeded" })
+	if h.agentControlStatus(master).Agents[joined.AgentID].StrictReady {
+		t.Fatal("strict readiness remained true after certificate revocation")
+	}
 	recovered := h.enrollAgentControl(agentData, joined.AgentID, h.controlEnrollmentToken(master, joined.AgentID), agentEnv)
 	if recovered.AgentID != joined.AgentID || recovered.AgentToken == joined.AgentToken {
 		t.Fatal("bound recovery did not retain the Agent ID and replace the revoked token")
