@@ -131,6 +131,7 @@ type Validator struct {
 	supportedABIs            map[string]struct{}
 	allowRetiredCapabilities bool
 	snapshotHook             func(stage, sourceRoot, snapshotRoot string)
+	officialPolicy           *officialMarketPolicy
 }
 
 // SignerIdentity is an immutable projection of a trusted signing root.
@@ -435,6 +436,9 @@ func (v *Validator) validatePackageContent(root, sourceRoot string, expected Pac
 }
 
 func (v *Validator) verifyPackageSignature(root string, manifest Manifest, digest, expectedKeyID string) error {
+	if v.officialPolicy != nil {
+		return validationError("signature_missing", OfficialPackageSignatureFile, errors.New("official policy requires a detached official signature envelope"))
+	}
 	if manifest.Signature.Algorithm != "ed25519" || strings.TrimSpace(manifest.Signature.KeyID) == "" || manifest.Signature.File != PackageSignatureFile {
 		return validationError("signature", PackageManifestFile, errors.New("detached ed25519 package.sig signature identity is required"))
 	}
@@ -473,6 +477,7 @@ func (v *Validator) ValidatePackageIntegrity(root string, expected PackageExpect
 	options.HostVersion = ""
 	options.AgentVersion = ""
 	validator := NewValidator(options)
+	validator.officialPolicy = v.officialPolicy
 	validator.allowRetiredCapabilities = true
 	return validator.ValidatePackage(root, expected)
 }

@@ -77,24 +77,92 @@ func newManager(root string, fetcher Fetcher, validator *plugins.Validator, cach
 // AcquirePackage downloads and verifies one v2 official package only when a
 // caller resolves that catalog entry for use. Refresh remains metadata-only.
 func (m *Manager) AcquirePackage(ctx context.Context, source Source, entry plugins.MarketEntry) (string, error) {
-	if source.Kind != SourceKindOfficial || !entry.Official || entry.SignatureKeyID != plugins.OfficialSignatureKeyID || entry.BlobFormat == "" {
+	if source.Kind != SourceKindOfficial || !entry.Official || entry.BlobFormat == "" {
 		return "", errors.New("on-demand acquisition requires an official v2 market entry")
 	}
-	if err := ValidateSource(source); err != nil {
-		return "", err
-	}
-	trust, err := source.SignatureTrust()
+	snapshot, found, err := m.repository.CurrentSnapshot(ctx, source.ID)
 	if err != nil {
 		return "", err
 	}
-	validator, err := m.validators(source)
+	if !found {
+		return "", errors.New("current official snapshot is unavailable")
+	}
+	validator, trust, err := m.VerifyOfficialEntry(source, snapshot, entry)
 	if err != nil {
 		return "", err
 	}
-	key := source.ID + ":" + entry.PackageSHA256 + ":" + trust.Fingerprint
+	key := snapshot.ID + ":" + entry.PackageSHA256 + ":" + entry.BlobSHA256 + ":" + trust.Fingerprint + ":" + validator.OfficialPolicyID()
 	return m.coalescePackageAcquisition(ctx, key, func(acquireCtx context.Context) (string, error) {
 		return m.acquirePackage(acquireCtx, source, entry, trust, validator)
 	})
+}
+
+func (m *Manager) officialLock() (OfficialMarketLock, error) {
+	if m.officialLockPath == "" {
+		return ReadConfiguredOfficialMarketLock()
+	}
+	path, err := ResolveOfficialMarketLockPath(m.officialLockPath)
+	if err != nil {
+		return OfficialMarketLock{}, err
+	}
+	return ReadOfficialMarketLock(path)
+}
+
+// VerifyOfficialEntry binds a catalog projection to the current official lock
+// and its signed source files before the projection can authorize cached bytes
+// or a download. It also supports existing snapshots without stored evidence.
+func (m *Manager) VerifyOfficialEntry(source Source, snapshot Snapshot, entry plugins.MarketEntry) (*plugins.Validator, SignatureTrust, error) {
+	if err := ValidateSource(source); err != nil {
+		return nil, SignatureTrust{}, err
+	}
+	if source.Kind != SourceKindOfficial || source.CurrentSnapshot == "" || snapshot.ID != source.CurrentSnapshot ||
+		snapshot.SourceID != source.ID || snapshot.SourceRevision != source.ConfigRevision ||
+		snapshot.Commit != source.CurrentResolvedOID || snapshot.RefKind != source.RefKind || snapshot.RefName != source.RefName {
+		return nil, SignatureTrust{}, errors.New("official catalog changed before package verification")
+	}
+	expectedPath := filepath.Join(m.root, "snapshots", source.ID, snapshot.ID)
+	if snapshot.Path != expectedPath || !strings.HasPrefix(snapshot.ID, "snapshot_") || filepath.Base(snapshot.ID) != snapshot.ID {
+		return nil, SignatureTrust{}, errors.New("official snapshot path differs from its managed location")
+	}
+	lock, err := m.officialLock()
+	if err != nil {
+		return nil, SignatureTrust{}, err
+	}
+	desired, err := lock.Source(source.ConfigRevision)
+	if err != nil || source.RefKind != desired.RefKind || source.RefName != desired.RefName {
+		return nil, SignatureTrust{}, errors.New("official catalog does not match the configured repository reference")
+	}
+	validator, err := lock.Validator(m.validator)
+	if err != nil {
+		return nil, SignatureTrust{}, err
+	}
+	signed, err := ValidateOfficialLockCheckout(lock, snapshot.Path, snapshot.Commit, m.validator)
+	if err != nil {
+		return nil, SignatureTrust{}, err
+	}
+	if snapshot.Official != nil && (snapshot.Official.SignerKeyID != signed.OfficialEvidence.SignerKeyID ||
+		snapshot.Official.ProvenanceSHA256 != signed.OfficialEvidence.ProvenanceSHA256 ||
+		snapshot.Official.SignerFingerprint != validator.OfficialSignerFingerprint(signed.OfficialEvidence.SignerKeyID)) {
+		return nil, SignatureTrust{}, errors.New("official catalog provenance differs from the signed snapshot")
+	}
+	for _, candidate := range signed.Manifest.Entries {
+		// Name is an optional local presentation projection.
+		candidate.Name = entry.Name
+		if sameMarketEntry(candidate, entry) {
+			if err := validator.ValidateOfficialEntry(entry); err != nil {
+				return nil, SignatureTrust{}, err
+			}
+			trust, err := lock.SignatureTrust(entry.SignatureKeyID)
+			return validator, trust, err
+		}
+	}
+	return nil, SignatureTrust{}, errors.New("official package projection differs from the signed snapshot")
+}
+
+func sameMarketEntry(left, right plugins.MarketEntry) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
 }
 
 func (m *Manager) coalescePackageAcquisition(ctx context.Context, key string, acquire func(context.Context) (string, error)) (string, error) {
@@ -146,10 +214,10 @@ func (m *Manager) acquirePackage(ctx context.Context, source Source, entry plugi
 
 func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationActor) (Snapshot, error) {
 	var lock OfficialMarketLock
-	var officialPolicy bool
-	if source.Kind == SourceKindOfficial && m.officialLockPath != "" {
+	officialPolicy := source.Kind == SourceKindOfficial
+	if officialPolicy {
 		var err error
-		lock, err = ReadOfficialMarketLock(m.officialLockPath)
+		lock, err = m.officialLock()
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -167,7 +235,6 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 				return Snapshot{}, err
 			}
 		}
-		officialPolicy = true
 	}
 	if err := ValidateSource(source); err != nil {
 		return Snapshot{}, err
@@ -230,12 +297,7 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "staging", err)
 	}
 	defer os.RemoveAll(staging)
-	var commit string
-	if officialPolicy {
-		commit, err = m.fetcher.Fetch(refreshCtx, source, staging)
-	} else {
-		commit, err = m.fetcher.Fetch(refreshCtx, source, staging)
-	}
+	commit, err := m.fetcher.Fetch(refreshCtx, source, staging)
 	if err != nil {
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "fetch", err)
 	}
@@ -243,7 +305,12 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "lease", err)
 	}
 	operation.Commit = commit
-	validator, err := m.validators(source)
+	var validator *plugins.Validator
+	if officialPolicy {
+		validator, err = lock.Validator(m.validator)
+	} else {
+		validator, err = m.validators(source)
+	}
 	if err != nil {
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "signer", err)
 	}
@@ -251,7 +318,7 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 	var direct *plugins.DirectPluginSnapshot
 	var packages []plugins.ValidatedPackage
 	if officialPolicy {
-		validated, err = ValidateOfficialLockCheckout(lock, staging, commit, validator)
+		validated, err = ValidateOfficialLockCheckout(lock, staging, commit, m.validator)
 	} else if source.Purpose == SourcePurposePlugin {
 		var directResult plugins.ValidatedDirectPlugin
 		directResult, err = validator.ValidateDirectPlugin(staging, source.Kind == SourceKindOfficial)
@@ -266,8 +333,31 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 	if err != nil {
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "validation", err)
 	}
+	var official *OfficialSnapshotEvidence
+	if officialPolicy {
+		provenanceTrust, err := lock.SignatureTrust(validated.OfficialEvidence.SignerKeyID)
+		if err != nil {
+			return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "signer", err)
+		}
+		official = &OfficialSnapshotEvidence{
+			PolicyID: validator.OfficialPolicyID(), SignerKeyID: validated.OfficialEvidence.SignerKeyID,
+			SignerFingerprint: provenanceTrust.Fingerprint,
+			ProvenanceSHA256:  validated.OfficialEvidence.ProvenanceSHA256, PackageSigners: make(map[string]SignatureTrust),
+		}
+		// The authenticated official format is a metadata-only catalog. Every
+		// package is independently signature-checked when acquired.
+		if len(validated.Packages) != 0 || official.PolicyID == "" || official.SignerKeyID == "" || !IsDigest(official.ProvenanceSHA256) {
+			return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "validation", errors.New("official catalog verification evidence is incomplete"))
+		}
+	}
 	for _, entry := range validated.Manifest.Entries {
-		if entry.SignatureKeyID != trust.KeyID {
+		if official != nil {
+			entryTrust, err := lock.SignatureTrust(entry.SignatureKeyID)
+			if err != nil || entry.BlobFormat == "" {
+				return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "signer", errors.New("official catalog entry has no bound package signer or blob"))
+			}
+			official.PackageSigners[entryTrust.KeyID] = entryTrust
+		} else if entry.SignatureKeyID != trust.KeyID {
 			return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "signer", errors.New("marketplace entry signer differs from its source-bound signer"))
 		}
 	}
@@ -305,7 +395,7 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 	if err := os.Rename(staging, snapshotPath); err != nil {
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "snapshot", err)
 	}
-	snapshot := Snapshot{ID: snapshotID, SourceID: source.ID, Commit: commit, SourceRevision: source.ConfigRevision, RefKind: source.RefKind, RefName: source.RefName, Path: snapshotPath, ValidatedAt: m.now(), Entries: validated.Manifest.Entries, DirectPlugin: direct}
+	snapshot := Snapshot{ID: snapshotID, SourceID: source.ID, Commit: commit, SourceRevision: source.ConfigRevision, RefKind: source.RefKind, RefName: source.RefName, Path: snapshotPath, ValidatedAt: m.now(), Entries: validated.Manifest.Entries, DirectPlugin: direct, Official: official}
 	finished := m.now()
 	operation.Status = "succeeded"
 	operation.FinishedAt = &finished
@@ -313,6 +403,20 @@ func (m *Manager) Refresh(ctx context.Context, source Source, actor OperationAct
 	if err := checkRefresh(); err != nil {
 		_ = os.RemoveAll(snapshotPath)
 		return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "lease", err)
+	}
+	if official != nil {
+		currentLock, lockErr := m.officialLock()
+		if lockErr == nil {
+			currentValidator, validatorErr := currentLock.Validator(m.validator)
+			lockErr = validatorErr
+			if validatorErr == nil && (currentValidator.OfficialPolicyID() != official.PolicyID || currentLock.RefName != snapshot.RefName) {
+				lockErr = errors.New("official market policy changed during refresh")
+			}
+		}
+		if lockErr != nil {
+			_ = os.RemoveAll(snapshotPath)
+			return Snapshot{}, m.failRefreshAndAbandon(ctx, operation, "policy", lockErr)
+		}
 	}
 	if err := m.repository.PromoteSnapshotAndCompleteRefresh(refreshCtx, source, snapshot, operation); err != nil {
 		_ = os.RemoveAll(snapshotPath)

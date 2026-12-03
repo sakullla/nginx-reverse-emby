@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -26,9 +27,11 @@ const (
 	OfficialMarketAgentsFile     = "AGENTS.md"
 	OfficialPackageFilesFile     = "package.files.json"
 	OfficialPackageSignatureFile = "signature.json"
+	maxOfficialSignatureBytes    = 8192
 )
 
 var officialCommitOIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var errOfficialSignatureEnvelope = errors.New("invalid official signature envelope")
 
 type officialMarketManifestV1 struct {
 	SchemaVersion int                       `yaml:"schema_version"`
@@ -58,14 +61,6 @@ type officialFileRecordV1 struct {
 	Mode   string `json:"mode"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
-}
-
-type officialPackageSignatureV1 struct {
-	SchemaVersion int    `json:"schema_version"`
-	Algorithm     string `json:"algorithm"`
-	Identity      string `json:"identity"`
-	PayloadSHA256 string `json:"payload_sha256"`
-	Signature     string `json:"signature"`
 }
 
 type officialMarketProvenanceV1 struct {
@@ -139,6 +134,7 @@ func (v *Validator) validateOfficialPackageV1Snapshot(root, sourceRoot string, e
 	if err := validateOfficialManifestPayloadV1(validated.Manifest, envelope.records); err != nil {
 		return ValidatedPackage{}, err
 	}
+	validated.officialPolicyID = v.OfficialPolicyID()
 	return validated, nil
 }
 
@@ -155,6 +151,9 @@ func (v *Validator) validateOfficialMarketV1Snapshot(root, sourceRoot string, ma
 	if header.SchemaVersion == 2 {
 		return v.validateOfficialMarketV2Snapshot(root, sourceRoot, marketData)
 	}
+	if v.officialPolicy != nil {
+		return ValidatedMarket{}, validationError("market_provenance", MarketManifestFile, errors.New("official policy requires a signed, content-addressed market index"))
+	}
 	return v.validateOfficialMarketV1EagerSnapshot(root, sourceRoot, marketData)
 }
 
@@ -170,7 +169,7 @@ func (v *Validator) validateOfficialMarketV1EagerSnapshot(root, sourceRoot strin
 	if err != nil {
 		return ValidatedMarket{}, err
 	}
-	if err := v.verifyOfficialMarketProvenanceSignatureV1(root, provenanceData); err != nil {
+	if err := v.verifyOfficialMarketProvenanceSignature(root, provenanceData, OfficialSignatureKeyID); err != nil {
 		return ValidatedMarket{}, err
 	}
 	if err := validateOfficialMarketProvenanceV1(marketData, market, provenance); err != nil {
@@ -267,23 +266,40 @@ func readOfficialMarketProvenanceV1(root string) (officialMarketProvenanceV1, []
 	return provenance, data, nil
 }
 
-func (v *Validator) verifyOfficialMarketProvenanceSignatureV1(root string, provenanceData []byte) error {
-	signatureData, err := readBoundedFile(filepath.Join(root, OfficialMarketSignatureFile), 4096)
+func (v *Validator) verifyOfficialMarketProvenanceSignature(root string, provenanceData []byte, signerID string) error {
+	signatureData, err := readBoundedFile(filepath.Join(root, OfficialMarketSignatureFile), maxOfficialSignatureBytes)
 	if err != nil {
 		return validationError("market_signature_missing", OfficialMarketSignatureFile, err)
 	}
-	var signature officialPackageSignatureV1
-	if err := decodeStrictJSONV1(signatureData, &signature); err != nil {
-		return validationError("market_signature", OfficialMarketSignatureFile, err)
-	}
 	digest := sha256.Sum256(provenanceData)
-	if signature.SchemaVersion != 1 || signature.Algorithm != "ed25519" || signature.Identity != OfficialSignatureKeyID || signature.PayloadSHA256 != hex.EncodeToString(digest[:]) {
-		return validationError("market_signature", OfficialMarketSignatureFile, errors.New("signature identity, algorithm, or provenance digest differs"))
+	if err := v.verifyOfficialSignature(signatureData, signerID, pluginsdk.OfficialSignaturePurposeProvenance, digest); err != nil {
+		if errors.Is(err, errOfficialSignatureEnvelope) {
+			return validationError("market_signature", OfficialMarketSignatureFile, err)
+		}
+		return validationError("market_signature_mismatch", OfficialMarketSignatureFile, err)
 	}
-	encoded, err := base64.StdEncoding.Strict().DecodeString(signature.Signature)
-	publicKey, trusted := v.trustedSigners[OfficialSignatureKeyID]
-	if err != nil || len(encoded) != ed25519.SignatureSize || !trusted || !ed25519.Verify(publicKey, digest[:], encoded) {
-		return validationError("market_signature_mismatch", OfficialMarketSignatureFile, errors.New("raw provenance SHA-256 signature is invalid"))
+	return nil
+}
+
+func (v *Validator) verifyOfficialSignature(data []byte, signerID, purpose string, digest [sha256.Size]byte) error {
+	// Reject duplicate members as well as unknown fields. In particular a
+	// producer and the host must not resolve different envelope identities.
+	var signature pluginsdk.OfficialSignatureEnvelope
+	if err := jsonv2.Unmarshal(data, &signature, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("%w: %w", errOfficialSignatureEnvelope, err)
+	}
+	if v.officialSignatureAlgorithm(signerID) == pluginsdk.OfficialSignatureAlgorithmV2 {
+		return pluginsdk.VerifyOfficialSignatureV2(signature, signerID, purpose, digest, v.officialPolicy.modernKey)
+	}
+	publicKey, trusted := v.trustedSigners[signerID]
+	if !trusted || signature.SchemaVersion != 1 || signature.Algorithm != "ed25519" || signature.Purpose != "" ||
+		signature.Identity != signerID || signature.PayloadSHA256 != hex.EncodeToString(digest[:]) {
+		return fmt.Errorf("%w: legacy signature identity, algorithm, or digest differs", errOfficialSignatureEnvelope)
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(signature.Signature)
+	if err != nil || len(raw) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(raw) != signature.Signature ||
+		!ed25519.Verify(publicKey, digest[:], raw) {
+		return errors.New("raw legacy SHA-256 signature is invalid")
 	}
 	return nil
 }
@@ -326,6 +342,9 @@ func validateOfficialSDKProvenance(commit, descriptorDigest string) error {
 }
 
 func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialMarketPackageV1) (officialPackageEnvelopeV1, error) {
+	if err := v.checkOfficialPackageTrust(entry.ID, entry.Version, entry.PackageSHA256, entry.SignerIdentity); err != nil {
+		return officialPackageEnvelopeV1{}, validationError("package_trust", OfficialPackageSignatureFile, err)
+	}
 	manifestData, err := readBoundedFile(filepath.Join(root, OfficialPackageFilesFile), v.options.MaxFileBytes)
 	if err != nil {
 		return officialPackageEnvelopeV1{}, validationError("package_files", OfficialPackageFilesFile, err)
@@ -366,25 +385,19 @@ func (v *Validator) verifyOfficialPackageEnvelopeV1(root string, entry officialM
 		return officialPackageEnvelopeV1{}, validationError("package_digest", OfficialPackageFilesFile, errors.New("payload digest differs from file records"))
 	}
 
-	signatureData, err := readBoundedFile(filepath.Join(root, OfficialPackageSignatureFile), 4096)
+	signatureData, err := readBoundedFile(filepath.Join(root, OfficialPackageSignatureFile), maxOfficialSignatureBytes)
 	if err != nil {
 		return officialPackageEnvelopeV1{}, validationError("signature_missing", OfficialPackageSignatureFile, err)
 	}
-	var signature officialPackageSignatureV1
-	if err := decodeStrictJSONV1(signatureData, &signature); err != nil {
+	payload, err := parseOfficialSignatureDigest(manifest.PayloadSHA256)
+	if err != nil {
 		return officialPackageEnvelopeV1{}, validationError("signature", OfficialPackageSignatureFile, err)
 	}
-	if signature.SchemaVersion != 1 || signature.Algorithm != "ed25519" || signature.Identity != entry.SignerIdentity || signature.PayloadSHA256 != manifest.PayloadSHA256 {
-		return officialPackageEnvelopeV1{}, validationError("signature", OfficialPackageSignatureFile, errors.New("signature identity, algorithm, or payload digest differs"))
-	}
-	encoded, err := base64.StdEncoding.Strict().DecodeString(signature.Signature)
-	if err != nil || len(encoded) != ed25519.SignatureSize {
-		return officialPackageEnvelopeV1{}, validationError("signature", OfficialPackageSignatureFile, errors.New("signature must be canonical base64 Ed25519 bytes"))
-	}
-	publicKey, ok := v.trustedSigners[entry.SignerIdentity]
-	payload, decodeErr := hex.DecodeString(manifest.PayloadSHA256)
-	if !ok || decodeErr != nil || len(payload) != sha256.Size || !ed25519.Verify(publicKey, payload, encoded) {
-		return officialPackageEnvelopeV1{}, validationError("signature_mismatch", OfficialPackageSignatureFile, errors.New("raw payload SHA-256 signature is invalid"))
+	if err := v.verifyOfficialSignature(signatureData, entry.SignerIdentity, pluginsdk.OfficialSignaturePurposePackage, payload); err != nil {
+		if errors.Is(err, errOfficialSignatureEnvelope) {
+			return officialPackageEnvelopeV1{}, validationError("signature", OfficialPackageSignatureFile, err)
+		}
+		return officialPackageEnvelopeV1{}, validationError("signature_mismatch", OfficialPackageSignatureFile, err)
 	}
 
 	all := append([]officialFileRecordV1(nil), manifest.Files...)
@@ -444,12 +457,22 @@ func digestOfficialFileRecordsV1(records []officialFileRecordV1) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func (v *Validator) verifyOfficialManifestSignatureV1(_ string, manifest Manifest, _ string, expectedKeyID string) error {
-	if manifest.Signature.Algorithm != "ed25519" || manifest.Signature.File != OfficialPackageSignatureFile || (expectedKeyID != "" && manifest.Signature.KeyID != expectedKeyID) {
-		return validationError("signature", PackageManifestFile, errors.New("official manifest must bind the verified signature.json signer"))
+func parseOfficialSignatureDigest(value string) ([sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	if !hexDigestPattern.MatchString(value) {
+		return digest, errors.New("expected a canonical SHA-256 digest")
 	}
-	if _, ok := v.trustedSigners[manifest.Signature.KeyID]; !ok {
+	_, err := hex.Decode(digest[:], []byte(value))
+	return digest, err
+}
+
+func (v *Validator) verifyOfficialManifestSignatureV1(_ string, manifest Manifest, _ string, expectedKeyID string) error {
+	algorithm := v.officialSignatureAlgorithm(manifest.Signature.KeyID)
+	if algorithm == "" {
 		return validationError("signature_identity", OfficialPackageSignatureFile, fmt.Errorf("signer %q is not trusted", manifest.Signature.KeyID))
+	}
+	if manifest.Signature.Algorithm != algorithm || manifest.Signature.File != OfficialPackageSignatureFile || (expectedKeyID != "" && manifest.Signature.KeyID != expectedKeyID) {
+		return validationError("signature", PackageManifestFile, errors.New("official manifest must bind the verified signature.json signer and algorithm"))
 	}
 	return nil
 }

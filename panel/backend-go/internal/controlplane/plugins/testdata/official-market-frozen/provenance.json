@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "repository_commit": "0bf5dc94bc1461a9c548c861a689e3ba29e9922e",
+  "market_sha256": "8dd7ee278842ec8d93f8f19ba57c13d8a0421decf13dc195e74efe2e79ac0c78",
+  "sdk_repository_commit": "d47a1ba1800f1f2b3a41eff9fec4f5fb3eeeaf3f",
+  "sdk_descriptor_sha256": "2abec011209434be336af2a245d10268c891914aa6f12b60c8eea2d71a8d5170",
+  "sdk_abis": [
+    "nre:policy/v1",
+    "nre:rpc/v1"
+  ],
+  "signer_identity": "sakullla-official-root-2026",
+  "packages": [
+    {
+      "id": "accelerator-sources",
+      "version": "0.1.19",
+      "package_sha256": "06c380d3fdc1c432093e024df4b164c952489b656451dd70a757151428ec62e1",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/accelerator-sources-0.1.19-2e8465048d35bad5e943ba83baadd5c99c3733a9957d053f7d62403c0beb5dde.nrepkg",
+      "blob_sha256": "2e8465048d35bad5e943ba83baadd5c99c3733a9957d053f7d62403c0beb5dde",
+      "blob_size": 11589656,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "cloudflare-dns",
+      "version": "0.1.21",
+      "package_sha256": "c771169141f853414819d29222a80203e50d82f739d32e2ddf4681c72340942c",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/cloudflare-dns-0.1.21-6a65c0f4354b248f452bcc0c4b6714b7d792b4a70a316bf08090ab376e2f02b1.nrepkg",
+      "blob_sha256": "6a65c0f4354b248f452bcc0c4b6714b7d792b4a70a316bf08090ab376e2f02b1",
+      "blob_size": 11391321,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "docker-app",
+      "version": "0.1.66",
+      "package_sha256": "25abd907c7ae58aeba39d78789fceb5ea8e3c36c79cb85d45a731f289fa41478",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/docker-app-0.1.66-495280b84c9a83eae04eb563969077694a74fc03390b135062f9fff72b574567.nrepkg",
+      "blob_sha256": "495280b84c9a83eae04eb563969077694a74fc03390b135062f9fff72b574567",
+      "blob_size": 15829247,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "doh",
+      "version": "0.2.7",
+      "package_sha256": "62538dd0a67cfb82e9c670789e01450aaf4557e72fbe20b783e2317794b2e1fe",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/doh-0.2.7-c28fcf4d333c2da77ed6f20e6e25e89fe81e679607a19512e230373cb8a012d3.nrepkg",
+      "blob_sha256": "c28fcf4d333c2da77ed6f20e6e25e89fe81e679607a19512e230373cb8a012d3",
+      "blob_size": 11106094,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "reverse-l4",
+      "version": "0.3.11",
+      "package_sha256": "9678e3357b3e6c60460e1e265de5f01f6ffecba3c959e7419a96557bb716224f",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/reverse-l4-0.3.11-16696e2edee6f5567f5843104c36f001ea9b2ff4ecc8ad2e5ff8f23e3622b2e8.nrepkg",
+      "blob_sha256": "16696e2edee6f5567f5843104c36f001ea9b2ff4ecc8ad2e5ff8f23e3622b2e8",
+      "blob_size": 11247268,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "shadowsocks-server",
+      "version": "0.1.34",
+      "package_sha256": "49e1538381e18c9ef63e7df8a03aa3fed823bed52c11645030f8a91dcb3233ec",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/shadowsocks-server-0.1.34-9d03da50c453e61822e55c40575d0dca99b916e0f156dd7296b2bc19fe38bda4.nrepkg",
+      "blob_sha256": "9d03da50c453e61822e55c40575d0dca99b916e0f156dd7296b2bc19fe38bda4",
+      "blob_size": 12243344,
+      "blob_format": "tar+gzip-v1"
+    },
+    {
+      "id": "webdav",
+      "version": "0.1.12",
+      "package_sha256": "ee829643a25fc2a9bda4d7b77b5d674d07f7c0db74f4fd6e7692f45a160186c3",
+      "package_url": "https://github.com/sakullla/sakullla-plugins/releases/download/official-0bf5dc94bc1461a9c548c861a689e3ba29e9922e/webdav-0.1.12-3b1037743bd47d955df9b3f2eb7f8f8c98667854eff268ab97fb793c574dfe26.nrepkg",
+      "blob_sha256": "3b1037743bd47d955df9b3f2eb7f8f8c98667854eff268ab97fb793c574dfe26",
+      "blob_size": 10891834,
+      "blob_format": "tar+gzip-v1"
+    }
+  ]
+}

@@ -160,6 +160,12 @@ func (c *VerifiedCache) StoreWithTrust(validated plugins.ValidatedPackage, valid
 	if trust.KeyID != validated.Manifest.Signature.KeyID {
 		return "", errors.New("verified package signer differs from cache trust binding")
 	}
+	if trust.SourceKind == SourceKindOfficial {
+		if validator == nil || validator.OfficialPolicyID() == "" || validated.OfficialPolicyID() != validator.OfficialPolicyID() ||
+			validator.OfficialSignerFingerprint(trust.KeyID) != trust.Fingerprint {
+			return "", errors.New("official cache publication requires the configured verification policy")
+		}
+	}
 	return c.store(validated, validator, trust.Fingerprint)
 }
 
@@ -247,7 +253,10 @@ func (c *VerifiedCache) store(validated plugins.ValidatedPackage, validator *plu
 		if err := copyRegularTree(validated.Root, temporary); err != nil {
 			return err
 		}
-		revalidated, err := validator.ValidatePackage(temporary, plugins.PackageExpectation{ID: validated.Manifest.ID, Version: validated.Manifest.Version, SHA256: validated.Digest})
+		revalidated, err := validator.ValidatePackage(temporary, plugins.PackageExpectation{
+			ID: validated.Manifest.ID, Version: validated.Manifest.Version, SHA256: validated.Digest,
+			SignatureKeyID: validated.Manifest.Signature.KeyID,
+		})
 		if err != nil {
 			return err
 		}

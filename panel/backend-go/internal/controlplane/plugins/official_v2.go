@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"crypto/sha256"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -74,10 +75,16 @@ func (v *Validator) validateOfficialMarketV2Snapshot(root, sourceRoot string, ma
 		return ValidatedMarket{}, validationError("market_provenance", OfficialMarketProvenanceFile, err)
 	}
 	var provenance officialMarketProvenanceV2
-	if err := decodeStrictJSONV1(provenanceData, &provenance); err != nil {
+	if err := jsonv2.Unmarshal(provenanceData, &provenance, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return ValidatedMarket{}, validationError("market_provenance", OfficialMarketProvenanceFile, err)
 	}
-	if err := v.verifyOfficialMarketProvenanceSignatureV1(root, provenanceData); err != nil {
+	if err := v.checkOfficialProvenanceTrust(marketData, provenanceData, provenance.SignerIdentity); err != nil {
+		return ValidatedMarket{}, validationError("market_provenance", OfficialMarketProvenanceFile, err)
+	}
+	if v.officialPolicy == nil && provenance.SignerIdentity != OfficialSignatureKeyID {
+		return ValidatedMarket{}, validationError("market_provenance", OfficialMarketProvenanceFile, errors.New("official provenance must use the configured root"))
+	}
+	if err := v.verifyOfficialMarketProvenanceSignature(root, provenanceData, provenance.SignerIdentity); err != nil {
 		return ValidatedMarket{}, err
 	}
 	if err := validateOfficialMarketProvenanceV2(marketData, market, provenance); err != nil {
@@ -96,7 +103,9 @@ func (v *Validator) validateOfficialMarketV2Snapshot(root, sourceRoot string, ma
 		})
 	}
 	v.runSnapshotHook("market_tree", sourceRoot, root)
-	return ValidatedMarket{Manifest: projection}, nil
+	return ValidatedMarket{Manifest: projection, OfficialEvidence: OfficialMarketEvidence{
+		SignerKeyID: provenance.SignerIdentity, ProvenanceSHA256: digestBytes(provenanceData),
+	}}, nil
 }
 
 func (v *Validator) validateOfficialMarketManifestV2(market officialMarketManifestV2) error {
@@ -112,8 +121,20 @@ func (v *Validator) validateOfficialMarketManifestV2(market officialMarketManife
 		if !identifierPattern.MatchString(entry.ID) || !IsSemanticVersion(entry.Version) || len(entry.Description) == 0 || len(entry.Description) > 4096 || !hexDigestPattern.MatchString(entry.PackageSHA256) || !hexDigestPattern.MatchString(entry.BlobSHA256) {
 			return fmt.Errorf("package %d has invalid identity, version, description, or digest", index)
 		}
-		if entry.PackageURL != officialPackageBlobURL(market.Commit, entry.ID, entry.Version, entry.BlobSHA256) || entry.BlobSize <= 0 || entry.BlobSize > v.options.MaxPackageBytes || entry.BlobFormat != officialPackageBlobFormatV1 || entry.SignerIdentity != OfficialSignatureKeyID {
+		if entry.BlobSize <= 0 || entry.BlobSize > v.options.MaxPackageBytes || entry.BlobFormat != officialPackageBlobFormatV1 {
 			return fmt.Errorf("package %s@%s has invalid immutable transport metadata", entry.ID, entry.Version)
+		}
+		if v.officialPolicy == nil || entry.SignerIdentity != OfficialSignatureKeyID {
+			if entry.PackageURL != officialPackageBlobURL(market.Commit, entry.ID, entry.Version, entry.BlobSHA256) {
+				return fmt.Errorf("package %s@%s has an invalid immutable blob URL", entry.ID, entry.Version)
+			}
+		}
+		if err := v.ValidateOfficialEntry(MarketEntry{
+			Official: true, ID: entry.ID, Version: entry.Version, SignatureKeyID: entry.SignerIdentity,
+			PackageSHA256: entry.PackageSHA256, PackagePath: entry.PackageURL, BlobSHA256: entry.BlobSHA256,
+			BlobSize: entry.BlobSize, BlobFormat: entry.BlobFormat,
+		}); err != nil {
+			return fmt.Errorf("package %s@%s: %w", entry.ID, entry.Version, err)
 		}
 		if len(entry.Capabilities) == 0 || len(entry.Capabilities) > 64 {
 			return fmt.Errorf("package %s@%s capability list is invalid", entry.ID, entry.Version)
@@ -142,7 +163,7 @@ func (v *Validator) validateOfficialMarketManifestV2(market officialMarketManife
 
 func validateOfficialMarketProvenanceV2(marketData []byte, market officialMarketManifestV2, provenance officialMarketProvenanceV2) error {
 	marketDigest := digestBytes(marketData)
-	if provenance.SchemaVersion != 2 || provenance.RepositoryCommit != market.Commit || provenance.MarketSHA256 != marketDigest || provenance.SignerIdentity != OfficialSignatureKeyID {
+	if provenance.SchemaVersion != 2 || provenance.RepositoryCommit != market.Commit || provenance.MarketSHA256 != marketDigest {
 		return errors.New("market source, digest, signer, or schema differs from provenance")
 	}
 	if err := validateOfficialSDKProvenance(provenance.SDKRepositoryCommit, provenance.SDKDescriptorSHA256); err != nil {

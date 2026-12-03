@@ -129,10 +129,25 @@ a control-plane process. Host validation adds runtime artifact, budget,
 permission, cleanup, and official signing-profile semantics to the shared
 structural schema.
 
-Official packages use `package.files.json` plus `signature.json`. The Ed25519
-signature covers the raw 32-byte value decoded from `payload_sha256`, never its
-ASCII hexadecimal spelling. `package.sha256` and `package.sig` remain only in
-the legacy custom-source package path and are not an alternate official format.
+Official packages use `package.files.json` plus `signature.json`. The
+package digest in the market index covers the complete package, including the
+detached signature. The signature's `payload_sha256` covers the canonical
+file records. The market's `provenance.signature.json` covers the SHA-256 of the
+exact `provenance.json` bytes, which in turn bind the index and all its entries.
+
+Version 2 detached envelopes use `algorithm: ml-dsa-65` and `purpose: package`
+or `purpose: provenance`. Set `plugin.yaml`'s signature algorithm to
+`ml-dsa-65`, use the provisioned key ID, and keep `file: signature.json`.
+`OfficialSignatureV2Input` returns the signer input and ML-DSA options. Sign the
+ASCII key ID, one NUL byte, and the raw 32-byte SHA-256 in that order with
+context `nre-official-package-v2` or `nre-official-provenance-v2`. Use
+`NewOfficialSignatureV2` to format the envelope and
+`VerifyOfficialSignatureV2` to check it against the expected purpose and key.
+[Public verification vectors](go/testdata/official-signature-v2.json)
+
+Version 1 Ed25519 envelopes sign the raw 32-byte digest and are recognized
+only for the official history frozen by the host. Custom sources retain
+their existing `package.sha256` and `package.sig` format.
 RPC files remain non-executable in the verified cache and gain execution
 permission only after a target host re-verifies and copies one platform
 artifact into an isolated runtime directory.

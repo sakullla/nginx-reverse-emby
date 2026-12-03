@@ -84,7 +84,7 @@ func TestOfficialMarketIndependentSDKStillRequiresAuthenticSignature(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := json.Marshal(officialPackageSignatureV1{
+	signature, err := json.Marshal(pluginsdk.OfficialSignatureEnvelope{
 		SchemaVersion: 1, Algorithm: "ed25519", Identity: OfficialSignatureKeyID,
 		PayloadSHA256: digestBytes(data), Signature: base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
 	})
@@ -152,7 +152,7 @@ func writeOfficialProvenanceFixture(t *testing.T, root string, provenance offici
 	writeOwnerBytes(t, root, OfficialMarketProvenanceFile, data)
 	if sign {
 		digest := sha256.Sum256(data)
-		signature, err := json.Marshal(officialPackageSignatureV1{
+		signature, err := json.Marshal(pluginsdk.OfficialSignatureEnvelope{
 			SchemaVersion: 1, Algorithm: "ed25519", Identity: OfficialSignatureKeyID, PayloadSHA256: digestBytes(data),
 			Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(ownerSigningKey(), digest[:])),
 		})

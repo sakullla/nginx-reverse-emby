@@ -3,6 +3,7 @@ package marketplace
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -241,7 +243,7 @@ func validateSource(source Source) error {
 
 func IsFullCommitOID(value string) bool { return fullCommitOIDPattern.MatchString(value) }
 
-func signerFingerprint(key ed25519.PublicKey) string {
+func signerFingerprint(key []byte) string {
 	digest := sha256.Sum256(key)
 	return hex.EncodeToString(digest[:])
 }
@@ -278,6 +280,17 @@ func ValidateSignatureTrust(trust SignatureTrust) error {
 	if err := plugins.ValidateSignerKeyID(trust.KeyID); err != nil {
 		return errors.New("package signature key binding is invalid")
 	}
+	if trust.SourceKind == SourceKindOfficial && trust.KeyID != plugins.OfficialSignatureKeyID {
+		key, err := base64.StdEncoding.Strict().DecodeString(trust.PublicKey)
+		if err != nil || base64.StdEncoding.EncodeToString(key) != trust.PublicKey ||
+			trust.SourceID != OfficialSourceID || trust.Fingerprint != signerFingerprint(key) {
+			return errors.New("official package signature binding is invalid")
+		}
+		if _, err := mldsa.NewPublicKey(mldsa.MLDSA65(), key); err != nil {
+			return errors.New("official package signature key is invalid")
+		}
+		return nil
+	}
 	key, err := decodeSourceSignerPublicKey(trust.PublicKey)
 	if err != nil || trust.Fingerprint != signerFingerprint(key) {
 		return errors.New("package signature key binding is invalid")
@@ -306,8 +319,32 @@ func ValidatorForSignatureTrustWithBase(base *plugins.Validator, trust Signature
 	if base == nil {
 		return nil, errors.New("plugin compatibility validator is unavailable")
 	}
+	if trust.SourceKind == SourceKindOfficial {
+		lock, err := ReadConfiguredOfficialMarketLock()
+		if err != nil {
+			return nil, err
+		}
+		expected, err := lock.SignatureTrust(trust.KeyID)
+		if err != nil {
+			return nil, err
+		}
+		if expected != trust {
+			return nil, errors.New("official package signer differs from the configured policy")
+		}
+		return lock.Validator(base)
+	}
 	key, _ := decodeSourceSignerPublicKey(trust.PublicKey)
 	return base.WithTrustedSigners(map[string]ed25519.PublicKey{trust.KeyID: key}, plugins.TrustedSignerPolicyExact), nil
+}
+
+// ReadConfiguredOfficialMarketLock is shared by online acquisition and offline
+// package recovery. Both paths use the same operator-configured trust policy.
+func ReadConfiguredOfficialMarketLock() (OfficialMarketLock, error) {
+	path, err := ResolveOfficialMarketLockPath(os.Getenv(OfficialMarketLockPathEnv))
+	if err != nil {
+		return OfficialMarketLock{}, err
+	}
+	return ReadOfficialMarketLock(path)
 }
 
 func decodeSourceSignerPublicKey(value string) (ed25519.PublicKey, error) {
@@ -326,7 +363,14 @@ type SourceValidatorFactory func(Source) (*plugins.Validator, error)
 func NewSourceValidatorFactory(options plugins.ValidatorOptions) SourceValidatorFactory {
 	return func(source Source) (*plugins.Validator, error) {
 		if source.Kind == SourceKindOfficial {
-			return plugins.NewValidator(options), nil
+			if err := ValidateSource(source); err != nil {
+				return nil, err
+			}
+			lock, err := ReadConfiguredOfficialMarketLock()
+			if err != nil {
+				return nil, err
+			}
+			return lock.Validator(plugins.NewValidator(options))
 		}
 		if err := ValidateSource(source); err != nil {
 			return nil, err
@@ -353,6 +397,18 @@ type Snapshot struct {
 	ValidatedAt    time.Time                     `json:"validated_at"`
 	Entries        []plugins.MarketEntry         `json:"entries"`
 	DirectPlugin   *plugins.DirectPluginSnapshot `json:"direct_plugin,omitempty"`
+	Official       *OfficialSnapshotEvidence     `json:"-"`
+}
+
+// OfficialSnapshotEvidence records the policy and signer bindings of a
+// validated catalog. Acquisition revalidates the signed files against the
+// current lock before relying on these durable bindings.
+type OfficialSnapshotEvidence struct {
+	PolicyID          string
+	SignerKeyID       string
+	SignerFingerprint string
+	ProvenanceSHA256  string
+	PackageSigners    map[string]SignatureTrust
 }
 
 type RefreshOperation struct {

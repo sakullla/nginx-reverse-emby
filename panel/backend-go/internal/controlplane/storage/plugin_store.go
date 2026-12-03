@@ -696,6 +696,7 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 		}
 		var entries []MarketEntryRow
 		snapshotByID := make(map[string]MarketSnapshotRow, len(currentIDs))
+		officialBySnapshot := make(map[string]*marketplace.OfficialSnapshotEvidence)
 		if len(currentIDs) > 0 {
 			var snapshots []MarketSnapshotRow
 			if err := tx.Where("id IN ?", currentIDs).Find(&snapshots).Error; err != nil {
@@ -703,6 +704,13 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 			}
 			for _, snapshot := range snapshots {
 				snapshotByID[snapshot.ID] = snapshot
+				evidence, err := officialSnapshotEvidence(snapshot)
+				if err != nil {
+					return err
+				}
+				if evidence != nil {
+					officialBySnapshot[snapshot.ID] = evidence
+				}
 			}
 			if err := tx.Where("snapshot_id IN ?", currentIDs).Find(&entries).Error; err != nil {
 				return err
@@ -710,8 +718,11 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 		}
 		for _, entry := range entries {
 			trust, ok := trustBySnapshot[entry.SnapshotID]
-			if !ok || entry.SignatureKeyID != trust.KeyID {
+			if !ok {
 				return fmt.Errorf("marketplace entry %s signer differs from current source trust", entry.ID)
+			}
+			if _, err := snapshotPackageSigner(officialBySnapshot[entry.SnapshotID], trust, entry.SignatureKeyID); err != nil {
+				return fmt.Errorf("marketplace entry %s signer differs from current source trust: %w", entry.ID, err)
 			}
 		}
 		var existingAcquisitions []PluginPackageAcquisitionRow
@@ -746,6 +757,13 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 			trust, ok := trustBySource[acquisition.SourceID]
 			if !ok {
 				return fmt.Errorf("plugin package acquisition %s source trust is unavailable", acquisition.Digest)
+			}
+			if evidence := officialBySnapshot[acquisition.SnapshotID]; evidence != nil {
+				var err error
+				trust, err = snapshotPackageSigner(evidence, trust, acquisition.SignatureKeyID)
+				if err != nil {
+					return err
+				}
 			}
 			if err := validatePluginAcquisitionTrust(acquisition, trust); err != nil {
 				return err
@@ -798,7 +816,10 @@ func backfillPluginOwnershipAndAcquisitions(ctx context.Context, db *gorm.DB, de
 				// the complete repository provenance tuple.
 				row.SourceRevision, row.RefKind, row.RefName, row.ResolvedOID = 0, "", "", ""
 			}
-			trust := trustBySnapshot[entry.SnapshotID]
+			trust, err := snapshotPackageSigner(officialBySnapshot[entry.SnapshotID], trustBySnapshot[entry.SnapshotID], entry.SignatureKeyID)
+			if err != nil {
+				return err
+			}
 			row.SourceKind, row.SignatureKeyID = trust.SourceKind, trust.KeyID
 			row.SignaturePublicKey, row.SignatureFingerprint = trust.PublicKey, trust.Fingerprint
 			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "source_id"}, {Name: "digest"}}, DoNothing: true}).Create(&row).Error; err != nil {
@@ -3131,6 +3152,20 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 		}
 		directJSON = string(encoded)
 	}
+	officialEvidenceJSON := ""
+	if snapshot.Official != nil {
+		if source.Kind != marketplace.SourceKindOfficial {
+			return errors.New("official verification evidence belongs to the official market")
+		}
+		if err := validateOfficialSnapshotEvidence(snapshot.Official); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(snapshot.Official)
+		if err != nil {
+			return err
+		}
+		officialEvidenceJSON = string(encoded)
+	}
 	if (source.Purpose == marketplace.SourcePurposePlugin) != (snapshot.DirectPlugin != nil) || (snapshot.DirectPlugin != nil && len(snapshot.Entries) != 0) {
 		return errors.New("marketplace source purpose does not match snapshot projection")
 	}
@@ -3163,6 +3198,11 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 		if !lockedOperation.LeaseExpiresAt.After(now) {
 			return errors.New("refresh operation lease expired")
 		}
+		if lockedSource.Kind == marketplace.SourceKindOfficial {
+			if err := advanceOfficialPackageHistory(tx, lockedSource, snapshot); err != nil {
+				return err
+			}
+		}
 		var trust marketplace.SignatureTrust
 		if len(snapshot.Entries) > 0 || snapshot.DirectPlugin != nil {
 			trust, err = marketplaceSourceFromRow(lockedSource).SignatureTrust()
@@ -3170,8 +3210,8 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 				return fmt.Errorf("derive promoted snapshot signer trust: %w", err)
 			}
 			for _, entry := range snapshot.Entries {
-				if entry.SignatureKeyID != trust.KeyID {
-					return errors.New("marketplace entry signer differs from its source-bound signer")
+				if _, err := snapshotPackageSigner(snapshot.Official, trust, entry.SignatureKeyID); err != nil {
+					return err
 				}
 			}
 			if snapshot.DirectPlugin != nil && snapshot.DirectPlugin.SignatureKeyID != trust.KeyID {
@@ -3204,7 +3244,7 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 		if err := tx.Where("source_id = ? AND id <> ?", lockedSource.ID, snapshot.ID).Find(&retired).Error; err != nil {
 			return err
 		}
-		snapshotRow := MarketSnapshotRow{ID: snapshot.ID, SourceID: lockedSource.ID, Commit: snapshot.Commit, SourceRevision: snapshot.SourceRevision, RefKind: snapshot.RefKind, RefName: snapshot.RefName, Path: snapshot.Path, EntriesJSON: string(entriesJSON), DirectPluginJSON: directJSON, ValidatedAt: snapshot.ValidatedAt}
+		snapshotRow := MarketSnapshotRow{ID: snapshot.ID, SourceID: lockedSource.ID, Commit: snapshot.Commit, SourceRevision: snapshot.SourceRevision, RefKind: snapshot.RefKind, RefName: snapshot.RefName, Path: snapshot.Path, EntriesJSON: string(entriesJSON), DirectPluginJSON: directJSON, OfficialEvidenceJSON: officialEvidenceJSON, ValidatedAt: snapshot.ValidatedAt}
 		if err := tx.Create(&snapshotRow).Error; err != nil {
 			return err
 		}
@@ -3242,6 +3282,10 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 		}
 		newDigests := make(map[string]struct{}, len(snapshot.Entries))
 		for _, entry := range snapshot.Entries {
+			entryTrust, err := snapshotPackageSigner(snapshot.Official, trust, entry.SignatureKeyID)
+			if err != nil {
+				return err
+			}
 			capabilities, _ := json.Marshal(entry.Capabilities)
 			compatibility, _ := json.Marshal(entry.Compatibility)
 			artifacts, _ := json.Marshal(entry.Artifacts)
@@ -3249,7 +3293,7 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
-			acquisition := PluginPackageAcquisitionRow{SourceID: lockedSource.ID, Digest: row.PackageDigest, SnapshotID: snapshot.ID, SourceRevision: snapshot.SourceRevision, RefKind: snapshot.RefKind, RefName: snapshot.RefName, ResolvedOID: snapshot.Commit, SourceKind: trust.SourceKind, SignatureKeyID: trust.KeyID, SignaturePublicKey: trust.PublicKey, SignatureFingerprint: trust.Fingerprint, Status: "catalog", UpdatedAt: snapshot.ValidatedAt}
+			acquisition := PluginPackageAcquisitionRow{SourceID: lockedSource.ID, Digest: row.PackageDigest, SnapshotID: snapshot.ID, SourceRevision: snapshot.SourceRevision, RefKind: snapshot.RefKind, RefName: snapshot.RefName, ResolvedOID: snapshot.Commit, SourceKind: entryTrust.SourceKind, SignatureKeyID: entryTrust.KeyID, SignaturePublicKey: entryTrust.PublicKey, SignatureFingerprint: entryTrust.Fingerprint, Status: "catalog", UpdatedAt: snapshot.ValidatedAt}
 			newDigests[row.PackageDigest] = struct{}{}
 			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "source_id"}, {Name: "digest"}}, DoUpdates: clause.AssignmentColumns([]string{"snapshot_id", "source_revision", "ref_kind", "ref_name", "resolved_oid", "source_kind", "signature_key_id", "signature_public_key", "signature_fingerprint", "status", "updated_at"})}).Create(&acquisition).Error; err != nil {
 				return err
@@ -3283,7 +3327,7 @@ func (s *GormStore) PromoteSnapshotAndCompleteRefresh(ctx context.Context, sourc
 		}
 		lockedOperation.Commit, lockedOperation.Status, lockedOperation.ErrorClass, lockedOperation.Error = operation.Commit, operation.Status, "", ""
 		lockedOperation.DiffJSON, lockedOperation.FinishedAt = pluginDefaultJSON(operation.DiffJSON), operation.FinishedAt
-		audit, err := marketplaceRefreshAudit(lockedOperation, "success", *operation.FinishedAt)
+		audit, err := marketplaceRefreshAuditWithEvidence(lockedOperation, "success", *operation.FinishedAt, snapshot.Official)
 		if err != nil {
 			return err
 		}
@@ -3380,7 +3424,11 @@ func (s *GormStore) CurrentMarketplaceCatalog(ctx context.Context, sourceID stri
 				return err
 			}
 		}
-		result = marketplace.Snapshot{ID: row.ID, SourceID: row.SourceID, Commit: row.Commit, SourceRevision: row.SourceRevision, RefKind: row.RefKind, RefName: row.RefName, Path: row.Path, ValidatedAt: row.ValidatedAt, Entries: entries, DirectPlugin: direct}
+		evidence, err := officialSnapshotEvidence(row)
+		if err != nil {
+			return err
+		}
+		result = marketplace.Snapshot{ID: row.ID, SourceID: row.SourceID, Commit: row.Commit, SourceRevision: row.SourceRevision, RefKind: row.RefKind, RefName: row.RefName, Path: row.Path, ValidatedAt: row.ValidatedAt, Entries: entries, DirectPlugin: direct, Official: evidence}
 		found = true
 		return nil
 	})
@@ -3455,6 +3503,20 @@ func (s *GormStore) CurrentPackageAcquisition(ctx context.Context, sourceID, dig
 		result = marketplace.PackageAcquisition{SourceID: row.SourceID, Digest: row.Digest, SnapshotID: row.SnapshotID, SourceRevision: row.SourceRevision, RefKind: row.RefKind, RefName: row.RefName, ResolvedOID: row.ResolvedOID, Trust: marketplace.SignatureTrust{SourceID: row.SourceID, SourceKind: row.SourceKind, KeyID: row.SignatureKeyID, PublicKey: row.SignaturePublicKey, Fingerprint: row.SignatureFingerprint}}
 		if err := marketplace.ValidateSignatureTrust(result.Trust); err != nil {
 			return err
+		}
+		if source.Kind == marketplace.SourceKindOfficial {
+			evidence, err := officialSnapshotEvidence(snapshot)
+			if err != nil {
+				return err
+			}
+			legacyTrust, err := marketplace.OfficialSource().SignatureTrust()
+			if err != nil {
+				return err
+			}
+			want, err := snapshotPackageSigner(evidence, legacyTrust, row.SignatureKeyID)
+			if err != nil || want != result.Trust {
+				return errors.New("official acquisition signer differs from its durable catalog")
+			}
 		}
 		found = true
 		return nil
@@ -4618,6 +4680,29 @@ func validatePackageAcquisitionTx(tx *gorm.DB, sourceID, digest string, candidat
 	if acquisition.SourceKind != candidate.SourceKind || acquisition.SignatureKeyID != candidate.SignatureKeyID || acquisition.SignaturePublicKey != candidate.SignaturePublicKey || acquisition.SignatureFingerprint != candidate.SignatureFingerprint || candidate.SourceID != sourceID {
 		return errors.New("verified package acquisition signer binding differs from package metadata")
 	}
+	if source.Kind == marketplace.SourceKindOfficial {
+		evidence, err := officialSnapshotEvidence(snapshot)
+		if err != nil {
+			return err
+		}
+		legacyTrust, err := marketplace.OfficialSource().SignatureTrust()
+		if err != nil {
+			return err
+		}
+		want, err := snapshotPackageSigner(evidence, legacyTrust, acquisition.SignatureKeyID)
+		if err != nil || validatePluginAcquisitionTrust(acquisition, want) != nil {
+			return errors.New("official acquisition signer differs from its durable catalog")
+		}
+		if acquisition.SignatureKeyID != plugins.OfficialSignatureKeyID {
+			var release OfficialPackageVersionRow
+			if err := tx.Where("plugin_id = ? AND version = ?", candidate.PluginID, candidate.Version).First(&release).Error; err != nil {
+				return fmt.Errorf("official package publication record: %w", err)
+			}
+			if release.PackageDigest != digest || release.SignerKeyID != acquisition.SignatureKeyID {
+				return errors.New("official acquisition differs from its immutable publication")
+			}
+		}
+	}
 	hasCandidateRepositoryProvenance := candidate.SourceRevision != 0 || candidate.SourceRefKind != "" || candidate.SourceRefName != "" || candidate.SourceResolvedOID != ""
 	if hasCandidateRepositoryProvenance && (acquisition.SourceRevision != candidate.SourceRevision || acquisition.RefKind != candidate.SourceRefKind || acquisition.RefName != candidate.SourceRefName || !strings.EqualFold(acquisition.ResolvedOID, candidate.SourceResolvedOID)) {
 		return errors.New("verified package acquisition repository provenance differs from package metadata")
@@ -4923,6 +5008,20 @@ func backfillMarketplaceSignatureTrust(ctx context.Context, db *gorm.DB) error {
 			if !ok {
 				continue
 			}
+			if row.SourceID == marketplace.OfficialSourceID && row.SignatureKeyID != "" && row.SignatureKeyID != trust.KeyID {
+				var snapshot MarketSnapshotRow
+				if err := tx.Where("id = ? AND source_id = ?", row.SnapshotID, row.SourceID).First(&snapshot).Error; err != nil {
+					return err
+				}
+				evidence, err := officialSnapshotEvidence(snapshot)
+				if err != nil {
+					return err
+				}
+				trust, err = snapshotPackageSigner(evidence, trust, row.SignatureKeyID)
+				if err != nil {
+					return err
+				}
+			}
 			if err := validatePluginAcquisitionTrust(row, trust); err != nil {
 				return err
 			}
@@ -4977,6 +5076,10 @@ func pluginDefaultArrayJSON(value string) string {
 func pluginStorageID(prefix string) string { return securityID(prefix) }
 
 func marketplaceRefreshAudit(operation MarketplaceRefreshOperationRow, result string, now time.Time) (AuditEventRow, error) {
+	return marketplaceRefreshAuditWithEvidence(operation, result, now, nil)
+}
+
+func marketplaceRefreshAuditWithEvidence(operation MarketplaceRefreshOperationRow, result string, now time.Time, official *marketplace.OfficialSnapshotEvidence) (AuditEventRow, error) {
 	if err := validateMarketplaceRefreshAuditProvenance(operation); err != nil {
 		return AuditEventRow{}, err
 	}
@@ -4985,6 +5088,10 @@ func marketplaceRefreshAudit(operation MarketplaceRefreshOperationRow, result st
 		"ref_kind": operation.RefKind, "ref_name": operation.RefName, "resolved_oid": operation.Commit,
 		"diff":          json.RawMessage(pluginDefaultJSON(operation.DiffJSON)),
 		"signer_key_id": operation.SignerKeyID, "signer_fingerprint": operation.SignerFingerprint,
+	}
+	if official != nil {
+		metadataValues["signer_key_id"], metadataValues["signer_fingerprint"] = official.SignerKeyID, official.SignerFingerprint
+		metadataValues["official_policy_id"], metadataValues["provenance_sha256"] = official.PolicyID, official.ProvenanceSHA256
 	}
 	metadata, _ := json.Marshal(metadataValues)
 	return AuditEventRow{ID: pluginStorageID("audit"), ActorID: operation.ActorID, SessionID: operation.SessionID, Action: "marketplace.source.refresh", TargetKind: "marketplace_source", TargetID: operation.SourceID, CorrelationID: operation.CorrelationID, Result: result, ErrorClass: operation.ErrorClass, MetadataJSON: string(metadata), CreatedAt: now}, nil

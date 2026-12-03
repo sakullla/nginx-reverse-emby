@@ -1812,10 +1812,14 @@ func (s *PluginService) controlPlaneRuntimePlan(ctx context.Context, operation s
 	if installed.DesiredLifecycle != "enabled" {
 		return plan, nil
 	}
-	if s.validator == nil {
-		return plan, errors.New("control-plane plugin runtime validator is unavailable")
+	if err := marketplace.ValidateCachePath(s.cacheRoot, packageRow.CachePath, packageRow.Digest, packageRow.SignatureFingerprint); err != nil {
+		return plan, fmt.Errorf("validate control-plane package cache path: %w", err)
 	}
-	validated, err := s.validator.ValidatePackage(packageRow.CachePath, plugins.PackageExpectation{ID: manifest.ID, Version: manifest.Version, SHA256: packageRow.Digest, SignatureKeyID: manifest.Signature.KeyID})
+	validator, err := s.packageBoundValidator(ctx, packageRow)
+	if err != nil {
+		return plan, err
+	}
+	validated, err := validator.ValidatePackage(packageRow.CachePath, plugins.PackageExpectation{ID: packageRow.PluginID, Version: packageRow.Version, SHA256: packageRow.Digest, SignatureKeyID: packageRow.SignatureKeyID})
 	if err != nil {
 		return plan, err
 	}
@@ -1825,6 +1829,9 @@ func (s *PluginService) controlPlaneRuntimePlan(ctx context.Context, operation s
 	}
 	artifacts, err := s.storedArtifacts(ctx, packageRow.Identity, packageRow.Digest)
 	if err != nil {
+		return plan, err
+	}
+	if err := validateStoredPackageProjection(packageRow, artifacts, validated); err != nil {
 		return plan, err
 	}
 	var runtimeArtifact storage.PluginArtifactRow
@@ -4286,7 +4293,19 @@ func (s *PluginService) validatePackageCandidate(candidate PluginPackageCandidat
 		return errors.New("plugin compatibility validator is unavailable")
 	}
 	validator := candidate.validator
-	if validator == nil {
+	if candidate.SignatureTrust.SourceKind == marketplace.SourceKindOfficial {
+		if !candidate.requireAcquisition || validator == nil || validator.OfficialPolicyID() == "" {
+			return errors.New("official package installation requires a verified catalog acquisition")
+		}
+		current, err := marketplace.ValidatorForSignatureTrustWithBase(s.validator, candidate.SignatureTrust)
+		if err != nil {
+			return err
+		}
+		if current.OfficialPolicyID() != validator.OfficialPolicyID() {
+			return errors.New("official package policy changed before installation")
+		}
+		validator = current
+	} else if validator == nil {
 		validator = s.validator
 	}
 	revalidated, err := validator.ValidatePackage(candidate.CachePath, plugins.PackageExpectation{ID: candidate.Package.Manifest.ID, Version: candidate.Package.Manifest.Version, SHA256: digest, SignatureKeyID: candidate.Package.Manifest.Signature.KeyID})
@@ -4331,7 +4350,7 @@ func (s *PluginService) validateStoredPackage(ctx context.Context, row storage.P
 	if err := marketplace.ValidateCachePath(s.cacheRoot, row.CachePath, row.Digest, row.SignatureFingerprint); err != nil {
 		return fmt.Errorf("validate installed package cache path: %w", err)
 	}
-	validator, err := s.packageBoundValidator(row)
+	validator, err := s.packageBoundValidator(ctx, row)
 	if err != nil {
 		return err
 	}
@@ -4350,7 +4369,7 @@ func (s *PluginService) validateStoredPackageIntegrity(ctx context.Context, row 
 	if err := marketplace.ValidateCachePath(s.cacheRoot, row.CachePath, row.Digest, row.SignatureFingerprint); err != nil {
 		return fmt.Errorf("validate installed package cache path: %w", err)
 	}
-	validator, err := s.packageBoundValidator(row)
+	validator, err := s.packageBoundValidator(ctx, row)
 	if err != nil {
 		return err
 	}
@@ -4365,8 +4384,19 @@ func (s *PluginService) validateStoredPackageIntegrity(ctx context.Context, row 
 	return validateStoredPackageProjection(row, artifacts, validated)
 }
 
-func (s *PluginService) packageBoundValidator(row storage.PluginPackageRow) (*plugins.Validator, error) {
+func (s *PluginService) packageBoundValidator(ctx context.Context, row storage.PluginPackageRow) (*plugins.Validator, error) {
 	trust := marketplace.SignatureTrust{SourceID: row.SourceID, SourceKind: row.SourceKind, KeyID: row.SignatureKeyID, PublicKey: row.SignaturePublicKey, Fingerprint: row.SignatureFingerprint}
+	if trust.SourceKind == marketplace.SourceKindOfficial && trust.KeyID != plugins.OfficialSignatureKeyID {
+		store, ok := s.store.(interface {
+			VerifyOfficialPackageVersion(context.Context, string, string, string, string) error
+		})
+		if !ok {
+			return nil, errors.New("official package publication record is unavailable")
+		}
+		if err := store.VerifyOfficialPackageVersion(ctx, row.PluginID, row.Version, row.Digest, trust.KeyID); err != nil {
+			return nil, err
+		}
+	}
 	return marketplace.ValidatorForSignatureTrustWithBase(s.validator, trust)
 }
 

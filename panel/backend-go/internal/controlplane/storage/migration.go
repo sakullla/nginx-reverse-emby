@@ -41,6 +41,38 @@ func copyDefaultMigrationRows(ctx context.Context, source, target *GormStore, jo
 	if err := validatePluginVariantReferences(ctx, source.db); err != nil {
 		return err
 	}
+	sourceActivated := false
+	if source.db.Migrator().HasTable(&OfficialMarketActivationRow{}) {
+		var err error
+		sourceActivated, err = officialMarketActivated(source.db.WithContext(ctx), marketplace.OfficialSourceID)
+		if err != nil {
+			return err
+		}
+	}
+	if sourceActivated {
+		if err := recordOfficialMarketActivation(target.db.WithContext(ctx), marketplace.OfficialSourceID); err != nil {
+			return err
+		}
+	} else {
+		targetActivated, err := officialMarketActivated(target.db.WithContext(ctx), marketplace.OfficialSourceID)
+		if err != nil {
+			return err
+		}
+		if targetActivated {
+			return errors.New("database migration cannot replace an activated official market with legacy provenance")
+		}
+	}
+	if source.db.Migrator().HasTable(&OfficialPackageVersionRow{}) {
+		var publications []OfficialPackageVersionRow
+		if err := source.db.WithContext(ctx).Find(&publications).Error; err != nil {
+			return err
+		}
+		for _, publication := range publications {
+			if err := retainOfficialPackageVersion(target.db.WithContext(ctx), publication); err != nil {
+				return err
+			}
+		}
+	}
 
 	tables := []any{
 		&AgentRow{},
@@ -1176,6 +1208,7 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 	if err := source.db.WithContext(ctx).Find(&acquisitions).Error; err != nil {
 		return err
 	}
+	lazyOfficial := make(map[packageVariant]bool)
 	for _, acquisition := range acquisitions {
 		digest := strings.ToLower(strings.TrimSpace(acquisition.Digest))
 		if !marketplace.IsDigest(digest) {
@@ -1191,6 +1224,8 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 			if err := registerVariant(key, path, trust); err != nil {
 				return err
 			}
+			// Official catalogs are metadata-only until on-demand acquisition.
+			lazyOfficial[key] = acquisition.SourceKind == marketplace.SourceKindOfficial && acquisition.Status == "catalog"
 		} else if err := registerVariant(key, "", trust); err != nil {
 			return err
 		}
@@ -1220,6 +1255,7 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 			return trustErr
 		}
 		key := variantKey(stagingRow.SourceID, digest, stagingRow.SignerFingerprint)
+		delete(lazyOfficial, key)
 		if _, exists := variants[key]; !exists {
 			path, err := locateVariant(key)
 			if err != nil {
@@ -1296,6 +1332,10 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		}
 		path := recoveryPaths[physicalKey(digest, intent.SignerFingerprint)]
 		if path == "" {
+			if lazyOfficial[key] {
+				delete(variants, key)
+				continue
+			}
 			return fmt.Errorf("referenced plugin package %s has no recoverable physical cache identity", digest)
 		}
 		variant.path = path
@@ -1323,6 +1363,10 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 		}
 		path := recoveryPaths[identity]
 		if path == "" {
+			if lazyOfficial[key] {
+				delete(variants, key)
+				continue
+			}
 			return fmt.Errorf("referenced plugin package %s has no recoverable physical cache identity", key.digest)
 		}
 		variant.path = path
@@ -1348,6 +1392,15 @@ func copyPluginPackageRows(ctx context.Context, source, target *GormStore, journ
 	})
 	for _, key := range variantKeys {
 		variant := variants[key]
+		if lazyOfficial[key] {
+			exists, err := migrationPackagePathExists(variant.path)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				continue
+			}
+		}
 		storedPath, validated, err := importVerifiedPackageDirectory(variant.path, targetRoot, key.digest, variant.trust, journal)
 		if err != nil {
 			return err

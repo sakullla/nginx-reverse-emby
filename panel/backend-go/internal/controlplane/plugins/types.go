@@ -131,19 +131,32 @@ type PackageExpectation struct {
 }
 
 type ValidatedPackage struct {
-	Manifest       Manifest
-	Digest         string
-	Root           string
-	FileCount      int
-	Size           int64
-	ConfigSchema   map[string]any
-	DynamicActions []pluginsdk.DynamicAction
-	DeclarativeUI  *DeclarativeUIDocument
+	Manifest         Manifest
+	Digest           string
+	Root             string
+	FileCount        int
+	Size             int64
+	ConfigSchema     map[string]any
+	DynamicActions   []pluginsdk.DynamicAction
+	DeclarativeUI    *DeclarativeUIDocument
+	officialPolicyID string
+}
+
+// OfficialPolicyID is present only after verification of a complete official
+// package envelope under an explicit official-market policy.
+func (pkg ValidatedPackage) OfficialPolicyID() string {
+	return pkg.officialPolicyID
 }
 
 type ValidatedMarket struct {
-	Manifest MarketManifest
-	Packages []ValidatedPackage
+	Manifest         MarketManifest
+	Packages         []ValidatedPackage
+	OfficialEvidence OfficialMarketEvidence
+}
+
+type OfficialMarketEvidence struct {
+	SignerKeyID      string `json:"signer_key_id"`
+	ProvenanceSHA256 string `json:"provenance_sha256"`
 }
 
 type ValidationError struct {

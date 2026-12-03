@@ -3,6 +3,9 @@ package marketplace
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,12 +26,18 @@ const (
 )
 
 type OfficialMarketLock struct {
-	SchemaVersion  int      `yaml:"schema_version" json:"schema_version"`
-	Repository     string   `yaml:"repository" json:"repository"`
-	RefKind        string   `yaml:"ref_kind" json:"ref_kind"`
-	RefName        string   `yaml:"ref_name" json:"ref_name"`
-	SDKABIs        []string `yaml:"sdk_abis" json:"sdk_abis"`
-	SignatureKeyID string   `yaml:"signature_key_id" json:"signature_key_id"`
+	SchemaVersion     int                   `yaml:"schema_version" json:"schema_version"`
+	Repository        string                `yaml:"repository" json:"repository"`
+	RefKind           string                `yaml:"ref_kind" json:"ref_kind"`
+	RefName           string                `yaml:"ref_name" json:"ref_name"`
+	SDKABIs           []string              `yaml:"sdk_abis" json:"sdk_abis"`
+	SignatureKeyID    string                `yaml:"signature_key_id" json:"signature_key_id"`
+	PostQuantumSigner *OfficialMarketSigner `yaml:"post_quantum_signer,omitempty" json:"post_quantum_signer,omitempty"`
+}
+
+type OfficialMarketSigner struct {
+	KeyID     string `yaml:"key_id" json:"key_id"`
+	PublicKey string `yaml:"public_key" json:"public_key"`
 }
 
 // ResolveOfficialMarketLockPath resolves either an explicit absolute path, the
@@ -124,7 +133,48 @@ func ValidateOfficialMarketLock(lock OfficialMarketLock) error {
 	if lock.SignatureKeyID != plugins.OfficialSignatureKeyID {
 		return errors.New("official market lock signature identity is not the built-in official root")
 	}
+	if signer := lock.PostQuantumSigner; signer != nil {
+		if plugins.ValidateSignerKeyID(signer.KeyID) != nil || signer.KeyID == lock.SignatureKeyID {
+			return errors.New("official market lock requires a distinct canonical post-quantum signer identity")
+		}
+		if _, err := plugins.ParseOfficialMLDSAPublicKey(signer.PublicKey); err != nil {
+			return fmt.Errorf("official market lock post-quantum signer: %w", err)
+		}
+	}
 	return nil
+}
+
+// Validator binds the local trust policy before a checkout or package is
+// read. The file can provision a verification key, never a private key.
+func (lock OfficialMarketLock) Validator(base *plugins.Validator) (*plugins.Validator, error) {
+	if err := ValidateOfficialMarketLock(lock); err != nil {
+		return nil, err
+	}
+	if signer := lock.PostQuantumSigner; signer != nil {
+		return base.WithOfficialMarketTrust(signer.KeyID, signer.PublicKey)
+	}
+	return base.WithOfficialMarketTrust("", "")
+}
+
+func (lock OfficialMarketLock) SignatureTrust(keyID string) (SignatureTrust, error) {
+	if err := ValidateOfficialMarketLock(lock); err != nil {
+		return SignatureTrust{}, err
+	}
+	if keyID == lock.SignatureKeyID {
+		return OfficialSource().SignatureTrust()
+	}
+	signer := lock.PostQuantumSigner
+	if signer == nil || signer.KeyID != keyID {
+		return SignatureTrust{}, errors.New("official market signer is absent from the configured trust policy")
+	}
+	// ValidateOfficialMarketLock has already checked the canonical encoding.
+	raw, err := base64.StdEncoding.DecodeString(signer.PublicKey)
+	if err != nil {
+		return SignatureTrust{}, err
+	}
+	digest := sha256.Sum256(raw)
+	return SignatureTrust{SourceID: OfficialSourceID, SourceKind: SourceKindOfficial, KeyID: signer.KeyID,
+		PublicKey: signer.PublicKey, Fingerprint: hex.EncodeToString(digest[:])}, nil
 }
 
 func (lock OfficialMarketLock) Source(revision uint64) (Source, error) {
@@ -137,12 +187,10 @@ func (lock OfficialMarketLock) Source(revision uint64) (Source, error) {
 // ValidateOfficialLockCheckout validates one isolated, metadata-free refresh
 // result. The policy intentionally does not pin checkoutOID, but requires the
 // fetcher to return a full immutable OID for snapshot provenance.
-func ValidateOfficialLockCheckout(lock OfficialMarketLock, checkoutRoot, checkoutOID string, validator *plugins.Validator) (plugins.ValidatedMarket, error) {
-	if err := ValidateOfficialMarketLock(lock); err != nil {
+func ValidateOfficialLockCheckout(lock OfficialMarketLock, checkoutRoot, checkoutOID string, base *plugins.Validator) (plugins.ValidatedMarket, error) {
+	validator, err := lock.Validator(base)
+	if err != nil {
 		return plugins.ValidatedMarket{}, err
-	}
-	if validator == nil {
-		return plugins.ValidatedMarket{}, errors.New("plugin validator is required")
 	}
 	if !IsFullCommitOID(checkoutOID) {
 		return plugins.ValidatedMarket{}, errors.New("official checkout requires a non-zero lowercase full Git OID")
@@ -151,10 +199,8 @@ func ValidateOfficialLockCheckout(lock OfficialMarketLock, checkoutRoot, checkou
 	if err != nil {
 		return plugins.ValidatedMarket{}, fmt.Errorf("official market snapshot is invalid: %w", err)
 	}
-	for _, entry := range validated.Manifest.Entries {
-		if entry.SignatureKeyID != lock.SignatureKeyID {
-			return plugins.ValidatedMarket{}, errors.New("official package signer does not match lock identity")
-		}
+	if validated.OfficialEvidence.SignerKeyID == lock.SignatureKeyID && checkoutOID != validator.OfficialLegacyMarketCommit() {
+		return plugins.ValidatedMarket{}, errors.New("legacy official checkout does not match the frozen market commit")
 	}
 	return validated, nil
 }

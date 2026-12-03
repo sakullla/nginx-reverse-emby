@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/marketplace"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
@@ -768,7 +769,7 @@ func (s *PluginService) loadValidatedCapabilityPackage(ctx context.Context, row 
 	if err := s.validateStoredPackageIntegrity(ctx, row); err != nil {
 		return plugins.ValidatedPackage{}, err
 	}
-	validator, err := s.packageBoundValidator(row)
+	validator, err := s.packageBoundValidator(ctx, row)
 	if err != nil {
 		return plugins.ValidatedPackage{}, err
 	}
@@ -780,7 +781,7 @@ func (s *PluginService) loadValidatedCapabilityPackage(ctx context.Context, row 
 	if err := json.Unmarshal([]byte(row.ManifestJSON), &manifest); err != nil || !reflect.DeepEqual(manifest, validated.Manifest) {
 		return plugins.ValidatedPackage{}, errors.New("durable manifest differs from signed package projection")
 	}
-	if strings.HasPrefix(validated.Manifest.ID, "official.") && validated.Manifest.Signature.KeyID != plugins.OfficialSignatureKeyID {
+	if strings.HasPrefix(validated.Manifest.ID, "official.") && row.SourceKind != marketplace.SourceKindOfficial {
 		return plugins.ValidatedPackage{}, errors.New("official package signer identity is not canonical")
 	}
 	return validated, nil

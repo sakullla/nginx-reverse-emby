@@ -140,6 +140,8 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		&PluginPolicySettingsRow{}, &PluginPolicyEntryModeRow{}, &PluginDatasetConsumptionRow{}, &PluginConsumptionOperationRow{},
 		&MarketplaceSourceRow{},
 		&MarketSnapshotRow{},
+		&OfficialPackageVersionRow{},
+		&OfficialMarketActivationRow{},
 		&MarketEntryRow{},
 		&MarketplaceRefreshOperationRow{},
 		&PluginPackageRow{},

@@ -70,6 +70,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	root := flags.String("root", ".", "plugin package root")
 	marketPath := flags.String("market", "", "path to a market.yaml file")
 	officialLockPath := flags.String("official-lock", "", "validate the current official market against its repository and trust policy")
+	officialTrustPath := flags.String("official-trust-lock", "", "apply a trusted local official market policy to a local package or market")
 	official := flags.Bool("official", true, "validate market entries as the built-in official source")
 	expectedID := flags.String("id", "", "expected plugin id")
 	expectedVersion := flags.String("version", "", "expected plugin version")
@@ -91,15 +92,42 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "--official-lock cannot be combined with package or market selectors")
 		return 2
 	}
+	if (*officialLockPath != "" || *officialTrustPath != "") && (len(trustedKeys) != 0 || !*official) ||
+		*officialLockPath != "" && *officialTrustPath != "" {
+		fmt.Fprintln(stderr, "official lock modes cannot be combined with each other or with custom trust")
+		return 2
+	}
 	trustedSigners, err := parseTrustedSigners(trustedKeys)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
 
-	validator := plugins.NewValidator(plugins.ValidatorOptions{HostVersion: *hostVersion, AgentVersion: *agentVersion, TargetGOOS: *targetGOOS, TargetGOARCH: *targetGOARCH, TrustedSigners: trustedSigners})
+	validator := plugins.NewValidator(plugins.ValidatorOptions{HostVersion: *hostVersion, AgentVersion: *agentVersion, TargetGOOS: *targetGOOS, TargetGOARCH: *targetGOARCH})
 	output := validationOutput{Valid: true, Kind: "package"}
 	var validationErr error
+	if *officialLockPath == "" {
+		switch {
+		case *officialTrustPath != "":
+			lock, err := marketplace.ReadOfficialMarketLock(*officialTrustPath)
+			if err != nil {
+				validationErr = err
+			} else {
+				validator, validationErr = lock.Validator(validator)
+			}
+		case len(trustedSigners) != 0 || !*official:
+			validator = validator.WithTrustedSigners(trustedSigners, plugins.TrustedSignerPolicyExact)
+		case strings.TrimSpace(os.Getenv(marketplace.OfficialMarketLockPathEnv)) != "":
+			lock, err := marketplace.ReadConfiguredOfficialMarketLock()
+			if err != nil {
+				validationErr = err
+			} else {
+				validator, validationErr = lock.Validator(validator)
+			}
+		default:
+			validator, validationErr = validator.WithOfficialMarketTrust("", "")
+		}
+	}
 	if *officialLockPath != "" {
 		output.Kind = "official-lock"
 		lock, err := marketplace.ReadOfficialMarketLock(*officialLockPath)
@@ -109,24 +137,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 			var result plugins.ValidatedMarket
 			result, output.Commit, validationErr = marketplace.ValidateOfficialMarketAtLock(context.Background(), lock, validator)
 			if validationErr == nil {
-				output.Packages = len(result.Packages)
+				output.Packages = len(result.Manifest.Entries)
 				output.PackageDetails = validationPackageDetails(result)
 			}
 		}
 	} else if *marketPath != "" {
 		output.Kind = "market"
-		marketRoot, err := marketRootFromPath(*marketPath)
-		if err != nil {
-			validationErr = err
-		} else {
-			var result plugins.ValidatedMarket
-			result, validationErr = validator.ValidateMarket(marketRoot, *official)
-			if validationErr == nil {
-				output.Packages = len(result.Packages)
-				output.PackageDetails = validationPackageDetails(result)
+		if validationErr == nil {
+			marketRoot, err := marketRootFromPath(*marketPath)
+			if err != nil {
+				validationErr = err
+			} else {
+				var result plugins.ValidatedMarket
+				result, validationErr = validator.ValidateMarket(marketRoot, *official)
+				if validationErr == nil {
+					output.Packages = len(result.Manifest.Entries)
+					output.PackageDetails = validationPackageDetails(result)
+				}
 			}
 		}
-	} else {
+	} else if validationErr == nil {
 		result, err := validator.ValidatePackage(*root, plugins.PackageExpectation{ID: *expectedID, Version: *expectedVersion, SHA256: *expectedDigest})
 		validationErr = err
 		if validationErr == nil {

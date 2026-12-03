@@ -830,6 +830,32 @@ func (s *MarketplaceService) ResolvePackage(ctx context.Context, sourceID, plugi
 	if !ok || acquisition.SnapshotID != source.CurrentSnapshot || acquisition.Trust.SourceID != source.ID || acquisition.Trust.KeyID != signatureKeyID {
 		return PluginPackageCandidate{}, errors.New("marketplace package acquisition signer binding is unavailable")
 	}
+	validator := s.validator
+	if source.Kind == marketplace.SourceKindOfficial {
+		if s.manager == nil || selectedEntry == nil {
+			return PluginPackageCandidate{}, errors.New("official package verification requires the signed catalog")
+		}
+		snapshot, found, loadErr := s.store.CurrentSnapshot(ctx, sourceID)
+		if loadErr != nil {
+			return PluginPackageCandidate{}, loadErr
+		}
+		if !found {
+			return PluginPackageCandidate{}, ErrMarketplaceEntryNotFound
+		}
+		var trust marketplace.SignatureTrust
+		validator, trust, err = s.manager.VerifyOfficialEntry(source, snapshot, *selectedEntry)
+		if err != nil {
+			return PluginPackageCandidate{}, err
+		}
+		if trust != acquisition.Trust {
+			return PluginPackageCandidate{}, errors.New("official package acquisition signer differs from the configured policy")
+		}
+	} else if s.validators != nil {
+		validator, err = s.validators(source)
+		if err != nil {
+			return PluginPackageCandidate{}, err
+		}
+	}
 	cachePath, err := marketplace.SignerCachePath(s.cacheRoot, packageDigest, acquisition.Trust.Fingerprint)
 	if err != nil {
 		return PluginPackageCandidate{}, err
@@ -851,7 +877,7 @@ func (s *MarketplaceService) ResolvePackage(ctx context.Context, sourceID, plugi
 			if loadErr != nil || !found || currentAcquisition.SnapshotID != acquisition.SnapshotID || currentAcquisition.Trust.Fingerprint != acquisition.Trust.Fingerprint {
 				return PluginPackageCandidate{}, errors.New("marketplace package acquisition changed during download")
 			}
-		} else {
+		} else if source.Kind != marketplace.SourceKindOfficial {
 			// Existing installations and pre-signature-identity migrations used one
 			// digest-only directory. Exact source-bound signature verification below
 			// makes this a safe read-only compatibility fallback; all new refreshes
@@ -860,16 +886,15 @@ func (s *MarketplaceService) ResolvePackage(ctx context.Context, sourceID, plugi
 			if err != nil {
 				return PluginPackageCandidate{}, err
 			}
+		} else {
+			return PluginPackageCandidate{}, errors.New("official catalog cannot resolve a package without a signed blob")
 		}
 	}
-	validator := s.validator
-	if s.validators != nil {
-		validator, err = s.validators(source)
-		if err != nil {
-			return PluginPackageCandidate{}, err
-		}
+	expectation := plugins.PackageExpectation{ID: entryID, Version: entryVersion, SHA256: packageDigest, Compatibility: compatibility, SignatureKeyID: acquisition.Trust.KeyID}
+	if source.Kind == marketplace.SourceKindOfficial {
+		expectation.Capabilities, expectation.Runtime, expectation.Artifacts = selectedEntry.Capabilities, selectedEntry.Runtime, selectedEntry.Artifacts
 	}
-	validated, err := validator.ValidatePackage(cachePath, plugins.PackageExpectation{ID: entryID, Version: entryVersion, SHA256: packageDigest, Compatibility: compatibility, SignatureKeyID: acquisition.Trust.KeyID})
+	validated, err := validator.ValidatePackage(cachePath, expectation)
 	if err != nil {
 		return PluginPackageCandidate{}, err
 	}

@@ -33,19 +33,40 @@ type MarketplaceSourceRow struct {
 func (MarketplaceSourceRow) TableName() string { return "marketplace_sources" }
 
 type MarketSnapshotRow struct {
-	ID               string    `gorm:"primaryKey;size:64"`
-	SourceID         string    `gorm:"index;size:64;not null"`
-	Commit           string    `gorm:"size:128;not null"`
-	SourceRevision   uint64    `gorm:"not null;default:1"`
-	RefKind          string    `gorm:"size:16;not null;default:'branch'"`
-	RefName          string    `gorm:"size:512;not null;default:''"`
-	Path             string    `gorm:"size:2048;not null"`
-	EntriesJSON      string    `gorm:"type:text;not null"`
-	DirectPluginJSON string    `gorm:"type:text;not null;default:''"`
-	ValidatedAt      time.Time `gorm:"index;not null"`
+	ID                   string    `gorm:"primaryKey;size:64"`
+	SourceID             string    `gorm:"index;size:64;not null"`
+	Commit               string    `gorm:"size:128;not null"`
+	SourceRevision       uint64    `gorm:"not null;default:1"`
+	RefKind              string    `gorm:"size:16;not null;default:'branch'"`
+	RefName              string    `gorm:"size:512;not null;default:''"`
+	Path                 string    `gorm:"size:2048;not null"`
+	EntriesJSON          string    `gorm:"type:text;not null"`
+	DirectPluginJSON     string    `gorm:"type:text;not null;default:''"`
+	OfficialEvidenceJSON string    `gorm:"type:text;not null;default:''"`
+	ValidatedAt          time.Time `gorm:"index;not null"`
 }
 
 func (MarketSnapshotRow) TableName() string { return "market_snapshots" }
+
+// OfficialPackageVersionRow retains the immutable publication identity after
+// the source's older snapshot and unreferenced artifacts are removed.
+type OfficialPackageVersionRow struct {
+	PluginID      string `gorm:"primaryKey;size:190"`
+	Version       string `gorm:"primaryKey;size:64"`
+	PackageDigest string `gorm:"size:64;not null"`
+	BlobDigest    string `gorm:"size:64;not null"`
+	SignerKeyID   string `gorm:"size:190;not null"`
+}
+
+func (OfficialPackageVersionRow) TableName() string { return "official_package_versions" }
+
+// OfficialMarketActivationRow keeps the source above the legacy provenance
+// policy even when a modern index contains only frozen package versions.
+type OfficialMarketActivationRow struct {
+	SourceID string `gorm:"primaryKey;size:64"`
+}
+
+func (OfficialMarketActivationRow) TableName() string { return "official_market_activations" }
 
 type MarketEntryRow struct {
 	ID                string `gorm:"primaryKey;size:64"`
@@ -106,7 +127,7 @@ type PluginPackageRow struct {
 	PolicyKind           string    `gorm:"index;size:16;not null;default:''"`
 	EntryPath            string    `gorm:"size:2048;not null;default:''"`
 	SignatureKeyID       string    `gorm:"size:190;not null;default:''"`
-	SignaturePublicKey   string    `gorm:"size:64;not null;default:''"`
+	SignaturePublicKey   string    `gorm:"type:text;not null;default:''"`
 	SignatureFingerprint string    `gorm:"size:64;not null;default:''"`
 	SourceID             string    `gorm:"index;size:64;not null;default:''"`
 	SourceKind           string    `gorm:"index;size:32;not null;default:''"`
@@ -157,7 +178,7 @@ type PluginPackageAcquisitionRow struct {
 	ResolvedOID          string    `gorm:"column:resolved_oid;size:128;not null;default:''"`
 	SourceKind           string    `gorm:"index;size:32;not null;default:''"`
 	SignatureKeyID       string    `gorm:"size:190;not null;default:''"`
-	SignaturePublicKey   string    `gorm:"size:64;not null;default:''"`
+	SignaturePublicKey   string    `gorm:"type:text;not null;default:''"`
 	SignatureFingerprint string    `gorm:"size:64;not null;default:''"`
 	Status               string    `gorm:"index;size:32;not null"`
 	UpdatedAt            time.Time `gorm:"not null"`
@@ -181,7 +202,7 @@ type PluginCacheGCIntentRow struct {
 	SignerFingerprint string    `gorm:"primaryKey;size:64"`
 	SignerSourceKind  string    `gorm:"size:32;not null;default:''"`
 	SignerKeyID       string    `gorm:"size:190;not null;default:''"`
-	SignerPublicKey   string    `gorm:"size:64;not null;default:''"`
+	SignerPublicKey   string    `gorm:"type:text;not null;default:''"`
 	Status            string    `gorm:"index;size:32;not null"`
 	Deferred          bool      `gorm:"index;not null;default:false"`
 	ClaimToken        string    `gorm:"index;size:64;not null;default:''"`
@@ -246,7 +267,7 @@ type InstalledPluginRow struct {
 	ActiveSourceRefName          string    `gorm:"size:512;not null;default:''" json:"active_source_ref_name,omitempty"`
 	ActiveSourceResolvedOID      string    `gorm:"column:active_source_resolved_oid;size:128;not null;default:''" json:"active_source_resolved_oid,omitempty"`
 	ActiveSignatureKeyID         string    `gorm:"size:190;not null;default:''" json:"-"`
-	ActiveSignaturePublicKey     string    `gorm:"size:64;not null;default:''" json:"-"`
+	ActiveSignaturePublicKey     string    `gorm:"type:text;not null;default:''" json:"-"`
 	ActiveSignatureFingerprint   string    `gorm:"size:64;not null;default:''" json:"-"`
 	StagedPackageDigest          string    `gorm:"index;size:64;not null;default:''" json:"staged_package_digest,omitempty"`
 	StagedPackageIdentity        string    `gorm:"index;size:64;not null;default:''" json:"-"`
@@ -258,7 +279,7 @@ type InstalledPluginRow struct {
 	StagedSourceRefName          string    `gorm:"size:512;not null;default:''" json:"staged_source_ref_name,omitempty"`
 	StagedSourceResolvedOID      string    `gorm:"column:staged_source_resolved_oid;size:128;not null;default:''" json:"staged_source_resolved_oid,omitempty"`
 	StagedSignatureKeyID         string    `gorm:"size:190;not null;default:''" json:"-"`
-	StagedSignaturePublicKey     string    `gorm:"size:64;not null;default:''" json:"-"`
+	StagedSignaturePublicKey     string    `gorm:"type:text;not null;default:''" json:"-"`
 	StagedSignatureFingerprint   string    `gorm:"size:64;not null;default:''" json:"-"`
 	RollbackPackageDigest        string    `gorm:"index;size:64;not null;default:''" json:"rollback_package_digest,omitempty"`
 	RollbackPackageIdentity      string    `gorm:"index;size:64;not null;default:''" json:"-"`
@@ -270,7 +291,7 @@ type InstalledPluginRow struct {
 	RollbackSourceRefName        string    `gorm:"size:512;not null;default:''" json:"rollback_source_ref_name,omitempty"`
 	RollbackSourceResolvedOID    string    `gorm:"column:rollback_source_resolved_oid;size:128;not null;default:''" json:"rollback_source_resolved_oid,omitempty"`
 	RollbackSignatureKeyID       string    `gorm:"size:190;not null;default:''" json:"-"`
-	RollbackSignaturePublicKey   string    `gorm:"size:64;not null;default:''" json:"-"`
+	RollbackSignaturePublicKey   string    `gorm:"type:text;not null;default:''" json:"-"`
 	RollbackSignatureFingerprint string    `gorm:"size:64;not null;default:''" json:"-"`
 	DesiredLifecycle             string    `gorm:"index;size:32;not null" json:"desired_lifecycle"`
 	CurrentLifecycle             string    `gorm:"index;size:32;not null" json:"current_lifecycle"`
@@ -358,7 +379,7 @@ type PluginOperationRow struct {
 	TargetPackageDigest        string     `gorm:"size:64;not null;default:''" json:"target_package_digest,omitempty"`
 	TargetPackageIdentity      string     `gorm:"size:64;not null;default:''" json:"-"`
 	TargetSignatureKeyID       string     `gorm:"size:190;not null;default:''" json:"-"`
-	TargetSignaturePublicKey   string     `gorm:"size:64;not null;default:''" json:"-"`
+	TargetSignaturePublicKey   string     `gorm:"type:text;not null;default:''" json:"-"`
 	TargetSignatureFingerprint string     `gorm:"size:64;not null;default:''" json:"-"`
 	TargetRevision             int64      `gorm:"not null;default:0" json:"target_revision,omitempty"`
 	AgentResultsJSON           string     `gorm:"type:text;not null" json:"agent_results"`

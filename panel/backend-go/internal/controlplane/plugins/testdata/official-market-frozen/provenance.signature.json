@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "algorithm": "ed25519",
+  "identity": "sakullla-official-root-2026",
+  "payload_sha256": "c3b852f4b4d219d7b0e507b2ec0ced2eb2da3b65aff33f8b57be06ff8fbc1203",
+  "signature": "hocRtYKo3e8hUMTcJuqO0CcGu9tDGQlgKlUCA3IZPvUa4RLAIKlTi3GlE9QFER9ho9MSDwJjEIb9++SsO66sDA=="
+}

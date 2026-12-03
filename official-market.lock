@@ -1,7 +1,9 @@
 # This file pins the official repository identity and trust contract, not a
 # repository version. Each refresh resolves the built-in official branch to a
-# full Git OID, validates the complete signed market, and records that resolved
-# OID in the promoted snapshot provenance.
+# full Git OID and validates the complete signed market. Ed25519 is scoped to
+# the verified legacy checkout and package history embedded in the host.
+# A provisioned absolute policy path may add post_quantum_signer with a
+# distinct key_id and the canonical base64 raw ML-DSA-65 public_key.
 schema_version: 1
 repository: https://github.com/sakullla/sakullla-plugins.git
 ref_kind: branch

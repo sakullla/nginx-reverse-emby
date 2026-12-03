@@ -46,14 +46,23 @@ func BuildPluginCapabilityPolicy(ctx context.Context, store PluginCapabilityStor
 	manifest := input.Package.Manifest
 	digest := strings.TrimSpace(input.Package.Digest)
 	identity := strings.TrimSpace(input.PackageIdentity)
-	if manifest.ID == "" || manifest.Signature.Algorithm != "ed25519" || manifest.Signature.KeyID == "" || len(digest) != 64 || identity == "" {
+	if manifest.ID == "" || manifest.Signature.KeyID == "" || len(digest) != 64 || identity == "" {
 		return pluginhost.CapabilityPolicy{}, errors.New("signed validated package identity is incomplete")
 	}
 	if _, err := hex.DecodeString(digest); err != nil {
 		return pluginhost.CapabilityPolicy{}, errors.New("validated package digest is not canonical sha256")
 	}
-	if strings.HasPrefix(manifest.ID, "official.") && manifest.Signature.KeyID != plugins.OfficialSignatureKeyID {
-		return pluginhost.CapabilityPolicy{}, errors.New("official plugin is not signed by the canonical official identity")
+	switch manifest.Signature.Algorithm {
+	case "ed25519":
+		if strings.HasPrefix(manifest.ID, "official.") && manifest.Signature.KeyID != plugins.OfficialSignatureKeyID {
+			return pluginhost.CapabilityPolicy{}, errors.New("official plugin is not signed by the canonical official identity")
+		}
+	case pluginsdk.OfficialSignatureAlgorithmV2:
+		if input.Package.OfficialPolicyID() == "" {
+			return pluginhost.CapabilityPolicy{}, errors.New("post-quantum package was not verified under the official policy")
+		}
+	default:
+		return pluginhost.CapabilityPolicy{}, errors.New("unsupported verified package signature algorithm")
 	}
 	if input.Instance.PluginID != manifest.ID || input.Instance.ResourceGroupID == "" || input.Target.ResourceGroupID != input.Instance.ResourceGroupID {
 		return pluginhost.CapabilityPolicy{}, errors.New("plugin instance and target projection differ from the signed package scope")

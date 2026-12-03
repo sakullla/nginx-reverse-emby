@@ -72,22 +72,21 @@ Both `.github/workflows/tests.yml` and the `Run Go release tests` step in `.gith
 
 ## Official Plugin Market
 
-The official-market unit suite is offline. It creates nine canonical packages
-under `t.TempDir()`, signs the raw 32-byte package and provenance payload
-digests with an ephemeral Ed25519 fixture key, and verifies the market,
-complete package digests, file manifests, signed SDK provenance, and tamper
-rejection without cloning or contacting GitHub:
+The official-market unit suite is offline. It verifies the frozen official
+index and provenance, creates independently signed ML-DSA-65 fixtures, and
+checks package digests, purpose binding, historical version reuse, signed
+SDK provenance, and tamper rejection without contacting GitHub.
 
 ```sh
 cd panel/backend-go
-go test ./internal/controlplane/plugins/... -run 'OfficialMarketV1' -count=1
+go test ./internal/controlplane/plugins/... -run 'Official|Frozen' -count=1
 go test ./internal/controlplane/marketplace/... -count=1
 ```
 
 The release acceptance command is intentionally separate and requires network
 access. It resolves the current `official-market` branch through the repository
 root policy file, validates the isolated checkout, and reports the exact Git OID
-and package count that were consumed:
+that was consumed:
 
 ```sh
 cd panel/backend-go
@@ -97,16 +96,33 @@ go run ./cmd/nre-plugin-validator --official-lock ../../official-market.lock
 Run that command only as an explicit release/integration gate. Ordinary unit and
 short test tiers never fetch the official repository.
 
+An authenticated deployment can supply an absolute official lock path via
+`PANEL_OFFICIAL_MARKET_LOCK_FILE`. The optional `post_quantum_signer` object
+binds a distinct `key_id` and `public_key` containing the canonical base64
+encoding of the raw ML-DSA-65 verification key. Keep signing keys with
+the publisher and use an isolated key for acceptance. A local release
+fixture can be checked against its trusted lock before deployment.
+
+```sh
+go run ./cmd/nre-plugin-validator --official-trust-lock "$verifier_lock" --market "$market_directory/market.yaml"
+go run ./cmd/nre-plugin-validator --official-trust-lock "$verifier_lock" --root "$package_directory" --id "$plugin_id" --version "$plugin_version" --sha256 "$package_sha256"
+```
+
 The complete official-market release gate has one network-enabled entry point:
 
 ```powershell
 pwsh -File scripts/official-market-release/run.ps1
 ```
 
-The script validates all nine signed packages and every declared artifact,
+The script validates the signed packages and every declared artifact,
 performs all published RPC handshakes in networkless containers, and aggregates
 all package and runtime failures before returning. The Go tests themselves
 never fetch a repository.
+
+The script reads the repository-root lock for its initial branch check. For a
+post-quantum release run, use the same trusted lock for the initial branch
+check and the package validators. The package validator accepts the absolute
+path in `PANEL_OFFICIAL_MARKET_LOCK_FILE` when no explicit lock is supplied.
 
 ## Internal PKI Multi-Process E2E
 
