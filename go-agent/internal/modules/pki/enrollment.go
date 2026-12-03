@@ -3,8 +3,7 @@ package pki
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
@@ -25,11 +24,39 @@ import (
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const rejectedEnrollmentsDirName = "rejected"
 
 var subjectAlternativeNameOID = asn1.ObjectIdentifier{2, 5, 29, 17}
+
+// EnrollmentKeyProfile selects the active root's profile from an already
+// verified snapshot. A targeted reissue can select a prepared generation.
+func EnrollmentKeyProfile(snapshot model.PKISecuritySnapshot, targetGeneration int64) (string, error) {
+	if snapshot.FormatVersion != pkicrypto.SnapshotV2 {
+		return "", nil
+	}
+	for _, root := range snapshot.TrustRoots {
+		if root.Status != "active" && root.Status != "prepared" {
+			continue
+		}
+		if targetGeneration == 0 && root.Status != "active" || targetGeneration != 0 && root.Generation != targetGeneration {
+			continue
+		}
+		authority, err := parseCertificatePEM(root.CertificatePEM)
+		if err != nil {
+			return "", err
+		}
+		switch pkicrypto.KeyProfile(authority.PublicKey) {
+		case pkicrypto.P256:
+			return "", nil
+		case pkicrypto.MLDSA65:
+			return pkicrypto.MLDSA65, nil
+		}
+	}
+	return "", fmt.Errorf("%w: no enrollment profile for authority generation %d", ErrSecurityInvalid, targetGeneration)
+}
 
 func (s *Store) PrepareEnrollment(ctx context.Context, spec EnrollmentSpec) (PendingEnrollment, error) {
 	if s == nil {
@@ -86,7 +113,7 @@ func (s *Store) PrepareEnrollment(ctx context.Context, spec EnrollmentSpec) (Pen
 		return PendingEnrollment{}, statErr
 	}
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), s.random)
+	privateKey, err := pkicrypto.GenerateKey(normalized.KeyProfile, s.random)
 	if err != nil {
 		return PendingEnrollment{}, fmt.Errorf("generate tunnel private key: %w", err)
 	}
@@ -114,7 +141,7 @@ func (s *Store) PrepareEnrollment(ctx context.Context, spec EnrollmentSpec) (Pen
 	}
 	pending := PendingEnrollment{
 		Version: 1, StorageIdentity: normalized.StorageIdentity, Request: request,
-		DomainID: normalized.DomainID, AgentID: normalized.AgentID,
+		DomainID: normalized.DomainID, AgentID: normalized.AgentID, KeyProfile: normalized.KeyProfile,
 		RequestFingerprint: fingerprint, PublicKeyFingerprint: publicFingerprint,
 		CreatedAt: s.clock().UTC(),
 	}
@@ -517,7 +544,7 @@ func validatePendingFilesAt(root *os.Root, pending PendingEnrollment) error {
 	if !bytes.Equal(canonicalCSR, canonicalJournalCSR) {
 		return fmt.Errorf("%w: pending CSR does not match its journal", ErrCredentialInvalid)
 	}
-	privateKey, err := parseECPrivateKeyPEM(privatePEM)
+	privateKey, err := parsePrivateKeyPEM(privatePEM)
 	if err != nil {
 		return err
 	}
@@ -525,7 +552,7 @@ func validatePendingFilesAt(root *os.Root, pending PendingEnrollment) error {
 	if err != nil {
 		return err
 	}
-	privatePublic, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	privatePublic, err := x509.MarshalPKIXPublicKey(privateKey.Public())
 	if err != nil {
 		return err
 	}
@@ -543,6 +570,7 @@ func validatePendingFilesAt(root *os.Root, pending PendingEnrollment) error {
 		Kind:            pending.Request.Kind,
 		ListenerID:      pending.Request.ListenerID,
 		Purpose:         pending.Request.Purpose,
+		KeyProfile:      pending.KeyProfile,
 		DNSNames:        pending.Request.DNSNames,
 		IPAddresses:     pending.Request.IPAddresses,
 	})
@@ -659,7 +687,11 @@ func validateCSRMetadata(request *x509.CertificateRequest, spec EnrollmentSpec) 
 	if request == nil {
 		return fmt.Errorf("%w: pending CSR is unavailable", ErrCredentialInvalid)
 	}
-	if request.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+	profile := spec.KeyProfile
+	if profile == "" {
+		profile = pkicrypto.P256
+	}
+	if pkicrypto.KeyProfile(request.PublicKey) != profile || !pkicrypto.MatchesSignatureAlgorithm(request.PublicKey, request.SignatureAlgorithm) {
 		return fmt.Errorf("%w: pending CSR signature algorithm is invalid", ErrCredentialInvalid)
 	}
 	if spec.DomainID == "" && spec.AgentID == "" {
@@ -770,6 +802,14 @@ func normalizeEnrollmentSpec(spec EnrollmentSpec) (EnrollmentSpec, error) {
 	spec.Kind = strings.TrimSpace(spec.Kind)
 	spec.ListenerID = strings.TrimSpace(spec.ListenerID)
 	spec.Purpose = strings.TrimSpace(spec.Purpose)
+	switch spec.KeyProfile {
+	case "", pkicrypto.P256:
+		// Preserve the original pending journal bytes for P-256.
+		spec.KeyProfile = ""
+	case pkicrypto.MLDSA65:
+	default:
+		return EnrollmentSpec{}, fmt.Errorf("%w: unsupported key profile %q", ErrInvalidIdentity, spec.KeyProfile)
+	}
 	if !validStorageIdentity(spec.StorageIdentity) {
 		return EnrollmentSpec{}, ErrInvalidIdentity
 	}
@@ -817,8 +857,8 @@ func normalizeEnrollmentSpec(spec EnrollmentSpec) (EnrollmentSpec, error) {
 	return spec, nil
 }
 
-func createEnrollmentCSR(privateKey *ecdsa.PrivateKey, spec EnrollmentSpec, randomSource interface{ Read([]byte) (int, error) }) ([]byte, string, error) {
-	template := &x509.CertificateRequest{SignatureAlgorithm: x509.ECDSAWithSHA256}
+func createEnrollmentCSR(privateKey crypto.Signer, spec EnrollmentSpec, randomSource io.Reader) ([]byte, string, error) {
+	template := &x509.CertificateRequest{SignatureAlgorithm: pkicrypto.SignatureAlgorithm(privateKey.Public())}
 	if spec.DomainID != "" {
 		identityURI := &url.URL{Scheme: "spiffe", Host: spec.DomainID, Path: "/agent/" + spec.AgentID}
 		if spec.Kind == model.PKIIdentityKindListener {
@@ -860,6 +900,7 @@ func enrollmentFingerprint(spec EnrollmentSpec, request model.PKIEnrollmentReque
 func pendingMatchesSpec(pending PendingEnrollment, spec EnrollmentSpec) bool {
 	return pending.StorageIdentity == spec.StorageIdentity && pending.DomainID == spec.DomainID && pending.AgentID == spec.AgentID &&
 		pending.Request.Kind == spec.Kind && pending.Request.ListenerID == spec.ListenerID && pending.Request.Purpose == spec.Purpose &&
+		pending.KeyProfile == spec.KeyProfile &&
 		slices.Equal(pending.Request.DNSNames, spec.DNSNames) && slices.Equal(pending.Request.IPAddresses, spec.IPAddresses)
 }
 
@@ -908,27 +949,10 @@ func normalizeIPAddresses(values []string) ([]string, error) {
 	return result, nil
 }
 
-func parseECPrivateKeyPEM(encoded []byte) (*ecdsa.PrivateKey, error) {
-	block, rest := pem.Decode(encoded)
-	if block == nil || len(strings.TrimSpace(string(rest))) != 0 {
-		return nil, fmt.Errorf("%w: private key PEM is invalid", ErrCredentialInvalid)
-	}
-	var parsed any
-	var err error
-	switch block.Type {
-	case "PRIVATE KEY":
-		parsed, err = x509.ParsePKCS8PrivateKey(block.Bytes)
-	case "EC PRIVATE KEY":
-		parsed, err = x509.ParseECPrivateKey(block.Bytes)
-	default:
-		return nil, fmt.Errorf("%w: private key PEM type is unsupported", ErrCredentialInvalid)
-	}
+func parsePrivateKeyPEM(encoded []byte) (crypto.Signer, error) {
+	privateKey, err := pkicrypto.ParsePrivateKeyPEM(encoded)
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse private key: %v", ErrCredentialInvalid, err)
-	}
-	privateKey, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || privateKey.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: private key must use ECDSA P-256", ErrCredentialInvalid)
 	}
 	return privateKey, nil
 }

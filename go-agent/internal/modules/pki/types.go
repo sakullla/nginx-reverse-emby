@@ -70,6 +70,7 @@ type EnrollmentSpec struct {
 	Kind            string
 	ListenerID      string
 	Purpose         string
+	KeyProfile      string
 	DNSNames        []string
 	IPAddresses     []string
 }
@@ -83,6 +84,7 @@ type PendingEnrollment struct {
 	Request              model.PKIEnrollmentRequest `json:"request"`
 	DomainID             string                     `json:"pki_domain_id,omitempty"`
 	AgentID              string                     `json:"agent_id,omitempty"`
+	KeyProfile           string                     `json:"key_profile,omitempty"`
 	RequestFingerprint   string                     `json:"request_fingerprint_sha256"`
 	PublicKeyFingerprint string                     `json:"public_key_fingerprint_sha256"`
 	CreatedAt            time.Time                  `json:"created_at"`

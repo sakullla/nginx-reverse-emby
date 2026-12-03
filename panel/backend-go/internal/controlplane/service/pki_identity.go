@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -21,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -92,6 +91,7 @@ type pkiIdentityBinding struct {
 type parsedPKIEnrollmentCSR struct {
 	request              *x509.CertificateRequest
 	publicKeyFingerprint string
+	keyProfile           string
 }
 
 func parsePKIEnrollmentCSR(value string) (parsedPKIEnrollmentCSR, error) {
@@ -110,17 +110,15 @@ func parsePKIEnrollmentCSR(value string) (parsedPKIEnrollmentCSR, error) {
 	if err := request.CheckSignature(); err != nil {
 		return parsedPKIEnrollmentCSR{}, fmt.Errorf("%w: invalid request signature", ErrPKIEnrollmentCSR)
 	}
-	publicKey, ok := request.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve == nil || publicKey.Curve.Params().Name != elliptic.P256().Params().Name {
-		return parsedPKIEnrollmentCSR{}, fmt.Errorf("%w: public key must use ECDSA P-256", ErrPKIEnrollmentCSR)
-	}
-	if request.SignatureAlgorithm != x509.ECDSAWithSHA256 {
-		return parsedPKIEnrollmentCSR{}, fmt.Errorf("%w: request signature must use ECDSA with SHA-256", ErrPKIEnrollmentCSR)
+	profile := pkicrypto.KeyProfile(request.PublicKey)
+	if profile == "" || !pkicrypto.MatchesSignatureAlgorithm(request.PublicKey, request.SignatureAlgorithm) {
+		return parsedPKIEnrollmentCSR{}, fmt.Errorf("%w: request key and signature must use a supported internal PKI profile", ErrPKIEnrollmentCSR)
 	}
 	fingerprint := sha256.Sum256(request.RawSubjectPublicKeyInfo)
 	return parsedPKIEnrollmentCSR{
 		request:              request,
 		publicKeyFingerprint: hex.EncodeToString(fingerprint[:]),
+		keyProfile:           profile,
 	}, nil
 }
 
@@ -197,7 +195,7 @@ func validatePKIEnrollmentCSRBinding(csr parsedPKIEnrollmentCSR, binding pkiIden
 	return nil
 }
 
-func issuePKIIdentityCertificate(randomSource io.Reader, now time.Time, endpointLifetime time.Duration, authority storage.PKIAuthorityRow, preparedAuthority bool, signer crypto.Signer, csr parsedPKIEnrollmentCSR, binding pkiIdentityBinding) (storage.PKICertificateRow, error) {
+func issuePKIIdentityCertificate(randomSource io.Reader, now time.Time, endpointLifetime time.Duration, authority storage.PKIAuthorityRow, transitionAuthority bool, signer crypto.Signer, csr parsedPKIEnrollmentCSR, binding pkiIdentityBinding) (storage.PKICertificateRow, error) {
 	if randomSource == nil || signer == nil || csr.request == nil || endpointLifetime <= 0 {
 		return storage.PKICertificateRow{}, fmt.Errorf("%w: signing inputs are incomplete", ErrPKIEnrollmentAuthorityUnavailable)
 	}
@@ -205,12 +203,15 @@ func issuePKIIdentityCertificate(randomSource io.Reader, now time.Time, endpoint
 	if err != nil {
 		return storage.PKICertificateRow{}, err
 	}
-	statusAllowed := authority.Status == "active" || preparedAuthority && authority.Status == "prepared"
+	statusAllowed := authority.Status == "active" || transitionAuthority && (authority.Status == "prepared" || authority.Status == "retiring")
 	if !statusAllowed || authority.PKIDomainID != binding.DomainID || authority.Generation <= 0 || !authorityCertificate.IsCA || authorityCertificate.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return storage.PKICertificateRow{}, fmt.Errorf("%w: issuance authority metadata is invalid", ErrPKIEnrollmentAuthorityUnavailable)
 	}
 	if err := validatePKIAuthoritySigner(signer, authorityCertificate); err != nil {
 		return storage.PKICertificateRow{}, err
+	}
+	if pkicrypto.KeyProfile(csr.request.PublicKey) != pkicrypto.KeyProfile(authorityCertificate.PublicKey) {
+		return storage.PKICertificateRow{}, fmt.Errorf("%w: CSR and authority crypto profiles do not match", ErrPKIEnrollmentAuthorityUnavailable)
 	}
 	serialBytes := make([]byte, 16)
 	if _, err := io.ReadFull(randomSource, serialBytes); err != nil {
@@ -227,6 +228,9 @@ func issuePKIIdentityCertificate(randomSource io.Reader, now time.Time, endpoint
 	if notAfter.After(authorityCertificate.NotAfter) {
 		notAfter = authorityCertificate.NotAfter
 	}
+	if authority.Status == "retiring" && authority.RetireDeadline != nil && notAfter.After(*authority.RetireDeadline) {
+		notAfter = authority.RetireDeadline.UTC()
+	}
 	if !notAfter.After(now) || !notAfter.After(notBefore) {
 		return storage.PKICertificateRow{}, fmt.Errorf("%w: authority validity cannot cover an endpoint certificate", ErrPKIEnrollmentAuthorityUnavailable)
 	}
@@ -242,7 +246,7 @@ func issuePKIIdentityCertificate(randomSource io.Reader, now time.Time, endpoint
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{extendedUsage},
 		BasicConstraintsValid: true,
-		SignatureAlgorithm:    x509.ECDSAWithSHA256,
+		SignatureAlgorithm:    pkicrypto.SignatureAlgorithm(authorityCertificate.PublicKey),
 		AuthorityKeyId:        append([]byte(nil), authorityCertificate.SubjectKeyId...),
 		URIs:                  []*url.URL{binding.URI},
 		DNSNames:              append([]string(nil), binding.DNSNames...),
@@ -283,12 +287,14 @@ func parsePKIAuthorityCertificate(value string) (*x509.Certificate, error) {
 }
 
 func validatePKIAuthoritySigner(signer crypto.Signer, certificate *x509.Certificate) error {
-	privatePublicKey, ok := signer.Public().(*ecdsa.PublicKey)
-	if !ok || privatePublicKey.Curve == nil || privatePublicKey.Curve.Params().Name != elliptic.P256().Params().Name {
-		return fmt.Errorf("%w: authority signer must use ECDSA P-256", ErrPKIEnrollmentAuthorityUnavailable)
+	privatePublicKey := signer.Public()
+	if pkicrypto.KeyProfile(privatePublicKey) == "" ||
+		!pkicrypto.MatchesSignatureAlgorithm(certificate.PublicKey, certificate.SignatureAlgorithm) {
+		return fmt.Errorf("%w: authority signer or certificate has an unsupported crypto profile", ErrPKIEnrollmentAuthorityUnavailable)
 	}
-	certificatePublicKey, ok := certificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !privatePublicKey.Equal(certificatePublicKey) {
+	privatePublicDER, privateErr := x509.MarshalPKIXPublicKey(privatePublicKey)
+	certificatePublicDER, certificateErr := x509.MarshalPKIXPublicKey(certificate.PublicKey)
+	if privateErr != nil || certificateErr != nil || !bytes.Equal(privatePublicDER, certificatePublicDER) {
 		return fmt.Errorf("%w: authority signer does not match certificate", ErrPKIEnrollmentAuthorityUnavailable)
 	}
 	return nil
@@ -303,15 +309,15 @@ func parsePKIAuthorityPrivateKey(value []byte) (crypto.Signer, error) {
 		der = block.Bytes
 	}
 	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
-		if signer, ok := key.(crypto.Signer); ok {
+		if signer, ok := key.(crypto.Signer); ok && pkicrypto.KeyProfile(signer.Public()) != "" {
 			return signer, nil
 		}
-		return nil, errors.New("authority PKCS#8 key is not a signer")
+		return nil, errors.New("authority PKCS#8 key is not a supported signer")
 	}
-	if key, err := x509.ParseECPrivateKey(der); err == nil {
+	if key, err := x509.ParseECPrivateKey(der); err == nil && pkicrypto.KeyProfile(key.Public()) == pkicrypto.P256 {
 		return key, nil
 	}
-	return nil, errors.New("authority key is not a supported EC private key")
+	return nil, errors.New("authority key is not a supported private key")
 }
 
 func validatePKIURISegment(label, value string) error {

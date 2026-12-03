@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	"golang.org/x/crypto/argon2"
 )
@@ -71,6 +72,8 @@ type PKIBackupTargetState struct {
 	Version             PKISecurityVersion
 	SQLiteSchemaVersion int
 	SQLiteSchemaSHA256  string
+	SnapshotFormat      int
+	ActiveKeyProfile    string
 }
 
 type PKIBackupActivationRequest struct {
@@ -310,6 +313,9 @@ func (s *PKIBackupService) RestoreProtected(ctx context.Context, archive, passph
 		return PKIBackupRestoreResult{}, fmt.Errorf("read current PKI restore target: %w", err)
 	}
 	if err := validatePKIBackupTargetState(current); err != nil {
+		return PKIBackupRestoreResult{}, err
+	}
+	if err := validatePKIBackupProfileContinuity(current, staged.State); err != nil {
 		return PKIBackupRestoreResult{}, err
 	}
 	if staged.SchemaVersion != current.SQLiteSchemaVersion || !equalPKIBackupEncodedDigest(staged.SchemaSHA256, current.SQLiteSchemaSHA256) {
@@ -693,6 +699,43 @@ func validatePKIBackupTargetState(state PKIBackupTargetState) error {
 	}
 	if strings.TrimSpace(state.PKIDomainID) == "" || state.Version.PKIEpoch < 0 || state.Version.SecurityRevision < 0 {
 		return fmt.Errorf("%w: current target state is malformed", ErrPKIBackupActivation)
+	}
+	return nil
+}
+
+func pkiBackupProfileFacts(state storage.PKICanonicalState) (format int, activeProfile string, err error) {
+	for _, authority := range state.Authorities {
+		switch authority.Status {
+		case "active", "prepared", "retiring":
+		default:
+			continue
+		}
+		certificate, err := parsePKIAuthorityCertificate(authority.CertificatePEM)
+		if err != nil {
+			return 0, "", err
+		}
+		profile := pkicrypto.KeyProfile(certificate.PublicKey)
+		if profile == "" {
+			return 0, "", fmt.Errorf("%w: trusted CA has an unsupported key profile", ErrPKIBackupIntegrity)
+		}
+		if profile == pkicrypto.MLDSA65 {
+			format = pkicrypto.SnapshotV2
+		}
+		if authority.Status == "active" {
+			activeProfile = profile
+		}
+	}
+	return format, activeProfile, nil
+}
+
+func validatePKIBackupProfileContinuity(current PKIBackupTargetState, staged storage.PKICanonicalState) error {
+	format, profile, err := pkiBackupProfileFacts(staged)
+	if err != nil {
+		return err
+	}
+	if format < current.SnapshotFormat ||
+		(current.ActiveKeyProfile == pkicrypto.MLDSA65 && profile != pkicrypto.MLDSA65) {
+		return fmt.Errorf("%w: backup would downgrade internal PKI trust", ErrPKIBackupActivation)
 	}
 	return nil
 }

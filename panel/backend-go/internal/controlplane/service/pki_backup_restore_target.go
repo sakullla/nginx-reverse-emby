@@ -90,6 +90,10 @@ func (t *ProductionPKIBackupRestoreTarget) CurrentPKIBackupTarget(ctx context.Co
 			PKIEpoch:         stage.State.Settings.PKIEpoch,
 			SecurityRevision: stage.State.Settings.SecurityRevision,
 		}
+		target.SnapshotFormat, target.ActiveKeyProfile, err = pkiBackupProfileFacts(stage.State)
+		if err != nil {
+			return PKIBackupTargetState{}, err
+		}
 	}
 	return target, nil
 }
@@ -148,6 +152,9 @@ func (t *ProductionPKIBackupRestoreTarget) ActivateProtectedPKIBackup(
 		return fmt.Errorf("%w: staged restore security version is inconsistent", ErrPKIBackupActivation)
 	}
 	if err := validatePKIBackupAuthorityKeys(staged.State, request.AuthorityKeys); err != nil {
+		return err
+	}
+	if err := validatePKIBackupProfileContinuity(current, staged.State); err != nil {
 		return err
 	}
 

@@ -92,6 +92,42 @@ func TestHeartbeatProcessesPKIEnvelopeWithoutOrdinaryRevisionUpdate(t *testing.T
 	}
 }
 
+func TestHeartbeatUsesVersionTwoSnapshotWhenBothProjectionsExist(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		modern    string
+		wantError bool
+	}{
+		{name: "version two", modern: `{"format_version":2,"security_revision":8}`},
+		{name: "null", modern: "null", wantError: true},
+		{name: "wrong format", modern: `{"format_version":3}`, wantError: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := &recordingPKIHeartbeatHandler{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"sync":{"desired_revision":7,"pki_security":{"security_revision":8},"pki_security_v2":`+tt.modern+`}}`)
+			}))
+			defer server.Close()
+
+			client := NewSyncClient(SyncClientConfig{
+				MasterURL: server.URL, AgentToken: "control-token", AgentID: "agent-1",
+				PKIHeartbeatHandler: handler,
+			}, server.Client())
+			result, err := client.Sync(t.Context(), SyncRequest{CurrentRevision: 7})
+			if tt.wantError {
+				if err == nil || handler.appliedCount != 0 {
+					t.Fatalf("invalid version-two view fell back to legacy: calls=%d err=%v", handler.appliedCount, err)
+				}
+				return
+			}
+			if err != nil || result.Revision != 7 || handler.appliedCount != 1 || handler.reply.Security == nil ||
+				handler.reply.Security.FormatVersion != 2 || handler.reply.Security.SecurityRevision != 8 {
+				t.Fatalf("unexpected mixed reply: result=%+v PKI=%+v err=%v", result, handler.reply.Security, err)
+			}
+		})
+	}
+}
+
 func TestHeartbeatDegradedPKIDropsRelayListenerRemoval(t *testing.T) {
 	handler := &recordingPKIHeartbeatHandler{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

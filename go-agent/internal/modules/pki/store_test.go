@@ -4,6 +4,7 @@ package pki
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 func TestPrepareEnrollmentPersistsReplaySafeKeyAndCSR(t *testing.T) {
@@ -395,7 +397,7 @@ func prepareKnownAgent(t *testing.T, store *Store, expectation CredentialExpecta
 }
 
 type testAuthority struct {
-	key         *ecdsa.PrivateKey
+	key         crypto.Signer
 	certificate *x509.Certificate
 	root        model.PKITrustRoot
 }
@@ -442,6 +444,11 @@ func newTestAuthorityWithProfile(t *testing.T, now time.Time, authorityID string
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newTestAuthorityWithKey(t, now, authorityID, generation, key, x509.ECDSAWithSHA256, mutate)
+}
+
+func newTestAuthorityWithKey(t *testing.T, now time.Time, authorityID string, generation int64, key crypto.Signer, algorithm x509.SignatureAlgorithm, mutate func(*x509.Certificate)) testAuthority {
+	t.Helper()
 	serialDigest := sha256.Sum256([]byte(authorityID + "\x00" + big.NewInt(generation).String()))
 	serialNumber := new(big.Int).SetBytes(serialDigest[:16])
 	serialNumber.SetBit(serialNumber, 127, 1)
@@ -450,12 +457,12 @@ func newTestAuthorityWithProfile(t *testing.T, now time.Time, authorityID string
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(365 * 24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true,
 		KeyUsage:           x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		SignatureAlgorithm: algorithm,
 	}
 	if mutate != nil {
 		mutate(template)
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,8 +503,7 @@ func (authority testAuthority) snapshot(t *testing.T, domain string, epoch, revi
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256(payload)
-	signature, err := ecdsa.SignASN1(rand.Reader, authority.key, digest[:])
+	signature, err := pkicrypto.SignSnapshot(rand.Reader, authority.key, pkicrypto.SnapshotLegacy, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +543,7 @@ func (authority testAuthority) issueCredentialWithMutator(t *testing.T, pending 
 		SerialNumber: serialNumber, Subject: pkix.Name{CommonName: identityURI.String()},
 		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}, BasicConstraintsValid: true,
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		SignatureAlgorithm: authority.certificate.SignatureAlgorithm,
 		URIs:               []*url.URL{identityURI}, DNSNames: slices.Clone(expectation.DNSNames),
 	}
 	for _, value := range expectation.IPAddresses {

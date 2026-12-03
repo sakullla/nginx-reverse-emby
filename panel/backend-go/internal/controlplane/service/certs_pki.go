@@ -2,8 +2,7 @@ package service
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -20,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -359,7 +359,11 @@ func NewPKIVaultAuthorityGenerator(options PKIVaultAuthorityGeneratorOptions) (*
 	}, nil
 }
 
-func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, generation int64, _ string) (PKIAuthorityMaterial, error) {
+func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, generation int64, reason string) (PKIAuthorityMaterial, error) {
+	return g.GeneratePKIAuthorityWithProfile(ctx, generation, reason, pkicrypto.P256)
+}
+
+func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthorityWithProfile(ctx context.Context, generation int64, _ string, profile string) (PKIAuthorityMaterial, error) {
 	if err := ctx.Err(); err != nil {
 		return PKIAuthorityMaterial{}, err
 	}
@@ -367,7 +371,7 @@ func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, g
 		return PKIAuthorityMaterial{}, fmt.Errorf("%w: authority generation must be positive", ErrPKILifecycleInvalid)
 	}
 	keyReference := pkiVaultReference(g.domainID, generation, "ca-signing")
-	var key *ecdsa.PrivateKey
+	var key crypto.Signer
 	privateDER, openErr := g.vault.OpenCAKey(keyReference, g.domainID, generation, "ca-signing")
 	if openErr == nil {
 		parsed, err := x509.ParsePKCS8PrivateKey(privateDER)
@@ -376,9 +380,9 @@ func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, g
 			return PKIAuthorityMaterial{}, fmt.Errorf("parse staged PKI authority key: %w", err)
 		}
 		var ok bool
-		key, ok = parsed.(*ecdsa.PrivateKey)
-		if !ok || key.Curve != elliptic.P256() {
-			return PKIAuthorityMaterial{}, fmt.Errorf("%w: staged PKI authority key is invalid", ErrPKIVaultInvalid)
+		key, ok = parsed.(crypto.Signer)
+		if !ok || pkicrypto.KeyProfile(key.Public()) != profile {
+			return PKIAuthorityMaterial{}, fmt.Errorf("%w: staged PKI authority key does not match the requested profile", ErrPKIVaultInvalid)
 		}
 	} else if !errors.Is(openErr, os.ErrNotExist) {
 		return PKIAuthorityMaterial{}, openErr
@@ -386,7 +390,7 @@ func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, g
 	generatedKey := key == nil
 	if generatedKey {
 		var err error
-		key, err = ecdsa.GenerateKey(elliptic.P256(), g.random)
+		key, err = pkicrypto.GenerateKey(profile, g.random)
 		if err != nil {
 			return PKIAuthorityMaterial{}, fmt.Errorf("generate PKI authority key: %w", err)
 		}
@@ -406,9 +410,9 @@ func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, g
 		NotBefore:    notBefore, NotAfter: now.Add(g.lifetime),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true, IsCA: true, MaxPathLen: 0, MaxPathLenZero: true,
-		SignatureAlgorithm: x509.ECDSAWithSHA256,
+		SignatureAlgorithm: pkicrypto.SignatureAlgorithm(key.Public()),
 	}
-	der, err := x509.CreateCertificate(g.random, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(g.random, template, template, key.Public(), key)
 	if err != nil {
 		return PKIAuthorityMaterial{}, fmt.Errorf("create PKI authority certificate: %w", err)
 	}
@@ -428,7 +432,7 @@ func (g *PKIVaultAuthorityGenerator) GeneratePKIAuthority(ctx context.Context, g
 		}
 		keyReference = sealedReference
 	}
-	publicDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	publicDER, err := x509.MarshalPKIXPublicKey(key.Public())
 	if err != nil {
 		return PKIAuthorityMaterial{}, err
 	}

@@ -14,6 +14,7 @@ const (
 // channel after the corresponding snapshot is durably active. It is not a
 // control-plane credential.
 type PKISecurityAcknowledgement struct {
+	FormatVersion       int                                    `json:"format_version,omitempty"`
 	PKIDomainID         string                                 `json:"pki_domain_id"`
 	PKIEpoch            int64                                  `json:"pki_epoch"`
 	SecurityRevision    int64                                  `json:"security_revision"`
@@ -46,6 +47,7 @@ type PKITrustRoot struct {
 // PKISecuritySnapshot mirrors the control-plane signed security envelope. The
 // Signature field is base64 encoded by encoding/json.
 type PKISecuritySnapshot struct {
+	FormatVersion      int            `json:"format_version,omitempty"`
 	PKIDomainID        string         `json:"pki_domain_id"`
 	PKIEpoch           int64          `json:"pki_epoch"`
 	SecurityRevision   int64          `json:"security_revision"`

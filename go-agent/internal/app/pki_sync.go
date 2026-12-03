@@ -145,11 +145,11 @@ func (h *remotePKIHeartbeatHandler) PrepareHeartbeat(ctx context.Context) (contr
 			return control.PKIHeartbeatState{}, fmt.Errorf("reload pending PKI enrollments: %w", err)
 		}
 	}
-	pending, err = h.ensureAgentRenewalPending(ctx, pending)
+	pending, err = h.ensureAgentRenewalPending(ctx, pending, 0)
 	if err != nil {
 		return control.PKIHeartbeatState{}, err
 	}
-	pending, err = h.ensureRelayListenerRenewalsPending(ctx, pending)
+	pending, err = h.ensureRelayListenerRenewalsPending(ctx, pending, "", 0)
 	if err != nil {
 		return control.PKIHeartbeatState{}, err
 	}
@@ -452,11 +452,11 @@ func (h *remotePKIHeartbeatHandler) ensureRenewalsAfterReply(ctx context.Context
 	if err != nil {
 		return fmt.Errorf("reload pending PKI enrollments after heartbeat: %w", err)
 	}
-	pending, err = h.ensureAgentRenewalPending(ctx, pending)
+	pending, err = h.ensureAgentRenewalPending(ctx, pending, 0)
 	if err != nil {
 		return err
 	}
-	_, err = h.ensureRelayListenerRenewalsPending(ctx, pending)
+	_, err = h.ensureRelayListenerRenewalsPending(ctx, pending, "", 0)
 	return err
 }
 
@@ -468,7 +468,7 @@ func (h *remotePKIHeartbeatHandler) prepareObservedRelayListenerEnrollments(ctx 
 	if err != nil {
 		return fmt.Errorf("reload pending PKI enrollments for listener preflight: %w", err)
 	}
-	if _, err := h.ensureRelayListenerRenewalsPending(ctx, pending); err != nil {
+	if _, err := h.ensureRelayListenerRenewalsPending(ctx, pending, "", 0); err != nil {
 		return fmt.Errorf("prepare listener PKI enrollment before revision apply: %w", err)
 	}
 	return nil
@@ -523,7 +523,7 @@ func (h *remotePKIHeartbeatHandler) agentTunnelCredentialReady() (bool, error) {
 	return false, fmt.Errorf("load active agent PKI credential for relay preflight: %w", err)
 }
 
-func (h *remotePKIHeartbeatHandler) ensureAgentRenewalPending(ctx context.Context, pending []modulepki.PendingEnrollment) ([]modulepki.PendingEnrollment, error) {
+func (h *remotePKIHeartbeatHandler) ensureAgentRenewalPending(ctx context.Context, pending []modulepki.PendingEnrollment, targetGeneration int64) ([]modulepki.PendingEnrollment, error) {
 	var err error
 	pending, err = h.reconcilePendingRejection(pending)
 	if err != nil {
@@ -618,6 +618,21 @@ func (h *remotePKIHeartbeatHandler) ensureAgentRenewalPending(ctx context.Contex
 		}
 		return withoutRemoteAgentEnrollment(pending), nil
 	}
+	var keyProfile string
+	if securityAvailable {
+		keyProfile, err = modulepki.EnrollmentKeyProfile(security.Snapshot, targetGeneration)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if agentPending != nil && securityAvailable && targetGeneration > 0 && agentPending.KeyProfile != keyProfile {
+		if err := h.store.RejectPendingEnrollment(agentPending.StorageIdentity, agentPending.Request.RequestID, "ca_profile_changed"); err != nil &&
+			!errors.Is(err, modulepki.ErrPendingNotFound) {
+			return nil, fmt.Errorf("retire stale agent PKI enrollment: %w", err)
+		}
+		pending = withoutRemoteAgentEnrollment(pending)
+		agentPending = nil
+	}
 	if agentPending != nil {
 		if !securityAvailable && strings.TrimSpace(agentPending.DomainID) != "" {
 			return withoutRemoteAgentEnrollment(pending), nil
@@ -676,6 +691,7 @@ func (h *remotePKIHeartbeatHandler) ensureAgentRenewalPending(ctx context.Contex
 		AgentID:         h.agentID,
 		Kind:            model.PKIIdentityKindAgent,
 		Purpose:         model.PKICertificatePurposeClient,
+		KeyProfile:      keyProfile,
 	}); err != nil {
 		if !hasState {
 			state = fallbackRenewalState(h.agentID, security.Snapshot.PKIDomainID, now)
@@ -696,7 +712,7 @@ func (h *remotePKIHeartbeatHandler) ensureAgentRenewalPending(ctx context.Contex
 	return reloaded, nil
 }
 
-func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx context.Context, pending []modulepki.PendingEnrollment) ([]modulepki.PendingEnrollment, error) {
+func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx context.Context, pending []modulepki.PendingEnrollment, forcedStorageIdentity string, targetGeneration int64) ([]modulepki.PendingEnrollment, error) {
 	security, err := h.store.LoadSecuritySnapshot()
 	if err != nil {
 		if errors.Is(err, modulepki.ErrSecurityInvalid) {
@@ -723,6 +739,14 @@ func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx conte
 		if err != nil {
 			return nil, err
 		}
+		generation := int64(0)
+		if storageIdentity == forcedStorageIdentity {
+			generation = targetGeneration
+		}
+		spec.KeyProfile, err = modulepki.EnrollmentKeyProfile(security.Snapshot, generation)
+		if err != nil {
+			return nil, err
+		}
 		targets[storageIdentity] = listenerTarget{listener: listener, spec: spec}
 	}
 
@@ -731,10 +755,15 @@ func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx conte
 			continue
 		}
 		target, found := targets[enrollment.StorageIdentity]
-		if !found || pendingEnrollmentMatchesSpec(enrollment, target.spec) {
+		profileChanged := enrollment.StorageIdentity == forcedStorageIdentity && targetGeneration > 0 && enrollment.KeyProfile != target.spec.KeyProfile
+		if !found || pendingEnrollmentMatchesSpec(enrollment, target.spec) && !profileChanged {
 			continue
 		}
-		if err := h.store.RejectPendingEnrollment(enrollment.StorageIdentity, enrollment.Request.RequestID, "listener_projection_changed"); err != nil &&
+		reason := "listener_projection_changed"
+		if profileChanged {
+			reason = "ca_profile_changed"
+		}
+		if err := h.store.RejectPendingEnrollment(enrollment.StorageIdentity, enrollment.Request.RequestID, reason); err != nil &&
 			!errors.Is(err, modulepki.ErrPendingNotFound) {
 			return nil, fmt.Errorf("retire stale listener PKI enrollment %q: %w", enrollment.Request.RequestID, err)
 		}

@@ -185,7 +185,13 @@ func heartbeatSyncPayload(reply service.HeartbeatReply, baseURL string) map[stri
 		"ddns_config": reply.DDNSConfig,
 	}
 	if reply.PKISecurity != nil {
-		payload["pki_security"] = reply.PKISecurity
+		legacy, modern := reply.PKISecurity.AgentProjections()
+		if legacy != nil {
+			payload["pki_security"] = legacy
+		}
+		if modern != nil {
+			payload["pki_security_v2"] = modern
+		}
 	}
 	if len(reply.PKICredentials) != 0 {
 		payload["pki_credentials"] = reply.PKICredentials

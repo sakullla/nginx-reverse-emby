@@ -1,0 +1,178 @@
+//go:build !fast && !integration
+
+package pki
+
+import (
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
+)
+
+func TestMLDSAIdentityTrustTransitionAndRestart(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	dataRoot := t.TempDir()
+	store, err := NewStore(dataRoot, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := newTestAuthority(t, now, "legacy-root", 1)
+	key, err := pkicrypto.GenerateKey(pkicrypto.MLDSA65, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modern := newTestAuthorityWithKey(t, now, "modern-root", 2, key, x509.MLDSA65, nil)
+	const domain = "domain-a"
+	legacySnapshot := legacy.snapshot(t, domain, 0, 1, true, nil, nil, now)
+	if _, err := store.ApplySecuritySnapshot(legacySnapshot); err != nil {
+		t.Fatal(err)
+	}
+	expectation := CredentialExpectation{DomainID: domain, AgentID: "agent-a", Kind: model.PKIIdentityKindAgent, Purpose: model.PKICertificatePurposeClient}
+	spec := EnrollmentSpec{
+		StorageIdentity: "agent", DomainID: domain, AgentID: expectation.AgentID, Kind: expectation.Kind, Purpose: expectation.Purpose,
+	}
+	oldPending, err := store.PrepareEnrollment(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCredential := legacy.issueCredential(t, oldPending, expectation, "identity-a", "legacy-certificate", now)
+	if _, err := store.ActivateCredential(t.Context(), ActivateRequest{
+		StorageIdentity: "agent", RequestID: oldPending.Request.RequestID, Credential: legacyCredential,
+		Security: legacySnapshot, Expectation: expectation,
+	}); err != nil {
+		t.Fatalf("activate P-256 credential and persist legacy acknowledgement: %v", err)
+	}
+
+	prepared := modern.root
+	prepared.Status = "prepared"
+	changedProjection := signV2Fixture(t, legacy, legacySnapshot, []model.PKITrustRoot{legacy.root, prepared}, 1, []string{"unrelated"})
+	if _, err := store.ApplySecuritySnapshot(changedProjection); !errors.Is(err, ErrSecurityInvalid) {
+		t.Fatalf("same-revision upgrade silently changed the legacy payload: %v", err)
+	}
+	preparedSnapshot := signV2Fixture(t, legacy, legacySnapshot, []model.PKITrustRoot{legacy.root, prepared}, 1, nil)
+	if _, err := store.ApplySecuritySnapshot(preparedSnapshot); err != nil {
+		t.Fatalf("upgrade an already accepted legacy projection at the same revision: %v", err)
+	}
+	store, err = NewStore(dataRoot, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("reopen same-revision mixed history: %v", err)
+	}
+	stored, err := store.LoadSecuritySnapshot()
+	if err != nil || stored.Snapshot.FormatVersion != pkicrypto.SnapshotV2 {
+		t.Fatalf("version-two prepared snapshot did not survive restart: %v", err)
+	}
+	ack, err := store.SecurityAcknowledgement("agent")
+	if err != nil || ack.FormatVersion != pkicrypto.SnapshotV2 || !slices.Equal(ack.TrustGenerations, []int64{1, 2}) {
+		t.Fatalf("durable acknowledgement did not follow the augmented trust set: %+v %v", ack, err)
+	}
+	activeProfile, err := EnrollmentKeyProfile(stored.Snapshot, 0)
+	if err != nil || activeProfile != "" {
+		t.Fatalf("legacy renewal changed before cutover: %q, %v", activeProfile, err)
+	}
+	preparedProfile, err := EnrollmentKeyProfile(stored.Snapshot, 2)
+	if err != nil || preparedProfile != pkicrypto.MLDSA65 {
+		t.Fatalf("prepared generation did not select ML-DSA-65: %q, %v", preparedProfile, err)
+	}
+
+	spec.KeyProfile = preparedProfile
+	pending, err := store.PrepareEnrollment(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := parseCSRPEM([]byte(pending.Request.CSRPEM))
+	if err != nil || csr.SignatureAlgorithm != x509.MLDSA65 || csr.CheckSignature() != nil {
+		t.Fatalf("expected a signed ML-DSA-65 CSR: %v", err)
+	}
+	credential := modern.issueCredential(t, pending, expectation, "identity-a", "certificate-a", now)
+	if _, err := store.ActivateCredential(t.Context(), ActivateRequest{
+		StorageIdentity: "agent", RequestID: pending.Request.RequestID, Credential: credential,
+		Security: preparedSnapshot, Expectation: expectation,
+	}); err != nil {
+		t.Fatalf("activate the prepared generation's leaf: %v", err)
+	}
+
+	retiring := legacy.root
+	retiring.Status = "retiring"
+	activeSnapshot := signV2Fixture(t, modern, legacySnapshot, []model.PKITrustRoot{retiring, modern.root}, 2, nil)
+	if _, err := store.ApplySecuritySnapshot(activeSnapshot); err != nil {
+		t.Fatalf("activate the previously trusted ML-DSA-65 signer: %v", err)
+	}
+	store, err = NewStore(dataRoot, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newerLegacy := legacy.snapshot(t, domain, 0, 3, true, nil, nil, now)
+	if _, err := store.ApplySecuritySnapshot(newerLegacy); !errors.Is(err, ErrSecurityDowngrade) {
+		t.Fatalf("legacy downgrade after restart = %v", err)
+	}
+	replacementKey, err := pkicrypto.GenerateKey(pkicrypto.MLDSA65, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := newTestAuthorityWithKey(t, now, "replacement-root", 3, replacementKey, x509.MLDSA65, nil)
+	selfSigned := signV2Fixture(t, replacement, legacySnapshot, []model.PKITrustRoot{replacement.root}, 3, nil)
+	if _, err := store.ApplySecuritySnapshot(selfSigned); !errors.Is(err, ErrSecurityInvalid) {
+		t.Fatalf("untrusted self-signed replacement = %v", err)
+	}
+	var tlsConfig tls.Config
+	if _, err := store.InstallTLSCertificate("agent", &tlsConfig); err != nil {
+		t.Fatalf("restore the ML-DSA-65 credential after restart: %v", err)
+	}
+	installed, err := tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{})
+	if err != nil || installed.Leaf.SignatureAlgorithm != x509.MLDSA65 {
+		t.Fatalf("install an ML-DSA-65 leaf = %v", err)
+	}
+	revocation := signV2Fixture(t, modern, legacySnapshot, activeSnapshot.TrustRoots, 3, []string{credential.IdentityID})
+	if _, err := store.ApplySecuritySnapshot(revocation); err != nil {
+		t.Fatalf("verify ML-DSA-65 revocation: %v", err)
+	}
+	if _, err := store.LoadActiveCredential("agent"); !errors.Is(err, ErrCredentialInvalid) {
+		t.Fatalf("revoked credential still available: %v", err)
+	}
+	if _, err := store.ApplySecuritySnapshot(activeSnapshot); !errors.Is(err, ErrSecurityDowngrade) {
+		t.Fatalf("pre-revocation replay not rejected: %v", err)
+	}
+	if _, err := NewStore(dataRoot, WithClock(func() time.Time { return now })); err != nil {
+		t.Fatalf("reopen signed revocation history: %v", err)
+	}
+}
+
+func signV2Fixture(t *testing.T, authority testAuthority, template model.PKISecuritySnapshot, roots []model.PKITrustRoot, revision int64, revoked []string) model.PKISecuritySnapshot {
+	t.Helper()
+	template.FormatVersion = pkicrypto.SnapshotV2
+	template.TrustRoots = slices.Clone(roots)
+	template.SecurityRevision = revision
+	template.SignerGeneration = authority.root.Generation
+	template.RevokedIdentityIDs = revoked
+	var generations []int64
+	var descriptors []backendSecurityTrustDescriptorFixture
+	for _, root := range roots {
+		generations = append(generations, root.Generation)
+		descriptors = append(descriptors, backendSecurityTrustDescriptorFixture{
+			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
+			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore.UTC(), NotAfter: root.NotAfter.UTC(),
+		})
+	}
+	payload, err := json.Marshal(backendSecurityPayloadFixture{
+		PKIDomainID: template.PKIDomainID,
+		Version:     backendSecuritySnapshotVersionFixture{Version: backendSecurityVersionFixture{PKIEpoch: template.PKIEpoch, SecurityRevision: revision}, Full: template.Full},
+		IssuedAt:    template.IssuedAt.UTC(), TrustGenerations: generations, TrustRoots: descriptors,
+		RevokedIdentityIDs: revoked, RevokedSerials: template.RevokedSerials,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	template.Signature, err = pkicrypto.SignSnapshot(rand.Reader, authority.key, pkicrypto.SnapshotV2, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return template
+}

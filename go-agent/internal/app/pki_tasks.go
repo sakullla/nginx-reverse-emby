@@ -12,6 +12,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type remoteAgentTaskHandler struct {
@@ -111,7 +112,14 @@ func (h *remoteAgentTaskHandler) handlePKIForceRotation(ctx context.Context, pay
 	}
 	identityKind, _ := payload["identity_kind"].(string)
 	listenerID, _ := payload["listener_id"].(string)
-	pending, err := h.pki.forceRotation(ctx, identityID, identityKind, listenerID)
+	var targetGeneration int64
+	if raw, found := payload["ca_generation"]; found {
+		encoded, err := json.Marshal(raw)
+		if err != nil || json.Unmarshal(encoded, &targetGeneration) != nil || targetGeneration <= 0 {
+			return nil, errors.New("ca_generation must be a positive integer")
+		}
+	}
+	pending, err := h.pki.forceRotation(ctx, identityID, identityKind, listenerID, targetGeneration)
 	if err != nil {
 		return nil, err
 	}
@@ -121,21 +129,21 @@ func (h *remoteAgentTaskHandler) handlePKIForceRotation(ctx context.Context, pay
 	}, nil
 }
 
-func (h *remotePKIHeartbeatHandler) forceRotation(ctx context.Context, identityID, identityKind, listenerID string) (modulepki.PendingEnrollment, error) {
+func (h *remotePKIHeartbeatHandler) forceRotation(ctx context.Context, identityID, identityKind, listenerID string, targetGeneration int64) (modulepki.PendingEnrollment, error) {
 	identityKind = strings.TrimSpace(identityKind)
 	listenerID = strings.TrimSpace(listenerID)
 	switch identityKind {
 	case model.PKIIdentityKindAgent:
-		return h.forceAgentRotation(ctx, identityID)
+		return h.forceAgentRotation(ctx, identityID, targetGeneration)
 	case model.PKIIdentityKindListener:
-		return h.forceListenerRotation(ctx, identityID, listenerID)
+		return h.forceListenerRotation(ctx, identityID, listenerID, targetGeneration)
 	case "":
 		if _, err := h.store.LoadActiveCredential(remoteAgentPKIStorageIdentity); err == nil {
-			return h.forceAgentRotation(ctx, identityID)
+			return h.forceAgentRotation(ctx, identityID, targetGeneration)
 		}
 		for _, listener := range h.relayListeners() {
 			if strings.TrimSpace(listener.PKIIdentityID) == strings.TrimSpace(identityID) {
-				return h.forceListenerRotation(ctx, identityID, fmt.Sprint(listener.ID))
+				return h.forceListenerRotation(ctx, identityID, fmt.Sprint(listener.ID), targetGeneration)
 			}
 		}
 		return modulepki.PendingEnrollment{}, fmt.Errorf("forced PKI rotation identity %q is not projected by this agent", identityID)
@@ -145,27 +153,33 @@ func (h *remotePKIHeartbeatHandler) forceRotation(ctx context.Context, identityI
 }
 
 func taskPKISecuritySnapshot(payload map[string]any) (model.PKISecuritySnapshot, error) {
-	raw, ok := payload["pki_security"]
+	key := "pki_security"
+	if _, present := payload["pki_security_v2"]; present {
+		key = "pki_security_v2"
+	}
+	raw, ok := payload[key]
 	if !ok || raw == nil {
-		return model.PKISecuritySnapshot{}, errors.New("pki_security is required")
+		return model.PKISecuritySnapshot{}, fmt.Errorf("%s is required", key)
 	}
-	if snapshot, ok := raw.(model.PKISecuritySnapshot); ok {
-		return snapshot, nil
+	snapshot, ok := raw.(model.PKISecuritySnapshot)
+	if !ok {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return model.PKISecuritySnapshot{}, fmt.Errorf("encode %s task payload: %w", key, err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&snapshot); err != nil {
+			return model.PKISecuritySnapshot{}, fmt.Errorf("decode %s task payload: %w", key, err)
+		}
 	}
-	encoded, err := json.Marshal(raw)
-	if err != nil {
-		return model.PKISecuritySnapshot{}, fmt.Errorf("encode pki_security task payload: %w", err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(encoded))
-	decoder.DisallowUnknownFields()
-	var snapshot model.PKISecuritySnapshot
-	if err := decoder.Decode(&snapshot); err != nil {
-		return model.PKISecuritySnapshot{}, fmt.Errorf("decode pki_security task payload: %w", err)
+	if key == "pki_security_v2" && snapshot.FormatVersion != pkicrypto.SnapshotV2 {
+		return model.PKISecuritySnapshot{}, errors.New("version-two PKI task has an invalid snapshot format")
 	}
 	return snapshot, nil
 }
 
-func (h *remotePKIHeartbeatHandler) forceAgentRotation(ctx context.Context, identityID string) (modulepki.PendingEnrollment, error) {
+func (h *remotePKIHeartbeatHandler) forceAgentRotation(ctx context.Context, identityID string, targetGeneration int64) (modulepki.PendingEnrollment, error) {
 	if h == nil || h.store == nil {
 		return modulepki.PendingEnrollment{}, errors.New("remote PKI store is unavailable")
 	}
@@ -200,7 +214,7 @@ func (h *remotePKIHeartbeatHandler) forceAgentRotation(ctx context.Context, iden
 	if _, err := h.store.SaveRenewalState(remoteAgentPKIStorageIdentity, state); err != nil {
 		return modulepki.PendingEnrollment{}, fmt.Errorf("schedule forced PKI rotation: %w", err)
 	}
-	pending, err = h.ensureAgentRenewalPending(ctx, pending)
+	pending, err = h.ensureAgentRenewalPending(ctx, pending, targetGeneration)
 	if err != nil {
 		return modulepki.PendingEnrollment{}, err
 	}
@@ -214,7 +228,7 @@ func (h *remotePKIHeartbeatHandler) forceAgentRotation(ctx context.Context, iden
 	return clonePendingEnrollment(*enrollment), nil
 }
 
-func (h *remotePKIHeartbeatHandler) forceListenerRotation(ctx context.Context, identityID, listenerID string) (modulepki.PendingEnrollment, error) {
+func (h *remotePKIHeartbeatHandler) forceListenerRotation(ctx context.Context, identityID, listenerID string, targetGeneration int64) (modulepki.PendingEnrollment, error) {
 	if h == nil || h.store == nil {
 		return modulepki.PendingEnrollment{}, errors.New("remote PKI store is unavailable")
 	}
@@ -258,7 +272,7 @@ func (h *remotePKIHeartbeatHandler) forceListenerRotation(ctx context.Context, i
 	if _, err := h.store.SaveRenewalState(storageIdentity, state); err != nil {
 		return modulepki.PendingEnrollment{}, fmt.Errorf("schedule forced listener PKI rotation: %w", err)
 	}
-	pending, err = h.ensureRelayListenerRenewalsPending(ctx, pending)
+	pending, err = h.ensureRelayListenerRenewalsPending(ctx, pending, storageIdentity, targetGeneration)
 	if err != nil {
 		return modulepki.PendingEnrollment{}, err
 	}

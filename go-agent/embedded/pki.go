@@ -17,6 +17,11 @@ type PKICredentialManifest = modulepki.CredentialManifest
 type PKICredentialMetadata = modulepki.CredentialMetadata
 type PKISecurityState = modulepki.SecurityState
 
+// PKIEnrollmentKeyProfile selects the key profile for a validated snapshot.
+func PKIEnrollmentKeyProfile(snapshot PKISecuritySnapshot, targetGeneration int64) (string, error) {
+	return modulepki.EnrollmentKeyProfile(snapshot, targetGeneration)
+}
+
 var (
 	ErrPKIPendingNotFound            = modulepki.ErrPendingNotFound
 	ErrPKIStagedRegistrationNotFound = modulepki.ErrStagedRegistrationNotFound

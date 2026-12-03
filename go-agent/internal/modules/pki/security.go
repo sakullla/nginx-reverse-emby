@@ -1,8 +1,8 @@
 package pki
 
 import (
+	"cmp"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type securityPointer struct {
@@ -228,7 +229,7 @@ func securityAcknowledgement(snapshot model.PKISecuritySnapshot, certificateID s
 	}
 	slices.Sort(generations)
 	return model.PKISecurityAcknowledgement{
-		PKIDomainID: snapshot.PKIDomainID, PKIEpoch: snapshot.PKIEpoch,
+		FormatVersion: snapshot.FormatVersion, PKIDomainID: snapshot.PKIDomainID, PKIEpoch: snapshot.PKIEpoch,
 		SecurityRevision: snapshot.SecurityRevision, Full: snapshot.Full,
 		CertificateID: strings.TrimSpace(certificateID), TrustGenerations: generations,
 	}
@@ -337,10 +338,7 @@ func (s *Store) recoverSecurityPointerAtStartup() error {
 		return nil
 	}
 	if currentErr == nil {
-		versionOrder := compareSecurityVersion(
-			recovered.Snapshot.PKIEpoch, recovered.Snapshot.SecurityRevision,
-			current.Snapshot.PKIEpoch, current.Snapshot.SecurityRevision,
-		)
+		versionOrder := compareSnapshotVersion(recovered.Snapshot, current.Snapshot)
 		if versionOrder < 0 {
 			return fmt.Errorf("%w: active security state is newer than recoverable history", ErrSecurityInvalid)
 		}
@@ -437,10 +435,7 @@ func (s *Store) latestRecoverableSecurityStateLocked() (SecurityState, bool, err
 		states = append(states, state)
 	}
 	sort.Slice(states, func(i, j int) bool {
-		if states[i].Snapshot.PKIEpoch == states[j].Snapshot.PKIEpoch {
-			return states[i].Snapshot.SecurityRevision < states[j].Snapshot.SecurityRevision
-		}
-		return states[i].Snapshot.PKIEpoch < states[j].Snapshot.PKIEpoch
+		return compareSnapshotVersion(states[i].Snapshot, states[j].Snapshot) < 0
 	})
 	if !states[0].Snapshot.Full {
 		return SecurityState{}, true, fmt.Errorf("%w: first recoverable snapshot is not full", ErrSecurityInvalid)
@@ -501,10 +496,7 @@ func (s *Store) validatedSecurityHistoryLocked(expectedHash string) ([]SecurityS
 		states = append(states, state)
 	}
 	sort.Slice(states, func(left, right int) bool {
-		return compareSecurityVersion(
-			states[left].Snapshot.PKIEpoch, states[left].Snapshot.SecurityRevision,
-			states[right].Snapshot.PKIEpoch, states[right].Snapshot.SecurityRevision,
-		) < 0
+		return compareSnapshotVersion(states[left].Snapshot, states[right].Snapshot) < 0
 	})
 	if !states[0].Snapshot.Full || states[0].Transition != "" {
 		return nil, fmt.Errorf("%w: security history bootstrap is invalid", ErrSecurityInvalid)
@@ -609,6 +601,9 @@ func validateSecuritySnapshot(snapshot model.PKISecuritySnapshot, previous *mode
 }
 
 func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *model.PKISecuritySnapshot, validationTime time.Time, canonicalizeSignature bool) (model.PKISecuritySnapshot, error) {
+	if snapshot.FormatVersion != pkicrypto.SnapshotLegacy && snapshot.FormatVersion != pkicrypto.SnapshotV2 {
+		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: unsupported security snapshot format %d", ErrSecurityInvalid, snapshot.FormatVersion)
+	}
 	snapshot.PKIDomainID = strings.TrimSpace(snapshot.PKIDomainID)
 	if validateURISegment(snapshot.PKIDomainID) != nil || snapshot.PKIEpoch < 0 || snapshot.SecurityRevision < 0 ||
 		snapshot.IssuedAt.IsZero() || snapshot.SignerGeneration <= 0 || len(snapshot.Signature) == 0 || len(snapshot.TrustRoots) == 0 {
@@ -619,8 +614,10 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	}
 	signerValidationTime := snapshot.IssuedAt.UTC()
 	replay := false
+	augmentation := false
 	if previous != nil {
-		if snapshot.PKIDomainID != previous.PKIDomainID || snapshot.PKIEpoch < previous.PKIEpoch {
+		if snapshot.PKIDomainID != previous.PKIDomainID || snapshot.PKIEpoch < previous.PKIEpoch ||
+			snapshot.FormatVersion < previous.FormatVersion {
 			return model.PKISecuritySnapshot{}, ErrSecurityDowngrade
 		}
 		if snapshot.PKIEpoch == previous.PKIEpoch {
@@ -628,6 +625,10 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 				return model.PKISecuritySnapshot{}, ErrSecurityDowngrade
 			}
 			replay = snapshot.SecurityRevision == previous.SecurityRevision
+			if replay && snapshot.FormatVersion > previous.FormatVersion {
+				augmentation = true
+				replay = false
+			}
 		}
 		if snapshot.PKIEpoch > previous.PKIEpoch && (!snapshot.Full || snapshot.SecurityRevision != 0) {
 			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: higher epoch requires a full revision zero snapshot", ErrSecurityDowngrade)
@@ -655,6 +656,8 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	seenGeneration := make(map[int64]struct{}, len(snapshot.TrustRoots))
 	var signerCertificate *x509.Certificate
 	activeRoots := 0
+	var hasMLDSA bool
+	var legacyRoots []model.PKITrustRoot
 	for index := range snapshot.TrustRoots {
 		root := &snapshot.TrustRoots[index]
 		root.AuthorityID = strings.TrimSpace(root.AuthorityID)
@@ -678,11 +681,11 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 		if err != nil {
 			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: trust root certificate is invalid", ErrSecurityInvalid)
 		}
-		rootPublicKey, keyOK := certificate.PublicKey.(*ecdsa.PublicKey)
+		profile := pkicrypto.KeyProfile(certificate.PublicKey)
 		if !certificate.IsCA || !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0 ||
 			certificate.CheckSignatureFrom(certificate) != nil || !validCertificateSerial(certificate.SerialNumber) ||
-			!keyOK || rootPublicKey.Curve == nil || rootPublicKey.Curve.Params().Name != elliptic.P256().Params().Name ||
-			certificate.SignatureAlgorithm != x509.ECDSAWithSHA256 {
+			!pkicrypto.MatchesSignatureAlgorithm(certificate.PublicKey, certificate.SignatureAlgorithm) ||
+			snapshot.FormatVersion == pkicrypto.SnapshotLegacy && profile != pkicrypto.P256 {
 			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: trust root certificate is invalid", ErrSecurityInvalid)
 		}
 		fingerprint := sha256.Sum256(certificate.Raw)
@@ -691,6 +694,11 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 		}
 		root.NotBefore = root.NotBefore.UTC()
 		root.NotAfter = root.NotAfter.UTC()
+		if profile == pkicrypto.MLDSA65 {
+			hasMLDSA = true
+		} else if augmentation {
+			legacyRoots = append(legacyRoots, *root)
+		}
 		trustGenerations[index] = root.Generation
 		descriptors[index] = securityTrustDescriptor{
 			AuthorityID: root.AuthorityID, Generation: root.Generation, Status: root.Status,
@@ -705,6 +713,15 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	}
 	if activeRoots != 1 {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: security snapshot must contain exactly one active trust root", ErrSecurityInvalid)
+	}
+	if snapshot.FormatVersion == pkicrypto.SnapshotV2 && !hasMLDSA {
+		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version two requires an ML-DSA-65 trust root", ErrSecurityInvalid)
+	}
+	if augmentation && (snapshot.SignerGeneration != previous.SignerGeneration || snapshot.Full != previous.Full ||
+		!snapshot.IssuedAt.Equal(previous.IssuedAt) || !slices.Equal(legacyRoots, previous.TrustRoots) ||
+		!slices.Equal(snapshot.RevokedIdentityIDs, previous.RevokedIdentityIDs) ||
+		!slices.Equal(snapshot.RevokedSerials, previous.RevokedSerials)) {
+		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version-two augmentation changes the accepted legacy projection", ErrSecurityInvalid)
 	}
 	if signerCertificate == nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot signer generation is not trusted", ErrSecurityInvalid)
@@ -726,15 +743,11 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	if err != nil {
 		return model.PKISecuritySnapshot{}, err
 	}
-	publicKey, ok := signerCertificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot signer key is not ECDSA", ErrSecurityInvalid)
-	}
-	digest := sha256.Sum256(payload)
-	if !ecdsa.VerifyASN1(publicKey, digest[:], snapshot.Signature) {
+	publicKey := signerCertificate.PublicKey
+	if err := pkicrypto.VerifySnapshot(publicKey, snapshot.FormatVersion, payload, snapshot.Signature); err != nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: signature verification failed", ErrSecurityInvalid)
 	}
-	canonicalSignature, err := canonicalizeECDSASignature(publicKey, snapshot.Signature)
+	canonicalSignature, err := canonicalizeSnapshotSignature(publicKey, snapshot.Signature)
 	if err != nil {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: signature encoding is invalid", ErrSecurityInvalid)
 	}
@@ -747,7 +760,7 @@ func validateSecuritySnapshotAt(snapshot model.PKISecuritySnapshot, previous *mo
 	snapshot.IssuedAt = snapshot.IssuedAt.UTC()
 	if replay {
 		prior := cloneSecuritySnapshot(*previous)
-		priorSignature, err := canonicalizeECDSASignature(publicKey, prior.Signature)
+		priorSignature, err := canonicalizeSnapshotSignature(publicKey, prior.Signature)
 		if err != nil {
 			return model.PKISecuritySnapshot{}, fmt.Errorf("%w: previous signature encoding is invalid", ErrSecurityInvalid)
 		}
@@ -768,6 +781,9 @@ func validateRegistrationSecurityReset(snapshot model.PKISecuritySnapshot, previ
 }
 
 func validateRegistrationSecurityResetAt(snapshot model.PKISecuritySnapshot, previous model.PKISecuritySnapshot, validationTime time.Time, canonicalizeSignature bool) (model.PKISecuritySnapshot, error) {
+	if snapshot.FormatVersion != pkicrypto.SnapshotLegacy || previous.FormatVersion != pkicrypto.SnapshotLegacy {
+		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: version-two root replacement requires signed trust continuity", ErrSecurityInvalid)
+	}
 	if strings.TrimSpace(snapshot.PKIDomainID) != previous.PKIDomainID || !snapshot.Full ||
 		compareSecurityVersion(snapshot.PKIEpoch, snapshot.SecurityRevision, previous.PKIEpoch, previous.SecurityRevision) <= 0 {
 		return model.PKISecuritySnapshot{}, fmt.Errorf("%w: registration trust reset must be a newer full snapshot in the same domain", ErrSecurityDowngrade)
@@ -794,6 +810,14 @@ func validateRegistrationSecurityResetAt(snapshot model.PKISecuritySnapshot, pre
 	return validateSecuritySnapshotAt(snapshot, nil, validationTime, canonicalizeSignature)
 }
 
+func compareSnapshotVersion(left, right model.PKISecuritySnapshot) int {
+	order := compareSecurityVersion(left.PKIEpoch, left.SecurityRevision, right.PKIEpoch, right.SecurityRevision)
+	if order == 0 {
+		return cmp.Compare(left.FormatVersion, right.FormatVersion)
+	}
+	return order
+}
+
 func compareSecurityVersion(leftEpoch, leftRevision, rightEpoch, rightRevision int64) int {
 	if leftEpoch < rightEpoch {
 		return -1
@@ -811,6 +835,9 @@ func compareSecurityVersion(leftEpoch, leftRevision, rightEpoch, rightRevision i
 }
 
 func validateSecurityAcknowledgement(acknowledgement model.PKISecurityAcknowledgement) (model.PKISecurityAcknowledgement, error) {
+	if acknowledgement.FormatVersion != pkicrypto.SnapshotLegacy && acknowledgement.FormatVersion != pkicrypto.SnapshotV2 {
+		return model.PKISecurityAcknowledgement{}, fmt.Errorf("%w: acknowledgement snapshot format is unsupported", ErrSecurityInvalid)
+	}
 	if acknowledgement.PKIDomainID != strings.TrimSpace(acknowledgement.PKIDomainID) ||
 		validateURISegment(acknowledgement.PKIDomainID) != nil || acknowledgement.PKIEpoch < 0 || acknowledgement.SecurityRevision < 0 ||
 		acknowledgement.CertificateID == "" || acknowledgement.CertificateID != strings.TrimSpace(acknowledgement.CertificateID) ||
@@ -829,7 +856,7 @@ func validateSecurityAcknowledgement(acknowledgement model.PKISecurityAcknowledg
 }
 
 func securityAcknowledgementMatchesState(acknowledgement model.PKISecurityAcknowledgement, snapshot model.PKISecuritySnapshot) bool {
-	if acknowledgement.PKIDomainID != snapshot.PKIDomainID || acknowledgement.PKIEpoch != snapshot.PKIEpoch ||
+	if acknowledgement.FormatVersion != snapshot.FormatVersion || acknowledgement.PKIDomainID != snapshot.PKIDomainID || acknowledgement.PKIEpoch != snapshot.PKIEpoch ||
 		acknowledgement.SecurityRevision != snapshot.SecurityRevision || acknowledgement.Full != snapshot.Full {
 		return false
 	}
@@ -839,6 +866,13 @@ func securityAcknowledgementMatchesState(acknowledgement model.PKISecurityAcknow
 	}
 	slices.Sort(generations)
 	return slices.Equal(acknowledgement.TrustGenerations, generations)
+}
+
+func canonicalizeSnapshotSignature(publicKey any, signature []byte) ([]byte, error) {
+	if key, ok := publicKey.(*ecdsa.PublicKey); ok {
+		return canonicalizeECDSASignature(key, signature)
+	}
+	return slices.Clone(signature), nil
 }
 
 func canonicalizeECDSASignature(publicKey *ecdsa.PublicKey, signature []byte) ([]byte, error) {

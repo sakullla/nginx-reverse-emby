@@ -180,6 +180,7 @@ type AgentHeartbeatSnapshotOverlay func(context.Context, *GormStore, string, Sna
 // the control-plane credential while this value only advances PKI delivery
 // state.
 type PKISecurityAcknowledgement struct {
+	FormatVersion       int                                    `json:"format_version,omitempty"`
 	PKIDomainID         string                                 `json:"pki_domain_id"`
 	PKIEpoch            int64                                  `json:"pki_epoch"`
 	SecurityRevision    int64                                  `json:"security_revision"`
@@ -212,16 +213,30 @@ type PKITrustRoot struct {
 // responses on the existing control listener. Signature is base64 encoded by
 // encoding/json; no endpoint private key is part of this contract.
 type PKISecuritySnapshot struct {
-	PKIDomainID        string         `json:"pki_domain_id"`
-	PKIEpoch           int64          `json:"pki_epoch"`
-	SecurityRevision   int64          `json:"security_revision"`
-	Full               bool           `json:"full"`
-	IssuedAt           time.Time      `json:"issued_at"`
-	TrustRoots         []PKITrustRoot `json:"trust_roots"`
-	RevokedIdentityIDs []string       `json:"revoked_identity_ids"`
-	RevokedSerials     []string       `json:"revoked_serials"`
-	SignerGeneration   int64          `json:"signer_generation"`
-	Signature          []byte         `json:"signature"`
+	FormatVersion      int                  `json:"format_version,omitempty"`
+	PKIDomainID        string               `json:"pki_domain_id"`
+	PKIEpoch           int64                `json:"pki_epoch"`
+	SecurityRevision   int64                `json:"security_revision"`
+	Full               bool                 `json:"full"`
+	IssuedAt           time.Time            `json:"issued_at"`
+	TrustRoots         []PKITrustRoot       `json:"trust_roots"`
+	RevokedIdentityIDs []string             `json:"revoked_identity_ids"`
+	RevokedSerials     []string             `json:"revoked_serials"`
+	SignerGeneration   int64                `json:"signer_generation"`
+	Signature          []byte               `json:"signature"`
+	LegacyProjection   *PKISecuritySnapshot `json:"legacy_projection,omitempty"`
+}
+
+// AgentProjections separates the persisted legacy projection from the
+// canonical snapshot so strict older decoders receive exactly the old wire
+// fields. A V2-only domain carries its snapshot in the V2 field alone.
+func (snapshot PKISecuritySnapshot) AgentProjections() (legacy, v2 *PKISecuritySnapshot) {
+	legacy = snapshot.LegacyProjection
+	snapshot.LegacyProjection = nil
+	if snapshot.FormatVersion == 0 {
+		return &snapshot, nil
+	}
+	return legacy, &snapshot
 }
 
 // PKITunnelCredential is the public half of an enrolled relay identity. The

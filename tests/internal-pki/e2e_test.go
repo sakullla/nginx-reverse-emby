@@ -386,6 +386,11 @@ func (h *testHarness) startRemoteAgent(control controlInstance, agentID, agentTo
 
 func (h *testHarness) startRemoteAgentWithOverrides(control controlInstance, agentID, agentToken, dataDir string, extraEnvironment map[string]string) *childProcess {
 	h.t.Helper()
+	return h.startRemoteAgentBinary(h.agentBin, control, agentID, agentToken, dataDir, extraEnvironment)
+}
+
+func (h *testHarness) startRemoteAgentBinary(binary string, control controlInstance, agentID, agentToken, dataDir string, extraEnvironment map[string]string) *childProcess {
+	h.t.Helper()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		h.t.Fatalf("create remote agent data directory: %v", err)
 	}
@@ -403,7 +408,7 @@ func (h *testHarness) startRemoteAgentWithOverrides(control controlInstance, age
 	for name, value := range extraEnvironment {
 		environment[name] = value
 	}
-	return h.startProcess(h.agentBin, nil, environment)
+	return h.startProcess(binary, nil, environment)
 }
 
 func (h *testHarness) startProcess(executable string, args []string, overrides map[string]string) *childProcess {

@@ -3,8 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
@@ -20,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -555,22 +554,38 @@ func (tx *PKITransaction) SavePKISecurityAcknowledgement(ctx context.Context, ag
 	if agentID == "" || acknowledgementJSON == "" || acknowledgedAt.IsZero() || !json.Valid([]byte(acknowledgementJSON)) {
 		return pkiInvariant("PKI security acknowledgement is invalid")
 	}
-	updates := map[string]any{"pki_security_ack": acknowledgementJSON, "pki_security_ack_at": acknowledgedAt}
-	var result *gorm.DB
+	var next PKISecurityAcknowledgement
+	if err := json.Unmarshal([]byte(acknowledgementJSON), &next); err != nil {
+		return pkiInvariant("PKI security acknowledgement is invalid")
+	}
+	query := tx.db.WithContext(ctx)
 	if agentID == tx.localAgentID {
 		// The embedded execution plane has no AgentRow. Keep its delivery
 		// acknowledgement beside its other singleton runtime state so ordinary
 		// local-state writes and database migrations preserve the same fact.
-		result = tx.db.WithContext(ctx).
-			Model(&LocalAgentStateRow{}).
-			Where("id = ?", 1).
-			Updates(updates)
+		query = query.Model(&LocalAgentStateRow{}).Where("id = ?", 1)
 	} else {
-		result = tx.db.WithContext(ctx).
-			Model(&AgentRow{}).
-			Where("id = ?", agentID).
-			Updates(updates)
+		query = query.Model(&AgentRow{}).Where("id = ?", agentID)
 	}
+	var previousRow struct {
+		AcknowledgementJSON string `gorm:"column:pki_security_ack"`
+	}
+	if err := query.Session(&gorm.Session{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).Select("pki_security_ack").Take(&previousRow).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return pkiInvariant("PKI security acknowledgement owner is missing")
+		}
+		return err
+	}
+	var previous PKISecurityAcknowledgement
+	if json.Unmarshal([]byte(previousRow.AcknowledgementJSON), &previous) == nil &&
+		next.PKIDomainID == previous.PKIDomainID &&
+		(next.PKIEpoch < previous.PKIEpoch || next.FormatVersion < previous.FormatVersion ||
+			next.PKIEpoch == previous.PKIEpoch && next.SecurityRevision < previous.SecurityRevision) {
+		// A delayed heartbeat cannot erase a newer authenticated acknowledgement.
+		return nil
+	}
+	result := query.Updates(map[string]any{"pki_security_ack": acknowledgementJSON, "pki_security_ack_at": acknowledgedAt})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -1343,37 +1358,30 @@ func ValidateCanonicalPKISecuritySnapshot(state PKICanonicalState) (PKISecurityS
 		}
 	}
 	sort.Slice(trusted, func(left, right int) bool { return trusted[left].Generation < trusted[right].Generation })
-	if len(trusted) == 0 || len(snapshot.TrustRoots) != len(trusted) {
-		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot trust set is incomplete")
+	version, legacyAuthorities, err := PKISnapshotTrustViews(trusted, snapshot.IssuedAt)
+	if err != nil {
+		return PKISecuritySnapshot{}, err
 	}
-	trustGenerations := make([]int64, len(trusted))
-	trustDescriptors := make([]canonicalPKISnapshotTrustRoot, len(trusted))
-	var signerCertificate *x509.Certificate
-	for index, authority := range trusted {
-		root := snapshot.TrustRoots[index]
-		if root.AuthorityID != authority.ID || root.Generation != authority.Generation || root.Status != authority.Status ||
-			root.CertificatePEM != authority.CertificatePEM || !strings.EqualFold(root.FingerprintSHA256, authority.FingerprintSHA256) ||
-			!root.NotBefore.Equal(authority.NotBefore) || !root.NotAfter.Equal(authority.NotAfter) {
-			return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot trust root does not match canonical authority")
+	if snapshot.FormatVersion != version {
+		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot format does not match canonical trust")
+	}
+	if err := validatePKISnapshotProjection(snapshot, trusted); err != nil {
+		return PKISecuritySnapshot{}, err
+	}
+	if legacy := snapshot.LegacyProjection; len(legacyAuthorities) != 0 {
+		if legacy == nil || legacy.LegacyProjection != nil || legacy.FormatVersion != pkicrypto.SnapshotLegacy ||
+			legacy.PKIDomainID != snapshot.PKIDomainID || legacy.PKIEpoch != snapshot.PKIEpoch ||
+			legacy.SecurityRevision != snapshot.SecurityRevision || legacy.Full != snapshot.Full ||
+			!legacy.IssuedAt.Equal(snapshot.IssuedAt) ||
+			!equalCanonicalPKIStringsExact(legacy.RevokedIdentityIDs, snapshot.RevokedIdentityIDs) ||
+			!equalCanonicalPKIStringsExact(legacy.RevokedSerials, snapshot.RevokedSerials) {
+			return PKISecuritySnapshot{}, pkiInvariant("legacy security snapshot does not match the canonical revision")
 		}
-		parsed, err := validatePKIAuthorityCertificate(authority)
-		if err != nil {
+		if err := validatePKISnapshotProjection(*legacy, legacyAuthorities); err != nil {
 			return PKISecuritySnapshot{}, err
 		}
-		trustGenerations[index] = authority.Generation
-		trustDescriptors[index] = canonicalPKISnapshotTrustRoot{
-			AuthorityID: authority.ID, Generation: authority.Generation, Status: authority.Status,
-			FingerprintSHA256: strings.ToLower(authority.FingerprintSHA256), NotBefore: authority.NotBefore.UTC(), NotAfter: authority.NotAfter.UTC(),
-		}
-		if authority.Generation == snapshot.SignerGeneration {
-			if authority.Status != "active" {
-				return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot signer is not active")
-			}
-			signerCertificate = parsed
-		}
-	}
-	if signerCertificate == nil {
-		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot signer generation is not trusted")
+	} else if legacy != nil {
+		return PKISecuritySnapshot{}, pkiInvariant("legacy security snapshot has no trusted signer")
 	}
 
 	revokedIdentities := make([]string, 0)
@@ -1394,6 +1402,84 @@ func ValidateCanonicalPKISecuritySnapshot(state PKICanonicalState) (PKISecurityS
 		!equalCanonicalPKIStringsExact(snapshot.RevokedSerials, revokedSerials) {
 		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot revocations do not match canonical state")
 	}
+	return snapshot, nil
+}
+
+// PKISnapshotTrustViews returns the canonical format and the P-256 authority
+// projection needed during the algorithm transition. In the legacy view the
+// latest live P-256 signer remains active until that authority is retired.
+// Pass only trusted authorities, sorted by generation.
+func PKISnapshotTrustViews(trusted []PKIAuthorityRow, issuedAt time.Time) (int, []PKIAuthorityRow, error) {
+	var legacy []PKIAuthorityRow
+	modern := false
+	activeIndex := -1
+	retiringIndex := -1
+	for _, authority := range trusted {
+		certificate, err := validatePKIAuthorityCertificate(authority)
+		if err != nil {
+			return 0, nil, err
+		}
+		if pkicrypto.KeyProfile(certificate.PublicKey) == pkicrypto.MLDSA65 {
+			modern = true
+			continue
+		}
+		legacy = append(legacy, authority)
+		if issuedAt.Before(authority.NotBefore) || issuedAt.After(authority.NotAfter) {
+			continue
+		}
+		switch authority.Status {
+		case "active":
+			activeIndex = len(legacy) - 1
+		case "retiring":
+			retiringIndex = len(legacy) - 1
+		}
+	}
+	if !modern {
+		return pkicrypto.SnapshotLegacy, nil, nil
+	}
+	if activeIndex < 0 && retiringIndex < 0 {
+		return pkicrypto.SnapshotV2, nil, nil
+	}
+	if activeIndex < 0 {
+		legacy[retiringIndex].Status = "active"
+	}
+	return pkicrypto.SnapshotV2, legacy, nil
+}
+
+func validatePKISnapshotProjection(snapshot PKISecuritySnapshot, trusted []PKIAuthorityRow) error {
+	if len(trusted) == 0 || len(snapshot.TrustRoots) != len(trusted) {
+		return pkiInvariant("signed security snapshot trust set is incomplete")
+	}
+	trustGenerations := make([]int64, len(trusted))
+	trustDescriptors := make([]canonicalPKISnapshotTrustRoot, len(trusted))
+	var signerCertificate *x509.Certificate
+	for index, authority := range trusted {
+		root := snapshot.TrustRoots[index]
+		if root.AuthorityID != authority.ID || root.Generation != authority.Generation || root.Status != authority.Status ||
+			root.CertificatePEM != authority.CertificatePEM || !strings.EqualFold(root.FingerprintSHA256, authority.FingerprintSHA256) ||
+			!root.NotBefore.Equal(authority.NotBefore) || !root.NotAfter.Equal(authority.NotAfter) {
+			return pkiInvariant("signed security snapshot trust root does not match canonical authority")
+		}
+		parsed, err := validatePKIAuthorityCertificate(authority)
+		if err != nil {
+			return err
+		}
+		trustGenerations[index] = authority.Generation
+		trustDescriptors[index] = canonicalPKISnapshotTrustRoot{
+			AuthorityID: authority.ID, Generation: authority.Generation, Status: authority.Status,
+			FingerprintSHA256: strings.ToLower(authority.FingerprintSHA256), NotBefore: authority.NotBefore.UTC(), NotAfter: authority.NotAfter.UTC(),
+		}
+		if authority.Generation == snapshot.SignerGeneration {
+			if authority.Status != "active" || snapshot.IssuedAt.Before(parsed.NotBefore) ||
+				snapshot.IssuedAt.After(parsed.NotAfter) {
+				return pkiInvariant("signed security snapshot signer is not active and valid")
+			}
+			signerCertificate = parsed
+		}
+	}
+	if signerCertificate == nil {
+		return pkiInvariant("signed security snapshot signer generation is not trusted")
+	}
 	payload, err := json.Marshal(canonicalPKISnapshotPayload{
 		PKIDomainID: snapshot.PKIDomainID,
 		Version: canonicalPKISnapshotVersion{
@@ -1406,17 +1492,12 @@ func ValidateCanonicalPKISecuritySnapshot(state PKICanonicalState) (PKISecurityS
 		RevokedSerials:     cloneCanonicalPKIStrings(snapshot.RevokedSerials),
 	})
 	if err != nil {
-		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot canonical payload cannot be encoded")
+		return pkiInvariant("signed security snapshot canonical payload cannot be encoded")
 	}
-	publicKey, ok := signerCertificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok {
-		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot signer key is invalid")
+	if pkicrypto.VerifySnapshot(signerCertificate.PublicKey, snapshot.FormatVersion, payload, snapshot.Signature) != nil {
+		return pkiInvariant("signed security snapshot signature is invalid")
 	}
-	digest := sha256.Sum256(payload)
-	if !ecdsa.VerifyASN1(publicKey, digest[:], snapshot.Signature) {
-		return PKISecuritySnapshot{}, pkiInvariant("signed security snapshot signature is invalid")
-	}
-	return snapshot, nil
+	return nil
 }
 
 type canonicalPKISecurityVersion struct {
@@ -1961,6 +2042,10 @@ func validatePKILeafIssuer(certificate, authority *x509.Certificate, purpose str
 	if certificate == nil || authority == nil {
 		return errors.New("certificate or authority is missing")
 	}
+	if pkicrypto.KeyProfile(certificate.PublicKey) != pkicrypto.KeyProfile(authority.PublicKey) ||
+		!pkicrypto.MatchesSignatureAlgorithm(authority.PublicKey, certificate.SignatureAlgorithm) {
+		return errors.New("endpoint certificate and authority crypto profiles do not match")
+	}
 	if !bytes.Equal(certificate.RawIssuer, authority.RawSubject) {
 		return errors.New("issuer distinguished name does not match authority subject")
 	}
@@ -2190,12 +2275,8 @@ func validatePKICertificateCryptoProfile(certificate *x509.Certificate) error {
 	if certificate == nil || certificate.SerialNumber == nil || certificate.SerialNumber.Sign() <= 0 || certificate.SerialNumber.BitLen() < 128 {
 		return pkiInvariant("certificate serial must be a positive value of at least 128 bits")
 	}
-	publicKey, ok := certificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve == nil || publicKey.Curve.Params().Name != elliptic.P256().Params().Name {
-		return pkiInvariant("certificate public key must use ECDSA P-256")
-	}
-	if certificate.SignatureAlgorithm != x509.ECDSAWithSHA256 {
-		return pkiInvariant("certificate signature must use ECDSA with SHA-256")
+	if !pkicrypto.MatchesSignatureAlgorithm(certificate.PublicKey, certificate.SignatureAlgorithm) {
+		return pkiInvariant("certificate key and signature must use a supported internal PKI profile")
 	}
 	return nil
 }

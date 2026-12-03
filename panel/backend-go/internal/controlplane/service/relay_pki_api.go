@@ -37,6 +37,7 @@ type PKIAuthorityView struct {
 	ID                string     `json:"id"`
 	Generation        int64      `json:"generation"`
 	Status            string     `json:"status"`
+	KeyProfile        string     `json:"key_profile"`
 	CertificatePEM    string     `json:"certificate_pem"`
 	FingerprintSHA256 string     `json:"fingerprint_sha256"`
 	NotBefore         time.Time  `json:"not_before"`
@@ -97,6 +98,7 @@ type PKIActionRequest struct {
 	Passphrase        string `json:"passphrase,omitempty"`
 	Archive           []byte `json:"archive,omitempty"`
 	Force             bool   `json:"force,omitempty"`
+	KeyProfile        string `json:"key_profile,omitempty"`
 }
 
 type PKIConfirmationRequest struct {

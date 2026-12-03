@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -181,6 +182,18 @@ func (s *InternalPKIService) RegisterAgent(ctx context.Context, request Register
 	if err != nil {
 		return PKIRegistrationReply{}, err
 	}
+	certificate, err := parsePKIAuthorityCertificate(result.CertificatePEM)
+	if err != nil {
+		return PKIRegistrationReply{}, err
+	}
+	legacy, modern := snapshot.AgentProjections()
+	wireSnapshot := legacy
+	if pkicrypto.KeyProfile(certificate.PublicKey) == pkicrypto.MLDSA65 {
+		wireSnapshot = modern
+	}
+	if wireSnapshot == nil {
+		return PKIRegistrationReply{}, fmt.Errorf("%w: registration snapshot does not cover the issued certificate profile", ErrPKIEnrollmentAuthorityUnavailable)
+	}
 	return PKIRegistrationReply{
 		AgentID: result.AgentID, AgentToken: result.AgentControlToken,
 		TunnelCredential: storage.PKITunnelCredential{
@@ -189,7 +202,7 @@ func (s *InternalPKIService) RegisterAgent(ctx context.Context, request Register
 			AuthorityID: result.AuthorityID, CAGeneration: result.CAGeneration,
 			NotBefore: result.NotBefore, NotAfter: result.NotAfter,
 		},
-		SecuritySnapshot: snapshot,
+		SecuritySnapshot: *wireSnapshot,
 	}, nil
 }
 
@@ -429,6 +442,9 @@ func (s *InternalPKIService) recordSecurityAcknowledgement(ctx context.Context, 
 }
 
 func validatePKISecurityAcknowledgement(settings storage.PKISettingsRow, acknowledgement storage.PKISecurityAcknowledgement) error {
+	if acknowledgement.FormatVersion != pkicrypto.SnapshotLegacy && acknowledgement.FormatVersion != pkicrypto.SnapshotV2 {
+		return fmt.Errorf("%w: PKI security acknowledgement format is invalid", ErrInvalidArgument)
+	}
 	if strings.TrimSpace(acknowledgement.PKIDomainID) != settings.PKIDomainID || acknowledgement.PKIEpoch < 0 || acknowledgement.SecurityRevision < 0 {
 		return fmt.Errorf("%w: PKI security acknowledgement domain/version is invalid", ErrInvalidArgument)
 	}
@@ -503,6 +519,12 @@ func validatePKISecurityAcknowledgementForState(
 	snapshot, err := storage.ValidateCanonicalPKISecuritySnapshot(state)
 	if err != nil {
 		return err
+	}
+	if acknowledgement.FormatVersion == pkicrypto.SnapshotLegacy && snapshot.LegacyProjection != nil {
+		snapshot = *snapshot.LegacyProjection
+	}
+	if acknowledgement.FormatVersion != snapshot.FormatVersion {
+		return fmt.Errorf("%w: PKI security acknowledgement format does not match the signed snapshot", ErrInvalidArgument)
 	}
 	return validatePKISecurityAcknowledgementTrustBinding(settings, pkiSecurityTrustGenerations(snapshot), acknowledgement)
 }
@@ -674,8 +696,13 @@ func (s *InternalPKIService) Authorities(ctx context.Context) ([]PKIAuthorityVie
 	}
 	result := make([]PKIAuthorityView, 0, len(state.Authorities))
 	for _, row := range state.Authorities {
+		certificate, err := parsePKIAuthorityCertificate(row.CertificatePEM)
+		if err != nil {
+			return nil, err
+		}
 		result = append(result, PKIAuthorityView{
 			ID: row.ID, Generation: row.Generation, Status: row.Status, CertificatePEM: row.CertificatePEM,
+			KeyProfile:        pkicrypto.KeyProfile(certificate.PublicKey),
 			FingerprintSHA256: row.FingerprintSHA256, NotBefore: row.NotBefore, NotAfter: row.NotAfter, RetireDeadline: row.RetireDeadline,
 		})
 	}
@@ -1487,6 +1514,19 @@ func (s *InternalPKIService) RotateCA(ctx context.Context, request PKIActionRequ
 	if err := requirePKIAction(request, true, false); err != nil {
 		return PKIOperation{}, err
 	}
+	if request.KeyProfile != "" {
+		state, err := s.store.LoadPKICanonicalState(ctx)
+		if err != nil {
+			return PKIOperation{}, err
+		}
+		active, ok := activePKIAuthority(state.Authorities)
+		if !ok {
+			return PKIOperation{}, fmt.Errorf("%w: active CA is unavailable", ErrPKILifecycleInvalid)
+		}
+		if _, _, err := pkiRotationKeyProfile(active, request.KeyProfile); err != nil {
+			return PKIOperation{}, err
+		}
+	}
 	confirmation, err := preparePKIConfirmationConsumption("ca_rotate", "domain", request.ConfirmationNonce)
 	if err != nil {
 		return PKIOperation{}, err
@@ -1498,7 +1538,7 @@ func (s *InternalPKIService) RotateCA(ctx context.Context, request PKIActionRequ
 	if err != nil {
 		return PKIOperation{}, err
 	}
-	runtimeJSON, err := marshalPKIAuthorityQueuedPayload(request.Reason, "panel")
+	runtimeJSON, err := marshalPKIAuthorityQueuedPayload(request.Reason, "panel", request.KeyProfile)
 	if err != nil {
 		return PKIOperation{}, err
 	}
@@ -1516,6 +1556,9 @@ func (s *InternalPKIService) EmergencyRotateCA(ctx context.Context, request PKIA
 	if err := requirePKIAction(request, true, false); err != nil {
 		return PKIOperation{}, err
 	}
+	if request.KeyProfile != "" {
+		return PKIOperation{}, fmt.Errorf("%w: emergency rotation retains the active CA profile", ErrInvalidArgument)
+	}
 	confirmation, err := preparePKIConfirmationConsumption("emergency_ca_rotate", "domain", request.ConfirmationNonce)
 	if err != nil {
 		return PKIOperation{}, err
@@ -1527,7 +1570,7 @@ func (s *InternalPKIService) EmergencyRotateCA(ctx context.Context, request PKIA
 	if err != nil {
 		return PKIOperation{}, err
 	}
-	runtimeJSON, err := marshalPKIAuthorityQueuedPayload(request.Reason, "panel")
+	runtimeJSON, err := marshalPKIAuthorityQueuedPayload(request.Reason, "panel", "")
 	if err != nil {
 		return PKIOperation{}, err
 	}

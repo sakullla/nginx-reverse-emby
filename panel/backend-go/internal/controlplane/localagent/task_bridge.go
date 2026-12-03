@@ -52,7 +52,7 @@ type runtimeChannelTaskRunner interface {
 
 type runtimePKITaskRunner interface {
 	ReconcileTunnelPKI(context.Context) error
-	ForceRotateTunnelPKI(context.Context, string) error
+	ForceRotateTunnelPKI(context.Context, string, int64) error
 }
 
 type LocalTaskSession struct {
@@ -294,7 +294,11 @@ func (s *LocalTaskSession) forceRotatePKI(ctx context.Context, envelope service.
 	if identityID == "" {
 		return nil, errors.New("identity_id is required")
 	}
-	if err := s.pki.ForceRotateTunnelPKI(ctx, identityID); err != nil {
+	generation, err := service.PKITaskTargetGeneration(envelope.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.pki.ForceRotateTunnelPKI(ctx, identityID, generation); err != nil {
 		return nil, err
 	}
 	return map[string]any{"identity_id": identityID}, nil

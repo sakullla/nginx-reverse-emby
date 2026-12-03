@@ -39,8 +39,10 @@ type PKISecurityTrustRootDescriptor struct {
 
 type PKISignedSecuritySnapshot struct {
 	PKIUnsignedSecuritySnapshot
+	FormatVersion    int
 	SignerGeneration int64
 	Signature        []byte
+	LegacyProjection *PKISignedSecuritySnapshot
 }
 
 type PKIRevocationRequest struct {
@@ -334,15 +336,20 @@ func signedPKISecuritySnapshotFromStorage(snapshot storage.PKISecuritySnapshot) 
 			FingerprintSHA256: root.FingerprintSHA256, NotBefore: root.NotBefore, NotAfter: root.NotAfter,
 		})
 	}
-	return PKISignedSecuritySnapshot{
+	signed := PKISignedSecuritySnapshot{
 		PKIUnsignedSecuritySnapshot: PKIUnsignedSecuritySnapshot{
 			PKIDomainID: snapshot.PKIDomainID,
 			Version:     PKISecuritySnapshotVersion{Version: PKISecurityVersion{PKIEpoch: snapshot.PKIEpoch, SecurityRevision: snapshot.SecurityRevision}, Full: snapshot.Full},
 			IssuedAt:    snapshot.IssuedAt, TrustGenerations: trustGenerations, TrustRoots: trustRoots,
 			RevokedIdentityIDs: slices.Clone(snapshot.RevokedIdentityIDs), RevokedSerials: slices.Clone(snapshot.RevokedSerials),
 		},
-		SignerGeneration: snapshot.SignerGeneration, Signature: slices.Clone(snapshot.Signature),
+		FormatVersion: snapshot.FormatVersion, SignerGeneration: snapshot.SignerGeneration, Signature: slices.Clone(snapshot.Signature),
 	}
+	if snapshot.LegacyProjection != nil {
+		legacy := signedPKISecuritySnapshotFromStorage(*snapshot.LegacyProjection)
+		signed.LegacyProjection = &legacy
+	}
+	return signed
 }
 
 func validatePKIRevocationFacts(identityID string, facts PKIRevocationFacts) error {

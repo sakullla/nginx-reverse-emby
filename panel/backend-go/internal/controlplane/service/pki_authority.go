@@ -57,11 +57,12 @@ type PKICARotationJob struct {
 }
 
 type PKICARotationInput struct {
-	Now               time.Time
-	HeartbeatInterval time.Duration
-	Prepared          bool
-	Retired           bool
-	Participants      []PKICARotationParticipant
+	Now                    time.Time
+	HeartbeatInterval      time.Duration
+	Prepared               bool
+	Retired                bool
+	Participants           []PKICARotationParticipant
+	RequireAllParticipants bool
 }
 
 type PKICARotationAction struct {
@@ -80,8 +81,8 @@ type PKICARotationAction struct {
 	Alerts                   []PKIAlertFact
 }
 
-// AdvancePKICARotation is a monotonic, restart-safe reducer. Offline agents do
-// not block; agents continuously online within two heartbeat intervals do.
+// AdvancePKICARotation is a monotonic, restart-safe reducer. A crypto profile
+// migration also waits for offline identities to accept the new trust view.
 func AdvancePKICARotation(job PKICARotationJob, input PKICARotationInput) (PKICARotationJob, PKICARotationAction, error) {
 	if strings.TrimSpace(job.ID) == "" || input.Now.IsZero() || input.HeartbeatInterval <= 0 ||
 		job.CurrentGeneration <= 0 || strings.TrimSpace(job.CurrentKeyFingerprint) == "" ||
@@ -300,7 +301,7 @@ func missingOnlinePKIAcks(input PKICARotationInput, acknowledged func(PKICARotat
 		}
 		online := participant.CanReceiveRevision && !participant.LastHeartbeatAt.IsZero() &&
 			!participant.LastHeartbeatAt.After(input.Now) && input.Now.Sub(participant.LastHeartbeatAt) <= 2*input.HeartbeatInterval
-		if online && !acknowledged(participant) {
+		if (online || input.RequireAllParticipants) && !acknowledged(participant) {
 			missing = append(missing, participant.IdentityID)
 		}
 	}

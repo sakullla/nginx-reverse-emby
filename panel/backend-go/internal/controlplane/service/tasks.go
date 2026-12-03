@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 const (
@@ -401,11 +403,19 @@ func (s *TaskService) closeLegacyTaskSession(agentID string, state *taskSessionC
 // PublishPKISecuritySnapshot pushes a committed security revision through the
 // existing authenticated task streams. Offline agents are intentionally not an
 // error; their next heartbeat receives the same canonical snapshot.
-func (s *TaskService) PublishPKISecuritySnapshot(ctx context.Context, snapshot any, excludedAgentID string) error {
+func (s *TaskService) PublishPKISecuritySnapshot(ctx context.Context, snapshot storage.PKISecuritySnapshot, excludedAgentID string) error {
 	return s.PublishPKISecuritySnapshotExcluding(ctx, snapshot, []string{excludedAgentID})
 }
 
-func (s *TaskService) PublishPKISecuritySnapshotExcluding(ctx context.Context, snapshot any, excludedAgentIDs []string) error {
+func (s *TaskService) PublishPKISecuritySnapshotExcluding(ctx context.Context, snapshot storage.PKISecuritySnapshot, excludedAgentIDs []string) error {
+	payload := make(map[string]any, 2)
+	legacy, modern := snapshot.AgentProjections()
+	if legacy != nil {
+		payload["pki_security"] = legacy
+	}
+	if modern != nil {
+		payload["pki_security_v2"] = modern
+	}
 	excluded := make(map[string]struct{}, len(excludedAgentIDs))
 	for _, agentID := range excludedAgentIDs {
 		if agentID = strings.TrimSpace(agentID); agentID != "" {
@@ -429,7 +439,7 @@ func (s *TaskService) PublishPKISecuritySnapshotExcluding(ctx context.Context, s
 			defer cancel()
 			record, err := s.CreateAndDispatchContext(agentCtx, TaskCreateRequest{
 				AgentID: agentID, Type: TaskTypePKISecurityUpdate,
-				Payload: map[string]any{"pki_security": snapshot}, TTL: PKIOnlineRevocationConvergence,
+				Payload: payload, TTL: PKIOnlineRevocationConvergence,
 			})
 			if err == nil {
 				err = s.waitForTaskTerminal(agentCtx, record.ID)

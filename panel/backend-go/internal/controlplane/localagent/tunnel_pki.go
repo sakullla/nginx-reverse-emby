@@ -99,20 +99,20 @@ func (r *Runtime) runTunnelPKIReconciler(ctx context.Context) {
 // consumes the constrained registration trust-reset path after an emergency
 // CA replacement. PKI degradation does not stop the ordinary embedded runtime.
 func (r *Runtime) ReconcileTunnelPKI(ctx context.Context) error {
-	return r.reconcileTunnelPKI(ctx, "")
+	return r.reconcileTunnelPKI(ctx, "", 0)
 }
 
 // ForceRotateTunnelPKI performs the same durable reconciliation while forcing
 // exactly one canonical identity to create a fresh key and certificate.
-func (r *Runtime) ForceRotateTunnelPKI(ctx context.Context, identityID string) error {
+func (r *Runtime) ForceRotateTunnelPKI(ctx context.Context, identityID string, targetGeneration int64) error {
 	identityID = strings.TrimSpace(identityID)
 	if identityID == "" {
 		return errors.New("forced embedded PKI identity is required")
 	}
-	return r.reconcileTunnelPKI(ctx, identityID)
+	return r.reconcileTunnelPKI(ctx, identityID, targetGeneration)
 }
 
-func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID string) error {
+func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID string, targetGeneration int64) error {
 	if r == nil {
 		return errors.New("embedded runtime is required")
 	}
@@ -156,6 +156,7 @@ func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID strin
 		return errors.New("canonical embedded PKI snapshot has no domain")
 	}
 	embeddedSnapshot := toEmbeddedPKISnapshot(snapshot)
+	var targetAgentGeneration int64
 	registrationTrustReset := false
 	if _, err := credentials.ApplySecuritySnapshot(embeddedSnapshot); err != nil {
 		switch {
@@ -176,9 +177,10 @@ func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID strin
 			strings.TrimSpace(active.Manifest.Credential.IdentityID) == forcedIdentityID
 		if forceAgent {
 			forcedIdentityID = ""
+			targetAgentGeneration = targetGeneration
 		}
 		if activeErr == nil && !forceAgent && !localTunnelCredentialNeedsEnrollment(active, embeddedSnapshot, r.agentID, r.currentTime()) {
-			return r.reconcileTunnelPKIListeners(ctx, pki, credentials, snapshot, embeddedSnapshot, forcedIdentityID)
+			return r.reconcileTunnelPKIListeners(ctx, pki, credentials, snapshot, embeddedSnapshot, forcedIdentityID, targetGeneration)
 		}
 		if activeErr != nil && !errors.Is(activeErr, goagentembedded.ErrPKIActiveCredential) &&
 			!errors.Is(activeErr, goagentembedded.ErrPKICredentialInvalid) {
@@ -186,12 +188,17 @@ func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID strin
 		}
 	}
 
+	profile, err := goagentembedded.PKIEnrollmentKeyProfile(embeddedSnapshot, targetAgentGeneration)
+	if err != nil {
+		return fmt.Errorf("select embedded tunnel enrollment profile: %w", err)
+	}
 	pending, err := credentials.PrepareEnrollment(ctx, goagentembedded.PKIEnrollmentSpec{
 		StorageIdentity: localTunnelPKIStorageIdentity,
 		DomainID:        snapshot.PKIDomainID,
 		AgentID:         r.agentID,
 		Kind:            storage.PKIIdentityKindAgent,
 		Purpose:         storage.PKICertificatePurposeClient,
+		KeyProfile:      profile,
 	})
 	if err != nil {
 		return fmt.Errorf("prepare embedded tunnel enrollment: %w", err)
@@ -251,7 +258,7 @@ func (r *Runtime) reconcileTunnelPKI(ctx context.Context, forcedIdentityID strin
 	if strings.TrimSpace(reply.TunnelCredential.IdentityID) == forcedIdentityID {
 		forcedIdentityID = ""
 	}
-	return r.reconcileTunnelPKIListeners(ctx, pki, credentials, reply.SecuritySnapshot, replySnapshot, forcedIdentityID)
+	return r.reconcileTunnelPKIListeners(ctx, pki, credentials, reply.SecuritySnapshot, replySnapshot, forcedIdentityID, targetGeneration)
 }
 
 func (r *Runtime) reconcileTunnelPKIListeners(
@@ -261,6 +268,7 @@ func (r *Runtime) reconcileTunnelPKIListeners(
 	security storage.PKISecuritySnapshot,
 	embeddedSecurity goagentembedded.PKISecuritySnapshot,
 	forcedIdentityID string,
+	targetGeneration int64,
 ) error {
 	if r == nil || r.source == nil || r.source.store == nil {
 		if forcedIdentityID != "" {
@@ -319,6 +327,14 @@ func (r *Runtime) reconcileTunnelPKIListeners(
 			!errors.Is(activeErr, goagentembedded.ErrPKICredentialInvalid) {
 			return fmt.Errorf("load relay listener %d tunnel credential: %w", listener.ID, activeErr)
 		}
+		var targetListenerGeneration int64
+		if forceListener {
+			targetListenerGeneration = targetGeneration
+		}
+		profile, err := goagentembedded.PKIEnrollmentKeyProfile(embeddedSecurity, targetListenerGeneration)
+		if err != nil {
+			return fmt.Errorf("select relay listener %d enrollment profile: %w", listener.ID, err)
+		}
 		pending, err := credentials.PrepareEnrollment(ctx, goagentembedded.PKIEnrollmentSpec{
 			StorageIdentity: storageIdentity,
 			DomainID:        security.PKIDomainID,
@@ -326,6 +342,7 @@ func (r *Runtime) reconcileTunnelPKIListeners(
 			Kind:            storage.PKIIdentityKindListener,
 			ListenerID:      strconv.Itoa(listener.ID),
 			Purpose:         storage.PKICertificatePurposeServer,
+			KeyProfile:      profile,
 			DNSNames:        dnsNames,
 			IPAddresses:     ipAddresses,
 		})
@@ -546,7 +563,8 @@ func localTunnelEnrollmentRejectionCode(err error) string {
 
 func toStoragePKIAcknowledgement(value goagentembedded.PKISecurityAcknowledgement) storage.PKISecurityAcknowledgement {
 	acknowledgement := storage.PKISecurityAcknowledgement{
-		PKIDomainID: value.PKIDomainID, PKIEpoch: value.PKIEpoch,
+		FormatVersion: value.FormatVersion,
+		PKIDomainID:   value.PKIDomainID, PKIEpoch: value.PKIEpoch,
 		SecurityRevision: value.SecurityRevision, Full: value.Full,
 		CertificateID:    value.CertificateID,
 		TrustGenerations: slices.Clone(value.TrustGenerations),
@@ -570,7 +588,8 @@ func toEmbeddedPKISnapshot(value storage.PKISecuritySnapshot) goagentembedded.PK
 		})
 	}
 	return goagentembedded.PKISecuritySnapshot{
-		PKIDomainID: value.PKIDomainID, PKIEpoch: value.PKIEpoch,
+		FormatVersion: value.FormatVersion,
+		PKIDomainID:   value.PKIDomainID, PKIEpoch: value.PKIEpoch,
 		SecurityRevision: value.SecurityRevision, Full: value.Full, IssuedAt: value.IssuedAt,
 		TrustRoots:         roots,
 		RevokedIdentityIDs: slices.Clone(value.RevokedIdentityIDs),

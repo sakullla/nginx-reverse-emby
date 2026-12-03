@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -116,15 +117,18 @@ type pkiAuthorityRuntimePayload struct {
 	Rotation   PKICARotationJob `json:"rotation"`
 	Reason     string           `json:"reason"`
 	OperatorID string           `json:"operator_id"`
+	KeyProfile string           `json:"key_profile,omitempty"`
+	Migration  bool             `json:"profile_migration,omitempty"`
 }
 
 type pkiAuthorityQueuedPayload struct {
 	Reason     string `json:"reason"`
 	OperatorID string `json:"operator_id"`
+	KeyProfile string `json:"key_profile,omitempty"`
 }
 
-func marshalPKIAuthorityQueuedPayload(reason, operatorID string) (string, error) {
-	payload := pkiAuthorityQueuedPayload{Reason: strings.TrimSpace(reason), OperatorID: strings.TrimSpace(operatorID)}
+func marshalPKIAuthorityQueuedPayload(reason, operatorID, profile string) (string, error) {
+	payload := pkiAuthorityQueuedPayload{Reason: strings.TrimSpace(reason), OperatorID: strings.TrimSpace(operatorID), KeyProfile: profile}
 	if payload.Reason == "" || payload.OperatorID == "" {
 		return "", fmt.Errorf("%w: queued CA operation context is incomplete", ErrPKILifecycleInvalid)
 	}
@@ -234,8 +238,10 @@ func (r *PKIAuthorityRuntime) initializeNormal(ctx context.Context, operationID,
 	if row.Phase != "queued" || row.State != storage.PKILifecycleJobStatePending {
 		return nil
 	}
+	var requestedProfile string
 	if queued, queuedErr := decodePKIAuthorityQueuedPayload(row); queuedErr == nil {
 		reason = queued.Reason
+		requestedProfile = queued.KeyProfile
 	}
 	active, found := activePKIAuthority(state.Authorities)
 	if !found {
@@ -245,12 +251,16 @@ func (r *PKIAuthorityRuntime) initializeNormal(ctx context.Context, operationID,
 	if err != nil {
 		return err
 	}
+	profile, migration, err := pkiRotationKeyProfile(active, requestedProfile)
+	if err != nil {
+		return err
+	}
 	payload := pkiAuthorityRuntimePayload{
 		Rotation: PKICARotationJob{
 			ID: row.ID, CurrentGeneration: active.Generation,
 			CurrentKeyFingerprint: keyFingerprint, CurrentCertFingerprint: active.FingerprintSHA256,
 		},
-		Reason: reason, OperatorID: "panel",
+		Reason: reason, OperatorID: "panel", KeyProfile: profile, Migration: migration,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -311,7 +321,7 @@ func (r *PKIAuthorityRuntime) reconcileNormal(ctx context.Context, operationID s
 			return r.cancelSupersededNormalRotation(ctx, state, row, payload, active.Generation)
 		}
 		if payload.Rotation.NewGeneration == 0 {
-			material, generateErr := r.generator.GeneratePKIAuthority(ctx, nextPKIAuthorityGeneration(state.Authorities), payload.Reason)
+			material, generateErr := generatePKIAuthorityWithProfile(ctx, r.generator, nextPKIAuthorityGeneration(state.Authorities), payload.Reason, payload.KeyProfile)
 			if generateErr != nil {
 				return r.retryNormal(ctx, row, payload, generateErr)
 			}
@@ -337,7 +347,7 @@ func (r *PKIAuthorityRuntime) reconcileNormal(ctx context.Context, operationID s
 		nextJob, action, err := AdvancePKICARotation(payload.Rotation, PKICARotationInput{
 			Now: r.clock().UTC(), HeartbeatInterval: r.heartbeatInterval,
 			Prepared: newAuthority.Status == "staged" || newAuthority.Status == "prepared" || newAuthority.Status == "active",
-			Retired:  retired, Participants: participants,
+			Retired:  retired, Participants: participants, RequireAllParticipants: payload.Migration,
 		})
 		if err != nil {
 			return r.failNormal(ctx, row, err)
@@ -726,7 +736,7 @@ func (r *PKIAuthorityRuntime) signProjectedSnapshot(
 		IssuedAt:         r.clock().UTC(),
 		TrustGenerations: trustGenerations, TrustRoots: trustRoots,
 		RevokedIdentityIDs: revokedIdentities, RevokedSerials: revokedSerials,
-	}, signer)
+	}, authorities, signer)
 }
 
 func (r *PKIAuthorityRuntime) rotationParticipants(
@@ -1049,6 +1059,20 @@ func taskPayloadString(value any) string {
 	return valueString
 }
 
+// PKITaskTargetGeneration returns zero for ordinary endpoint rotation tasks
+// and requires a positive generation for an explicit CA transition task.
+func PKITaskTargetGeneration(payload map[string]any) (int64, error) {
+	value, present := payload["ca_generation"]
+	if !present {
+		return 0, nil
+	}
+	generation, valid := taskPayloadInt64(value)
+	if !valid || generation <= 0 {
+		return 0, errors.New("ca_generation must be a positive integer")
+	}
+	return generation, nil
+}
+
 func taskPayloadInt64(value any) (int64, bool) {
 	switch typed := value.(type) {
 	case int:
@@ -1366,6 +1390,51 @@ func nextPKIAuthorityGeneration(authorities []storage.PKIAuthorityRow) int64 {
 		return 0
 	}
 	return highest + 1
+}
+
+func pkiRotationKeyProfile(authority storage.PKIAuthorityRow, requested string) (profile string, migration bool, err error) {
+	certificate, err := parsePKIAuthorityCertificate(authority.CertificatePEM)
+	if err != nil {
+		return "", false, err
+	}
+	active := pkicrypto.KeyProfile(certificate.PublicKey)
+	if active == "" {
+		return "", false, fmt.Errorf("%w: active CA uses an unsupported key profile", ErrPKILifecycleInvalid)
+	}
+	if requested == "" || requested == active {
+		return active, false, nil
+	}
+	if active == pkicrypto.P256 && requested == pkicrypto.MLDSA65 {
+		return requested, true, nil
+	}
+	return "", false, fmt.Errorf("%w: unsupported CA profile transition from %s to %s", ErrInvalidArgument, active, requested)
+}
+
+func generatePKIAuthorityWithProfile(ctx context.Context, generator PKIAuthorityGenerator, generation int64, reason, profile string) (PKIAuthorityMaterial, error) {
+	if profile == "" {
+		profile = pkicrypto.P256
+	}
+	var material PKIAuthorityMaterial
+	var err error
+	if profile == pkicrypto.P256 {
+		material, err = generator.GeneratePKIAuthority(ctx, generation, reason)
+	} else {
+		generatorWithProfile, ok := generator.(interface {
+			GeneratePKIAuthorityWithProfile(context.Context, int64, string, string) (PKIAuthorityMaterial, error)
+		})
+		if !ok {
+			return PKIAuthorityMaterial{}, fmt.Errorf("%w: requested CA key profile is unavailable", ErrPKILifecycleInvalid)
+		}
+		material, err = generatorWithProfile.GeneratePKIAuthorityWithProfile(ctx, generation, reason, profile)
+	}
+	if err != nil {
+		return PKIAuthorityMaterial{}, err
+	}
+	certificate, err := parsePKIAuthorityCertificate(material.CertificatePEM)
+	if err != nil || pkicrypto.KeyProfile(certificate.PublicKey) != profile {
+		return PKIAuthorityMaterial{}, fmt.Errorf("%w: generated authority did not use the requested key profile", ErrPKILifecycleInvalid)
+	}
+	return material, nil
 }
 
 func setProjectedAuthorityStatus(authorities []storage.PKIAuthorityRow, authorityID, status string, retireDeadline *time.Time) {

@@ -73,7 +73,15 @@ func (r *PKIAuthorityRuntime) StartEmergency(ctx context.Context, operationID, r
 		return ErrPKIOperationNotFound
 	}
 	r.publishCanonicalSnapshotBestEffort(ctx)
-	material, err := r.generator.GeneratePKIAuthority(ctx, payload.ReplacementGeneration, reason)
+	previousAuthority, found := authorityByGeneration(state.Authorities, payload.PreviousGeneration)
+	if !found {
+		return r.failEmergency(ctx, row, payload, fmt.Errorf("%w: previous CA is unavailable", ErrPKILifecycleInvalid))
+	}
+	profile, _, err := pkiRotationKeyProfile(previousAuthority, "")
+	if err != nil {
+		return r.failEmergency(ctx, row, payload, err)
+	}
+	material, err := generatePKIAuthorityWithProfile(ctx, r.generator, payload.ReplacementGeneration, reason, profile)
 	if err != nil {
 		return r.failEmergency(ctx, row, payload, err)
 	}

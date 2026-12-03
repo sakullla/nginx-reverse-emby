@@ -2,10 +2,8 @@ package service
 
 import (
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -281,7 +280,7 @@ type PKIVaultSecuritySnapshotSigner struct {
 // and emergency replacement, where the future active signer cannot yet be
 // selected by reading the pre-commit canonical state.
 type PKIProjectedSecuritySnapshotSigner interface {
-	SignPKIProjectedSecuritySnapshot(context.Context, PKIUnsignedSecuritySnapshot, storage.PKIAuthorityRow) (PKISignedSecuritySnapshot, error)
+	SignPKIProjectedSecuritySnapshot(context.Context, PKIUnsignedSecuritySnapshot, []storage.PKIAuthorityRow, storage.PKIAuthorityRow) (PKISignedSecuritySnapshot, error)
 }
 
 func NewPKIVaultSecuritySnapshotSigner(options PKIVaultSecuritySnapshotSignerOptions) (*PKIVaultSecuritySnapshotSigner, error) {
@@ -314,27 +313,13 @@ func (s *PKIVaultSecuritySnapshotSigner) SignPKISecuritySnapshot(ctx context.Con
 		return PKISignedSecuritySnapshot{}, err
 	}
 	unsigned.TrustRoots = trustRoots
-	privateSigner, err := s.signer.LoadSigner(ctx, *authority)
-	if err != nil {
-		return PKISignedSecuritySnapshot{}, err
-	}
-	payload, err := marshalPKIUnsignedSecuritySnapshot(unsigned)
-	if err != nil {
-		return PKISignedSecuritySnapshot{}, err
-	}
-	digest := sha256.Sum256(payload)
-	signature, err := privateSigner.Sign(s.random, digest[:], crypto.SHA256)
-	if err != nil {
-		return PKISignedSecuritySnapshot{}, err
-	}
-	return PKISignedSecuritySnapshot{
-		PKIUnsignedSecuritySnapshot: unsigned, SignerGeneration: authority.Generation, Signature: signature,
-	}, nil
+	return s.SignPKIProjectedSecuritySnapshot(ctx, unsigned, state.Authorities, *authority)
 }
 
 func (s *PKIVaultSecuritySnapshotSigner) SignPKIProjectedSecuritySnapshot(
 	ctx context.Context,
 	unsigned PKIUnsignedSecuritySnapshot,
+	authorities []storage.PKIAuthorityRow,
 	authority storage.PKIAuthorityRow,
 ) (PKISignedSecuritySnapshot, error) {
 	if strings.TrimSpace(unsigned.PKIDomainID) == "" || authority.PKIDomainID != unsigned.PKIDomainID ||
@@ -343,11 +328,48 @@ func (s *PKIVaultSecuritySnapshotSigner) SignPKIProjectedSecuritySnapshot(
 		!validPKISecurityTrustRootDescriptors(unsigned.TrustGenerations, unsigned.TrustRoots) {
 		return PKISignedSecuritySnapshot{}, fmt.Errorf("%w: projected security snapshot is invalid", ErrPKILifecycleInvalid)
 	}
+	trusted := make([]storage.PKIAuthorityRow, 0, len(unsigned.TrustGenerations))
+	for _, row := range authorities {
+		if slices.Contains(unsigned.TrustGenerations, row.Generation) {
+			trusted = append(trusted, row)
+		}
+	}
+	sort.Slice(trusted, func(i, j int) bool { return trusted[i].Generation < trusted[j].Generation })
+	if len(trusted) != len(unsigned.TrustGenerations) {
+		return PKISignedSecuritySnapshot{}, fmt.Errorf("%w: projected trust authorities are incomplete", ErrPKILifecycleInvalid)
+	}
+	version, legacyAuthorities, err := storage.PKISnapshotTrustViews(trusted, unsigned.IssuedAt)
+	if err != nil {
+		return PKISignedSecuritySnapshot{}, err
+	}
+	signed, err := s.signSnapshotProjection(ctx, unsigned, authority, version)
+	if err != nil || len(legacyAuthorities) == 0 {
+		return signed, err
+	}
+	legacy := unsigned
+	legacy.TrustGenerations, legacy.TrustRoots = projectedPKITrustRoots(legacyAuthorities)
+	legacySigner, ok := activePKIAuthority(legacyAuthorities)
+	if !ok {
+		return PKISignedSecuritySnapshot{}, fmt.Errorf("%w: projected legacy signer is missing", ErrPKILifecycleInvalid)
+	}
+	projection, err := s.signSnapshotProjection(ctx, legacy, legacySigner, pkicrypto.SnapshotLegacy)
+	if err != nil {
+		return PKISignedSecuritySnapshot{}, err
+	}
+	signed.LegacyProjection = &projection
+	return signed, nil
+}
+
+func (s *PKIVaultSecuritySnapshotSigner) signSnapshotProjection(
+	ctx context.Context,
+	unsigned PKIUnsignedSecuritySnapshot,
+	authority storage.PKIAuthorityRow,
+	version int,
+) (PKISignedSecuritySnapshot, error) {
 	signerTrusted := false
 	for _, root := range unsigned.TrustRoots {
 		if root.Generation == authority.Generation && root.AuthorityID == authority.ID && root.Status == "active" &&
-			strings.EqualFold(root.FingerprintSHA256, authority.FingerprintSHA256) && root.NotBefore.Equal(authority.NotBefore) &&
-			root.NotAfter.Equal(authority.NotAfter) {
+			strings.EqualFold(root.FingerprintSHA256, authority.FingerprintSHA256) && root.NotBefore.Equal(authority.NotBefore) && root.NotAfter.Equal(authority.NotAfter) {
 			signerTrusted = true
 		}
 	}
@@ -366,25 +388,20 @@ func (s *PKIVaultSecuritySnapshotSigner) SignPKIProjectedSecuritySnapshot(
 	if err != nil {
 		return PKISignedSecuritySnapshot{}, err
 	}
-	publicDER, err := x509.MarshalPKIXPublicKey(privateSigner.Public())
-	if err != nil {
+	if err := validatePKIAuthoritySigner(privateSigner, certificate); err != nil {
 		return PKISignedSecuritySnapshot{}, err
-	}
-	certificatePublicDER, err := x509.MarshalPKIXPublicKey(certificate.PublicKey)
-	if err != nil || !slices.Equal(publicDER, certificatePublicDER) {
-		return PKISignedSecuritySnapshot{}, fmt.Errorf("%w: projected signer key does not match its certificate", ErrPKILifecycleInvalid)
 	}
 	payload, err := marshalPKIUnsignedSecuritySnapshot(unsigned)
 	if err != nil {
 		return PKISignedSecuritySnapshot{}, err
 	}
-	digest := sha256.Sum256(payload)
-	signature, err := privateSigner.Sign(s.random, digest[:], crypto.SHA256)
+	signature, err := pkicrypto.SignSnapshot(s.random, privateSigner, version, payload)
 	if err != nil {
 		return PKISignedSecuritySnapshot{}, err
 	}
 	return PKISignedSecuritySnapshot{
 		PKIUnsignedSecuritySnapshot: unsigned,
+		FormatVersion:               version,
 		SignerGeneration:            authority.Generation,
 		Signature:                   signature,
 	}, nil
@@ -403,7 +420,8 @@ func marshalPKIUnsignedSecuritySnapshot(snapshot PKIUnsignedSecuritySnapshot) ([
 		PKIDomainID: snapshot.PKIDomainID, Version: snapshot.Version, IssuedAt: snapshot.IssuedAt.UTC(),
 		TrustGenerations:   slices.Clone(snapshot.TrustGenerations),
 		TrustRoots:         slices.Clone(snapshot.TrustRoots),
-		RevokedIdentityIDs: slices.Clone(snapshot.RevokedIdentityIDs), RevokedSerials: slices.Clone(snapshot.RevokedSerials),
+		RevokedIdentityIDs: append([]string{}, snapshot.RevokedIdentityIDs...),
+		RevokedSerials:     append([]string{}, snapshot.RevokedSerials...),
 	}
 	slices.Sort(canonical.TrustGenerations)
 	sort.Slice(canonical.TrustRoots, func(i, j int) bool { return canonical.TrustRoots[i].Generation < canonical.TrustRoots[j].Generation })
@@ -511,6 +529,30 @@ func storagePKISecuritySnapshot(state storage.PKICanonicalState, signed PKISigne
 	if state.Settings == nil || state.Settings.PKIDomainID != signed.PKIDomainID {
 		return storage.PKISecuritySnapshot{}, fmt.Errorf("%w: snapshot PKI domain is not canonical", ErrPKILifecycleInvalid)
 	}
+	snapshot, err := storagePKISnapshotProjection(state.Authorities, signed)
+	if err != nil || signed.LegacyProjection == nil {
+		return snapshot, err
+	}
+	trusted := make([]storage.PKIAuthorityRow, 0, len(signed.TrustGenerations))
+	for _, authority := range state.Authorities {
+		if slices.Contains(signed.TrustGenerations, authority.Generation) {
+			trusted = append(trusted, authority)
+		}
+	}
+	sort.Slice(trusted, func(i, j int) bool { return trusted[i].Generation < trusted[j].Generation })
+	_, legacyAuthorities, err := storage.PKISnapshotTrustViews(trusted, signed.IssuedAt)
+	if err != nil {
+		return storage.PKISecuritySnapshot{}, err
+	}
+	legacy, err := storagePKISnapshotProjection(legacyAuthorities, *signed.LegacyProjection)
+	if err != nil {
+		return storage.PKISecuritySnapshot{}, err
+	}
+	snapshot.LegacyProjection = &legacy
+	return snapshot, nil
+}
+
+func storagePKISnapshotProjection(authorities []storage.PKIAuthorityRow, signed PKISignedSecuritySnapshot) (storage.PKISecuritySnapshot, error) {
 	if !validPKISecurityTrustRootDescriptors(signed.TrustGenerations, signed.TrustRoots) {
 		return storage.PKISecuritySnapshot{}, fmt.Errorf("%w: signed trust-root descriptors are invalid", ErrPKILifecycleInvalid)
 	}
@@ -519,7 +561,7 @@ func storagePKISecuritySnapshot(state storage.PKICanonicalState, signed PKISigne
 		wanted[descriptor.Generation] = descriptor
 	}
 	roots := make([]storage.PKITrustRoot, 0, len(wanted))
-	for _, authority := range state.Authorities {
+	for _, authority := range authorities {
 		descriptor, ok := wanted[authority.Generation]
 		if !ok {
 			continue
@@ -548,10 +590,12 @@ func storagePKISecuritySnapshot(state storage.PKICanonicalState, signed PKISigne
 		return storage.PKISecuritySnapshot{}, fmt.Errorf("%w: signed trust generation is missing", ErrPKILifecycleInvalid)
 	}
 	return storage.PKISecuritySnapshot{
-		PKIDomainID: signed.PKIDomainID, PKIEpoch: signed.Version.Version.PKIEpoch,
+		FormatVersion: signed.FormatVersion,
+		PKIDomainID:   signed.PKIDomainID, PKIEpoch: signed.Version.Version.PKIEpoch,
 		SecurityRevision: signed.Version.Version.SecurityRevision, Full: signed.Version.Full,
 		IssuedAt: signed.IssuedAt, TrustRoots: roots,
-		RevokedIdentityIDs: slices.Clone(signed.RevokedIdentityIDs), RevokedSerials: slices.Clone(signed.RevokedSerials),
-		SignerGeneration: signed.SignerGeneration, Signature: slices.Clone(signed.Signature),
+		RevokedIdentityIDs: append([]string{}, signed.RevokedIdentityIDs...),
+		RevokedSerials:     append([]string{}, signed.RevokedSerials...),
+		SignerGeneration:   signed.SignerGeneration, Signature: slices.Clone(signed.Signature),
 	}, nil
 }

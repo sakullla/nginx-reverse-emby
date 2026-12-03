@@ -2,9 +2,8 @@ package pki
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 // ActivateCredential validates and publishes a complete immutable credential
@@ -612,6 +612,12 @@ func (s *Store) persistSecurityAcknowledgementLocked(storageIdentity string) (mo
 			acknowledgement.PKIEpoch, acknowledgement.SecurityRevision,
 			existing.PKIEpoch, existing.SecurityRevision,
 		)
+		if acknowledgement.FormatVersion < existing.FormatVersion {
+			return model.PKISecurityAcknowledgement{}, fmt.Errorf("%w: active format is below the durable acknowledgement", ErrSecurityDowngrade)
+		}
+		if versionOrder == 0 {
+			versionOrder = cmp.Compare(acknowledgement.FormatVersion, existing.FormatVersion)
+		}
 		if versionOrder < 0 {
 			return model.PKISecurityAcknowledgement{}, fmt.Errorf("%w: active security state is below the durable acknowledgement", ErrSecurityDowngrade)
 		}
@@ -735,7 +741,7 @@ func validateCredential(privatePEM []byte, credential model.PKITunnelCredential,
 	if slices.Contains(security.RevokedIdentityIDs, credential.IdentityID) {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidRevokedIdentity, "identity is revoked")
 	}
-	privateKey, err := parseECPrivateKeyPEM(privatePEM)
+	privateKey, err := parsePrivateKeyPEM(privatePEM)
 	if err != nil {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidProfile, "private key is invalid: %v", err)
 	}
@@ -755,8 +761,7 @@ func validateCredential(privatePEM []byte, credential model.PKITunnelCredential,
 	if !leaf.NotBefore.Equal(credential.NotBefore) || !leaf.NotAfter.Equal(credential.NotAfter) {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidProfile, "endpoint certificate lifetime metadata is inconsistent")
 	}
-	publicKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() || leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 ||
+	if !pkicrypto.MatchesSignatureAlgorithm(leaf.PublicKey, leaf.SignatureAlgorithm) ||
 		leaf.SerialNumber == nil || leaf.SerialNumber.Sign() <= 0 || leaf.SerialNumber.BitLen() < 128 || leaf.SerialNumber.BitLen() > 159 ||
 		leaf.KeyUsage != x509.KeyUsageDigitalSignature {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidProfile, "endpoint certificate cryptographic profile is invalid")
@@ -765,7 +770,7 @@ func validateCredential(privatePEM []byte, credential model.PKITunnelCredential,
 	if slices.Contains(security.RevokedSerials, serial) {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidRevokedSerial, "endpoint certificate is revoked")
 	}
-	privatePublic, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	privatePublic, err := x509.MarshalPKIXPublicKey(privateKey.Public())
 	if err != nil {
 		return activeCredential{}, credentialInvalidf(CredentialInvalidProfile, "marshal private public key: %v", err)
 	}

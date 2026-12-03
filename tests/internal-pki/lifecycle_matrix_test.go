@@ -748,6 +748,11 @@ func waitForSecurityPointer(t *testing.T, ctx context.Context, dataDir string, e
 
 func (h *testHarness) invokeConfirmedPKIAction(control controlInstance, action, targetID, actionPath string) pkiOperationObservation {
 	h.t.Helper()
+	return h.invokeConfirmedPKIActionWithFields(control, action, targetID, actionPath, nil)
+}
+
+func (h *testHarness) invokeConfirmedPKIActionWithFields(control controlInstance, action, targetID, actionPath string, fields map[string]string) pkiOperationObservation {
+	h.t.Helper()
 	confirmation := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/pki/confirmations", map[string]string{
 		"action": action, "target_id": targetID,
 	}, map[string]string{"X-Panel-Token": h.panelToken})
@@ -762,9 +767,13 @@ func (h *testHarness) invokeConfirmedPKIAction(control controlInstance, action, 
 	if err := json.Unmarshal(confirmation.Body, &confirmed); err != nil || confirmed.Confirmation.Nonce == "" {
 		h.t.Fatalf("decode %s confirmation: error=%v body=%s", action, err, confirmation.Body)
 	}
-	response := h.mustJSON(http.MethodPost, control.baseURL+actionPath, map[string]string{
+	body := map[string]string{
 		"reason": "integration lifecycle matrix", "confirmation_nonce": confirmed.Confirmation.Nonce,
-	}, map[string]string{"X-Panel-Token": h.panelToken})
+	}
+	for key, value := range fields {
+		body[key] = value
+	}
+	response := h.mustJSON(http.MethodPost, control.baseURL+actionPath, body, map[string]string{"X-Panel-Token": h.panelToken})
 	if response.Status != http.StatusAccepted {
 		h.t.Fatalf("start %s status = %d: %s\n%s", action, response.Status, response.Body, control.process.failureLog())
 	}

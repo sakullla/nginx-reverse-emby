@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 type Snapshot = model.Snapshot
@@ -197,7 +198,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		return Snapshot{}, err
 	}
 	hasPKIReply := false
-	for _, key := range []string{"pki_security", "pki_credentials", "pki_status"} {
+	for _, key := range []string{"pki_security", "pki_security_v2", "pki_credentials", "pki_status"} {
 		if _, ok := syncFields[key]; ok {
 			hasPKIReply = true
 			break
@@ -211,6 +212,16 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		if err := json.Unmarshal(reply.Sync, &pkiReply); err != nil {
 			return Snapshot{}, fmt.Errorf("decode PKI heartbeat: %w", err)
 		}
+		if raw, present := syncFields["pki_security_v2"]; present {
+			var modern model.PKISecuritySnapshot
+			if err := json.Unmarshal(raw, &modern); err != nil {
+				return Snapshot{}, fmt.Errorf("decode version-two PKI heartbeat: %w", err)
+			}
+			if modern.FormatVersion != pkicrypto.SnapshotV2 {
+				return Snapshot{}, errors.New("version-two PKI heartbeat has an invalid snapshot format")
+			}
+			pkiReply.Security = &modern
+		}
 		if err := c.cfg.PKIHeartbeatHandler.ApplyHeartbeat(ctx, pkiReply); err != nil {
 			return Snapshot{}, fmt.Errorf("apply PKI heartbeat: %w", err)
 		}
@@ -221,7 +232,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		}
 	}
 	sanitized := false
-	for _, key := range []string{"version_package", "pki_security", "pki_credentials", "pki_status"} {
+	for _, key := range []string{"version_package", "pki_security", "pki_security_v2", "pki_credentials", "pki_status"} {
 		if _, ok := syncFields[key]; ok {
 			delete(syncFields, key)
 			sanitized = true

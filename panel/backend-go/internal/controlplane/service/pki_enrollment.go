@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -425,12 +426,19 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 			if strings.EqualFold(currentCertificate.PublicKeyFingerprint, csr.publicKeyFingerprint) {
 				return ErrPKIEnrollmentPublicKeyReuse
 			}
+			current, err := parsePKIAuthorityCertificate(currentCertificate.CertificatePEM)
+			if err != nil {
+				return err
+			}
+			if pkicrypto.KeyProfile(current.PublicKey) == pkicrypto.MLDSA65 && csr.keyProfile != pkicrypto.MLDSA65 {
+				return fmt.Errorf("%w: ML-DSA identity cannot be renewed with a legacy key", ErrPKIEnrollmentCSR)
+			}
 		}
 		if identityFound && identity.State == storage.PKIIdentityStateActive && !currentCertificateFound {
 			return fmt.Errorf("%w: active identity has no current certificate", ErrPKIEnrollmentRequest)
 		}
 
-		authority, preparedAuthority, err := selectPKIEnrollmentAuthorityForUpdate(ctx, tx, settings)
+		authority, transitionAuthority, err := selectPKIEnrollmentAuthorityForUpdate(ctx, tx, settings, csr.keyProfile)
 		if err != nil {
 			return err
 		}
@@ -445,7 +453,7 @@ func (s *PKIEnrollmentService) enroll(ctx context.Context, request PKIEnrollRequ
 		if err != nil {
 			return err
 		}
-		certificate, err := issuePKIIdentityCertificate(s.random, now, endpointLifetime, authority, preparedAuthority, signer, csr, binding)
+		certificate, err := issuePKIIdentityCertificate(s.random, now, endpointLifetime, authority, transitionAuthority, signer, csr, binding)
 		if err != nil {
 			return err
 		}
@@ -637,6 +645,7 @@ func selectPKIEnrollmentAuthorityForUpdate(
 	ctx context.Context,
 	tx *storage.PKITransaction,
 	settings storage.PKISettingsRow,
+	profile string,
 ) (storage.PKIAuthorityRow, bool, error) {
 	job, found, err := tx.GetActivePKILifecycleJobByKindForUpdate(ctx, "ca_rotate")
 	if err != nil {
@@ -655,6 +664,7 @@ func selectPKIEnrollmentAuthorityForUpdate(
 		if err != nil {
 			return storage.PKIAuthorityRow{}, false, err
 		}
+		foundPrepared := false
 		for _, authority := range authorities {
 			if authority.Generation != payload.Rotation.NewGeneration {
 				continue
@@ -668,13 +678,23 @@ func selectPKIEnrollmentAuthorityForUpdate(
 					ErrPKIEnrollmentAuthorityUnavailable,
 				)
 			}
-			return authority, true, nil
+			profileCertificate, err := parsePKIAuthorityCertificate(authority.CertificatePEM)
+			if err != nil {
+				return storage.PKIAuthorityRow{}, false, err
+			}
+			foundPrepared = true
+			if pkicrypto.KeyProfile(profileCertificate.PublicKey) == profile {
+				return authority, true, nil
+			}
+			break
 		}
-		return storage.PKIAuthorityRow{}, false, fmt.Errorf(
-			"%w: prepared CA for generation %d is unavailable",
-			ErrPKIEnrollmentAuthorityUnavailable,
-			payload.Rotation.NewGeneration,
-		)
+		if !foundPrepared {
+			return storage.PKIAuthorityRow{}, false, fmt.Errorf(
+				"%w: prepared CA for generation %d is unavailable",
+				ErrPKIEnrollmentAuthorityUnavailable,
+				payload.Rotation.NewGeneration,
+			)
+		}
 	}
 
 	authority, found, err := tx.GetActivePKIAuthorityForUpdate(ctx, settings.PKIDomainID)
@@ -684,7 +704,33 @@ func selectPKIEnrollmentAuthorityForUpdate(
 	if !found {
 		return storage.PKIAuthorityRow{}, false, ErrPKIEnrollmentAuthorityUnavailable
 	}
-	return authority, false, nil
+	profileCertificate, err := parsePKIAuthorityCertificate(authority.CertificatePEM)
+	if err != nil {
+		return storage.PKIAuthorityRow{}, false, err
+	}
+	if pkicrypto.KeyProfile(profileCertificate.PublicKey) == profile {
+		return authority, false, nil
+	}
+	if profile == pkicrypto.P256 && !settings.RelayFailClosed {
+		authorities, err := tx.ListTrustedPKIAuthoritiesForUpdate(ctx, settings.PKIDomainID)
+		if err != nil {
+			return storage.PKIAuthorityRow{}, false, err
+		}
+		for index := len(authorities) - 1; index >= 0; index-- {
+			candidate := authorities[index]
+			if candidate.Status != "retiring" {
+				continue
+			}
+			certificate, err := parsePKIAuthorityCertificate(candidate.CertificatePEM)
+			if err != nil {
+				return storage.PKIAuthorityRow{}, false, err
+			}
+			if pkicrypto.KeyProfile(certificate.PublicKey) == pkicrypto.P256 {
+				return candidate, true, nil
+			}
+		}
+	}
+	return storage.PKIAuthorityRow{}, false, fmt.Errorf("%w: no authorized CA matches the requested certificate profile", ErrPKIEnrollmentAuthorityUnavailable)
 }
 
 func requirePKIEnrollmentLeaseFence(ctx context.Context, tx *storage.PKITransaction, grant PKILeaseGrant) error {
