@@ -351,10 +351,10 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 	if state.OperationID == "" {
 		return nil
 	}
+	var convergenceBlockers []ControlMigrationBlocker
+	var convergenceErr error
 	if state.StrictCommittedAt != nil {
-		if err := m.applyCommittedPolicy(); err != nil {
-			return err
-		}
+		convergenceBlockers, convergenceErr = m.convergeCommittedPolicy(ctx)
 	}
 	pki, err := m.options.Store.LoadPKICanonicalState(ctx)
 	if err != nil {
@@ -394,22 +394,6 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 		return err
 	}
 	strictRoot := pkicrypto.KeyProfile(root.PublicKey) == pkicrypto.MLDSA65
-	if state.StrictCommittedAt != nil {
-		if m.options.ActivateHost != nil {
-			if err := m.options.ActivateHost(ctx); err != nil {
-				m.publishStatus(state, "applying_strict", len(manifest.agents), 0, active.Generation,
-					[]ControlMigrationBlocker{{Kind: "plugin_rpc", Code: "strict_mode_pending"}})
-				return err
-			}
-		}
-		if m.options.ActivateLocal != nil {
-			if err := m.options.ActivateLocal(ctx); err != nil {
-				m.publishStatus(state, "applying_strict", len(manifest.agents), 0, active.Generation,
-					[]ControlMigrationBlocker{{AgentID: m.options.LocalID, Kind: "agent", Code: "strict_mode_pending"}})
-				return err
-			}
-		}
-	}
 	local, localErr := m.collectLocal(ctx, manifest)
 	hostGeneration := fmt.Sprintf("control-plane:%d:%d", pki.Settings.PKIEpoch, active.Generation)
 	var hostProofs []ControlMigrationRPCProof
@@ -421,6 +405,7 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 	m.mu.Lock()
 	blockers := m.agentBlockers(manifest, pki, active, state, local, localErr, now, strictRoot)
 	m.mu.Unlock()
+	blockers = append(blockers, convergenceBlockers...)
 	if hostErr != nil {
 		blockers = append(blockers, ControlMigrationBlocker{Kind: "plugin_rpc", Code: "rpc_roster_pending"})
 	}
@@ -442,7 +427,7 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 			phase = "complete"
 		}
 		m.publishStatus(state, phase, len(manifest.agents), readyMigrationAgents(manifest, blockers), active.Generation, blockers)
-		return nil
+		return convergenceErr
 	}
 	if len(blockers) != 0 {
 		m.publishStatus(state, phase, len(manifest.agents), readyMigrationAgents(manifest, blockers), active.Generation, blockers)
@@ -487,6 +472,28 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 	err = m.applyCommittedPolicy()
 	m.publishStatus(state, "applying_strict", len(manifest.agents), 0, active.Generation, nil)
 	return err
+}
+
+func (m *ControlMigration) convergeCommittedPolicy(ctx context.Context) ([]ControlMigrationBlocker, error) {
+	var blockers []ControlMigrationBlocker
+	markerErr := m.applyCommittedPolicy()
+	if markerErr != nil {
+		blockers = append(blockers, ControlMigrationBlocker{Kind: "policy", Code: "strict_marker_retry"})
+	}
+	var hostErr, localErr error
+	if m.options.ActivateHost != nil {
+		hostErr = m.options.ActivateHost(ctx)
+		if hostErr != nil {
+			blockers = append(blockers, ControlMigrationBlocker{Kind: "plugin_rpc", Code: "strict_mode_pending"})
+		}
+	}
+	if m.options.ActivateLocal != nil {
+		localErr = m.options.ActivateLocal(ctx)
+		if localErr != nil {
+			blockers = append(blockers, ControlMigrationBlocker{AgentID: m.options.LocalID, Kind: "agent", Code: "strict_mode_pending"})
+		}
+	}
+	return blockers, errors.Join(markerErr, hostErr, localErr)
 }
 
 func (m *ControlMigration) applyCommittedPolicy() error {

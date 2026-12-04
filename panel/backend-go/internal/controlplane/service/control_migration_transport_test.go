@@ -125,12 +125,18 @@ func TestAgentControlMigrationFencesAtCommitBeforeMarkerRetry(t *testing.T) {
 	if err := os.WriteFile(dataDir, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	count := 0
+	count, host, local := 0, 0, 0
 	migration := NewControlMigration(ControlMigrationOptions{
 		Policy: policy, FenceControl: func() { count++ },
+		ActivateHost:  func(context.Context) error { host++; return nil },
+		ActivateLocal: func(context.Context) error { local++; return nil },
 	}, storage.PKITransportMigrationState{})
-	if err := migration.applyCommittedPolicy(); err == nil {
-		t.Fatal("marker write unexpectedly succeeded")
+	blockers, err := migration.convergeCommittedPolicy(t.Context())
+	if err == nil || len(blockers) != 1 || blockers[0].Code != "strict_marker_retry" {
+		t.Fatalf("marker write failure not reported: %v, %+v", err, blockers)
+	}
+	if host != 1 || local != 1 {
+		t.Fatalf("marker write interrupted runtime transition: host=%d embedded=%d", host, local)
 	}
 	if policy.Mode() != pkicrypto.TransportStrict || count != 1 || !errors.Is(migration.LegacyContext().Err(), context.Canceled) {
 		t.Fatal("an already committed strict policy left compatibility sessions running")

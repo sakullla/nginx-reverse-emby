@@ -655,12 +655,14 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		return nil, err
 	}
 	transportPolicy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, migrationState.StrictCommittedAt != nil)
-	if err == nil && migrationState.StrictCommittedAt != nil {
-		err = transportPolicy.PromoteStrict()
-	}
 	if err != nil {
 		_ = serviceStore.Close()
 		return nil, err
+	}
+	if migrationState.StrictCommittedAt != nil {
+		if markerErr := transportPolicy.PromoteCommittedStrict(); markerErr != nil {
+			logger.Printf("[agent-control] strict mode restored from database, local marker will be retried: %v", markerErr)
+		}
 	}
 	cfg.ControlTransportMode = transportPolicy.Mode()
 	cfg.ControlTransportPolicy = transportPolicy
