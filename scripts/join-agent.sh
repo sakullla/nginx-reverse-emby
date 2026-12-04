@@ -1679,6 +1679,15 @@ verify_master_connectivity() {
     return 1
 }
 
+active_agent_invocation() {
+    run_root_cmd systemctl show -p ActiveState -p InvocationID "$SYSTEMD_SERVICE_NAME" 2>/dev/null |
+        awk -F= '
+            $1 == "ActiveState" { active = $2 == "active" }
+            $1 == "InvocationID" { invocation = $2 }
+            END { if (active) print invocation }
+        '
+}
+
 verify_agent_heartbeat() {
     agent_heartbeat_interval="${NRE_HEARTBEAT_INTERVAL:-10}"
     wait_seconds=$((agent_heartbeat_interval * 2))
@@ -1688,10 +1697,11 @@ verify_agent_heartbeat() {
     echo "[MIGRATE] Waiting up to ${wait_seconds}s for the running Agent to complete control synchronization"
     elapsed=0
     while [ "$elapsed" -lt "$wait_seconds" ]; do
-        invocation="$(run_root_cmd systemctl show -p InvocationID --value "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true)"
-        if [ -n "$invocation" ] && run_root_cmd systemctl is-active --quiet "$SYSTEMD_SERVICE_NAME" &&
+        invocation="$(active_agent_invocation)"
+        if [ -n "$invocation" ] &&
            run_root_cmd journalctl -u "$SYSTEMD_SERVICE_NAME" "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat 2>/dev/null |
-               grep -qE '^[0-9/]+ [0-9:]+ \[agent\] control sync ready$'; then
+               grep -qE '^[0-9/]+ [0-9:]+ \[agent\] control sync ready$' &&
+           [ "$(active_agent_invocation)" = "$invocation" ]; then
             return 0
         fi
         sleep 2

@@ -201,14 +201,19 @@ assert_eq "default download timeouts" "$(cat "$curl_timeout_log")" \
         checks=$((checks + 1))
     }
     sync_ready=0
+    restart_during_probe=0
+    printf '%s\n' 'test-invocation-a' >"$DATA_DIR/invocation"
     run_root_cmd() {
+        current_invocation="$(cat "$DATA_DIR/invocation")"
         case "$1 $2" in
-            "systemctl show") printf '%s\n' 'test-invocation' ;;
-            "systemctl is-active") return 0 ;;
+            "systemctl show") printf 'ActiveState=active\nInvocationID=%s\n' "$current_invocation" ;;
             "journalctl -u")
-                assert_eq "journal scoped to the current invocation" "$4" "_SYSTEMD_INVOCATION_ID=test-invocation"
+                assert_eq "journal scoped to the current invocation" "$4" "_SYSTEMD_INVOCATION_ID=$current_invocation"
                 printf '%s\n' '2026/12/04 00:00:00 [agent] sync error: initial request failed'
-                if [ "$sync_ready" = "1" ]; then
+                if [ "$sync_ready" = "1" ] && [ "$current_invocation" = "test-invocation-a" ]; then
+                    if [ "$restart_during_probe" = "1" ]; then
+                        printf '%s\n' 'test-invocation-b' >"$DATA_DIR/invocation"
+                    fi
                     printf '%s\n' '2026/12/04 00:00:02 [agent] control sync ready'
                 fi
                 ;;
@@ -224,8 +229,14 @@ assert_eq "default download timeouts" "$(cat "$curl_timeout_log")" \
     sync_ready=1
     verify_agent_heartbeat
     assert_eq "only the connectivity check uses a separate authenticated probe" "$checks" "1"
+    restart_during_probe=1
+    if verify_agent_heartbeat 2>/dev/null; then
+        echo "Previous systemd invocation incorrectly authorized legacy cleanup" >&2
+        exit 1
+    fi
+    assert_eq "service restarted during the readiness check" "$(cat "$DATA_DIR/invocation")" "test-invocation-b"
 
-    rm -f "$DATA_DIR/.agent-control-migration.json"
+    rm -f "$DATA_DIR/.agent-control-migration.json" "$DATA_DIR/invocation"
     CONTROL_CA_SHA256="$(printf '%064d' 0)"
     verify_master_connectivity
     assert_eq "authenticated probe during first same-address installation" "$checks" "2"
