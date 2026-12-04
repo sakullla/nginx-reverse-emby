@@ -19,21 +19,33 @@ import (
 type Listener struct {
 	mu       sync.Mutex
 	sessions map[string]*session
+	capacity int
 	incoming chan net.Conn
 	done     chan struct{}
 }
 
 type sequence struct {
-	next uint64
-	busy bool
+	next   uint64
+	busy   bool
+	waiter chan struct{}
 }
+
+type exchangeResult int
+
+const (
+	exchangeFailed exchangeResult = iota
+	exchangeDelivered
+	exchangeWriteInterrupted
+)
 
 type session struct {
 	id     string
 	inner  net.Conn
 	wire   net.Conn
+	done   chan struct{}
 	timer  *time.Timer
 	idleAt time.Time
+	closed bool
 
 	read, write sequence
 }
@@ -57,9 +69,22 @@ var readBuffers = sync.Pool{New: func() any { return new([maxFragment]byte) }}
 func NewListener() *Listener {
 	return &Listener{
 		sessions: make(map[string]*session),
+		capacity: defaultCapacity,
 		incoming: make(chan net.Conn),
 		done:     make(chan struct{}),
 	}
+}
+
+// SetCapacity bounds total established and pending sessions. The caller can
+// size it for the registered nodes and concurrent reconnects. Lowering it
+// leaves existing connections in service. Nonpositive values use the default.
+func (l *Listener) SetCapacity(capacity int) {
+	if capacity <= 0 {
+		capacity = defaultCapacity
+	}
+	l.mu.Lock()
+	l.capacity = capacity
+	l.mu.Unlock()
 }
 
 func (l *Listener) Addr() net.Addr { return tunnelAddr("agent control") }
@@ -88,16 +113,37 @@ func (l *Listener) Close() error {
 	return nil
 }
 
-// ServeHTTP handles one request to a registered Agent API tunnel path.
+// ServeHTTP handles one request to a registered Agent API tunnel path. The
+// response writer must expose deadlines and flushing to http.ResponseController.
 func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	op := r.Header.Get(operationHeader)
+	limit := openTimeout
+	if op == readOperation || op == writeOperation {
+		limit = exchangeLimit
+	}
+	deadline := time.Now().Add(limit)
+	controller := http.NewResponseController(w)
+	readErr := controller.SetReadDeadline(deadline)
+	writeErr := controller.SetWriteDeadline(deadline)
+	if readErr != nil || writeErr != nil {
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	// Keep these deadlines in force through net/http's final flush and any
+	// cleanup of rejected request bodies.
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	op := r.Header.Get(operationHeader)
-	if op != writeOperation && !emptyBody(w, r) {
+	if op != writeOperation && !emptyBody(r) {
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close")
+		}
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -108,9 +154,9 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		l.open(w, r)
+		l.open(w, r, controller, deadline)
 	case readOperation, writeOperation:
-		l.exchange(w, r, id, op)
+		l.exchange(w, r, controller, deadline, id, op)
 	case closeOperation:
 		l.mu.Lock()
 		if s := l.sessions[id]; s != nil {
@@ -123,23 +169,17 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func emptyBody(w http.ResponseWriter, r *http.Request) bool {
+func emptyBody(r *http.Request) bool {
 	if r.ContentLength >= 0 {
 		return r.ContentLength == 0
 	}
 	// Some buffering proxies send an empty body with chunked transfer.
-	// Check it without letting an unauthenticated open wait indefinitely.
-	controller := http.NewResponseController(w)
-	if err := controller.SetReadDeadline(time.Now().Add(openTimeout)); err != nil {
-		return false
-	}
-	defer controller.SetReadDeadline(time.Time{})
 	var b [1]byte
 	n, err := io.ReadFull(r.Body, b[:])
 	return n == 0 && errors.Is(err, io.EOF)
 }
 
-func (l *Listener) open(w http.ResponseWriter, r *http.Request) {
+func (l *Listener) open(w http.ResponseWriter, r *http.Request, controller *http.ResponseController, deadline time.Time) {
 	var randomID [sessionBytes]byte
 	if _, err := rand.Read(randomID[:]); err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -154,24 +194,28 @@ func (l *Listener) open(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 	}
-	if len(l.sessions) >= maxSessions || l.sessions[id] != nil {
+	if len(l.sessions) >= l.capacity || l.sessions[id] != nil {
 		l.mu.Unlock()
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	inner, wire := net.Pipe()
-	s := &session{id: id, inner: inner, wire: wire, idleAt: time.Now().Add(handshakeIdle)}
+	s := &session{id: id, inner: inner, wire: wire, done: make(chan struct{}), idleAt: time.Now().Add(handshakeIdle)}
 	s.timer = time.AfterFunc(handshakeIdle, func() { l.expire(s) })
 	l.sessions[id] = s
 	l.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(r.Context(), openTimeout)
+	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	conn := &acceptedConn{Conn: inner, remote: tunnelAddr(r.RemoteAddr), close: func() { l.remove(s) }}
+	conn := &acceptedConn{Conn: inner, remote: tunnelAddr(r.RemoteAddr), close: func() { l.closeInner(s) }}
 	select {
 	case l.incoming <- conn:
 		w.Header().Set(sessionHeader, id)
+		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusCreated)
+		if err := controller.Flush(); err != nil {
+			l.remove(s)
+		}
 	case <-ctx.Done():
 		l.remove(s)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -179,6 +223,22 @@ func (l *Listener) open(w http.ResponseWriter, r *http.Request) {
 		l.remove(s)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
+}
+
+func (l *Listener) closeInner(s *session) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sessions[s.id] != s || s.closed {
+		return
+	}
+	// Reads that already copied the last bytes can still deliver them.
+	// The next read observes EOF. Keep a shorter grace period if it never comes.
+	s.closed = true
+	if until := time.Now().Add(exchangeLimit); until.Before(s.idleAt) {
+		s.idleAt = until
+		s.timer.Reset(time.Until(until))
+	}
+	_ = s.inner.Close()
 }
 
 func (l *Listener) expire(s *session) {
@@ -204,12 +264,13 @@ func (l *Listener) remove(s *session) {
 
 func (l *Listener) removeLocked(s *session) {
 	delete(l.sessions, s.id)
+	close(s.done)
 	s.timer.Stop()
 	_ = s.inner.Close()
 	_ = s.wire.Close()
 }
 
-func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, id, op string) {
+func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, controller *http.ResponseController, deadline time.Time, id, op string) {
 	number, err := strconv.ParseUint(r.Header.Get(sequenceHeader), 10, 64)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -224,9 +285,43 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, id, op strin
 	}
 	seq := &s.read
 	if op == writeOperation {
+		if s.closed {
+			l.mu.Unlock()
+			w.WriteHeader(http.StatusGone)
+			return
+		}
 		seq = &s.write
 	}
-	if seq.busy || seq.next != number {
+	if seq.busy && number == seq.next+1 && seq.waiter == nil {
+		// A peer can receive the previous response before Flush returns. Only
+		// one successor can wait, and it cannot consume any bytes yet.
+		ready := make(chan struct{})
+		seq.waiter = ready
+		l.mu.Unlock()
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		select {
+		case <-ready:
+		case <-s.done:
+		case <-ctx.Done():
+		}
+		err := ctx.Err()
+		cancel()
+		l.mu.Lock()
+		if l.sessions[id] != s || err != nil {
+			if l.sessions[id] == s {
+				l.removeLocked(s)
+			}
+			l.mu.Unlock()
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		seq.waiter = nil
+		if seq.next != number {
+			l.mu.Unlock()
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+	} else if seq.busy || seq.waiter != nil || seq.next != number {
 		// The two ends can no longer agree on which bytes were delivered.
 		// A fresh connection is required instead of replaying an exchange.
 		l.removeLocked(s)
@@ -239,72 +334,91 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, id, op strin
 
 	stop := context.AfterFunc(r.Context(), func() { l.remove(s) })
 	defer stop()
+	result := exchangeFailed
+	defer func() { l.finish(s, seq, result) }()
 	if op == writeOperation {
-		l.receive(w, r, s, seq)
-		return
+		result = l.receive(w, r, s, deadline)
+	} else {
+		result = l.transmit(w, s, deadline)
 	}
-	l.transmit(w, s, seq)
+	if result == exchangeDelivered && controller.Flush() != nil {
+		result = exchangeFailed
+	}
 }
 
-func (l *Listener) receive(w http.ResponseWriter, r *http.Request, s *session, seq *sequence) {
-	// Limit both body intake and the time allowed for the inner peer to
-	// consume the fragment. A partial write makes the whole tunnel unusable.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(writeTimeout))
+func (l *Listener) receive(w http.ResponseWriter, r *http.Request, s *session, deadline time.Time) exchangeResult {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFragment))
-	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	if err != nil || len(body) == 0 {
-		l.remove(s)
 		w.WriteHeader(http.StatusBadRequest)
-		return
+		return exchangeFailed
 	}
-	_ = s.wire.SetWriteDeadline(time.Now().Add(writeTimeout))
+	_ = s.wire.SetWriteDeadline(earlier(deadline, time.Now().Add(writeTimeout)))
 	n, err := s.wire.Write(body)
 	if err != nil || n != len(body) {
-		l.remove(s)
 		w.WriteHeader(http.StatusGone)
-		return
+		return exchangeWriteInterrupted
 	}
-	if !l.advance(s, seq, true) {
+	if !l.progress(s, true) {
 		w.WriteHeader(http.StatusGone)
-		return
+		return exchangeFailed
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return exchangeDelivered
 }
 
-func (l *Listener) transmit(w http.ResponseWriter, s *session, seq *sequence) {
+func (l *Listener) transmit(w http.ResponseWriter, s *session, deadline time.Time) exchangeResult {
 	buf := readBuffers.Get().(*[maxFragment]byte)
 	defer readBuffers.Put(buf)
-	_ = s.wire.SetReadDeadline(time.Now().Add(pollTimeout))
+	_ = s.wire.SetReadDeadline(earlier(deadline, time.Now().Add(pollTimeout)))
 	n, err := s.wire.Read(buf[:])
-	if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-		l.remove(s)
+	if (n == 0 && err != nil && !errors.Is(err, os.ErrDeadlineExceeded)) || !l.progress(s, n != 0) {
 		w.WriteHeader(http.StatusGone)
-		return
-	}
-	if !l.advance(s, seq, n != 0) {
-		w.WriteHeader(http.StatusGone)
-		return
+		return exchangeFailed
 	}
 	if n == 0 {
 		w.WriteHeader(http.StatusNoContent)
-		return
+		return exchangeDelivered
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	if written, err := w.Write(buf[:n]); err != nil || written != n {
-		l.remove(s)
+	w.Header().Set("Content-Length", strconv.Itoa(n))
+	written, err := w.Write(buf[:n])
+	if err != nil || written != n {
+		return exchangeFailed
 	}
+	return exchangeDelivered
 }
 
-func (l *Listener) advance(s *session, seq *sequence, progress bool) bool {
+func (l *Listener) progress(s *session, activity bool) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.sessions[s.id] != s {
 		return false
 	}
-	seq.next++
-	seq.busy = false
-	if progress {
+	if activity && !s.closed {
 		s.idleAt = time.Now().Add(sessionIdle)
 	}
 	return true
+}
+
+func (l *Listener) finish(s *session, seq *sequence, result exchangeResult) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// A normal inner close can interrupt a concurrent write while the last
+	// read response is still in flight. Let that output drain before removal.
+	if result == exchangeDelivered {
+		seq.next++
+	} else if l.sessions[s.id] == s && !(result == exchangeWriteInterrupted && s.closed) {
+		l.removeLocked(s)
+	}
+	seq.busy = false
+	if seq.waiter != nil {
+		close(seq.waiter)
+	}
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }

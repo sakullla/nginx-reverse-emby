@@ -1,6 +1,7 @@
 package controltunnel
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/mldsa"
@@ -18,12 +19,16 @@ import (
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 const testPath = "/mount/api" + Path
 
 func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises TLS through a real HTTP proxy")
+	}
 	listener := NewListener()
 	mux := http.NewServeMux()
 	mux.Handle("POST "+testPath, listener)
@@ -87,8 +92,6 @@ func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
 
 	serverConfig, clientConfig := strictTLS(t)
 	serverResult := make(chan error, 1)
-	finish := make(chan struct{})
-	defer close(finish)
 	go func() {
 		endpoint, err := listener.Accept()
 		if err != nil {
@@ -98,6 +101,7 @@ func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
 		defer endpoint.Close()
 		_ = endpoint.SetDeadline(time.Now().Add(8 * time.Second))
 		conn := tls.Server(endpoint, serverConfig)
+		defer conn.Close()
 		got := make([]byte, len(payload))
 		if _, err := io.ReadFull(conn, got); err != nil {
 			serverResult <- err
@@ -112,10 +116,6 @@ func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
 			return
 		}
 		serverResult <- nil
-		// Wait for the receiver so Close cannot remove unread TLS bytes.
-		var acknowledgement [1]byte
-		_, _ = io.ReadFull(conn, acknowledgement[:])
-		<-finish
 	}()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -137,8 +137,9 @@ func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
 	if !bytes.Equal(got, response) || !strictNegotiated(conn.ConnectionState()) {
 		t.Fatal("payload or strict server authentication mismatch")
 	}
-	if _, err := conn.Write([]byte{1}); err != nil {
-		t.Fatal(err)
+	var tail [1]byte
+	if _, err := conn.Read(tail[:]); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after close: %v", err)
 	}
 	if err := <-serverResult; err != nil {
 		t.Fatal(err)
@@ -146,6 +147,206 @@ func TestTunnelThroughBufferedHTTPProxy(t *testing.T) {
 	if forwarded.Load() < 8 {
 		t.Fatalf("expected several separate HTTP exchanges, got %d", forwarded.Load())
 	}
+}
+
+func TestCloseDeliversAcceptedFinalFragment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := NewListener()
+		defer l.Close()
+		id, conn := openInProcess(t, l)
+		l.mu.Lock()
+		s := l.sessions[id]
+		wire := &finalFragmentConn{Conn: s.wire, release: make(chan struct{})}
+		s.wire = wire
+		l.mu.Unlock()
+
+		response := serveExchange(l, readOperation, id, 0, nil, &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()})
+		if n, err := conn.Write([]byte("final")); err != nil || n != len("final") {
+			t.Fatalf("inner write: %d, %v", n, err)
+		}
+		write := serveExchange(l, writeOperation, id, 0, []byte("concurrent"), &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()})
+		synctest.Wait()
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if w := <-write; w.Code != http.StatusGone {
+			t.Fatalf("interrupted write: status %d", w.Code)
+		}
+		close(wire.release)
+		if w := <-response; w.Code != http.StatusOK || w.Body.String() != "final" {
+			t.Fatalf("final fragment: status %d, body %q", w.Code, w.Body.String())
+		}
+		if code := exchangeInProcess(l, readOperation, id, 1, nil); code != http.StatusGone {
+			t.Fatalf("read after final fragment: status %d", code)
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if len(l.sessions) != 0 {
+			t.Fatal("session remained after EOF")
+		}
+	})
+}
+
+func TestRejectedClientWriteDoesNotDiscardFinalRead(t *testing.T) {
+	written := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get(operationHeader) {
+		case openOperation:
+			w.Header().Set(sessionHeader, base64.RawURLEncoding.EncodeToString(make([]byte, sessionBytes)))
+			w.WriteHeader(http.StatusCreated)
+		case writeOperation:
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusGone)
+			close(written)
+		case readOperation:
+			if r.Header.Get(sequenceHeader) != "0" {
+				w.WriteHeader(http.StatusGone)
+				return
+			}
+			select {
+			case <-written:
+				_, _ = io.WriteString(w, "final")
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer backend.Close()
+	conn, err := DialContext(t.Context(), backend.URL+testPath, backend.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	for range 2 {
+		if n, err := conn.Write([]byte("rejected")); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("write after peer close: %d, %v", n, err)
+		}
+	}
+	var tail [len("final")]byte
+	if _, err := io.ReadFull(conn, tail[:]); err != nil || string(tail[:]) != "final" {
+		t.Fatalf("final read: %q, %v", tail, err)
+	}
+}
+
+type finalFragmentConn struct {
+	net.Conn
+	release chan struct{}
+}
+
+func (c *finalFragmentConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		<-c.release
+	}
+	return n, err
+}
+
+func TestExchangeHoldsSequenceUntilResponseFlush(t *testing.T) {
+	for _, flushErr := range []error{nil, os.ErrDeadlineExceeded} {
+		name := "delivered"
+		if flushErr != nil {
+			name = "timed out"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := NewListener()
+				defer l.Close()
+				id, conn := openInProcess(t, l)
+				defer conn.Close()
+				flushing := make(chan struct{})
+				release := make(chan struct{})
+				writer := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
+				writer.flush = func() error {
+					close(flushing)
+					<-release
+					if flushErr != nil {
+						<-time.After(time.Until(writer.writeDeadline))
+					}
+					return flushErr
+				}
+				first := serveExchange(l, readOperation, id, 0, nil, writer)
+				if _, err := conn.Write([]byte("first")); err != nil {
+					t.Fatal(err)
+				}
+				<-flushing
+				if writer.readDeadline.IsZero() || writer.readDeadline != writer.writeDeadline {
+					t.Fatal("request and response did not share a deadline")
+				}
+				second := serveExchange(l, readOperation, id, 1, nil, &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()})
+				nextWrite := make(chan error, 1)
+				go func() {
+					_, err := conn.Write([]byte("second"))
+					nextWrite <- err
+				}()
+				synctest.Wait()
+				select {
+				case err := <-nextWrite:
+					t.Fatalf("successor read before the first response flushed: %v", err)
+				default:
+				}
+				close(release)
+				<-first
+				w := <-second
+				if flushErr == nil {
+					if w.Code != http.StatusOK || w.Body.String() != "second" {
+						t.Fatalf("successor: status %d, body %q", w.Code, w.Body.String())
+					}
+					if err := <-nextWrite; err != nil {
+						t.Fatal(err)
+					}
+				} else if w.Code != http.StatusGone {
+					t.Fatalf("successor after failed flush: status %d", w.Code)
+				}
+			})
+		})
+	}
+}
+
+func TestRejectedChunkedBodyClosesWithinReadDeadline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises real HTTP connection cleanup")
+	}
+	l := NewListener()
+	defer l.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.ServeHTTP(shortReadDeadlineWriter{w}, r)
+	}))
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	request := "POST " + testPath + " HTTP/1.1\r\nHost: localhost\r\n" + operationHeader + ": open\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest || !response.Close {
+		t.Fatalf("response: status %d, close %t", response.StatusCode, response.Close)
+	}
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("read deadline did not close rejected request: %v", err)
+	}
+}
+
+type shortReadDeadlineWriter struct{ http.ResponseWriter }
+
+func (w shortReadDeadlineWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w shortReadDeadlineWriter) SetReadDeadline(deadline time.Time) error {
+	if !deadline.IsZero() {
+		deadline = time.Now().Add(100 * time.Millisecond)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(deadline)
 }
 
 func TestReplayTerminatesSession(t *testing.T) {
@@ -261,16 +462,26 @@ func TestClientRejectsOversizedResponse(t *testing.T) {
 func TestListenerCapacityAndClose(t *testing.T) {
 	l := NewListener()
 	defer l.Close()
+	l.SetCapacity(defaultCapacity + 1)
 	_, first := openInProcess(t, l)
-	for i := 1; i < maxSessions; i++ {
+	for i := 1; i <= defaultCapacity; i++ {
 		openInProcess(t, l)
 	}
 	r := httptest.NewRequest(http.MethodPost, testPath, nil)
 	r.Header.Set(operationHeader, openOperation)
-	w := httptest.NewRecorder()
+	w := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
 	l.ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("capacity overflow status %d", w.Code)
+	}
+	l.SetCapacity(defaultCapacity + 2)
+	openInProcess(t, l)
+	l.SetCapacity(1)
+	l.mu.Lock()
+	remaining := len(l.sessions)
+	l.mu.Unlock()
+	if remaining != defaultCapacity+2 {
+		t.Fatalf("shrinking capacity disconnected sessions: %d remain", remaining)
 	}
 	_ = l.Close()
 	if _, err := l.Accept(); !errors.Is(err, net.ErrClosed) {
@@ -338,7 +549,7 @@ func openInProcess(t *testing.T, l *Listener) (string, net.Conn) {
 	}()
 	r := httptest.NewRequest(http.MethodPost, testPath, nil)
 	r.Header.Set(operationHeader, openOperation)
-	w := httptest.NewRecorder()
+	w := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
 	l.ServeHTTP(w, r)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("open status %d", w.Code)
@@ -349,13 +560,44 @@ func openInProcess(t *testing.T, l *Listener) (string, net.Conn) {
 }
 
 func exchangeInProcess(l *Listener, op, id string, seq uint64, data []byte) int {
+	return (<-serveExchange(l, op, id, seq, data, &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()})).Code
+}
+
+func serveExchange(l *Listener, op, id string, seq uint64, data []byte, w *tunnelRecorder) <-chan *tunnelRecorder {
 	r := httptest.NewRequest(http.MethodPost, testPath, bytes.NewReader(data))
 	r.Header.Set(operationHeader, op)
 	r.Header.Set(sessionHeader, id)
 	r.Header.Set(sequenceHeader, strconv.FormatUint(seq, 10))
-	w := httptest.NewRecorder()
-	l.ServeHTTP(w, r)
-	return w.Code
+	done := make(chan *tunnelRecorder, 1)
+	go func() {
+		l.ServeHTTP(w, r)
+		done <- w
+	}()
+	return done
+}
+
+type tunnelRecorder struct {
+	*httptest.ResponseRecorder
+	readDeadline, writeDeadline time.Time
+	flush                       func() error
+}
+
+func (w *tunnelRecorder) SetReadDeadline(deadline time.Time) error {
+	w.readDeadline = deadline
+	return nil
+}
+
+func (w *tunnelRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.writeDeadline = deadline
+	return nil
+}
+
+func (w *tunnelRecorder) FlushError() error {
+	w.Flush()
+	if w.flush != nil {
+		return w.flush()
+	}
+	return nil
 }
 
 func strictNegotiated(state tls.ConnectionState) bool {

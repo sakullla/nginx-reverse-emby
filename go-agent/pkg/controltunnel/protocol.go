@@ -18,15 +18,15 @@ const (
 	writeOperation = "write"
 	closeOperation = "close"
 
-	sessionBytes  = 24
-	maxFragment   = 32 << 10
-	maxSessions   = 256
-	openTimeout   = 3 * time.Second
-	pollTimeout   = 4 * time.Second
-	writeTimeout  = 12 * time.Second
-	exchangeLimit = 20 * time.Second
-	handshakeIdle = 20 * time.Second
-	sessionIdle   = 90 * time.Second
+	sessionBytes    = 24
+	maxFragment     = 32 << 10
+	defaultCapacity = 256
+	openTimeout     = 3 * time.Second
+	pollTimeout     = 4 * time.Second
+	writeTimeout    = 12 * time.Second
+	exchangeLimit   = 20 * time.Second
+	handshakeIdle   = 20 * time.Second
+	sessionIdle     = 90 * time.Second
 )
 
 type tunnelAddr string

@@ -29,6 +29,7 @@ type clientConn struct {
 
 	writeMu       sync.Mutex
 	writeSeq      uint64
+	writeClosed   bool
 	deadlineMu    sync.Mutex
 	writeDeadline time.Time
 	writeCancel   context.CancelCauseFunc
@@ -122,7 +123,7 @@ func (c *clientConn) exchange(ctx context.Context, op string, seq uint64, data [
 func (c *clientConn) Write(p []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.ctx.Err() != nil {
+	if c.writeClosed || c.ctx.Err() != nil {
 		return 0, net.ErrClosed
 	}
 	ctx, cancel := context.WithCancelCause(c.ctx)
@@ -155,6 +156,12 @@ func (c *clientConn) Write(p []byte) (int, error) {
 			return written, err
 		}
 		_ = reply.Body.Close()
+		if reply.StatusCode == http.StatusGone {
+			// The inner peer may have closed after sending its final bytes.
+			// Keep receiving until the server's read endpoint reports EOF.
+			c.writeClosed = true
+			return written, net.ErrClosed
+		}
 		if reply.StatusCode != http.StatusNoContent {
 			_ = c.Close()
 			return written, fmt.Errorf("Agent tunnel write returned status %d", reply.StatusCode)
