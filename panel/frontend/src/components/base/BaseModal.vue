@@ -135,7 +135,7 @@ const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled
 const handleKeydown = (e) => {
   if (!isTopModal()) return
   if (e.key === 'Escape') {
-    if (props.preventClose) return
+    if (props.preventClose || (!props.closeOnClickModal && typeof props.beforeClose !== 'function')) return
     e.preventDefault()
     requestClose('escape')
     return

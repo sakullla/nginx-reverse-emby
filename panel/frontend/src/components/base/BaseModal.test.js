@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { parse } from '@vue/compiler-sfc'
 import BaseModal from './BaseModal.vue'
+import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import baseModalSource from './BaseModal.vue?raw'
 import { resetModalStack } from '../../composables/useModalStack'
 
@@ -134,5 +135,107 @@ describe('BaseModal', () => {
     expect(smallViewportBlock).not.toContain('height: 100%;')
     expect(smallViewportBlock).toContain('max-height: 100vh;')
     expect(smallViewportBlock).toContain('max-height: 100dvh;')
+  })
+
+  it('blocks Escape when closeOnClickModal is false without beforeClose, and delegates when beforeClose is provided', async () => {
+    const protectedClose = vi.fn()
+    const w1 = track(mount(BaseModal, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: '受保护弹窗',
+        closeOnClickModal: false,
+        'onUpdate:modelValue': protectedClose,
+      },
+    }))
+    await nextTick()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(protectedClose).not.toHaveBeenCalled()
+    w1.unmount()
+
+    const guardedClose = vi.fn()
+    const beforeClose = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    track(mount(BaseModal, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: '带守卫的表单弹窗',
+        closeOnClickModal: false,
+        beforeClose,
+        'onUpdate:modelValue': guardedClose,
+      },
+    }))
+    await nextTick()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    await Promise.resolve()
+    expect(beforeClose).toHaveBeenCalledWith('escape')
+    expect(guardedClose).not.toHaveBeenCalled()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    await Promise.resolve()
+    expect(guardedClose).toHaveBeenCalledWith(false)
+  })
+
+  it('isolates Escape, Tab focus trap, and z-index when DeleteConfirmDialog stacks over BaseModal', async () => {
+    const outerClose = vi.fn()
+    const deleteCancel = vi.fn()
+
+    track(mount(BaseModal, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: '流量管理',
+        dataTest: 'outer-base-modal',
+        'onUpdate:modelValue': outerClose,
+      },
+      slots: {
+        default: '<button id="outer-action" type="button">校准归零</button>',
+      },
+    }))
+    await nextTick()
+
+    const deleteWrapper = track(mount(DeleteConfirmDialog, {
+      attachTo: document.body,
+      props: {
+        show: true,
+        title: '确认删除',
+        message: '确认执行此操作？',
+        onCancel: deleteCancel,
+      },
+    }))
+    await nextTick()
+
+    const overlay = document.querySelector('.delete-dialog-overlay')
+    expect(overlay).not.toBeNull()
+    expect(overlay.style.zIndex).toBe('calc(var(--z-modal) + 10)')
+
+    const cancelBtn = document.querySelector('.delete-dialog__btn--cancel')
+    const confirmBtn = document.querySelector('.delete-dialog__btn--confirm')
+    expect(cancelBtn.getAttribute('type')).toBe('button')
+    expect(confirmBtn.getAttribute('type')).toBe('button')
+
+    // Tab wraps within DeleteConfirmDialog and does not escape to underlying BaseModal
+    confirmBtn.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(cancelBtn)
+
+    // Escape closes only DeleteConfirmDialog, leaving BaseModal open
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(deleteCancel).toHaveBeenCalledTimes(1)
+    expect(outerClose).not.toHaveBeenCalled()
+
+    // Once DeleteConfirmDialog closes, Escape now closes the underlying BaseModal
+    await deleteWrapper.setProps({ show: false })
+    await nextTick()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(outerClose).toHaveBeenCalledWith(false)
   })
 })

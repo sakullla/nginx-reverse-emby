@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="dialog">
-      <div v-if="show" class="delete-dialog-overlay" @click.self="handleCancel">
+      <div v-if="show" class="delete-dialog-overlay" :style="overlayStyle" @click.self="handleCancel">
         <div
           ref="dialogRef"
           class="delete-dialog"
@@ -62,10 +62,17 @@
 
           <!-- 按钮区域 -->
           <div class="delete-dialog__actions">
-            <button ref="cancelBtnRef" class="delete-dialog__btn delete-dialog__btn--cancel" @click="handleCancel">
+            <button
+              ref="cancelBtnRef"
+              type="button"
+              class="delete-dialog__btn delete-dialog__btn--cancel"
+              :disabled="loading"
+              @click="handleCancel"
+            >
               取消
             </button>
             <button
+              type="button"
               class="delete-dialog__btn delete-dialog__btn--confirm"
               :class="{ 'delete-dialog__btn--loading': loading }"
               :disabled="loading"
@@ -86,7 +93,8 @@
 </template>
 
 <script setup>
-import { ref, watch, onUnmounted, useId } from 'vue'
+import { computed, ref, watch, onUnmounted, useId } from 'vue'
+import { useModalStack } from '../composables/useModalStack'
 
 const props = defineProps({
   show: { type: Boolean, required: true },
@@ -105,7 +113,21 @@ const cancelBtnRef = ref(null)
 const uid = useId()
 const titleId = `delete-dialog-title-${uid}`
 const descId = `delete-dialog-desc-${uid}`
+const { depth, register, unregister, isTopModal } = useModalStack('delete-confirm-dialog')
 let previousActiveElement = null
+let focusTimer = null
+
+const overlayStyle = computed(() => {
+  if (depth.value <= 0) return undefined
+  return { zIndex: `calc(var(--z-modal) + ${depth.value * 10})` }
+})
+
+function clearFocusTimer() {
+  if (focusTimer !== null) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+}
 
 const handleConfirm = () => {
   if (!props.loading) {
@@ -122,7 +144,9 @@ const handleCancel = () => {
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const handleKeydown = (e) => {
+  if (!isTopModal()) return
   if (e.key === 'Escape') {
+    e.preventDefault()
     handleCancel()
     return
   }
@@ -147,16 +171,23 @@ const handleKeydown = (e) => {
   }
 }
 
-// Focus the cancel button on open — the safe default for a destructive action
-// — and return focus to the trigger element when the dialog closes.
+// Register with the shared modal stack, focus the cancel button on open — the
+// safe default for a destructive action — and return focus on close.
 watch(() => props.show, (isOpen) => {
   if (isOpen) {
+    register()
     previousActiveElement = document.activeElement
-    setTimeout(() => {
-      cancelBtnRef.value?.focus()
+    clearFocusTimer()
+    focusTimer = setTimeout(() => {
+      focusTimer = null
+      if (props.show && isTopModal()) {
+        cancelBtnRef.value?.focus()
+      }
     }, 50)
     document.addEventListener('keydown', handleKeydown)
   } else {
+    clearFocusTimer()
+    unregister()
     document.removeEventListener('keydown', handleKeydown)
     if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
       previousActiveElement.focus()
@@ -166,6 +197,8 @@ watch(() => props.show, (isOpen) => {
 }, { immediate: true })
 
 onUnmounted(() => {
+  clearFocusTimer()
+  unregister()
   document.removeEventListener('keydown', handleKeydown)
 })
 </script>
