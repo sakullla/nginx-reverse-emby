@@ -79,12 +79,13 @@ type ControlMigrationOptions struct {
 // authority lease. Evidence is deliberately process-local. Restarting the
 // coordinator requires fresh reports, while the committed floor survives.
 type ControlMigration struct {
-	options     ControlMigrationOptions
-	status      atomic.Pointer[ControlMigrationStatus]
-	operation   atomic.Pointer[storage.PKITransportMigrationState]
-	legacy      context.Context
-	fenceLegacy context.CancelFunc
-	fenceOnce   sync.Once
+	options           ControlMigrationOptions
+	status            atomic.Pointer[ControlMigrationStatus]
+	operation         atomic.Pointer[storage.PKITransportMigrationState]
+	legacy            context.Context
+	fenceLegacy       context.CancelFunc
+	fenceOnce         sync.Once
+	strictFloorSynced bool
 
 	mu           sync.Mutex
 	reports      map[string]migrationAgentObservation
@@ -128,9 +129,6 @@ func (m *ControlMigration) Enabled() bool {
 func (m *ControlMigration) LegacyAllowed(ctx context.Context) (bool, error) {
 	if m.options.Policy.Mode() == pkicrypto.TransportStrict {
 		return false, nil
-	}
-	if !m.Enabled() {
-		return true, nil
 	}
 	state, err := m.options.Store.LoadPKITransportMigration(ctx)
 	return err == nil && state.StrictCommittedAt == nil, err
@@ -240,8 +238,6 @@ func (m *ControlMigration) ProbeTargets(agentID string) []storage.RelayListener 
 	return m.probeTargets[agentID]
 }
 
-// Notice signs against exactly the snapshot sent on this response. The Agent
-// verifies it only after accepting that snapshot with its existing trust.
 func (m *ControlMigration) BootstrapFingerprint(ctx context.Context) (string, error) {
 	authorities, err := m.options.Store.ListAgentControlAuthorities(ctx)
 	if err != nil {
@@ -254,6 +250,20 @@ func (m *ControlMigration) BootstrapFingerprint(ctx context.Context) (string, er
 	return active.FingerprintSHA256, nil
 }
 
+// The persisted rollout survives a PKI epoch change. Each wire operation
+// requires a confirmed Agent adoption in the current trusted epoch.
+func controlMigrationOperationID(id string, epoch int64) string {
+	return fmt.Sprintf("%s:%d", id, epoch)
+}
+
+func controlMigrationNoticePhase(report AgentControlMigrationReport, operationID string, epoch int64, canCommit bool) pkicrypto.ControlMigrationPhase {
+	if canCommit && report.Adopted && report.OperationID == operationID && report.PKIEpoch == epoch {
+		return pkicrypto.ControlMigrationStrict
+	}
+	return pkicrypto.ControlMigrationOffer
+}
+
+// Notice binds the operation to the security snapshot carried by the reply.
 func (m *ControlMigration) Notice(ctx context.Context, agentID string, snapshot *storage.PKISecuritySnapshot, report AgentControlMigrationReport, tunneled, bootstrap bool) (*pkicrypto.SignedControlMigration, error) {
 	state := m.operation.Load()
 	if state == nil || state.OperationID == "" || agentID == "" || snapshot == nil {
@@ -262,11 +272,9 @@ func (m *ControlMigration) Notice(ctx context.Context, agentID string, snapshot 
 	if !bootstrap && (report.Version != pkicrypto.ControlMigrationVersion || report.Carrier != pkicrypto.ControlMigrationCarrierPOST) {
 		return nil, nil
 	}
-	phase := pkicrypto.ControlMigrationOffer
-	if !bootstrap && tunneled && state.StrictCommittedAt != nil && m.options.Policy.Mode() == pkicrypto.TransportStrict &&
-		report.Adopted && report.OperationID == state.OperationID && report.PKIEpoch == snapshot.PKIEpoch {
-		phase = pkicrypto.ControlMigrationStrict
-	}
+	operationID := controlMigrationOperationID(state.OperationID, snapshot.PKIEpoch)
+	strictCommitted := state.StrictCommittedAt != nil && m.options.Policy.Mode() == pkicrypto.TransportStrict
+	phase := controlMigrationNoticePhase(report, operationID, snapshot.PKIEpoch, tunneled && !bootstrap && strictCommitted)
 	if !bootstrap && report.Mode == pkicrypto.TransportStrict && phase == pkicrypto.ControlMigrationStrict {
 		return nil, nil
 	}
@@ -274,7 +282,7 @@ func (m *ControlMigration) Notice(ctx context.Context, agentID string, snapshot 
 	m.mu.Lock()
 	cached := m.notices[agentID]
 	m.mu.Unlock()
-	if cached.OperationID == state.OperationID && cached.DomainID == snapshot.PKIDomainID &&
+	if cached.OperationID == operationID && cached.DomainID == snapshot.PKIDomainID &&
 		cached.Epoch == snapshot.PKIEpoch && cached.SecurityRevision == snapshot.SecurityRevision &&
 		cached.SignerGeneration == snapshot.SignerGeneration && cached.Phase == phase && now.Before(cached.ExpiresAt.Add(-time.Minute)) {
 		return &cached, nil
@@ -304,7 +312,7 @@ func (m *ControlMigration) Notice(ctx context.Context, agentID string, snapshot 
 	signed, err := pkicrypto.SignControlMigration(rand.Reader, signer, pkicrypto.ControlMigrationNotice{
 		Version: pkicrypto.ControlMigrationVersion, AgentID: agentID, DomainID: snapshot.PKIDomainID,
 		Epoch: snapshot.PKIEpoch, SecurityRevision: snapshot.SecurityRevision, SignerGeneration: snapshot.SignerGeneration,
-		OperationID: state.OperationID, Carrier: pkicrypto.ControlMigrationCarrierPOST, Phase: phase,
+		OperationID: operationID, Carrier: pkicrypto.ControlMigrationCarrierPOST, Phase: phase,
 		IssuedAt: now, ExpiresAt: now.Add(pkicrypto.ControlMigrationNoticeLifetime),
 	})
 	if err != nil {
@@ -483,17 +491,16 @@ func (m *ControlMigration) reconcile(ctx context.Context) error {
 
 func (m *ControlMigration) applyCommittedPolicy() error {
 	var err error
-	if m.options.Policy.Mode() != pkicrypto.TransportStrict {
-		err = m.options.Policy.PromoteStrict()
+	if !m.strictFloorSynced {
+		err = m.options.Policy.PromoteCommittedStrict()
+		m.strictFloorSynced = err == nil
 	}
-	if m.options.Policy.Mode() == pkicrypto.TransportStrict {
-		m.fenceOnce.Do(func() {
-			m.fenceLegacy()
-			if m.options.FenceControl != nil {
-				m.options.FenceControl()
-			}
-		})
-	}
+	m.fenceOnce.Do(func() {
+		m.fenceLegacy()
+		if m.options.FenceControl != nil {
+			m.options.FenceControl()
+		}
+	})
 	return err
 }
 

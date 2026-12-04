@@ -138,22 +138,31 @@ func (d Dependencies) agentControlMode() pkicrypto.TransportMode {
 	return mode
 }
 
+func (d Dependencies) effectiveAgentControlMode(ctx context.Context) (pkicrypto.TransportMode, error) {
+	mode := d.agentControlMode()
+	if mode == pkicrypto.TransportStrict || d.AgentControlMigration == nil {
+		return mode, nil
+	}
+	allowed, err := d.AgentControlMigration.LegacyAllowed(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return pkicrypto.TransportStrict, nil
+	}
+	return pkicrypto.TransportCompat, nil
+}
+
 func (d Dependencies) legacyAgentControlHandler(handler http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if d.agentControlMode() == pkicrypto.TransportStrict {
-			writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires authenticated TLS"))
+		mode, err := d.effectiveAgentControlMode(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control migration state unavailable"))
 			return
 		}
-		if migration := d.AgentControlMigration; migration != nil {
-			allowed, err := migration.LegacyAllowed(r.Context())
-			if err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control migration state unavailable"))
-				return
-			}
-			if !allowed {
-				writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires authenticated TLS"))
-				return
-			}
+		if mode == pkicrypto.TransportStrict {
+			writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires authenticated TLS"))
+			return
 		}
 		if d.AgentControlLegacyContext != nil {
 			ctx, cancel := context.WithCancel(r.Context())
@@ -185,7 +194,12 @@ func (c *agentControlRoutes) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires TLS"))
 		return
 	}
-	if c.deps.agentControlMode() == pkicrypto.TransportStrict {
+	mode, err := c.deps.effectiveAgentControlMode(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control migration state unavailable"))
+		return
+	}
+	if mode == pkicrypto.TransportStrict {
 		if err := pkicrypto.ValidateStrictNegotiation(*r.TLS); err != nil {
 			writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires a strict TLS handshake"))
 			return

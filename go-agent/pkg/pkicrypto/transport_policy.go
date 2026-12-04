@@ -112,6 +112,13 @@ func (p *TransportPolicy) PromoteStrict() error {
 	return err
 }
 
+// PromoteCommittedStrict enforces an already durable control-plane decision
+// even when writing its supplementary local restart marker needs retrying.
+func (p *TransportPolicy) PromoteCommittedStrict() error {
+	p.strict.Store(true)
+	return p.PromoteStrict()
+}
+
 // ApplyAgentStrict must be called for notices received over the authenticated
 // control tunnel. It checks the locally adopted carrier before publishing the
 // common strict marker used by both manual and automatic startup.

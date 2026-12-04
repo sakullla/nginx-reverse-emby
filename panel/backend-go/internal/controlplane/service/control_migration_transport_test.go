@@ -1,11 +1,18 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func TestAgentControlFencesOnlyCompatibilityConnections(t *testing.T) {
@@ -41,5 +48,100 @@ func TestAgentControlFencesOnlyCompatibilityConnections(t *testing.T) {
 	}
 	if err := <-written; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAgentControlMigrationOffersNewEpochBeforeStrict(t *testing.T) {
+	const operation = "transport-id"
+	current := int64(4)
+	report := AgentControlMigrationReport{Adopted: true, OperationID: controlMigrationOperationID(operation, 3), PKIEpoch: current}
+	id := controlMigrationOperationID(operation, current)
+	if phase := controlMigrationNoticePhase(report, id, current, true); phase != pkicrypto.ControlMigrationOffer {
+		t.Fatalf("a snapshot acknowledgement advanced adoption without a new offer: %s", phase)
+	}
+	report.OperationID = id
+	if phase := controlMigrationNoticePhase(report, id, current, true); phase != pkicrypto.ControlMigrationStrict {
+		t.Fatalf("durable adoption in current epoch did not advance: %s", phase)
+	}
+}
+
+func TestAgentControlMigrationRequiresEachProjectedRPC(t *testing.T) {
+	now := time.Now()
+	manifest := migrationManifest{plugins: map[string]map[string]storage.PluginGeneration{
+		"agent": {"plugin": {ID: "active", PackageDigest: "package"}},
+	}}
+	report := AgentControlMigrationReport{Generation: "runtime", SecurityRevision: 7,
+		Relay: json.RawMessage("[]"), Channel: json.RawMessage("[]"), RPC: json.RawMessage("[]"),
+	}
+	check := func() []ControlMigrationBlocker {
+		return migrationLinkBlockers(manifest, "agent", report, migrationCertificates{}, storage.PKIAuthorityRow{}, now, nil, nil)
+	}
+	if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_attempt_pending" {
+		t.Fatalf("empty roster implied all plugins were ready: %+v", blockers)
+	}
+	proof := ControlMigrationRPCProof{InstanceID: "plugin", Generation: "active", RuntimeGeneration: "runtime",
+		ActiveAttemptID: "attempt", PackageDigest: "package", Transport: "unix", SecurityRevision: 7,
+		ObservedAt: now, ExpiresAt: now.Add(time.Minute),
+	}
+	report.RPC, _ = json.Marshal([]ControlMigrationRPCProof{proof})
+	if blockers := check(); len(blockers) != 0 {
+		t.Fatalf("a current Unix RPC attempt was not ready: %+v", blockers)
+	}
+	report.RPC, _ = json.Marshal([]ControlMigrationRPCProof{proof, proof})
+	if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_handshake_pending" {
+		t.Fatalf("duplicate readiness was accepted: %+v", blockers)
+	}
+}
+
+type committedControlMigrationStore struct {
+	agentControlStore
+	state storage.PKITransportMigrationState
+}
+
+func (s committedControlMigrationStore) LoadPKITransportMigration(context.Context) (storage.PKITransportMigrationState, error) {
+	return s.state, nil
+}
+
+func TestAgentControlHandshakeReadsDurableStrictMode(t *testing.T) {
+	now := time.Now()
+	control := NewAgentControlTLS(pkicrypto.TransportCompat, "panel", committedControlMigrationStore{
+		state: storage.PKITransportMigrationState{StrictCommittedAt: &now},
+	}, nil)
+	compat := AgentControlHandshake{At: now, ValidUntil: now.Add(time.Minute), StrictChain: true}
+	err := control.CheckServerHandshake(t.Context(), compat, now)
+	if !errors.Is(err, ErrAgentUnauthorized) || control.transportMode() != pkicrypto.TransportCompat {
+		t.Fatalf("compatibility handshake was not fenced at the durable commit: %v", err)
+	}
+}
+
+func TestAgentControlMigrationFencesAtCommitBeforeMarkerRetry(t *testing.T) {
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "data")
+	policy, err := pkicrypto.NewTransportPolicy(dataDir, pkicrypto.TransportCompat, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make the configured directory unavailable to the marker writer.
+	if err := os.WriteFile(dataDir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	migration := NewControlMigration(ControlMigrationOptions{
+		Policy: policy, FenceControl: func() { count++ },
+	}, storage.PKITransportMigrationState{})
+	if err := migration.applyCommittedPolicy(); err == nil {
+		t.Fatal("marker write unexpectedly succeeded")
+	}
+	if policy.Mode() != pkicrypto.TransportStrict || count != 1 || !errors.Is(migration.LegacyContext().Err(), context.Canceled) {
+		t.Fatal("an already committed strict policy left compatibility sessions running")
+	}
+	if err := os.Remove(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := migration.applyCommittedPolicy(); err != nil {
+		t.Fatal(err)
+	}
+	if floor, err := pkicrypto.ReadTransportFloor(dataDir); err != nil || floor != pkicrypto.TransportStrict || count != 1 {
+		t.Fatalf("retry changed effective state or did not write marker: floor=%v err=%v fences=%d", floor, err, count)
 	}
 }

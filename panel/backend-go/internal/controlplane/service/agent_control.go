@@ -140,6 +140,20 @@ func (s *AgentControlTLS) transportMode() pkicrypto.TransportMode {
 	return s.mode
 }
 
+func (s *AgentControlTLS) strictRequired(ctx context.Context) (bool, error) {
+	if s.transportMode() == pkicrypto.TransportStrict {
+		return true, nil
+	}
+	store, ok := s.store.(interface {
+		LoadPKITransportMigration(context.Context) (storage.PKITransportMigrationState, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	state, err := store.LoadPKITransportMigration(ctx)
+	return state.StrictCommittedAt != nil, err
+}
+
 func (s *AgentControlTLS) Config() *tls.Config {
 	base := &tls.Config{
 		MinVersion:             tls.VersionTLS12,
@@ -175,7 +189,11 @@ func (s *AgentControlTLS) Config() *tls.Config {
 		config.GetConfigForClient = nil
 		config.Certificates = []tls.Certificate{*certificate}
 		config.ClientCAs = roots
-		if s.transportMode() == pkicrypto.TransportStrict {
+		requireStrict, err := s.strictRequired(hello.Context())
+		if err != nil {
+			return nil, err
+		}
+		if requireStrict {
 			pkicrypto.ApplyStrictTLS(config)
 		}
 		value, tracked := s.connections.Load(hello.Conn)
@@ -193,7 +211,7 @@ func (s *AgentControlTLS) Config() *tls.Config {
 					ValidUntil: certificate.Leaf.NotAfter, StrictChain: strictChain, Strict: strict,
 				})
 			}
-			if s.transportMode() == pkicrypto.TransportStrict && !strict {
+			if (requireStrict || s.transportMode() == pkicrypto.TransportStrict) && !strict {
 				if verification != nil {
 					return verification
 				}
@@ -210,8 +228,12 @@ func (s *AgentControlTLS) CheckServerHandshake(ctx context.Context, handshake Ag
 	if handshake.At.IsZero() || !now.Before(handshake.ValidUntil) {
 		return fmt.Errorf("%w: Agent control server certificate expired or unrecorded", ErrAgentUnauthorized)
 	}
-	if s.transportMode() == pkicrypto.TransportStrict && !handshake.StrictChain {
-		return fmt.Errorf("%w: Agent control server certificate does not meet strict requirements", ErrAgentUnauthorized)
+	strict, err := s.strictRequired(ctx)
+	if err != nil {
+		return err
+	}
+	if strict && !handshake.Strict {
+		return fmt.Errorf("%w: Agent control handshake does not meet strict requirements", ErrAgentUnauthorized)
 	}
 	authorities, err := s.store.ListAgentControlAuthorities(ctx)
 	if err != nil {

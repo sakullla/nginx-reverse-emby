@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 )
 
@@ -34,7 +35,16 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 	}
 	_, payload.HasCapabilities = body["capabilities"]
 	if bootstrap {
-		if err := service.ValidateAgentControlBootstrapCSR(payload.TunnelCSRPEM, d.agentControlMode()); err != nil {
+		mode, err := d.effectiveAgentControlMode(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control migration state unavailable"))
+			return
+		}
+		if mode == pkicrypto.TransportStrict && (r.TLS == nil || pkicrypto.ValidateStrictNegotiation(*r.TLS) != nil) {
+			writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires a strict TLS handshake"))
+			return
+		}
+		if err := service.ValidateAgentControlBootstrapCSR(payload.TunnelCSRPEM, mode); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 			return
 		}

@@ -329,7 +329,7 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 				code = "agent_offline"
 			case report.Version != pkicrypto.ControlMigrationVersion || report.Carrier != pkicrypto.ControlMigrationCarrierPOST:
 				code = "agent_update_required"
-			case !observation.inner || !report.Adopted || report.OperationID != state.OperationID:
+			case !observation.inner || !report.Adopted || report.OperationID != controlMigrationOperationID(state.OperationID, pki.Settings.PKIEpoch):
 				code = "tunnel_pending"
 				if report.Blocker != "" {
 					code = "tunnel_unavailable"
@@ -360,7 +360,7 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "agent", Code: "current_certificate_pending"})
 			continue
 		}
-		if state.StrictCommittedAt != nil && report.Mode != pkicrypto.TransportStrict {
+		if state.StrictCommittedAt != nil && (report.Mode != pkicrypto.TransportStrict || report.Blocker != "") {
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "agent", Code: "strict_mode_pending", LastProof: handshake.Server.At})
 			continue
 		}
@@ -431,13 +431,21 @@ func migrationLinkBlockers(manifest migrationManifest, id string, report AgentCo
 	if !rpcOK {
 		blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "plugin_rpc", Code: "rpc_roster_pending"})
 	}
+	seen := make(map[string]bool, len(rpcs))
 	for _, rpc := range rpcs {
 		expected, found := manifest.plugins[id][rpc.InstanceID]
-		if (found && (expected.ID != rpc.Generation || expected.PackageDigest != rpc.PackageDigest)) ||
+		duplicate := seen[rpc.InstanceID]
+		seen[rpc.InstanceID] = true
+		if duplicate || (found && (expected.ID != rpc.Generation || expected.PackageDigest != rpc.PackageDigest)) ||
 			!validMigrationRPC(rpc, report.Generation, report.SecurityRevision, now) ||
 			(report.Mode == pkicrypto.TransportStrict && rpc.Transport == "tcp" && rpc.ProbeAttemptID != rpc.ActiveAttemptID) {
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "plugin_rpc",
 				Resource: rpc.InstanceID, Code: "rpc_handshake_pending", LastProof: rpc.ObservedAt})
+		}
+	}
+	for instanceID := range manifest.plugins[id] {
+		if !seen[instanceID] {
+			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "plugin_rpc", Resource: instanceID, Code: "rpc_attempt_pending"})
 		}
 	}
 	return blockers
