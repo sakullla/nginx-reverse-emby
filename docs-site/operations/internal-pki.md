@@ -51,16 +51,17 @@ volumes:
 6. **重新签发 listener identity 并验证 Relay。** TLS/TCP 与 QUIC 都必须完成双向验证。缺证书、错误 CA/EKU/identity/domain、过期或撤销证书都应被拒绝。
 7. **最后结束维护状态。** 只有所有必需节点和 listener 都已确认新 generation，且相关 revision applied、旧会话 drained 后，才在内部 PKI 页执行“迁移激活”。页面会先取得绑定 `activate/domain` 的服务端一次性 confirmation nonce，再提交 reason；此时删除旧 Pin Set、pin-only、单向 TLS 和自签名放行配置，不保留隐藏 fallback。
 
-离线或未完成节点会保持 `enrollment_required`，涉及它们的 Relay 路径不可用。在兼容模式下，可沿现有控制入口完成绑定重登记和安全状态同步。启用专用 TLS 后，重登记可走下文的专用入口；严格模式要求走该入口。
+离线或未完成节点会保持 `enrollment_required`，涉及它们的 Relay 路径不可用。在兼容模式下，可沿现有控制入口完成绑定重登记和安全状态同步。严格模式下，可在原面板地址通过内层 TLS 完成绑定重登记，或继续使用已有的专用 TLS 入口。
 
 ## 远程 Agent 后量子切换
 
-1. 先保持控制面和节点的 `NRE_CONTROL_TRANSPORT_MODE=compat`。在控制面设置 `NRE_AGENT_CONTROL_LISTEN=0.0.0.0:8444` 与 `NRE_AGENT_CONTROL_HOSTNAME=agent-control.example.com`。专用地址使用与证书一致的 DNS 名称或 IP；经过负载均衡时配置 TCP 四层透传，让控制面完成 TLS。
-2. 通过受信任的面板管理连接请求 `GET /panel-api/pki/agent-control`，读取 `ca_sha256`。在已升级节点的 `agent.env` 设置 `NRE_AGENT_CONTROL_URL=https://agent-control.example.com:8444` 和 `NRE_AGENT_CONTROL_CA_SHA256`，再重启。已登记节点用已验证的安全快照校验控制面。首次登记或凭据恢复时用从面板取得的 CA 指纹验证引导连接。
-3. 轮换到 ML-DSA-65 CA 并完成 Agent、Relay listener 换证。检查每台远程 Agent 在专用入口的近期实测握手、`strict_ready` 与证书代际，并确认 TLS/TCP、QUIC 及在用的 TCP 插件 RPC 支持 TLS 1.3、X25519MLKEM768 和 ML-DSA-65 身份链。等待离线节点完成换证。长连接持续打开时，可在节点上使用服务的环境运行 `nre-agent check-control`，建立一次新的认证连接并刷新观察记录。
-4. 安排切换窗口，在控制面和所有远程 Agent 设置 `NRE_CONTROL_TRANSPORT_MODE=strict` 并重启。控制面拒绝旧 Agent API，专用入口要求混合密钥交换与 ML-DSA-65 双向认证。严格启动会在数据目录写入 `.strict-control-transport`。迁移或恢复时保留严格设置、标记和节点 PKI 状态。
+升级控制面及已登记节点，在 **证书中心 → 内部 PKI** 点击 **启用自动迁移**。节点沿用原来的 `NRE_MASTER_URL`，包括 HTTP、HTTPS 和现有反代路径。外层代理转发普通 POST，内层双向 TLS 认证控制面和 Agent。控制面自动轮换 ML-DSA-65 CA、Agent 和 Relay 身份证书。
 
-在专用入口重登记原 Agent 时，沿用原数据目录与绑定该 Agent ID 的一次性重入网 token。运行现有加入脚本时加上 `--force-pki-reenroll`、`--control-url` 和 `--control-ca-sha256`。严格模式再加 `--control-transport-mode strict`，使用面板公布的当前 ML-DSA-65 CA 指纹。
+面板显示尚待升级、上线或通过握手验证的节点及链路。Relay TLS/TCP、QUIC、活动 Channel 和实际 TCP 插件 RPC 需要当前代际的实测握手。全部就绪后自动进入严格模式，关闭旧远程 Agent 协议。重启会从已确认的进度继续。保留控制面数据库和 Agent 数据目录中的严格标记、迁移记录及内部 PKI 状态。
+
+首次登记或凭据恢复需在受信管理通道领取一次性令牌和当前 CA 指纹。复用面板地址，并在现有加入命令传入 `--control-ca-sha256`。HTTP 面板的安装脚本、Agent 二进制与清单通过受信通道获取。恢复需为原 Agent ID 签发绑定重入网令牌，再使用 `--force-pki-reenroll`。
+
+已部署的专用 TLS 入口仍支持手工配置 `NRE_AGENT_CONTROL_LISTEN`、`NRE_AGENT_CONTROL_HOSTNAME` 和 `NRE_AGENT_CONTROL_URL`。可通过 `GET /panel-api/pki/agent-control` 查看 CA 指纹和近期握手，或在节点用当前服务环境运行 `nre-agent check-control` 查看连接状态。
 
 ## 日常生命周期
 

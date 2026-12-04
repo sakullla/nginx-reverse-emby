@@ -194,6 +194,12 @@
           >
             <code class="join-command-line">{{ displayJoinCommand }}</code>
           </div>
+          <p v-if="joinCAFingerprint && selectedPlatform === 'windows'" class="join-status__text">
+            登记 CA 指纹 <code>{{ joinCAFingerprint }}</code>
+          </p>
+          <p v-else-if="joinLocalBootstrap" class="join-status__text">
+            通过受信管理通道获取令牌、CA 指纹和安装文件。将脚本、Agent 二进制与清单放到同一目录后运行。
+          </p>
         </section>
 
         <section class="join-section">
@@ -483,6 +489,13 @@ const joinScriptUrl = computed(() => {
   return `${origin}/panel-api/public/join-agent.sh`
 })
 
+const joinCAFingerprint = computed(() => {
+  const pin = joinEnrollmentToken.value?.control_ca_sha256 || ''
+  return useOneTimeToken.value && /^[a-f0-9]{64}$/i.test(pin) ? pin : ''
+})
+
+const joinLocalBootstrap = computed(() => Boolean(joinCAFingerprint.value && window.location.protocol === 'http:'))
+
 const joinCommandModeFlag = computed(() => (useOneTimeToken.value ? '' : '--fixed-register-token'))
 
 const joinInstallFlag = computed(() => {
@@ -502,7 +515,12 @@ const displayJoinCommand = computed(() => {
   if (!activeJoinToken.value) return '令牌尚未就绪。生成成功后，这里会显示可复制的完整命令。'
   if (selectedPlatform.value === 'windows') return activeJoinToken.value
   const modeFlag = joinCommandModeFlag.value ? ` ${joinCommandModeFlag.value}` : ''
-  return `curl -fsSL ${joinScriptUrl.value} | sh -s -- --register-token '${activeJoinToken.value}'${modeFlag} ${joinInstallFlag.value}`
+  const pin = joinCAFingerprint.value ? ` --control-ca-sha256 '${joinCAFingerprint.value}'` : ''
+  const flags = `--register-token '${activeJoinToken.value}'${modeFlag}${pin} ${joinInstallFlag.value}`
+  if (joinLocalBootstrap.value) {
+    return `sh ./join-agent.sh --master-url '${window.location.origin}' ${flags}`
+  }
+  return `curl -fsSL ${joinScriptUrl.value} | sh -s -- ${flags}`
 })
 
 const canCopyJoinCommand = computed(() => Boolean(activeJoinToken.value))

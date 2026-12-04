@@ -6,7 +6,9 @@ repo_root=$(CDPATH= cd "$script_dir/.." && pwd)
 
 cd "$repo_root/tests/internal-pki"
 
-expected_tests='TestAgentControlTransportCompatibilityAndStrictCutover
+expected_tests='TestAgentControlTransportAutomaticHTTPMigration
+TestAgentControlTransportAutomaticOrigins
+TestAgentControlTransportCompatibilityAndStrictCutover
 TestInternalPKIMLDSAAuthorityTransition
 TestInternalPKIMultiProcessLifecycle
 TestInternalPKIQUICRelayRoundTrip

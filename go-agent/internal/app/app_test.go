@@ -148,6 +148,35 @@ func TestSlowPackageStageDoesNotBlockPeriodicHeartbeats(t *testing.T) {
 	}
 }
 
+func TestAdoptedAgentRetriesFirstSyncWithNoAppliedSnapshot(t *testing.T) {
+	store, err := core.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	calls := 0
+	client := syncClientFunc(func(context.Context, SyncRequest) (Snapshot, error) {
+		calls++
+		if calls == 1 {
+			return Snapshot{}, errors.New("temporary carrier interruption")
+		}
+		cancel()
+		return Snapshot{}, nil
+	})
+	app := newAppWithAllDeps(Config{DataDir: t.TempDir(), HeartbeatInterval: 5 * time.Millisecond}, store, client, nil, nil)
+	migration := &agentControlMigration{}
+	migration.adopted.Store(true)
+	app.remotePKIHeartbeat = &remotePKIHeartbeatHandler{controlMigration: migration}
+	t.Cleanup(func() {
+		app.remotePKIHeartbeat = nil
+		_ = app.Close()
+	})
+	if err := app.runControlLoop(ctx, Snapshot{}); err != nil || calls < 2 {
+		t.Fatalf("startup did not retry through the adopted carrier: calls=%d err=%v", calls, err)
+	}
+}
+
 func waitForAppCondition(t *testing.T, timeout time.Duration, condition func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

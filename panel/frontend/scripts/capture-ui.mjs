@@ -115,7 +115,7 @@ function json(route, body, status = 200) {
   })
 }
 
-async function fulfillPanelApi(route) {
+async function fulfillPanelApi(route, fixture) {
   const request = route.request()
   const url = new URL(request.url())
   const pathname = url.pathname.replace(/^\/panel-api/, '') || '/'
@@ -169,9 +169,21 @@ async function fulfillPanelApi(route) {
   }
   if (pathname === '/revision-events') return json(route, { events: [], next_cursor: 0 })
   if (pathname.startsWith('/operations/')) return json(route, { operation_id: 'op-1', apply_status: 'applied', completed_at: '2026-10-01T08:00:00Z', agents: [] })
-  if (pathname.startsWith('/pki/')) {
-    return json(route, { message: 'preview' }, 503)
+  if (pathname === '/pki/control-migration') return json(route, { migration: fixture.migration })
+  if (pathname === '/pki/control-migration/enable' && request.method() === 'POST') {
+    fixture.migration = {
+      enabled: true, phase: 'verifying_links', mode: 'compat', ready: 2, required: 3,
+      blockers: [{ agent_id: 'edge-shanghai', kind: 'relay', code: 'relay_handshake_pending', resource: '21/quic', last_proof: '2026-10-01T08:00:00Z' }]
+    }
+    return json(route, { migration: fixture.migration })
   }
+  if (pathname === '/pki/overview') return json(route, {
+    overview: {
+      pki_domain_id: 'fixture-domain', security_revision: 18, identity_count: 3,
+      certificate_count: 5, runtime_status: 'healthy'
+    }
+  })
+  if (pathname.startsWith('/pki/')) return json(route, {})
   if (request.method() === 'GET') return json(route, {})
   return json(route, { ok: true })
 }
@@ -192,7 +204,8 @@ const browser = await launchBrowser()
 for (const width of widths) {
   for (const theme of themes) {
     const context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1, hasTouch: width < 1024 })
-    await context.route('**/panel-api/**', fulfillPanelApi)
+    const fixture = { migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 } }
+    await context.route('**/panel-api/**', (route) => fulfillPanelApi(route, fixture))
     await context.addInitScript((initialTheme) => {
       localStorage.setItem('panel_token', 'admin')
       localStorage.setItem('theme', initialTheme)
@@ -527,7 +540,12 @@ for (const width of widths) {
 
     await step('pki', async () => {
       await open('/pki', '内部 PKI')
+      const enableMigration = page.getByRole('button', { name: '启用自动迁移' })
+      await enableMigration.waitFor()
       await capture('pki')
+      await enableMigration.click()
+      await page.getByText('正在验证链路', { exact: true }).waitFor()
+      await capture('pki-automatic-migration')
     })
 
     await step('relays', async () => {

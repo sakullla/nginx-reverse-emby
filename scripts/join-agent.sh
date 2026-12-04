@@ -33,7 +33,7 @@ Required for join and migrate-from-main:
 Optional:
   --master-url URL         Master control-plane URL (default: embedded panel URL)
   --control-url URL        Dedicated Agent HTTPS origin
-  --control-ca-sha256 HEX  SHA-256 fingerprint of the enrollment CA certificate
+  --control-ca-sha256 HEX  Trusted enrollment CA fingerprint (uses --master-url when --control-url is omitted)
   --control-transport-mode MODE  Agent transport policy (compat or strict)
   --asset-base-url URL     Control-plane asset base URL (default: embedded asset URL)
   --agent-name NAME        Agent name, default: current hostname
@@ -419,7 +419,13 @@ persist_installed_join_script() {
         echo "Missing --master-url; cannot persist installed join-agent.sh" >&2
         exit 1
     }
-    curl -fsSL --connect-timeout 15 --max-time 300 "$MASTER_URL/panel-api/public/join-agent.sh" -o "$JOIN_SCRIPT_PATH"
+    if use_local_bootstrap_assets; then
+        if [ "$SCRIPT_DIR/join-agent.sh" != "$JOIN_SCRIPT_PATH" ]; then
+            cp "$SCRIPT_DIR/join-agent.sh" "$JOIN_SCRIPT_PATH"
+        fi
+    else
+        curl -fsSL --connect-timeout 15 --max-time 300 "$MASTER_URL/panel-api/public/join-agent.sh" -o "$JOIN_SCRIPT_PATH"
+    fi
     chmod 755 "$JOIN_SCRIPT_PATH"
 }
 
@@ -549,6 +555,13 @@ companion_manifest_url() {
     printf '%s.manifest.json%s%s\n' "$value" "$query" "$fragment"
 }
 
+use_local_bootstrap_assets() {
+    case "${MASTER_URL:-}" in
+        http://*) [ -n "${CONTROL_CA_SHA256:-}" ] && [ -z "${CONTROL_URL:-}" ] ;;
+        *) return 1 ;;
+    esac
+}
+
 copy_or_download_binary() {
     asset_name="$1"
     dest_path="$2"
@@ -568,12 +581,20 @@ copy_or_download_binary() {
         cp "$local_path.manifest.json" "$dest_path.manifest.json"
     elif [ -n "$BINARY_URL" ]; then
         echo "[JOIN] Downloading nre-agent from $BINARY_URL ..." >&2
-        curl -fsSL --connect-timeout 15 --max-time 1800 "$BINARY_URL" -o "$dest_path"
         download_manifest_url="$MANIFEST_URL"
         if [ -z "$download_manifest_url" ]; then
             download_manifest_url="$(companion_manifest_url "$BINARY_URL")"
         fi
-        curl -fsSL --connect-timeout 15 --max-time 1800 "$download_manifest_url" -o "$dest_path.manifest.json"
+        if use_local_bootstrap_assets; then
+            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 "$BINARY_URL" -o "$dest_path"
+            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 "$download_manifest_url" -o "$dest_path.manifest.json"
+        else
+            curl -fsSL --connect-timeout 15 --max-time 1800 "$BINARY_URL" -o "$dest_path"
+            curl -fsSL --connect-timeout 15 --max-time 1800 "$download_manifest_url" -o "$dest_path.manifest.json"
+        fi
+    elif use_local_bootstrap_assets; then
+        echo "Place the trusted Agent binary and manifest beside join-agent.sh for HTTP panel enrollment" >&2
+        exit 1
     else
         [ -n "$ASSET_BASE_URL" ] || {
             echo "Missing nre-agent binary source. Re-run with --asset-base-url URL or --binary-url URL." >&2
@@ -1270,8 +1291,8 @@ register_agent() {
         return 0
     fi
     PAYLOAD=$(build_register_payload)
-    if [ -n "${CONTROL_URL:-}" ]; then
-        echo "[JOIN] Registering Go agent at $CONTROL_URL"
+    if [ -n "${CONTROL_CA_SHA256:-}" ]; then
+        echo "[JOIN] Registering Go agent at ${CONTROL_URL:-$MASTER_URL}"
         set -- enroll-control
         if [ "$FORCE_PKI_REENROLL" = "1" ]; then
             set -- "$@" --reenroll
@@ -1307,6 +1328,7 @@ register_agent() {
 }
 
 run_agent_control_command() {
+    NRE_MASTER_URL="$MASTER_URL" \
     NRE_AGENT_CONTROL_URL="$CONTROL_URL" \
     NRE_AGENT_CONTROL_CA_SHA256="$CONTROL_CA_SHA256" \
     NRE_CONTROL_TRANSPORT_MODE="$CONTROL_TRANSPORT_MODE" \
@@ -1319,18 +1341,20 @@ prepare_agent_registration() {
         *) echo "Invalid --control-transport-mode: $CONTROL_TRANSPORT_MODE" >&2; exit 1 ;;
     esac
     if [ -e "$DATA_DIR/.strict-control-transport" ] || [ -L "$DATA_DIR/.strict-control-transport" ]; then
-        [ "$CONTROL_TRANSPORT_MODE" = "strict" ] || {
+        if [ "$CONTROL_TRANSPORT_MODE" != "strict" ] &&
+           [ ! -e "$DATA_DIR/.agent-control-migration.json" ]; then
             echo "Persisted Agent transport policy requires strict mode" >&2
             exit 1
-        }
+        fi
     fi
-    if [ -n "$CONTROL_URL$CONTROL_CA_SHA256" ] || [ "$CONTROL_TRANSPORT_MODE" = "strict" ]; then
-        [ -n "$CONTROL_URL" ] && [ -n "$CONTROL_CA_SHA256" ] || {
-            echo "Dedicated Agent enrollment requires --control-url and --control-ca-sha256" >&2
+    if [ -n "$CONTROL_URL$CONTROL_CA_SHA256" ] || [ "$CONTROL_TRANSPORT_MODE" = "strict" ] ||
+       [ -e "$DATA_DIR/.agent-control-migration.json" ] || [ -L "$DATA_DIR/.agent-control-migration.json" ]; then
+        if [ -z "$CONTROL_CA_SHA256" ] && [ ! -e "$DATA_DIR/.agent-control-migration.json" ]; then
+            echo "Trusted Agent enrollment requires --control-ca-sha256" >&2
             exit 1
-        }
+        fi
         [ "$FIXED_REGISTER_TOKEN" = "0" ] || {
-            echo "Dedicated Agent enrollment requires a one-time enrollment token" >&2
+            echo "Trusted Agent enrollment requires a one-time enrollment token" >&2
             exit 1
         }
         ensure_tunnel_pki_directory_chain
@@ -1342,6 +1366,11 @@ prepare_agent_registration() {
         if [ "$FORCE_PKI_REENROLL" = "0" ] && [ "$PKI_STAGED_REGISTRATION_PRESENT" = "0" ] &&
            [ -n "$AGENT_ID" ] && run_agent_control_command "$BIN_TMP_PATH" check-control; then
             PKI_ACTIVE_REGISTRATION_PRESENT="1"
+        fi
+        if [ "${PKI_ACTIVE_REGISTRATION_PRESENT:-0}" = "0" ] &&
+           [ "${PKI_STAGED_REGISTRATION_PRESENT:-0}" = "0" ] && [ -z "$CONTROL_CA_SHA256" ]; then
+            echo "Provide the current trusted CA fingerprint for Agent recovery" >&2
+            exit 1
         fi
     elif [ "$FIXED_REGISTER_TOKEN" = "1" ]; then
         [ "$FORCE_PKI_REENROLL" = "0" ] || { echo "--fixed-register-token cannot be combined with --force-pki-reenroll" >&2; exit 1; }

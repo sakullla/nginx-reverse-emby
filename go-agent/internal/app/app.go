@@ -1080,7 +1080,13 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 			return nil
 		}
 		if startup.DesiredVersion == "" && startup.Revision == 0 {
-			return err
+			// A newly enrolled or recovered Agent can already have a trusted
+			// carrier before its first configuration is available.
+			if a.remotePKIHeartbeat == nil || a.remotePKIHeartbeat.controlMigration == nil ||
+				!a.remotePKIHeartbeat.controlMigration.adopted.Load() {
+				return err
+			}
+			log.Printf("[agent] first sync over the adopted control tunnel failed, retrying: %v", err)
 		}
 	}
 

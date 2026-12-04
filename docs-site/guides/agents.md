@@ -52,11 +52,21 @@ curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- 
   --install-systemd
 ```
 
-### 通过 Agent 专用 TLS 入口接入
+### 自动迁移与受信登记
 
-1. 在控制面启用专用 TLS 监听器，确认节点能访问它。控制面配置与启用顺序见 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换)。
-2. 通过受信任的面板管理连接请求 `GET /panel-api/pki/agent-control`，从响应读取 `ca_sha256`。严格模式使用当前 ML-DSA-65 CA 的指纹。
-3. 在面板 **加入节点** 中选择一次性登记令牌。把专用地址、CA 指纹和令牌传给安装脚本。以下为 Linux 严格模式的 systemd 安装示例。
+1. 已登记节点按 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换) 自动迁移。首次登记和凭据恢复使用受信管理通道发放的一次性令牌。
+2. 在启用了自动迁移的面板点 **加入节点**。一次性令牌附带当前 CA 指纹，使用控制面原地址与 `--control-ca-sha256`。HTTP 面板通过受信通道取得安装脚本、Agent 二进制与清单后，放在同一目录运行。
+在 HTTP 面板的原地址登记时，使用本地取得的可信安装文件。
+
+```bash
+sudo sh ./join-agent.sh \
+  --master-url 'http://panel.example.com:8080' \
+  --register-token '<one-time-enrollment-token>' \
+  --control-ca-sha256 '<ca_sha256>' \
+  --install-systemd
+```
+
+已有专用 TLS 入口的部署可继续使用以下 systemd 安装命令。
 
 ```bash
 curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- \
@@ -76,10 +86,10 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 
 | 参数 | 说明 |
 | --- | --- |
-| `--register-token` | 必填。专用 TLS 入口使用一次性登记或绑定重登记令牌 |
+| `--register-token` | 必填。受信引导使用一次性登记或绑定重登记令牌 |
 | `--master-url` | 面板 URL。默认用脚本下载时的地址 |
 | `--control-url` | Agent 专用 HTTPS 入口，使用与证书匹配的域名或 IP |
-| `--control-ca-sha256` | 从受信面板取得的登记 CA 指纹，和 `--control-url` 配套 |
+| `--control-ca-sha256` | 从受信面板取得的登记 CA 指纹。省略 `--control-url` 时沿用面板地址 |
 | `--control-transport-mode` | 控制传输策略，默认 `compat`，严格模式设为 `strict` |
 | `--force-pki-reenroll` | 在原数据目录用绑定令牌恢复现有 Agent 的 PKI 登记 |
 | `--agent-name` | Agent 显示名称，默认主机名 |
@@ -95,7 +105,7 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 
 ## 从旧版 Agent 迁移
 
-先在兼容模式下把旧版轻量 Agent 迁移到当前 Go Agent，再按 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换) 迁移至专用 TLS 入口。
+先在兼容模式下把旧版轻量 Agent 迁移到当前 Go Agent，再按 [远程 Agent 后量子切换](../operations/internal-pki.md#远程-agent-后量子切换) 启用自动迁移。
 
 ```bash
 curl -fsSL http://<面板地址>:8080/panel-api/public/join-agent.sh | sh -s -- \

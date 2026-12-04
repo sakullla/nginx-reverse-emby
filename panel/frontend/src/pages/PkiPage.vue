@@ -50,6 +50,8 @@
       :runtime-status-label="runtimeStatusLabel"
     />
 
+    <PkiAutomaticMigration />
+
     <PkiAttentionPanel
       :alerts="pagedAlerts"
       :alert-page="alertPage"
@@ -211,6 +213,7 @@ import CertificateCenterChrome from '../components/certs/CertificateCenterChrome
 import PkiAttentionPanel from '../components/pki/PkiAttentionPanel.vue'
 import PkiAuditPanel from '../components/pki/PkiAuditPanel.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
+import PkiAutomaticMigration from '../components/pki/PkiAutomaticMigration.vue'
 import PkiBackupPanel from '../components/pki/PkiBackupPanel.vue'
 import PkiHealthOverview from '../components/pki/PkiHealthOverview.vue'
 import PkiIdentityPanel from '../components/pki/PkiIdentityPanel.vue'
