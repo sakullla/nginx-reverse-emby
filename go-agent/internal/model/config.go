@@ -227,17 +227,17 @@ func loadFromEnvForExecutable(executablePath string) (Config, error) {
 	}
 
 	master := strings.TrimSpace(os.Getenv("NRE_MASTER_URL"))
+	trimmed := strings.TrimRight(master, "/")
+	if trimmed == "" && master != "" {
+		trimmed = "/"
+	}
+	cfg.MasterURL = trimmed
 	if err := cfg.LoadAgentControlEnv(); err != nil {
 		return Config{}, err
 	}
 	if master == "" && cfg.AgentControlURL == "" {
 		return Config{}, errors.New("NRE_MASTER_URL is required")
 	}
-	trimmed := strings.TrimRight(master, "/")
-	if trimmed == "" && master != "" {
-		trimmed = "/"
-	}
-	cfg.MasterURL = trimmed
 
 	token := strings.TrimSpace(os.Getenv("NRE_AGENT_TOKEN"))
 	if token == "" {

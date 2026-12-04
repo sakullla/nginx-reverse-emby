@@ -25,16 +25,22 @@ const maxAgentEnrollmentJSON = 1 << 20
 // registration response to the installer, which persists the token separately.
 func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, replacePending bool) error {
 	cfg := model.Default()
+	cfg.MasterURL = strings.TrimSpace(os.Getenv("NRE_MASTER_URL"))
 	if err := cfg.LoadAgentControlEnv(); err != nil {
 		return err
-	}
-	if cfg.AgentControlURL == "" {
-		return errors.New("NRE_AGENT_CONTROL_URL is required for dedicated Agent enrollment")
 	}
 	if dataDir := strings.TrimSpace(os.Getenv("NRE_DATA_DIR")); dataDir != "" {
 		cfg.DataDir = dataDir
 	}
-	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+	if cfg.AgentControlCASHA256 == "" {
+		return errors.New("NRE_AGENT_CONTROL_CA_SHA256 is required for independently trusted Agent enrollment")
+	}
+	_, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	policy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, adopted)
+	if err != nil {
 		return err
 	}
 	var payload map[string]json.RawMessage
@@ -52,10 +58,24 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	transportTLS := control.AgentTLS{Endpoint: cfg.AgentControlURL, RootPin: cfg.AgentControlCASHA256, Mode: cfg.ControlTransportMode}
-	client := control.NewAgentControlClient(cfg.HTTPTransport, transportTLS.Config())
+	transportTLS := control.AgentTLS{Endpoint: cfg.AgentControlURL, RootPin: cfg.AgentControlCASHA256, Mode: policy.Mode()}
+	var tunnel *control.AgentPOSTTunnel
+	var client *http.Client
+	const bootstrapPath = "/api/agent-control/bootstrap"
+	endpoint := cfg.AgentControlURL + bootstrapPath
+	if cfg.AgentControlURL == "" {
+		tunnel, err = control.NewAgentPOSTTunnel(cfg.MasterURL, cfg.HTTPTransport, nil)
+		if err != nil {
+			return err
+		}
+		defer tunnel.CloseIdleConnections()
+		transportTLS.Tunneled = true
+		client = tunnel.Client(transportTLS.Config)
+		endpoint = tunnel.RequestURL(bootstrapPath)
+	} else {
+		client = control.NewAgentControlClient(cfg.HTTPTransport, transportTLS.Config())
+	}
 	defer client.CloseIdleConnections()
-	endpoint := cfg.AgentControlURL + "/api/agent-control/bootstrap"
 	discovery, err := http.NewRequestWithContext(ctx, http.MethodHead, endpoint, nil)
 	if err != nil {
 		return err
@@ -66,7 +86,7 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 	}
 	_ = peer.Body.Close()
 	if peer.StatusCode != http.StatusNoContent || peer.TLS == nil || len(peer.TLS.PeerCertificates) < 2 {
-		return errors.New("the configured Agent control endpoint does not support dedicated enrollment")
+		return errors.New("the verified Agent control endpoint does not support enrollment")
 	}
 	server := peer.TLS.PeerCertificates[0]
 	domain := server.URIs[0].Host
@@ -137,7 +157,8 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 		return errors.New("Agent enrollment response exceeds the allowed size or could not be read")
 	}
 	var reply struct {
-		PKI model.PKIRegistrationReply `json:"pki"`
+		PKI       model.PKIRegistrationReply        `json:"pki"`
+		Migration *pkicrypto.SignedControlMigration `json:"control_migration,omitempty"`
 	}
 	if err := json.Unmarshal(encoded, &reply); err != nil {
 		return errors.New("invalid Agent enrollment response")
@@ -165,8 +186,26 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 		return err
 	}
 	transportTLS.ClientCert = material.GetClientCertificate
-	if err := probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, reply.PKI.AgentToken); err != nil {
-		return fmt.Errorf("verify newly enrolled Agent control credential: %w", err)
+	if tunnel == nil {
+		if err := probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, reply.PKI.AgentToken); err != nil {
+			return fmt.Errorf("verify newly enrolled Agent control credential: %w", err)
+		}
+	} else {
+		if reply.Migration == nil {
+			return errors.New("tunneled enrollment did not return a signed Agent control offer")
+		}
+		offer, err := verifyAgentControlMigration(*reply.Migration, security, reply.PKI.AgentID)
+		if err != nil || offer.Notice().Phase != pkicrypto.ControlMigrationOffer {
+			return errors.Join(err, errors.New("tunneled enrollment offer could not be verified"))
+		}
+		probe := tunnel.Client(transportTLS.Config)
+		defer probe.CloseIdleConnections()
+		if err := checkAgentControl(ctx, probe, tunnel.RequestURL(agentControlCheckPath), reply.PKI.AgentToken); err != nil {
+			return fmt.Errorf("verify newly enrolled Agent control credential: %w", err)
+		}
+		if err := pkicrypto.PersistAgentControlMigration(cfg.DataDir, tunnel.BaseURL(), offer); err != nil {
+			return fmt.Errorf("persist newly enrolled Agent control tunnel: %w", err)
+		}
 	}
 	_, err = output.Write(encoded)
 	return err

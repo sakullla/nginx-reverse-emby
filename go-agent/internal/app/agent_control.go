@@ -15,18 +15,32 @@ import (
 )
 
 func CheckAgentControl(ctx context.Context, cfg Config) error {
-	if cfg.AgentControlURL == "" {
-		return errors.New("NRE_AGENT_CONTROL_URL is required for the Agent control check")
-	}
+	cfg = normalizeConstructorConfig(cfg)
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return err
 	}
-	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+	migrationState, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	if !adopted && cfg.AgentControlURL == "" {
+		return errors.New("no authenticated Agent control transport has been configured or adopted")
+	}
+	policy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, adopted)
+	if err != nil {
 		return err
 	}
 	store, err := modulepki.NewStore(cfg.DataDir)
 	if err != nil {
 		return err
+	}
+	if adopted {
+		migration, err := newAgentControlMigration(cfg, store, policy, migrationState, true)
+		if err != nil {
+			return err
+		}
+		defer migration.close()
+		return migration.check(ctx, nil)
 	}
 	return probeAgentControl(ctx, agentControlTLS(cfg, store), cfg.HTTPTransport, cfg.AgentToken)
 }
@@ -62,9 +76,13 @@ func agentControlTLS(cfg Config, store *modulepki.Store) control.AgentTLS {
 func probeAgentControl(ctx context.Context, transportTLS control.AgentTLS, transportConfig model.HTTPTransportConfig, token string) error {
 	client := control.NewAgentControlClient(transportConfig, transportTLS.Config())
 	defer client.CloseIdleConnections()
+	return checkAgentControl(ctx, client, transportTLS.Endpoint+agentControlCheckPath, token)
+}
+
+func checkAgentControl(ctx context.Context, client *http.Client, endpoint, token string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, transportTLS.Endpoint+"/api/agent-control/check", nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}

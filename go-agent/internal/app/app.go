@@ -71,6 +71,8 @@ type App struct {
 	pkiStore               *modulepki.Store
 	remotePKIHeartbeat     *remotePKIHeartbeatHandler
 	relayTunnelCredentials modulerelay.TunnelCredentialProvider
+	controlTransportPolicy *pkicrypto.TransportPolicy
+	controlLinksMu         sync.RWMutex
 	store                  core.Store
 	updater                Updater
 	packageStages          *core.PackageStageCoordinator
@@ -430,7 +432,15 @@ func New(cfg Config) (*App, error) {
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return nil, err
 	}
-	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
+	migrationState, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	if !adopted && cfg.AgentControlURL == "" && cfg.ControlTransportMode == pkicrypto.TransportStrict {
+		return nil, errors.New("strict Agent startup requires an adopted tunnel or a dedicated TLS endpoint")
+	}
+	transportPolicy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, adopted)
+	if err != nil {
 		return nil, err
 	}
 
@@ -464,22 +474,39 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("open tunnel PKI store: %w", err)
 	}
 	pkiHeartbeatHandler := newRemotePKIHeartbeatHandler(pkiStore, cfg.AgentID)
+	migration, err := newAgentControlMigration(cfg, pkiStore, transportPolicy, migrationState, adopted)
+	if err != nil {
+		return nil, err
+	}
+	pkiHeartbeatHandler.controlMigration = migration
 	masterURL := cfg.MasterURL
-	var controlTLS *tls.Config
+	var directTLS func() *tls.Config
 	if cfg.AgentControlURL != "" {
 		masterURL = cfg.AgentControlURL
-		controlTLS = agentControlTLS(cfg, pkiStore).Config()
+		directTLS = func() *tls.Config {
+			settings := agentControlTLS(cfg, pkiStore)
+			settings.Mode = transportPolicy.Mode()
+			return settings.Config()
+		}
+	}
+	var syncTransport, taskTransport *control.AgentControlTransport
+	var controlTLS *tls.Config
+	if migration != nil {
+		syncTransport, taskTransport = migration.transport(masterURL, directTLS), migration.transport(masterURL, directTLS)
+	} else if directTLS != nil {
+		controlTLS = directTLS()
 	}
 	capabilities := core.CapabilityNames(appCapabilitySource{cfg: cfg, registry: modules.registry})
 	client := control.NewSyncClient(control.SyncClientConfig{
-		MasterURL:      masterURL,
-		AgentToken:     cfg.AgentToken,
-		AgentID:        cfg.AgentID,
-		AgentName:      cfg.AgentName,
-		Capabilities:   capabilities,
-		CurrentVersion: cfg.CurrentVersion,
-		Platform:       stdruntime.GOOS + "-" + stdruntime.GOARCH,
-		PluginCacheDir: filepath.Join(cfg.DataDir, "plugins", "policy-artifacts"),
+		MasterURL:       masterURL,
+		PublicMasterURL: cfg.MasterURL,
+		AgentToken:      cfg.AgentToken,
+		AgentID:         cfg.AgentID,
+		AgentName:       cfg.AgentName,
+		Capabilities:    capabilities,
+		CurrentVersion:  cfg.CurrentVersion,
+		Platform:        stdruntime.GOOS + "-" + stdruntime.GOARCH,
+		PluginCacheDir:  filepath.Join(cfg.DataDir, "plugins", "policy-artifacts"),
 		RuntimePackage: model.RuntimePackage{
 			Version:  cfg.CurrentVersion,
 			Platform: stdruntime.GOOS,
@@ -488,34 +515,49 @@ func New(cfg Config) (*App, error) {
 		},
 		HTTPTransport:       cfg.HTTPTransport,
 		AgentTLS:            controlTLS,
+		AgentTransport:      syncTransport,
 		DDNSReporter:        modules.ddns,
 		PKIHeartbeatHandler: pkiHeartbeatHandler,
 	}, nil)
 	taskHandler := newRemoteAgentTaskHandler(modules.diagnostics, pkiHeartbeatHandler)
 	taskClient := control.NewTaskClient(control.TaskClientConfig{
-		MasterURL:     masterURL,
-		AgentToken:    cfg.AgentToken,
-		AgentID:       cfg.AgentID,
-		AgentName:     cfg.AgentName,
-		Version:       cfg.CurrentVersion,
-		Capabilities:  capabilities,
-		ReconnectWait: time.Second,
-		HTTPTransport: cfg.HTTPTransport,
-		AgentTLS:      controlTLS,
-		Handler:       taskHandler,
+		MasterURL:      masterURL,
+		AgentToken:     cfg.AgentToken,
+		AgentID:        cfg.AgentID,
+		AgentName:      cfg.AgentName,
+		Version:        cfg.CurrentVersion,
+		Capabilities:   capabilities,
+		ReconnectWait:  time.Second,
+		HTTPTransport:  cfg.HTTPTransport,
+		AgentTLS:       controlTLS,
+		AgentTransport: taskTransport,
+		Handler:        taskHandler,
 	})
-	if controlTLS != nil {
+	if directTLS != nil || migration != nil {
 		pkiHeartbeatHandler.checkControlCredential = func(ctx context.Context, request modulepki.ActivateRequest) error {
+			viaTunnel := migration != nil && migration.adopted.Load()
+			if !viaTunnel && directTLS == nil {
+				return nil
+			}
 			transportTLS := agentControlTLS(cfg, pkiStore)
+			transportTLS.Mode = transportPolicy.Mode()
 			var material tls.Config
 			if err := pkiStore.InstallPendingClientCertificate(request, &material); err != nil {
 				return err
+			}
+			if viaTunnel {
+				return migration.check(ctx, material.GetClientCertificate)
 			}
 			transportTLS.ClientCert = material.GetClientCertificate
 			return probeAgentControl(ctx, transportTLS, cfg.HTTPTransport, cfg.AgentToken)
 		}
 		pkiHeartbeatHandler.reconnectControl = func() {
-			client.RefreshConnections()
+			if syncTransport != nil {
+				syncTransport.RotateConnections()
+				taskTransport.RotateConnections()
+			} else {
+				client.RefreshConnections()
+			}
 			taskClient.Reconnect()
 		}
 	}
@@ -537,7 +579,13 @@ func New(cfg Config) (*App, error) {
 	app.setConfiguredModules(modules)
 	app.pkiStore = pkiStore
 	app.remotePKIHeartbeat = pkiHeartbeatHandler
-	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore, mode: cfg.ControlTransportMode}
+	app.setControlTransportPolicy(transportPolicy)
+	if migration != nil {
+		migration.reconnect = pkiHeartbeatHandler.reconnectControl
+		migration.activate = app.ActivateStrictControlMigration
+		migration.readiness = app.ControlMigrationReadiness
+		migration.generation = app.migrationGeneration
+	}
 	channelManager, channelErr := modulechannel.NewManager(modulechannel.Config{
 		AgentID:           cfg.AgentID,
 		Credentials:       app.relayTunnelCredentials,
@@ -560,6 +608,14 @@ func New(cfg Config) (*App, error) {
 	app.relayTimeoutReset = resetRelayTimeouts
 	restoreRelayTimeouts = false
 	return app, nil
+}
+
+func (a *App) setControlTransportPolicy(policy *pkicrypto.TransportPolicy) {
+	a.controlTransportPolicy = policy
+	a.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: a.pkiStore, mode: a.cfg.ControlTransportMode, policy: policy}
+	if a.rpcHost != nil {
+		a.rpcHost.SetTransportPolicy(policy)
+	}
 }
 
 func newAppModuleRegistry(modules []agentmodule.Module) (*agentmodule.Registry, error) {
@@ -1168,6 +1224,11 @@ func (a *App) closeLocalRuntimes() error {
 // retiring a hot-restart parent. It must not close packageStages there: Close
 // waits for that same callback to return. App.Close joins it after activation.
 func (a *App) closeDataPlaneRuntimes() error {
+	if a.remotePKIHeartbeat != nil && a.remotePKIHeartbeat.controlMigration != nil {
+		a.remotePKIHeartbeat.controlMigration.close()
+	}
+	a.controlLinksMu.Lock()
+	defer a.controlLinksMu.Unlock()
 	var errs []error
 	if a.channelManager != nil {
 		if err := a.channelManager.Close(); err != nil {

@@ -23,14 +23,18 @@ type AgentTLS struct {
 	Endpoint   string
 	Mode       pkicrypto.TransportMode
 	RootPin    string
+	Tunneled   bool
 	Trust      func() (model.PKISecuritySnapshot, error)
 	ClientCert func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
 }
 
 func (t AgentTLS) Config() *tls.Config {
-	// ValidateAgentControl has already validated the origin.
-	endpoint, _ := url.Parse(t.Endpoint)
-	hostname := endpoint.Hostname()
+	hostname := ""
+	if !t.Tunneled {
+		// ValidateAgentControl has already validated the dedicated origin.
+		endpoint, _ := url.Parse(t.Endpoint)
+		hostname = endpoint.Hostname()
+	}
 	cfg := &tls.Config{
 		ServerName: hostname,
 		MinVersion: tls.VersionTLS12,
@@ -41,6 +45,9 @@ func (t AgentTLS) Config() *tls.Config {
 		VerifyConnection: func(state tls.ConnectionState) error {
 			return t.verify(state, hostname)
 		},
+	}
+	if t.Tunneled {
+		cfg.MinVersion = tls.VersionTLS13
 	}
 	if t.Mode == pkicrypto.TransportStrict {
 		pkicrypto.ApplyStrictTLS(cfg)
@@ -63,7 +70,11 @@ func (t AgentTLS) verify(state tls.ConnectionState, hostname string) error {
 	}
 	identity := leaf.URIs[0]
 	domain := identity.Host
-	expected := &url.URL{Scheme: "spiffe", Host: domain, Path: "/control-plane"}
+	purpose := "/control-plane"
+	if t.Tunneled {
+		purpose += "/agent-control-tunnel"
+	}
+	expected := &url.URL{Scheme: "spiffe", Host: domain, Path: purpose}
 	if domain == "" || identity.String() != expected.String() {
 		return errors.New("Agent control TLS certificate identity is invalid")
 	}
@@ -112,7 +123,7 @@ func (t AgentTLS) verify(state tls.ConnectionState, hostname string) error {
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, CurrentTime: now,
 	})
 	if err != nil {
-		return fmt.Errorf("verify Agent control server certificate for %s: %w", hostname, err)
+		return fmt.Errorf("verify Agent control server certificate: %w", err)
 	}
 	if t.Mode != pkicrypto.TransportStrict {
 		return nil

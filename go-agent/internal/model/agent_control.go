@@ -31,10 +31,21 @@ func (c Config) ValidateAgentControl() error {
 	if c.AgentControlURL == "" && c.AgentControlCASHA256 == "" && mode == pkicrypto.TransportCompat {
 		return nil
 	}
-	endpoint, err := url.Parse(c.AgentControlURL)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
-		endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
-		return errors.New("NRE_AGENT_CONTROL_URL requires an HTTPS origin with no path, query, or credentials")
+	if c.AgentControlURL != "" {
+		endpoint, err := url.Parse(c.AgentControlURL)
+		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil ||
+			endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+			return errors.New("NRE_AGENT_CONTROL_URL requires an HTTPS origin with no path, query, or credentials")
+		}
+	} else {
+		endpoint, err := url.Parse(c.MasterURL)
+		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
+			endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+			return errors.New("NRE_MASTER_URL requires an HTTP or HTTPS panel URL for pinned Agent control")
+		}
+		if mode == pkicrypto.TransportStrict && c.AgentControlCASHA256 == "" {
+			return errors.New("manual strict Agent control requires an authenticated endpoint")
+		}
 	}
 	fingerprint, err := hex.DecodeString(c.AgentControlCASHA256)
 	if err != nil || len(fingerprint) != sha256.Size {

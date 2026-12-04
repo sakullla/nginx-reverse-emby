@@ -46,12 +46,14 @@ type remotePKIHeartbeatHandler struct {
 	store   remotePKIStore
 	agentID string
 
+	applyMu                sync.Mutex
 	mu                     sync.Mutex
 	inflight               map[string]modulepki.PendingEnrollment
 	listeners              []model.RelayListener
 	now                    func() time.Time
 	checkControlCredential func(context.Context, modulepki.ActivateRequest) error
 	reconnectControl       func()
+	controlMigration       *agentControlMigration
 }
 
 func (h *remotePKIHeartbeatHandler) observeRelayListeners(listeners []model.RelayListener) {
@@ -193,6 +195,9 @@ func (h *remotePKIHeartbeatHandler) PrepareHeartbeat(ctx context.Context) (contr
 			return control.PKIHeartbeatState{}, fmt.Errorf("load durable PKI acknowledgement: %w", err)
 		}
 	}
+	if h.controlMigration != nil {
+		state.ControlMigration = h.controlMigration.report(ctx, state.SecurityAcknowledgement)
+	}
 	return state, nil
 }
 
@@ -241,6 +246,8 @@ func (h *remotePKIHeartbeatHandler) ApplyHeartbeat(ctx context.Context, reply co
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	h.applyMu.Lock()
+	defer h.applyMu.Unlock()
 	degraded, err := validatePKIControlStatus(reply.Status)
 	if err != nil {
 		return err
@@ -354,6 +361,9 @@ func (h *remotePKIHeartbeatHandler) ApplyHeartbeat(ctx context.Context, reply co
 		activationErr = errors.Join(activationErr, rejectionErr)
 	} else if err := h.ensureRenewalsAfterReply(ctx); err != nil {
 		activationErr = errors.Join(activationErr, err)
+	}
+	if activationErr == nil && h.controlMigration != nil {
+		h.controlMigration.apply(ctx, reply)
 	}
 	return activationErr
 }

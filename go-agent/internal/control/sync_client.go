@@ -29,20 +29,22 @@ type DDNSReporter interface {
 }
 
 type SyncClientConfig struct {
-	MasterURL      string
-	AgentToken     string
-	AgentID        string
-	AgentName      string
-	Capabilities   []string
-	CurrentVersion string
-	Platform       string
-	RuntimePackage model.RuntimePackage
+	MasterURL       string
+	PublicMasterURL string
+	AgentToken      string
+	AgentID         string
+	AgentName       string
+	Capabilities    []string
+	CurrentVersion  string
+	Platform        string
+	RuntimePackage  model.RuntimePackage
 	// PluginCacheDir is the Agent-owned immutable policy artifact cache. Remote
 	// snapshots are not returned to the runtime until every referenced artifact
 	// has been downloaded and verified into this directory.
 	PluginCacheDir string
 	HTTPTransport  HTTPTransportConfig
 	AgentTLS       *tls.Config
+	AgentTransport *AgentControlTransport
 	// DDNSReporter supplies the agent's last-extracted IPv4/IPv6 for the
 	// heartbeat. Nil when DDNS extraction is unavailable; the heartbeat then
 	// omits the fields and the master retains any previously stored value.
@@ -82,8 +84,18 @@ type SyncRequest struct {
 func NewSyncClient(cfg SyncClientConfig, httpClient *http.Client) *SyncClient {
 	cfg.MasterURL = strings.TrimRight(cfg.MasterURL, "/")
 	cfg.MasterURL = normalizeMasterBaseURL(cfg.MasterURL)
+	cfg.PublicMasterURL = normalizeMasterBaseURL(cfg.PublicMasterURL)
+	if cfg.PublicMasterURL == "" {
+		cfg.PublicMasterURL = cfg.MasterURL
+	}
 	if httpClient != nil {
 		return &SyncClient{cfg: cfg, client: httpClient}
+	}
+	if cfg.AgentTransport != nil {
+		return &SyncClient{cfg: cfg, client: &http.Client{
+			Transport: cfg.AgentTransport, Timeout: 60 * time.Second,
+			CheckRedirect: cfg.AgentTransport.checkRedirect,
+		}}
 	}
 	transport := newHTTPTransport(cfg.HTTPTransport, cfg.AgentTLS)
 	client := &http.Client{
@@ -119,32 +131,34 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		}
 	}
 	payload := struct {
-		Name                      string                            `json:"name"`
-		AgentID                   string                            `json:"agent_id"`
-		Capabilities              []string                          `json:"capabilities"`
-		CurrentRevision           int                               `json:"current_revision"`
-		LastApplyRevision         int                               `json:"last_apply_revision"`
-		LastApplyStatus           string                            `json:"last_apply_status"`
-		LastApplyMessage          string                            `json:"last_apply_message"`
-		Stats                     *map[string]any                   `json:"stats,omitempty"`
-		ManagedCertificateReports []model.ManagedCertificateReport  `json:"managed_certificate_reports"`
-		LastSeenIPv4              string                            `json:"last_seen_ipv4,omitempty"`
-		LastSeenIPv6              string                            `json:"last_seen_ipv6,omitempty"`
-		Version                   string                            `json:"version"`
-		Platform                  string                            `json:"platform"`
-		RuntimePackage            model.RuntimePackage              `json:"runtime_package"`
-		PKISecurityAck            *model.PKISecurityAcknowledgement `json:"pki_security_ack,omitempty"`
-		PKIEnrollmentRequests     []model.PKIEnrollmentRequest      `json:"pki_enrollment_requests,omitempty"`
-		PluginStatuses            []model.PluginRuntimeStatus       `json:"plugin_statuses,omitempty"`
-		PluginLogs                []model.PluginRuntimeLogReport    `json:"plugin_logs,omitempty"`
+		Name                      string                             `json:"name"`
+		AgentID                   string                             `json:"agent_id"`
+		Capabilities              []string                           `json:"capabilities"`
+		CurrentRevision           int                                `json:"current_revision"`
+		LastApplyRevision         int                                `json:"last_apply_revision"`
+		LastApplyStatus           string                             `json:"last_apply_status"`
+		LastApplyMessage          string                             `json:"last_apply_message"`
+		Stats                     *map[string]any                    `json:"stats,omitempty"`
+		ManagedCertificateReports []model.ManagedCertificateReport   `json:"managed_certificate_reports"`
+		LastSeenIPv4              string                             `json:"last_seen_ipv4,omitempty"`
+		LastSeenIPv6              string                             `json:"last_seen_ipv6,omitempty"`
+		Version                   string                             `json:"version"`
+		Platform                  string                             `json:"platform"`
+		RuntimePackage            model.RuntimePackage               `json:"runtime_package"`
+		PKISecurityAck            *model.PKISecurityAcknowledgement  `json:"pki_security_ack,omitempty"`
+		PKIEnrollmentRequests     []model.PKIEnrollmentRequest       `json:"pki_enrollment_requests,omitempty"`
+		ControlMigration          *model.AgentControlMigrationReport `json:"control_migration,omitempty"`
+		PluginStatuses            []model.PluginRuntimeStatus        `json:"plugin_statuses,omitempty"`
+		PluginLogs                []model.PluginRuntimeLogReport     `json:"plugin_logs,omitempty"`
 	}{
-		Name:           c.cfg.AgentName,
-		AgentID:        c.cfg.AgentID,
-		Capabilities:   append([]string(nil), c.cfg.Capabilities...),
-		Version:        c.cfg.CurrentVersion,
-		Platform:       c.cfg.Platform,
-		RuntimePackage: overlayRuntimePackage(c.cfg.RuntimePackage, request),
-		PKISecurityAck: pkiState.SecurityAcknowledgement,
+		Name:             c.cfg.AgentName,
+		AgentID:          c.cfg.AgentID,
+		Capabilities:     append([]string(nil), c.cfg.Capabilities...),
+		Version:          c.cfg.CurrentVersion,
+		Platform:         c.cfg.Platform,
+		RuntimePackage:   overlayRuntimePackage(c.cfg.RuntimePackage, request),
+		PKISecurityAck:   pkiState.SecurityAcknowledgement,
+		ControlMigration: pkiState.ControlMigration,
 		PKIEnrollmentRequests: append(
 			[]model.PKIEnrollmentRequest(nil), pkiState.EnrollmentRequests...,
 		),
@@ -207,7 +221,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		return Snapshot{}, err
 	}
 	hasPKIReply := false
-	for _, key := range []string{"pki_security", "pki_security_v2", "pki_credentials", "pki_status"} {
+	for _, key := range []string{"pki_security", "pki_security_v2", "pki_credentials", "pki_status", "control_migration", "control_migration_relay_listeners"} {
 		if _, ok := syncFields[key]; ok {
 			hasPKIReply = true
 			break
@@ -221,6 +235,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		if err := json.Unmarshal(reply.Sync, &pkiReply); err != nil {
 			return Snapshot{}, fmt.Errorf("decode PKI heartbeat: %w", err)
 		}
+		pkiReply.Tunneled = tunneledAgentResponse(resp)
 		if raw, present := syncFields["pki_security_v2"]; present {
 			var modern model.PKISecuritySnapshot
 			if err := json.Unmarshal(raw, &modern); err != nil {
@@ -241,7 +256,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		}
 	}
 	sanitized := false
-	for _, key := range []string{"version_package", "pki_security", "pki_security_v2", "pki_credentials", "pki_status"} {
+	for _, key := range []string{"version_package", "pki_security", "pki_security_v2", "pki_credentials", "pki_status", "control_migration", "control_migration_relay_listeners"} {
 		if _, ok := syncFields[key]; ok {
 			delete(syncFields, key)
 			sanitized = true
@@ -278,7 +293,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 			return Snapshot{}, err
 		}
 	}
-	resolveRevisionPackageURL(c.cfg.MasterURL, snapshot.VersionPackage)
+	resolveRevisionPackageURL(c.cfg.PublicMasterURL, snapshot.VersionPackage)
 	// Dataset preparation belongs to the revision lease path, where a failed
 	// candidate can be reported without confusing it with an applied revision.
 	for i := range snapshot.Datasets {
@@ -352,7 +367,7 @@ func (c *SyncClient) PullRevision(ctx context.Context) (model.RevisionPull, erro
 	// Resolve only after authenticating the immutable wire payload. The updater
 	// requires an absolute URL, while the verified digest must remain the digest
 	// issued by the control plane for the root-relative snapshot value.
-	resolveRevisionPackageURL(c.cfg.MasterURL, snapshot.VersionPackage)
+	resolveRevisionPackageURL(c.cfg.PublicMasterURL, snapshot.VersionPackage)
 	if err := c.preparePluginArtifacts(ctx, &snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest); err != nil {
 		return model.RevisionPull{}, err
 	}
@@ -376,6 +391,11 @@ func resolveRevisionPackageURL(masterURL string, pkg *model.VersionPackage) {
 	reference, referenceErr := url.Parse(raw)
 	if baseErr != nil || referenceErr != nil || base.Scheme == "" || base.Host == "" || reference.IsAbs() || reference.Host != "" {
 		return
+	}
+	prefix := strings.TrimRight(base.Path, "/")
+	if prefix != "" && reference.Path != prefix && !strings.HasPrefix(reference.Path, prefix+"/") {
+		reference.RawPath = strings.TrimRight(base.EscapedPath(), "/") + reference.EscapedPath()
+		reference.Path = prefix + reference.Path
 	}
 	pkg.URL = base.ResolveReference(reference).String()
 }
@@ -482,7 +502,9 @@ func (c *SyncClient) doRevisionRequest(ctx context.Context, path string, input a
 }
 
 func (c *SyncClient) discardConnections() {
-	if c.transport != nil {
+	if c.cfg.AgentTransport != nil {
+		c.cfg.AgentTransport.CloseIdleConnections()
+	} else if c.transport != nil {
 		c.transport.CloseIdleConnections()
 	}
 }

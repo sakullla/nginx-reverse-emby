@@ -42,6 +42,7 @@ type TaskClientConfig struct {
 	TaskStreamLivenessTimeout time.Duration
 	HTTPTransport             HTTPTransportConfig
 	AgentTLS                  *tls.Config
+	AgentTransport            *AgentControlTransport
 	HTTPClient                *http.Client
 	Handler                   TaskHandler
 	PluginCaller              PluginCaller
@@ -88,6 +89,10 @@ func NewTaskClient(cfg TaskClientConfig) *TaskClient {
 	cfg.MasterURL = strings.TrimRight(cfg.MasterURL, "/")
 	cfg.MasterURL = normalizeMasterBaseURL(cfg.MasterURL)
 	if cfg.HTTPClient != nil {
+		return &TaskClient{cfg: cfg}
+	}
+	if cfg.AgentTransport != nil {
+		cfg.HTTPClient = &http.Client{Transport: cfg.AgentTransport, CheckRedirect: cfg.AgentTransport.checkRedirect}
 		return &TaskClient{cfg: cfg}
 	}
 	// Retain a separate TLS template for future transport rotations.
@@ -145,7 +150,7 @@ func (c *TaskClient) Run(ctx context.Context) error {
 		}
 		if err != nil && attemptCtx.Err() == nil && isStreamUnavailable(err) {
 			err = c.runSSESession(attemptCtx)
-			if ctx.Err() == nil && c.cfg.AgentTLS != nil {
+			if ctx.Err() == nil && (c.cfg.AgentTLS != nil || c.cfg.AgentTransport != nil) {
 				c.rotateTransport()
 			}
 		}
@@ -703,6 +708,10 @@ func (c *TaskClient) discardConnections() {
 
 func (c *TaskClient) rotateTransport() {
 	if c == nil || c.cfg.HTTPClient == nil {
+		return
+	}
+	if c.cfg.AgentTransport != nil {
+		c.cfg.AgentTransport.RotateConnections()
 		return
 	}
 	currentClient := c.cfg.HTTPClient

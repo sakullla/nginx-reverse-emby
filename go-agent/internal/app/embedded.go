@@ -10,6 +10,7 @@ import (
 	modulechannel "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/channel"
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
 const embeddedAgentStateRootDir = "embedded-agent-state"
@@ -18,7 +19,11 @@ type embeddedTunnelPKIStoreSource interface {
 	EmbeddedTunnelPKIStore() *modulepki.Store
 }
 
-func NewEmbedded(cfg Config, st core.Store, client SyncClient) (*App, error) {
+type EmbeddedOptions struct {
+	ControlTransportPolicy *pkicrypto.TransportPolicy
+}
+
+func NewEmbedded(cfg Config, st core.Store, client SyncClient, options ...EmbeddedOptions) (*App, error) {
 	if st == nil {
 		return nil, errors.New("store is required")
 	}
@@ -69,7 +74,11 @@ func NewEmbedded(cfg Config, st core.Store, client SyncClient) (*App, error) {
 	)
 	app.setConfiguredModules(modules)
 	app.pkiStore = pkiStore
-	app.relayTunnelCredentials = appRelayTunnelCredentialProvider{store: pkiStore, mode: cfg.ControlTransportMode}
+	var policy *pkicrypto.TransportPolicy
+	if len(options) != 0 {
+		policy = options[0].ControlTransportPolicy
+	}
+	app.setControlTransportPolicy(policy)
 	channelManager, channelErr := modulechannel.NewManager(modulechannel.Config{
 		AgentID:           cfg.AgentID,
 		Credentials:       app.relayTunnelCredentials,

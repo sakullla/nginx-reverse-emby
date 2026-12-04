@@ -28,11 +28,15 @@ type relayTunnelCredentialStore interface {
 }
 
 type appRelayTunnelCredentialProvider struct {
-	store relayTunnelCredentialStore
-	mode  pkicrypto.TransportMode
+	store  relayTunnelCredentialStore
+	mode   pkicrypto.TransportMode
+	policy *pkicrypto.TransportPolicy
 }
 
 func (p appRelayTunnelCredentialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	if p.policy != nil {
+		return p.policy.Mode()
+	}
 	return p.mode
 }
 
@@ -75,7 +79,7 @@ func (p appRelayTunnelCredentialProvider) LoadTunnelSecurity(ctx context.Context
 	if err != nil {
 		return modulerelay.TunnelSecurityState{}, err
 	}
-	return modulerelay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.mode}, nil
+	return modulerelay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.TunnelTransportMode()}, nil
 }
 
 func relayTunnelCredentialMetadata(metadata modulepki.CredentialMetadata) (modulerelay.TunnelCredentialMetadata, error) {
