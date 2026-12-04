@@ -1685,35 +1685,20 @@ verify_agent_heartbeat() {
     if [ "$wait_seconds" -lt 15 ]; then
         wait_seconds=15
     fi
-    echo "[MIGRATE] Waiting ${wait_seconds}s for agent to complete first heartbeat cycle"
-    sleep "$wait_seconds"
-
-    if uses_authenticated_control; then
-        run_agent_control_command "$BIN_PATH" check-control
-        return
-    fi
-
-    service_start="$(run_root_cmd systemctl show -p ActiveEnterTimestamp "$SYSTEMD_SERVICE_NAME" 2>/dev/null | cut -d= -f2- || true)"
-    if [ -n "$service_start" ]; then
-        error_lines="$(run_root_cmd journalctl -u "$SYSTEMD_SERVICE_NAME" --since "$service_start" --no-pager 2>/dev/null | grep -c 'sync error\|heartbeat failed\|runtime apply error' || true)"
-        if [ "$error_lines" -gt 0 ]; then
-            echo "[MIGRATE] Agent logged $error_lines heartbeat/sync error(s) since startup, aborting migration" >&2
-            return 1
+    echo "[MIGRATE] Waiting up to ${wait_seconds}s for the running Agent to complete control synchronization"
+    elapsed=0
+    while [ "$elapsed" -lt "$wait_seconds" ]; do
+        invocation="$(run_root_cmd systemctl show -p InvocationID --value "$SYSTEMD_SERVICE_NAME" 2>/dev/null || true)"
+        if [ -n "$invocation" ] && run_root_cmd systemctl is-active --quiet "$SYSTEMD_SERVICE_NAME" &&
+           run_root_cmd journalctl -u "$SYSTEMD_SERVICE_NAME" "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat 2>/dev/null |
+               grep -qE '^[0-9/]+ [0-9:]+ \[agent\] control sync ready$'; then
+            return 0
         fi
-    fi
-
-    echo "[MIGRATE] Probing heartbeat endpoint with agent credentials to confirm registration"
-    heartbeat_resp="$(curl -fsS -o /dev/null -w '%{http_code}' \
-        -H "X-Agent-Token: $AGENT_TOKEN" \
-        -H "Content-Type: application/json" \
-        -d '{"version":"1"}' \
-        "$MASTER_URL/panel-api/agents/heartbeat" 2>/dev/null || true)"
-    if [ "$heartbeat_resp" != "200" ]; then
-        echo "[MIGRATE] Heartbeat probe returned HTTP $heartbeat_resp (expected 200), agent may be unauthorized or misconfigured" >&2
-        return 1
-    fi
-
-    return 0
+        sleep 2
+        elapsed=$((elapsed + 2))
+    done
+    echo "[MIGRATE] Running Agent has not completed control synchronization" >&2
+    return 1
 }
 
 list_legacy_cert_domains() {

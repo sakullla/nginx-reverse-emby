@@ -1072,7 +1072,16 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 			log.Printf("[agent] startup update package cleanup failed: %v", err)
 		}
 	}
-	if err := a.performSync(ctx); err != nil {
+	firstSyncComplete := false
+	syncOnce := func() error {
+		err := a.performSync(ctx)
+		if err == nil && !firstSyncComplete {
+			log.Print("[agent] control sync ready")
+			firstSyncComplete = true
+		}
+		return err
+	}
+	if err := syncOnce(); err != nil {
 		if errors.Is(err, core.ErrRestartRequested) {
 			return nil
 		}
@@ -1114,7 +1123,7 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := a.performSync(ctx); errors.Is(err, core.ErrRestartRequested) {
+			if err := syncOnce(); errors.Is(err, core.ErrRestartRequested) {
 				return nil
 			}
 		}

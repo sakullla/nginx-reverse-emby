@@ -166,6 +166,11 @@ func TestAgentControlTransportAutomaticHTTPMigration(t *testing.T) {
 	lastSeen = h.agentLastSeen(control, id)
 	recoveredProcess := h.startRemoteAgentWithOverrides(control, id, recovered.AgentToken, recoveryData, agentEnv)
 	h.waitForRemoteHeartbeatAfter(control, id, lastSeen, recoveredProcess)
+	if err := eventually(ctx, processTimeout, func(context.Context) (bool, error) {
+		return strings.Contains(recoveredProcess.log.String(), "[agent] control sync ready"), nil
+	}); err != nil {
+		t.Fatalf("recovered Agent did not report successful control synchronization: %v\n%s", err, recoveredProcess.failureLog())
+	}
 	waitForCompleteActiveCredential(t, ctx, recoveryData, nil)
 	h.waitForHTTPBody(control, frontend, "automatic-migration-relay")
 	if tunneledExchanges.Load() < 2 || exposed.Load() != 0 {

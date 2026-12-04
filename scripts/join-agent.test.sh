@@ -200,15 +200,35 @@ assert_eq "default download timeouts" "$(cat "$curl_timeout_log")" \
         assert_eq "same-address authenticated probe" "$*" "$BIN_PATH check-control"
         checks=$((checks + 1))
     }
+    sync_ready=0
+    run_root_cmd() {
+        case "$1 $2" in
+            "systemctl show") printf '%s\n' 'test-invocation' ;;
+            "systemctl is-active") return 0 ;;
+            "journalctl -u")
+                assert_eq "journal scoped to the current invocation" "$4" "_SYSTEMD_INVOCATION_ID=test-invocation"
+                printf '%s\n' '2026/12/04 00:00:00 [agent] sync error: initial request failed'
+                if [ "$sync_ready" = "1" ]; then
+                    printf '%s\n' '2026/12/04 00:00:02 [agent] control sync ready'
+                fi
+                ;;
+            *) return 1 ;;
+        esac
+    }
     sleep() { :; }
     verify_master_connectivity
+    if verify_agent_heartbeat 2>/dev/null; then
+        echo "Authenticated probe alone must not allow the legacy service to be removed" >&2
+        exit 1
+    fi
+    sync_ready=1
     verify_agent_heartbeat
-    assert_eq "authenticated probes during legacy service cutover" "$checks" "2"
+    assert_eq "only the connectivity check uses a separate authenticated probe" "$checks" "1"
 
     rm -f "$DATA_DIR/.agent-control-migration.json"
     CONTROL_CA_SHA256="$(printf '%064d' 0)"
-    verify_agent_heartbeat
-    assert_eq "authenticated probe during first same-address installation" "$checks" "3"
+    verify_master_connectivity
+    assert_eq "authenticated probe during first same-address installation" "$checks" "2"
     rmdir "$DATA_DIR"
 )
 
