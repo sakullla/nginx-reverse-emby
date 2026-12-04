@@ -31,7 +31,7 @@ type migrationManifest struct {
 	agents       []migrationParticipant
 	probeTargets map[string][]storage.RelayListener
 	edges        map[string]map[migrationRelayEdge]storage.RelayListener
-	plugins      map[string]map[string]storage.PluginGeneration
+	plugins      map[string]map[string]migrationRPCInstance
 	missing      []ControlMigrationBlocker
 }
 
@@ -69,11 +69,16 @@ type migrationChannelProof struct {
 
 type ControlMigrationRPCProof = pluginhost.StrictRPCReadiness
 
+type migrationRPCInstance struct {
+	runtimeGeneration string
+	packageDigest     string
+}
+
 type migrationNodeTopology struct {
 	revision  int64
 	listeners []storage.RelayListener
 	paths     [][][]int
-	rpc       map[string]storage.PluginGeneration
+	rpc       map[string]migrationRPCInstance
 }
 
 func (m migrationManifest) containsAgent(id string) bool {
@@ -105,17 +110,25 @@ func (m *ControlMigration) loadNodeMigrationTopology(ctx context.Context, node m
 			topology.paths = append(topology.paths, path)
 		}
 	}
+	topology.rpc = projectedMigrationRPC(artifact)
+	m.topologies[node.id] = topology
+	return topology, true, nil
+}
+
+func projectedMigrationRPC(artifact storage.CoordinatorRuntimeSnapshot) map[string]migrationRPCInstance {
+	var instances map[string]migrationRPCInstance
 	for _, plugin := range artifact.Snapshot.PluginGenerations {
 		if plugin.Runtime.Kind != "rpc-service" {
 			continue
 		}
-		if topology.rpc == nil {
-			topology.rpc = make(map[string]storage.PluginGeneration)
+		if instances == nil {
+			instances = make(map[string]migrationRPCInstance)
 		}
-		topology.rpc[plugin.InstanceID] = storage.PluginGeneration{ID: plugin.ID, PackageDigest: plugin.PackageDigest}
+		// The RPC host starts each instance under the applied runtime generation.
+		// The plugin's projection ID identifies its provider for this snapshot.
+		instances[plugin.InstanceID] = migrationRPCInstance{artifact.Revision.RuntimeGenerationID, plugin.PackageDigest}
 	}
-	m.topologies[node.id] = topology
-	return topology, true, nil
+	return instances
 }
 
 func migrationRelayPath(layers [][]int, chain []int) [][]int {
@@ -162,7 +175,7 @@ func (m *ControlMigration) loadMigrationManifest(ctx context.Context, agents []s
 	}
 	manifest := migrationManifest{
 		agents: participants, probeTargets: make(map[string][]storage.RelayListener),
-		edges: make(map[string]map[migrationRelayEdge]storage.RelayListener), plugins: make(map[string]map[string]storage.PluginGeneration),
+		edges: make(map[string]map[migrationRelayEdge]storage.RelayListener), plugins: make(map[string]map[string]migrationRPCInstance),
 	}
 
 	targets := make(map[int]storage.RelayListener)
@@ -442,7 +455,7 @@ func migrationLinkBlockers(manifest migrationManifest, id string, report AgentCo
 		expected, found := manifest.plugins[id][rpc.InstanceID]
 		duplicate := seen[rpc.InstanceID]
 		seen[rpc.InstanceID] = true
-		if duplicate || (found && (expected.ID != rpc.Generation || expected.PackageDigest != rpc.PackageDigest)) ||
+		if duplicate || (found && (expected.runtimeGeneration != report.Generation || expected.runtimeGeneration != rpc.Generation || expected.packageDigest != rpc.PackageDigest)) ||
 			!validMigrationRPC(rpc, report.Generation, report.SecurityRevision, now) ||
 			(report.Mode == pkicrypto.TransportStrict && rpc.Transport == "tcp" && rpc.ProbeAttemptID != rpc.ActiveAttemptID) {
 			blockers = append(blockers, ControlMigrationBlocker{AgentID: id, Kind: "plugin_rpc",

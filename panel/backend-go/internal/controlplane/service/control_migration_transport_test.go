@@ -67,8 +67,15 @@ func TestAgentControlMigrationOffersNewEpochBeforeStrict(t *testing.T) {
 
 func TestAgentControlMigrationRequiresEachProjectedRPC(t *testing.T) {
 	now := time.Now()
-	manifest := migrationManifest{plugins: map[string]map[string]storage.PluginGeneration{
-		"agent": {"plugin": {ID: "active", PackageDigest: "package"}},
+	artifact := storage.CoordinatorRuntimeSnapshot{
+		Revision: storage.AgentRevisionRow{RuntimeGenerationID: "runtime"},
+		Snapshot: storage.Snapshot{PluginGenerations: []storage.PluginGeneration{{
+			ID: "provider", InstanceID: "plugin", PackageDigest: "package",
+		}}},
+	}
+	artifact.Snapshot.PluginGenerations[0].Runtime.Kind = "rpc-service"
+	manifest := migrationManifest{plugins: map[string]map[string]migrationRPCInstance{
+		"agent": projectedMigrationRPC(artifact),
 	}}
 	report := AgentControlMigrationReport{Generation: "runtime", SecurityRevision: 7,
 		Relay: json.RawMessage("[]"), Channel: json.RawMessage("[]"), RPC: json.RawMessage("[]"),
@@ -79,7 +86,7 @@ func TestAgentControlMigrationRequiresEachProjectedRPC(t *testing.T) {
 	if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_attempt_pending" {
 		t.Fatalf("empty roster implied all plugins were ready: %+v", blockers)
 	}
-	proof := ControlMigrationRPCProof{InstanceID: "plugin", Generation: "active", RuntimeGeneration: "runtime",
+	proof := ControlMigrationRPCProof{InstanceID: "plugin", Generation: "runtime", RuntimeGeneration: "runtime",
 		ActiveAttemptID: "attempt", PackageDigest: "package", Transport: "unix", SecurityRevision: 7,
 		ObservedAt: now, ExpiresAt: now.Add(time.Minute),
 	}
@@ -87,6 +94,26 @@ func TestAgentControlMigrationRequiresEachProjectedRPC(t *testing.T) {
 	if blockers := check(); len(blockers) != 0 {
 		t.Fatalf("a current Unix RPC attempt was not ready: %+v", blockers)
 	}
+	for _, change := range []func(*ControlMigrationRPCProof){
+		func(p *ControlMigrationRPCProof) { p.Generation = "provider" },
+		func(p *ControlMigrationRPCProof) { p.Generation = "stale" },
+		func(p *ControlMigrationRPCProof) { p.PackageDigest = "other" },
+	} {
+		invalid := proof
+		change(&invalid)
+		report.RPC, _ = json.Marshal([]ControlMigrationRPCProof{invalid})
+		if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_handshake_pending" {
+			t.Fatalf("mismatched RPC instance accepted: %+v", blockers)
+		}
+	}
+	report.Generation = "stale"
+	stale := proof
+	stale.RuntimeGeneration = report.Generation
+	report.RPC, _ = json.Marshal([]ControlMigrationRPCProof{stale})
+	if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_handshake_pending" {
+		t.Fatalf("proof from another runtime accepted: %+v", blockers)
+	}
+	report.Generation = proof.RuntimeGeneration
 	report.RPC, _ = json.Marshal([]ControlMigrationRPCProof{proof, proof})
 	if blockers := check(); len(blockers) != 1 || blockers[0].Code != "rpc_handshake_pending" {
 		t.Fatalf("duplicate readiness was accepted: %+v", blockers)
