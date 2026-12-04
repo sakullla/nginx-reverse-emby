@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import TrafficCalibrateModal from './TrafficCalibrateModal.vue'
+import { getSelectValue, selectOption } from '../../test/selectHelpers'
 
 vi.mock('../base/BaseModal.vue', () => ({
   default: {
@@ -13,35 +14,46 @@ vi.mock('../base/BaseModal.vue', () => ({
 }))
 
 describe('TrafficCalibrateModal', () => {
-  it('renders when visible is true', async () => {
-    const wrapper = mount(TrafficCalibrateModal, {
-      props: {
-        visible: true,
-        agentId: 'edge-1',
-        currentUsedBytes: 1073741824,
-        cycleStart: '2026-05-01T00:00:00Z',
-        cycleEnd: '2026-06-01T00:00:00Z'
-      }
+  const mounted = []
+
+  function mountModal(props) {
+    const wrapper = mount(TrafficCalibrateModal, { props })
+    mounted.push(wrapper)
+    return wrapper
+  }
+
+  afterEach(() => {
+    while (mounted.length) {
+      mounted.pop().unmount()
+    }
+    document.body.innerHTML = ''
+  })
+
+  it('renders when visible is true without native select controls', async () => {
+    const wrapper = mountModal({
+      visible: true,
+      agentId: 'edge-1',
+      currentUsedBytes: 1073741824,
+      cycleStart: '2026-05-01T00:00:00Z',
+      cycleEnd: '2026-06-01T00:00:00Z'
     })
     expect(wrapper.find('.traffic-calibrate-modal').exists()).toBe(true)
+    expect(wrapper.find('select').exists()).toBe(false)
     expect(wrapper.text()).toContain('校准当前周期已用流量')
     expect(wrapper.text()).toContain('2026/5/1')
   })
 
   it('emits confirm with parsed bytes on submit', async () => {
-    const wrapper = mount(TrafficCalibrateModal, {
-      props: {
-        visible: true,
-        agentId: 'edge-1',
-        currentUsedBytes: 1073741824,
-        cycleStart: '2026-05-01T00:00:00Z',
-        cycleEnd: '2026-06-01T00:00:00Z'
-      }
+    const wrapper = mountModal({
+      visible: true,
+      agentId: 'edge-1',
+      currentUsedBytes: 1073741824,
+      cycleStart: '2026-05-01T00:00:00Z',
+      cycleEnd: '2026-06-01T00:00:00Z'
     })
     const input = wrapper.find('.traffic-calibrate-modal__input')
     await input.setValue('1.5')
-    const select = wrapper.find('.traffic-calibrate-modal__unit')
-    await select.setValue('GiB')
+    await selectOption(wrapper, '.traffic-calibrate-modal__unit', 'GiB')
     await wrapper.find('.traffic-calibrate-modal__confirm').trigger('click')
     await nextTick()
     expect(wrapper.emitted('confirm')).toHaveLength(1)
@@ -49,16 +61,14 @@ describe('TrafficCalibrateModal', () => {
   })
 
   it('defaults the unit select to GiB and applies it to bare numeric values', async () => {
-    const wrapper = mount(TrafficCalibrateModal, {
-      props: {
-        visible: true,
-        agentId: 'edge-1',
-        currentUsedBytes: 0,
-        cycleStart: '2026-05-01T00:00:00Z',
-        cycleEnd: '2026-06-01T00:00:00Z'
-      }
+    const wrapper = mountModal({
+      visible: true,
+      agentId: 'edge-1',
+      currentUsedBytes: 0,
+      cycleStart: '2026-05-01T00:00:00Z',
+      cycleEnd: '2026-06-01T00:00:00Z'
     })
-    expect(wrapper.find('.traffic-calibrate-modal__unit').element.value).toBe('GiB')
+    expect(getSelectValue(wrapper, '.traffic-calibrate-modal__unit')).toBe('GiB')
 
     const input = wrapper.find('.traffic-calibrate-modal__input')
     await input.setValue('1.5')
@@ -69,16 +79,14 @@ describe('TrafficCalibrateModal', () => {
   })
 
   it('treats bare numeric values as bytes when the unit select is B', async () => {
-    const wrapper = mount(TrafficCalibrateModal, {
-      props: {
-        visible: true,
-        agentId: 'edge-1',
-        currentUsedBytes: 0,
-        cycleStart: '2026-05-01T00:00:00Z',
-        cycleEnd: '2026-06-01T00:00:00Z'
-      }
+    const wrapper = mountModal({
+      visible: true,
+      agentId: 'edge-1',
+      currentUsedBytes: 0,
+      cycleStart: '2026-05-01T00:00:00Z',
+      cycleEnd: '2026-06-01T00:00:00Z'
     })
-    await wrapper.find('.traffic-calibrate-modal__unit').setValue('B')
+    await selectOption(wrapper, '.traffic-calibrate-modal__unit', 'B')
     const input = wrapper.find('.traffic-calibrate-modal__input')
     await input.setValue('1610612736')
     await wrapper.find('.traffic-calibrate-modal__confirm').trigger('click')
@@ -88,14 +96,12 @@ describe('TrafficCalibrateModal', () => {
   })
 
   it('emits update:visible false on cancel', async () => {
-    const wrapper = mount(TrafficCalibrateModal, {
-      props: {
-        visible: true,
-        agentId: 'edge-1',
-        currentUsedBytes: 0,
-        cycleStart: '',
-        cycleEnd: ''
-      }
+    const wrapper = mountModal({
+      visible: true,
+      agentId: 'edge-1',
+      currentUsedBytes: 0,
+      cycleStart: '',
+      cycleEnd: ''
     })
     await wrapper.find('.traffic-calibrate-modal__cancel').trigger('click')
     await nextTick()

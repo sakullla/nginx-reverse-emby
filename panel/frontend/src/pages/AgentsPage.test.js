@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import AgentsPage from './AgentsPage.vue'
 import { DOC_LINKS } from '../constants/docLinks'
 
 const createPkiEnrollmentToken = vi.fn()
+const updateAgentMutateAsync = vi.fn()
 let agentsData
 let agentsError
 let monitorData
@@ -26,7 +27,7 @@ vi.mock('../hooks/useAgents', () => ({
     isFetching: ref(false),
     refetch: refetchAgents
   }),
-  useUpdateAgent: () => ({ mutateAsync: vi.fn(), isPending: ref(false) }),
+  useUpdateAgent: () => ({ mutateAsync: updateAgentMutateAsync, isPending: ref(false) }),
   useDeleteAgent: () => ({ mutateAsync: vi.fn(), isPending: ref(false) })
 }))
 
@@ -387,5 +388,165 @@ describe('AgentsPage list UX', () => {
     await nextTick()
     expect(wrapper.findComponent({ name: 'ListPagination' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'AgentTable' }).props('agents')).toHaveLength(15)
+  })
+})
+
+describe('AgentsPage edit modal validation and dirty guard', () => {
+  const EditBaseModalStub = {
+    name: 'BaseModal',
+    props: ['modelValue', 'title', 'subtitle', 'size', 'showFooter', 'closeOnClickModal', 'beforeClose', 'preventClose', 'dataTest', 'role', 'ariaDescribedby'],
+    emits: ['update:modelValue', 'confirm'],
+    template: '<div v-if="modelValue" class="modal-stub" :data-test="dataTest || undefined"><slot /><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
+  }
+
+  function mountAgentsForEdit(agentList) {
+    routeQuery = { view: 'list' }
+    agentsData.value = agentList
+    return mount(AgentsPage, {
+      global: {
+        stubs: {
+          BaseModal: EditBaseModalStub,
+          AgentFilterBar: true,
+          AgentMonitorCard: true,
+          OperationStatusList: true,
+          DeleteConfirmDialog: true,
+          ListPagination: true,
+          SkeletonList: true,
+          EmptyState: EmptyStateStub,
+          ErrorState: true,
+          AgentTable: {
+            name: 'AgentTable',
+            props: ['agents', 'clickable'],
+            emits: ['click', 'rename', 'delete'],
+            template: '<div class="agent-table-stub"><button v-for="agent in agents" :key="agent.id" type="button" :data-testid="`trigger-edit-${agent.id}`" @click="$emit(\'rename\', agent)">编辑</button></div>'
+          }
+        }
+      }
+    })
+  }
+
+  beforeEach(() => {
+    localStorage.clear()
+    routeQuery = { view: 'list' }
+    routerReplace.mockClear()
+    refetchAgents.mockClear()
+    updateAgentMutateAsync.mockReset()
+    updateAgentMutateAsync.mockResolvedValue({})
+    agentsData = ref([])
+    agentsError = ref(false)
+    monitorData = ref([])
+    monitorActive = ref(false)
+    createPkiEnrollmentToken.mockReset()
+    createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
+  })
+
+  it('validates empty name and invalid or redacted outbound_proxy_url inline via FieldError without closing modal', async () => {
+    const wrapper = mountAgentsForEdit([
+      {
+        id: 'edge-1',
+        name: '边缘节点-01',
+        is_local: false,
+        outbound_proxy_url: 'socks://user:xxxxx@127.0.0.1:1080',
+        tags: ['edge'],
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+
+    await wrapper.get('[data-testid="trigger-edit-edge-1"]').trigger('click')
+    await nextTick()
+
+    const nameInput = wrapper.get('[data-testid="agents-edit-name"]')
+    const proxyInput = wrapper.get('[data-testid="agents-edit-outbound"]')
+
+    await nameInput.setValue('   ')
+    await proxyInput.setValue('not-a-valid-url')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateAgentMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agents-edit-name-error"]').text()).toContain('节点名称不能为空')
+    expect(wrapper.get('[data-testid="agents-edit-outbound-error"]').text()).toContain('格式不正确')
+    expect(proxyInput.element.value).toBe('not-a-valid-url')
+
+    // Redacted password edited without re-entering keeps modal + draft open
+    await nameInput.setValue('边缘节点-草稿')
+    await proxyInput.setValue('socks://user:xxxxx@10.0.0.9:1080')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateAgentMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agents-edit-name-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="agents-edit-outbound-error"]').text()).toContain('密码已隐藏')
+    expect(nameInput.element.value).toBe('边缘节点-草稿')
+    expect(proxyInput.element.value).toBe('socks://user:xxxxx@10.0.0.9:1080')
+
+    // Valid values submit cleanly and close modal
+    await proxyInput.setValue('socks://user:new-pass@10.0.0.9:1080')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateAgentMutateAsync).toHaveBeenCalledWith({
+      agentId: 'edge-1',
+      payload: expect.objectContaining({
+        name: '边缘节点-草稿',
+        outbound_proxy_url: 'socks://user:new-pass@10.0.0.9:1080'
+      })
+    })
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(false)
+  })
+
+  it('guards dirty edit modal close with ConfirmDialog while allowing clean immediate close', async () => {
+    const wrapper = mountAgentsForEdit([
+      {
+        id: 'edge-1',
+        name: '边缘节点-01',
+        is_local: false,
+        outbound_proxy_url: '',
+        tags: [],
+        status: 'online',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+
+    // Clean modal closes immediately
+    await wrapper.get('[data-testid="trigger-edit-edge-1"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="agents-edit-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="agents-edit-unsaved-confirm"]').exists()).toBe(false)
+
+    // Dirty modal opens ConfirmDialog; cancel retains draft, confirm discards and closes
+    await wrapper.get('[data-testid="trigger-edit-edge-1"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('未保存草稿')
+    await wrapper.get('[data-testid="agents-edit-cancel"]').trigger('click')
+    await nextTick()
+
+    const confirmDialog = wrapper.find('[data-test="agents-edit-unsaved-confirm"]')
+    expect(confirmDialog.exists()).toBe(true)
+    expect(confirmDialog.text()).toContain('有未保存的修改')
+
+    await confirmDialog.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="agents-edit-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agents-edit-name"]').element.value).toBe('未保存草稿')
+
+    // Escape/backdrop via beforeClose prompts and closes after confirm
+    const editModal = wrapper.findAllComponents({ name: 'BaseModal' })
+      .find((comp) => comp.props('dataTest') === 'agents-edit-modal')
+    expect(editModal).toBeTruthy()
+    const beforeClosePromise = editModal.props('beforeClose')('escape')
+    await nextTick()
+    await wrapper.get('[data-test="agents-edit-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').trigger('click')
+    await flushPromises()
+    expect(await beforeClosePromise).toBe(true)
+    editModal.vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(false)
   })
 })

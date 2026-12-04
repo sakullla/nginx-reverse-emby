@@ -21,31 +21,31 @@
         </div>
       </div>
 
-      <label class="traffic-calibrate-modal__field">
-        <span class="traffic-calibrate-modal__field-label">校准后已用流量</span>
+      <div class="traffic-calibrate-modal__field">
+        <label for="traffic-calibrate-input" class="traffic-calibrate-modal__field-label">校准后已用流量</label>
         <div class="traffic-calibrate-modal__field-inputs">
           <input
+            id="traffic-calibrate-input"
             v-model="inputValue"
             class="traffic-calibrate-modal__input"
             type="text"
             placeholder="输入流量值，如 1.5 或 1.5 GiB"
           >
-          <select v-model="inputUnit" class="traffic-calibrate-modal__unit">
-            <option value="B">B</option>
-            <option value="KiB">KiB</option>
-            <option value="MiB">MiB</option>
-            <option value="GiB">GiB</option>
-            <option value="TiB">TiB</option>
-          </select>
+          <BaseSelect
+            v-model="inputUnit"
+            :options="unitOptions"
+            aria-label="流量单位"
+            class="traffic-calibrate-modal__unit"
+          />
         </div>
         <span class="traffic-calibrate-modal__field-hint">
           支持直接输入字节数，或带单位如 "1.5 GiB"
         </span>
-      </label>
+      </div>
 
       <div class="traffic-calibrate-modal__actions">
-        <button class="btn btn-secondary traffic-calibrate-modal__cancel" @click="onCancel">取消</button>
-        <button class="btn btn-primary traffic-calibrate-modal__confirm" @click="onConfirm">确认校准</button>
+        <button type="button" class="btn btn-secondary traffic-calibrate-modal__cancel" @click="onCancel">取消</button>
+        <button type="button" class="btn btn-primary traffic-calibrate-modal__confirm" @click="onConfirm">确认校准</button>
       </div>
     </div>
   </BaseModal>
@@ -54,7 +54,16 @@
 <script setup>
 import { ref, computed } from 'vue'
 import BaseModal from '../base/BaseModal.vue'
+import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+
+const unitOptions = [
+  { value: 'B', label: 'B' },
+  { value: 'KiB', label: 'KiB' },
+  { value: 'MiB', label: 'MiB' },
+  { value: 'GiB', label: 'GiB' },
+  { value: 'TiB', label: 'TiB' }
+]
 
 const props = defineProps({
   visible: { type: Boolean, required: true },
@@ -137,7 +146,7 @@ function normalizeUnit(u) {
 .traffic-calibrate-modal__field-label { display: block; font-size: 0.8125rem; font-weight: 500; color: var(--color-text-primary); margin-bottom: 0.5rem; }
 .traffic-calibrate-modal__field-inputs { display: flex; gap: 0.5rem; }
 .traffic-calibrate-modal__input { flex: 1; padding: 0.5rem 0.75rem; border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font-size: 0.875rem; }
-.traffic-calibrate-modal__unit { width: 5.5rem; padding: 0.5rem 0.75rem; border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font-size: 0.875rem; }
+.traffic-calibrate-modal__unit { width: 6rem; flex-shrink: 0; }
 .traffic-calibrate-modal__field-hint { display: block; font-size: 0.75rem; color: var(--color-text-muted); margin-top: 0.25rem; }
 .traffic-calibrate-modal__actions { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
 </style>

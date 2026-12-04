@@ -6,17 +6,21 @@
           <span class="traffic-policy-form__card-badge">优先</span>
           <h4 class="traffic-policy-form__card-title">额度与计费</h4>
         </div>
-        <p class="traffic-policy-form__card-lead">先确认月额度、超额阻断与计费方向/周期，这是策略主决策面</p>
+        <p class="traffic-policy-form__card-lead">设置月额度、超额阻断与计费方向和周期</p>
         <div class="traffic-policy-form__card-body traffic-policy-form__card-body--grid">
-          <label class="traffic-policy-form__field traffic-policy-form__field--span-2">
-            <span class="traffic-policy-form__label">月额度</span>
+          <div class="traffic-policy-form__field traffic-policy-form__field--span-2">
+            <label for="traffic-policy-monthly-quota" class="traffic-policy-form__label">月额度</label>
             <div class="traffic-policy-form__quota">
-              <input :value="modelValue.monthly_quota_value" class="traffic-policy-form__input" type="text" placeholder="留空表示无限制" @input="updateField('monthly_quota_value', $event.target.value)">
-              <select :value="modelValue.monthly_quota_unit" class="traffic-policy-form__input traffic-policy-form__unit" @change="updateField('monthly_quota_unit', $event.target.value)">
-                <option v-for="unit in quotaUnits" :key="unit.value" :value="unit.value">{{ unit.label }}</option>
-              </select>
+              <input id="traffic-policy-monthly-quota" :value="modelValue.monthly_quota_value" class="traffic-policy-form__input" type="text" placeholder="留空表示无限制" @input="updateField('monthly_quota_value', $event.target.value)">
+              <BaseSelect
+                :model-value="modelValue.monthly_quota_unit"
+                :options="quotaUnits"
+                aria-label="月额度单位"
+                class="traffic-policy-form__unit"
+                @update:model-value="updateField('monthly_quota_unit', $event)"
+              />
             </div>
-          </label>
+          </div>
           <div class="traffic-policy-form__field-pair traffic-policy-form__field--span-2" data-testid="traffic-policy-block-direction">
             <label class="traffic-policy-form__field">
               <span class="traffic-policy-form__label">超额阻断</span>
@@ -25,15 +29,16 @@
                 <span class="traffic-policy-form__control-hint">{{ modelValue.block_when_exceeded ? '超限后阻断' : '超限不阻断' }}</span>
               </span>
             </label>
-            <label class="traffic-policy-form__field">
+            <div class="traffic-policy-form__field">
               <span class="traffic-policy-form__label">方向</span>
-              <select :value="modelValue.direction" class="traffic-policy-form__input" @change="updateField('direction', $event.target.value)">
-                <option value="both">双向</option>
-                <option value="rx">入站</option>
-                <option value="tx">出站</option>
-                <option value="max">取最大值</option>
-              </select>
-            </label>
+              <BaseSelect
+                :model-value="modelValue.direction"
+                :options="directionOptions"
+                aria-label="计费方向"
+                class="traffic-policy-form__select"
+                @update:model-value="updateField('direction', $event)"
+              />
+            </div>
           </div>
           <label class="traffic-policy-form__field">
             <span class="traffic-policy-form__label">月周期起始日</span>
@@ -93,6 +98,7 @@
 </template>
 
 <script setup>
+import BaseSelect from '../base/BaseSelect.vue'
 import { formatRetentionHint } from '../../utils/trafficStats.js'
 
 const props = defineProps({
@@ -108,6 +114,13 @@ const quotaUnits = [
   { value: 'MiB', label: 'MiB' },
   { value: 'GiB', label: 'GiB' },
   { value: 'TiB', label: 'TiB' }
+]
+
+const directionOptions = [
+  { value: 'both', label: '双向' },
+  { value: 'rx', label: '入站' },
+  { value: 'tx', label: '出站' },
+  { value: 'max', label: '取最大值' }
 ]
 
 function updateField(key, value) {
@@ -291,7 +304,7 @@ function updateField(key, value) {
 }
 .traffic-policy-form__quota {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5rem;
+  grid-template-columns: minmax(0, 1fr) 6rem;
   align-items: stretch;
   gap: 0.5rem;
   width: 100%;
@@ -299,7 +312,9 @@ function updateField(key, value) {
 .traffic-policy-form__quota .traffic-policy-form__input {
   width: 100%;
 }
-.traffic-policy-form__unit {
+.traffic-policy-form__unit,
+.traffic-policy-form__select {
+  width: 100%;
   min-width: 0;
 }
 .traffic-policy-form__footer {

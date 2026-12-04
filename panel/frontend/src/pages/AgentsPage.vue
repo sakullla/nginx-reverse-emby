@@ -261,6 +261,9 @@
       :subtitle="editingAgent?.name || editingAgent?.id"
       size="md"
       :show-footer="true"
+      :before-close="guardEditBeforeClose"
+      :prevent-close="updateAgent.isPending.value"
+      data-test="agents-edit-modal"
       @update:model-value="onEditModalChange"
       @confirm="confirmEdit"
     >
@@ -269,24 +272,40 @@
           <label for="agents-edit-name">节点名称</label>
           <input
             id="agents-edit-name"
+            ref="editNameInputRef"
             v-model="editName"
             class="input-base"
+            :class="{ 'input-error': Boolean(editErrors.name) }"
             data-testid="agents-edit-name"
             placeholder="输入节点名称"
+            :aria-invalid="editErrors.name ? 'true' : undefined"
+            :aria-describedby="editErrors.name ? 'agents-edit-name-error' : undefined"
+            @input="editErrors.name = ''"
             @keyup.enter="confirmEdit"
           />
+          <FieldError v-if="editErrors.name" id="agents-edit-name-error" data-testid="agents-edit-name-error">
+            {{ editErrors.name }}
+          </FieldError>
         </div>
         <div v-if="!editingAgent?.is_local" class="form-group">
           <label for="agents-edit-outbound">出网代理</label>
           <input
             id="agents-edit-outbound"
+            ref="editOutboundInputRef"
             v-model="editOutboundProxy"
             class="input-base"
+            :class="{ 'input-error': Boolean(editErrors.outbound_proxy_url) }"
             data-testid="agents-edit-outbound"
             placeholder="socks://user:pass@127.0.0.1:1080"
+            :aria-invalid="editErrors.outbound_proxy_url ? 'true' : undefined"
+            :aria-describedby="editErrors.outbound_proxy_url ? 'agents-edit-outbound-error' : 'agents-edit-outbound-hint'"
+            @input="editErrors.outbound_proxy_url = ''"
             @keyup.enter="confirmEdit"
           />
-          <span class="edit-modal__hint">可选；节点访问外网时经由该代理</span>
+          <FieldError v-if="editErrors.outbound_proxy_url" id="agents-edit-outbound-error" data-testid="agents-edit-outbound-error">
+            {{ editErrors.outbound_proxy_url }}
+          </FieldError>
+          <span id="agents-edit-outbound-hint" class="edit-modal__hint">可选；节点访问外网时经由该代理</span>
         </div>
         <div v-if="!editingAgent?.is_local" class="form-group">
           <label for="agents-edit-tags">标签</label>
@@ -317,18 +336,37 @@
         </div>
       </div>
       <template #footer>
-        <button type="button" class="btn btn--secondary" @click="closeEdit">取消</button>
-        <button
-          type="button"
-          class="btn btn--primary"
+        <BaseButton
+          variant="secondary"
+          data-testid="agents-edit-cancel"
+          :disabled="updateAgent.isPending.value"
+          @click="requestCloseEdit"
+        >
+          取消
+        </BaseButton>
+        <BaseButton
+          variant="primary"
           data-testid="agents-edit-save"
+          :loading="updateAgent.isPending.value"
           :disabled="updateAgent.isPending.value"
           @click="confirmEdit"
         >
           {{ updateAgent.isPending.value ? '保存中...' : '保存' }}
-        </button>
+        </BaseButton>
       </template>
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="editConfirmOpen"
+      :title="editConfirmTitle"
+      :message="editConfirmMessage"
+      :confirm-text="editConfirmText"
+      :cancel-text="editCancelText"
+      tone="warning"
+      data-test="agents-edit-unsaved-confirm"
+      @confirm="confirmEditLeave"
+      @cancel="cancelEditLeave"
+    />
 
     <DeleteConfirmDialog
       :show="!!deletingAgent"
@@ -344,7 +382,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onScopeDispose } from 'vue'
+import { ref, computed, watch, nextTick, onScopeDispose } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAgents, useUpdateAgent, useDeleteAgent } from '../hooks/useAgents'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
@@ -355,12 +393,16 @@ import AgentFilterBar from '../components/AgentFilterBar.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
 import ListPagination from '../components/common/ListPagination.vue'
+import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import FieldError from '../components/base/FieldError.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
+import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { fetchSystemInfo, applyConfig } from '../api'
 import { createPkiEnrollmentToken } from '../api/pki'
 import { useAgent } from '../context/AgentContext'
@@ -442,8 +484,33 @@ const editName = ref('')
 const editOutboundProxy = ref('')
 const editTags = ref([])
 const editTagInput = ref('')
+const editErrors = ref({ name: '', outbound_proxy_url: '' })
+const editNameInputRef = ref(null)
+const editOutboundInputRef = ref(null)
 const deletingAgent = ref(null)
 const applying = ref(false)
+
+const { isDirty: isEditDirty, markClean: markEditClean } = useDirtySnapshot(() => ({
+  name: editName.value,
+  outbound_proxy_url: editOutboundProxy.value,
+  tags: [...editTags.value],
+  tag_input: editTagInput.value,
+}))
+
+const {
+  confirmOpen: editConfirmOpen,
+  confirmTitle: editConfirmTitle,
+  confirmMessage: editConfirmMessage,
+  confirmText: editConfirmText,
+  cancelText: editCancelText,
+  requestLeave: requestEditLeave,
+  confirmLeave: confirmEditLeave,
+  cancelLeave: cancelEditLeave,
+  reset: resetEditUnsavedGuard,
+  guardBeforeClose: guardEditBeforeClose,
+} = useUnsavedGuard({
+  isDirty: () => Boolean(editingAgent.value) && isEditDirty.value,
+})
 
 // Scope disposal guard for async callbacks and timers
 let disposed = false
@@ -697,12 +764,45 @@ async function copyCommand() {
   }
 }
 
+const SUPPORTED_OUTBOUND_PROXY_SCHEMES = new Set(['socks:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:', 'http:'])
+
+function validateOutboundProxyInput(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return '出网代理地址格式不正确，请输入如 socks://127.0.0.1:1080 或 http://127.0.0.1:8080'
+  }
+  if (!SUPPORTED_OUTBOUND_PROXY_SCHEMES.has(parsed.protocol.toLowerCase())) {
+    return '出网代理仅支持 socks/socks4/socks4a/socks5/socks5h/http 协议'
+  }
+  if (!parsed.hostname) {
+    return '出网代理地址缺少主机名'
+  }
+  const authority = trimmed.slice(trimmed.indexOf('://') + 3).split(/[/?#]/)[0]
+  const hostPort = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority
+  const portMatch = hostPort.match(/:(\d+)$/)
+  if (!portMatch) {
+    return '出网代理地址必须包含有效端口（1-65535）'
+  }
+  const portNum = Number(portMatch[1])
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return '出网代理端口必须在 1 到 65535 之间'
+  }
+  return ''
+}
+
 function startEdit(agent) {
   editingAgent.value = agent
-  editName.value = agent.name
+  editName.value = agent.name || ''
   editOutboundProxy.value = agent.is_local ? '' : agent.outbound_proxy_url || ''
   editTags.value = agent.is_local ? [] : (Array.isArray(agent.tags) ? [...agent.tags] : [])
   editTagInput.value = ''
+  editErrors.value = { name: '', outbound_proxy_url: '' }
+  markEditClean()
+  resetEditUnsavedGuard()
 }
 
 function addEditTag() {
@@ -718,10 +818,19 @@ function removeEditTag(index) {
 }
 
 function closeEdit() {
+  resetEditUnsavedGuard()
   editingAgent.value = null
   editName.value = ''
   editOutboundProxy.value = ''
+  editTags.value = []
   editTagInput.value = ''
+  editErrors.value = { name: '', outbound_proxy_url: '' }
+}
+
+async function requestCloseEdit() {
+  if (updateAgent.isPending.value) return
+  const allowed = await requestEditLeave()
+  if (allowed) closeEdit()
 }
 
 function onEditModalChange(open) {
@@ -730,22 +839,45 @@ function onEditModalChange(open) {
 
 async function confirmEdit() {
   if (!editingAgent.value) return
-  const payload = {}
+  const nextErrors = { name: '', outbound_proxy_url: '' }
   const name = editName.value.trim()
-  if (name && name !== editingAgent.value.name) {
+  if (!name) {
+    nextErrors.name = '节点名称不能为空'
+  }
+
+  let proxyPayload = null
+  if (!editingAgent.value.is_local) {
+    const proxyFormatError = validateOutboundProxyInput(editOutboundProxy.value)
+    if (proxyFormatError) {
+      nextErrors.outbound_proxy_url = proxyFormatError
+    } else {
+      try {
+        proxyPayload = buildOutboundProxyPayload(
+          editingAgent.value.outbound_proxy_url,
+          editOutboundProxy.value
+        )
+      } catch {
+        nextErrors.outbound_proxy_url = '出网代理密码已隐藏，修改代理地址前请重新输入完整密码'
+      }
+    }
+  }
+
+  editErrors.value = nextErrors
+  if (nextErrors.name || nextErrors.outbound_proxy_url) {
+    nextTick(() => {
+      if (nextErrors.name) editNameInputRef.value?.focus?.()
+      else if (nextErrors.outbound_proxy_url) editOutboundInputRef.value?.focus?.()
+    })
+    return
+  }
+
+  const payload = {}
+  if (name !== editingAgent.value.name) {
     payload.name = name
   }
   if (!editingAgent.value.is_local) {
-    try {
-      const proxyPayload = buildOutboundProxyPayload(
-        editingAgent.value.outbound_proxy_url,
-        editOutboundProxy.value
-      )
+    if (proxyPayload) {
       Object.assign(payload, proxyPayload)
-    } catch (error) {
-      messageStore.warning(error.message, '出网代理密码已隐藏')
-      closeEdit()
-      return
     }
     addEditTag()
     const currentTags = Array.isArray(editingAgent.value.tags) ? editingAgent.value.tags : []

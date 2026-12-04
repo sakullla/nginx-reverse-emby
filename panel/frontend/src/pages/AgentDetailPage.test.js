@@ -11,12 +11,16 @@ import { messageStore } from '../stores/messages'
 let routeParams
 let systemInfo
 let agentRecord
+let agentsListOverride = null
+let agentsLoadingState = false
+let agentsErrorState = false
 let currentAgentStats
 let mockHttpRules = []
 let mockL4Rules = []
 let mockCertificates = []
 let mockRelayListeners = []
 const routerPush = vi.fn()
+const refetchAgentsMock = vi.fn()
 const mountedPages = new Map()
 const apiCalls = {
   deleteAgent: vi.fn(),
@@ -42,9 +46,9 @@ vi.mock('vue-router', () => ({
 vi.mock('../components/base/BaseModal.vue', () => ({
   default: {
     name: 'BaseModal',
-    props: ['modelValue', 'title', 'size', 'showFooter'],
+    props: ['modelValue', 'title', 'subtitle', 'size', 'showFooter', 'beforeClose', 'preventClose', 'dataTest', 'role', 'closeOnClickModal', 'ariaDescribedby'],
     emits: ['update:modelValue', 'confirm'],
-    template: '<div v-if="modelValue" class="modal-stub"><div class="modal-title">{{ title }}</div><slot /><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
+    template: '<div v-if="modelValue" class="modal-stub" :data-test="dataTest || undefined"><div class="modal-title">{{ title }}</div><div v-if="subtitle" class="modal-subtitle">{{ subtitle }}</div><slot /><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
   }
 }))
 
@@ -74,8 +78,11 @@ vi.mock('../hooks/useAgents', async () => {
   const { ref } = await import('vue')
   return {
     useAgents: () => ({
-      data: ref([agentRecord]),
-      isLoading: ref(false)
+      data: ref(agentsListOverride !== null ? agentsListOverride : [agentRecord]),
+      isLoading: ref(agentsLoadingState),
+      isError: ref(agentsErrorState),
+      isFetching: ref(false),
+      refetch: refetchAgentsMock
     }),
     useUpdateAgent: () => ({
       isPending: ref(false),
@@ -190,6 +197,10 @@ beforeEach(() => {
   localStorage.clear()
   routeParams = { id: 'edge-1' }
   systemInfo = { traffic_stats_enabled: true, master_register_token: 'test-token' }
+  agentsListOverride = null
+  agentsLoadingState = false
+  agentsErrorState = false
+  refetchAgentsMock.mockReset()
   mockHttpRules = []
   mockL4Rules = []
   mockCertificates = []
@@ -1058,6 +1069,216 @@ describe('AgentDetailPage', () => {
     await expandSection(wrapper, '系统信息')
     expect(wrapper.find('[data-testid="detail-identity-copy-ipv4"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-identity-copy-ipv6"]').exists()).toBe(false)
+  })
+
+  it('renders the node name as an h1 landmark and exposes aria-pressed on traffic granularity buttons', async () => {
+    const wrapper = await mountPage()
+
+    const heading = wrapper.get('[data-testid="detail-name"]')
+    expect(heading.element.tagName).toBe('H1')
+    expect(heading.text()).toBe('边缘节点-01')
+
+    const granularityButtons = wrapper.findAll('.traffic-trend__mode')
+    expect(granularityButtons.map((btn) => [btn.text(), btn.attributes('aria-pressed')])).toEqual([
+      ['小时', 'false'],
+      ['日', 'true'],
+      ['月', 'false']
+    ])
+
+    await granularityButtons[0].trigger('click')
+    await nextTick()
+    expect(granularityButtons.map((btn) => [btn.text(), btn.attributes('aria-pressed')])).toEqual([
+      ['小时', 'true'],
+      ['日', 'false'],
+      ['月', 'false']
+    ])
+  })
+
+  it('uses SkeletonList during initial loading without bare spinner', async () => {
+    agentsListOverride = []
+    agentsLoadingState = true
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('[data-testid="detail-loading"]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'SkeletonList' }).exists()).toBe(true)
+    expect(wrapper.find('.spinner').exists()).toBe(false)
+  })
+
+  it('separates API fetch failure (ErrorState with retry) from genuine 404 (EmptyState)', async () => {
+    agentsListOverride = []
+    agentsErrorState = true
+    const errorWrapper = await mountPage()
+
+    const errorState = errorWrapper.getComponent({ name: 'ErrorState' })
+    expect(errorState.attributes('data-testid')).toBe('detail-load-error')
+    expect(errorWrapper.find('[data-testid="detail-not-found"]').exists()).toBe(false)
+
+    await errorState.get('button').trigger('click')
+    expect(refetchAgentsMock).toHaveBeenCalledTimes(1)
+    disposePage(errorWrapper)
+
+    agentsErrorState = false
+    const notFoundWrapper = await mountPage()
+    expect(notFoundWrapper.find('[data-testid="detail-load-error"]').exists()).toBe(false)
+    expect(notFoundWrapper.find('[data-testid="detail-not-found"]').exists()).toBe(true)
+    expect(notFoundWrapper.findComponent({ name: 'EmptyState' }).exists()).toBe(true)
+    expect(notFoundWrapper.text()).toContain('节点不存在或已删除')
+  })
+
+  it('makes associated rule, certificate, and listener rows keyboard-accessible via Enter and Space', async () => {
+    mockHttpRules = [{ id: 1, frontend_url: 'https://a.example.com', backends: [{ url: 'http://10.0.0.1:8080' }], enabled: true, tags: [] }]
+    mockCertificates = [{ id: 11, domain: 'cdn.example.com', name: 'edge-cert', status: 'active', enabled: true, tags: [] }]
+    mockRelayListeners = [{ id: 21, name: 'public-relay', listen_host: '0.0.0.0', listen_port: 8443, enabled: true, tags: [] }]
+
+    const wrapper = await mountPage()
+
+    await expandSection(wrapper, '规则列表')
+    const ruleRow = wrapper.get('[data-testid="detail-rules-list"] .simple-list__row')
+    expect(ruleRow.attributes('role')).toBe('button')
+    expect(ruleRow.attributes('tabindex')).toBe('0')
+    await ruleRow.trigger('keydown.enter')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/rules',
+      query: { agentId: 'edge-1', search: '#id=1' }
+    })
+
+    await expandSection(wrapper, '证书列表')
+    const certRow = wrapper.get('[data-testid="detail-certificates-list"] .simple-list__row')
+    expect(certRow.attributes('role')).toBe('button')
+    expect(certRow.attributes('tabindex')).toBe('0')
+    await certRow.trigger('keydown.space')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/certs',
+      query: { agentId: 'edge-1', search: '#id=11' }
+    })
+
+    await expandSection(wrapper, '监听列表')
+    const listenerRow = wrapper.get('[data-testid="detail-listeners-list"] .simple-list__row')
+    expect(listenerRow.attributes('role')).toBe('button')
+    expect(listenerRow.attributes('tabindex')).toBe('0')
+    await listenerRow.trigger('keydown.enter')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/relay-listeners',
+      query: { agentId: 'edge-1', search: '#id=21' }
+    })
+  })
+
+  it('removes internal wireframe terms from traffic management modal and uses BaseSelect instead of native selects', async () => {
+    apiCalls.fetchTrafficSummary.mockResolvedValue({
+      used_bytes: 300,
+      monthly_quota_bytes: 1099511627776,
+      remaining_bytes: 1099511627476,
+      blocked: false,
+      http_rules: Array.from({ length: 12 }, (_, idx) => ({
+        scope_type: 'http_rule',
+        scope_id: String(idx + 1),
+        rx_bytes: 1024 * (idx + 1),
+        tx_bytes: 1024 * (idx + 1),
+        accounted_bytes: 2048 * (idx + 1)
+      })),
+      l4_rules: [],
+      relay_listeners: []
+    })
+
+    const wrapper = await mountPage()
+    await wrapper.get('[data-testid="traffic-summary-open-management"]').trigger('click')
+    await nextTick()
+
+    const mgmtModalText = wrapper.text()
+    expect(mgmtModalText).not.toContain('扫读当前状态')
+    expect(mgmtModalText).not.toContain('主区')
+    expect(mgmtModalText).not.toContain('次区')
+    expect(mgmtModalText).not.toContain('次要维护面')
+    expect(wrapper.find('[data-testid="traffic-management-modal-body"] select').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="traffic-management-modal-body"] .base-select__trigger').length).toBeGreaterThanOrEqual(2)
+
+    await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="traffic-analysis-modal-body"] select').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="traffic-analysis-modal-body"] .traffic-breakdown__page-size .base-select__trigger').exists()).toBe(true)
+  })
+
+  it('validates edit modal name and outbound_proxy_url inline via FieldError without closing or discarding draft edits', async () => {
+    agentRecord.outbound_proxy_url = 'socks://user:xxxxx@127.0.0.1:1080'
+    const wrapper = await mountPage()
+
+    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await nextTick()
+
+    const nameInput = wrapper.get('[data-testid="detail-edit-name"]')
+    const proxyInput = wrapper.get('[data-testid="detail-edit-outbound"]')
+
+    // Empty name + invalid proxy format keep modal open and retain user draft
+    await nameInput.setValue('   ')
+    await proxyInput.setValue('ftp://invalid-proxy:21')
+    await wrapper.get('[data-testid="detail-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(apiCalls.updateAgent).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-edit-name-error"]').text()).toContain('节点名称不能为空')
+    expect(wrapper.get('[data-testid="detail-edit-outbound-error"]').text()).toContain('仅支持')
+    expect(nameInput.attributes('aria-invalid')).toBe('true')
+    expect(proxyInput.attributes('aria-invalid')).toBe('true')
+    expect(proxyInput.element.value).toBe('ftp://invalid-proxy:21')
+
+    // Redacted password edited without re-entering stays inline and keeps modal + draft open
+    await nameInput.setValue('保留草稿名称')
+    await proxyInput.setValue('socks://user:xxxxx@10.0.0.2:1080')
+    await wrapper.get('[data-testid="detail-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(apiCalls.updateAgent).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-edit-name-error"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="detail-edit-outbound-error"]').text()).toContain('密码已隐藏')
+    expect(nameInput.element.value).toBe('保留草稿名称')
+    expect(proxyInput.element.value).toBe('socks://user:xxxxx@10.0.0.2:1080')
+  })
+
+  it('guards dirty edit modal close with ConfirmDialog while allowing clean modal immediate close', async () => {
+    const wrapper = await mountPage()
+
+    // Clean close proceeds immediately without confirmation
+    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="detail-edit-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="detail-edit-unsaved-confirm"]').exists()).toBe(false)
+
+    // Dirty cancel prompts ConfirmDialog; continuing edit preserves draft
+    await wrapper.get('[data-testid="detail-action-edit"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="detail-edit-name"]').setValue('未保存的新名称')
+    await wrapper.get('[data-testid="detail-edit-cancel"]').trigger('click')
+    await nextTick()
+
+    const confirmModal = wrapper.find('[data-test="detail-edit-unsaved-confirm"]')
+    expect(confirmModal.exists()).toBe(true)
+    expect(confirmModal.text()).toContain('有未保存的修改')
+
+    await confirmModal.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="detail-edit-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-edit-name"]').element.value).toBe('未保存的新名称')
+
+    // Dirty beforeClose (e.g. Escape/backdrop/close icon) prompts and allows discard on confirm
+    const editModal = wrapper.findAllComponents({ name: 'BaseModal' })
+      .find((comp) => comp.props('dataTest') === 'detail-edit-modal')
+    expect(editModal).toBeTruthy()
+    const beforeClosePromise = editModal.props('beforeClose')('escape')
+    await nextTick()
+    const confirmOnEscape = wrapper.find('[data-test="detail-edit-unsaved-confirm"]')
+    expect(confirmOnEscape.exists()).toBe(true)
+
+    await confirmOnEscape.get('[data-test="confirm-dialog-confirm"]').trigger('click')
+    await flushPromises()
+    expect(await beforeClosePromise).toBe(true)
+    editModal.vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(false)
   })
 
 })

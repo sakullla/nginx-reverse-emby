@@ -4,6 +4,7 @@
       <button
         v-for="tab in computedTabs"
         :key="tab.id"
+        type="button"
         class="traffic-breakdown__tab"
         :class="{ 'traffic-breakdown__tab--active': activeTabId === tab.id }"
         @click="activeTabId = tab.id"
@@ -52,6 +53,7 @@
     <p v-if="sortedRows.length === 0" class="traffic-breakdown__empty">暂无分项流量</p>
     <div v-if="totalPages > 1" class="traffic-breakdown__pagination">
       <button
+        type="button"
         class="traffic-breakdown__page-btn"
         :disabled="currentPage <= 1"
         @click="currentPage--"
@@ -60,24 +62,35 @@
       </button>
       <span class="traffic-breakdown__page-info">{{ currentPage }} / {{ totalPages }}</span>
       <button
+        type="button"
         class="traffic-breakdown__page-btn"
         :disabled="currentPage >= totalPages"
         @click="currentPage++"
       >
         →
       </button>
-      <select v-model="pageSize" class="traffic-breakdown__page-size">
-        <option :value="10">10 条/页</option>
-        <option :value="20">20 条/页</option>
-        <option :value="50">50 条/页</option>
-      </select>
+      <BaseSelect
+        v-model="pageSize"
+        :options="pageSizeOptions"
+        size="sm"
+        align="end"
+        aria-label="每页条数"
+        class="traffic-breakdown__page-size"
+      />
     </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch } from 'vue'
+import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+
+const pageSizeOptions = [
+  { value: 10, label: '10 条/页' },
+  { value: 20, label: '20 条/页' },
+  { value: 50, label: '50 条/页' }
+]
 
 const props = defineProps({
   rows: { type: Array, default: () => [] },
@@ -133,6 +146,7 @@ const paginatedRows = computed(() => {
 
 watch(() => currentTab.value?.id, () => { currentPage.value = 1 })
 watch(() => [sortKey.value, sortAsc.value], () => { currentPage.value = 1 })
+watch(pageSize, () => { currentPage.value = 1 })
 
 function setSort(key) {
   if (sortKey.value === key) {
@@ -388,14 +402,7 @@ function rowPercentWidth(row) {
   font-variant-numeric: tabular-nums;
 }
 .traffic-breakdown__page-size {
-  padding: 0.28rem 0.5rem;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: 0.75rem;
-  font-family: inherit;
-  cursor: pointer;
+  min-width: 6.25rem;
 }
 @media (max-width: 720px) {
   .traffic-breakdown__table-header { display: none; }

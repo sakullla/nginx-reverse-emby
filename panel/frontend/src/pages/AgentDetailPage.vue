@@ -11,7 +11,7 @@
       <template #header-left>
         <div class="agent-detail__identity">
           <div class="agent-detail__identity-primary">
-            <span class="agent-detail__name" data-testid="detail-name">{{ agent.name }}</span>
+            <h1 class="agent-detail__name" data-testid="detail-name">{{ agent.name }}</h1>
             <AgentStatusBadge :agent="agent" class="agent-detail__status-badge" />
             <BaseBadge
               v-if="agent.last_apply_status"
@@ -205,6 +205,7 @@
                   class="traffic-trend__mode"
                   :class="{ 'traffic-trend__mode--active': trafficTrendGranularity === option.value }"
                   type="button"
+                  :aria-pressed="trafficTrendGranularity === option.value ? 'true' : 'false'"
                   @click="trafficTrendGranularity = option.value"
                 >
                   {{ option.label }}
@@ -256,7 +257,11 @@
                   v-for="rule in visibleRules"
                   :key="`${rule._type}-${rule.id}`"
                   class="simple-list__row simple-list__row--clickable simple-list__row--compact simple-list__row--rules"
+                  role="button"
+                  tabindex="0"
                   @click="navigateToRule(rule)"
+                  @keydown.enter.prevent="navigateToRule(rule)"
+                  @keydown.space.prevent="navigateToRule(rule)"
                 >
                   <span class="simple-list__primary" :title="ruleEntry(rule)">{{ ruleEntry(rule) }}</span>
                   <span class="simple-list__meta">
@@ -296,7 +301,11 @@
                   v-for="cert in visibleCertificates"
                   :key="cert.id"
                   class="simple-list__row simple-list__row--clickable simple-list__row--compact simple-list__row--certs"
+                  role="button"
+                  tabindex="0"
                   @click="navigateToCertificate(cert)"
+                  @keydown.enter.prevent="navigateToCertificate(cert)"
+                  @keydown.space.prevent="navigateToCertificate(cert)"
                 >
                   <span class="simple-list__primary" :title="certificatePrimary(cert)">{{ certificatePrimary(cert) }}</span>
                   <span class="simple-list__meta">
@@ -334,7 +343,11 @@
                   v-for="listener in visibleListeners"
                   :key="listener.id"
                   class="simple-list__row simple-list__row--clickable simple-list__row--compact simple-list__row--listeners"
+                  role="button"
+                  tabindex="0"
                   @click="navigateToListener(listener)"
+                  @keydown.enter.prevent="navigateToListener(listener)"
+                  @keydown.space.prevent="navigateToListener(listener)"
                 >
                   <span class="simple-list__primary" :title="listenerPrimary(listener)">{{ listenerPrimary(listener) }}</span>
                   <span class="simple-list__meta">
@@ -491,7 +504,7 @@
       <div class="traffic-scenario-modal traffic-scenario-modal--management" data-testid="traffic-management-modal-body">
         <div class="traffic-scenario-modal__context traffic-scenario-modal__context--status" data-testid="traffic-management-context">
           <div class="traffic-scenario-modal__context-main">
-            <span class="traffic-scenario-modal__context-kicker">扫读当前状态</span>
+            <span class="traffic-scenario-modal__context-kicker">当前额度状态</span>
             <span class="traffic-scenario-modal__context-label">当前剩余</span>
             <span class="traffic-scenario-modal__context-value">{{ trafficRemainingDisplay }}</span>
           </div>
@@ -503,16 +516,15 @@
                 'traffic-scenario-modal__context-hint--muted': trafficManagementContextTone === 'muted',
               }"
             >{{ trafficManagementContextHint }}</span>
-            <span class="traffic-scenario-modal__context-guide">先看清额度与阻断，再决定是否修改策略</span>
+            <span class="traffic-scenario-modal__context-guide">查看当前剩余额度与阻断状态，按需调整下方策略</span>
           </div>
         </div>
         <section class="traffic-scenario-modal__section traffic-scenario-modal__section--primary" data-testid="traffic-management-section-policy">
           <header class="traffic-scenario-modal__section-header traffic-scenario-modal__section-header--primary">
             <div class="traffic-scenario-modal__section-heading">
-              <span class="traffic-scenario-modal__section-badge">主区</span>
               <h3 class="traffic-scenario-modal__section-title">额度与策略</h3>
             </div>
-            <p class="traffic-scenario-modal__section-desc">优先确认月额度与超额阻断，再调整计费、保留与上报；保存后立即生效</p>
+            <p class="traffic-scenario-modal__section-desc">配置月额度、超额阻断、计费周期与数据保留策略，保存后立即生效</p>
           </header>
           <div class="traffic-scenario-modal__panel traffic-scenario-modal__panel--policy">
             <TrafficPolicyForm v-model="trafficPolicyForm" :saving="updateTrafficPolicyMutation.isPending.value || updateAgent.isPending.value" @save="saveTrafficPolicy" />
@@ -521,10 +533,9 @@
         <section class="traffic-scenario-modal__section traffic-scenario-modal__section--secondary" data-testid="traffic-management-section-history">
           <header class="traffic-scenario-modal__section-header traffic-scenario-modal__section-header--secondary">
             <div class="traffic-scenario-modal__section-heading">
-              <span class="traffic-scenario-modal__section-badge traffic-scenario-modal__section-badge--secondary">次区</span>
               <h3 class="traffic-scenario-modal__section-title">历史与维护</h3>
             </div>
-            <p class="traffic-scenario-modal__section-desc">次要维护面：查看保留策略摘要，必要时执行校准或清理；危险操作仍需确认</p>
+            <p class="traffic-scenario-modal__section-desc">查看保留策略摘要，按需执行用量校准或清理过期历史数据；危险操作仍需确认</p>
           </header>
           <div class="traffic-scenario-modal__panel traffic-scenario-modal__panel--history">
             <TrafficHistoryManager
@@ -578,10 +589,14 @@
     </BaseModal>
 
     <BaseModal
-      v-model="editModalVisible"
+      :model-value="editModalVisible"
       :title="detailLabels.actions.editAgent"
       size="md"
       :show-footer="true"
+      :before-close="guardEditBeforeClose"
+      :prevent-close="updateAgent.isPending.value"
+      data-test="detail-edit-modal"
+      @update:model-value="onEditModalUpdate"
       @confirm="confirmEdit"
     >
       <div class="agent-detail__edit-modal" data-testid="detail-edit-modal-body">
@@ -589,23 +604,39 @@
           <label for="detail-edit-name">节点名称</label>
           <input
             id="detail-edit-name"
+            ref="editNameInputRef"
             v-model="editName"
             class="input-base"
+            :class="{ 'input-error': Boolean(editErrors.name) }"
             data-testid="detail-edit-name"
             placeholder="输入节点名称"
+            :aria-invalid="editErrors.name ? 'true' : undefined"
+            :aria-describedby="editErrors.name ? 'detail-edit-name-error' : undefined"
+            @input="editErrors.name = ''"
             @keyup.enter="confirmEdit"
           />
+          <FieldError v-if="editErrors.name" id="detail-edit-name-error" data-testid="detail-edit-name-error">
+            {{ editErrors.name }}
+          </FieldError>
         </div>
         <div v-if="!agent?.is_local" class="form-group">
           <label for="detail-edit-outbound">出网代理</label>
           <input
             id="detail-edit-outbound"
+            ref="editOutboundInputRef"
             v-model="editOutboundProxy"
             class="input-base"
+            :class="{ 'input-error': Boolean(editErrors.outbound_proxy_url) }"
             data-testid="detail-edit-outbound"
             placeholder="socks://user:pass@127.0.0.1:1080"
+            :aria-invalid="editErrors.outbound_proxy_url ? 'true' : undefined"
+            :aria-describedby="editErrors.outbound_proxy_url ? 'detail-edit-outbound-error' : undefined"
+            @input="editErrors.outbound_proxy_url = ''"
             @keyup.enter="confirmEdit"
           />
+          <FieldError v-if="editErrors.outbound_proxy_url" id="detail-edit-outbound-error" data-testid="detail-edit-outbound-error">
+            {{ editErrors.outbound_proxy_url }}
+          </FieldError>
         </div>
         <div class="form-group">
           <label for="detail-edit-tags">标签</label>
@@ -636,18 +667,37 @@
         </div>
       </div>
       <template #footer>
-        <button type="button" class="btn btn--secondary" @click="editModalVisible = false">取消</button>
-        <button
-          type="button"
-          class="btn btn--primary"
+        <BaseButton
+          variant="secondary"
+          data-testid="detail-edit-cancel"
+          :disabled="updateAgent.isPending.value"
+          @click="requestCloseEdit"
+        >
+          取消
+        </BaseButton>
+        <BaseButton
+          variant="primary"
           data-testid="detail-edit-save"
+          :loading="updateAgent.isPending.value"
           :disabled="updateAgent.isPending.value"
           @click="confirmEdit"
         >
           {{ updateAgent.isPending.value ? '保存中...' : '保存' }}
-        </button>
+        </BaseButton>
       </template>
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="editConfirmOpen"
+      :title="editConfirmTitle"
+      :message="editConfirmMessage"
+      :confirm-text="editConfirmText"
+      :cancel-text="editCancelText"
+      tone="warning"
+      data-test="detail-edit-unsaved-confirm"
+      @confirm="confirmEditLeave"
+      @cancel="cancelEditLeave"
+    />
 
     <DeleteConfirmDialog
       :show="confirmDialog.visible"
@@ -660,34 +710,56 @@
     />
     </div>
   </div>
-  <div v-else-if="isLoading" class="agent-detail agent-detail__loading" role="status" aria-label="节点详情加载中">
-    <div class="spinner" aria-hidden="true"></div>
-    <span class="visually-hidden">节点详情加载中</span>
+  <div v-else-if="isLoading" class="agent-detail agent-detail__loading" data-testid="detail-loading">
+    <SkeletonList variant="cards" :count="4" label="节点详情加载中" />
   </div>
-  <div v-else class="agent-detail agent-detail__not-found">
-    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-      <circle cx="12" cy="12" r="10"/>
-      <line x1="12" y1="8" x2="12" y2="12"/>
-      <line x1="12" y1="16" x2="12.01" y2="16"/>
-    </svg>
-    <p>{{ detailLabels.notFoundTitle }}</p>
-    <RouterLink to="/agents" class="agent-detail__not-found-link">{{ detailLabels.backToAgents }}</RouterLink>
+  <div v-else-if="isAgentsError" class="agent-detail agent-detail__fetch-error">
+    <ErrorState
+      data-testid="detail-load-error"
+      title="节点详情加载失败"
+      message="请检查控制面连接后重试"
+      :retrying="isAgentsFetching"
+      @retry="retryAgents"
+    />
+  </div>
+  <div v-else class="agent-detail agent-detail__not-found" data-testid="detail-not-found">
+    <EmptyState
+      :title="detailLabels.notFoundTitle"
+      description="该节点可能已被删除，或当前链接中的节点标识无效。"
+    >
+      <template #icon>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+      </template>
+      <template #action>
+        <RouterLink to="/agents" class="agent-detail__not-found-link">{{ detailLabels.backToAgents }}</RouterLink>
+      </template>
+    </EmptyState>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import AgentStatusBadge from '../components/AgentStatusBadge.vue'
 import BaseListCard from '../components/base/BaseListCard.vue'
 import BaseBadge from '../components/base/BaseBadge.vue'
+import BaseButton from '../components/base/BaseButton.vue'
 import BaseIconButton from '../components/base/BaseIconButton.vue'
 import BaseActionMenu from '../components/base/BaseActionMenu.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
+import FieldError from '../components/base/FieldError.vue'
+import SkeletonList from '../components/base/SkeletonList.vue'
 import CopyButton from '../components/common/CopyButton.vue'
 import AgentMetricTile from '../components/AgentMetricTile.vue'
 import TrafficCollapsibleSection from '../components/traffic/TrafficCollapsibleSection.vue'
+import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useRules } from '../hooks/useRules'
 import { useL4Rules } from '../hooks/useL4Rules'
 import { useCertificates } from '../hooks/useCertificates'
@@ -726,8 +798,19 @@ const router = useRouter()
 const agentId = computed(() => route.params.id)
 const detailLabels = agentDetailLabels
 
-const { data: agentsData, isLoading, refetch: refetchAgents } = useAgents()
+const {
+  data: agentsData,
+  isLoading,
+  isError: agentsIsError,
+  isFetching: agentsIsFetching,
+  refetch: refetchAgents
+} = useAgents()
+const isAgentsError = computed(() => Boolean(agentsIsError?.value))
+const isAgentsFetching = computed(() => Boolean(agentsIsFetching?.value))
 const agent = computed(() => agentsData.value?.find(a => a.id === agentId.value))
+function retryAgents() {
+  return refetchAgents?.()
+}
 const runningPackageSha = computed(() => String(agent.value?.runtime_package_sha256 || '').trim())
 const desiredPackageSha = computed(() => String(agent.value?.desired_package_sha256 || '').trim())
 const runningPackageVersion = computed(() => agent.value?.runtime_package_version || agent.value?.version || '—')
@@ -745,6 +828,31 @@ const editName = ref('')
 const editOutboundProxy = ref('')
 const editTags = ref([])
 const editTagInput = ref('')
+const editErrors = ref({ name: '', outbound_proxy_url: '' })
+const editNameInputRef = ref(null)
+const editOutboundInputRef = ref(null)
+
+const { isDirty: isEditDirty, markClean: markEditClean } = useDirtySnapshot(() => ({
+  name: editName.value,
+  outbound_proxy_url: editOutboundProxy.value,
+  tags: [...editTags.value],
+  tag_input: editTagInput.value,
+}))
+
+const {
+  confirmOpen: editConfirmOpen,
+  confirmTitle: editConfirmTitle,
+  confirmMessage: editConfirmMessage,
+  confirmText: editConfirmText,
+  cancelText: editCancelText,
+  requestLeave: requestEditLeave,
+  confirmLeave: confirmEditLeave,
+  cancelLeave: cancelEditLeave,
+  reset: resetEditUnsavedGuard,
+  guardBeforeClose: guardEditBeforeClose,
+} = useUnsavedGuard({
+  isDirty: () => editModalVisible.value && isEditDirty.value,
+})
 
 const { data: httpRulesData } = useRules(agentId)
 const httpRules = computed(() => httpRulesData.value ?? [])
@@ -872,7 +980,7 @@ const trafficManagementContextTone = computed(() => {
   return 'default'
 })
 const trafficAnalysisModalSubtitle = computed(() => '按分项构成查看总流量，点击行可钻取趋势')
-const trafficManagementModalSubtitle = computed(() => '先扫读当前剩余与额度状态，再调整主区策略；历史维护放在次区')
+const trafficManagementModalSubtitle = computed(() => '管理月额度与阻断策略，并执行用量校准或历史数据清理')
 const trafficBreakdownTabs = computed(() => [
   {
     id: 'http',
@@ -1117,13 +1225,66 @@ async function saveOutboundProxy() {
   })
 }
 
+const SUPPORTED_OUTBOUND_PROXY_SCHEMES = new Set(['socks:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:', 'http:'])
+
+function validateOutboundProxyInput(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return '出网代理地址格式不正确，请输入如 socks://127.0.0.1:1080 或 http://127.0.0.1:8080'
+  }
+  if (!SUPPORTED_OUTBOUND_PROXY_SCHEMES.has(parsed.protocol.toLowerCase())) {
+    return '出网代理仅支持 socks/socks4/socks4a/socks5/socks5h/http 协议'
+  }
+  if (!parsed.hostname) {
+    return '出网代理地址缺少主机名'
+  }
+  const authority = trimmed.slice(trimmed.indexOf('://') + 3).split(/[/?#]/)[0]
+  const hostPort = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority
+  const portMatch = hostPort.match(/:(\d+)$/)
+  if (!portMatch) {
+    return '出网代理地址必须包含有效端口（1-65535）'
+  }
+  const portNum = Number(portMatch[1])
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return '出网代理端口必须在 1 到 65535 之间'
+  }
+  return ''
+}
+
 function openEditModal() {
   if (!agent.value) return
   editName.value = agent.value.name || ''
   editOutboundProxy.value = agent.value.is_local ? '' : (agent.value.outbound_proxy_url || '')
   editTags.value = Array.isArray(agent.value.tags) ? [...agent.value.tags] : []
   editTagInput.value = ''
+  editErrors.value = { name: '', outbound_proxy_url: '' }
+  markEditClean()
+  resetEditUnsavedGuard()
   editModalVisible.value = true
+}
+
+function closeEditImmediately() {
+  resetEditUnsavedGuard()
+  editModalVisible.value = false
+  editErrors.value = { name: '', outbound_proxy_url: '' }
+}
+
+function onEditModalUpdate(open) {
+  if (open) {
+    editModalVisible.value = true
+    return
+  }
+  closeEditImmediately()
+}
+
+async function requestCloseEdit() {
+  if (updateAgent.isPending.value) return
+  const allowed = await requestEditLeave()
+  if (allowed) closeEditImmediately()
 }
 
 function addEditTag() {
@@ -1140,30 +1301,49 @@ function removeEditTag(index) {
 
 async function confirmEdit() {
   if (!agent.value) return
+  const nextErrors = { name: '', outbound_proxy_url: '' }
+  const name = editName.value.trim()
+  if (!name) {
+    nextErrors.name = '节点名称不能为空'
+  }
+
+  let proxyPayload = null
+  if (!agent.value.is_local) {
+    const proxyFormatError = validateOutboundProxyInput(editOutboundProxy.value)
+    if (proxyFormatError) {
+      nextErrors.outbound_proxy_url = proxyFormatError
+    } else {
+      try {
+        proxyPayload = buildOutboundProxyPayload(agent.value.outbound_proxy_url, editOutboundProxy.value)
+      } catch {
+        nextErrors.outbound_proxy_url = '出网代理密码已隐藏，修改代理地址前请重新输入完整密码'
+      }
+    }
+  }
+
+  editErrors.value = nextErrors
+  if (nextErrors.name || nextErrors.outbound_proxy_url) {
+    nextTick(() => {
+      if (nextErrors.name) editNameInputRef.value?.focus?.()
+      else if (nextErrors.outbound_proxy_url) editOutboundInputRef.value?.focus?.()
+    })
+    return
+  }
+
   addEditTag()
   const payload = {}
-  const name = editName.value.trim()
-  if (name && name !== agent.value.name) {
+  if (name !== agent.value.name) {
     payload.name = name
   }
-  if (!agent.value.is_local) {
-    try {
-      Object.assign(
-        payload,
-        buildOutboundProxyPayload(agent.value.outbound_proxy_url, editOutboundProxy.value)
-      )
-    } catch (error) {
-      messageStore.warning(error.message, '出网代理密码已隐藏')
-      editModalVisible.value = false
-      return
-    }
+  if (!agent.value.is_local && proxyPayload) {
+    Object.assign(payload, proxyPayload)
   }
   const currentTags = Array.isArray(agent.value.tags) ? agent.value.tags : []
   if (JSON.stringify(editTags.value) !== JSON.stringify(currentTags)) {
     payload.tags = [...editTags.value]
   }
   if (Object.keys(payload).length === 0) {
-    editModalVisible.value = false
+    closeEditImmediately()
     return
   }
   try {
@@ -1171,7 +1351,7 @@ async function confirmEdit() {
       agentId: agent.value.id,
       payload
     })
-    editModalVisible.value = false
+    closeEditImmediately()
   } catch (error) {
     messageStore.error(error)
   }
@@ -1991,6 +2171,7 @@ function packageStatusLabel(status) {
 }
 
 .agent-detail__name {
+  margin: 0;
   font-size: 1.0625rem;
   font-weight: 650;
   color: var(--color-text-primary);
@@ -2481,7 +2662,12 @@ function packageStatusLabel(status) {
 }
 .simple-list__row--clickable {
   cursor: pointer;
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.simple-list__row--clickable:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
 }
 .simple-list__row:hover { background: var(--color-bg-hover); }
 .simple-list__main {
@@ -2744,25 +2930,12 @@ function packageStatusLabel(status) {
 }
 
 .agent-detail__loading {
-  display: flex;
-  justify-content: center;
-  padding: var(--space-12, 3rem);
+  padding: var(--space-2) 0;
 }
 
+.agent-detail__fetch-error,
 .agent-detail__not-found {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-12, 4rem) var(--space-8);
-  color: var(--color-text-muted);
-  text-align: center;
-}
-
-.agent-detail__not-found p {
-  margin: 0;
-  font-size: var(--text-base, 1rem);
+  padding: var(--space-4) 0;
 }
 
 .agent-detail__tag-editor {
