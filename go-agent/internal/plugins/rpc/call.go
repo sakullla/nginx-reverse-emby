@@ -34,7 +34,7 @@ func (h *Host) Call(ctx context.Context, pluginID, name string, payload json.Raw
 	instance.mu.RLock()
 	attempt := instance.attempt
 	var caller PluginCallClient
-	if attempt != nil {
+	if attempt != nil && h.attemptTransportAllowed(instance.candidate.Dial.Network, attempt) {
 		caller, _ = attempt.client.(PluginCallClient)
 	}
 	instance.mu.RUnlock()

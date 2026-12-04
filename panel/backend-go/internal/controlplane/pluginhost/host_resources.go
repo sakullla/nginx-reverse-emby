@@ -50,6 +50,10 @@ func startHostResourceServer(ctx context.Context, candidate Candidate, dispatche
 			writeHostRuntimeResponse(writer, http.StatusForbidden, pluginsdk.HostRuntimeResponse{Error: &pluginsdk.RuntimeError{Code: pluginsdk.ErrorPermissionDenied, Message: "host resource credential was rejected"}})
 			return
 		}
+		if candidate.Endpoint.checkTransportPolicy() != nil {
+			writeHostRuntimeResponse(writer, http.StatusServiceUnavailable, pluginsdk.HostRuntimeResponse{Error: &pluginsdk.RuntimeError{Code: pluginsdk.ErrorUnavailable, Message: "compatibility RPC attempt is retiring", Retryable: true}})
+			return
+		}
 		payload, err := io.ReadAll(io.LimitReader(request.Body, pluginsdk.PluginHostPayloadMaxBytes+4096))
 		defer clear(payload)
 		if err != nil || len(payload) > pluginsdk.PluginHostPayloadMaxBytes+2048 {

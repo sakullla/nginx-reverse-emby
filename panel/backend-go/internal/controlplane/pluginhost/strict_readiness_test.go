@@ -4,13 +4,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +29,8 @@ func TestIntegrationControlPlaneStrictRPCActivation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	root, err := os.MkdirTemp("", "nre-")
+	// Windows AF_UNIX limits the full path length of the private host socket.
+	root, err := os.MkdirTemp("", "n-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,22 +54,30 @@ func TestIntegrationControlPlaneStrictRPCActivation(t *testing.T) {
 	}
 	address := reservation.Addr().String()
 	_ = reservation.Close()
-	host, err := New(filepath.Join(root, "r"), strictRPCFixtureLauncher{}, GRPCDialer{}, io.Discard)
+	launcher := &strictRPCFixtureLauncher{}
+	host, err := New(filepath.Join(root, "r"), launcher, GRPCDialer{}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	host.authorize = func(Candidate) error { return nil }
+	host.SetHostResourceDispatcher(strictRPCFixtureDispatcher{})
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
 	policy, err := pkicrypto.NewTransportPolicy(root, pkicrypto.TransportCompat, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	host.SetTransportPolicy(policy)
+	var redeemed atomic.Int32
 	candidate := Candidate{InstanceID: "p", Identity: Identity{PluginID: "transport-test", Version: "1.0.0",
 		PackageDigest: strings.Repeat("a", 64), Generation: "g"}, Restart: "never",
 		Artifact: Artifact{CachePath: cache, SHA256: hex.EncodeToString(digest[:]), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH},
 		Args:     []string{"-test.run=^TestIntegrationControlPlaneStrictRPCChild$"}, GracePeriod: time.Second,
-		Endpoint: Endpoint{Network: "tcp", Address: address},
+		Endpoint:    Endpoint{Network: "tcp", Address: address},
+		Environment: []string{"FIXTURE_PRODUCTION_TOKEN=fixture-production-secret"},
+		ResolveConfigAndSecrets: func(context.Context, string) ([]byte, []string, error) {
+			redeemed.Add(1)
+			return []byte(`{}`), []string{"fixture-production-secret"}, nil
+		},
 	}
 	old, err := host.Activate(ctx, candidate)
 	if err != nil {
@@ -81,9 +95,38 @@ func TestIntegrationControlPlaneStrictRPCActivation(t *testing.T) {
 	if first[0].ProbeAttemptID == first[0].ActiveAttemptID || checkReadiness()[0].ProbeAttemptID != first[0].ProbeAttemptID {
 		t.Fatalf("strict readiness did not cache the isolated live probe: %+v", first)
 	}
+	if redeemed.Load() != 1 || launcher.probes.Load() != 1 {
+		t.Fatalf("probe did not isolate production inputs and resources: %d redemptions, %d probes", redeemed.Load(), launcher.probes.Load())
+	}
+	entries, err := os.ReadDir(host.runtimeRoot)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("probe left a private runtime directory behind: %+v, %v", entries, err)
+	}
+	var allowCleanup atomic.Bool
+	t.Cleanup(func() { allowCleanup.Store(true) })
+	cleanup := old.securityCleanup
+	old.securityCleanup = func() error {
+		if !allowCleanup.Load() {
+			return errors.New("fixture retirement cleanup is blocked")
+		}
+		return cleanup()
+	}
 	if err := policy.PromoteStrict(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := old.client.Handshake(ctx, sdk.RPCHandshakeRequest{}); err == nil || !strings.Contains(err.Error(), "retired the compatibility RPC connection") {
+		t.Fatalf("an already connected compatibility client escaped the live floor: %v", err)
+	}
+	if _, _, err := (GRPCDialer{}).Dial(ctx, old.candidate.Endpoint, 0); err == nil || !strings.Contains(err.Error(), "retired the compatibility RPC connection") {
+		t.Fatalf("compatibility re-dial escaped the live floor: %v", err)
+	}
+	if err := host.ActivateStrictRPC(ctx); err == nil || !strings.Contains(err.Error(), "still retiring") {
+		t.Fatalf("strict activation hid incomplete retirement: %v", err)
+	}
+	if _, err := host.StrictRPCReadiness(ctx, "runtime-generation", 1); err == nil || !strings.Contains(err.Error(), "still retiring") {
+		t.Fatalf("strict readiness hid incomplete retirement: %v", err)
+	}
+	allowCleanup.Store(true)
 	if err := host.ActivateStrictRPC(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -99,11 +142,49 @@ func TestIntegrationControlPlaneStrictRPCActivation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("old control-plane plugin process did not retire")
 	}
+	active, exists := host.Active(candidate.InstanceID)
+	if !exists || active == old {
+		t.Fatal("strict attempt is not active")
+	}
+	active.mu.Lock()
+	expired := *active.tlsProof
+	expired.expires = time.Now().Add(-time.Minute)
+	active.tlsProof = &expired
+	active.mu.Unlock()
+	delete(host.strictProofs, candidate.InstanceID)
+	renewed := checkReadiness()[0]
+	if renewed.ActiveAttemptID != proof.ActiveAttemptID || renewed.ProbeAttemptID != proof.ActiveAttemptID ||
+		renewed.CertificateSHA256 != proof.CertificateSHA256 || !renewed.ObservedAt.After(proof.ObservedAt) {
+		t.Fatalf("strict readiness did not renew the actual active TLS attempt: %+v, prior %+v", renewed, proof)
+	}
 }
 
-type strictRPCFixtureLauncher struct{}
+type strictRPCFixtureLauncher struct{ probes atomic.Int32 }
 
-func (strictRPCFixtureLauncher) Start(ctx context.Context, executable string, args, environment []string, output io.Writer, candidate Candidate) (Process, error) {
+func (l *strictRPCFixtureLauncher) Start(ctx context.Context, executable string, args, environment []string, output io.Writer, candidate Candidate) (Process, error) {
+	if strings.HasPrefix(filepath.Base(filepath.Dir(executable)), ".probe-") {
+		l.probes.Add(1)
+		if len(environment) != 0 || len(candidate.Config) != 0 || len(candidate.LogSecrets) != 0 || candidate.ResolveConfigAndSecrets != nil {
+			return nil, errors.New("strict probe received production configuration or secrets")
+		}
+		transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", candidate.hostEndpoint.Address)
+		}}
+		defer transport.CloseIdleConnections()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://probe"+sdk.PluginHostCallPath, strings.NewReader(`{"operation":"plugin.call"}`))
+		if err != nil {
+			return nil, err
+		}
+		request.Header.Set(sdk.HeaderPluginHostCredential, candidate.hostEndpoint.Cookie)
+		response, err := (&http.Client{Transport: transport}).Do(request)
+		if err != nil {
+			return nil, err
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("probe was allowed to dispatch production resources: HTTP %d", response.StatusCode)
+		}
+	}
 	process := exec.CommandContext(ctx, executable, args...)
 	process.Env = append(append(os.Environ(), environment...), candidate.attemptEnvironment...)
 	process.Stdout, process.Stderr = output, output
@@ -111,6 +192,12 @@ func (strictRPCFixtureLauncher) Start(ctx context.Context, executable string, ar
 		return nil, err
 	}
 	return strictRPCFixtureProcess{process}, nil
+}
+
+type strictRPCFixtureDispatcher struct{}
+
+func (strictRPCFixtureDispatcher) DispatchPluginHostResource(context.Context, Candidate, sdk.HostRuntimeCall) sdk.HostRuntimeResponse {
+	return sdk.HostRuntimeResponse{Payload: json.RawMessage(`{}`)}
 }
 
 type strictRPCFixtureProcess struct{ *exec.Cmd }

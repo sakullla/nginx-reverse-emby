@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 type serverTLSTCPSession struct {
 	tunnel *tlsTCPTunnel
 	server *Server
+	peer   tls.ConnectionState
 }
 
 func newServerTLSTCPSession(conn net.Conn) *serverTLSTCPSession {
@@ -28,9 +30,12 @@ func newServerTLSTCPSession(conn net.Conn) *serverTLSTCPSession {
 	return &serverTLSTCPSession{tunnel: tunnel}
 }
 
-func (s *Server) handleMuxTLSTCPConn(clientConn net.Conn, listener Listener) {
+func (s *Server) handleMuxTLSTCPConn(clientConn net.Conn, listener Listener, peer ...tls.ConnectionState) {
 	session := newServerTLSTCPSession(clientConn)
 	session.server = s
+	if len(peer) != 0 {
+		session.peer = peer[0]
+	}
 	session.run(listener)
 }
 
@@ -54,11 +59,11 @@ func (s *serverTLSTCPSession) run(listener Listener) {
 				_ = s.writeOpenResult(frame.StreamID, muxOpenResult{OK: false, Error: err.Error()})
 				continue
 			}
-			if !strings.EqualFold(request.Kind, "tcp") && !strings.EqualFold(request.Kind, "udp") && !strings.EqualFold(request.Kind, "resolve") && !strings.EqualFold(request.Kind, relayOpenKindProbe) {
+			if !relayTCPRequest(request.Kind) && !strings.EqualFold(request.Kind, "udp") && !strings.EqualFold(request.Kind, "resolve") && !strings.EqualFold(request.Kind, relayOpenKindProbe) {
 				_ = s.writeOpenResult(frame.StreamID, muxOpenResult{OK: false, Error: fmt.Sprintf("unsupported network %q", request.Kind)})
 				continue
 			}
-			if state := s.server.currentTrafficBlockState(); state.Blocked && (strings.EqualFold(request.Kind, "tcp") || strings.EqualFold(request.Kind, "udp")) {
+			if state := s.server.currentTrafficBlockState(); state.Blocked && (relayTCPRequest(request.Kind) || strings.EqualFold(request.Kind, "udp")) {
 				_ = s.writeOpenResult(frame.StreamID, muxOpenResult{OK: false, Error: trafficBlockErrorMessage(state)})
 				continue
 			}
@@ -136,7 +141,7 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 		return
 	}
 
-	upstream, upstreamResult, err := s.server.openUpstreamWithResult(request.Kind, request.Target, request.Chain, options)
+	upstream, upstreamResult, readiness, err := s.server.openRelayTCPRequest(listener, s.peer, request, options)
 	if err != nil {
 		_ = s.writeOpenResult(stream.streamID, muxOpenResult{OK: false, Error: err.Error(), SelectedAddress: upstreamResult.SelectedAddress, NotSubmitted: knownUnsubmitted(request, err)})
 		s.tunnel.removeStream(stream.streamID)
@@ -162,6 +167,7 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 	if err := s.writeOpenResult(stream.streamID, muxOpenResult{
 		OK:              true,
 		SelectedAddress: upstreamResult.SelectedAddress,
+		Readiness:       readiness,
 	}); err != nil {
 		s.tunnel.removeStream(stream.streamID)
 		return

@@ -39,6 +39,7 @@ type DialConfig struct {
 	Cookie               string
 	TLSConfig            *tls.Config
 	transportMode        pkicrypto.TransportMode
+	transportPolicy      *rpcTransportPolicy
 	Deadline             time.Duration
 	RuntimeRoot          string
 	UIRoute              bool
@@ -51,10 +52,26 @@ type Client struct {
 	deadline        time.Duration
 	messages        map[string]protoreflect.MessageDescriptor
 	strictTransport bool
+	transportCheck  func() error
 	handshakeProof  atomic.Pointer[rpcTLSProof]
 }
 
+type rpcTransportPolicy struct {
+	mode func() pkicrypto.TransportMode
+}
+
+func (cfg DialConfig) checkTransportPolicy() error {
+	if strings.EqualFold(cfg.Network, "tcp") && cfg.transportMode != pkicrypto.TransportStrict &&
+		cfg.transportPolicy != nil && cfg.transportPolicy.mode() == pkicrypto.TransportStrict {
+		return errors.New("strict transport policy retired the compatibility RPC connection")
+	}
+	return nil
+}
+
 func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
+	if err := cfg.checkTransportPolicy(); err != nil {
+		return nil, nil, err
+	}
 	if strings.TrimSpace(cfg.Cookie) == "" {
 		return nil, nil, errors.New("RPC plugin cookie is required")
 	}
@@ -85,12 +102,27 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
 	}
 	transport := credentials.TransportCredentials(insecure.NewCredentials())
 	if cfg.TLSConfig != nil {
-		transport = credentials.NewTLS(cfg.TLSConfig.Clone())
+		config := cfg.TLSConfig.Clone()
 		if cfg.transportMode == pkicrypto.TransportStrict {
-			transport = pkicrypto.StrictPluginClientCredentials(cfg.TLSConfig)
+			transport = pkicrypto.StrictPluginClientCredentials(config)
+		} else {
+			verify := config.VerifyConnection
+			config.VerifyConnection = func(state tls.ConnectionState) error {
+				if err := cfg.checkTransportPolicy(); err != nil {
+					return err
+				}
+				if verify != nil {
+					return verify(state)
+				}
+				return nil
+			}
+			transport = credentials.NewTLS(config)
 		}
 	}
 	dialer := func(ctx context.Context, _ string) (net.Conn, error) {
+		if err := cfg.checkTransportPolicy(); err != nil {
+			return nil, err
+		}
 		return (&net.Dialer{}).DialContext(ctx, network, cfg.Address)
 	}
 	conn, err := grpc.NewClient("passthrough:///nre-plugin", grpc.WithTransportCredentials(transport), grpc.WithContextDialer(dialer))
@@ -103,6 +135,9 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
 		return nil, nil, err
 	}
 	client.strictTransport = network == "tcp" && cfg.transportMode == pkicrypto.TransportStrict
+	if network == "tcp" && cfg.transportPolicy != nil && !client.strictTransport {
+		client.transportCheck = cfg.checkTransportPolicy
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, client.deadline)
 	defer cancel()
 	conn.Connect()
@@ -350,6 +385,11 @@ func (c *Client) lifecycle(ctx context.Context, method string, request pluginsdk
 }
 
 func (c *Client) invoke(ctx context.Context, method string, request, response *dynamicpb.Message, options ...grpc.CallOption) error {
+	if c.transportCheck != nil {
+		if err := c.transportCheck(); err != nil {
+			return err
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, c.deadline)
 	defer cancel()
 	callCtx = metadata.AppendToOutgoingContext(callCtx, CookieMetadataKey, c.cookie)

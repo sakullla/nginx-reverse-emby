@@ -40,6 +40,7 @@ type rpcTLSProof struct {
 	group             string
 	cert, authority   string
 	observed, expires time.Time
+	credentialExpires time.Time
 }
 
 func strictRPCPeerProof(authenticated peer.Peer) (*rpcTLSProof, error) {
@@ -52,16 +53,20 @@ func strictRPCPeerProof(authenticated peer.Peer) (*rpcTLSProof, error) {
 	}
 	chain := info.State.VerifiedChains[0]
 	now := time.Now().UTC()
-	expires := now.Add(5 * time.Minute)
+	credentialExpires := chain[0].NotAfter
 	for _, certificate := range chain {
-		if certificate.NotAfter.Before(expires) {
-			expires = certificate.NotAfter
+		if certificate.NotAfter.Before(credentialExpires) {
+			credentialExpires = certificate.NotAfter
 		}
+	}
+	expires := now.Add(5 * time.Minute)
+	if credentialExpires.Before(expires) {
+		expires = credentialExpires
 	}
 	cert := sha256.Sum256(chain[0].Raw)
 	ca := sha256.Sum256(chain[len(chain)-1].Raw)
 	return &rpcTLSProof{version: info.State.Version, group: info.State.CurveID.String(), cert: hex.EncodeToString(cert[:]),
-		authority: hex.EncodeToString(ca[:]), observed: now, expires: expires}, nil
+		authority: hex.EncodeToString(ca[:]), observed: now, expires: expires, credentialExpires: credentialExpires}, nil
 }
 
 func (h *Host) SetTransportPolicy(policy *pkicrypto.TransportPolicy) {
@@ -99,6 +104,9 @@ func (h *Host) StrictRPCReadiness(ctx context.Context, generation string, securi
 	}
 	h.strictMu.Lock()
 	defer h.strictMu.Unlock()
+	if err := h.retireRPCProbes(ctx, h.effectiveTransportMode() == pkicrypto.TransportStrict); err != nil {
+		return nil, err
+	}
 	instances := h.activeRPCInstances()
 	reports := make([]StrictRPCReadiness, 0, len(instances))
 	if h.strictProofs == nil {
@@ -144,13 +152,27 @@ func (h *Host) probeRPCInstance(ctx context.Context, active *Instance, generatio
 		report.Blocker = "plugin RPC transport is unsupported"
 		return report
 	}
+	if !h.attemptTransportAllowed(active) {
+		report.Blocker = "plugin RPC is awaiting strict activation"
+		return report
+	}
 	cached := h.strictProofs[report.InstanceID]
 	if cached.ActiveAttemptID == active.attemptID && cached.Generation == active.Generation && cached.RuntimeGeneration == generation &&
 		cached.SecurityRevision == revision && (time.Now().Before(cached.ExpiresAt) || time.Now().Before(cached.retryAt)) {
 		return cached
 	}
 	proof, proofAttemptID := active.tlsProof, active.attemptID
-	if proof == nil || !time.Now().Before(proof.expires) {
+	if active.transport == pkicrypto.TransportStrict {
+		if proof == nil || !time.Now().Before(proof.expires) {
+			var err error
+			proof, err = h.observeActiveRPC(ctx, active, candidate)
+			if err != nil {
+				report.Blocker = safeError(controlLifecycleError(candidate, "strict readiness", err))
+				report.retryAt = time.Now().Add(30 * time.Second)
+				return report
+			}
+		}
+	} else {
 		probe, err := h.prepareStrictRPCReplacement(ctx, candidate, true)
 		if err != nil {
 			report.Blocker = safeError(controlLifecycleError(candidate, "strict readiness", err))
@@ -176,6 +198,27 @@ func (h *Host) probeRPCInstance(ctx context.Context, active *Instance, generatio
 	return report
 }
 
+func (h *Host) observeActiveRPC(ctx context.Context, active *Instance, candidate Candidate) (*rpcTLSProof, error) {
+	client, closer, err := h.dialer.Dial(ctx, candidate.Endpoint, candidate.Deadline)
+	if err != nil {
+		return nil, err
+	}
+	defer closer.Close()
+	response, err := retryControlHandshake(ctx, candidate.Deadline, active.process, client, active.rpcHandshake)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateHandshake(active.rpcHandshake, response); err != nil {
+		return nil, err
+	}
+	if client, ok := client.(*dynamicRPCClient); ok && active.tlsProof != nil {
+		if proof := client.handshakeProof.Load(); proof != nil && proof.cert == active.tlsProof.cert && proof.authority == active.tlsProof.authority {
+			return proof, nil
+		}
+	}
+	return nil, errors.New("strict control-plane RPC re-observation did not authenticate the active attempt")
+}
+
 // LockStrictRPCReadiness checks the complete active roster and prevents host
 // publication until the caller releases the reservation after committing.
 func (h *Host) LockStrictRPCReadiness(reports []StrictRPCReadiness) (release func(), current bool) {
@@ -184,7 +227,8 @@ func (h *Host) LockStrictRPCReadiness(reports []StrictRPCReadiness) (release fun
 	}
 	h.mu.RLock()
 	now := time.Now()
-	if h.closed || len(reports) != len(h.active) {
+	if h.closed || len(reports) != len(h.active) ||
+		len(h.pendingRPCRetirementsLocked(h.effectiveTransportMode() == pkicrypto.TransportStrict)) != 0 {
 		h.mu.RUnlock()
 		return nil, false
 	}
@@ -248,7 +292,7 @@ func (h *Host) ActivateStrictRPC(ctx context.Context) error {
 	if h.effectiveTransportMode() != pkicrypto.TransportStrict {
 		return errors.New("control-plane RPC transport policy has not committed strict mode")
 	}
-	var result error
+	result := h.retireRPCProbes(ctx, true)
 	for _, active := range h.activeRPCInstances() {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(result, err)
@@ -256,7 +300,8 @@ func (h *Host) ActivateStrictRPC(ctx context.Context) error {
 		active.mu.RLock()
 		candidate := active.candidate
 		active.mu.RUnlock()
-		if !strings.EqualFold(candidate.Endpoint.Network, "tcp") || active.transport == pkicrypto.TransportStrict {
+		if !strings.EqualFold(candidate.Endpoint.Network, "tcp") || (active.transport == pkicrypto.TransportStrict &&
+			active.tlsProof != nil && time.Now().Before(active.tlsProof.credentialExpires) && active.rpcAttemptReady()) {
 			continue
 		}
 		if !active.rpcAttemptReady() {
@@ -264,6 +309,33 @@ func (h *Host) ActivateStrictRPC(ctx context.Context) error {
 			continue
 		}
 		result = errors.Join(result, h.replaceCompatibilityRPC(ctx, active, candidate))
+	}
+	return errors.Join(result, h.retireRPCProbes(ctx, true))
+}
+
+func (h *Host) pendingRPCRetirementsLocked(includeCompatibility bool) []*Instance {
+	var pending []*Instance
+	for instance := range h.prepared {
+		instance.mu.RLock()
+		retire := instance.probeOnly || (includeCompatibility && strings.EqualFold(instance.candidate.Endpoint.Network, "tcp") && instance.transport != pkicrypto.TransportStrict)
+		instance.mu.RUnlock()
+		if retire {
+			pending = append(pending, instance)
+		}
+	}
+	return pending
+}
+
+func (h *Host) retireRPCProbes(ctx context.Context, includeCompatibility bool) error {
+	h.mu.RLock()
+	pending := h.pendingRPCRetirementsLocked(includeCompatibility)
+	h.mu.RUnlock()
+	var result error
+	for _, instance := range pending {
+		stopErr := h.StopCandidate(ctx, instance)
+		if !instance.terminated() {
+			result = errors.Join(result, stopErr, fmt.Errorf("RPC attempt for %q is still retiring", instance.ID))
+		}
 	}
 	return result
 }

@@ -43,7 +43,6 @@ var (
 // agent) receives them. Either side may write data, half-close with FIN, or
 // abort with RST.
 type mux struct {
-	handshake     channelHandshake
 	peerConfirmed atomic.Bool
 	identity      string
 	strict        bool

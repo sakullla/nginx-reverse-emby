@@ -186,7 +186,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 	if err != nil {
 		return
 	}
-	if !strings.EqualFold(request.Kind, "tcp") && !strings.EqualFold(request.Kind, "udp") && !strings.EqualFold(request.Kind, "resolve") && !strings.EqualFold(request.Kind, relayOpenKindProbe) {
+	if !relayTCPRequest(request.Kind) && !strings.EqualFold(request.Kind, "udp") && !strings.EqualFold(request.Kind, "resolve") && !strings.EqualFold(request.Kind, relayOpenKindProbe) {
 		_ = withFrameDeadline(clientConn, func() error {
 			return writeRelayResponse(clientConn, relayResponse{OK: false, Error: fmt.Sprintf("unsupported network %q", request.Kind)})
 		})
@@ -234,10 +234,14 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 		s.handleUDPRelayStream(clientConn, listener, request.Target, request.Chain, relayDialOptionsFromMetadata(request.Kind, request.Metadata))
 		return
 	}
-	upstream, upstreamResult, err := s.openUpstreamWithResult(
-		request.Kind,
-		request.Target,
-		request.Chain,
+	var peer tls.ConnectionState
+	if request.Kind == strictPathOpenKind {
+		peer = conn.ConnectionState().TLS
+	}
+	upstream, upstreamResult, readiness, err := s.openRelayTCPRequest(
+		listener,
+		peer,
+		request,
 		relayDialOptionsFromMetadata(request.Kind, request.Metadata),
 	)
 	if err != nil {
@@ -269,7 +273,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 		}
 	}
 	if err := withFrameDeadline(clientConn, func() error {
-		return writeRelayResponse(clientConn, relayResponse{OK: true, SelectedAddress: upstreamResult.SelectedAddress})
+		return writeRelayResponse(clientConn, relayResponse{OK: true, SelectedAddress: upstreamResult.SelectedAddress, Readiness: readiness})
 	}); err != nil {
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,6 +312,124 @@ func TestIntegrationChannelReadinessTracksFreshActiveMux(t *testing.T) {
 		t.Fatal("a new generation did not establish a fresh Channel handshake")
 	}
 	assertBridgeEcho(t, rig.bridge, "Channel remains reachable")
+}
+
+func TestIntegrationChannelReadinessRefreshesStrictGeneration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires new strict TLS handshakes")
+	}
+	rig := newChannelTestRig(t, newTestCAWithProfile(t, "strict-renewed-channel.test", pkicrypto.MLDSA65), ProtocolTCP, startTCPEcho(t))
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	for _, manager := range []*Manager{rig.entry, rig.exit} {
+		provider := manager.cfg.Credentials.(*testTunnelPKI)
+		provider.mu.Lock()
+		provider.security.TransportMode = pkicrypto.TransportStrict
+		provider.mu.Unlock()
+		if _, err := manager.StrictReadiness(ctx, "original"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status := rig.ensureExit(t); status.State != StateOnline {
+		t.Fatalf("initial strict Channel is offline: %+v", status)
+	}
+	waitForStatus(t, rig.entry, rig.spec.SessionID, StateOnline)
+	original := waitForPairedChannelProof(t, ctx, rig, "original")
+	if status := readOneChannelProof(t, ctx, rig.entry, "replacement"); status.Proof != nil || status.Blocker == "" {
+		t.Fatalf("strict Channel used an earlier generation as fresh evidence: %+v", status)
+	}
+	replacement := waitForPairedChannelProof(t, ctx, rig, "replacement")
+	if replacement.Proof.Generation != "replacement" || replacement.Proof.ConnectionID == original.Proof.ConnectionID ||
+		replacement.ActiveConnectionID != original.ActiveConnectionID {
+		t.Fatalf("strict Channel did not renew proof on the same business mux: %+v", replacement)
+	}
+	assertBridgeEcho(t, rig.bridge, "strict Channel traffic survives the generation change")
+}
+
+func TestIntegrationChannelReadinessRejectsRelayFallback(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires live Relay TCP and QUIC connections")
+	}
+	restoreTimeouts := relay.ConfigureTimeouts(relay.TimeoutConfig{HandshakeTimeout: 250 * time.Millisecond})
+	defer restoreTimeouts()
+	ca := newTestCAWithProfile(t, "channel-relay-readiness.test", pkicrypto.MLDSA65)
+	rig := newChannelTestRig(t, ca, ProtocolTCP, startTCPEcho(t))
+	pki := newTestTunnelPKI(t, ca)
+	pki.issueAgent("relay-agent")
+	listeners := make([]model.RelayListener, 0, 2)
+	for _, id := range []int{71, 72} {
+		pki.issueListener("relay-agent", id, "relay.test")
+		port := freeTCPPort(t)
+		listeners = append(listeners, model.RelayListener{
+			ID: id, AgentID: "relay-agent", ListenHost: "127.0.0.1", BindHosts: []string{"127.0.0.1"},
+			ListenPort: port, PublicHost: "relay.test", PublicPort: port, Enabled: true, Revision: 1,
+			TLSMode: relay.TLSModePKIMTLS, PKIIdentityID: pki.listenerIdentityID(id), TransportMode: relay.ListenerTransportModeTLSTCP,
+		})
+	}
+	start := func(values []model.RelayListener) {
+		t.Helper()
+		server, err := relay.StartWithOptions(t.Context(), values, tunnelOnlyMaterialProvider{tunnel: pki}, relay.StartOptions{GenerationID: "running-relay"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = server.Close() })
+	}
+	start(listeners)
+	quicHop := listeners[1]
+	quicHop.TransportMode, quicHop.AllowTransportFallback = relay.ListenerTransportModeQUIC, true
+	for _, listener := range []model.RelayListener{listeners[0], quicHop} {
+		rig.spec.RelayChain = append(rig.spec.RelayChain, relay.Hop{
+			Address: net.JoinHostPort("127.0.0.1", fmt.Sprint(listener.ListenPort)), ServerName: listener.PublicHost, Listener: listener,
+		})
+	}
+	if status := rig.ensureExit(t); status.State != StateOnline {
+		t.Fatalf("compatibility fallback did not bring the Channel online: %+v", status)
+	}
+	waitForStatus(t, rig.entry, rig.spec.SessionID, StateOnline)
+	assertBridgeEcho(t, rig.bridge, "compatibility traffic uses TCP fallback")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
+	defer cancel()
+	entry := readOneChannelProof(t, ctx, rig.entry, "routed")
+	blocked := readOneChannelProof(t, ctx, rig.exit, "routed")
+	if entry.Proof != nil || blocked.Proof != nil || !strings.Contains(blocked.Blocker, "fresh quic Relay listener 72") {
+		t.Fatalf("fallback became a readiness proof: entry %+v exit %+v", entry, blocked)
+	}
+	assertBridgeEcho(t, rig.bridge, "failed strict probe preserves the original mux")
+
+	// Bring up the requested UDP leg while the original TCP fallback stays live.
+	quicHop.AllowTransportFallback = false
+	start([]model.RelayListener{quicHop})
+	proved := waitForPairedChannelProof(t, ctx, rig, "routed")
+	if proved.ActiveConnectionID != blocked.ActiveConnectionID {
+		t.Fatal("strict probe replaced the business mux")
+	}
+	assertBridgeEcho(t, rig.bridge, "fresh QUIC proof preserves compatibility traffic")
+}
+
+func readOneChannelProof(t *testing.T, ctx context.Context, manager *Manager, generation string) StrictSessionReadiness {
+	t.Helper()
+	reports, err := manager.StrictReadiness(ctx, generation)
+	if err != nil || len(reports) != 1 {
+		t.Fatalf("read Channel evidence: %+v, %v", reports, err)
+	}
+	return reports[0]
+}
+
+func waitForPairedChannelProof(t *testing.T, ctx context.Context, rig *channelTestRig, generation string) StrictSessionReadiness {
+	t.Helper()
+	var left, right StrictSessionReadiness
+	for ctx.Err() == nil {
+		left = readOneChannelProof(t, ctx, rig.entry, generation)
+		right = readOneChannelProof(t, ctx, rig.exit, generation)
+		if left.Proof != nil && right.Proof != nil && left.Proof.ConnectionID == right.Proof.ConnectionID &&
+			left.ActiveConnectionID == right.ActiveConnectionID {
+			return left
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("paired Channel proof unavailable: entry %+v exit %+v", left, right)
+	return StrictSessionReadiness{}
 }
 
 func TestChannelUDPEndToEndDirect(t *testing.T) {

@@ -232,6 +232,9 @@ func (h *Host) dispatchHostRuntime(ctx context.Context, candidate HostCandidate,
 	if ctx.Err() != nil {
 		return runtimeReply(nil, ctx.Err())
 	}
+	if candidate.Dial.checkTransportPolicy() != nil {
+		return runtimeReply(nil, &sdk.RuntimeError{Code: sdk.ErrorUnavailable, Message: "compatibility RPC attempt is retiring", Retryable: true})
+	}
 	auth := sdk.PolicyHostCallAuthorization{InstanceID: candidate.InstanceID, Generation: candidate.Generation, EntryID: candidate.InstanceID, DeclaredScopes: candidate.Scopes, GrantedScopes: candidate.Scopes}
 	switch call.Operation {
 	case sdk.HostRuntimeManagedNetwork:

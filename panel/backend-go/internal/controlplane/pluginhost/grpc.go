@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +30,22 @@ const rpcCookieMetadata = "x-nre-plugin-cookie"
 
 type GRPCDialer struct{}
 
+type rpcTransportPolicy struct {
+	mode func() pkicrypto.TransportMode
+}
+
+func (endpoint Endpoint) checkTransportPolicy() error {
+	if strings.EqualFold(endpoint.Network, "tcp") && endpoint.transportMode != pkicrypto.TransportStrict &&
+		endpoint.transportPolicy != nil && endpoint.transportPolicy.mode() == pkicrypto.TransportStrict {
+		return errors.New("strict transport policy retired the compatibility RPC connection")
+	}
+	return nil
+}
+
 func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Duration) (RPCClient, io.Closer, error) {
+	if err := endpoint.checkTransportPolicy(); err != nil {
+		return nil, nil, err
+	}
 	if strings.TrimSpace(endpoint.Cookie) == "" {
 		return nil, nil, errors.New("control-plane plugin RPC cookie is required")
 	}
@@ -52,12 +68,27 @@ func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Durat
 	}
 	transport := credentials.TransportCredentials(insecure.NewCredentials())
 	if endpoint.TLSConfig != nil {
-		transport = credentials.NewTLS(endpoint.TLSConfig.Clone())
+		config := endpoint.TLSConfig.Clone()
 		if endpoint.transportMode == pkicrypto.TransportStrict {
-			transport = pkicrypto.StrictPluginClientCredentials(endpoint.TLSConfig)
+			transport = pkicrypto.StrictPluginClientCredentials(config)
+		} else {
+			verify := config.VerifyConnection
+			config.VerifyConnection = func(state tls.ConnectionState) error {
+				if err := endpoint.checkTransportPolicy(); err != nil {
+					return err
+				}
+				if verify != nil {
+					return verify(state)
+				}
+				return nil
+			}
+			transport = credentials.NewTLS(config)
 		}
 	}
 	conn, err := grpc.NewClient("passthrough:///nre-control-plane-plugin", grpc.WithTransportCredentials(transport), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		if err := endpoint.checkTransportPolicy(); err != nil {
+			return nil, err
+		}
 		return (&net.Dialer{}).DialContext(ctx, network, endpoint.Address)
 	}))
 	if err != nil {
@@ -69,6 +100,9 @@ func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Durat
 		return nil, nil, err
 	}
 	client.strictTransport = network == "tcp" && endpoint.transportMode == pkicrypto.TransportStrict
+	if network == "tcp" && endpoint.transportPolicy != nil && !client.strictTransport {
+		client.transportCheck = endpoint.checkTransportPolicy
+	}
 	return client, conn, nil
 }
 
@@ -112,6 +146,7 @@ type dynamicRPCClient struct {
 	deadline        time.Duration
 	messages        map[string]protoreflect.MessageDescriptor
 	strictTransport bool
+	transportCheck  func() error
 	handshakeProof  atomic.Pointer[rpcTLSProof]
 }
 
@@ -314,6 +349,11 @@ func lifecycleResponseError(response pluginsdk.LifecycleResponse) error {
 }
 
 func (c *dynamicRPCClient) invoke(ctx context.Context, method string, input, output *dynamicpb.Message, options ...grpc.CallOption) error {
+	if c.transportCheck != nil {
+		if err := c.transportCheck(); err != nil {
+			return err
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, c.deadline)
 	defer cancel()
 	callCtx = metadata.AppendToOutgoingContext(callCtx, rpcCookieMetadata, c.cookie)

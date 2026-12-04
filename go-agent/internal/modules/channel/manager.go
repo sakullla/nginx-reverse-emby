@@ -412,7 +412,6 @@ func (r *entryRuntime) serveIngressConn(ctx context.Context, conn net.Conn) {
 		probeObservation, err = relay.ObserveStrictHandshake(hello.Context(), r.cfg.Credentials, probeConfig, true)
 		return probeConfig, err
 	}
-	proof, observation := r.cfg.observeHandshake(handshakeCtx, tlsConfig, true)
 	tlsConn := tls.Server(conn, tlsConfig)
 	err = tlsConn.HandshakeContext(handshakeCtx)
 	if err != nil {
@@ -432,10 +431,8 @@ func (r *entryRuntime) serveIngressConn(ctx context.Context, conn net.Conn) {
 	}
 	cancel()
 	_ = tlsConn.SetDeadline(time.Time{})
-	proof.complete(ctx, r.cfg, observation, r.spec, state)
 	muxConn := newMuxOpener(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout)
-	muxConn.handshake = proof
-	muxConn.identity, muxConn.strict = currentChannelIdentity(state), proof.strict
+	muxConn.identity, muxConn.strict = currentChannelIdentity(state), isStrictChannelMux(tlsConfig, state)
 	r.mu.Lock()
 	previous := r.active
 	r.active = muxConn
@@ -812,7 +809,6 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 		return 0, fmt.Errorf("channel exit tunnel tls: %w", err)
 	}
 	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, r.cfg.ConnectTimeout)
-	proof, observation := r.cfg.observeHandshake(handshakeCtx, tlsConfig, false)
 	tlsConn := tls.Client(conn, tlsConfig)
 	err = tlsConn.HandshakeContext(handshakeCtx)
 	cancelHandshake()
@@ -823,10 +819,9 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 	_ = tlsConn.SetDeadline(time.Time{})
 	establishedAt := time.Now()
 	state := tlsConn.ConnectionState()
-	proof.complete(ctx, r.cfg, observation, r.spec, state)
-	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout, proof.proof != nil)
-	muxConn.handshake = proof
-	muxConn.identity, muxConn.strict = currentChannelIdentity(state), proof.strict
+	strict := isStrictChannelMux(tlsConfig, state)
+	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout, strict)
+	muxConn.identity, muxConn.strict = currentChannelIdentity(state), strict
 	defer muxConn.Close()
 	r.mu.Lock()
 	r.active, r.online, r.last = muxConn, true, ""

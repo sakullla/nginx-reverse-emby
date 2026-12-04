@@ -77,6 +77,7 @@ type Endpoint struct {
 	Network, Address, Cookie string
 	TLSConfig                *tls.Config
 	transportMode            pkicrypto.TransportMode
+	transportPolicy          *rpcTransportPolicy
 }
 
 type RPCClient interface {
@@ -106,6 +107,7 @@ func (h *Host) PlanAction(ctx context.Context, instanceID, generation string, re
 	}
 	instance.mu.RLock()
 	client, ok := instance.client.(ActionRPCClient)
+	ok = ok && h.attemptTransportAllowed(instance)
 	instance.mu.RUnlock()
 	if !ok {
 		return pluginsdk.RPCActionPlanResponse{}, errors.New("control-plane plugin runtime does not implement action planning")
@@ -250,6 +252,8 @@ type Instance struct {
 	attemptID                  string
 	transport                  pkicrypto.TransportMode
 	tlsProof                   *rpcTLSProof
+	rpcHandshake               pluginsdk.RPCHandshakeRequest
+	probeOnly                  bool
 	control                    *runtimeControl
 	securityCleanup            func() error
 	hostResourceCleanup        func() error
@@ -383,8 +387,23 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 	if err := authorize(candidate); err != nil {
 		return nil, err
 	}
-	executable, err := installArtifact(h.runtimeRoot, candidate.InstanceID+"-"+candidate.Identity.Generation, candidate.Artifact)
+	artifactRoot, artifactInstance := h.runtimeRoot, candidate.InstanceID+"-"+candidate.Identity.Generation
+	var probeRoot string
+	if probeOnly {
+		var err error
+		probeRoot, err = os.MkdirTemp(artifactRoot, ".probe-")
+		if err != nil {
+			return nil, err
+		}
+		artifactInstance = filepath.Base(probeRoot)
+		candidate.Config, candidate.Environment, candidate.LogSecrets = nil, nil, nil
+		candidate.ResolveConfig, candidate.ResolveConfigAndSecrets = nil, nil
+	}
+	executable, err := installArtifact(artifactRoot, artifactInstance, candidate.Artifact)
 	if err != nil {
+		if probeOnly {
+			err = errors.Join(err, os.RemoveAll(probeRoot))
+		}
 		return nil, err
 	}
 	provision := h.provision
@@ -394,9 +413,27 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 		}
 	}
 	security, provisionErr := provision(filepath.Dir(executable), candidate.Endpoint)
+	if probeOnly {
+		cleanup := security.cleanup
+		security.cleanup = func() error {
+			if cleanup != nil {
+				if err := cleanup(); err != nil {
+					return err
+				}
+			}
+			return os.RemoveAll(probeRoot)
+		}
+	}
+	ownedSecurity := false
+	defer func() {
+		if !ownedSecurity && security.cleanup != nil {
+			resultErr = errors.Join(resultErr, security.cleanup())
+		}
+	}()
 	if candidate.GracePeriod <= 0 {
 		candidate.GracePeriod = 5 * time.Second
 	}
+	security.endpoint.transportPolicy = &rpcTransportPolicy{mode: h.effectiveTransportMode}
 	candidate.Endpoint = security.endpoint
 	candidate.uiEndpoint = security.uiEndpoint
 	candidate.hostEndpoint = security.hostEndpoint
@@ -415,7 +452,8 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 	}
 	candidate.attemptEnvironment = append(candidate.attemptEnvironment, runtimeIdentityEnvironment...)
 	if security.cleanup != nil {
-		instance = &Instance{ID: candidate.InstanceID, Generation: candidate.Identity.Generation, Executable: executable, State: "starting", grace: candidate.GracePeriod, candidate: candidate, attemptID: rand.Text(), transport: security.endpoint.transportMode, securityCleanup: security.cleanup, processCancel: cancelAttempt, setupDone: make(chan struct{})}
+		instance = &Instance{ID: candidate.InstanceID, Generation: candidate.Identity.Generation, Executable: executable, State: "starting", grace: candidate.GracePeriod, candidate: candidate, attemptID: rand.Text(), transport: security.endpoint.transportMode, probeOnly: probeOnly, securityCleanup: security.cleanup, processCancel: cancelAttempt, setupDone: make(chan struct{})}
+		ownedSecurity = true
 		h.mu.Lock()
 		h.prepared[instance] = struct{}{}
 		closed := h.closed || h.revokedGenerations[identity]
@@ -460,14 +498,21 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 	}
 	defer clear(config)
 	defer clear(logSecrets)
-	logWriter := newRedactor(&candidateLogTarget{host: h, candidate: candidate}, logSecrets)
+	var output io.Writer = &candidateLogTarget{host: h, candidate: candidate}
+	if probeOnly {
+		output = io.Discard
+	}
+	logWriter := newRedactor(output, logSecrets)
 	candidate.logRedactor = logWriter
 	instance.mu.Lock()
 	instance.candidate = candidate
 	instance.mu.Unlock()
-	h.mu.RLock()
-	hostResources := h.hostResources
-	h.mu.RUnlock()
+	var hostResources HostResourceDispatcher
+	if !probeOnly {
+		h.mu.RLock()
+		hostResources = h.hostResources
+		h.mu.RUnlock()
+	}
 	hostResourceCleanup, err := startHostResourceServer(attemptCtx, candidate, hostResources)
 	if err != nil {
 		_ = logWriter.Close()
@@ -521,6 +566,9 @@ func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidat
 		}
 		if instance.tlsProof == nil {
 			return nil, errors.New("control-plane plugin RPC did not complete a strict TLS handshake")
+		}
+		if !probeOnly {
+			instance.rpcHandshake = handshake
 		}
 	}
 	if probeOnly {
@@ -601,7 +649,7 @@ func (h *Host) PreparePublication(instances []*Instance) (*PreparedPublication, 
 	}
 	seen := make(map[string]struct{}, len(instances))
 	for _, instance := range instances {
-		if instance == nil || instance.ID == "" || instance.Generation == "" {
+		if instance == nil || instance.ID == "" || instance.Generation == "" || instance.probeOnly {
 			return nil, errors.New("prepared control-plane plugin instance is required")
 		}
 		if _, duplicate := seen[instance.ID]; duplicate {
@@ -792,6 +840,7 @@ func (h *Host) InvokeAction(ctx context.Context, instanceID, generation string, 
 	}
 	instance.mu.RLock()
 	client, ok := instance.client.(ActionRPCClient)
+	ok = ok && h.attemptTransportAllowed(instance)
 	instance.mu.RUnlock()
 	if !ok {
 		return errors.New("control-plane plugin runtime does not implement action dispatch")
@@ -839,6 +888,7 @@ func (h *Host) QueryAction(ctx context.Context, instanceID, generation string, r
 	}
 	instance.mu.RLock()
 	client, ok := instance.client.(ActionRPCClient)
+	ok = ok && h.attemptTransportAllowed(instance)
 	instance.mu.RUnlock()
 	if !ok {
 		return pluginsdk.RPCActionResponse{}, errors.New("control-plane plugin runtime does not implement action query")
@@ -1140,9 +1190,12 @@ func (i *Instance) stop(ctx context.Context) error {
 		i.mu.Unlock()
 		return nil
 	}
-	rpcStopEligible := i.rpcStopEligible
+	rpcStopEligible := i.rpcStopEligible && i.candidate.Endpoint.checkTransportPolicy() == nil
 	i.State = "stopping"
 	i.mu.Unlock()
+	if !rpcStopEligible && i.candidate.Endpoint.checkTransportPolicy() != nil {
+		i.closeTransport()
+	}
 	i.closePluginUIIdleConnections()
 	if rpcStopEligible {
 		i.rpcStopOnce.Do(func() { i.rpcStopErr = i.stopRPC(ctx) })

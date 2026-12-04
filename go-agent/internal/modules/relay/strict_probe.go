@@ -57,10 +57,6 @@ type StrictHandshake struct {
 	chain    [][]byte
 }
 
-func (o *StrictHandshake) TransportMode() pkicrypto.TransportMode {
-	return o.security.TransportMode
-}
-
 func ObserveStrictHandshake(ctx context.Context, provider TunnelCredentialProvider, config *tls.Config, server bool) (*StrictHandshake, error) {
 	security, err := provider.LoadTunnelSecurity(ctx)
 	if err != nil {
@@ -321,7 +317,14 @@ type relayProbeReadiness struct {
 
 func (s *Server) probeReadiness(listener Listener, request relayOpenFrame) *relayProbeReadiness {
 	requested, _ := request.Metadata[strictProbeMetadata].(bool)
-	if !requested || s.draining.Load() || s.sessions == nil || s.sessions.generation == "" {
+	if !requested {
+		return nil
+	}
+	return s.currentRelayReadiness(listener)
+}
+
+func (s *Server) currentRelayReadiness(listener Listener) *relayProbeReadiness {
+	if s.draining.Load() || s.sessions == nil || s.sessions.generation == "" {
 		return nil
 	}
 	return &relayProbeReadiness{Generation: s.sessions.generation, ListenerRevision: listener.Revision}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +33,6 @@ type StrictSessionReadiness struct {
 
 type channelHandshake struct {
 	generation string
-	strict     bool
 	proof      *relay.StrictTransportProof
 	blocker    string
 }
@@ -107,12 +107,8 @@ func (m *Manager) StrictReadiness(ctx context.Context, generation string) ([]Str
 }
 
 func currentChannelProof(ctx context.Context, session *session, active *mux, generation string, security relay.TunnelSecurityState, local relay.TunnelCredentialMetadata) (*relay.StrictTransportProof, string) {
-	if security.TransportMode == pkicrypto.TransportStrict && active.strict && active.peerConfirmed.Load() {
-		if proof := active.handshake.proof; proof != nil && proof.Current(security, local, proof.Generation, time.Now()) {
-			result := *proof
-			result.Generation = generation
-			return &result, ""
-		}
+	if security.TransportMode == pkicrypto.TransportStrict && (!active.strict || !active.peerConfirmed.Load()) {
+		return nil, "waiting for the active Channel mux to enforce strict TLS"
 	}
 	var probe channelProbe
 	switch runtime := session.runtime.(type) {
@@ -127,11 +123,8 @@ func currentChannelProof(ctx context.Context, session *session, active *mux, gen
 		if probe.active != active || probe.handshake.generation != generation ||
 			(probe.handshake.proof == nil && !time.Now().Before(probe.retryAt)) ||
 			(probe.handshake.proof != nil && !probe.handshake.proof.Current(security, local, generation, time.Now())) {
-			probe = runtime.probeStrict(ctx, active, generation, security.TransportMode == pkicrypto.TransportStrict)
+			probe = runtime.probeStrict(ctx, active, generation)
 		}
-	}
-	if security.TransportMode == pkicrypto.TransportStrict && (!active.strict || !active.peerConfirmed.Load()) {
-		return nil, "waiting for the active Channel mux to enforce strict TLS"
 	}
 	if proof := probe.handshake.proof; probe.active == active && proof != nil && proof.Current(security, local, generation, time.Now()) {
 		result := *proof
@@ -159,27 +152,16 @@ func (spec SessionSpec) peerAgentID() string {
 	return spec.EntryAgentID
 }
 
-func (cfg Config) observeHandshake(ctx context.Context, config *tls.Config, server bool) (channelHandshake, *relay.StrictHandshake) {
-	if cfg.probeGeneration == nil {
-		return channelHandshake{}, nil
+func isStrictChannelMux(config *tls.Config, state tls.ConnectionState) bool {
+	if len(config.CurvePreferences) == 0 || pkicrypto.ValidateStrictNegotiation(state) != nil {
+		return false
 	}
-	generation := cfg.probeGeneration()
-	if generation == "" {
-		mode, ok := cfg.Credentials.(interface {
-			TunnelTransportMode() pkicrypto.TransportMode
-		})
-		if !ok || mode.TunnelTransportMode() != pkicrypto.TransportStrict {
-			return channelHandshake{}, nil
+	for _, group := range config.CurvePreferences {
+		if !pkicrypto.IsHybridGroup(group) {
+			return false
 		}
 	}
-	handshake := channelHandshake{generation: generation}
-	observation, err := relay.ObserveStrictHandshake(ctx, cfg.Credentials, config, server)
-	if err != nil {
-		handshake.blocker = err.Error()
-	} else {
-		handshake.strict = observation.TransportMode() == pkicrypto.TransportStrict
-	}
-	return handshake, observation
+	return true
 }
 
 func (h *channelHandshake) complete(ctx context.Context, config Config, observation *relay.StrictHandshake, spec SessionSpec, state tls.ConnectionState) {
@@ -218,14 +200,14 @@ func (r *entryRuntime) acceptStrictProbe(ctx context.Context, conn *tls.Conn, ob
 	_, _ = conn.Write(message[:])
 }
 
-func (r *exitRuntime) probeStrict(ctx context.Context, active *mux, generation string, strict bool) channelProbe {
+func (r *exitRuntime) probeStrict(ctx context.Context, active *mux, generation string) channelProbe {
 	probe := channelProbe{active: active, handshake: channelHandshake{generation: generation}, retryAt: time.Now().Add(strictProbeRetry)}
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.ConnectTimeout)
 	defer cancel()
 	proof, err := r.dialStrictProbe(ctx, generation)
 	if err != nil {
 		probe.handshake.blocker = err.Error()
-	} else if !strict || active.strict {
+	} else {
 		probe.handshake.proof = &proof
 	}
 	r.mu.Lock()
@@ -247,7 +229,12 @@ func (r *exitRuntime) dialStrictProbe(ctx context.Context, generation string) (r
 	if err != nil {
 		return relay.StrictTransportProof{}, err
 	}
-	raw, err := r.dial(ctx)
+	var raw net.Conn
+	if len(r.spec.RelayChain) == 0 {
+		raw, err = r.dial(ctx)
+	} else {
+		raw, err = relay.DialStrictPath(ctx, r.spec.DialAddress, r.spec.RelayChain, tunnelOnlyMaterialProvider{tunnel: r.cfg.Credentials})
+	}
 	if err != nil {
 		return relay.StrictTransportProof{}, err
 	}

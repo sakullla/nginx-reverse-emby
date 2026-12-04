@@ -56,7 +56,7 @@ func (h *Host) PlanAction(ctx context.Context, id, generation string, request pl
 	instance.mu.RLock()
 	attempt := instance.attempt
 	var client ActionClient
-	if attempt != nil {
+	if attempt != nil && h.attemptTransportAllowed(instance.candidate.Dial.Network, attempt) {
 		client, _ = attempt.client.(ActionClient)
 	}
 	instance.mu.RUnlock()
@@ -131,6 +131,8 @@ type hostAttempt struct {
 	processID     string
 	transport     pkicrypto.TransportMode
 	proof         *rpcTLSProof
+	dialConfig    DialConfig
+	handshake     pluginsdk.RPCHandshakeRequest
 	handleReady   chan struct{}
 	stopMu        sync.Mutex
 	handle        *pluginprocess.Handle
@@ -716,10 +718,9 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 	if err := h.checkGenerationRevoked(candidate); err != nil {
 		return nil, err
 	}
-	redeemer := h.secretRedeemer()
 	var security attemptSecurity
 	var err error
-	dockerProxy := dockerproxy.Eligible(candidate.Grants)
+	dockerProxy := !probeOnly && dockerproxy.Eligible(candidate.Grants)
 	if h.provision != nil {
 		security, err = h.provision(filepath.Dir(candidate.Process.Executable), candidate.Dial)
 	} else {
@@ -742,6 +743,9 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 	if attempt == nil {
 		return nil, errors.New("RPC plugin attempt security has no cleanup owner")
 	}
+	security.dial.transportPolicy = &rpcTransportPolicy{mode: h.effectiveTransportMode}
+	candidate.Dial = security.dial
+	attempt.dialConfig = candidate.Dial
 	if dockerProxy {
 		workspaceRoot := filepath.Join(h.dockerProxyRoot, candidate.InstanceID)
 		environment, closeProxy, proxyErr := dockerproxy.Start(dockerproxy.Config{
@@ -761,11 +765,13 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 		baseCleanup := attempt.cleanup
 		attempt.cleanup = func() error { return errors.Join(closeProxy(), baseCleanup()) }
 	}
-	hostEnvironment, hostErr := h.startHostRuntime(candidate, security, attempt)
-	if hostErr != nil {
-		return attempt, hostErr
+	if !probeOnly {
+		hostEnvironment, hostErr := h.startHostRuntime(candidate, security, attempt)
+		if hostErr != nil {
+			return attempt, hostErr
+		}
+		security.environment = append(security.environment, hostEnvironment...)
 	}
-	security.environment = append(security.environment, hostEnvironment...)
 	if candidateUsesExecutionScope(candidate) {
 		security.environment = append(security.environment, pluginsdk.EnvPluginExecutionScope+"="+pluginsdk.HostScopeAgent)
 	}
@@ -774,7 +780,6 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 		return attempt, err
 	}
 	security.environment = append(security.environment, runtimeIdentityEnvironment...)
-	candidate.Dial = security.dial
 	candidate.Process.Security.EndpointDirectory = security.endpointDirectory
 	candidate.Process.Security.CredentialDirectory = security.credentialDirectory
 	candidate.Process.Security.GuestEndpoint = security.guestEndpoint
@@ -785,14 +790,16 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 	candidate.Process.Security.SandboxUID = security.sandboxUID
 	candidate.Process.GeneratedEnvironment = replaceGeneratedEnvironment(candidate.Process.GeneratedEnvironment, security.environment)
 	candidate.Process.SensitiveValues = append(candidate.Process.SensitiveValues, candidate.Dial.Cookie)
-	candidate.Process.RuntimeLogIdentity = pluginprocess.RuntimeLogIdentity{
-		Revision:             candidate.Revision,
-		ProviderGenerationID: candidate.ProviderGenerationID,
-		InstanceID:           candidate.InstanceID,
-		PluginID:             candidate.PluginID,
-		AgentID:              candidate.AgentID,
-		PackageDigest:        candidate.PackageDigest,
-		ArtifactDigest:       candidate.Artifact.SHA256,
+	if !probeOnly {
+		candidate.Process.RuntimeLogIdentity = pluginprocess.RuntimeLogIdentity{
+			Revision:             candidate.Revision,
+			ProviderGenerationID: candidate.ProviderGenerationID,
+			InstanceID:           candidate.InstanceID,
+			PluginID:             candidate.PluginID,
+			AgentID:              candidate.AgentID,
+			PackageDigest:        candidate.PackageDigest,
+			ArtifactDigest:       candidate.Artifact.SHA256,
+		}
 	}
 	handle, err := h.supervisor.StartOnce(ctx, candidate.Process)
 	if err != nil {
@@ -841,10 +848,14 @@ func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidat
 		if attempt.proof == nil {
 			return attempt, errors.New("Agent RPC did not complete a strict TLS handshake")
 		}
+		if !probeOnly {
+			attempt.handshake = handshake
+		}
 	}
 	if probeOnly {
 		return attempt, processAttemptError(handle)
 	}
+	redeemer := h.secretRedeemer()
 	lifecycle, clearLifecycle, err := transientLifecycleRequest(ctx, redeemer, candidate, handle)
 	if err != nil {
 		return attempt, err
@@ -1191,7 +1202,7 @@ func (h *Host) InvokeAction(ctx context.Context, id, generation string, request 
 	instance.mu.RLock()
 	attempt := instance.attempt
 	var client ActionClient
-	if attempt != nil {
+	if attempt != nil && h.attemptTransportAllowed(instance.candidate.Dial.Network, attempt) {
 		client, _ = attempt.client.(ActionClient)
 	}
 	instance.mu.RUnlock()
@@ -1242,7 +1253,7 @@ func (h *Host) QueryAction(ctx context.Context, id, generation string, request p
 	instance.mu.RLock()
 	attempt := instance.attempt
 	var client ActionClient
-	if attempt != nil {
+	if attempt != nil && h.attemptTransportAllowed(instance.candidate.Dial.Network, attempt) {
 		client, _ = attempt.client.(ActionClient)
 	}
 	instance.mu.RUnlock()
@@ -1652,7 +1663,7 @@ func (i *HostedInstance) stopAttempt(ctx context.Context, attempt *hostAttempt, 
 	}
 	attempt.stopMu.Lock()
 	defer attempt.stopMu.Unlock()
-	if intentional {
+	if intentional && attempt.dialConfig.checkTransportPolicy() == nil {
 		attempt.rpcStopOnce.Do(func() { attempt.rpcStopErr = i.stopRPC(ctx, attempt) })
 	}
 	processID := attempt.processID
