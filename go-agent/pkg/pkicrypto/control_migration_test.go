@@ -186,3 +186,134 @@ func TestAgentMigrationConcurrentAdoptionAndCorruptState(t *testing.T) {
 		t.Fatal("an offer replaced the corrupt persisted decision")
 	}
 }
+
+func TestAgentMigrationResumesLatestAdoptedOperation(t *testing.T) {
+	root := t.TempDir()
+	const address = "http://panel.example.local:8080/prefix"
+	first := testControlMigrationNotice(time.Now(), ControlMigrationOffer)
+	persist := func(t *testing.T, notice ControlMigrationNotice) error {
+		t.Helper()
+		return PersistAgentControlMigration(root, address, verifyTestControlMigration(t, MLDSA65, notice))
+	}
+	commit := func(t *testing.T, policy *TransportPolicy, notice ControlMigrationNotice) error {
+		t.Helper()
+		notice.Phase = ControlMigrationStrict
+		return policy.ApplyAgentStrict(verifyTestControlMigration(t, MLDSA65, notice))
+	}
+	newPolicy := func() *TransportPolicy {
+		t.Helper()
+		policy, err := NewTransportPolicy(root, TransportCompat, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return policy
+	}
+	if err := persist(t, first); err != nil {
+		t.Fatal(err)
+	}
+	next := first
+	next.Epoch++
+	next.OperationID = "next-operation"
+	policy := newPolicy()
+	if err := commit(t, policy, next); err == nil || policy.Mode() != TransportCompat {
+		t.Fatal("strict notice for an unadopted epoch was accepted")
+	}
+	if err := persist(t, next); err != nil {
+		t.Fatal(err)
+	}
+	rotated := next
+	rotated.SecurityRevision++
+	rotated.SignerGeneration++
+	if err := persist(t, rotated); err != nil {
+		t.Fatal(err)
+	}
+	policy = newPolicy()
+	state, found, err := LoadAgentControlMigration(root)
+	if err != nil || !found || !state.MatchesEndpoint(rotated.AgentID, address) ||
+		state.Epoch != rotated.Epoch || state.OperationID != rotated.OperationID ||
+		state.SecurityRevision != rotated.SecurityRevision || state.SignerGeneration != rotated.SignerGeneration {
+		t.Fatalf("restart lost the updated adoption: %+v, found %t, %v", state, found, err)
+	}
+	conflict := rotated
+	conflict.OperationID = "conflicting-operation"
+	staleRevision := rotated
+	staleRevision.SecurityRevision--
+	staleSigner := rotated
+	staleSigner.SignerGeneration--
+	for name, rejected := range map[string]ControlMigrationNotice{
+		"previous epoch": first, "different operation": conflict,
+		"stale revision": staleRevision, "stale signer": staleSigner,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := persist(t, rejected); err == nil {
+				t.Fatal("offer was accepted")
+			}
+			if err := commit(t, policy, rejected); err == nil || policy.Mode() != TransportCompat {
+				t.Fatal("strict notice was accepted")
+			}
+		})
+	}
+	if err := commit(t, policy, rotated); err != nil || newPolicy().Mode() != TransportStrict {
+		t.Fatalf("strict notice for the current operation was not persisted: %v", err)
+	}
+}
+
+func TestAgentMigrationConcurrentOffersAndStrictActivation(t *testing.T) {
+	now := time.Now()
+	oldNotice := testControlMigrationNotice(now, ControlMigrationOffer)
+	oldOffer := verifyTestControlMigration(t, P256, oldNotice)
+	primaryNotice := oldNotice
+	primaryNotice.Epoch++
+	primaryNotice.OperationID = "primary"
+	primaryOffer := verifyTestControlMigration(t, MLDSA65, primaryNotice)
+	competingNotice := primaryNotice
+	competingNotice.OperationID = "competing"
+	competingOffer := verifyTestControlMigration(t, MLDSA65, competingNotice)
+	primaryNotice.Phase = ControlMigrationStrict
+	primaryCommit := verifyTestControlMigration(t, MLDSA65, primaryNotice)
+	const address = "http://panel.example.local:8080/prefix"
+
+	for range 10 {
+		root := t.TempDir()
+		if err := PersistAgentControlMigration(root, address, oldOffer); err != nil {
+			t.Fatal(err)
+		}
+		policy, err := NewTransportPolicy(root, TransportCompat, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var primaryErr, competingErr, strictErr error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			primaryErr = PersistAgentControlMigration(root, address, primaryOffer)
+		})
+		wg.Go(func() {
+			<-start
+			competingErr = PersistAgentControlMigration(root, address, competingOffer)
+		})
+		wg.Go(func() {
+			<-start
+			strictErr = policy.ApplyAgentStrict(primaryCommit)
+		})
+		close(start)
+		wg.Wait()
+		if (primaryErr == nil) == (competingErr == nil) {
+			t.Fatalf("expected exactly one operation adopted in the new epoch: %v and %v", primaryErr, competingErr)
+		}
+		floor, err := ReadTransportFloor(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if primaryErr != nil && strictErr == nil || (strictErr == nil) != (floor == TransportStrict) {
+			t.Fatalf("strict activation did not respect the persisted operation: primary %v, strict %v, floor %s", primaryErr, strictErr, floor)
+		}
+		state, found, err := LoadAgentControlMigration(root)
+		if err != nil || !found || state.Epoch != primaryNotice.Epoch ||
+			(primaryErr == nil && state.OperationID != primaryNotice.OperationID) ||
+			(competingErr == nil && state.OperationID != competingNotice.OperationID) {
+			t.Fatalf("persisted operation disagrees with the accepted offer: %+v, found %t, %v", state, found, err)
+		}
+	}
+}

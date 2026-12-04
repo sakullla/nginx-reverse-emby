@@ -1,8 +1,21 @@
 package pkicrypto
 
-import "golang.org/x/sys/windows"
+import (
+	"os"
 
-func commitTransportFile(source, target string) error {
+	"golang.org/x/sys/windows"
+)
+
+func lockTransportFile(file *os.File) (func(), error) {
+	handle := windows.Handle(file.Fd())
+	var offset windows.Overlapped
+	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset); err != nil {
+		return nil, err
+	}
+	return func() { _ = windows.UnlockFileEx(handle, 0, 1, 0, &offset) }, nil
+}
+
+func commitTransportFile(source, target string, replace bool) error {
 	from, err := windows.UTF16PtrFromString(source)
 	if err != nil {
 		return err
@@ -11,9 +24,11 @@ func commitTransportFile(source, target string) error {
 	if err != nil {
 		return err
 	}
-	// Without MOVEFILE_REPLACE_EXISTING this keeps the same create-only
-	// semantics as the Unix link. WRITE_THROUGH makes publication durable.
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
+	flags := uint32(windows.MOVEFILE_WRITE_THROUGH)
+	if replace {
+		flags |= windows.MOVEFILE_REPLACE_EXISTING
+	}
+	return windows.MoveFileEx(from, to, flags)
 }
 
 // The write-through commit supplies the directory durability on Windows.

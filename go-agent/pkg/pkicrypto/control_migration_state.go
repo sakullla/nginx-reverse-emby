@@ -15,6 +15,7 @@ import (
 
 const (
 	agentControlMigrationFile = ".agent-control-migration.json"
+	agentControlMigrationLock = ".agent-control-migration.lock"
 	maxAgentMigrationBytes    = 16 << 10
 )
 
@@ -33,6 +34,22 @@ type AgentControlMigrationState struct {
 }
 
 func LoadAgentControlMigration(dataRoot string) (AgentControlMigrationState, bool, error) {
+	// Reading an uninitialized root does not create local state. Once a
+	// selection exists, hold the lock while opening and reading the record.
+	if _, err := os.Lstat(filepath.Join(dataRoot, agentControlMigrationFile)); errors.Is(err, fs.ErrNotExist) {
+		return AgentControlMigrationState{}, false, nil
+	} else if err != nil {
+		return AgentControlMigrationState{}, false, fmt.Errorf("read Agent control migration state: %w", err)
+	}
+	release, err := lockAgentControlMigration(dataRoot)
+	if err != nil {
+		return AgentControlMigrationState{}, false, err
+	}
+	defer release()
+	return readAgentControlMigration(dataRoot)
+}
+
+func readAgentControlMigration(dataRoot string) (AgentControlMigrationState, bool, error) {
 	var state AgentControlMigrationState
 	path := filepath.Join(dataRoot, agentControlMigrationFile)
 	info, err := os.Lstat(path)
@@ -84,8 +101,8 @@ func (s AgentControlMigrationState) MatchesEndpoint(agentID, baseURL string) boo
 }
 
 // PersistAgentControlMigration selects a tunnel after the caller authenticates
-// its inner TLS connection. A repeated offer can confirm the same selection;
-// a competing offer cannot replace a live or previously selected endpoint.
+// its inner TLS connection. Further offers can advance the operation for the
+// selected endpoint. Within an epoch only the adopted operation can advance.
 func PersistAgentControlMigration(dataRoot, baseURL string, verified VerifiedControlMigration) error {
 	notice := verified.Notice()
 	if notice.Phase != ControlMigrationOffer || !time.Now().Before(notice.ExpiresAt) {
@@ -98,29 +115,59 @@ func PersistAgentControlMigration(dataRoot, baseURL string, verified VerifiedCon
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(dataRoot, 0700); err != nil {
+		return err
+	}
+	release, err := lockAgentControlMigration(dataRoot)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if !time.Now().Before(notice.ExpiresAt) {
+		return errors.New("control migration offer expired before adoption")
+	}
 	state := AgentControlMigrationState{
 		Version: notice.Version, BaseURL: normalized, DomainID: notice.DomainID, Epoch: notice.Epoch,
 		SecurityRevision: notice.SecurityRevision, SignerGeneration: notice.SignerGeneration,
 		AgentID: notice.AgentID, OperationID: notice.OperationID, Carrier: notice.Carrier,
 	}
+	current, found, err := readAgentControlMigration(dataRoot)
+	if err != nil {
+		return err
+	}
+	if found {
+		if current.AgentID != state.AgentID || current.BaseURL != state.BaseURL || current.DomainID != state.DomainID ||
+			current.Carrier != state.Carrier || state.Epoch < current.Epoch ||
+			(state.Epoch == current.Epoch && (state.OperationID != current.OperationID ||
+				state.SecurityRevision < current.SecurityRevision || state.SignerGeneration < current.SignerGeneration)) {
+			return errors.New("Agent control migration conflicts with the persisted tunnel")
+		}
+		if current == state {
+			return syncTransportDirectory(dataRoot)
+		}
+	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	if err := publishTransportFile(dataRoot, agentControlMigrationFile, data); !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	current, found, err := LoadAgentControlMigration(dataRoot)
+	return publishTransportFile(dataRoot, agentControlMigrationFile, data, found)
+}
+
+func lockAgentControlMigration(dataRoot string) (func(), error) {
+	// The lock stays at a stable path while the state file is replaced. The
+	// operating system releases the lock if a process exits during an update.
+	file, err := os.OpenFile(filepath.Join(dataRoot, agentControlMigrationLock), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("open Agent control migration lock: %w", err)
 	}
-	if !found || !current.MatchesEndpoint(state.AgentID, state.BaseURL) || current.DomainID != state.DomainID ||
-		current.Carrier != state.Carrier || state.Epoch < current.Epoch ||
-		(state.Epoch == current.Epoch && (state.OperationID != current.OperationID ||
-			state.SecurityRevision < current.SecurityRevision || state.SignerGeneration < current.SignerGeneration)) {
-		return errors.New("Agent control migration conflicts with the persisted tunnel")
+	unlock, err := lockTransportFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("lock Agent control migration: %w", errors.Join(err, file.Close()))
 	}
-	return syncTransportDirectory(dataRoot)
+	return func() {
+		unlock()
+		_ = file.Close()
+	}, nil
 }
 
 func normalizeAgentControlBaseURL(address string) (string, error) {

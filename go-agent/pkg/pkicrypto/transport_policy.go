@@ -45,7 +45,7 @@ func EnforceTransportFloor(dataRoot string, mode TransportMode) error {
 	if mode != TransportStrict {
 		return nil
 	}
-	if err := publishTransportFile(dataRoot, strictControlTransportFile, nil); errors.Is(err, fs.ErrExist) {
+	if err := publishTransportFile(dataRoot, strictControlTransportFile, nil, false); errors.Is(err, fs.ErrExist) {
 		return EnforceTransportFloor(dataRoot, mode)
 	} else if err != nil {
 		return fmt.Errorf("persist strict control transport policy: %w", err)
@@ -120,20 +120,27 @@ func (p *TransportPolicy) ApplyAgentStrict(verified VerifiedControlMigration) er
 	if notice.Phase != ControlMigrationStrict || !time.Now().Before(notice.ExpiresAt) {
 		return errors.New("a current verified strict control migration notice is required")
 	}
-	state, found, err := LoadAgentControlMigration(p.dataRoot)
+	release, err := lockAgentControlMigration(p.dataRoot)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if !time.Now().Before(notice.ExpiresAt) {
+		return errors.New("strict control migration notice expired before activation")
+	}
+	state, found, err := readAgentControlMigration(p.dataRoot)
 	if err != nil {
 		return err
 	}
 	if !found || state.AgentID != notice.AgentID || state.DomainID != notice.DomainID ||
-		state.Carrier != notice.Carrier || notice.Epoch < state.Epoch ||
-		(notice.Epoch == state.Epoch && (notice.OperationID != state.OperationID ||
-			notice.SecurityRevision < state.SecurityRevision || notice.SignerGeneration < state.SignerGeneration)) {
+		state.Carrier != notice.Carrier || notice.Epoch != state.Epoch || notice.OperationID != state.OperationID ||
+		notice.SecurityRevision < state.SecurityRevision || notice.SignerGeneration < state.SignerGeneration {
 		return errors.New("strict control migration does not match the adopted Agent tunnel")
 	}
 	return p.PromoteStrict()
 }
 
-func publishTransportFile(dataRoot, name string, data []byte) error {
+func publishTransportFile(dataRoot, name string, data []byte, replace bool) error {
 	if err := os.MkdirAll(dataRoot, 0700); err != nil {
 		return err
 	}
@@ -148,7 +155,7 @@ func publishTransportFile(dataRoot, name string, data []byte) error {
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	if err := commitTransportFile(file.Name(), filepath.Join(dataRoot, name)); err != nil {
+	if err := commitTransportFile(file.Name(), filepath.Join(dataRoot, name), replace); err != nil {
 		return err
 	}
 	return syncTransportDirectory(dataRoot)
