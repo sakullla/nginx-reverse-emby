@@ -70,7 +70,7 @@ PostgreSQL/MySQL 调用受保护导出/导入会返回不支持，不能使用�
 
 ## 从旧版 Agent 迁移
 
-在控制面使用兼容模式时，将旧版轻量 Agent 升级到当前 Go Agent。全部远程节点完成升级后，再按 [远程 Agent 后量子切换](./internal-pki.md#远程-agent-后量子切换) 迁移至专用 TLS 入口。
+在兼容模式下，将旧版轻量 Agent 升级到当前 Go Agent。随后可在 **证书中心 → 内部 PKI** 启用后量子自动迁移。Agent 沿用原面板地址。 [远程 Agent 后量子切换](./internal-pki.md#远程-agent-后量子切换)
 
 **1. 导出旧控制面备份** — 登录旧面板，全选资源导出
 

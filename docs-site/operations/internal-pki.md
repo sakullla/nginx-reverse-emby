@@ -55,7 +55,7 @@ volumes:
 
 ## 远程 Agent 后量子切换
 
-升级控制面及已登记节点，在 **证书中心 → 内部 PKI** 点击 **启用自动迁移**。节点沿用原来的 `NRE_MASTER_URL`，包括 HTTP、HTTPS 和现有反代路径。外层代理转发普通 POST，内层双向 TLS 认证控制面和 Agent。控制面自动轮换 ML-DSA-65 CA、Agent 和 Relay 身份证书。
+升级控制面及已登记节点时保留原控制面数据卷和 Agent 数据目录。在 **证书中心 → 内部 PKI** 点击一次 **启用自动迁移**。节点沿用原来的 `NRE_MASTER_URL`，包括 HTTP、HTTPS 和现有反代路径。外层代理转发普通 POST，内层双向 TLS 认证控制面和 Agent。控制面自动轮换 ML-DSA-65 CA、Agent 和 Relay 身份证书。
 
 面板显示尚待升级、上线或通过握手验证的节点及链路。Relay TLS/TCP、QUIC、活动 Channel 和实际 TCP 插件 RPC 需要当前代际的实测握手。全部就绪后自动进入严格模式，关闭旧远程 Agent 协议。重启会从已确认的进度继续。保留控制面数据库和 Agent 数据目录中的严格标记、迁移记录及内部 PKI 状态。
 
