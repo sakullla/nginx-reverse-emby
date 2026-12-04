@@ -93,6 +93,44 @@ func TestAgentControlMigrationRequiresEachProjectedRPC(t *testing.T) {
 	}
 }
 
+func TestAgentControlMigrationWaitsForLegacyRelayActivationAndHandshake(t *testing.T) {
+	now := time.Now().UTC()
+	migration := &ControlMigration{}
+	pki := storage.PKICanonicalState{Settings: &storage.PKISettingsRow{UpgradeState: PKIUpgradeStateMigrationRequired}}
+	authority := storage.PKIAuthorityRow{}
+	state := storage.PKITransportMigrationState{}
+	listener := storage.RelayListener{ID: 12, AgentID: "relay-owner", Enabled: true, TLSMode: "pin_only", TransportMode: "tls_tcp"}
+	buildManifest := func() migrationManifest {
+		manifest := migrationManifest{edges: make(map[string]map[migrationRelayEdge]storage.RelayListener)}
+		manifest.addRelayEdges("source", [][]int{{listener.ID}}, map[int]storage.RelayListener{listener.ID: listener})
+		return manifest
+	}
+	check := func(manifest migrationManifest, strictRoot bool) []ControlMigrationBlocker {
+		return migration.agentBlockers(manifest, pki, authority, state, AgentControlMigrationReport{}, nil, now, strictRoot)
+	}
+
+	manifest := buildManifest()
+	if blockers := check(manifest, false); len(blockers) != 0 {
+		t.Fatalf("old Relay activation blocked initial CA rotation: %+v", blockers)
+	}
+	if blockers := check(manifest, true); len(blockers) != 2 ||
+		blockers[0].Code != "relay_pki_activation_pending" ||
+		blockers[1].Code != "relay_pki_activation_pending" || blockers[1].Resource != "12" {
+		t.Fatalf("old PKI activation or active legacy listener was skipped: %+v", blockers)
+	}
+
+	pki.Settings.UpgradeState = storage.PKIUpgradeStateTunnelMTLSOnly
+	if blockers := check(manifest, true); len(blockers) != 1 || blockers[0].Resource != "12" {
+		t.Fatalf("canonical PKI activation bypassed the legacy applied listener: %+v", blockers)
+	}
+
+	listener.TLSMode = "pki_mtls"
+	report := AgentControlMigrationReport{Relay: json.RawMessage("[]"), Channel: json.RawMessage("[]"), RPC: json.RawMessage("[]")}
+	if blockers := migrationLinkBlockers(buildManifest(), "source", report, migrationCertificates{}, authority, now, nil, nil); len(blockers) != 1 || blockers[0].Code != "relay_handshake_pending" {
+		t.Fatalf("switched listener bypassed current handshake verification: %+v", blockers)
+	}
+}
+
 type committedControlMigrationStore struct {
 	agentControlStore
 	state storage.PKITransportMigrationState

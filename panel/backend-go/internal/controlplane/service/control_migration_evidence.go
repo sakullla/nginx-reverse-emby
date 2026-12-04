@@ -236,6 +236,9 @@ func (manifest *migrationManifest) addRelayEdges(owner string, layers [][]int, t
 			}
 			next = append(next, listener.AgentID)
 			if listener.TLSMode != "pki_mtls" {
+				manifest.missing = append(manifest.missing, ControlMigrationBlocker{
+					AgentID: listener.AgentID, Kind: "relay", Resource: strconv.Itoa(id), Code: "relay_pki_activation_pending",
+				})
 				continue
 			}
 			for _, source := range sources {
@@ -367,6 +370,9 @@ func (m *ControlMigration) agentBlockers(manifest migrationManifest, pki storage
 		blockers = append(blockers, migrationLinkBlockers(manifest, id, report, certificates, active, now, channels, generations)...)
 	}
 	if strictRoot {
+		if pki.Settings.UpgradeState != storage.PKIUpgradeStateTunnelMTLSOnly {
+			blockers = append(blockers, ControlMigrationBlocker{Kind: "relay", Code: "relay_pki_activation_pending"})
+		}
 		blockers = append(blockers, manifest.missing...)
 		for sessionID, endpoints := range channels {
 			if len(endpoints) != 2 || endpoints[0].agent == endpoints[1].agent ||

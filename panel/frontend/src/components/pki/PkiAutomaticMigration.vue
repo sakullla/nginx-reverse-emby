@@ -80,6 +80,7 @@ const reasons = {
   relay_handshake_pending: '等待 Relay 握手通过',
   relay_listener_unavailable: '等待 Relay 监听器可用',
   relay_owner_unavailable: '等待 Relay 所属节点上线',
+  relay_pki_activation_pending: '等待 Relay 启用内部双向 TLS',
   relay_roster_pending: '等待 Relay 链路清单',
   channel_handshake_pending: '等待 Channel 握手通过',
   channel_peer_pending: '等待 Channel 对端就绪',
