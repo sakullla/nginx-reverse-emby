@@ -140,10 +140,29 @@
       :subtitle="formModalSubtitle"
       size="xl"
       :close-on-click-modal="false"
-      @update:model-value="closeForm"
+      :before-close="formGuard.guardBeforeClose"
+      @update:model-value="handleFormModalUpdate"
     >
-      <CertificateForm :initial-data="editingCert" :agent-id="formAgentId" @success="closeForm" @cancel="closeForm" />
+      <CertificateForm
+        :initial-data="editingCert"
+        :agent-id="formAgentId"
+        @dirty-change="formDirty = $event"
+        @success="closeForm"
+        @cancel="requestCloseForm"
+      />
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="formGuard.confirmOpen.value"
+      :title="formGuard.confirmTitle.value"
+      :message="formGuard.confirmMessage.value"
+      :confirm-text="formGuard.confirmText.value"
+      :cancel-text="formGuard.cancelText.value"
+      tone="danger"
+      data-test="certs-unsaved-confirm"
+      @confirm="formGuard.confirmLeave()"
+      @cancel="formGuard.cancelLeave()"
+    />
 
     <DeleteConfirmDialog
       :show='!!deletingCert'
@@ -163,7 +182,6 @@
       :candidates="candidateModalCandidates"
       @select="handleCandidateSelect"
     />
-  </div>
 
     <CreateAgentPicker
       :visible="showCreateAgentPicker"
@@ -171,6 +189,7 @@
       @select="confirmCreateAgent"
       @cancel="showCreateAgentPicker = false"
     />
+  </div>
 </template>
 
 <script setup>
@@ -183,7 +202,10 @@ import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { certExpiryInfo } from '../utils/certExpiry.js'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import CertCard from '../components/certs/CertCard.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
@@ -261,7 +283,8 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     status: { key: 'status', type: 'enum', values: ['active', 'pending', 'issuing', 'error'], baseline: '' },
     tags: { key: 'tags', type: 'list', baseline: [] },
-    referenced: { key: 'referenced', type: 'enum', values: ['true', 'false'], baseline: '' }
+    referenced: { key: 'referenced', type: 'enum', values: ['true', 'false'], baseline: '' },
+    expiring: { key: 'expiring', type: 'enum', values: ['true'], baseline: '' }
   }
 })
 
@@ -291,12 +314,15 @@ const referencedFilter = computed(() => {
   if (referencedValue.value === 'false') return false
   return undefined
 })
+const expiringValue = computed(() => urlFilters.expiring ?? '')
+const expiringOnly = computed(() => expiringValue.value === 'true')
 
 const filterValues = computed(() => ({
   enabled: enabledStatusValue.value,
   status: certStatusValue.value,
   tags: tagsValue.value,
-  referenced: referencedValue.value
+  referenced: referencedValue.value,
+  expiring: expiringValue.value
 }))
 
 function onFilterUpdate({ key, value }) {
@@ -354,6 +380,15 @@ const filterFields = computed(() => [
       { value: 'true', label: '被引用' },
       { value: 'false', label: '未引用' }
     ]
+  },
+  {
+    key: 'expiring',
+    label: '到期状态',
+    type: 'chip',
+    options: [
+      { value: '', label: '全部' },
+      { value: 'true', label: '即将过期（30天内）' }
+    ]
   }
 ])
 
@@ -364,10 +399,11 @@ const hasActiveFilters = computed(() => (
   || certStatusValue.value !== ''
   || tagsValue.value.length > 0
   || referencedValue.value !== ''
+  || expiringValue.value !== ''
 ))
 
 watch(
-  [agentFilter, listQ, enabledStatusValue, certStatusValue, tagsValue, referencedValue],
+  [agentFilter, listQ, enabledStatusValue, certStatusValue, tagsValue, referencedValue, expiringValue],
   () => { page.value = 1 }
 )
 
@@ -412,6 +448,7 @@ function startCreate() {
   })
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
+    formDirty.value = false
     showAddForm.value = true
     return
   }
@@ -429,6 +466,7 @@ function confirmCreateAgent(agent) {
     return
   }
   formAgentId.value = id
+  formDirty.value = false
   showCreateAgentPicker.value = false
   showAddForm.value = true
 }
@@ -442,17 +480,24 @@ const certificates = computed(() => certsPage.value?.items ?? [])
 const listTotal = computed(() => certsPage.value?.total ?? 0)
 const showAddForm = ref(false)
 const editingCert = ref(null)
+const formDirty = ref(false)
+const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingCert = ref(null)
 const deleteError = ref('')
 
 // Search pre-fill / clear is handled by useListFilterUrl's key-level watcher
 // on route.query.search (replaces the old per-page watch; same semantics).
 
+function isExpiringCert(cert) {
+  const info = certExpiryInfo(cert?.not_after)
+  return Boolean(info && (info.expired || info.daysLeft <= 30))
+}
+
 const filteredCerts = computed(() => {
   const raw = searchQuery.value.trim()
-  if (!raw) return certificates.value
-  if (parseIdQuery(raw)) {
-    return exactIdItems({
+  let items = certificates.value
+  if (raw && parseIdQuery(raw)) {
+    items = exactIdItems({
       search: raw,
       pageItems: certificates.value,
       resolvedMatch: exactCertMatch.value,
@@ -461,7 +506,10 @@ const filteredCerts = computed(() => {
       status: listStatus.value
     })
   }
-  return certificates.value
+  if (expiringOnly.value) {
+    items = items.filter(isExpiringCert)
+  }
+  return items
 })
 
 // R3: Cross-agent #id= resolution — if not found in current agent, search all agents
@@ -577,7 +625,7 @@ const activeFilterDescription = computed(() => {
 })
 
 function clearAllFilters() {
-  const keys = ['search', 'enabled', 'status', 'tags', 'referenced']
+  const keys = ['search', 'enabled', 'status', 'tags', 'referenced', 'expiring']
   keys.forEach((key, index) => {
     setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
   })
@@ -604,6 +652,7 @@ function startEdit(cert) {
   const target = requireMutationAgent(cert, '编辑')
   if (!target) return
   formAgentId.value = target
+  formDirty.value = false
   editingCert.value = cert
 }
 
@@ -619,6 +668,16 @@ function startDelete(cert) {
 function closeForm() {
   showAddForm.value = false
   editingCert.value = null
+  formDirty.value = false
+  formGuard.reset()
+}
+
+function handleFormModalUpdate(nextOpen) {
+  if (!nextOpen) closeForm()
+}
+
+function requestCloseForm() {
+  formGuard.requestLeave(() => closeForm())
 }
 
 async function confirmDelete() {

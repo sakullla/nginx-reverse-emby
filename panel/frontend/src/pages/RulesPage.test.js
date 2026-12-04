@@ -729,4 +729,76 @@ describe('RulesPage boundary states', () => {
     expect(dialog.props('show')).toBe(true)
     expect(dialog.props('error')).toBe('规则正在使用')
   })
+
+  it('uses a single root element and guards dirty RuleForm modals with ConfirmDialog on Escape and Cancel', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const wrapper = mount(RulesPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          AgentSearchSelect: { props: ['modelValue', 'agents'], template: '<div />' },
+          RuleForm: {
+            name: 'RuleForm',
+            props: ['initialData', 'agentId'],
+            emits: ['dirty-change', 'success', 'cancel', 'navigate-listeners'],
+            template: '<div class="rule-form-stub"><button type="button" data-test="stub-cancel" @click="$emit(\'cancel\')">cancel</button></div>'
+          },
+          RuleCard: true,
+          RuleTable: true,
+          DeleteConfirmDialog: true,
+          RuleDiagnosticModal: true,
+          TrafficTrendModal: true,
+          IdCandidateModal: true,
+          CreateAgentPicker: true,
+          ViewToggle: true,
+          OperationStatusList: true,
+          ListPagination: true
+        }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    // Single root template: root element is .rules-page
+    expect(wrapper.element.nodeType).toBe(Node.ELEMENT_NODE)
+    expect(wrapper.element.classList.contains('rules-page')).toBe(true)
+
+    // Open add modal; clean form closes immediately on Escape
+    await wrapper.get('button[aria-label="添加规则"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.rule-form-stub')).not.toBeNull()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.rule-form-stub')).toBeNull()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).toBeNull()
+
+    // Open add modal again, mark dirty, press Escape -> opens ConfirmDialog
+    await wrapper.get('button[aria-label="添加规则"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'RuleForm' }).vm.$emit('dirty-change', true)
+    await flushPromises()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).not.toBeNull()
+    expect(document.body.querySelector('.rule-form-stub')).not.toBeNull()
+
+    // Cancel confirmation keeps form open
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).toBeNull()
+    expect(document.body.querySelector('.rule-form-stub')).not.toBeNull()
+
+    // Click Cancel button inside form -> opens ConfirmDialog -> confirm closes modal
+    document.body.querySelector('[data-test="stub-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.rule-form-stub')).toBeNull()
+  })
 })

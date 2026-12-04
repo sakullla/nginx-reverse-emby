@@ -290,3 +290,74 @@ describe('RelayCard public endpoint copy', () => {
     expect(wrapper.find('[data-testid="relay-copy-endpoint"]').exists()).toBe(false)
   })
 })
+
+describe('RelayListenersPage single root and dirty guard', () => {
+  beforeEach(() => {
+    route = reactive({ query: { agentId: '1' } })
+    routerReplace = vi.fn((target) => {
+      if (target?.query) route.query = target.query
+    })
+    selectedAgentId = '1'
+    agentsData = [{ id: 1, name: 'master' }]
+    listenersPageData = { items: [], total: 0, page: 1, page_size: 20 }
+  })
+
+  it('uses a single root element and prompts ConfirmDialog when closing a dirty RelayListenerForm', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const wrapper = mount(RelayListenersPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          OperationStatusList: true,
+          ResourceListFilterBar: true,
+          SkeletonList: true,
+          ViewToggle: true,
+          ListPagination: true,
+          IdCandidateModal: true,
+          TrafficTrendModal: true,
+          CreateAgentPicker: true,
+          DeleteConfirmDialog: true,
+          RelayCard: true,
+          RelayTable: true,
+          RelayListenerForm: {
+            name: 'RelayListenerForm',
+            props: ['initialData', 'agentId'],
+            emits: ['dirty-change', 'success', 'cancel'],
+            template: '<div class="relay-form-stub"><button type="button" data-test="stub-cancel" @click="$emit(\'cancel\')">cancel</button></div>'
+          }
+        }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.element.nodeType).toBe(Node.ELEMENT_NODE)
+    expect(wrapper.element.classList.contains('relay-page')).toBe(true)
+
+    // Clean closes immediately
+    await wrapper.get('button[aria-label="新建监听器"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.relay-form-stub')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.relay-form-stub')).toBeNull()
+
+    // Dirty prompts ConfirmDialog
+    await wrapper.get('button[aria-label="新建监听器"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'RelayListenerForm' }).vm.$emit('dirty-change', true)
+    await flushPromises()
+
+    document.body.querySelector('[data-test="stub-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="relay-unsaved-confirm"]')).not.toBeNull()
+    expect(document.body.querySelector('.relay-form-stub')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.relay-form-stub')).toBeNull()
+  })
+})

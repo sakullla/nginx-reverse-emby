@@ -10,11 +10,14 @@
 
       <div class="form-group">
         <label class="form-label form-label--required">类型</label>
-        <select v-model="form.type" name="type" class="input" @change="error = ''">
-          <option value="direct">Direct</option>
-          <option value="socks">SOCKS</option>
-          <option value="http">HTTP CONNECT</option>
-        </select>
+        <BaseSelect
+          v-model="form.type"
+          name="type"
+          aria-label="类型"
+          class="egress-form__select"
+          :options="PROFILE_TYPE_OPTIONS"
+          @update:model-value="error = ''"
+        />
       </div>
     </div>
 
@@ -54,7 +57,14 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import BaseSelect from '../base/BaseSelect.vue'
 import FieldError from '../base/FieldError.vue'
+
+const PROFILE_TYPE_OPTIONS = [
+  { value: 'direct', label: 'Direct' },
+  { value: 'socks', label: 'SOCKS' },
+  { value: 'http', label: 'HTTP CONNECT' }
+]
 
 const props = defineProps({
   initialData: { type: Object, default: null },
@@ -122,6 +132,10 @@ function handleSubmit() {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.egress-form__select {
+  width: 100%;
 }
 
 .form-grid {

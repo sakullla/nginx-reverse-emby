@@ -3,7 +3,9 @@
     :model-value="modelValue"
     :title="title"
     size="xl"
+    :show-footer="true"
     :close-on-click-modal="!busy"
+    :prevent-close="busy"
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <div class="diagnostic-modal">
@@ -245,24 +247,33 @@
         </template>
       </template>
 
-      <div v-if="canRetry || !busy" class="diagnostic-modal__actions">
-        <BaseButton
-          v-if="!busy"
-          variant="secondary"
-          size="sm"
-          data-test="diagnostic-copy-summary"
-          @click="handleCopySummary"
-        >{{ summaryCopied ? '已复制摘要' : '复制摘要' }}</BaseButton>
-        <BaseButton
-          v-if="canRetry"
-          variant="primary"
-          size="sm"
-          :disabled="busy"
-          data-test="diagnostic-retry"
-          @click="$emit('retry')"
-        >重新诊断</BaseButton>
-      </div>
     </div>
+
+    <template #footer>
+      <BaseButton
+        v-if="!busy"
+        variant="secondary"
+        size="sm"
+        data-test="diagnostic-copy-summary"
+        @click="handleCopySummary"
+      >{{ summaryCopied ? '已复制摘要' : '复制摘要' }}</BaseButton>
+      <BaseButton
+        v-if="canRetry"
+        variant="primary"
+        size="sm"
+        :disabled="busy"
+        :loading="busy"
+        data-test="diagnostic-retry"
+        @click="$emit('retry')"
+      >重新诊断</BaseButton>
+      <BaseButton
+        variant="secondary"
+        size="sm"
+        :disabled="busy"
+        data-test="diagnostic-close"
+        @click="$emit('update:modelValue', false)"
+      >关闭</BaseButton>
+    </template>
   </BaseModal>
 </template>
 

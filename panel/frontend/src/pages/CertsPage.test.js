@@ -316,6 +316,102 @@ describe('CertsPage toolbar & boundary states', () => {
     await flushPromises()
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
   })
+
+  it('filters expiring certificates when expiring=true query is active and clears cleanly', async () => {
+    const now = Date.now()
+    const in10Days = new Date(now + 10 * 24 * 60 * 60 * 1000).toISOString()
+    const in90Days = new Date(now + 90 * 24 * 60 * 60 * 1000).toISOString()
+    certsPageData = {
+      items: [
+        { id: 1, domain: 'soon.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in10Days },
+        { id: 2, domain: 'healthy.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in90Days }
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20
+    }
+    route.query = { agentId: '1', expiring: 'true' }
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const cards = wrapper.findAll('.cert-card-stub').map((node) => node.text())
+    expect(cards).toEqual(['soon.example.com'])
+
+    // When no certificates are expiring, shows no-match empty state with clear CTA
+    certsPageData = {
+      items: [
+        { id: 2, domain: 'healthy.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in90Days }
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20
+    }
+    const noneExpiring = mountPage()
+    await flushPromises()
+    expect(noneExpiring.text()).toContain('没有匹配的证书')
+    expect(noneExpiring.text()).toContain('即将过期')
+    await noneExpiring.get('[data-testid="certs-clear-filters"]').trigger('click')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
+  })
+
+  it('uses a single root element and guards dirty CertificateForm modals with ConfirmDialog', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const wrapper = mount(CertsPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          CertificateCenterChrome: { template: '<header class="cert-chrome-stub"><slot name="actions" /></header>' },
+          OperationStatusList: true,
+          ResourceListFilterBar: true,
+          SkeletonList: true,
+          ViewToggle: true,
+          ListPagination: true,
+          IdCandidateModal: true,
+          CreateAgentPicker: true,
+          DeleteConfirmDialog: true,
+          CertCard: true,
+          CertTable: true,
+          CertificateForm: {
+            name: 'CertificateForm',
+            props: ['initialData', 'agentId'],
+            emits: ['dirty-change', 'success', 'cancel'],
+            template: '<div class="cert-form-stub"><button type="button" data-test="stub-cancel" @click="$emit(\'cancel\')">cancel</button></div>'
+          }
+        }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.element.nodeType).toBe(Node.ELEMENT_NODE)
+    expect(wrapper.element.classList.contains('certs-page')).toBe(true)
+
+    // Clean closes immediately on Escape
+    await wrapper.get('button[aria-label="新建证书"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.cert-form-stub')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.cert-form-stub')).toBeNull()
+
+    // Dirty prompts ConfirmDialog
+    await wrapper.get('button[aria-label="新建证书"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'CertificateForm' }).vm.$emit('dirty-change', true)
+    await flushPromises()
+
+    document.body.querySelector('[data-test="stub-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="certs-unsaved-confirm"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.cert-form-stub')).toBeNull()
+  })
 })
 
 describe('CertCard domain copy', () => {

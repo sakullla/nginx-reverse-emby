@@ -202,9 +202,18 @@
       :subtitle="formModalSubtitle"
       size="lg"
       :close-on-click-modal="false"
-      @update:model-value="closeForm"
+      :before-close="formGuard.guardBeforeClose"
+      @update:model-value="handleFormModalUpdate"
     >
-      <L4RuleForm :initial-data="editingRule" :agent-id="formAgentId" :l4-rules="rules" @success="closeForm" @cancel="closeForm" />
+      <L4RuleForm
+        :initial-data="editingRule"
+        :agent-id="formAgentId"
+        :l4-rules="rules"
+        @dirty-change="formDirty = $event"
+        @success="closeForm"
+        @cancel="requestCloseForm"
+        @navigate-listeners="closeForm"
+      />
     </BaseModal>
 
     <!-- Copy Modal -->
@@ -214,10 +223,44 @@
       :subtitle="formModalSubtitle"
       size="lg"
       :close-on-click-modal="false"
-      @update:model-value="closeCopy"
+      :before-close="copyFormGuard.guardBeforeClose"
+      @update:model-value="handleCopyModalUpdate"
     >
-      <L4RuleForm v-if="copyingRule" :initial-data="copyingRule" :agent-id="formAgentId" :l4-rules="rules" @success="closeCopy" @cancel="closeCopy" />
+      <L4RuleForm
+        v-if="copyingRule"
+        :initial-data="copyingRule"
+        :agent-id="formAgentId"
+        :l4-rules="rules"
+        @dirty-change="copyFormDirty = $event"
+        @success="closeCopy"
+        @cancel="requestCloseCopy"
+        @navigate-listeners="closeCopy"
+      />
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="formGuard.confirmOpen.value"
+      :title="formGuard.confirmTitle.value"
+      :message="formGuard.confirmMessage.value"
+      :confirm-text="formGuard.confirmText.value"
+      :cancel-text="formGuard.cancelText.value"
+      tone="danger"
+      data-test="l4-rules-unsaved-confirm"
+      @confirm="formGuard.confirmLeave()"
+      @cancel="formGuard.cancelLeave()"
+    />
+
+    <ConfirmDialog
+      v-model="copyFormGuard.confirmOpen.value"
+      :title="copyFormGuard.confirmTitle.value"
+      :message="copyFormGuard.confirmMessage.value"
+      :confirm-text="copyFormGuard.confirmText.value"
+      :cancel-text="copyFormGuard.cancelText.value"
+      tone="danger"
+      data-test="l4-rules-copy-unsaved-confirm"
+      @confirm="copyFormGuard.confirmLeave()"
+      @cancel="copyFormGuard.cancelLeave()"
+    />
 
     <!-- Bulk delete -->
     <DeleteConfirmDialog
@@ -272,7 +315,6 @@
       :candidates="candidateModalCandidates"
       @select="handleCandidateSelect"
     />
-  </div>
 
     <CreateAgentPicker
       :visible="showCreateAgentPicker"
@@ -280,6 +322,7 @@
       @select="confirmCreateAgent"
       @cancel="showCreateAgentPicker = false"
     />
+  </div>
 </template>
 
 <script setup>
@@ -300,7 +343,9 @@ import L4RuleForm from '../components/L4RuleForm.vue'
 import L4RuleItem from '../components/l4/L4RuleItem.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import RuleDiagnosticModal from '../components/RuleDiagnosticModal.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
@@ -581,6 +626,7 @@ function startCreate() {
   })
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
+    formDirty.value = false
     showAddForm.value = true
     return
   }
@@ -601,6 +647,7 @@ function confirmCreateAgent(agent) {
     return
   }
   formAgentId.value = id
+  formDirty.value = false
   showCreateAgentPicker.value = false
   showAddForm.value = true
 }
@@ -807,6 +854,7 @@ function isAnyDialogOpen() {
     bulkDeleteOpen.value || deletingRule.value || showAddForm.value || editingRule.value
     || showCopyModal.value || showDiagnostic.value || trendModal.value.visible
     || candidateModalVisible.value || showCreateAgentPicker.value
+    || formGuard.confirmOpen.value || copyFormGuard.confirmOpen.value
   )
 }
 
@@ -900,6 +948,10 @@ const showAddForm = ref(false)
 const editingRule = ref(null)
 const copyingRule = ref(null)
 const showCopyModal = ref(false)
+const formDirty = ref(false)
+const copyFormDirty = ref(false)
+const formGuard = useUnsavedGuard({ isDirty: formDirty })
+const copyFormGuard = useUnsavedGuard({ isDirty: copyFormDirty })
 const deletingRule = ref(null)
 const deleteError = ref('')
 const showDiagnostic = ref(false)
@@ -945,6 +997,7 @@ function startEdit(rule) {
   const target = requireMutationAgent(rule, '编辑')
   if (!target) return
   formAgentId.value = target
+  formDirty.value = false
   editingRule.value = rule
 }
 
@@ -966,6 +1019,7 @@ function handleCopy(rule) {
     return
   }
   const { id, ...rest } = rule
+  copyFormDirty.value = false
   copyingRule.value = rest
   showCopyModal.value = true
 }
@@ -978,11 +1032,31 @@ function startDelete(rule) {
 function closeForm() {
   showAddForm.value = false
   editingRule.value = null
+  formDirty.value = false
+  formGuard.reset()
 }
 
 function closeCopy() {
   showCopyModal.value = false
   copyingRule.value = null
+  copyFormDirty.value = false
+  copyFormGuard.reset()
+}
+
+function handleFormModalUpdate(nextOpen) {
+  if (!nextOpen) closeForm()
+}
+
+function handleCopyModalUpdate(nextOpen) {
+  if (!nextOpen) closeCopy()
+}
+
+function requestCloseForm() {
+  formGuard.requestLeave(() => closeForm())
+}
+
+function requestCloseCopy() {
+  copyFormGuard.requestLeave(() => closeCopy())
 }
 
 async function confirmDelete() {

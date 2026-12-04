@@ -3,39 +3,52 @@
     <span id="l4-rule-form-tab-error-hint" class="visually-hidden">此分区有需要修正的字段</span>
     <div class="form-tabs rule-form__tabs" role="tablist" aria-label="L4 规则配置分区">
       <button
+        :id="tabId('basic')"
         type="button"
         role="tab"
         class="form-tabs__btn"
         data-tab="basic"
         :class="{ 'form-tabs__btn--active': activeTab === 'basic', 'form-tabs__btn--error': tabErrors.basic }"
         :aria-selected="activeTab === 'basic' ? 'true' : 'false'"
+        :aria-controls="panelId('basic')"
+        :tabindex="activeTab === 'basic' ? 0 : -1"
         :aria-describedby="tabErrors.basic ? 'l4-rule-form-tab-error-hint' : undefined"
         @click="activeTab = 'basic'"
+        @keydown="onTabKeydown($event, 'basic')"
       >
         基础配置
         <span v-if="tabErrors.basic" class="form-tabs__dot form-tabs__dot--error" title="有错误" aria-hidden="true"></span>
       </button>
       <button
+        :id="tabId('protocol')"
         type="button"
         role="tab"
         class="form-tabs__btn"
         data-tab="protocol"
         :class="{ 'form-tabs__btn--active': activeTab === 'protocol', 'form-tabs__btn--error': tabErrors.protocol }"
         :aria-selected="activeTab === 'protocol' ? 'true' : 'false'"
+        :aria-controls="panelId('protocol')"
+        :tabindex="activeTab === 'protocol' ? 0 : -1"
         :aria-describedby="tabErrors.protocol ? 'l4-rule-form-tab-error-hint' : undefined"
         @click="activeTab = 'protocol'"
+        @keydown="onTabKeydown($event, 'protocol')"
       >
         转发设置
         <span v-if="tabErrors.protocol" class="form-tabs__dot form-tabs__dot--error" title="有错误" aria-hidden="true"></span>
         <span v-else-if="hasProtocolTuning" class="form-tabs__dot" title="已配置"></span>
       </button>
       <button
+        :id="tabId('relay')"
         type="button"
         role="tab"
         class="form-tabs__btn"
+        data-tab="relay"
         :class="{ 'form-tabs__btn--active': activeTab === 'relay' }"
         :aria-selected="activeTab === 'relay' ? 'true' : 'false'"
+        :aria-controls="panelId('relay')"
+        :tabindex="activeTab === 'relay' ? 0 : -1"
         @click="activeTab = 'relay'"
+        @keydown="onTabKeydown($event, 'relay')"
       >
         Relay 配置
         <span v-if="hasRelayConfig" class="form-tabs__dot" title="已配置"></span>
@@ -44,7 +57,7 @@
 
     <div class="rule-form__body">
     <!-- Tab 1: 基础配置 -->
-    <div v-show="activeTab === 'basic'" class="form-tab-panel" role="tabpanel" data-tab-panel="basic">
+    <div v-show="activeTab === 'basic'" :id="panelId('basic')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('basic')" data-tab-panel="basic">
       <div class="settings-card">
         <div class="section-header">
           <div>
@@ -56,14 +69,15 @@
         <div class="form-group form-group--block">
           <label class="form-label form-label--required">监听地址</label>
           <div class="protocol-input-group protocol-input-group--listen">
-            <select
+            <BaseSelect
               v-model="form.protocol"
-              class="input input--protocol"
-              @change="handleProtocolChange"
-            >
-              <option value="tcp">TCP</option>
-              <option value="udp">UDP</option>
-            </select>
+              variant="embedded"
+              name="protocol"
+              aria-label="协议"
+              class="protocol-input-group__select"
+              :options="L4_PROTOCOL_OPTIONS"
+              @update:model-value="handleProtocolChange"
+            />
             <input
               v-model="form.listen_host"
               class="input protocol-input-group__host"
@@ -212,7 +226,7 @@
     </div>
 
     <!-- Tab 2: 转发设置 -->
-    <div v-show="activeTab === 'protocol'" class="form-tab-panel" role="tabpanel" data-tab-panel="protocol">
+    <div v-show="activeTab === 'protocol'" :id="panelId('protocol')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('protocol')" data-tab-panel="protocol">
       <div class="settings-card">
         <div class="section-header">
           <div>
@@ -223,17 +237,16 @@
 
         <div class="field-block">
           <label class="form-label form-label--required">模式</label>
-          <select
+          <BaseSelect
             v-model="form.listen_mode"
-            class="input"
-            :class="{ 'input--error': fieldErrors.listen_mode }"
-            :aria-invalid="fieldErrors.listen_mode ? 'true' : undefined"
+            name="listen-mode"
+            aria-label="模式"
+            class="rule-form__select"
+            :invalid="Boolean(fieldErrors.listen_mode)"
             :aria-describedby="fieldErrors.listen_mode ? 'l4-listen-mode-error' : undefined"
-            @change="fieldErrors.listen_mode = ''"
-          >
-            <option value="tcp">{{ form.protocol === 'udp' ? 'UDP 转发' : 'TCP 转发' }}</option>
-            <option value="proxy">SOCKS / HTTP 代理</option>
-          </select>
+            :options="listenModeOptions"
+            @update:model-value="fieldErrors.listen_mode = ''"
+          />
         </div>
 
         <FieldError v-if="fieldErrors.listen_mode" id="l4-listen-mode-error">{{ fieldErrors.listen_mode }}</FieldError>
@@ -324,22 +337,26 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">负载均衡策略</label>
-            <select v-model="form.load_balancing.strategy" class="input" @change="handleStrategyChange">
-              <option value="adaptive">自适应 (Adaptive)</option>
-              <option value="round_robin">轮询 (Round Robin)</option>
-              <option value="random">随机 (Random)</option>
-            </select>
+            <BaseSelect
+              v-model="form.load_balancing.strategy"
+              name="load-balancing-strategy"
+              aria-label="负载均衡策略"
+              class="rule-form__select"
+              :options="LB_STRATEGY_OPTIONS"
+              @update:model-value="handleStrategyChange"
+            />
             <p class="field-hint">多后端时生效</p>
           </div>
 
           <div class="form-group">
             <label class="form-label">出口 Profile</label>
-            <select v-model.number="form.egress_profile_id" name="egress-profile" class="input">
-              <option :value="0">Direct</option>
-              <option v-for="profile in filteredEgressProfiles" :key="profile.id" :value="Number(profile.id)">
-                {{ profile.name || profile.id }} ({{ profile.type }})
-              </option>
-            </select>
+            <BaseSelect
+              v-model="egressProfileModel"
+              name="egress-profile"
+              aria-label="出口 Profile"
+              class="rule-form__select"
+              :options="egressProfileOptions"
+            />
             <p class="field-hint">只影响这台 Agent 去连后端时怎么出站，不影响用户入口</p>
           </div>
         </div>
@@ -347,7 +364,7 @@
     </div>
 
     <!-- Tab 3: Relay 配置 -->
-    <div v-show="activeTab === 'relay'" class="form-tab-panel" role="tabpanel" data-tab-panel="relay">
+    <div v-show="activeTab === 'relay'" :id="panelId('relay')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('relay')" data-tab-panel="relay">
       <div v-if="!relayListeners.length" class="relay-alert relay-alert--warning">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
@@ -372,18 +389,20 @@
             <h3 class="section-title">转发链路</h3>
             <p class="section-description">按顺序加监听器，流量一层层往下走</p>
           </div>
-          <router-link
+          <a
             v-if="relayListeners.length"
-            to="/relay-listeners"
+            :href="relayListenersHref"
             class="relay-link"
+            data-test="manage-relay-listeners"
+            @click="handleManageListenersClick"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
               <polyline points="15 3 21 3 21 9"/>
               <line x1="10" y1="14" x2="21" y2="3"/>
             </svg>
             管理监听器
-          </router-link>
+          </a>
         </div>
 
         <RelayChainInput
@@ -438,25 +457,68 @@
         <span>{{ isEdit ? '保存修改' : '创建规则' }}</span>
       </button>
     </div>
+
+    <ConfirmDialog
+      v-model="relayLinkGuard.confirmOpen.value"
+      :title="relayLinkGuard.confirmTitle.value"
+      :message="relayLinkGuard.confirmMessage.value"
+      :confirm-text="relayLinkGuard.confirmText.value"
+      :cancel-text="relayLinkGuard.cancelText.value"
+      tone="danger"
+      data-test="l4-rule-form-leave-confirm"
+      @confirm="relayLinkGuard.confirmLeave()"
+      @cancel="relayLinkGuard.cancelLeave()"
+    />
   </form>
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, useId, watch } from 'vue'
+import { routerKey } from 'vue-router'
 import { useCreateL4Rule, useUpdateL4Rule } from '../hooks/useL4Rules'
 import { useAllRelayListeners } from '../hooks/useRelayListeners'
 import { useEgressProfiles } from '../hooks/useEgressProfiles'
+import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
 import RelayChainInput from './RelayChainInput.vue'
+import BaseSelect from './base/BaseSelect.vue'
+import ConfirmDialog from './base/ConfirmDialog.vue'
 import FieldError from './base/FieldError.vue'
 import { buildProxyEntryAuthPayload } from './l4/proxyEntryAuth'
 import { getDefaultTuning, mergeTuning, resetTuningForProtocol } from './l4/tuningState'
+
+const L4_PROTOCOL_OPTIONS = [
+  { value: 'tcp', label: 'TCP' },
+  { value: 'udp', label: 'UDP' }
+]
+
+const LB_STRATEGY_OPTIONS = [
+  { value: 'adaptive', label: '自适应 (Adaptive)' },
+  { value: 'round_robin', label: '轮询 (Round Robin)' },
+  { value: 'random', label: '随机 (Random)' }
+]
 
 const props = defineProps({
   initialData: { type: Object, default: null },
   l4Rules: { type: Array, default: () => [] },
   agentId: { type: [String, Object], required: true }
 })
-const emit = defineEmits(['success', 'cancel'])
+const emit = defineEmits(['success', 'cancel', 'dirty-change', 'navigate-listeners'])
+
+const router = inject(routerKey, null)
+const tabIdPrefix = `l4-rule-form-${useId()}`
+function tabId(tab) {
+  return `${tabIdPrefix}-tab-${tab}`
+}
+function panelId(tab) {
+  return `${tabIdPrefix}-panel-${tab}`
+}
+const relayListenersHref = computed(() => {
+  try {
+    return router?.resolve?.('/relay-listeners')?.href || '/relay-listeners'
+  } catch {
+    return '/relay-listeners'
+  }
+})
 
 const createL4Rule = useCreateL4Rule(props.agentId)
 const updateL4Rule = useUpdateL4Rule(props.agentId)
@@ -511,10 +573,12 @@ function normalizeInitialBackends(initialData) {
 function createFormState(initialData) {
   const protocol = initialData?.protocol || 'tcp'
   const initialListenMode = initialData?.listen_mode === 'proxy' ? 'proxy' : 'tcp'
+  const rawPort = initialData?.listen_port
+  const listenPort = rawPort != null && rawPort !== '' && Number(rawPort) > 0 ? Number(rawPort) : ''
   return {
     protocol,
     listen_host: initialData?.listen_host || '0.0.0.0',
-    listen_port: initialData?.listen_port || 0,
+    listen_port: listenPort,
     backends: normalizeInitialBackends(initialData),
     load_balancing: {
       strategy: normalizeL4Strategy(initialData?.load_balancing?.strategy),
@@ -557,6 +621,66 @@ const tabErrors = computed(() => ({
 }))
 
 const TAB_ORDER = ['basic', 'protocol', 'relay']
+
+async function onTabKeydown(event, currentTab) {
+  const idx = TAB_ORDER.indexOf(currentTab)
+  if (idx < 0) return
+  let nextIdx = -1
+  if (event.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length
+  else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length
+  else if (event.key === 'Home') nextIdx = 0
+  else if (event.key === 'End') nextIdx = TAB_ORDER.length - 1
+  if (nextIdx < 0) return
+  event.preventDefault()
+  const nextTab = TAB_ORDER[nextIdx]
+  activeTab.value = nextTab
+  await nextTick()
+  formRef.value?.querySelector?.(`.form-tabs__btn[data-tab="${nextTab}"]`)?.focus?.()
+}
+
+const { isDirty, markClean } = useDirtySnapshot(() => ({
+  protocol: form.value.protocol,
+  listen_host: form.value.listen_host,
+  listen_port: form.value.listen_port === '' || form.value.listen_port == null ? '' : Number(form.value.listen_port),
+  backends: form.value.backends.map((b) => ({ address: b.address })),
+  strategy: form.value.load_balancing?.strategy,
+  proxy_protocol_decode: Boolean(form.value.tuning?.proxy_protocol?.decode),
+  proxy_protocol_send: Boolean(form.value.tuning?.proxy_protocol?.send),
+  egress_profile_id: Number(form.value.egress_profile_id) || 0,
+  enabled: form.value.enabled,
+  tags: form.value.tags,
+  listen_mode: form.value.listen_mode,
+  proxy_entry_auth: {
+    enabled: Boolean(form.value.proxy_entry_auth?.enabled),
+    username: form.value.proxy_entry_auth?.username || '',
+    password: form.value.proxy_entry_auth?.password || ''
+  },
+  relay_layers: form.value.relay_layers,
+  relay_obfs: form.value.relay_obfs
+}))
+
+const relayLinkGuard = useUnsavedGuard({ isDirty })
+
+watch(isDirty, (dirty) => {
+  emit('dirty-change', dirty)
+}, { immediate: true })
+
+defineExpose({
+  isDirty,
+  markClean
+})
+
+function handleManageListenersClick(event) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+    return
+  }
+  event.preventDefault()
+  relayLinkGuard.requestLeave(() => {
+    markClean()
+    emit('navigate-listeners')
+    router?.push?.('/relay-listeners')
+  })
+}
 
 async function focusFirstInvalidField() {
   const firstTab = TAB_ORDER.find((tab) => tabErrors.value[tab])
@@ -609,20 +733,7 @@ function onDragEnd() {
 const hasTuningChanges = computed(() => {
   const defaults = getDefaultTuning(form.value.protocol)
   const t = form.value.tuning
-  const hasBackendExtensions = form.value.backends.some(b => b.backup || (b.max_conns && b.max_conns > 0))
   return (
-    hasBackendExtensions ||
-    t.proxy.connect_timeout !== defaults.proxy.connect_timeout ||
-    t.proxy.idle_timeout !== defaults.proxy.idle_timeout ||
-    t.proxy.buffer_size !== defaults.proxy.buffer_size ||
-    t.upstream.max_conns !== defaults.upstream.max_conns ||
-    t.upstream.max_fails !== defaults.upstream.max_fails ||
-    t.upstream.fail_timeout !== defaults.upstream.fail_timeout ||
-    t.limit_conn.count !== defaults.limit_conn.count ||
-    t.listen.reuseport !== defaults.listen.reuseport ||
-    t.listen.tcp_nodelay !== defaults.listen.tcp_nodelay ||
-    t.listen.so_keepalive !== defaults.listen.so_keepalive ||
-    (t.listen.backlog !== null && t.listen.backlog !== defaults.listen.backlog) ||
     t.proxy_protocol.decode !== defaults.proxy_protocol.decode ||
     t.proxy_protocol.send !== defaults.proxy_protocol.send
   )
@@ -631,10 +742,29 @@ const hasTuningChanges = computed(() => {
 const isProxyEntry = computed(() => form.value.listen_mode === 'proxy')
 const isProxyEntryAuthAvailable = computed(() => form.value.listen_mode === 'proxy')
 const requiresBackends = computed(() => !isProxyEntry.value)
+const listenModeOptions = computed(() => [
+  { value: 'tcp', label: form.value.protocol === 'udp' ? 'UDP 转发' : 'TCP 转发' },
+  { value: 'proxy', label: 'SOCKS / HTTP 代理' }
+])
 const filteredEgressProfiles = computed(() => enabledEgressProfiles.value.filter((profile) => {
   if (String(form.value.protocol).toLowerCase() !== 'udp') return true
   return profile.type !== 'http'
 }))
+const egressProfileOptions = computed(() => [
+  { value: '0', label: 'Direct' },
+  ...filteredEgressProfiles.value.map((profile) => ({
+    value: String(Number(profile.id)),
+    label: `${profile.name || profile.id} (${profile.type})`
+  }))
+])
+const egressProfileModel = computed({
+  get() {
+    return String(Number(form.value.egress_profile_id) || 0)
+  },
+  set(value) {
+    form.value.egress_profile_id = Number(value) || 0
+  }
+})
 const selectedEgressProfileID = computed(() => {
   const id = Number(form.value.egress_profile_id)
   if (!Number.isInteger(id) || id <= 0) return null
@@ -661,15 +791,7 @@ const hasProtocolTuning = computed(() => {
     t.proxy_protocol.decode !== defaults.proxy_protocol.decode ||
     t.proxy_protocol.send !== defaults.proxy_protocol.send ||
     isProxyEntry.value ||
-    selectedEgressProfileID.value != null ||
-    t.listen.reuseport !== defaults.listen.reuseport ||
-    t.listen.tcp_nodelay !== defaults.listen.tcp_nodelay ||
-    t.listen.so_keepalive !== defaults.listen.so_keepalive ||
-    (t.listen.backlog !== null && t.listen.backlog !== defaults.listen.backlog) ||
-    (form.value.protocol === 'udp' && (
-      (t.proxy.udp_proxy_requests !== null && t.proxy.udp_proxy_requests !== defaults.proxy.udp_proxy_requests) ||
-      (t.proxy.udp_proxy_responses !== null && t.proxy.udp_proxy_responses !== defaults.proxy.udp_proxy_responses)
-    ))
+    selectedEgressProfileID.value != null
   )
 })
 
@@ -719,6 +841,8 @@ watch(() => props.initialData, (value) => {
   error.value = ''
   fieldErrors.value = { listen_port: '', listen_mode: '' }
   resetBackendErrors()
+  activeTab.value = 'basic'
+  markClean()
 }, { immediate: true })
 
 watch(() => form.value.protocol, (newProto) => {
@@ -767,7 +891,7 @@ function getListenModeTag(mode, protocol) {
 function updateAutoTags() {
   if (isEdit.value) return
   const protocol = form.value.protocol.toUpperCase()
-  const listenPort = form.value.listen_port
+  const listenPort = Number(form.value.listen_port)
   const lbTag = LB_TAG_MAP[form.value.load_balancing.strategy]
   const modeTag = getListenModeTag(form.value.listen_mode, form.value.protocol)
   const relayTag = (Array.isArray(form.value.relay_layers) && form.value.relay_layers.length > 0) ? 'Relay' : null
@@ -840,7 +964,7 @@ function buildPayload() {
   form.value.backends.forEach((_, index) => parseBackendAddress(index))
 
   const protocol = form.value.protocol.toUpperCase()
-  const listenPort = form.value.listen_port
+  const listenPort = Number(form.value.listen_port)
   const lbTag = LB_TAG_MAP[form.value.load_balancing.strategy]
   const modeTag = getListenModeTag(form.value.listen_mode, form.value.protocol)
   const relayTag = (Array.isArray(form.value.relay_layers) && form.value.relay_layers.length > 0) ? 'Relay' : null
@@ -935,26 +1059,32 @@ async function handleSubmit() {
   fieldErrors.value = { listen_port: '', listen_mode: '' }
   backendErrors.value = form.value.backends.map(() => '')
   form.value.backends.forEach((_, index) => parseBackendAddress(index))
+
+  const validationErrors = []
+  const rawPort = form.value.listen_port
+  const listenPort = rawPort === '' || rawPort == null ? NaN : Number(rawPort)
+  if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
+    fieldErrors.value.listen_port = '监听端口必须在 1-65535 之间'
+    validationErrors.push(fieldErrors.value.listen_port)
+  }
+
   const validBackends = form.value.backends.filter(b => b.host && b.port)
   if (requiresBackends.value && validBackends.length === 0) {
-    error.value = '至少需要一个有效的后端服务器'
     backendErrors.value = form.value.backends.map(() => '请填写有效的 IP:端口 或 域名:端口')
-    await focusFirstInvalidField()
-    return
+    validationErrors.push('至少需要一个有效的后端服务器')
   }
+
   if (!samePortTCPProxyRule.value) {
-    error.value = '需要先维护同端口 TCP SOCKS5 入口规则'
     fieldErrors.value.listen_mode = '需要先维护同端口 TCP SOCKS5 入口规则'
+    validationErrors.push(fieldErrors.value.listen_mode)
+  }
+
+  if (validationErrors.length > 0) {
+    error.value = validationErrors[0]
     await focusFirstInvalidField()
     return
   }
-  const listenPort = Number(form.value.listen_port)
-  if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
-    error.value = '监听端口必须在 1-65535 之间'
-    fieldErrors.value.listen_port = '监听端口必须在 1-65535 之间'
-    await focusFirstInvalidField()
-    return
-  }
+
   submitting.value = true
   try {
     const payload = buildPayload()
@@ -963,6 +1093,7 @@ async function handleSubmit() {
     } else {
       await createL4Rule.mutateAsync(payload)
     }
+    markClean()
     emit('success')
   } catch (err) {
     // API failures are also toasted by useL4Rules; keep the form open and show the reason inline.
@@ -1442,6 +1573,17 @@ async function handleSubmit() {
   box-shadow: var(--shadow-focus);
 }
 
+.rule-form__select {
+  width: 100%;
+}
+
+.protocol-input-group__select {
+  width: auto;
+  min-width: 5.5rem;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--color-bg-subtle) 70%, transparent);
+}
+
 .input--protocol {
   width: auto;
   min-width: 5.5rem;
@@ -1717,8 +1859,8 @@ async function handleSubmit() {
 
 .toggle__slider {
   position: relative;
-  width: 48px;
-  height: 28px;
+  width: 44px;
+  height: 24px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
   transition: background var(--duration-fast) var(--ease-default);
@@ -1731,8 +1873,8 @@ async function handleSubmit() {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   background: white;
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-bounce);
@@ -1928,6 +2070,7 @@ async function handleSubmit() {
     flex-wrap: nowrap;
   }
 
+  .protocol-input-group__select,
   .input--protocol {
     min-width: 4.25rem;
     font-size: 0.75rem;

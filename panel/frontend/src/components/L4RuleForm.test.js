@@ -1,6 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { routerKey } from 'vue-router'
 import L4RuleForm from './L4RuleForm.vue'
+import { getSelectOptions, getSelectValue, selectOption } from '../test/selectHelpers'
+
+const mountedWrappers = []
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  document.body.innerHTML = ''
+})
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
@@ -43,19 +52,24 @@ vi.mock('../hooks/useEgressProfiles', () => ({
   })
 }))
 
-function mountForm() {
-  return mount(L4RuleForm, {
+function mountForm(extraGlobal = {}) {
+  const wrapper = mount(L4RuleForm, {
+    attachTo: document.body,
     props: { agentId: 'local' },
     global: {
       stubs: {
         RouterLink: true
-      }
+      },
+      ...extraGlobal
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
 function mountFormWithRules(l4Rules = []) {
-  return mount(L4RuleForm, {
+  const wrapper = mount(L4RuleForm, {
+    attachTo: document.body,
     props: { agentId: 'local', l4Rules },
     global: {
       stubs: {
@@ -63,10 +77,13 @@ function mountFormWithRules(l4Rules = []) {
       }
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
 function mountEditForm(initialData, l4Rules = []) {
-  return mount(L4RuleForm, {
+  const wrapper = mount(L4RuleForm, {
+    attachTo: document.body,
     props: { agentId: 'local', initialData, l4Rules },
     global: {
       stubs: {
@@ -74,23 +91,13 @@ function mountEditForm(initialData, l4Rules = []) {
       }
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
-function selectByLabel(wrapper, labelText) {
-  const group = wrapper
-    .findAll('.form-group, .field-block')
-    .find((item) => {
-      if (!item.find('.form-label').exists()) return false
-      const text = item.find('.form-label').text().replace(/\s*\*\s*$/, '').trim()
-      return text === labelText
-    })
-  if (!group) throw new Error(`Missing form group: ${labelText}`)
-  return group.find('select').exists() ? group.get('select') : group.get('input')
-}
-
-function protocolSelect(wrapper) {
-  return wrapper.get('.protocol-input-group .input--protocol')
-}
+const PROTOCOL_SELECT = '[data-name="protocol"]'
+const MODE_SELECT = '[data-name="listen-mode"]'
+const EGRESS_SELECT = '[data-name="egress-profile"]'
 
 function listenPortInput(wrapper) {
   return wrapper.get('.protocol-input-group__port')
@@ -104,7 +111,7 @@ async function switchTab(wrapper, name) {
 }
 
 async function openAdvancedMore(wrapper) {
-  if (wrapper.find('select[name="egress-profile"]').exists()) return
+  if (wrapper.find(EGRESS_SELECT).exists()) return
   const toggle = wrapper.find('.more-toggle')
   if (!toggle.exists()) throw new Error('Missing more toggle')
   await toggle.trigger('click')
@@ -125,7 +132,8 @@ describe('L4RuleForm egress profile and relay path', () => {
     await switchTab(wrapper, '转发设置')
     await openAdvancedMore(wrapper)
 
-    expect(wrapper.get('select[name="egress-profile"]').exists()).toBe(true)
+    expect(wrapper.findAll('select')).toHaveLength(0)
+    expect(wrapper.get(EGRESS_SELECT).exists()).toBe(true)
     expect(wrapper.text()).toContain('出口 Profile')
     expect(wrapper.text()).not.toContain('出口模式')
     expect(wrapper.find('input[placeholder="socks://user:pass@127.0.0.1:1080"]').exists()).toBe(false)
@@ -138,7 +146,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:25565')
     await switchTab(wrapper, '转发设置')
     await openAdvancedMore(wrapper)
-    await wrapper.get('select[name="egress-profile"]').setValue('32')
+    await selectOption(wrapper, EGRESS_SELECT, '32')
     await switchTab(wrapper, 'Relay 配置')
     await wrapper.findComponent({ name: 'RelayChainInput' }).vm.$emit('update:modelValue', [[7], [8, 9]])
     await flushPromises()
@@ -172,7 +180,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     await switchTab(wrapper, '转发设置')
     await openAdvancedMore(wrapper)
     expect(wrapper.text()).not.toContain('出口模式')
-    expect(wrapper.get('select[name="egress-profile"]').element.value).toBe('32')
+    expect(getSelectValue(wrapper, EGRESS_SELECT)).toBe('32')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -203,7 +211,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     await flushPromises()
     await switchTab(wrapper, '转发设置')
     await openAdvancedMore(wrapper)
-    await wrapper.get('select[name="egress-profile"]').setValue('0')
+    await selectOption(wrapper, EGRESS_SELECT, '0')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -221,10 +229,18 @@ describe('L4RuleForm egress profile and relay path', () => {
 
     await switchTab(wrapper, '转发设置')
 
-    expect(selectByLabel(wrapper, '模式').findAll('option').map((option) => option.element.value)).toEqual([
+    const options = await getSelectOptions(wrapper, MODE_SELECT)
+    expect(options.map((option) => option.value)).toEqual([
       'tcp',
       'proxy'
     ])
+  })
+
+  it('defaults listen port to empty string on create so placeholder 25565 is visible', () => {
+    const wrapper = mountForm()
+    const portInput = listenPortInput(wrapper)
+    expect(portInput.element.value).toBe('')
+    expect(portInput.attributes('placeholder')).toBe('25565')
   })
 
   it('rejects port 0 for ordinary forward rules', async () => {
@@ -250,10 +266,10 @@ describe('L4RuleForm egress profile and relay path', () => {
       }
     ])
 
-    await protocolSelect(wrapper).setValue('udp')
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
     await listenPortInput(wrapper).setValue('1080')
     await switchTab(wrapper, '转发设置')
-    await selectByLabel(wrapper, '模式').setValue('proxy')
+    await selectOption(wrapper, MODE_SELECT, 'proxy')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -272,10 +288,10 @@ describe('L4RuleForm egress profile and relay path', () => {
       }
     ])
 
-    await protocolSelect(wrapper).setValue('udp')
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
     await listenPortInput(wrapper).setValue('1080')
     await switchTab(wrapper, '转发设置')
-    await selectByLabel(wrapper, '模式').setValue('proxy')
+    await selectOption(wrapper, MODE_SELECT, 'proxy')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -292,7 +308,7 @@ describe('L4RuleForm egress profile and relay path', () => {
   it('does not duplicate UDP direct mode auto tags', async () => {
     const wrapper = mountForm()
 
-    await protocolSelect(wrapper).setValue('udp')
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
     await flushPromises()
     await listenPortInput(wrapper).setValue('5353')
     await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:5353')
@@ -304,19 +320,14 @@ describe('L4RuleForm egress profile and relay path', () => {
     expect(tags.filter((tag) => tag === 'UDP转发')).toHaveLength(1)
   })
 
-
-
   it('filters HTTP egress profiles from UDP rules', async () => {
     const wrapper = mountForm()
 
-    await protocolSelect(wrapper).setValue('udp')
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
     await switchTab(wrapper, '转发设置')
     await openAdvancedMore(wrapper)
 
-    const options = wrapper
-      .get('select[name="egress-profile"]')
-      .findAll('option')
-      .map((option) => option.text())
+    const options = (await getSelectOptions(wrapper, EGRESS_SELECT)).map((option) => option.label)
 
     expect(options).toContain('Direct')
     expect(options.join('\n')).toContain('udp socks proxy')
@@ -412,15 +423,11 @@ describe('L4RuleForm usability', () => {
   })
 
   it('switches to the forwarding tab and focuses the mode select when the same-port TCP rule is missing', async () => {
-    const wrapper = mount(L4RuleForm, {
-      props: { agentId: 'local', l4Rules: [] },
-      attachTo: document.body,
-      global: { stubs: { RouterLink: true } }
-    })
-    await protocolSelect(wrapper).setValue('udp')
+    const wrapper = mountFormWithRules([])
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
     await listenPortInput(wrapper).setValue('1080')
     await switchTab(wrapper, '转发设置')
-    await selectByLabel(wrapper, '模式').setValue('proxy')
+    await selectOption(wrapper, MODE_SELECT, 'proxy')
     await switchTab(wrapper, 'Relay')
 
     await wrapper.get('form').trigger('submit')
@@ -429,10 +436,74 @@ describe('L4RuleForm usability', () => {
     const protocolTab = tabButton(wrapper, 'protocol')
     expect(protocolTab.attributes('aria-selected')).toBe('true')
     expect(protocolTab.find('.form-tabs__dot--error').exists()).toBe(true)
-    const mode = selectByLabel(wrapper, '模式')
+    const mode = wrapper.get(MODE_SELECT)
     expect(mode.attributes('aria-invalid')).toBe('true')
     expect(document.activeElement).toBe(mode.element)
-    wrapper.unmount()
+  })
+
+  it('validates all tabs on submit so both basic and forwarding tab error dots appear together', async () => {
+    const wrapper = mountFormWithRules([])
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
+    await switchTab(wrapper, '转发设置')
+    await selectOption(wrapper, MODE_SELECT, 'proxy')
+
+    // listen_port is empty (basic tab error) AND same-port TCP proxy rule is missing (protocol tab error)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(tabButton(wrapper, 'basic').find('.form-tabs__dot--error').exists()).toBe(true)
+    expect(tabButton(wrapper, 'protocol').find('.form-tabs__dot--error').exists()).toBe(true)
+    expect(tabButton(wrapper, 'basic').attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(listenPortInput(wrapper).element)
+  })
+
+  it('supports Left/Right/Home/End keyboard navigation across tabs and guards dirty 管理监听器 link', async () => {
+    const routerPush = vi.fn()
+    const wrapper = mountForm({
+      provide: {
+        [routerKey]: {
+          push: routerPush,
+          resolve: (to) => ({ href: to })
+        }
+      }
+    })
+    await flushPromises()
+
+    const basicTab = tabButton(wrapper, 'basic')
+    const protocolTab = tabButton(wrapper, 'protocol')
+    const relayTab = tabButton(wrapper, 'relay')
+    expect(basicTab.attributes('aria-controls')).toBeTruthy()
+
+    await basicTab.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(protocolTab.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(protocolTab.element)
+
+    await protocolTab.trigger('keydown', { key: 'End' })
+    await flushPromises()
+    expect(relayTab.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(relayTab.element)
+
+    // Clean link click navigates immediately.
+    await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
+    routerPush.mockClear()
+
+    // Dirty link click prompts ConfirmDialog.
+    await relayTab.trigger('keydown', { key: 'Home' })
+    await flushPromises()
+    await listenPortInput(wrapper).setValue('25565')
+    await switchTab(wrapper, 'Relay')
+    await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
+    await flushPromises()
+
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-test="l4-rule-form-leave-confirm"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
   })
 
   it('shows the API rejection in the footer and keeps the form open', async () => {

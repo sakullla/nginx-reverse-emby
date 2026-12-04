@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AgentDdnsForm from './AgentDdnsForm.vue'
+import { selectOption } from '../../test/selectHelpers'
+
+const mountedWrappers = []
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  document.body.innerHTML = ''
+})
 
 function defaultModel(overrides = {}) {
   return {
@@ -13,13 +21,16 @@ function defaultModel(overrides = {}) {
 }
 
 function mountForm(props = {}) {
-  return mount(AgentDdnsForm, {
+  const wrapper = mount(AgentDdnsForm, {
+    attachTo: document.body,
     props: {
       modelValue: defaultModel(),
       saving: false,
       ...props
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
 // R7 guard helper: collect every form control's data-testid and assert none of
@@ -27,7 +38,7 @@ function mountForm(props = {}) {
 // full HTML) so the explanatory "no token" hint can name the credential policy
 // without tripping a false positive.
 function controlTestIds(wrapper) {
-  return wrapper.findAll('input, select, textarea')
+  return wrapper.findAll('input, select, textarea, .base-select, .base-select__trigger')
     .map((c) => c.attributes('data-testid') || '')
     .join(' ')
 }
@@ -38,6 +49,7 @@ describe('AgentDdnsForm', () => {
     expect(wrapper.find('[data-testid="agent-ddns-form-domain"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agent-ddns-form-family-ipv4"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="agent-ddns-form-family-ipv6"]').exists()).toBe(true)
+    expect(wrapper.findAll('select')).toHaveLength(0)
     // R7: no credential input/select ever appears in the form; the credential
     // policy documentation lives in the modal subtitle, not the form body.
     expect(controlTestIds(wrapper)).not.toMatch(/token|secret|api[_-]?key|password|credential/i)
@@ -69,7 +81,7 @@ describe('AgentDdnsForm', () => {
     const sourceWrapper = mountForm({
       modelValue: defaultModel({ ipv4: { enabled: true, source: 'public_api', interface: '' } })
     })
-    await sourceWrapper.find('[data-testid="agent-ddns-form-ipv4-source"]').setValue('interface')
+    await selectOption(sourceWrapper, '[data-testid="agent-ddns-form-ipv4-source"]', 'interface')
     expect(sourceWrapper.emitted('update:modelValue').at(-1)[0].ipv4.source).toBe('interface')
   })
 

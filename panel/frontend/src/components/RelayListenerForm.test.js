@@ -1,6 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RelayListenerForm from './RelayListenerForm.vue'
+import { getSelectOptions, selectOption } from '../test/selectHelpers'
+
+const mountedWrappers = []
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  document.body.innerHTML = ''
+})
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
@@ -25,20 +33,28 @@ vi.mock('../hooks/useCertificates', () => ({
 }))
 
 function mountForm(props = {}) {
-  return mount(RelayListenerForm, {
+  const wrapper = mount(RelayListenerForm, {
+    attachTo: document.body,
     props: {
       agentId: 'local',
       ...props
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
-function selectByLabel(wrapper, labelText) {
+function selectGroupByLabel(wrapper, labelText) {
   const group = wrapper
     .findAll('.form-group')
     .find((item) => item.find('.form-label').exists() && item.find('.form-label').text() === labelText)
   if (!group) throw new Error(`Missing form group: ${labelText}`)
-  return group.get('select')
+  return group
+}
+
+async function chooseByLabel(wrapper, labelText, value) {
+  const group = selectGroupByLabel(wrapper, labelText)
+  return selectOption(group, '.base-select__trigger', value)
 }
 
 async function fillRequiredFields(wrapper) {
@@ -121,7 +137,7 @@ describe('RelayListenerForm transport behavior', () => {
     const toggle = wrapper.get('input[name="relay_acceleration"]')
 
     expect(toggle.element.checked).toBe(true)
-    await selectByLabel(wrapper, 'Relay Transport').setValue('quic')
+    await chooseByLabel(wrapper, 'Relay Transport', 'quic')
     await toggle.setValue(false)
     await submit(wrapper)
 
@@ -132,10 +148,12 @@ describe('RelayListenerForm transport behavior', () => {
     })
   })
 
-  it('offers only TLS/TCP and QUIC transports', () => {
+  it('offers only TLS/TCP and QUIC transports via BaseSelect', async () => {
     const wrapper = mountForm()
+    expect(wrapper.findAll('select')).toHaveLength(0)
 
-    expect(selectByLabel(wrapper, 'Relay Transport').findAll('option').map((option) => option.element.value)).toEqual([
+    const options = await getSelectOptions(selectGroupByLabel(wrapper, 'Relay Transport'), '.base-select__trigger')
+    expect(options.map((option) => option.value)).toEqual([
       'tls_tcp',
       'quic'
     ])
@@ -145,7 +163,7 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
 
     await fillRequiredFields(wrapper)
-    await selectByLabel(wrapper, 'Relay Transport').setValue('quic')
+    await chooseByLabel(wrapper, 'Relay Transport', 'quic')
     await wrapper.get('textarea.textarea--hosts').setValue('0.0.0.0\n127.0.0.1')
     await wrapper.get('input[placeholder="relay.example.com:7443"]').setValue('relay.example.com:7443')
     await submit(wrapper)
@@ -302,10 +320,47 @@ describe('RelayListenerForm transport behavior', () => {
     const wrapper = mountForm()
 
     expect(wrapper.find('.advanced-panel').exists()).toBe(false)
-    await selectByLabel(wrapper, '信任策略').setValue('custom')
+    await chooseByLabel(wrapper, '信任策略', 'custom')
     await flushPromises()
 
     expect(wrapper.find('.advanced-panel').exists()).toBe(true)
     expect(wrapper.text()).toContain('自定义信任')
+  })
+
+  it('auto-expands advanced settings and focuses pin set when custom trust material is missing', async () => {
+    const wrapper = mountForm()
+    await fillRequiredFields(wrapper)
+    await chooseByLabel(wrapper, '信任策略', 'custom')
+    await flushPromises()
+    // Collapse advanced panel manually before submit.
+    await wrapper.get('.advanced-toggle').trigger('click')
+    expect(wrapper.find('.advanced-panel').exists()).toBe(false)
+
+    await submit(wrapper)
+    expect(wrapper.find('.advanced-panel').exists()).toBe(true)
+    expect(wrapper.get('#relay-trust-material-error').text()).toContain('Pin')
+    expect(document.activeElement).toBe(wrapper.get('#relay-pin-set').element)
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('surfaces API submit errors inline and shows loading spinner while submitting', async () => {
+    let rejectCreate
+    mocks.createMutateAsync.mockImplementation(() => new Promise((_, reject) => { rejectCreate = reject }))
+    const wrapper = mountForm()
+    await fillRequiredFields(wrapper)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    const submitBtn = wrapper.get('.relay-listener-form__submit')
+    expect(submitBtn.attributes('disabled')).toBeDefined()
+    expect(submitBtn.find('.spinner').exists()).toBe(true)
+
+    rejectCreate({ response: { data: { message: '监听端口已被占用' } } })
+    await flushPromises()
+
+    expect(wrapper.get('.relay-listener-form__submit-error').text()).toContain('监听端口已被占用')
+    expect(wrapper.get('.relay-listener-form__submit').find('.spinner').exists()).toBe(false)
+    expect(wrapper.emitted('success')).toBeUndefined()
   })
 })

@@ -3,39 +3,52 @@
     <span id="rule-form-tab-error-hint" class="visually-hidden">此分区有需要修正的字段</span>
     <div class="form-tabs rule-form__tabs" role="tablist" aria-label="规则配置分区">
       <button
+        :id="tabId('basic')"
         type="button"
         role="tab"
         class="form-tabs__btn"
         data-tab="basic"
         :class="{ 'form-tabs__btn--active': activeTab === 'basic', 'form-tabs__btn--error': tabErrors.basic }"
         :aria-selected="activeTab === 'basic' ? 'true' : 'false'"
+        :aria-controls="panelId('basic')"
+        :tabindex="activeTab === 'basic' ? 0 : -1"
         :aria-describedby="tabErrors.basic ? 'rule-form-tab-error-hint' : undefined"
         @click="activeTab = 'basic'"
+        @keydown="onTabKeydown($event, 'basic')"
       >
         基础配置
         <span v-if="tabErrors.basic" class="form-tabs__dot form-tabs__dot--error" title="有错误" aria-hidden="true"></span>
       </button>
       <button
+        :id="tabId('headers')"
         type="button"
         role="tab"
         class="form-tabs__btn"
         data-tab="headers"
         :class="{ 'form-tabs__btn--active': activeTab === 'headers', 'form-tabs__btn--error': tabErrors.headers }"
         :aria-selected="activeTab === 'headers' ? 'true' : 'false'"
+        :aria-controls="panelId('headers')"
+        :tabindex="activeTab === 'headers' ? 0 : -1"
         :aria-describedby="tabErrors.headers ? 'rule-form-tab-error-hint' : undefined"
         @click="activeTab = 'headers'"
+        @keydown="onTabKeydown($event, 'headers')"
       >
         高级配置
         <span v-if="tabErrors.headers" class="form-tabs__dot form-tabs__dot--error" title="有错误" aria-hidden="true"></span>
         <span v-else-if="hasRequestHeaderConfig" class="form-tabs__dot" title="已配置"></span>
       </button>
       <button
+        :id="tabId('relay')"
         type="button"
         role="tab"
         class="form-tabs__btn"
+        data-tab="relay"
         :class="{ 'form-tabs__btn--active': activeTab === 'relay' }"
         :aria-selected="activeTab === 'relay' ? 'true' : 'false'"
+        :aria-controls="panelId('relay')"
+        :tabindex="activeTab === 'relay' ? 0 : -1"
         @click="activeTab = 'relay'"
+        @keydown="onTabKeydown($event, 'relay')"
       >
         Relay 配置
         <span v-if="hasRelayConfig" class="form-tabs__dot" title="已配置"></span>
@@ -43,7 +56,7 @@
     </div>
 
     <div class="rule-form__body">
-    <div v-if="activeTab === 'basic'" class="form-tab-panel" role="tabpanel">
+    <div v-if="activeTab === 'basic'" :id="panelId('basic')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('basic')">
       <!-- 访问地址 -->
       <div class="settings-card">
         <div class="section-header">
@@ -57,13 +70,15 @@
         <div class="form-group form-group--block">
           <label for="frontend-url" class="form-label form-label--required">前端访问地址</label>
           <div class="protocol-input-group">
-            <select
-              v-model="frontendProtocol"
-              class="input input--protocol"
-            >
-              <option value="https://">https://</option>
-              <option value="http://">http://</option>
-            </select>
+            <BaseSelect
+              :model-value="frontendProtocol"
+              variant="embedded"
+              name="frontend-protocol"
+              aria-label="前端协议"
+              class="protocol-input-group__select"
+              :options="URL_PROTOCOL_OPTIONS"
+              @update:model-value="handleFrontendProtocolChange"
+            />
             <input
               id="frontend-url"
               :value="getUrlHost(form.frontend_url)"
@@ -130,14 +145,15 @@
                 </svg>
               </div>
               <div class="protocol-input-group backend-item__input">
-                <select
-                  :value="backend._protocol"
-                  class="input input--protocol"
-                  @change="handleBackendProtocolChange(backend, $event.target.value)"
-                >
-                  <option value="https://">https://</option>
-                  <option value="http://">http://</option>
-                </select>
+                <BaseSelect
+                  :model-value="backend._protocol"
+                  variant="embedded"
+                  name="backend-protocol"
+                  aria-label="后端协议"
+                  class="protocol-input-group__select"
+                  :options="URL_PROTOCOL_OPTIONS"
+                  @update:model-value="handleBackendProtocolChange(backend, $event)"
+                />
                 <input
                   :id="index === 0 ? 'backend-url' : undefined"
                   :value="getUrlHost(backend.url)"
@@ -173,26 +189,18 @@
           </button>
           </template>
           <div v-else class="provider-picker">
-            <select
+            <BaseSelect
               v-model="form.provider_key"
               name="http-backend-provider"
-              class="input"
-              :class="{ 'input--error': errors.backend }"
-              :aria-invalid="errors.backend ? 'true' : undefined"
+              aria-label="插件提供商"
+              class="rule-form__select"
+              :invalid="Boolean(errors.backend)"
               :aria-describedby="errors.backend ? 'backend-url-error' : undefined"
               :disabled="!providerCatalogReady"
-              @change="handleProviderSelectionChange"
-            >
-              <option value="">{{ providersLoading ? '正在加载...' : '选择当前节点的后端' }}</option>
-              <option
-                v-for="provider in providerOptions"
-                :key="providerKey(provider)"
-                :value="providerKey(provider)"
-                :disabled="provider.state !== 'active'"
-              >
-                {{ providerLabel(provider) }}{{ provider.state === 'active' ? '' : '（当前不可用）' }}
-              </option>
-            </select>
+              :placeholder="providersLoading ? '正在加载...' : '选择当前节点的后端'"
+              :options="providerSelectOptions"
+              @update:model-value="handleProviderSelectionChange"
+            />
             <div v-if="selectedProvider && providerCatalogReady" class="provider-picker__status" role="status">
               <span class="provider-picker__dot" aria-hidden="true"></span>
               已就绪 · {{ providerLabel(selectedProvider) }}
@@ -270,7 +278,7 @@
       </div>
     </div>
 
-    <div v-else-if="activeTab === 'headers'" class="form-tab-panel" role="tabpanel">
+    <div v-else-if="activeTab === 'headers'" :id="panelId('headers')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('headers')">
       <!-- 代理行为配置 -->
       <div class="settings-card">
         <div class="section-header">
@@ -331,11 +339,13 @@
           <div class="form-group">
             <label class="form-label">负载均衡策略</label>
             <div class="select-wrapper">
-              <select v-model="form.load_balancing.strategy" class="input">
-                <option value="adaptive">自适应 (Adaptive)</option>
-                <option value="round_robin">轮询 (Round Robin)</option>
-                <option value="random">随机 (Random)</option>
-              </select>
+              <BaseSelect
+                v-model="form.load_balancing.strategy"
+                name="load-balancing-strategy"
+                aria-label="负载均衡策略"
+                class="rule-form__select"
+                :options="LB_STRATEGY_OPTIONS"
+              />
             </div>
             <p class="field-hint">多后端时生效</p>
           </div>
@@ -343,17 +353,13 @@
           <div class="form-group">
             <label class="form-label">出口 Profile</label>
             <div class="select-wrapper">
-              <select
-                v-model.number="form.egress_profile_id"
+              <BaseSelect
+                v-model="egressProfileModel"
                 name="egress-profile"
-                class="input"
-                @change="errors.submit = ''"
-              >
-                <option :value="0">Direct</option>
-                <option v-for="profile in enabledEgressProfiles" :key="profile.id" :value="Number(profile.id)">
-                  {{ profile.name || profile.id }} ({{ profile.type }})
-                </option>
-              </select>
+                aria-label="出口 Profile"
+                class="rule-form__select"
+                :options="egressProfileOptions"
+              />
             </div>
             <p class="field-hint">只影响这台 Agent 去连后端时怎么出站，不影响用户入口</p>
           </div>
@@ -373,11 +379,14 @@
           <div class="form-group">
             <label for="ua-preset" class="form-label">预设</label>
             <div class="select-wrapper">
-              <select id="ua-preset" v-model="selectedUserAgentPreset" class="input">
-                <option v-for="preset in UA_PRESETS" :key="preset.id" :value="preset.id">
-                  {{ preset.label }}
-                </option>
-              </select>
+              <BaseSelect
+                id="ua-preset"
+                v-model="selectedUserAgentPreset"
+                name="ua-preset"
+                aria-label="User-Agent 预设"
+                class="rule-form__select"
+                :options="UA_PRESET_OPTIONS"
+              />
             </div>
           </div>
 
@@ -498,7 +507,7 @@
       </div>
     </div>
 
-    <div v-else-if="activeTab === 'relay'" class="form-tab-panel" role="tabpanel">
+    <div v-else-if="activeTab === 'relay'" :id="panelId('relay')" class="form-tab-panel" role="tabpanel" :aria-labelledby="tabId('relay')">
       <!-- 提示信息 -->
       <div v-if="!relayListeners.length" class="relay-alert relay-alert--warning">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -525,18 +534,20 @@
             <h3 class="section-title">转发链路</h3>
             <p class="section-description">按顺序加监听器，流量一层层往下走</p>
           </div>
-          <router-link
+          <a
             v-if="relayListeners.length"
-            to="/relay-listeners"
+            :href="relayListenersHref"
             class="relay-link"
+            data-test="manage-relay-listeners"
+            @click="handleManageListenersClick"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
               <polyline points="15 3 21 3 21 9"/>
               <line x1="10" y1="14" x2="21" y2="3"/>
             </svg>
             管理监听器
-          </router-link>
+          </a>
         </div>
 
         <RelayChainInput
@@ -590,19 +601,48 @@
         <span v-else>{{ isEdit ? '保存并发布' : '发布规则' }}</span>
       </button>
     </div>
+
+    <ConfirmDialog
+      v-model="relayLinkGuard.confirmOpen.value"
+      :title="relayLinkGuard.confirmTitle.value"
+      :message="relayLinkGuard.confirmMessage.value"
+      :confirm-text="relayLinkGuard.confirmText.value"
+      :cancel-text="relayLinkGuard.cancelText.value"
+      tone="danger"
+      data-test="rule-form-leave-confirm"
+      @confirm="relayLinkGuard.confirmLeave()"
+      @cancel="relayLinkGuard.cancelLeave()"
+    />
   </form>
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, useId, watch } from 'vue'
+import { routerKey } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { formatRuleMutationError, useCreateRule, useUpdateRule } from '../hooks/useRules'
 import { useAllRelayListeners } from '../hooks/useRelayListeners'
 import { useEgressProfiles } from '../hooks/useEgressProfiles'
 import { useAgent } from '../context/AgentContext'
 import { fetchHTTPBackendProviders } from '../api'
+import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
 import RelayChainInput from './RelayChainInput.vue'
+import BaseSelect from './base/BaseSelect.vue'
+import ConfirmDialog from './base/ConfirmDialog.vue'
 import FieldError from './base/FieldError.vue'
+
+const URL_PROTOCOL_OPTIONS = [
+  { value: 'https://', label: 'https://' },
+  { value: 'http://', label: 'http://' }
+]
+
+const LB_STRATEGY_OPTIONS = [
+  { value: 'adaptive', label: '自适应 (Adaptive)' },
+  { value: 'round_robin', label: '轮询 (Round Robin)' },
+  { value: 'random', label: '随机 (Random)' }
+]
+
+const TAB_ORDER = ['basic', 'headers', 'relay']
 
 const UA_PRESETS = [
   { id: 'custom', label: '自定义', value: '' },
@@ -611,6 +651,7 @@ const UA_PRESETS = [
   { id: 'hills', label: 'Hills', value: 'Hills' },
   { id: 'senplayer', label: 'SenPlayer', value: 'SenPlayer' }
 ]
+const UA_PRESET_OPTIONS = UA_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))
 
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
@@ -619,7 +660,24 @@ const props = defineProps({
   agentId: { type: [String, Object], required: true }
 })
 
-const emit = defineEmits(['success', 'cancel'])
+const emit = defineEmits(['success', 'cancel', 'dirty-change', 'navigate-listeners'])
+
+const router = inject(routerKey, null)
+const tabIdPrefix = `rule-form-${useId()}`
+function tabId(tab) {
+  return `${tabIdPrefix}-tab-${tab}`
+}
+function panelId(tab) {
+  return `${tabIdPrefix}-panel-${tab}`
+}
+
+const relayListenersHref = computed(() => {
+  try {
+    return router?.resolve?.('/relay-listeners')?.href || '/relay-listeners'
+  } catch {
+    return '/relay-listeners'
+  }
+})
 
 const { systemInfo } = useAgent()
 
@@ -694,6 +752,30 @@ const selectedProvider = computed(() => {
   const selected = providerOptions.value.find((provider) => providerKey(provider) === form.value.provider_key)
   return selected?.state === 'active' ? selected : null
 })
+const providerSelectOptions = computed(() => [
+  { value: '', label: providersLoading.value ? '正在加载...' : '选择当前节点的后端' },
+  ...providerOptions.value.map((provider) => ({
+    value: providerKey(provider),
+    label: `${providerLabel(provider)}${provider.state === 'active' ? '' : '（当前不可用）'}`,
+    disabled: provider.state !== 'active'
+  }))
+])
+const egressProfileOptions = computed(() => [
+  { value: '0', label: 'Direct' },
+  ...enabledEgressProfiles.value.map((profile) => ({
+    value: String(Number(profile.id)),
+    label: `${profile.name || profile.id} (${profile.type})`
+  }))
+])
+const egressProfileModel = computed({
+  get() {
+    return String(Number(form.value.egress_profile_id) || 0)
+  },
+  set(value) {
+    form.value.egress_profile_id = Number(value) || 0
+    errors.value.submit = ''
+  }
+})
 const selectedEgressProfileID = computed(() => {
   const id = Number(form.value.egress_profile_id)
   if (!Number.isInteger(id) || id <= 0) return null
@@ -722,6 +804,64 @@ const tabErrors = computed(() => ({
   headers: headerErrors.value.some((item) => Boolean(item?.name || item?.value)),
   relay: false
 }))
+
+async function onTabKeydown(event, currentTab) {
+  const idx = TAB_ORDER.indexOf(currentTab)
+  if (idx < 0) return
+  let nextIdx = -1
+  if (event.key === 'ArrowRight') nextIdx = (idx + 1) % TAB_ORDER.length
+  else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length
+  else if (event.key === 'Home') nextIdx = 0
+  else if (event.key === 'End') nextIdx = TAB_ORDER.length - 1
+  if (nextIdx < 0) return
+  event.preventDefault()
+  const nextTab = TAB_ORDER[nextIdx]
+  activeTab.value = nextTab
+  await nextTick()
+  formRef.value?.querySelector?.(`.form-tabs__btn[data-tab="${nextTab}"]`)?.focus?.()
+}
+
+const { isDirty, markClean } = useDirtySnapshot(() => ({
+  frontend_url: form.value.frontend_url,
+  frontendProtocol: frontendProtocol.value,
+  backend_mode: form.value.backend_mode,
+  backends: form.value.backends.map((b) => ({ url: b.url, _protocol: b._protocol })),
+  provider_key: form.value.provider_key,
+  strategy: form.value.load_balancing?.strategy,
+  tags: form.value.tags,
+  enabled: form.value.enabled,
+  rillight_acceleration: form.value.rillight_acceleration,
+  proxy_redirect: form.value.proxy_redirect,
+  pass_proxy_headers: form.value.pass_proxy_headers,
+  user_agent: form.value.user_agent,
+  custom_headers: form.value.custom_headers,
+  egress_profile_id: Number(form.value.egress_profile_id) || 0,
+  relay_layers: form.value.relay_layers,
+  relay_obfs: form.value.relay_obfs
+}))
+
+const relayLinkGuard = useUnsavedGuard({ isDirty })
+
+watch(isDirty, (dirty) => {
+  emit('dirty-change', dirty)
+}, { immediate: true })
+
+defineExpose({
+  isDirty,
+  markClean
+})
+
+function handleManageListenersClick(event) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+    return
+  }
+  event.preventDefault()
+  relayLinkGuard.requestLeave(() => {
+    markClean()
+    emit('navigate-listeners')
+    router?.push?.('/relay-listeners')
+  })
+}
 
 async function focusFirstInvalidField() {
   await nextTick()
@@ -866,14 +1006,16 @@ watch(
     activeTab.value = 'basic'
     const parsed = parseUrl(form.value.frontend_url)
     frontendProtocol.value = parsed.protocol
+    markClean()
   },
   { immediate: true }
 )
 
-watch(frontendProtocol, (protocol) => {
+function handleFrontendProtocolChange(protocol) {
+  frontendProtocol.value = protocol
   form.value.frontend_url = buildUrl(protocol, getUrlHost(form.value.frontend_url))
   updateAutoTags()
-})
+}
 
 watch([() => form.value.relay_layers, firstRelayListener], ([relayLayers]) => {
   if (
@@ -1391,6 +1533,7 @@ async function handleSubmit() {
       await createRule.mutateAsync(payload)
     }
 
+    markClean()
     emit('success')
   } catch (error) {
     // API failures are also toasted by useRules; keep the form open and show the reason inline.
@@ -1950,6 +2093,17 @@ async function handleSubmit() {
   box-shadow: var(--shadow-focus);
 }
 
+.rule-form__select {
+  width: 100%;
+}
+
+.protocol-input-group__select {
+  width: auto;
+  min-width: 5.5rem;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--color-bg-subtle) 70%, transparent);
+}
+
 .input--protocol {
   width: auto;
   min-width: 5.5rem;
@@ -2265,8 +2419,8 @@ async function handleSubmit() {
 
 .toggle__slider {
   position: relative;
-  width: 48px;
-  height: 28px;
+  width: 44px;
+  height: 24px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
   transition: background var(--duration-fast) var(--ease-default);
@@ -2279,8 +2433,8 @@ async function handleSubmit() {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   background: white;
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-bounce);
@@ -2725,6 +2879,7 @@ async function handleSubmit() {
     padding: 0.35rem 0.5rem;
   }
 
+  .protocol-input-group__select,
   .input--protocol {
     min-width: 4.75rem;
     font-size: 0.75rem;
@@ -2787,11 +2942,10 @@ async function handleSubmit() {
     font-size: 0.8125rem;
   }
 
+  .protocol-input-group__select,
   .input--protocol {
     min-width: 4.5rem;
     font-size: 0.75rem;
-    padding-left: 0.4rem;
-    padding-right: 0.4rem;
   }
 }
 

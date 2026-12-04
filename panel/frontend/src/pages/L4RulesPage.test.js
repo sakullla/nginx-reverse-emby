@@ -396,4 +396,68 @@ describe('L4RulesPage boundary states', () => {
     expect(wrapper.text()).not.toContain('没有匹配的结果')
     expect(wrapper.find('[data-testid="l4-bulk-toggle"]').exists()).toBe(false)
   })
+
+  it('uses a single root element and guards dirty L4RuleForm modals with ConfirmDialog', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const wrapper = mount(L4RulesPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          AgentSearchSelect: { props: ['modelValue', 'agents'], template: '<div />' },
+          L4RuleForm: {
+            name: 'L4RuleForm',
+            props: ['initialData', 'agentId', 'l4Rules'],
+            emits: ['dirty-change', 'success', 'cancel', 'navigate-listeners'],
+            template: '<div class="l4-form-stub"><button type="button" data-test="stub-cancel" @click="$emit(\'cancel\')">cancel</button></div>'
+          },
+          DeleteConfirmDialog: true,
+          RuleDiagnosticModal: true,
+          TrafficTrendModal: true,
+          IdCandidateModal: true,
+          CreateAgentPicker: true,
+          OperationStatusList: true,
+          ListPagination: true
+        }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.element.nodeType).toBe(Node.ELEMENT_NODE)
+    expect(wrapper.element.classList.contains('rules-page')).toBe(true)
+
+    // Clean form closes immediately on Escape
+    await wrapper.get('button[aria-label="添加 L4 规则"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).not.toBeNull()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).toBeNull()
+
+    // Dirty form prompts ConfirmDialog on Escape and Cancel
+    await wrapper.get('button[aria-label="添加 L4 规则"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'L4RuleForm' }).vm.$emit('dirty-change', true)
+    await flushPromises()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="l4-rules-unsaved-confirm"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).not.toBeNull()
+
+    document.body.querySelector('[data-test="stub-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="l4-rules-unsaved-confirm"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).toBeNull()
+  })
 })

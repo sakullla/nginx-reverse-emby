@@ -68,8 +68,9 @@ function mountModal(props = {}) {
     global: {
       stubs: {
         BaseModal: {
-          template: '<div><slot /></div>',
-          props: ['modelValue', 'title', 'size', 'closeOnClickModal']
+          name: 'BaseModal',
+          template: '<div><slot /><div class="modal-footer-stub"><slot name="footer" /></div></div>',
+          props: ['modelValue', 'title', 'size', 'showFooter', 'closeOnClickModal', 'preventClose']
         },
         Transition: false
       }
@@ -780,5 +781,30 @@ describe('RuleDiagnosticModal', () => {
     expect(successSpy).toHaveBeenCalledWith('已复制诊断摘要')
     expect(wrapper.get('[data-test="diagnostic-copy-summary"]').text()).toBe('已复制摘要')
     successSpy.mockRestore()
+  })
+
+  it('renders copy, retry, and close actions in BaseModal #footer and sets preventClose while busy', async () => {
+    const wrapper = mountModal({
+      canRetry: true,
+      task: { state: 'running' }
+    })
+
+    const modal = wrapper.findComponent({ name: 'BaseModal' })
+    expect(modal.props('showFooter')).toBe(true)
+    expect(modal.props('preventClose')).toBe(true)
+
+    const footer = wrapper.get('.modal-footer-stub')
+    expect(footer.find('[data-test="diagnostic-retry"]').exists()).toBe(true)
+    expect(footer.find('[data-test="diagnostic-close"]').exists()).toBe(true)
+    expect(footer.get('[data-test="diagnostic-close"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.setProps({ task: buildTask('http') })
+    expect(modal.props('preventClose')).toBe(false)
+    expect(footer.find('[data-test="diagnostic-copy-summary"]').exists()).toBe(true)
+    const closeBtn = footer.get('[data-test="diagnostic-close"]')
+    expect(closeBtn.attributes('disabled')).toBeUndefined()
+
+    await closeBtn.trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
   })
 })

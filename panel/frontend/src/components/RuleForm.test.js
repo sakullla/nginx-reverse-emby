@@ -1,12 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { routerKey } from 'vue-router'
 import RuleForm from './RuleForm.vue'
+import { getSelectOptions, getSelectValue, selectOption } from '../test/selectHelpers'
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
   updateMutateAsync: vi.fn(),
   query: null,
-  queryOptions: null
+  queryOptions: null,
+  relayListeners: null
 }))
 
 vi.mock('@tanstack/vue-query', async () => {
@@ -36,9 +39,13 @@ vi.mock('../hooks/useRules', () => ({
   useUpdateRule: () => ({ isPending: { value: false }, mutateAsync: mocks.updateMutateAsync })
 }))
 
-vi.mock('../hooks/useRelayListeners', () => ({
-  useAllRelayListeners: () => ({ data: { value: [] } })
-}))
+vi.mock('../hooks/useRelayListeners', async () => {
+  const { ref } = await import('vue')
+  mocks.relayListeners = ref([])
+  return {
+    useAllRelayListeners: () => ({ data: mocks.relayListeners })
+  }
+})
 
 vi.mock('../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({ data: { value: [] } })
@@ -48,12 +55,27 @@ vi.mock('../context/AgentContext', () => ({
   useAgent: () => ({ systemInfo: { value: {} } })
 }))
 
-function mountForm(initialData = null, agentId = 'edge-a') {
-  return mount(RuleForm, {
+const mountedWrappers = []
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  document.body.innerHTML = ''
+})
+
+function mountForm(initialData = null, agentId = 'edge-a', extraGlobal = {}) {
+  const wrapper = mount(RuleForm, {
+    attachTo: document.body,
     props: { agentId, initialData },
-    global: { stubs: { RelayChainInput: true, RouterLink: true } }
+    global: {
+      stubs: { RelayChainInput: true, RouterLink: true },
+      ...extraGlobal
+    }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
+
+const PROVIDER_SELECT = '[data-name="http-backend-provider"]'
 
 async function fillFrontend(wrapper, value = 'media.example.com') {
   await wrapper.get('#frontend-url').setValue(value)
@@ -76,6 +98,7 @@ describe('RuleForm HTTP backend provider', () => {
     mocks.query.isSuccess.value = true
     mocks.query.error.value = null
     mocks.query.refetch.mockReset().mockResolvedValue({})
+    mocks.relayListeners.value = []
   })
 
   it('uses a picker-specific cache key instead of the rules-page catalog shape', () => {
@@ -88,7 +111,8 @@ describe('RuleForm HTTP backend provider', () => {
     const wrapper = mountForm()
     await fillFrontend(wrapper)
     await switchToProvider(wrapper)
-    await wrapper.get('select[name="http-backend-provider"]').setValue('accelerator-installed:default')
+    expect(wrapper.findAll('select')).toHaveLength(0)
+    await selectOption(wrapper, PROVIDER_SELECT, 'accelerator-installed:default')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -113,7 +137,7 @@ describe('RuleForm HTTP backend provider', () => {
     })
     await flushPromises()
 
-    expect(wrapper.get('select[name="http-backend-provider"]').element.value).toBe('accelerator-installed:default')
+    expect(getSelectValue(wrapper, PROVIDER_SELECT)).toBe('accelerator-installed:default')
     expect(wrapper.text()).toContain('已就绪')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -171,15 +195,16 @@ describe('RuleForm HTTP backend provider', () => {
 
     expect(wrapper.text()).toContain('插件列表加载失败')
     expect(wrapper.text()).not.toContain('当前节点没有可用的插件提供商')
-    expect(wrapper.get('select[name="http-backend-provider"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get(PROVIDER_SELECT).attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
 
     await wrapper.get('.provider-picker__error button').trigger('click')
     await flushPromises()
     expect(mocks.query.refetch).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('加速源')
-    expect(wrapper.get('select[name="http-backend-provider"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get(PROVIDER_SELECT).attributes('disabled')).toBeUndefined()
+    const options = await getSelectOptions(wrapper, PROVIDER_SELECT)
+    expect(options.map((option) => option.label).join('\n')).toContain('加速源')
   })
 
   it('keeps the original URL backend layout when the provider catalog is empty', async () => {
@@ -200,7 +225,7 @@ describe('RuleForm HTTP backend provider', () => {
     await wrapper.setProps({ agentId: 'edge-b' })
     await flushPromises()
 
-    expect(wrapper.get('select[name="http-backend-provider"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get(PROVIDER_SELECT).attributes('disabled')).toBeDefined()
     expect(wrapper.text()).not.toContain('accelerator-installed')
     await wrapper.get('form').trigger('submit')
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
@@ -208,10 +233,11 @@ describe('RuleForm HTTP backend provider', () => {
     mocks.query.data.value = { agentId: 'edge-b', providers: [providerFixture('edge-b')] }
     mocks.query.isFetching.value = false
     await flushPromises()
-    const select = wrapper.get('select[name="http-backend-provider"]')
+    const select = wrapper.get(PROVIDER_SELECT)
     expect(select.attributes('disabled')).toBeUndefined()
-    expect(wrapper.text()).toContain('accelerator-edge-b')
-    await select.setValue('accelerator-edge-b:default')
+    const options = await getSelectOptions(wrapper, PROVIDER_SELECT)
+    expect(options.map((option) => option.label).join('\n')).toContain('accelerator-edge-b')
+    await selectOption(wrapper, PROVIDER_SELECT, 'accelerator-edge-b:default')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.createMutateAsync.mock.calls[0][0].backends[0].plugin_provider.instance_id).toBe('accelerator-edge-b')
@@ -315,7 +341,7 @@ describe('RuleForm HTTP backend provider', () => {
       ]
     })
     await flushPromises()
-    await wrapper.get('select[name="http-backend-provider"]').setValue('accelerator-mirror:mirror')
+    await selectOption(wrapper, PROVIDER_SELECT, 'accelerator-mirror:mirror')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -344,9 +370,8 @@ describe('RuleForm HTTP backend provider', () => {
     ]
     const wrapper = mountForm({ id: 74, frontend_url: 'https://revert-edit.example.com', backends })
     await flushPromises()
-    const select = wrapper.get('select[name="http-backend-provider"]')
-    await select.setValue('accelerator-mirror:mirror')
-    await select.setValue('accelerator-installed:default')
+    await selectOption(wrapper, PROVIDER_SELECT, 'accelerator-mirror:mirror')
+    await selectOption(wrapper, PROVIDER_SELECT, 'accelerator-installed:default')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -382,14 +407,15 @@ describe('RuleForm HTTP backend provider', () => {
     await fillFrontend(wrapper)
     await switchToProvider(wrapper)
 
-    expect(wrapper.text()).toContain('hubproxy · 5000')
-    expect(wrapper.text()).toContain('hubproxy · 5001')
-    expect(wrapper.text()).toContain('（当前不可用）')
-    const select = wrapper.get('select[name="http-backend-provider"]')
-    const unavailable = select.findAll('option').find((option) => option.text().includes('5001'))
-    expect(unavailable.attributes('disabled')).toBeDefined()
+    const options = await getSelectOptions(wrapper, PROVIDER_SELECT)
+    const optionText = options.map((option) => option.label).join('\n')
+    expect(optionText).toContain('hubproxy · 5000')
+    expect(optionText).toContain('hubproxy · 5001')
+    expect(optionText).toContain('（当前不可用）')
+    const unavailable = options.find((option) => option.label.includes('5001'))
+    expect(unavailable.disabled).toBe(true)
 
-    await select.setValue('port:control-1:hubproxy:5000')
+    await selectOption(wrapper, PROVIDER_SELECT, 'port:control-1:hubproxy:5000')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -408,12 +434,12 @@ describe('RuleForm HTTP backend provider', () => {
     const wrapper = mountForm()
     await fillFrontend(wrapper)
     await switchToProvider(wrapper)
-    expect(wrapper.text()).toContain('hubproxy · 5000')
+    expect((await getSelectOptions(wrapper, PROVIDER_SELECT)).map((o) => o.label).join('\n')).toContain('hubproxy · 5000')
 
     mocks.query.isFetching.value = true
     await wrapper.setProps({ agentId: 'edge-b' })
     await flushPromises()
-    expect(wrapper.text()).not.toContain('hubproxy · 5000')
+    expect(wrapper.get(PROVIDER_SELECT).attributes('disabled')).toBeDefined()
     await wrapper.get('form').trigger('submit')
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
 
@@ -423,9 +449,10 @@ describe('RuleForm HTTP backend provider', () => {
     }
     mocks.query.isFetching.value = false
     await flushPromises()
-    expect(wrapper.text()).toContain('other · 8080')
-    expect(wrapper.text()).not.toContain('hubproxy · 5000')
-    await wrapper.get('select[name="http-backend-provider"]').setValue('port:control-2:other:8080')
+    const nextLabels = (await getSelectOptions(wrapper, PROVIDER_SELECT)).map((o) => o.label).join('\n')
+    expect(nextLabels).toContain('other · 8080')
+    expect(nextLabels).not.toContain('hubproxy · 5000')
+    await selectOption(wrapper, PROVIDER_SELECT, 'port:control-2:other:8080')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.createMutateAsync.mock.calls[0][0].backends).toEqual([{ url: 'http://127.0.0.1:8080' }])
@@ -439,7 +466,11 @@ describe('RuleForm HTTP backend provider', () => {
     const wrapper = mountForm()
     await fillFrontend(wrapper)
     await switchToProvider(wrapper)
-    await wrapper.get('select[name="http-backend-provider"]').setValue('port:control-1:hubproxy:5000')
+    const options = await getSelectOptions(wrapper, PROVIDER_SELECT)
+    const unavailable = options.find((o) => o.value === 'port:control-1:hubproxy:5000')
+    expect(unavailable.disabled).toBe(true)
+    unavailable.element.click()
+    await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('请选择当前可用的后端')
@@ -457,14 +488,17 @@ describe('RuleForm usability', () => {
     mocks.query.isError.value = false
     mocks.query.isSuccess.value = true
     mocks.query.error.value = null
+    mocks.relayListeners.value = []
   })
 
   function mountAttached() {
-    return mount(RuleForm, {
+    const wrapper = mount(RuleForm, {
       props: { agentId: 'edge-a', initialData: null },
       attachTo: document.body,
       global: { stubs: { RelayChainInput: true, RouterLink: true } }
     })
+    mountedWrappers.push(wrapper)
+    return wrapper
   }
 
   function tabButton(wrapper, tab) {
@@ -558,6 +592,80 @@ describe('RuleForm usability', () => {
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(wrapper.get('.rule-form__footer .rule-form__submit-error').text()).toContain('前端地址已被其它规则使用')
     expect(wrapper.emitted('success')).toBeUndefined()
+  })
+
+  it('supports Left/Right/Home/End keyboard navigation across tabs and wires aria-controls', async () => {
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    const basicTab = tabButton(wrapper, 'basic')
+    const headersTab = tabButton(wrapper, 'headers')
+    const relayTab = tabButton(wrapper, 'relay')
+    expect(basicTab.attributes('aria-controls')).toBeTruthy()
+    expect(wrapper.get(`#${basicTab.attributes('aria-controls')}`).attributes('aria-labelledby')).toBe(basicTab.attributes('id'))
+
+    await basicTab.trigger('keydown', { key: 'ArrowRight' })
+    await flushPromises()
+    expect(headersTab.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(headersTab.element)
+
+    await headersTab.trigger('keydown', { key: 'End' })
+    await flushPromises()
+    expect(relayTab.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(relayTab.element)
+
+    await relayTab.trigger('keydown', { key: 'ArrowLeft' })
+    await flushPromises()
+    expect(headersTab.attributes('aria-selected')).toBe('true')
+
+    await headersTab.trigger('keydown', { key: 'Home' })
+    await flushPromises()
+    expect(basicTab.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(basicTab.element)
+  })
+
+  it('prompts via ConfirmDialog before following 管理监听器 when dirty, and navigates immediately when clean', async () => {
+    mocks.relayListeners.value = [{ id: 1, name: 'relay-hk', transport_mode: 'tls_tcp' }]
+    const routerPush = vi.fn()
+    const wrapper = mountForm(null, 'edge-a', {
+      provide: {
+        [routerKey]: {
+          push: routerPush,
+          resolve: (to) => ({ href: to })
+        }
+      }
+    })
+    await flushPromises()
+
+    // Clean state: navigates immediately.
+    await tabButton(wrapper, 'relay').trigger('click')
+    await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
+    routerPush.mockClear()
+
+    // Dirty state: opens ConfirmDialog and only navigates if confirmed.
+    await tabButton(wrapper, 'basic').trigger('click')
+    await fillFrontend(wrapper, 'dirty.example.com')
+    await tabButton(wrapper, 'relay').trigger('click')
+    await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
+    await flushPromises()
+
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-test="rule-form-leave-confirm"]')).not.toBeNull()
+
+    // Cancel keeps user in form.
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(routerPush).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-test="rule-form-leave-confirm"]')).toBeNull()
+
+    // Confirm proceeds with navigation.
+    await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
   })
 })
 

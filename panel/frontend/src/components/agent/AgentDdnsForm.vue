@@ -89,18 +89,20 @@
               <span class="agent-ddns-form__family-tag">{{ family.short }}</span>
             </div>
             <div v-if="modelValue[family.key].enabled" class="agent-ddns-form__family-body">
-              <label class="agent-ddns-form__field">
-                <span class="agent-ddns-form__label">来源</span>
-                <select
-                  :value="modelValue[family.key].source"
-                  class="agent-ddns-form__input"
+              <div class="agent-ddns-form__field">
+                <label :for="`agent-ddns-source-${family.key}`" class="agent-ddns-form__label">来源</label>
+                <BaseSelect
+                  :id="`agent-ddns-source-${family.key}`"
+                  :model-value="modelValue[family.key].source"
+                  :name="`ddns-${family.key}-source`"
+                  :aria-label="`${family.label} 来源`"
+                  :disabled="!modelValue.enabled"
+                  :options="SOURCE_OPTIONS"
+                  class="agent-ddns-form__select"
                   :data-testid="`agent-ddns-form-${family.key}-source`"
-                  @change="updateFamily(family.key, 'source', $event.target.value)"
-                >
-                  <option value="public_api">公网探测</option>
-                  <option value="interface">本机网卡</option>
-                </select>
-              </label>
+                  @update:model-value="updateFamily(family.key, 'source', $event)"
+                />
+              </div>
               <label v-if="modelValue[family.key].source === 'interface'" class="agent-ddns-form__field">
                 <span class="agent-ddns-form__label">网卡名</span>
                 <input
@@ -147,6 +149,12 @@
 <script setup>
 import { computed } from 'vue'
 import { ddnsStatusBadge } from '../../constants/agentDetailLabels'
+import BaseSelect from '../base/BaseSelect.vue'
+
+const SOURCE_OPTIONS = [
+  { value: 'public_api', label: '公网探测' },
+  { value: 'interface', label: '本机网卡' }
+]
 
 const props = defineProps({
   modelValue: { type: Object, required: true },
@@ -400,6 +408,10 @@ function familyInterfaceMissing(key) {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
+}
+
+.agent-ddns-form__select {
+  width: 100%;
 }
 
 .agent-ddns-form__input {

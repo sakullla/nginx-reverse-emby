@@ -1,5 +1,5 @@
 <template>
-  <form class="relay-listener-form" @submit.prevent="handleSubmit">
+  <form ref="formRef" class="relay-listener-form" @submit.prevent="handleSubmit">
     <div class="relay-listener-form__body">
       <!-- 基础信息 -->
       <section class="settings-card">
@@ -136,18 +136,24 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Relay Transport</label>
-            <select v-model="form.transport_mode" class="input">
-              <option value="tls_tcp">TLS/TCP</option>
-              <option value="quic">QUIC</option>
-            </select>
+            <BaseSelect
+              v-model="form.transport_mode"
+              name="transport-mode"
+              aria-label="Relay Transport"
+              class="relay-listener-form__select"
+              :options="TRANSPORT_MODE_OPTIONS"
+            />
           </div>
 
           <div v-if="form.transport_mode === 'tls_tcp'" class="form-group">
             <label class="form-label">TLS 隐匿策略</label>
-            <select v-model="form.obfs_mode" class="input">
-              <option value="off">关闭</option>
-              <option value="early_window_v2">early_window_v2</option>
-            </select>
+            <BaseSelect
+              v-model="form.obfs_mode"
+              name="obfs-mode"
+              aria-label="TLS 隐匿策略"
+              class="relay-listener-form__select"
+              :options="OBFS_MODE_OPTIONS"
+            />
           </div>
 
           <div v-else class="form-group">
@@ -183,18 +189,24 @@
         <div v-else class="form-row">
           <div class="form-group">
             <label class="form-label">监听证书来源</label>
-            <select v-model="form.certificate_source" class="input">
-              <option value="auto_relay_ca">自动签发（Relay CA）</option>
-              <option value="existing_certificate">绑定已有证书</option>
-            </select>
+            <BaseSelect
+              v-model="form.certificate_source"
+              name="certificate-source"
+              aria-label="监听证书来源"
+              class="relay-listener-form__select"
+              :options="CERTIFICATE_SOURCE_OPTIONS"
+            />
           </div>
 
           <div class="form-group">
             <label class="form-label">信任策略</label>
-            <select v-model="form.trust_mode_source" class="input">
-              <option value="auto">自动（Relay CA + Pin）</option>
-              <option value="custom">高级自定义</option>
-            </select>
+            <BaseSelect
+              v-model="form.trust_mode_source"
+              name="trust-mode-source"
+              aria-label="信任策略"
+              class="relay-listener-form__select"
+              :options="TRUST_MODE_SOURCE_OPTIONS"
+            />
           </div>
         </div>
 
@@ -203,19 +215,17 @@
           class="form-group"
         >
           <label class="form-label" :class="{ 'form-label--required': form.enabled }">绑定监听证书</label>
-          <select
+          <BaseSelect
             id="relay-cert"
-            v-model="form.certificate_id"
-            class="input"
-            :class="{ 'input--error': errors.certificate_id }"
-            :aria-invalid="errors.certificate_id ? 'true' : undefined"
+            v-model="certificateIdModel"
+            name="certificate-id"
+            aria-label="绑定监听证书"
+            class="relay-listener-form__select"
+            :invalid="Boolean(errors.certificate_id)"
             :aria-describedby="errors.certificate_id ? 'relay-cert-error' : undefined"
-          >
-            <option :value="null">请选择证书</option>
-            <option v-for="cert in certificates" :key="cert.id" :value="cert.id">
-              #{{ cert.id }} {{ cert.domain }}
-            </option>
-          </select>
+            :options="certificateOptions"
+            @update:model-value="errors.certificate_id = ''; errors.submit = ''"
+          />
           <FieldError v-if="errors.certificate_id" id="relay-cert-error">{{ errors.certificate_id }}</FieldError>
         </div>
 
@@ -289,27 +299,31 @@
 
           <div class="form-group">
             <label class="form-label">TLS 模式</label>
-            <select
+            <BaseSelect
               v-model="form.tls_mode"
-              class="input"
+              name="tls-mode"
+              aria-label="TLS 模式"
+              class="relay-listener-form__select"
               :disabled="form.trust_mode_source === 'auto'"
-            >
-              <option value="pin_and_ca">Pin + CA</option>
-              <option value="pin_only">仅证书 Pin</option>
-              <option value="ca_only">仅 CA 信任链</option>
-              <option value="pin_or_ca">证书 Pin 或 CA</option>
-            </select>
+              :options="TLS_MODE_OPTIONS"
+              @update:model-value="errors.trust_material = ''; errors.submit = ''"
+            />
           </div>
 
           <div class="form-group">
             <label class="form-label">Pin Set（每行一个，格式 type:value）</label>
             <textarea
+              id="relay-pin-set"
               v-model="pinSetText"
               class="input textarea"
+              :class="{ 'input--error': errors.trust_material }"
               placeholder="spki_sha256:abc123"
               :disabled="form.trust_mode_source === 'auto'"
+              :aria-invalid="errors.trust_material ? 'true' : undefined"
+              :aria-describedby="errors.trust_material ? 'relay-trust-material-error' : undefined"
               rows="3"
               spellcheck="false"
+              @input="errors.trust_material = ''; errors.submit = ''"
             ></textarea>
           </div>
 
@@ -337,7 +351,7 @@
     </div>
 
     <div class="relay-listener-form__footer">
-      <FieldError v-if="errors.trust_material" block class="relay-listener-form__submit-error">
+      <FieldError v-if="errors.trust_material" id="relay-trust-material-error" block class="relay-listener-form__submit-error">
         {{ errors.trust_material }}
       </FieldError>
       <FieldError v-if="errors.submit" block class="relay-listener-form__submit-error">
@@ -355,17 +369,21 @@
         type="submit"
         class="btn btn--primary relay-listener-form__submit"
         :disabled="isLoading"
+        :aria-busy="isLoading ? 'true' : undefined"
       >
-        {{ isEdit ? '保存修改' : '创建监听器' }}
+        <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
+        <span>{{ isEdit ? '保存修改' : '创建监听器' }}</span>
       </button>
     </div>
   </form>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { useCertificates } from '../hooks/useCertificates'
+import { useDirtySnapshot } from '../composables/useUnsavedGuard'
+import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import {
   parsePublicEndpoint,
@@ -374,21 +392,61 @@ import {
   buildBindHostsText
 } from './relay/endpointState.mjs'
 
+const TRANSPORT_MODE_OPTIONS = [
+  { value: 'tls_tcp', label: 'TLS/TCP' },
+  { value: 'quic', label: 'QUIC' }
+]
+
+const OBFS_MODE_OPTIONS = [
+  { value: 'off', label: '关闭' },
+  { value: 'early_window_v2', label: 'early_window_v2' }
+]
+
+const CERTIFICATE_SOURCE_OPTIONS = [
+  { value: 'auto_relay_ca', label: '自动签发（Relay CA）' },
+  { value: 'existing_certificate', label: '绑定已有证书' }
+]
+
+const TRUST_MODE_SOURCE_OPTIONS = [
+  { value: 'auto', label: '自动（Relay CA + Pin）' },
+  { value: 'custom', label: '高级自定义' }
+]
+
+const TLS_MODE_OPTIONS = [
+  { value: 'pin_and_ca', label: 'Pin + CA' },
+  { value: 'pin_only', label: '仅证书 Pin' },
+  { value: 'ca_only', label: '仅 CA 信任链' },
+  { value: 'pin_or_ca', label: '证书 Pin 或 CA' }
+]
+
 const props = defineProps({
   initialData: { type: Object, default: null },
   agentId: { type: [String, Object], required: true }
 })
 
-const emit = defineEmits(['success', 'cancel'])
+const emit = defineEmits(['success', 'cancel', 'dirty-change'])
 
 const createRelayListener = useCreateRelayListener(props.agentId)
 const updateRelayListener = useUpdateRelayListener(props.agentId)
 const { data: certificatesData } = useCertificates(props.agentId)
 
+const formRef = ref(null)
+const submitting = ref(false)
 const certificates = computed(() => certificatesData.value ?? [])
+const certificateOptions = computed(() => [
+  { value: '', label: '请选择证书' },
+  ...certificates.value.map((cert) => ({
+    value: String(cert.id),
+    label: `#${cert.id} ${cert.domain}`
+  }))
+])
 const isEdit = computed(() => !!props.initialData?.id)
 const isPkiManaged = computed(() => props.initialData?.tls_mode === 'pki_mtls')
-const isLoading = computed(() => createRelayListener.isPending.value || updateRelayListener.isPending.value)
+const isLoading = computed(() => (
+  submitting.value
+  || createRelayListener.isPending?.value === true
+  || updateRelayListener.isPending?.value === true
+))
 const publicEndpointLabel = computed(() => '公网入口')
 const publicEndpointPlaceholder = computed(() => 'relay.example.com:7443')
 const publicEndpointHint = computed(() => '使用通配绑定地址时必填；具体绑定地址可直接作为证书端点')
@@ -399,6 +457,67 @@ const tagInput = ref('')
 const pinSetText = ref('')
 const trustedCaSet = ref(new Set())
 const errors = ref(createEmptyErrors())
+
+const certificateIdModel = computed({
+  get() {
+    return form.value.certificate_id == null ? '' : String(form.value.certificate_id)
+  },
+  set(value) {
+    if (value === '' || value == null) {
+      form.value.certificate_id = null
+      return
+    }
+    const num = Number(value)
+    form.value.certificate_id = Number.isInteger(num) ? num : null
+  }
+})
+
+const { isDirty, markClean } = useDirtySnapshot(() => ({
+  name: form.value.name,
+  bind_hosts_text: form.value.bind_hosts_text,
+  public_endpoint: form.value.public_endpoint,
+  listen_port: form.value.listen_port === '' ? null : form.value.listen_port,
+  transport_mode: form.value.transport_mode,
+  relay_acceleration: form.value.relay_acceleration,
+  allow_transport_fallback: form.value.allow_transport_fallback,
+  obfs_mode: form.value.obfs_mode,
+  enabled: form.value.enabled,
+  certificate_id: form.value.certificate_id,
+  certificate_source: form.value.certificate_source,
+  trust_mode_source: form.value.trust_mode_source,
+  tls_mode: form.value.tls_mode,
+  allow_self_signed: form.value.allow_self_signed,
+  tags: form.value.tags,
+  pinSetText: pinSetText.value,
+  trustedCaIds: [...trustedCaSet.value].sort((a, b) => a - b)
+}))
+
+watch(isDirty, (dirty) => {
+  emit('dirty-change', dirty)
+}, { immediate: true })
+
+defineExpose({
+  isDirty,
+  markClean
+})
+
+function describeSubmitError(err) {
+  const message = err?.response?.data?.message || err?.message || (typeof err === 'string' ? err : '')
+  return String(message || '').trim() || '保存失败，请稍后重试'
+}
+
+async function focusFirstInvalidField() {
+  if (errors.value.trust_material && !showAdvanced.value) {
+    showAdvanced.value = true
+  }
+  await nextTick()
+  const field = formRef.value?.querySelector?.('[aria-invalid="true"]')
+  if (!field) return
+  if (typeof field.scrollIntoView === 'function') {
+    field.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+  field.focus?.({ preventScroll: true })
+}
 
 watch(
   () => props.initialData,
@@ -411,6 +530,7 @@ watch(
       .join('\n')
     trustedCaSet.value = new Set((form.value.trusted_ca_certificate_ids || []).map((id) => Number(id)))
     resetErrors()
+    markClean()
   },
   { immediate: true }
 )
@@ -420,7 +540,9 @@ watch(
   (items) => {
     if (!items.length) return
     if (form.value.certificate_source === 'existing_certificate' && form.value.certificate_id == null) {
+      const wasClean = !isDirty.value
       form.value.certificate_id = Number(items[0].id)
+      if (wasClean) markClean()
     }
   },
   { immediate: true }
@@ -704,7 +826,11 @@ function parseIPv4CertificateHost(host) {
 }
 
 async function handleSubmit() {
-  if (!validate()) return
+  if (isLoading.value) return
+  if (!validate()) {
+    await focusFirstInvalidField()
+    return
+  }
 
   const publicEndpoint = parsePublicEndpoint(form.value.public_endpoint)
   const bindHosts = normalizeBindHosts(form.value.bind_hosts_text)
@@ -749,15 +875,20 @@ async function handleSubmit() {
     payload.public_port = publicEndpoint.publicPort
   }
 
+  submitting.value = true
   try {
     if (isEdit.value) {
       await updateRelayListener.mutateAsync({ id: props.initialData.id, ...payload })
     } else {
       await createRelayListener.mutateAsync(payload)
     }
+    markClean()
     emit('success')
-  } catch {
-    // API failures are toasted by useRelayListeners.
+  } catch (err) {
+    // API failures are also toasted by useRelayListeners; keep the form open and show the reason inline.
+    errors.value.submit = describeSubmitError(err)
+  } finally {
+    submitting.value = false
   }
 }
 </script>
@@ -1091,9 +1222,13 @@ async function handleSubmit() {
   height: 0;
 }
 
+.relay-listener-form__select {
+  width: 100%;
+}
+
 .toggle__slider {
   position: relative;
-  width: 42px;
+  width: 44px;
   height: 24px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
@@ -1111,7 +1246,7 @@ async function handleSubmit() {
   border-radius: var(--radius-full);
   background: white;
   transition: transform var(--duration-fast) var(--ease-default);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .toggle__input:checked + .toggle__slider {
@@ -1119,7 +1254,11 @@ async function handleSubmit() {
 }
 
 .toggle__input:checked + .toggle__slider::after {
-  transform: translateX(18px);
+  transform: translateX(20px);
+}
+
+.toggle__input:focus-visible + .toggle__slider {
+  box-shadow: var(--shadow-focus);
 }
 
 .toggle__input:disabled + .toggle__slider {

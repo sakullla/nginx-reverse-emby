@@ -148,10 +148,29 @@
       :subtitle="formModalSubtitle"
       size="xl"
       :close-on-click-modal="false"
-      @update:model-value="closeForm"
+      :before-close="formGuard.guardBeforeClose"
+      @update:model-value="handleFormModalUpdate"
     >
-      <RelayListenerForm :initial-data="editingListener" :agent-id="formAgentId" @success="closeForm" @cancel="closeForm" />
+      <RelayListenerForm
+        :initial-data="editingListener"
+        :agent-id="formAgentId"
+        @dirty-change="formDirty = $event"
+        @success="closeForm"
+        @cancel="requestCloseForm"
+      />
     </BaseModal>
+
+    <ConfirmDialog
+      v-model="formGuard.confirmOpen.value"
+      :title="formGuard.confirmTitle.value"
+      :message="formGuard.confirmMessage.value"
+      :confirm-text="formGuard.confirmText.value"
+      :cancel-text="formGuard.cancelText.value"
+      tone="danger"
+      data-test="relay-unsaved-confirm"
+      @confirm="formGuard.confirmLeave()"
+      @cancel="formGuard.cancelLeave()"
+    />
 
     <DeleteConfirmDialog
       :show="!!deletingListener"
@@ -180,7 +199,6 @@
       :candidates="candidateModalCandidates"
       @select="handleCandidateSelect"
     />
-  </div>
 
     <CreateAgentPicker
       :visible="showCreateAgentPicker"
@@ -188,6 +206,7 @@
       @select="confirmCreateAgent"
       @cancel="showCreateAgentPicker = false"
     />
+  </div>
 </template>
 
 <script setup>
@@ -204,7 +223,9 @@ import IdCandidateModal from '../components/IdCandidateModal.vue'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import ViewToggle from '../components/common/ViewToggle.vue'
@@ -560,6 +581,8 @@ const { nodeTotalFor, trafficFor: trafficForListener } = useTrafficSummaryForRes
 
 const showAddForm = ref(false)
 const editingListener = ref(null)
+const formDirty = ref(false)
+const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingListener = ref(null)
 const deleteError = ref('')
 
@@ -596,6 +619,7 @@ function startCreate() {
   })
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
+    formDirty.value = false
     showAddForm.value = true
     return
   }
@@ -613,6 +637,7 @@ function confirmCreateAgent(agent) {
     return
   }
   formAgentId.value = id
+  formDirty.value = false
   showCreateAgentPicker.value = false
   showAddForm.value = true
 }
@@ -625,6 +650,7 @@ function startEdit(listener) {
   const target = requireMutationAgent(listener, '编辑')
   if (!target) return
   formAgentId.value = target
+  formDirty.value = false
   editingListener.value = listener
 }
 
@@ -636,6 +662,16 @@ function startDelete(listener) {
 function closeForm() {
   showAddForm.value = false
   editingListener.value = null
+  formDirty.value = false
+  formGuard.reset()
+}
+
+function handleFormModalUpdate(nextOpen) {
+  if (!nextOpen) closeForm()
+}
+
+function requestCloseForm() {
+  formGuard.requestLeave(() => closeForm())
 }
 
 function toggleListener(listener) {

@@ -1,5 +1,5 @@
 <template>
-  <form class='cert-form' @submit.prevent='handleSubmit'>
+  <form ref='formRef' class='cert-form' @submit.prevent='handleSubmit'>
     <div class='cert-form__body'>
     <section class='form-section'>
       <div class='section-heading'>
@@ -75,6 +75,7 @@
           placeholder='-----BEGIN CERTIFICATE-----'
           :aria-invalid="errors.certificate_pem ? 'true' : undefined"
           :aria-describedby="errors.certificate_pem ? 'cert-pem-error' : undefined"
+          @input='errors.certificate_pem = ""; errors.submit = ""'
         ></textarea>
         <FieldError v-if='errors.certificate_pem' id='cert-pem-error'>{{ errors.certificate_pem }}</FieldError>
       </div>
@@ -89,6 +90,7 @@
           placeholder='-----BEGIN PRIVATE KEY-----'
           :aria-invalid="errors.private_key_pem ? 'true' : undefined"
           :aria-describedby="errors.private_key_pem ? 'cert-key-error' : undefined"
+          @input='errors.private_key_pem = ""; errors.submit = ""'
         ></textarea>
         <FieldError v-if='errors.private_key_pem' id='cert-key-error'>{{ errors.private_key_pem }}</FieldError>
       </div>
@@ -145,36 +147,51 @@
         <div class='form-row'>
           <div class='form-group'>
             <label class='form-label'>证书类型</label>
-            <select v-model='form.scope' class='input' :disabled='isProtectedSystemRelayCA' @change='handleScopeChange'>
-              <option value='domain'>域名证书</option>
-              <option value='ip'>IP 证书</option>
-            </select>
+            <BaseSelect
+              v-model='form.scope'
+              name='scope'
+              aria-label='证书类型'
+              class='cert-form__select'
+              :disabled='isProtectedSystemRelayCA'
+              :options='SCOPE_OPTIONS'
+              @update:model-value='handleScopeChange'
+            />
           </div>
           <div class='form-group'>
             <label class='form-label'>签发模式</label>
-            <select v-model='form.issuer_mode' class='input' :disabled='form.scope === "ip" || isProtectedSystemRelayCA'>
-              <option value='master_cf_dns'>Master 统一签发 (DNS)</option>
-              <option value='local_http01'>节点本地签发</option>
-            </select>
+            <BaseSelect
+              v-model='form.issuer_mode'
+              name='issuer-mode'
+              aria-label='签发模式'
+              class='cert-form__select'
+              :disabled='form.scope === "ip" || isProtectedSystemRelayCA'
+              :options='ISSUER_MODE_OPTIONS'
+            />
           </div>
         </div>
 
         <div class='form-row'>
           <div class='form-group'>
             <label class='form-label'>用途</label>
-            <select v-model='form.usage' class='input' :disabled='isProtectedSystemRelayCA'>
-              <option value='https'>HTTPS</option>
-              <option value='relay_tunnel'>Relay 隧道</option>
-              <option v-if='isProtectedSystemRelayCA' value='relay_ca'>系统 Relay CA</option>
-              <option value='mixed'>混合用途</option>
-            </select>
+            <BaseSelect
+              v-model='form.usage'
+              name='usage'
+              aria-label='用途'
+              class='cert-form__select'
+              :disabled='isProtectedSystemRelayCA'
+              :options='usageOptions'
+            />
           </div>
           <div class='form-group'>
             <label class='form-label'>证书来源</label>
-            <select v-model='form.certificate_type' class='input' :disabled='isProtectedSystemRelayCA'>
-              <option value='acme'>自动签发</option>
-              <option value='uploaded'>手动上传</option>
-            </select>
+            <BaseSelect
+              v-model='form.certificate_type'
+              name='certificate-type'
+              aria-label='证书来源'
+              class='cert-form__select'
+              :disabled='isProtectedSystemRelayCA'
+              :options='CERTIFICATE_TYPE_OPTIONS'
+            />
           </div>
         </div>
 
@@ -201,16 +218,25 @@
       >
         取消
       </button>
-      <button v-if='!isProtectedSystemRelayCA' type='submit' class='btn btn--primary cert-form__submit' :disabled='isLoading'>
-        {{ isEdit ? '保存修改' : '创建证书' }}
+      <button
+        v-if='!isProtectedSystemRelayCA'
+        type='submit'
+        class='btn btn--primary cert-form__submit'
+        :disabled='isLoading'
+        :aria-busy="isLoading ? 'true' : undefined"
+      >
+        <span v-if='isLoading' class='spinner spinner--sm' aria-hidden='true'></span>
+        <span>{{ isEdit ? '保存修改' : '创建证书' }}</span>
       </button>
     </div>
   </form>
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertificates'
+import { useDirtySnapshot } from '../composables/useUnsavedGuard'
+import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import {
   CERTIFICATE_TEMPLATES,
@@ -220,21 +246,42 @@ import {
   isSystemRelayCA
 } from '../utils/certificateTemplates'
 
+const SCOPE_OPTIONS = [
+  { value: 'domain', label: '域名证书' },
+  { value: 'ip', label: 'IP 证书' }
+]
+
+const ISSUER_MODE_OPTIONS = [
+  { value: 'master_cf_dns', label: 'Master 统一签发 (DNS)' },
+  { value: 'local_http01', label: '节点本地签发' }
+]
+
+const CERTIFICATE_TYPE_OPTIONS = [
+  { value: 'acme', label: '自动签发' },
+  { value: 'uploaded', label: '手动上传' }
+]
+
 const props = defineProps({
   initialData: { type: Object, default: null },
   agentId: { type: [String, Object], required: true }
 })
 
-const emit = defineEmits(['success', 'cancel'])
+const emit = defineEmits(['success', 'cancel', 'dirty-change'])
 
 const createCertificate = useCreateCertificate(props.agentId)
 const updateCertificate = useUpdateCertificate(props.agentId)
 const isEdit = computed(() => !!props.initialData?.id)
-const isLoading = computed(() => createCertificate.isPending.value || updateCertificate.isPending.value)
+const submitting = ref(false)
+const isLoading = computed(() => (
+  submitting.value
+  || createCertificate.isPending?.value === true
+  || updateCertificate.isPending?.value === true
+))
 
+const formRef = ref(null)
 const selectedTemplate = ref(inferCertificateTemplate(props.initialData))
 const showAdvanced = ref(!!props.initialData)
-const form = ref(createInitialForm())
+const form = ref(createInitialForm(props.initialData))
 const uploadedMaterial = reactive({
   certificate_pem: props.initialData?.certificate_pem || '',
   private_key_pem: props.initialData?.private_key_pem || '',
@@ -249,6 +296,17 @@ const errors = reactive({
 })
 const isProtectedSystemRelayCA = computed(() => isSystemRelayCA(props.initialData))
 const isSystemManagedRelayListener = computed(() => isSystemManagedRelayListenerCertificate(props.initialData))
+const usageOptions = computed(() => {
+  const options = [
+    { value: 'https', label: 'HTTPS' },
+    { value: 'relay_tunnel', label: 'Relay 隧道' }
+  ]
+  if (isProtectedSystemRelayCA.value) {
+    options.push({ value: 'relay_ca', label: '系统 Relay CA' })
+  }
+  options.push({ value: 'mixed', label: '混合用途' })
+  return options
+})
 const isRelayListenerAutoIssueSelection = computed(() =>
   !isEdit.value &&
   form.value.usage === 'relay_tunnel' &&
@@ -258,17 +316,74 @@ const showRelayListenerAutoIssueBanner = computed(() =>
   isSystemManagedRelayListener.value || isRelayListenerAutoIssueSelection.value
 )
 
-function createInitialForm() {
+const { isDirty, markClean } = useDirtySnapshot(() => ({
+  domain: form.value.domain,
+  scope: form.value.scope,
+  issuer_mode: form.value.issuer_mode,
+  usage: form.value.usage,
+  certificate_type: form.value.certificate_type,
+  self_signed: form.value.self_signed,
+  enabled: form.value.enabled,
+  tags: form.value.tags,
+  certificate_pem: uploadedMaterial.certificate_pem,
+  private_key_pem: uploadedMaterial.private_key_pem,
+  ca_pem: uploadedMaterial.ca_pem
+}))
+
+watch(isDirty, (dirty) => {
+  emit('dirty-change', dirty)
+}, { immediate: true })
+
+defineExpose({
+  isDirty,
+  markClean
+})
+
+function createInitialForm(initialData = null) {
   return {
-    domain: props.initialData?.domain || '',
-    scope: props.initialData?.scope || 'domain',
-    issuer_mode: props.initialData?.issuer_mode || 'master_cf_dns',
-    usage: props.initialData?.usage || 'https',
-    certificate_type: props.initialData?.certificate_type || 'acme',
-    self_signed: props.initialData?.self_signed === true,
-    enabled: props.initialData?.enabled !== false,
-    tags: Array.isArray(props.initialData?.tags) ? [...props.initialData.tags] : []
+    domain: initialData?.domain || '',
+    scope: initialData?.scope || 'domain',
+    issuer_mode: initialData?.issuer_mode || 'master_cf_dns',
+    usage: initialData?.usage || 'https',
+    certificate_type: initialData?.certificate_type || 'acme',
+    self_signed: initialData?.self_signed === true,
+    enabled: initialData?.enabled !== false,
+    tags: Array.isArray(initialData?.tags) ? [...initialData.tags] : []
   }
+}
+
+watch(
+  () => props.initialData,
+  (value) => {
+    selectedTemplate.value = inferCertificateTemplate(value)
+    showAdvanced.value = !!value
+    form.value = createInitialForm(value)
+    uploadedMaterial.certificate_pem = value?.certificate_pem || ''
+    uploadedMaterial.private_key_pem = value?.private_key_pem || ''
+    uploadedMaterial.ca_pem = value?.ca_pem || ''
+    tagInput.value = ''
+    errors.domain = ''
+    errors.certificate_pem = ''
+    errors.private_key_pem = ''
+    errors.submit = ''
+    markClean()
+  },
+  { immediate: true }
+)
+
+function describeSubmitError(err) {
+  const message = err?.response?.data?.message || err?.message || (typeof err === 'string' ? err : '')
+  return String(message || '').trim() || '保存失败，请稍后重试'
+}
+
+async function focusFirstInvalidField() {
+  await nextTick()
+  const field = formRef.value?.querySelector?.('[aria-invalid="true"]')
+  if (!field) return
+  if (typeof field.scrollIntoView === 'function') {
+    field.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+  field.focus?.({ preventScroll: true })
 }
 
 function selectTemplate(templateId) {
@@ -330,7 +445,7 @@ function validateUploadedFields() {
 }
 
 async function handleSubmit() {
-  if (isProtectedSystemRelayCA.value) {
+  if (isProtectedSystemRelayCA.value || isLoading.value) {
     return
   }
   errors.domain = ''
@@ -338,9 +453,13 @@ async function handleSubmit() {
 
   if (!form.value.domain.trim()) {
     errors.domain = '请输入域名或 IP'
-    return
   }
-  if (!validateUploadedFields()) {
+  const uploadedValid = validateUploadedFields()
+  if (errors.domain || !uploadedValid) {
+    if (!uploadedValid && form.value.certificate_type === 'uploaded' && !showAdvanced.value && !errors.domain) {
+      // Uploaded material section is already visible; keep focus accurate.
+    }
+    await focusFirstInvalidField()
     return
   }
 
@@ -354,15 +473,20 @@ async function handleSubmit() {
     ca_pem: uploadedMaterial.ca_pem.trim()
   }
 
+  submitting.value = true
   try {
     if (isEdit.value) {
       await updateCertificate.mutateAsync({ id: props.initialData.id, ...payload })
     } else {
       await createCertificate.mutateAsync(payload)
     }
+    markClean()
     emit('success')
-  } catch {
-    // API failures are toasted by useCertificates.
+  } catch (err) {
+    // API failures are also toasted by useCertificates; keep the form open and show the reason inline.
+    errors.submit = describeSubmitError(err)
+  } finally {
+    submitting.value = false
   }
 }
 </script>
@@ -524,6 +648,10 @@ async function handleSubmit() {
   color: var(--color-danger);
 }
 
+.cert-form__select {
+  width: 100%;
+}
+
 .input {
   width: 100%;
   min-width: 0;
@@ -616,6 +744,7 @@ async function handleSubmit() {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  cursor: pointer;
 }
 
 .toggle__input {
@@ -631,6 +760,7 @@ async function handleSubmit() {
   height: 24px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
+  transition: background var(--duration-fast) var(--ease-default);
   flex-shrink: 0;
 }
 
@@ -644,6 +774,7 @@ async function handleSubmit() {
   background: white;
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-default);
+  box-shadow: var(--shadow-sm);
 }
 
 .toggle__input:checked + .toggle__slider {
@@ -652,6 +783,14 @@ async function handleSubmit() {
 
 .toggle__input:checked + .toggle__slider::after {
   transform: translateX(20px);
+}
+
+.toggle__input:focus-visible + .toggle__slider {
+  box-shadow: var(--shadow-focus);
+}
+
+.toggle__input:disabled + .toggle__slider {
+  opacity: 0.7;
 }
 
 .toggle__label {

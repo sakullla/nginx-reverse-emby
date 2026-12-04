@@ -141,66 +141,93 @@
             <div class="relay-editor__add-wrap">
               <div class="relay-editor__add-dropdown" :class="{ 'relay-editor__add-dropdown--open': openDropdownLayer === layerIndex }">
                 <button
+                  :ref="(el) => setTriggerRef(layerIndex, el)"
                   type="button"
                   class="relay-editor__add-btn"
                   :disabled="disabled || !availableForLayer(layerIndex).length"
                   :aria-expanded="openDropdownLayer === layerIndex ? 'true' : 'false'"
+                  :aria-controls="openDropdownLayer === layerIndex ? listboxId(layerIndex) : undefined"
                   aria-haspopup="listbox"
                   @click.stop="toggleDropdown(layerIndex)"
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
                     <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
                   </svg>
                   <span>{{ availableForLayer(layerIndex).length ? '添加节点' : '无可用节点' }}</span>
                 </button>
-
-                <div
-                  v-if="openDropdownLayer === layerIndex"
-                  class="relay-editor__dropdown-menu"
-                  role="listbox"
-                  aria-label="可选 Relay 监听器"
-                  tabindex="-1"
-                  :aria-activedescendant="activeDropdownId(layerIndex)"
-                  @keydown="onDropdownKeydown($event, layerIndex)"
-                >
-                  <div class="relay-editor__dropdown-search" @click.stop>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                    </svg>
-                    <input
-                      v-model="layerSearchQueries[layerIndex]"
-                      type="text"
-                      placeholder="搜索监听器..."
-                      class="relay-editor__dropdown-search-input"
-                      aria-label="搜索监听器"
-                      @keydown.down.prevent="focusDropdownMenu"
-                      @keydown.enter.prevent
-                    >
-                  </div>
-                  <div
-                    v-for="listener in filteredAvailableForLayer(layerIndex)"
-                    :key="listener.id"
-                    :id="`relay-option-${layerIndex}-${listener.id}`"
-                    class="relay-editor__dropdown-item"
-                    :class="{ 'relay-editor__dropdown-item--active': isActiveOption(layerIndex, listener.id) }"
-                    role="option"
-                    :aria-selected="isActiveOption(layerIndex, listener.id) ? 'true' : 'false'"
-                    tabindex="-1"
-                    @click.stop="addNode(layerIndex, listener.id)"
-                  >
-                    <span class="relay-editor__dropdown-id">#{{ listener.id }}</span>
-                    <span class="relay-editor__dropdown-name">{{ listener.name || `监听器 ${listener.id}` }}</span>
-                    <span class="relay-editor__dropdown-endpoint">{{ formatPublicEndpoint(listener) }}</span>
-                  </div>
-                  <div v-if="!filteredAvailableForLayer(layerIndex).length" class="relay-editor__dropdown-empty">
-                    {{ availableForLayer(layerIndex).length ? '无匹配结果' : '该层已包含所有可用监听器' }}
-                  </div>
-                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      <Teleport to="body">
+        <div
+          v-if="isDropdownOpen"
+          ref="popoverRef"
+          class="relay-editor__dropdown-popover"
+          :style="popoverStyle"
+          @click.stop
+          @keydown="onPopoverKeydown($event, openDropdownLayer)"
+        >
+          <div class="relay-editor__dropdown-search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              ref="searchInputRef"
+              v-model="layerSearchQueries[openDropdownLayer]"
+              type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="true"
+              :aria-controls="listboxId(openDropdownLayer)"
+              :aria-activedescendant="activeDropdownId(openDropdownLayer)"
+              placeholder="搜索监听器..."
+              class="relay-editor__dropdown-search-input"
+              aria-label="搜索监听器"
+              @input="onSearchInput(openDropdownLayer)"
+              @keydown="onSearchKeydown($event, openDropdownLayer)"
+            >
+          </div>
+          <ul
+            v-if="filteredAvailableForLayer(openDropdownLayer).length"
+            :id="listboxId(openDropdownLayer)"
+            ref="listboxRef"
+            class="relay-editor__dropdown-menu"
+            role="listbox"
+            aria-label="可选 Relay 监听器"
+            tabindex="-1"
+            :aria-activedescendant="activeDropdownId(openDropdownLayer)"
+            @keydown="onListboxKeydown($event, openDropdownLayer)"
+          >
+            <li
+              v-for="listener in filteredAvailableForLayer(openDropdownLayer)"
+              :key="listener.id"
+              :id="optionId(openDropdownLayer, listener.id)"
+              class="relay-editor__dropdown-item"
+              :class="{ 'relay-editor__dropdown-item--active': isActiveOption(openDropdownLayer, listener.id) }"
+              role="option"
+              :aria-selected="isActiveOption(openDropdownLayer, listener.id) ? 'true' : 'false'"
+              @mousemove="setActiveOption(openDropdownLayer, listener.id)"
+              @click.stop="addNode(openDropdownLayer, listener.id)"
+            >
+              <span class="relay-editor__dropdown-id">#{{ listener.id }}</span>
+              <span class="relay-editor__dropdown-name">{{ listener.name || `监听器 ${listener.id}` }}</span>
+              <span class="relay-editor__dropdown-endpoint">{{ formatPublicEndpoint(listener) }}</span>
+            </li>
+          </ul>
+          <div
+            v-else
+            :id="listboxId(openDropdownLayer)"
+            class="relay-editor__dropdown-empty"
+            role="listbox"
+            aria-label="可选 Relay 监听器"
+          >
+            {{ availableForLayer(openDropdownLayer).length ? '无匹配结果' : '该层已包含所有可用监听器' }}
+          </div>
+        </div>
+      </Teleport>
 
       <!-- Add layer button -->
       <button
@@ -259,7 +286,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue'
+import { computed, nextTick, ref, useId, watch, onMounted, onUnmounted } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
@@ -329,56 +356,239 @@ const showPaths = ref(false)
 const layerSearchQueries = ref({})
 // Keyboard-active option per layer (listbox aria-activedescendant target).
 const activeOptions = ref({})
+const popoverRef = ref(null)
+const searchInputRef = ref(null)
+const listboxRef = ref(null)
+const popoverStyle = ref({})
+const triggerRefs = new Map()
+const instanceId = useId()
+
+const isDropdownOpen = computed(() => (
+  openDropdownLayer.value >= 0 && openDropdownLayer.value < displayLayers.value.length
+))
+
+function setTriggerRef(layerIndex, el) {
+  if (el) triggerRefs.set(layerIndex, el)
+  else triggerRefs.delete(layerIndex)
+}
+
+function listboxId(layerIndex) {
+  return `relay-listbox-${instanceId}-${layerIndex}`
+}
+
+function optionId(layerIndex, listenerId) {
+  return `relay-option-${instanceId}-${layerIndex}-${listenerId}`
+}
 
 function activeDropdownId(layerIndex) {
   const id = activeOptions.value[layerIndex]
-  return id != null ? `relay-option-${layerIndex}-${id}` : undefined
+  if (id == null) return undefined
+  const exists = filteredAvailableForLayer(layerIndex).some((listener) => listener.id === id)
+  return exists ? optionId(layerIndex, id) : undefined
 }
 
 function isActiveOption(layerIndex, listenerId) {
   return activeOptions.value[layerIndex] === listenerId
 }
 
-function ensureActiveOption(layerIndex) {
-  if (activeOptions.value[layerIndex] != null) return
-  const first = filteredAvailableForLayer(layerIndex)[0]
-  if (first) activeOptions.value[layerIndex] = first.id
+function setActiveOption(layerIndex, listenerId) {
+  activeOptions.value[layerIndex] = listenerId
 }
 
-function focusDropdownMenu(event) {
-  const menu = event.target.closest('.relay-editor__dropdown-menu')
-  if (menu) menu.focus()
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max)
 }
+
+function updatePopoverPosition() {
+  if (!isDropdownOpen.value) return
+  const trigger = triggerRefs.get(openDropdownLayer.value)
+  if (!trigger || typeof trigger.getBoundingClientRect !== 'function') return
+  const rect = trigger.getBoundingClientRect()
+  const viewportWidth = window.innerWidth || 1024
+  const viewportHeight = window.innerHeight || 768
+  const margin = 8
+  const gap = 6
+  const maxAllowedWidth = Math.max(220, viewportWidth - margin * 2)
+  const preferredWidth = Math.min(360, maxAllowedWidth)
+  const minWidth = Math.min(320, maxAllowedWidth)
+  const maxLeft = Math.max(margin, viewportWidth - margin - preferredWidth)
+  const left = clamp(rect.left, margin, maxLeft)
+  const estimatedHeight = popoverRef.value?.getBoundingClientRect?.().height || 260
+  const spaceBelow = viewportHeight - rect.bottom - gap - margin
+  const spaceAbove = rect.top - gap - margin
+  const placeAbove = spaceBelow < Math.min(estimatedHeight, 200) && spaceAbove > spaceBelow
+
+  const base = {
+    position: 'fixed',
+    left: `${Math.round(left)}px`,
+    minWidth: `${Math.round(minWidth)}px`,
+    maxWidth: `${Math.round(Math.min(380, maxAllowedWidth))}px`,
+    zIndex: 'calc(var(--z-popover, 600) + 10)'
+  }
+
+  if (placeAbove) {
+    const maxHeight = Math.max(140, Math.min(300, spaceAbove))
+    const bottom = Math.max(margin, viewportHeight - rect.top + gap)
+    popoverStyle.value = {
+      ...base,
+      top: 'auto',
+      bottom: `${Math.round(bottom)}px`,
+      maxHeight: `${Math.round(maxHeight)}px`
+    }
+    return
+  }
+
+  const maxHeight = Math.max(140, Math.min(300, spaceBelow))
+  const effectiveHeight = Math.min(estimatedHeight, maxHeight)
+  const top = clamp(rect.bottom + gap, margin, Math.max(margin, viewportHeight - margin - effectiveHeight))
+  popoverStyle.value = {
+    ...base,
+    top: `${Math.round(top)}px`,
+    bottom: 'auto',
+    maxHeight: `${Math.round(maxHeight)}px`
+  }
+}
+
+function closeDropdown({ focusTrigger = false } = {}) {
+  const previousLayer = openDropdownLayer.value
+  if (previousLayer < 0) return
+  openDropdownLayer.value = -1
+  if (focusTrigger) {
+    triggerRefs.get(previousLayer)?.focus?.()
+  }
+}
+
+async function openDropdown(layerIndex) {
+  openDropdownLayer.value = layerIndex
+  layerSearchQueries.value[layerIndex] = ''
+  activeOptions.value[layerIndex] = null
+  await nextTick()
+  if (isDropdownOpen.value) {
+    updatePopoverPosition()
+    searchInputRef.value?.focus?.()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => updatePopoverPosition())
+    }
+  }
+}
+
+watch(
+  () => [isDropdownOpen.value, openDropdownLayer.value],
+  async ([isOpen]) => {
+    if (!isOpen) return
+    await nextTick()
+    updatePopoverPosition()
+    searchInputRef.value?.focus?.()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => updatePopoverPosition())
+    }
+  }
+)
 
 function scrollToActiveOption(layerIndex) {
   const id = activeOptions.value[layerIndex]
   if (id == null) return
   nextTick(() => {
-    document.getElementById(`relay-option-${layerIndex}-${id}`)?.scrollIntoView({ block: 'nearest' })
+    document.getElementById(optionId(layerIndex, id))?.scrollIntoView?.({ block: 'nearest' })
   })
 }
 
-function onDropdownKeydown(event, layerIndex) {
+function moveActiveOption(layerIndex, step) {
   const options = filteredAvailableForLayer(layerIndex)
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    openDropdownLayer.value = -1
+  if (!options.length) {
+    activeOptions.value[layerIndex] = null
     return
   }
-  if (!options.length) return
-  ensureActiveOption(layerIndex)
   const currentId = activeOptions.value[layerIndex]
-  const index = Math.max(0, options.findIndex((listener) => listener.id === currentId))
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  const currentIndex = options.findIndex((listener) => listener.id === currentId)
+  let nextIndex
+  if (currentIndex < 0) {
+    nextIndex = step > 0 ? 0 : options.length - 1
+  } else {
+    nextIndex = clamp(currentIndex + step, 0, options.length - 1)
+  }
+  activeOptions.value[layerIndex] = options[nextIndex].id
+  scrollToActiveOption(layerIndex)
+}
+
+function selectActiveOption(layerIndex) {
+  const activeId = activeOptions.value[layerIndex]
+  if (activeId == null) return false
+  const options = filteredAvailableForLayer(layerIndex)
+  const hit = options.find((listener) => listener.id === activeId)
+  if (!hit) return false
+  addNode(layerIndex, hit.id)
+  return true
+}
+
+function onSearchInput(layerIndex) {
+  const activeId = activeOptions.value[layerIndex]
+  if (activeId == null) return
+  const stillVisible = filteredAvailableForLayer(layerIndex).some((listener) => listener.id === activeId)
+  if (!stillVisible) {
+    activeOptions.value[layerIndex] = null
+  }
+}
+
+function onSearchKeydown(event, layerIndex) {
+  if (event.key === 'Escape') {
     event.preventDefault()
-    const next = event.key === 'ArrowDown'
-      ? Math.min(index + 1, options.length - 1)
-      : Math.max(index - 1, 0)
-    activeOptions.value[layerIndex] = options[next].id
-    scrollToActiveOption(layerIndex)
-  } else if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.stopPropagation()
+    closeDropdown({ focusTrigger: true })
+    return
+  }
+  if (event.key === 'ArrowDown') {
     event.preventDefault()
-    addNode(layerIndex, options[index].id)
+    event.stopPropagation()
+    moveActiveOption(layerIndex, 1)
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    event.stopPropagation()
+    moveActiveOption(layerIndex, -1)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.isComposing) return
+    selectActiveOption(layerIndex)
+  }
+  // Allow Space and all printable keys to type normally into the search input.
+}
+
+function onListboxKeydown(event, layerIndex) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeDropdown({ focusTrigger: true })
+    return
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    event.stopPropagation()
+    moveActiveOption(layerIndex, 1)
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    event.stopPropagation()
+    moveActiveOption(layerIndex, -1)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    event.stopPropagation()
+    selectActiveOption(layerIndex)
+  }
+}
+
+function onPopoverKeydown(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeDropdown({ focusTrigger: true })
   }
 }
 
@@ -439,8 +649,7 @@ function updateLayers(next) {
 function addLayer() {
   const nextIndex = displayLayers.value.length
   updateLayers([...displayLayers.value, []])
-  openDropdownLayer.value = nextIndex
-  layerSearchQueries.value[nextIndex] = ''
+  openDropdown(nextIndex)
 }
 
 function removeLayer(index) {
@@ -448,6 +657,8 @@ function removeLayer(index) {
   updateLayers(next)
   if (openDropdownLayer.value === index) {
     openDropdownLayer.value = -1
+  } else if (openDropdownLayer.value > index) {
+    openDropdownLayer.value -= 1
   }
 }
 
@@ -471,11 +682,9 @@ function moveLayerDown(index) {
 
 function toggleDropdown(layerIndex) {
   if (openDropdownLayer.value === layerIndex) {
-    openDropdownLayer.value = -1
+    closeDropdown()
   } else {
-    openDropdownLayer.value = layerIndex
-    layerSearchQueries.value[layerIndex] = ''
-    ensureActiveOption(layerIndex)
+    openDropdown(layerIndex)
   }
 }
 
@@ -483,6 +692,7 @@ function addNode(layerIndex, listenerId) {
   const id = Number(listenerId)
   if (!Number.isInteger(id) || id <= 0) return
   const next = displayLayers.value.map((l) => [...l])
+  if (!next[layerIndex]) return
   next[layerIndex] = [...next[layerIndex], id]
   updateLayers(next)
   openDropdownLayer.value = -1
@@ -497,17 +707,34 @@ function removeNode(layerIndex, nodeIndex) {
 
 // Close dropdown when clicking outside
 function onDocumentClick(e) {
-  if (!e.target.closest('.relay-editor__add-dropdown')) {
-    openDropdownLayer.value = -1
-  }
+  if (!isDropdownOpen.value) return
+  const target = e.target
+  if (popoverRef.value?.contains(target)) return
+  const activeTrigger = triggerRefs.get(openDropdownLayer.value)
+  if (activeTrigger?.contains(target)) return
+  closeDropdown()
+}
+
+function handleResize() {
+  if (isDropdownOpen.value) updatePopoverPosition()
+}
+
+function handleScroll(event) {
+  if (!isDropdownOpen.value) return
+  if (popoverRef.value && (event.target === popoverRef.value || popoverRef.value.contains(event.target))) return
+  updatePopoverPosition()
 }
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick, true)
+  window.addEventListener('resize', handleResize)
+  window.addEventListener('scroll', handleScroll, true)
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick, true)
+  window.removeEventListener('resize', handleResize)
+  window.removeEventListener('scroll', handleScroll, true)
 })
 </script>
 
@@ -791,117 +1018,6 @@ onUnmounted(() => {
   cursor: not-allowed;
 }
 
-.relay-editor__dropdown-menu {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  left: 0;
-  z-index: 50;
-  min-width: 320px;
-  max-width: 380px;
-  max-height: 280px;
-  overflow-y: auto;
-  background: var(--color-bg-surface);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  padding: 0.25rem;
-}
-
-.relay-editor__dropdown-search {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.5rem;
-  margin-bottom: 0.25rem;
-  border-bottom: 1px solid var(--color-border-default);
-  position: sticky;
-  top: 0;
-  background: var(--color-bg-surface);
-  z-index: 1;
-}
-
-.relay-editor__dropdown-search svg {
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-
-.relay-editor__dropdown-search-input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.25rem 0;
-  border: none;
-  background: transparent;
-  font-size: 0.8125rem;
-  color: var(--color-text-primary);
-  outline: none;
-  font-family: inherit;
-}
-
-.relay-editor__dropdown-search-input::placeholder {
-  color: var(--color-text-muted);
-}
-
-.relay-editor__dropdown-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.625rem;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: 0.8125rem;
-  transition: background 0.1s;
-  min-width: 0;
-}
-
-.relay-editor__dropdown-item:hover,
-.relay-editor__dropdown-item--active {
-  background: var(--color-bg-hover);
-}
-
-.relay-editor__dropdown-menu:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.relay-editor__dropdown-id {
-  font-weight: 700;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  flex-shrink: 0;
-}
-
-.relay-editor__dropdown-name {
-  font-weight: 500;
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex-shrink: 1;
-  min-width: 0;
-}
-
-.relay-editor__dropdown-endpoint {
-  font-size: 0.75rem;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 160px;
-}
-
-.relay-editor__dropdown-empty {
-  padding: 0.75rem;
-  text-align: center;
-  font-size: 0.8125rem;
-  color: var(--color-text-muted);
-}
-
 /* Add layer button */
 .relay-editor__add-layer {
   display: inline-flex;
@@ -1078,16 +1194,6 @@ onUnmounted(() => {
     padding: 0.5rem 0.875rem;
     font-size: 0.875rem;
   }
-  .relay-editor__dropdown-menu {
-    left: 0;
-    right: auto;
-    min-width: unset;
-    width: min(320px, calc(100vw - 2rem));
-    max-height: 240px;
-  }
-  .relay-editor__dropdown-item {
-    padding: 0.625rem 0.75rem;
-  }
   .relay-editor__add-layer {
     padding: 0.75rem;
   }
@@ -1129,5 +1235,132 @@ onUnmounted(() => {
   margin: 0;
   font-size: 0.8125rem;
   color: var(--color-text-muted);
+}
+</style>
+
+<!-- Teleported dropdown popover styles (scoped rules do not apply after Teleport to body) -->
+<style>
+.relay-editor__dropdown-popover {
+  display: flex;
+  flex-direction: column;
+  min-width: 320px;
+  max-width: 380px;
+  max-height: 300px;
+  background: var(--color-bg-surface-raised, var(--color-bg-surface));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl, var(--shadow-lg));
+  padding: 0.25rem;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.relay-editor__dropdown-search {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.5rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface-raised, var(--color-bg-surface));
+  flex-shrink: 0;
+}
+
+.relay-editor__dropdown-search svg {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.relay-editor__dropdown-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem 0;
+  border: none;
+  background: transparent;
+  font-size: 0.8125rem;
+  color: var(--color-text-primary);
+  outline: none;
+  font-family: inherit;
+}
+
+.relay-editor__dropdown-search-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.relay-editor__dropdown-menu {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  min-height: 0;
+  outline: none;
+}
+
+.relay-editor__dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-size: 0.8125rem;
+  transition: background 0.1s;
+  min-width: 0;
+}
+
+.relay-editor__dropdown-item:hover,
+.relay-editor__dropdown-item--active {
+  background: var(--color-bg-hover);
+}
+
+.relay-editor__dropdown-id {
+  font-weight: 700;
+  color: var(--color-primary);
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.relay-editor__dropdown-name {
+  font-weight: 500;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.relay-editor__dropdown-endpoint {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 160px;
+}
+
+.relay-editor__dropdown-empty {
+  padding: 0.75rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 640px) {
+  .relay-editor__dropdown-popover {
+    min-width: unset;
+    width: min(320px, calc(100vw - 1rem));
+  }
+  .relay-editor__dropdown-item {
+    padding: 0.625rem 0.75rem;
+  }
 }
 </style>
