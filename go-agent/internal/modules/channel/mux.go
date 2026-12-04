@@ -43,8 +43,12 @@ var (
 // agent) receives them. Either side may write data, half-close with FIN, or
 // abort with RST.
 type mux struct {
-	conn   net.Conn
-	opener bool
+	handshake     channelHandshake
+	peerConfirmed atomic.Bool
+	identity      string
+	strict        bool
+	conn          net.Conn
+	opener        bool
 
 	writeMu sync.Mutex
 
@@ -62,14 +66,14 @@ type mux struct {
 }
 
 func newMuxOpener(conn net.Conn, keepaliveInterval, keepaliveTimeout time.Duration) *mux {
-	return newMux(conn, true, keepaliveInterval, keepaliveTimeout)
+	return newMux(conn, true, keepaliveInterval, keepaliveTimeout, false)
 }
 
-func newMuxAcceptor(conn net.Conn, keepaliveInterval, keepaliveTimeout time.Duration) *mux {
-	return newMux(conn, false, keepaliveInterval, keepaliveTimeout)
+func newMuxAcceptor(conn net.Conn, keepaliveInterval, keepaliveTimeout time.Duration, probeOnConnect bool) *mux {
+	return newMux(conn, false, keepaliveInterval, keepaliveTimeout, probeOnConnect)
 }
 
-func newMux(conn net.Conn, opener bool, keepaliveInterval, keepaliveTimeout time.Duration) *mux {
+func newMux(conn net.Conn, opener bool, keepaliveInterval, keepaliveTimeout time.Duration, probeOnConnect bool) *mux {
 	m := &mux{
 		conn:     conn,
 		opener:   opener,
@@ -87,13 +91,17 @@ func newMux(conn net.Conn, opener bool, keepaliveInterval, keepaliveTimeout time
 	// PONG, so a single bounded loop refreshes both directions without peers
 	// producing a synchronized PING storm.
 	if !opener && keepaliveInterval > 0 && keepaliveTimeout > 0 {
-		go m.keepaliveLoop(keepaliveInterval, keepaliveTimeout)
+		go m.keepaliveLoop(keepaliveInterval, keepaliveTimeout, probeOnConnect)
 	}
 	return m
 }
 
-func (m *mux) keepaliveLoop(interval, timeout time.Duration) {
-	timer := time.NewTimer(jitterKeepalive(interval))
+func (m *mux) keepaliveLoop(interval, timeout time.Duration, probeOnConnect bool) {
+	initialDelay := jitterKeepalive(interval)
+	if probeOnConnect {
+		initialDelay = 0
+	}
+	timer := time.NewTimer(initialDelay)
 	defer timer.Stop()
 	var sequence uint64
 	for {
@@ -103,10 +111,11 @@ func (m *mux) keepaliveLoop(interval, timeout time.Duration) {
 			return
 		}
 		now := time.Now()
-		if now.Sub(time.Unix(0, m.lastRead.Load())) < interval && now.Sub(time.Unix(0, m.lastWrite.Load())) < interval {
+		if !probeOnConnect && now.Sub(time.Unix(0, m.lastRead.Load())) < interval && now.Sub(time.Unix(0, m.lastWrite.Load())) < interval {
 			timer.Reset(jitterKeepalive(interval))
 			continue
 		}
+		probeOnConnect = false
 
 		sequence++
 		var payload [8]byte
@@ -246,6 +255,9 @@ func (m *mux) readLoop() {
 		default:
 			readErr = fmt.Errorf("channel mux frame type %d is unsupported", frameType)
 			return
+		}
+		if !m.peerConfirmed.Load() {
+			m.peerConfirmed.Store(true)
 		}
 	}
 }

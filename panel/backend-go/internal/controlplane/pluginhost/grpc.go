@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
@@ -66,6 +68,7 @@ func (GRPCDialer) Dial(_ context.Context, endpoint Endpoint, deadline time.Durat
 		conn.Close()
 		return nil, nil, err
 	}
+	client.strictTransport = network == "tcp" && endpoint.transportMode == pkicrypto.TransportStrict
 	return client, conn, nil
 }
 
@@ -104,10 +107,12 @@ func validateEndpoint(runtimeDirectory string, endpoint Endpoint) error {
 }
 
 type dynamicRPCClient struct {
-	conn     grpc.ClientConnInterface
-	cookie   string
-	deadline time.Duration
-	messages map[string]protoreflect.MessageDescriptor
+	conn            grpc.ClientConnInterface
+	cookie          string
+	deadline        time.Duration
+	messages        map[string]protoreflect.MessageDescriptor
+	strictTransport bool
+	handshakeProof  atomic.Pointer[rpcTLSProof]
 }
 
 func newDynamicRPCClient(conn grpc.ClientConnInterface, cookie string, deadline time.Duration) (*dynamicRPCClient, error) {
@@ -136,8 +141,20 @@ func (c *dynamicRPCClient) Handshake(ctx context.Context, request pluginsdk.RPCH
 	setRPCString(input, "generation", request.Generation)
 	setRPCStrings(input, "required_features", request.RequiredFeatures)
 	output := dynamicpb.NewMessage(c.messages["HandshakeResponse"])
-	if err := c.invoke(ctx, "Handshake", input, output); err != nil {
+	var options []grpc.CallOption
+	var authenticated peer.Peer
+	if c.strictTransport {
+		options = append(options, grpc.Peer(&authenticated))
+	}
+	if err := c.invoke(ctx, "Handshake", input, output, options...); err != nil {
 		return pluginsdk.RPCHandshakeResponse{}, err
+	}
+	if c.strictTransport {
+		proof, err := strictRPCPeerProof(authenticated)
+		if err != nil {
+			return pluginsdk.RPCHandshakeResponse{}, err
+		}
+		c.handshakeProof.Store(proof)
 	}
 	return pluginsdk.RPCHandshakeResponse{ABI: getRPCString(output, "abi"), Capabilities: getRPCStrings(output, "capabilities"), Features: getRPCStrings(output, "features")}, nil
 }
@@ -296,11 +313,11 @@ func lifecycleResponseError(response pluginsdk.LifecycleResponse) error {
 	return nil
 }
 
-func (c *dynamicRPCClient) invoke(ctx context.Context, method string, input, output *dynamicpb.Message) error {
+func (c *dynamicRPCClient) invoke(ctx context.Context, method string, input, output *dynamicpb.Message, options ...grpc.CallOption) error {
 	callCtx, cancel := context.WithTimeout(ctx, c.deadline)
 	defer cancel()
 	callCtx = metadata.AppendToOutgoingContext(callCtx, rpcCookieMetadata, c.cookie)
-	if err := c.conn.Invoke(callCtx, "/nre.plugin.rpc.v1.PluginRuntime/"+method, input, output); err != nil {
+	if err := c.conn.Invoke(callCtx, "/nre.plugin.rpc.v1.PluginRuntime/"+method, input, output, options...); err != nil {
 		return fmt.Errorf("control-plane plugin RPC %s: %w", strings.ToLower(method), err)
 	}
 	return nil

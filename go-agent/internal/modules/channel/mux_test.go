@@ -33,7 +33,7 @@ func TestMuxKeepaliveSurvivesBidirectionalIdleDeadline(t *testing.T) {
 	keepaliveInterval := 10 * time.Millisecond
 	keepaliveTimeout := 50 * time.Millisecond
 	opener := newMuxOpener(&muxIdleDeadlineConn{Conn: left, timeout: idleTimeout}, keepaliveInterval, keepaliveTimeout)
-	acceptor := newMuxAcceptor(&muxIdleDeadlineConn{Conn: right, timeout: idleTimeout}, keepaliveInterval, keepaliveTimeout)
+	acceptor := newMuxAcceptor(&muxIdleDeadlineConn{Conn: right, timeout: idleTimeout}, keepaliveInterval, keepaliveTimeout, false)
 	t.Cleanup(func() {
 		_ = opener.Close()
 		_ = acceptor.Close()
@@ -57,7 +57,7 @@ func TestMuxKeepaliveClosesUnresponsivePeer(t *testing.T) {
 		_, _ = io.Copy(io.Discard, right)
 	}()
 
-	muxConn := newMuxAcceptor(left, 10*time.Millisecond, 30*time.Millisecond)
+	muxConn := newMuxAcceptor(left, 10*time.Millisecond, 30*time.Millisecond, false)
 	t.Cleanup(func() { _ = muxConn.Close() })
 	select {
 	case <-muxConn.Done():

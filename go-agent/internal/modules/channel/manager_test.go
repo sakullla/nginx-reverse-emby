@@ -263,6 +263,56 @@ func TestIntegrationChannelStrictSwitchClosesActiveMux(t *testing.T) {
 	}
 }
 
+func TestIntegrationChannelReadinessTracksFreshActiveMux(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires a real post-quantum Channel handshake")
+	}
+	rig := newChannelTestRig(t, newTestCAWithProfile(t, "channel-readiness.test", pkicrypto.MLDSA65), ProtocolTCP, startTCPEcho(t))
+	if got := rig.ensureExit(t); got.State != StateOnline {
+		t.Fatalf("initial Channel status = %+v", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	read := func(m *Manager, generation string) StrictSessionReadiness {
+		t.Helper()
+		reports, err := m.StrictReadiness(ctx, generation)
+		if err != nil || len(reports) != 1 {
+			t.Fatalf("read active Channel: %+v, %v", reports, err)
+		}
+		return reports[0]
+	}
+	if result := read(rig.entry, "first"); result.Proof != nil || result.Blocker == "" {
+		t.Fatalf("adopted a Channel mux established before readiness collection: %+v", result)
+	}
+	waitPair := func(generation string) (StrictSessionReadiness, StrictSessionReadiness) {
+		t.Helper()
+		for ctx.Err() == nil {
+			entry := read(rig.entry, generation)
+			exit := read(rig.exit, generation)
+			if entry.Proof != nil && exit.Proof != nil && entry.Proof.ConnectionID == exit.Proof.ConnectionID {
+				return entry, exit
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("missing paired Channel readiness proofs")
+		return StrictSessionReadiness{}, StrictSessionReadiness{}
+	}
+	entry, exit := waitPair("first")
+	if entry.PeerAgentID != "exit-agent" || exit.PeerAgentID != "entry-agent" || entry.Proof.PeerCertificateSHA256 != exit.Proof.LocalCertificateSHA256 ||
+		entry.ActiveConnectionID == "" || entry.ActiveConnectionID != exit.ActiveConnectionID {
+		t.Fatalf("Channel proof identity differs from the active pair: %+v, %+v", entry, exit)
+	}
+	if result := read(rig.entry, "second"); result.Proof != nil {
+		t.Fatal("a changed generation reused the old Channel proof")
+	}
+	_ = read(rig.exit, "second")
+	newEntry, _ := waitPair("second")
+	if newEntry.Proof.Generation != "second" || newEntry.Proof.ConnectionID == entry.Proof.ConnectionID || newEntry.ActiveConnectionID != entry.ActiveConnectionID {
+		t.Fatal("a new generation did not establish a fresh Channel handshake")
+	}
+	assertBridgeEcho(t, rig.bridge, "Channel remains reachable")
+}
+
 func TestChannelUDPEndToEndDirect(t *testing.T) {
 	rig := newChannelTestRig(t, newTestCA(t, "domain-1"), ProtocolUDP, startUDPEcho(t))
 	status := rig.ensureExit(t)

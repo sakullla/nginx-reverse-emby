@@ -111,6 +111,10 @@ func clientTunnelTLSConfig(ctx context.Context, provider TLSMaterialProvider, li
 	if err != nil {
 		return nil, err
 	}
+	return clientTunnelTLSConfigForProvider(ctx, tunnel, listener, address, serverNameOverride)
+}
+
+func clientTunnelTLSConfigForProvider(ctx context.Context, tunnel TunnelCredentialProvider, listener Listener, address, serverNameOverride string) (*tls.Config, error) {
 	security, err := tunnel.LoadTunnelSecurity(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load tunnel security state: %w", err)
@@ -640,7 +644,6 @@ func tunnelSecurityFenceMode(previous, next TunnelSecurityState) tunnelFenceMode
 		return tunnelFenceNone
 	}
 	if previous.Snapshot.PKIDomainID != next.Snapshot.PKIDomainID || previous.Snapshot.PKIEpoch != next.Snapshot.PKIEpoch ||
-		tunnelTransportPolicyChanged(previous, next) ||
 		next.Snapshot.SecurityRevision < previous.Snapshot.SecurityRevision {
 		return tunnelFenceListeners
 	}
@@ -659,7 +662,8 @@ func tunnelSecurityFenceMode(previous, next TunnelSecurityState) tunnelFenceMode
 			return tunnelFenceListeners
 		}
 	}
-	if containsNewTunnelSecurityValue(previous.Snapshot.RevokedIdentityIDs, next.Snapshot.RevokedIdentityIDs) ||
+	if tunnelTransportPolicyChanged(previous, next) ||
+		containsNewTunnelSecurityValue(previous.Snapshot.RevokedIdentityIDs, next.Snapshot.RevokedIdentityIDs) ||
 		containsNewTunnelSecurityValue(previous.Snapshot.RevokedSerials, next.Snapshot.RevokedSerials) {
 		return tunnelFenceSessions
 	}

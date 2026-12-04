@@ -116,7 +116,7 @@ func (s *serverTLSTCPSession) handleStream(listener Listener, stream *tlsTCPLogi
 			s.tunnel.removeStream(stream.streamID)
 			return
 		}
-		_ = s.writeOpenResult(stream.streamID, muxOpenResult{OK: true, ProbeTimings: timings})
+		_ = s.writeOpenResult(stream.streamID, muxOpenResult{OK: true, ProbeTimings: timings, Readiness: s.server.probeReadiness(listener, request)})
 		s.tunnel.removeStream(stream.streamID)
 		return
 	}

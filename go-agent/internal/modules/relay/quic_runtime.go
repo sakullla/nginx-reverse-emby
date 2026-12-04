@@ -203,7 +203,7 @@ func (s *Server) handleQUICStream(conn *quic.Conn, stream *quic.Stream, listener
 			return
 		}
 		_ = withFrameDeadline(clientConn, func() error {
-			return writeRelayResponse(clientConn, relayResponse{OK: true, ProbeTimings: timings})
+			return writeRelayResponse(clientConn, relayResponse{OK: true, ProbeTimings: timings, Readiness: s.probeReadiness(listener, request)})
 		})
 		cancelStream = false
 		return
@@ -554,6 +554,18 @@ func serverQUICTLSConfig(ctx context.Context, provider TLSMaterialProvider, list
 	cfg.NextProtos = []string{relayStrictALPN, relayQUICALPN}
 	if listener.RelayAcceleration {
 		cfg.NextProtos = []string{relayBondALPN, relayStrictALPN, relayQUICALPN}
+	}
+	if normalizeTLSModeValue(listener.TLSMode) == TLSModePKIMTLS {
+		protocols := cfg.NextProtos
+		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			active, err := serverTLSConfig(hello.Context(), provider, listener)
+			if err != nil {
+				return nil, err
+			}
+			active.MinVersion = tls.VersionTLS13
+			active.NextProtos = protocols
+			return active, nil
+		}
 	}
 	return cfg, nil
 }

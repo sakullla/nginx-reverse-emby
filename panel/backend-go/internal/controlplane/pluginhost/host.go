@@ -5,6 +5,7 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
@@ -148,6 +150,10 @@ type Host struct {
 	dialer                 RPCDialer
 	authorize              func(Candidate) error
 	provision              func(string, Endpoint) (controlAttemptSecurity, error)
+	transportMode          pkicrypto.TransportMode
+	transportPolicy        atomic.Pointer[pkicrypto.TransportPolicy]
+	strictMu               sync.Mutex
+	strictProofs           map[string]StrictRPCReadiness
 	logs                   io.Writer
 	active                 map[string]*Instance
 	prepared               map[*Instance]struct{}
@@ -241,6 +247,9 @@ type Instance struct {
 	logErr                     error
 	exitErrorConsumed          bool
 	candidate                  Candidate
+	attemptID                  string
+	transport                  pkicrypto.TransportMode
+	tlsProof                   *rpcTLSProof
 	control                    *runtimeControl
 	securityCleanup            func() error
 	hostResourceCleanup        func() error
@@ -278,11 +287,8 @@ func New(runtimeRoot string, launcher Launcher, dialer RPCDialer, logs io.Writer
 			return nil, err
 		}
 	}
-	provision := func(directory string, endpoint Endpoint) (controlAttemptSecurity, error) {
-		return provisionControlAttemptSecurityWithOps(directory, endpoint, controlAttemptSecurityOps{transportMode: mode})
-	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{ctx: ctx, cancel: cancel, runtimeRoot: runtimeRoot, launcher: launcher, dialer: dialer, authorize: authorizeSandbox, provision: provision, logs: logs, active: make(map[string]*Instance), prepared: make(map[*Instance]struct{}), observerErrors: make(map[string]error)}, nil
+	return &Host{ctx: ctx, cancel: cancel, runtimeRoot: runtimeRoot, launcher: launcher, dialer: dialer, authorize: authorizeSandbox, transportMode: mode, logs: logs, active: make(map[string]*Instance), prepared: make(map[*Instance]struct{}), observerErrors: make(map[string]error)}, nil
 }
 
 func (h *Host) SetStatusObserver(observer func(RuntimeStatus) error) {
@@ -311,7 +317,14 @@ func (h *Host) StatusPersistenceError(instanceID string) error {
 	return h.observerErrors[instanceID]
 }
 
-func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (instance *Instance, resultErr error) {
+func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (*Instance, error) {
+	if h == nil {
+		return nil, errors.New("control-plane plugin host is required")
+	}
+	return h.prepareCandidateTransport(ctx, candidate, h.effectiveTransportMode(), false)
+}
+
+func (h *Host) prepareCandidateTransport(ctx context.Context, candidate Candidate, mode pkicrypto.TransportMode, probeOnly bool) (instance *Instance, resultErr error) {
 	defer func() { resultErr = controlLifecycleError(candidate, "preparation", resultErr) }()
 	if h == nil {
 		return nil, errors.New("control-plane plugin host is required")
@@ -376,7 +389,9 @@ func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (insta
 	}
 	provision := h.provision
 	if provision == nil {
-		provision = provisionControlAttemptSecurity
+		provision = func(directory string, endpoint Endpoint) (controlAttemptSecurity, error) {
+			return provisionControlAttemptSecurityWithOps(directory, endpoint, controlAttemptSecurityOps{transportMode: mode})
+		}
 	}
 	security, provisionErr := provision(filepath.Dir(executable), candidate.Endpoint)
 	if candidate.GracePeriod <= 0 {
@@ -400,7 +415,7 @@ func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (insta
 	}
 	candidate.attemptEnvironment = append(candidate.attemptEnvironment, runtimeIdentityEnvironment...)
 	if security.cleanup != nil {
-		instance = &Instance{ID: candidate.InstanceID, Generation: candidate.Identity.Generation, Executable: executable, State: "starting", grace: candidate.GracePeriod, candidate: candidate, securityCleanup: security.cleanup, processCancel: cancelAttempt, setupDone: make(chan struct{})}
+		instance = &Instance{ID: candidate.InstanceID, Generation: candidate.Identity.Generation, Executable: executable, State: "starting", grace: candidate.GracePeriod, candidate: candidate, attemptID: rand.Text(), transport: security.endpoint.transportMode, securityCleanup: security.cleanup, processCancel: cancelAttempt, setupDone: make(chan struct{})}
 		h.mu.Lock()
 		h.prepared[instance] = struct{}{}
 		closed := h.closed || h.revokedGenerations[identity]
@@ -429,7 +444,7 @@ func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (insta
 	}
 	config := append([]byte(nil), candidate.Config...)
 	logSecrets := append([]string{candidate.Endpoint.Cookie}, candidate.LogSecrets...)
-	if candidate.ResolveConfigAndSecrets != nil {
+	if !probeOnly && candidate.ResolveConfigAndSecrets != nil {
 		var exact []string
 		config, exact, err = candidate.ResolveConfigAndSecrets(attemptCtx, candidate.Identity.Generation)
 		candidate.secretBearing = len(exact) > 0
@@ -437,7 +452,7 @@ func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (insta
 			return nil, errors.Join(errors.New("control-plane plugin config redemption failed"), err)
 		}
 		logSecrets = append(logSecrets, exact...)
-	} else if candidate.ResolveConfig != nil {
+	} else if !probeOnly && candidate.ResolveConfig != nil {
 		config, err = candidate.ResolveConfig(attemptCtx, candidate.Identity.Generation)
 		if err != nil {
 			return nil, errors.Join(errors.New("control-plane plugin config redemption failed"), err)
@@ -499,6 +514,17 @@ func (h *Host) PrepareCandidate(ctx context.Context, candidate Candidate) (insta
 	}
 	if err := validateHandshake(handshake, response); err != nil {
 		return nil, controlLifecycleError(candidate, "handshake", err)
+	}
+	if mode == pkicrypto.TransportStrict && strings.EqualFold(candidate.Endpoint.Network, "tcp") {
+		if client, ok := client.(*dynamicRPCClient); ok && instance.transport == pkicrypto.TransportStrict {
+			instance.tlsProof = client.handshakeProof.Load()
+		}
+		if instance.tlsProof == nil {
+			return nil, errors.New("control-plane plugin RPC did not complete a strict TLS handshake")
+		}
+	}
+	if probeOnly {
+		return instance, nil
 	}
 	request := pluginsdk.LifecycleRequest{Generation: candidate.Identity.Generation, Config: config}
 	prepareResponse, err := client.Prepare(attemptCtx, request)
@@ -612,6 +638,13 @@ func (h *Host) PreparePublication(instances []*Instance) (*PreparedPublication, 
 				cleanup.control.cancel()
 			}
 			return nil, errors.New("control-plane plugin instance is no longer prepared")
+		}
+		if !h.attemptTransportAllowed(entry.instance) {
+			h.mu.Unlock()
+			for _, cleanup := range entries {
+				cleanup.control.cancel()
+			}
+			return nil, errors.New("control-plane RPC transport policy changed before publication")
 		}
 		entry.previous = h.active[entry.instance.ID]
 		workers := 1
@@ -1126,7 +1159,7 @@ func (i *Instance) stop(ctx context.Context) error {
 			terminated = true
 		default:
 		}
-		if !terminated && i.rpcStopErr == nil && i.client != nil {
+		if !terminated && rpcStopEligible && i.rpcStopErr == nil && i.client != nil {
 			timer := time.NewTimer(grace)
 			select {
 			case <-i.done:
@@ -1148,7 +1181,7 @@ func (i *Instance) stop(ctx context.Context) error {
 				i.signalErr = i.process.Signal(os.Interrupt)
 				i.interruptAccepted = i.signalErr == nil
 			})
-			if graceful {
+			if graceful && !(runtime.GOOS == "windows" && errors.Is(i.signalErr, errors.ErrUnsupported)) {
 				timer := time.NewTimer(grace)
 				select {
 				case <-i.done:
@@ -1213,7 +1246,11 @@ func (i *Instance) stop(ctx context.Context) error {
 	if processExited && i.processCancel != nil {
 		i.processCancel()
 	}
-	return errors.Join(i.rpcStopErr, i.signalErr, signalErr, killErr, joinErr, waitErr, closeErr, cleanupErr)
+	interruptErr := i.signalErr
+	if processExited && runtime.GOOS == "windows" && errors.Is(interruptErr, errors.ErrUnsupported) {
+		interruptErr = nil
+	}
+	return errors.Join(i.rpcStopErr, interruptErr, signalErr, killErr, joinErr, waitErr, closeErr, cleanupErr)
 }
 
 func (i *Instance) cleanupSecurity() error {
@@ -1412,7 +1449,13 @@ func (h *Host) watch(control *runtimeControl, instance *Instance) {
 			_ = replacement.Stop(context.Background())
 			return
 		}
-		publication, routeErr := h.uiRoutePublication(instance, replacement)
+		var routeErr error
+		var publication uiRoutePublication
+		if h.attemptTransportAllowed(replacement) {
+			publication, routeErr = h.uiRoutePublication(instance, replacement)
+		} else {
+			routeErr = errors.New("control-plane RPC transport policy changed during restart")
+		}
 		var routes *uiRouteReservation
 		if routeErr == nil {
 			routes, routeErr = reserveUIRoutePublication([]uiRoutePublication{publication})

@@ -9,8 +9,10 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
@@ -22,9 +24,11 @@ import (
 type Manager struct {
 	cfg Config
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	closed   bool
+	mu              sync.Mutex
+	sessions        map[string]*session
+	closed          bool
+	proofGeneration atomic.Pointer[string]
+	strictMu        sync.Mutex
 }
 
 type session struct {
@@ -35,6 +39,7 @@ type session struct {
 
 type sessionRuntime interface {
 	status() SessionStatus
+	currentMux() *mux
 }
 
 // NewManager creates a channel manager. Credentials are required: channel
@@ -47,7 +52,14 @@ func NewManager(cfg Config) (*Manager, error) {
 	if cfg.Credentials == nil {
 		return nil, errors.New("channel manager tunnel credential provider is required")
 	}
-	return &Manager{cfg: cfg, sessions: make(map[string]*session)}, nil
+	m := &Manager{cfg: cfg, sessions: make(map[string]*session)}
+	m.cfg.probeGeneration = func() string {
+		if generation := m.proofGeneration.Load(); generation != nil {
+			return *generation
+		}
+		return ""
+	}
+	return m, nil
 }
 
 // Ensure applies a session spec idempotently: an identical live session is
@@ -241,6 +253,7 @@ type entryRuntime struct {
 
 	mu        sync.Mutex
 	active    *mux
+	probe     channelProbe
 	lastError string
 }
 
@@ -377,28 +390,66 @@ func (r *entryRuntime) serveIngressConn(ctx context.Context, conn net.Conn) {
 		r.setError("channel entry tunnel TLS: " + err.Error())
 		return
 	}
+	serverCertificate := tlsConfig.GetCertificate
+	var probeObservation *relay.StrictHandshake
+	var probeGeneration string
+	tlsConfig.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if !slices.Contains(hello.SupportedProtos, channelReadinessALPN) {
+			return nil, nil
+		}
+		if r.cfg.probeGeneration != nil {
+			probeGeneration = r.cfg.probeGeneration()
+		}
+		if probeGeneration == "" {
+			return nil, errors.New("Channel entry is not collecting readiness")
+		}
+		probeConfig := tlsConfig.Clone()
+		probeConfig.GetConfigForClient = nil
+		probeConfig.GetCertificate = serverCertificate
+		probeConfig.NextProtos = []string{channelReadinessALPN}
+		pkicrypto.ApplyStrictTLS(probeConfig)
+		var err error
+		probeObservation, err = relay.ObserveStrictHandshake(hello.Context(), r.cfg.Credentials, probeConfig, true)
+		return probeConfig, err
+	}
+	proof, observation := r.cfg.observeHandshake(handshakeCtx, tlsConfig, true)
 	tlsConn := tls.Server(conn, tlsConfig)
 	err = tlsConn.HandshakeContext(handshakeCtx)
-	cancel()
 	if err != nil {
+		cancel()
 		_ = tlsConn.Close()
 		r.setError("channel entry handshake: " + err.Error())
 		return
 	}
+	state := tlsConn.ConnectionState()
+	if state.NegotiatedProtocol == channelReadinessALPN {
+		defer cancel()
+		defer conn.Close()
+		deadline, _ := handshakeCtx.Deadline()
+		_ = conn.SetDeadline(deadline)
+		r.acceptStrictProbe(handshakeCtx, tlsConn, probeObservation, probeGeneration)
+		return
+	}
+	cancel()
 	_ = tlsConn.SetDeadline(time.Time{})
+	proof.complete(ctx, r.cfg, observation, r.spec, state)
 	muxConn := newMuxOpener(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout)
+	muxConn.handshake = proof
+	muxConn.identity, muxConn.strict = currentChannelIdentity(state), proof.strict
 	r.mu.Lock()
 	previous := r.active
 	r.active = muxConn
+	r.probe = channelProbe{}
 	r.lastError = ""
 	r.mu.Unlock()
 	if previous != nil {
 		_ = previous.Close()
 	}
-	securityErr := watchTunnelSecurity(ctx, muxConn, tlsConfig, tlsConn.ConnectionState())
+	securityErr := watchTunnelSecurity(ctx, muxConn, tlsConfig, state)
 	r.mu.Lock()
 	if r.active == muxConn {
 		r.active = nil
+		r.probe = channelProbe{}
 		if securityErr != nil {
 			r.lastError = "channel security changed: " + securityErr.Error()
 		} else if err := muxConn.Err(); err != nil && !errors.Is(err, errMuxClosed) && ctx.Err() == nil {
@@ -640,6 +691,8 @@ type exitRuntime struct {
 	mu     sync.Mutex
 	online bool
 	last   string
+	active *mux
+	probe  channelProbe
 }
 
 func startExitRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*exitRuntime, error) {
@@ -680,6 +733,12 @@ func (r *exitRuntime) setState(online bool, lastError string) {
 	r.online = online
 	r.last = lastError
 	r.mu.Unlock()
+}
+
+func (r *exitRuntime) currentMux() *mux {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active
 }
 
 func (r *exitRuntime) reportFirst() {
@@ -752,8 +811,9 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 		_ = conn.Close()
 		return 0, fmt.Errorf("channel exit tunnel tls: %w", err)
 	}
-	tlsConn := tls.Client(conn, tlsConfig)
 	handshakeCtx, cancelHandshake := context.WithTimeout(ctx, r.cfg.ConnectTimeout)
+	proof, observation := r.cfg.observeHandshake(handshakeCtx, tlsConfig, false)
+	tlsConn := tls.Client(conn, tlsConfig)
 	err = tlsConn.HandshakeContext(handshakeCtx)
 	cancelHandshake()
 	if err != nil {
@@ -762,17 +822,28 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
 	establishedAt := time.Now()
-	r.setState(true, "")
-	r.reportFirst()
-	defer r.setState(false, "")
-
-	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout)
+	state := tlsConn.ConnectionState()
+	proof.complete(ctx, r.cfg, observation, r.spec, state)
+	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout, proof.proof != nil)
+	muxConn.handshake = proof
+	muxConn.identity, muxConn.strict = currentChannelIdentity(state), proof.strict
 	defer muxConn.Close()
+	r.mu.Lock()
+	r.active, r.online, r.last = muxConn, true, ""
+	r.probe = channelProbe{}
+	r.mu.Unlock()
+	r.reportFirst()
+	defer func() {
+		r.mu.Lock()
+		r.active, r.online = nil, false
+		r.probe = channelProbe{}
+		r.mu.Unlock()
+	}()
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
 	securityError := make(chan error, 1)
 	go func() {
-		if err := watchTunnelSecurity(serveCtx, muxConn, tlsConfig, tlsConn.ConnectionState()); err != nil {
+		if err := watchTunnelSecurity(serveCtx, muxConn, tlsConfig, state); err != nil {
 			securityError <- err
 		}
 		cancelServe()

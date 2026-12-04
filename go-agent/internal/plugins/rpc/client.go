@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
@@ -44,10 +46,12 @@ type DialConfig struct {
 }
 
 type Client struct {
-	conn     grpc.ClientConnInterface
-	cookie   string
-	deadline time.Duration
-	messages map[string]protoreflect.MessageDescriptor
+	conn            grpc.ClientConnInterface
+	cookie          string
+	deadline        time.Duration
+	messages        map[string]protoreflect.MessageDescriptor
+	strictTransport bool
+	handshakeProof  atomic.Pointer[rpcTLSProof]
 }
 
 func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
@@ -98,6 +102,7 @@ func Dial(ctx context.Context, cfg DialConfig) (*Client, func() error, error) {
 		_ = conn.Close()
 		return nil, nil, err
 	}
+	client.strictTransport = network == "tcp" && cfg.transportMode == pkicrypto.TransportStrict
 	probeCtx, cancel := context.WithTimeout(ctx, client.deadline)
 	defer cancel()
 	conn.Connect()
@@ -178,12 +183,24 @@ func (c *Client) Handshake(ctx context.Context, request pluginsdk.RPCHandshakeRe
 	setString(message, "generation", request.Generation)
 	setStrings(message, "required_features", request.RequiredFeatures)
 	response := dynamicpb.NewMessage(c.messages["HandshakeResponse"])
-	if err := c.invoke(ctx, "Handshake", message, response); err != nil {
+	var options []grpc.CallOption
+	var authenticated peer.Peer
+	if c.strictTransport {
+		options = append(options, grpc.Peer(&authenticated))
+	}
+	if err := c.invoke(ctx, "Handshake", message, response, options...); err != nil {
 		return pluginsdk.RPCHandshakeResponse{}, err
 	}
 	result := pluginsdk.RPCHandshakeResponse{ABI: getString(response, "abi"), Capabilities: getStrings(response, "capabilities"), Features: getStrings(response, "features")}
 	if err := ValidateHandshake(request, result); err != nil {
 		return pluginsdk.RPCHandshakeResponse{}, err
+	}
+	if c.strictTransport {
+		proof, err := strictRPCPeerProof(authenticated)
+		if err != nil {
+			return pluginsdk.RPCHandshakeResponse{}, err
+		}
+		c.handshakeProof.Store(proof)
 	}
 	return result, nil
 }
@@ -332,11 +349,11 @@ func (c *Client) lifecycle(ctx context.Context, method string, request pluginsdk
 	return result, nil
 }
 
-func (c *Client) invoke(ctx context.Context, method string, request, response *dynamicpb.Message) error {
+func (c *Client) invoke(ctx context.Context, method string, request, response *dynamicpb.Message, options ...grpc.CallOption) error {
 	callCtx, cancel := context.WithTimeout(ctx, c.deadline)
 	defer cancel()
 	callCtx = metadata.AppendToOutgoingContext(callCtx, CookieMetadataKey, c.cookie)
-	if err := c.conn.Invoke(callCtx, "/"+rpcServiceName+"/"+method, request, response); err != nil {
+	if err := c.conn.Invoke(callCtx, "/"+rpcServiceName+"/"+method, request, response, options...); err != nil {
 		return fmt.Errorf("RPC plugin %s: %w", strings.ToLower(method), err)
 	}
 	return nil

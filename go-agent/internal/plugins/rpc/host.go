@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,10 +11,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -124,6 +127,10 @@ type RuntimeStatus struct {
 }
 
 type hostAttempt struct {
+	id            string
+	processID     string
+	transport     pkicrypto.TransportMode
+	proof         *rpcTLSProof
 	handleReady   chan struct{}
 	stopMu        sync.Mutex
 	handle        *pluginprocess.Handle
@@ -184,6 +191,10 @@ type Host struct {
 	install                 func(context.Context, string, pluginprocess.Artifact) (string, error)
 	supervisor              *pluginprocess.Supervisor
 	transportMode           pkicrypto.TransportMode
+	transportPolicy         atomic.Pointer[pkicrypto.TransportPolicy]
+	strictMu                sync.Mutex
+	strictProofs            map[string]StrictRPCReadiness
+	strictRetired           map[*hostAttempt]*HostedInstance
 	dial                    DialFunc
 	provision               func(string, DialConfig) (attemptSecurity, error)
 	redeemer                SecretRedeemer
@@ -377,6 +388,10 @@ func (h *Host) Activate(ctx context.Context, candidate HostCandidate) (*HostedIn
 		cleanupErr := h.stopPending(instance)
 		return nil, errors.Join(errors.New("RPC plugin host activation canceled before candidate publication"), activationCtx.Err(), cleanupErr)
 	}
+	if !h.attemptTransportAllowed(candidate.Dial.Network, attempt) {
+		h.mu.Unlock()
+		return nil, errors.Join(errors.New("RPC plugin transport policy changed before candidate publication"), h.stopPending(instance))
+	}
 	previous := h.active[candidate.InstanceID]
 	if previous == nil {
 		h.active[candidate.InstanceID] = instance
@@ -398,7 +413,7 @@ func (h *Host) Activate(ctx context.Context, candidate HostCandidate) (*HostedIn
 			return nil, errors.Join(err, cleanupErr)
 		}
 		h.mu.Lock()
-		if h.closed || h.active[candidate.InstanceID] != previous {
+		if h.closed || h.active[candidate.InstanceID] != previous || !h.attemptTransportAllowed(candidate.Dial.Network, attempt) {
 			h.mu.Unlock()
 			cleanupErr := h.stopPending(instance)
 			cancel()
@@ -595,10 +610,15 @@ func (h *Host) PrepareGenerationPublication(generation string, instances []*Host
 		}
 		instance.mu.RLock()
 		activated := instance.activated
+		attempt := instance.attempt
 		instance.mu.RUnlock()
 		if !activated {
 			h.mu.Unlock()
 			return nil, errors.New("RPC plugin candidate is not activated")
+		}
+		if !h.attemptTransportAllowed(instance.candidate.Dial.Network, attempt) {
+			h.mu.Unlock()
+			return nil, errors.New("RPC plugin transport policy changed before generation publication")
 		}
 		if _, revoked := h.revoked[generationFenceKey(instance.candidate.InstanceID, instance.candidate.Generation)]; revoked {
 			h.mu.Unlock()
@@ -689,6 +709,10 @@ func (h *Host) startAttempt(ctx context.Context, candidate HostCandidate, launch
 }
 
 func (h *Host) startAttemptMode(ctx context.Context, candidate HostCandidate, launched func(*hostAttempt), activate bool) (*hostAttempt, error) {
+	return h.startAttemptTransport(ctx, candidate, launched, activate, false, h.effectiveTransportMode())
+}
+
+func (h *Host) startAttemptTransport(ctx context.Context, candidate HostCandidate, launched func(*hostAttempt), activate, probeOnly bool, mode pkicrypto.TransportMode) (*hostAttempt, error) {
 	if err := h.checkGenerationRevoked(candidate); err != nil {
 		return nil, err
 	}
@@ -703,11 +727,11 @@ func (h *Host) startAttemptMode(ctx context.Context, candidate HostCandidate, la
 		if len(candidate.Process.Security.DirectoryBindings) > 0 || dockerProxy {
 			identity = candidate.InstanceID
 		}
-		security, err = provisionAttemptSecurityForIdentityWithOps(filepath.Dir(candidate.Process.Executable), candidate.Dial, identity, attemptSecurityOps{transportMode: h.transportMode})
+		security, err = provisionAttemptSecurityForIdentityWithOps(filepath.Dir(candidate.Process.Executable), candidate.Dial, identity, attemptSecurityOps{transportMode: mode})
 	}
 	var attempt *hostAttempt
 	if security.cleanup != nil {
-		attempt = &hostAttempt{cleanup: security.cleanup, handleReady: make(chan struct{})}
+		attempt = &hostAttempt{id: rand.Text(), processID: candidate.Process.ID, transport: security.dial.transportMode, cleanup: security.cleanup, handleReady: make(chan struct{})}
 		if launched != nil {
 			launched(attempt)
 		}
@@ -809,6 +833,17 @@ func (h *Host) startAttemptMode(ctx context.Context, candidate HostCandidate, la
 	}
 	if err := ValidateHandshake(handshake, response); err != nil {
 		return attempt, pluginLifecycleCallError("handshake", candidateHasSecretCapability(candidate), err)
+	}
+	if mode == pkicrypto.TransportStrict && strings.EqualFold(candidate.Dial.Network, "tcp") {
+		if client, ok := client.(*Client); ok && attempt.transport == pkicrypto.TransportStrict {
+			attempt.proof = client.handshakeProof.Load()
+		}
+		if attempt.proof == nil {
+			return attempt, errors.New("Agent RPC did not complete a strict TLS handshake")
+		}
+	}
+	if probeOnly {
+		return attempt, processAttemptError(handle)
 	}
 	lifecycle, clearLifecycle, err := transientLifecycleRequest(ctx, redeemer, candidate, handle)
 	if err != nil {
@@ -1274,6 +1309,9 @@ func (h *Host) Close(ctx context.Context) error {
 	}
 	h.mu.Unlock()
 	h.activationWG.Wait()
+	h.strictMu.Lock()
+	retireErr := h.retryStrictRetirements()
+	h.strictMu.Unlock()
 	h.mu.Lock()
 	instances := make([]*HostedInstance, 0, len(h.active))
 	seenInstances := map[*HostedInstance]bool{}
@@ -1291,7 +1329,7 @@ func (h *Host) Close(ctx context.Context) error {
 		pending = append(pending, instance)
 	}
 	h.mu.Unlock()
-	var errs []error
+	errs := []error{retireErr}
 	for _, instance := range instances {
 		errs = append(errs, instance.stop(ctx))
 		if instance.terminated() {
@@ -1515,7 +1553,16 @@ func (i *HostedInstance) run(ctx context.Context) {
 			}
 			if !i.publishRestart(replacement) {
 				finishRestart()
-				_ = i.stopAttempt(context.Background(), replacement, true)
+				cleanupErr := i.stopAttempt(context.Background(), replacement, true)
+				if !restartHost.attemptTransportAllowed(i.candidate.Dial.Network, replacement) && attemptTerminal(replacement) {
+					i.mu.Lock()
+					if i.attempt == replacement {
+						i.attempt = nil
+					}
+					i.mu.Unlock()
+					failure = errors.Join(errors.New("RPC transport policy changed during restart"), cleanupErr)
+					continue
+				}
 				return
 			}
 			finishRestart()
@@ -1552,7 +1599,8 @@ func (i *HostedInstance) publishRestart(replacement *hostAttempt) bool {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.retired || i.status.State == "stopping" || i.status.State == "stopped" || (i.owner != nil && (i.owner.closed || i.owner.active[i.candidate.InstanceID] != i)) {
+	if i.retired || i.status.State == "stopping" || i.status.State == "stopped" || (i.owner != nil &&
+		(i.owner.closed || i.owner.active[i.candidate.InstanceID] != i || !i.owner.attemptTransportAllowed(i.candidate.Dial.Network, replacement))) {
 		return false
 	}
 	status := replacement.handle.Status()
@@ -1607,8 +1655,15 @@ func (i *HostedInstance) stopAttempt(ctx context.Context, attempt *hostAttempt, 
 	if intentional {
 		attempt.rpcStopOnce.Do(func() { attempt.rpcStopErr = i.stopRPC(ctx, attempt) })
 	}
-	processErr := i.supervisor.Stop(ctx, i.candidate.Process.ID)
+	processID := attempt.processID
+	if processID == "" {
+		processID = i.candidate.Process.ID
+	}
+	processErr := i.supervisor.Stop(ctx, processID)
 	if attemptProcessDone(attempt) {
+		if runtime.GOOS == "windows" && attempt.handle != nil && attempt.handle.CleanupComplete() {
+			processErr = withoutUnsupportedInterrupt(processErr)
+		}
 		closeProviderAttempts(attempt)
 		attempt.closeTransport()
 		attempt.cleanupMu.Lock()
@@ -1622,6 +1677,20 @@ func (i *HostedInstance) stopAttempt(ctx context.Context, attempt *hostAttempt, 
 		attempt.cleanupMu.Unlock()
 	}
 	return errors.Join(attempt.rpcStopErr, processErr, attempt.closeErr, attempt.cleanupErr)
+}
+
+func withoutUnsupportedInterrupt(err error) error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var remaining error
+		for _, part := range joined.Unwrap() {
+			remaining = errors.Join(remaining, withoutUnsupportedInterrupt(part))
+		}
+		return remaining
+	}
+	if errors.Is(err, errors.ErrUnsupported) {
+		return nil
+	}
+	return err
 }
 
 func (i *HostedInstance) stopRPC(ctx context.Context, attempt *hostAttempt) error {

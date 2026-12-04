@@ -60,7 +60,7 @@ func TestIntegrationRelayStrictTLSAndQUIC(t *testing.T) {
 			relay := NewModule(Config{AgentID: listener.AgentID})
 			defer relay.Close()
 			relay.SetTunnelCredentialProvider(serverProvider)
-			runtime, err := Start(ctx, []Listener{listener}, serverProvider)
+			runtime, err := StartWithOptions(ctx, []Listener{listener}, serverProvider, StartOptions{GenerationID: "relay-generation"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,6 +83,24 @@ func TestIntegrationRelayStrictTLSAndQUIC(t *testing.T) {
 			}
 			assertRelayStrictEcho(t, legacy)
 			_ = legacy.Close()
+			firstProof, err := ProbeStrictTransport(ctx, hops[0], transport, "source-generation", clientProvider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondProof, err := ProbeStrictTransport(ctx, hops[0], transport, "source-generation", clientProvider)
+			if err != nil || firstProof.ConnectionID == secondProof.ConnectionID || firstProof.Transport != transport ||
+				firstProof.PeerGeneration != "relay-generation" || firstProof.Generation != "source-generation" ||
+				firstProof.LocalAgentID != "exit" || firstProof.PeerAgentID != "entry" {
+				t.Fatalf("expected fresh authenticated Relay proofs: %+v, %+v, %v", firstProof, secondProof, err)
+			}
+			wrongRevision := hops[0]
+			wrongRevision.Listener.Revision++
+			if _, err := ProbeStrictTransport(ctx, wrongRevision, transport, "source-generation", clientProvider); err == nil {
+				t.Fatal("readiness accepted a different listener revision")
+			}
+			if _, err := ProbeStrictTransport(ctx, hops[0], transport, "source-generation", legacyClient); err == nil {
+				t.Fatal("readiness accepted a classical client certificate")
+			}
 
 			serverProvider.strict.Store(true)
 			clientProvider.strict.Store(true)
@@ -96,11 +114,6 @@ func TestIntegrationRelayStrictTLSAndQUIC(t *testing.T) {
 			} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 				t.Fatal("policy change did not close compatibility Relay stream")
 			}
-			runtime, err = Start(ctx, []Listener{listener}, serverProvider)
-			if err != nil {
-				t.Fatal(err)
-			}
-			relay.trackRuntime(runtime)
 			stream, err := Dial(ctx, "tcp", backend, hops, clientProvider)
 			if err != nil {
 				t.Fatal(err)

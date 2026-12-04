@@ -1,0 +1,322 @@
+package rpc
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+)
+
+type StrictRPCReadiness struct {
+	InstanceID        string    `json:"instance_id"`
+	Generation        string    `json:"generation"`
+	RuntimeGeneration string    `json:"runtime_generation"`
+	PackageDigest     string    `json:"package_digest"`
+	ActiveAttemptID   string    `json:"active_attempt_id"`
+	ProbeAttemptID    string    `json:"probe_attempt_id,omitempty"`
+	Transport         string    `json:"transport"`
+	TLSVersion        uint16    `json:"tls_version,omitempty"`
+	TLSGroup          string    `json:"tls_group,omitempty"`
+	CertificateSHA256 string    `json:"certificate_sha256,omitempty"`
+	AuthoritySHA256   string    `json:"authority_sha256,omitempty"`
+	SecurityRevision  int64     `json:"security_revision"`
+	ObservedAt        time.Time `json:"observed_at"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	Blocker           string    `json:"blocker,omitempty"`
+	retryAt           time.Time
+}
+
+type rpcTLSProof struct {
+	version           uint16
+	group             string
+	cert, authority   string
+	observed, expires time.Time
+}
+
+func strictRPCPeerProof(authenticated peer.Peer) (*rpcTLSProof, error) {
+	info, ok := authenticated.AuthInfo.(credentials.TLSInfo)
+	if !ok || len(info.State.VerifiedChains) != 1 || len(info.State.VerifiedChains[0]) < 2 {
+		return nil, errors.New("strict plugin RPC requires its authenticated TLS attempt chain")
+	}
+	if err := pkicrypto.ValidateStrictConnection(info.State); err != nil {
+		return nil, err
+	}
+	chain := info.State.VerifiedChains[0]
+	now := time.Now().UTC()
+	expires := now.Add(5 * time.Minute)
+	for _, certificate := range chain {
+		if certificate.NotAfter.Before(expires) {
+			expires = certificate.NotAfter
+		}
+	}
+	cert := sha256.Sum256(chain[0].Raw)
+	ca := sha256.Sum256(chain[len(chain)-1].Raw)
+	return &rpcTLSProof{version: info.State.Version, group: info.State.CurveID.String(), cert: hex.EncodeToString(cert[:]),
+		authority: hex.EncodeToString(ca[:]), observed: now, expires: expires}, nil
+}
+
+func (h *Host) SetTransportPolicy(policy *pkicrypto.TransportPolicy) {
+	if h != nil {
+		h.transportPolicy.Store(policy)
+	}
+}
+
+func (h *Host) effectiveTransportMode() pkicrypto.TransportMode {
+	if policy := h.transportPolicy.Load(); policy != nil && policy.Mode() == pkicrypto.TransportStrict {
+		return pkicrypto.TransportStrict
+	}
+	return h.transportMode
+}
+
+func (h *Host) attemptTransportAllowed(network string, attempt *hostAttempt) bool {
+	return !strings.EqualFold(network, "tcp") || h.effectiveTransportMode() != pkicrypto.TransportStrict ||
+		(attempt != nil && attempt.transport == pkicrypto.TransportStrict && attempt.proof != nil)
+}
+
+func (h *Host) strictOperation(ctx context.Context) (context.Context, func(), error) {
+	if h == nil || ctx == nil {
+		return nil, nil, errors.New("Agent RPC transport operation requires a host and context")
+	}
+	h.strictMu.Lock()
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		h.strictMu.Unlock()
+		return nil, nil, errors.New("Agent RPC plugin host is closed")
+	}
+	h.activationWG.Add(1)
+	operation, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(h.ctx, cancel)
+	h.mu.Unlock()
+	return operation, func() {
+		stop()
+		cancel()
+		h.activationWG.Done()
+		h.strictMu.Unlock()
+	}, nil
+}
+
+func (h *Host) activeRPCInstances() []*HostedInstance {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	instances := make([]*HostedInstance, 0, len(h.active))
+	for _, instance := range h.active {
+		instances = append(instances, instance)
+	}
+	slices.SortFunc(instances, func(a, b *HostedInstance) int { return strings.Compare(a.candidate.InstanceID, b.candidate.InstanceID) })
+	return instances
+}
+
+func (h *Host) StrictRPCReadiness(ctx context.Context, generation string, securityRevision int64) ([]StrictRPCReadiness, error) {
+	if strings.TrimSpace(generation) == "" || securityRevision < 0 {
+		return nil, errors.New("Agent RPC readiness requires a running generation and security revision")
+	}
+	ctx, finish, err := h.strictOperation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	if err := h.retryStrictRetirements(); err != nil {
+		return nil, err
+	}
+	instances := h.activeRPCInstances()
+	reports := make([]StrictRPCReadiness, 0, len(instances))
+	if h.strictProofs == nil {
+		h.strictProofs = make(map[string]StrictRPCReadiness, len(instances))
+	}
+	h.mu.RLock()
+	for id := range h.strictProofs {
+		if h.active[id] == nil {
+			delete(h.strictProofs, id)
+		}
+	}
+	h.mu.RUnlock()
+	for _, instance := range instances {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		report := h.probeRPCInstance(ctx, instance, generation, securityRevision)
+		if report.ActiveAttemptID != "" && report.Transport == "tcp" && ctx.Err() == nil {
+			h.strictProofs[report.InstanceID] = report
+		}
+		reports = append(reports, report)
+	}
+	return reports, ctx.Err()
+}
+
+func (h *Host) probeRPCInstance(ctx context.Context, instance *HostedInstance, generation string, revision int64) StrictRPCReadiness {
+	instance.mu.RLock()
+	candidate, active, retired, status := instance.candidate, instance.attempt, instance.retired, instance.status.State
+	instance.mu.RUnlock()
+	report := StrictRPCReadiness{InstanceID: candidate.InstanceID, Generation: candidate.Generation, RuntimeGeneration: generation,
+		PackageDigest: candidate.PackageDigest, Transport: strings.ToLower(strings.TrimSpace(candidate.Dial.Network)), SecurityRevision: revision}
+	if active == nil || active.handle == nil || retired || status != "healthy" || processAttemptError(active.handle) != nil {
+		report.Blocker = "plugin has no healthy active RPC attempt"
+		return report
+	}
+	report.ActiveAttemptID = active.id
+	if report.Transport == "unix" {
+		report.ObservedAt = time.Now().UTC()
+		report.ExpiresAt = report.ObservedAt.Add(5 * time.Minute)
+		return report
+	}
+	if report.Transport != "tcp" {
+		report.Blocker = "plugin RPC transport is unsupported"
+		return report
+	}
+	cached := h.strictProofs[report.InstanceID]
+	if cached.ActiveAttemptID == active.id && cached.Generation == candidate.Generation && cached.RuntimeGeneration == generation &&
+		cached.SecurityRevision == revision && (time.Now().Before(cached.ExpiresAt) || time.Now().Before(cached.retryAt)) {
+		return cached
+	}
+	proof, proofAttemptID := active.proof, active.id
+	if proof == nil || !time.Now().Before(proof.expires) {
+		probe, err := h.startStrictRPCReplacement(ctx, candidate, true)
+		if err == nil {
+			proof, proofAttemptID = probe.proof, probe.id
+		}
+		if err := errors.Join(err, h.retireStrictRPCAttempt(instance, probe)); err != nil {
+			report.Blocker = safeHostError(err)
+			report.retryAt = time.Now().Add(30 * time.Second)
+			return report
+		}
+	}
+	report.ProbeAttemptID = proofAttemptID
+	report.TLSVersion, report.TLSGroup = proof.version, proof.group
+	report.CertificateSHA256, report.AuthoritySHA256 = proof.cert, proof.authority
+	report.ObservedAt, report.ExpiresAt = proof.observed, proof.expires
+	h.mu.RLock()
+	instance.mu.RLock()
+	current := h.active[report.InstanceID] == instance && instance.attempt == active && !instance.retired && processAttemptError(active.handle) == nil
+	instance.mu.RUnlock()
+	h.mu.RUnlock()
+	if !current {
+		report.Blocker = "plugin RPC attempt changed during strict readiness probe"
+	}
+	return report
+}
+
+func (h *Host) startStrictRPCReplacement(ctx context.Context, candidate HostCandidate, probeOnly bool) (*hostAttempt, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	candidate.Dial.Address = listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		return nil, err
+	}
+	candidate.Process.ID += "-strict-" + rand.Text()
+	return h.startAttemptTransport(ctx, candidate, nil, !probeOnly, probeOnly, pkicrypto.TransportStrict)
+}
+
+// ActivateStrictRPC replaces compatibility TCP attempts in their published
+// generation. Existing provider handles continue to resolve the same owner.
+func (h *Host) ActivateStrictRPC(ctx context.Context) error {
+	ctx, finish, err := h.strictOperation(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if h.effectiveTransportMode() != pkicrypto.TransportStrict {
+		return errors.New("Agent RPC transport policy has not committed strict mode")
+	}
+	result := h.retryStrictRetirements()
+	for _, instance := range h.activeRPCInstances() {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, err)
+		}
+		if strings.EqualFold(instance.candidate.Dial.Network, "tcp") {
+			result = errors.Join(result, h.replaceCompatibilityRPC(ctx, instance))
+		}
+	}
+	h.mu.RLock()
+	var draining []*HostedInstance
+	for instance := range h.instances {
+		instance.mu.RLock()
+		if instance.retired && strings.EqualFold(instance.candidate.Dial.Network, "tcp") &&
+			instance.attempt != nil && instance.attempt.transport != pkicrypto.TransportStrict {
+			draining = append(draining, instance)
+		}
+		instance.mu.RUnlock()
+	}
+	h.mu.RUnlock()
+	for _, instance := range draining {
+		result = errors.Join(result, instance.stop(ctx))
+	}
+	return result
+}
+
+func (h *Host) replaceCompatibilityRPC(ctx context.Context, instance *HostedInstance) error {
+	lock := h.instanceLock(instance.candidate.InstanceID)
+	lock.Lock()
+	defer lock.Unlock()
+	instance.mu.RLock()
+	active, retired, status := instance.attempt, instance.retired, instance.status.State
+	instance.mu.RUnlock()
+	if retired || (active != nil && active.transport == pkicrypto.TransportStrict && status == "healthy") {
+		return nil
+	}
+	if active == nil || active.handle == nil || status != "healthy" {
+		return fmt.Errorf("plugin %q has no healthy attempt to replace", instance.candidate.InstanceID)
+	}
+	replacement, err := h.startStrictRPCReplacement(ctx, instance.candidate, false)
+	if err != nil {
+		return errors.Join(err, h.retireStrictRPCAttempt(instance, replacement))
+	}
+	h.mu.Lock()
+	instance.mu.Lock()
+	current := !h.closed && h.active[instance.candidate.InstanceID] == instance && instance.attempt == active && !instance.retired &&
+		instance.status.State == "healthy" && processAttemptError(replacement.handle) == nil
+	if current {
+		status := replacement.handle.Status()
+		instance.attempt = replacement
+		instance.status.PID, instance.status.SandboxProvider = status.PID, status.Sandbox.Provider
+		if replacement.network != nil {
+			replacement.network.Activate()
+		}
+		if active.network != nil {
+			active.network.Retire()
+		}
+	}
+	instance.mu.Unlock()
+	h.mu.Unlock()
+	if !current {
+		return errors.Join(errors.New("plugin RPC attempt changed during strict activation"), h.retireStrictRPCAttempt(instance, replacement))
+	}
+	return h.retireStrictRPCAttempt(instance, active)
+}
+
+func (h *Host) retireStrictRPCAttempt(owner *HostedInstance, attempt *hostAttempt) error {
+	if attempt == nil {
+		return nil
+	}
+	attempt.closeTransport()
+	err := owner.stopAttemptWithTimeout(attempt, false)
+	if attemptTerminal(attempt) {
+		delete(h.strictRetired, attempt)
+	} else {
+		if h.strictRetired == nil {
+			h.strictRetired = make(map[*hostAttempt]*HostedInstance)
+		}
+		h.strictRetired[attempt] = owner
+	}
+	return err
+}
+
+func (h *Host) retryStrictRetirements() error {
+	var result error
+	for attempt, owner := range h.strictRetired {
+		result = errors.Join(result, h.retireStrictRPCAttempt(owner, attempt))
+	}
+	return result
+}

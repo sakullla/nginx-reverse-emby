@@ -474,7 +474,6 @@ func dialNewTLSTCPTunnelWithOptions(ctx context.Context, hop Hop, provider TLSMa
 		return nil, err
 	}
 
-	conn := rawConn
 	tlsConfig, err := clientTLSConfig(ctx, provider, hop.Listener, hop.Address, hop.ServerName)
 	if err != nil {
 		_ = rawConn.Close()
@@ -493,8 +492,10 @@ func dialNewTLSTCPTunnelWithOptions(ctx context.Context, hop Hop, provider TLSMa
 		_ = relayConn.Close()
 		return nil, errLegacyIntermediate
 	}
-	conn = relayConn
+	return startTLSTCPTunnel(hop, relayConn), nil
+}
 
+func startTLSTCPTunnel(hop Hop, conn net.Conn) *tlsTCPTunnel {
 	reader := io.Reader(conn)
 	writer := io.Writer(conn)
 	if listenerUsesEarlyWindowMask(hop.Listener) {
@@ -513,7 +514,7 @@ func dialNewTLSTCPTunnelWithOptions(ctx context.Context, hop Hop, provider TLSMa
 		closed:     make(chan struct{}),
 	}
 	go tunnel.readLoop()
-	return tunnel, nil
+	return tunnel
 }
 
 func dialRelayRawTCP(ctx context.Context, hop Hop, options DialOptions) (net.Conn, error) {

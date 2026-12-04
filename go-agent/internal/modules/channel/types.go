@@ -59,7 +59,8 @@ type Config struct {
 	KeepaliveInterval time.Duration
 	KeepaliveTimeout  time.Duration
 	// UDPIdleTimeout retires silent UDP associations.
-	UDPIdleTimeout time.Duration
+	UDPIdleTimeout  time.Duration
+	probeGeneration func() string
 }
 
 func (cfg Config) withDefaults() Config {

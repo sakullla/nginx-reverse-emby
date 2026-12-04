@@ -69,12 +69,13 @@ type relayOpenFrame struct {
 }
 
 type relayResponse struct {
-	NotSubmitted       bool          `json:"not_submitted,omitempty"`
-	OK                 bool          `json:"ok"`
-	Error              string        `json:"error,omitempty"`
-	SelectedAddress    string        `json:"selected_address,omitempty"`
-	ResolvedCandidates []string      `json:"resolved_candidates,omitempty"`
-	ProbeTimings       []ProbeTiming `json:"probe_timings,omitempty"`
+	NotSubmitted       bool                 `json:"not_submitted,omitempty"`
+	OK                 bool                 `json:"ok"`
+	Error              string               `json:"error,omitempty"`
+	SelectedAddress    string               `json:"selected_address,omitempty"`
+	ResolvedCandidates []string             `json:"resolved_candidates,omitempty"`
+	ProbeTimings       []ProbeTiming        `json:"probe_timings,omitempty"`
+	Readiness          *relayProbeReadiness `json:"readiness,omitempty"`
 }
 
 type muxOpenResult = relayResponse

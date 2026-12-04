@@ -102,31 +102,31 @@ func provisionControlAttemptSecurityWithOps(runtimeDirectory string, endpoint En
 	}
 	environment := []string{"NRE_PLUGIN_COOKIE_FILE=" + cookieFile}
 	guestEndpoint := ""
-	if strings.EqualFold(endpoint.Network, "unix") {
-		socketName := "r-" + endpoint.Cookie[:16] + ".sock"
-		uiSocketName := "u-" + endpoint.Cookie[:16] + ".sock"
-		hostSocketName := "h-" + endpoint.Cookie[:16] + ".sock"
-		endpoint.Address = filepath.Join(endpointDirectory, socketName)
-		security.uiEndpoint = Endpoint{Network: "unix", Address: filepath.Join(endpointDirectory, uiSocketName), Cookie: endpoint.Cookie}
-		security.hostEndpoint = Endpoint{Network: "unix", Address: filepath.Join(endpointDirectory, hostSocketName), Cookie: endpoint.Cookie}
-		if runtime.GOOS == "linux" {
-			endpointHandle, err = os.Open(endpointDirectory)
-			if err != nil {
-				return security, err
-			}
-			endpoint.Address = fmt.Sprintf("/proc/self/fd/%d/%s", endpointHandle.Fd(), socketName)
-			security.uiEndpoint.Address = fmt.Sprintf("/proc/self/fd/%d/%s", endpointHandle.Fd(), uiSocketName)
-			security.hostEndpoint.Address = fmt.Sprintf("/proc/self/fd/%d/%s", endpointHandle.Fd(), hostSocketName)
-		} else if runtime.GOOS != "windows" && len(endpoint.Address) >= 104 {
-			return security, errors.New("control-plane plugin managed unix endpoint path is too long")
+	socketName := "r-" + endpoint.Cookie[:16] + ".sock"
+	uiSocketName := "u-" + endpoint.Cookie[:16] + ".sock"
+	hostSocketName := "h-" + endpoint.Cookie[:16] + ".sock"
+	socketDirectory := endpointDirectory
+	if runtime.GOOS == "linux" {
+		endpointHandle, err = os.Open(endpointDirectory)
+		if err != nil {
+			return security, err
 		}
-		guestEndpoint = controlGuestEndpointDirectory + "/" + socketName
-		environment = append(environment, "NRE_PLUGIN_ENDPOINT=unix:"+endpoint.Address)
-		environment = append(environment, pluginsdk.EnvPluginUIEndpoint+"=unix:"+security.uiEndpoint.Address)
-		environment = append(environment, pluginsdk.EnvPluginHostEndpoint+"=unix:"+security.hostEndpoint.Address)
-	} else {
-		environment = append(environment, "NRE_PLUGIN_ENDPOINT="+endpoint.Network+":"+endpoint.Address)
+		socketDirectory = fmt.Sprintf("/proc/self/fd/%d", endpointHandle.Fd())
+	} else if runtime.GOOS != "windows" && len(filepath.Join(socketDirectory, socketName)) >= 104 {
+		return security, errors.New("control-plane plugin managed unix endpoint path is too long")
 	}
+	// Host resources and UI stay on private Unix sockets even when the
+	// supervised plugin's lifecycle RPC is configured to use loopback TCP.
+	security.uiEndpoint = Endpoint{Network: "unix", Address: filepath.Join(socketDirectory, uiSocketName), Cookie: endpoint.Cookie}
+	security.hostEndpoint = Endpoint{Network: "unix", Address: filepath.Join(socketDirectory, hostSocketName), Cookie: endpoint.Cookie}
+	environment = append(environment, pluginsdk.EnvPluginUIEndpoint+"=unix:"+security.uiEndpoint.Address)
+	environment = append(environment, pluginsdk.EnvPluginHostEndpoint+"=unix:"+security.hostEndpoint.Address)
+	if strings.EqualFold(endpoint.Network, "unix") {
+		endpoint.Network = "unix"
+		endpoint.Address = filepath.Join(socketDirectory, socketName)
+		guestEndpoint = controlGuestEndpointDirectory + "/" + socketName
+	}
+	environment = append(environment, "NRE_PLUGIN_ENDPOINT="+endpoint.Network+":"+endpoint.Address)
 	if strings.EqualFold(endpoint.Network, "tcp") {
 		writeTLS := ops.writeTLS
 		if writeTLS == nil {

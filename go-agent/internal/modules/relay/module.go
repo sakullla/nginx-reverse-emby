@@ -417,14 +417,11 @@ func (m *Module) ReconcileTunnelSecurity(ctx context.Context) error {
 	if !hadPrevious {
 		return nil
 	}
-	if tunnelTransportPolicyChanged(previous, next) {
-		return errors.Join(m.refreshTunnelSessions(), m.FenceTunnelListeners(ctx, nil, "tunnel TLS transport policy changed"))
-	}
 	switch tunnelSecurityFenceMode(previous, next) {
 	case tunnelFenceListeners:
 		return m.FenceTunnelListeners(ctx, nil, "tunnel security generation requires an emergency fence")
 	case tunnelFenceSessions:
-		log.Printf("[relay] tunnel security revocation dropped active sessions; listeners stay bound")
+		log.Printf("[relay] tunnel security change retired active sessions; listeners stay bound")
 		return m.refreshTunnelSessions()
 	default:
 		if retirementElapsed {
