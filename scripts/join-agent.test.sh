@@ -169,6 +169,49 @@ assert_eq "default asset requests" "$(cat "$curl_log")" \
 assert_eq "default download timeouts" "$(cat "$curl_timeout_log")" \
     "$(printf '%s\n%s' '1800' '1800')"
 
+(
+    MASTER_URL="http://panel.example:8080/proxy"
+    ASSET_BASE_URL="$MASTER_URL/panel-api/public/agent-assets"
+    CONTROL_URL=""
+    CONTROL_CA_SHA256=""
+    CONTROL_TRANSPORT_MODE="compat"
+    DATA_DIR="$tmp/adopted-control"
+    BIN_PATH="$DATA_DIR/nre-agent"
+    mkdir -p "$DATA_DIR"
+    : >"$DATA_DIR/.agent-control-migration.json"
+    is_valid_master_url "$MASTER_URL"
+    if is_valid_master_url "$MASTER_URL?redirect=1"; then
+        echo "Agent address unexpectedly accepts a query string" >&2
+        exit 1
+    fi
+
+    curl() {
+        [ "$*" = "-fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 https://assets.example/nre-agent -o $BIN_PATH" ] ||
+            { echo "Unexpected network request from adopted Agent: $*" >&2; exit 1; }
+    }
+    if (copy_or_download_binary "nre-agent-linux-amd64" "$BIN_PATH" >/dev/null 2>&1); then
+        echo "Adopted Agent accepted untrusted HTTP bootstrap assets" >&2
+        exit 1
+    fi
+    download_agent_asset "https://assets.example/nre-agent" "$BIN_PATH" 1800
+
+    checks=0
+    run_agent_control_command() {
+        assert_eq "same-address authenticated probe" "$*" "$BIN_PATH check-control"
+        checks=$((checks + 1))
+    }
+    sleep() { :; }
+    verify_master_connectivity
+    verify_agent_heartbeat
+    assert_eq "authenticated probes during legacy service cutover" "$checks" "2"
+
+    rm -f "$DATA_DIR/.agent-control-migration.json"
+    CONTROL_CA_SHA256="$(printf '%064d' 0)"
+    verify_agent_heartbeat
+    assert_eq "authenticated probe during first same-address installation" "$checks" "3"
+    rmdir "$DATA_DIR"
+)
+
 # Linux CI must prove that no PKI ancestor symlink can redirect a tunnel key
 # outside DATA_DIR. Git Bash hosts without native symlink permission skip this
 # platform capability probe; the same shell assertions remain canonical on

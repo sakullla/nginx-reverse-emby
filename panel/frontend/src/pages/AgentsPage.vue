@@ -494,7 +494,12 @@ const joinCAFingerprint = computed(() => {
   return useOneTimeToken.value && /^[a-f0-9]{64}$/i.test(pin) ? pin : ''
 })
 
-const joinLocalBootstrap = computed(() => Boolean(joinCAFingerprint.value && window.location.protocol === 'http:'))
+const joinMasterUrl = computed(() => joinEnrollmentToken.value?.control_master_url || window.location.origin)
+const joinLocalBootstrap = computed(() => joinCAFingerprint.value && !joinMasterUrl.value.startsWith('https://'))
+
+function shellArgument(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'"
+}
 
 const joinCommandModeFlag = computed(() => (useOneTimeToken.value ? '' : '--fixed-register-token'))
 
@@ -515,12 +520,16 @@ const displayJoinCommand = computed(() => {
   if (!activeJoinToken.value) return '令牌尚未就绪。生成成功后，这里会显示可复制的完整命令。'
   if (selectedPlatform.value === 'windows') return activeJoinToken.value
   const modeFlag = joinCommandModeFlag.value ? ` ${joinCommandModeFlag.value}` : ''
-  const pin = joinCAFingerprint.value ? ` --control-ca-sha256 '${joinCAFingerprint.value}'` : ''
-  const flags = `--register-token '${activeJoinToken.value}'${modeFlag}${pin} ${joinInstallFlag.value}`
+  const flags = `--register-token ${shellArgument(activeJoinToken.value)}${modeFlag} ${joinInstallFlag.value}`
+  if (!joinCAFingerprint.value) return `curl -fsSL ${joinScriptUrl.value} | sh -s -- ${flags}`
+
+  const master = joinMasterUrl.value
+  const trustedFlags = `--master-url ${shellArgument(master)} --control-ca-sha256 ${shellArgument(joinCAFingerprint.value)} ${flags}`
   if (joinLocalBootstrap.value) {
-    return `sh ./join-agent.sh --master-url '${window.location.origin}' ${flags}`
+    return `sh ./join-agent.sh ${trustedFlags}`
   }
-  return `curl -fsSL ${joinScriptUrl.value} | sh -s -- ${flags}`
+  const assets = `${master}/panel-api/public`
+  return `curl -fsSL --proto '=https' --proto-redir '=https' ${shellArgument(`${assets}/join-agent.sh`)} | sh -s -- ${trustedFlags} --asset-base-url ${shellArgument(`${assets}/agent-assets`)}`
 })
 
 const canCopyJoinCommand = computed(() => Boolean(activeJoinToken.value))

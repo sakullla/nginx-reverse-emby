@@ -42,4 +42,31 @@ describe('automatic PKI migration', () => {
       panel.unmount()
     }
   })
+
+  it('retries the initial request and keeps completed status current', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    api.get.mockRejectedValueOnce(new Error('temporarily unavailable'))
+      .mockResolvedValueOnce({ data: { migration: { enabled: true, phase: 'complete', mode: 'strict', ready: 1, required: 1 } } })
+      .mockResolvedValueOnce({
+        data: {
+          migration: {
+            enabled: true, phase: 'applying_strict', mode: 'strict', ready: 1, required: 2,
+            blockers: [{ agent_id: 'edge-2', code: 'agent_offline' }]
+          }
+        }
+      })
+    const panel = mount(PkiAutomaticMigration)
+    try {
+      await flushPromises()
+      expect(panel.get('[role="alert"]').text()).toContain('系统会重试')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(panel.text()).toContain('迁移完成')
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(panel.text()).toContain('等待节点上线')
+      expect(panel.text()).toContain('edge-2')
+    } finally {
+      panel.unmount()
+      vi.useRealTimers()
+    }
+  })
 })

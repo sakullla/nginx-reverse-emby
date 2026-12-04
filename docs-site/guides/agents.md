@@ -87,7 +87,7 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 | 参数 | 说明 |
 | --- | --- |
 | `--register-token` | 必填。受信引导使用一次性登记或绑定重登记令牌 |
-| `--master-url` | 面板 URL。默认用脚本下载时的地址 |
+| `--master-url` | 面板 URL，可带原反代路径前缀。已有节点默认沿用保存的地址 |
 | `--control-url` | Agent 专用 HTTPS 入口，使用与证书匹配的域名或 IP |
 | `--control-ca-sha256` | 从受信面板取得的登记 CA 指纹。省略 `--control-url` 时沿用面板地址 |
 | `--control-transport-mode` | 控制传输策略，默认 `compat`，严格模式设为 `strict` |

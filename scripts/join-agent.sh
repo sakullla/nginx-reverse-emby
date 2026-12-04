@@ -31,7 +31,7 @@ Required for join and migrate-from-main:
   --register-token TOKEN   Master registration token
 
 Optional:
-  --master-url URL         Master control-plane URL (default: embedded panel URL)
+  --master-url URL         Master control-plane URL, including any proxy prefix
   --control-url URL        Dedicated Agent HTTPS origin
   --control-ca-sha256 HEX  Trusted enrollment CA fingerprint (uses --master-url when --control-url is omitted)
   --control-transport-mode MODE  Agent transport policy (compat or strict)
@@ -73,7 +73,7 @@ normalize_master_url() {
 }
 
 is_valid_master_url() {
-    printf '%s' "$1" | grep -Eq '^https?://[^/]+$'
+    printf '%s' "$1" | grep -Eq '^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$'
 }
 
 shell_quote() {
@@ -424,7 +424,7 @@ persist_installed_join_script() {
             cp "$SCRIPT_DIR/join-agent.sh" "$JOIN_SCRIPT_PATH"
         fi
     else
-        curl -fsSL --connect-timeout 15 --max-time 300 "$MASTER_URL/panel-api/public/join-agent.sh" -o "$JOIN_SCRIPT_PATH"
+        download_agent_asset "$MASTER_URL/panel-api/public/join-agent.sh" "$JOIN_SCRIPT_PATH" 300
     fi
     chmod 755 "$JOIN_SCRIPT_PATH"
 }
@@ -555,11 +555,34 @@ companion_manifest_url() {
     printf '%s.manifest.json%s%s\n' "$value" "$query" "$fragment"
 }
 
+has_adopted_control() {
+    [ -n "${DATA_DIR:-}" ] &&
+        { [ -e "$DATA_DIR/.agent-control-migration.json" ] || [ -L "$DATA_DIR/.agent-control-migration.json" ]; }
+}
+
+has_strict_control_marker() {
+    [ -n "${DATA_DIR:-}" ] &&
+        { [ -e "$DATA_DIR/.strict-control-transport" ] || [ -L "$DATA_DIR/.strict-control-transport" ]; }
+}
+
+uses_authenticated_control() {
+    [ -n "${CONTROL_URL:-}${CONTROL_CA_SHA256:-}" ] ||
+        [ "${CONTROL_TRANSPORT_MODE:-}" = "strict" ] || has_adopted_control || has_strict_control_marker
+}
+
 use_local_bootstrap_assets() {
     case "${MASTER_URL:-}" in
-        http://*) [ -n "${CONTROL_CA_SHA256:-}" ] && [ -z "${CONTROL_URL:-}" ] ;;
+        http://*) uses_authenticated_control ;;
         *) return 1 ;;
     esac
+}
+
+download_agent_asset() {
+    if uses_authenticated_control; then
+        curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time "$3" "$1" -o "$2"
+    else
+        curl -fsSL --connect-timeout 15 --max-time "$3" "$1" -o "$2"
+    fi
 }
 
 copy_or_download_binary() {
@@ -585,14 +608,9 @@ copy_or_download_binary() {
         if [ -z "$download_manifest_url" ]; then
             download_manifest_url="$(companion_manifest_url "$BINARY_URL")"
         fi
-        if use_local_bootstrap_assets; then
-            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 "$BINARY_URL" -o "$dest_path"
-            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 1800 "$download_manifest_url" -o "$dest_path.manifest.json"
-        else
-            curl -fsSL --connect-timeout 15 --max-time 1800 "$BINARY_URL" -o "$dest_path"
-            curl -fsSL --connect-timeout 15 --max-time 1800 "$download_manifest_url" -o "$dest_path.manifest.json"
-        fi
-    elif use_local_bootstrap_assets; then
+        download_agent_asset "$BINARY_URL" "$dest_path" 1800
+        download_agent_asset "$download_manifest_url" "$dest_path.manifest.json" 1800
+    elif use_local_bootstrap_assets && [ "${ASSET_BASE_URL#https://}" = "$ASSET_BASE_URL" ]; then
         echo "Place the trusted Agent binary and manifest beside join-agent.sh for HTTP panel enrollment" >&2
         exit 1
     else
@@ -602,8 +620,8 @@ copy_or_download_binary() {
         }
 
         echo "[JOIN] Downloading $asset_name from $ASSET_BASE_URL ..." >&2
-        curl -fsSL --connect-timeout 15 --max-time 1800 "$ASSET_BASE_URL/$asset_name" -o "$dest_path"
-        curl -fsSL --connect-timeout 15 --max-time 1800 "$ASSET_BASE_URL/$asset_name.manifest.json" -o "$dest_path.manifest.json"
+        download_agent_asset "$ASSET_BASE_URL/$asset_name" "$dest_path" 1800
+        download_agent_asset "$ASSET_BASE_URL/$asset_name.manifest.json" "$dest_path.manifest.json" 1800
     fi
     if ! verify_binary_manifest "$dest_path" "$dest_path.manifest.json" "$asset_name"; then
         rm -f "$dest_path" "$dest_path.manifest.json"
@@ -1340,16 +1358,14 @@ prepare_agent_registration() {
         ""|compat|strict) ;;
         *) echo "Invalid --control-transport-mode: $CONTROL_TRANSPORT_MODE" >&2; exit 1 ;;
     esac
-    if [ -e "$DATA_DIR/.strict-control-transport" ] || [ -L "$DATA_DIR/.strict-control-transport" ]; then
-        if [ "$CONTROL_TRANSPORT_MODE" != "strict" ] &&
-           [ ! -e "$DATA_DIR/.agent-control-migration.json" ]; then
+    if has_strict_control_marker; then
+        if [ "$CONTROL_TRANSPORT_MODE" != "strict" ] && ! has_adopted_control; then
             echo "Persisted Agent transport policy requires strict mode" >&2
             exit 1
         fi
     fi
-    if [ -n "$CONTROL_URL$CONTROL_CA_SHA256" ] || [ "$CONTROL_TRANSPORT_MODE" = "strict" ] ||
-       [ -e "$DATA_DIR/.agent-control-migration.json" ] || [ -L "$DATA_DIR/.agent-control-migration.json" ]; then
-        if [ -z "$CONTROL_CA_SHA256" ] && [ ! -e "$DATA_DIR/.agent-control-migration.json" ]; then
+    if uses_authenticated_control; then
+        if [ -z "$CONTROL_CA_SHA256" ] && ! has_adopted_control; then
             echo "Trusted Agent enrollment requires --control-ca-sha256" >&2
             exit 1
         fi
@@ -1648,13 +1664,13 @@ verify_systemd_service_active() {
 }
 
 verify_master_connectivity() {
-    if [ -n "${CONTROL_URL:-}" ]; then
-        run_agent_control_command "$BIN_PATH" check-control
-        return
-    fi
     attempts=0
     while [ "$attempts" -lt 6 ]; do
-        if curl -fsS -o /dev/null "$MASTER_URL/panel-api/health" 2>/dev/null; then
+        if uses_authenticated_control; then
+            if run_agent_control_command "$BIN_PATH" check-control; then
+                return 0
+            fi
+        elif curl -fsS -o /dev/null "$MASTER_URL/panel-api/health" 2>/dev/null; then
             return 0
         fi
         attempts=$((attempts + 1))
@@ -1672,6 +1688,11 @@ verify_agent_heartbeat() {
     echo "[MIGRATE] Waiting ${wait_seconds}s for agent to complete first heartbeat cycle"
     sleep "$wait_seconds"
 
+    if uses_authenticated_control; then
+        run_agent_control_command "$BIN_PATH" check-control
+        return
+    fi
+
     service_start="$(run_root_cmd systemctl show -p ActiveEnterTimestamp "$SYSTEMD_SERVICE_NAME" 2>/dev/null | cut -d= -f2- || true)"
     if [ -n "$service_start" ]; then
         error_lines="$(run_root_cmd journalctl -u "$SYSTEMD_SERVICE_NAME" --since "$service_start" --no-pager 2>/dev/null | grep -c 'sync error\|heartbeat failed\|runtime apply error' || true)"
@@ -1681,10 +1702,6 @@ verify_agent_heartbeat() {
         fi
     fi
 
-    if [ -n "${CONTROL_URL:-}" ]; then
-        run_agent_control_command "$BIN_PATH" check-control
-        return
-    fi
     echo "[MIGRATE] Probing heartbeat endpoint with agent credentials to confirm registration"
     heartbeat_resp="$(curl -fsS -o /dev/null -w '%{http_code}' \
         -H "X-Agent-Token: $AGENT_TOKEN" \
@@ -1900,6 +1917,10 @@ run_join() {
         AGENT_CONTROL_TOKEN_PERSISTED="1"
     fi
     load_existing_agent_env_if_present "$ENV_FILE"
+    if [ -z "$MASTER_URL" ]; then
+        MASTER_URL="$DEFAULT_MASTER_URL"
+        ASSET_BASE_URL="${ASSET_BASE_URL:-$DEFAULT_ASSET_BASE_URL}"
+    fi
 
     AGENT_NAME="${AGENT_NAME:-${HOSTNAME:-$(hostname)}}"
     AGENT_VERSION="${AGENT_VERSION:-1}"
@@ -1912,11 +1933,12 @@ run_join() {
     MASTER_URL="$(normalize_master_url "$MASTER_URL")"
     if ! is_valid_master_url "$MASTER_URL"; then
         echo "Invalid --master-url: $MASTER_URL" >&2
-        echo "Expected format: http://host:port or https://host" >&2
+        echo "Expected format: http://host:port or https://host, with an optional proxy path" >&2
         exit 1
     fi
 
     ASSET_BASE_URL="$(trim_slash "$ASSET_BASE_URL")"
+    ASSET_BASE_URL="${ASSET_BASE_URL:-$MASTER_URL/panel-api/public/agent-assets}"
     AGENT_URL="$(trim_slash "$AGENT_URL")"
     AGENT_TOKEN="${AGENT_TOKEN:-$(generate_token)}"
 
@@ -1929,7 +1951,7 @@ run_join() {
 
     # Consume the short-lived enrollment token before downloading the agent
     # package. Registration is durably replayable if the later download fails.
-    if [ -z "$CONTROL_URL" ]; then
+    if ! uses_authenticated_control; then
         rm -f "$BIN_TMP_PATH" "$BIN_TMP_PATH.manifest.json"
         copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
     fi
@@ -1972,7 +1994,7 @@ run_migrate_from_main() {
     MASTER_URL="$(normalize_master_url "$MASTER_URL")"
     if ! is_valid_master_url "$MASTER_URL"; then
         echo "Invalid --master-url: $MASTER_URL" >&2
-        echo "Expected format: http://host:port or https://host" >&2
+        echo "Expected format: http://host:port or https://host, with an optional proxy path" >&2
         exit 1
     fi
 
@@ -1986,6 +2008,7 @@ run_migrate_from_main() {
     fi
 
     ASSET_BASE_URL="$(trim_slash "$ASSET_BASE_URL")"
+    ASSET_BASE_URL="${ASSET_BASE_URL:-$MASTER_URL/panel-api/public/agent-assets}"
     AGENT_URL="$(trim_slash "$AGENT_URL")"
     BIN_DIR="$DATA_DIR/bin"
     ENV_FILE="$DATA_DIR/agent.env"
@@ -2013,7 +2036,7 @@ run_migrate_from_main() {
 
     # Do not spend the one-time enrollment token lifetime on a slow package
     # download. A retry replays the durable registration request safely.
-    if [ -z "$CONTROL_URL" ]; then
+    if ! uses_authenticated_control; then
         rm -f "$BIN_TMP_PATH" "$BIN_TMP_PATH.manifest.json"
         copy_or_download_binary "$ASSET_NAME" "$BIN_TMP_PATH"
     fi
@@ -2132,11 +2155,11 @@ run_uninstall_agent() {
 }
 
 COMMAND="join"
-MASTER_URL="$DEFAULT_MASTER_URL"
+MASTER_URL=""
 CONTROL_URL="${NRE_AGENT_CONTROL_URL:-}"
 CONTROL_CA_SHA256="${NRE_AGENT_CONTROL_CA_SHA256:-}"
 CONTROL_TRANSPORT_MODE="${NRE_CONTROL_TRANSPORT_MODE:-}"
-ASSET_BASE_URL="$DEFAULT_ASSET_BASE_URL"
+ASSET_BASE_URL=""
 REGISTER_TOKEN=""
 AGENT_NAME=""
 AGENT_TOKEN=""

@@ -184,6 +184,9 @@ func (d Dependencies) handlePKIEnrollmentTokens(w http.ResponseWriter, r *http.R
 	}
 	if fingerprint != "" {
 		resource["control_ca_sha256"] = fingerprint
+		if d.Config.PublicURL != "" {
+			resource["control_master_url"] = d.Config.PublicURL
+		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "enrollment_token": resource})
 }

@@ -1,12 +1,13 @@
 <template>
   <PkiSection
-    v-if="migration"
+    v-if="migration || loadError"
     title="后量子自动迁移"
     aria-label="后量子自动迁移"
-    :description="migration.enabled ? '' : '启用后，节点沿用现有面板地址。系统自动换证，所有必需链路通过握手验证后切换至严格模式。'"
+    :description="migration && !migration.enabled ? '启用后，节点沿用现有面板地址。系统自动换证，所有必需链路通过握手验证后切换至严格模式。' : ''"
   >
     <template #actions>
-      <BaseButton v-if="!migration.enabled" :loading="busy" :disabled="busy" @click="enable">
+      <BaseButton v-if="!migration" variant="secondary" @click="refresh">重试</BaseButton>
+      <BaseButton v-else-if="!migration.enabled" :loading="busy" :disabled="busy" @click="enable">
         启用自动迁移
       </BaseButton>
       <PkiStatusBadge
@@ -15,8 +16,8 @@
         :label="migration.mode === 'strict' ? '严格模式' : '兼容模式'"
       />
     </template>
-    <div v-if="error" class="migration-error" role="alert">{{ error }}</div>
-    <template v-if="migration.enabled">
+    <div v-if="error || loadError" class="migration-error" role="alert">{{ error || loadError }}</div>
+    <template v-if="migration?.enabled">
       <div class="migration-progress" role="status">
         <strong>{{ phases[migration.phase] || '正在检查' }}</strong>
         <span>{{ migration.ready }} / {{ migration.required }} 个节点就绪</span>
@@ -47,7 +48,9 @@ import { api } from '../../api/client'
 const migration = ref(null)
 const busy = ref(false)
 const error = ref('')
+const loadError = ref('')
 let timer = 0
+let refreshing = false
 const requests = new AbortController()
 
 const phases = {
@@ -94,18 +97,26 @@ function proofTime(value) {
 
 function scheduleRefresh() {
   window.clearTimeout(timer)
-  if (!requests.signal.aborted && migration.value?.enabled && migration.value.phase !== 'complete') {
-    timer = window.setTimeout(refresh, 5000)
+  if (!requests.signal.aborted) {
+    const pending = loadError.value || (migration.value?.enabled && migration.value.phase !== 'complete')
+    timer = window.setTimeout(refresh, pending ? 5000 : 30000)
   }
 }
 
 async function refresh() {
+  if (refreshing || busy.value) return
+  refreshing = true
+  const previous = migration.value
   try {
     const { data } = await api.get('/pki/control-migration', { signal: requests.signal })
-    if (data?.migration) migration.value = data.migration
-  } catch {
-    // Keep the last progress while the next scheduled request retries.
+    if (!busy.value && migration.value === previous && data?.migration) migration.value = data.migration
+    loadError.value = ''
+  } catch (cause) {
+    if (!requests.signal.aborted && (cause.status || cause.response?.status) !== 404) {
+      loadError.value = '暂时无法刷新自动迁移状态，系统会重试'
+    }
   } finally {
+    refreshing = false
     scheduleRefresh()
   }
 }
@@ -116,11 +127,12 @@ async function enable() {
   try {
     const { data } = await api.post('/pki/control-migration/enable', {}, { signal: requests.signal })
     migration.value = data.migration
-    scheduleRefresh()
+    loadError.value = ''
   } catch (cause) {
     if (!requests.signal.aborted) error.value = cause.response?.data?.message || '暂时无法启用自动迁移，请重试'
   } finally {
     busy.value = false
+    scheduleRefresh()
   }
 }
 

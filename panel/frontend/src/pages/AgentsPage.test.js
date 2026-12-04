@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import AgentsPage from './AgentsPage.vue'
 import { DOC_LINKS } from '../constants/docLinks'
@@ -119,6 +119,38 @@ describe('AgentsPage join modal', () => {
     modal.vm.$emit('update:modelValue', false)
     await wrapper.vm.$nextTick()
     expect(modal.props('modelValue')).toBe(false)
+  })
+
+  it.each([
+    ['http://panel.example:8080/edge', true],
+    ['https://panel.example/edge', false]
+  ])('uses the full trusted Agent address %s in the join command', async (master, localInstall) => {
+    const fingerprint = 'a'.repeat(64)
+    createPkiEnrollmentToken.mockResolvedValue({
+      token: 'one-time-token',
+      control_ca_sha256: fingerprint,
+      control_master_url: master,
+      expires_at: '2030-01-01T00:00:00Z'
+    })
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+
+    try {
+      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await flushPromises()
+      const command = wrapper.get('.join-command-line').text()
+      expect(command).toContain("--master-url '" + master + "'")
+      expect(command).toContain("--control-ca-sha256 '" + fingerprint + "'")
+      if (localInstall) {
+        expect(command).toMatch(/^sh \.\/join-agent\.sh /)
+      } else {
+        expect(command).toContain("--proto '=https' --proto-redir '=https'")
+        expect(command).toContain("--asset-base-url '" + master + "/panel-api/public/agent-assets'")
+      }
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('does not overlay a stale package snapshot after the monitor stream disconnects', async () => {
