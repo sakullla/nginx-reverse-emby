@@ -21,6 +21,8 @@ import (
 
 type Snapshot = model.Snapshot
 
+var errHeartbeatRouteChanged = errors.New("heartbeat reply arrived over the superseded Agent control route")
+
 // DDNSReporter exposes the DDNS module's extracted addresses so the heartbeat
 // payload can carry them upstream without the control package depending on the
 // ddns module. The reporter may perform a throttled refresh when it is due.
@@ -122,6 +124,14 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		request.LastSeenIPv4 = ipv4
 		request.LastSeenIPv6 = ipv6
 	}
+	snapshot, err := c.syncHeartbeat(ctx, request)
+	if errors.Is(err, errHeartbeatRouteChanged) {
+		return c.syncHeartbeat(ctx, request)
+	}
+	return snapshot, err
+}
+
+func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Snapshot, error) {
 	var pkiState PKIHeartbeatState
 	if c.cfg.PKIHeartbeatHandler != nil {
 		var err error
@@ -198,8 +208,12 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		c.discardConnections()
+		c.discardResponseConnections(resp)
 		return Snapshot{}, fmt.Errorf("heartbeat failed: %s", resp.Status)
+	}
+	tunneled := tunneledAgentResponse(resp)
+	if c.supersededHeartbeat(tunneled) {
+		return Snapshot{}, errHeartbeatRouteChanged
 	}
 
 	var reply struct {
@@ -209,13 +223,15 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		return Snapshot{}, err
 	}
 	if len(reply.Sync) == 0 {
+		if c.supersededHeartbeat(tunneled) {
+			return Snapshot{}, errHeartbeatRouteChanged
+		}
 		if err := acknowledgePluginLogs(request); err != nil {
 			return Snapshot{}, err
 		}
 		return Snapshot{}, nil
 	}
 
-	snapshotPayload := append([]byte(nil), reply.Sync...)
 	var syncFields map[string]json.RawMessage
 	if err := json.Unmarshal(reply.Sync, &syncFields); err != nil {
 		return Snapshot{}, err
@@ -235,7 +251,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		if err := json.Unmarshal(reply.Sync, &pkiReply); err != nil {
 			return Snapshot{}, fmt.Errorf("decode PKI heartbeat: %w", err)
 		}
-		pkiReply.Tunneled = tunneledAgentResponse(resp)
+		pkiReply.Tunneled = tunneled
 		if raw, present := syncFields["pki_security_v2"]; present {
 			var modern model.PKISecuritySnapshot
 			if err := json.Unmarshal(raw, &modern); err != nil {
@@ -255,6 +271,12 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 			delete(syncFields, "relay_listeners")
 		}
 	}
+	if c.supersededHeartbeat(tunneled) {
+		// The verified offer can change the route while processing this reply.
+		// Fetch business state and acknowledge logs over the new route.
+		return Snapshot{}, errHeartbeatRouteChanged
+	}
+	snapshotPayload := reply.Sync
 	sanitized := false
 	for _, key := range []string{"version_package", "pki_security", "pki_security_v2", "pki_credentials", "pki_status", "control_migration", "control_migration_relay_listeners"} {
 		if _, ok := syncFields[key]; ok {
@@ -304,6 +326,10 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 	}
 
 	return snapshot, nil
+}
+
+func (c *SyncClient) supersededHeartbeat(tunneled bool) bool {
+	return !tunneled && c.cfg.AgentTransport != nil && c.cfg.AgentTransport.selected()
 }
 
 func overlayRuntimePackage(base model.RuntimePackage, request SyncRequest) model.RuntimePackage {
@@ -450,7 +476,7 @@ func (c *SyncClient) RedeemPluginSecrets(ctx context.Context, input model.Plugin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		c.discardConnections()
+		c.discardResponseConnections(resp)
 		return nil, fmt.Errorf("plugin secret redemption failed with status %d", resp.StatusCode)
 	}
 	var output model.PluginSecretRedemptionResponse
@@ -491,7 +517,7 @@ func (c *SyncClient) doRevisionRequest(ctx context.Context, path string, input a
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		c.discardConnections()
+		c.discardResponseConnections(resp)
 		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return newRevisionRequestError(path, resp.Status, resp.StatusCode, message)
 	}
@@ -499,6 +525,17 @@ func (c *SyncClient) doRevisionRequest(ctx context.Context, path string, input a
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(output)
+}
+
+func (c *SyncClient) discardResponseConnections(resp *http.Response) {
+	if c.cfg.AgentTransport != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) &&
+		tunneledAgentResponse(resp) {
+		// An active HTTP/2 stream can keep a rejected connection eligible for
+		// reuse. Retire the pool so the next request establishes current TLS.
+		c.cfg.AgentTransport.RotateConnections()
+		return
+	}
+	c.discardConnections()
 }
 
 func (c *SyncClient) discardConnections() {

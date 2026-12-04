@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -52,7 +53,13 @@ type agentMigrationFixture struct {
 	serial         atomic.Int64
 	listener       *controltunnel.Listener
 	taskHello      chan struct{}
+	connections    atomic.Int32
+	rejectConn     atomic.Int32
+	holdRevision   atomic.Bool
+	heldRevision   chan int32
 }
+
+type migrationFixtureConnID struct{}
 
 func TestAgentMigrationAdoptsOriginalAddressAndResumesStrict(t *testing.T) {
 	if testing.Short() {
@@ -88,19 +95,39 @@ func TestAgentMigrationAdoptsOriginalAddressAndResumesStrict(t *testing.T) {
 		t.Fatalf("unconfirmed control probe persisted adoption: found=%v err=%v", found, err)
 	}
 	fixture.checkAllowed.Store(true)
-	sync()
+	acknowledgements := 0
+	var innerAtAcknowledgement int32
+	snapshot, err := application.syncClient.Sync(ctx, control.SyncRequest{
+		RevisionMode: true, PluginLogs: []model.PluginRuntimeLogReport{{}},
+		PluginLogsAcknowledged: func() error {
+			acknowledgements++
+			innerAtAcknowledgement = fixture.innerCount.Load()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPackage := fixture.baseURL[:len(fixture.baseURL)-len("/panel-api")] + "/api/public/agent-assets/next"
+	if snapshot.Revision != 2 || snapshot.DesiredVersion != "next" || snapshot.VersionPackage == nil ||
+		snapshot.VersionPackage.URL != wantPackage || snapshot.VersionPackage.SHA256 != fmt.Sprintf("%064d", 2) || fixture.innerCount.Load() != 1 {
+		t.Fatalf("cutover heartbeat used the superseded business reply: %+v", snapshot)
+	}
+	if acknowledgements != 1 || innerAtAcknowledgement != 1 {
+		t.Fatalf("log acknowledgements = %d at inner heartbeat %d", acknowledgements, innerAtAcknowledgement)
+	}
 	state, found, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
 	if err != nil || !found || !state.MatchesEndpoint(cfg.AgentID, cfg.MasterURL) {
 		t.Fatalf("verified carrier was not persisted: %+v, found=%v, err=%v", state, found, err)
 	}
 	fixture.notice.Store(&fixture.strict)
 	fixture.legacyAllowed.Store(false)
-	snapshot := sync()
-	if application.controlTransportMode() != pkicrypto.TransportStrict || fixture.innerCount.Load() != 1 {
+	snapshot = sync()
+	if application.controlTransportMode() != pkicrypto.TransportStrict || fixture.innerCount.Load() != 2 {
 		t.Fatal("first inner heartbeat did not activate strict policy")
 	}
-	if got, want := snapshot.VersionPackage.URL, fixture.baseURL[:len(fixture.baseURL)-len("/panel-api")]+"/api/public/agent-assets/next"; got != want {
-		t.Errorf("public package URL = %q, want %q", got, want)
+	if got := snapshot.VersionPackage.URL; got != wantPackage {
+		t.Errorf("public package URL = %q, want %q", got, wantPackage)
 	}
 	if _, err := application.syncClient.(*control.SyncClient).PullRevision(ctx); err != nil {
 		t.Fatalf("revision pull did not survive the control cutover: %v", err)
@@ -136,6 +163,105 @@ func TestAgentMigrationAdoptsOriginalAddressAndResumesStrict(t *testing.T) {
 	}
 	if got := fixture.legacyCount.Load(); got != 3 {
 		t.Fatalf("unexpected legacy requests after adoption: %d", got)
+	}
+}
+
+func TestAgentMigrationRetriesReadableAdoptionAfterPersistenceError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real HTTP and mutually authenticated TLS")
+	}
+	t.Parallel()
+	fixture := newAgentMigrationFixture(t)
+	fixture.notice.Store(&fixture.offer)
+	fixture.checkAllowed.Store(true)
+	cfg := Config{DataDir: t.TempDir(), MasterURL: fixture.baseURL, AgentID: migrationTestAgentID, AgentToken: migrationTestToken}
+	fixture.seedCredential(t, cfg.DataDir)
+	application, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	migration := application.remotePKIHeartbeat.controlMigration
+	persist, reconnect := migration.persist, migration.reconnect
+	attempts, reconnects := 0, 0
+	migration.persist = func(root, endpoint string, verified pkicrypto.VerifiedControlMigration) error {
+		attempts++
+		if err := persist(root, endpoint, verified); err != nil {
+			return err
+		}
+		if attempts == 1 {
+			return errors.New("injected failure after the migration file became readable")
+		}
+		return nil
+	}
+	migration.reconnect = func() {
+		reconnects++
+		reconnect()
+	}
+	request := control.SyncRequest{RevisionMode: true}
+	first, err := application.syncClient.Sync(t.Context(), request)
+	if err != nil || first.DesiredVersion != "legacy" || migration.adopted.Load() || reconnects != 0 || fixture.innerCount.Load() != 0 {
+		t.Fatalf("unconfirmed publication changed the route: version=%q adopted=%t reconnects=%d inner=%d err=%v",
+			first.DesiredVersion, migration.adopted.Load(), reconnects, fixture.innerCount.Load(), err)
+	}
+	if state, found, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir); err != nil || !found || !state.MatchesEndpoint(cfg.AgentID, cfg.MasterURL) {
+		t.Fatalf("test did not produce a readable migration file: %+v, %t, %v", state, found, err)
+	}
+	second, err := application.syncClient.Sync(t.Context(), request)
+	if err != nil || second.DesiredVersion != "next" || !migration.adopted.Load() || attempts != 2 || reconnects != 1 ||
+		fixture.legacyCount.Load() != 2 || fixture.innerCount.Load() != 1 {
+		t.Fatalf("successful persistence retry did not switch routes: version=%q attempts=%d reconnects=%d legacy=%d inner=%d err=%v",
+			second.DesiredVersion, attempts, reconnects, fixture.legacyCount.Load(), fixture.innerCount.Load(), err)
+	}
+}
+
+func TestAgentMigrationRetiresTunnelAfterUnauthorizedHeartbeat(t *testing.T) {
+	if testing.Short() {
+		t.Skip("uses real multiplexed HTTP/2 over mutually authenticated TLS")
+	}
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	fixture := newAgentMigrationFixture(t)
+	fixture.notice.Store(&fixture.offer)
+	fixture.checkAllowed.Store(true)
+	cfg := Config{DataDir: t.TempDir(), MasterURL: fixture.baseURL, AgentID: migrationTestAgentID, AgentToken: migrationTestToken}
+	fixture.seedCredential(t, cfg.DataDir)
+	application, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	syncClient := application.syncClient.(*control.SyncClient)
+	request := control.SyncRequest{RevisionMode: true}
+	if _, err := syncClient.Sync(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	fixture.legacyAllowed.Store(false)
+	fixture.holdRevision.Store(true)
+	revisionCtx, cancelRevision := context.WithCancel(ctx)
+	revisionDone := make(chan struct{})
+	go func() {
+		defer close(revisionDone)
+		_, _ = syncClient.PullRevision(revisionCtx)
+	}()
+	defer func() {
+		cancelRevision()
+		<-revisionDone
+	}()
+	select {
+	case connection := <-fixture.heldRevision:
+		fixture.rejectConn.Store(connection)
+	case <-ctx.Done():
+		t.Fatal("could not retain an active stream on the existing tunnel")
+	}
+	before := fixture.innerCount.Load()
+	if _, err := syncClient.Sync(ctx, request); err == nil || fixture.innerCount.Load() != before+1 {
+		t.Fatalf("unauthorized heartbeat was accepted or replayed: %v", err)
+	}
+	if snapshot, err := syncClient.Sync(ctx, request); err != nil || snapshot.DesiredVersion != "next" || fixture.legacyCount.Load() != 1 {
+		t.Fatalf("next heartbeat did not open a fresh inner connection: version=%q legacy=%d err=%v",
+			snapshot.DesiredVersion, fixture.legacyCount.Load(), err)
 	}
 }
 
@@ -280,7 +406,7 @@ func newAgentMigrationFixture(t *testing.T) *agentMigrationFixture {
 		AuthorityID: "migration-root", Generation: 1, Status: "active", NotBefore: template.NotBefore, NotAfter: template.NotAfter,
 		CertificatePEM: certificatePEM(root), FingerprintSHA256: hex.EncodeToString(fingerprint[:]),
 	}
-	fixture := &agentMigrationFixture{authority: authority, signer: signer, taskHello: make(chan struct{}, 1), pki: model.PKISecuritySnapshot{
+	fixture := &agentMigrationFixture{authority: authority, signer: signer, taskHello: make(chan struct{}, 1), heldRevision: make(chan int32, 1), pki: model.PKISecuritySnapshot{
 		FormatVersion: pkicrypto.SnapshotV2, PKIDomainID: migrationTestDomain, PKIEpoch: 1, Full: true,
 		IssuedAt: now, TrustRoots: []model.PKITrustRoot{trust}, SignerGeneration: trust.Generation,
 	}}
@@ -327,10 +453,13 @@ func (f *agentMigrationFixture) start(t *testing.T) {
 	listener := controltunnel.NewListener()
 	f.listener = listener
 	f.legacyAllowed.Store(true)
-	heartbeat := func(w http.ResponseWriter) {
+	heartbeat := func(w http.ResponseWriter, revision int, version string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"sync": map[string]any{
-			"control_migration": f.notice.Load(),
-			"version_package":   "/api/public/agent-assets/next",
+			"control_migration":    f.notice.Load(),
+			"desired_revision":     revision,
+			"desired_version":      version,
+			"version_package":      "/api/public/agent-assets/" + version,
+			"version_package_meta": model.VersionPackage{SHA256: fmt.Sprintf("%064d", revision)},
 		}})
 	}
 	inner := &http.Server{TLSConfig: serverTLS, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -373,8 +502,22 @@ func (f *agentMigrationFixture) start(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "/api/agents/heartbeat":
 			f.innerCount.Add(1)
-			heartbeat(w)
+			connection, _ := req.Context().Value(migrationFixtureConnID{}).(int32)
+			if rejected := f.rejectConn.Load(); rejected != 0 && rejected == connection {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			heartbeat(w, 2, "next")
 		case "/api/agent-revisions/pull":
+			if f.holdRevision.Load() {
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Error(err)
+					return
+				}
+				f.heldRevision <- req.Context().Value(migrationFixtureConnID{}).(int32)
+				<-req.Context().Done()
+				return
+			}
 			_, _ = io.WriteString(w, `{"revision":{"has_update":false}}`)
 		case "/api/agents/task-stream":
 			w.Header().Set("Content-Type", "application/x-ndjson")
@@ -401,7 +544,9 @@ func (f *agentMigrationFixture) start(t *testing.T) {
 			t.Errorf("unexpected canonical inner request %s", req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	})}
+	}), ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+		return context.WithValue(ctx, migrationFixtureConnID{}, f.connections.Add(1))
+	}}
 	go func() { _ = inner.ServeTLS(listener, "", "") }()
 	t.Cleanup(func() { _ = inner.Close(); _ = listener.Close() })
 	outer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -411,7 +556,7 @@ func (f *agentMigrationFixture) start(t *testing.T) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			heartbeat(w)
+			heartbeat(w, 1, "legacy")
 			return
 		}
 		if req.Method != http.MethodPost || req.URL.Path != "/mount/panel-api"+controltunnel.Path || req.URL.RawQuery != "" ||

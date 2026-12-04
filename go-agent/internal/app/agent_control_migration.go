@@ -34,6 +34,7 @@ type agentControlMigration struct {
 	tunnel      *control.AgentPOSTTunnel
 	policy      *pkicrypto.TransportPolicy
 	adopted     atomic.Bool
+	persist     func(string, string, pkicrypto.VerifiedControlMigration) error
 	reconnect   func()
 	activate    func(context.Context) error
 	readiness   func(context.Context, ...model.RelayListener) (model.AgentControlMigrationReport, error)
@@ -88,7 +89,10 @@ func newAgentControlMigration(cfg Config, store *modulepki.Store, policy *pkicry
 		return nil, errors.New("the configured panel address or Agent identity differs from the adopted control tunnel")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	migration := &agentControlMigration{cfg: cfg, store: store, tunnel: tunnel, policy: policy, state: state, workerCtx: ctx, stopWorkers: cancel}
+	migration := &agentControlMigration{
+		cfg: cfg, store: store, tunnel: tunnel, policy: policy, state: state,
+		persist: pkicrypto.PersistAgentControlMigration, workerCtx: ctx, stopWorkers: cancel,
+	}
 	migration.adopted.Store(adopted)
 	return migration, nil
 }
@@ -198,18 +202,27 @@ func (m *agentControlMigration) apply(ctx context.Context, reply control.PKIHear
 }
 
 func (m *agentControlMigration) persistAdoption(verified pkicrypto.VerifiedControlMigration) {
-	persistErr := pkicrypto.PersistAgentControlMigration(m.cfg.DataDir, m.tunnel.BaseURL(), verified)
-	state, found, loadErr := pkicrypto.LoadAgentControlMigration(m.cfg.DataDir)
-	if found && state.MatchesEndpoint(m.cfg.AgentID, m.tunnel.BaseURL()) {
-		m.mu.Lock()
-		m.state, m.blocker = state, ""
-		m.mu.Unlock()
-		if !m.adopted.Swap(true) && m.reconnect != nil {
-			m.reconnect()
-		}
+	baseURL := m.tunnel.BaseURL()
+	if err := m.persist(m.cfg.DataDir, baseURL, verified); err != nil {
+		// Publication may have made the file readable before directory sync
+		// failed. Leave the live route unchanged until a retry confirms durability.
+		m.reportBlocker("persist_adoption_failed", err)
+		return
 	}
-	if persistErr != nil || loadErr != nil || !found {
-		m.reportBlocker("persist_adoption_failed", errors.Join(persistErr, loadErr))
+	state, found, err := pkicrypto.LoadAgentControlMigration(m.cfg.DataDir)
+	if err != nil {
+		m.reportBlocker("persist_adoption_failed", err)
+		return
+	}
+	if !found || !state.MatchesEndpoint(m.cfg.AgentID, baseURL) {
+		m.reportBlocker("persist_adoption_failed", errors.New("persisted control tunnel does not match the selected Agent and address"))
+		return
+	}
+	m.mu.Lock()
+	m.state, m.blocker = state, ""
+	m.mu.Unlock()
+	if !m.adopted.Swap(true) && m.reconnect != nil {
+		m.reconnect()
 	}
 }
 

@@ -34,6 +34,17 @@ type AgentControlMigrationState struct {
 }
 
 func LoadAgentControlMigration(dataRoot string) (AgentControlMigrationState, bool, error) {
+	return loadAgentControlMigration(dataRoot, nil)
+}
+
+// RestoreAgentControlMigration confirms the selected route's publication before
+// startup uses it. A prior process may have published the file and lost power
+// or exited before directory synchronization completed.
+func RestoreAgentControlMigration(dataRoot string) (AgentControlMigrationState, bool, error) {
+	return loadAgentControlMigration(dataRoot, syncTransportDirectory)
+}
+
+func loadAgentControlMigration(dataRoot string, confirm func(string) error) (AgentControlMigrationState, bool, error) {
 	// Reading an uninitialized root does not create local state. Once a
 	// selection exists, hold the lock while opening and reading the record.
 	if _, err := os.Lstat(filepath.Join(dataRoot, agentControlMigrationFile)); errors.Is(err, fs.ErrNotExist) {
@@ -46,7 +57,14 @@ func LoadAgentControlMigration(dataRoot string) (AgentControlMigrationState, boo
 		return AgentControlMigrationState{}, false, err
 	}
 	defer release()
-	return readAgentControlMigration(dataRoot)
+	state, found, err := readAgentControlMigration(dataRoot)
+	if err != nil || !found || confirm == nil {
+		return state, found, err
+	}
+	if err := confirm(dataRoot); err != nil {
+		return AgentControlMigrationState{}, false, fmt.Errorf("confirm Agent control migration state: %w", err)
+	}
+	return state, true, nil
 }
 
 func readAgentControlMigration(dataRoot string) (AgentControlMigrationState, bool, error) {

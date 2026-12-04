@@ -432,7 +432,7 @@ func New(cfg Config) (*App, error) {
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return nil, err
 	}
-	migrationState, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	migrationState, adopted, err := pkicrypto.RestoreAgentControlMigration(cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}

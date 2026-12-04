@@ -35,7 +35,7 @@ func EnrollAgentControl(ctx context.Context, input io.Reader, output io.Writer, 
 	if cfg.AgentControlCASHA256 == "" {
 		return errors.New("NRE_AGENT_CONTROL_CA_SHA256 is required for independently trusted Agent enrollment")
 	}
-	_, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	_, adopted, err := pkicrypto.RestoreAgentControlMigration(cfg.DataDir)
 	if err != nil {
 		return err
 	}

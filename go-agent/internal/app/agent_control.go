@@ -19,7 +19,7 @@ func CheckAgentControl(ctx context.Context, cfg Config) error {
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return err
 	}
-	migrationState, adopted, err := pkicrypto.LoadAgentControlMigration(cfg.DataDir)
+	migrationState, adopted, err := pkicrypto.RestoreAgentControlMigration(cfg.DataDir)
 	if err != nil {
 		return err
 	}

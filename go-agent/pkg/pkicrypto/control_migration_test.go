@@ -3,6 +3,7 @@ package pkicrypto
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -42,6 +43,32 @@ func verifyTestControlMigration(t *testing.T, profile string, notice ControlMigr
 		t.Fatal(err)
 	}
 	return verified
+}
+
+func TestRestoreAgentControlMigrationRequiresDirectoryConfirmation(t *testing.T) {
+	root := t.TempDir()
+	const address = "http://panel.test/path"
+	if _, found, err := RestoreAgentControlMigration(root); err != nil || found {
+		t.Fatalf("restore of an uninitialized directory: found=%t err=%v", found, err)
+	}
+	notice := testControlMigrationNotice(time.Now(), ControlMigrationOffer)
+	offer := verifyTestControlMigration(t, P256, notice)
+	if err := PersistAgentControlMigration(root, address, offer); err != nil {
+		t.Fatal(err)
+	}
+	confirmErr := errors.New("directory synchronization failed")
+	state, found, err := loadAgentControlMigration(root, func(path string) error {
+		if path != root {
+			t.Errorf("confirmation used unexpected directory %q", path)
+		}
+		return confirmErr
+	})
+	if !errors.Is(err, confirmErr) || found || state != (AgentControlMigrationState{}) {
+		t.Fatalf("unconfirmed state was restored: %+v found=%t err=%v", state, found, err)
+	}
+	if state, found, err := RestoreAgentControlMigration(root); err != nil || !found || !state.MatchesEndpoint(notice.AgentID, address) {
+		t.Fatalf("restoration retry did not recover the selected route: %+v found=%t err=%v", state, found, err)
+	}
 }
 
 func TestSignedControlMigrationTrust(t *testing.T) {
