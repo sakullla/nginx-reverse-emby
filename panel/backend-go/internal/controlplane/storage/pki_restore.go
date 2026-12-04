@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -280,6 +281,11 @@ func (s *GormStore) ActivatePKISQLiteRestoreBundle(ctx context.Context, bundle P
 			return rollback(err)
 		}
 	}
+	// The exclusive lifecycle lock prevents the live grant from changing
+	// since the final pre-swap fence check. Its deadline can still expire.
+	if err := requireLiveSQLitePKILeaseDeadline(bundle.ExpectedLease.LeaseDeadline); err != nil {
+		return rollback(fmt.Errorf("authorize protected restore commit: %w", err))
+	}
 	if err := writePKIRestoreCommitMarker(journalPath); err != nil {
 		return rollback(err)
 	}
@@ -473,9 +479,9 @@ func requirePKISQLiteRestoreLeaseFence(ctx context.Context, pool gorm.ConnPool, 
 		fence.LeaseTerm == "" || fence.LeaseDeadline.IsZero() {
 		return pkiInvariant("PKI lease fence fields are incomplete")
 	}
-	var matches int
+	var deadline time.Time
 	err := pool.QueryRowContext(ctx, `
-		SELECT COUNT(*)
+		SELECT lease.lease_deadline
 		FROM pki_settings AS settings
 		JOIN pki_instance_lease AS lease
 		  ON lease.id = ?
@@ -487,18 +493,17 @@ func requirePKISQLiteRestoreLeaseFence(ctx context.Context, pool gorm.ConnPool, 
 		  AND lease.instance_id = ?
 		  AND lease.lease_term = ?
 		  AND lease.state = ?
-		  AND lease.lease_deadline = ?
-		  AND lease.lease_deadline > CURRENT_TIMESTAMP`,
+		  AND lease.lease_deadline = ?`,
 		PKILeaseSingletonID, PKISettingsSingletonID, fence.PKIDomainID, fence.PKIEpoch,
 		fence.InstanceID, fence.LeaseTerm, PKIInstanceLeaseStateHeld, fence.LeaseDeadline,
-	).Scan(&matches)
+	).Scan(&deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPKILeaseFence
+	}
 	if err != nil {
 		return err
 	}
-	if matches != 1 {
-		return ErrPKILeaseFence
-	}
-	return nil
+	return requireLiveSQLitePKILeaseDeadline(deadline)
 }
 
 func promotePKIRestorePaths(states []pkiRestoreSwapState) error {

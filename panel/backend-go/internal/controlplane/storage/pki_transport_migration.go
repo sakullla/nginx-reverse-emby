@@ -76,7 +76,8 @@ func (tx *PKITransaction) ListPKITransportMigrationAgents(ctx context.Context) (
 }
 
 // EnablePKITransportMigration records the first operator activation. Later
-// calls with a valid lease return the same operation and timestamps.
+// calls with a valid lease return the same operation and timestamps. Call it
+// on the root store so the fence is checked at the transaction boundary.
 func (s *GormStore) EnablePKITransportMigration(ctx context.Context, fence PKILeaseFence,
 	operationID string, enabledAt time.Time,
 ) (PKITransportMigrationState, error) {
@@ -84,7 +85,7 @@ func (s *GormStore) EnablePKITransportMigration(ctx context.Context, fence PKILe
 		return PKITransportMigrationState{}, pkiInvariant("PKI transport migration enable fields are invalid")
 	}
 	var state PKITransportMigrationState
-	err := s.WithPKITransaction(ctx, func(tx *PKITransaction) error {
+	err := s.withPKITransaction(ctx, nil, &fence, func(tx *PKITransaction) error {
 		settings, err := tx.requirePKILeaseFence(ctx, fence)
 		if err != nil {
 			return err
@@ -116,7 +117,7 @@ func (s *GormStore) EnablePKITransportMigration(ctx context.Context, fence PKILe
 // CommitPKITransportMigration persists strict mode after recheck validates the
 // current readiness facts. The callback runs with the settings and lease
 // locked and must read through the supplied transaction. It is required only
-// for the first commit of the operation.
+// for the first commit of the operation. Call this method on the root store.
 func (s *GormStore) CommitPKITransportMigration(ctx context.Context, fence PKILeaseFence,
 	expected PKITransportMigrationCommit, recheck func(*PKITransaction) error,
 ) (PKITransportMigrationState, error) {
@@ -126,12 +127,17 @@ func (s *GormStore) CommitPKITransportMigration(ctx context.Context, fence PKILe
 		return PKITransportMigrationState{}, pkiInvariant("PKI transport migration commit fields are invalid")
 	}
 	var opts *sql.TxOptions
-	if s.driver == "mysql" {
+	switch s.driver {
+	case "postgres":
+		// A fresh statement snapshot can see registrations committed before the
+		// roster lock, even if settings inspection opened the transaction earlier.
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	case "mysql":
 		// InnoDB needs gap locks on the roster scan to exclude new registrations.
 		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead}
 	}
 	var state PKITransportMigrationState
-	err := s.withPKITransaction(ctx, opts, func(tx *PKITransaction) error {
+	err := s.withPKITransaction(ctx, opts, &fence, func(tx *PKITransaction) error {
 		settings, err := tx.requirePKILeaseFence(ctx, fence)
 		if err != nil {
 			return err
@@ -169,9 +175,6 @@ func (s *GormStore) CommitPKITransportMigration(ctx context.Context, fence PKILe
 			return pkiInvariant("PKI transport migration readiness recheck is required")
 		}
 		if err := recheck(tx); err != nil {
-			return err
-		}
-		if err := tx.RequirePKILeaseFence(ctx, fence); err != nil {
 			return err
 		}
 		result := tx.db.WithContext(ctx).Model(&PKISettingsRow{}).

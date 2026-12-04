@@ -1,5 +1,3 @@
-//go:build !integration
-
 package storage
 
 import (
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
+	"gorm.io/gorm"
 )
 
 func TestPKITransportMigrationFencesCommitAndRetainsStrictState(t *testing.T) {
@@ -247,10 +246,143 @@ func TestPKITransportMigrationCanEnableAfterLegacyRestore(t *testing.T) {
 	}
 }
 
+func TestPKITransportMigrationRejectsFractionallyExpiredSQLiteFence(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite lease precision runs in the full test tier")
+	}
+	t.Parallel()
+	store, fence, _, now := newPKITransportMigrationStore(t, pkicrypto.P256)
+	ctx := t.Context()
+	wallClock := time.Now()
+	if wallClock.Sub(wallClock.Truncate(time.Second)) > 500*time.Millisecond {
+		time.Sleep(time.Until(wallClock.Truncate(time.Second).Add(time.Second + time.Millisecond)))
+	}
+	// SQLite's CURRENT_TIMESTAMP would compare the fractional timestamp with
+	// the start of this second, even though the lease is already expired.
+	setTransportMigrationLeaseDeadline(t, store, &fence, time.Now().UTC().Truncate(time.Second).Add(time.Nanosecond))
+	if _, err := store.EnablePKITransportMigration(ctx, fence, "operation", now); !errors.Is(err, ErrPKILeaseFence) {
+		t.Fatalf("enable with subsecond-expired SQLite fence: %v", err)
+	}
+	if err := requirePKISQLiteRestoreLeaseFence(ctx, store.databaseLifecycle.pool, fence); !errors.Is(err, ErrPKILeaseFence) {
+		t.Fatalf("restore with subsecond-expired SQLite fence: %v", err)
+	}
+}
+
+func TestPKITransportMigrationRechecksFenceAfterCanonicalValidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite transaction boundary runs in the full test tier")
+	}
+	t.Parallel()
+	store, fence, authority, now := newPKITransportMigrationStore(t, pkicrypto.MLDSA65)
+	ctx := t.Context()
+	enabled, err := store.EnablePKITransportMigration(ctx, fence, "operation", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidated := false
+	if err := store.writeDB.Callback().Query().After("gorm:query").Register("test:invalidate_fence_during_validation", func(query *gorm.DB) {
+		if invalidated || query.Statement.Table != (PKIEventRow{}).TableName() {
+			return
+		}
+		invalidated = true
+		// This is a deterministic stand-in for grant expiry while canonical
+		// validation holds the transaction open after the strict update.
+		_, err := query.Statement.ConnPool.ExecContext(ctx,
+			"UPDATE pki_instance_lease SET lease_deadline = ? WHERE id = ?", now.Add(-time.Second), PKILeaseSingletonID)
+		if err != nil {
+			_ = query.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CommitPKITransportMigration(ctx, fence, migrationCommit(enabled, authority, now), func(*PKITransaction) error {
+		return nil
+	}); !errors.Is(err, ErrPKILeaseFence) || !invalidated {
+		t.Fatalf("commit after the fence changed during canonical validation: %v, invalidated %t", err, invalidated)
+	}
+	if state, err := store.LoadPKITransportMigration(ctx); err != nil || state.StrictCommittedAt != nil {
+		t.Fatalf("strict commit escaped rollback: %+v, %v", state, err)
+	}
+}
+
+func TestPKITransportMigrationRejectsSavepoint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite transaction boundary runs in the full test tier")
+	}
+	t.Parallel()
+	store, fence, authority, now := newPKITransportMigrationStore(t, pkicrypto.MLDSA65)
+	ctx := t.Context()
+	enabled, err := store.EnablePKITransportMigration(ctx, fence, "operation", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.writeTransaction(ctx, func(tx *gorm.DB) error {
+		scoped := store.transactionView(tx)
+		if _, err := scoped.EnablePKITransportMigration(ctx, fence, "operation", now); !errors.Is(err, ErrPKIInvariant) {
+			t.Errorf("enable in a savepoint: %v", err)
+		}
+		_, err := scoped.CommitPKITransportMigration(ctx, fence, migrationCommit(enabled, authority, now), func(*PKITransaction) error {
+			t.Error("strict readiness ran inside a savepoint")
+			return nil
+		})
+		if !errors.Is(err, ErrPKIInvariant) {
+			t.Errorf("strict commit in a savepoint: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPKITransportMigrationRestoreRollsBackIfFenceExpiresBeforeCommit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite protected restore runs in the full test tier")
+	}
+	t.Parallel()
+	store, fence, _, now := newPKITransportMigrationStore(t, pkicrypto.P256)
+	ctx := t.Context()
+	stagePath := stagePKITransportMigrationBackup(t, store)
+	setTransportMigrationLeaseDeadline(t, store, &fence, time.Now().UTC().Add(2*time.Second))
+	reachedSwap := false
+	rolledBack := false
+	err := store.ActivatePKISQLiteRestoreBundle(ctx, PKISQLiteRestoreBundle{
+		StagedDatabasePath: stagePath, ExpectedLease: fence,
+		Hooks: PKISQLiteRestoreHooks{
+			AfterSwap: func() error {
+				reachedSwap = true
+				time.Sleep(time.Until(fence.LeaseDeadline))
+				return nil
+			},
+			AfterRollback: func() error {
+				rolledBack = true
+				return nil
+			},
+		},
+	})
+	if !errors.Is(err, ErrPKILeaseFence) || !reachedSwap || !rolledBack {
+		t.Fatalf("restore result = %v, reached swap %t, rolled back %t (start %v)", err, reachedSwap, rolledBack, now)
+	}
+}
+
+func setTransportMigrationLeaseDeadline(t *testing.T, store *GormStore, fence *PKILeaseFence, deadline time.Time) {
+	t.Helper()
+	if err := store.db.WithContext(t.Context()).Model(&PKIInstanceLeaseRow{}).
+		Where("id = ?", PKILeaseSingletonID).UpdateColumn("lease_deadline", deadline).Error; err != nil {
+		t.Fatal(err)
+	}
+	fence.LeaseDeadline = deadline
+}
+
 func newPKITransportMigrationStore(t *testing.T, profile string) (*GormStore, PKILeaseFence, PKIAuthorityRow, time.Time) {
 	t.Helper()
 	root := t.TempDir()
 	store := openPKITransportMigrationStore(t, StoreConfig{DSN: filepath.Join(root, "panel.db"), DataRoot: root})
+	fence, authority, now := seedPKITransportMigrationStore(t, store, profile)
+	return store, fence, authority, now
+}
+
+func seedPKITransportMigrationStore(t *testing.T, store *GormStore, profile string) (PKILeaseFence, PKIAuthorityRow, time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	authority := migrationAuthority(t, profile, 1, now)
@@ -269,7 +401,7 @@ func newPKITransportMigrationStore(t *testing.T, profile string) (*GormStore, PK
 	if err != nil || !acquired {
 		t.Fatalf("acquire migration lease: %+v, %v", grant, err)
 	}
-	return store, PKILeaseFence{
+	return PKILeaseFence{
 		PKIDomainID: grant.PKIDomainID, PKIEpoch: grant.PKIEpoch, InstanceID: grant.InstanceID,
 		LeaseTerm: grant.LeaseTerm, LeaseDeadline: grant.LeaseDeadline,
 	}, authority, now

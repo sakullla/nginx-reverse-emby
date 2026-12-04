@@ -52,7 +52,8 @@ type PKIInvalidDataPruneResult struct {
 
 // PKILeaseFence is the storage-level representation of a service lease grant.
 // Mutations compare every field, including the deadline, against the canonical
-// row and use database time for the expiry decision inside the same transaction.
+// row and check expiry inside the same transaction. SQLite shares this
+// process's clock, while server databases use their own current time.
 type PKILeaseFence struct {
 	PKIDomainID   string
 	PKIEpoch      int64
@@ -85,16 +86,10 @@ func (tx *PKITransaction) requirePKILeaseFence(ctx context.Context, fence PKILea
 		return PKISettingsRow{}, ErrPKILeaseFence
 	}
 
-	databaseNow := "CURRENT_TIMESTAMP"
-	if tx.db.Dialector.Name() == "postgres" {
-		// PostgreSQL's CURRENT_TIMESTAMP is fixed at transaction start.
-		databaseNow = "clock_timestamp()"
-	}
-	var row PKIInstanceLeaseRow
-	err = tx.db.WithContext(ctx).
+	query := tx.db.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where(
-			"id = ? AND pki_domain_id = ? AND pki_epoch = ? AND instance_id = ? AND lease_term = ? AND state = ? AND lease_deadline = ? AND lease_deadline > "+databaseNow,
+			"id = ? AND pki_domain_id = ? AND pki_epoch = ? AND instance_id = ? AND lease_term = ? AND state = ? AND lease_deadline = ?",
 			PKILeaseSingletonID,
 			fence.PKIDomainID,
 			fence.PKIEpoch,
@@ -102,30 +97,70 @@ func (tx *PKITransaction) requirePKILeaseFence(ctx context.Context, fence PKILea
 			fence.LeaseTerm,
 			PKIInstanceLeaseStateHeld,
 			fence.LeaseDeadline,
-		).
-		First(&row).Error
+		)
+	dialect := tx.db.Dialector.Name()
+	switch dialect {
+	case "postgres":
+		// CURRENT_TIMESTAMP is fixed at transaction start on PostgreSQL.
+		query = query.Where("lease_deadline > clock_timestamp()")
+	case "mysql":
+		query = query.Where("lease_deadline > CURRENT_TIMESTAMP(6)")
+	case "sqlite":
+		// Check the decoded deadline after the query acquires the fence.
+	default:
+		query = query.Where("lease_deadline > CURRENT_TIMESTAMP")
+	}
+	var row PKIInstanceLeaseRow
+	err = query.First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return PKISettingsRow{}, ErrPKILeaseFence
 	}
+	if err == nil && dialect == "sqlite" {
+		err = requireLiveSQLitePKILeaseDeadline(row.LeaseDeadline)
+	}
 	return settings, err
+}
+
+func requireLiveSQLitePKILeaseDeadline(deadline time.Time) error {
+	// SQLite is embedded. Compare the locked timestamp against the same host
+	// clock at full precision, avoiding SQLite's text and time rounding rules.
+	if !deadline.After(time.Now()) {
+		return ErrPKILeaseFence
+	}
+	return nil
 }
 
 // WithPKITransaction is the only supported mutation boundary for canonical PKI
 // facts. The complete relation graph is checked before its transaction can
 // commit, so insertion order may use forward references without exposing them.
 func (s *GormStore) WithPKITransaction(ctx context.Context, mutate func(*PKITransaction) error) error {
-	return s.withPKITransaction(ctx, nil, mutate)
+	return s.withPKITransaction(ctx, nil, nil, mutate)
 }
 
-func (s *GormStore) withPKITransaction(ctx context.Context, opts *sql.TxOptions, mutate func(*PKITransaction) error) error {
+func (s *GormStore) withPKITransaction(
+	ctx context.Context,
+	opts *sql.TxOptions,
+	finalFence *PKILeaseFence,
+	mutate func(*PKITransaction) error,
+) error {
 	if mutate == nil {
 		return fmt.Errorf("PKI mutation callback is required")
 	}
+	if s.transactionScoped && finalFence != nil {
+		return pkiInvariant("fenced PKI transport migration requires a root transaction")
+	}
 	run := func(db *gorm.DB) error {
-		if err := mutate(&PKITransaction{db: db, localAgentID: strings.TrimSpace(s.LocalAgentID())}); err != nil {
+		tx := &PKITransaction{db: db, localAgentID: strings.TrimSpace(s.LocalAgentID())}
+		if err := mutate(tx); err != nil {
 			return err
 		}
-		return validatePKICanonicalRelationships(ctx, db, s.LocalAgentID())
+		if err := validatePKICanonicalRelationships(ctx, db, s.LocalAgentID()); err != nil {
+			return err
+		}
+		if finalFence != nil {
+			return tx.RequirePKILeaseFence(ctx, *finalFence)
+		}
+		return nil
 	}
 	if s.transactionScoped {
 		// Use a nested savepoint so a caller cannot swallow validation failure
