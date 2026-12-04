@@ -163,15 +163,29 @@ func (d Dependencies) handlePKIEnrollmentTokens(w http.ResponseWriter, r *http.R
 	// The panel token authenticates this request; never trust a caller supplied
 	// operator identifier in an enrollment secret request.
 	request.CreatedBy = "panel"
+	var fingerprint string
+	if migration := d.AgentControlMigration; migration != nil && migration.Enabled() {
+		var err error
+		fingerprint, err = migration.BootstrapFingerprint(r.Context())
+		if err != nil {
+			status, body := mapServiceError(err)
+			writeJSON(w, status, body)
+			return
+		}
+	}
 	token, err := pki.CreateEnrollmentToken(r.Context(), request)
 	if err != nil {
 		status, body := mapServiceError(err)
 		writeJSON(w, status, body)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "enrollment_token": map[string]any{
+	resource := map[string]any{
 		"token": token.Token, "scope": token.Scope, "bound_agent_id": token.BoundAgentID, "expires_at": token.ExpiresAt,
-	}})
+	}
+	if fingerprint != "" {
+		resource["control_ca_sha256"] = fingerprint
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "enrollment_token": resource})
 }
 
 func (d Dependencies) handlePKIConfirmations(w http.ResponseWriter, r *http.Request) {
@@ -354,4 +368,13 @@ func (d Dependencies) writePKIResource(w http.ResponseWriter, key string, value 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, key: value})
+}
+
+func (d Dependencies) handleControlMigrationStatus(w http.ResponseWriter, _ *http.Request) {
+	d.writePKIResource(w, "migration", d.AgentControlMigration.Status(), nil)
+}
+
+func (d Dependencies) handleEnableControlMigration(w http.ResponseWriter, r *http.Request) {
+	status, err := d.AgentControlMigration.Enable(r.Context())
+	d.writePKIResource(w, "migration", status, err)
 }

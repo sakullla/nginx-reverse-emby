@@ -39,6 +39,7 @@ var (
 type CredentialStore struct {
 	delegate *modulepki.Store
 	mode     pkicrypto.TransportMode
+	policy   *pkicrypto.TransportPolicy
 }
 
 func (r *Runtime) TunnelCredentialStore() *CredentialStore {

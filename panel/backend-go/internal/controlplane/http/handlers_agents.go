@@ -34,7 +34,7 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 	}
 	_, payload.HasCapabilities = body["capabilities"]
 	if bootstrap {
-		if err := service.ValidateAgentControlBootstrapCSR(payload.TunnelCSRPEM, d.Config.ControlTransportMode); err != nil {
+		if err := service.ValidateAgentControlBootstrapCSR(payload.TunnelCSRPEM, d.agentControlMode()); err != nil {
 			writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 			return
 		}
@@ -65,6 +65,15 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 	}
 	if agent.PKIRegistration != nil {
 		response["pki"] = agent.PKIRegistration
+		if bootstrap && isAgentControlTunnel(r.Context()) && d.AgentControlMigration != nil {
+			notice, noticeErr := d.AgentControlMigration.Notice(r.Context(), agent.ID, &agent.PKIRegistration.SecuritySnapshot,
+				service.AgentControlMigrationReport{}, true, true)
+			if noticeErr != nil || notice == nil {
+				writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent migration offer is temporarily unavailable"))
+				return
+			}
+			response["control_migration"] = notice
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }

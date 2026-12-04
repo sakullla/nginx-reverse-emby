@@ -221,6 +221,7 @@ type HeartbeatRequest struct {
 }
 
 type HeartbeatReply struct {
+	AuthenticatedAgentID string                             `json:"-"`
 	HasUpdate            bool                               `json:"has_update"`
 	DesiredVersion       string                             `json:"desired_version"`
 	DesiredRevision      int64                              `json:"desired_revision"`
@@ -1514,6 +1515,7 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	snapshot.VersionPackage = versionPackage
 	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
+		AuthenticatedAgentID: row.ID,
 		HasUpdate:            request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success"),
 		DesiredVersion:       snapshot.DesiredVersion,
 		DesiredRevision:      snapshot.Revision,

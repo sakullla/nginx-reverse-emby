@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -136,10 +137,45 @@ func (d Dependencies) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":   true,
-		"sync": heartbeatSyncPayload(reply, d.requestBaseURL(r)),
-	})
+	baseURL := d.requestBaseURL(r)
+	tunneled := isAgentControlTunnel(r.Context())
+	if tunneled {
+		// Use the configured public base if supplied. Otherwise let the
+		// Agent resolve the package path using its original panel origin.
+		baseURL = strings.TrimRight(strings.TrimSpace(d.Config.PublicURL), "/")
+	}
+	sync := heartbeatSyncPayload(reply, baseURL)
+	if migration := d.AgentControlMigration; migration != nil && migration.Enabled() {
+		var report service.AgentControlMigrationReport
+		if raw := body["control_migration"]; len(raw) != 0 && json.Unmarshal(raw, &report) != nil {
+			report = service.AgentControlMigrationReport{}
+		}
+		migration.ObserveHeartbeat(reply.AuthenticatedAgentID, payload.CurrentRevision, report, tunneled)
+		if tunneled {
+			if targets := migration.ProbeTargets(reply.AuthenticatedAgentID); len(targets) != 0 {
+				sync["control_migration_relay_listeners"] = targets
+			} else {
+				sync["control_migration_relay_listeners"] = []storage.RelayListener{}
+			}
+		}
+		var snapshot *storage.PKISecuritySnapshot
+		if reply.PKISecurity != nil {
+			legacy, modern := reply.PKISecurity.AgentProjections()
+			snapshot = modern
+			if snapshot == nil {
+				snapshot = legacy
+			}
+		}
+		notice, err := migration.Notice(r.Context(), reply.AuthenticatedAgentID, snapshot, report, tunneled, false)
+		if err != nil {
+			log.Printf("[agent-control] migration notice for %q: %v", reply.AuthenticatedAgentID, err)
+		}
+		if notice != nil && err == nil {
+			sync["control_migration"] = notice
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sync": sync})
+
 }
 
 func writeHeartbeatDecodeError(w http.ResponseWriter, err error) {

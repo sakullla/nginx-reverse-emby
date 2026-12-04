@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
@@ -35,8 +36,12 @@ func WithRemoteAgentIdentity(ctx context.Context, agentID string) context.Contex
 	return context.WithValue(ctx, remoteAgentIdentityKey{}, agentID)
 }
 
+const agentControlTunnelIdentityPath = "/control-plane/agent-control-tunnel"
+
 type AgentControlTLS struct {
 	mode     pkicrypto.TransportMode
+	policy   *pkicrypto.TransportPolicy
+	tunneled bool
 	hostname string
 	store    agentControlStore
 	signer   PKIEnrollmentAuthoritySigner
@@ -57,11 +62,28 @@ type AgentControlHandshake struct {
 	AuthoritySHA256 string
 	ValidUntil      time.Time
 	StrictChain     bool
+	Strict          bool
+}
+
+type agentControlTLSConnection struct {
+	proof atomic.Pointer[AgentControlHandshake]
+}
+
+// FenceCompatibility closes connections whose recorded handshake no longer
+// meets the committed policy, so multiplexed clients can negotiate again.
+func (s *AgentControlTLS) FenceCompatibility() {
+	s.connections.Range(func(key, value any) bool {
+		current := value.(*agentControlTLSConnection)
+		if proof := current.proof.Load(); proof != nil && !proof.Strict {
+			_ = key.(net.Conn).Close()
+		}
+		return true
+	})
 }
 
 func (s *AgentControlTLS) ConnContext(ctx context.Context, conn net.Conn) context.Context {
 	if tlsConn, ok := conn.(*tls.Conn); ok {
-		handshake := new(AgentControlHandshake)
+		handshake := new(agentControlTLSConnection)
 		s.connections.Store(tlsConn.NetConn(), handshake)
 		return context.WithValue(ctx, agentControlHandshakeKey{}, handshake)
 	}
@@ -77,8 +99,10 @@ func (s *AgentControlTLS) ConnState(conn net.Conn, state http.ConnState) {
 }
 
 func AgentControlHandshakeFromContext(ctx context.Context) AgentControlHandshake {
-	if handshake, ok := ctx.Value(agentControlHandshakeKey{}).(*AgentControlHandshake); ok {
-		return *handshake
+	if connection, ok := ctx.Value(agentControlHandshakeKey{}).(*agentControlTLSConnection); ok {
+		if proof := connection.proof.Load(); proof != nil {
+			return *proof
+		}
 	}
 	return AgentControlHandshake{}
 }
@@ -98,6 +122,24 @@ func NewAgentControlTLS(mode pkicrypto.TransportMode, hostname string, store age
 	return &AgentControlTLS{mode: mode, hostname: hostname, store: store, signer: signer}
 }
 
+// NewAgentControlTunnelTLS uses the internal PKI domain identity. The outer
+// panel address can be shared by HTTP, HTTPS and TLS-terminating proxies.
+func NewAgentControlTunnelTLS(policy *pkicrypto.TransportPolicy, store agentControlStore, signer PKIEnrollmentAuthoritySigner) *AgentControlTLS {
+	return &AgentControlTLS{policy: policy, tunneled: true, store: store, signer: signer}
+}
+
+// SetTransportPolicy supplies the live floor before the listener starts.
+func (s *AgentControlTLS) SetTransportPolicy(policy *pkicrypto.TransportPolicy) {
+	s.policy = policy
+}
+
+func (s *AgentControlTLS) transportMode() pkicrypto.TransportMode {
+	if s.policy != nil {
+		return s.policy.Mode()
+	}
+	return s.mode
+}
+
 func (s *AgentControlTLS) Config() *tls.Config {
 	base := &tls.Config{
 		MinVersion:             tls.VersionTLS12,
@@ -105,14 +147,8 @@ func (s *AgentControlTLS) Config() *tls.Config {
 		SessionTicketsDisabled: true,
 		NextProtos:             []string{"h2", "http/1.1"},
 	}
-	if s.mode == pkicrypto.TransportStrict {
-		pkicrypto.ApplyStrictTLS(base)
-		base.VerifyConnection = func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 {
-				return pkicrypto.ValidateStrictNegotiation(state)
-			}
-			return pkicrypto.ValidateStrictConnection(state)
-		}
+	if s.tunneled {
+		base.MinVersion = tls.VersionTLS13
 	}
 	base.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 		authorities, active, err := s.authorities(hello.Context())
@@ -139,21 +175,31 @@ func (s *AgentControlTLS) Config() *tls.Config {
 		config.GetConfigForClient = nil
 		config.Certificates = []tls.Certificate{*certificate}
 		config.ClientCAs = roots
-		if value, ok := s.connections.Load(hello.Conn); ok {
-			handshake := value.(*AgentControlHandshake)
-			verify := config.VerifyConnection
-			config.VerifyConnection = func(state tls.ConnectionState) error {
-				if verify != nil {
-					if err := verify(state); err != nil {
-						return err
-					}
-				}
-				*handshake = AgentControlHandshake{
-					At: time.Now().UTC(), AuthorityID: active.ID, AuthoritySHA256: active.FingerprintSHA256,
-					ValidUntil: certificate.Leaf.NotAfter, StrictChain: pkicrypto.KeyProfile(certificate.Leaf.PublicKey) == pkicrypto.MLDSA65,
-				}
-				return nil
+		if s.transportMode() == pkicrypto.TransportStrict {
+			pkicrypto.ApplyStrictTLS(config)
+		}
+		value, tracked := s.connections.Load(hello.Conn)
+		config.VerifyConnection = func(state tls.ConnectionState) error {
+			strictChain := pkicrypto.KeyProfile(certificate.Leaf.PublicKey) == pkicrypto.MLDSA65
+			verification := pkicrypto.ValidateStrictNegotiation(state)
+			if len(state.PeerCertificates) > 0 {
+				verification = pkicrypto.ValidateStrictConnection(state)
 			}
+			strict := strictChain && verification == nil
+			if tracked {
+				connection := value.(*agentControlTLSConnection)
+				connection.proof.Store(&AgentControlHandshake{
+					At: time.Now().UTC(), AuthorityID: active.ID, AuthoritySHA256: active.FingerprintSHA256,
+					ValidUntil: certificate.Leaf.NotAfter, StrictChain: strictChain, Strict: strict,
+				})
+			}
+			if s.transportMode() == pkicrypto.TransportStrict && !strict {
+				if verification != nil {
+					return verification
+				}
+				return errors.New("strict Agent control requires the current post-quantum server chain")
+			}
+			return nil
 		}
 		return config, nil
 	}
@@ -163,6 +209,9 @@ func (s *AgentControlTLS) Config() *tls.Config {
 func (s *AgentControlTLS) CheckServerHandshake(ctx context.Context, handshake AgentControlHandshake, now time.Time) error {
 	if handshake.At.IsZero() || !now.Before(handshake.ValidUntil) {
 		return fmt.Errorf("%w: Agent control server certificate expired or unrecorded", ErrAgentUnauthorized)
+	}
+	if s.transportMode() == pkicrypto.TransportStrict && !handshake.StrictChain {
+		return fmt.Errorf("%w: Agent control server certificate does not meet strict requirements", ErrAgentUnauthorized)
 	}
 	authorities, err := s.store.ListAgentControlAuthorities(ctx)
 	if err != nil {
@@ -222,7 +271,7 @@ func (s *AgentControlTLS) serverLeaf(ctx context.Context, authority storage.PKIA
 		return nil, err
 	}
 	profile := pkicrypto.KeyProfile(root.PublicKey)
-	if s.mode == pkicrypto.TransportStrict && profile != pkicrypto.MLDSA65 {
+	if s.transportMode() == pkicrypto.TransportStrict && profile != pkicrypto.MLDSA65 {
 		return nil, fmt.Errorf("strict Agent control requires an ML-DSA-65 active authority (generation %d)", authority.Generation)
 	}
 	signer, err := s.signer.LoadSigner(ctx, authority)
@@ -233,15 +282,21 @@ func (s *AgentControlTLS) serverLeaf(ctx context.Context, authority storage.PKIA
 	if err != nil {
 		return nil, err
 	}
+	identityPath := "/control-plane"
+	if s.tunneled {
+		identityPath = agentControlTunnelIdentityPath
+	}
 	binding := pkiIdentityBinding{
 		DomainID: authority.PKIDomainID,
 		Purpose:  storage.PKICertificatePurposeServer,
-		URI:      &url.URL{Scheme: "spiffe", Host: authority.PKIDomainID, Path: "/control-plane"},
+		URI:      &url.URL{Scheme: "spiffe", Host: authority.PKIDomainID, Path: identityPath},
 	}
-	if ip := net.ParseIP(s.hostname); ip != nil {
-		binding.IPAddresses = []net.IP{ip}
-	} else {
-		binding.DNSNames = []string{s.hostname}
+	if !s.tunneled {
+		if ip := net.ParseIP(s.hostname); ip != nil {
+			binding.IPAddresses = []net.IP{ip}
+		} else {
+			binding.DNSNames = []string{s.hostname}
+		}
 	}
 	issued, err := issuePKIIdentityCertificate(rand.Reader, now, 24*time.Hour, authority, false, signer,
 		parsedPKIEnrollmentCSR{request: &x509.CertificateRequest{PublicKey: key.Public()}}, binding)
@@ -258,7 +313,7 @@ func (s *AgentControlTLS) serverLeaf(ctx context.Context, authority storage.PKIA
 }
 
 func (s *AgentControlTLS) Authenticate(ctx context.Context, state tls.ConnectionState, agentID string) (storage.AgentControlCertificate, error) {
-	if s.mode == pkicrypto.TransportStrict {
+	if s.transportMode() == pkicrypto.TransportStrict {
 		if err := pkicrypto.ValidateStrictConnection(state); err != nil {
 			return storage.AgentControlCertificate{}, err
 		}

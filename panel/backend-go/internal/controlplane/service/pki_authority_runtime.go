@@ -239,8 +239,10 @@ func (r *PKIAuthorityRuntime) initializeNormal(ctx context.Context, operationID,
 		return nil
 	}
 	var requestedProfile string
+	operator := "panel"
 	if queued, queuedErr := decodePKIAuthorityQueuedPayload(row); queuedErr == nil {
 		reason = queued.Reason
+		operator = queued.OperatorID
 		requestedProfile = queued.KeyProfile
 	}
 	active, found := activePKIAuthority(state.Authorities)
@@ -260,7 +262,7 @@ func (r *PKIAuthorityRuntime) initializeNormal(ctx context.Context, operationID,
 			ID: row.ID, CurrentGeneration: active.Generation,
 			CurrentKeyFingerprint: keyFingerprint, CurrentCertFingerprint: active.FingerprintSHA256,
 		},
-		Reason: reason, OperatorID: "panel", KeyProfile: profile, Migration: migration,
+		Reason: reason, OperatorID: operator, KeyProfile: profile, Migration: migration,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

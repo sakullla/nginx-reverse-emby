@@ -346,6 +346,10 @@ func (d Dependencies) handleAgentTaskStream(w http.ResponseWriter, r *http.Reque
 		_ = session.Close()
 		return
 	}
+	if isAgentControlTunnel(r.Context()) && d.AgentControlMigration != nil {
+		stop := d.AgentControlMigration.ObserveTaskStream(agent.ID, sessionCtx)
+		defer stop()
+	}
 	log.Printf("[tasks] registered stream session agent=%q session=%q", agent.ID, sessionID)
 	defer func() {
 		d.TaskService.UnregisterSession(agent.ID, session)

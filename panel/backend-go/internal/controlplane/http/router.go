@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
@@ -222,6 +224,11 @@ type Dependencies struct {
 	PKIService                   PKIService
 	AgentControlTLS              *service.AgentControlTLS
 	BindAgentControlHandler      func(http.Handler)
+	AgentControlTunnelTLS        *service.AgentControlTLS
+	BindAgentControlTunnel       func(*controltunnel.Listener, http.Handler)
+	AgentControlTransportPolicy  *pkicrypto.TransportPolicy
+	AgentControlLegacyContext    context.Context
+	AgentControlMigration        *service.ControlMigration
 	TrafficService               TrafficService
 	AccessService                AccessServiceAPI
 	RevisionService              RevisionService
@@ -438,6 +445,10 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 			mux.Handle(prefix+"/system/backup/import", resolved.requirePanelToken(http.HandlerFunc(resolved.handleBackupImport)))
 			mux.Handle(prefix+"/system/backup/import/preview", resolved.requirePanelToken(http.HandlerFunc(resolved.handleBackupImportPreview)))
 			mux.Handle(prefix+"/system/backup/counts", resolved.requirePanelToken(http.HandlerFunc(resolved.handleBackupResourceCounts)))
+		}
+		if resolved.AgentControlMigration != nil {
+			mux.Handle("GET "+prefix+"/pki/control-migration", resolved.requirePanelToken(http.HandlerFunc(resolved.handleControlMigrationStatus)))
+			mux.Handle("POST "+prefix+"/pki/control-migration/enable", resolved.requirePanelToken(http.HandlerFunc(resolved.handleEnableControlMigration)))
 		}
 		mux.Handle(prefix+"/pki/overview", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePKIOverview)))
 		mux.Handle(prefix+"/pki/authorities", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePKIAuthorities)))

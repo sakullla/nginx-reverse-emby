@@ -113,8 +113,8 @@ func NewRuntime(cfg config.Config, store Store) (*Runtime, error) {
 func embeddedConfig(cfg config.Config) goagentembedded.Config {
 	return goagentembedded.Config{
 		AgentID: cfg.LocalAgentID, AgentName: cfg.LocalAgentName, DataDir: cfg.DataDir,
-		ControlTransportMode: cfg.ControlTransportMode,
-		HeartbeatInterval:    cfg.HeartbeatInterval, DDNSIPProbeInterval: cfg.LocalAgentDDNSIPProbeInterval,
+		ControlTransportMode: cfg.ControlTransportMode, ControlTransportPolicy: cfg.ControlTransportPolicy,
+		HeartbeatInterval: cfg.HeartbeatInterval, DDNSIPProbeInterval: cfg.LocalAgentDDNSIPProbeInterval,
 		HTTP3Enabled: cfg.LocalAgentHTTP3Enabled, TrafficStatsEnabled: cfg.LocalAgentTrafficStatsEnabled,
 		TrafficStatsExplicit: cfg.LocalAgentTrafficStatsExplicit, CapabilityAudit: cfg.LocalAgentPluginCapabilityAudit,
 		HTTPTransport: goagentembedded.HTTPTransportConfig{
@@ -769,4 +769,25 @@ func copyOptionalInt(value *int) *int {
 	}
 	copyValue := *value
 	return &copyValue
+}
+
+func (r *Runtime) ControlMigrationReadiness(ctx context.Context, listeners []storage.RelayListener) (service.AgentControlMigrationReport, error) {
+	runtime, ok := r.runtime.(interface {
+		ControlMigrationReadiness(context.Context, ...goagentembedded.RelayListener) (goagentembedded.AgentControlMigrationReport, error)
+	})
+	if !ok {
+		return service.AgentControlMigrationReport{}, errors.New("embedded transport readiness is unavailable")
+	}
+	report, err := runtime.ControlMigrationReadiness(ctx, toEmbeddedSnapshot(storage.Snapshot{RelayListeners: listeners}).RelayListeners...)
+	return report, err
+}
+
+func (r *Runtime) ActivateStrictControlMigration(ctx context.Context) error {
+	runtime, ok := r.runtime.(interface {
+		ActivateStrictControlMigration(context.Context) error
+	})
+	if !ok {
+		return errors.New("embedded strict transport activation is unavailable")
+	}
+	return runtime.ActivateStrictControlMigration(ctx)
 }

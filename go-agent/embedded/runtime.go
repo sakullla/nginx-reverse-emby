@@ -107,6 +107,7 @@ type StateSink interface {
 type Config struct {
 	AgentID                 string
 	ControlTransportMode    pkicrypto.TransportMode
+	ControlTransportPolicy  *pkicrypto.TransportPolicy
 	AgentName               string
 	DataDir                 string
 	CurrentVersion          string
@@ -178,8 +179,8 @@ var newPersistentStore = func(dataDir string, sink StateSink) (agentcore.Store, 
 	return &persistentBridgeStore{delegate: delegate, sink: sink}, nil
 }
 
-var newEmbeddedApp = func(cfg agentapp.Config, st agentcore.Store, client agentapp.SyncClient) (embeddedAppRunner, error) {
-	return agentapp.NewEmbedded(cfg, st, client)
+var newEmbeddedApp = func(cfg agentapp.Config, st agentcore.Store, client agentapp.SyncClient, options agentapp.EmbeddedOptions) (embeddedAppRunner, error) {
+	return agentapp.NewEmbedded(cfg, st, client, options)
 }
 
 type embeddedAppRunner interface {
@@ -252,12 +253,12 @@ func New(cfg Config, source SyncSource, sink StateSink) (*Runtime, error) {
 		onSync: func() {
 			readyOnce.Do(func() { close(ready) })
 		},
-	})
+	}, agentapp.EmbeddedOptions{ControlTransportPolicy: cfg.ControlTransportPolicy})
 	if err != nil {
 		return nil, err
 	}
 
-	return &Runtime{app: runtimeApp, ready: ready, credentials: &CredentialStore{delegate: credentialStore, mode: cfg.ControlTransportMode}}, nil
+	return &Runtime{app: runtimeApp, ready: ready, credentials: &CredentialStore{delegate: credentialStore, mode: cfg.ControlTransportMode, policy: cfg.ControlTransportPolicy}}, nil
 }
 
 func (r *Runtime) Run(ctx context.Context) error {
@@ -587,4 +588,26 @@ func cloneRuntimeMetadata(src map[string]string) map[string]string {
 		dst[key] = value
 	}
 	return dst
+}
+
+type AgentControlMigrationReport = model.AgentControlMigrationReport
+
+func (r *Runtime) ControlMigrationReadiness(ctx context.Context, listeners ...RelayListener) (AgentControlMigrationReport, error) {
+	runtime, ok := r.app.(interface {
+		ControlMigrationReadiness(context.Context, ...model.RelayListener) (model.AgentControlMigrationReport, error)
+	})
+	if !ok {
+		return AgentControlMigrationReport{}, errors.New("embedded control migration readiness is unavailable")
+	}
+	return runtime.ControlMigrationReadiness(ctx, listeners...)
+}
+
+func (r *Runtime) ActivateStrictControlMigration(ctx context.Context) error {
+	runtime, ok := r.app.(interface {
+		ActivateStrictControlMigration(context.Context) error
+	})
+	if !ok {
+		return errors.New("embedded strict transport activation is unavailable")
+	}
+	return runtime.ActivateStrictControlMigration(ctx)
 }

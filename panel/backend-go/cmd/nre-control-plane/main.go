@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/app"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -644,18 +645,31 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return nil, err
 	}
-	if err := pkicrypto.EnforceTransportFloor(cfg.DataDir, cfg.ControlTransportMode); err != nil {
-		return nil, err
-	}
 	serviceStore, err := openConfiguredStore(cfg)
 	if err != nil {
 		return nil, err
 	}
+	migrationState, err := serviceStore.LoadPKITransportMigration(context.Background())
+	if err != nil {
+		_ = serviceStore.Close()
+		return nil, err
+	}
+	transportPolicy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, migrationState.StrictCommittedAt != nil)
+	if err == nil && migrationState.StrictCommittedAt != nil {
+		err = transportPolicy.PromoteStrict()
+	}
+	if err != nil {
+		_ = serviceStore.Close()
+		return nil, err
+	}
+	cfg.ControlTransportMode = transportPolicy.Mode()
+	cfg.ControlTransportPolicy = transportPolicy
 	rpcProcessHost, err := pluginhost.New(filepath.Join(cfg.DataDir, "plugins", "rpc-runtime"), nil, pluginhost.GRPCDialer{}, logger.Writer(), cfg.ControlTransportMode)
 	if err != nil {
 		_ = serviceStore.Close()
 		return nil, err
 	}
+	rpcProcessHost.SetTransportPolicy(transportPolicy)
 	rpcRuntimeHost, err := service.NewPluginRuntimeHost(rpcProcessHost, serviceStore)
 	if err != nil {
 		_ = rpcProcessHost.Close(context.Background())
@@ -703,7 +717,9 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	var agentControlTLS *service.AgentControlTLS
 	if cfg.AgentControlListen != "" {
 		agentControlTLS = service.NewAgentControlTLS(cfg.ControlTransportMode, cfg.AgentControlHostname, serviceStore, pkiSupervisor)
+		agentControlTLS.SetTransportPolicy(transportPolicy)
 	}
+	agentControlTunnelTLS := service.NewAgentControlTunnelTLS(transportPolicy, serviceStore, pkiSupervisor)
 	agentSvc.SetPKIController(pkiProxy)
 	agentSvc.SetPKIAgentRevoker(pkiProxy.RevokeAgentForDeletion)
 	relaySvc.SetPKIListenerRevoker(pkiProxy.RevokeListenerForDeletion)
@@ -725,6 +741,19 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	}
 
 	var runLocalAgent func(context.Context) error
+	migrationOptions := service.ControlMigrationOptions{
+		Store: serviceStore, Policy: transportPolicy, Runtime: pkiSupervisor.migrationRuntime, Signer: pkiSupervisor,
+		LocalID: cfg.LocalAgentID, LocalEnabled: cfg.EnableLocalAgent, Logger: logger,
+		HostReadiness:     rpcProcessHost.StrictRPCReadiness,
+		LockHostReadiness: rpcProcessHost.LockStrictRPCReadiness,
+		ActivateHost:      rpcProcessHost.ActivateStrictRPC,
+		FenceControl: func() {
+			agentControlTunnelTLS.FenceCompatibility()
+			if agentControlTLS != nil {
+				agentControlTLS.FenceCompatibility()
+			}
+		},
+	}
 	var bindLocalPluginSecrets func(httpapi.AgentPluginSecretService) error
 	if cfg.EnableLocalAgent {
 		runtimeStore, err = openConfiguredStore(cfg)
@@ -746,6 +775,13 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 			runtimeWithSource.SyncSource().SetDDNSReconciler(ddnsSvc.ReconcileAfterHeartbeat)
 			bindLocalPluginSecrets = localPluginSecretServiceBinding(runtimeWithSource.SyncSource())
 		}
+		if migrationRuntime, ok := runtime.(interface {
+			ControlMigrationReadiness(context.Context, []storage.RelayListener) (service.AgentControlMigrationReport, error)
+			ActivateStrictControlMigration(context.Context) error
+		}); ok {
+			migrationOptions.LocalReport = migrationRuntime.ControlMigrationReadiness
+			migrationOptions.ActivateLocal = migrationRuntime.ActivateStrictControlMigration
+		}
 		revisionWorker, workerErr := localagent.NewRevisionWorker(cfg.LocalAgentID, agentSvc.RevisionAPI(), serviceStore, runtime)
 		if workerErr != nil {
 			_ = closeServices()
@@ -761,7 +797,9 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	}
 
 	accessSvc := service.NewAccessService(serviceStore, ruleSvc, l4Svc, relaySvc, agentSvc, certSvc, taskSvc, trafficSvc)
-	var agentControlHandler http.Handler
+	controlMigration := service.NewControlMigration(migrationOptions, migrationState)
+	var agentControlHandler, agentTunnelHandler http.Handler
+	var agentTunnel *controltunnel.Listener
 	handler, err := newHandlerWithDependencies(cfg, httpapi.Dependencies{
 		SystemService:           systemSvc,
 		AgentService:            agentSvc,
@@ -775,11 +813,19 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		PKIService:              pkiHTTPService,
 		AgentControlTLS:         agentControlTLS,
 		BindAgentControlHandler: func(handler http.Handler) { agentControlHandler = handler },
-		TaskService:             taskSvc,
-		TrafficService:          trafficSvc,
-		AccessService:           accessSvc,
-		PluginRuntimeHost:       rpcRuntimeHost,
-		BindPluginSecretService: bindLocalPluginSecrets,
+		AgentControlTunnelTLS:   agentControlTunnelTLS,
+		BindAgentControlTunnel: func(listener *controltunnel.Listener, handler http.Handler) {
+			agentTunnel, agentTunnelHandler = listener, handler
+			controlMigration.BindCapacity(listener.SetCapacity)
+		},
+		AgentControlTransportPolicy: transportPolicy,
+		AgentControlLegacyContext:   controlMigration.LegacyContext(),
+		AgentControlMigration:       controlMigration,
+		TaskService:                 taskSvc,
+		TrafficService:              trafficSvc,
+		AccessService:               accessSvc,
+		PluginRuntimeHost:           rpcRuntimeHost,
+		BindPluginSecretService:     bindLocalPluginSecrets,
 	})
 	if err != nil {
 		_ = closeServices()
@@ -810,8 +856,27 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 			agentControlTLS.ConnContext, agentControlTLS.ConnState)
 		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)
 	}
-	controlPlaneApp.SetPKIMaintainer(pkiSupervisor.Run)
-	controlPlaneApp.SetCleanup(closeApp)
+	if agentTunnel == nil || agentTunnelHandler == nil {
+		_ = closeApp()
+		return nil, errors.New("Agent control tunnel routes are unavailable")
+	}
+	controlPlaneApp.SetAgentControlTunnel(agentTunnel, agentTunnelHandler, agentControlTunnelTLS.Config(),
+		agentControlTunnelTLS.ConnContext, agentControlTunnelTLS.ConnState)
+	controlPlaneApp.SetPKIMaintainer(func(ctx context.Context) error {
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			controlMigration.Run(runCtx)
+		}()
+		err := pkiSupervisor.Run(runCtx)
+		cancel()
+		<-done
+		return err
+	})
+	controlPlaneApp.SetCleanup(func() error {
+		return errors.Join(agentTunnel.Close(), closeApp())
+	})
 	return controlPlaneApp, nil
 }
 
@@ -904,6 +969,15 @@ func (s *controlPlanePKISupervisor) Bootstrap(ctx context.Context) error {
 		s.proxy.SetUnavailable(ctx.Err())
 		return ctx.Err()
 	}
+}
+
+func (s *controlPlanePKISupervisor) migrationRuntime() *service.InternalPKIService {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runtime == nil {
+		return nil
+	}
+	return s.runtime.service
 }
 
 func (s *controlPlanePKISupervisor) LoadSigner(ctx context.Context, authority storage.PKIAuthorityRow) (crypto.Signer, error) {

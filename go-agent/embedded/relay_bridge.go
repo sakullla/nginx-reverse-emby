@@ -35,7 +35,7 @@ type RelayTLSMaterialProvider interface {
 func WithRelayTunnelCredentials(provider RelayTLSMaterialProvider, credentials *CredentialStore) RelayTLSMaterialProvider {
 	var tunnel embeddedRelayTunnelCredentialProvider
 	if credentials != nil && credentials.delegate != nil {
-		tunnel = embeddedRelayTunnelCredentialProvider{store: credentials.delegate, mode: credentials.mode}
+		tunnel = embeddedRelayTunnelCredentialProvider{store: credentials.delegate, mode: credentials.mode, policy: credentials.policy}
 	}
 	return relayCompositeTLSMaterialProvider{legacy: provider, tunnel: tunnel}
 }
@@ -91,11 +91,15 @@ type relayTunnelCredentialStore interface {
 }
 
 type embeddedRelayTunnelCredentialProvider struct {
-	store relayTunnelCredentialStore
-	mode  pkicrypto.TransportMode
+	store  relayTunnelCredentialStore
+	mode   pkicrypto.TransportMode
+	policy *pkicrypto.TransportPolicy
 }
 
 func (p embeddedRelayTunnelCredentialProvider) TunnelTransportMode() pkicrypto.TransportMode {
+	if p.policy != nil {
+		return p.policy.Mode()
+	}
 	return p.mode
 }
 
@@ -138,7 +142,7 @@ func (p embeddedRelayTunnelCredentialProvider) LoadTunnelSecurity(ctx context.Co
 	if err != nil {
 		return relay.TunnelSecurityState{}, err
 	}
-	return relay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.mode}, nil
+	return relay.TunnelSecurityState{Hash: security.Hash, Snapshot: security.Snapshot, TransportMode: p.TunnelTransportMode()}, nil
 }
 
 func embeddedRelayTunnelCredentialMetadata(metadata modulepki.CredentialMetadata) (relay.TunnelCredentialMetadata, error) {

@@ -40,6 +40,7 @@ type Config struct {
 	AgentControlListen                string
 	AgentControlHostname              string
 	ControlTransportMode              pkicrypto.TransportMode
+	ControlTransportPolicy            *pkicrypto.TransportPolicy
 	DataDir                           string
 	PKIMasterKeyFile                  string
 	PanelToken                        string

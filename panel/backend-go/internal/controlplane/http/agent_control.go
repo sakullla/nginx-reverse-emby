@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -18,8 +19,22 @@ const agentControlReadinessAge = 5 * time.Minute
 
 type agentControlRoutes struct {
 	deps         Dependencies
+	tls          *service.AgentControlTLS
+	tunneled     bool
 	mu           sync.Mutex
 	observations map[string]agentControlObservation
+}
+
+type agentControlTunnelKey struct{}
+
+func isAgentControlTunnel(ctx context.Context) bool {
+	tunneled, _ := ctx.Value(agentControlTunnelKey{}).(bool)
+	return tunneled
+}
+
+type agentControlRoute struct {
+	path    string
+	handler http.HandlerFunc
 }
 
 type agentControlObservation struct {
@@ -38,10 +53,7 @@ type agentControlObservation struct {
 }
 
 func (d Dependencies) registerAgentControlRoutes(panel *http.ServeMux) *agentControlRoutes {
-	routes := []struct {
-		path    string
-		handler http.HandlerFunc
-	}{
+	routes := []agentControlRoute{
 		{"/agents/heartbeat", d.handleHeartbeat},
 		{"/agent-revisions/pull", d.handleRemoteRevisionPull},
 		{"/agent-revisions/{revision}/start", d.handleRemoteRevisionStart},
@@ -53,46 +65,118 @@ func (d Dependencies) registerAgentControlRoutes(panel *http.ServeMux) *agentCon
 		{"/agents/task-stream", d.handleAgentTaskStream},
 		{"/agent-tasks/{taskID}/updates", d.handleAgentTaskUpdate},
 	}
-	strict := d.Config.ControlTransportMode == pkicrypto.TransportStrict
-	control := &agentControlRoutes{deps: d, observations: make(map[string]agentControlObservation)}
-	control.deps.Config.TrustForwardedHeaders = false
-	tlsMux := http.NewServeMux()
 	for _, prefix := range []string{"/api", "/panel-api"} {
-		panel.Handle(prefix+"/agents/register", legacyAgentControlHandler(strict, d.handleRegisterAgent))
+		panel.Handle(prefix+"/agents/register", d.legacyAgentControlHandler(d.handleRegisterAgent))
 		for _, route := range routes {
-			panel.Handle(prefix+route.path, legacyAgentControlHandler(strict, route.handler))
+			panel.Handle(prefix+route.path, d.legacyAgentControlHandler(route.handler))
 		}
-		if d.AgentControlTLS == nil {
-			continue
+	}
+	var carrier http.Handler
+	var tunnel *agentControlRoutes
+	if d.AgentControlTunnelTLS != nil && d.BindAgentControlTunnel != nil {
+		tunnel = d.newAgentControlRoutes(d.AgentControlTunnelTLS, true)
+		listener := controltunnel.NewListener()
+		carrier = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if d.AgentControlMigration == nil || !d.AgentControlMigration.Enabled() {
+				http.NotFound(w, r)
+				return
+			}
+			listener.ServeHTTP(w, r)
+		})
+		for _, prefix := range []string{"/api", "/panel-api"} {
+			panel.Handle("POST "+prefix+controltunnel.Path, carrier)
 		}
-		tlsMux.HandleFunc("HEAD "+prefix+"/agent-control/bootstrap", func(w http.ResponseWriter, r *http.Request) {
+		d.BindAgentControlTunnel(listener, tunnel.handler(routes, nil))
+	}
+	if d.AgentControlTLS != nil && d.BindAgentControlHandler != nil {
+		control := d.newAgentControlRoutes(d.AgentControlTLS, false)
+		d.BindAgentControlHandler(control.handler(routes, carrier))
+		return control
+	}
+	return tunnel
+}
+
+func (d Dependencies) newAgentControlRoutes(tls *service.AgentControlTLS, tunneled bool) *agentControlRoutes {
+	d.Config.TrustForwardedHeaders = false
+	return &agentControlRoutes{deps: d, tls: tls, tunneled: tunneled, observations: make(map[string]agentControlObservation)}
+}
+
+func (c *agentControlRoutes) handler(routes []agentControlRoute, carrier http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	for _, prefix := range []string{"/api", "/panel-api"} {
+		if carrier != nil {
+			mux.Handle("POST "+prefix+controltunnel.Path, carrier)
+		}
+		mux.HandleFunc("HEAD "+prefix+"/agent-control/bootstrap", func(w http.ResponseWriter, r *http.Request) {
 			if r.TLS == nil || !r.TLS.HandshakeComplete {
 				writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires TLS"))
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})
-		tlsMux.HandleFunc("POST "+prefix+"/agent-control/bootstrap", control.bootstrap)
-		tlsMux.Handle("GET "+prefix+"/agent-control/check", control.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("POST "+prefix+"/agent-control/bootstrap", c.bootstrap)
+		mux.Handle("GET "+prefix+"/agent-control/check", c.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		})))
 		for _, route := range routes {
-			tlsMux.Handle(prefix+route.path, control.authenticate(route.handler))
+			mux.Handle(prefix+route.path, c.authenticate(route.handler))
 		}
 	}
-	if d.AgentControlTLS == nil || d.BindAgentControlHandler == nil {
-		return nil
-	}
-	d.BindAgentControlHandler(tlsMux)
-	return control
-}
-
-func legacyAgentControlHandler(strict bool, handler http.HandlerFunc) http.Handler {
-	if !strict {
-		return handler
+	if !c.tunneled {
+		return mux
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires the dedicated TLS endpoint"))
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentControlTunnelKey{}, true)))
+	})
+}
+
+func (d Dependencies) agentControlMode() pkicrypto.TransportMode {
+	if d.AgentControlTransportPolicy != nil {
+		return d.AgentControlTransportPolicy.Mode()
+	}
+	mode, _ := pkicrypto.ParseTransportMode(string(d.Config.ControlTransportMode))
+	return mode
+}
+
+func (d Dependencies) legacyAgentControlHandler(handler http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d.agentControlMode() == pkicrypto.TransportStrict {
+			writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires authenticated TLS"))
+			return
+		}
+		if migration := d.AgentControlMigration; migration != nil {
+			allowed, err := migration.LegacyAllowed(r.Context())
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control migration state unavailable"))
+				return
+			}
+			if !allowed {
+				writeJSON(w, http.StatusForbidden, errorPayload("remote Agent control requires authenticated TLS"))
+				return
+			}
+		}
+		if d.AgentControlLegacyContext != nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			path := r.URL.Path
+			done := make(chan struct{})
+			stop := context.AfterFunc(d.AgentControlLegacyContext, func() {
+				defer close(done)
+				cancel()
+				if strings.HasSuffix(path, "/agents/task-stream") || strings.HasSuffix(path, "/agents/task-session") {
+					controller := http.NewResponseController(w)
+					_ = controller.SetReadDeadline(time.Now())
+					_ = controller.SetWriteDeadline(time.Now())
+				}
+			})
+			defer func() {
+				if !stop() {
+					<-done
+				}
+			}()
+			r = r.WithContext(ctx)
+		}
+		handler(w, r)
 	})
 }
 
@@ -101,7 +185,7 @@ func (c *agentControlRoutes) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires TLS"))
 		return
 	}
-	if c.deps.Config.ControlTransportMode == pkicrypto.TransportStrict {
+	if c.deps.agentControlMode() == pkicrypto.TransportStrict {
 		if err := pkicrypto.ValidateStrictNegotiation(*r.TLS); err != nil {
 			writeJSON(w, http.StatusForbidden, errorPayload("Agent enrollment requires a strict TLS handshake"))
 			return
@@ -128,10 +212,10 @@ func (c *agentControlRoutes) authenticate(next http.Handler) http.Handler {
 		state := *r.TLS
 		handshake := service.AgentControlHandshakeFromContext(r.Context())
 		verify := func(ctx context.Context) (storage.AgentControlCertificate, error) {
-			if err := c.deps.AgentControlTLS.CheckServerHandshake(ctx, handshake, time.Now()); err != nil {
+			if err := c.tls.CheckServerHandshake(ctx, handshake, time.Now()); err != nil {
 				return storage.AgentControlCertificate{}, err
 			}
-			return c.deps.AgentControlTLS.Authenticate(ctx, state, agent.ID)
+			return c.tls.Authenticate(ctx, state, agent.ID)
 		}
 		certificate, err := verify(r.Context())
 		if err != nil {
@@ -153,6 +237,12 @@ func (c *agentControlRoutes) authenticate(next http.Handler) http.Handler {
 			c.observations[agent.ID] = observation
 		}
 		c.mu.Unlock()
+		if c.tunneled && c.deps.AgentControlMigration != nil {
+			c.deps.AgentControlMigration.ObserveHandshake(service.ControlMigrationHandshake{
+				AgentID: agent.ID, CertificateID: certificate.ID,
+				Strict: observation.StrictReady, Server: handshake, ValidUntil: validUntil,
+			})
+		}
 		ctx := service.WithRemoteAgentIdentity(r.Context(), agent.ID)
 		ctx = withAgentControlTaskTrust(ctx, validUntil, func(ctx context.Context) error {
 			_, err := verify(ctx)
@@ -184,7 +274,7 @@ func (c *agentControlRoutes) status(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, payload)
 		return
 	}
-	authority, profile, err := c.deps.AgentControlTLS.ActiveAuthority(r.Context())
+	authority, profile, err := c.tls.ActiveAuthority(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, errorPayload("Agent control PKI authority is unavailable"))
 		return
@@ -200,10 +290,10 @@ func (c *agentControlRoutes) status(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	for agentID, observation := range observations {
 		observation.StrictReady = observation.strictReadyFor(authority, profile, now) &&
-			c.deps.AgentControlTLS.CurrentCertificate(r.Context(), agentID, observation.serial, observation.certificateID, now)
+			c.tls.CurrentCertificate(r.Context(), agentID, observation.serial, observation.certificateID, now)
 		observations[agentID] = observation
 	}
-	mode, _ := pkicrypto.ParseTransportMode(string(c.deps.Config.ControlTransportMode))
+	mode := c.deps.agentControlMode()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mode": mode, "hostname": c.deps.Config.AgentControlHostname, "ca_generation": authority.Generation,
 		"ca_sha256": authority.FingerprintSHA256, "ca_profile": profile, "agents": observations,

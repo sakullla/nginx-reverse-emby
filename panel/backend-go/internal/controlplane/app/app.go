@@ -19,6 +19,8 @@ var ErrLocalAgentExitedUnexpectedly = errors.New("embedded local agent exited un
 type App struct {
 	server              *http.Server
 	agentControlServer  *http.Server
+	agentTunnelServer   *http.Server
+	agentTunnelListener net.Listener
 	enableLocalAgent    bool
 	startLocalAgent     LocalAgentStarter
 	startPKIMaintenance LocalAgentStarter
@@ -67,7 +69,15 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 	var agentControlErrCh <-chan error
 	if a.agentControlServer != nil {
 		a.agentControlServer.BaseContext = serverContext
-		agentControlErrCh = serveHTTP(a.agentControlServer, true)
+		agentControlErrCh = serveHTTP(func() error { return a.agentControlServer.ListenAndServeTLS("", "") })
+	}
+
+	var agentTunnelErrCh <-chan error
+	if a.agentTunnelServer != nil {
+		a.agentTunnelServer.BaseContext = serverContext
+		agentTunnelErrCh = serveHTTP(func() error {
+			return a.agentTunnelServer.ServeTLS(a.agentTunnelListener, "", "")
+		})
 	}
 
 	pkiMaintenanceErrCh := make(chan error, 1)
@@ -88,7 +98,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		}()
 	}
 
-	serverErrCh := serveHTTP(a.server, false)
+	serverErrCh := serveHTTP(a.server.ListenAndServe)
 
 	localEnabled := a.enableLocalAgent && a.startLocalAgent != nil
 	localAgentErrCh := make(chan error, 1)
@@ -98,10 +108,13 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		}()
 	}
 
+	shutdownControls := func() error {
+		return errors.Join(shutdownServerAndWait(a.agentControlServer, agentControlErrCh), shutdownServerAndWait(a.agentTunnelServer, agentTunnelErrCh))
+	}
 	select {
 	case <-ctx.Done():
 		cancelRun()
-		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
+		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownControls())
 		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
 		if serverErr != nil {
 			return serverErr
@@ -112,7 +125,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		return localErr
 	case err := <-serverErrCh:
 		cancelRun()
-		err = errors.Join(err, shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
+		err = errors.Join(err, shutdownControls())
 		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
 		if err != nil {
 			return err
@@ -129,7 +142,7 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 		return localErr
 	case err := <-agentControlErrCh:
 		cancelRun()
-		panelErr := shutdownServerAndWait(a.server, serverErrCh)
+		panelErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentTunnelServer, agentTunnelErrCh))
 		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
 		if errors.Is(localErr, context.Canceled) {
 			localErr = nil
@@ -138,9 +151,20 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 			err = errors.New("Agent control TLS server exited unexpectedly")
 		}
 		return errors.Join(err, panelErr, localErr)
+	case err := <-agentTunnelErrCh:
+		cancelRun()
+		panelErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
+		localErr := waitLocalAgent(localAgentErrCh, localEnabled)
+		if errors.Is(localErr, context.Canceled) {
+			localErr = nil
+		}
+		if err == nil && ctx.Err() == nil {
+			err = errors.New("Agent control tunnel TLS server exited unexpectedly")
+		}
+		return errors.Join(err, panelErr, localErr)
 	case err := <-localAgentErrCh:
 		cancelRun()
-		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownServerAndWait(a.agentControlServer, agentControlErrCh))
+		serverErr := errors.Join(shutdownServerAndWait(a.server, serverErrCh), shutdownControls())
 		if serverErr != nil {
 			return serverErr
 		}
@@ -156,20 +180,30 @@ func (a *App) Run(ctx context.Context) (runErr error) {
 
 func (a *App) SetAgentControlServer(addr string, handler http.Handler, config *tls.Config,
 	connContext func(context.Context, net.Conn) context.Context, connState func(net.Conn, http.ConnState)) {
-	a.agentControlServer = &http.Server{
-		Addr: addr, Handler: handler, TLSConfig: config, ErrorLog: a.logger,
+	a.agentControlServer = a.agentServer(handler, config, connContext, connState)
+	a.agentControlServer.Addr = addr
+}
+
+// SetAgentControlTunnel serves inner TLS over the existing panel's HTTP
+// carrier. The supplied listener does not open another network socket.
+func (a *App) SetAgentControlTunnel(listener net.Listener, handler http.Handler, config *tls.Config,
+	connContext func(context.Context, net.Conn) context.Context, connState func(net.Conn, http.ConnState)) {
+	a.agentTunnelListener = listener
+	a.agentTunnelServer = a.agentServer(handler, config, connContext, connState)
+}
+
+func (a *App) agentServer(handler http.Handler, config *tls.Config,
+	connContext func(context.Context, net.Conn) context.Context, connState func(net.Conn, http.ConnState)) *http.Server {
+	return &http.Server{
+		Handler: handler, TLSConfig: config, ErrorLog: a.logger,
 		ReadHeaderTimeout: 10 * time.Second,
 		ConnContext:       connContext, ConnState: connState,
 	}
 }
 
-func serveHTTP(server *http.Server, useTLS bool) <-chan error {
+func serveHTTP(start func() error) <-chan error {
 	result := make(chan error, 1)
 	go func() {
-		start := server.ListenAndServe
-		if useTLS {
-			start = func() error { return server.ListenAndServeTLS("", "") }
-		}
 		err := start()
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
