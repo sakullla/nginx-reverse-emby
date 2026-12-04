@@ -2,7 +2,7 @@
 
 内部 PKI 为远程 Agent、内嵌 `local` Agent 和 Relay listener 签发 tunnel identity，为 Agent 专用控制监听器签发服务端证书。Relay TLS/TCP 和 QUIC 在数据面相互验证。专用控制入口使用 Agent 证书与控制 token 认证远程请求，内嵌 Agent 通过进程内接口通信。
 
-面板与旧 Agent API 默认使用 8080。兼容模式下旧 Agent 仍可用 token 接入。准备切换时，通过单独的端口开放远程 Agent TLS。公网 ACME、面板用户和业务流量各用自己的认证配置。
+面板与旧 Agent API 默认使用 8080。兼容模式下旧 Agent 仍可用 token 接入。后量子自动迁移沿用面板地址。公网 ACME、面板用户和业务流量各用自己的认证配置。
 
 ## 部署 master key
 
@@ -58,6 +58,8 @@ volumes:
 升级控制面及已登记节点，在 **证书中心 → 内部 PKI** 点击 **启用自动迁移**。节点沿用原来的 `NRE_MASTER_URL`，包括 HTTP、HTTPS 和现有反代路径。外层代理转发普通 POST，内层双向 TLS 认证控制面和 Agent。控制面自动轮换 ML-DSA-65 CA、Agent 和 Relay 身份证书。
 
 面板显示尚待升级、上线或通过握手验证的节点及链路。Relay TLS/TCP、QUIC、活动 Channel 和实际 TCP 插件 RPC 需要当前代际的实测握手。全部就绪后自动进入严格模式，关闭旧远程 Agent 协议。重启会从已确认的进度继续。保留控制面数据库和 Agent 数据目录中的严格标记、迁移记录及内部 PKI 状态。
+
+切换严格模式时，系统会关闭不符合新策略的旧会话。使用这些 Relay 会话的播放、下载或长连接可能中断并需要重连。控制面和 Agent 的升级重启也可能影响各自正在承载的连接。
 
 首次登记或凭据恢复需在受信管理通道领取一次性令牌和当前 CA 指纹。复用面板地址，并在现有加入命令传入 `--control-ca-sha256`。HTTP 面板的安装脚本、Agent 二进制与清单通过受信通道获取。恢复需为原 Agent ID 签发绑定重入网令牌，再使用 `--force-pki-reenroll`。
 

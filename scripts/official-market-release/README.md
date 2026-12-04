@@ -23,6 +23,21 @@ any item fails or when the tracked branch moves during the run. Ordinary Go
 tests remain offline and never call this script or fetch an official
 repository.
 
+## Roll out post-quantum signing
+
+Upgrade the hosts first. The upgraded verifier recognizes previously released
+Ed25519 packages by their frozen digests. Distribute the publisher's public trust
+lock through a trusted channel, retain the legacy signer, and mount the lock at
+the absolute path set in `PANEL_OFFICIAL_MARKET_LOCK_FILE`. The
+[`post_quantum_signer` configuration](../../TESTING.md#official-plugin-market)
+identifies the ML-DSA-65 verification key.
+
+After all hosts that consume the official market have been upgraded and configured,
+the publisher can sign and publish new packages with that policy. Verify catalog
+refresh, installation, and activation in isolation before publishing. If market
+signature verification fails, check the deployed trust lock and release source.
+The control plane retains the last verified market snapshot.
+
 ## Replay the post-quantum migration
 
 Capture the frozen market Git repository with branch `official-market`, its
