@@ -19,7 +19,17 @@
       </div>
     </section>
 
-    <div class="about-grid">
+    <section v-if="isError" class="settings-section" data-testid="about-error">
+      <ErrorState
+        compact
+        title="系统信息加载失败"
+        :message="systemErrorMessage"
+        :retrying="isFetching"
+        @retry="refetch"
+      />
+    </section>
+
+    <div v-else class="about-grid">
       <section class="settings-section">
         <div class="settings-section__header">
           <h3 class="settings-section__title">版本信息</h3>
@@ -134,7 +144,9 @@
 </template>
 
 <script setup>
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ErrorState from '../base/ErrorState.vue'
 import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { usePreference } from '../../hooks/usePreference'
 
@@ -142,7 +154,18 @@ import { usePreference } from '../../hooks/usePreference'
 const DOCS_SITE_URL = 'https://sakullla.github.io/nginx-reverse-emby/'
 
 const router = useRouter()
-const { data: info, isLoading } = useSystemInfo()
+const {
+  data: info,
+  isLoading,
+  isError = ref(false),
+  error: infoError = ref(null),
+  isFetching = ref(false),
+  refetch = () => {}
+} = useSystemInfo()
+
+const systemErrorMessage = computed(
+  () => infoError.value?.response?.data?.message || infoError.value?.message || '无法获取系统信息，请稍后重试'
+)
 
 // Keep the key and shape in sync with OnboardingChecklist.vue
 // (`onboarding.checklist.v1`); reopening restarts the checklist so it stays

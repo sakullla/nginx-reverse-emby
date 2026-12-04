@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
 import LoginPage from '../pages/LoginPage.vue'
+import { ThemeProvider } from './ThemeContext'
 import { clearCredentials, setSessionToken } from '../api/authState'
 import { DOC_LINKS } from '../constants/docLinks'
 
@@ -113,5 +115,41 @@ describe('LoginPage', () => {
 
     expect(push).not.toHaveBeenCalled()
     expect(wrapper.get('.login-error').text()).toBe('令牌已过期')
+  })
+
+  it('sets aria-describedby on token input only when an error exists', async () => {
+    const wrapper = mount(LoginPage)
+    const input = wrapper.get('#token-input')
+
+    expect(input.attributes('aria-describedby')).toBeUndefined()
+    expect(input.attributes('aria-invalid')).toBeUndefined()
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(input.attributes('aria-describedby')).toBe('login-error')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('#login-error').text()).toBe('请输入访问令牌')
+  })
+
+  it('omits ThemeSelector safely without ThemeProvider and enables theme switching inside ThemeProvider', async () => {
+    const standalone = mount(LoginPage)
+    expect(standalone.find('.theme-selector').exists()).toBe(false)
+
+    const ThemedHost = defineComponent({
+      setup() {
+        return () => h(ThemeProvider, null, { default: () => h(LoginPage) })
+      }
+    })
+    const themed = mount(ThemedHost)
+
+    const trigger = themed.get('.theme-trigger')
+    await trigger.trigger('click')
+    const nekoOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('夜猫'))
+    expect(nekoOption).toBeTruthy()
+
+    await nekoOption.trigger('click')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('neko-dark')
+    expect(localStorage.getItem('theme')).toBe('neko-dark')
   })
 })

@@ -189,13 +189,17 @@ async function fulfillPanelApi(route, fixture) {
 }
 
 async function launchBrowser() {
-  const channel = process.env.NRE_CAPTURE_CHANNEL ?? 'msedge'
-  try {
-    return await chromium.launch({ channel, headless: true })
-  } catch (error) {
-    console.warn(`channel ${channel} unavailable (${error.message}); falling back to bundled Chromium`)
-    return await chromium.launch({ headless: true })
+  const channels = process.env.NRE_CAPTURE_CHANNEL
+    ? [process.env.NRE_CAPTURE_CHANNEL]
+    : ['msedge', 'chrome']
+  for (const channel of channels) {
+    try {
+      return await chromium.launch({ channel, headless: true })
+    } catch (error) {
+      console.warn(`channel ${channel} unavailable (${error.message}); trying next fallback`)
+    }
   }
+  return await chromium.launch({ headless: true })
 }
 
 const failures = []
@@ -314,8 +318,20 @@ for (const width of widths) {
     }
 
     async function closeDialog() {
+      const dialog = page.getByRole('dialog').last()
+      if (!(await dialog.isVisible().catch(() => false))) return
       await page.keyboard.press('Escape')
-      await page.getByRole('dialog').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+      try {
+        await dialog.waitFor({ state: 'hidden', timeout: 1200 })
+        return
+      } catch {
+        // Modals with closeOnClickModal=false and no beforeClose intentionally ignore Escape.
+      }
+      const closeBtn = dialog.getByRole('button', { name: '关闭' }).first()
+      if (await closeBtn.isVisible().catch(() => false)) {
+        await closeBtn.click()
+      }
+      await dialog.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
     }
 
     const desktop = width >= 1024

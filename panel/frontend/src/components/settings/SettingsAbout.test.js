@@ -5,6 +5,14 @@ import SettingsAbout from './SettingsAbout.vue'
 import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
 
 const routerPush = vi.fn()
+const systemInfoState = vi.hoisted(() => ({
+  data: null,
+  isLoading: null,
+  isError: null,
+  error: null,
+  isFetching: null,
+  refetch: vi.fn()
+}))
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: routerPush })
@@ -12,19 +20,12 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../../hooks/useSystemInfo', () => ({
   useSystemInfo: () => ({
-    data: ref({
-      app_version: '1.2.3',
-      build_time: '2026-10-05T00:00:00Z',
-      local_apply_runtime: 'go',
-      go_version: 'go1.25',
-      role: 'local',
-      local_agent_enabled: true,
-      online_agents: 1,
-      total_agents: 1,
-      started_at: null,
-      data_dir: '/data'
-    }),
-    isLoading: ref(false)
+    data: systemInfoState.data,
+    isLoading: systemInfoState.isLoading,
+    isError: systemInfoState.isError,
+    error: systemInfoState.error,
+    isFetching: systemInfoState.isFetching,
+    refetch: systemInfoState.refetch
   })
 }))
 
@@ -38,6 +39,23 @@ beforeEach(() => {
   localStorage.clear()
   __resetPreferenceCacheForTests()
   routerPush.mockClear()
+  systemInfoState.refetch.mockReset()
+  systemInfoState.data = ref({
+    app_version: '1.2.3',
+    build_time: '2026-10-05T00:00:00Z',
+    local_apply_runtime: 'go',
+    go_version: 'go1.25',
+    role: 'local',
+    local_agent_enabled: true,
+    online_agents: 1,
+    total_agents: 1,
+    started_at: null,
+    data_dir: '/data'
+  })
+  systemInfoState.isLoading = ref(false)
+  systemInfoState.isError = ref(false)
+  systemInfoState.error = ref(null)
+  systemInfoState.isFetching = ref(false)
 })
 
 describe('SettingsAbout 定位与入口', () => {
@@ -82,5 +100,21 @@ describe('SettingsAbout 定位与入口', () => {
       verifyDone: false,
       httpsDone: false
     })
+  })
+
+  it('系统信息加载失败时展示 ErrorState 并支持重试', async () => {
+    systemInfoState.data.value = null
+    systemInfoState.isError.value = true
+    systemInfoState.error.value = new Error('info endpoint timeout')
+
+    const wrapper = mountAbout()
+    const errorSection = wrapper.get('[data-testid="about-error"]')
+
+    expect(errorSection.find('[role="alert"]').exists()).toBe(true)
+    expect(errorSection.text()).toContain('系统信息加载失败')
+    expect(errorSection.text()).toContain('info endpoint timeout')
+
+    await errorSection.get('button').trigger('click')
+    expect(systemInfoState.refetch).toHaveBeenCalledTimes(1)
   })
 })

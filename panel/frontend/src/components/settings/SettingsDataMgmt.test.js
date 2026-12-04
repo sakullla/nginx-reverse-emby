@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import SettingsDataMgmt from './SettingsDataMgmt.vue'
 
 vi.mock('../../api', () => ({
@@ -55,5 +56,51 @@ describe('SettingsDataMgmt', () => {
     const importPanel = wrapper.find('#panel-import')
     expect(importPanel.attributes('hidden')).toBeUndefined()
     expect(importPanel.text()).toContain('备份文件')
+  })
+
+  afterEach(() => {
+    delete window.__NRE_PANEL_BASE__
+  })
+
+  it('navigates to /pki via SPA router on normal click while keeping base-aware href', async () => {
+    window.__NRE_PANEL_BASE__ = '/panel/sub/'
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/settings', name: 'settings', component: { template: '<div />' } },
+        { path: '/pki', name: 'pki', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/settings')
+    await router.isReady()
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const wrapper = mount(SettingsDataMgmt, {
+      global: {
+        plugins: [router],
+        stubs: { ExportPanel: true, ImportWizard: true }
+      }
+    })
+    await flushPromises()
+
+    const link = wrapper.get('.pki-backup-boundary a')
+    expect(link.attributes('href')).toBe('/panel/sub/pki')
+
+    // Modifier clicks keep native browser behavior (e.g. open in new tab).
+    let preventedOnCtrlClick = null
+    const stopJsdomNav = (event) => {
+      preventedOnCtrlClick = event.defaultPrevented
+      event.preventDefault()
+    }
+    wrapper.element.addEventListener('click', stopJsdomNav, { once: true })
+    await link.trigger('click', { button: 0, ctrlKey: true })
+    expect(preventedOnCtrlClick).toBe(false)
+    expect(pushSpy).not.toHaveBeenCalled()
+
+    // Normal click navigates via SPA router without full page reload.
+    await link.trigger('click', { button: 0 })
+    await flushPromises()
+    expect(pushSpy).toHaveBeenCalledWith('/pki')
+    expect(router.currentRoute.value.path).toBe('/pki')
   })
 })

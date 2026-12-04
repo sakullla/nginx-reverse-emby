@@ -6,7 +6,7 @@
         <p class="task-header__desc">管理出口 Profile，供 HTTP / L4 规则引用</p>
       </div>
       <div class="task-header__actions">
-        <div v-if="!isLoading" class="task-header__stats" aria-label="出口统计">
+        <div v-if="!isLoading && !isError" class="task-header__stats" aria-label="出口统计">
           <div class="task-header__stat">
             <span class="task-header__stat-value">{{ profiles.length }}</span>
             <span class="task-header__stat-label">出口</span>
@@ -26,12 +26,23 @@
       </div>
     </header>
 
-    <OperationStatusList />
+    <SkeletonList
+      v-if="isLoading"
+      variant="rows"
+      :count="3"
+      label="正在加载网络出口"
+      data-testid="egress-loading"
+    />
 
-    <div v-if="isLoading" class="settings-egress__state">
-      <div class="spinner"></div>
-      <span>加载中…</span>
-    </div>
+    <ErrorState
+      v-else-if="isError"
+      compact
+      title="网络出口加载失败"
+      :message="profilesErrorMessage"
+      :retrying="isFetching"
+      data-testid="egress-error"
+      @retry="refetch"
+    />
 
     <div v-else-if="!profiles.length" class="settings-egress__state settings-egress__state--empty">
       <p class="settings-egress__empty-title">暂无网络出口</p>
@@ -82,7 +93,7 @@
               <button type="button" class="btn btn--secondary btn--sm egress-card__btn" @click="startEdit(profile)">
                 编辑
               </button>
-              <button type="button" class="btn btn--danger-soft btn--sm egress-card__btn" @click="deletingProfile = profile">
+              <button type="button" class="btn btn--danger-soft btn--sm egress-card__btn" @click="openDeleteConfirm(profile)">
                 删除
               </button>
             </div>
@@ -116,8 +127,9 @@
       :name="deletingProfile?.name"
       confirm-text="确认删除"
       :loading="deleteEgressProfile.isPending?.value"
+      :error="deleteError"
       @confirm="confirmDelete"
-      @cancel="deletingProfile = null"
+      @cancel="closeDeleteConfirm"
     />
   </div>
 </template>
@@ -131,9 +143,10 @@ import {
   useDeleteEgressProfile
 } from '../../hooks/useEgressProfiles'
 import BaseModal from '../base/BaseModal.vue'
+import ErrorState from '../base/ErrorState.vue'
+import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
-import OperationStatusList from '../operations/OperationStatusList.vue'
 
 const TYPE_LABELS = {
   direct: '直连',
@@ -143,7 +156,14 @@ const TYPE_LABELS = {
   https: 'HTTPS 代理'
 }
 
-const { data: profilesData, isLoading } = useEgressProfiles()
+const {
+  data: profilesData,
+  isLoading,
+  isError = ref(false),
+  error: profilesError = ref(null),
+  isFetching = ref(false),
+  refetch = () => {}
+} = useEgressProfiles()
 const createEgressProfile = useCreateEgressProfile()
 const updateEgressProfile = useUpdateEgressProfile()
 const deleteEgressProfile = useDeleteEgressProfile()
@@ -151,10 +171,14 @@ const deleteEgressProfile = useDeleteEgressProfile()
 const profiles = computed(() => profilesData.value ?? [])
 const enabledCount = computed(() => profiles.value.filter((profile) => profile.enabled !== false).length)
 const isSaving = computed(() => createEgressProfile.isPending.value || updateEgressProfile.isPending.value)
+const profilesErrorMessage = computed(
+  () => profilesError.value?.response?.data?.message || profilesError.value?.message || '无法加载网络出口列表，请稍后重试'
+)
 
 const showForm = ref(false)
 const editingProfile = ref(null)
 const deletingProfile = ref(null)
+const deleteError = ref('')
 
 function typeLabel(type) {
   const key = String(type || '').toLowerCase()
@@ -176,6 +200,16 @@ function closeForm() {
   editingProfile.value = null
 }
 
+function openDeleteConfirm(profile) {
+  deleteError.value = ''
+  deletingProfile.value = profile
+}
+
+function closeDeleteConfirm() {
+  deleteError.value = ''
+  deletingProfile.value = null
+}
+
 async function handleSubmit(payload) {
   try {
     if (editingProfile.value) {
@@ -191,9 +225,14 @@ async function handleSubmit(payload) {
 
 function confirmDelete() {
   if (!deletingProfile.value) return
+  deleteError.value = ''
   deleteEgressProfile.mutate(deletingProfile.value.id, {
     onSuccess: () => {
+      deleteError.value = ''
       deletingProfile.value = null
+    },
+    onError: (err) => {
+      deleteError.value = err?.response?.data?.message || err?.message || '删除网络出口失败'
     }
   })
 }
@@ -506,20 +545,6 @@ function confirmDelete() {
 .egress-card:hover .egress-card__btn.btn--secondary {
   background: var(--color-bg-canvas);
   border-color: var(--color-border-default);
-}
-
-.spinner {
-  width: 28px;
-  height: 28px;
-  border: 2px solid var(--color-border-subtle);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-bottom: 0.25rem;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
 }
 
 @media (max-width: 640px) {

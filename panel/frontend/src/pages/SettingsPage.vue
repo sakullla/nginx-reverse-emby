@@ -5,7 +5,7 @@
       <p class="settings-page__desc">按任务管理偏好、备份恢复、网络出口与系统信息</p>
     </div>
     <div class="settings-layout">
-      <SettingsNav v-model:activeTab="activeTab" :tabs="tabs">
+      <SettingsNav :active-tab="activeTab" :tabs="tabs" @update:active-tab="selectTab">
         <template #tab-icon="{ tab }">
           <svg v-if="tab.id === 'preferences'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -38,15 +38,14 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
 import SettingsNetworkEgress from '../components/settings/SettingsNetworkEgress.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
 import '../components/settings/design-language.css'
-
-const activeTab = ref('preferences')
 
 // 任务四区：偏好 / 备份恢复 / 网络出口 / 系统关于（图标由 tab-icon 插槽渲染内联 SVG）
 const tabs = [
@@ -55,11 +54,44 @@ const tabs = [
   { id: 'egress', label: '网络出口' },
   { id: 'about', label: '系统关于' }
 ]
+
+const DEFAULT_TAB = 'preferences'
+const VALID_TABS = new Set(tabs.map((tab) => tab.id))
+
+function normalizeTab(raw) {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return VALID_TABS.has(value) ? value : DEFAULT_TAB
+}
+
+const route = useRoute()
+const router = useRouter()
+const activeTab = ref(normalizeTab(route.query.tab))
+
+watch(
+  () => route.query.tab,
+  (nextTab) => {
+    const normalized = normalizeTab(nextTab)
+    if (activeTab.value !== normalized) {
+      activeTab.value = normalized
+    }
+  }
+)
+
+function selectTab(tabId) {
+  const normalized = normalizeTab(tabId)
+  if (activeTab.value !== normalized) {
+    activeTab.value = normalized
+  }
+  const currentQueryTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab
+  if (currentQueryTab !== normalized) {
+    router.replace({ query: { ...route.query, tab: normalized } })
+  }
+}
 </script>
 
 <style scoped>
 .settings-page {
-  max-width: 960px;
+  max-width: min(var(--page-max-width), 1160px);
   margin: 0 auto;
 }
 .settings-page__header {

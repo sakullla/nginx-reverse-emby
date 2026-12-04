@@ -4,6 +4,7 @@
     <button
       v-for="tab in tabs"
       :key="tab.id"
+      type="button"
       class="settings-nav__item"
       :class="{ active: activeTab === tab.id }"
       :aria-current="activeTab === tab.id ? 'page' : undefined"

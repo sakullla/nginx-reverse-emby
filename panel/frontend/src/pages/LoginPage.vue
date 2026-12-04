@@ -30,6 +30,9 @@
     </aside>
 
     <main class="login-main">
+      <div v-if="themeContext" class="login-toolbar">
+        <ThemeSelector />
+      </div>
       <div class="login-card">
         <div class="login-card__header">
           <div class="login-card__mark"><BrandMark /></div>
@@ -54,7 +57,7 @@
                 autocomplete="current-password"
                 autofocus
                 :aria-invalid="error ? 'true' : undefined"
-                aria-describedby="login-error"
+                :aria-describedby="error ? 'login-error' : undefined"
               >
               <button
                 type="button"
@@ -106,10 +109,13 @@ import { verifyToken } from '../api'
 import { useAuthState } from '../context/useAuthState'
 import BrandMark from '../components/base/BrandMark.vue'
 import FieldError from '../components/base/FieldError.vue'
+import ThemeSelector from '../components/base/ThemeSelector.vue'
+import { useOptionalTheme } from '../context/ThemeContext'
 import { DOC_LINKS } from '../constants/docLinks'
 
 const router = useRouter()
 const route = useRoute()
+const themeContext = useOptionalTheme()
 const { clearCredentials, setToken } = useAuthState()
 const tokenInput = ref('')
 const revealToken = ref(false)
@@ -280,10 +286,18 @@ async function handleLogin() {
 
 /* ---------- Form side ---------- */
 .login-main {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--space-8) var(--space-4);
+}
+
+.login-toolbar {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  z-index: 10;
 }
 
 .login-card {
@@ -536,6 +550,10 @@ async function handleLogin() {
 
   .login-hero {
     display: none;
+  }
+
+  .login-main {
+    padding-top: var(--space-16);
   }
 
   .login-card__header {

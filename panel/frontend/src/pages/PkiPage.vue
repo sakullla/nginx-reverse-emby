@@ -16,141 +16,162 @@
       </template>
     </CertificateCenterChrome>
 
-    <div v-if="pageError" class="notice notice--danger" role="alert">
-      <div class="notice__body">
-        <strong>内部 PKI 数据暂时不可用</strong>
-        <span>{{ pageError }}</span>
-      </div>
-      <button class="text-button" @click="loadAll">重试</button>
-    </div>
-
-    <div v-if="overview.recovery_blocker" class="notice notice--danger" role="alert">
-      <div class="notice__body">
-        <strong>{{ overview.recovery_blocker.message }}</strong>
-        <span>{{ overview.recovery_blocker.recovery_hint }}</span>
-      </div>
-    </div>
-
-    <div
-      v-if="overview.upgrade_state === 'migration_required'"
-      data-test="automatic-activation-notice"
-      class="notice notice--info"
-      role="status"
-    >
-      <div class="notice__body">
-        <strong>迁移激活等待中</strong>
-        <span>系统会在端点证书与当前安全修订均确认就绪后自动激活，无需手工操作。</span>
-      </div>
-    </div>
-
-    <PkiHealthOverview
-      :overview="overview"
-      :identity-count="identities.length"
-      :certificate-count="certificates.length"
-      :runtime-status-label="runtimeStatusLabel"
+    <SkeletonList
+      v-if="loading && !hasLoadedOnce"
+      variant="cards"
+      :count="4"
+      label="正在加载内部 PKI 状态"
+      data-test="pki-loading-skeleton"
     />
 
-    <PkiAutomaticMigration :agent-display-name="agentDisplayName" />
-
-    <PkiAttentionPanel
-      :alerts="pagedAlerts"
-      :alert-page="alertPage"
-      :alert-total="sortedAlerts.length"
-      :operations="pagedOperations"
-      :operation-page="operationPage"
-      :operation-total="sortedOperations.length"
-      :operation-errors="operationErrors"
-      :page-size="PKI_PAGE_SIZE"
-      :alert-field="alertField"
-      :alert-level-label="alertLevelLabel"
-      :alert-kind-label="alertKindLabel"
-      :operation-label="operationLabel"
-      :operation-target-label="operationTargetLabel"
-      :operation-state-label="operationStateLabel"
-      :phase-label="phaseLabel"
-      :reason-label="reasonLabel"
-      :format-date="formatDate"
-      @rotate-ca="openDomainAction('rotate-ca')"
-      @emergency-ca="openDomainAction('emergency-ca')"
-      @refresh-operation="refreshOperation"
-      @forget-operation="forgetOperation"
-      @update:alert-page="alertPage = $event"
-      @update:operation-page="operationPage = $event"
+    <ErrorState
+      v-else-if="pageError && !hasLoadedOnce"
+      title="内部 PKI 数据暂时不可用"
+      :message="pageError"
+      :retrying="loading"
+      data-test="pki-error-state"
+      @retry="loadAll"
     />
 
-    <PkiIdentityPanel
-      :identities="pagedIdentityRows"
-      :query="identityQuery"
-      :page="identityPage"
-      :page-size="PKI_PAGE_SIZE"
-      :total="filteredIdentityRows.length"
-      :purpose-label="purposeLabel"
-      :format-date="formatDate"
-      @force-rotate="openIdentityAction('force-rotate', $event)"
-      @revoke="openIdentityAction('revoke', $event)"
-      @update:page="identityPage = $event"
-      @update:query="onIdentityQuery"
-    />
-
-    <PkiAuthorityPanel
-      :authorities="recentAuthorities"
-      :authority-status-label="authorityStatusLabel"
-      :format-date="formatDate"
-    />
-
-    <PkiSection
-      title="备份"
-      description="导出和导入都要输入口令。口令只用于这一次，丢失无法恢复。"
-      eyebrow="灾难恢复"
-      aria-label="受保护备份"
-      collapsible
-      storage-key="nre.pki.section.backup"
-    >
-      <PkiBackupPanel
-        ref="backupPanelRef"
-        :busy="backupBusy"
-        :export-passphrase="exportPassphrase"
-        :export-passphrase-confirm="exportPassphraseConfirm"
-        :import-passphrase="importPassphrase"
-        :import-reason="importReason"
-        :has-archive="Boolean(exportArchive)"
-        :hide-header="true"
-        @export="exportBackup"
-        @import="importBackup"
-        @download="downloadArchive"
-        @select-file="selectImportFile"
-        @update:export-passphrase="exportPassphrase = $event"
-        @update:export-passphrase-confirm="exportPassphraseConfirm = $event"
-        @update:import-passphrase="importPassphrase = $event"
-        @update:import-reason="importReason = $event"
+    <template v-else>
+      <ErrorState
+        v-if="pageError"
+        compact
+        title="内部 PKI 数据暂时不可用"
+        :message="pageError"
+        :retrying="loading"
+        data-test="pki-error-state"
+        @retry="loadAll"
       />
-    </PkiSection>
 
-    <PkiSection
-      title="操作记录"
-      description="谁换过证、撤销过或做过备份，按时间倒序。"
-      eyebrow="可追溯"
-      aria-label="安全审计"
-      collapsible
-      storage-key="nre.pki.section.audit"
-    >
-      <PkiAuditPanel
-        :events="pagedEvents"
-        :filters="eventFilters"
-        :page="eventPage"
+      <div v-if="overview.recovery_blocker" class="notice notice--danger" role="alert">
+        <div class="notice__body">
+          <strong>{{ overview.recovery_blocker.message }}</strong>
+          <span>{{ overview.recovery_blocker.recovery_hint }}</span>
+        </div>
+      </div>
+
+      <div
+        v-if="overview.upgrade_state === 'migration_required'"
+        data-test="automatic-activation-notice"
+        class="notice notice--info"
+        role="status"
+      >
+        <div class="notice__body">
+          <strong>迁移激活等待中</strong>
+          <span>系统会在端点证书与当前安全修订均确认就绪后自动激活，无需手工操作。</span>
+        </div>
+      </div>
+
+      <PkiHealthOverview
+        :overview="overview"
+        :identity-count="identities.length"
+        :certificate-count="certificates.length"
+        :runtime-status-label="runtimeStatusLabel"
+      />
+
+      <PkiAutomaticMigration :agent-display-name="agentDisplayName" />
+
+      <PkiAttentionPanel
+        :alerts="pagedAlerts"
+        :alert-page="alertPage"
+        :alert-total="sortedAlerts.length"
+        :operations="pagedOperations"
+        :operation-page="operationPage"
+        :operation-total="sortedOperations.length"
+        :operation-errors="operationErrors"
         :page-size="PKI_PAGE_SIZE"
-        :total="sortedEvents.length"
-        :format-date="formatDate"
-        :event-type-label="eventTypeLabel"
-        :event-result-label="eventResultLabel"
-        :source-label="sourceLabel"
+        :alert-field="alertField"
+        :alert-level-label="alertLevelLabel"
+        :alert-kind-label="alertKindLabel"
+        :operation-label="operationLabel"
+        :operation-target-label="operationTargetLabel"
+        :operation-state-label="operationStateLabel"
+        :phase-label="phaseLabel"
         :reason-label="reasonLabel"
-        :hide-header="true"
-        @search="loadEvents"
-        @update:page="eventPage = $event"
-        @update:filters="Object.assign(eventFilters, $event)"
+        :format-date="formatDate"
+        @rotate-ca="openDomainAction('rotate-ca')"
+        @emergency-ca="openDomainAction('emergency-ca')"
+        @refresh-operation="refreshOperation"
+        @forget-operation="forgetOperation"
+        @update:alert-page="alertPage = $event"
+        @update:operation-page="operationPage = $event"
       />
-    </PkiSection>
+
+      <PkiIdentityPanel
+        :identities="pagedIdentityRows"
+        :query="identityQuery"
+        :page="identityPage"
+        :page-size="PKI_PAGE_SIZE"
+        :total="filteredIdentityRows.length"
+        :purpose-label="purposeLabel"
+        :format-date="formatDate"
+        @force-rotate="openIdentityAction('force-rotate', $event)"
+        @revoke="openIdentityAction('revoke', $event)"
+        @update:page="identityPage = $event"
+        @update:query="onIdentityQuery"
+      />
+
+      <PkiAuthorityPanel
+        :authorities="recentAuthorities"
+        :authority-status-label="authorityStatusLabel"
+        :format-date="formatDate"
+      />
+
+      <PkiSection
+        title="备份"
+        description="导出和导入都要输入口令。口令只用于这一次，丢失无法恢复。"
+        eyebrow="灾难恢复"
+        aria-label="受保护备份"
+        collapsible
+        storage-key="nre.pki.section.backup"
+      >
+        <PkiBackupPanel
+          ref="backupPanelRef"
+          :busy="backupBusy"
+          :export-passphrase="exportPassphrase"
+          :export-passphrase-confirm="exportPassphraseConfirm"
+          :import-passphrase="importPassphrase"
+          :import-reason="importReason"
+          :has-archive="Boolean(exportArchive)"
+          :hide-header="true"
+          @export="exportBackup"
+          @import="importBackup"
+          @download="downloadArchive"
+          @select-file="selectImportFile"
+          @update:export-passphrase="exportPassphrase = $event"
+          @update:export-passphrase-confirm="exportPassphraseConfirm = $event"
+          @update:import-passphrase="importPassphrase = $event"
+          @update:import-reason="importReason = $event"
+        />
+      </PkiSection>
+
+      <PkiSection
+        title="操作记录"
+        description="谁换过证、撤销过或做过备份，按时间倒序。"
+        eyebrow="可追溯"
+        aria-label="安全审计"
+        collapsible
+        storage-key="nre.pki.section.audit"
+      >
+        <PkiAuditPanel
+          :events="pagedEvents"
+          :filters="eventFilters"
+          :page="eventPage"
+          :page-size="PKI_PAGE_SIZE"
+          :total="sortedEvents.length"
+          :format-date="formatDate"
+          :event-type-label="eventTypeLabel"
+          :event-result-label="eventResultLabel"
+          :source-label="sourceLabel"
+          :reason-label="reasonLabel"
+          :hide-header="true"
+          @search="loadEvents"
+          @update:page="eventPage = $event"
+          @update:filters="Object.assign(eventFilters, $event)"
+        />
+      </PkiSection>
+    </template>
 
     <BaseModal
       :model-value="Boolean(pendingAction)"
@@ -158,6 +179,7 @@
       :subtitle="pendingAction ? `对象 · ${pendingAction.targetLabel}` : ''"
       data-test="action-dialog"
       :close-on-click-modal="!actionBusy"
+      :prevent-close="actionBusy"
       show-footer
       @update:model-value="onActionModalChange"
     >
@@ -166,21 +188,30 @@
           <span class="pki-target-chip__label">目标对象</span>
           <code class="mono">{{ pendingAction?.targetLabel }}</code>
         </div>
-        <label class="pki-field">
-          <span class="pki-field__label">操作原因</span>
+        <div class="pki-field">
+          <label for="pki-action-reason" class="pki-field__label">操作原因</label>
           <textarea
+            id="pki-action-reason"
             v-model="actionReason"
             data-test="action-reason"
             class="pki-field__control pki-field__control--textarea"
+            :class="{ 'pki-field__control--error': Boolean(actionReasonError) }"
             :disabled="actionBusy"
+            :aria-invalid="actionReasonError ? 'true' : undefined"
+            :aria-describedby="actionReasonError ? 'pki-action-reason-error' : undefined"
             required
             placeholder="说明为何执行此高风险操作"
+            @input="onActionReasonInput"
           ></textarea>
-        </label>
-        <label class="pki-field">
-          <span class="pki-field__label">明确确认</span>
+          <FieldError v-if="actionReasonError" id="pki-action-reason-error" data-test="action-reason-error">
+            {{ actionReasonError }}
+          </FieldError>
+        </div>
+        <div class="pki-field">
+          <label for="pki-action-confirmation" class="pki-field__label">明确确认</label>
           <span class="pki-field__hint">请输入 <strong class="mono">{{ pendingAction?.confirmText }}</strong> 以继续</span>
           <input
+            id="pki-action-confirmation"
             v-model="actionConfirmation"
             data-test="action-confirmation"
             class="pki-field__control mono"
@@ -189,16 +220,19 @@
             required
             :placeholder="pendingAction?.confirmText || ''"
           >
-        </label>
-        </form>
+        </div>
+      </form>
       <template #footer>
-        <button class="btn btn--secondary" type="button" :disabled="actionBusy" @click="closeAction">取消</button>
-        <button
-          class="btn btn--danger"
-          type="button"
-          :disabled="actionBusy || !pendingAction || actionConfirmation !== pendingAction.confirmText"
+        <BaseButton variant="secondary" :disabled="actionBusy" @click="closeAction">取消</BaseButton>
+        <BaseButton
+          variant="danger"
+          data-test="action-submit"
+          :loading="actionBusy"
+          :disabled="actionBusy || !canSubmitAction"
           @click="submitAction"
-        >{{ actionBusy ? '提交中…' : '确认执行' }}</button>
+        >
+          {{ actionBusy ? '提交中…' : '确认执行' }}
+        </BaseButton>
       </template>
     </BaseModal>
   </div>
@@ -209,6 +243,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
+import ErrorState from '../components/base/ErrorState.vue'
+import FieldError from '../components/base/FieldError.vue'
+import SkeletonList from '../components/base/SkeletonList.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
 import PkiAttentionPanel from '../components/pki/PkiAttentionPanel.vue'
 import PkiAuditPanel from '../components/pki/PkiAuditPanel.vue'
@@ -240,7 +277,8 @@ import { recordPkiOperation, resetPkiOperationMemory, usePkiOperations } from '.
 import { messageStore } from '../stores/messages'
 
 const route = useRoute()
-const loading = ref(false)
+const loading = ref(true)
+const hasLoadedOnce = ref(false)
 const pageError = ref('')
 // Mock demo data is only populated through the explicit ?preview=1 entry; a real
 // read failure surfaces an error block with retry instead of fake data.
@@ -1018,10 +1056,12 @@ async function loadAll() {
     alerts.value = nextAlerts
     events.value = nextEvents
     mockAgents.value = []
+    hasLoadedOnce.value = true
   } catch (error) {
     if (isMockPreview.value) {
       // Explicit preview entry (?preview=1): populate the layout demo data instead of an error.
       applyMockData()
+      hasLoadedOnce.value = true
       pageError.value = ''
     } else {
       mockAgents.value = []
@@ -1034,10 +1074,17 @@ async function loadAll() {
 
 const pendingAction = ref(null)
 const actionReason = ref('')
+const actionReasonError = ref('')
 const actionConfirmation = ref('')
 const actionBusy = ref(false)
+const canSubmitAction = computed(() =>
+  Boolean(pendingAction.value && actionReason.value.trim() && actionConfirmation.value === pendingAction.value.confirmText)
+)
 
 function openIdentityAction(kind, identity) {
+  actionReason.value = ''
+  actionReasonError.value = ''
+  actionConfirmation.value = ''
   pendingAction.value = kind === 'revoke'
     ? {
         kind,
@@ -1060,6 +1107,9 @@ function openIdentityAction(kind, identity) {
 }
 
 function openDomainAction(kind) {
+  actionReason.value = ''
+  actionReasonError.value = ''
+  actionConfirmation.value = ''
   const actions = {
     'rotate-ca': {
       kind,
@@ -1083,9 +1133,16 @@ function openDomainAction(kind) {
   pendingAction.value = actions[kind]
 }
 
+function onActionReasonInput() {
+  if (actionReasonError.value && actionReason.value.trim()) {
+    actionReasonError.value = ''
+  }
+}
+
 function resetAction() {
   pendingAction.value = null
   actionReason.value = ''
+  actionReasonError.value = ''
   actionConfirmation.value = ''
 }
 
@@ -1103,7 +1160,13 @@ async function submitAction() {
   const action = pendingAction.value
   const reason = actionReason.value.trim()
   const confirmationText = actionConfirmation.value
-  if (actionBusy.value || !action || confirmationText !== action.confirmText || !reason) return
+  if (actionBusy.value || !action) return
+  if (!reason) {
+    actionReasonError.value = '请填写操作原因'
+    return
+  }
+  actionReasonError.value = ''
+  if (confirmationText !== action.confirmText) return
   actionBusy.value = true
   try {
     let confirmationNonce = ''
@@ -1258,17 +1321,6 @@ onMounted(loadAll)
   background: color-mix(in srgb, var(--color-primary) 7%, var(--color-bg-surface));
 }
 
-.text-button {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--color-primary);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-xs);
-  flex-shrink: 0;
-}
-
 .pki-dialog-form {
   display: flex;
   flex-direction: column;
@@ -1347,6 +1399,15 @@ onMounted(loadAll)
   box-shadow: var(--shadow-focus);
 }
 
+.pki-field__control--error,
+.pki-field__control--error:focus {
+  border-color: var(--color-danger);
+}
+
+.pki-field__control--error:focus {
+  box-shadow: var(--shadow-focus-danger);
+}
+
 .pki-field__control--textarea {
   min-height: 96px;
   resize: vertical;
@@ -1413,11 +1474,6 @@ onMounted(loadAll)
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-2);
-  }
-
-  .text-button {
-    align-self: flex-end;
-    min-height: 2rem;
   }
 }
 </style>

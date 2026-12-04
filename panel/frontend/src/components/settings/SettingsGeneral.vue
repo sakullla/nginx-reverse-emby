@@ -50,7 +50,7 @@
     <section class="settings-section">
       <div class="settings-section__header">
         <h3 class="settings-section__title">面板行为</h3>
-        <p class="settings-section__desc">可扩展本地偏好，后续功能可继续挂载到此区</p>
+        <p class="settings-section__desc">调整首页默认视图等本地界面偏好，仅保存在当前浏览器</p>
       </div>
       <div class="settings-section__body settings-prefs">
         <div
@@ -167,29 +167,40 @@ const preferenceValues = reactive(
 
 .settings-pref__control {
   display: inline-flex;
-  gap: var(--space-0-5);
-  padding: var(--space-0-5);
-  background: var(--color-bg-surface);
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-bg-canvas);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-inner);
   flex-shrink: 0;
 }
 
 .settings-pref__option {
   min-width: 4.5rem;
   padding: 0.35rem 0.75rem;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
+  transition: background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.settings-pref__option:hover:not(.settings-pref__option--active) {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
 
 .settings-pref__option--active {
-  background: var(--color-bg-surface);
+  background: color-mix(in srgb, var(--color-primary-subtle) 65%, var(--color-bg-surface));
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
   color: var(--color-primary);
   box-shadow: var(--shadow-sm);
 }

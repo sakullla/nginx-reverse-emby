@@ -199,17 +199,45 @@ describe('PkiPage behavior boundary', () => {
     pki.revoke.mockResolvedValue({ id: 'op-revoke', state: 'accepted', kind: 'revoke' })
   })
 
+  it('displays SkeletonList during initial load instead of flashing zeroed metrics', async () => {
+    let resolveOverview
+    pki.overview.mockReturnValue(new Promise(resolve => { resolveOverview = resolve }))
+
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="pki-loading-skeleton"]').exists()).toBe(true)
+    expect(wrapper.find('.pki-overview').exists()).toBe(false)
+    expect(wrapper.find('[data-test="identity-row"]').exists()).toBe(false)
+
+    resolveOverview({
+      pki_domain_id: 'domain-1',
+      pki_epoch: 4,
+      security_revision: 11,
+      upgrade_state: 'tunnel_mtls_only',
+      runtime_status: 'healthy',
+      identity_count: 1,
+      certificate_count: 1
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="pki-loading-skeleton"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('香港边缘节点')
+  })
+
   it('surfaces the load error with retry instead of mock data when reads fail', async () => {
     pki.overview.mockRejectedValue(new Error('pki api unavailable'))
     const wrapper = await mountPage()
     await flushPromises()
 
-    const notices = wrapper.findAll('.notice--danger')
-    expect(notices.length).toBe(1)
-    expect(notices[0].text()).toContain('内部 PKI 数据暂时不可用')
-    expect(notices[0].text()).toContain('pki api unavailable')
+    const errorState = wrapper.find('[data-test="pki-error-state"]')
+    expect(errorState.exists()).toBe(true)
+    expect(errorState.attributes('role')).toBe('alert')
+    expect(errorState.text()).toContain('内部 PKI 数据暂时不可用')
+    expect(errorState.text()).toContain('pki api unavailable')
     // Mock preview identities must not leak into a real failure view.
     expect(wrapper.text()).not.toContain('identity-agent-edge-1')
+    expect(wrapper.find('[data-test="identity-row"]').exists()).toBe(false)
 
     pki.overview.mockResolvedValue({
       pki_domain_id: 'domain-1',
@@ -220,10 +248,10 @@ describe('PkiPage behavior boundary', () => {
       identity_count: 1,
       certificate_count: 1
     })
-    await wrapper.get('.notice--danger .text-button').trigger('click')
+    await errorState.get('button').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.notice--danger').exists()).toBe(false)
+    expect(wrapper.find('[data-test="pki-error-state"]').exists()).toBe(false)
     // Real identities are back (rendered through the shared agent names).
     expect(wrapper.text()).toContain('香港边缘节点')
   })
@@ -551,6 +579,43 @@ describe('PkiPage behavior boundary', () => {
     expect(pki.emergencyCA).not.toHaveBeenCalled()
   })
 
+  it('enforces a non-empty reason with inline FieldError and disabled submit state', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    await wrapper.find('[data-test="identity-revoke"]').trigger('click')
+    await flushPromises()
+
+    const submitButton = findInPage('[data-test="action-submit"]')
+    const reasonInput = findInPage('[data-test="action-reason"]')
+    expect(submitButton?.disabled).toBe(true)
+
+    setInputValue('[data-test="action-confirmation"]', 'identity-1')
+    await flushPromises()
+    expect(submitButton?.disabled).toBe(true)
+
+    setInputValue('[data-test="action-reason"]', '   ')
+    await flushPromises()
+    expect(submitButton?.disabled).toBe(true)
+
+    findInPage('[data-test="action-dialog"] form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    const reasonError = findInPage('[data-test="action-reason-error"]')
+    expect(reasonError).toBeTruthy()
+    expect(reasonError?.getAttribute('role')).toBe('alert')
+    expect(reasonError?.textContent).toContain('请填写操作原因')
+    expect(reasonInput?.getAttribute('aria-invalid')).toBe('true')
+    expect(reasonInput?.getAttribute('aria-describedby')).toBe('pki-action-reason-error')
+    expect(pki.confirmation).not.toHaveBeenCalled()
+    expect(pki.revoke).not.toHaveBeenCalled()
+
+    setInputValue('[data-test="action-reason"]', 'key leaked')
+    await flushPromises()
+    expect(findInPage('[data-test="action-reason-error"]')).toBeFalsy()
+    expect(submitButton?.disabled).toBe(false)
+  })
+
   it('locks a submitted high-risk action and uses its original reason after a delayed nonce', async () => {
     let resolveConfirmation
     pki.confirmation.mockReturnValue(new Promise(resolve => { resolveConfirmation = resolve }))
@@ -573,6 +638,8 @@ describe('PkiPage behavior boundary', () => {
     expect(cancel?.disabled).toBe(true)
     setInputValue('[data-test="action-reason"]', 'mutated while pending')
     dialog?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
     expect(findInPage('[data-test="action-dialog"]')).toBeTruthy()
 
     resolveConfirmation({ nonce: 'delayed-nonce', action: 'revoke', target_id: 'identity-1' })

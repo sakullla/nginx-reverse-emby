@@ -13,13 +13,14 @@
 
     <div class="pki-backup-boundary" role="note">
       普通配置备份不替代内部 PKI 的可恢复备份，也不会保存备份口令。
-      <a :href="pkiHref">前往内部 PKI 受保护备份</a>
+      <a :href="pkiHref" @click="goToPki">前往内部 PKI 受保护备份</a>
     </div>
 
     <section class="settings-section config-io-card">
       <div class="config-io-tabs" role="tablist" aria-label="备份恢复操作">
         <button
           id="tab-export"
+          type="button"
           class="config-io-tab"
           :class="{ active: activeTab === 'export' }"
           role="tab"
@@ -27,11 +28,12 @@
           aria-controls="panel-export"
           @click="activeTab = 'export'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           导出备份
         </button>
         <button
           id="tab-import"
+          type="button"
           class="config-io-tab"
           :class="{ active: activeTab === 'import' }"
           role="tab"
@@ -39,7 +41,7 @@
           aria-controls="panel-import"
           @click="activeTab = 'import'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           导入恢复
         </button>
       </div>
@@ -69,11 +71,13 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, inject, onMounted } from 'vue'
+import { routerKey } from 'vue-router'
 import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
 import { fetchBackupResourceCounts } from '../../api'
 
+const router = inject(routerKey, null)
 const counts = ref({ agents: 0, http_rules: 0, l4_rules: 0, relay_listeners: 0, certificates: 0, version_policies: 0 })
 const activeTab = ref('export')
 
@@ -84,6 +88,22 @@ const pkiHref = computed(() => {
   if (!base.endsWith('/')) base = `${base}/`
   return `${base}pki`
 })
+
+function goToPki(event) {
+  if (
+    !router?.push ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return
+  }
+  event.preventDefault()
+  router.push('/pki')
+}
 
 const totalResources = computed(() => {
   const c = counts.value || {}
