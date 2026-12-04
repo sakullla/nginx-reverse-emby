@@ -58,10 +58,10 @@ beforeEach(() => {
   mocks.agentsData = ref([
     { id: 'edge-1', name: 'edge-1', status: 'online' }
   ])
-  mocks.fetchAllAgentsRules.mockReset().mockResolvedValue([])
-  mocks.fetchAllAgentsL4Rules.mockReset().mockResolvedValue([])
-  mocks.fetchAllAgentsCertificates.mockReset().mockResolvedValue([])
-  mocks.fetchAllAgentsRelayListeners.mockReset().mockResolvedValue([])
+  mocks.fetchAllAgentsRules.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, rules: [] })))
+  mocks.fetchAllAgentsL4Rules.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, l4Rules: [] })))
+  mocks.fetchAllAgentsCertificates.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, certificates: [] })))
+  mocks.fetchAllAgentsRelayListeners.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, listeners: [] })))
   mocks.fetchAccessServices.mockReset().mockResolvedValue([])
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
 })
@@ -128,9 +128,12 @@ describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
   })
 
   it('caches fetched resources per agent-set for 30s and refetches after TTL or agent-set change', async () => {
-    mocks.fetchAllAgentsRules.mockResolvedValue([
-      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'alpha.example.com' }] }
-    ])
+    mocks.fetchAllAgentsRules.mockImplementation(async (ids = []) =>
+      ids.map((agentId) => ({
+        agentId,
+        rules: agentId === 'edge-1' ? [{ id: 1, frontend_url: 'alpha.example.com' }] : []
+      }))
+    )
     const wrapper = mountSearch()
 
     await wrapper.get('input[name="global-search"]').setValue('alpha')
@@ -256,6 +259,47 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
     expect(wrapper.find('.global-search-partial').exists()).toBe(false)
+  })
+
+  it('detects omitted per-agent entries from fetchAllAgents* as partial failure and bypasses 30s cache', async () => {
+    mocks.agentsData.value = [
+      { id: 'edge-1', name: 'edge-1', status: 'online' },
+      { id: 'edge-2', name: 'edge-2', status: 'online' }
+    ]
+    // Simulate runtime.js Promise.allSettled omitting failed edge-2 without rejecting
+    mocks.fetchAllAgentsRules.mockResolvedValueOnce([
+      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'edge.example.com' }] }
+    ])
+
+    const wrapper = mountSearch()
+    await wrapper.get('input[name="global-search"]').setValue('example')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('edge.example.com')
+    expect(wrapper.get('.global-search-partial').text()).toContain('部分资源请求失败，结果可能不完整')
+    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(1)
+
+    // Subsequent search within 30s must NOT hit cache because the previous snapshot was incomplete
+    await vi.advanceTimersByTimeAsync(5_000)
+    mocks.fetchAllAgentsRules.mockResolvedValueOnce([
+      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'edge.example.com' }] },
+      { agentId: 'edge-2', rules: [{ id: 2, frontend_url: 'edge2.example.com' }] }
+    ])
+    await wrapper.get('input[name="global-search"]').setValue('edge2')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('edge2.example.com')
+    expect(wrapper.find('.global-search-partial').exists()).toBe(false)
+
+    // Now that all requested agents succeeded, the next search within 30s hits the cache
+    await vi.advanceTimersByTimeAsync(5_000)
+    await wrapper.get('input[name="global-search"]').setValue('example')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(2)
   })
 
   it('coordinates with useModalStack so shortcuts and Escape respect other modals and Tab stays trapped', async () => {

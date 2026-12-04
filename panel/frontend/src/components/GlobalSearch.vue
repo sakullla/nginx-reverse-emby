@@ -419,16 +419,30 @@ async function loadResources(agents, { force = false } = {}) {
     typeof fetchPlugins === 'function' ? fetchPlugins() : Promise.resolve([])
   ])
 
-  const failed = settled.some((entry) => entry.status === 'rejected')
   const [rulesResults, l4Results, certsResults, relayResults, servicesResults, pluginsResults] = settled.map((entry) =>
     entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
   )
 
+  const rulesByAgent = Object.fromEntries(rulesResults.map((r) => [String(r.agentId), r.rules || []]))
+  const l4ByAgent = Object.fromEntries(l4Results.map((r) => [String(r.agentId), r.l4Rules || []]))
+  const certsByAgent = Object.fromEntries(certsResults.map((r) => [String(r.agentId), r.certificates || []]))
+  const relayByAgent = Object.fromEntries(relayResults.map((r) => [String(r.agentId), r.listeners || []]))
+
+  // fetchAllAgents* wrap per-agent requests in Promise.allSettled and omit
+  // failed agentId entries instead of rejecting, so verify every requested
+  // agent is present across all four per-agent resource maps.
+  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
+  const hasMissingAgent = agentIds.length > 0 && agentIds.some((id) => {
+    const key = String(id)
+    return !hasOwn(rulesByAgent, key) || !hasOwn(l4ByAgent, key) || !hasOwn(certsByAgent, key) || !hasOwn(relayByAgent, key)
+  })
+  const failed = settled.some((entry) => entry.status === 'rejected') || hasMissingAgent
+
   const data = {
-    rulesByAgent: Object.fromEntries(rulesResults.map((r) => [r.agentId, r.rules || []])),
-    l4ByAgent: Object.fromEntries(l4Results.map((r) => [r.agentId, r.l4Rules || []])),
-    certsByAgent: Object.fromEntries(certsResults.map((r) => [r.agentId, r.certificates || []])),
-    relayByAgent: Object.fromEntries(relayResults.map((r) => [r.agentId, r.listeners || []])),
+    rulesByAgent,
+    l4ByAgent,
+    certsByAgent,
+    relayByAgent,
     services: servicesResults,
     plugins: pluginsResults
   }
@@ -490,10 +504,11 @@ async function doSearch(val, { force = false } = {}) {
       }
 
       for (const agent of agents) {
-        const rules = rulesByAgent[agent.id] || []
-        const l4Rules = l4ByAgent[agent.id] || []
-        const certs = certsByAgent[agent.id] || []
-        const relays = relayByAgent[agent.id] || []
+        const agentKey = String(agent.id)
+        const rules = rulesByAgent[agentKey] || []
+        const l4Rules = l4ByAgent[agentKey] || []
+        const certs = certsByAgent[agentKey] || []
+        const relays = relayByAgent[agentKey] || []
         const matchedRules = rules.filter((r) => String(r.id) === targetId)
           .map((r) => ({ ...r, _type: 'rule' }))
         const matchedL4 = l4Rules.filter((r) => String(r.id) === targetId)
@@ -556,10 +571,11 @@ async function doSearch(val, { force = false } = {}) {
     }
 
     for (const agent of agents) {
-      const rules = rulesByAgent[agent.id] || []
-      const l4Rules = l4ByAgent[agent.id] || []
-      const certs = certsByAgent[agent.id] || []
-      const relays = relayByAgent[agent.id] || []
+      const agentKey = String(agent.id)
+      const rules = rulesByAgent[agentKey] || []
+      const l4Rules = l4ByAgent[agentKey] || []
+      const certs = certsByAgent[agentKey] || []
+      const relays = relayByAgent[agentKey] || []
 
       const matchedRules = rules.filter((r) =>
         r.frontend_url?.toLowerCase().includes(q) ||
