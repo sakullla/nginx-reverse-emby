@@ -1,6 +1,13 @@
 <template>
-  <div ref="selectorRef" class="theme-selector">
+  <div
+    v-if="themeContext"
+    ref="selectorRef"
+    class="theme-selector"
+    @keydown="handleKeydown"
+    @focusout="handleFocusOut"
+  >
     <button
+      ref="triggerRef"
       type="button"
       class="theme-trigger"
       :class="{ 'theme-trigger--open': isOpen }"
@@ -8,32 +15,42 @@
       :aria-label="`选择主题，当前${currentTheme.label}`"
       aria-haspopup="menu"
       :aria-expanded="isOpen ? 'true' : 'false'"
-      @click="isOpen = !isOpen"
+      :aria-controls="isOpen ? menuId : undefined"
+      @click="toggleMenu"
     >
       <ThemeIcon :name="resolvedScheme === 'dark' ? 'moon' : 'sun'" />
     </button>
 
     <Transition name="dropdown">
-      <div v-if="isOpen" class="theme-menu" role="menu" aria-label="外观" @keydown.escape.stop="isOpen = false">
+      <div
+        v-if="isOpen"
+        :id="menuId"
+        ref="menuRef"
+        class="theme-menu"
+        role="menu"
+        aria-label="外观"
+      >
         <template v-for="(theme, index) in themes" :key="theme.id">
-        <div v-if="index === 1" class="theme-menu__sep" role="separator"></div>
-        <button
-          type="button"
-          role="menuitemradio"
-          class="theme-menu__item"
-          :class="{ 'theme-menu__item--active': currentThemeId === theme.id }"
-          :aria-checked="currentThemeId === theme.id ? 'true' : 'false'"
-          @click="selectTheme(theme.id)"
-        >
-          <span v-if="theme.id === 'system'" class="theme-menu__swatch theme-menu__swatch--split" aria-hidden="true">
-            <span :data-theme="SYSTEM_LIGHT_THEME"></span><span :data-theme="SYSTEM_DARK_THEME"></span>
-          </span>
-          <span v-else class="theme-menu__swatch" :data-theme="theme.id" aria-hidden="true"></span>
-          <span class="theme-menu__label">{{ theme.label }}</span>
-          <svg v-if="currentThemeId === theme.id" class="theme-menu__check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
-        </button>
+          <div v-if="index === 1" class="theme-menu__sep" role="separator"></div>
+          <button
+            type="button"
+            role="menuitemradio"
+            class="theme-menu__item"
+            :class="{ 'theme-menu__item--active': currentThemeId === theme.id }"
+            :tabindex="index === focusedIndex ? 0 : -1"
+            :aria-checked="currentThemeId === theme.id ? 'true' : 'false'"
+            @click="selectTheme(theme.id)"
+            @focus="focusedIndex = index"
+          >
+            <span v-if="theme.id === 'system'" class="theme-menu__swatch theme-menu__swatch--split" aria-hidden="true">
+              <span :data-theme="SYSTEM_LIGHT_THEME"></span><span :data-theme="SYSTEM_DARK_THEME"></span>
+            </span>
+            <span v-else class="theme-menu__swatch" :data-theme="theme.id" aria-hidden="true"></span>
+            <span class="theme-menu__label">{{ theme.label }}</span>
+            <svg v-if="currentThemeId === theme.id" class="theme-menu__check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </button>
         </template>
       </div>
     </Transition>
@@ -41,8 +58,8 @@
 </template>
 
 <script setup>
-import { computed, h, onMounted, onUnmounted, ref } from 'vue'
-import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, themes, useTheme } from '../../context/ThemeContext'
+import { computed, h, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
+import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, themes, useOptionalTheme } from '../../context/ThemeContext'
 
 const ICONS = {
   sun: [h('circle', { cx: 12, cy: 12, r: 4 }), h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41' })],
@@ -56,32 +73,121 @@ const ThemeIcon = (props) => h('svg', {
 }, ICONS[props.name] || ICONS.system)
 ThemeIcon.props = ['name']
 
+const themeContext = useOptionalTheme()
 const isOpen = ref(false)
+const focusedIndex = ref(0)
 const selectorRef = ref(null)
-const { currentThemeId, resolvedScheme, setTheme } = useTheme()
+const triggerRef = ref(null)
+const menuRef = ref(null)
+const menuId = `theme-menu-${useId()}`
 
+const currentThemeId = computed(() => themeContext?.currentThemeId?.value ?? 'system')
+const resolvedScheme = computed(() => themeContext?.resolvedScheme?.value ?? 'light')
 const currentTheme = computed(() => themes.find((t) => t.id === currentThemeId.value) || themes[0])
 
-function selectTheme(id) {
-  setTheme(id)
+function menuItems() {
+  return Array.from(menuRef.value?.querySelectorAll('[role="menuitemradio"]') || [])
+}
+
+function activeThemeIndex() {
+  const index = themes.findIndex((theme) => theme.id === currentThemeId.value)
+  return index >= 0 ? index : 0
+}
+
+function focusItem(index) {
+  const items = menuItems()
+  if (!items.length) return
+  const normalized = ((index % items.length) + items.length) % items.length
+  focusedIndex.value = normalized
+  items[normalized]?.focus()
+}
+
+async function openMenu(target = 'active') {
+  isOpen.value = true
+  const initialIndex = target === 'first'
+    ? 0
+    : target === 'last'
+      ? Math.max(0, themes.length - 1)
+      : activeThemeIndex()
+  focusedIndex.value = initialIndex
+  await nextTick()
+  focusItem(initialIndex)
+}
+
+function closeMenu({ restoreFocus = false } = {}) {
+  if (!isOpen.value) return
   isOpen.value = false
+  if (restoreFocus) {
+    triggerRef.value?.focus()
+  }
+}
+
+function toggleMenu() {
+  if (isOpen.value) closeMenu()
+  else openMenu('active')
+}
+
+function selectTheme(id) {
+  themeContext?.setTheme(id)
+  closeMenu({ restoreFocus: true })
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Escape' && isOpen.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    closeMenu({ restoreFocus: true })
+    return
+  }
+
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+
+  if (!isOpen.value) {
+    if (event.key === 'ArrowUp' || event.key === 'End') {
+      openMenu('last')
+    } else if (event.key === 'Home') {
+      openMenu('first')
+    } else {
+      openMenu('active')
+    }
+    return
+  }
+
+  const items = menuItems()
+  if (!items.length) return
+  const current = items.indexOf(document.activeElement)
+  const baseIndex = current >= 0 ? current : focusedIndex.value
+
+  if (event.key === 'Home') {
+    focusItem(0)
+  } else if (event.key === 'End') {
+    focusItem(items.length - 1)
+  } else if (event.key === 'ArrowDown') {
+    focusItem(baseIndex + 1)
+  } else if (event.key === 'ArrowUp') {
+    focusItem(baseIndex - 1)
+  }
+}
+
+function handleFocusOut(event) {
+  if (isOpen.value && !selectorRef.value?.contains(event.relatedTarget)) {
+    closeMenu()
+  }
 }
 
 function handleClickOutside(e) {
-  if (selectorRef.value && !selectorRef.value.contains(e.target)) isOpen.value = false
-}
-
-function handleKeydown(e) {
-  if (e.key === 'Escape') isOpen.value = false
+  if (isOpen.value && selectorRef.value && !selectorRef.value.contains(e.target)) {
+    closeMenu()
+  }
 }
 
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleKeydown)
 })
+
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
@@ -182,7 +288,6 @@ onUnmounted(() => {
   flex: 1;
   background: var(--color-brand-bg);
 }
-
 
 .theme-menu__check {
   color: var(--color-primary);

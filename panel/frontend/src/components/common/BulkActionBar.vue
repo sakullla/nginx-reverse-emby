@@ -96,7 +96,7 @@ const progressText = computed(() => {
 .bulk-action-bar {
   position: sticky;
   bottom: var(--space-4);
-  z-index: var(--z-sticky, 20);
+  z-index: var(--z-sticky, 200);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -151,7 +151,7 @@ const progressText = computed(() => {
 }
 
 @media (max-width: 1023px) {
-  /* Fixed directly above BottomNav (60px + safe-area) without compounding .content bottom padding. */
+  /* Fixed directly above BottomNav (60px + safe-area) while staying below BottomNav/More menu z-index (300/310). */
   .bulk-action-bar {
     position: fixed;
     left: var(--space-3);

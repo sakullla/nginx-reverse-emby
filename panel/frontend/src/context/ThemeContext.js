@@ -97,8 +97,12 @@ export const ThemeProvider = defineComponent({
   },
 })
 
+export function useOptionalTheme() {
+  return inject(ThemeContextKey, null)
+}
+
 export function useTheme() {
-  const ctx = inject(ThemeContextKey)
+  const ctx = useOptionalTheme()
   if (!ctx) throw new Error('useTheme must be used within ThemeProvider')
   return ctx
 }

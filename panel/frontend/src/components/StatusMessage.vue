@@ -13,11 +13,13 @@
         :data-id="msg.id"
         :role="msg.type === 'error' ? 'alert' : 'status'"
         :aria-live="msg.type === 'error' ? 'assertive' : 'polite'"
-        @mouseenter="(e) => pauseTimer(msg.id, e)"
-        @mouseleave="(e) => resumeTimer(msg.id, e)"
+        @mouseenter="(e) => handleMouseEnter(msg.id, e)"
+        @mouseleave="(e) => handleMouseLeave(msg.id, e)"
+        @focusin="(e) => handleFocusIn(msg.id, e)"
+        @focusout="(e) => handleFocusOut(msg.id, e)"
       >
         <!-- 图标容器 -->
-        <div class="status-message__icon-wrapper">
+        <div class="status-message__icon-wrapper" aria-hidden="true">
           <span class="status-message__icon">
             <!-- Success Icon -->
             <svg v-if="msg.type === 'success'" width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -49,8 +51,8 @@
         </div>
 
         <!-- 关闭按钮 -->
-        <button class="status-message__close" aria-label="关闭" @click="remove(msg.id)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+        <button type="button" class="status-message__close" aria-label="关闭" @click="remove(msg.id)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M6 6l12 12M18 6l-12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
         </button>
@@ -67,25 +69,51 @@ import { computed } from 'vue'
 import { messageStore } from '../stores/messages'
 
 const messages = computed(() => messageStore.state.messages)
+const hoveredIds = new Set()
+const focusedIds = new Set()
 
 const remove = (id) => {
+  hoveredIds.delete(id)
+  focusedIds.delete(id)
   messageStore.remove(id)
 }
 
-const pauseTimer = (id, event) => {
-  const el = event.currentTarget.querySelector('.status-message__progress')
+const pauseTimer = (id, container) => {
+  const el = container?.querySelector?.('.status-message__progress')
   if (el) {
     el.style.animationPlayState = 'paused'
   }
   messageStore.pauseTimer(id)
 }
 
-const resumeTimer = (id, event) => {
-  const el = event.currentTarget.querySelector('.status-message__progress')
+const resumeTimer = (id, container) => {
+  if (hoveredIds.has(id) || focusedIds.has(id)) return
+  const el = container?.querySelector?.('.status-message__progress')
   if (el) {
     el.style.animationPlayState = 'running'
   }
   messageStore.resumeTimer(id)
+}
+
+const handleMouseEnter = (id, event) => {
+  hoveredIds.add(id)
+  pauseTimer(id, event.currentTarget)
+}
+
+const handleMouseLeave = (id, event) => {
+  hoveredIds.delete(id)
+  resumeTimer(id, event.currentTarget)
+}
+
+const handleFocusIn = (id, event) => {
+  focusedIds.add(id)
+  pauseTimer(id, event.currentTarget)
+}
+
+const handleFocusOut = (id, event) => {
+  if (event.currentTarget?.contains(event.relatedTarget)) return
+  focusedIds.delete(id)
+  resumeTimer(id, event.currentTarget)
 }
 </script>
 

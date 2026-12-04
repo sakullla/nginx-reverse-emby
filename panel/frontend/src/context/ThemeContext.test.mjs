@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 
-import { ThemeProvider, normalizeThemePreference, themes, useTheme } from './ThemeContext.js'
+import { ThemeProvider, normalizeThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
 
 const Harness = defineComponent({
   setup() {
@@ -93,5 +93,33 @@ describe('ThemeContext', () => {
 
     expect(document.documentElement.getAttribute('data-theme')).toBe('business')
     expect(localStorage.getItem('theme')).toBe('business')
+  })
+
+  it('exports useOptionalTheme returning null outside ThemeProvider and context inside ThemeProvider', () => {
+    stubScheme(false)
+    let standaloneValue = 'unset'
+    const Standalone = defineComponent({
+      setup() {
+        standaloneValue = useOptionalTheme()
+        return () => h('div')
+      }
+    })
+    const w1 = mount(Standalone)
+    expect(standaloneValue).toBeNull()
+    w1.unmount()
+
+    let providedValue = null
+    const Provided = defineComponent({
+      setup() {
+        providedValue = useOptionalTheme()
+        return () => h('div')
+      }
+    })
+    const w2 = mount(ThemeProvider, {
+      slots: { default: () => h(Provided) }
+    })
+    expect(providedValue).not.toBeNull()
+    expect(typeof providedValue.setTheme).toBe('function')
+    w2.unmount()
   })
 })

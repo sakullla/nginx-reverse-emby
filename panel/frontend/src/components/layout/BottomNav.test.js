@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
+import { parse } from '@vue/compiler-sfc'
 import BottomNav from './BottomNav.vue'
+import bottomNavSource from './BottomNav.vue?raw'
+import bulkActionBarSource from '../common/BulkActionBar.vue?raw'
 
 const route = reactive({ path: '/', fullPath: '/', name: 'dashboard' })
 const pluginRoutes = ref([])
@@ -124,5 +127,27 @@ describe('mobile navigation state semantics', () => {
     await flushPromises()
     expect(wrapper.get('a[href="/relay-listeners"]').attributes('aria-current')).toBe('page')
     expect(trigger.attributes('class')).toContain('active')
+  })
+
+  it('renders intact settings gear SVG, distinct plugin vs marketplace icons, and sits above mobile BulkActionBar', async () => {
+    const trigger = render()
+    await trigger.trigger('click')
+    await flushPromises()
+
+    const pluginsSvg = wrapper.get('a[href="/plugins"] svg').html()
+    const marketplaceSvg = wrapper.get('a[href="/plugins/marketplace"] svg').html()
+    const settingsPath = wrapper.get('a[href="/settings"] svg path').attributes('d')
+
+    expect(pluginsSvg).not.toBe(marketplaceSvg)
+    expect(pluginsSvg).toContain('M21 8 12 3 3 8v8l9 5 9-5V8z')
+    expect(marketplaceSvg).toContain('M4 9V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9')
+    expect(settingsPath).toContain('H21a2 2 0 0 1 0 4')
+
+    const navCss = parse(bottomNavSource).descriptor.styles.map((s) => s.content).join('\n')
+    const bulkCss = parse(bulkActionBarSource).descriptor.styles.map((s) => s.content).join('\n')
+
+    expect(navCss).toContain('z-index: var(--z-fixed);')
+    expect(navCss).toContain('z-index: calc(var(--z-fixed) + 10);')
+    expect(bulkCss).toContain('z-index: calc(var(--z-sticky, 200) + 10);')
   })
 })

@@ -4,6 +4,7 @@
       <div
         v-if="modelValue"
         class="modal-backdrop"
+        :style="backdropStyle"
         :data-test="dataTest || undefined"
         @click.self="handleBackdropClick"
       >
@@ -15,6 +16,7 @@
           :role="role"
           aria-modal="true"
           :aria-labelledby="titleId"
+          :aria-describedby="ariaDescribedby || undefined"
           @click.stop
         >
           <div class="modal__header">
@@ -22,8 +24,14 @@
               <h3 :id="titleId" class="modal__title">{{ title }}</h3>
               <p v-if="subtitle" class="modal__subtitle">{{ subtitle }}</p>
             </div>
-            <button class="modal__close" aria-label="关闭" @click="close">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <button
+              type="button"
+              class="modal__close"
+              aria-label="关闭"
+              :disabled="preventClose"
+              @click="requestClose('close')"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
               </svg>
@@ -34,8 +42,8 @@
           </div>
           <div v-if="showFooter" class="modal__footer">
             <slot name="footer">
-              <button class="btn btn--secondary" @click="close">取消</button>
-              <button class="btn btn--primary" @click="confirm">确认</button>
+              <button type="button" class="btn btn--secondary" :disabled="preventClose" @click="requestClose('cancel')">取消</button>
+              <button type="button" class="btn btn--primary" @click="confirm">确认</button>
             </slot>
           </div>
         </div>
@@ -46,6 +54,7 @@
 
 <script setup>
 import { ref, watch, onUnmounted, computed, useId } from 'vue'
+import { useModalStack } from '../../composables/useModalStack'
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -59,32 +68,60 @@ const props = defineProps({
   large: { type: Boolean, default: false },
   showFooter: { type: Boolean, default: false },
   closeOnClickModal: { type: Boolean, default: true },
+  preventClose: { type: Boolean, default: false },
+  beforeClose: { type: Function, default: null },
   fitContentOnMobile: { type: Boolean, default: false },
   role: {
     type: String,
     default: 'dialog',
     validator: (v) => ['dialog', 'alertdialog'].includes(v)
   },
+  ariaDescribedby: { type: String, default: '' },
   dataTest: { type: String, default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'confirm'])
 const modalRef = ref(null)
 const titleId = `modal-title-${useId()}`
+const { depth, register, unregister, isTopModal } = useModalStack('base-modal')
 let previousActiveElement = null
+let focusTimer = null
+let isClosing = false
 
 const modalSizeClass = computed(() => {
   if (props.large) return 'modal--lg'
   return `modal--${props.size}`
 })
 
-const close = () => {
+const backdropStyle = computed(() => {
+  if (depth.value <= 0) return undefined
+  return { zIndex: `calc(var(--z-modal) + ${depth.value * 10})` }
+})
+
+function clearFocusTimer() {
+  if (focusTimer !== null) {
+    clearTimeout(focusTimer)
+    focusTimer = null
+  }
+}
+
+async function requestClose(reason = 'close') {
+  if (props.preventClose || isClosing) return
+  if (typeof props.beforeClose === 'function') {
+    isClosing = true
+    try {
+      const allowed = await props.beforeClose(reason)
+      if (allowed === false) return
+    } finally {
+      isClosing = false
+    }
+  }
   emit('update:modelValue', false)
 }
 
 const handleBackdropClick = () => {
-  if (props.closeOnClickModal) {
-    close()
+  if (props.closeOnClickModal && !props.preventClose) {
+    requestClose('backdrop')
   }
 }
 
@@ -94,10 +131,13 @@ const confirm = () => {
 
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-// ESC closes; Tab is trapped inside the dialog while it is open.
+// Only the top-most modal handles Escape and traps Tab focus.
 const handleKeydown = (e) => {
+  if (!isTopModal()) return
   if (e.key === 'Escape') {
-    close()
+    if (props.preventClose) return
+    e.preventDefault()
+    requestClose('escape')
     return
   }
   if (e.key !== 'Tab' || !modalRef.value) return
@@ -121,16 +161,23 @@ const handleKeydown = (e) => {
   }
 }
 
-// Add/remove key listeners when modal opens/closes, and restore focus to the
-// element that opened it afterwards.
+// Register with the shared modal stack, manage key listeners, and restore focus
+// to the element that opened this modal on close.
 watch(() => props.modelValue, (isOpen) => {
   if (isOpen) {
+    register()
     previousActiveElement = document.activeElement
-    setTimeout(() => {
-      modalRef.value?.focus()
+    clearFocusTimer()
+    focusTimer = setTimeout(() => {
+      focusTimer = null
+      if (props.modelValue && isTopModal() && modalRef.value && !modalRef.value.contains(document.activeElement)) {
+        modalRef.value.focus()
+      }
     }, 50)
     document.addEventListener('keydown', handleKeydown)
   } else {
+    clearFocusTimer()
+    unregister()
     document.removeEventListener('keydown', handleKeydown)
     if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
       previousActiveElement.focus()
@@ -140,6 +187,8 @@ watch(() => props.modelValue, (isOpen) => {
 }, { immediate: true })
 
 onUnmounted(() => {
+  clearFocusTimer()
+  unregister()
   document.removeEventListener('keydown', handleKeydown)
 })
 </script>
@@ -197,6 +246,11 @@ onUnmounted(() => {
   color: var(--color-primary);
 }
 
+.modal__close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 @media (max-width: 640px) {
   .modal-backdrop {
     padding: var(--space-3);
@@ -234,7 +288,7 @@ onUnmounted(() => {
 
   .modal {
     width: 100%;
-    height: 100%;
+    height: auto;
     max-height: 100vh;
     max-height: 100dvh;
     border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;

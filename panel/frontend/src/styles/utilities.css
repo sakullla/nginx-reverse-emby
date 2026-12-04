@@ -309,7 +309,17 @@
   .rules-page__header-right > .btn-primary,
   .rules-page__header-right > .btn--primary,
   .rules-page__header-right > .btn-secondary,
-  .rules-page__header-right > .btn--secondary {
+  .rules-page__header-right > .btn--secondary,
+  .relay-page__header-right > .btn,
+  .relay-page__header-right > .btn-primary,
+  .relay-page__header-right > .btn--primary,
+  .relay-page__header-right > .btn-secondary,
+  .relay-page__header-right > .btn--secondary,
+  .agents-page__header-right > .btn,
+  .agents-page__header-right > .btn-primary,
+  .agents-page__header-right > .btn--primary,
+  .agents-page__header-right > .btn-secondary,
+  .agents-page__header-right > .btn--secondary {
     flex: 1 1 auto;
     justify-content: center;
   }

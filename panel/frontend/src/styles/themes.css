@@ -165,6 +165,15 @@
   --color-dashboard-tile-border: var(--color-border-subtle);
   --color-dashboard-tile-header-bg: transparent;
   --color-dashboard-tile-shadow: none;
+
+  /* Distribution & chart series palette */
+  --color-chart-1: #5b57e8;
+  --color-chart-2: #0e9fbb;
+  --color-chart-3: #16a34a;
+  --color-chart-4: #d97706;
+  --color-chart-5: #e11d48;
+  --color-chart-6: #8b5cf6;
+  --color-chart-7: #2563eb;
 }
 
 /* =============================================
@@ -192,6 +201,14 @@
   --color-warning-50: rgba(217, 119, 6, 0.07);
   --color-warning-subtle: rgba(217, 119, 6, 0.11);
   --color-warning-glow: rgba(217, 119, 6, 0.22);
+
+  --color-chart-1: #5b57e8;
+  --color-chart-2: #0e9fbb;
+  --color-chart-3: #16a34a;
+  --color-chart-4: #d97706;
+  --color-chart-5: #e11d48;
+  --color-chart-6: #8b5cf6;
+  --color-chart-7: #2563eb;
 
   --color-button-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 88%, white) 0%, var(--color-primary) 100%);
   --color-button-hover-bg: linear-gradient(180deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
@@ -221,6 +238,14 @@
   --color-warning-50: rgba(251, 191, 36, 0.08);
   --color-warning-subtle: rgba(251, 191, 36, 0.12);
   --color-warning-glow: rgba(251, 191, 36, 0.25);
+
+  --color-chart-1: #818cf8;
+  --color-chart-2: #22d3ee;
+  --color-chart-3: #4ade80;
+  --color-chart-4: #fbbf24;
+  --color-chart-5: #fb7185;
+  --color-chart-6: #c084fc;
+  --color-chart-7: #60a5fa;
 
   --color-border-subtle: rgba(255, 255, 255, 0.06);
   --color-border-default: rgba(255, 255, 255, 0.09);

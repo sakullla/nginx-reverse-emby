@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
   agentsData: { value: [] }
@@ -10,12 +10,20 @@ vi.mock('../../hooks/useAgents', () => ({
 }))
 
 import { recordAcceptedOperation, resetOperations, useOperationsStore } from '../../stores/operations'
+import { resetModalStack } from '../../composables/useModalStack'
 import OperationStatusList from './OperationStatusList.vue'
 
 describe('OperationStatusList', () => {
   beforeEach(() => {
     resetOperations()
+    resetModalStack()
     hooks.agentsData.value = []
+  })
+
+  afterEach(() => {
+    resetModalStack()
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
   })
 
   it('shows at most five operations while global tracking runs in the app shell', async () => {
@@ -157,6 +165,70 @@ describe('OperationStatusList', () => {
 
     expect(dismiss).toHaveBeenCalledWith('op-dismiss')
     dismiss.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('uses ConfirmDialog instead of window.confirm for retry and rollback without raw revision copy', async () => {
+    hooks.agentsData.value = [{ id: 'edge-hk', name: '香港节点' }]
+    recordAcceptedOperation({
+      operation_id: 'op-failed',
+      agent_id: 'edge-hk',
+      desired_revision: 42,
+      apply_status: 'failed',
+      error_message: 'reload failed',
+      agents: [{
+        agent_id: 'edge-hk',
+        apply_status: 'failed',
+        desired_revision: 42,
+        error_message: 'reload failed'
+      }]
+    })
+
+    const nativeConfirm = vi.spyOn(window, 'confirm')
+    const retrySpy = vi.spyOn(useOperationsStore(), 'retry').mockResolvedValue({})
+    const rollbackSpy = vi.spyOn(useOperationsStore(), 'rollback').mockResolvedValue({})
+
+    const wrapper = mount(OperationStatusList, { attachTo: document.body })
+    await nextTick()
+
+    // Click Retry -> opens in-app alertdialog
+    await wrapper.find('.operation-status__btn--solid').trigger('click')
+    await nextTick()
+    expect(nativeConfirm).not.toHaveBeenCalled()
+
+    const retryDialog = document.body.querySelector('[data-test="operation-confirm-dialog"] [role="alertdialog"]')
+    expect(retryDialog).not.toBeNull()
+    expect(retryDialog.textContent).toContain('确认重试配置下发')
+    expect(retryDialog.textContent).toContain('香港节点')
+    expect(retryDialog.textContent).not.toMatch(/revision/i)
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await nextTick()
+    await Promise.resolve()
+    expect(retrySpy).toHaveBeenCalledWith('op-failed', 'edge-hk')
+
+    // Click Rollback -> opens danger alertdialog and surfaces errors inline
+    rollbackSpy.mockRejectedValueOnce(new Error('回滚接口超时'))
+    const rollbackBtn = wrapper.findAll('.operation-status__btn').find((btn) => btn.text().includes('回滚'))
+    await rollbackBtn.trigger('click')
+    await nextTick()
+    expect(nativeConfirm).not.toHaveBeenCalled()
+
+    const rollbackDialog = document.body.querySelector('[data-test="operation-confirm-dialog"] [role="alertdialog"]')
+    expect(rollbackDialog).not.toBeNull()
+    expect(rollbackDialog.textContent).toContain('确认回滚到上次可用配置')
+    expect(rollbackDialog.textContent).not.toMatch(/revision/i)
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(rollbackSpy).toHaveBeenCalledWith('op-failed', 'edge-hk')
+    expect(document.body.querySelector('.confirm-dialog__error')?.textContent).toContain('回滚接口超时')
+    // Banner remains actionable after error
+    expect(wrapper.find('.operation-status').exists()).toBe(true)
+
     wrapper.unmount()
   })
 })

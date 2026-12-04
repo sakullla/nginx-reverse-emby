@@ -71,6 +71,7 @@ const sizeClass = computed(() => {
 })
 
 const handleClick = (event) => {
+  if (props.disabled || props.loading) return
   emit('click', event)
 }
 </script>
@@ -88,17 +89,38 @@ const handleClick = (event) => {
   transform: translate(-50%, -50%);
   width: 18px;
   height: 18px;
-  border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-top-color: currentColor;
+  border: 2.5px solid color-mix(in srgb, var(--color-text-inverse, #ffffff) 32%, transparent);
+  border-top-color: var(--color-text-inverse, #ffffff);
   border-radius: 50%;
   animation: button-spin 0.8s linear infinite;
 }
 
+.btn--sm .spinner-mini {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+.btn--primary .spinner-mini,
+.base-button--success .spinner-mini {
+  border-color: color-mix(in srgb, var(--color-text-inverse, #ffffff) 32%, transparent);
+  border-top-color: var(--color-text-inverse, #ffffff);
+}
+
+.btn--danger .spinner-mini {
+  border-color: color-mix(in srgb, #ffffff 32%, transparent);
+  border-top-color: #ffffff;
+}
+
 .btn--secondary .spinner-mini,
-.btn--ghost .spinner-mini,
-.btn--danger-soft .spinner-mini {
-  border-color: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+.btn--ghost .spinner-mini {
+  border-color: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
   border-top-color: var(--color-primary);
+}
+
+.btn--danger-soft .spinner-mini {
+  border-color: color-mix(in srgb, var(--color-danger) 24%, transparent);
+  border-top-color: var(--color-danger);
 }
 
 .base-button--success {

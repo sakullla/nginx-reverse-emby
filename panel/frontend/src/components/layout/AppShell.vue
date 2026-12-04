@@ -12,6 +12,7 @@
       <TopBar :compact="isMobile" @open-search="searchOpen = true" />
       <main id="main-content" class="content" tabindex="-1">
         <div class="content__inner">
+          <OperationStatusList v-if="showGlobalOperationList" />
           <RouterView />
         </div>
       </main>
@@ -21,15 +22,30 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import TopBar from './TopBar.vue'
 import Sidebar from './Sidebar.vue'
 import BottomNav from './BottomNav.vue'
 import GlobalSearch from '../GlobalSearch.vue'
 import OperationTracker from '../operations/OperationTracker.vue'
+import OperationStatusList from '../operations/OperationStatusList.vue'
 
+const ROUTES_WITH_LOCAL_OPERATION_LIST = new Set([
+  'agents',
+  'agent-detail',
+  'rules',
+  'l4',
+  'certs',
+  'relay-listeners',
+])
+
+const route = useRoute()
 const searchOpen = ref(false)
 const isMobile = ref(window.innerWidth < 1024)
+const showGlobalOperationList = computed(
+  () => !ROUTES_WITH_LOCAL_OPERATION_LIST.has(String(route?.name || ''))
+)
 
 function checkMobile() {
   isMobile.value = window.innerWidth < 1024
