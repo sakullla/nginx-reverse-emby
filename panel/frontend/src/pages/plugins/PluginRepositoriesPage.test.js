@@ -196,10 +196,20 @@ describe('PluginRepositoriesPage', () => {
     expect(wrapper.text()).not.toContain('succeeded')
   })
 
-  it('shows the load error with retry instead of fake sources when reading fails', async () => {
-    fetchRepositorySources.mockRejectedValue(new Error('backend unavailable'))
-    await mountPage()
+  it('shows SkeletonList while loading and ErrorState with retry instead of fake sources when reading fails', async () => {
+    let rejectLoad
+    fetchRepositorySources.mockImplementationOnce(() => new Promise((_, reject) => { rejectLoad = reject }))
+    wrapper = mount(PluginRepositoriesPage, {
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('.spinner').exists()).toBe(false)
 
+    rejectLoad(new Error('backend unavailable'))
+    await flushPromises()
+
+    expect(wrapper.find('.error-state-container').exists()).toBe(true)
     expect(wrapper.text()).toContain('读取失败')
     expect(wrapper.text()).toContain('backend unavailable')
     expect(wrapper.text()).not.toContain('官方市场')

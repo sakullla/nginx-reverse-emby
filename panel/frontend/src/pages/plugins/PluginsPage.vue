@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchPluginUIRoutes } from '../../api'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
@@ -7,9 +7,15 @@ import { sanitizePluginText } from '../../api/pluginSecurity'
 import { filterPluginDetailForActor, useAccessControl } from '../../context/useAccessControl'
 import BaseListCard from '../../components/base/BaseListCard.vue'
 import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseButton from '../../components/base/BaseButton.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
+import ErrorState from '../../components/base/ErrorState.vue'
+import SkeletonList from '../../components/base/SkeletonList.vue'
+import ListPagination from '../../components/common/ListPagination.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
 import { useViewToggle } from '../../composables/useViewToggle'
+
+const PAGE_SIZE = 20
 
 const router = useRouter()
 const { view } = useViewToggle('installed-plugins')
@@ -21,6 +27,7 @@ const uiRoutes = ref([])
 const detailFailureCount = ref(0)
 const searchQuery = ref('')
 const taskFilter = ref('')
+const page = ref(1)
 
 const taskStatusOptions = [
   { value: '', label: '全部' },
@@ -32,6 +39,12 @@ const taskStatusOptions = [
 
 function setTaskFilter(value) {
   taskFilter.value = String(value ?? '')
+}
+
+function clearFilters() {
+  searchQuery.value = ''
+  taskFilter.value = ''
+  page.value = 1
 }
 
 function pluginName(detail) {
@@ -155,6 +168,20 @@ const filteredPlugins = computed(() => {
   })
 })
 
+const pagedPlugins = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return filteredPlugins.value.slice(start, start + PAGE_SIZE)
+})
+
+watch([searchQuery, taskFilter], () => {
+  page.value = 1
+})
+
+watch(() => filteredPlugins.value.length, (total) => {
+  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  if (page.value > maxPage) page.value = maxPage
+})
+
 onMounted(load)
 
 async function load() {
@@ -216,14 +243,13 @@ function openDetail(detail) {
 </script>
 
 <template>
-  <main class="plugins-page">
+  <div class="plugins-page">
     <header class="page-header">
       <div class="page-header__left">
         <h1 class="page-title">已安装插件</h1>
         <p class="page-subtitle">看每个插件还差部署、发布还是已经能用。点卡片或列表进入详情做下一步；尚未部署的也会列在这里。</p>
       </div>
       <div class="page-header__right">
-        <ViewToggle v-if="plugins.length || searchQuery || taskFilter" v-model:view="view" />
         <RouterLink class="btn btn--primary" to="/plugins/marketplace">打开插件市场</RouterLink>
       </div>
     </header>
@@ -263,27 +289,35 @@ function openDetail(detail) {
           {{ option.label }}
         </button>
       </div>
+      <div class="plugins-toolbar__trailing">
+        <ViewToggle v-model:view="view" />
+      </div>
     </div>
 
     <p v-if="!loading && detailFailureCount" class="plugins-page__warning" role="status">
       {{ detailFailureCount }} 个插件的详情读取失败，已保留在列表中；请打开详情重试。
     </p>
 
-    <div v-if="loading" class="plugins-page__loading">
-      <div class="spinner"></div>
-      <p>正在读取插件状态…</p>
-    </div>
+    <SkeletonList
+      v-if="loading"
+      :variant="view === 'card' ? 'cards' : 'rows'"
+      :count="6"
+      label="正在读取插件状态…"
+    />
 
-    <div v-else-if="error" role="alert">
-      <EmptyState title="读取失败" :description="`${error} 下一步：重试读取已安装列表，或先去插件市场安装。`">
-        <template #action>
-          <div class="plugins-empty-actions">
-            <button class="btn btn--secondary" type="button" @click="load">重试</button>
-            <RouterLink class="btn btn--secondary" to="/plugins/marketplace">去插件市场</RouterLink>
-          </div>
-        </template>
-      </EmptyState>
-    </div>
+    <ErrorState
+      v-else-if="error"
+      title="读取失败"
+      :message="`${error} 下一步：重试读取已安装列表，或先去插件市场安装。`"
+      @retry="load"
+    >
+      <template #action>
+        <div class="plugins-empty-actions">
+          <BaseButton variant="secondary" size="sm" @click="load">重试</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">去插件市场</RouterLink>
+        </div>
+      </template>
+    </ErrorState>
 
     <EmptyState
       v-else-if="!plugins.length"
@@ -295,18 +329,39 @@ function openDetail(detail) {
       </template>
     </EmptyState>
 
-    <EmptyState v-else-if="!filteredPlugins.length" title="没有匹配的插件" description="下一步：试试全部任务状态，或换一个搜索词。" />
+    <EmptyState
+      v-else-if="!filteredPlugins.length"
+      title="没有匹配的插件"
+      description="下一步：试试全部任务状态，或换一个搜索词。"
+      data-test="plugins-filter-empty"
+    >
+      <template #action>
+        <BaseButton variant="secondary" size="sm" data-test="plugins-clear-filters" @click="clearFilters">
+          清除筛选
+        </BaseButton>
+      </template>
+    </EmptyState>
 
-    <section v-else-if="view === 'card'" class="plugin-grid" aria-label="已安装插件">
-      <RouterLink
-        v-for="detail in filteredPlugins"
-        :key="detail.plugin.plugin_id"
-        :to="`/plugins/${encodeURIComponent(detail.plugin.plugin_id)}`"
-        class="plugin-card-link"
-      >
-        <BaseListCard :status="taskStatusTone(pluginTaskStatus(detail))" :clickable="false">
+    <template v-else>
+      <section v-if="view === 'card'" class="plugin-grid" aria-label="已安装插件">
+        <BaseListCard
+          v-for="detail in pagedPlugins"
+          :key="detail.plugin.plugin_id"
+          class="plugin-card"
+          data-test="plugin-card"
+          :status="taskStatusTone(pluginTaskStatus(detail))"
+          :clickable="true"
+          @click="openDetail(detail)"
+        >
           <template #header-left>
-            <strong class="plugin-card__name">{{ pluginName(detail) }}</strong>
+            <RouterLink
+              :to="`/plugins/${encodeURIComponent(detail.plugin.plugin_id)}`"
+              class="plugin-card__name"
+              data-test="plugin-card-title-link"
+              @click.stop
+            >
+              {{ pluginName(detail) }}
+            </RouterLink>
             <BaseBadge
               :tone="taskStatusTone(pluginTaskStatus(detail))"
               :data-test="`plugin-task-status-${pluginTaskStatus(detail)}`"
@@ -349,111 +404,107 @@ function openDetail(detail) {
             >打开管理页</button>
           </template>
         </BaseListCard>
-      </RouterLink>
-    </section>
+      </section>
 
-    <div v-else class="plugin-catalog-table-wrap" data-test="installed-plugins-table">
-      <table class="plugin-catalog-table" aria-label="已安装插件">
-        <thead>
-          <tr>
-            <th>插件</th>
-            <th class="plugin-catalog-table__col-status">状态</th>
-            <th class="plugin-catalog-table__col-version">版本</th>
-            <th class="plugin-catalog-table__col-source">来源</th>
-            <th class="plugin-catalog-table__col-actions">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="detail in filteredPlugins"
-            :key="detail.plugin.plugin_id"
-            tabindex="0"
-            @click="openDetail(detail)"
-            @keydown.enter.prevent="openDetail(detail)"
-            @keydown.space.prevent="openDetail(detail)"
-          >
-            <td>
-              <div class="plugin-catalog-table__name">
-                <strong>{{ pluginName(detail) }}</strong>
-                <small>{{ firstPublishedEntry(detail) ? publishedEntryLabel(firstPublishedEntry(detail)) : nextStepLabel(detail) }}</small>
-              </div>
-            </td>
-            <td data-label="状态">
-              <BaseBadge
-                :tone="taskStatusTone(pluginTaskStatus(detail))"
-                :data-test="`plugin-task-status-${pluginTaskStatus(detail)}`"
-                dot
-              >
-                {{ taskStatusLabel(pluginTaskStatus(detail)) }}
-              </BaseBadge>
-            </td>
-            <td data-label="版本">
-              <span class="plugin-catalog-table__version">{{ detail.package.version }}</span>
-            </td>
-            <td data-label="来源">
-              <BaseBadge :tone="detail.plugin?.active_source_kind === 'official' ? 'success' : 'warning'">
-                {{ sourceLabel(detail) }}
-              </BaseBadge>
-            </td>
-            <td class="plugin-catalog-table__col-actions">
-              <!-- Keydown must stop here: the row's Enter/Space handler would otherwise
-                   swallow the inline action's default activation and navigate to detail. -->
-              <div
-                class="plugin-catalog-table__actions"
-                @click.stop
-                @keydown.enter.stop
-                @keydown.space.stop
-              >
-                <a
-                  v-if="firstPublishedEntry(detail)"
-                  class="plugin-card__domain plugin-card__domain--table"
-                  :href="publishedEntryHref(firstPublishedEntry(detail))"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-test="plugin-open-entry"
-                  :title="publishedEntryHref(firstPublishedEntry(detail))"
+      <div v-else class="plugin-catalog-table-wrap" data-test="installed-plugins-table">
+        <table class="plugin-catalog-table" aria-label="已安装插件">
+          <thead>
+            <tr>
+              <th>插件</th>
+              <th class="plugin-catalog-table__col-status">状态</th>
+              <th class="plugin-catalog-table__col-version">版本</th>
+              <th class="plugin-catalog-table__col-source">来源</th>
+              <th class="plugin-catalog-table__col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="detail in pagedPlugins"
+              :key="detail.plugin.plugin_id"
+              tabindex="0"
+              @click="openDetail(detail)"
+              @keydown.enter.prevent="openDetail(detail)"
+              @keydown.space.prevent="openDetail(detail)"
+            >
+              <td>
+                <div class="plugin-catalog-table__name">
+                  <strong>{{ pluginName(detail) }}</strong>
+                  <small>{{ firstPublishedEntry(detail) ? publishedEntryLabel(firstPublishedEntry(detail)) : nextStepLabel(detail) }}</small>
+                </div>
+              </td>
+              <td data-label="状态">
+                <BaseBadge
+                  :tone="taskStatusTone(pluginTaskStatus(detail))"
+                  :data-test="`plugin-task-status-${pluginTaskStatus(detail)}`"
+                  dot
                 >
-                  <span>{{ publishedEntryLabel(firstPublishedEntry(detail)) }}</span>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-                    <path d="M14 5h5v5" />
-                    <path d="M10 14L19 5" />
-                    <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
-                  </svg>
-                </a>
-                <button
-                  v-else-if="manageHref(detail)"
-                  type="button"
-                  class="btn btn--ghost btn--sm"
-                  data-test="plugin-open-manage"
-                  @click="openManage(detail, $event)"
-                >打开管理页</button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </main>
+                  {{ taskStatusLabel(pluginTaskStatus(detail)) }}
+                </BaseBadge>
+              </td>
+              <td data-label="版本">
+                <span class="plugin-catalog-table__version">{{ detail.package.version }}</span>
+              </td>
+              <td data-label="来源">
+                <BaseBadge :tone="detail.plugin?.active_source_kind === 'official' ? 'success' : 'warning'">
+                  {{ sourceLabel(detail) }}
+                </BaseBadge>
+              </td>
+              <td class="plugin-catalog-table__col-actions">
+                <!-- Keydown must stop here: the row's Enter/Space handler would otherwise
+                     swallow the inline action's default activation and navigate to detail. -->
+                <div
+                  class="plugin-catalog-table__actions"
+                  @click.stop
+                  @keydown.enter.stop
+                  @keydown.space.stop
+                >
+                  <a
+                    v-if="firstPublishedEntry(detail)"
+                    class="plugin-card__domain plugin-card__domain--table"
+                    :href="publishedEntryHref(firstPublishedEntry(detail))"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-test="plugin-open-entry"
+                    :title="publishedEntryHref(firstPublishedEntry(detail))"
+                  >
+                    <span>{{ publishedEntryLabel(firstPublishedEntry(detail)) }}</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                      <path d="M14 5h5v5" />
+                      <path d="M10 14L19 5" />
+                      <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
+                    </svg>
+                  </a>
+                  <button
+                    v-else-if="manageHref(detail)"
+                    type="button"
+                    class="btn btn--ghost btn--sm"
+                    data-test="plugin-open-manage"
+                    @click="openManage(detail, $event)"
+                  >打开管理页</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <ListPagination
+        v-model:page="page"
+        :page-size="PAGE_SIZE"
+        :total="filteredPlugins.length"
+      />
+    </template>
+  </div>
 </template>
 
 <style scoped>
-.plugins-page { max-width: 1180px; margin: 0 auto; }
+.plugins-page { max-width: var(--page-max-width); margin: 0 auto; }
 
 .plugins-empty-actions {
   display: flex;
   justify-content: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.plugins-page__loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 4rem 2rem;
-  color: var(--color-text-muted);
 }
 
 .plugins-page__warning {
@@ -473,29 +524,14 @@ function openDetail(detail) {
   align-items: stretch;
 }
 
-.plugin-card-link {
-  display: flex;
-  min-width: 0;
-  color: inherit;
-  text-decoration: none;
-  border-radius: var(--radius-2xl);
-}
-
-.plugin-card-link :deep(.base-list-card) {
-  flex: 1;
+.plugin-card {
   min-width: 0;
 }
 
-.plugin-card-link:hover :deep(.base-list-card) {
+.plugin-card:hover {
   border-color: var(--color-primary);
   box-shadow: var(--shadow-lg);
   transform: translateY(-2px);
-}
-
-.plugin-card-link:focus-visible :deep(.base-list-card) {
-  outline: none;
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
 }
 
 .plugin-card__name {
@@ -507,7 +543,18 @@ function openDetail(detail) {
   font-size: 0.9375rem;
   font-weight: 700;
   color: var(--color-text-primary);
+  text-decoration: none;
   line-height: 1.2;
+}
+
+.plugin-card__name:hover {
+  color: var(--color-primary);
+}
+
+.plugin-card__name:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
 }
 
 .plugin-card__version {
@@ -553,6 +600,12 @@ function openDetail(detail) {
   color: var(--color-text-inverse);
 }
 
+.plugins-toolbar__trailing {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+
 .plugin-card__meta {
   margin: 0;
   color: var(--color-text-muted);
@@ -562,7 +615,7 @@ function openDetail(detail) {
   white-space: nowrap;
 }
 
-.plugin-card-link :deep(.base-list-card__footer) {
+.plugin-card :deep(.base-list-card__footer) {
   align-items: center;
   gap: 0.5rem;
   margin-top: 0.15rem;

@@ -1,18 +1,25 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseButton from '../../components/base/BaseButton.vue'
 import BaseListCard from '../../components/base/BaseListCard.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
+import ErrorState from '../../components/base/ErrorState.vue'
+import SkeletonList from '../../components/base/SkeletonList.vue'
+import ListPagination from '../../components/common/ListPagination.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
 import { useViewToggle } from '../../composables/useViewToggle'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
 
+const PAGE_SIZE = 20
+
 const { view } = useViewToggle('plugin-marketplace')
 const query = ref('')
 const statusFilter = ref('all')
+const page = ref(1)
 const filters = [
   { value: 'all', label: '全部' },
   { value: 'installed', label: '已安装' },
@@ -74,6 +81,26 @@ const filteredPackages = computed(() => {
   })
 })
 
+const pagedPackages = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return filteredPackages.value.slice(start, start + PAGE_SIZE)
+})
+
+watch([query, statusFilter], () => {
+  page.value = 1
+})
+
+watch(() => filteredPackages.value.length, (total) => {
+  const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  if (page.value > maxPage) page.value = maxPage
+})
+
+function clearFilters() {
+  query.value = ''
+  statusFilter.value = 'all'
+  page.value = 1
+}
+
 function focusSearch() {
   searchInputRef.value?.focus?.()
 }
@@ -103,7 +130,7 @@ function onRepositoriesUpdated() {
 </script>
 
 <template>
-  <main class="plugin-marketplace-page">
+  <div class="plugin-marketplace-page">
     <header class="page-header">
       <div class="page-header__left">
         <RouterLink to="/plugins" class="back-link">← 已安装插件</RouterLink>
@@ -162,25 +189,28 @@ function onRepositoriesUpdated() {
           </svg>
         </button>
       </div>
-      <ViewToggle v-if="packages.length" v-model:view="view" />
       <div class="marketplace-filters" aria-label="安装状态">
         <button v-for="filter in filters" :key="filter.value" type="button" :aria-pressed="statusFilter === filter.value" :data-test="`marketplace-filter-${filter.value}`" @click="statusFilter = filter.value">{{ filter.label }}</button>
       </div>
-      <span class="marketplace-count" role="status">{{ filteredPackages.length }} 个插件</span>
+      <div class="marketplace-toolbar__trailing">
+        <span class="marketplace-count" role="status">{{ filteredPackages.length }} 个插件</span>
+        <ViewToggle v-if="packages.length" v-model:view="view" />
+      </div>
     </section>
 
-    <div v-if="loading" class="plugin-marketplace-page__loading">
-      <div class="spinner"></div>
-      <p>正在读取已验证市场快照…</p>
-    </div>
+    <SkeletonList
+      v-if="loading"
+      :variant="view === 'card' ? 'cards' : 'rows'"
+      :count="6"
+      label="正在读取已验证市场快照…"
+    />
 
-    <div v-else-if="!packages.length && error" role="alert">
-      <EmptyState title="读取失败" :description="error">
-        <template #action>
-          <button class="btn btn--secondary" type="button" @click="load">重试</button>
-        </template>
-      </EmptyState>
-    </div>
+    <ErrorState
+      v-else-if="!packages.length && error"
+      title="读取失败"
+      :message="error"
+      @retry="load"
+    />
 
     <EmptyState v-else-if="!packages.length" title="暂无插件" description="当前市场没有可安装的插件。下一步：到仓库检查来源是否刷新成功。">
       <template #icon>
@@ -195,102 +225,132 @@ function onRepositoriesUpdated() {
 
     <template v-else>
       <p v-if="error" class="marketplace-load-error" role="alert">{{ error }} <button class="btn btn--secondary btn--sm" type="button" @click="load({ silent: true })">重试</button></p>
-      <div v-if="!filteredPackages.length" class="plugin-marketplace-empty">
-        <p>没有匹配的插件</p>
-        <button class="btn btn--secondary" type="button" @click="query = ''; statusFilter = 'all'">清除筛选</button>
-      </div>
+      <EmptyState
+        v-if="!filteredPackages.length"
+        title="没有匹配的插件"
+        description="试试切换安装状态或调整搜索关键词。"
+        data-test="marketplace-filter-empty"
+      >
+        <template #action>
+          <BaseButton variant="secondary" size="sm" data-test="marketplace-clear-filters" @click="clearFilters">
+            清除筛选
+          </BaseButton>
+        </template>
+      </EmptyState>
 
-      <section v-else-if="view === 'card'" class="plugin-marketplace-catalog" aria-label="可安装插件">
-        <BaseListCard
-          v-for="item in filteredPackages"
-          :key="packageKey(item)"
-          class="marketplace-card"
-          :class="{ 'marketplace-card--active': isSelected(item) }"
-          clickable
-          :data-test="`marketplace-package-${item.plugin.id}`"
-          @click="openMarketplaceInspect(item)"
-        >
-          <template #header-left>
-            <span class="marketplace-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="5" /><path d="M9 8v8M15 8v8M8 12h8" /></svg></span>
-            <span class="marketplace-card__heading"><span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span><span class="marketplace-card__version">v{{ item.plugin.version }}</span></span>
-          </template>
-          <template #header-right>
-            <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
-          </template>
-          <p v-if="pluginBlurb(item)" class="marketplace-card__blurb">{{ pluginBlurb(item) }}</p>
-          <template #footer>
-            <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
-              {{ sourceKindLabel(item.source.kind) }}
-            </BaseBadge>
-            <div class="marketplace-card__actions">
-            <button type="button" class="btn btn--ghost btn--sm" :aria-label="`查看 ${pluginTitle(item)} 的详情`" @click.stop="openMarketplaceInspect(item)">详情</button>
-            <button
-              type="button"
-              :class="tableActionClass(item)"
-              :data-test="`marketplace-card-action-${item.plugin.id}`"
-              :disabled="actionBusy || detailLoading"
-              @click.stop.prevent="startCardAction(item)"
-            >
-              {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
-            </button>
-            </div>
-          </template>
-        </BaseListCard>
-      </section>
+      <template v-else>
+        <section v-if="view === 'card'" class="plugin-marketplace-catalog" aria-label="可安装插件">
+          <BaseListCard
+            v-for="item in pagedPackages"
+            :key="packageKey(item)"
+            class="marketplace-card"
+            :class="{ 'marketplace-card--active': isSelected(item) }"
+            clickable
+            :data-test="`marketplace-package-${item.plugin.id}`"
+            @click="openMarketplaceInspect(item)"
+          >
+            <template #header-left>
+              <span class="marketplace-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="5" /><path d="M9 8v8M15 8v8M8 12h8" /></svg></span>
+              <span class="marketplace-card__heading"><span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span><span class="marketplace-card__version">v{{ item.plugin.version }}</span></span>
+            </template>
+            <template #header-right>
+              <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
+            </template>
+            <p v-if="pluginBlurb(item)" class="marketplace-card__blurb">{{ pluginBlurb(item) }}</p>
+            <template #footer>
+              <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
+                {{ sourceKindLabel(item.source.kind) }}
+              </BaseBadge>
+              <div class="marketplace-card__actions">
+              <button type="button" class="btn btn--ghost btn--sm" :aria-label="`查看 ${pluginTitle(item)} 的详情`" @click.stop="openMarketplaceInspect(item)">详情</button>
+              <button
+                type="button"
+                :class="tableActionClass(item)"
+                :data-test="`marketplace-card-action-${item.plugin.id}`"
+                :disabled="actionBusy || detailLoading"
+                @click.stop.prevent="startCardAction(item)"
+              >
+                {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
+              </button>
+              </div>
+            </template>
+          </BaseListCard>
+        </section>
 
-      <div v-else class="plugin-catalog-table-wrap" data-test="marketplace-table">
-        <table class="plugin-catalog-table" aria-label="可安装插件">
-          <thead>
-            <tr>
-              <th>插件</th>
-              <th class="plugin-catalog-table__col-status">状态</th>
-              <th class="plugin-catalog-table__col-version">版本</th>
-              <th class="plugin-catalog-table__col-source">来源</th>
-              <th class="plugin-catalog-table__col-actions">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="item in filteredPackages"
-              :key="packageKey(item)"
-              :class="{ 'plugin-catalog-table__row--active': isSelected(item) }"
-              :data-test="`marketplace-package-${item.plugin.id}`"
-              @click="openMarketplaceInspect(item)"
-            >
-              <td>
-                <div class="plugin-catalog-table__name">
-                  <button class="marketplace-name-button" type="button" @click.stop="openMarketplaceInspect(item)">{{ pluginTitle(item) }}</button>
-                  <small v-if="pluginBlurb(item)">{{ pluginBlurb(item) }}</small>
-                </div>
-              </td>
-              <td data-label="状态">
-                <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
-              </td>
-              <td data-label="版本">
-                <span class="plugin-catalog-table__version">{{ item.plugin.version }}</span>
-              </td>
-              <td data-label="来源">
-                <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
-                  {{ sourceKindLabel(item.source.kind) }}
-                </BaseBadge>
-              </td>
-              <td class="plugin-catalog-table__col-actions">
-                <div class="plugin-catalog-table__actions" @click.stop>
-                  <button
-                    type="button"
-                    :class="tableActionClass(item)"
-                    :data-test="`marketplace-card-action-${item.plugin.id}`"
-                    :disabled="actionBusy || detailLoading"
-                    @click.stop="startCardAction(item)"
+        <div v-else class="plugin-catalog-table-wrap" data-test="marketplace-table">
+          <table class="plugin-catalog-table" aria-label="可安装插件">
+            <thead>
+              <tr>
+                <th>插件</th>
+                <th class="plugin-catalog-table__col-status">状态</th>
+                <th class="plugin-catalog-table__col-version">版本</th>
+                <th class="plugin-catalog-table__col-source">来源</th>
+                <th class="plugin-catalog-table__col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in pagedPackages"
+                :key="packageKey(item)"
+                tabindex="0"
+                :class="{ 'plugin-catalog-table__row--active': isSelected(item) }"
+                :data-test="`marketplace-package-${item.plugin.id}`"
+                @click="openMarketplaceInspect(item)"
+                @keydown.enter.prevent="openMarketplaceInspect(item)"
+                @keydown.space.prevent="openMarketplaceInspect(item)"
+              >
+                <td>
+                  <div class="plugin-catalog-table__name">
+                    <button
+                      class="marketplace-name-button"
+                      type="button"
+                      @click.stop="openMarketplaceInspect(item)"
+                      @keydown.enter.stop
+                      @keydown.space.stop
+                    >{{ pluginTitle(item) }}</button>
+                    <small v-if="pluginBlurb(item)">{{ pluginBlurb(item) }}</small>
+                  </div>
+                </td>
+                <td data-label="状态">
+                  <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
+                </td>
+                <td data-label="版本">
+                  <span class="plugin-catalog-table__version">{{ item.plugin.version }}</span>
+                </td>
+                <td data-label="来源">
+                  <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
+                    {{ sourceKindLabel(item.source.kind) }}
+                  </BaseBadge>
+                </td>
+                <td class="plugin-catalog-table__col-actions">
+                  <div
+                    class="plugin-catalog-table__actions"
+                    @click.stop
+                    @keydown.enter.stop
+                    @keydown.space.stop
                   >
-                    {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                    <button
+                      type="button"
+                      :class="tableActionClass(item)"
+                      :data-test="`marketplace-card-action-${item.plugin.id}`"
+                      :disabled="actionBusy || detailLoading"
+                      @click.stop="startCardAction(item)"
+                    >
+                      {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <ListPagination
+          v-model:page="page"
+          :page-size="PAGE_SIZE"
+          :total="filteredPackages.length"
+        />
+      </template>
     </template>
 
     <PluginMarketplaceInspectModal
@@ -321,23 +381,13 @@ function onRepositoriesUpdated() {
     />
 
     <PluginMarketplaceConfirmModal :catalog="catalog" />
-  </main>
+  </div>
 </template>
 
 <style scoped>
 .plugin-marketplace-page {
-  max-width: 1180px;
+  max-width: var(--page-max-width);
   margin: 0 auto;
-}
-
-.plugin-marketplace-page__loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: 4rem 2rem;
-  color: var(--color-text-muted);
 }
 
 .page-header__right {
@@ -523,8 +573,14 @@ function onRepositoriesUpdated() {
   box-shadow: var(--shadow-xs);
 }
 
-.marketplace-count {
+.marketplace-toolbar__trailing {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.marketplace-count {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import { schemaToUIComponents } from '../../api/pluginSecurity.js'
+import { getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -186,10 +187,11 @@ describe('PluginDeclarativeUI', () => {
 
   it('hides condition-false fields and prunes them from submit', async () => {
     const wrapper = mount(PluginDeclarativeUI, { props: { document: richDocument, config: { mode: 'basic', extra: 'stale', port: 80 }, canConfigure: true } })
+    expect(wrapper.find('select').exists()).toBe(false)
     expect(wrapper.find('input[type="text"]').exists()).toBe(false)
-    await wrapper.get('select').setValue('advanced')
+    await selectOption(wrapper, '[data-test="declarative-select"]', 'advanced')
     expect(wrapper.find('input[type="text"]').exists()).toBe(true)
-    await wrapper.get('select').setValue('basic')
+    await selectOption(wrapper, '[data-test="declarative-select"]', 'basic')
     await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
     expect(wrapper.emitted('submit')[0][0].config).toEqual({ mode: 'basic', port: 80 })
   })
@@ -265,7 +267,7 @@ describe('PluginDeclarativeUI', () => {
     const wrapper = mount(PluginDeclarativeUI, { props: { document: defaultsDocument, config: {}, canConfigure: true } })
     expect(wrapper.get('input[type="checkbox"]').element.checked).toBe(false)
     expect(wrapper.get('input[type="text"]').element.value).toBe('default-name')
-    expect(wrapper.get('select').element.value).toBe('basic')
+    expect(getSelectValue(wrapper, '[data-test="declarative-select"]')).toBe('basic')
     await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
     expect(wrapper.emitted('submit')[0][0].config).toEqual({ enabled: false, name: 'default-name', mode: 'basic' })
   })
@@ -313,9 +315,32 @@ describe('PluginDeclarativeUI', () => {
       actions: [{ type: 'submit', id: 'save', label: 'Save' }]
     }
     const wrapper = mount(PluginDeclarativeUI, { props: { document: numericDocument, config: { level: 1 }, canConfigure: true } })
-    await wrapper.get('select').setValue('2')
+    await selectOption(wrapper, '[data-test="declarative-select"]', '2')
     await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
     expect(wrapper.emitted('submit')[0][0].config).toEqual({ level: 2 })
+  })
+
+  it('round-trips scalar enum array items through BaseSelect', async () => {
+    const scalarSelectDocument = {
+      schema_version: 1,
+      title: 'Scalar select array',
+      components: [
+        {
+          type: 'array',
+          id: 'levels',
+          label: 'Levels',
+          binding: '/levels',
+          item_options: [{ value: 1, label: 'Low' }, { value: 2, label: 'High' }]
+        }
+      ],
+      actions: [{ type: 'submit', id: 'save', label: 'Save' }]
+    }
+    const wrapper = mount(PluginDeclarativeUI, { props: { document: scalarSelectDocument, config: { levels: [1] }, canConfigure: true } })
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(getSelectValue(wrapper, '[data-test="declarative-array-select"]')).toBe('1')
+    await selectOption(wrapper, '[data-test="declarative-array-select"]', '2')
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    expect(wrapper.emitted('submit')[0][0].config).toEqual({ levels: [2] })
   })
 
   const extendedDocument = {

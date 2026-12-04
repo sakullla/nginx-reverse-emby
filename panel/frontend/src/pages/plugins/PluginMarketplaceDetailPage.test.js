@@ -312,4 +312,16 @@ describe('PluginMarketplaceDetailPage', () => {
     expect(mocks.upgradePlugin).not.toHaveBeenCalled()
   })
 
+  it('omits nested main landmark, uses SkeletonList while loading, and renders ErrorState on failure', async () => {
+    mocks.fetchRepositorySources.mockRejectedValueOnce(new Error('catalog load failed'))
+    const wrapper = mountPage()
+    expect(wrapper.find('main').exists()).toBe(false)
+    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('.spinner').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('.error-state-container').exists()).toBe(true)
+    expect(wrapper.text()).toContain('读取失败')
+    expect(wrapper.text()).toContain('catalog load failed')
+  })
+
 })

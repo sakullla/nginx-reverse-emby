@@ -29,8 +29,8 @@ vi.mock('../../stores/messages', () => ({
 }))
 
 const BaseModalStub = {
-  props: ['modelValue'],
-  template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>'
+  props: ['modelValue', 'preventClose', 'beforeClose', 'dataTest', 'showFooter'],
+  template: '<div v-if="modelValue" :data-test="dataTest || undefined" :data-prevent-close="String(Boolean(preventClose))"><slot /><div class="modal-footer-stub"><slot name="footer" /></div></div>'
 }
 
 const PluginDeclarativeUIStub = {
@@ -166,5 +166,105 @@ describe('PluginInstanceConfigModal target authority', () => {
 
     expect(mocks.configurePlugin).not.toHaveBeenCalled()
     expect(mocks.error).toHaveBeenCalledWith('本地管理面部署目标不可用，请刷新详情后重试。')
+    expect(wrapper.get('[data-test="plugin-target-authority-error"]').text()).toContain('本地管理面部署目标不可用')
+  })
+
+  it('pins a single primary CTA in footer and avoids competing primary buttons on HTTP instances', async () => {
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        hasHTTPBackend: true,
+        canPublish: true,
+        packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
+        publishedEntries: [{ rule_id: 1, instance_id: 'official.plugin-default', agent_id: 'edge-a', frontend_url: 'https://owned.test', enabled: true }]
+      }
+    )
+
+    // Only one primary button in the entire modal, pinned in the footer.
+    expect(wrapper.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    expect(wrapper.find('.modal-footer-stub [data-test="plugin-config-submit"]').exists()).toBe(true)
+
+    // Clearing the domain shows visible disabled explanation and inline FieldError on blur.
+    const hostInput = wrapper.get('[data-test="plugin-publish-domain"]')
+    await hostInput.setValue('')
+    await hostInput.trigger('blur')
+    expect(wrapper.get('[data-test="plugin-publish-host-error"]').text()).toContain('请填写一条有效的入口地址')
+    expect(wrapper.get('[data-test="plugin-publish-disabled-reason"]').text()).toContain('请填写一条入口地址')
+  })
+
+  it('supports search, status filters, status dots, and select-all in the Agent execution target picker', async () => {
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }],
+        agents: [
+          { id: 'edge-a', name: 'Edge Alpha', status: 'online' },
+          { id: 'edge-b', name: 'Edge Beta', status: 'offline' },
+          { id: 'edge-c', name: 'Edge Gamma', status: 'online' }
+        ],
+        instance: { id: 'official.plugin-default', resource_group_id: 'default', targets: ['edge-a'], policy_chains: [], bindings: [] }
+      }
+    )
+
+    await wrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(3)
+    expect(wrapper.findAll('.plugin-execution-targets__dot--online')).toHaveLength(2)
+    expect(wrapper.findAll('.plugin-execution-targets__dot--offline')).toHaveLength(1)
+
+    // Filter by offline status.
+    await wrapper.get('[data-test="plugin-config-agent-filter-offline"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(1)
+
+    // Filter back to all and search by name.
+    await wrapper.get('[data-test="plugin-config-agent-filter-all"]').trigger('click')
+    await wrapper.get('[data-test="plugin-config-agent-search"]').setValue('gamma')
+    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(1)
+
+    // Select all visible adds Edge Gamma without dropping Edge Alpha.
+    await wrapper.get('[data-test="plugin-config-agent-select-all"]').trigger('click')
+    await wrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
+      targets: ['edge-a', 'edge-c']
+    }))
+  })
+
+  it('guards dirty cancel with ConfirmDialog and sets preventClose while saving', async () => {
+    let resolveSave
+    mocks.configurePlugin.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      { faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }] }
+    )
+
+    // Clean cancel closes immediately.
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+
+    // Reopen, switch to agent face, edit target, cancel -> ConfirmDialog opens.
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ modelValue: true })
+    await wrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
+    await wrapper.findAll('[data-test="plugin-config-agent-target"]')[1].setValue(true)
+
+    const emittedCount = wrapper.emitted('update:modelValue')?.length || 0
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
+    expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedCount)
+
+    // Continue editing closes confirm and keeps modal open.
+    await wrapper.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+
+    // Saving sets preventClose=true while busy.
+    await wrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
+    expect(wrapper.get('[data-test="plugin-instance-config-modal"]').attributes('data-prevent-close')).toBe('true')
+    resolveSave({ id: 'official.plugin-default' })
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-instance-config-modal"]').attributes('data-prevent-close')).toBe('false')
   })
 })

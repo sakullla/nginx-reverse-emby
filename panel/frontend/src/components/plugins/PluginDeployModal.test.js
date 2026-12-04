@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginDeployModal from './PluginDeployModal.vue'
+import { selectOption } from '../../test/selectHelpers.js'
 
 const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
@@ -26,8 +27,8 @@ vi.mock('../../stores/messages', () => ({
 }))
 
 const BaseModalStub = {
-  props: ['modelValue'],
-  template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>'
+  props: ['modelValue', 'preventClose', 'beforeClose', 'dataTest', 'showFooter'],
+  template: '<div v-if="modelValue" :data-test="dataTest || undefined" :data-prevent-close="String(Boolean(preventClose))"><slot /><div class="modal-footer-stub"><slot name="footer" /></div></div>'
 }
 
 function mountModal(overrides = {}) {
@@ -57,10 +58,14 @@ async function openModal(wrapper) {
 }
 
 function submitButton(wrapper) {
-  return wrapper.get('.plugin-deployment__empty-config .btn-primary')
+  return wrapper.get('[data-test="plugin-deploy-submit"]')
 }
 
 describe('PluginDeployModal target authority', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.configurePlugin.mockResolvedValue({ id: 'official.plugin-default' })
@@ -217,5 +222,87 @@ describe('PluginDeployModal target authority', () => {
     expect(choices).toHaveLength(2)
     expect(choices[0].element.checked).toBe(true)
     expect(choices[1].element.checked).toBe(true)
+  })
+
+  it('uses BaseSelect for resource groups, pins a single primary CTA in footer, and explains disabled state', async () => {
+    const wrapper = mountModal({
+      declaresHTTPBackend: true,
+      resourceGroups: [
+        { id: 'default', name: '默认组' },
+        { id: 'team-a', name: '业务组 A' }
+      ]
+    })
+    await openModal(wrapper)
+
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    expect(wrapper.get('.modal-footer-stub [data-test="plugin-deploy-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="plugin-deploy-disabled-reason"]').text()).toContain('请选择一个节点')
+
+    await selectOption(wrapper, '[data-test="deployment-resource-group"]', 'team-a')
+    await wrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
+    expect(wrapper.get('[data-test="plugin-deploy-disabled-reason"]').text()).toContain('请填写一条入口地址')
+
+    const domainInput = wrapper.get('[data-test="deployment-domain"]')
+    await domainInput.trigger('blur')
+    expect(wrapper.get('[data-test="deployment-host-error"]').text()).toContain('请填写一条有效的入口地址')
+
+    await domainInput.setValue('media.example.com')
+    expect(wrapper.find('[data-test="deployment-host-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="plugin-deploy-disabled-reason"]').exists()).toBe(false)
+    expect(submitButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows inline FieldError on submit failure and enables preventClose while busy', async () => {
+    let rejectDeploy
+    mocks.configurePlugin.mockImplementationOnce(() => new Promise((_, reject) => { rejectDeploy = reject }))
+    const wrapper = mountModal({
+      targetEligibility: { canonical_local_target_id: 'local', agent_targets_allowed: false }
+    })
+    await openModal(wrapper)
+
+    await submitButton(wrapper).trigger('click')
+    expect(wrapper.get('[data-test="plugin-deploy-modal"]').attributes('data-prevent-close')).toBe('true')
+
+    rejectDeploy(new Error('backend validation rejected'))
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-deploy-modal"]').attributes('data-prevent-close')).toBe('false')
+    expect(wrapper.get('[data-test="plugin-deploy-submit-error"]').text()).toContain('backend validation rejected')
+  })
+
+  it('guards dirty modal cancellation with ConfirmDialog while closing clean modal immediately', async () => {
+    const wrapper = mountModal({
+      declaresHTTPBackend: true
+    })
+    await openModal(wrapper)
+
+    // Clean cancel closes immediately without ConfirmDialog.
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+
+    // Reopen, edit domain, and cancel -> opens ConfirmDialog.
+    await wrapper.setProps({ modelValue: false })
+    await openModal(wrapper)
+    await wrapper.get('[data-test="deployment-domain"]').setValue('dirty.example.com')
+    const emittedBefore = wrapper.emitted('update:modelValue')?.length || 0
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
+    expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
+
+    // Continue editing keeps modal open.
+    await wrapper.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
+
+    // Cancel again and confirm discard closes modal.
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="confirm-dialog-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
   })
 })

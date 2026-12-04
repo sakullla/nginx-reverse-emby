@@ -1,6 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginDetailPage from './PluginDetailPage.vue'
+import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
+
+afterEach(() => {
+  document.body.innerHTML = ''
+})
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -62,8 +67,8 @@ async function openConfigModal(wrapper) {
   return wrapper.get('[data-test="plugin-instance-config-modal"]')
 }
 
-const OPS_ACTION_LABELS = ['启用', '停用', '回滚', '卸载', '导出脱敏诊断']
-const OPS_SECTION_PATTERNS = [/Agent 执行面状态|逐 Agent 状态/, /运行日志/, /生命周期操作与审计|操作时间线|审计/]
+const MAINTENANCE_ACTION_LABELS = ['回滚', '卸载', '导出脱敏诊断']
+const MORE_ONLY_SECTION_PATTERNS = [/运行日志/, /生命周期操作与审计|操作时间线|审计/]
 
 function isOverlay(element) {
   return Boolean(element.closest('[data-test="plugin-deploy-modal"], [data-test="plugin-instance-config-modal"], .base-modal-stub, .delete-dialog-stub'))
@@ -503,8 +508,8 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
     expect(wrapper.find('[data-test="plugin-deploy-modal"]').exists()).toBe(false)
-    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => OPS_ACTION_LABELS.includes(text))).toEqual(['卸载'])
-    for (const pattern of OPS_SECTION_PATTERNS) {
+    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual(['卸载'])
+    for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
       expect(mainPathText(wrapper)).not.toMatch(pattern)
     }
 
@@ -513,8 +518,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     const modal = wrapper.get('[data-test="plugin-deploy-modal"]')
     expect(modal.exists()).toBe(true)
     expect(findControl(modal, ['plugin-guide-resource-group', 'deployment-resource-group'])).toBeTruthy()
-    expect(modal.text()).toContain('默认组')
-    expect(modal.text()).toContain('组 A')
+    expect((await getSelectOptions(modal, '[data-test="deployment-resource-group"]')).map((option) => option.label)).toEqual(['默认组', '组 A'])
     expect(modal.text()).toContain('Edge A')
     expect(modal.text()).toContain('Edge B')
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
@@ -771,26 +775,29 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没发布域名')
     expect(buttonByText(wrapper, '发布到域名')).toBeTruthy()
     expect(mainPathConfigFields(wrapper)).toHaveLength(0)
-    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => OPS_ACTION_LABELS.includes(text))).toEqual([])
-    for (const pattern of OPS_SECTION_PATTERNS) {
+    expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])
+    expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('Agent 执行面状态')
+    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('Edge A')
+    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('configure')
+    for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
       expect(mainPathText(wrapper)).not.toMatch(pattern)
     }
 
     const more = await openMore(wrapper)
     expect(more.get('summary').text()).toContain('更多')
-    for (const label of OPS_ACTION_LABELS) {
+    for (const label of MAINTENANCE_ACTION_LABELS) {
       expect(moreButton(wrapper, label)).toBeTruthy()
     }
-    expect(more.text()).toContain('Agent 执行面状态')
     expect(more.text()).toMatch(/运行日志/)
     expect(more.text()).toMatch(/生命周期操作与审计|操作时间线|审计/)
-    expect(more.text()).toContain('Edge A')
     expect(more.text()).toContain('ready')
-    expect(more.text()).toContain('configure')
+    expect(more.text()).toContain('配置更新')
     expect(more.find('.plugin-technical').exists()).toBe(false)
     expect(more.text()).not.toContain('插件包与风险')
 
-    await moreButton(wrapper, '停用').trigger('click')
+    await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(true)
     await wrapper.find('.delete-dialog-cancel').trigger('click')
     await flushPromises()
@@ -839,17 +846,16 @@ describe('PluginDetailPage task-center production API projection', () => {
     const guide = await openTaskGuide(wrapper, '开始部署')
     const groupSelect = findControl(guide, ['plugin-guide-resource-group', 'deployment-resource-group'])
     expect(groupSelect).toBeTruthy()
-    expect(groupSelect.element.tagName).toBe('SELECT')
-    const groupValues = Array.from(groupSelect.element.options || []).map((option) => option.value)
-    expect(groupValues).toEqual(['default', 'group-a'])
-    expect(guide.text()).toContain('默认组')
-    expect(guide.text()).toContain('组 A')
+    expect(guide.find('select').exists()).toBe(false)
+    const groupOptions = await getSelectOptions(guide, '[data-test="deployment-resource-group"]')
+    expect(groupOptions.map((option) => option.value)).toEqual(['default', 'group-a'])
+    expect(groupOptions.map((option) => option.label)).toEqual(['默认组', '组 A'])
     expect(guide.text()).toContain('Edge A')
     expect(guide.text()).toContain('Edge B')
     expect(guide.text()).not.toContain('edge-hidden')
     await chooseTarget(guide, 'edge-a')
-    await groupSelect.setValue('group-a')
-    expect(groupSelect.element.value).toBe('group-a')
+    await selectOption(guide, '[data-test="deployment-resource-group"]', 'group-a')
+    expect(getSelectValue(guide, '[data-test="deployment-resource-group"]')).toBe('group-a')
   })
 
   it('keeps a control-plane-only plugin on the local management face without a deployment action', async () => {
@@ -928,16 +934,18 @@ describe('PluginDetailPage task-center production API projection', () => {
     await flushPromises()
     const ruleField = modal.findAll('.declarative-field').find((field) => field.text().includes('规则'))
     expect(ruleField).toBeTruthy()
-    expect(ruleField.find('select').exists()).toBe(true)
+    expect(ruleField.find('[data-test="declarative-select"]').exists()).toBe(true)
+    expect(ruleField.find('select').exists()).toBe(false)
     expect(ruleField.find('input[type="text"]').exists()).toBe(false)
-    const optionValues = Array.from(ruleField.get('select').element.options || []).map((option) => option.value)
-    const optionText = Array.from(ruleField.get('select').element.options || []).map((option) => `${option.value} ${option.text}`).join(' ')
+    const options = await getSelectOptions(ruleField, '[data-test="declarative-select"]')
+    const optionValues = options.map((option) => option.value)
+    const optionText = options.map((option) => `${option.value} ${option.label}`).join(' ')
     expect(optionValues).toEqual(['https://media.example.com', 'https://tv.example.com'])
     expect(optionText).toMatch(/media/)
     expect(optionText).toMatch(/tv/)
     expect(optionText).not.toContain('hidden-internal')
     expect(optionText).not.toContain('edge-hidden')
-    await ruleField.get('select').setValue('https://media.example.com')
+    await selectOption(ruleField, '[data-test="declarative-select"]', 'https://media.example.com')
     await modal.findAll('button').find((button) => button.text() === '保存配置').trigger('click')
     await flushPromises()
     expect(mocks.post).toHaveBeenCalledWith('/plugins/rpc.plugin/configure', expect.objectContaining({

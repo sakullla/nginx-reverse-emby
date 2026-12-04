@@ -2,8 +2,11 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseButton from '../../components/base/BaseButton.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
+import ErrorState from '../../components/base/ErrorState.vue'
+import SkeletonList from '../../components/base/SkeletonList.vue'
 import PluginPackageSummary from '../../components/plugins/PluginPackageSummary.vue'
 import PluginRiskNotices from '../../components/plugins/PluginRiskNotices.vue'
 import {
@@ -58,22 +61,40 @@ watch(
 </script>
 
 <template>
-  <main class="plugin-marketplace-detail-page">
-    <div v-if="loading" class="plugin-marketplace-detail-page__loading">
-      <div class="spinner"></div>
-      <p>正在读取市场目录…</p>
-    </div>
+  <div class="plugin-marketplace-detail-page">
+    <SkeletonList
+      v-if="loading"
+      variant="rows"
+      :count="4"
+      label="正在读取市场目录…"
+    />
 
-    <div v-else-if="missing" role="alert">
-      <EmptyState :title="error ? '读取失败' : '没有找到这个插件'" :description="error || '市场目录里没有对应条目。下一步：返回市场重新选择，或到仓库检查来源是否刷新成功。'">
-        <template #action>
-          <div class="plugin-marketplace-detail-empty-actions">
-            <button class="btn btn--secondary" type="button" @click="load">重试</button>
-            <RouterLink class="btn btn--secondary" to="/plugins/marketplace">返回插件市场</RouterLink>
-          </div>
-        </template>
-      </EmptyState>
-    </div>
+    <ErrorState
+      v-else-if="missing && error"
+      title="读取失败"
+      :message="error"
+      @retry="load"
+    >
+      <template #action>
+        <div class="plugin-marketplace-detail-empty-actions">
+          <BaseButton variant="secondary" size="sm" @click="load">重试</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">返回插件市场</RouterLink>
+        </div>
+      </template>
+    </ErrorState>
+
+    <EmptyState
+      v-else-if="missing"
+      title="没有找到这个插件"
+      description="市场目录里没有对应条目。下一步：返回市场重新选择，或到仓库检查来源是否刷新成功。"
+    >
+      <template #action>
+        <div class="plugin-marketplace-detail-empty-actions">
+          <BaseButton variant="secondary" size="sm" @click="load">重试</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">返回插件市场</RouterLink>
+        </div>
+      </template>
+    </EmptyState>
 
     <template v-else-if="selected && detail">
       <header class="page-header">
@@ -133,23 +154,13 @@ watch(
     </template>
 
     <PluginMarketplaceConfirmModal :catalog="catalog" />
-  </main>
+  </div>
 </template>
 
 <style scoped>
 .plugin-marketplace-detail-page {
-  max-width: 1180px;
+  max-width: var(--page-max-width);
   margin: 0 auto;
-}
-
-.plugin-marketplace-detail-page__loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: 4rem 2rem;
-  color: var(--color-text-muted);
 }
 
 .plugin-marketplace-detail-empty-actions {

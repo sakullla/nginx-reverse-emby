@@ -1,10 +1,15 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import * as hostApi from '../../api'
 import { configurePlugin, enablePlugin, publishPlugin, waitForPluginOperation } from '../../api/plugins'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { pickDefaultResourceGroupID, resourceGroupDisplayName } from '../../context/useAccessControl'
+import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
+import BaseSelect from '../base/BaseSelect.vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
+import FieldError from '../base/FieldError.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import { getAgentStatus, getAgentStatusLabel } from '../../utils/agentHelpers'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
@@ -41,12 +46,30 @@ const agentQuery = ref('')
 const agentStatusFilter = ref('')
 const activeFace = ref('')
 const deployment = reactive({ resourceGroupID: '', targets: [], host: '', https: true })
+const hostTouched = ref(false)
+const targetsTouched = ref(false)
+const submitAttempted = ref(false)
+const submitError = ref('')
+const declarativeDirty = ref(false)
+const declarativeWrapRef = ref(null)
+const resourceGroupSelectId = `deployment-resource-group-${useId()}`
+const hostInputId = `deployment-host-${useId()}`
+const hostErrorId = `deployment-host-error-${useId()}`
 const agentStatusOptions = [
   { value: '', label: '全部' },
   { value: 'online', label: '在线' },
   { value: 'offline', label: '离线' },
   { value: 'failed', label: '失败' }
 ]
+const resourceGroupOptions = computed(() => {
+  if (!props.resourceGroups.length) {
+    return [{ value: '', label: '暂无可见资源组', disabled: true }]
+  }
+  return props.resourceGroups.map((group) => ({
+    value: group.id,
+    label: resourceGroupDisplayName(group)
+  }))
+})
 
 const hasHTTPBackend = computed(() => {
   if (props.declaresHTTPBackend === true) return true
@@ -173,14 +196,93 @@ const submitBlocker = computed(() => {
   return ''
 })
 const submitDisabled = computed(() => busy.value || httpRulesLoading.value || !!submitBlocker.value || !props.canSubmit)
+const disabledReason = computed(() => {
+  if (busy.value) return ''
+  if (!props.canSubmit) return '当前身份只能查看下一步，不能提交。'
+  if (httpRulesLoading.value) return '正在加载可见 HTTP 规则…'
+  return submitBlocker.value
+})
+const resourceGroupError = computed(() => {
+  if (!props.resourceGroups.length) return '当前身份没有可见的资源组，无法部署。'
+  if (submitAttempted.value && !props.resourceGroups.some((group) => group.id === String(deployment.resourceGroupID || '').trim())) {
+    return '请选择一个可见的资源组。'
+  }
+  return ''
+})
+const targetsError = computed(() => {
+  if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
+  if (!showingAgentExecutionFace.value || usesCanonicalLocalTarget.value) return ''
+  if (!sortedAgents.value.length) return '当前没有可选择的节点。'
+  if ((targetsTouched.value || submitAttempted.value) && !selectedTargets.value.length) {
+    return singleAgent.value ? '请选择一个节点。' : '请选择至少一个节点。'
+  }
+  return ''
+})
+const hostError = computed(() => {
+  if (!hasHTTPBackend.value) return ''
+  if ((hostTouched.value || submitAttempted.value) && !buildFrontendURL(deployment.host, deployment.https)) {
+    return '请填写一条有效的入口地址。'
+  }
+  return ''
+})
 const submitDocument = computed(() => bindHttpRuleOptions({
   ...(props.document || {}),
   title: props.document?.title || '插件配置',
   actions: [{ type: 'submit', id: 'deploy', label: submitLabel.value }]
 }, visibleHttpRuleOptions.value))
 
+const { isDirty: formDirty, markClean } = useDirtySnapshot(() => ({
+  resourceGroupID: deployment.resourceGroupID,
+  targets: [...(deployment.targets || [])].map((id) => String(id || '').trim()).filter(Boolean).sort(),
+  host: deployment.host,
+  https: deployment.https,
+  activeFace: activeFace.value
+}))
+const isDirty = computed(() => formDirty.value || declarativeDirty.value)
+const {
+  confirmOpen,
+  confirmTitle,
+  confirmMessage,
+  confirmText,
+  cancelText,
+  requestLeave,
+  confirmLeave,
+  cancelLeave,
+  guardBeforeClose,
+  reset: resetUnsavedGuard
+} = useUnsavedGuard({ isDirty })
+
+let declarativeObserver = null
+function stopDeclarativeObserver() {
+  if (declarativeObserver) {
+    declarativeObserver.disconnect()
+    declarativeObserver = null
+  }
+}
+function startDeclarativeObserver(el) {
+  stopDeclarativeObserver()
+  if (!el || typeof MutationObserver === 'undefined') return
+  declarativeObserver = new MutationObserver(() => {
+    if (props.modelValue) declarativeDirty.value = true
+  })
+  declarativeObserver.observe(el, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-value']
+  })
+}
+
+watch(declarativeWrapRef, (el) => {
+  if (el) startDeclarativeObserver(el)
+  else stopDeclarativeObserver()
+})
+onBeforeUnmount(stopDeclarativeObserver)
+
 watch(() => props.modelValue, (open) => {
-  if (!open) return
+  if (!open) {
+    resetUnsavedGuard()
+    return
+  }
   resetForm()
   void loadVisibleHttpRules()
 })
@@ -188,7 +290,12 @@ watch(() => props.modelValue, (open) => {
 watch(() => deployment.host, (value) => {
   if (/^https:\/\//i.test(value)) deployment.https = true
   else if (/^http:\/\//i.test(value)) deployment.https = false
+  if (submitError.value) submitError.value = ''
 })
+
+watch(() => [deployment.resourceGroupID, deployment.targets, activeFace.value], () => {
+  if (submitError.value) submitError.value = ''
+}, { deep: true })
 
 function walkUIComponents(components, visit) {
   for (const component of components || []) {
@@ -347,6 +454,50 @@ function resetForm() {
   }
   deployment.host = published.href || published.host || ''
   deployment.https = published.host ? published.https : true
+  hostTouched.value = false
+  targetsTouched.value = false
+  submitAttempted.value = false
+  submitError.value = ''
+  declarativeDirty.value = false
+  resetUnsavedGuard()
+  markClean()
+}
+
+function markDeclarativeDirty(event) {
+  if (!event) {
+    declarativeDirty.value = true
+    return
+  }
+  if (event.type === 'click') {
+    const button = event.target?.closest?.('button')
+    if (!button || button.closest('.declarative-actions') || button.classList.contains('declarative-section__toggle')) {
+      return
+    }
+  }
+  declarativeDirty.value = true
+  if (submitError.value) submitError.value = ''
+}
+
+async function requestCancel() {
+  if (busy.value) return
+  const allowed = await requestLeave()
+  if (allowed) emit('update:modelValue', false)
+}
+
+function handleFooterSubmit() {
+  if (submitDisabled.value) return
+  submitAttempted.value = true
+  submitError.value = ''
+  if (!showConfig.value) {
+    void deploy({ config: props.instance?.config || {}, secret_replacements: {} })
+    return
+  }
+  const hiddenSubmit = declarativeWrapRef.value?.querySelector?.('.declarative-actions .btn--primary')
+  if (hiddenSubmit) {
+    hiddenSubmit.click()
+    return
+  }
+  void deploy({ config: props.instance?.config || {}, secret_replacements: {} })
 }
 
 function defaultInstanceID() {
@@ -376,6 +527,7 @@ function resolveConfig(payload) {
 
 function toggleVisibleAgents() {
   if (!props.canSubmit || usesCanonicalLocalTarget.value || lockedScope.value || busy.value || singleAgent.value) return
+  targetsTouched.value = true
   const ids = visibleAgents.value.map((agent) => agent.id)
   if (allVisibleSelected.value) {
     deployment.targets = deployment.targets.filter((id) => !ids.includes(id))
@@ -388,7 +540,10 @@ function toggleVisibleAgents() {
 
 async function deploy(payload) {
   if (busy.value || httpRulesLoading.value || !props.canSubmit) return
+  submitAttempted.value = true
+  submitError.value = ''
   if (submitBlocker.value) {
+    submitError.value = submitBlocker.value
     messageStore.error(submitBlocker.value)
     return
   }
@@ -397,23 +552,28 @@ async function deploy(payload) {
   const targets = selectedTargets.value
   const frontendURL = hasHTTPBackend.value ? buildFrontendURL(deployment.host, deployment.https) : ''
   if (mode.value !== 'deploy' && !instanceID) {
-    messageStore.error('缺少已部署实例，无法发布入口。')
+    submitError.value = '缺少已部署实例，无法发布入口。'
+    messageStore.error(submitError.value)
     return
   }
   if (!props.resourceGroups.some((group) => group.id === resourceGroupID)) {
-    messageStore.error(props.resourceGroups.length ? '请选择一个可见的资源组。' : '当前身份没有可见的资源组，无法部署。')
+    submitError.value = props.resourceGroups.length ? '请选择一个可见的资源组。' : '当前身份没有可见的资源组，无法部署。'
+    messageStore.error(submitError.value)
     return
   }
   if (showingAgentExecutionFace.value && !targets.length) {
-    messageStore.error(singleAgent.value ? '请选择一个节点。' : '请选择至少一个节点。')
+    submitError.value = singleAgent.value ? '请选择一个节点。' : '请选择至少一个节点。'
+    messageStore.error(submitError.value)
     return
   }
   if (hasHTTPBackend.value && targets.length !== 1) {
-    messageStore.error('有入口地址的插件每次只能发布到一个节点。')
+    submitError.value = '有入口地址的插件每次只能发布到一个节点。'
+    messageStore.error(submitError.value)
     return
   }
   if (hasHTTPBackend.value && !frontendURL) {
-    messageStore.error('请填写一条入口地址。')
+    submitError.value = '请填写一条入口地址。'
+    messageStore.error(submitError.value)
     return
   }
   const request = {
@@ -436,6 +596,9 @@ async function deploy(payload) {
         published = await publishPlugin(props.pluginId, next)
       }
       messageStore.success(mode.value === 'update' ? '入口已更新' : mode.value === 'publish' ? '入口已发布' : '插件已部署并发布')
+      declarativeDirty.value = false
+      markClean()
+      resetUnsavedGuard()
       emit('deployed', published?.instance?.id || published?.id || instanceID)
       emit('update:modelValue', false)
       return
@@ -452,11 +615,16 @@ async function deploy(payload) {
     }
     configured = true
     messageStore.success('插件已部署')
+    declarativeDirty.value = false
+    markClean()
+    resetUnsavedGuard()
     emit('deployed', created?.id || instanceID)
     emit('update:modelValue', false)
   } catch (cause) {
     const message = sanitizePluginText(cause?.message || (hasHTTPBackend.value ? '发布插件入口失败' : '部署插件实例失败'))
-    messageStore.error(configured ? `配置已提交，但启用失败：${message}` : message)
+    const display = configured ? `配置已提交，但启用失败：${message}` : message
+    submitError.value = display
+    messageStore.error(display)
   } finally {
     busy.value = false
   }
@@ -470,6 +638,8 @@ async function deploy(payload) {
     :subtitle="modalSubtitle"
     size="lg"
     :close-on-click-modal="false"
+    :prevent-close="busy"
+    :before-close="guardBeforeClose"
     :show-footer="true"
     data-test="plugin-deploy-modal"
     @update:model-value="emit('update:modelValue', $event)"
@@ -496,17 +666,19 @@ async function deploy(payload) {
         >Agent 执行面</button>
       </div>
       <div class="plugin-deployment__metadata">
-        <label>
-          <span>资源组</span>
-          <select
+        <div class="plugin-deployment__field">
+          <label :for="resourceGroupSelectId">资源组</label>
+          <BaseSelect
+            :id="resourceGroupSelectId"
             v-model="deployment.resourceGroupID"
-            data-test="deployment-resource-group"
+            :options="resourceGroupOptions"
             :disabled="!resourceGroups.length || !canSubmit || lockedScope || busy"
-          >
-            <option v-if="!resourceGroups.length" value="">暂无可见资源组</option>
-            <option v-for="group in resourceGroups" :key="group.id" :value="group.id">{{ resourceGroupDisplayName(group) }}</option>
-          </select>
-        </label>
+            :invalid="Boolean(resourceGroupError)"
+            aria-label="资源组"
+            data-test="deployment-resource-group"
+          />
+          <FieldError v-if="resourceGroupError" data-test="deployment-resource-group-error">{{ resourceGroupError }}</FieldError>
+        </div>
       </div>
       <div v-if="dualFaceRuntime && !showingAgentExecutionFace" class="plugin-deployment__local-target" data-test="plugin-deployment-management-only">
         <span class="plugin-deployment__local-target-dot" aria-hidden="true" />
@@ -601,6 +773,7 @@ async function deploy(payload) {
                 :value="agent.id"
                 data-test="deployment-agent"
                 :disabled="!canSubmit || lockedScope || busy"
+                @change="targetsTouched = true"
               >
               <input
                 v-else
@@ -610,6 +783,7 @@ async function deploy(payload) {
                 :value="agent.id"
                 data-test="deployment-agent"
                 :disabled="!canSubmit || lockedScope || busy"
+                @change="targetsTouched = true"
               >
               <span
                 class="plugin-deployment__agent-dot"
@@ -625,20 +799,25 @@ async function deploy(payload) {
           <p v-else class="plugin-deployment__picker-empty">没有匹配的节点。</p>
         </div>
         <p v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__empty">当前没有可选择的节点。</p>
+        <FieldError v-if="targetsError" data-test="deployment-targets-error">{{ targetsError }}</FieldError>
       </fieldset>
       <fieldset v-if="hasHTTPBackend" class="plugin-deployment__entry">
         <legend>入口地址</legend>
         <div class="plugin-deployment__entry-fields">
-          <label>
+          <label :for="hostInputId">
             <span>域名或完整 URL</span>
             <input
+              :id="hostInputId"
               v-model="deployment.host"
               type="text"
               data-test="deployment-domain"
               autocomplete="off"
               spellcheck="false"
               placeholder="例如 media.example.com 或 https://doh.example.com:9998/token"
+              :aria-invalid="hostError ? 'true' : undefined"
+              :aria-describedby="hostError ? hostErrorId : undefined"
               :disabled="!canSubmit || busy"
+              @blur="hostTouched = true"
             >
           </label>
           <label class="plugin-deployment__https">
@@ -646,44 +825,73 @@ async function deploy(payload) {
             <span>使用 HTTPS</span>
           </label>
         </div>
+        <FieldError v-if="hostError" :id="hostErrorId" data-test="deployment-host-error">{{ hostError }}</FieldError>
         <p class="plugin-deployment__empty">可带端口和路径。HTTPS 开启后按该入口的主机名申请托管证书。</p>
       </fieldset>
+      <FieldError v-if="submitError" block data-test="plugin-deploy-submit-error">{{ submitError }}</FieldError>
       <p v-if="!canSubmit" class="plugin-deployment__readonly">当前身份只能查看下一步，不能提交。</p>
-      <p v-else-if="persistentBlocker" class="plugin-deployment__empty">{{ persistentBlocker }}</p>
+      <p v-else-if="persistentBlocker && !resourceGroupError && !targetsError" class="plugin-deployment__empty">{{ persistentBlocker }}</p>
       <div v-if="formEmpty && mode === 'deploy'" class="plugin-deployment__empty-config">
         <p class="plugin-config-empty">此插件没有需要先填写的配置，可直接{{ hasHTTPBackend ? '发布到域名' : '部署' }}。</p>
-        <button class="btn btn-primary" type="button" :disabled="submitDisabled" @click="deploy({ config: instance?.config || {}, secret_replacements: {} })">
-          {{ submitLabel }}
-        </button>
       </div>
-      <div v-else-if="!showConfig" class="plugin-deployment__empty-config">
-        <button class="btn btn-primary" type="button" :disabled="submitDisabled" @click="deploy({ config: instance?.config || {}, secret_replacements: {} })">
-          {{ submitLabel }}
-        </button>
+      <div
+        v-else-if="showConfig"
+        ref="declarativeWrapRef"
+        class="plugin-deployment__declarative"
+        @input="markDeclarativeDirty"
+        @change="markDeclarativeDirty"
+        @click="markDeclarativeDirty"
+      >
+        <PluginDeclarativeUI
+          :document="submitDocument"
+          :config="instance?.config || {}"
+          :secret-fields="[]"
+          :saving="submitDisabled"
+          :can-configure="true"
+          :can-act="false"
+          @submit="deploy"
+        />
       </div>
-      <PluginDeclarativeUI
-        v-else
-        :document="submitDocument"
-        :config="instance?.config || {}"
-        :secret-fields="[]"
-        :saving="submitDisabled"
-        :can-configure="true"
-        :can-act="false"
-        @submit="deploy"
-      />
     </section>
     <template #footer>
-      <button
-        class="btn btn-secondary"
-        type="button"
-        data-test="plugin-modal-cancel"
-        :disabled="busy"
-        @click="emit('update:modelValue', false)"
-      >
-        取消
-      </button>
+      <div class="plugin-modal-footer">
+        <span v-if="disabledReason" class="plugin-modal-footer__reason" data-test="plugin-deploy-disabled-reason">
+          {{ disabledReason }}
+        </span>
+        <div class="plugin-modal-footer__actions">
+          <BaseButton
+            variant="secondary"
+            data-test="plugin-modal-cancel"
+            :disabled="busy"
+            @click="requestCancel"
+          >
+            取消
+          </BaseButton>
+          <BaseButton
+            variant="primary"
+            data-test="plugin-deploy-submit"
+            :loading="busy"
+            :disabled="submitDisabled"
+            @click="handleFooterSubmit"
+          >
+            {{ submitLabel }}
+          </BaseButton>
+        </div>
+      </div>
     </template>
   </BaseModal>
+
+  <ConfirmDialog
+    v-model="confirmOpen"
+    :title="confirmTitle"
+    :message="confirmMessage"
+    :confirm-text="confirmText"
+    :cancel-text="cancelText"
+    tone="danger"
+    data-test="plugin-unsaved-confirm"
+    @confirm="confirmLeave"
+    @cancel="cancelLeave"
+  />
 </template>
 
 <style scoped>
@@ -692,9 +900,15 @@ async function deploy(payload) {
 .plugin-face-switch button { min-height: 2.35rem; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-secondary); font: inherit; font-weight: 600; cursor: pointer; }
 .plugin-face-switch__button--active { background: var(--color-bg-surface) !important; color: var(--color-primary) !important; box-shadow: var(--shadow-sm); }
 .plugin-deployment__metadata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-.plugin-deployment__metadata label, .plugin-deployment__entry-fields label { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
-.plugin-deployment__metadata select, .plugin-deployment__entry-fields input[type="text"] { min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit; }
-.plugin-deployment__metadata select:focus-visible, .plugin-deployment__entry-fields input[type="text"]:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }
+.plugin-deployment__field, .plugin-deployment__entry-fields label { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
+.plugin-deployment__field :deep(.base-select) { width: 100%; }
+.plugin-deployment__entry-fields input[type="text"] { min-width: 0; padding: var(--space-2-5) var(--space-3); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font: inherit; }
+.plugin-deployment__entry-fields input[type="text"]:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle)); }
+.plugin-deployment__entry-fields input[aria-invalid="true"] { border-color: var(--color-danger); }
+.plugin-deployment__declarative :deep(.declarative-actions) { display: none; }
+.plugin-modal-footer { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
+.plugin-modal-footer__reason { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }
+.plugin-modal-footer__actions { display: flex; align-items: center; gap: var(--space-2); }
 .plugin-deployment__agents, .plugin-deployment__entry { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .plugin-deployment__agents legend, .plugin-deployment__entry legend { margin-bottom: var(--space-1); color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-deployment__local-target {
@@ -775,5 +989,7 @@ async function deploy(payload) {
 @media (max-width: 640px) {
   .plugin-deployment__entry-fields { grid-template-columns: 1fr; }
   .plugin-deployment__empty-config { align-items: stretch; flex-direction: column; }
+  .plugin-modal-footer__actions { width: 100%; }
+  .plugin-modal-footer__actions :deep(.btn) { flex: 1; justify-content: center; }
 }
 </style>

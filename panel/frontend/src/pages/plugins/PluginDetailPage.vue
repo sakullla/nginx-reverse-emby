@@ -20,9 +20,11 @@ import { retryRevision } from '../../api/operations'
 import { filterPluginDetailForActor, resourceGroupDisplayName, useAccessControl, visibleResourceGroupsForActor } from '../../context/useAccessControl'
 import { messageStore } from '../../stores/messages'
 import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseButton from '../../components/base/BaseButton.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
 import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
-import EmptyState from '../../components/base/EmptyState.vue'
+import ErrorState from '../../components/base/ErrorState.vue'
+import SkeletonList from '../../components/base/SkeletonList.vue'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
 import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceConfigModal.vue'
@@ -223,7 +225,7 @@ const taskHint = computed(() => {
     case 'unpublished':
       return '还差发布：填写一条入口域名。'
     case 'published-unavailable':
-      return '入口已发布，但现在还不能访问。可在「更多」里查看节点状态并重试。'
+      return '入口已发布，但现在还不能访问。请在下方查看节点执行状态并重试。'
     case 'deployed':
       return ''
     default:
@@ -690,22 +692,27 @@ async function retryAgent(status) {
 </script>
 
 <template>
-  <main class="plugin-detail-page">
-    <div v-if="loading" class="plugin-detail-page__loading">
-      <div class="spinner"></div>
-      <p>正在读取插件详情…</p>
-    </div>
+  <div class="plugin-detail-page">
+    <SkeletonList
+      v-if="loading"
+      variant="rows"
+      :count="5"
+      label="正在读取插件详情…"
+    />
 
-    <div v-else-if="error && !detail" role="alert">
-      <EmptyState title="读取失败" :description="error">
-        <template #action>
-          <div class="plugin-detail-empty-actions">
-            <button class="btn btn-secondary" type="button" @click="load()">重试</button>
-            <RouterLink class="btn btn-secondary" to="/plugins">返回已安装插件</RouterLink>
-          </div>
-        </template>
-      </EmptyState>
-    </div>
+    <ErrorState
+      v-else-if="error && !detail"
+      title="读取失败"
+      :message="error"
+      @retry="load()"
+    >
+      <template #action>
+        <div class="plugin-detail-empty-actions">
+          <BaseButton variant="secondary" size="sm" @click="load()">重试</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins">返回已安装插件</RouterLink>
+        </div>
+      </template>
+    </ErrorState>
 
     <template v-else-if="detail">
       <header class="page-header">
@@ -713,6 +720,26 @@ async function retryAgent(status) {
           <RouterLink to="/plugins" class="back-link">← 已安装插件</RouterLink>
           <h1 class="page-title">{{ detail.package.manifest?.name || detail.plugin.plugin_id }}</h1>
           <p class="page-subtitle">{{ sourceLabel }} · {{ lifecycleLabel }} · {{ deploymentStatusLabel }}</p>
+        </div>
+        <div v-if="admin" class="page-header__right plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-test="plugin-lifecycle-enable"
+            :disabled="!!busy"
+            @click="handleLifecycleAction('enable')"
+          >
+            启用
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            data-test="plugin-lifecycle-disable"
+            :disabled="!!busy"
+            @click="handleLifecycleAction('disable')"
+          >
+            停用
+          </BaseButton>
         </div>
       </header>
 
@@ -787,7 +814,7 @@ async function retryAgent(status) {
                 </button>
                 <button
                   v-if="admin"
-                  class="btn btn-danger btn-sm"
+                  class="btn btn--danger-soft btn--sm"
                   type="button"
                   data-test="plugin-delete-entry"
                   :disabled="!!busy"
@@ -914,55 +941,57 @@ async function retryAgent(status) {
             <span>状态 {{ localManagementStateLabel(selectedInstance) }}</span>
           </template>
           <div v-if="canWrite" class="instance-actions">
-            <button v-if="!formEmpty" class="btn btn-secondary btn-sm" type="button" @click="openConfigModal">编辑配置</button>
-            <button class="btn btn-ghost btn-sm instance-actions__danger" type="button" :disabled="!!busy" @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: null }">删除实例</button>
+            <button v-if="!formEmpty" class="btn btn--secondary btn--sm" type="button" @click="openConfigModal">编辑配置</button>
+            <button class="btn btn--danger-soft btn--sm" type="button" data-test="plugin-delete-instance" :disabled="!!busy" @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: null }">删除实例</button>
           </div>
         </div>
         <p v-else class="plugin-config-empty">尚未部署。</p>
         <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">当前身份只有只读权限。</p>
       </section>
 
+      <section v-if="showAgentExecutionStatus" class="plugin-section plugin-status-section" data-test="plugin-agent-status-panel" aria-label="Agent 执行面状态">
+        <header class="plugin-ops-panel__head">
+          <div>
+            <h2>Agent 执行面状态、预算与故障</h2>
+            <p>generation、同步、离线与执行故障只归属 Agent 执行面；失败时可重试。</p>
+          </div>
+        </header>
+        <PluginAgentStatusTable :statuses="detail.agent_statuses" :agents="agents" :actionable="admin" :busy-agent="retryingAgent" @retry="retryAgent" @uninstall="startUninstallAgentExecution" />
+      </section>
+
       <details class="plugin-ops" data-test="plugin-more">
         <summary>
           <span class="plugin-ops__summary-copy">
             <span>更多</span>
-            <small>诊断、回滚与卸载</small>
+            <small>日志、审计、诊断与危险操作</small>
           </span>
         </summary>
         <div class="plugin-ops__stack">
-          <section class="plugin-ops-panel">
+          <section class="plugin-ops-panel" data-test="plugin-maintenance-panel">
             <header class="plugin-ops-panel__head">
               <div>
-                <h2>管理操作</h2>
-                <p>启用、停用、回滚，或导出脱敏诊断。还在运行的插件卸载时会先停用。</p>
+                <h2>维护与危险操作</h2>
+                <p>导出脱敏诊断、回滚到上一版本，或在危险操作区卸载插件。还在运行的插件卸载时会先停用。</p>
               </div>
             </header>
             <div class="plugin-detail-actions">
-              <button class="btn btn-secondary" type="button" @click="exportSafeDiagnostics">导出脱敏诊断</button>
-              <template v-if="admin">
-                <button class="btn btn-secondary" type="button" :disabled="!!busy" @click="handleLifecycleAction('enable')">启用</button>
-                <button class="btn btn-secondary" type="button" :disabled="!!busy" @click="handleLifecycleAction('disable')">停用</button>
-                <button class="btn btn-secondary" type="button" :disabled="!!busy || !detail.plugin.rollback_package_digest" @click="handleLifecycleAction('rollback')">回滚</button>
-                <button
-                  class="btn btn-danger"
-                  type="button"
-                  data-test="plugin-uninstall"
-                  :disabled="!!busy"
-                  :title="uninstallNeedsDisable ? '将先停用再卸载' : (hasPendingOperation ? '有未完成操作时仍可尝试卸载' : '卸载插件')"
-                  @click="handleLifecycleAction('uninstall')"
-                >卸载</button>
-              </template>
+              <button class="btn btn--secondary" type="button" @click="exportSafeDiagnostics">导出脱敏诊断</button>
+              <button v-if="admin" class="btn btn--secondary" type="button" :disabled="!!busy || !detail.plugin.rollback_package_digest" @click="handleLifecycleAction('rollback')">回滚</button>
             </div>
-          </section>
-
-          <section v-if="showAgentExecutionStatus" class="plugin-ops-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>Agent 执行面状态、预算与故障</h2>
-                <p>generation、同步、离线与执行故障只归属 Agent 执行面；失败时可重试。</p>
+            <div v-if="admin" class="plugin-danger-zone" data-test="plugin-danger-zone">
+              <div class="plugin-danger-zone__copy">
+                <strong>卸载插件</strong>
+                <p>卸载将移除插件及其配置，此操作不可撤销。</p>
               </div>
-            </header>
-            <PluginAgentStatusTable :statuses="detail.agent_statuses" :agents="agents" :actionable="admin" :busy-agent="retryingAgent" @retry="retryAgent" @uninstall="startUninstallAgentExecution" />
+              <button
+                class="btn btn--danger"
+                type="button"
+                data-test="plugin-uninstall"
+                :disabled="!!busy"
+                :title="uninstallNeedsDisable ? '将先停用再卸载' : (hasPendingOperation ? '有未完成操作时仍可尝试卸载' : '卸载插件')"
+                @click="handleLifecycleAction('uninstall')"
+              >卸载</button>
+            </div>
           </section>
 
           <section v-if="selectedInstance" class="plugin-ops-panel">
@@ -1043,29 +1072,26 @@ async function retryAgent(status) {
         @cancel="cancelConfirm"
       />
     </template>
-  </main>
+  </div>
 </template>
 
 <style scoped>
-.plugin-detail-page { max-width: 1180px; display: grid; gap: var(--space-6); margin: 0 auto; }
+.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-6); margin: 0 auto; }
 
 .page-header__left {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-@media (max-width: 390px) {
-  .page-header__left { flex: none; }
+.plugin-lifecycle-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.plugin-detail-page__loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: 4rem 2rem;
-  color: var(--color-text-muted);
+@media (max-width: 390px) {
+  .page-header__left { flex: none; }
 }
 
 .plugin-detail-empty-actions {
@@ -1083,6 +1109,43 @@ async function retryAgent(status) {
 .back-link:hover { color: var(--color-primary); }
 
 .plugin-detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+.plugin-status-section {
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.plugin-danger-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, var(--color-border-subtle));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-danger-50, var(--color-danger)) 45%, var(--color-bg-surface));
+}
+
+.plugin-danger-zone__copy {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.plugin-danger-zone__copy strong {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.plugin-danger-zone__copy p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
 
 .plugin-ops {
   border: 1px solid var(--color-border-subtle);

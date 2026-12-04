@@ -117,7 +117,11 @@ describe('PluginsPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Fresh Plugin')
     expect(wrapper.text()).toContain('尚未部署')
-    expect(wrapper.find('a.plugin-card-link').attributes('href')).toBe('/plugins/fresh')
+    expect(wrapper.find('main').exists()).toBe(false)
+    expect(wrapper.find('a[data-test="plugin-card-title-link"]').attributes('href')).toBe('/plugins/fresh')
+    expect(wrapper.findAll('a a, a button')).toHaveLength(0)
+    await wrapper.get('[data-test="plugin-card"]').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/plugins/fresh')
   })
 
   it('renders the shared page header title and subtitle', async () => {
@@ -127,18 +131,20 @@ describe('PluginsPage', () => {
     expect(wrapper.find('.page-subtitle').text()).toContain('尚未部署')
     expect(wrapper.find('.page-subtitle').text()).toMatch(/部署|发布/)
     expect(wrapper.find('.page-header__right a').attributes('href')).toBe('/plugins/marketplace')
+    expect(wrapper.find('.plugins-toolbar__trailing .view-toggle').exists()).toBe(true)
   })
 
-  it('shows a spinner while loading', () => {
+  it('shows SkeletonList while loading', () => {
     const wrapper = mountPage()
-    expect(wrapper.find('.spinner').exists()).toBe(true)
-    expect(wrapper.find('.plugins-page__loading').exists()).toBe(true)
+    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('.spinner').exists()).toBe(false)
   })
 
-  it('shows an error empty state when loading fails', async () => {
+  it('shows ErrorState with retry when loading fails', async () => {
     mocks.fetchPlugins.mockRejectedValue(new Error('backend unavailable'))
     const wrapper = mountPage()
     await flushPromises()
+    expect(wrapper.find('.error-state-container').exists()).toBe(true)
     expect(wrapper.text()).toContain('读取失败')
     expect(wrapper.text()).toContain('backend unavailable')
     expect(wrapper.text()).toContain('下一步：重试读取已安装列表')
@@ -162,7 +168,7 @@ describe('PluginsPage', () => {
 
     expect(wrapper.text()).toContain('resource-acceleration')
     expect(wrapper.text()).toContain('Cloudflare DNS')
-    expect(wrapper.findAll('a.plugin-card-link')).toHaveLength(2)
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(2)
     expect(wrapper.text()).toContain('1 个插件的详情读取失败')
     expect(wrapper.text()).toContain('打开详情重试')
   })
@@ -488,7 +494,8 @@ describe('PluginsPage', () => {
     expect(entry.attributes('href')).toBe('https://ready.example.com')
     expect(entry.attributes('target')).toBe('_blank')
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
-    expect(wrapper.find('a.plugin-card-link').attributes('href')).toBe('/plugins/ready')
+    expect(wrapper.find('a[data-test="plugin-card-title-link"]').attributes('href')).toBe('/plugins/ready')
+    expect(wrapper.findAll('a a, a button')).toHaveLength(0)
   })
 
   it('does not fall back to a plugin management page when HTTP is undeployed', async () => {
@@ -503,5 +510,26 @@ describe('PluginsPage', () => {
     expect(wrapper.find('[data-test="plugin-task-status-undeployed"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="plugin-open-entry"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="plugin-open-manage"]').exists()).toBe(false)
+  })
+
+  it('offers a clear-filters action on empty filter match and paginates large plugin lists', async () => {
+    const many = Array.from({ length: 24 }, (_, idx) => ({ plugin_id: `plugin-${String(idx + 1).padStart(2, '0')}` }))
+    mocks.fetchPlugins.mockResolvedValue(many)
+    mocks.fetchPluginDetail.mockImplementation(async (id) => detail(id, 'group-a'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(20)
+    expect(wrapper.text()).toContain('第 1 / 2 页')
+
+    await wrapper.findAll('.list-pagination__btn').find((btn) => btn.text() === '下一页').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(4)
+    expect(wrapper.text()).toContain('第 2 / 2 页')
+
+    await wrapper.find('input[aria-label="搜索插件名称"]').setValue('no-such-plugin')
+    expect(wrapper.find('[data-test="plugins-filter-empty"]').exists()).toBe(true)
+    await wrapper.get('[data-test="plugins-clear-filters"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(20)
+    expect(wrapper.text()).toContain('第 1 / 2 页')
   })
 })

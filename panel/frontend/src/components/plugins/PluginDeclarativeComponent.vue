@@ -5,9 +5,10 @@ let declarativeComponentSeq = 0
 </script>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { evaluateCondition, resolvePointer } from '../../api/pluginCondition.js'
 import { fieldConstraintError, secretConstraintError } from '../../api/pluginSecurity.js'
+import BaseSelect from '../base/BaseSelect.vue'
 
 defineOptions({ name: 'PluginDeclarativeComponent' })
 
@@ -28,6 +29,16 @@ const emit = defineEmits(['change', 'secret'])
 // exclusive at the DOM level while each model keeps its own value.
 const instanceSeq = ++declarativeComponentSeq
 const radioGroupName = computed(() => `${fullPointer.value}#${instanceSeq}`)
+const selectFieldId = `declarative-select-${useId()}`
+
+const selectOptions = computed(() => (props.component.options || []).map((option) => ({
+  value: option.value,
+  label: option.label
+})))
+const itemSelectOptions = computed(() => (props.component.item_options || []).map((option) => ({
+  value: option.value,
+  label: option.label
+})))
 
 const scope = computed(() => props.conditionScope || props.model)
 const fullPointer = computed(() => props.basePointer + (props.component.binding || ''))
@@ -48,7 +59,7 @@ function changeSecret(next) { emit('secret', fullPointer.value, next) }
 // Preserve the typed option value (number vs string) instead of the DOM's
 // always-string `select` value, so numeric enums round-trip unchanged.
 function selectValue(raw) {
-  const option = (props.component.options || []).find((item) => String(item.value) === raw)
+  const option = (props.component.options || []).find((item) => String(item.value) === String(raw))
   return option ? option.value : raw
 }
 
@@ -130,7 +141,7 @@ function changeScalar(index, raw) {
   change(next)
 }
 function selectScalarValue(raw) {
-  const option = (props.component.item_options || []).find((item) => String(item.value) === raw)
+  const option = (props.component.item_options || []).find((item) => String(item.value) === String(raw))
   return option ? option.value : raw
 }
 
@@ -240,7 +251,7 @@ const error = computed(() => {
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 
-    <label v-else-if="component.type === 'select'" class="declarative-field"><span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><select :value="value()" :required="component.required" :disabled="component.read_only" @change="change(selectValue($event.target.value))"><option v-for="option in component.options || []" :key="option.value" :value="option.value">{{ option.label }}</option></select><small v-if="error" class="declarative-error">{{ error }}</small></label>
+    <div v-else-if="component.type === 'select'" class="declarative-field"><label :for="selectFieldId" class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></label><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><BaseSelect :id="selectFieldId" class="declarative-select" :model-value="value() ?? ''" :options="selectOptions" :disabled="Boolean(component.read_only)" :invalid="Boolean(error)" :aria-label="component.label" data-test="declarative-select" @update:model-value="change(selectValue($event))" /><small v-if="error" class="declarative-error">{{ error }}</small></div>
 
     <label v-else-if="component.type === 'number'" class="declarative-field"><span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><input type="number" :value="value()" :min="component.minimum" :max="component.maximum" :step="component.step || 'any'" :required="component.required" :readonly="component.read_only" @input="change($event.target.value === '' ? null : Number($event.target.value))"><small v-if="error" class="declarative-error">{{ error }}</small></label>
 
@@ -266,9 +277,16 @@ const error = computed(() => {
       </template>
       <template v-else>
         <div v-for="(item, index) in items" :key="index" class="declarative-array-item declarative-array-scalar">
-          <select v-if="component.item_options?.length" :value="item" :disabled="component.read_only" @change="changeScalar(index, $event.target.value)">
-            <option v-for="option in component.item_options" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
+          <BaseSelect
+            v-if="component.item_options?.length"
+            class="declarative-select"
+            :model-value="item ?? ''"
+            :options="itemSelectOptions"
+            :disabled="Boolean(component.read_only)"
+            :aria-label="`${component.label} #${index + 1}`"
+            data-test="declarative-array-select"
+            @update:model-value="changeScalar(index, $event)"
+          />
           <input v-else-if="component.item_type === 'boolean'" type="checkbox" :checked="item === true" :disabled="component.read_only" @change="changeScalar(index, $event.target.checked)">
           <input v-else-if="component.item_type === 'number' || component.item_type === 'integer'" type="number" :value="item" :min="component.item_minimum" :max="component.item_maximum" :step="component.item_step || (component.item_type === 'integer' ? 1 : 'any')" :disabled="component.read_only" @input="changeScalar(index, $event.target.value)">
           <input v-else-if="component.item_type !== 'null'" type="text" :value="item" :minlength="component.item_min_length" :maxlength="component.item_max_length" :pattern="component.item_pattern" :disabled="component.read_only" @input="changeScalar(index, $event.target.value)">
@@ -292,9 +310,13 @@ const error = computed(() => {
 .declarative-grid-block__description { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .declarative-hint { color: var(--color-text-muted); font-size: var(--text-xs); font-weight: 400; }
 .declarative-error { color: var(--color-danger); font-size: var(--text-xs); }
+.declarative-field :deep(.base-select),
+.declarative-array-scalar :deep(.base-select) {
+  width: 100%;
+}
+
 .declarative-field input,
 .declarative-field textarea,
-.declarative-field select,
 .declarative-array-scalar input,
 .declarative-keyvalue__row input {
   width: 100%; box-sizing: border-box; padding: var(--space-2-5) var(--space-3);
@@ -304,7 +326,6 @@ const error = computed(() => {
 }
 .declarative-field input:focus-visible,
 .declarative-field textarea:focus-visible,
-.declarative-field select:focus-visible,
 .declarative-keyvalue__row input:focus-visible {
   outline: none; border-color: var(--color-primary);
   box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));

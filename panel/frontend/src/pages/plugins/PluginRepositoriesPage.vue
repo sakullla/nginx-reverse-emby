@@ -13,21 +13,26 @@
       </div>
     </header>
 
-    <div v-if="loading" class="plugin-repositories-page__loading">
-      <div class="spinner"></div>
-      <p>正在读取仓库源…</p>
-    </div>
+    <SkeletonList
+      v-if="loading"
+      variant="cards"
+      :count="4"
+      label="正在读取仓库源…"
+    />
 
-    <div v-else-if="loadError && !sources.length" role="alert">
-      <EmptyState title="读取失败" :description="loadError">
-        <template #action>
-          <div class="repository-empty-actions">
-            <button class="btn btn-secondary" type="button" @click="loadSources">重试</button>
-            <RouterLink class="btn btn-secondary" to="/plugins/marketplace">去市场安装</RouterLink>
-          </div>
-        </template>
-      </EmptyState>
-    </div>
+    <ErrorState
+      v-else-if="loadError && !sources.length"
+      title="读取失败"
+      :message="loadError"
+      @retry="loadSources"
+    >
+      <template #action>
+        <div class="repository-empty-actions">
+          <BaseButton variant="secondary" size="sm" @click="loadSources">重试</BaseButton>
+          <RouterLink class="btn btn-secondary btn-sm" to="/plugins/marketplace">去市场安装</RouterLink>
+        </div>
+      </template>
+    </ErrorState>
 
     <template v-else>
       <EmptyState
@@ -189,7 +194,10 @@ import {
 import RepositorySourceForm from '../../components/plugins/RepositorySourceForm.vue'
 import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
+import ErrorState from '../../components/base/ErrorState.vue'
+import SkeletonList from '../../components/base/SkeletonList.vue'
 import BaseBadge from '../../components/base/BaseBadge.vue'
+import BaseButton from '../../components/base/BaseButton.vue'
 import BaseListCard from '../../components/base/BaseListCard.vue'
 import BaseModal from '../../components/base/BaseModal.vue'
 import { repositorySourceStatus, repositoryStatusBadgeTone } from '../../utils/pluginSourceStatus'
@@ -385,16 +393,9 @@ function formatDate(value) {
 </script>
 
 <style scoped>
-.plugin-repositories-page { margin: 0 auto; }
-
-.plugin-repositories-page__loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: 4rem 2rem;
-  color: var(--color-text-muted);
+.plugin-repositories-page {
+  max-width: var(--page-max-width);
+  margin: 0 auto;
 }
 
 .back-link {

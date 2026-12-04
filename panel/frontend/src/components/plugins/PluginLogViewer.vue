@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { fetchPluginLogs } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseSelect from '../base/BaseSelect.vue'
 
 const CONTROL_PLANE_AGENT_ID = 'control-plane'
 const CONTROL_PLANE_LABEL = '控制面'
@@ -55,6 +56,17 @@ const levelOptions = [
   { value: 'info', label: '信息' },
   { value: 'debug', label: '调试' }
 ]
+
+const agentFilterId = `plugin-log-agent-${useId()}`
+const levelFilterId = `plugin-log-level-${useId()}`
+
+const agentSelectOptions = computed(() => [
+  { value: '', label: '全部可见 Agent' },
+  ...agentOptions.value.map((agent) => ({
+    value: agent.id,
+    label: agentLabel(agent.id)
+  }))
+])
 
 function levelGroup(level) {
   const value = String(level || '').toLowerCase()
@@ -175,19 +187,26 @@ function displayMessage(value) {
 <template>
   <div class="plugin-log-viewer">
     <div class="plugin-log-viewer__toolbar">
-      <label class="plugin-log-viewer__filter">
-        <span>Agent 过滤</span>
-        <select v-model="agentID" data-test="plugin-log-agent-filter">
-          <option value="">全部可见 Agent</option>
-          <option v-for="agent in agentOptions" :key="agent.id" :value="agent.id">{{ agentLabel(agent.id) }}</option>
-        </select>
-      </label>
-      <label class="plugin-log-viewer__filter">
-        <span>级别过滤</span>
-        <select v-model="levelFilter" data-test="plugin-log-level-filter">
-          <option v-for="option in levelOptions" :key="option.value || 'all'" :value="option.value">{{ option.label }}</option>
-        </select>
-      </label>
+      <div class="plugin-log-viewer__filter">
+        <label :for="agentFilterId">Agent 过滤</label>
+        <BaseSelect
+          :id="agentFilterId"
+          v-model="agentID"
+          :options="agentSelectOptions"
+          aria-label="Agent 过滤"
+          data-test="plugin-log-agent-filter"
+        />
+      </div>
+      <div class="plugin-log-viewer__filter">
+        <label :for="levelFilterId">级别过滤</label>
+        <BaseSelect
+          :id="levelFilterId"
+          v-model="levelFilter"
+          :options="levelOptions"
+          aria-label="级别过滤"
+          data-test="plugin-log-level-filter"
+        />
+      </div>
       <label class="plugin-log-viewer__filter">
         <span>文本过滤</span>
         <input
@@ -246,7 +265,10 @@ function displayMessage(value) {
   font-size: var(--text-sm);
 }
 
-.plugin-log-viewer__filter select,
+.plugin-log-viewer__filter :deep(.base-select) {
+  width: 100%;
+}
+
 .plugin-log-viewer__filter input {
   min-width: 0;
   width: 100%;
