@@ -151,3 +151,22 @@ func TestAgentControlMigrationFencesAtCommitBeforeMarkerRetry(t *testing.T) {
 		t.Fatalf("retry changed effective state or did not write marker: floor=%v err=%v fences=%d", floor, err, count)
 	}
 }
+
+func TestAgentControlMigrationStartupUsesDatabaseFloorBeforeMarker(t *testing.T) {
+	// A directory at the marker path represents a persisted local state
+	// problem. The database can still authorize an already committed floor.
+	dataDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dataDir, ".strict-control-transport"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pkicrypto.NewTransportPolicy(dataDir, pkicrypto.TransportCompat, true); err == nil {
+		t.Fatal("expected the marker-based startup to reject this local state")
+	}
+	policy, err := pkicrypto.NewCommittedStrictTransportPolicy(dataDir)
+	if err != nil || policy.Mode() != pkicrypto.TransportStrict {
+		t.Fatalf("could not restore the committed floor: %v", err)
+	}
+	if err := policy.PromoteCommittedStrict(); err == nil || policy.Mode() != pkicrypto.TransportStrict {
+		t.Fatalf("malformed local marker changed the restored floor: %v", err)
+	}
+}

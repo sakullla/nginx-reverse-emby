@@ -654,7 +654,12 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		_ = serviceStore.Close()
 		return nil, err
 	}
-	transportPolicy, err := pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, migrationState.StrictCommittedAt != nil)
+	var transportPolicy *pkicrypto.TransportPolicy
+	if migrationState.StrictCommittedAt != nil {
+		transportPolicy, err = pkicrypto.NewCommittedStrictTransportPolicy(cfg.DataDir)
+	} else {
+		transportPolicy, err = pkicrypto.NewTransportPolicy(cfg.DataDir, cfg.ControlTransportMode, false)
+	}
 	if err != nil {
 		_ = serviceStore.Close()
 		return nil, err

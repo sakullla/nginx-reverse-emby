@@ -89,6 +89,17 @@ func NewTransportPolicy(dataRoot string, configured TransportMode, resumePersist
 	return policy, nil
 }
 
+// NewCommittedStrictTransportPolicy restores a control-plane floor from
+// its authoritative database commit. The local marker is retried separately.
+func NewCommittedStrictTransportPolicy(dataRoot string) (*TransportPolicy, error) {
+	if dataRoot == "" {
+		return nil, errors.New("control transport policy requires a data directory")
+	}
+	policy := &TransportPolicy{dataRoot: dataRoot}
+	policy.strict.Store(true)
+	return policy, nil
+}
+
 func (p *TransportPolicy) Mode() TransportMode {
 	if p.strict.Load() {
 		return TransportStrict
