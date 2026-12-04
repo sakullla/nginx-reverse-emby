@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"testing"
@@ -9,7 +10,27 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
+
+func TestManagedCertificatePollingSkipsSchemaBootstrap(t *testing.T) {
+	original := openStore
+	t.Cleanup(func() { openStore = original })
+	cfg := config.Config{DataDir: t.TempDir(), LocalAgentID: "local"}
+	stop := errors.New("stop before opening the database")
+	openStore = func(options storage.StoreConfig) (*storage.GormStore, error) {
+		if !options.SkipBootstrapSchema || options.DataRoot != cfg.DataDir {
+			t.Fatalf("incorrect renewal store options: %+v", options)
+		}
+		return nil, stop
+	}
+	if err := runManagedCertificateRenewalPass(t.Context(), cfg, nil); !errors.Is(err, stop) {
+		t.Fatalf("renewal pass did not use runtime store: %v", err)
+	}
+	if _, err := nextManagedCertificateRenewalRetryAt(t.Context(), cfg, nil); !errors.Is(err, stop) {
+		t.Fatalf("retry lookup did not use runtime store: %v", err)
+	}
+}
 
 func TestManagedCertificateAutoRenewLoopWakesForPersistedRetry(t *testing.T) {
 	originalPass := runManagedCertificateRenewalPass

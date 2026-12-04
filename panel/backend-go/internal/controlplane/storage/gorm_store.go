@@ -60,6 +60,15 @@ func NewConfiguredStore(cfg config.Config) (*GormStore, error) {
 	return NewStore(StoreConfigFromConfig(cfg))
 }
 
+// RuntimeStoreConfig opens an already bootstrapped database. A memory-only
+// SQLite database may be new again after the last connection was closed.
+func RuntimeStoreConfig(cfg config.Config) StoreConfig {
+	options := StoreConfigFromConfig(cfg)
+	driver := strings.ToLower(strings.TrimSpace(options.Driver))
+	options.SkipBootstrapSchema = (driver != "" && driver != "sqlite") || !isSQLiteInMemoryDSN(options.DSN)
+	return options
+}
+
 func (s *GormStore) writeTransaction(ctx context.Context, fn func(*gorm.DB) error) error {
 	return s.writeTransactionWithOptions(ctx, nil, fn)
 }
@@ -149,9 +158,7 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 		}
 	}
 	var lifecycleGroup *databaseLifecycleGroup
-	var lifecycleGroupLocked bool
 	var lifecycleGroupWriteLocked bool
-	var storeRegistered bool
 	if driver == "sqlite" {
 		sqliteDSN, err := resolveSQLiteDSN(cfg)
 		if err != nil {
@@ -168,20 +175,13 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 		}
 		lifecycleGroup.write.Lock()
 		lifecycleGroupWriteLocked = true
-		lifecycleGroup.mu.Lock()
-		lifecycleGroupLocked = true
 		defer func() {
-			if lifecycleGroupLocked {
-				if !storeRegistered && len(lifecycleGroup.members) == 0 && lifecycleGroup.processLock != nil {
+			if lifecycleGroupWriteLocked {
+				if len(lifecycleGroup.members) == 0 && lifecycleGroup.processLock != nil {
 					_ = lifecycleGroup.processLock.Close()
 					lifecycleGroup.processLock = nil
 				}
-				lifecycleGroup.mu.Unlock()
-				lifecycleGroupLocked = false
-			}
-			if lifecycleGroupWriteLocked {
 				lifecycleGroup.write.Unlock()
-				lifecycleGroupWriteLocked = false
 			}
 		}()
 		if lifecycleGroup.databasePath != "" && len(lifecycleGroup.members) == 0 {
@@ -236,17 +236,9 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 	}
 	store.localAgentPresent.Store(localAgentPresent)
 	store.storeConfig.Driver = driver
-	if lifecycleGroupLocked {
-		lifecycleGroup.members[store] = struct{}{}
-		storeRegistered = true
-		lifecycleGroup.mu.Unlock()
-		lifecycleGroupLocked = false
-	} else {
-		lifecycleGroup.mu.Lock()
-		lifecycleGroup.members[store] = struct{}{}
-		lifecycleGroup.mu.Unlock()
-		storeRegistered = true
-	}
+	// SQLite membership and restore are serialized by group.write. Other
+	// drivers have a private group. Opening a new pool need not drain readers.
+	lifecycleGroup.members[store] = struct{}{}
 	if !cfg.SkipBootstrapSchema {
 		schemaOptions := SchemaOptionsForDriver(driver, cfg.TrafficStatsEnabled)
 		schemaOptions.LocalAgentID = store.LocalAgentID()
@@ -452,8 +444,8 @@ func (s *GormStore) Close() error {
 	defer group.write.Unlock()
 	s.sqliteWrite.Lock()
 	defer s.sqliteWrite.Unlock()
-	group.mu.Lock()
-	defer group.mu.Unlock()
+	s.databaseLifecycle.active.Lock()
+	defer s.databaseLifecycle.active.Unlock()
 	result := s.closeDatabaseHandlesLocked()
 	delete(group.members, s)
 	if len(group.members) == 0 && group.processLock != nil {

@@ -8,7 +8,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 )
+
+func TestRuntimeStoreBootstrapsTransientSQLite(t *testing.T) {
+	for _, dsn := range []string{":memory:", "file:runtime?mode=memory&cache=shared"} {
+		if RuntimeStoreConfig(config.Config{DatabaseDriver: "sqlite", DatabaseDSN: dsn}).SkipBootstrapSchema {
+			t.Errorf("in-memory store %q would start without a schema", dsn)
+		}
+	}
+}
 
 type dryRunConnPool struct{}
 

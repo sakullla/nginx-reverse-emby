@@ -110,7 +110,7 @@ var runControlPlaneFromEnv = func() error {
 	// have a real sign function (otherwise Submit is a safe no-op). Each issuance opens a fresh
 	// store, decoupled from the HTTP request or renewal-loop store lifecycles.
 	service.ManagedCertificateDispatcher().SetSignFunc(service.ManagedCertificateBackgroundSignerWithDNSProvider(cfg, func() (storage.Store, error) {
-		return openConfiguredStore(cfg)
+		return openRuntimeStore(cfg)
 	}, nil, dnsTokenResolver))
 	startManagedCertificateIssuanceRecovery(ctx, cfg, nil, dnsTokenResolver != nil)
 	if err := application.Run(ctx); err != nil {
@@ -202,9 +202,13 @@ var newLocalAgentRuntime = func(cfg config.Config, store localagent.Store) (loca
 	return localagent.NewRuntime(cfg, store)
 }
 
-var openConfiguredStore = storage.NewConfiguredStore
-
 var openStore = storage.NewStore
+
+// initializeControlPlane completes schema and artifact migrations before any
+// runtime worker starts. Reopening a pool must not rerun them on the live DB.
+func openRuntimeStore(cfg config.Config) (*storage.GormStore, error) {
+	return openStore(storage.RuntimeStoreConfig(cfg))
+}
 
 var runMigrateStorageCommand = func(ctx context.Context, cmd migrateStorageCommand) error {
 	sourceDataRoot := migrationStoreDataRoot(cmd.FromDriver, cmd.FromDSN, cmd.FromDataRoot)
@@ -312,7 +316,7 @@ var initializeControlPlane = func(ctx context.Context, cfg config.Config) error 
 			return err
 		}
 	}
-	store, err := openConfiguredStore(cfg)
+	store, err := storage.NewConfiguredStore(cfg)
 	if err != nil {
 		return err
 	}
@@ -333,7 +337,7 @@ func databaseDriverUsesSQLite(driver string) bool {
 
 var runManagedCertificateRenewalPass = func(ctx context.Context, cfg config.Config, resolver *service.PluginDNSTokenResolver) error {
 	ctx = service.WithSystemMutationPrincipal(ctx, "system:managed-certificate-renewal")
-	store, err := openConfiguredStore(cfg)
+	store, err := openRuntimeStore(cfg)
 	if err != nil {
 		return err
 	}
@@ -346,7 +350,7 @@ var runManagedCertificateRenewalPass = func(ctx context.Context, cfg config.Conf
 
 var nextManagedCertificateRenewalRetryAt = func(ctx context.Context, cfg config.Config, resolver *service.PluginDNSTokenResolver) (time.Time, error) {
 	ctx = service.WithSystemMutationPrincipal(ctx, "system:managed-certificate-renewal")
-	store, err := openConfiguredStore(cfg)
+	store, err := openRuntimeStore(cfg)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -434,7 +438,7 @@ func startManagedCertificateAutoRenewLoop(ctx context.Context, cfg config.Config
 
 var runManagedCertificateIssuanceRecovery = func(ctx context.Context, cfg config.Config) (int, error) {
 	ctx = service.WithSystemMutationPrincipal(ctx, "system:managed-certificate-recovery")
-	store, err := openConfiguredStore(cfg)
+	store, err := openRuntimeStore(cfg)
 	if err != nil {
 		return 0, err
 	}
@@ -462,7 +466,7 @@ func startManagedCertificateIssuanceRecovery(ctx context.Context, cfg config.Con
 }
 
 var runTrafficCleanupPass = func(ctx context.Context, cfg config.Config) error {
-	store, err := openConfiguredStore(cfg)
+	store, err := openRuntimeStore(cfg)
 	if err != nil {
 		return err
 	}
@@ -525,7 +529,7 @@ type orphanedPluginOperationRetentionStore interface {
 }
 
 var openRevisionRetentionStore = func(cfg config.Config) (revisionRetentionStore, error) {
-	return openConfiguredStore(cfg)
+	return openRuntimeStore(cfg)
 }
 
 var runRevisionRetentionPass = func(ctx context.Context, cfg config.Config) error {
@@ -645,7 +649,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	if err := cfg.ValidateAgentControl(); err != nil {
 		return nil, err
 	}
-	serviceStore, err := openConfiguredStore(cfg)
+	serviceStore, err := openRuntimeStore(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -763,7 +767,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	}
 	var bindLocalPluginSecrets func(httpapi.AgentPluginSecretService) error
 	if cfg.EnableLocalAgent {
-		runtimeStore, err = openConfiguredStore(cfg)
+		runtimeStore, err = openRuntimeStore(cfg)
 		if err != nil {
 			_ = closeServices()
 			return nil, err

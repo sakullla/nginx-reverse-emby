@@ -20,8 +20,19 @@ const gormLifecycleReadLockKey = "nre:database-lifecycle-read-lock"
 // every admitted reader before closing any database handle.
 type databaseLifecycle struct {
 	group  *databaseLifecycleGroup
+	active sync.RWMutex // Closing a member drains only its own readers.
 	pool   gorm.ConnPool
 	closed bool
+}
+
+func (s *databaseLifecycle) beginRead() {
+	s.group.mu.RLock()
+	s.active.RLock()
+}
+
+func (s *databaseLifecycle) endRead() {
+	s.active.RUnlock()
+	s.group.mu.RUnlock()
 }
 
 // databaseLifecycleGroup is shared by every GormStore opened on the same
@@ -87,7 +98,7 @@ func installDatabaseLifecycle(db *gorm.DB, group *databaseLifecycleGroup) (*data
 		if _, inTransaction := tx.Statement.ConnPool.(*lifecycleTransaction); inTransaction {
 			return
 		}
-		state.group.mu.RLock()
+		state.beginRead()
 		tx.Statement.Settings.Store(gormLifecycleReadLockKey, state)
 	}
 	after := func(tx *gorm.DB) {
@@ -95,7 +106,7 @@ func installDatabaseLifecycle(db *gorm.DB, group *databaseLifecycleGroup) (*data
 			return
 		}
 		if value, locked := tx.Statement.Settings.LoadAndDelete(gormLifecycleReadLockKey); locked {
-			value.(*databaseLifecycle).group.mu.RUnlock()
+			value.(*databaseLifecycle).endRead()
 		}
 	}
 	return state, errors.Join(
@@ -146,10 +157,10 @@ func (p *lifecycleConnPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (g
 	if p == nil || p.state == nil {
 		return nil, gorm.ErrInvalidDB
 	}
-	p.state.group.mu.RLock()
+	p.state.beginRead()
 	pool, err := p.current()
 	if err != nil {
-		p.state.group.mu.RUnlock()
+		p.state.endRead()
 		return nil, err
 	}
 	var transaction gorm.ConnPool
@@ -162,10 +173,10 @@ func (p *lifecycleConnPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (g
 		err = gorm.ErrInvalidTransaction
 	}
 	if err != nil {
-		p.state.group.mu.RUnlock()
+		p.state.endRead()
 		return nil, err
 	}
-	return &lifecycleTransaction{pool: transaction, release: p.state.group.mu.RUnlock}, nil
+	return &lifecycleTransaction{pool: transaction, release: p.state.endRead}, nil
 }
 
 func (p *lifecycleConnPool) GetDBConn() (*sql.DB, error) {
