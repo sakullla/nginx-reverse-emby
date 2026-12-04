@@ -25,7 +25,9 @@
       <ul v-if="migration.blockers?.length" class="migration-blockers" aria-label="等待处理的链路">
         <li v-for="(blocker, index) in migration.blockers" :key="index">
           <div>
-            <strong>{{ blocker.agent_id || kinds[blocker.kind] || '控制面' }}</strong>
+            <strong :title="blocker.agent_id || undefined">
+              {{ agentDisplayName(blocker.agent_id) || kinds[blocker.kind] || '控制面' }}
+            </strong>
             <span v-if="blocker.resource" class="migration-detail">{{ blocker.resource }}</span>
           </div>
           <span>{{ reasons[blocker.code] || '等待确认当前链路' }}</span>
@@ -44,6 +46,10 @@ import BaseButton from '../base/BaseButton.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { api } from '../../api/client'
+
+defineProps({
+  agentDisplayName: { type: Function, default: (id) => id }
+})
 
 const migration = ref(null)
 const busy = ref(false)

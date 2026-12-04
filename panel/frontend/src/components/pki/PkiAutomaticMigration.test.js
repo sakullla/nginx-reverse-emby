@@ -12,7 +12,7 @@ describe('automatic PKI migration', () => {
     vi.clearAllMocks()
   })
 
-  it('activates using the current address and displays observed blockers', async () => {
+  it('activates using the current address and identifies blocked nodes by name', async () => {
     api.get.mockResolvedValue({ data: { migration: { enabled: false, phase: 'disabled', mode: 'compat' } } })
     api.post.mockResolvedValue({
       data: {
@@ -26,7 +26,9 @@ describe('automatic PKI migration', () => {
         }
       }
     })
-    const panel = mount(PkiAutomaticMigration)
+    const panel = mount(PkiAutomaticMigration, {
+      props: { agentDisplayName: (id) => id === 'edge-2' ? '上海中转' : id }
+    })
     try {
       await flushPromises()
       const enable = panel.get('button')
@@ -36,7 +38,9 @@ describe('automatic PKI migration', () => {
       expect(api.post).toHaveBeenCalledWith('/pki/control-migration/enable', {}, expect.any(Object))
       expect(panel.find('button').exists()).toBe(false)
       expect(panel.text()).toContain('2 / 3 个节点就绪')
-      expect(panel.text()).toContain('edge-2')
+      const node = panel.get('li strong')
+      expect(node.text()).toBe('上海中转')
+      expect(node.attributes('title')).toBe('edge-2')
       expect(panel.text()).toContain('等待 Relay 握手通过')
     } finally {
       panel.unmount()

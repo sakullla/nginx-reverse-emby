@@ -173,7 +173,7 @@ async function fulfillPanelApi(route, fixture) {
   if (pathname === '/pki/control-migration/enable' && request.method() === 'POST') {
     fixture.migration = {
       enabled: true, phase: 'verifying_links', mode: 'compat', ready: 2, required: 3,
-      blockers: [{ agent_id: 'edge-shanghai', kind: 'relay', code: 'relay_handshake_pending', resource: '21/quic', last_proof: '2026-10-01T08:00:00Z' }]
+      blockers: [{ agent_id: 'edge-1', kind: 'relay', code: 'relay_handshake_pending', resource: '21/quic', last_proof: '2026-10-01T08:00:00Z' }]
     }
     return json(route, { migration: fixture.migration })
   }

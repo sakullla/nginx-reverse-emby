@@ -50,7 +50,7 @@
       :runtime-status-label="runtimeStatusLabel"
     />
 
-    <PkiAutomaticMigration />
+    <PkiAutomaticMigration :agent-display-name="agentDisplayName" />
 
     <PkiAttentionPanel
       :alerts="pagedAlerts"
