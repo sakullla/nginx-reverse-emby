@@ -161,8 +161,7 @@ const footerPrimaryAction = computed(() => {
       reason: targetAuthorityBlocker.value
     }
   }
-  if (isPublishPrimaryMode.value) {
-    if (!props.canPublish) return null
+  if (isPublishPrimaryMode.value && props.canPublish) {
     return {
       kind: 'publish',
       label: publishSubmitLabel.value,
@@ -182,6 +181,15 @@ const footerPrimaryAction = computed(() => {
     reason: targetAuthorityBlocker.value
   }
 })
+const showSecondaryConfigSave = computed(() => (
+  footerPrimaryAction.value?.kind === 'publish'
+  && Boolean(props.instance)
+  && props.canWrite
+  && (!dualFaceRuntime.value || activeFace.value === 'local-management')
+))
+const hasFooterConfigSubmit = computed(() => (
+  footerPrimaryAction.value?.kind === 'config' || showSecondaryConfigSave.value
+))
 const needsHttpRuleOptions = computed(() => documentNeedsHttpRuleOptions(props.document))
 const visibleHttpRuleOptions = computed(() => mergeRuleOptions(
   httpRuleSelectOptions(Array.isArray(props.httpRules) ? props.httpRules : loadedHttpRules.value),
@@ -225,12 +233,15 @@ function stopDeclarativeObserver() {
 function startDeclarativeObserver(el) {
   stopDeclarativeObserver()
   if (!el || typeof MutationObserver === 'undefined') return
-  declarativeObserver = new MutationObserver(() => {
-    if (props.modelValue) declarativeDirty.value = true
+  declarativeObserver = new MutationObserver((records) => {
+    if (!props.modelValue) return
+    const changed = records.some((record) => record.oldValue !== record.target?.getAttribute?.('data-value'))
+    if (changed) declarativeDirty.value = true
   })
   declarativeObserver.observe(el, {
     subtree: true,
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: ['data-value']
   })
 }
@@ -478,7 +489,13 @@ function markDeclarativeDirty(event) {
   }
   if (event.type === 'click') {
     const button = event.target?.closest?.('button')
-    if (!button || button.closest('.declarative-actions') || button.classList.contains('declarative-section__toggle')) {
+    if (
+      !button
+      || button.closest('.declarative-actions')
+      || button.closest('.base-select')
+      || button.classList.contains('base-select__trigger')
+      || button.classList.contains('declarative-section__toggle')
+    ) {
       return
     }
   }
@@ -492,6 +509,16 @@ async function closeWithoutSaving() {
   if (allowed) emit('update:modelValue', false)
 }
 
+function triggerDeclarativeSubmit() {
+  if (busy.value || actionBusy.value || !!targetAuthorityBlocker.value || !props.canWrite) return
+  const submitBtn = declarativeWrapRef.value?.querySelector?.('.declarative-actions .btn--primary, [data-test="save-config"]')
+  if (submitBtn) {
+    submitBtn.click()
+    return
+  }
+  void save({ config: props.config, secret_replacements: {} })
+}
+
 function handleFooterPrimaryAction() {
   const action = footerPrimaryAction.value
   if (!action || action.disabled) return
@@ -503,12 +530,7 @@ function handleFooterPrimaryAction() {
     void publish()
     return
   }
-  const submitBtn = declarativeWrapRef.value?.querySelector?.('.declarative-actions .btn--primary, [data-test="save-config"]')
-  if (submitBtn) {
-    submitBtn.click()
-    return
-  }
-  void save({ config: props.config, secret_replacements: {} })
+  triggerDeclarativeSubmit()
 }
 
 // Configure can only persist bindings the package owns. Publish overlays
@@ -882,7 +904,10 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         v-if="instance && (!dualFaceRuntime || activeFace === 'local-management')"
         ref="declarativeWrapRef"
         class="plugin-instance-config__declarative"
-        :class="{ 'plugin-instance-config__declarative--hide-actions': !hasNonSubmitDeclarativeActions }"
+        :class="{
+          'plugin-instance-config__declarative--footer-submit': hasFooterConfigSubmit,
+          'plugin-instance-config__declarative--hide-actions': hasFooterConfigSubmit && !hasNonSubmitDeclarativeActions
+        }"
         @input="markDeclarativeDirty"
         @change="markDeclarativeDirty"
         @click="markDeclarativeDirty"
@@ -917,6 +942,16 @@ async function runDynamicAction({ action, target_id, confirmed }) {
             @click="closeWithoutSaving"
           >
             取消
+          </BaseButton>
+          <BaseButton
+            v-if="showSecondaryConfigSave"
+            variant="secondary"
+            data-test="plugin-config-submit"
+            :loading="busy"
+            :disabled="busy || actionBusy || !!targetAuthorityBlocker"
+            @click="triggerDeclarativeSubmit"
+          >
+            {{ busy ? '保存中…' : configSubmitLabel }}
           </BaseButton>
           <BaseButton
             v-if="footerPrimaryAction"
@@ -1041,7 +1076,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-publish__https { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-publish__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .plugin-publish__reason { font-size: var(--text-xs); color: var(--color-text-muted); }
-.plugin-instance-config__declarative :deep(.declarative-actions .btn--primary) { display: none; }
+.plugin-instance-config__declarative--footer-submit :deep(.declarative-actions .btn--primary) { display: none; }
 .plugin-instance-config__declarative--hide-actions :deep(.declarative-actions) { display: none; }
 .plugin-modal-footer { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }
 .plugin-modal-footer__reason { margin-right: auto; font-size: var(--text-xs); color: var(--color-text-muted); line-height: 1.4; }

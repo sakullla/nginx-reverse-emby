@@ -262,12 +262,15 @@ function stopDeclarativeObserver() {
 function startDeclarativeObserver(el) {
   stopDeclarativeObserver()
   if (!el || typeof MutationObserver === 'undefined') return
-  declarativeObserver = new MutationObserver(() => {
-    if (props.modelValue) declarativeDirty.value = true
+  declarativeObserver = new MutationObserver((records) => {
+    if (!props.modelValue) return
+    const changed = records.some((record) => record.oldValue !== record.target?.getAttribute?.('data-value'))
+    if (changed) declarativeDirty.value = true
   })
   declarativeObserver.observe(el, {
     subtree: true,
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: ['data-value']
   })
 }
@@ -470,7 +473,13 @@ function markDeclarativeDirty(event) {
   }
   if (event.type === 'click') {
     const button = event.target?.closest?.('button')
-    if (!button || button.closest('.declarative-actions') || button.classList.contains('declarative-section__toggle')) {
+    if (
+      !button
+      || button.closest('.declarative-actions')
+      || button.closest('.base-select')
+      || button.classList.contains('base-select__trigger')
+      || button.classList.contains('declarative-section__toggle')
+    ) {
       return
     }
   }

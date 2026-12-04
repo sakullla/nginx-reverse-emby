@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginDeployModal from './PluginDeployModal.vue'
-import { selectOption } from '../../test/selectHelpers.js'
+import { openSelect, selectOption } from '../../test/selectHelpers.js'
 
 const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
@@ -304,5 +304,66 @@ describe('PluginDeployModal target authority', () => {
     await wrapper.get('[data-test="confirm-dialog-confirm"]').trigger('click')
     await flushPromises()
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+  })
+
+  it('does not mark declarative form dirty when opening and dismissing a declarative BaseSelect without changing selection', async () => {
+    const wrapper = mount(PluginDeployModal, {
+      props: {
+        modelValue: false,
+        pluginId: 'official.plugin',
+        document: {
+          schema_version: 1,
+          title: '配置',
+          components: [
+            {
+              type: 'select',
+              id: 'mode',
+              label: '模式',
+              binding: '/mode',
+              default: 'observe',
+              options: [
+                { value: 'observe', label: '观察' },
+                { value: 'block', label: '拦截' }
+              ]
+            }
+          ]
+        },
+        formEmpty: false,
+        resourceGroups: [{ id: 'default', name: '默认组' }],
+        agents: [{ id: 'edge-a', name: 'Edge A' }],
+        currentLifecycle: 'active'
+      },
+      global: {
+        stubs: {
+          BaseModal: BaseModalStub
+        }
+      }
+    })
+    await openModal(wrapper)
+
+    // Open declarative BaseSelect and dismiss with Escape without changing value.
+    const listbox = await openSelect(wrapper, '[data-test="declarative-select"]')
+    expect(listbox).toBeTruthy()
+    listbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    // Cancelling should close immediately without ConfirmDialog.
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+
+    // Reopen and actually change selection -> ConfirmDialog should trigger on cancel.
+    await wrapper.setProps({ modelValue: false })
+    await openModal(wrapper)
+    const emittedBefore = wrapper.emitted('update:modelValue')?.length || 0
+    await selectOption(wrapper, '[data-test="declarative-select"]', 'block')
+    await flushPromises()
+
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
+    expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
+    wrapper.unmount()
   })
 })

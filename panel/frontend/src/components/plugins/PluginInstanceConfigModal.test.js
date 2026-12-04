@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginInstanceConfigModal from './PluginInstanceConfigModal.vue'
+import { openSelect, selectOption } from '../../test/selectHelpers.js'
 
 const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
@@ -68,6 +69,10 @@ function mountModal(targetEligibility, overrides = {}) {
 }
 
 describe('PluginInstanceConfigModal target authority', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.configurePlugin.mockResolvedValue({ id: 'official.plugin-default' })
@@ -266,5 +271,117 @@ describe('PluginInstanceConfigModal target authority', () => {
     resolveSave({ id: 'official.plugin-default' })
     await flushPromises()
     expect(wrapper.get('[data-test="plugin-instance-config-modal"]').attributes('data-prevent-close')).toBe('false')
+  })
+
+  it('keeps config save available in footer for non-admin writers and admins on unpublished HTTP instances', async () => {
+    // Non-admin writer (canWrite=true, canPublish=false) on unpublished HTTP instance.
+    const writerModal = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        hasHTTPBackend: true,
+        canWrite: true,
+        canPublish: false,
+        packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
+        publishedEntries: []
+      }
+    )
+    expect(writerModal.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    expect(writerModal.find('.modal-footer-stub [data-test="plugin-publish-submit"]').exists()).toBe(false)
+    await writerModal.get('.modal-footer-stub [data-test="plugin-config-submit"]').trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin).toHaveBeenCalledTimes(1)
+    writerModal.unmount()
+
+    // Admin (canWrite=true, canPublish=true) on unpublished HTTP instance: publish is primary, config save is secondary.
+    mocks.configurePlugin.mockClear()
+    const adminModal = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        hasHTTPBackend: true,
+        canWrite: true,
+        canPublish: true,
+        packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
+        publishedEntries: []
+      }
+    )
+    expect(adminModal.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    expect(adminModal.find('.modal-footer-stub [data-test="plugin-publish-submit"]').classes()).toContain('btn--primary')
+    const secondarySave = adminModal.get('.modal-footer-stub [data-test="plugin-config-submit"]')
+    expect(secondarySave.classes()).toContain('btn--secondary')
+    await secondarySave.trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin).toHaveBeenCalledTimes(1)
+    expect(mocks.publishPlugin).not.toHaveBeenCalled()
+    adminModal.unmount()
+  })
+
+  it('does not mark declarative form dirty when opening and dismissing a declarative BaseSelect without changing selection', async () => {
+    const wrapper = mount(PluginInstanceConfigModal, {
+      props: {
+        modelValue: true,
+        pluginId: 'official.plugin',
+        instance: {
+          id: 'official.plugin-default',
+          resource_group_id: 'default',
+          targets: ['edge-a'],
+          policy_chains: [],
+          bindings: []
+        },
+        document: {
+          schema_version: 1,
+          title: '配置',
+          components: [
+            {
+              type: 'select',
+              id: 'mode',
+              label: '模式',
+              binding: '/mode',
+              options: [
+                { value: 'observe', label: '观察' },
+                { value: 'block', label: '拦截' }
+              ]
+            }
+          ],
+          actions: [{ type: 'submit', id: 'save', label: '保存配置' }]
+        },
+        config: { mode: 'observe' },
+        configSchema: { type: 'object', properties: { mode: { type: 'string' } } },
+        packageDetail: { manifest: { extension_points: [] } },
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        canWrite: true,
+        targetEligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: false }
+      },
+      global: {
+        stubs: {
+          BaseModal: BaseModalStub
+        }
+      }
+    })
+    await flushPromises()
+
+    // Open declarative BaseSelect and dismiss without changing value.
+    const listbox = await openSelect(wrapper, '[data-test="declarative-select"]')
+    expect(listbox).toBeTruthy()
+    listbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+
+    // Reopen and change selection -> ConfirmDialog should open on cancel.
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    const emittedBefore = wrapper.emitted('update:modelValue')?.length || 0
+    await selectOption(wrapper, '[data-test="declarative-select"]', 'block')
+    await flushPromises()
+
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
+    expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
+    wrapper.unmount()
   })
 })
