@@ -65,26 +65,36 @@ type PKILeaseFence struct {
 // A concurrent renewal or owner/epoch change rejects the mutation instead of
 // degrading to a service-layer preflight check.
 func (tx *PKITransaction) RequirePKILeaseFence(ctx context.Context, fence PKILeaseFence) error {
+	_, err := tx.requirePKILeaseFence(ctx, fence)
+	return err
+}
+
+func (tx *PKITransaction) requirePKILeaseFence(ctx context.Context, fence PKILeaseFence) (PKISettingsRow, error) {
 	fence.PKIDomainID = strings.TrimSpace(fence.PKIDomainID)
 	fence.InstanceID = strings.TrimSpace(fence.InstanceID)
 	fence.LeaseTerm = strings.TrimSpace(fence.LeaseTerm)
 	if fence.PKIDomainID == "" || fence.PKIEpoch < 0 || fence.InstanceID == "" || fence.LeaseTerm == "" || fence.LeaseDeadline.IsZero() {
-		return pkiInvariant("PKI lease fence fields are incomplete")
+		return PKISettingsRow{}, pkiInvariant("PKI lease fence fields are incomplete")
 	}
 
 	settings, found, err := tx.GetPKISettingsForUpdate(ctx)
 	if err != nil {
-		return err
+		return PKISettingsRow{}, err
 	}
 	if !found || settings.PKIDomainID != fence.PKIDomainID || settings.PKIEpoch != fence.PKIEpoch {
-		return ErrPKILeaseFence
+		return PKISettingsRow{}, ErrPKILeaseFence
 	}
 
+	databaseNow := "CURRENT_TIMESTAMP"
+	if tx.db.Dialector.Name() == "postgres" {
+		// PostgreSQL's CURRENT_TIMESTAMP is fixed at transaction start.
+		databaseNow = "clock_timestamp()"
+	}
 	var row PKIInstanceLeaseRow
 	err = tx.db.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where(
-			"id = ? AND pki_domain_id = ? AND pki_epoch = ? AND instance_id = ? AND lease_term = ? AND state = ? AND lease_deadline = ? AND lease_deadline > CURRENT_TIMESTAMP",
+			"id = ? AND pki_domain_id = ? AND pki_epoch = ? AND instance_id = ? AND lease_term = ? AND state = ? AND lease_deadline = ? AND lease_deadline > "+databaseNow,
 			PKILeaseSingletonID,
 			fence.PKIDomainID,
 			fence.PKIEpoch,
@@ -95,15 +105,19 @@ func (tx *PKITransaction) RequirePKILeaseFence(ctx context.Context, fence PKILea
 		).
 		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrPKILeaseFence
+		return PKISettingsRow{}, ErrPKILeaseFence
 	}
-	return err
+	return settings, err
 }
 
 // WithPKITransaction is the only supported mutation boundary for canonical PKI
 // facts. The complete relation graph is checked before its transaction can
 // commit, so insertion order may use forward references without exposing them.
 func (s *GormStore) WithPKITransaction(ctx context.Context, mutate func(*PKITransaction) error) error {
+	return s.withPKITransaction(ctx, nil, mutate)
+}
+
+func (s *GormStore) withPKITransaction(ctx context.Context, opts *sql.TxOptions, mutate func(*PKITransaction) error) error {
 	if mutate == nil {
 		return fmt.Errorf("PKI mutation callback is required")
 	}
@@ -118,13 +132,16 @@ func (s *GormStore) WithPKITransaction(ctx context.Context, mutate func(*PKITran
 		// and accidentally commit invalid PKI rows in its outer transaction.
 		return s.db.WithContext(ctx).Transaction(run)
 	}
-	return s.writeTransaction(ctx, run)
+	return s.writeTransactionWithOptions(ctx, opts, run)
 }
 
 func (tx *PKITransaction) CreatePKISettings(ctx context.Context, row PKISettingsRow) error {
 	row.ID = PKISettingsSingletonID
 	if strings.TrimSpace(row.PKIDomainID) == "" || row.CALifetimeSeconds <= 0 || row.EndpointLifetimeSeconds <= 0 || row.AuditRetentionDays <= 0 || row.SecurityRevision < 0 || row.PKIEpoch < 0 || row.CreatedAt.IsZero() || row.UpdatedAt.IsZero() {
 		return pkiInvariant("settings fields are incomplete")
+	}
+	if row.MigrationOperationID != "" || row.MigrationEnabledAt != nil || row.MigrationStrictCommittedAt != nil {
+		return pkiInvariant("new PKI settings cannot contain transport migration state")
 	}
 	return tx.db.WithContext(ctx).Create(&row).Error
 }
@@ -715,10 +732,12 @@ func (tx *PKITransaction) ClearPKIRelayFailClosed(ctx context.Context, securityR
 }
 
 func (tx *PKITransaction) ListPKIRelayBarrierAgents(ctx context.Context) ([]AgentRow, error) {
-	// Freeze the target set through the caller's final replacement/finalize
-	// transaction. PostgreSQL needs a table-level SHARE lock to prevent phantom
-	// agent inserts after this read. SQLite has no row/gap locks, so a no-op
-	// singleton write acquires its database writer reservation before the scan.
+	return tx.listPKIAgentsForUpdate(ctx)
+}
+
+func (tx *PKITransaction) listPKIAgentsForUpdate(ctx context.Context) ([]AgentRow, error) {
+	// PostgreSQL needs a table-level SHARE lock to prevent phantom agent
+	// inserts. SQLite has no row/gap locks, so reserve the writer before the scan.
 	switch tx.db.Dialector.Name() {
 	case "postgres":
 		if err := tx.db.WithContext(ctx).Exec("LOCK TABLE agents IN SHARE MODE").Error; err != nil {
@@ -1632,6 +1651,9 @@ func loadPKICanonicalStateFromDB(ctx context.Context, db *gorm.DB) (PKICanonical
 	state := PKICanonicalState{}
 	var settings PKISettingsRow
 	if err := db.WithContext(ctx).First(&settings, PKISettingsSingletonID).Error; err == nil {
+		if _, err := settings.transportMigrationState(); err != nil {
+			return PKICanonicalState{}, err
+		}
 		state.Settings = &settings
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return PKICanonicalState{}, err
@@ -1735,6 +1757,10 @@ func validatePKICanonicalRelationships(ctx context.Context, db *gorm.DB, localAg
 		parsed, parseErr := validatePKIAuthorityCertificate(authority)
 		if parseErr != nil {
 			return parseErr
+		}
+		if state.Settings.MigrationStrictCommittedAt != nil && authority.Status == "active" &&
+			pkicrypto.KeyProfile(parsed.PublicKey) != pkicrypto.MLDSA65 {
+			return pkiInvariant("committed strict transport requires ML-DSA-65 for the active authority")
 		}
 		authorities[authority.ID] = authority
 		authoritiesByGeneration[authority.Generation] = authority

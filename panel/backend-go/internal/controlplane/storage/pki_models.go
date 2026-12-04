@@ -37,17 +37,20 @@ const (
 // domain. Durations are stored as seconds/days so the representation is
 // portable across every supported database driver.
 type PKISettingsRow struct {
-	ID                      int       `gorm:"column:id;primaryKey;autoIncrement:false;check:pki_settings_singleton,id = 1"`
-	PKIDomainID             string    `gorm:"column:pki_domain_id;not null;uniqueIndex:idx_pki_settings_domain"`
-	CALifetimeSeconds       int64     `gorm:"column:ca_lifetime_seconds;not null"`
-	EndpointLifetimeSeconds int64     `gorm:"column:endpoint_lifetime_seconds;not null"`
-	AuditRetentionDays      int       `gorm:"column:audit_retention_days;not null"`
-	SecurityRevision        int64     `gorm:"column:security_revision;not null;default:0"`
-	PKIEpoch                int64     `gorm:"column:pki_epoch;not null;default:0"`
-	UpgradeState            string    `gorm:"column:upgrade_state;not null;default:''"`
-	RelayFailClosed         bool      `gorm:"column:relay_fail_closed;not null;default:false"`
-	CreatedAt               time.Time `gorm:"column:created_at;not null"`
-	UpdatedAt               time.Time `gorm:"column:updated_at;not null"`
+	ID                         int        `gorm:"column:id;primaryKey;autoIncrement:false;check:pki_settings_singleton,id = 1"`
+	PKIDomainID                string     `gorm:"column:pki_domain_id;not null;uniqueIndex:idx_pki_settings_domain"`
+	CALifetimeSeconds          int64      `gorm:"column:ca_lifetime_seconds;not null"`
+	EndpointLifetimeSeconds    int64      `gorm:"column:endpoint_lifetime_seconds;not null"`
+	AuditRetentionDays         int        `gorm:"column:audit_retention_days;not null"`
+	SecurityRevision           int64      `gorm:"column:security_revision;not null;default:0"`
+	PKIEpoch                   int64      `gorm:"column:pki_epoch;not null;default:0"`
+	UpgradeState               string     `gorm:"column:upgrade_state;not null;default:''"`
+	RelayFailClosed            bool       `gorm:"column:relay_fail_closed;not null;default:false"`
+	MigrationOperationID       string     `gorm:"column:migration_operation_id;size:256;not null;default:''"`
+	MigrationEnabledAt         *time.Time `gorm:"column:migration_enabled_at"`
+	MigrationStrictCommittedAt *time.Time `gorm:"column:migration_strict_committed_at"`
+	CreatedAt                  time.Time  `gorm:"column:created_at;not null"`
+	UpdatedAt                  time.Time  `gorm:"column:updated_at;not null"`
 }
 
 type PKIAuthorityRow struct {

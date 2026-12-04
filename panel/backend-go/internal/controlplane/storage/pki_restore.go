@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -193,6 +194,14 @@ func (s *GormStore) ActivatePKISQLiteRestoreBundle(ctx context.Context, bundle P
 		return errors.Join(fmt.Errorf("checkpoint active SQLite after protected restore cleanup: %w", err),
 			downgradePKIRestoreGroupLock(ctx, group))
 	}
+	activeMigrationDB, err := pkiRestoreMigrationDB(s.databaseLifecycle.pool)
+	if err != nil {
+		return errors.Join(err, downgradePKIRestoreGroupLock(ctx, group))
+	}
+	activeMigration, err := loadPKITransportMigration(ctx, activeMigrationDB)
+	if err != nil {
+		return errors.Join(err, downgradePKIRestoreGroupLock(ctx, group))
+	}
 	if err := requirePKISQLiteRestoreLeaseFence(ctx, s.databaseLifecycle.pool, bundle.ExpectedLease); err != nil {
 		return errors.Join(fmt.Errorf("re-authorize protected restore after cleanup: %w", err), downgradePKIRestoreGroupLock(ctx, group))
 	}
@@ -263,6 +272,9 @@ func (s *GormStore) ActivatePKISQLiteRestoreBundle(ctx context.Context, bundle P
 	if err := reopenPKIRestoreGroupLocked(group); err != nil {
 		return rollback(fmt.Errorf("reopen restored SQLite: %w", err))
 	}
+	if err := checkPKIRestoreTransportMigration(ctx, s.databaseLifecycle.pool, activeMigration); err != nil {
+		return rollback(err)
+	}
 	if bundle.Hooks.AfterSwap != nil {
 		if err := bundle.Hooks.AfterSwap(); err != nil {
 			return rollback(err)
@@ -299,6 +311,42 @@ func (s *GormStore) ActivatePKISQLiteRestoreBundle(ctx context.Context, bundle P
 	committedErr := errors.Join(cleanupErr, lockErr)
 	if committedErr != nil {
 		return errors.Join(ErrPKIRestoreCleanupPending, ErrPKIRestoreJournalOwnsCleanup, committedErr)
+	}
+	return nil
+}
+
+func pkiRestoreMigrationDB(pool gorm.ConnPool) (*gorm.DB, error) {
+	// Restore holds the exclusive lifecycle lock, so use the already-open pool
+	// without the public GormStore's lifecycle callbacks.
+	return gorm.Open(sqlite.Dialector{Conn: pool}, &gorm.Config{})
+}
+
+func checkPKIRestoreTransportMigration(ctx context.Context, pool gorm.ConnPool, active PKITransportMigrationState) error {
+	db, err := pkiRestoreMigrationDB(pool)
+	if err != nil {
+		return err
+	}
+	restored, err := loadPKITransportMigration(ctx, db)
+	if err != nil {
+		return err
+	}
+	if active.EnabledAt != nil && (active.OperationID != restored.OperationID || restored.EnabledAt == nil ||
+		!active.EnabledAt.Equal(*restored.EnabledAt)) {
+		return pkiInvariant("protected restore would replace the enabled PKI transport migration")
+	}
+	if active.StrictCommittedAt != nil && (restored.StrictCommittedAt == nil ||
+		!active.StrictCommittedAt.Equal(*restored.StrictCommittedAt)) {
+		return pkiInvariant("protected restore would replace the committed strict PKI transport floor")
+	}
+	// A backup predating these columns remains restorable before activation.
+	// Apply the additive schema changes before committing the promoted image.
+	migrator := db.WithContext(ctx).Migrator()
+	for _, field := range []string{"MigrationOperationID", "MigrationEnabledAt", "MigrationStrictCommittedAt"} {
+		if !migrator.HasColumn(&PKISettingsRow{}, field) {
+			if err := migrator.AddColumn(&PKISettingsRow{}, field); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
