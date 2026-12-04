@@ -84,7 +84,7 @@ func prepareAccount(
 	keyPEM := append([]byte(nil), record.KeyPEM...)
 	var key crypto.Signer
 	if len(keyPEM) == 0 {
-		key, keyPEM, _, err = prepareCertificateKey(nil, random)
+		key, keyPEM, err = generateRSAKeyPEM(random, 2048)
 		if err != nil {
 			return prepared, normalizeError("account_key_generate", err)
 		}

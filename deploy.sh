@@ -746,13 +746,13 @@ issue_certificate_dns() {
     fi
 
     log_info "使用 DNS 模式 ($dns_provider) 申请证书..."
-    if "$ACME_SH" --issue --dns "$dns_arg" $domains_arg --keylength ec-256; then
+    if "$ACME_SH" --issue --dns "$dns_arg" $domains_arg --keylength ec-384; then
         return 0
     fi
 
     log_warn "DNS 申请首次失败，清理残留状态后使用 --force 重试一次..."
     cleanup_stale_acme_record "$format_cert_domain"
-    if ! "$ACME_SH" --issue --force --dns "$dns_arg" $domains_arg --keylength ec-256; then
+    if ! "$ACME_SH" --issue --force --dns "$dns_arg" $domains_arg --keylength ec-384; then
         log_error "证书申请失败（重试后仍失败）。"
         return 1
     fi
@@ -783,13 +783,13 @@ issue_certificate_standalone() {
     fi
 
     # 使用 format_cert_domain (无括号) 进行申请
-    if "$ACME_SH" --issue --standalone -d "$format_cert_domain" --keylength ec-256 $issue_extra_args $listen_arg; then
+    if "$ACME_SH" --issue --standalone -d "$format_cert_domain" --keylength ec-384 $issue_extra_args $listen_arg; then
         return 0
     fi
 
     log_warn "Standalone 申请首次失败，清理残留状态后使用 --force 重试一次..."
     cleanup_stale_acme_record "$format_cert_domain"
-    if ! "$ACME_SH" --issue --force --standalone -d "$format_cert_domain" --keylength ec-256 $issue_extra_args $listen_arg; then
+    if ! "$ACME_SH" --issue --force --standalone -d "$format_cert_domain" --keylength ec-384 $issue_extra_args $listen_arg; then
         log_error "证书申请失败（重试后仍失败）。请检查域名/IP解析是否正确，或防火墙是否放行 80 端口。"
         return 1
     fi

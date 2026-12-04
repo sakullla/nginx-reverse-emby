@@ -12,6 +12,21 @@ import (
 	"time"
 )
 
+func TestNewCertificateKeyUsesRSA3072(t *testing.T) {
+	_, keyPEM, err := prepareCertificateKey(nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := parsePrivateKeyPEM(keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, ok := key.Public().(*rsa.PublicKey)
+	if !ok || publicKey.N.BitLen() != 3072 {
+		t.Fatal("new ACME certificate key must be RSA 3072")
+	}
+}
+
 func TestMaterialValidationContract(t *testing.T) {
 	now := time.Date(2026, 7, 25, 12, 0, 0, 0, time.UTC)
 	certKey := mustTestRSAKey(t)

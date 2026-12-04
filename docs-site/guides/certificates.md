@@ -27,6 +27,8 @@ Relay 的 tunnel identity、内部 CA、轮转和撤销属于另一安全域，�
 
 ## HTTP-01 自动签发（推荐）
 
+Go 签发流程新建证书私钥时默认使用 RSA 3072 位。使用旧版 `deploy.sh` 新申请的 ECDSA 证书默认使用 P-384。复用已有私钥的续期继续沿用原密钥，ACME 账户也无需重新注册。 [Let’s Encrypt 算法建议](https://letsencrypt.org/2026/12/03/crypto-algorithms)
+
 最简单的方式。创建 HTTPS 入口的 HTTP 规则后，Agent 自动完成申请，无需额外配置。
 
 前置条件：

@@ -162,7 +162,7 @@ func (e Engine) Issue(ctx context.Context, request IssueRequest) (IssueResult, e
 		return result, WrapError(CategoryOrder, "wait_order", errors.New("order finalize URL is empty"))
 	}
 
-	certificateKey, certificateKeyPEM, _, err := prepareCertificateKey(request.ExistingKeyPEM, random)
+	certificateKey, certificateKeyPEM, err := prepareCertificateKey(request.ExistingKeyPEM, random)
 	if err != nil {
 		return result, normalizeError("certificate_key", err)
 	}

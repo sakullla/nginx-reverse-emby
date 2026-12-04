@@ -71,8 +71,13 @@ func TestEngineIssuesDomainReusesKeyAndCleansUp(t *testing.T) {
 	if result.Account.URI != "https://ca.invalid/acct/1" {
 		t.Fatalf("account URI = %q", result.Account.URI)
 	}
-	if len(result.AccountKeyPEM) == 0 {
-		t.Fatal("account key PEM is empty")
+	accountKey, err := parsePrivateKeyPEM(result.AccountKeyPEM)
+	if err != nil {
+		t.Fatalf("account key PEM is invalid: %v", err)
+	}
+	accountPublicKey, ok := accountKey.Public().(*rsa.PublicKey)
+	if !ok || accountPublicKey.N.BitLen() != 2048 {
+		t.Fatal("existing ACME account key generation policy changed")
 	}
 	if solver.cleanupCalls != 1 {
 		t.Fatalf("cleanup calls = %d, want 1", solver.cleanupCalls)

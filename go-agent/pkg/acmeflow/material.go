@@ -28,26 +28,30 @@ type MaterialPolicy struct {
 	MaxClockSkew time.Duration
 }
 
-func prepareCertificateKey(existingPEM []byte, random io.Reader) (crypto.Signer, []byte, bool, error) {
+func prepareCertificateKey(existingPEM []byte, random io.Reader) (crypto.Signer, []byte, error) {
 	if len(existingPEM) != 0 {
 		key, err := parsePrivateKeyPEM(existingPEM)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
-		return key, append([]byte(nil), existingPEM...), true, nil
+		return key, append([]byte(nil), existingPEM...), nil
 	}
+	return generateRSAKeyPEM(random, 3072)
+}
+
+func generateRSAKeyPEM(random io.Reader, bits int) (*rsa.PrivateKey, []byte, error) {
 	if random == nil {
 		random = rand.Reader
 	}
-	key, err := rsa.GenerateKey(random, 2048)
+	key, err := rsa.GenerateKey(random, bits)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, err
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{
 		Type:  "RSA PRIVATE KEY",
 		Bytes: x509.MarshalPKCS1PrivateKey(key),
 	})
-	return key, keyPEM, false, nil
+	return key, keyPEM, nil
 }
 
 func parsePrivateKeyPEM(keyPEM []byte) (crypto.Signer, error) {
