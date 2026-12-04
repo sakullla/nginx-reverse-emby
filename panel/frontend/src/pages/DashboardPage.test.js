@@ -16,7 +16,7 @@ const attentionPayload = {
 
 const { useCertificatesSpy, agentsState, attentionState } = vi.hoisted(() => ({
   useCertificatesSpy: vi.fn(),
-  agentsState: { list: [], ref: null },
+  agentsState: { list: [], ref: null, isError: false, error: null, isFetching: false, refetch: null },
   attentionState: { data: null, error: false, refetch: null }
 }))
 
@@ -29,7 +29,14 @@ vi.mock('vue-router', () => ({
 vi.mock('../hooks/useAgents', () => ({
   useAgents: () => {
     agentsState.ref = ref(agentsState.list)
-    return { data: agentsState.ref, isLoading: ref(false) }
+    return {
+      data: agentsState.ref,
+      isLoading: ref(false),
+      isError: ref(agentsState.isError),
+      error: ref(agentsState.error),
+      isFetching: ref(agentsState.isFetching),
+      refetch: agentsState.refetch
+    }
   }
 }))
 
@@ -97,6 +104,10 @@ beforeEach(() => {
     { id: 'a1', status: 'online' },
     { id: 'a2', status: 'offline' }
   ]
+  agentsState.isError = false
+  agentsState.error = null
+  agentsState.isFetching = false
+  agentsState.refetch = vi.fn()
   attentionState.data = attentionPayload
   attentionState.error = false
   attentionState.refetch = vi.fn()
@@ -153,6 +164,22 @@ describe('DashboardPage 健康优先布局', () => {
     const wrapper = await mountPage()
     const bar = wrapper.get('[data-testid="attention-bar"]')
     expect(bar.attributes('data-error')).toBe('true')
+  })
+
+  it('节点列表请求失败时展示 ErrorState 并支持重试', async () => {
+    agentsState.list = []
+    agentsState.isError = true
+    agentsState.error = new Error('network down')
+    const wrapper = await mountPage()
+
+    const errorState = wrapper.get('[data-testid="dashboard-agents-error"]')
+    expect(errorState.text()).toContain('节点列表加载失败')
+    expect(errorState.text()).toContain('network down')
+    expect(wrapper.text()).not.toContain('还没有节点')
+    expect(wrapper.find('[data-testid="onboarding-checklist"]').exists()).toBe(false)
+
+    await errorState.get('button').trigger('click')
+    expect(agentsState.refetch).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -1,8 +1,22 @@
 <template>
   <div v-if="visible" class="dashboard-traffic">
-    <div v-if="aggregateQuery.isLoading.value" class="dashboard-traffic__loading">
-      <div class="spinner"></div>
-    </div>
+    <SkeletonList
+      v-if="aggregateQuery.isLoading.value"
+      variant="cards"
+      :count="2"
+      label="流量统计加载中"
+    />
+
+    <ErrorState
+      v-else-if="showTrafficError"
+      compact
+      class="dt-cell dashboard-traffic__error"
+      data-testid="traffic-error"
+      title="流量数据加载失败"
+      :message="trafficErrorMessage"
+      :retrying="retryingTraffic"
+      @retry="retryTraffic"
+    />
 
     <template v-else>
       <!-- 趋势主视觉(内嵌 KPI 仪表行) + 右栏流量 TOP -->
@@ -18,7 +32,8 @@
                     :key="option.value"
                     type="button"
                     class="dashboard-traffic__view-btn"
-                    :class="{ 'dashboard-traffic__view-btn--active': trafficView === option.value }"
+                    :class="{ 'dashboard-traffic__view-btn--active': activeTrafficView === option.value }"
+                    :aria-pressed="activeTrafficView === option.value"
                     data-testid="trend-view-btn"
                     @click="trafficView = option.value"
                   >
@@ -33,6 +48,7 @@
                     type="button"
                     class="dashboard-traffic__granularity-btn"
                     :class="{ 'dashboard-traffic__granularity-btn--active': granularity === option.value }"
+                    :aria-pressed="granularity === option.value"
                     @click="granularity = option.value"
                   >
                     {{ option.label }}
@@ -91,15 +107,21 @@
           </div>
 
           <template v-if="isRulesView">
-            <div v-for="(rule, i) in topRules" :key="topRuleKey(rule)" class="dt-top-rule" @click="navigateToAgent(rule)">
-              <div class="dt-top-rule__info">
+            <button
+              v-for="(rule, i) in topRules"
+              :key="topRuleKey(rule)"
+              type="button"
+              class="dt-top-rule"
+              @click="navigateToTopRule(rule)"
+            >
+              <span class="dt-top-rule__info">
                 <span class="dt-top-rule__name">{{ rule.label }}</span>
                 <span class="dt-top-rule__value">{{ formatBytes(rule.accounted_bytes) }}</span>
-              </div>
-              <div class="dt-top-rule__bar">
-                <div class="dt-top-rule__fill" :style="{ width: topRulePercent(rule) + '%', background: DISTRIBUTION_COLORS[i % DISTRIBUTION_COLORS.length] }" />
-              </div>
-            </div>
+              </span>
+              <span class="dt-top-rule__bar">
+                <span class="dt-top-rule__fill" :style="{ width: topRulePercent(rule) + '%', background: DISTRIBUTION_COLORS[i % DISTRIBUTION_COLORS.length] }" />
+              </span>
+            </button>
             <EmptyState
               v-if="!topRules.length"
               compact
@@ -113,11 +135,17 @@
           </template>
 
           <template v-else>
-            <div v-for="(node, i) in topNodes" :key="'top-node-' + node.agent_id" class="dt-top-item" @click="navigateToAgent(node)">
+            <button
+              v-for="(node, i) in topNodes"
+              :key="'top-node-' + node.agent_id"
+              type="button"
+              class="dt-top-item"
+              @click="navigateToAgent(node)"
+            >
               <span class="dt-top-item__rank" :style="rankStyle(i)">{{ i + 1 }}</span>
               <span class="dt-top-item__name">{{ node.name || node.agent_id }}</span>
               <span class="dt-top-item__value">{{ formatBytes(node.used_bytes) }}</span>
-            </div>
+            </button>
             <EmptyState
               v-if="!topNodes.length"
               compact
@@ -146,6 +174,8 @@ import { fetchSystemInfo } from '../../api'
 import TrafficTrendChart from './TrafficTrendChart.vue'
 import AgentPicker from '../../components/AgentPicker.vue'
 import EmptyState from '../base/EmptyState.vue'
+import ErrorState from '../base/ErrorState.vue'
+import SkeletonList from '../base/SkeletonList.vue'
 import { formatBytes, usagePercent } from '../../utils/trafficStats.js'
 
 const router = useRouter()
@@ -193,6 +223,16 @@ const topModeLabel = computed(() => (isRulesView.value ? '规则' : '节点'))
 const allAgentsQuery = useTrafficAggregate('', trafficStatsEnabled, granularity)
 // 节点 / 规则视角都跟随 AgentPicker 过滤
 const aggregateQuery = useTrafficAggregate(selectedAgentId, trafficStatsEnabled, granularity)
+const showTrafficError = computed(() => Boolean(aggregateQuery.isError?.value))
+const trafficErrorMessage = computed(() => aggregateQuery.error?.value?.message || '无法获取流量统计数据，请稍后重试。')
+const retryingTraffic = computed(() => Boolean(aggregateQuery.isFetching?.value))
+
+function retryTraffic() {
+  if (allAgentsQuery.isError?.value) {
+    allAgentsQuery.refetch?.()
+  }
+  return aggregateQuery.refetch?.()
+}
 
 const MOCK_AGENTS = [
   { agent_id: 'mock-1', name: '节点-A', used_bytes: 1073741824, quota_bytes: 2147483648, remaining_bytes: 1073741824, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: false },
@@ -295,6 +335,12 @@ const topNodes = computed(() => {
 
 const topRules = computed(() => (aggregateQuery.data.value?.top_rules ?? []).slice(0, 5))
 
+const TOP_RULE_ROUTE_BY_SCOPE = {
+  http_rule: '/rules',
+  l4_rule: '/l4',
+  relay_listener: '/relay-listeners'
+}
+
 function navigateToAgent(agent) {
   if (agent?.agent_id) {
     router.push({
@@ -304,7 +350,27 @@ function navigateToAgent(agent) {
   }
 }
 
-const DISTRIBUTION_COLORS = ['#6d6af5', '#22b8cf', '#34c38f', '#f5a524', '#f0607a', '#a77bf3', '#4aa3f0']
+function navigateToTopRule(rule) {
+  const path = TOP_RULE_ROUTE_BY_SCOPE[String(rule?.scope_type || '').trim()]
+  const scopeId = String(rule?.scope_id ?? '').trim()
+  if (path && scopeId) {
+    const query = { search: `#id=${scopeId}` }
+    if (rule?.agent_id) query.agentId = rule.agent_id
+    router.push({ path, query })
+    return
+  }
+  navigateToAgent(rule)
+}
+
+const DISTRIBUTION_COLORS = [
+  'var(--color-chart-1, #5b57e8)',
+  'var(--color-chart-2, #0e9fbb)',
+  'var(--color-chart-3, #16a34a)',
+  'var(--color-chart-4, #d97706)',
+  'var(--color-chart-5, #e11d48)',
+  'var(--color-chart-6, #8b5cf6)',
+  'var(--color-chart-7, #2563eb)'
+]
 
 function rankStyle(index) {
   return { background: DISTRIBUTION_COLORS[index % DISTRIBUTION_COLORS.length] }
@@ -564,21 +630,32 @@ function scalePoints(points, factor) {
 
 /* TOP 列表 */
 .dt-top-item {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 0.5rem;
   padding: 0.45rem 0;
   font-size: 0.8125rem;
+  font-family: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
   border-bottom: 1px solid var(--color-border-subtle);
   cursor: pointer;
   transition: background 150ms;
 }
-.dt-top-item:hover {
+.dt-top-item:hover,
+.dt-top-item:focus-visible {
   background: var(--color-bg-hover);
   border-radius: var(--radius-sm);
   margin: 0 -0.25rem;
   padding-left: 0.25rem;
   padding-right: 0.25rem;
+  width: calc(100% + 0.5rem);
+}
+.dt-top-item:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 .dt-top-item:last-of-type { border-bottom: none; }
 .dt-top-item__rank {
@@ -609,17 +686,29 @@ function scalePoints(points, factor) {
 }
 
 .dt-top-rule {
+  display: block;
+  width: 100%;
   padding: 0.45rem 0;
+  font-family: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
   border-bottom: 1px solid var(--color-border-subtle);
   cursor: pointer;
   transition: background 150ms;
 }
-.dt-top-rule:hover {
+.dt-top-rule:hover,
+.dt-top-rule:focus-visible {
   background: var(--color-bg-hover);
   border-radius: var(--radius-sm);
   margin: 0 -0.25rem;
   padding-left: 0.25rem;
   padding-right: 0.25rem;
+  width: calc(100% + 0.5rem);
+}
+.dt-top-rule:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 .dt-top-rule:last-of-type { border-bottom: none; }
 .dt-top-rule__info {
@@ -642,12 +731,14 @@ function scalePoints(points, factor) {
   white-space: nowrap;
 }
 .dt-top-rule__bar {
+  display: block;
   height: 5px;
   background: var(--color-border-default);
   border-radius: var(--radius-full);
   overflow: hidden;
 }
 .dt-top-rule__fill {
+  display: block;
   height: 100%;
   border-radius: var(--radius-full);
   transition: width 0.45s var(--ease-default, ease);
@@ -741,22 +832,6 @@ function scalePoints(points, factor) {
   color: var(--color-primary);
   box-shadow: var(--shadow-sm);
 }
-
-.dashboard-traffic__loading {
-  display: flex;
-  justify-content: center;
-  padding: 2rem;
-}
-
-.spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--color-border-default);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 1024px) {
   .dashboard-traffic__row--main {

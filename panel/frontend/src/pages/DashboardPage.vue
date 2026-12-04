@@ -11,7 +11,7 @@
     <OnboardingChecklist
       class="dashboard__onboarding card-enter"
       :agents="agents || []"
-      :loaded="!isLoading"
+      :loaded="!isLoading && !agentsLoadError"
     />
 
     <!-- 第一屏:系统健康总览(需关注条 + 集群指标 + 节点状态) -->
@@ -24,6 +24,17 @@
 
     <!-- Loading state -->
     <SkeletonList v-if="isLoading" variant="cards" :count="3" label="仪表盘加载中" />
+
+    <!-- Error state -->
+    <ErrorState
+      v-else-if="agentsLoadError"
+      class="card-enter"
+      data-testid="dashboard-agents-error"
+      title="节点列表加载失败"
+      :message="agentsErrorMessage"
+      :retrying="retryingAgents"
+      @retry="retryAgents"
+    />
 
     <!-- Empty state -->
     <EmptyState
@@ -84,8 +95,24 @@ import ClusterMetricsCard from '../components/dashboard/ClusterMetricsCard.vue'
 import DashboardTrafficModule from '../components/traffic/DashboardTrafficModule.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
+import ErrorState from '../components/base/ErrorState.vue'
 
-const { data: agents, isLoading } = useAgents()
+const {
+  data: agents,
+  isLoading,
+  isError: agentsIsError,
+  error: agentsError,
+  isFetching: agentsIsFetching,
+  refetch: refetchAgents
+} = useAgents()
+
+const agentsLoadError = computed(() => Boolean(agentsIsError?.value) && !(agents.value?.length))
+const agentsErrorMessage = computed(() => agentsError?.value?.message || '请检查控制面连接后重试')
+const retryingAgents = computed(() => Boolean(agentsIsFetching?.value))
+
+function retryAgents() {
+  return refetchAgents?.()
+}
 
 const { data: attentionData, isError: attentionIsError, refetch: refetchAttention } = useAttention()
 const attention = computed(() => attentionData.value?.ok ? attentionData.value : null)

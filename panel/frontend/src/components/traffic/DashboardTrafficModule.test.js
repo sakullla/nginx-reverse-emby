@@ -287,7 +287,7 @@ describe('DashboardTrafficModule', () => {
     warnSpy.mockRestore()
   })
 
-  it('navigates top nodes using route params for reserved agent ids', async () => {
+  it('navigates top nodes using keyboard-accessible button and route params for reserved agent ids', async () => {
     agents = [
       {
         agent_id: 'edge/1',
@@ -309,9 +309,9 @@ describe('DashboardTrafficModule', () => {
 
     const wrapper = await mountModule()
     // 默认按节点视角，TOP 直接显示节点
-    await vi.waitFor(() => expect(wrapper.findAll('.dt-top-item')).toHaveLength(2))
+    await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-item')).toHaveLength(2))
 
-    await wrapper.find('.dt-top-item').trigger('click')
+    await wrapper.find('button.dt-top-item').trigger('click')
 
     expect(routerPush).toHaveBeenCalledWith({
       name: 'agent-detail',
@@ -319,11 +319,14 @@ describe('DashboardTrafficModule', () => {
     })
   })
 
-  it('navigates top rules to their owning agent', async () => {
+  it('navigates top rules to their corresponding rule page with #id= filter and falls back to agent detail', async () => {
     aggregateByRequest.all = {
       ...buildAggregate(),
       top_rules: [
-        { agent_id: 'edge/2', key: 'edge/2:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-2 / HTTP #1', accounted_bytes: 2048 }
+        { agent_id: 'edge/2', key: 'edge/2:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-2 / HTTP #1', accounted_bytes: 4096 },
+        { agent_id: 'edge-1', key: 'edge-1:l4_rule:9', scope_type: 'l4_rule', scope_id: '9', label: 'edge-1 / L4 #9', accounted_bytes: 2048 },
+        { agent_id: 'edge-1', key: 'edge-1:relay_listener:7', scope_type: 'relay_listener', scope_id: '7', label: 'edge-1 / Relay #7', accounted_bytes: 1024 },
+        { agent_id: 'edge-3', key: 'edge-3:unknown', scope_type: '', scope_id: '', label: 'edge-3 / unknown', accounted_bytes: 512 }
       ]
     }
 
@@ -331,14 +334,98 @@ describe('DashboardTrafficModule', () => {
     await vi.waitFor(() => expect(wrapper.find('[data-testid="trend-view-btn"]').exists()).toBe(true))
     const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
     await rulesBtn.trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('.dt-top-rule').exists()).toBe(true))
+    await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-rule')).toHaveLength(4))
 
-    await wrapper.find('.dt-top-rule').trigger('click')
-
-    expect(routerPush).toHaveBeenCalledWith({
-      name: 'agent-detail',
-      params: { id: 'edge/2' }
+    const rows = wrapper.findAll('button.dt-top-rule')
+    await rows[0].trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/rules',
+      query: { agentId: 'edge/2', search: '#id=1' }
     })
+
+    await rows[1].trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/l4',
+      query: { agentId: 'edge-1', search: '#id=9' }
+    })
+
+    await rows[2].trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      path: '/relay-listeners',
+      query: { agentId: 'edge-1', search: '#id=7' }
+    })
+
+    await rows[3].trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith({
+      name: 'agent-detail',
+      params: { id: 'edge-3' }
+    })
+
+    expect(wrapper.find('.dt-top-rule__fill').attributes('style')).toContain('var(--color-chart-1')
+  })
+
+  it('sets aria-pressed on view and granularity segmented buttons', async () => {
+    const wrapper = await mountModule()
+
+    const viewBtns = wrapper.findAll('[data-testid="trend-view-btn"]')
+    const nodesBtn = viewBtns.find((b) => b.text() === '按节点')
+    const rulesBtn = viewBtns.find((b) => b.text() === '按规则')
+    expect(nodesBtn.attributes('aria-pressed')).toBe('true')
+    expect(rulesBtn.attributes('aria-pressed')).toBe('false')
+
+    await rulesBtn.trigger('click')
+    await nextTick()
+    expect(nodesBtn.attributes('aria-pressed')).toBe('false')
+    expect(rulesBtn.attributes('aria-pressed')).toBe('true')
+
+    const granBtns = wrapper.findAll('.dashboard-traffic__granularity-btn')
+    const hourBtn = granBtns.find((b) => b.text() === '小时')
+    const dayBtn = granBtns.find((b) => b.text() === '日')
+    expect(dayBtn.attributes('aria-pressed')).toBe('true')
+    expect(hourBtn.attributes('aria-pressed')).toBe('false')
+
+    await hourBtn.trigger('click')
+    await settleAsyncWork()
+    expect(hourBtn.attributes('aria-pressed')).toBe('true')
+    expect(dayBtn.attributes('aria-pressed')).toBe('false')
+  })
+
+  it('shows SkeletonList while loading and ErrorState with retry on aggregate failure', async () => {
+    let resolvePending
+    fetchTrafficAggregate.mockImplementationOnce(() => new Promise((resolve) => { resolvePending = resolve }))
+
+    const wrapper = mount(DashboardTrafficModule, {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: createQueryClient() }]],
+        stubs: { apexchart: ApexChartStub }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('.skeleton-list').exists()).toBe(true)
+    expect(wrapper.find('.spinner').exists()).toBe(false)
+
+    resolvePending(buildAggregate())
+    await settleAsyncWork()
+    expect(wrapper.find('.skeleton-list').exists()).toBe(false)
+
+    // Trigger error on refetch/granularity switch
+    fetchTrafficAggregate.mockRejectedValueOnce(new Error('aggregate unavailable'))
+    const hourBtn = wrapper.findAll('.dashboard-traffic__granularity-btn').find((b) => b.text() === '小时')
+    await hourBtn.trigger('click')
+    await settleAsyncWork()
+
+    const errorEl = wrapper.get('[data-testid="traffic-error"]')
+    expect(errorEl.text()).toContain('流量数据加载失败')
+    expect(errorEl.text()).toContain('aggregate unavailable')
+
+    // Click retry -> recovers
+    await errorEl.get('button').trigger('click')
+    await settleAsyncWork()
+    expect(wrapper.find('[data-testid="traffic-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true)
   })
 
   it('keeps all agents available after filtering to one agent', async () => {

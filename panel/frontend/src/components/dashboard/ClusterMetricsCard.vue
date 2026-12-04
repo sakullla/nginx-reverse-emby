@@ -3,7 +3,7 @@
     <h2 class="cluster-metrics__title">集群指标</h2>
 
     <RouterLink to="/agents" class="cluster-metrics__nodes" data-testid="metric-nodes">
-      <svg class="cluster-metrics__ring" data-testid="metric-ring" viewBox="0 0 96 96" width="84" height="84">
+      <svg class="cluster-metrics__ring" data-testid="metric-ring" viewBox="0 0 96 96" width="84" height="84" aria-hidden="true">
         <circle class="cluster-metrics__ring-track" cx="48" cy="48" r="40" />
         <circle
           class="cluster-metrics__ring-value"
@@ -84,7 +84,15 @@ const props = defineProps({
   defaultAgentId: { type: String, default: '' }
 })
 
-const DISTRIBUTION_COLORS = ['#6d6af5', '#22b8cf', '#34c38f', '#f5a524', '#f0607a', '#a77bf3', '#4aa3f0']
+const DISTRIBUTION_COLORS = [
+  'var(--color-chart-1, #5b57e8)',
+  'var(--color-chart-2, #0e9fbb)',
+  'var(--color-chart-3, #16a34a)',
+  'var(--color-chart-4, #d97706)',
+  'var(--color-chart-5, #e11d48)',
+  'var(--color-chart-6, #8b5cf6)',
+  'var(--color-chart-7, #2563eb)'
+]
 
 const onlineCount = computed(() => props.agents.filter(a => a.status === 'online').length)
 const offlineCount = computed(() => props.agents.length - onlineCount.value)
@@ -92,10 +100,13 @@ const offlineCount = computed(() => props.agents.length - onlineCount.value)
 const ringCircumference = 2 * Math.PI * 40
 const ringOffset = computed(() => {
   const total = props.agents.length
-  const ratio = total > 0 ? onlineCount.value / total : 0
+  if (total === 0) return ringCircumference
+  // 全部离线时渲染完整 danger 警戒环，避免 0% 弧长看不见红环
+  if (onlineCount.value === 0) return 0
+  const ratio = onlineCount.value / total
   return ringCircumference * (1 - ratio)
 })
-// 环弧画的是在线占比,颜色保持 success,全部离线才转 danger,避免「红弧=在线」的误导
+// 在线节点画 success 占比弧，全部离线时画完整 danger 警戒环
 const ringToneClass = computed(() => {
   if (!props.agents.length) return 'cluster-metrics__ring-value--muted'
   if (onlineCount.value === 0) return 'cluster-metrics__ring-value--danger'
@@ -255,11 +266,11 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
   background-position: center top;
   background-repeat: no-repeat;
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .cluster-metrics__row:hover {
-  background: var(--color-bg-hover);
+  background-color: var(--color-bg-hover);
 }
 
 .cluster-metrics__row-head {

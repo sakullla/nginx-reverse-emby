@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import ClusterMetricsCard from './ClusterMetricsCard.vue'
+import clusterMetricsSource from './ClusterMetricsCard.vue?raw'
 
 function mountCard(props = {}) {
   return mount(ClusterMetricsCard, {
@@ -22,12 +23,25 @@ function mountCard(props = {}) {
 }
 
 describe('ClusterMetricsCard', () => {
-  it('shows node health ring with online ratio', () => {
+  it('shows node health ring with online ratio and marks SVG aria-hidden', () => {
     const wrapper = mountCard()
     const ring = wrapper.find('[data-testid="metric-nodes"]')
     expect(ring.text()).toContain('2')
     expect(ring.text()).toContain('3')
-    expect(wrapper.find('[data-testid="metric-ring"]').exists()).toBe(true)
+    const svg = wrapper.get('[data-testid="metric-ring"]')
+    expect(svg.attributes('aria-hidden')).toBe('true')
+  })
+
+  it('draws a full visible danger ring when all agents are offline', () => {
+    const wrapper = mountCard({
+      agents: [
+        { id: 'a', status: 'offline', http_rules_count: 0, l4_rules_count: 0 },
+        { id: 'b', status: 'offline', http_rules_count: 0, l4_rules_count: 0 }
+      ]
+    })
+    const valueCircle = wrapper.get('.cluster-metrics__ring-value')
+    expect(valueCircle.classes()).toContain('cluster-metrics__ring-value--danger')
+    expect(Number(valueCircle.attributes('stroke-dashoffset'))).toBe(0)
   })
 
   it('shows http/l4/cert metric rows with totals and links', () => {
@@ -54,8 +68,11 @@ describe('ClusterMetricsCard', () => {
     expect(certs.classes()).not.toContain('cluster-metrics__row--danger')
   })
 
-  it('renders per-agent distribution bars for rule rows', () => {
+  it('renders themed per-agent distribution bars and preserves top divider on row hover', () => {
     const wrapper = mountCard()
-    expect(wrapper.findAll('[data-testid="metric-http"] .cluster-metrics__bar-seg').length).toBe(2)
+    const segs = wrapper.findAll('[data-testid="metric-http"] .cluster-metrics__bar-seg')
+    expect(segs.length).toBe(2)
+    expect(segs[0].attributes('style')).toContain('var(--color-chart-1')
+    expect(clusterMetricsSource).toContain('.cluster-metrics__row:hover {\n  background-color: var(--color-bg-hover);\n}')
   })
 })

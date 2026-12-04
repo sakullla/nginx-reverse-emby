@@ -2,7 +2,7 @@
   <div class="attention-bar" :class="{ 'attention-bar--alert': signals.length > 0 }">
     <template v-if="signals.length > 0">
       <span class="attention-bar__label">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
           <line x1="12" y1="9" x2="12" y2="13"/>
           <line x1="12" y1="17" x2="12.01" y2="17"/>
@@ -25,11 +25,11 @@
     </template>
     <template v-else-if="attention">
       <span class="attention-bar__ok" data-testid="attention-ok">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
           <path d="M22 4 12 14.01l-3-3"/>
         </svg>
-        一切正常,没有需要关注的异常
+        一切正常，没有需要关注的异常
       </span>
     </template>
     <template v-else-if="error">
@@ -41,7 +41,7 @@
         </svg>
         集群状态获取失败
       </span>
-      <button type="button" class="attention-bar__retry" data-testid="attention-retry" @click="emit('retry')">重试</button>
+      <button type="button" class="btn btn--secondary btn--sm attention-bar__retry" data-testid="attention-retry" @click="emit('retry')">重试</button>
     </template>
     <template v-else>
       <span class="attention-bar__loading">检查集群状态…</span>
@@ -59,9 +59,9 @@ const props = defineProps({
 
 const emit = defineEmits(['retry'])
 
-function agentTarget(group) {
+function agentTarget(group, fallback = '/agents') {
   const ids = group?.agent_ids || []
-  return ids.length === 1 ? `/agents/${ids[0]}` : '/agents'
+  return ids.length === 1 ? `/agents/${encodeURIComponent(ids[0])}` : fallback
 }
 
 const signals = computed(() => {
@@ -75,10 +75,10 @@ const signals = computed(() => {
     list.push({ key: 'blocked', count: a.blocked.count, label: '个节点流量阻断', to: agentTarget(a.blocked) })
   }
   if (a.expiring_certs?.count > 0) {
-    list.push({ key: 'certs', count: a.expiring_certs.count, label: '个证书即将过期', to: '/certs' })
+    list.push({ key: 'certs', count: a.expiring_certs.count, label: '个证书即将过期', to: '/certs?expiring=true' })
   }
   if (a.sync_failed?.count > 0) {
-    list.push({ key: 'sync', count: a.sync_failed.count, label: '个节点同步失败', to: agentTarget(a.sync_failed) })
+    list.push({ key: 'sync', count: a.sync_failed.count, label: '个节点同步失败', to: agentTarget(a.sync_failed, '/agents?status=failed') })
   }
   return list
 })
@@ -204,26 +204,7 @@ const signals = computed(() => {
 }
 
 .attention-bar__retry {
-  min-height: 40px;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 35%, var(--color-border-default));
-  background: transparent;
-  color: var(--color-danger, #ef4444);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-default);
-}
-
-.attention-bar__retry:hover {
-  background: color-mix(in srgb, var(--color-danger, #ef4444) 8%, transparent);
-}
-
-.attention-bar__retry:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
+  flex-shrink: 0;
 }
 
 @media (max-width: 640px) {
