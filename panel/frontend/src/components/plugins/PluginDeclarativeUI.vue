@@ -1,18 +1,36 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import PluginDeclarativeComponent from './PluginDeclarativeComponent.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import { assignOwnJSON, collectHiddenPointers, prunePointer, resolvePointer, setPointer } from '../../api/pluginCondition.js'
 import { collectDeclarativeConstraintErrors, sanitizePluginText } from '../../api/pluginSecurity.js'
 
-const props = defineProps({ document: { type: Object, required: true }, config: { type: Object, default: () => ({}) }, secretFields: { type: Array, default: () => [] }, saving: { type: Boolean, default: false }, actionBusy: { type: Boolean, default: false }, canConfigure: { type: Boolean, default: false }, canAct: { type: Boolean, default: false } })
+const props = defineProps({
+  document: { type: Object, required: true },
+  config: { type: Object, default: () => ({}) },
+  secretFields: { type: Array, default: () => [] },
+  saving: { type: Boolean, default: false },
+  actionBusy: { type: Boolean, default: false },
+  canConfigure: { type: Boolean, default: false },
+  canAct: { type: Boolean, default: false },
+  hideSubmitAction: { type: Boolean, default: false }
+})
 const emit = defineEmits(['submit', 'dynamic'])
+const rootRef = ref(null)
 const model = reactive({})
 const targets = reactive({})
 const secretReplacements = reactive({})
 const forceValidate = ref(false)
+const validationTick = ref(0)
 // Pending reset/dynamic action awaiting host-dialog confirmation instead of window.confirm.
 const pendingConfirm = ref(null)
+const visibleActions = computed(() => (props.document.actions || []).filter((item) => {
+  if (item.type === 'dynamic') return props.canAct
+  if (!props.canConfigure) return false
+  if (props.hideSubmitAction && item.type === 'submit') return false
+  return true
+}))
 watch(() => props.config, reset, { immediate: true, deep: true })
 function clone(value) { return JSON.parse(JSON.stringify(value || {})) }
 function reset() {
@@ -61,26 +79,66 @@ function setSecret(pointer, value) {
 function setValue(pointer, value) {
   setPointer(model, pointer, value)
 }
-function action(action) {
-	if (action.type === 'dynamic' ? !props.canAct : !props.canConfigure) return
-  if (action.type === 'submit') {
-    const hidden = collectHiddenPointers(props.document.components || [], model)
-    const errors = collectDeclarativeConstraintErrors(props.document.components || [], model, {
-      secretFields: props.secretFields,
-      secretReplacements
-    }).filter((item) => !hidden.includes(item.pointer))
-    if (errors.length) {
-      forceValidate.value = true
-      return
+
+async function focusFirstError(firstPointer) {
+  await nextTick()
+  await nextTick()
+  const root = rootRef.value
+  if (!root) return
+  let container = null
+  if (firstPointer) {
+    const candidates = root.querySelectorAll('[data-pointer]')
+    for (const node of candidates) {
+      if (node.getAttribute('data-pointer') === firstPointer) {
+        container = node
+        break
+      }
     }
-    const config = clone(model)
-    for (const pointer of hidden) prunePointer(config, pointer)
-    const secret_replacements = clone(secretReplacements)
-    for (const pointer of hidden) delete secret_replacements[pointer]
-    emit('submit', { config, secret_replacements })
   }
-  else if (action.confirm) pendingConfirm.value = { action, confirmText: sanitizePluginText(action.confirm) }
-  else runAction(action)
+  if (!container) {
+    container = root.querySelector('[data-invalid="true"]')
+      || root.querySelector('.declarative-error')?.closest('.declarative-field, .declarative-array')
+  }
+  if (!container) return
+  if (typeof container.scrollIntoView === 'function') {
+    container.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  const focusable = container.querySelector(
+    'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button.base-select__trigger:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  )
+  if (focusable && typeof focusable.focus === 'function') {
+    focusable.focus({ preventScroll: true })
+  }
+}
+
+function submitForm() {
+  if (!props.canConfigure) return false
+  const hidden = collectHiddenPointers(props.document.components || [], model)
+  const errors = collectDeclarativeConstraintErrors(props.document.components || [], model, {
+    secretFields: props.secretFields,
+    secretReplacements
+  }).filter((item) => !hidden.includes(item.pointer))
+  if (errors.length) {
+    forceValidate.value = true
+    validationTick.value += 1
+    void focusFirstError(errors[0]?.pointer)
+    return false
+  }
+  const config = clone(model)
+  for (const pointer of hidden) prunePointer(config, pointer)
+  const secret_replacements = clone(secretReplacements)
+  for (const pointer of hidden) delete secret_replacements[pointer]
+  emit('submit', { config, secret_replacements })
+  return true
+}
+
+function action(item) {
+  if (item.type === 'dynamic' ? !props.canAct : !props.canConfigure) return
+  if (item.type === 'submit') {
+    submitForm()
+  }
+  else if (item.confirm) pendingConfirm.value = { action: item, confirmText: sanitizePluginText(item.confirm) }
+  else runAction(item)
 }
 
 function runAction(action) {
@@ -97,21 +155,30 @@ function confirmPendingAction() {
 function cancelPendingAction() {
   pendingConfirm.value = null
 }
+
+defineExpose({ submit: submitForm })
 </script>
 
 <template>
-  <section class="declarative-ui">
+  <section ref="rootRef" class="declarative-ui">
     <header class="declarative-ui__header">
       <h3>{{ document.title }}</h3>
       <p v-if="document.description">{{ document.description }}</p>
     </header>
     <div v-if="canConfigure" class="declarative-ui__body">
-      <PluginDeclarativeComponent v-for="component in document.components || []" :key="component.id" :component="component" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :force-validate="forceValidate" @change="setValue" @secret="setSecret" />
+      <PluginDeclarativeComponent v-for="component in document.components || []" :key="component.id" :component="component" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :force-validate="forceValidate" :validation-tick="validationTick" @change="setValue" @secret="setSecret" />
     </div>
-    <div class="declarative-actions">
-      <template v-for="item in (document.actions || []).filter((action) => action.type === 'dynamic' ? canAct : canConfigure)" :key="item.id">
+    <div v-if="visibleActions.length" class="declarative-actions">
+      <template v-for="item in visibleActions" :key="item.id">
         <label v-if="item.type === 'dynamic'" class="declarative-target"><span>{{ item.target_kind }} ID</span><input v-model="targets[item.id]" type="text" autocomplete="off"></label>
-        <button class="btn" :class="item.type === 'submit' ? 'btn--primary' : 'btn--secondary'" type="button" :disabled="saving || actionBusy || (item.type === 'dynamic' && !targets[item.id])" @click="action(item)">{{ item.label }}</button>
+        <BaseButton
+          :variant="item.type === 'submit' ? 'primary' : 'secondary'"
+          :data-test="item.type === 'submit' ? 'declarative-submit' : undefined"
+          :disabled="saving || actionBusy || (item.type === 'dynamic' && !targets[item.id])"
+          @click="action(item)"
+        >
+          {{ item.label }}
+        </BaseButton>
       </template>
     </div>
     <p class="declarative-boundary">此界面仅使用宿主内置组件渲染经过验证的声明式数据，不加载插件 HTML、JavaScript 或远程组件。</p>
@@ -127,8 +194,8 @@ function cancelPendingAction() {
     >
       <p class="declarative-confirm__message">{{ pendingConfirm?.confirmText }}</p>
       <template #footer>
-        <button class="btn btn--secondary" type="button" data-test="declarative-confirm-cancel" @click="cancelPendingAction">取消</button>
-        <button class="btn btn--primary" type="button" data-test="declarative-confirm-accept" @click="confirmPendingAction">{{ pendingConfirm?.action?.label || '确认' }}</button>
+        <BaseButton variant="secondary" data-test="declarative-confirm-cancel" @click="cancelPendingAction">取消</BaseButton>
+        <BaseButton variant="primary" data-test="declarative-confirm-accept" @click="confirmPendingAction">{{ pendingConfirm?.action?.label || '确认' }}</BaseButton>
       </template>
     </BaseModal>
   </section>

@@ -5,13 +5,14 @@ import { configurePlugin, invokePluginDynamicAction, publishPlugin } from '../..
 import { resolvePointer } from '../../api/pluginCondition'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
-import { getAgentStatus, getAgentStatusLabel } from '../../utils/agentHelpers'
 import { messageStore } from '../../stores/messages'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
+import BaseTabs from '../base/BaseTabs.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import PluginAgentPicker from './PluginAgentPicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 
 const props = defineProps({
@@ -45,21 +46,16 @@ const publishTarget = ref('')
 const editingRuleID = ref(0)
 const loadedHttpRules = ref([])
 const activeFace = ref('')
-const agentQuery = ref('')
-const agentStatusFilter = ref('')
+const activeSection = ref('config')
 const publishHostTouched = ref(false)
 const saveError = ref('')
 const publishError = ref('')
 const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
+const declarativeUIRef = ref(null)
+const agentPickerRef = ref(null)
 const publishHostInputId = `plugin-publish-host-${useId()}`
 const publishHostErrorId = `plugin-publish-host-error-${useId()}`
-const agentStatusOptions = [
-  { value: '', label: '全部' },
-  { value: 'online', label: '在线' },
-  { value: 'offline', label: '离线' },
-  { value: 'failed', label: '失败' }
-]
 const editableTargets = ref([...new Set((props.instance?.targets || []).map((target) => String(target || '').trim()).filter(Boolean))])
 const anyBusy = computed(() => busy.value || publishBusy.value || actionBusy.value)
 
@@ -78,17 +74,6 @@ const showingAgentExecutionFace = computed(() => !dualFaceRuntime.value || activ
 const sortedAgents = computed(() => props.agents
   .filter((agent) => !dualFaceRuntime.value || String(agent?.id || '') !== canonicalLocalTargetID.value)
   .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id))))
-const visibleAgents = computed(() => {
-  const query = agentQuery.value.trim().toLowerCase()
-  return sortedAgents.value.filter((agent) => {
-    if (agentStatusFilter.value && getAgentStatus(agent) !== agentStatusFilter.value) return false
-    if (!query) return true
-    return String(agent.name || '').toLowerCase().includes(query) || String(agent.id || '').toLowerCase().includes(query)
-  })
-})
-const allVisibleSelected = computed(() => (
-  visibleAgents.value.length > 0 && visibleAgents.value.every((agent) => editableTargets.value.includes(agent.id))
-))
 const targetAuthorityBlocker = computed(() => {
   if (usesCanonicalLocalTarget.value && !canonicalLocalTargetID.value) return '本地管理面部署目标不可用，请刷新详情后重试。'
   return ''
@@ -112,12 +97,31 @@ const instanceEntries = computed(() => (Array.isArray(props.publishedEntries) ? 
 }))
 const needsPublish = computed(() => httpBackendDeclared.value && !instanceEntries.value.length)
 const showPublishForm = computed(() => httpBackendDeclared.value)
+const hasConfigSection = computed(() => Boolean(props.instance))
+const showSectionTabs = computed(() => httpBackendDeclared.value && hasConfigSection.value)
+const sectionTabs = computed(() => [
+  {
+    id: 'config',
+    label: '插件配置',
+    dataTest: 'plugin-config-section-tab-config'
+  },
+  {
+    id: 'publish',
+    label: 'HTTP 入口发布',
+    badge: needsPublish.value ? '待发布' : (instanceEntries.value.length ? instanceEntries.value.length : undefined),
+    badgeTone: needsPublish.value ? 'warning' : 'neutral',
+    dataTest: 'plugin-config-section-tab-publish'
+  }
+])
+const isPublishSectionActive = computed(() => (
+  httpBackendDeclared.value && (!showSectionTabs.value || activeSection.value === 'publish')
+))
 const modalTitle = computed(() => {
-  if (httpBackendDeclared.value && (props.intent === 'publish' || needsPublish.value)) return '发布到域名'
+  if (isPublishSectionActive.value) return '发布到域名'
   return `编辑配置 · ${props.instance?.id || ''}`
 })
 const modalSubtitle = computed(() => {
-  if (httpBackendDeclared.value && (props.intent === 'publish' || needsPublish.value)) {
+  if (isPublishSectionActive.value) {
     return '只选一个节点，填写一条入口域名，并选择是否使用 HTTPS。'
   }
   return props.instance ? `资源组 ${props.instance.resource_group_id} · 版本 ${props.instance.config_version}` : ''
@@ -141,7 +145,6 @@ const publishHostError = computed(() => {
   }
   return ''
 })
-const isPublishPrimaryMode = computed(() => httpBackendDeclared.value && (props.intent === 'publish' || needsPublish.value))
 const configSubmitLabel = computed(() => {
   const submitAction = (props.document?.actions || []).find((item) => item?.type === 'submit')
   return String(submitAction?.label || '').trim() || '保存配置'
@@ -158,17 +161,20 @@ const footerPrimaryAction = computed(() => {
       testId: 'plugin-save-agent-face',
       loading: busy.value,
       disabled: busy.value || actionBusy.value || !!targetAuthorityBlocker.value,
-      reason: targetAuthorityBlocker.value
+      reason: targetAuthorityBlocker.value,
+      reasonTestId: 'plugin-config-disabled-reason'
     }
   }
-  if (isPublishPrimaryMode.value && props.canPublish) {
+  if (isPublishSectionActive.value) {
+    if (!props.canPublish) return null
     return {
       kind: 'publish',
       label: publishSubmitLabel.value,
       testId: 'plugin-publish-submit',
       loading: publishBusy.value,
       disabled: publishBusy.value || !!publishBlocked.value,
-      reason: publishBlocked.value
+      reason: publishBlocked.value,
+      reasonTestId: 'plugin-publish-disabled-reason'
     }
   }
   if (!props.instance || !props.canWrite) return null
@@ -178,17 +184,14 @@ const footerPrimaryAction = computed(() => {
     testId: 'plugin-config-submit',
     loading: busy.value,
     disabled: busy.value || actionBusy.value || !!targetAuthorityBlocker.value,
-    reason: targetAuthorityBlocker.value
+    reason: targetAuthorityBlocker.value,
+    reasonTestId: 'plugin-config-disabled-reason'
   }
 })
-const showSecondaryConfigSave = computed(() => (
-  footerPrimaryAction.value?.kind === 'publish'
-  && Boolean(props.instance)
+const hasFooterConfigSubmit = computed(() => (
+  Boolean(props.instance)
   && props.canWrite
   && (!dualFaceRuntime.value || activeFace.value === 'local-management')
-))
-const hasFooterConfigSubmit = computed(() => (
-  footerPrimaryAction.value?.kind === 'config' || showSecondaryConfigSave.value
 ))
 const needsHttpRuleOptions = computed(() => documentNeedsHttpRuleOptions(props.document))
 const visibleHttpRuleOptions = computed(() => mergeRuleOptions(
@@ -252,6 +255,13 @@ watch(declarativeWrapRef, (el) => {
 })
 onBeforeUnmount(stopDeclarativeObserver)
 
+function resolveInitialSection() {
+  if (!showSectionTabs.value) return 'config'
+  if (props.intent === 'publish') return 'publish'
+  if (!props.canWrite && props.canPublish) return 'publish'
+  return 'config'
+}
+
 watch(() => props.modelValue, (open) => {
   if (!open) {
     loadedHttpRules.value = []
@@ -261,8 +271,8 @@ watch(() => props.modelValue, (open) => {
   activeFace.value = dualFaceRuntime.value && !httpBackendDeclared.value
     ? (props.initialFace === 'agent-execution' ? 'agent-execution' : 'local-management')
     : 'local-management'
-  agentQuery.value = ''
-  agentStatusFilter.value = ''
+  activeSection.value = resolveInitialSection()
+  agentPickerRef.value?.resetFilters?.()
   publishHostTouched.value = false
   saveError.value = ''
   publishError.value = ''
@@ -470,18 +480,6 @@ async function loadVisibleHttpRules() {
   }
 }
 
-function toggleVisibleAgents() {
-  if (!props.canWrite || busy.value) return
-  const ids = visibleAgents.value.map((agent) => agent.id)
-  if (allVisibleSelected.value) {
-    editableTargets.value = editableTargets.value.filter((id) => !ids.includes(id))
-    return
-  }
-  const next = new Set(editableTargets.value)
-  for (const id of ids) next.add(id)
-  editableTargets.value = [...next]
-}
-
 function markDeclarativeDirty(event) {
   if (!event) {
     declarativeDirty.value = true
@@ -495,6 +493,7 @@ function markDeclarativeDirty(event) {
       || button.closest('.base-select')
       || button.classList.contains('base-select__trigger')
       || button.classList.contains('declarative-section__toggle')
+      || button.classList.contains('declarative-secret__toggle')
     ) {
       return
     }
@@ -511,7 +510,11 @@ async function closeWithoutSaving() {
 
 function triggerDeclarativeSubmit() {
   if (busy.value || actionBusy.value || !!targetAuthorityBlocker.value || !props.canWrite) return
-  const submitBtn = declarativeWrapRef.value?.querySelector?.('.declarative-actions .btn--primary, [data-test="save-config"]')
+  if (typeof declarativeUIRef.value?.submit === 'function') {
+    declarativeUIRef.value.submit()
+    return
+  }
+  const submitBtn = declarativeWrapRef.value?.querySelector?.('.declarative-actions [data-test="declarative-submit"], .declarative-actions .btn--primary, [data-test="save-config"]')
   if (submitBtn) {
     submitBtn.click()
     return
@@ -694,7 +697,14 @@ async function runDynamicAction({ action, target_id, confirmed }) {
     data-test="plugin-instance-config-modal"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <section class="plugin-instance-config" :aria-label="httpBackendDeclared && (intent === 'publish' || needsPublish) ? '发布到域名' : '编辑实例配置'">
+    <section class="plugin-instance-config" :aria-label="isPublishSectionActive ? '发布到域名' : '编辑实例配置'">
+      <BaseTabs
+        v-if="showSectionTabs"
+        v-model="activeSection"
+        :tabs="sectionTabs"
+        aria-label="实例编辑分区"
+        data-test="plugin-config-section-tabs"
+      />
       <div v-if="dualFaceRuntime && !httpBackendDeclared" class="plugin-face-switch" role="tablist" aria-label="选择插件运行面" data-test="plugin-config-face-switch">
         <button
           type="button"
@@ -732,78 +742,34 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           本地管理面自动固定在当前控制面；这里只选择承载执行面的 Agent。
         </p>
         <p v-else class="plugin-execution-targets__hint">选择承载插件执行面的 Agent。</p>
-        <div v-if="sortedAgents.length" class="plugin-execution-targets__picker">
-          <div class="plugin-execution-targets__toolbar">
-            <label class="plugin-execution-targets__search">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="M20 20l-3.5-3.5" />
-              </svg>
-              <input
-                v-model="agentQuery"
-                type="search"
-                placeholder="搜索节点"
-                aria-label="搜索节点"
-                data-test="plugin-config-agent-search"
-                :disabled="!canWrite || busy"
-              >
-            </label>
-            <div class="plugin-execution-targets__filters" role="group" aria-label="节点状态">
-              <button
-                v-for="option in agentStatusOptions"
-                :key="option.value || 'all'"
-                type="button"
-                class="plugin-execution-targets__filter"
-                :class="{ 'plugin-execution-targets__filter--active': agentStatusFilter === option.value }"
-                :aria-pressed="agentStatusFilter === option.value"
-                :data-test="`plugin-config-agent-filter-${option.value || 'all'}`"
-                :disabled="!canWrite || busy"
-                @click="agentStatusFilter = option.value"
-              >{{ option.label }}</button>
-            </div>
-            <button
-              type="button"
-              class="plugin-execution-targets__filter"
-              :class="{ 'plugin-execution-targets__filter--active': allVisibleSelected }"
-              data-test="plugin-config-agent-select-all"
-              :disabled="!canWrite || busy || !visibleAgents.length"
-              @click="toggleVisibleAgents"
-            >{{ allVisibleSelected ? '取消全选' : '全选' }}</button>
-          </div>
-          <div v-if="visibleAgents.length" class="plugin-execution-targets__list" role="group" aria-label="Agent 执行面目标">
-            <label
-              v-for="agent in visibleAgents"
-              :key="agent.id"
-              class="plugin-execution-targets__item"
-              :class="{ 'plugin-execution-targets__item--selected': editableTargets.includes(agent.id) }"
-            >
-              <input
-                v-model="editableTargets"
-                type="checkbox"
-                :value="agent.id"
-                data-test="plugin-config-agent-target"
-                :disabled="!canWrite || busy"
-              >
-              <span
-                class="plugin-execution-targets__dot"
-                :class="`plugin-execution-targets__dot--${getAgentStatus(agent)}`"
-                aria-hidden="true"
-              />
-              <span class="plugin-execution-targets__copy">
-                <strong>{{ agent.name || agent.id }}</strong>
-                <small>{{ getAgentStatusLabel(getAgentStatus(agent)) }}</small>
-              </span>
-            </label>
-          </div>
-          <p v-else class="plugin-execution-targets__empty">没有匹配的节点。</p>
-        </div>
-        <p v-else class="plugin-execution-targets__hint">当前没有可选择的 Agent。</p>
+        <PluginAgentPicker
+          ref="agentPickerRef"
+          v-model="editableTargets"
+          :agents="sortedAgents"
+          :multiple="true"
+          :disabled="!canWrite || busy"
+          list-aria-label="Agent 执行面目标"
+          search-placeholder="搜索节点"
+          empty-text="当前没有可选择的 Agent。"
+          item-test-id="plugin-config-agent-target"
+          search-test-id="plugin-config-agent-search"
+          filter-test-id-prefix="plugin-config-agent-filter"
+          select-all-test-id="plugin-config-agent-select-all"
+          clear-filter-test-id="plugin-config-agent-clear-filters"
+          summary-test-id="plugin-config-agent-summary"
+        />
       </fieldset>
-      <p v-if="httpRuleBlocker" class="plugin-next-step" role="status" data-test="plugin-http-rule-empty">{{ httpRuleBlocker }}</p>
       <FieldError v-if="targetAuthorityBlocker" block data-test="plugin-target-authority-error">{{ targetAuthorityBlocker }}</FieldError>
-      <FieldError v-if="saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
 
-      <section v-if="httpBackendDeclared" class="plugin-publish" aria-label="入口域名">
+      <section
+        v-if="httpBackendDeclared"
+        v-show="!showSectionTabs || activeSection === 'publish'"
+        :id="showSectionTabs ? 'tab-panel-publish' : undefined"
+        :role="showSectionTabs ? 'tabpanel' : undefined"
+        class="plugin-publish"
+        aria-label="入口域名"
+        data-test="plugin-publish-section"
+      >
         <p v-if="needsPublish" class="plugin-next-step" data-test="plugin-publish-needed">
           还差发布：填写一条入口域名后，就能用这个地址访问。
         </p>
@@ -871,20 +837,8 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           </label>
           <FieldError v-if="publishError" block data-test="plugin-publish-error">{{ publishError }}</FieldError>
 
-          <div v-if="canPublish && (!isPublishPrimaryMode || instanceEntries.length)" class="plugin-publish__actions">
+          <div v-if="canPublish && instanceEntries.length" class="plugin-publish__actions">
             <BaseButton
-              v-if="!isPublishPrimaryMode"
-              variant="secondary"
-              size="sm"
-              data-test="plugin-publish-submit"
-              :loading="publishBusy"
-              :disabled="publishBusy || !!publishBlocked"
-              @click="publish"
-            >
-              {{ publishSubmitLabel }}
-            </BaseButton>
-            <BaseButton
-              v-if="instanceEntries.length"
               variant="secondary"
               size="sm"
               data-test="plugin-publish-another"
@@ -893,36 +847,45 @@ async function runDynamicAction({ action, target_id, confirmed }) {
             >
               再发布一条域名
             </BaseButton>
-            <span v-if="!isPublishPrimaryMode && publishBlocked" class="plugin-publish__reason" data-test="plugin-publish-disabled-reason">
-              {{ publishBlocked }}
-            </span>
           </div>
         </div>
       </section>
 
       <div
         v-if="instance && (!dualFaceRuntime || activeFace === 'local-management')"
-        ref="declarativeWrapRef"
-        class="plugin-instance-config__declarative"
-        :class="{
-          'plugin-instance-config__declarative--footer-submit': hasFooterConfigSubmit,
-          'plugin-instance-config__declarative--hide-actions': hasFooterConfigSubmit && !hasNonSubmitDeclarativeActions
-        }"
-        @input="markDeclarativeDirty"
-        @change="markDeclarativeDirty"
-        @click="markDeclarativeDirty"
+        v-show="!showSectionTabs || activeSection === 'config'"
+        :id="showSectionTabs ? 'tab-panel-config' : undefined"
+        :role="showSectionTabs ? 'tabpanel' : undefined"
+        class="plugin-config-section"
+        data-test="plugin-config-section"
       >
-        <PluginDeclarativeUI
-          :document="boundDocument"
-          :config="config"
-          :secret-fields="secretFields"
-          :saving="busy"
-          :action-busy="actionBusy"
-          :can-configure="canWrite"
-          :can-act="canWrite"
-          @submit="save"
-          @dynamic="runDynamicAction"
-        />
+        <p v-if="httpRuleBlocker" class="plugin-next-step" role="status" data-test="plugin-http-rule-empty">{{ httpRuleBlocker }}</p>
+        <FieldError v-if="saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
+        <div
+          ref="declarativeWrapRef"
+          class="plugin-instance-config__declarative"
+          :class="{
+            'plugin-instance-config__declarative--footer-submit': hasFooterConfigSubmit,
+            'plugin-instance-config__declarative--hide-actions': hasFooterConfigSubmit && !hasNonSubmitDeclarativeActions
+          }"
+          @input="markDeclarativeDirty"
+          @change="markDeclarativeDirty"
+          @click="markDeclarativeDirty"
+        >
+          <PluginDeclarativeUI
+            ref="declarativeUIRef"
+            :document="boundDocument"
+            :config="config"
+            :secret-fields="secretFields"
+            :saving="busy"
+            :action-busy="actionBusy"
+            :can-configure="canWrite"
+            :can-act="canWrite"
+            :hide-submit-action="hasFooterConfigSubmit"
+            @submit="save"
+            @dynamic="runDynamicAction"
+          />
+        </div>
       </div>
     </section>
     <template #footer>
@@ -930,7 +893,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         <span
           v-if="footerPrimaryAction?.disabled && footerPrimaryAction?.reason"
           class="plugin-modal-footer__reason"
-          data-test="plugin-config-disabled-reason"
+          :data-test="footerPrimaryAction.reasonTestId || 'plugin-config-disabled-reason'"
         >
           {{ footerPrimaryAction.reason }}
         </span>
@@ -942,16 +905,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
             @click="closeWithoutSaving"
           >
             取消
-          </BaseButton>
-          <BaseButton
-            v-if="showSecondaryConfigSave"
-            variant="secondary"
-            data-test="plugin-config-submit"
-            :loading="busy"
-            :disabled="busy || actionBusy || !!targetAuthorityBlocker"
-            @click="triggerDeclarativeSubmit"
-          >
-            {{ busy ? '保存中…' : configSubmitLabel }}
           </BaseButton>
           <BaseButton
             v-if="footerPrimaryAction"
@@ -998,52 +951,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-execution-targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-execution-targets legend { color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-execution-targets__hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
-.plugin-execution-targets__picker {
-  min-width: 0; overflow: hidden;
-  border: 1px solid var(--color-border-default); border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-}
-.plugin-execution-targets__toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .65rem;
-  padding: .45rem .6rem; border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-}
-.plugin-execution-targets__search {
-  display: flex; align-items: center; gap: .4rem; flex: 1 1 11rem; min-width: 0;
-  color: var(--color-text-muted);
-}
-.plugin-execution-targets__search input {
-  flex: 1; min-width: 0; padding: .2rem 0; border: 0; background: transparent;
-  color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); outline: none;
-}
-.plugin-execution-targets__search input::-webkit-search-cancel-button { appearance: none; }
-.plugin-execution-targets__filters { display: flex; flex-wrap: wrap; gap: .25rem; }
-.plugin-execution-targets__filter {
-  padding: var(--space-0-5) var(--space-2); border: 0; border-radius: var(--radius-md);
-  background: var(--color-bg-surface); color: var(--color-text-secondary);
-  font: inherit; font-size: var(--text-xs); cursor: pointer;
-}
-.plugin-execution-targets__filter--active { background: var(--color-primary); color: var(--color-text-inverse); }
-.plugin-execution-targets__filter:disabled { cursor: not-allowed; opacity: .6; }
-.plugin-execution-targets__list { display: grid; max-height: 12.75rem; overflow: auto; }
-.plugin-execution-targets__empty { margin: 0; padding: .85rem .75rem; color: var(--color-text-muted); font-size: var(--text-sm); }
-.plugin-execution-targets__item {
-  display: flex; align-items: center; gap: .55rem; min-height: 2.25rem; padding: 0 .7rem;
-  border-bottom: 1px solid var(--color-border-subtle); background: transparent; cursor: pointer;
-}
-.plugin-execution-targets__item:last-child { border-bottom: 0; }
-.plugin-execution-targets__item:hover { background: var(--color-bg-hover); }
-.plugin-execution-targets__item--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
-.plugin-execution-targets__item input { flex-shrink: 0; width: .9rem; height: .9rem; margin: 0; accent-color: var(--color-primary); }
-.plugin-execution-targets__dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
-.plugin-execution-targets__dot--online { background: var(--color-success); }
-.plugin-execution-targets__dot--offline { background: var(--color-text-muted); }
-.plugin-execution-targets__dot--failed { background: var(--color-danger); }
-.plugin-execution-targets__dot--pending { background: var(--color-warning); }
-.plugin-execution-targets__copy { min-width: 0; display: flex; flex: 1; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.plugin-execution-targets__item strong, .plugin-execution-targets__item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-execution-targets__item strong { font-size: .8125rem; font-weight: 600; }
-.plugin-execution-targets__item small { color: var(--color-text-muted); font-size: var(--text-xs); }
+.plugin-config-section { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-publish { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-next-step { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-published-entries { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
@@ -1075,7 +983,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-publish__host input[aria-invalid="true"] { border-color: var(--color-danger); }
 .plugin-publish__https { display: flex; align-items: center; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--text-sm); }
 .plugin-publish__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.plugin-publish__reason { font-size: var(--text-xs); color: var(--color-text-muted); }
 .plugin-instance-config__declarative--footer-submit :deep(.declarative-actions .btn--primary) { display: none; }
 .plugin-instance-config__declarative--hide-actions :deep(.declarative-actions) { display: none; }
 .plugin-modal-footer { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-3); }

@@ -174,7 +174,7 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(wrapper.get('[data-test="plugin-target-authority-error"]').text()).toContain('本地管理面部署目标不可用')
   })
 
-  it('pins a single primary CTA in footer and avoids competing primary buttons on HTTP instances', async () => {
+  it('separates config and HTTP publish into tabs and aligns footer primary CTA with the active tab', async () => {
     const wrapper = mountModal(
       { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
       {
@@ -185,11 +185,27 @@ describe('PluginInstanceConfigModal target authority', () => {
       }
     )
 
-    // Only one primary button in the entire modal, pinned in the footer.
+    // Section tabs are rendered and default to config tab.
+    expect(wrapper.find('[data-test="plugin-config-section-tabs"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="plugin-config-section-tab-config"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-test="plugin-config-section"]').attributes('style') || '').not.toContain('display: none')
+    expect(wrapper.get('[data-test="plugin-publish-section"]').attributes('style')).toContain('display: none')
+
+    // Only one primary button in the entire modal, pinned in the footer for config save.
     expect(wrapper.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
     expect(wrapper.find('.modal-footer-stub [data-test="plugin-config-submit"]').exists()).toBe(true)
+    expect(wrapper.find('.modal-footer-stub [data-test="plugin-publish-submit"]').exists()).toBe(false)
 
-    // Clearing the domain shows visible disabled explanation and inline FieldError on blur.
+    // Switching to HTTP publish tab switches visible panel and aligns footer CTA to publish.
+    await wrapper.get('[data-test="plugin-config-section-tab-publish"]').trigger('click')
+    expect(wrapper.get('[data-test="plugin-config-section-tab-publish"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-test="plugin-publish-section"]').attributes('style') || '').not.toContain('display: none')
+    expect(wrapper.get('[data-test="plugin-config-section"]').attributes('style')).toContain('display: none')
+    expect(wrapper.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    expect(wrapper.find('.modal-footer-stub [data-test="plugin-publish-submit"]').exists()).toBe(true)
+    expect(wrapper.find('.modal-footer-stub [data-test="plugin-config-submit"]').exists()).toBe(false)
+
+    // Clearing the domain shows visible disabled explanation in footer and inline FieldError on blur.
     const hostInput = wrapper.get('[data-test="plugin-publish-domain"]')
     await hostInput.setValue('')
     await hostInput.trigger('blur')
@@ -197,7 +213,7 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(wrapper.get('[data-test="plugin-publish-disabled-reason"]').text()).toContain('请填写一条入口地址')
   })
 
-  it('supports search, status filters, status dots, and select-all in the Agent execution target picker', async () => {
+  it('supports search, status filters, status dots, summary, clear-filters, and select-all in the Agent execution target picker', async () => {
     const wrapper = mountModal(
       { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
       {
@@ -213,12 +229,19 @@ describe('PluginInstanceConfigModal target authority', () => {
 
     await wrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
     expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(3)
-    expect(wrapper.findAll('.plugin-execution-targets__dot--online')).toHaveLength(2)
-    expect(wrapper.findAll('.plugin-execution-targets__dot--offline')).toHaveLength(1)
+    expect(wrapper.findAll('.plugin-agent-picker__dot--online')).toHaveLength(2)
+    expect(wrapper.findAll('.plugin-agent-picker__dot--offline')).toHaveLength(1)
+    expect(wrapper.get('[data-test="plugin-config-agent-summary"]').text()).toContain('已选 1 / 3')
 
     // Filter by offline status.
     await wrapper.get('[data-test="plugin-config-agent-filter-offline"]').trigger('click')
     expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(1)
+
+    // No-match state offers one-click filter reset.
+    await wrapper.get('[data-test="plugin-config-agent-search"]').setValue('non-existent')
+    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(0)
+    await wrapper.get('[data-test="plugin-config-agent-clear-filters"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(3)
 
     // Filter back to all and search by name.
     await wrapper.get('[data-test="plugin-config-agent-filter-all"]').trigger('click')
@@ -273,7 +296,7 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(wrapper.get('[data-test="plugin-instance-config-modal"]').attributes('data-prevent-close')).toBe('false')
   })
 
-  it('keeps config save available in footer for non-admin writers and admins on unpublished HTTP instances', async () => {
+  it('keeps config save and HTTP publish clearly separated across tabs for writers and admins', async () => {
     // Non-admin writer (canWrite=true, canPublish=false) on unpublished HTTP instance.
     const writerModal = mountModal(
       { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
@@ -292,23 +315,30 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(mocks.configurePlugin).toHaveBeenCalledTimes(1)
     writerModal.unmount()
 
-    // Admin (canWrite=true, canPublish=true) on unpublished HTTP instance: publish is primary, config save is secondary.
+    // Admin (canWrite=true, canPublish=true) opening with intent=publish lands on publish tab,
+    // and can switch to config tab to save config without invoking publishPlugin.
     mocks.configurePlugin.mockClear()
     const adminModal = mountModal(
       { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
       {
         hasHTTPBackend: true,
+        intent: 'publish',
         canWrite: true,
         canPublish: true,
         packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
         publishedEntries: []
       }
     )
+    expect(adminModal.get('[data-test="plugin-config-section-tab-publish"]').attributes('aria-selected')).toBe('true')
+    expect(adminModal.get('[data-test="plugin-config-section-tab-publish"]').text()).toContain('待发布')
     expect(adminModal.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
-    expect(adminModal.find('.modal-footer-stub [data-test="plugin-publish-submit"]').classes()).toContain('btn--primary')
-    const secondarySave = adminModal.get('.modal-footer-stub [data-test="plugin-config-submit"]')
-    expect(secondarySave.classes()).toContain('btn--secondary')
-    await secondarySave.trigger('click')
+    expect(adminModal.get('.modal-footer-stub [data-test="plugin-publish-submit"]').classes()).toContain('btn--primary')
+
+    await adminModal.get('[data-test="plugin-config-section-tab-config"]').trigger('click')
+    expect(adminModal.findAll('.btn--primary, .btn-primary')).toHaveLength(1)
+    const configSave = adminModal.get('.modal-footer-stub [data-test="plugin-config-submit"]')
+    expect(configSave.classes()).toContain('btn--primary')
+    await configSave.trigger('click')
     await flushPromises()
     expect(mocks.configurePlugin).toHaveBeenCalledTimes(1)
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
@@ -382,6 +412,65 @@ describe('PluginInstanceConfigModal target authority', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
     expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
+    wrapper.unmount()
+  })
+
+  it('does not mark dirty when toggling secret visibility and preserves unsaved guard across section tabs', async () => {
+    const wrapper = mount(PluginInstanceConfigModal, {
+      props: {
+        modelValue: true,
+        pluginId: 'official.plugin',
+        instance: {
+          id: 'official.plugin-default',
+          resource_group_id: 'default',
+          targets: ['edge-a'],
+          policy_chains: [],
+          bindings: []
+        },
+        document: {
+          schema_version: 1,
+          title: '配置',
+          components: [
+            { type: 'text', id: 'mode', label: '模式', binding: '/mode' },
+            { type: 'secret', id: 'token', label: '凭据', binding: '/token' }
+          ],
+          actions: [{ type: 'submit', id: 'save', label: '保存配置' }]
+        },
+        config: { mode: 'observe' },
+        secretFields: [{ pointer: '/token', present: true }],
+        configSchema: { type: 'object', properties: { mode: { type: 'string' }, token: { type: 'string', writeOnly: true } } },
+        packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
+        hasHTTPBackend: true,
+        canWrite: true,
+        canPublish: true,
+        publishedEntries: [{ rule_id: 1, instance_id: 'official.plugin-default', agent_id: 'edge-a', frontend_url: 'https://owned.test', enabled: true }],
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        targetEligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: true }
+      },
+      global: {
+        stubs: {
+          BaseModal: BaseModalStub
+        }
+      }
+    })
+    await flushPromises()
+
+    // Toggling secret visibility is not a config edit -> clean cancel closes immediately.
+    await wrapper.get('[data-test="declarative-secret-toggle"]').trigger('click')
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+
+    // Reopen, edit text config, switch to publish tab, then cancel -> unsaved guard still catches it.
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    await wrapper.get('.declarative-field input[type="text"]').setValue('block')
+    await wrapper.get('[data-test="plugin-config-section-tab-publish"]').trigger('click')
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
     wrapper.unmount()
   })
 })

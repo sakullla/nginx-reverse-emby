@@ -366,4 +366,80 @@ describe('PluginDeployModal target authority', () => {
     expect(wrapper.emitted('update:modelValue')?.length || 0).toBe(emittedBefore)
     wrapper.unmount()
   })
+
+  it('uses shared PluginAgentPicker for search, status filters, select-all, summary, and clear-filters', async () => {
+    const wrapper = mountModal({
+      agents: [
+        { id: 'edge-a', name: 'Edge Alpha', status: 'online' },
+        { id: 'edge-b', name: 'Edge Beta', status: 'offline' },
+        { id: 'edge-c', name: 'Edge Gamma', status: 'online', last_apply_status: 'failed' }
+      ]
+    })
+    await openModal(wrapper)
+
+    expect(wrapper.find('[data-test="plugin-agent-picker"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="plugin-agent-picker-summary"]').text()).toContain('已选 0 / 3')
+    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(3)
+
+    // Filter by failed status.
+    await wrapper.get('[data-test="plugin-agent-picker-filter-failed"]').trigger('click')
+    expect(wrapper.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['edge-c'])
+
+    // No-match shows clear-filters action and restores full list.
+    await wrapper.get('[data-test="plugin-agent-picker-search"]').setValue('missing-node')
+    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(0)
+    await wrapper.get('[data-test="plugin-agent-picker-clear-filters"]').trigger('click')
+    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(3)
+
+    // Filter online and select all visible submits only online nodes.
+    await wrapper.get('[data-test="plugin-agent-picker-filter-online"]').trigger('click')
+    await wrapper.get('[data-test="plugin-agent-picker-select-all"]').trigger('click')
+    expect(wrapper.get('[data-test="plugin-agent-picker-summary"]').text()).toContain('已选 1 / 3')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
+      targets: ['edge-a']
+    }))
+  })
+
+  it('uses single-select radio mode in PluginAgentPicker for HTTP-backed plugins and ignores secret toggle in dirty check', async () => {
+    const wrapper = mount(PluginDeployModal, {
+      props: {
+        modelValue: false,
+        pluginId: 'official.plugin',
+        declaresHTTPBackend: true,
+        document: {
+          schema_version: 1,
+          title: '配置',
+          components: [
+            { type: 'secret', id: 'token', label: '凭据', binding: '/token' }
+          ]
+        },
+        formEmpty: false,
+        resourceGroups: [{ id: 'default', name: '默认组' }],
+        agents: [
+          { id: 'edge-a', name: 'Edge A', status: 'online' },
+          { id: 'edge-b', name: 'Edge B', status: 'online' }
+        ],
+        currentLifecycle: 'active'
+      },
+      global: {
+        stubs: {
+          BaseModal: BaseModalStub
+        }
+      }
+    })
+    await openModal(wrapper)
+
+    expect(wrapper.find('[data-test="plugin-agent-picker-select-all"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="deployment-agent"]').every((node) => node.attributes('type') === 'radio')).toBe(true)
+
+    // Toggling secret visibility does not mark modal dirty.
+    await wrapper.get('[data-test="declarative-secret-toggle"]').trigger('click')
+    await wrapper.get('[data-test="plugin-modal-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+    wrapper.unmount()
+  })
 })

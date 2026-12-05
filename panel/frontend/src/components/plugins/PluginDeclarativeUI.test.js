@@ -61,7 +61,7 @@ describe('PluginDeclarativeUI', () => {
     expect(wrapper.findAll('img')).toHaveLength(0)
     expect(wrapper.text()).toContain('<script>guest()</script>')
     await wrapper.get('input[type="text"]').setValue('after')
-    await wrapper.findAll('button')[0].trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
     expect(wrapper.emitted('submit')[0][0]).toEqual({ config: { name: 'after' }, secret_replacements: {} })
   })
 
@@ -502,5 +502,146 @@ describe('PluginDeclarativeUI', () => {
     expect(wrapper.get('input[type="radio"]').element.checked).toBe(true)
     await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
     expect(wrapper.emitted('submit')[0][0].config).toEqual({ mode: 'a', flags: ['x'], labels: { env: 'prod' } })
+  })
+
+  it('associates secret label, toggles secret visibility, and supports clear status with undo', async () => {
+    const optionalDocument = structuredClone(baseDocument)
+    optionalDocument.components[0].children[1].required = false
+    const wrapper = mount(PluginDeclarativeUI, {
+      props: {
+        document: optionalDocument,
+        config: { name: 'before' },
+        secretFields: [{ pointer: '/token', present: true }],
+        canConfigure: true
+      }
+    })
+
+    const secretField = wrapper.get('.declarative-secret')
+    const label = secretField.get('label.declarative-field__label')
+    const input = secretField.get('input')
+    expect(label.attributes('for')).toBeTruthy()
+    expect(label.attributes('for')).toBe(input.attributes('id'))
+    expect(input.attributes('type')).toBe('password')
+
+    // Toggle visibility to text and back to password.
+    const toggle = secretField.get('[data-test="declarative-secret-toggle"]')
+    expect(toggle.text()).toBe('显示')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    await toggle.trigger('click')
+    expect(input.attributes('type')).toBe('text')
+    expect(toggle.text()).toBe('隐藏')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    await toggle.trigger('click')
+    expect(input.attributes('type')).toBe('password')
+
+    // Mark for clear shows status badge and undo button; undo restores preserve behavior.
+    await secretField.get('[data-test="declarative-secret-clear"]').trigger('click')
+    expect(secretField.get('[data-test="declarative-secret-cleared-status"]').text()).toContain('已标记清除')
+    expect(secretField.find('[data-test="declarative-secret-clear"]').exists()).toBe(false)
+    expect(toggle.attributes('disabled')).toBeDefined()
+
+    await secretField.get('[data-test="declarative-secret-undo-clear"]').trigger('click')
+    expect(secretField.find('[data-test="declarative-secret-cleared-status"]').exists()).toBe(false)
+    expect(secretField.find('[data-test="declarative-secret-clear"]').exists()).toBe(true)
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    expect(wrapper.emitted('submit')[0][0].secret_replacements).toEqual({})
+
+    // Clear again and submit sends explicit null replacement.
+    await secretField.get('[data-test="declarative-secret-clear"]').trigger('click')
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    expect(wrapper.emitted('submit')[1][0].secret_replacements).toEqual({ '/token': null })
+  })
+
+  it('shows a friendly empty state for empty arrays and clears it once items are added', async () => {
+    const wrapper = mount(PluginDeclarativeUI, {
+      props: {
+        document: richDocument,
+        config: { port: 80, upstreams: [] },
+        canConfigure: true
+      }
+    })
+
+    expect(wrapper.get('[data-test="declarative-array-empty"]').text()).toContain('暂无配置项')
+    await wrapper.get('.declarative-array__add').trigger('click')
+    expect(wrapper.find('[data-test="declarative-array-empty"]').exists()).toBe(false)
+    expect(wrapper.findAll('.declarative-array-item')).toHaveLength(1)
+
+    await wrapper.findAll('.declarative-array-item button').find((button) => button.text() === '移除').trigger('click')
+    expect(wrapper.find('[data-test="declarative-array-empty"]').exists()).toBe(true)
+  })
+
+  it('expands a collapsed section, scrolls, and focuses the first invalid field on failed submit', async () => {
+    const requiredDocument = {
+      schema_version: 1,
+      title: 'Collapsed focus',
+      components: [
+        {
+          type: 'section',
+          id: 'advanced',
+          label: 'Advanced',
+          collapsible: true,
+          default_collapsed: true,
+          children: [
+            { type: 'text', id: 'note', label: 'Note', binding: '/note', required: true }
+          ]
+        }
+      ],
+      actions: [{ type: 'submit', id: 'save', label: 'Save' }]
+    }
+    const wrapper = mount(PluginDeclarativeUI, {
+      attachTo: document.body,
+      props: { document: requiredDocument, config: {}, canConfigure: true }
+    })
+
+    const fieldContainer = wrapper.get('[data-pointer="/note"]').element
+    let scrolled = 0
+    fieldContainer.scrollIntoView = () => { scrolled += 1 }
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(wrapper.get('.declarative-section__body').attributes('style') || '').not.toContain('display: none')
+    expect(scrolled).toBe(1)
+    expect(document.activeElement).toBe(wrapper.get('[data-pointer="/note"] input').element)
+
+    // Re-collapse manually and submit again -> re-expands and re-focuses.
+    await wrapper.get('.declarative-section__toggle').trigger('click')
+    expect(wrapper.get('.declarative-section__body').attributes('style')).toContain('display: none')
+    document.body.focus?.()
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.declarative-section__body').attributes('style') || '').not.toContain('display: none')
+    expect(scrolled).toBe(2)
+    expect(document.activeElement).toBe(wrapper.get('[data-pointer="/note"] input').element)
+    wrapper.unmount()
+  })
+
+  it('does not render legacy btn-primary, btn-secondary, or btn-sm button classes', () => {
+    const combinedDoc = {
+      schema_version: 1,
+      title: 'BEM buttons',
+      components: [
+        { type: 'secret', id: 'token', label: 'Token', binding: '/token' },
+        { type: 'keyvalue', id: 'labels', label: 'Labels', binding: '/labels' },
+        { type: 'array', id: 'upstreams', label: 'Upstreams', binding: '/upstreams', children: [
+          { type: 'text', id: 'host', label: 'Host', binding: '/host' }
+        ] }
+      ],
+      actions: [{ type: 'submit', id: 'save', label: 'Save' }]
+    }
+    const wrapper = mount(PluginDeclarativeUI, {
+      props: {
+        document: combinedDoc,
+        config: { labels: { a: '1' }, upstreams: [{ host: 'h1' }] },
+        secretFields: [{ pointer: '/token', present: true }],
+        canConfigure: true
+      }
+    })
+
+    expect(wrapper.findAll('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm')).toHaveLength(0)
+    expect(wrapper.findAll('.btn--secondary').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.btn--primary')).toHaveLength(1)
   })
 })

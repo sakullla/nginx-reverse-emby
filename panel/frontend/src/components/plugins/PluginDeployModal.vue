@@ -10,8 +10,9 @@ import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
+import PluginAgentPicker from './PluginAgentPicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
-import { getAgentStatus, getAgentStatusLabel } from '../../utils/agentHelpers'
+import { getAgentStatus } from '../../utils/agentHelpers'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
 import { messageStore } from '../../stores/messages'
 
@@ -42,8 +43,6 @@ const emit = defineEmits(['update:modelValue', 'deployed'])
 const busy = ref(false)
 const httpRulesLoading = ref(false)
 const loadedHttpRules = ref([])
-const agentQuery = ref('')
-const agentStatusFilter = ref('')
 const activeFace = ref('')
 const deployment = reactive({ resourceGroupID: '', targets: [], host: '', https: true })
 const hostTouched = ref(false)
@@ -52,15 +51,11 @@ const submitAttempted = ref(false)
 const submitError = ref('')
 const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
+const declarativeUIRef = ref(null)
+const agentPickerRef = ref(null)
 const resourceGroupSelectId = `deployment-resource-group-${useId()}`
 const hostInputId = `deployment-host-${useId()}`
 const hostErrorId = `deployment-host-error-${useId()}`
-const agentStatusOptions = [
-  { value: '', label: '全部' },
-  { value: 'online', label: '在线' },
-  { value: 'offline', label: '离线' },
-  { value: 'failed', label: '失败' }
-]
 const resourceGroupOptions = computed(() => {
   if (!props.resourceGroups.length) {
     return [{ value: '', label: '暂无可见资源组', disabled: true }]
@@ -122,14 +117,6 @@ const sortedAgents = computed(() => {
     .filter((agent) => mode.value !== 'publish' || installedTargets.has(String(agent?.id || '').trim()))
     .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id)))
 })
-const visibleAgents = computed(() => {
-  const query = agentQuery.value.trim().toLowerCase()
-  return sortedAgents.value.filter((agent) => {
-    if (agentStatusFilter.value && getAgentStatus(agent) !== agentStatusFilter.value) return false
-    if (!query) return true
-    return String(agent.name || '').toLowerCase().includes(query) || String(agent.id || '').toLowerCase().includes(query)
-  })
-})
 const singleAgent = computed(() => hasHTTPBackend.value)
 const selectedTargets = computed(() => {
   if (usesCanonicalLocalTarget.value) return canonicalLocalTargetID.value ? [canonicalLocalTargetID.value] : []
@@ -141,19 +128,7 @@ const selectedTargets = computed(() => {
   const ids = [...new Set((deployment.targets || []).map((id) => String(id || '').trim()).filter(Boolean))]
   return singleAgent.value ? ids.slice(0, 1) : ids
 })
-const selectedTargetID = computed({
-  get() {
-    return selectedTargets.value[0] || ''
-  },
-  set(id) {
-    const next = String(id || '').trim()
-    deployment.targets = next ? [next] : []
-  }
-})
 const selectedAgent = computed(() => sortedAgents.value.find((agent) => agent.id === selectedTargets.value[0]) || null)
-const allVisibleSelected = computed(() => (
-  visibleAgents.value.length > 0 && visibleAgents.value.every((agent) => selectedTargets.value.includes(agent.id))
-))
 const submitLabel = computed(() => {
   if (busy.value) return hasHTTPBackend.value ? '发布中…' : '部署中…'
   if (dualFaceRuntime.value) return showingAgentExecutionFace.value ? '部署 Agent 执行面' : '部署本地管理面'
@@ -427,8 +402,7 @@ function packageDeclaresHTTPBackend(pkg) {
 }
 
 function resetForm() {
-  agentQuery.value = ''
-  agentStatusFilter.value = ''
+  agentPickerRef.value?.resetFilters?.()
   activeFace.value = dualFaceRuntime.value
     ? (hasHTTPBackend.value || props.initialFace === 'agent-execution' ? 'agent-execution' : 'local-management')
     : (hasAgentExecutionFace.value ? 'agent-execution' : 'local-management')
@@ -479,6 +453,7 @@ function markDeclarativeDirty(event) {
       || button.closest('.base-select')
       || button.classList.contains('base-select__trigger')
       || button.classList.contains('declarative-section__toggle')
+      || button.classList.contains('declarative-secret__toggle')
     ) {
       return
     }
@@ -501,7 +476,11 @@ function handleFooterSubmit() {
     void deploy({ config: props.instance?.config || {}, secret_replacements: {} })
     return
   }
-  const hiddenSubmit = declarativeWrapRef.value?.querySelector?.('.declarative-actions .btn--primary')
+  if (typeof declarativeUIRef.value?.submit === 'function') {
+    declarativeUIRef.value.submit()
+    return
+  }
+  const hiddenSubmit = declarativeWrapRef.value?.querySelector?.('.declarative-actions [data-test="declarative-submit"], .declarative-actions .btn--primary')
   if (hiddenSubmit) {
     hiddenSubmit.click()
     return
@@ -532,19 +511,6 @@ function resolveConfig(payload) {
   if (payload?.config) return stripReadOnlyConfigValues(props.configSchema, payload.config)
   if (props.instance?.config) return stripReadOnlyConfigValues(props.configSchema, props.instance.config)
   return mode.value === 'deploy' ? {} : undefined
-}
-
-function toggleVisibleAgents() {
-  if (!props.canSubmit || usesCanonicalLocalTarget.value || lockedScope.value || busy.value || singleAgent.value) return
-  targetsTouched.value = true
-  const ids = visibleAgents.value.map((agent) => agent.id)
-  if (allVisibleSelected.value) {
-    deployment.targets = deployment.targets.filter((id) => !ids.includes(id))
-    return
-  }
-  const next = new Set(deployment.targets)
-  for (const id of ids) next.add(id)
-  deployment.targets = [...next]
 }
 
 async function deploy(payload) {
@@ -711,7 +677,7 @@ async function deploy(payload) {
         </p>
         <p v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent-hint">{{ singleAgent ? '发布入口只选一个节点。' : '可同时选多个节点。' }}</p>
         <div v-if="!usesCanonicalLocalTarget && lockedScope && selectedAgent" class="plugin-deployment__picker">
-          <div class="plugin-deployment__agent plugin-deployment__agent--locked">
+          <div class="plugin-deployment__locked-agent">
             <span
               class="plugin-deployment__agent-dot"
               :class="`plugin-deployment__agent-dot--${getAgentStatus(selectedAgent)}`"
@@ -723,91 +689,21 @@ async function deploy(payload) {
             </span>
           </div>
         </div>
-        <div v-else-if="!usesCanonicalLocalTarget && sortedAgents.length" class="plugin-deployment__picker">
-          <div class="plugin-deployment__picker-toolbar">
-            <label class="plugin-deployment__agent-search">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="M20 20l-3.5-3.5" />
-              </svg>
-              <input
-                v-model="agentQuery"
-                type="search"
-                placeholder="搜索节点"
-                aria-label="搜索节点"
-                :disabled="!canSubmit || busy"
-              >
-            </label>
-            <div class="plugin-deployment__agent-filters" role="group" aria-label="节点状态">
-              <button
-                v-for="option in agentStatusOptions"
-                :key="option.value || 'all'"
-                type="button"
-                class="plugin-deployment__agent-filter"
-                :class="{ 'plugin-deployment__agent-filter--active': agentStatusFilter === option.value }"
-                :disabled="!canSubmit || busy"
-                @click="agentStatusFilter = option.value"
-              >{{ option.label }}</button>
-            </div>
-            <button
-              v-if="!singleAgent"
-              type="button"
-              class="plugin-deployment__agent-filter"
-              :class="{ 'plugin-deployment__agent-filter--active': allVisibleSelected }"
-              :disabled="!canSubmit || busy || !visibleAgents.length"
-              @click="toggleVisibleAgents"
-            >{{ allVisibleSelected ? '取消全选' : '全选' }}</button>
-          </div>
-          <div
-            v-if="visibleAgents.length"
-            class="plugin-deployment__agent-list"
-            role="group"
-            aria-label="选择节点"
-            :aria-multiselectable="singleAgent ? 'false' : 'true'"
-          >
-            <label
-              v-for="agent in visibleAgents"
-              :key="agent.id"
-              class="plugin-deployment__agent"
-              :class="{
-                'plugin-deployment__agent--selected': selectedTargets.includes(agent.id),
-                [`plugin-deployment__agent--${getAgentStatus(agent)}`]: true
-              }"
-            >
-              <input
-                v-if="singleAgent"
-                v-model="selectedTargetID"
-                type="radio"
-                name="plugin-deployment-target"
-                :value="agent.id"
-                data-test="deployment-agent"
-                :disabled="!canSubmit || lockedScope || busy"
-                @change="targetsTouched = true"
-              >
-              <input
-                v-else
-                v-model="deployment.targets"
-                type="checkbox"
-                name="plugin-deployment-target"
-                :value="agent.id"
-                data-test="deployment-agent"
-                :disabled="!canSubmit || lockedScope || busy"
-                @change="targetsTouched = true"
-              >
-              <span
-                class="plugin-deployment__agent-dot"
-                :class="`plugin-deployment__agent-dot--${getAgentStatus(agent)}`"
-                aria-hidden="true"
-              />
-              <span class="plugin-deployment__agent-copy">
-                <strong>{{ agent.name || agent.id }}</strong>
-                <small>{{ getAgentStatusLabel(getAgentStatus(agent)) }}</small>
-              </span>
-            </label>
-          </div>
-          <p v-else class="plugin-deployment__picker-empty">没有匹配的节点。</p>
+        <div v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent">
+          <PluginAgentPicker
+            ref="agentPickerRef"
+            v-model="deployment.targets"
+            :agents="sortedAgents"
+            :multiple="!singleAgent"
+            :disabled="!canSubmit || lockedScope || busy"
+            input-name="plugin-deployment-target"
+            list-aria-label="选择节点"
+            search-placeholder="搜索节点"
+            empty-text="当前没有可选择的节点。"
+            item-test-id="deployment-agent"
+            @change="targetsTouched = true"
+          />
         </div>
-        <p v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__empty">当前没有可选择的节点。</p>
         <FieldError v-if="targetsError" data-test="deployment-targets-error">{{ targetsError }}</FieldError>
       </fieldset>
       <fieldset v-if="hasHTTPBackend" class="plugin-deployment__entry">
@@ -852,12 +748,14 @@ async function deploy(payload) {
         @click="markDeclarativeDirty"
       >
         <PluginDeclarativeUI
+          ref="declarativeUIRef"
           :document="submitDocument"
           :config="instance?.config || {}"
           :secret-fields="[]"
           :saving="submitDisabled"
           :can-configure="true"
           :can-act="false"
+          :hide-submit-action="true"
           @submit="deploy"
         />
       </div>
@@ -934,46 +832,15 @@ async function deploy(payload) {
 .plugin-deployment__local-target small { color: var(--color-text-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .plugin-deployment__local-target-dot { width: var(--space-2); height: var(--space-2); flex-shrink: 0; border-radius: 50%; background: var(--color-success); }
 .plugin-deployment__agent-hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.plugin-deployment__agent { min-width: 0; }
 .plugin-deployment__picker {
   min-width: 0; overflow: hidden;
   border: 1px solid var(--color-border-default); border-radius: var(--radius-md);
   background: var(--color-bg-surface);
 }
-.plugin-deployment__picker-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .65rem;
-  padding: .45rem .6rem; border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
-}
-.plugin-deployment__agent-search {
-  display: flex; align-items: center; gap: .4rem; flex: 1 1 11rem; min-width: 0;
-  color: var(--color-text-muted);
-}
-.plugin-deployment__agent-search input {
-  flex: 1; min-width: 0; padding: .2rem 0; border: 0; background: transparent;
-  color: var(--color-text-primary); font: inherit; font-size: var(--text-sm); outline: none;
-}
-.plugin-deployment__agent-search input::-webkit-search-cancel-button { appearance: none; }
-.plugin-deployment__agent-filters { display: flex; flex-wrap: wrap; gap: .25rem; }
-.plugin-deployment__agent-filter {
-  padding: var(--space-0-5) var(--space-2); border: 0; border-radius: var(--radius-md);
-  background: var(--color-bg-surface); color: var(--color-text-secondary);
-  font: inherit; font-size: var(--text-xs); cursor: pointer;
-}
-.plugin-deployment__agent-filter--active { background: var(--color-primary); color: var(--color-text-inverse); }
-.plugin-deployment__agent-filter:disabled { cursor: not-allowed; opacity: .6; }
-.plugin-deployment__agent-list { max-height: 12.75rem; overflow: auto; min-width: 0; }
-.plugin-deployment__agent {
+.plugin-deployment__locked-agent {
   display: flex; align-items: center; gap: .55rem; margin: 0; min-height: 2.25rem;
-  padding: 0 .7rem; border: 0; border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent; cursor: pointer;
-}
-.plugin-deployment__agent:last-child { border-bottom: 0; }
-.plugin-deployment__agent:hover { background: var(--color-bg-hover); }
-.plugin-deployment__agent--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
-.plugin-deployment__agent--locked { cursor: default; }
-.plugin-deployment__agent input {
-  flex-shrink: 0; width: .9rem; height: .9rem; margin: 0;
-  accent-color: var(--color-primary);
+  padding: 0 .7rem; background: transparent; cursor: default;
 }
 .plugin-deployment__agent-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
 .plugin-deployment__agent-dot--online { background: var(--color-success); }
@@ -983,10 +850,9 @@ async function deploy(payload) {
 .plugin-deployment__agent-copy {
   min-width: 0; flex: 1; display: flex; align-items: center; justify-content: space-between; gap: .75rem;
 }
-.plugin-deployment__agent strong, .plugin-deployment__agent small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugin-deployment__agent strong { font-size: .8125rem; font-weight: 600; }
-.plugin-deployment__agent small, .plugin-deployment__empty, .plugin-deployment__readonly, .plugin-deployment__picker-empty { color: var(--color-text-muted); }
-.plugin-deployment__picker-empty { margin: 0; padding: .85rem .75rem; font-size: var(--text-sm); }
+.plugin-deployment__locked-agent strong, .plugin-deployment__locked-agent small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-deployment__locked-agent strong { font-size: .8125rem; font-weight: 600; }
+.plugin-deployment__locked-agent small, .plugin-deployment__empty, .plugin-deployment__readonly { color: var(--color-text-muted); }
 .plugin-deployment__empty, .plugin-deployment__readonly { margin: 0; font-size: var(--text-sm); }
 .plugin-deployment__entry-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4); align-items: end; }
 .plugin-deployment__https { display: flex !important; align-items: center; gap: var(--space-2); min-height: 2.6rem; }

@@ -8,6 +8,7 @@ let declarativeComponentSeq = 0
 import { computed, ref, useId, watch } from 'vue'
 import { evaluateCondition, resolvePointer } from '../../api/pluginCondition.js'
 import { fieldConstraintError, secretConstraintError } from '../../api/pluginSecurity.js'
+import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 
 defineOptions({ name: 'PluginDeclarativeComponent' })
@@ -19,7 +20,8 @@ const props = defineProps({
   secretPresent: { type: Function, default: () => false },
   basePointer: { type: String, default: '' },
   conditionScope: { type: Object, default: null },
-  forceValidate: { type: Boolean, default: false }
+  forceValidate: { type: Boolean, default: false },
+  validationTick: { type: Number, default: 0 }
 })
 const emit = defineEmits(['change', 'secret'])
 
@@ -30,6 +32,7 @@ const emit = defineEmits(['change', 'secret'])
 const instanceSeq = ++declarativeComponentSeq
 const radioGroupName = computed(() => `${fullPointer.value}#${instanceSeq}`)
 const selectFieldId = `declarative-select-${useId()}`
+const secretFieldId = `declarative-secret-${useId()}`
 
 const selectOptions = computed(() => (props.component.options || []).map((option) => ({
   value: option.value,
@@ -46,16 +49,42 @@ const isVisible = computed(() => evaluateCondition(props.component.visible_when,
 const isObjectItems = computed(() => Array.isArray(props.component.children) && props.component.children.length > 0)
 
 const touched = ref(false)
+const secretVisible = ref(false)
+const secretMarkedForClear = computed(() => props.secretReplacements[fullPointer.value] === null)
+const secretHintText = computed(() => {
+  if (secretMarkedForClear.value) return '保存后将清除现有凭据；如需保留可点击撤销清除，或直接输入新值轮换。'
+  return props.secretPresent(fullPointer.value) ? '已有凭据；留空保留，输入新值轮换。' : '尚未配置；明文仅随本次提交发送。'
+})
+const secretPlaceholder = computed(() => {
+  if (secretMarkedForClear.value) return '已标记清除，输入新值可改为轮换'
+  return props.secretPresent(fullPointer.value) ? '留空以保留现有凭据' : '请输入凭据'
+})
+
 // Collapsible sections start collapsed only when the document asks for it;
 // collapsing never unmounts children, so bound values and conditions survive.
 const collapsed = ref(props.component.type === 'section' && props.component.default_collapsed === true)
 // A forced validation pass (failed submit) must surface nested errors: expand
 // the section so the offending field and its message become visible.
-watch(() => props.forceValidate, (forced) => { if (forced) collapsed.value = false })
+watch([() => props.forceValidate, () => props.validationTick], ([forced]) => {
+  if (forced) collapsed.value = false
+})
+watch(() => props.secretReplacements[fullPointer.value], (next) => {
+  if (next === null || next === undefined || next === '') {
+    secretVisible.value = false
+  }
+})
 
 function value() { return resolvePointer(props.model, fullPointer.value) }
 function change(next) { touched.value = true; emit('change', fullPointer.value, next) }
-function changeSecret(next) { emit('secret', fullPointer.value, next) }
+function changeSecret(next) { touched.value = true; emit('secret', fullPointer.value, next) }
+function markSecretForClear() {
+  secretVisible.value = false
+  changeSecret(null)
+}
+function undoSecretClear() {
+  secretVisible.value = false
+  changeSecret('')
+}
 // Preserve the typed option value (number vs string) instead of the DOM's
 // always-string `select` value, so numeric enums round-trip unchanged.
 function selectValue(raw) {
@@ -184,7 +213,7 @@ const error = computed(() => {
       </button>
       <p v-if="component.description" class="declarative-section__description">{{ component.description }}</p>
       <div v-show="!collapsed" class="declarative-section__body">
-        <PluginDeclarativeComponent v-for="child in component.children || []" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="basePointer" :condition-scope="scope" :force-validate="forceValidate" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
+        <PluginDeclarativeComponent v-for="child in component.children || []" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="basePointer" :condition-scope="scope" :force-validate="forceValidate" :validation-tick="validationTick" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
       </div>
     </fieldset>
 
@@ -194,7 +223,7 @@ const error = computed(() => {
         <p v-if="component.description" class="declarative-grid-block__description">{{ component.description }}</p>
       </div>
       <div class="declarative-grid" :style="{ '--declarative-grid-columns': component.columns || 2 }">
-        <PluginDeclarativeComponent v-for="child in component.children || []" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="basePointer" :condition-scope="scope" :force-validate="forceValidate" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
+        <PluginDeclarativeComponent v-for="child in component.children || []" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="basePointer" :condition-scope="scope" :force-validate="forceValidate" :validation-tick="validationTick" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
       </div>
     </div>
 
@@ -209,7 +238,12 @@ const error = computed(() => {
       </span>
     </label>
 
-    <div v-else-if="component.type === 'radio'" class="declarative-field declarative-radio-group-block">
+    <div
+      v-else-if="component.type === 'radio'"
+      class="declarative-field declarative-radio-group-block"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
       <span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span>
       <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
       <div class="declarative-radio-group" role="radiogroup" :aria-label="component.label">
@@ -222,7 +256,12 @@ const error = computed(() => {
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 
-    <div v-else-if="component.type === 'multiselect'" class="declarative-field declarative-multiselect-block">
+    <div
+      v-else-if="component.type === 'multiselect'"
+      class="declarative-field declarative-multiselect-block"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
       <span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span>
       <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
       <div class="declarative-multiselect-group">
@@ -235,44 +274,155 @@ const error = computed(() => {
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 
-    <div v-else-if="component.type === 'keyvalue'" class="declarative-field declarative-keyvalue">
+    <div
+      v-else-if="component.type === 'keyvalue'"
+      class="declarative-field declarative-keyvalue"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
       <span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span>
       <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
       <div class="declarative-keyvalue__rows">
         <div v-for="(row, index) in keyValueRows" :key="index" class="declarative-keyvalue__row" :class="{ 'declarative-keyvalue__row--duplicate': keyValueDuplicateIndexes.has(index) }">
           <input type="text" :value="row.key" placeholder="键" :disabled="component.read_only" @input="changeKeyValueKey(index, $event.target.value)">
           <input type="text" :value="row.value" placeholder="值" :disabled="component.read_only" @input="changeKeyValueValue(index, $event.target.value)">
-          <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only" @click="removeKeyValueRow(index)">移除</button>
+          <BaseButton variant="secondary" size="sm" :disabled="component.read_only" @click="removeKeyValueRow(index)">移除</BaseButton>
           <small v-if="keyValueDuplicateIndexes.has(index)" class="declarative-error declarative-keyvalue__duplicate-hint">键重复，此行不会保存</small>
         </div>
         <p v-if="!keyValueRows.length" class="declarative-keyvalue__empty">暂无条目。</p>
       </div>
-      <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only" @click="addKeyValueRow">+ 添加</button>
+      <BaseButton variant="secondary" size="sm" class="declarative-keyvalue__add" :disabled="component.read_only" @click="addKeyValueRow">+ 添加</BaseButton>
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 
-    <div v-else-if="component.type === 'select'" class="declarative-field"><label :for="selectFieldId" class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></label><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><BaseSelect :id="selectFieldId" class="declarative-select" :model-value="value() ?? ''" :options="selectOptions" :disabled="Boolean(component.read_only)" :invalid="Boolean(error)" :aria-label="component.label" data-test="declarative-select" @update:model-value="change(selectValue($event))" /><small v-if="error" class="declarative-error">{{ error }}</small></div>
+    <div
+      v-else-if="component.type === 'select'"
+      class="declarative-field"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
+      <label :for="selectFieldId" class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></label>
+      <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
+      <BaseSelect :id="selectFieldId" class="declarative-select" :model-value="value() ?? ''" :options="selectOptions" :disabled="Boolean(component.read_only)" :invalid="Boolean(error)" :aria-label="component.label" data-test="declarative-select" @update:model-value="change(selectValue($event))" />
+      <small v-if="error" class="declarative-error">{{ error }}</small>
+    </div>
 
-    <label v-else-if="component.type === 'number'" class="declarative-field"><span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><input type="number" :value="value()" :min="component.minimum" :max="component.maximum" :step="component.step || 'any'" :required="component.required" :readonly="component.read_only" @input="change($event.target.value === '' ? null : Number($event.target.value))"><small v-if="error" class="declarative-error">{{ error }}</small></label>
+    <label
+      v-else-if="component.type === 'number'"
+      class="declarative-field"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
+      <span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span>
+      <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
+      <input type="number" :value="value()" :min="component.minimum" :max="component.maximum" :step="component.step || 'any'" :required="component.required" :readonly="component.read_only" :aria-invalid="error ? 'true' : undefined" @input="change($event.target.value === '' ? null : Number($event.target.value))">
+      <small v-if="error" class="declarative-error">{{ error }}</small>
+    </label>
 
-    <div v-else-if="component.type === 'secret'" class="declarative-field declarative-secret"><span class="declarative-field__label">{{ component.label }}</span><input type="password" autocomplete="new-password" :value="secretReplacements[fullPointer] ?? ''" :required="component.required && !secretPresent(fullPointer)" :readonly="component.read_only" placeholder="留空以保留现有凭据" @input="changeSecret($event.target.value)"><small class="declarative-hint">{{ secretPresent(fullPointer) ? '已有凭据；留空保留，输入新值轮换。' : '尚未配置；明文仅随本次提交发送。' }}</small><small v-if="error" class="declarative-error">{{ error }}</small><button v-if="secretPresent(fullPointer) && !component.required && !component.read_only" class="btn btn-secondary btn-sm declarative-secret__clear" type="button" @click="changeSecret(null)">清除凭据</button></div>
+    <div
+      v-else-if="component.type === 'secret'"
+      class="declarative-field declarative-secret"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
+      <label :for="secretFieldId" class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></label>
+      <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
+      <div class="declarative-secret__control">
+        <input
+          :id="secretFieldId"
+          :type="secretVisible ? 'text' : 'password'"
+          autocomplete="new-password"
+          :value="secretReplacements[fullPointer] ?? ''"
+          :required="component.required && !secretPresent(fullPointer)"
+          :readonly="component.read_only"
+          :aria-invalid="error ? 'true' : undefined"
+          :placeholder="secretPlaceholder"
+          @input="changeSecret($event.target.value)"
+        >
+        <button
+          type="button"
+          class="declarative-secret__toggle"
+          :aria-pressed="String(secretVisible)"
+          :aria-label="secretVisible ? `隐藏 ${component.label}` : `显示 ${component.label}`"
+          data-test="declarative-secret-toggle"
+          :disabled="secretMarkedForClear"
+          @click="secretVisible = !secretVisible"
+        >
+          {{ secretVisible ? '隐藏' : '显示' }}
+        </button>
+      </div>
+      <div
+        v-if="secretMarkedForClear || (secretPresent(fullPointer) && !component.required && !component.read_only)"
+        class="declarative-secret__footer"
+      >
+        <span
+          v-if="secretMarkedForClear"
+          class="declarative-secret__status"
+          role="status"
+          data-test="declarative-secret-cleared-status"
+        >
+          已标记清除（保存后生效）
+        </span>
+        <BaseButton
+          v-if="secretPresent(fullPointer) && !component.required && !component.read_only && !secretMarkedForClear"
+          variant="secondary"
+          size="sm"
+          class="declarative-secret__clear"
+          data-test="declarative-secret-clear"
+          @click="markSecretForClear"
+        >
+          清除凭据
+        </BaseButton>
+        <BaseButton
+          v-if="secretMarkedForClear && !component.read_only"
+          variant="secondary"
+          size="sm"
+          class="declarative-secret__undo"
+          data-test="declarative-secret-undo-clear"
+          @click="undoSecretClear"
+        >
+          撤销清除
+        </BaseButton>
+      </div>
+      <small class="declarative-hint">{{ secretHintText }}</small>
+      <small v-if="error" class="declarative-error">{{ error }}</small>
+    </div>
 
-    <label v-else-if="component.type === 'text' || component.type === 'textarea'" class="declarative-field"><span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span><p v-if="component.description" class="declarative-field__description">{{ component.description }}</p><textarea v-if="component.type === 'textarea'" :value="value()" :placeholder="component.placeholder" :required="component.required" :readonly="component.read_only" @input="change($event.target.value)" /><input v-else type="text" :value="value()" :placeholder="component.placeholder" :required="component.required" :readonly="component.read_only" @input="change($event.target.value)"><small v-if="error" class="declarative-error">{{ error }}</small></label>
+    <label
+      v-else-if="component.type === 'text' || component.type === 'textarea'"
+      class="declarative-field"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
+      <span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span>
+      <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
+      <textarea v-if="component.type === 'textarea'" :value="value()" :placeholder="component.placeholder" :required="component.required" :readonly="component.read_only" :aria-invalid="error ? 'true' : undefined" @input="change($event.target.value)" />
+      <input v-else type="text" :value="value()" :placeholder="component.placeholder" :required="component.required" :readonly="component.read_only" :aria-invalid="error ? 'true' : undefined" @input="change($event.target.value)">
+      <small v-if="error" class="declarative-error">{{ error }}</small>
+    </label>
 
-    <div v-else-if="component.type === 'array'" class="declarative-array">
+    <div
+      v-else-if="component.type === 'array'"
+      class="declarative-array"
+      :data-pointer="fullPointer || undefined"
+      :data-invalid="error ? 'true' : undefined"
+    >
       <div class="declarative-array-head"><span class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></span><small v-if="error" class="declarative-error">{{ error }}</small></div>
       <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
-      <template v-if="isObjectItems">
+      <div v-if="!items.length" class="declarative-array__empty" data-test="declarative-array-empty">
+        暂无配置项，点击下方「+ 添加」新增条目。
+      </div>
+      <template v-else-if="isObjectItems">
         <fieldset v-for="(item, index) in items" :key="index" class="declarative-array-item">
           <div class="declarative-array-item__head">
             <span class="declarative-array-item__index">#{{ index + 1 }}</span>
             <div class="declarative-array-actions">
-              <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only || index === 0" @click="moveItem(index, -1)">上移</button>
-              <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only || index === items.length - 1" @click="moveItem(index, 1)">下移</button>
-              <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only" @click="removeItem(index)">移除</button>
+              <BaseButton variant="secondary" size="sm" :disabled="component.read_only || index === 0" @click="moveItem(index, -1)">上移</BaseButton>
+              <BaseButton variant="secondary" size="sm" :disabled="component.read_only || index === items.length - 1" @click="moveItem(index, 1)">下移</BaseButton>
+              <BaseButton variant="secondary" size="sm" :disabled="component.read_only" @click="removeItem(index)">移除</BaseButton>
             </div>
           </div>
-          <PluginDeclarativeComponent v-for="child in component.children" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="`${fullPointer}/${index}`" :condition-scope="item" :force-validate="forceValidate" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
+          <PluginDeclarativeComponent v-for="child in component.children" :key="child.id" :component="child" :model="model" :secret-replacements="secretReplacements" :secret-present="secretPresent" :base-pointer="`${fullPointer}/${index}`" :condition-scope="item" :force-validate="forceValidate" :validation-tick="validationTick" @change="(...args) => emit('change', ...args)" @secret="(...args) => emit('secret', ...args)" />
         </fieldset>
       </template>
       <template v-else>
@@ -291,10 +441,10 @@ const error = computed(() => {
           <input v-else-if="component.item_type === 'number' || component.item_type === 'integer'" type="number" :value="item" :min="component.item_minimum" :max="component.item_maximum" :step="component.item_step || (component.item_type === 'integer' ? 1 : 'any')" :disabled="component.read_only" @input="changeScalar(index, $event.target.value)">
           <input v-else-if="component.item_type !== 'null'" type="text" :value="item" :minlength="component.item_min_length" :maxlength="component.item_max_length" :pattern="component.item_pattern" :disabled="component.read_only" @input="changeScalar(index, $event.target.value)">
           <code v-else>null</code>
-          <button class="btn btn-secondary btn-sm" type="button" :disabled="component.read_only" @click="removeItem(index)">移除</button>
+          <BaseButton variant="secondary" size="sm" :disabled="component.read_only" @click="removeItem(index)">移除</BaseButton>
         </div>
       </template>
-      <button class="btn btn-secondary btn-sm declarative-array__add" type="button" :disabled="component.read_only || (component.max_items != null && items.length >= component.max_items)" @click="addItem">+ 添加</button>
+      <BaseButton variant="secondary" size="sm" class="declarative-array__add" :disabled="component.read_only || (component.max_items != null && items.length >= component.max_items)" @click="addItem">+ 添加</BaseButton>
     </div>
   </template>
 </template>
@@ -326,9 +476,14 @@ const error = computed(() => {
 }
 .declarative-field input:focus-visible,
 .declarative-field textarea:focus-visible,
+.declarative-array-scalar input:focus-visible,
 .declarative-keyvalue__row input:focus-visible {
   outline: none; border-color: var(--color-primary);
   box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
+}
+.declarative-field input[aria-invalid="true"],
+.declarative-field textarea[aria-invalid="true"] {
+  border-color: var(--color-danger);
 }
 .declarative-field textarea { min-height: 5.5rem; resize: vertical; }
 
@@ -413,16 +568,76 @@ const error = computed(() => {
 .declarative-keyvalue__empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .declarative-keyvalue__row--duplicate input:first-child { border-color: var(--color-danger); }
 .declarative-keyvalue__duplicate-hint { grid-column: 1 / -1; }
-.declarative-keyvalue > .btn { justify-self: start; }
+.declarative-keyvalue > .btn,
+.declarative-keyvalue__add { justify-self: start; }
 @media (max-width: 640px) {
   .declarative-keyvalue__row { grid-template-columns: 1fr; }
 }
 
 /* --- secret --- */
-.declarative-secret__clear { justify-self: start; }
+.declarative-secret__control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+.declarative-secret__toggle {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default);
+}
+.declarative-secret__toggle:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.declarative-secret__toggle:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
+}
+.declarative-secret__toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.declarative-secret__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.declarative-secret__status {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-warning-50, color-mix(in srgb, var(--color-warning) 14%, transparent));
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+.declarative-secret__clear,
+.declarative-secret__undo { justify-self: start; }
 
 /* --- array --- */
 .declarative-array-head { display: flex; gap: var(--space-2); align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.declarative-array__empty {
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
 .declarative-array-item {
   min-width: 0; margin: 0; padding: var(--space-3);
   border: 1px solid var(--color-border-subtle); border-radius: var(--radius-lg);
@@ -432,6 +647,6 @@ const error = computed(() => {
 .declarative-array-item__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .declarative-array-item__index { color: var(--color-text-muted); font-size: var(--text-xs); font-weight: 600; }
 .declarative-array-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.declarative-array-scalar { grid-template-columns: 1fr auto; align-items: center; display: grid; }
+.declarative-array-scalar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; display: grid; }
 .declarative-array__add { justify-self: start; }
 </style>
