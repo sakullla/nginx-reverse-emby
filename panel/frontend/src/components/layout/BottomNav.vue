@@ -122,7 +122,7 @@ const moreOpen = ref(false)
 const moreRef = ref(null)
 const moreTriggerRef = ref(null)
 const { refreshActor } = useAccessControl()
-const { routes: pluginUIRoutes } = usePluginUIRoutes()
+const { routes: pluginUIRoutes } = usePluginUIRoutes(moreOpen)
 
 function isMoreItemActive(to) {
   return Boolean(to) && (route.path === to || route.path.startsWith(`${to}/`))

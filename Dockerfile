@@ -5,7 +5,8 @@ WORKDIR /build
 COPY panel/frontend/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY panel/frontend/ ./
-RUN npm run build
+RUN npm run build && \
+    find dist/assets -type f \( -name '*.js' -o -name '*.css' \) -size +1024c -exec gzip -9nk {} +
 
 FROM golang:1.27.4-trixie AS go-builder
 ENV GOTOOLCHAIN=local

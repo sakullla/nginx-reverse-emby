@@ -43,23 +43,17 @@ export default defineConfig({
     assetsDir: 'assets',
     emptyOutDir: true,
     chunkSizeWarningLimit: 550,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          const normalizedId = id.replace(/\\/g, '/')
-          if (!normalizedId.includes('node_modules')) return undefined
-          // Only isolate large, leaf-ish deps. Do not force axios or a catch-all
-          // "vendor" chunk: Rollup may place shared helpers into src/api/client.js
-          // while axios lives elsewhere, producing a circular graph that breaks
-          // init with "e is not a function" / "Cannot read properties of
-          // undefined (reading 'create')" before login.
-          if (normalizedId.includes('node_modules/apexcharts/')) return 'apexcharts'
-          if (normalizedId.includes('node_modules/vue3-apexcharts/')) return 'vue3-apexcharts'
-          if (normalizedId.includes('node_modules/@tanstack/')) return 'query'
-          if (normalizedId.includes('node_modules/vue-router/') || normalizedId.includes('node_modules/pinia/')) {
-            return 'routing-state'
-          }
-          return undefined
+        codeSplitting: {
+          // Pack each startup phase with its static dependencies. The common
+          // shell is shared by all authenticated routes, including deep links.
+          groups: [
+            { name: 'bootstrap', test: /\/src\/(?:main|api\/runtime)\.js$/, priority: 30 },
+            { name: 'shell', test: /\/components\/layout\/AppShell\.vue$/, priority: 20 },
+            { name: 'dashboard', test: /\/pages\/DashboardPage\.vue$/, priority: 10 },
+            { name: 'charts', test: /\/node_modules\/(?:vue3-)?apexcharts\// }
+          ]
         }
       }
     }

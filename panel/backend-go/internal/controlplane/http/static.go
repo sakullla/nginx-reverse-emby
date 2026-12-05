@@ -7,6 +7,7 @@ import (
 	"os"
 	urlpath "path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -70,9 +71,7 @@ func (d Dependencies) staticHandler() http.Handler {
 				d.serveIndexFile(w, r, requestedFile)
 				return
 			}
-			serveFile(w, r, requestedFile, staticContentType(requestedFile), map[string]string{
-				"Cache-Control": "public, max-age=300",
-			})
+			serveFrontendAsset(w, r, relativePath, requestedFile)
 			return
 		}
 
@@ -89,6 +88,49 @@ func (d Dependencies) staticHandler() http.Handler {
 
 		d.serveIndexFile(w, r, indexFile)
 	})
+}
+
+// Vite appends an eight-character content hash to generated asset names.
+var viteAssetName = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{8}\.(js|css|woff2)$`)
+
+func serveFrontendAsset(w http.ResponseWriter, r *http.Request, relativePath, filePath string) {
+	contentType := staticContentType(filePath)
+	cache := "public, max-age=300"
+	if viteAssetName.MatchString(relativePath) {
+		cache = "public, max-age=31536000, immutable"
+		if filepath.Ext(filePath) != ".woff2" {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsStaticGzip(r.Header.Values("Accept-Encoding")) {
+				if info, err := os.Stat(filePath + ".gz"); err == nil && info.Mode().IsRegular() {
+					w.Header().Set("Content-Encoding", "gzip")
+					filePath += ".gz"
+				}
+			}
+		}
+	}
+	serveFile(w, r, filePath, contentType, map[string]string{"Cache-Control": cache})
+}
+
+func acceptsStaticGzip(values []string) bool {
+	wildcard := false
+	for _, item := range strings.Split(strings.Join(values, ","), ",") {
+		name, param, _ := strings.Cut(item, ";")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "gzip" && name != "*" {
+			continue
+		}
+		enabled := true
+		if param != "" {
+			key, value, _ := strings.Cut(param, "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			enabled = strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+		}
+		if name == "gzip" {
+			return enabled
+		}
+		wildcard = enabled
+	}
+	return wildcard
 }
 
 func isPrivateDatabasePath(relativePath string) bool {

@@ -1,15 +1,12 @@
-import { onMounted, ref } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import { fetchPluginUIRoutes } from '../api'
 
-export function usePluginUIRoutes() {
-  const routes = ref([])
-
-  onMounted(async () => {
-    try {
-      routes.value = await fetchPluginUIRoutes()
-    } catch {
-      routes.value = []
-    }
+export function usePluginUIRoutes(enabled = true) {
+  const { data: routes } = useQuery({
+    queryKey: ['plugin-ui-routes'],
+    queryFn: fetchPluginUIRoutes,
+    enabled,
+    retry: false
   })
 
   return { routes }
