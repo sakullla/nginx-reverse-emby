@@ -34,6 +34,12 @@ type cachedMarketplaceCatalog struct {
 	entriesByPlugin map[string][]marketplaceUpdateCandidate
 }
 
+type cachedMarketplaceState struct {
+	knownSourceIDs map[string]struct{}
+	hasOfficial    bool
+	catalogs       []cachedMarketplaceCatalog
+}
+
 func (s *PluginService) scopedRead(ctx context.Context, read func(*PluginService) error) error {
 	transactions, ok := s.store.(interface {
 		PluginReadTransaction(context.Context, func(*storage.GormStore) error) error
@@ -71,7 +77,7 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 		if err != nil {
 			return err
 		}
-		catalogs := scoped.loadCachedMarketplaceCatalogs(ctx)
+		marketState := scoped.loadCachedMarketplaceCatalogs(ctx)
 		result = make([]PluginListProjection, 0, len(rows))
 		for _, row := range rows {
 			packageRow, found, err := scoped.storedPackage(ctx, row.ActivePackageIdentity, row.ActivePackageDigest)
@@ -112,7 +118,7 @@ func (s *PluginService) ListProjectionsForActor(ctx context.Context, actor authz
 				HasHTTPBackend:  pluginManifestHasHTTPBackend(manifest),
 				UIRouteID:       pluginManifestUIRouteID(row.PluginID, manifest),
 				InstanceCount:   len(visibleInstances),
-				AvailableUpdate: resolvePluginAvailableUpdateFromCatalogs(summary, catalogs),
+				AvailableUpdate: resolvePluginAvailableUpdateFromCatalogs(summary, marketState),
 			}
 			var agentStatuses []PluginAgentStatus
 			if pluginHasAgentExecutionFace(manifest.Runtime) && len(visibleInstances) > 0 {
@@ -212,7 +218,10 @@ func pluginAgentStatusAbnormal(status PluginAgentStatus) bool {
 	if !status.Available {
 		return true
 	}
-	return isAbnormalPluginAgentState(status.RuntimeState) || isAbnormalPluginAgentState(status.CurrentState)
+	if runtimeState := strings.TrimSpace(status.RuntimeState); runtimeState != "" {
+		return isAbnormalPluginAgentState(runtimeState)
+	}
+	return isAbnormalPluginAgentState(status.CurrentState)
 }
 
 func isAbnormalPluginAgentState(state string) bool {
@@ -224,24 +233,34 @@ func isAbnormalPluginAgentState(state string) bool {
 	}
 }
 
-func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) []cachedMarketplaceCatalog {
+func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cachedMarketplaceState {
+	state := cachedMarketplaceState{
+		knownSourceIDs: make(map[string]struct{}),
+	}
 	if s == nil || s.store == nil {
-		return nil
+		return state
 	}
 	marketStore, ok := s.store.(pluginMarketplaceSnapshotStore)
 	if !ok {
-		return nil
+		return state
 	}
 	sources, err := marketStore.ListMarketplaceSources(ctx)
 	if err != nil || len(sources) == 0 {
-		return nil
+		return state
 	}
 	sort.Slice(sources, func(i, j int) bool {
 		return sources[i].ID < sources[j].ID
 	})
-	catalogs := make([]cachedMarketplaceCatalog, 0, len(sources))
+	state.catalogs = make([]cachedMarketplaceCatalog, 0, len(sources))
 	for _, source := range sources {
-		if source.Deleting || strings.TrimSpace(source.CurrentSnapshot) == "" {
+		if source.Deleting {
+			continue
+		}
+		state.knownSourceIDs[source.ID] = struct{}{}
+		if source.Kind == marketplace.SourceKindOfficial || source.ID == marketplace.OfficialSourceID {
+			state.hasOfficial = true
+		}
+		if strings.TrimSpace(source.CurrentSnapshot) == "" {
 			continue
 		}
 		currentSource, snapshot, found, err := marketStore.CurrentMarketplaceCatalog(ctx, source.ID)
@@ -275,53 +294,70 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) []cac
 		if len(entriesByPlugin) == 0 {
 			continue
 		}
-		catalogs = append(catalogs, cachedMarketplaceCatalog{
+		state.catalogs = append(state.catalogs, cachedMarketplaceCatalog{
 			source:          currentSource,
 			entriesByPlugin: entriesByPlugin,
 		})
 	}
-	return catalogs
+	return state
 }
 
-func (s *PluginService) resolvePluginAvailableUpdate(ctx context.Context, summary PluginSummary, catalogs []cachedMarketplaceCatalog) *PluginUpdateSummary {
-	if catalogs == nil {
-		catalogs = s.loadCachedMarketplaceCatalogs(ctx)
+func (s *PluginService) resolvePluginAvailableUpdate(ctx context.Context, summary PluginSummary, state *cachedMarketplaceState) *PluginUpdateSummary {
+	if state == nil {
+		loaded := s.loadCachedMarketplaceCatalogs(ctx)
+		state = &loaded
 	}
-	return resolvePluginAvailableUpdateFromCatalogs(summary, catalogs)
+	return resolvePluginAvailableUpdateFromCatalogs(summary, *state)
 }
 
-func resolvePluginAvailableUpdateFromCatalogs(summary PluginSummary, catalogs []cachedMarketplaceCatalog) *PluginUpdateSummary {
+func resolvePluginAvailableUpdateFromCatalogs(summary PluginSummary, state cachedMarketplaceState) *PluginUpdateSummary {
 	pluginID := strings.TrimSpace(summary.PluginID)
-	if pluginID == "" || len(catalogs) == 0 {
+	if pluginID == "" || len(state.catalogs) == 0 {
 		return nil
 	}
 	var matched []marketplaceUpdateCandidate
 	activeSourceID := strings.TrimSpace(summary.ActiveSourceID)
 	if activeSourceID != "" {
-		for _, catalog := range catalogs {
+		activeCatalogReady := false
+		for _, catalog := range state.catalogs {
 			if catalog.source.ID == activeSourceID {
+				activeCatalogReady = true
 				if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
 					matched = candidates
 				}
 				break
 			}
 		}
+		if len(matched) == 0 && !activeCatalogReady {
+			if _, exists := state.knownSourceIDs[activeSourceID]; exists {
+				// Active source still exists but has no fresh snapshot right now;
+				// do not fall back to another (potentially untrusted) source.
+				return nil
+			}
+		}
 	}
 	if len(matched) == 0 {
-		for _, catalog := range catalogs {
+		officialCatalogReady := false
+		for _, catalog := range state.catalogs {
 			if catalog.source.Kind == marketplace.SourceKindOfficial || catalog.source.ID == marketplace.OfficialSourceID {
+				officialCatalogReady = true
 				if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
 					matched = candidates
 					break
 				}
 			}
 		}
+		if len(matched) == 0 && summary.ActiveSourceKind == marketplace.SourceKindOfficial && state.hasOfficial && !officialCatalogReady {
+			return nil
+		}
 	}
 	if len(matched) == 0 {
-		for _, catalog := range catalogs {
+		if summary.ActiveSourceKind == marketplace.SourceKindOfficial && state.hasOfficial {
+			return nil
+		}
+		for _, catalog := range state.catalogs {
 			if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
-				matched = candidates
-				break
+				matched = append(matched, candidates...)
 			}
 		}
 	}

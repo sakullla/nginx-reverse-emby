@@ -353,13 +353,16 @@ func TestPluginListForActorSummaryProjectionAndRBAC(t *testing.T) {
 		ExtensionPoints: []string{pluginsdk.ExtensionUIRoute},
 		UIRouteID:       "app-http-ui",
 	})
+	// Seed inst-a as "degraded" (matching multi-node partial failure behavior in
+	// plugins.go where a single failed agent marks the shared instance degraded)
+	// with edge-a reporting "active" and edge-b reporting "failed".
 	seedPluginInstanceForSummaryTest(t, store, &httpInstalled, storage.PluginInstanceRow{
 		ID:              "inst-a",
 		PluginID:        "app-http",
 		ResourceGroupID: "group-a",
 		TargetJSON:      `["edge-a","edge-b"]`,
 		DesiredEnabled:  true,
-		CurrentState:    "active",
+		CurrentState:    "degraded",
 	})
 	seedPluginInstanceForSummaryTest(t, store, &httpInstalled, storage.PluginInstanceRow{
 		ID:              "inst-b",
@@ -732,6 +735,11 @@ cleanup:
 		t.Fatalf("DeleteMarketplaceSource(deleting-src) error = %v", err)
 	}
 
+	// 6. Another healthy custom source containing app-stale-only -> must NOT override stale active source!
+	seedCustomMarketplaceSourceWithSnapshot(t, root, store, "custom-other", marketplace.SourceKindCustom, []plugins.MarketEntry{
+		{ID: "app-stale-only", Version: "7.0.0", PackageSHA256: strings.Repeat("7", 64), SignatureKeyID: "key-custom-other", Provenance: "custom"},
+	}, nil)
+
 	sourcesBefore, err := store.ListMarketplaceSources(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -856,46 +864,127 @@ func TestPluginCandidateIsUpgradeVersionSemantics(t *testing.T) {
 	}
 
 	// Source matching priority: active source match stops fallback even if another custom source has a higher version.
-	catalogs := []cachedMarketplaceCatalog{
-		{
-			source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
-			entriesByPlugin: map[string][]marketplaceUpdateCandidate{
-				"p": {{Version: "3.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+	stateActiveOfficial := cachedMarketplaceState{
+		knownSourceIDs: map[string]struct{}{"custom-b": {}, "official": {}},
+		hasOfficial:    true,
+		catalogs: []cachedMarketplaceCatalog{
+			{
+				source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "3.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+				},
 			},
-		},
-		{
-			source: marketplace.Source{ID: "official", Kind: marketplace.SourceKindOfficial},
-			entriesByPlugin: map[string][]marketplaceUpdateCandidate{
-				"p": {{Version: "1.0.0", SourceID: "official", SourceKind: marketplace.SourceKindOfficial, Digest: digestA}},
+			{
+				source: marketplace.Source{ID: "official", Kind: marketplace.SourceKindOfficial},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "1.0.0", SourceID: "official", SourceKind: marketplace.SourceKindOfficial, Digest: digestA}},
+				},
 			},
 		},
 	}
 	if update := resolvePluginAvailableUpdateFromCatalogs(PluginSummary{
-		PluginID: "p", ActiveVersion: "1.0.0", ActivePackageDigest: digestA, ActiveSourceID: "official",
-	}, catalogs); update != nil {
+		PluginID: "p", ActiveVersion: "1.0.0", ActivePackageDigest: digestA, ActiveSourceID: "official", ActiveSourceKind: marketplace.SourceKindOfficial,
+	}, stateActiveOfficial); update != nil {
 		t.Fatalf("expected active source match to suppress cross-source update, got %+v", update)
 	}
 
-	// When ActiveSourceID is empty, prefer official source over custom source even if custom sorts alphabetically first.
-	catalogsOfficialNewer := []cachedMarketplaceCatalog{
-		{
-			source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
-			entriesByPlugin: map[string][]marketplaceUpdateCandidate{
-				"p": {{Version: "3.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+	// Official source exists in DB but currently has no fresh snapshot -> must NOT fall back to untrusted custom source.
+	stateStaleOfficial := cachedMarketplaceState{
+		knownSourceIDs: map[string]struct{}{"custom-b": {}, "official": {}},
+		hasOfficial:    true,
+		catalogs: []cachedMarketplaceCatalog{
+			{
+				source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "3.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+				},
 			},
 		},
-		{
-			source: marketplace.Source{ID: "official", Kind: marketplace.SourceKindOfficial},
-			entriesByPlugin: map[string][]marketplaceUpdateCandidate{
-				"p": {{Version: "1.5.0", SourceID: "official", SourceKind: marketplace.SourceKindOfficial, Digest: digestB}},
+	}
+	if update := resolvePluginAvailableUpdateFromCatalogs(PluginSummary{
+		PluginID: "p", ActiveVersion: "1.0.0", ActivePackageDigest: digestA, ActiveSourceID: "official", ActiveSourceKind: marketplace.SourceKindOfficial,
+	}, stateStaleOfficial); update != nil {
+		t.Fatalf("expected stale/empty official source to suppress untrusted custom fallback, got %+v", update)
+	}
+
+	// When ActiveSourceID is empty, prefer official source over custom source even if custom sorts alphabetically first.
+	stateOfficialNewer := cachedMarketplaceState{
+		knownSourceIDs: map[string]struct{}{"custom-b": {}, "official": {}},
+		hasOfficial:    true,
+		catalogs: []cachedMarketplaceCatalog{
+			{
+				source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "3.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+				},
+			},
+			{
+				source: marketplace.Source{ID: "official", Kind: marketplace.SourceKindOfficial},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "1.5.0", SourceID: "official", SourceKind: marketplace.SourceKindOfficial, Digest: digestB}},
+				},
 			},
 		},
 	}
 	update := resolvePluginAvailableUpdateFromCatalogs(PluginSummary{
 		PluginID: "p", ActiveVersion: "1.0.0", ActivePackageDigest: digestA,
-	}, catalogsOfficialNewer)
+	}, stateOfficialNewer)
 	if update == nil || update.SourceID != "official" || update.Version != "1.5.0" {
 		t.Fatalf("expected official source priority, got %+v", update)
+	}
+
+	// Fallback across multiple custom catalogs must evaluate candidates across all remaining catalogs rather than stopping at alphabetical first.
+	stateMultiCustom := cachedMarketplaceState{
+		knownSourceIDs: map[string]struct{}{"custom-a": {}, "custom-b": {}},
+		catalogs: []cachedMarketplaceCatalog{
+			{
+				source: marketplace.Source{ID: "custom-a", Kind: marketplace.SourceKindCustom},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "1.0.0", SourceID: "custom-a", SourceKind: marketplace.SourceKindCustom, Digest: digestA}},
+				},
+			},
+			{
+				source: marketplace.Source{ID: "custom-b", Kind: marketplace.SourceKindCustom},
+				entriesByPlugin: map[string][]marketplaceUpdateCandidate{
+					"p": {{Version: "2.0.0", SourceID: "custom-b", SourceKind: marketplace.SourceKindCustom, Digest: digestB}},
+				},
+			},
+		},
+	}
+	multiUpdate := resolvePluginAvailableUpdateFromCatalogs(PluginSummary{
+		PluginID: "p", ActiveVersion: "1.0.0", ActivePackageDigest: digestA,
+	}, stateMultiCustom)
+	if multiUpdate == nil || multiUpdate.SourceID != "custom-b" || multiUpdate.Version != "2.0.0" {
+		t.Fatalf("expected multi-custom fallback to select highest version across catalogs, got %+v", multiUpdate)
+	}
+}
+
+func TestPluginAgentStatusAbnormalPrefersRuntimeStateOverSharedInstanceState(t *testing.T) {
+	t.Parallel()
+	// Degraded shared instance with one healthy agent (runtime_state=active) and one failed agent (runtime_state=failed).
+	targets, abnormal := summarizePluginAgentCounts([]PluginAgentStatus{
+		{InstanceID: "inst-1", AgentID: "edge-a", Available: true, CurrentState: "degraded", RuntimeState: "active"},
+		{InstanceID: "inst-1", AgentID: "edge-b", Available: true, CurrentState: "degraded", RuntimeState: "failed"},
+	})
+	if targets != 2 || abnormal != 1 {
+		t.Fatalf("degraded multi-agent counts = (targets=%d, abnormal=%d), want (2, 1)", targets, abnormal)
+	}
+
+	// Fallback to CurrentState when RuntimeState is empty.
+	targets, abnormal = summarizePluginAgentCounts([]PluginAgentStatus{
+		{InstanceID: "inst-2", AgentID: "edge-a", Available: true, CurrentState: "degraded", RuntimeState: ""},
+		{InstanceID: "inst-2", AgentID: "edge-b", Available: true, CurrentState: "active", RuntimeState: ""},
+	})
+	if targets != 2 || abnormal != 1 {
+		t.Fatalf("empty runtime_state fallback counts = (targets=%d, abnormal=%d), want (2, 1)", targets, abnormal)
+	}
+
+	// Unavailable agent is always abnormal regardless of RuntimeState/CurrentState.
+	targets, abnormal = summarizePluginAgentCounts([]PluginAgentStatus{
+		{InstanceID: "inst-3", AgentID: "edge-offline", Available: false, CurrentState: "active", RuntimeState: "active"},
+	})
+	if targets != 1 || abnormal != 1 {
+		t.Fatalf("unavailable agent counts = (targets=%d, abnormal=%d), want (1, 1)", targets, abnormal)
 	}
 }
 
