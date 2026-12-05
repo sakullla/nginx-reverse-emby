@@ -26,9 +26,9 @@ repository.
 ## Roll out post-quantum signing
 
 Upgrade the hosts first. The upgraded verifier recognizes previously released
-Ed25519 packages by their frozen digests. Distribute the publisher's public trust
-lock through a trusted channel, retain the legacy signer, and mount the lock at
-the absolute path set in `PANEL_OFFICIAL_MARKET_LOCK_FILE`. The
+Ed25519 packages by their frozen digests. Current images bundle the publisher's
+public trust lock. A deployment that provisions its own copy can mount it at the
+absolute path set in `PANEL_OFFICIAL_MARKET_LOCK_FILE`. The
 [`post_quantum_signer` configuration](../../TESTING.md#official-plugin-market)
 identifies the ML-DSA-65 verification key.
 
@@ -76,7 +76,7 @@ python3 tests/official-market/pqc-market-e2e.py \
   --candidate "$candidate" --reused-market "$reused_version_market"
 ```
 
-Use the repository's legacy-only `official-market.lock` for the old host.
+Use `official-market.lock` from the legacy control-plane commit for the old host.
 Extract any copied candidate archive inside Linux to preserve package modes.
 The replay loads DoH through both an upgrade and a fresh install, validates
 all candidate packages, and checks rejection and recovery with the same
