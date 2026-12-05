@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -412,6 +413,12 @@ func (handler *handler) prepare(input Request) (string, error) {
 	if filepath.Dir(dir) != handler.workspaceRoot {
 		return "", errors.New("Docker compose workspace escapes the managed root")
 	}
+	if composeImageQuery(input.Args) {
+		if _, err := os.Stat(filepath.Join(dir, "compose.yaml")); err != nil {
+			return "", errors.New("Docker compose workspace is not initialized")
+		}
+		return dir, nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -444,7 +451,7 @@ func (handler *handler) prepare(input Request) (string, error) {
 }
 
 func validateArgs(args []string) error {
-	if len(args) == 0 || len(args) > 8 {
+	if len(args) == 0 || len(args) > 134 || (len(args) > 8 && args[0] != "compose") {
 		return errors.New("Docker command arguments are invalid")
 	}
 	for index, arg := range args {
@@ -478,6 +485,21 @@ func validateArgs(args []string) error {
 		if len(args) == 4 && args[1] == "logs" && args[2] == "--no-color" && validIdentity(args[3]) {
 			return nil
 		}
+		if len(args) > 2 && args[1] == "pull" && validComposeServices(args[2:]) {
+			return nil
+		}
+		if composeImageQuery(args) && validIdentity(args[len(args)-1]) {
+			return nil
+		}
+		if len(args) > 5 && args[1] == "up" && args[2] == "-d" && args[3] == "--no-deps" && args[4] == "--wait" {
+			services := args[5:]
+			if services[0] == "--pull=never" {
+				services = services[1:]
+			}
+			if validComposeServices(services) {
+				return nil
+			}
+		}
 	case "workspace":
 		if workspaceRemoveRequest(args) {
 			return nil
@@ -492,6 +514,14 @@ func validateArgs(args []string) error {
 			return nil
 		}
 	case "image":
+		if len(args) == 3 && args[1] == "pull" && validImage(args[2]) {
+			name, digest, found := strings.Cut(args[2], "@sha256:")
+			if found && name != "" && !strings.Contains(name, "@") && len(digest) == 64 {
+				if _, err := hex.DecodeString(digest); err == nil {
+					return nil
+				}
+			}
+		}
 		if len(args) >= 3 && args[1] == "inspect" {
 			images := 0
 			for index := 2; index < len(args); index++ {
@@ -533,6 +563,23 @@ func validateArgs(args []string) error {
 		}
 	}
 	return errors.New("Docker command is not allowed")
+}
+
+func composeImageQuery(args []string) bool {
+	return len(args) == 4 && args[1] == "images" && args[2] == "--format=json" ||
+		len(args) == 5 && args[1] == "ps" && args[2] == "--all" && args[3] == "--format=json"
+}
+
+func validComposeServices(services []string) bool {
+	if len(services) == 0 || len(services) > 128 {
+		return false
+	}
+	for _, service := range services {
+		if !validIdentity(service) {
+			return false
+		}
+	}
+	return true
 }
 
 func validIdentity(value string) bool {
@@ -719,7 +766,7 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		request.AppID = filepath.Base(cwd)
-		if args[0] == "compose" {
+		if args[0] == "compose" && !composeImageQuery(args) {
 			for _, name := range []string{"compose.yaml", "docker-compose.yml", "docker-compose.yaml"} {
 				payload, readErr := os.ReadFile(filepath.Join(cwd, name))
 				if readErr == nil {

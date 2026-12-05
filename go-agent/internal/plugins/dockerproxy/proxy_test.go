@@ -70,6 +70,12 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"info", "--format=json"},
 		{"info", "-f={{.ServerVersion}}"},
 		{"compose", "up", "-d"},
+		{"compose", "pull", "web", "worker"},
+		{"compose", "up", "-d", "--no-deps", "--wait", "web"},
+		{"compose", "up", "-d", "--no-deps", "--wait", "--pull=never", "web", "worker"},
+		{"compose", "ps", "--all", "--format=json", "web"},
+		{"compose", "images", "--format=json", "web"},
+		{"image", "pull", "example/web@sha256:" + strings.Repeat("a", 64)},
 		{"compose", "logs", "--no-color", "web"},
 		{"workspace", "remove"},
 		{"system", "df"},
@@ -101,6 +107,14 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"image", "inspect", "--host=tcp://unrelated:2375", "nginx:latest"},
 		{"run", "--privileged", "alpine"},
 		{"compose", "-f", "/etc/passwd", "up"},
+		{"compose", "pull", "--ignore-pull-failures"},
+		{"compose", "up", "-d", "--no-deps", "--wait", "--pull=never"},
+		{"compose", "up", "-d", "--no-deps", "--wait", "--remove-orphans", "web"},
+		{"compose", "ps", "--all", "--format=json", "../web"},
+		{"compose", "images", "--format=json", "--quiet"},
+		{"compose", "images", "--format=json", "web", "worker"},
+		{"image", "pull", "example/web:latest"},
+		{"image", "pull", "example/web@sha256:" + strings.Repeat("z", 64)},
 		{"image", "rm", "nginx"},
 		{"image", "prune", "-a"},
 		{"image", "prune", "-af"},
@@ -246,6 +260,13 @@ func TestHandlerPreparesManagedComposeWorkspace(t *testing.T) {
 	}
 	if _, err := handler.prepare(Request{Args: []string{"compose", "start"}, AppID: "../escape"}); err == nil {
 		t.Fatal("workspace escape was accepted")
+	}
+	if _, err := handler.prepare(Request{Args: []string{"compose", "images", "--format=json", "web"}, AppID: "media", Compose: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	actual, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	if err != nil || string(actual) != string(payload) {
+		t.Fatal("read-only image query rewrote the Compose workspace")
 	}
 }
 
