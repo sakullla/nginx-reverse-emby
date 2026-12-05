@@ -1,23 +1,36 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import EgressProfileForm from './EgressProfileForm.vue'
+import { getSelectOptions, selectOption } from '../../test/selectHelpers'
+
+const mountedWrappers = []
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  document.body.innerHTML = ''
+})
 
 function mountForm(initialData = null) {
-  return mount(EgressProfileForm, {
+  const wrapper = mount(EgressProfileForm, {
+    attachTo: document.body,
     props: { initialData }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
 
 function inputByName(wrapper, name) {
   return wrapper.get(`[name="${name}"]`)
 }
 
+const TYPE_SELECT = '[data-name="type"]'
+
 describe('EgressProfileForm', () => {
   it('submits a socks profile payload', async () => {
     const wrapper = mountForm()
 
     await inputByName(wrapper, 'name').setValue('office socks')
-    await inputByName(wrapper, 'type').setValue('socks')
+    await selectOption(wrapper, TYPE_SELECT, 'socks')
     await inputByName(wrapper, 'proxy_url').setValue('socks5://127.0.0.1:1080')
     await wrapper.get('form').trigger('submit')
 
@@ -48,10 +61,12 @@ describe('EgressProfileForm', () => {
     })
   })
 
-  it('offers only direct and proxy profile types', () => {
+  it('offers only direct and proxy profile types via BaseSelect', async () => {
     const wrapper = mountForm()
 
-    expect(inputByName(wrapper, 'type').findAll('option').map((option) => option.element.value)).toEqual([
+    expect(wrapper.findAll('select')).toHaveLength(0)
+    const options = await getSelectOptions(wrapper, TYPE_SELECT)
+    expect(options.map((option) => option.value)).toEqual([
       'direct',
       'socks',
       'http'
@@ -67,7 +82,7 @@ describe('EgressProfileForm', () => {
       enabled: true
     })
 
-    await inputByName(wrapper, 'type').setValue('direct')
+    await selectOption(wrapper, TYPE_SELECT, 'direct')
     await wrapper.get('form').trigger('submit')
 
     expect(wrapper.emitted('submit')[0][0]).toMatchObject({
