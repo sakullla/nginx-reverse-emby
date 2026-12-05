@@ -1,15 +1,22 @@
+import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginMarketplacePage from './PluginMarketplacePage.vue'
+import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import { messageStore } from '../../stores/messages'
 
 const mocks = vi.hoisted(() => ({
   fetchRepositorySources: vi.fn(), fetchRepositoryContents: vi.fn(), fetchPlugins: vi.fn(),
   fetchPluginPackageDetail: vi.fn(), installPlugin: vi.fn(), upgradePlugin: vi.fn(), push: vi.fn(),
+  replace: vi.fn(),
   refreshRepositorySource: vi.fn(), createRepositorySource: vi.fn(), updateRepositorySource: vi.fn(),
   deleteRepositorySource: vi.fn()
 }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+const routeState = reactive({ query: {} })
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace })
+}))
 vi.mock('../../api/pluginRepositories', () => ({
   fetchRepositorySources: mocks.fetchRepositorySources,
   fetchRepositoryContents: mocks.fetchRepositoryContents,
@@ -83,6 +90,7 @@ afterEach(() => {
 
 beforeEach(() => {
   localStorage.removeItem('view:plugin-marketplace')
+  routeState.query = {}
   mocks.fetchRepositorySources.mockReset().mockResolvedValue([source])
   mocks.fetchRepositoryContents.mockReset().mockResolvedValue({ entries: [entry], directPlugin: null })
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
@@ -94,6 +102,9 @@ beforeEach(() => {
   mocks.updateRepositorySource.mockReset().mockResolvedValue(source)
   mocks.deleteRepositorySource.mockReset().mockResolvedValue({ ok: true })
   mocks.push.mockReset()
+  mocks.replace.mockReset().mockImplementation(({ query = {} } = {}) => {
+    routeState.query = { ...query }
+  })
 })
 
 describe('PluginMarketplacePage', () => {
@@ -228,12 +239,12 @@ describe('PluginMarketplacePage', () => {
     expect(inspect.text()).toContain('非官方来源')
     expect(inspect.text()).toContain('安装后把插件部署到一个节点即可在该节点上使用。')
     expect(inspect.get('[data-test="marketplace-inspect-next"]').text()).toContain('下一步：部署到一个节点')
-    expect(inspect.get('[data-test="marketplace-inspect-installed"]').text()).toBe('已安装插件')
-    expect(inspect.get('[data-test="marketplace-inspect-installed"]').attributes('href')).toBe('/plugins')
-    expect(inspect.get('[data-test="marketplace-inspect-installed"]').attributes('href')).not.toBe(`/plugins/${encodeURIComponent(entry.id)}`)
+    expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
+    expect(inspect.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
+    expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').text()).toBe('独立详情页')
+    expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspect.get('[data-test="marketplace-inspect-action"]').text()).toBe('安装')
     expect(mocks.push).not.toHaveBeenCalled()
-    expect(wrapper.find(`a[href="${detailHref()}"]`).exists()).toBe(false)
     expect(mocks.fetchPluginPackageDetail).not.toHaveBeenCalled()
     await inspect.get('[data-test="marketplace-inspect-action"]').trigger('click')
     await flushPromises()
@@ -419,14 +430,16 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).not.toHaveBeenCalledWith(detailHref())
   })
 
-  it('opens installed detail from inspect open, and sends 已安装插件 to the installed list', async () => {
+  it('opens installed detail from inspect open, and offers close + standalone detail link in footer', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: entry.version, active_package_digest: entry.sha256 }])
     const wrapper = mountPage()
     await flushPromises()
     await wrapper.get(`[data-test="marketplace-package-${entry.id}"]`).trigger('click')
     await flushPromises()
     const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
-    expect(inspect.get('[data-test="marketplace-inspect-installed"]').attributes('href')).toBe('/plugins')
+    expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
+    expect(inspect.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
+    expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     expect(inspect.get('[data-test="marketplace-inspect-action"]').text()).toBe('打开')
     await inspect.get('[data-test="marketplace-inspect-action"]').trigger('click')
     await flushPromises()
@@ -770,8 +783,8 @@ describe('PluginMarketplacePage', () => {
     expect(table.find(`[data-test="marketplace-detail-link-${entry.id}"]`).exists()).toBe(false)
     const action = table.get(`[data-test="marketplace-card-action-${entry.id}"]`)
     expect(action.text()).toBe('安装')
-    expect(action.classes()).toContain('btn-sm')
-    expect(action.classes()).toContain('btn-primary')
+    expect(action.classes()).toContain('btn--sm')
+    expect(action.classes()).toContain('btn--primary')
     await action.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
@@ -784,8 +797,10 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.push).not.toHaveBeenCalled()
     const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
     expect(inspect.find('.modal-title').text()).toBe('WAF')
-    expect(inspect.get('[data-test="marketplace-inspect-installed"]').attributes('href')).toBe('/plugins')
-    expect(wrapper.find(`a[href="${detailHref()}"]`).exists()).toBe(false)
+    expect(inspect.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
+    expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
+    await inspect.get('[data-test="marketplace-inspect-close"]').trigger('click')
+    expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
   })
 
   it('places ViewToggle in toolbar trailing slot, supports keyboard table rows, and paginates large catalogs', async () => {
@@ -813,5 +828,215 @@ describe('PluginMarketplacePage', () => {
     await firstRow.trigger('keydown', { key: 'Enter' })
     await flushPromises()
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(true)
+  })
+
+  it('shows live status counts, filters by official/custom/specific source, and syncs filters with URL query', async () => {
+    vi.useFakeTimers()
+    const official = { id: 'official', name: '官方市场', kind: 'official', purpose: 'market' }
+    const mirror = { id: 'mirror', name: '内网镜像', kind: 'custom', purpose: 'market' }
+    const officialPkg = { ...entry, id: 'official.core', name: '核心插件', version: '2.0.0', sha256: '1'.repeat(64) }
+    const communityPkg = { ...entry, id: 'community.waf', name: 'WAF', version: '1.2.0', sha256: '2'.repeat(64) }
+    const mirrorPkg = { ...entry, id: 'mirror.helper', name: '镜像助手', version: '1.0.0', sha256: '3'.repeat(64) }
+
+    mocks.fetchRepositorySources.mockResolvedValue([official, source, mirror])
+    mocks.fetchRepositoryContents.mockImplementation(async (id) => {
+      if (id === official.id) return { entries: [officialPkg], directPlugin: null }
+      if (id === mirror.id) return { entries: [mirrorPkg], directPlugin: null }
+      return { entries: [communityPkg], directPlugin: null }
+    })
+    mocks.fetchPlugins.mockResolvedValue([
+      { plugin_id: officialPkg.id, active_version: '1.0.0', active_package_digest: '9'.repeat(64) },
+      { plugin_id: communityPkg.id, active_version: '1.2.0', active_package_digest: communityPkg.sha256 }
+    ])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('3')
+    expect(wrapper.get('[data-test="marketplace-filter-count-installed"]').text()).toBe('2')
+    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('1')
+
+    await wrapper.get('[data-test="marketplace-source-filter"]').setValue('official')
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
+    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('1')
+    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('1')
+    expect(routeState.query).toEqual({ source: 'official' })
+
+    await wrapper.get('[data-test="marketplace-source-filter"]').setValue('custom')
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(2)
+    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('2')
+    expect(wrapper.get('[data-test="marketplace-filter-count-installed"]').text()).toBe('1')
+    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('0')
+    expect(routeState.query).toEqual({ source: 'custom' })
+
+    await wrapper.get('[data-test="marketplace-source-filter"]').setValue('source:mirror')
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(wrapper.find(`[data-test="marketplace-package-${mirrorPkg.id}"]`).exists()).toBe(true)
+    expect(routeState.query).toEqual({ source: 'source:mirror' })
+
+    await wrapper.get('[data-test="marketplace-filter-updates"]').trigger('click')
+    expect(routeState.query).toEqual({ status: 'updates', source: 'source:mirror' })
+    expect(wrapper.find('[data-test="marketplace-filter-empty"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="marketplace-clear-filters"]').trigger('click')
+    expect(routeState.query).toEqual({})
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(3)
+
+    await wrapper.get('input[type="search"]').setValue('镜像')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(routeState.query).toEqual({ q: '镜像' })
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('restores search, status, and source filters from initial URL query parameters', async () => {
+    const official = { id: 'official', name: '官方市场', kind: 'official', purpose: 'market' }
+    const officialPkg = { ...entry, id: 'official.core', name: '核心插件', version: '2.0.0', sha256: '1'.repeat(64) }
+    routeState.query = { q: '核心', status: 'updates', source: 'official' }
+    mocks.fetchRepositorySources.mockResolvedValue([official, source])
+    mocks.fetchRepositoryContents.mockImplementation(async (id) => (
+      id === official.id
+        ? { entries: [officialPkg], directPlugin: null }
+        : { entries: [entry], directPlugin: null }
+    ))
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: officialPkg.id, active_version: '1.0.0' }])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('input[type="search"]').element.value).toBe('核心')
+    expect(wrapper.get('[data-test="marketplace-filter-updates"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-test="marketplace-source-filter"]').element.value).toBe('official')
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
+  })
+
+  it('displays upgrade version comparison, source name, and package size in both card and table views', async () => {
+    const sizedEntry = { ...entry, blob_size: Math.round(2.5 * 1024 * 1024) }
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [sizedEntry], directPlugin: null })
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0', active_package_digest: 'c'.repeat(64) }])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const card = wrapper.get(`[data-test="marketplace-package-${entry.id}"]`)
+    expect(card.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
+    expect(card.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
+    expect(card.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
+
+    await wrapper.get('button[title="列表视图"]').trigger('click')
+    const table = wrapper.get('[data-test="marketplace-table"]')
+    expect(table.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
+    expect(table.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
+    expect(table.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
+  })
+
+  it('shows upgrade version diff and highlighted Chinese permission_diff in confirm modal without legacy btn-* classes', async () => {
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.1.0', active_package_digest: 'c'.repeat(64) }])
+    mocks.fetchPluginPackageDetail.mockResolvedValue({
+      ...packageDetail,
+      permissions: ['http.inspect', 'http.outbound'],
+      permission_diff: { added: ['http.outbound'], removed: ['dns.manage'] }
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+    await flushPromises()
+
+    const confirm = wrapper.get('[data-test="marketplace-confirm-modal"]')
+    expect(confirm.get('[data-test="marketplace-confirm-version-diff"]').text()).toBe('v1.1.0 → v1.2.0')
+    const diff = confirm.get('[data-test="marketplace-confirm-permission-diff"]')
+    expect(diff.get('[data-test="marketplace-permission-added"]').text()).toContain('新增')
+    expect(diff.get('[data-test="marketplace-permission-added"]').text()).toContain('访问外部 HTTP 服务')
+    expect(diff.get('[data-test="marketplace-permission-added"]').text()).toContain('http.outbound')
+    expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('移除')
+    expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('管理 DNS 记录')
+    expect(diff.get('[data-test="marketplace-permission-removed"]').text()).toContain('dns.manage')
+    expect(confirm.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+  })
+
+  it('advances download progress steps dynamically across connect, download, verify, and permissions phases', async () => {
+    vi.useFakeTimers()
+    let resolveDetail
+    mocks.fetchPluginPackageDetail.mockReturnValue(new Promise((resolve) => { resolveDetail = resolve }))
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get(`[data-test="marketplace-card-action-${entry.id}"]`).trigger('click')
+
+    const stepStatus = (id) => wrapper.get(`[data-test="marketplace-download-steps"] [data-step="${id}"]`).attributes('data-step-status')
+
+    expect(stepStatus('connect')).toBe('current')
+    expect(stepStatus('download')).toBe('pending')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(stepStatus('connect')).toBe('done')
+    expect(stepStatus('download')).toBe('current')
+    expect(stepStatus('verify')).toBe('pending')
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(stepStatus('connect')).toBe('done')
+    expect(stepStatus('download')).toBe('done')
+    expect(stepStatus('verify')).toBe('current')
+    expect(wrapper.get('[data-test="marketplace-detail-loading"]').text()).toContain('正在校验签名与完整性')
+
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(stepStatus('verify')).toBe('done')
+    expect(stepStatus('permissions')).toBe('current')
+    expect(wrapper.get('[data-test="marketplace-detail-loading"]').text()).toContain('正在解析所需权限')
+
+    resolveDetail(packageDetail)
+    await flushPromises()
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('renders Chinese permission descriptions and clean BEM footer actions in PluginMarketplaceInspectModal', () => {
+    const inspectWrapper = mount(PluginMarketplaceInspectModal, {
+      props: {
+        modelValue: true,
+        item: { source, plugin: entry },
+        detail: {
+          ...packageDetail,
+          permissions: ['http.inspect', 'dns.manage'],
+          permission_diff: { added: ['dns.manage'], removed: ['http.outbound'] }
+        },
+        detailPrepared: true,
+        source,
+        title: entry.name,
+        version: entry.version,
+        installedVersion: '1.0.0',
+        packageSize: '1.5 MB',
+        status: '可升级',
+        statusTone: 'warning',
+        sourceLabel: '非官方来源',
+        purpose: '测试用途',
+        nextStep: '升级后会进入详情。',
+        isUpgrade: true,
+        requiredPermissions: ['http.inspect', 'dns.manage'],
+        actionLabel: '更新'
+      },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
+    })
+
+    expect(inspectWrapper.get('[data-test="marketplace-inspect-version"]').text()).toBe('v1.0.0 → v1.2.0')
+    expect(inspectWrapper.get('[data-test="marketplace-inspect-source-name"]').text()).toBe('Community')
+    expect(inspectWrapper.get('[data-test="marketplace-inspect-size"]').text()).toBe('1.5 MB')
+    const permissionsText = inspectWrapper.get('.permission-review .permission-list').text()
+    expect(permissionsText).toContain('检查 HTTP 请求')
+    expect(permissionsText).toContain('http.inspect')
+    expect(permissionsText).toContain('管理 DNS 记录')
+    expect(permissionsText).toContain('dns.manage')
+    const summaryText = inspectWrapper.get('.package-summary__permissions').text()
+    expect(summaryText).toContain('管理 DNS 记录')
+    expect(summaryText).toContain('访问外部 HTTP 服务')
+    expect(inspectWrapper.find('[data-test="marketplace-inspect-installed"]').exists()).toBe(false)
+    expect(inspectWrapper.get('[data-test="marketplace-inspect-close"]').text()).toBe('关闭')
+    expect(inspectWrapper.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
+    expect(inspectWrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseListCard from '../../components/base/BaseListCard.vue'
@@ -11,20 +12,50 @@ import ListPagination from '../../components/common/ListPagination.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
+import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useViewToggle } from '../../composables/useViewToggle'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
 
 const PAGE_SIZE = 20
 
+const route = useRoute()
+const router = useRouter()
 const { view } = useViewToggle('plugin-marketplace')
-const query = ref('')
-const statusFilter = ref('all')
+
+const urlRouter = {
+  replace: (location) => {
+    if (typeof router?.replace === 'function') {
+      return router.replace(location)
+    }
+  }
+}
+
+const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
+  route,
+  router: urlRouter,
+  schema: {
+    q: { key: 'q', type: 'string', baseline: '' },
+    status: { key: 'status', type: 'enum', values: ['all', 'installed', 'updates'], baseline: 'all' },
+    source: { key: 'source', type: 'string', baseline: 'all' },
+  }
+})
+
+const query = computed({
+  get: () => urlFilters.q ?? '',
+  set: (value) => setUrlFilter('q', value)
+})
+
+const statusFilter = computed({
+  get: () => urlFilters.status || 'all',
+  set: (value) => setUrlFilter('status', value, { immediate: true })
+})
+
+const sourceFilter = computed({
+  get: () => urlFilters.source || 'all',
+  set: (value) => setUrlFilter('source', value, { immediate: true })
+})
+
 const page = ref(1)
-const filters = [
-  { value: 'all', label: '全部' },
-  { value: 'installed', label: '已安装' },
-  { value: 'updates', label: '可升级' },
-]
 const searchInputRef = ref(null)
 const repoModalOpen = ref(false)
 const inspectVisible = ref(false)
@@ -37,10 +68,12 @@ const {
   catalogRefreshing,
   error,
   packages,
+  catalogSources,
   selected,
   detail,
   detailPrepared,
   source,
+  selectedInstalledVersion,
   isUpgrade,
   requiredPermissions,
   pluginPurpose,
@@ -51,6 +84,8 @@ const {
   showCatalogItem,
   startCardAction,
   isSelected,
+  hasUpgradeVersionDiff,
+  versionComparisonLabel,
   installedStatus,
   statusTone,
   cardActionLabel,
@@ -58,35 +93,125 @@ const {
   pluginTitle,
   pluginBlurb,
   sourceKindLabel,
+  sourceName,
+  packageSizeLabel,
   packageKey,
+  marketplaceDetailHref,
 } = catalog
 
-const filteredPackages = computed(() => {
+function matchesSearchQuery(item, needle) {
+  if (!needle) return true
+  const haystack = [
+    pluginTitle(item),
+    item.plugin?.name,
+    item.plugin?.id,
+    item.plugin?.description,
+    item.plugin?.version,
+    item.source?.kind,
+    item.source?.name,
+    item.source?.id
+  ].join(' ').toLowerCase()
+  return haystack.includes(needle)
+}
+
+function matchesSourceFilter(item, filterValue) {
+  const value = String(filterValue || 'all').trim()
+  if (!value || value === 'all') return true
+  if (value === 'official') return item?.source?.kind === 'official'
+  if (value === 'custom') return item?.source?.kind !== 'official'
+  const sourceId = value.startsWith('source:') ? value.slice('source:'.length) : value
+  return String(item?.source?.id || '').trim() === sourceId
+}
+
+const sourceSelectValue = computed({
+  get: () => {
+    const raw = String(sourceFilter.value || 'all').trim()
+    if (!raw || raw === 'all' || raw === 'official' || raw === 'custom') return raw || 'all'
+    if (raw.startsWith('source:')) return raw
+    if (catalogSources.value.some((src) => src.id === raw)) return `source:${raw}`
+    return raw
+  },
+  set: (value) => {
+    sourceFilter.value = value || 'all'
+  }
+})
+
+const queryFilteredPackages = computed(() => {
   const needle = query.value.trim().toLowerCase()
-  return packages.value.filter((item) => {
+  return packages.value.filter((item) => matchesSearchQuery(item, needle))
+})
+
+const sourceCounts = computed(() => {
+  const list = queryFilteredPackages.value
+  let official = 0
+  let custom = 0
+  const bySource = new Map()
+  for (const item of list) {
+    if (item?.source?.kind === 'official') official += 1
+    else custom += 1
+    const id = String(item?.source?.id || '').trim()
+    if (id) bySource.set(id, (bySource.get(id) || 0) + 1)
+  }
+  return {
+    all: list.length,
+    official,
+    custom,
+    bySource
+  }
+})
+
+const specificSourceOptions = computed(() => {
+  const seen = new Set()
+  const options = []
+  for (const src of catalogSources.value) {
+    const id = String(src?.id || '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    options.push({
+      value: `source:${id}`,
+      id,
+      label: String(src?.name || id).trim(),
+      count: sourceCounts.value.bySource.get(id) || 0
+    })
+  }
+  return options
+})
+
+const sourceAndQueryFilteredPackages = computed(() => (
+  queryFilteredPackages.value.filter((item) => matchesSourceFilter(item, sourceFilter.value))
+))
+
+const statusFilterOptions = computed(() => {
+  const list = sourceAndQueryFilteredPackages.value
+  let installedCount = 0
+  let updatesCount = 0
+  for (const item of list) {
+    const status = installedStatus(item)
+    if (status !== '未安装') installedCount += 1
+    if (status === '可升级') updatesCount += 1
+  }
+  return [
+    { value: 'all', label: '全部', count: list.length },
+    { value: 'installed', label: '已安装', count: installedCount },
+    { value: 'updates', label: '可升级', count: updatesCount },
+  ]
+})
+
+const filteredPackages = computed(() => (
+  sourceAndQueryFilteredPackages.value.filter((item) => {
     const status = installedStatus(item)
     if (statusFilter.value === 'installed' && status === '未安装') return false
     if (statusFilter.value === 'updates' && status !== '可升级') return false
-    if (!needle) return true
-    const haystack = [
-      pluginTitle(item),
-      item.plugin?.name,
-      item.plugin?.id,
-      item.plugin?.description,
-      item.plugin?.version,
-      item.source?.kind,
-      item.source?.id
-    ].join(' ').toLowerCase()
-    return haystack.includes(needle)
+    return true
   })
-})
+))
 
 const pagedPackages = computed(() => {
   const start = (page.value - 1) * PAGE_SIZE
   return filteredPackages.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([query, statusFilter], () => {
+watch([query, statusFilter, sourceFilter], () => {
   page.value = 1
 })
 
@@ -96,8 +221,9 @@ watch(() => filteredPackages.value.length, (total) => {
 })
 
 function clearFilters() {
-  query.value = ''
-  statusFilter.value = 'all'
+  setUrlFilter('q', '', { immediate: true })
+  setUrlFilter('status', 'all', { immediate: true })
+  setUrlFilter('source', 'all', { immediate: true })
   page.value = 1
 }
 
@@ -190,7 +316,41 @@ function onRepositoriesUpdated() {
         </button>
       </div>
       <div class="marketplace-filters" aria-label="安装状态">
-        <button v-for="filter in filters" :key="filter.value" type="button" :aria-pressed="statusFilter === filter.value" :data-test="`marketplace-filter-${filter.value}`" @click="statusFilter = filter.value">{{ filter.label }}</button>
+        <button
+          v-for="filter in statusFilterOptions"
+          :key="filter.value"
+          type="button"
+          :aria-pressed="statusFilter === filter.value"
+          :data-test="`marketplace-filter-${filter.value}`"
+          @click="statusFilter = filter.value"
+        >
+          <span>{{ filter.label }}</span>
+          <span
+            class="marketplace-filters__count"
+            :data-test="`marketplace-filter-count-${filter.value}`"
+          >{{ filter.count }}</span>
+        </button>
+      </div>
+      <div class="marketplace-source-filter">
+        <select
+          v-model="sourceSelectValue"
+          class="marketplace-source-select"
+          aria-label="按来源筛选"
+          data-test="marketplace-source-filter"
+        >
+          <option value="all">全部来源（{{ sourceCounts.all }}）</option>
+          <option value="official">官方来源（{{ sourceCounts.official }}）</option>
+          <option value="custom">自定义来源（{{ sourceCounts.custom }}）</option>
+          <optgroup v-if="specificSourceOptions.length" label="指定仓库源">
+            <option
+              v-for="src in specificSourceOptions"
+              :key="src.value"
+              :value="src.value"
+            >
+              {{ src.label }}（{{ src.count }}）
+            </option>
+          </optgroup>
+        </select>
       </div>
       <div class="marketplace-toolbar__trailing">
         <span class="marketplace-count" role="status">{{ filteredPackages.length }} 个插件</span>
@@ -251,16 +411,38 @@ function onRepositoriesUpdated() {
           >
             <template #header-left>
               <span class="marketplace-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="5" /><path d="M9 8v8M15 8v8M8 12h8" /></svg></span>
-              <span class="marketplace-card__heading"><span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span><span class="marketplace-card__version">v{{ item.plugin.version }}</span></span>
+              <span class="marketplace-card__heading">
+                <span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span>
+                <span class="marketplace-card__meta">
+                  <span
+                    class="marketplace-card__version"
+                    :class="{ 'marketplace-card__version--upgrade': hasUpgradeVersionDiff(item) }"
+                    :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
+                  >{{ versionComparisonLabel(item) }}</span>
+                  <span
+                    v-if="packageSizeLabel(item)"
+                    class="marketplace-card__size"
+                    data-test="marketplace-package-size"
+                  >{{ packageSizeLabel(item) }}</span>
+                </span>
+              </span>
             </template>
             <template #header-right>
               <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
             </template>
             <p v-if="pluginBlurb(item)" class="marketplace-card__blurb">{{ pluginBlurb(item) }}</p>
             <template #footer>
-              <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
-                {{ sourceKindLabel(item.source.kind) }}
-              </BaseBadge>
+              <div class="marketplace-card__source">
+                <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
+                  {{ sourceKindLabel(item.source.kind) }}
+                </BaseBadge>
+                <span
+                  v-if="sourceName(item.source)"
+                  class="marketplace-card__source-name"
+                  data-test="marketplace-source-name"
+                  :title="sourceName(item.source)"
+                >{{ sourceName(item.source) }}</span>
+              </div>
               <div class="marketplace-card__actions">
               <button type="button" class="btn btn--ghost btn--sm" :aria-label="`查看 ${pluginTitle(item)} 的详情`" @click.stop="openMarketplaceInspect(item)">详情</button>
               <button
@@ -315,12 +497,30 @@ function onRepositoriesUpdated() {
                   <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
                 </td>
                 <td data-label="版本">
-                  <span class="plugin-catalog-table__version">{{ item.plugin.version }}</span>
+                  <div class="plugin-catalog-table__version-cell">
+                    <span
+                      class="plugin-catalog-table__version"
+                      :class="{ 'plugin-catalog-table__version--upgrade': hasUpgradeVersionDiff(item) }"
+                      :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
+                    >{{ versionComparisonLabel(item) }}</span>
+                    <small
+                      v-if="packageSizeLabel(item)"
+                      class="plugin-catalog-table__size"
+                      data-test="marketplace-package-size"
+                    >{{ packageSizeLabel(item) }}</small>
+                  </div>
                 </td>
                 <td data-label="来源">
-                  <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
-                    {{ sourceKindLabel(item.source.kind) }}
-                  </BaseBadge>
+                  <div class="plugin-catalog-table__source">
+                    <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
+                      {{ sourceKindLabel(item.source.kind) }}
+                    </BaseBadge>
+                    <span
+                      v-if="sourceName(item.source)"
+                      class="plugin-catalog-table__source-name"
+                      data-test="marketplace-source-name"
+                    >{{ sourceName(item.source) }}</span>
+                  </div>
                 </td>
                 <td class="plugin-catalog-table__col-actions">
                   <div
@@ -361,6 +561,9 @@ function onRepositoriesUpdated() {
       :source="source"
       :title="pluginTitle(selected)"
       :version="selected?.plugin?.version || ''"
+      :installed-version="selectedInstalledVersion"
+      :package-size="selected ? packageSizeLabel(selected) : ''"
+      :detail-href="selected ? marketplaceDetailHref(selected) : ''"
       :status="selected ? installedStatus(selected) : ''"
       :status-tone="selected ? statusTone(selected) : 'neutral'"
       :source-label="sourceKindLabel(source.kind)"
@@ -473,11 +676,75 @@ function onRepositoriesUpdated() {
   color: var(--color-text-primary);
 }
 
+.marketplace-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+}
+
 .marketplace-card__version {
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 0.75rem;
   color: var(--color-text-muted);
+}
+
+.marketplace-card__version--upgrade {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.marketplace-card__size {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.marketplace-card__source {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.marketplace-card__source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.plugin-catalog-table__version-cell {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.plugin-catalog-table__version--upgrade {
+  color: var(--color-warning);
+  font-weight: 600;
+}
+
+.plugin-catalog-table__size {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.plugin-catalog-table__source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.plugin-catalog-table__source-name {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
 .marketplace-card__blurb {
@@ -557,6 +824,9 @@ function onRepositoriesUpdated() {
 }
 
 .marketplace-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   border: 0;
   padding: 0.45rem 0.8rem;
   border-radius: var(--radius-md);
@@ -567,10 +837,51 @@ function onRepositoriesUpdated() {
   white-space: nowrap;
 }
 
+.marketplace-filters__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.15rem;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
 .marketplace-filters button[aria-pressed="true"] {
   background: var(--color-bg-surface);
   color: var(--color-primary);
   box-shadow: var(--shadow-xs);
+}
+
+.marketplace-filters button[aria-pressed="true"] .marketplace-filters__count {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.marketplace-source-filter {
+  min-width: 0;
+}
+
+.marketplace-source-select {
+  height: 40px;
+  max-width: 100%;
+  padding: 0 2rem 0 0.75rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.marketplace-source-select:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .marketplace-toolbar__trailing {
@@ -691,6 +1002,15 @@ function onRepositoriesUpdated() {
 
   .marketplace-filters button {
     min-height: 38px;
+  }
+
+  .marketplace-source-filter {
+    flex: 1 1 auto;
+  }
+
+  .marketplace-source-select {
+    width: 100%;
+    min-height: 40px;
   }
 
 }

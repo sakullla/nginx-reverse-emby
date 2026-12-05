@@ -1,5 +1,6 @@
 <script setup>
 import BaseBadge from '../base/BaseBadge.vue'
+import { describePluginPermission } from '../../utils/pluginPermissions'
 
 defineProps({
   detail: { type: Object, required: true },
@@ -91,8 +92,28 @@ function artifactLabel(artifact) {
         <p v-if="detail.catalog_only">安装或升级前校验完整包后显示。</p>
         <p v-else-if="!(detail.permission_diff?.added || []).length && !(detail.permission_diff?.removed || []).length">相对当前授权无变化</p>
         <div v-else class="package-summary__permissions">
-          <p v-for="permission in detail.permission_diff?.added || []" :key="`add-${permission}`" class="permission-added">+ {{ permission }}</p>
-          <p v-for="permission in detail.permission_diff?.removed || []" :key="`remove-${permission}`" class="permission-removed">− {{ permission }}</p>
+          <div
+            v-for="permission in detail.permission_diff?.added || []"
+            :key="`add-${permission}`"
+            class="permission-added"
+          >
+            <span class="permission-diff__sign" aria-hidden="true">+</span>
+            <span class="permission-diff__text">
+              <strong>{{ describePluginPermission(permission) }}</strong>
+              <code>{{ permission }}</code>
+            </span>
+          </div>
+          <div
+            v-for="permission in detail.permission_diff?.removed || []"
+            :key="`remove-${permission}`"
+            class="permission-removed"
+          >
+            <span class="permission-diff__sign" aria-hidden="true">−</span>
+            <span class="permission-diff__text">
+              <strong>{{ describePluginPermission(permission) }}</strong>
+              <code>{{ permission }}</code>
+            </span>
+          </div>
         </div>
       </div>
     </component>
@@ -240,11 +261,38 @@ dd {
 
 .permission-added,
 .permission-removed {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
   margin: 0;
-  padding: 0.35rem 0.55rem;
+  padding: 0.45rem 0.6rem;
   border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.permission-diff__sign {
+  flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.permission-diff__text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.permission-diff__text strong {
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.permission-diff__text code {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  opacity: 0.85;
   overflow-wrap: anywhere;
 }
 

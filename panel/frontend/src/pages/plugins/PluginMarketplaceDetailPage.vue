@@ -13,6 +13,7 @@ import {
   resolveMarketplacePackage,
   useMarketplaceCatalog,
 } from '../../composables/useMarketplaceCatalog'
+import { describePluginPermission } from '../../utils/pluginPermissions'
 
 const route = useRoute()
 const catalog = useMarketplaceCatalog()
@@ -35,13 +36,25 @@ const {
   showCatalogItem,
   startCardAction,
   installedStatus,
+  hasUpgradeVersionDiff,
+  versionComparisonLabel,
   statusTone,
   cardActionLabel,
   pluginTitle,
   sourceKindLabel,
+  sourceName,
+  packageSizeLabel,
 } = catalog
 
 const missing = computed(() => !loading.value && !selected.value)
+const detailSourceName = computed(() => sourceName(source.value))
+const detailPackageSize = computed(() => packageSizeLabel(selected.value))
+const detailVersionLabel = computed(() => (
+  selected.value ? versionComparisonLabel(selected.value) : ''
+))
+const detailHasVersionDiff = computed(() => (
+  selected.value ? hasUpgradeVersionDiff(selected.value) : false
+))
 
 // Manual entry to refresh the install status shown in the header without
 // leaving the page; load({ silent: true }) silently reloads the catalog
@@ -101,7 +114,14 @@ watch(
         <div class="page-header__left">
           <RouterLink to="/plugins/marketplace" class="back-link">← 插件市场</RouterLink>
           <h1 class="page-title">{{ pluginTitle(selected) }}</h1>
-          <p class="page-subtitle">{{ selected.plugin.version }} · {{ installedStatus(selected) }}</p>
+          <p class="page-subtitle">
+            <span
+              :class="{ 'page-subtitle__version-diff': detailHasVersionDiff }"
+              :data-test="detailHasVersionDiff ? 'marketplace-detail-version-diff' : undefined"
+            >{{ detailVersionLabel || selected.plugin.version }}</span>
+            <span> · {{ installedStatus(selected) }}</span>
+            <span v-if="detailPackageSize" data-test="marketplace-detail-size"> · {{ detailPackageSize }}</span>
+          </p>
         </div>
         <div class="page-header__right">
           <button
@@ -131,6 +151,7 @@ watch(
             <BaseBadge :tone="source.kind === 'official' ? 'success' : 'warning'">
               {{ sourceKindLabel(source.kind) }}
             </BaseBadge>
+            <span v-if="detailSourceName" class="marketplace-primary__source-name" data-test="marketplace-detail-source-name">{{ detailSourceName }}</span>
             <BaseBadge :tone="statusTone(selected)" dot>{{ installedStatus(selected) }}</BaseBadge>
           </p>
           <p class="marketplace-primary__purpose">{{ pluginPurpose }}</p>
@@ -142,7 +163,10 @@ watch(
           <p v-if="!detailPrepared">确认安装前会下载并校验插件包，再逐项展示需要授予的能力。</p>
           <p v-else-if="!requiredPermissions.length">此包未请求宿主能力。</p>
           <ul v-else class="permission-list">
-            <li v-for="permission in requiredPermissions" :key="permission"><code>{{ permission }}</code></li>
+            <li v-for="permission in requiredPermissions" :key="permission" class="permission-list__item">
+              <strong>{{ describePluginPermission(permission) }}</strong>
+              <code>{{ permission }}</code>
+            </li>
           </ul>
         </section>
         <details class="marketplace-technical">
@@ -207,6 +231,17 @@ watch(
   font-size: var(--text-xs);
 }
 
+.marketplace-primary__source-name {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.page-subtitle__version-diff {
+  color: var(--color-warning);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
 .marketplace-primary__purpose {
   color: var(--color-text-secondary);
 }
@@ -261,11 +296,27 @@ watch(
   display: grid;
   gap: var(--space-2);
   margin: 0;
-  padding-left: 1.2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.permission-list__item {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.permission-list__item strong {
+  font-weight: 500;
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
 }
 
 .permission-list code {
   font-size: var(--text-xs);
+  color: var(--color-text-muted);
   overflow-wrap: anywhere;
 }
 

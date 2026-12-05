@@ -8,6 +8,7 @@ import { formatPanelDateTime } from '../utils/panelDateTime.js'
 import { pluginOperationKindLabel } from '../utils/pluginOperationLabels.js'
 
 const downloadSteps = [
+  { id: 'connect', label: '连接市场源' },
   { id: 'download', label: '下载签名包' },
   { id: 'verify', label: '校验完整性' },
   { id: 'permissions', label: '读取权限' }
@@ -57,6 +58,38 @@ export function pluginBlurb(item) {
 
 export function sourceKindLabel(kind) {
   return kind === 'official' ? '官方来源' : '非官方来源'
+}
+
+export function sourceName(sourceItem) {
+  const name = String(sourceItem?.name || '').trim()
+  if (!name) return ''
+  if (name === sourceKindLabel(sourceItem?.kind)) return ''
+  return name
+}
+
+export function formatVersionTag(version) {
+  const text = String(version || '').trim()
+  if (!text) return ''
+  return /^[vV]/.test(text) ? text : `v${text}`
+}
+
+export function formatPackageSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024
+    return `${kb >= 10 ? kb.toFixed(0) : kb.toFixed(1)} KB`
+  }
+  const mb = bytes / (1024 * 1024)
+  return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB`
+}
+
+export function packageSizeLabel(item) {
+  const blob = Number(item?.plugin?.blob_size)
+  if (Number.isFinite(blob) && blob > 0) return formatPackageSize(blob)
+  const artifacts = Array.isArray(item?.plugin?.artifacts) ? item.plugin.artifacts : []
+  const total = artifacts.reduce((sum, artifact) => sum + (Number(artifact?.size) || 0), 0)
+  return total > 0 ? formatPackageSize(total) : ''
 }
 
 export function previewPackageDetail(item) {
@@ -109,11 +142,35 @@ export function useMarketplaceCatalog() {
   const packageDetailCache = new Map()
   let downloadTimer = 0
 
-  const downloadPhase = computed(() => (downloadElapsedSec.value < 2 ? 'connect' : 'download'))
+  const downloadPhase = computed(() => {
+    if (detailPrepared.value && !detailLoading.value) return 'ready'
+    if (downloadElapsedSec.value < 2) return 'connect'
+    if (downloadElapsedSec.value < 6) return 'download'
+    if (downloadElapsedSec.value < 10) return 'verify'
+    return 'permissions'
+  })
+  const downloadStepIndex = computed(() => {
+    if (downloadPhase.value === 'ready') return downloadSteps.length
+    const index = downloadSteps.findIndex((step) => step.id === downloadPhase.value)
+    return index >= 0 ? index : 0
+  })
+  const downloadStepStates = computed(() => downloadSteps.map((step, index) => ({
+    ...step,
+    status: index < downloadStepIndex.value
+      ? 'done'
+      : index === downloadStepIndex.value
+        ? 'current'
+        : 'pending'
+  })))
   const downloadPhaseLabel = computed(() => {
     if (downloadPhase.value === 'connect') return '正在连接市场源'
-    const size = packageSizeLabel(selected.value)
-    return size ? `正在下载签名包（约 ${size}）` : '正在下载签名包'
+    if (downloadPhase.value === 'download') {
+      const size = packageSizeLabel(selected.value)
+      return size ? `正在下载签名包（约 ${size}）` : '正在下载签名包'
+    }
+    if (downloadPhase.value === 'verify') return '正在校验签名与完整性'
+    if (downloadPhase.value === 'permissions') return '正在解析所需权限'
+    return '签名包已就绪'
   })
   const downloadHint = computed(() => (
     source.value.kind === 'official'
@@ -123,8 +180,16 @@ export function useMarketplaceCatalog() {
 
   const source = computed(() => selected.value?.source || {})
   const installedPlugin = computed(() => installed.value.find((item) => item.plugin_id === selected.value?.plugin.id))
+  const selectedInstalledVersion = computed(() => String(installedPlugin.value?.active_version || '').trim())
   const isUpgrade = computed(() => pluginHasUpgrade(installedPlugin.value, selected.value))
   const requiredPermissions = computed(() => detail.value?.permissions || [])
+  const permissionDiff = computed(() => ({
+    added: Array.isArray(detail.value?.permission_diff?.added) ? detail.value.permission_diff.added : [],
+    removed: Array.isArray(detail.value?.permission_diff?.removed) ? detail.value.permission_diff.removed : []
+  }))
+  const hasPermissionDiff = computed(() => (
+    permissionDiff.value.added.length > 0 || permissionDiff.value.removed.length > 0
+  ))
   const alreadyInstalled = computed(() => !!installedPlugin.value && !isUpgrade.value && !hasPendingOperation())
   const selectedPluginID = computed(() => String(selected.value?.plugin.id || '').trim())
   const selectedDetailPath = computed(() => selectedPluginID.value ? `/plugins/${encodeURIComponent(selectedPluginID.value)}` : '')
@@ -324,25 +389,6 @@ export function useMarketplaceCatalog() {
     downloadTimer = 0
   }
 
-  function packageSizeLabel(item) {
-    const blob = Number(item?.plugin?.blob_size)
-    if (Number.isFinite(blob) && blob > 0) return formatPackageSize(blob)
-    const artifacts = Array.isArray(item?.plugin?.artifacts) ? item.plugin.artifacts : []
-    const total = artifacts.reduce((sum, artifact) => sum + (Number(artifact?.size) || 0), 0)
-    return total > 0 ? formatPackageSize(total) : ''
-  }
-
-  function formatPackageSize(bytes) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return ''
-    if (bytes < 1024) return `${Math.round(bytes)} B`
-    if (bytes < 1024 * 1024) {
-      const kb = bytes / 1024
-      return `${kb >= 10 ? kb.toFixed(0) : kb.toFixed(1)} KB`
-    }
-    const mb = bytes / (1024 * 1024)
-    return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB`
-  }
-
   async function preparePackageDetail(item) {
     const requestedKey = packageKey(item)
     detailLoading.value = true
@@ -383,6 +429,26 @@ export function useMarketplaceCatalog() {
 
   function isSelected(item) {
     return packageKey(item) === packageKey(selected.value)
+  }
+
+  function installedVersion(item) {
+    const current = installed.value.find((plugin) => plugin.plugin_id === item?.plugin?.id)
+    return String(current?.active_version || '').trim()
+  }
+
+  function hasUpgradeVersionDiff(item) {
+    if (installedStatus(item) !== '可升级') return false
+    const currentVer = installedVersion(item)
+    const marketVer = String(item?.plugin?.version || '').trim()
+    return Boolean(currentVer && marketVer && currentVer !== marketVer)
+  }
+
+  function versionComparisonLabel(item) {
+    const marketVer = formatVersionTag(item?.plugin?.version)
+    if (hasUpgradeVersionDiff(item)) {
+      return `${formatVersionTag(installedVersion(item))} → ${marketVer}`
+    }
+    return marketVer
   }
 
   function installedStatus(item) {
@@ -463,7 +529,7 @@ export function useMarketplaceCatalog() {
   }
 
   function tableActionClass(item) {
-    return cardActionLabel(item) === '打开' ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'
+    return cardActionLabel(item) === '打开' ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'
   }
 
   async function startCardAction(item) {
@@ -606,12 +672,19 @@ export function useMarketplaceCatalog() {
     pendingOperationLabel,
     refreshOperationStatus,
     downloadElapsedSec,
+    downloadPhase,
+    downloadStepIndex,
     downloadSteps,
+    downloadStepStates,
     downloadPhaseLabel,
     downloadHint,
     source,
+    installedPlugin,
+    selectedInstalledVersion,
     isUpgrade,
     requiredPermissions,
+    permissionDiff,
+    hasPermissionDiff,
     alreadyInstalled,
     selectedDetailPath,
     hasPendingDetailLink,
@@ -626,6 +699,9 @@ export function useMarketplaceCatalog() {
     onConfirmVisible,
     applyPackage,
     isSelected,
+    installedVersion,
+    hasUpgradeVersionDiff,
+    versionComparisonLabel,
     installedStatus,
     statusTone,
     cardActionLabel,
@@ -633,6 +709,9 @@ export function useMarketplaceCatalog() {
     pluginTitle,
     pluginBlurb,
     sourceKindLabel,
+    sourceName,
+    formatVersionTag,
+    packageSizeLabel,
     packageKey,
     marketplaceDetailHref,
   }

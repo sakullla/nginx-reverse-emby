@@ -324,4 +324,45 @@ describe('PluginMarketplaceDetailPage', () => {
     expect(wrapper.text()).toContain('catalog load failed')
   })
 
+  it('displays upgrade version diff, source name, package size, and Chinese permission labels across detail and summary', async () => {
+    const namedCommunity = { ...communitySource, name: '社区仓库' }
+    const sizedEntry = { ...entry, blob_size: Math.round(3.2 * 1024 * 1024) }
+    mocks.fetchRepositorySources.mockResolvedValue([namedCommunity])
+    mocks.fetchRepositoryContents.mockResolvedValue({ entries: [sizedEntry], directPlugin: null })
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.1.0', active_package_digest: 'c'.repeat(64) }])
+    mocks.fetchPluginPackageDetail.mockResolvedValue({
+      ...packageDetail,
+      permissions: ['http.inspect', 'secret.use'],
+      permission_diff: { added: ['secret.use'], removed: ['dns.manage'] }
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="marketplace-detail-version-diff"]').text()).toBe('v1.1.0 → v1.2.0')
+    expect(wrapper.get('[data-test="marketplace-detail-source-name"]').text()).toBe('社区仓库')
+    expect(wrapper.get('[data-test="marketplace-detail-size"]').text()).toContain('3.2 MB')
+
+    await wrapper.get('[data-test="marketplace-detail-action"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="marketplace-confirm-version-diff"]').text()).toBe('v1.1.0 → v1.2.0')
+    expect(wrapper.get('[data-test="marketplace-permission-added"]').text()).toContain('使用已授权的密钥')
+    expect(wrapper.get('[data-test="marketplace-permission-removed"]').text()).toContain('管理 DNS 记录')
+
+    await buttonByText(wrapper, '取消').trigger('click')
+
+    const permissionList = wrapper.get('.permission-review .permission-list')
+    expect(permissionList.text()).toContain('检查 HTTP 请求')
+    expect(permissionList.text()).toContain('http.inspect')
+    expect(permissionList.text()).toContain('使用已授权的密钥')
+    expect(permissionList.text()).toContain('secret.use')
+
+    const summaryPermissions = wrapper.get('.package-summary__permissions')
+    expect(summaryPermissions.text()).toContain('使用已授权的密钥')
+    expect(summaryPermissions.text()).toContain('secret.use')
+    expect(summaryPermissions.text()).toContain('管理 DNS 记录')
+    expect(summaryPermissions.text()).toContain('dns.manage')
+  })
+
 })
