@@ -49,10 +49,16 @@ vi.mock('../../components/base/BaseModal.vue', () => ({
       title: { type: String, default: '' },
       subtitle: { type: String, default: '' },
       size: { type: String, default: 'md' },
-      showFooter: { type: Boolean, default: false }
+      showFooter: { type: Boolean, default: false },
+      closeOnClickModal: { type: Boolean, default: true },
+      preventClose: { type: Boolean, default: false },
+      beforeClose: { type: Function, default: null },
+      role: { type: String, default: 'dialog' },
+      ariaDescribedby: { type: String, default: '' },
+      dataTest: { type: String, default: '' }
     },
     emits: ['update:modelValue'],
-    template: '<div v-if="modelValue" class="modal-stub"><div class="modal-title">{{ title }}</div><div class="modal-body"><slot /></div><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
+    template: '<div v-if="modelValue" class="modal-stub" :data-test="dataTest || undefined"><div class="modal-title">{{ title }}</div><div class="modal-body"><slot /></div><div v-if="showFooter" class="modal-footer"><slot name="footer" /></div></div>'
   }
 }))
 
@@ -125,7 +131,7 @@ async function mountPage() {
 }
 
 describe('PluginRepositoriesPage', () => {
-  it('renders the shared page header with a back link and primary action', async () => {
+  it('renders the shared page header with a back link and Nova BEM primary action', async () => {
     await mountPage()
     expect(wrapper.find('.page-title').text()).toBe('插件仓库')
     expect(wrapper.find('.repository-advanced-label').text()).toContain('高级入口')
@@ -134,7 +140,9 @@ describe('PluginRepositoriesPage', () => {
     expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.find('.page-header__right a').attributes('href')).toBe('/plugins/marketplace')
     expect(wrapper.find('.page-header__right a').text()).toContain('去市场安装')
-    expect(buttonByText('新增仓库源').classes()).toContain('btn-primary')
+    expect(wrapper.find('.page-header__right a').classes()).toContain('btn--secondary')
+    expect(buttonByText('新增仓库源').classes()).toContain('btn--primary')
+    expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 
   it('uses next-step empty copy and keeps the market as the install path', async () => {
@@ -167,7 +175,7 @@ describe('PluginRepositoriesPage', () => {
     expect(wrapper.find('.repository-package-list').exists()).toBe(false)
   })
 
-  it('surfaces the durable refresh error in both status and detail', async () => {
+  it('surfaces the durable refresh error on the card summary and in detail', async () => {
     fetchRepositorySources.mockResolvedValueOnce([{
       ...customSource,
       current_resolved_oid: '',
@@ -176,10 +184,53 @@ describe('PluginRepositoriesPage', () => {
       last_error: 'credential rejected'
     }])
     await mountPage()
-    await openSource('Team Plugins')
 
+    expect(wrapper.get('[data-test="repository-card-error"]').text()).toContain('刷新失败：credential rejected')
+    expect(wrapper.get('[data-test="repository-catalog-bar"]').text()).toContain('1 个刷新异常')
+
+    await openSource('Team Plugins')
     expect(wrapper.text()).toContain('刷新失败')
     expect(wrapper.text()).toContain('最近刷新失败：credential rejected')
+  })
+
+  it('supports single-source card quick refresh with re-entry guard and without opening inspect modal', async () => {
+    let resolveRefresh
+    refreshRepositorySource.mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))
+    await mountPage()
+
+    const quickBtn = wrapper.get('[data-test="repository-card-refresh-team-plugins"]')
+    await quickBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-test="repository-source-inspect"]').exists()).toBe(false)
+    expect(quickBtn.attributes('disabled')).toBeDefined()
+
+    // Second click while busy must be ignored.
+    await quickBtn.trigger('click')
+    expect(refreshRepositorySource).toHaveBeenCalledTimes(1)
+    expect(refreshRepositorySource).toHaveBeenCalledWith('team-plugins')
+
+    resolveRefresh({ source_id: 'team-plugins', commit: customSource.current_resolved_oid })
+    await flushPromises()
+    expect(quickBtn.attributes('disabled')).toBeUndefined()
+    expect(fetchRepositorySources).toHaveBeenCalledTimes(2)
+    expect(messageStore.state.messages.map((item) => item.text).join('\n')).toContain('仓库源已刷新')
+  })
+
+  it('supports top refresh-all action across all sources and reports partial failures', async () => {
+    refreshRepositorySource
+      .mockResolvedValueOnce({ source_id: 'team-plugins' })
+      .mockRejectedValueOnce(new Error('network timeout'))
+    await mountPage()
+
+    await wrapper.get('[data-test="repository-refresh-all"]').trigger('click')
+    await flushPromises()
+
+    expect(refreshRepositorySource).toHaveBeenCalledTimes(2)
+    expect(refreshRepositorySource).toHaveBeenCalledWith('team-plugins')
+    expect(refreshRepositorySource).toHaveBeenCalledWith('official-market')
+    expect(fetchRepositorySources).toHaveBeenCalledTimes(2)
+    expect(messageStore.state.messages.map((item) => item.text).join('\n')).toContain('已刷新 1 个仓库源，1 个失败')
   })
 
   it('localizes a raw refresh result instead of echoing the API enum', async () => {
@@ -295,8 +346,8 @@ describe('PluginRepositoriesPage', () => {
     expect(wrapper.text()).not.toContain('official.waf')
     expect(wrapper.text()).not.toContain('市场条目')
     expect(wrapper.find('.repository-package-list').exists()).toBe(false)
-    expect(buttonByText('关闭').classes()).toEqual(expect.arrayContaining(['btn-ghost', 'btn-sm']))
-    expect(buttonByText('立即刷新').classes()).toEqual(expect.arrayContaining(['btn-primary', 'btn-sm']))
+    expect(buttonByText('关闭').classes()).toEqual(expect.arrayContaining(['btn--ghost', 'btn--sm']))
+    expect(buttonByText('立即刷新').classes()).toEqual(expect.arrayContaining(['btn--primary', 'btn--sm']))
 
     await buttonByText('立即刷新').trigger('click')
     await flushPromises()
