@@ -166,7 +166,7 @@ function syncLabel(status) {
         </button>
         <button
           v-if="actionable"
-          class="btn btn-danger btn-sm"
+          class="btn btn--danger-soft btn-sm"
           type="button"
           data-test="plugin-agent-uninstall"
           :disabled="busyAgent === status.agent_id"

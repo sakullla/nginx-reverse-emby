@@ -1300,7 +1300,7 @@ function removeEditTag(index) {
 }
 
 async function confirmEdit() {
-  if (!agent.value) return
+  if (!agent.value || updateAgent.isPending.value) return
   const nextErrors = { name: '', outbound_proxy_url: '' }
   const name = editName.value.trim()
   if (!name) {

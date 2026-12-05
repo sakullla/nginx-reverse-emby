@@ -270,7 +270,12 @@ function expectMaintenanceOnlyInMore(wrapper, { allowUninstall = false, expectAg
   expect(more.element.open).toBeFalsy()
 }
 
+const mountedWrappers = []
+
 afterEach(() => {
+  while (mountedWrappers.length) {
+    mountedWrappers.pop().unmount()
+  }
   messageStore.clearAll()
   document.body.innerHTML = ''
 })
@@ -309,6 +314,7 @@ beforeEach(() => {
 async function mountPage(detail = makeDetail()) {
   mocks.fetchPluginDetail.mockResolvedValue(detail)
   const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+  mountedWrappers.push(wrapper)
   await flushPromises()
   return wrapper
 }
@@ -1596,6 +1602,7 @@ describe('PluginDetailPage', () => {
     const wrapper = mount(PluginDetailPage, {
       global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } }
     })
+    mountedWrappers.push(wrapper)
     expect(wrapper.find('main').exists()).toBe(false)
     expect(wrapper.find('.skeleton-list').exists()).toBe(true)
     expect(wrapper.find('.spinner').exists()).toBe(false)

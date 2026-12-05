@@ -838,7 +838,7 @@ function onEditModalChange(open) {
 }
 
 async function confirmEdit() {
-  if (!editingAgent.value) return
+  if (!editingAgent.value || updateAgent.isPending.value) return
   const nextErrors = { name: '', outbound_proxy_url: '' }
   const name = editName.value.trim()
   if (!name) {
@@ -1337,6 +1337,13 @@ function confirmDelete() {
 .input-base:focus {
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
+}
+.input-base.input-error {
+  border-color: var(--color-danger);
+}
+.input-base.input-error:focus {
+  border-color: var(--color-danger);
+  box-shadow: var(--shadow-focus-danger);
 }
 
 /* Tablet: the action cluster (four buttons) can claim the whole row,

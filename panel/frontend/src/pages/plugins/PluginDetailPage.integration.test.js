@@ -3,7 +3,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PluginDetailPage from './PluginDetailPage.vue'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
+const mountedWrappers = []
+
 afterEach(() => {
+  while (mountedWrappers.length) {
+    mountedWrappers.pop().unmount()
+  }
   document.body.innerHTML = ''
 })
 
@@ -278,6 +283,7 @@ async function mountDetail(detail) {
   mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
   mocks.fetchPluginUIRoutes.mockResolvedValue([])
   const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+  mountedWrappers.push(wrapper)
   await flushPromises()
   return wrapper
 }
@@ -338,6 +344,7 @@ describe('PluginDetailPage production API projection', () => {
     })
     mocks.post.mockResolvedValue({ data: { result: {} } })
     const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+    mountedWrappers.push(wrapper)
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('普通 Token')
@@ -401,6 +408,7 @@ describe('PluginDetailPage production API projection', () => {
     })
     mocks.post.mockResolvedValue({ data: { result: {} } })
     const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+    mountedWrappers.push(wrapper)
     await flushPromises()
 
     const modal = await openConfigModal(wrapper)
@@ -440,6 +448,7 @@ describe('PluginDetailPage production API projection', () => {
     })
     mocks.post.mockResolvedValue({ data: { result: {} } })
     const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
+    mountedWrappers.push(wrapper)
     await flushPromises()
 
     const modal = await openConfigModal(wrapper)
