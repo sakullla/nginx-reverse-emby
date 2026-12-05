@@ -315,7 +315,7 @@ func withSQLiteLockPragmas(dsn string) string {
 	if isSQLiteInMemoryDSN(dsn) {
 		return dsn
 	}
-	hasJournalMode, hasBusyTimeout, hasSynchronous, hasCacheSize, hasTempStore := sqliteLockPragmasConfigured(dsn)
+	hasJournalMode, hasBusyTimeout, hasSynchronous, hasCacheSize, hasTempStore, hasJournalSizeLimit := sqliteLockPragmasConfigured(dsn)
 	pragmas := []string{}
 	if !hasJournalMode && !isSQLiteReadOnlyDSN(dsn) {
 		pragmas = append(pragmas, "_pragma=journal_mode(WAL)")
@@ -332,6 +332,10 @@ func withSQLiteLockPragmas(dsn string) string {
 	if !hasTempStore && !isSQLiteReadOnlyDSN(dsn) {
 		// VACUUM rebuilds the database in temporary storage, which can outgrow RAM.
 		pragmas = append(pragmas, "_pragma=temp_store(FILE)")
+	}
+	if !hasJournalSizeLimit && !isSQLiteReadOnlyDSN(dsn) {
+		// Bound the file left behind when SQLite resets a checkpointed WAL.
+		pragmas = append(pragmas, "_pragma=journal_size_limit(33554432)")
 	}
 	if len(pragmas) == 0 {
 		return dsn
@@ -367,14 +371,14 @@ func withSQLiteWriterOptions(dsn string) string {
 	return dsn + separator + "_txlock=immediate"
 }
 
-func sqliteLockPragmasConfigured(dsn string) (hasJournalMode bool, hasBusyTimeout bool, hasSynchronous bool, hasCacheSize bool, hasTempStore bool) {
+func sqliteLockPragmasConfigured(dsn string) (hasJournalMode, hasBusyTimeout, hasSynchronous, hasCacheSize, hasTempStore, hasJournalSizeLimit bool) {
 	queryStart := strings.Index(dsn, "?")
 	if queryStart < 0 || queryStart == len(dsn)-1 {
-		return false, false, false, false, false
+		return
 	}
 	values, err := url.ParseQuery(dsn[queryStart+1:])
 	if err != nil {
-		return false, false, false, false, false
+		return
 	}
 	for _, pragma := range values["_pragma"] {
 		name := strings.ToLower(strings.TrimSpace(pragma))
@@ -392,9 +396,11 @@ func sqliteLockPragmasConfigured(dsn string) (hasJournalMode bool, hasBusyTimeou
 			hasCacheSize = true
 		case "temp_store":
 			hasTempStore = true
+		case "journal_size_limit":
+			hasJournalSizeLimit = true
 		}
 	}
-	return hasJournalMode, hasBusyTimeout, hasSynchronous, hasCacheSize, hasTempStore
+	return
 }
 
 func isSQLiteInMemoryDSN(dsn string) bool {

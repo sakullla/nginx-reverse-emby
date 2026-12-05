@@ -167,13 +167,9 @@ func (s *l4Service) ListPage(ctx context.Context, query ListQuery) ([]L4Rule, Pa
 		if err != nil {
 			return nil, PageMeta{}, err
 		}
-		rows = make([]storage.L4RuleRow, 0)
-		for _, agentID := range agentIDs {
-			agentRows, listErr := s.store.ListL4Rules(ctx, agentID)
-			if listErr != nil {
-				return nil, PageMeta{}, listErr
-			}
-			rows = append(rows, agentRows...)
+		rows, err = s.listL4RulesForAgents(ctx, agentIDs)
+		if err != nil {
+			return nil, PageMeta{}, err
 		}
 	}
 
@@ -231,6 +227,23 @@ func (s *l4Service) ListPage(ctx context.Context, query ListQuery) ([]L4Rule, Pa
 	}
 	page, meta := ApplyPage(filtered, query)
 	return page, meta, nil
+}
+
+func (s *l4Service) listL4RulesForAgents(ctx context.Context, agentIDs []string) ([]storage.L4RuleRow, error) {
+	if loader, ok := s.store.(interface {
+		ListL4RulesForAgents(context.Context, []string) ([]storage.L4RuleRow, error)
+	}); ok {
+		return loader.ListL4RulesForAgents(ctx, agentIDs)
+	}
+	var rows []storage.L4RuleRow
+	for _, id := range agentIDs {
+		rules, err := s.store.ListL4Rules(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, rules...)
+	}
+	return rows, nil
 }
 
 func (s *l4Service) Get(ctx context.Context, agentID string, id int) (L4Rule, error) {

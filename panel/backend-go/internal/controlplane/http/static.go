@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	urlpath "path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -45,7 +46,15 @@ func (d Dependencies) staticHandler() http.Handler {
 			return
 		}
 
-		relativePath := strings.TrimPrefix(filepath.Clean("/"+path), "/")
+		if strings.ContainsRune(path, '\\') {
+			http.NotFound(w, r)
+			return
+		}
+		relativePath := strings.TrimPrefix(urlpath.Clean("/"+path), "/")
+		if isPrivateDatabasePath(relativePath) {
+			http.NotFound(w, r)
+			return
+		}
 		if relativePath == "" || relativePath == "." {
 			relativePath = "index.html"
 		}
@@ -80,6 +89,24 @@ func (d Dependencies) staticHandler() http.Handler {
 
 		d.serveIndexFile(w, r, indexFile)
 	})
+}
+
+func isPrivateDatabasePath(relativePath string) bool {
+	path := strings.ToLower(filepath.ToSlash(relativePath))
+	root, _, _ := strings.Cut(path, "/")
+	if root == "db" || root == "data" {
+		return true
+	}
+	name := filepath.Base(path)
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		name = strings.TrimSuffix(name, suffix)
+	}
+	switch filepath.Ext(name) {
+	case ".db", ".sqlite", ".sqlite3":
+		return true
+	default:
+		return false
+	}
 }
 
 func (d Dependencies) serveIndexFile(w http.ResponseWriter, r *http.Request, indexFile string) {

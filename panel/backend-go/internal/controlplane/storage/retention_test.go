@@ -57,7 +57,10 @@ func TestPruneRevisionHistoryUsesBoundedAuditTiers(t *testing.T) {
 		{ID: "general-current", Action: "plugin.upgrade", Result: "success", MetadataJSON: "{}", CreatedAt: now.Add(-29 * 24 * time.Hour)},
 		{ID: "general-expired", Action: "plugin.upgrade", Result: "failure", MetadataJSON: "{}", CreatedAt: now.Add(-31 * 24 * time.Hour)},
 	}
-	if err := store.db.Create(&rows).Error; err != nil {
+	for i := range 505 {
+		rows = append(rows, AuditEventRow{ID: fmt.Sprintf("diagnostic-batch-%04d", i), Action: "plugin.audit.mapping-lookup", Result: "success", MetadataJSON: "{}", CreatedAt: rows[0].CreatedAt})
+	}
+	if err := store.db.CreateInBatches(&rows, 100).Error; err != nil {
 		t.Fatalf("seed audits: %v", err)
 	}
 
@@ -65,8 +68,8 @@ func TestPruneRevisionHistoryUsesBoundedAuditTiers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prune retention: %v", err)
 	}
-	if result.AuditEventsDeleted != 2 {
-		t.Fatalf("deleted audits = %d, want 2", result.AuditEventsDeleted)
+	if result.AuditEventsDeleted != 507 {
+		t.Fatalf("deleted audits = %d, want 507", result.AuditEventsDeleted)
 	}
 	var remaining []string
 	if err := store.db.Model(&AuditEventRow{}).Order("id").Pluck("id", &remaining).Error; err != nil {

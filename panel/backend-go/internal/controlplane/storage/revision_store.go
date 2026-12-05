@@ -1302,20 +1302,6 @@ func (s *GormStore) PruneRevisionHistory(ctx context.Context, policy RevisionRet
 		}
 		result.SessionsDeleted = deletedSessions.RowsAffected
 
-		deletedDiagnosticAuditEvents := tx.
-			Where("created_at <= ?", auditDiagnosticCutoff).
-			Where("result IN ?", []string{"accepted", "allowed", "success"}).
-			Where("action IN ? OR action LIKE ? OR action LIKE ? OR action LIKE ?", []string{"authorization.check", "quota.consume", "plugin.host_capability"}, "plugin.audit.%", "plugin.event.%", "plugin.ui.%").
-			Delete(&AuditEventRow{})
-		if deletedDiagnosticAuditEvents.Error != nil {
-			return deletedDiagnosticAuditEvents.Error
-		}
-		deletedAuditEvents := tx.Where("created_at <= ?", auditCutoff).Delete(&AuditEventRow{})
-		if deletedAuditEvents.Error != nil {
-			return deletedAuditEvents.Error
-		}
-		result.AuditEventsDeleted = deletedDiagnosticAuditEvents.RowsAffected + deletedAuditEvents.RowsAffected
-
 		var expiredRefreshOperationIDs []string
 		if err := tx.Model(&MarketplaceRefreshOperationRow{}).
 			Where("finished_at IS NOT NULL AND finished_at <= ?", operationCutoff).
@@ -1480,6 +1466,10 @@ func (s *GormStore) PruneRevisionHistory(ctx context.Context, policy RevisionRet
 		result.ArtifactsDeleted = deletedArtifacts.RowsAffected
 		return nil
 	})
+	oldAuditCount, oldAuditErr := s.pruneAuditEventsBefore(ctx, auditCutoff, false)
+	diagnosticCount, diagnosticErr := s.pruneAuditEventsBefore(ctx, auditDiagnosticCutoff, true)
+	result.AuditEventsDeleted = oldAuditCount + diagnosticCount
+	err = errors.Join(err, oldAuditErr, diagnosticErr)
 	var compactErr error
 	if err == nil {
 		shouldCompact := result.ArtifactsDeleted > 0
@@ -1496,6 +1486,50 @@ func (s *GormStore) PruneRevisionHistory(ctx context.Context, policy RevisionRet
 	}
 	_, fileErr := s.PruneGenerationArtifactFiles(ctx, now.Add(-24*time.Hour))
 	return result, errors.Join(err, compactErr, fileErr)
+}
+
+// Keep maintenance transactions short so pruning an audit backlog gives
+// foreground writes a chance to run between batches.
+func (s *GormStore) pruneAuditEventsBefore(ctx context.Context, cutoff time.Time, diagnosticsOnly bool) (int64, error) {
+	const batchSize = 500
+	type auditKey struct {
+		ID        string
+		CreatedAt time.Time
+	}
+	var cursor auditKey
+	var total int64
+	for {
+		var rows []auditKey
+		var deleted int64
+		err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+			query := tx.Model(&AuditEventRow{}).Select("id", "created_at").Where("created_at <= ?", cutoff)
+			if cursor.ID != "" {
+				query = query.Where("(created_at, id) > (?, ?)", cursor.CreatedAt, cursor.ID)
+			}
+			if diagnosticsOnly {
+				query = query.Where("result IN ?", []string{"accepted", "allowed", "success"}).
+					Where("action IN ? OR action LIKE ? OR action LIKE ? OR action LIKE ?", []string{"authorization.check", "quota.consume", "plugin.host_capability"}, "plugin.audit.%", "plugin.event.%", "plugin.ui.%")
+			}
+			if err := query.Order("created_at, id").Limit(batchSize).Scan(&rows).Error; err != nil || len(rows) == 0 {
+				return err
+			}
+			ids := make([]string, 0, len(rows))
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			result := tx.Where("id IN ?", ids).Delete(&AuditEventRow{})
+			deleted = result.RowsAffected
+			return result.Error
+		})
+		if err != nil {
+			return total, err
+		}
+		total += deleted
+		if len(rows) < batchSize {
+			return total, nil
+		}
+		cursor = rows[len(rows)-1]
+	}
 }
 
 func validateGenerationArtifact(row GenerationArtifactRow) error {

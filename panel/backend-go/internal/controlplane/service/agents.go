@@ -69,6 +69,10 @@ type agentHeartbeatStore interface {
 	SaveAgentHeartbeat(context.Context, storage.AgentRow) error
 }
 
+type agentSummaryInputStore interface {
+	LoadAgentSummaryInputs(context.Context, string) (storage.AgentSummaryInputs, error)
+}
+
 type agentPluginRuntimeReportStore interface {
 	RecordPluginAgentRuntimeReport(context.Context, storage.PluginGenerationReport) (storage.PluginAgentRuntimeStatusRow, bool, error)
 }
@@ -479,9 +483,21 @@ func (s *agentService) List(ctx context.Context) ([]AgentSummary, error) {
 		}
 		agents = append(agents, summary)
 	}
+	var inputs storage.AgentSummaryInputs
+	loader, directSummary := s.store.(agentSummaryInputStore)
+	if directSummary {
+		inputs, err = loader.LoadAgentSummaryInputs(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	for _, row := range rows {
 		if row.IsLocal || (s.cfg.EnableLocalAgent && row.ID == s.cfg.LocalAgentID) {
+			continue
+		}
+		if directSummary {
+			agents = append(agents, s.agentSummaryFromInputs(row, inputs))
 			continue
 		}
 
@@ -1976,6 +1992,13 @@ func (s *agentService) summaryForRow(ctx context.Context, row storage.AgentRow) 
 }
 
 func (s *agentService) summaryForRowWithStore(ctx context.Context, store agentStore, row storage.AgentRow) (AgentSummary, error) {
+	if loader, ok := store.(agentSummaryInputStore); ok {
+		inputs, err := loader.LoadAgentSummaryInputs(ctx, row.ID)
+		if err != nil {
+			return AgentSummary{}, err
+		}
+		return s.agentSummaryFromInputs(row, inputs), nil
+	}
 	rules, err := store.ListHTTPRules(ctx, row.ID)
 	if err != nil {
 		return AgentSummary{}, err
@@ -1993,12 +2016,21 @@ func (s *agentService) summaryForRowWithStore(ctx context.Context, store agentSt
 	if err != nil {
 		return AgentSummary{}, err
 	}
-	snapshot.VersionPackage = s.resolveDesiredPackage(snapshot.VersionPackage, row.Platform)
+	return s.projectAgentSummary(row, snapshot.VersionPackage, snapshot.DDNSConfig, len(rules), len(l4Rules)), nil
+}
+
+func (s *agentService) agentSummaryFromInputs(row storage.AgentRow, inputs storage.AgentSummaryInputs) AgentSummary {
+	return s.projectAgentSummary(row, inputs.VersionPackage(row.DesiredVersion, row.Platform),
+		storage.DispatchDDNSConfig(row.DdnsConfigJSON), inputs.HTTPRuleCounts[row.ID], inputs.L4RuleCounts[row.ID])
+}
+
+func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage *storage.VersionPackage, ddnsConfig *storage.DDNSConfig, httpCount, l4Count int) AgentSummary {
+	versionPackage = s.resolveDesiredPackage(versionPackage, row.Platform)
 	desiredPackageSHA256 := ""
 	packageSyncStatus := ""
-	if snapshot.VersionPackage != nil {
-		desiredPackageSHA256 = strings.TrimSpace(snapshot.VersionPackage.SHA256)
-		packageSyncStatus = derivePackageSyncStatus(row, snapshot.VersionPackage)
+	if versionPackage != nil {
+		desiredPackageSHA256 = strings.TrimSpace(versionPackage.SHA256)
+		packageSyncStatus = derivePackageSyncStatus(row, versionPackage)
 	}
 	// DDNS fields: domain is flattened for display; the full dispatched config is
 	// also exposed so the edit form can seed and round-trip family state without
@@ -2006,8 +2038,8 @@ func (s *agentService) summaryForRowWithStore(ctx context.Context, store agentSt
 	// column. None carries a Cloudflare credential — DDNSConfig holds only domain
 	// + per-family {enabled,source,interface} (R7).
 	ddnsDomain := ""
-	if snapshot.DDNSConfig != nil {
-		ddnsDomain = strings.TrimSpace(snapshot.DDNSConfig.Domain)
+	if ddnsConfig != nil {
+		ddnsDomain = strings.TrimSpace(ddnsConfig.Domain)
 	}
 
 	return AgentSummary{
@@ -2041,11 +2073,11 @@ func (s *agentService) summaryForRowWithStore(ctx context.Context, store agentSt
 		LastSeenIPv6:           row.LastSeenIPv6,
 		DdnsDomain:             ddnsDomain,
 		DdnsStatus:             parseDdnsStatus(row.DdnsStatusJSON),
-		DdnsConfig:             snapshot.DDNSConfig,
+		DdnsConfig:             ddnsConfig,
 		Capabilities:           normalizeCapabilities(parseStringArray(row.CapabilitiesJSON)),
-		HTTPRulesCount:         len(rules),
-		L4RulesCount:           len(l4Rules),
-	}, nil
+		HTTPRulesCount:         httpCount,
+		L4RulesCount:           l4Count,
+	}
 }
 
 func RedactAgentSummary(agent AgentSummary) AgentSummary {

@@ -99,6 +99,10 @@ func TestNewStoreEnablesSQLiteWALForDefaultDSN(t *testing.T) {
 	if tempStore != 1 {
 		t.Fatalf("temp_store = %d, want 1 (FILE)", tempStore)
 	}
+	var journalSize int64
+	if err := store.db.Raw("PRAGMA journal_size_limit").Scan(&journalSize).Error; err != nil || journalSize != 32<<20 {
+		t.Fatalf("journal_size_limit = %d, err = %v, want 32 MiB", journalSize, err)
+	}
 }
 
 func TestBootstrapSchemaUpgradesOriginalPluginDigestPrimaryKeys(t *testing.T) {

@@ -626,7 +626,11 @@ func (s *GormStore) loadDDNSConfigForSnapshot(ctx context.Context, agentID strin
 		return nil
 	}
 	normalizeAgentRow(&row)
-	raw := strings.TrimSpace(row.DdnsConfigJSON)
+	return DispatchDDNSConfig(row.DdnsConfigJSON)
+}
+
+func DispatchDDNSConfig(raw string) *DDNSConfig {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil
 	}
@@ -641,6 +645,47 @@ func (s *GormStore) loadDDNSConfigForSnapshot(ctx context.Context, agentID strin
 	return &cfg
 }
 
+type AgentSummaryInputs struct {
+	HTTPRuleCounts  map[string]int
+	L4RuleCounts    map[string]int
+	versionPolicies []VersionPolicyRow
+}
+
+func (inputs AgentSummaryInputs) VersionPackage(desiredVersion, platform string) *VersionPackage {
+	return resolveVersionPackageForPlatform(inputs.versionPolicies, desiredVersion, platform)
+}
+
+// LoadAgentSummaryInputs reads the rule counts and version policies needed by
+// the panel without constructing an Agent runtime snapshot.
+func (s *GormStore) LoadAgentSummaryInputs(ctx context.Context, agentID string) (AgentSummaryInputs, error) {
+	inputs := AgentSummaryInputs{HTTPRuleCounts: map[string]int{}, L4RuleCounts: map[string]int{}}
+	err := s.readSnapshotTransaction(ctx, func(view *GormStore) error {
+		for _, source := range []struct {
+			model  any
+			counts map[string]int
+		}{{&HTTPRuleRow{}, inputs.HTTPRuleCounts}, {&L4RuleRow{}, inputs.L4RuleCounts}} {
+			query := view.db.WithContext(ctx).Model(source.model).Select("agent_id, COUNT(*) AS rule_count").Group("agent_id")
+			if agentID != "" {
+				query = query.Where("agent_id = ?", agentID)
+			}
+			var grouped []struct {
+				AgentID   string
+				RuleCount int
+			}
+			if err := query.Scan(&grouped).Error; err != nil {
+				return err
+			}
+			for _, row := range grouped {
+				source.counts[row.AgentID] = row.RuleCount
+			}
+		}
+		var err error
+		inputs.versionPolicies, err = view.ListVersionPolicies(ctx)
+		return err
+	})
+	return inputs, err
+}
+
 func (s *GormStore) ListL4Rules(ctx context.Context, agentID string) ([]L4RuleRow, error) {
 	if agentID == "" {
 		agentID = s.localAgentID
@@ -651,6 +696,20 @@ func (s *GormStore) ListL4Rules(ctx context.Context, agentID string) ([]L4RuleRo
 		Where("agent_id = ?", agentID).
 		Order("id").
 		Find(&rules).Error; err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		normalizeL4RuleRow(&rules[i])
+	}
+	return rules, nil
+}
+
+func (s *GormStore) ListL4RulesForAgents(ctx context.Context, agentIDs []string) ([]L4RuleRow, error) {
+	if len(agentIDs) == 0 {
+		return nil, nil
+	}
+	var rules []L4RuleRow
+	if err := s.db.WithContext(ctx).Where("agent_id IN ?", agentIDs).Order("agent_id, id").Find(&rules).Error; err != nil {
 		return nil, err
 	}
 	for i := range rules {
