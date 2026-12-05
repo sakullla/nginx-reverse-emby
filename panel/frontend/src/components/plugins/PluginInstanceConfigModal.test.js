@@ -473,4 +473,34 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(true)
     wrapper.unmount()
   })
+
+  it('shows inline save error on dual-face agent-execution save failure and clears it on target edit or face switch', async () => {
+    mocks.configurePlugin.mockRejectedValueOnce(new Error('agent target rejected'))
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      { faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }] }
+    )
+
+    await wrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
+    await wrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="plugin-config-save-error"]').text()).toContain('agent target rejected')
+
+    // Editing targets clears the inline error.
+    await wrapper.findAll('[data-test="plugin-config-agent-target"]')[1].setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-config-save-error"]').exists()).toBe(false)
+
+    // Failing again and switching back to local-management does not leak the agent-face error.
+    mocks.configurePlugin.mockRejectedValueOnce(new Error('agent target rejected again'))
+    await wrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-config-save-error"]').text()).toContain('agent target rejected again')
+
+    await wrapper.get('[data-test="plugin-config-face-local"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="plugin-config-save-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
 })

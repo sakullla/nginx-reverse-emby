@@ -296,6 +296,10 @@ watch(editableTargets, () => {
   if (saveError.value) saveError.value = ''
 }, { deep: true })
 
+watch(activeFace, () => {
+  if (saveError.value) saveError.value = ''
+})
+
 function agentLabel(agentID) {
   const id = String(agentID || '').trim()
   const agent = (props.agents || []).find((item) => item.id === id)
@@ -760,6 +764,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         />
       </fieldset>
       <FieldError v-if="targetAuthorityBlocker" block data-test="plugin-target-authority-error">{{ targetAuthorityBlocker }}</FieldError>
+      <FieldError v-if="!isPublishSectionActive && saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
 
       <section
         v-if="httpBackendDeclared"
@@ -860,7 +865,6 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         data-test="plugin-config-section"
       >
         <p v-if="httpRuleBlocker" class="plugin-next-step" role="status" data-test="plugin-http-rule-empty">{{ httpRuleBlocker }}</p>
-        <FieldError v-if="saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
         <div
           ref="declarativeWrapRef"
           class="plugin-instance-config__declarative"
