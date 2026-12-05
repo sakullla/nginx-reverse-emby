@@ -90,6 +90,7 @@
 
           <div class="dt-cell__body">
             <TrafficTrendChart
+              defer-until-visible
               :points="chartPoints"
               :series-points="chartSeriesPoints"
               :granularity="granularity"
@@ -166,11 +167,10 @@
 <script setup>
 import { ref, computed, h } from 'vue'
 import { useRouter } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { useTrafficAggregate } from '../../hooks/useTrafficAggregate.js'
 import { usePreference } from '../../hooks/usePreference.js'
 import { getPreferenceDefinition, normalizeTrafficView } from '../../preferences/definitions.js'
-import { fetchSystemInfo } from '../../api'
 import TrafficTrendChart from './TrafficTrendChart.vue'
 import AgentPicker from '../../components/AgentPicker.vue'
 import EmptyState from '../base/EmptyState.vue'
@@ -193,10 +193,7 @@ const TopEmptyIcon = () => h('svg', {
   h('path', { d: 'M4 20V10M10 20V4M16 20v-7M22 20H2' })
 ])
 
-const { data: systemInfo } = useQuery({
-  queryKey: ['system-info'],
-  queryFn: fetchSystemInfo
-})
+const { data: systemInfo } = useSystemInfo()
 
 const trafficStatsEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
 const visible = trafficStatsEnabled

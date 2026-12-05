@@ -1,7 +1,8 @@
 import { defineComponent, h, provide, inject, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAgents } from '../hooks/useAgents'
-import { fetchSystemInfo } from '../api'
+import { useQueryClient } from '@tanstack/vue-query'
+import { systemInfoQuery } from '../hooks/useSystemInfo'
 import { setPanelTimeZone } from '../utils/panelDateTime.js'
 import { isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
 import { useAuthState } from './useAuthState'
@@ -34,6 +35,7 @@ export const AgentProvider = defineComponent({
 
     // useAgents is owned here so we can validate whenever the agents list updates
     const { data: agentsData } = useAgents()
+    const queryClient = useQueryClient()
 
     // Track token reactively so login changes are picked up without remounting
     const { hasToken, credentialVersion } = useAuthState()
@@ -55,7 +57,7 @@ export const AgentProvider = defineComponent({
 	  systemInfoAttempted.value = false
 	  if (authenticated) {
 	    try {
-		  const info = await fetchSystemInfo()
+		  const info = await queryClient.fetchQuery({ ...systemInfoQuery, retry: false })
 		  if (credentialVersion.value !== generation) return
 		  setPanelTimeZone(info?.timezone)
 		  systemInfo.value = info

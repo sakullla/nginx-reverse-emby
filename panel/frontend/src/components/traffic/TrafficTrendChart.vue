@@ -6,7 +6,7 @@
     :style="hostStyle"
   >
     <apexchart
-      v-if="hasData && !loading"
+      v-if="hasData && !loading && canRender"
       :key="chartKey"
       type="area"
       :options="chartOptions"
@@ -15,7 +15,7 @@
       width="100%"
     />
     <div
-      v-else
+      v-else-if="loading || !hasData"
       class="traffic-trend-chart__empty"
       :data-testid="loading ? 'traffic-trend-loading' : 'traffic-trend-empty'"
       :role="loading ? 'status' : undefined"
@@ -51,6 +51,7 @@ const DEFAULT_CHART_HEIGHT = 260
 const MIN_OBSERVED_HEIGHT = 120
 
 const props = defineProps({
+  deferUntilVisible: { type: Boolean, default: false },
   points: { type: Array, default: () => [] },
   /**
    * Optional multi-series mode for business/category view.
@@ -78,6 +79,8 @@ const props = defineProps({
 })
 
 const rootEl = ref(null)
+const canRender = ref(!props.deferUntilVisible || typeof IntersectionObserver !== 'function')
+let visibilityObserver
 const observedHeight = ref(0)
 let resizeObserver = null
 
@@ -116,6 +119,15 @@ function syncObservedHeight() {
 }
 
 onMounted(() => {
+  if (!canRender.value) {
+    visibilityObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        canRender.value = true
+        visibilityObserver.disconnect()
+      }
+    })
+    visibilityObserver.observe(rootEl.value)
+  }
   syncObservedHeight()
   if (typeof ResizeObserver !== 'function' || !rootEl.value) return
   resizeObserver = new ResizeObserver(() => {
@@ -125,6 +137,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  visibilityObserver?.disconnect()
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null

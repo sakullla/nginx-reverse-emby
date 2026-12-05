@@ -3,6 +3,7 @@ import { verifyToken } from '../api'
 import { clearCredentials, clearSessionToken, getStoredAuthToken } from '../api/authState'
 
 const AppShell = () => import('../components/layout/AppShell.vue')
+const DashboardPage = () => import('../pages/DashboardPage.vue')
 
 const routes = [
   {
@@ -18,7 +19,7 @@ const routes = [
       {
         path: '',
         name: 'dashboard',
-        component: () => import('../pages/DashboardPage.vue'),
+        component: DashboardPage,
         meta: { title: '首页' }
       },
       {
@@ -156,13 +157,19 @@ function loginRedirect(to) {
   return to.fullPath ? { name: 'login', query: { return: to.fullPath } } : { name: 'login' }
 }
 
-export async function authGuard(to) {
+export async function authGuard(to, from) {
   // Allow login route through
   if (to.name === 'login') return true
 
   const token = getStoredAuthToken()
   if (!token) {
     return loginRedirect(to)
+  }
+
+  // Fetch the home bundles during verification. The router still waits for
+  // the guard before mounting and handles any import failure on navigation.
+  if (to.name === 'dashboard' && !from?.matched?.length) {
+    Promise.all([AppShell(), DashboardPage()]).catch(() => {})
   }
 
   try {

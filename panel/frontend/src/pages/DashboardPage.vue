@@ -84,10 +84,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useSystemInfo } from '../hooks/useSystemInfo'
 import { useAgents } from '../hooks/useAgents'
 import { useAttention } from '../hooks/useAttention'
-import { fetchSystemInfo } from '../api'
 import AttentionBar from '../components/dashboard/AttentionBar.vue'
 import OnboardingChecklist from '../components/dashboard/OnboardingChecklist.vue'
 import AgentStatusTiles from '../components/dashboard/AgentStatusTiles.vue'
@@ -120,10 +119,7 @@ const attention = computed(() => attentionData.value?.ok ? attentionData.value :
 // not stay stuck on the "checking cluster status" loading line forever.
 const attentionFailed = computed(() => !!attentionIsError?.value || attentionData.value?.ok === false)
 
-const { data: systemInfo } = useQuery({
-  queryKey: ['system-info'],
-  queryFn: fetchSystemInfo
-})
+const { data: systemInfo } = useSystemInfo()
 const trafficEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
 
 const displayedAgents = computed(() => (agents.value || []).slice(0, 12))
