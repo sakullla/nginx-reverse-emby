@@ -663,6 +663,14 @@ func TestPluginHostChannelReverseReportsOfflineStateAndLastError(t *testing.T) {
 func TestPluginHostChannelReverseRelayChainProjectsListeners(t *testing.T) {
 	t.Parallel()
 	manager, sessions, store := newChannelReverseManager(t)
+	for _, agent := range []storage.AgentRow{
+		{ID: "entry-a", Name: "entry", LastSeenIP: "127.0.0.1", LastSeenIPv4: "203.0.113.10"},
+		{ID: "exit-b", Name: "exit", LastSeenIP: "127.0.0.1"},
+	} {
+		if err := store.SaveAgent(t.Context(), agent); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := store.SaveRelayListeners(t.Context(), "relay-agent", []storage.RelayListenerRow{{
 		ID: 71, AgentID: "relay-agent", Name: "hop",
 		ListenHost: "10.0.0.9", ListenPort: 4443, PublicHost: "relay.example.test", PublicPort: 4443,
@@ -690,6 +698,11 @@ func TestPluginHostChannelReverseRelayChainProjectsListeners(t *testing.T) {
 	exitTasks := sessions.dispatchedTo("exit-b", TaskTypeChannelEnsure)
 	if len(exitTasks) != 1 {
 		t.Fatalf("exit ensure tasks = %+v", exitTasks)
+	}
+	entryTasks := sessions.dispatchedTo("entry-a", TaskTypeChannelEnsure)
+	if len(entryTasks) != 1 || entryTasks[0]["listen_host"] != "" ||
+		exitTasks[0]["dial_address"] != "203.0.113.10:5000" || exitTasks[0]["backend_address"] != "127.0.0.1:9000" {
+		t.Fatalf("proxied entry ingress or exit target mismatch: entry=%+v exit=%+v", entryTasks, exitTasks)
 	}
 	chain, _ := exitTasks[0]["relay_chain"].([]map[string]any)
 	// The payload round-trips through JSON on the agent wire, so decode it.

@@ -366,14 +366,18 @@ func pluginHostChannelRelayPins(raw string) []storage.RelayPin {
 	return pins
 }
 
-// pluginHostChannelDialHost picks the address the exit agent dials the entry
-// ingress on: the entry agent's last reported address when the agents are not
-// co-located, otherwise the loopback.
+// A proxy can make distinct agents appear to heartbeat from the same address.
+// In that case use the entry agent's reported address to reach its ingress.
 func pluginHostChannelDialHost(entryRow, exitRow storage.AgentRow) string {
 	entryHost := strings.TrimSpace(entryRow.LastSeenIP)
 	exitHost := strings.TrimSpace(exitRow.LastSeenIP)
-	if entryHost != "" && entryHost != exitHost {
+	if ip := net.ParseIP(entryHost); ip.IsGlobalUnicast() && entryHost != exitHost {
 		return entryHost
+	}
+	for _, reported := range []string{entryRow.LastSeenIPv4, entryRow.LastSeenIPv6} {
+		if ip := net.ParseIP(strings.TrimSpace(reported)); ip.IsGlobalUnicast() {
+			return ip.String()
+		}
 	}
 	return "127.0.0.1"
 }
