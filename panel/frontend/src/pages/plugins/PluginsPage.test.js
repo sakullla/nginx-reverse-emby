@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginsPage from './PluginsPage.vue'
@@ -8,11 +9,17 @@ const mocks = vi.hoisted(() => ({
   fetchPluginUIRoutes: vi.fn(),
   refreshActor: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   actor: { permissions: ['resource.read'], visible_resource_groups: ['group-a'] }
 }))
+const routeState = reactive({ query: {} })
 vi.mock('vue-router', async (original) => {
   const actual = await original()
-  return { ...actual, useRouter: () => ({ push: mocks.push }) }
+  return {
+    ...actual,
+    useRoute: () => routeState,
+    useRouter: () => ({ push: mocks.push, replace: mocks.replace })
+  }
 })
 vi.mock('../../api', () => ({ fetchPluginUIRoutes: mocks.fetchPluginUIRoutes }))
 vi.mock('../../api/plugins', () => ({ fetchPlugins: mocks.fetchPlugins, fetchPluginDetail: mocks.fetchPluginDetail }))
@@ -61,6 +68,36 @@ function withHTTPBackend(value, providers = [{ id: 'default', display_name: 'Def
   })
 }
 
+function summaryItem(id, overrides = {}) {
+  const { summary: summaryOverrides, ...pluginOverrides } = overrides
+  return {
+    plugin_id: id,
+    active_version: '1.0.0',
+    current_lifecycle: 'active',
+    desired_lifecycle: 'enabled',
+    runtime_kind: 'rpc-service',
+    runtime_abi: 'nre:rpc/v1',
+    active_source_id: 'official',
+    active_source_kind: 'official',
+    active_source_risk_label: '低',
+    ...pluginOverrides,
+    summary: {
+      name: id,
+      description: '',
+      has_http_backend: false,
+      ui_route_id: '',
+      instance_count: 1,
+      target_agent_count: 1,
+      abnormal_agent_count: 0,
+      published_entry_count: 0,
+      accessible_entry_count: 0,
+      first_published_url: '',
+      available_update: null,
+      ...(summaryOverrides || {})
+    }
+  }
+}
+
 function mountPage() {
   const wrapper = mount(PluginsPage, {
     global: {
@@ -83,12 +120,18 @@ afterEach(() => {
 
 beforeEach(() => {
   localStorage.removeItem('view:installed-plugins')
+  routeState.query = {}
   mocks.actor = { permissions: ['resource.read'], visible_resource_groups: ['group-a'] }
   mocks.fetchPlugins.mockReset().mockResolvedValue([{ plugin_id: 'visible' }, { plugin_id: 'foreign' }])
   mocks.fetchPluginDetail.mockReset().mockImplementation(async (id) => id === 'visible' ? detail(id, 'group-a') : detail(id, 'group-b'))
   mocks.refreshActor.mockReset()
   mocks.fetchPluginUIRoutes.mockReset().mockRejectedValue(new Error('ui routes unavailable'))
   mocks.push.mockReset()
+  mocks.replace.mockReset().mockImplementation((location) => {
+    if (location && Object.hasOwn(location, 'query')) {
+      routeState.query = { ...(location.query || {}) }
+    }
+  })
 })
 
 describe('PluginsPage', () => {
@@ -349,17 +392,27 @@ describe('PluginsPage', () => {
     expect(wrapper.text()).toContain('alpha')
     expect(wrapper.text()).toContain('beta')
 
-    const chips = wrapper.findAll('.plugins-chip')
-    await chips.find((chip) => chip.text() === '已可用').trigger('click')
+    await wrapper.get('[data-test="plugins-filter-available"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('alpha')
     expect(wrapper.text()).not.toContain('beta')
   })
 
-  it('exposes task-status chips on the installed plugin list', async () => {
+  it('exposes segmented task-status filters with live counts on the installed plugin list', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.findAll('.plugins-chip').map((chip) => chip.text())).toEqual(['全部', '尚未部署', '待发布', '已可用', '异常'])
+    expect(wrapper.findAll('.plugins-filter__label').map((label) => label.text())).toEqual([
+      '全部',
+      '尚未部署',
+      '待发布',
+      '已可用',
+      '已停用',
+      '异常'
+    ])
+    expect(wrapper.get('[data-test="plugins-filter-count-all"]').text()).toBe('2')
+    expect(wrapper.get('[data-test="plugins-filter-count-available"]').text()).toBe('1')
+    expect(wrapper.get('[data-test="plugins-filter-count-undeployed"]').text()).toBe('1')
+    expect(wrapper.get('[data-test="plugins-filter-count-disabled"]').text()).toBe('0')
   })
 
   it('marks task-status chips with aria-pressed instead of a half tablist', async () => {
@@ -410,26 +463,39 @@ describe('PluginsPage', () => {
     expect(mocks.push).toHaveBeenCalledWith('/plugins/ready')
   })
 
-  it('keeps inline table actions keyboard-activatable without row navigation', async () => {
+  it('keeps inline table actions keyboard-activatable without row navigation and opens manage page in current window', async () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: 'managed' }])
     mocks.fetchPluginDetail.mockResolvedValue(detail('managed', 'group-a', { instances: [], agent_statuses: [], published_entries: [] }))
     mocks.fetchPluginUIRoutes.mockResolvedValue([{ id: 'managed', href: '/ui/managed/' }])
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => {})
     const wrapper = mountPage()
     await flushPromises()
-    await wrapper.get('button[title="列表视图"]').trigger('click')
-    const manage = wrapper.get('[data-test="plugin-open-manage"]')
 
-    // Enter on the inline button must keep its default activation and must not
+    // Card view also renders an inline same-window <a> without target="_blank".
+    const cardManage = wrapper.get('[data-test="plugin-open-manage"]')
+    expect(cardManage.element.tagName).toBe('A')
+    expect(cardManage.attributes('href')).toBe('/ui/managed/')
+    expect(cardManage.attributes('target')).toBeUndefined()
+    await cardManage.trigger('click')
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    await wrapper.get('button[title="列表视图"]').trigger('click')
+    const manage = wrapper.get('[data-test="installed-plugins-table"] [data-test="plugin-open-manage"]')
+    expect(manage.element.tagName).toBe('A')
+    expect(manage.attributes('href')).toBe('/ui/managed/')
+    expect(manage.attributes('target')).toBeUndefined()
+
+    // Enter on the inline link must keep its default activation and must not
     // bubble into the row handler that navigates to the plugin detail.
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     manage.element.dispatchEvent(enter)
     expect(enter.defaultPrevented).toBe(false)
     expect(mocks.push).not.toHaveBeenCalled()
 
-    // The browser-level Enter activation (click) runs the manage action itself.
+    // Clicking the link opens in the current window via native <a> navigation (never window.open).
     await manage.trigger('click')
-    expect(openSpy).toHaveBeenCalledWith('/ui/managed/', '_blank', 'noopener')
+    expect(openSpy).not.toHaveBeenCalled()
     expect(mocks.push).not.toHaveBeenCalled()
 
     // Row-level keyboard navigation still works when focus is on the row itself.
@@ -531,5 +597,259 @@ describe('PluginsPage', () => {
     await wrapper.get('[data-test="plugins-clear-filters"]').trigger('click')
     expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(20)
     expect(wrapper.text()).toContain('第 1 / 2 页')
+  })
+
+  it('consumes GET /plugins summary projection in a single request without N+1 fetchPluginDetail calls', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('official.media', {
+        active_version: '1.4.0',
+        summary: {
+          name: 'Emby 助手',
+          description: '媒体访问入口',
+          has_http_backend: true,
+          instance_count: 1,
+          target_agent_count: 3,
+          abnormal_agent_count: 0,
+          published_entry_count: 1,
+          accessible_entry_count: 1,
+          first_published_url: 'https://media.example.com',
+          available_update: {
+            version: '1.5.0',
+            source_id: 'official',
+            source_kind: 'official',
+            digest: 'abc123'
+          }
+        }
+      }),
+      summaryItem('community.waf', {
+        active_version: '2.0.1',
+        active_source_id: 'community',
+        active_source_kind: 'custom',
+        summary: {
+          name: '网站防火墙',
+          has_http_backend: false,
+          ui_route_id: 'waf-admin',
+          instance_count: 1,
+          target_agent_count: 2,
+          abnormal_agent_count: 1
+        }
+      })
+    ])
+    mocks.fetchPluginUIRoutes.mockResolvedValue([{ id: 'waf-admin', href: '/ui/waf-admin/' }])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchPluginDetail).not.toHaveBeenCalled()
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(2)
+    expect(wrapper.text()).toContain('Emby 助手')
+    expect(wrapper.text()).toContain('网站防火墙')
+    expect(wrapper.get('[data-test="plugin-task-status-available"]').text()).toBe('已可用')
+    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
+    expect(wrapper.findAll('[data-test="plugin-ops-summary"]').map((el) => el.text())).toEqual([
+      '3 个节点',
+      '2 个节点 · 1 个异常'
+    ])
+
+    // Available update link points directly to the marketplace detail page and stops card click propagation.
+    const updateLink = wrapper.get('[data-test="plugin-available-update"]')
+    expect(updateLink.text()).toBe('可升级至 v1.5.0')
+    expect(updateLink.attributes('href')).toBe('/plugins/marketplace/official.media?source=official')
+    await updateLink.trigger('click')
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    // ui_route_id from summary resolves the same-window manage link.
+    const manageLink = wrapper.get('[data-test="plugin-open-manage"]')
+    expect(manageLink.element.tagName).toBe('A')
+    expect(manageLink.attributes('href')).toBe('/ui/waf-admin/')
+    expect(manageLink.attributes('target')).toBeUndefined()
+
+    // Table view also renders ops summary and available update link cleanly.
+    await wrapper.get('button[title="列表视图"]').trigger('click')
+    expect(wrapper.findAll('[data-test="installed-plugins-table"] [data-test="plugin-ops-summary"]').map((el) => el.text())).toEqual([
+      '3 个节点',
+      '2 个节点 · 1 个异常'
+    ])
+    const tableUpdateLink = wrapper.get('[data-test="installed-plugins-table"] [data-test="plugin-available-update"]')
+    expect(tableUpdateLink.text()).toBe('可升级至 v1.5.0')
+    expect(tableUpdateLink.attributes('href')).toBe('/plugins/marketplace/official.media?source=official')
+    await tableUpdateLink.trigger('click')
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('classifies deployed disabled plugins as disabled instead of available', async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      summaryItem('paused-helper', {
+        current_lifecycle: 'disabled',
+        desired_lifecycle: 'disabled',
+        summary: {
+          name: '已停用助手',
+          has_http_backend: false,
+          instance_count: 1,
+          target_agent_count: 2,
+          abnormal_agent_count: 0
+        }
+      }),
+      summaryItem('disabling-http', {
+        current_lifecycle: 'applying',
+        desired_lifecycle: 'disabled',
+        summary: {
+          name: '停用中入口',
+          has_http_backend: true,
+          instance_count: 1,
+          target_agent_count: 1,
+          published_entry_count: 1,
+          accessible_entry_count: 0,
+          first_published_url: 'https://paused.example.com'
+        }
+      }),
+      summaryItem('fresh-disabled', {
+        current_lifecycle: 'disabled',
+        desired_lifecycle: 'disabled',
+        summary: {
+          name: '新装未部署',
+          instance_count: 0,
+          target_agent_count: 0
+        }
+      }),
+      summaryItem('degraded-disabled', {
+        current_lifecycle: 'degraded',
+        desired_lifecycle: 'disabled',
+        summary: {
+          name: '降级插件',
+          instance_count: 1,
+          target_agent_count: 1
+        }
+      })
+    ])
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-test="plugin-task-status-disabled"]')).toHaveLength(2)
+    expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="plugin-task-status-undeployed"]').text()).toBe('尚未部署')
+    expect(wrapper.get('[data-test="plugin-task-status-abnormal"]').text()).toBe('异常')
+    expect(wrapper.text()).toContain('已停用，打开详情可重新启用')
+    expect(wrapper.get('[data-test="plugins-filter-count-disabled"]').text()).toBe('2')
+    expect(wrapper.get('[data-test="plugins-filter-count-available"]').text()).toBe('0')
+
+    await wrapper.get('[data-test="plugins-filter-disabled"]').trigger('click')
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(2)
+    expect(wrapper.text()).toContain('已停用助手')
+    expect(wrapper.text()).toContain('停用中入口')
+    expect(wrapper.text()).not.toContain('新装未部署')
+    expect(wrapper.text()).not.toContain('降级插件')
+  })
+
+  it('falls back gracefully for invalid URL status and classifies legacy detail disabled plugins', async () => {
+    routeState.query = { status: 'invalid-status' }
+    mocks.fetchPlugins.mockResolvedValue([{ plugin_id: 'legacy-paused' }])
+    mocks.fetchPluginDetail.mockResolvedValue(detail('legacy-paused', 'group-a', {
+      plugin: { current_lifecycle: 'disabled', desired_lifecycle: 'disabled' }
+    }))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(mocks.fetchPluginDetail).toHaveBeenCalledWith('legacy-paused')
+    expect(wrapper.get('[data-test="plugins-filter-all"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-test="plugin-task-status-disabled"]').text()).toBe('已停用')
+    expect(wrapper.find('[data-test="plugin-task-status-available"]').exists()).toBe(false)
+  })
+
+  it('syncs search query and status filter with URL query parameters and updates live counts', async () => {
+    vi.useFakeTimers()
+    try {
+      routeState.query = { status: 'disabled', q: 'helper' }
+      mocks.fetchPlugins.mockResolvedValue([
+        summaryItem('alpha-helper', {
+          current_lifecycle: 'disabled',
+          desired_lifecycle: 'disabled',
+          summary: { name: 'Alpha Helper', instance_count: 1, target_agent_count: 1 }
+        }),
+        summaryItem('beta-helper', {
+          current_lifecycle: 'active',
+          desired_lifecycle: 'enabled',
+          summary: { name: 'Beta Helper', instance_count: 1, target_agent_count: 1 }
+        }),
+        summaryItem('gamma-waf', {
+          current_lifecycle: 'disabled',
+          desired_lifecycle: 'disabled',
+          summary: { name: 'Gamma WAF', instance_count: 1, target_agent_count: 1 }
+        })
+      ])
+
+      const wrapper = mountPage()
+      await flushPromises()
+
+      // Initial URL query restores both search text and disabled filter.
+      expect(wrapper.get('input[aria-label="搜索插件名称"]').element.value).toBe('helper')
+      expect(wrapper.get('[data-test="plugins-filter-disabled"]').attributes('aria-pressed')).toBe('true')
+      expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(1)
+      expect(wrapper.text()).toContain('Alpha Helper')
+      // Live counts reflect the search-filtered set (2 matching "helper": 1 disabled, 1 available).
+      expect(wrapper.get('[data-test="plugins-filter-count-all"]').text()).toBe('2')
+      expect(wrapper.get('[data-test="plugins-filter-count-disabled"]').text()).toBe('1')
+      expect(wrapper.get('[data-test="plugins-filter-count-available"]').text()).toBe('1')
+
+      // Switching status syncs immediately to URL.
+      await wrapper.get('[data-test="plugins-filter-available"]').trigger('click')
+      expect(mocks.replace).toHaveBeenCalledWith({ query: { q: 'helper', status: 'available' } })
+      expect(wrapper.text()).toContain('Beta Helper')
+      expect(wrapper.text()).not.toContain('Alpha Helper')
+
+      // Editing search syncs after debounce.
+      await wrapper.get('input[aria-label="搜索插件名称"]').setValue('gamma')
+      vi.advanceTimersByTime(350)
+      expect(mocks.replace).toHaveBeenLastCalledWith({ query: { q: 'gamma', status: 'available' } })
+      expect(wrapper.find('[data-test="plugins-filter-empty"]').exists()).toBe(true)
+
+      // Clearing filters removes both baseline query parameters immediately.
+      await wrapper.get('[data-test="plugins-clear-filters"]').trigger('click')
+      expect(mocks.replace).toHaveBeenLastCalledWith({ query: {} })
+      expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(3)
+      expect(wrapper.get('[data-test="plugins-filter-count-all"]').text()).toBe('3')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes the installed list manually without duplicate in-flight requests', async () => {
+    let resolveSecond
+    mocks.fetchPlugins
+      .mockResolvedValueOnce([
+        summaryItem('alpha', { summary: { name: 'Alpha v1', instance_count: 1, target_agent_count: 1 } })
+      ])
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve
+      }))
+
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Alpha v1')
+
+    const refreshBtn = wrapper.get('[data-test="plugins-refresh"]')
+    await refreshBtn.trigger('click')
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2)
+    expect(refreshBtn.attributes('disabled')).toBeDefined()
+    // Existing cards remain visible during silent refresh.
+    expect(wrapper.findAll('[data-test="plugin-card"]')).toHaveLength(1)
+
+    // Clicking again while refreshing does not dispatch a duplicate request.
+    await refreshBtn.trigger('click')
+    expect(mocks.fetchPlugins).toHaveBeenCalledTimes(2)
+
+    resolveSecond([
+      summaryItem('alpha', {
+        active_version: '1.1.0',
+        summary: { name: 'Alpha v2', instance_count: 1, target_agent_count: 2 }
+      })
+    ])
+    await flushPromises()
+    expect(wrapper.text()).toContain('Alpha v2')
+    expect(wrapper.text()).toContain('2 个节点')
+    expect(refreshBtn.attributes('disabled')).toBeUndefined()
   })
 })

@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchPluginUIRoutes } from '../../api'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
@@ -13,45 +13,98 @@ import ErrorState from '../../components/base/ErrorState.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
+import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useViewToggle } from '../../composables/useViewToggle'
 
 const PAGE_SIZE = 20
 
+const rawRoute = useRoute()
+const route = rawRoute && rawRoute.query ? rawRoute : reactive({ query: {} })
 const router = useRouter()
 const { view } = useViewToggle('installed-plugins')
 const { actor, refreshActor } = useAccessControl()
-const loading = ref(true)
-const error = ref('')
-const plugins = ref([])
-const uiRoutes = ref([])
-const detailFailureCount = ref(0)
-const searchQuery = ref('')
-const taskFilter = ref('')
-const page = ref(1)
+
+const urlRouter = {
+  replace: (location) => {
+    if (typeof router?.replace === 'function') {
+      return router.replace(location)
+    }
+  }
+}
 
 const taskStatusOptions = [
   { value: '', label: '全部' },
   { value: 'undeployed', label: '尚未部署' },
   { value: 'unpublished', label: '待发布' },
   { value: 'available', label: '已可用' },
+  { value: 'disabled', label: '已停用' },
   { value: 'abnormal', label: '异常' }
 ]
 
+const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
+  route,
+  router: urlRouter,
+  schema: {
+    q: { key: 'q', type: 'string', baseline: '' },
+    status: {
+      key: 'status',
+      type: 'enum',
+      values: ['undeployed', 'unpublished', 'available', 'disabled', 'abnormal'],
+      baseline: ''
+    }
+  }
+})
+
+const searchQuery = computed({
+  get: () => urlFilters.q ?? '',
+  set: (value) => setUrlFilter('q', value)
+})
+
+const taskFilter = computed({
+  get: () => urlFilters.status ?? '',
+  set: (value) => setUrlFilter('status', value, { immediate: true })
+})
+
+const loading = ref(true)
+const refreshing = ref(false)
+const error = ref('')
+const plugins = ref([])
+const uiRoutes = ref([])
+const detailFailureCount = ref(0)
+const page = ref(1)
+let loadSequence = 0
+
 function setTaskFilter(value) {
-  taskFilter.value = String(value ?? '')
+  setUrlFilter('status', String(value ?? ''), { immediate: true })
+}
+
+function clearSearch() {
+  setUrlFilter('q', '', { immediate: true })
 }
 
 function clearFilters() {
-  searchQuery.value = ''
-  taskFilter.value = ''
+  setUrlFilter('q', '', { immediate: true })
+  setUrlFilter('status', '', { immediate: true })
   page.value = 1
 }
 
-function pluginName(detail) {
-  return String(detail.package?.manifest?.name || detail.plugin?.plugin_id || '')
+function hasListSummary(item) {
+  return Boolean(item?.summary && typeof item.summary === 'object' && !Array.isArray(item.summary))
 }
 
-function hasHTTPBackend(detail) {
+function normalizeAvailableUpdate(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const version = String(raw.version || '').trim()
+  if (!version) return null
+  return {
+    version,
+    source_id: String(raw.source_id || '').trim(),
+    source_kind: String(raw.source_kind || '').trim(),
+    digest: String(raw.digest || '').trim()
+  }
+}
+
+function detailHasHTTPBackend(detail) {
   const pkg = detail?.package
   const providers = pkg?.manifest?.http_backend_providers || pkg?.http_backend_providers
   return Array.isArray(providers) && providers.some((provider) => String(provider?.id || '').trim())
@@ -80,23 +133,123 @@ function publishedEntriesOf(detail) {
   return entries.filter((entry) => visibleAgents.has(entry.agent_id))
 }
 
-function abnormalAgentCount(detail) {
-  return (detail.agent_statuses || []).filter((status) =>
-    ['failed', 'degraded', 'crashed'].includes(status.runtime_state || status.current_state)
-  ).length
+function normalizeSummaryItem(item) {
+  const summary = item.summary || {}
+  const pluginID = String(item?.plugin_id || '').trim()
+  return {
+    plugin_id: pluginID,
+    name: String(summary.name || item?.name || pluginID).trim() || pluginID,
+    description: String(summary.description || '').trim(),
+    version: String(item?.active_version || item?.version || '').trim() || '—',
+    active_source_id: String(item?.active_source_id || '').trim(),
+    active_source_kind: String(item?.active_source_kind || '').trim(),
+    current_lifecycle: String(item?.current_lifecycle || '').trim(),
+    desired_lifecycle: String(item?.desired_lifecycle || '').trim(),
+    pending_operation_id: String(item?.pending_operation_id || '').trim(),
+    pending_kind: String(item?.pending_kind || '').trim(),
+    has_http_backend: Boolean(summary.has_http_backend),
+    ui_route_id: String(summary.ui_route_id || '').trim(),
+    instance_count: Number(summary.instance_count) || 0,
+    target_agent_count: Number(summary.target_agent_count) || 0,
+    abnormal_agent_count: Number(summary.abnormal_agent_count) || 0,
+    published_entry_count: Number(summary.published_entry_count) || 0,
+    accessible_entry_count: Number(summary.accessible_entry_count) || 0,
+    first_published_url: String(summary.first_published_url || '').trim(),
+    available_update: normalizeAvailableUpdate(summary.available_update || item?.available_update),
+    detail_load_error: false
+  }
 }
 
-function pluginTaskStatus(detail) {
-  if (detail.detail_load_error) return 'abnormal'
-  if (!(detail.instances || []).length) return 'undeployed'
-  // Pending publish only applies when the installed package declares an HTTP backend.
-  if (hasHTTPBackend(detail) && !publishedEntriesOf(detail).length) return 'unpublished'
+function normalizeDetailItem(detail) {
+  const plugin = detail?.plugin || {}
+  const pluginID = String(plugin.plugin_id || '').trim()
+  const pkg = detail?.package || {}
+  const manifest = pkg?.manifest || {}
+  const instances = Array.isArray(detail?.instances) ? detail.instances : []
+  const statuses = Array.isArray(detail?.agent_statuses) ? detail.agent_statuses : []
   const entries = publishedEntriesOf(detail)
-  const reachable = entries.some((entry) => entry.enabled && entry.accessible)
+
+  const targetAgents = new Set()
+  const abnormalAgents = new Set()
+  let anonymousAbnormalCount = 0
+  for (const status of statuses) {
+    const agentID = String(status?.agent_id || '').trim()
+    const state = String(status?.runtime_state || status?.current_state || '').trim().toLowerCase()
+    const isAbnormal = status?.available === false || ['failed', 'degraded', 'crashed'].includes(state)
+    if (agentID) {
+      targetAgents.add(agentID)
+      if (isAbnormal) abnormalAgents.add(agentID)
+    } else if (isAbnormal) {
+      anonymousAbnormalCount += 1
+    }
+  }
+  for (const instance of instances) {
+    for (const target of instance?.targets || []) {
+      const id = String(target || '').trim()
+      if (id) targetAgents.add(id)
+    }
+    for (const binding of instance?.bindings || []) {
+      const id = String(binding?.target_agent_id || '').trim()
+      if (id) targetAgents.add(id)
+    }
+  }
+
+  let accessibleCount = 0
+  let firstAccessibleURL = ''
+  let firstAnyURL = ''
+  for (const entry of entries) {
+    const url = String(entry?.frontend_url || '').trim()
+    if (url && !firstAnyURL) firstAnyURL = url
+    if (entry?.enabled && entry?.accessible) {
+      accessibleCount += 1
+      if (url && !firstAccessibleURL) firstAccessibleURL = url
+    }
+  }
+
+  return {
+    plugin_id: pluginID,
+    name: String(manifest.name || pluginID).trim() || pluginID,
+    description: String(manifest.description || '').trim(),
+    version: String(pkg.version || plugin.active_version || plugin.version || '').trim() || '—',
+    active_source_id: String(plugin.active_source_id || '').trim(),
+    active_source_kind: String(plugin.active_source_kind || '').trim(),
+    current_lifecycle: String(plugin.current_lifecycle || '').trim(),
+    desired_lifecycle: String(plugin.desired_lifecycle || '').trim(),
+    pending_operation_id: String(plugin.pending_operation_id || '').trim(),
+    pending_kind: String(plugin.pending_kind || '').trim(),
+    has_http_backend: detailHasHTTPBackend(detail),
+    ui_route_id: String(manifest.ui_route_id || '').trim(),
+    instance_count: instances.length,
+    target_agent_count: targetAgents.size,
+    abnormal_agent_count: abnormalAgents.size + anonymousAbnormalCount,
+    published_entry_count: entries.length,
+    accessible_entry_count: accessibleCount,
+    first_published_url: firstAccessibleURL || firstAnyURL,
+    available_update: normalizeAvailableUpdate(detail?.available_update || plugin?.summary?.available_update),
+    detail_load_error: Boolean(detail?.detail_load_error)
+  }
+}
+
+function isUpgrading(item) {
+  if (item.current_lifecycle === 'upgrading') return true
+  return item.pending_kind === 'upgrade' && Boolean(item.pending_operation_id)
+}
+
+function isDisabled(item) {
+  if (isUpgrading(item) || item.current_lifecycle === 'degraded') return false
+  return item.current_lifecycle === 'disabled' || item.desired_lifecycle === 'disabled'
+}
+
+function pluginTaskStatus(item) {
+  if (item.detail_load_error) return 'abnormal'
+  if (item.instance_count <= 0) return 'undeployed'
+  if (isDisabled(item)) return 'disabled'
+  // Pending publish only applies when the installed package declares an HTTP backend.
+  if (item.has_http_backend && item.published_entry_count <= 0) return 'unpublished'
   if (
-    (hasHTTPBackend(detail) && entries.length && !reachable)
-    || abnormalAgentCount(detail) > 0
-    || detail.plugin?.current_lifecycle === 'degraded'
+    (item.has_http_backend && item.published_entry_count > 0 && item.accessible_entry_count <= 0)
+    || item.abnormal_agent_count > 0
+    || item.current_lifecycle === 'degraded'
   ) {
     return 'abnormal'
   }
@@ -115,22 +268,18 @@ function taskStatusTone(status) {
   return 'neutral'
 }
 
-function sourceLabel(detail) {
-  return detail.plugin?.active_source_kind === 'official' ? '官方来源' : '非官方来源'
+function sourceLabel(item) {
+  return item.active_source_kind === 'official' ? '官方来源' : '非官方来源'
 }
 
-function firstPublishedEntry(detail) {
-  return publishedEntriesOf(detail).find((entry) => String(entry?.frontend_url || '').trim()) || null
-}
-
-function publishedEntryHref(entry) {
-  const raw = String(entry?.frontend_url || '').trim()
+function publishedEntryHref(rawURL) {
+  const raw = String(rawURL || '').trim()
   if (!raw) return ''
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
 }
 
-function publishedEntryLabel(entry) {
-  const href = publishedEntryHref(entry)
+function publishedEntryLabel(rawURL) {
+  const href = publishedEntryHref(rawURL)
   if (!href) return ''
   try {
     const parsed = new URL(href)
@@ -140,32 +289,90 @@ function publishedEntryLabel(entry) {
   }
 }
 
-function nextStepLabel(detail) {
-  if (detail.detail_load_error) return '详情读取失败，请打开详情重试'
-  const entry = firstPublishedEntry(detail)
-  switch (pluginTaskStatus(detail)) {
+function formatVersionTag(version) {
+  const text = String(version || '').trim()
+  if (!text) return ''
+  return /^v/i.test(text) ? text : `v${text}`
+}
+
+function availableUpdateHref(item) {
+  const update = item?.available_update
+  const pluginID = String(item?.plugin_id || '').trim()
+  if (!update?.version || !pluginID) return ''
+  const base = `/plugins/marketplace/${encodeURIComponent(pluginID)}`
+  const sourceID = String(update.source_id || item.active_source_id || '').trim()
+  return sourceID ? `${base}?source=${encodeURIComponent(sourceID)}` : base
+}
+
+function opsSummary(item) {
+  if (item.detail_load_error || item.instance_count <= 0) return null
+  const parts = []
+  if (item.target_agent_count > 0) {
+    parts.push(`${item.target_agent_count} 个节点`)
+  } else {
+    parts.push(`${item.instance_count} 个实例`)
+  }
+  if (item.abnormal_agent_count > 0) {
+    parts.push(`${item.abnormal_agent_count} 个异常`)
+  }
+  return {
+    text: parts.join(' · '),
+    hasAbnormal: item.abnormal_agent_count > 0
+  }
+}
+
+function nextStepLabel(item) {
+  if (item.detail_load_error) return '详情读取失败，请打开详情重试'
+  const entry = item.first_published_url
+  switch (pluginTaskStatus(item)) {
     case 'undeployed':
       return '下一步：打开详情开始部署'
     case 'unpublished':
       return '下一步：打开详情填写入口域名'
+    case 'disabled':
+      return '已停用，打开详情可重新启用'
     case 'abnormal':
       return entry ? '入口已发布，但现在还不能正常访问' : '下一步：打开详情查看原因'
     default:
       if (entry) return '已可访问'
-      return hasHTTPBackend(detail) ? '已可使用，打开详情查看入口' : '已部署到节点，打开详情查看状态'
+      return item.has_http_backend ? '已可使用，打开详情查看入口' : '已部署到节点，打开详情查看状态'
   }
 }
 
-const filteredPlugins = computed(() => {
+const searchFilteredPlugins = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  const task = taskFilter.value
-  return plugins.value.filter((detail) => {
-    const name = pluginName(detail).toLowerCase()
-    const id = String(detail.plugin?.plugin_id || '').toLowerCase()
-    if (q && !name.includes(q) && !id.includes(q)) return false
-    if (task && pluginTaskStatus(detail) !== task) return false
-    return true
+  if (!q) return plugins.value
+  return plugins.value.filter((item) => {
+    const name = item.name.toLowerCase()
+    const id = item.plugin_id.toLowerCase()
+    const description = item.description.toLowerCase()
+    return name.includes(q) || id.includes(q) || description.includes(q)
   })
+})
+
+const taskStatusOptionsWithCounts = computed(() => {
+  const list = searchFilteredPlugins.value
+  const counts = {
+    undeployed: 0,
+    unpublished: 0,
+    available: 0,
+    disabled: 0,
+    abnormal: 0
+  }
+  for (const item of list) {
+    const status = pluginTaskStatus(item)
+    if (Object.hasOwn(counts, status)) counts[status] += 1
+  }
+  return taskStatusOptions.map((option) => ({
+    ...option,
+    count: option.value ? (counts[option.value] || 0) : list.length
+  }))
+})
+
+const filteredPlugins = computed(() => {
+  const task = taskFilter.value
+  if (!task) return searchFilteredPlugins.value
+  return searchFilteredPlugins.value.filter((item) => pluginTaskStatus(item) === task)
 })
 
 const pagedPlugins = computed(() => {
@@ -182,29 +389,71 @@ watch(() => filteredPlugins.value.length, (total) => {
   if (page.value > maxPage) page.value = maxPage
 })
 
-onMounted(load)
+onMounted(() => {
+  void load()
+})
 
-async function load() {
-  loading.value = true
+async function load({ silent = false } = {}) {
+  if (silent && (loading.value || refreshing.value)) return
+  const seq = ++loadSequence
+  if (silent) {
+    refreshing.value = true
+  } else {
+    loading.value = true
+  }
   error.value = ''
   detailFailureCount.value = 0
   try {
     if (!actor.value) await refreshActor()
     const summaries = await fetchPlugins()
-    const details = await Promise.allSettled(summaries.map((summary) => fetchPluginDetail(summary.plugin_id)))
-    plugins.value = details.map((result, index) => {
-      if (result.status === 'fulfilled') return filterPluginDetailForActor(result.value, actor.value)
-      detailFailureCount.value += 1
-      return fallbackPluginDetail(summaries[index])
-    }).filter(Boolean)
+    const legacyIndices = []
+    const items = new Array(summaries.length)
+    for (let index = 0; index < summaries.length; index += 1) {
+      const summary = summaries[index]
+      if (hasListSummary(summary)) {
+        items[index] = normalizeSummaryItem(summary)
+      } else {
+        legacyIndices.push(index)
+      }
+    }
+    if (legacyIndices.length) {
+      const details = await Promise.allSettled(
+        legacyIndices.map((index) => fetchPluginDetail(summaries[index].plugin_id))
+      )
+      details.forEach((result, offset) => {
+        const index = legacyIndices[offset]
+        if (result.status === 'fulfilled') {
+          const visible = filterPluginDetailForActor(result.value, actor.value)
+          items[index] = visible ? normalizeDetailItem(visible) : null
+        } else {
+          detailFailureCount.value += 1
+          items[index] = normalizeDetailItem(fallbackPluginDetail(summaries[index]))
+        }
+      })
+    }
+    if (seq !== loadSequence) return
+    plugins.value = items.filter(Boolean)
     fetchPluginUIRoutes()
-      .then((routes) => { uiRoutes.value = Array.isArray(routes) ? routes : [] })
-      .catch(() => { uiRoutes.value = [] })
+      .then((routes) => {
+        if (seq === loadSequence) uiRoutes.value = Array.isArray(routes) ? routes : []
+      })
+      .catch(() => {
+        if (seq === loadSequence) uiRoutes.value = []
+      })
   } catch (cause) {
+    if (seq !== loadSequence) return
     error.value = sanitizePluginText(cause?.message || '读取已安装插件失败').trim() || '读取已安装插件失败'
   } finally {
-    loading.value = false
+    if (seq === loadSequence) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
+}
+
+function refresh() {
+  if (loading.value || refreshing.value) return
+  void load({ silent: plugins.value.length > 0 && !error.value })
 }
 
 function fallbackPluginDetail(summary) {
@@ -213,7 +462,7 @@ function fallbackPluginDetail(summary) {
     detail_load_error: true,
     plugin: { ...summary, plugin_id: pluginID },
     package: {
-      version: String(summary?.version || '').trim() || '—',
+      version: String(summary?.active_version || summary?.version || '').trim() || '—',
       manifest: { name: String(summary?.name || '').trim() || pluginID }
     },
     instances: [],
@@ -222,22 +471,19 @@ function fallbackPluginDetail(summary) {
   }
 }
 
-function manageHref(detail) {
-  const id = String(detail?.plugin?.plugin_id || '').trim()
-  if (!id) return ''
-  const route = uiRoutes.value.find((item) => item.id === id)
-  return route?.href || ''
+function manageHref(item) {
+  const pluginID = String(item?.plugin_id || '').trim()
+  const routeID = String(item?.ui_route_id || '').trim()
+  if (!pluginID && !routeID) return ''
+  const routeEntry = uiRoutes.value.find((entry) => {
+    const id = String(entry?.id || '').trim()
+    return id && ((pluginID && id === pluginID) || (routeID && id === routeID))
+  })
+  return String(routeEntry?.href || '').trim()
 }
 
-function openManage(detail, event) {
-  event?.preventDefault?.()
-  event?.stopPropagation?.()
-  const href = manageHref(detail)
-  if (href) window.open(href, '_blank', 'noopener')
-}
-
-function openDetail(detail) {
-  const id = String(detail?.plugin?.plugin_id || '').trim()
+function openDetail(item) {
+  const id = String(item?.plugin_id || '').trim()
   if (id) router.push(`/plugins/${encodeURIComponent(id)}`)
 }
 </script>
@@ -250,11 +496,20 @@ function openDetail(detail) {
         <p class="page-subtitle">看每个插件还差部署、发布还是已经能用。点卡片或列表进入详情做下一步；尚未部署的也会列在这里。</p>
       </div>
       <div class="page-header__right">
+        <BaseButton
+          variant="secondary"
+          data-test="plugins-refresh"
+          :loading="refreshing"
+          :disabled="loading || refreshing"
+          @click="refresh"
+        >
+          刷新
+        </BaseButton>
         <RouterLink class="btn btn--primary" to="/plugins/marketplace">打开插件市场</RouterLink>
       </div>
     </header>
 
-    <div v-if="plugins.length || searchQuery || taskFilter" class="plugins-toolbar">
+    <div v-if="plugins.length" class="plugins-toolbar">
       <div class="search-field">
         <svg class="search-field__icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
@@ -266,27 +521,30 @@ function openDetail(detail) {
           type="search"
           placeholder="搜索插件名称"
           aria-label="搜索插件名称"
-          @keydown.esc.prevent="searchQuery = ''"
+          @keydown.esc.prevent="clearSearch"
         >
-        <button v-if="searchQuery.trim()" type="button" class="search-field__clear" aria-label="清空搜索" @click="searchQuery = ''">
+        <button v-if="searchQuery.trim()" type="button" class="search-field__clear" aria-label="清空搜索" @click="clearSearch">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
         </button>
       </div>
-      <div class="plugins-chips" aria-label="任务状态">
+      <div class="plugins-filters" aria-label="任务状态">
         <button
-          v-for="option in taskStatusOptions"
+          v-for="option in taskStatusOptionsWithCounts"
           :key="option.value || 'all'"
           type="button"
-          class="plugins-chip"
-          :class="{ 'plugins-chip--active': taskFilter === option.value }"
+          class="plugins-filter"
           :aria-pressed="taskFilter === option.value"
           :data-test="`plugins-filter-${option.value || 'all'}`"
           @click="setTaskFilter(option.value)"
         >
-          {{ option.label }}
+          <span class="plugins-filter__label">{{ option.label }}</span>
+          <span
+            class="plugins-filter__count"
+            :data-test="`plugins-filter-count-${option.value || 'all'}`"
+          >{{ option.count }}</span>
         </button>
       </div>
       <div class="plugins-toolbar__trailing">
@@ -309,11 +567,11 @@ function openDetail(detail) {
       v-else-if="error"
       title="读取失败"
       :message="`${error} 下一步：重试读取已安装列表，或先去插件市场安装。`"
-      @retry="load"
+      @retry="load()"
     >
       <template #action>
         <div class="plugins-empty-actions">
-          <BaseButton variant="secondary" size="sm" @click="load">重试</BaseButton>
+          <BaseButton variant="secondary" size="sm" @click="load()">重试</BaseButton>
           <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">去插件市场</RouterLink>
         </div>
       </template>
@@ -345,63 +603,85 @@ function openDetail(detail) {
     <template v-else>
       <section v-if="view === 'card'" class="plugin-grid" aria-label="已安装插件">
         <BaseListCard
-          v-for="detail in pagedPlugins"
-          :key="detail.plugin.plugin_id"
+          v-for="item in pagedPlugins"
+          :key="item.plugin_id"
           class="plugin-card"
           data-test="plugin-card"
-          :status="taskStatusTone(pluginTaskStatus(detail))"
+          :status="taskStatusTone(pluginTaskStatus(item))"
+          :disabled="pluginTaskStatus(item) === 'disabled'"
           :clickable="true"
-          @click="openDetail(detail)"
+          @click="openDetail(item)"
         >
           <template #header-left>
             <RouterLink
-              :to="`/plugins/${encodeURIComponent(detail.plugin.plugin_id)}`"
+              :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
               class="plugin-card__name"
               data-test="plugin-card-title-link"
               @click.stop
             >
-              {{ pluginName(detail) }}
+              {{ item.name }}
             </RouterLink>
             <BaseBadge
-              :tone="taskStatusTone(pluginTaskStatus(detail))"
-              :data-test="`plugin-task-status-${pluginTaskStatus(detail)}`"
+              :tone="taskStatusTone(pluginTaskStatus(item))"
+              :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
               dot
             >
-              {{ taskStatusLabel(pluginTaskStatus(detail)) }}
+              {{ taskStatusLabel(pluginTaskStatus(item)) }}
             </BaseBadge>
           </template>
           <template #header-right>
-            <span class="plugin-card__version">{{ detail.package.version }}</span>
+            <span class="plugin-card__version">{{ item.version }}</span>
           </template>
-          <p class="plugin-card__meta">{{ nextStepLabel(detail) }}</p>
+          <p class="plugin-card__meta">{{ nextStepLabel(item) }}</p>
+          <div v-if="opsSummary(item) || item.available_update" class="plugin-card__summary-row">
+            <span
+              v-if="opsSummary(item)"
+              class="plugin-card__ops"
+              :class="{ 'plugin-card__ops--abnormal': opsSummary(item).hasAbnormal }"
+              data-test="plugin-ops-summary"
+            >
+              {{ opsSummary(item).text }}
+            </span>
+            <RouterLink
+              v-if="item.available_update"
+              class="plugin-update-link"
+              :to="availableUpdateHref(item)"
+              data-test="plugin-available-update"
+              @click.stop
+              @keydown.enter.stop
+              @keydown.space.stop
+            >
+              可升级至 {{ formatVersionTag(item.available_update.version) }}
+            </RouterLink>
+          </div>
           <template #footer>
-            <BaseBadge :tone="detail.plugin?.active_source_kind === 'official' ? 'success' : 'warning'">
-              {{ sourceLabel(detail) }}
+            <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'">
+              {{ sourceLabel(item) }}
             </BaseBadge>
             <a
-              v-if="firstPublishedEntry(detail)"
+              v-if="item.first_published_url"
               class="plugin-card__domain"
-              :href="publishedEntryHref(firstPublishedEntry(detail))"
+              :href="publishedEntryHref(item.first_published_url)"
               target="_blank"
               rel="noopener noreferrer"
               data-test="plugin-open-entry"
-              :title="publishedEntryHref(firstPublishedEntry(detail))"
+              :title="publishedEntryHref(item.first_published_url)"
               @click.stop
             >
-              <span>{{ publishedEntryLabel(firstPublishedEntry(detail)) }}</span>
+              <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
                 <path d="M14 5h5v5" />
                 <path d="M10 14L19 5" />
                 <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
               </svg>
             </a>
-            <button
-              v-else-if="manageHref(detail)"
-              type="button"
+            <a
+              v-else-if="manageHref(item)"
               class="btn btn--ghost btn--sm plugin-card__manage"
+              :href="manageHref(item)"
               data-test="plugin-open-manage"
-              @click.stop.prevent="openManage(detail, $event)"
-            >打开管理页</button>
+              @click.stop
+            >打开管理页</a>
           </template>
         </BaseListCard>
       </section>
@@ -419,34 +699,55 @@ function openDetail(detail) {
           </thead>
           <tbody>
             <tr
-              v-for="detail in pagedPlugins"
-              :key="detail.plugin.plugin_id"
+              v-for="item in pagedPlugins"
+              :key="item.plugin_id"
               tabindex="0"
-              @click="openDetail(detail)"
-              @keydown.enter.prevent="openDetail(detail)"
-              @keydown.space.prevent="openDetail(detail)"
+              @click="openDetail(item)"
+              @keydown.enter.prevent="openDetail(item)"
+              @keydown.space.prevent="openDetail(item)"
             >
               <td>
                 <div class="plugin-catalog-table__name">
-                  <strong>{{ pluginName(detail) }}</strong>
-                  <small>{{ firstPublishedEntry(detail) ? publishedEntryLabel(firstPublishedEntry(detail)) : nextStepLabel(detail) }}</small>
+                  <strong>{{ item.name }}</strong>
+                  <small>{{ item.first_published_url ? publishedEntryLabel(item.first_published_url) : nextStepLabel(item) }}</small>
+                  <small
+                    v-if="opsSummary(item)"
+                    class="plugin-table__ops"
+                    :class="{ 'plugin-table__ops--abnormal': opsSummary(item).hasAbnormal }"
+                    data-test="plugin-ops-summary"
+                  >
+                    {{ opsSummary(item).text }}
+                  </small>
                 </div>
               </td>
               <td data-label="状态">
                 <BaseBadge
-                  :tone="taskStatusTone(pluginTaskStatus(detail))"
-                  :data-test="`plugin-task-status-${pluginTaskStatus(detail)}`"
+                  :tone="taskStatusTone(pluginTaskStatus(item))"
+                  :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
                   dot
                 >
-                  {{ taskStatusLabel(pluginTaskStatus(detail)) }}
+                  {{ taskStatusLabel(pluginTaskStatus(item)) }}
                 </BaseBadge>
               </td>
               <td data-label="版本">
-                <span class="plugin-catalog-table__version">{{ detail.package.version }}</span>
+                <div class="plugin-catalog-table__version-cell">
+                  <span class="plugin-catalog-table__version">{{ item.version }}</span>
+                  <RouterLink
+                    v-if="item.available_update"
+                    class="plugin-update-link plugin-update-link--table"
+                    :to="availableUpdateHref(item)"
+                    data-test="plugin-available-update"
+                    @click.stop
+                    @keydown.enter.stop
+                    @keydown.space.stop
+                  >
+                    可升级至 {{ formatVersionTag(item.available_update.version) }}
+                  </RouterLink>
+                </div>
               </td>
               <td data-label="来源">
-                <BaseBadge :tone="detail.plugin?.active_source_kind === 'official' ? 'success' : 'warning'">
-                  {{ sourceLabel(detail) }}
+                <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'">
+                  {{ sourceLabel(item) }}
                 </BaseBadge>
               </td>
               <td class="plugin-catalog-table__col-actions">
@@ -459,28 +760,27 @@ function openDetail(detail) {
                   @keydown.space.stop
                 >
                   <a
-                    v-if="firstPublishedEntry(detail)"
+                    v-if="item.first_published_url"
                     class="plugin-card__domain plugin-card__domain--table"
-                    :href="publishedEntryHref(firstPublishedEntry(detail))"
+                    :href="publishedEntryHref(item.first_published_url)"
                     target="_blank"
                     rel="noopener noreferrer"
                     data-test="plugin-open-entry"
-                    :title="publishedEntryHref(firstPublishedEntry(detail))"
+                    :title="publishedEntryHref(item.first_published_url)"
                   >
-                    <span>{{ publishedEntryLabel(firstPublishedEntry(detail)) }}</span>
+                    <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
                       <path d="M14 5h5v5" />
                       <path d="M10 14L19 5" />
                       <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
                     </svg>
                   </a>
-                  <button
-                    v-else-if="manageHref(detail)"
-                    type="button"
+                  <a
+                    v-else-if="manageHref(item)"
                     class="btn btn--ghost btn--sm"
+                    :href="manageHref(item)"
                     data-test="plugin-open-manage"
-                    @click="openManage(detail, $event)"
-                  >打开管理页</button>
+                  >打开管理页</a>
                 </div>
               </td>
             </tr>
@@ -499,6 +799,13 @@ function openDetail(detail) {
 
 <style scoped>
 .plugins-page { max-width: var(--page-max-width); margin: 0 auto; }
+
+.page-header__right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
 
 .plugins-empty-actions {
   display: flex;
@@ -573,31 +880,74 @@ function openDetail(detail) {
 }
 
 .plugins-toolbar .search-field {
-  flex: 0 1 22rem;
-  width: min(22rem, 100%);
+  flex: 0 1 20rem;
+  width: min(20rem, 100%);
+  min-width: 0;
 }
 
-.plugins-chips {
+.plugins-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 0.25rem;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  max-width: 100%;
 }
 
-.plugins-chip {
-  padding: 0.3rem 0.7rem;
-  border: 1px solid var(--color-border-default);
+.plugins-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 0;
+  padding: 0.45rem 0.75rem;
   border-radius: var(--radius-md);
-  background: var(--color-bg-canvas);
+  background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
   cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.plugins-chip--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-text-inverse);
+.plugins-filter:hover {
+  color: var(--color-text-primary);
+}
+
+.plugins-filter:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.plugins-filter[aria-pressed="true"] {
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+  box-shadow: var(--shadow-xs);
+}
+
+.plugins-filter__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.15rem;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-full, 999px);
+  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.plugins-filter[aria-pressed="true"] .plugins-filter__count {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
 }
 
 .plugins-toolbar__trailing {
@@ -613,6 +963,65 @@ function openDetail(detail) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.plugin-card__summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  min-width: 0;
+}
+
+.plugin-card__ops,
+.plugin-table__ops {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.plugin-card__ops--abnormal,
+.plugin-table__ops--abnormal {
+  color: var(--color-danger);
+  font-weight: var(--font-medium);
+}
+
+.plugin-update-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.16rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  border-radius: var(--radius-full, 999px);
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.plugin-update-link:hover {
+  border-color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-bg-surface));
+}
+
+.plugin-update-link:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
+}
+
+.plugin-catalog-table__version-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.plugin-update-link--table {
+  font-size: 0.7rem;
 }
 
 .plugin-card :deep(.base-list-card__footer) {
@@ -671,25 +1080,12 @@ function openDetail(detail) {
   max-width: 12.5rem;
 }
 
-.plugin-card__facts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.5rem 0.75rem;
-  margin: 0.5rem 0 0;
-}
-
-.plugin-card__facts dt {
-  color: var(--color-text-muted);
-  font-size: 0.6875rem;
-}
-
-.plugin-card__facts dd {
-  margin: var(--space-0-5) 0 0;
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 640px) {
+  .plugins-toolbar .search-field {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
   .plugin-grid {
     grid-template-columns: 1fr;
   }
