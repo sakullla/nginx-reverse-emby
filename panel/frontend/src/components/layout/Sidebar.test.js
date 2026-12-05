@@ -179,4 +179,34 @@ describe('Sidebar navigation semantics', () => {
     expect(wrap.classList.contains('sidebar__nav-icon-wrap--pinned')).toBe(false)
     sidebar.unmount()
   })
+
+  it.each([
+    ['plugin-marketplace', '/plugins/marketplace'],
+    ['plugin-marketplace-detail', '/plugins/marketplace/demo.plugin'],
+    ['plugin-repositories', '/plugins/repositories'],
+  ])('keeps 插件市场 active on %s (%s) without activating 已安装插件', async (routeName, routePath) => {
+    route.name = routeName
+    route.path = routePath
+    const sidebar = mount(Sidebar)
+    await flushPromises()
+
+    const marketplaceLink = sidebar.findAll('a.sidebar__nav-item--child')
+      .find((a) => a.attributes('href') === '/plugins/marketplace')
+    const installedLink = sidebar.findAll('a.sidebar__nav-item--child')
+      .find((a) => a.attributes('href') === '/plugins')
+    const collapsedMarketplaceLink = sidebar.findAll('a.sidebar__hover-popup__item')
+      .find((a) => a.attributes('href') === '/plugins/marketplace')
+    const pluginGroupHeader = sidebar.findAll('button.nav-group__header')
+      .find((button) => button.text().includes('插件'))
+
+    expect(marketplaceLink.classes()).toContain('sidebar__nav-item--child-active')
+    expect(marketplaceLink.attributes('aria-current')).toBe('page')
+    expect(collapsedMarketplaceLink.classes()).toContain('sidebar__hover-popup__item--active')
+    expect(collapsedMarketplaceLink.attributes('aria-current')).toBe('page')
+    expect(pluginGroupHeader.classes()).toContain('nav-group__header--active')
+
+    expect(installedLink.classes()).not.toContain('sidebar__nav-item--child-active')
+    expect(installedLink.attributes('aria-current')).toBeUndefined()
+    sidebar.unmount()
+  })
 })

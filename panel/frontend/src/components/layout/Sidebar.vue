@@ -214,7 +214,10 @@ const navItems = computed(() => {
           title: '浏览并安装插件，安装后继续部署或发布',
           to: '/plugins/marketplace',
           icon: icons.store,
-          activeMatch: (name) => name === 'plugin-marketplace',
+          activeMatch: (name) =>
+            name === 'plugin-marketplace'
+            || name === 'plugin-marketplace-detail'
+            || name === 'plugin-repositories',
         },
         {
           label: '已安装插件',
