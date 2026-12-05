@@ -443,4 +443,62 @@ describe('PluginLogViewer', () => {
     expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(false)
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
+
+  it('does not leave load-more stuck when auto-refresh ticks while load-more is in flight', async () => {
+    vi.useFakeTimers()
+    let resolveLoadMore
+    const pendingMore = new Promise((resolve) => { resolveLoadMore = resolve })
+    mocks.fetchPluginLogs
+      .mockResolvedValueOnce({
+        entries: [{ id: 10, agent_id: 'edge-a', level: 'info', message: 'page-1', created_at: '2026-08-03T00:00:00Z' }],
+        next_cursor: 'cursor-10'
+      })
+      .mockReturnValueOnce(pendingMore)
+      .mockResolvedValueOnce({
+        entries: [{ id: 8, agent_id: 'edge-a', level: 'info', message: 'page-3', created_at: '2026-08-01T00:00:00Z' }],
+        next_cursor: ''
+      })
+
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+    await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
+
+    await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
+    expect(wrapper.get('[data-test="plugin-log-load-more"]').attributes('disabled')).toBeDefined()
+
+    // Auto-refresh interval fires while loadMore is still pending; it must skip instead of stranding loadingMore.
+    await vi.advanceTimersByTimeAsync(10000)
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(2)
+
+    resolveLoadMore({
+      entries: [{ id: 9, agent_id: 'edge-a', level: 'info', message: 'page-2', created_at: '2026-08-02T00:00:00Z' }],
+      next_cursor: 'cursor-9'
+    })
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(wrapper.get('[data-test="plugin-log-load-more"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.text()).toContain('page-3')
+  })
+
+  it('normalizes log levels onto data-level-group for consistent visual stripes', async () => {
+    mocks.fetchPluginLogs.mockResolvedValue({
+      entries: [
+        { id: 5, agent_id: 'edge-a', level: 'ERROR', message: 'upper error', created_at: '2026-08-05T00:00:00Z' },
+        { id: 4, agent_id: 'edge-a', level: 'panic', message: 'panic crash', created_at: '2026-08-04T00:00:00Z' },
+        { id: 3, agent_id: 'edge-a', level: 'WARN', message: 'upper warn', created_at: '2026-08-03T00:00:00Z' },
+        { id: 2, agent_id: 'edge-a', level: 'INFO', message: 'upper info', created_at: '2026-08-02T00:00:00Z' },
+        { id: 1, agent_id: 'edge-a', level: 'DEBUG', message: 'upper debug', created_at: '2026-08-01T00:00:00Z' }
+      ],
+      next_cursor: ''
+    })
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+    const groups = wrapper.findAll('li').map((row) => row.attributes('data-level-group'))
+    expect(groups).toEqual(['error', 'error', 'warning', 'info', 'debug'])
+  })
 })

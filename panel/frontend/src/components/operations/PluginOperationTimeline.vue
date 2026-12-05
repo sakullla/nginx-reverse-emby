@@ -7,8 +7,52 @@ import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 
 const COLLAPSED_OPERATION_COUNT = 5
-const FAILED_STATUSES = new Set(['failed', 'error', 'cancelled', 'canceled', 'rejected'])
-const SUCCEEDED_STATUSES = new Set(['succeeded', 'success', 'completed', 'applied', 'active', 'ready'])
+const IN_PROGRESS_STATUSES = new Set([
+  'pending', 'running', 'applying', 'in_progress', 'queued',
+  'preparing', 'starting', 'draining', 'installing', 'upgrading', 'rolling_back'
+])
+const FAILED_STATUSES = new Set([
+  'failed', 'error', 'cancelled', 'canceled', 'rejected',
+  'superseded', 'degraded', 'crashed', 'activation_failed', 'prepare_failed',
+  'timeout', 'timed_out', 'aborted'
+])
+const SUCCEEDED_STATUSES = new Set([
+  'succeeded', 'success', 'completed', 'applied', 'active', 'ready',
+  'drained', 'stopped', 'disabled', 'forced'
+])
+const AGENT_RESULT_STATE_LABELS = {
+  succeeded: '成功',
+  success: '成功',
+  completed: '已完成',
+  applied: '已应用',
+  active: '就绪',
+  ready: '就绪',
+  drained: '已排空',
+  stopped: '已停止',
+  disabled: '已停用',
+  forced: '已强制结束',
+  failed: '失败',
+  error: '出错',
+  cancelled: '已取消',
+  canceled: '已取消',
+  rejected: '已拒绝',
+  superseded: '已被替代',
+  degraded: '已降级',
+  crashed: '已崩溃',
+  activation_failed: '激活失败',
+  prepare_failed: '准备失败',
+  timeout: '超时',
+  timed_out: '超时',
+  aborted: '已中止',
+  pending: '等待执行',
+  running: '执行中',
+  applying: '应用中',
+  preparing: '准备中',
+  starting: '启动中',
+  draining: '排空中',
+  in_progress: '进行中',
+  queued: '排队中'
+}
 
 const props = defineProps({
   operations: { type: Array, default: () => [] },
@@ -24,7 +68,8 @@ watch(statusFilter, () => {
 
 function statusCategory(status) {
   const value = String(status || '').trim().toLowerCase()
-  if (FAILED_STATUSES.has(value)) return 'failed'
+  if (IN_PROGRESS_STATUSES.has(value)) return 'in_progress'
+  if (FAILED_STATUSES.has(value) || /(?:fail|error|crash|timeout|abort)/.test(value)) return 'failed'
   if (SUCCEEDED_STATUSES.has(value)) return 'succeeded'
   return 'in_progress'
 }
@@ -77,19 +122,24 @@ function actorLabel(actorID) {
   return sanitizePluginText(value)
 }
 
-function agentDisplayName(agentID) {
-  const id = String(agentID || '').trim()
-  if (id === 'control-plane') return '控制面'
-  const match = (props.agents || []).find((item) => String(item?.id || '').trim() === id)
-  const name = String(match?.name || '').trim()
-  return name || id
+function agentDisplayName(rawKey) {
+  const key = String(rawKey || '').trim()
+  if (!key) return '未知节点'
+  const slashIndex = key.indexOf('/')
+  const agentID = slashIndex > 0 ? key.slice(0, slashIndex).trim() : key
+  const instanceSuffix = slashIndex > 0 ? key.slice(slashIndex + 1).trim() : ''
+  const baseName = agentID === 'control-plane'
+    ? '控制面'
+    : (String((props.agents || []).find((item) => String(item?.id || '').trim() === agentID)?.name || '').trim() || agentID)
+  return instanceSuffix ? `${baseName}（${instanceSuffix}）` : baseName
 }
 
 function agentResultStateLabel(state) {
   const value = String(state || '').trim().toLowerCase()
-  if (SUCCEEDED_STATUSES.has(value)) return '成功'
-  if (FAILED_STATUSES.has(value)) return '失败'
-  if (['pending', 'running', 'applying', 'in_progress', 'queued'].includes(value)) return '进行中'
+  if (!value) return '未知状态'
+  if (Object.hasOwn(AGENT_RESULT_STATE_LABELS, value)) return AGENT_RESULT_STATE_LABELS[value]
+  if (/(?:fail|error)/.test(value)) return '执行失败'
+  if (/crash/.test(value)) return '已崩溃'
   return pluginOperationStatusLabel(value)
 }
 

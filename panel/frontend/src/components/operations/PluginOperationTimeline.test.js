@@ -80,6 +80,55 @@ describe('PluginOperationTimeline', () => {
     expect(wrapper.findAll('li')).toHaveLength(1)
   })
 
+  it('classifies superseded/runtime-failure/drained statuses accurately and resolves composite agentID/instanceID keys', async () => {
+    const wrapper = mount(PluginOperationTimeline, {
+      props: {
+        agents: [
+          { id: 'edge-a', name: '香港节点' },
+          { id: 'edge-b', name: '东京节点' }
+        ],
+        operations: [
+          {
+            id: 'op-superseded',
+            kind: 'upgrade',
+            status: 'superseded',
+            actor_id: 'admin',
+            created_at: '2026-08-05T00:00:00Z',
+            agent_results: {
+              'edge-a/waf-a': { state: 'activation_failed' },
+              'edge-b/waf-a': { state: 'prepare_failed' },
+              'edge-c/waf-a': { state: 'crashed' },
+              'edge-d/waf-a': { state: 'degraded' },
+              'edge-e/waf-a': { state: 'superseded' },
+              'control-plane/waf-a': { state: 'drained' }
+            }
+          }
+        ]
+      }
+    })
+
+    // Superseded operation must NOT appear under 进行中, and MUST appear under 失败.
+    await wrapper.get('[data-test="plugin-operation-filter-in_progress"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(0)
+
+    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+
+    const summary = wrapper.get('[data-test="plugin-operation-agent-summary"]').text()
+    expect(summary).toContain('共 6 个')
+    expect(summary).toContain('成功 1')
+    expect(summary).toContain('失败 5')
+    expect(summary).not.toContain('进行中')
+    expect(summary).toContain('香港节点（waf-a） · 激活失败')
+    expect(summary).toContain('东京节点（waf-a） · 准备失败')
+    expect(summary).toContain('edge-c（waf-a） · 已崩溃')
+    expect(summary).toContain('edge-d（waf-a） · 已降级')
+    expect(summary).toContain('edge-e（waf-a） · 已被替代')
+    expect(summary).toContain('控制面（waf-a） · 已排空')
+    expect(summary).not.toContain('activation_failed')
+    expect(summary).not.toContain('prepare_failed')
+  })
+
   it('shows only the five newest lifecycle operations', () => {
     const operations = Array.from({ length: 7 }, (_, index) => ({
       id: `op-${index + 1}`,

@@ -139,12 +139,12 @@ function sortEntriesDesc(list) {
 }
 
 async function load({ force = false, resetCursor = false } = {}) {
-  if (loading.value && !force) return
+  if (!force && (loading.value || loadingMore.value)) return
   if (force) {
     controller?.abort()
-    moreController?.abort()
-    loadingMore.value = false
   }
+  moreController?.abort()
+  loadingMore.value = false
   if (resetCursor) {
     nextCursor.value = ''
   }
@@ -180,7 +180,8 @@ async function loadMore() {
   const cursor = nextCursor.value
   if (!cursor || loading.value || loadingMore.value) return
   moreController?.abort()
-  moreController = new AbortController()
+  const localController = new AbortController()
+  moreController = localController
   const requestGeneration = generation
   loadingMore.value = true
   error.value = ''
@@ -190,7 +191,7 @@ async function loadMore() {
       agentID: identity.agentID,
       cursor,
       limit: DEFAULT_LOG_LIMIT,
-      signal: moreController.signal
+      signal: localController.signal
     })
     if (requestGeneration !== generation) return
     const existingIds = new Set(entries.value.map((item) => item?.id).filter((id) => id !== undefined && id !== null && id !== ''))
@@ -208,7 +209,9 @@ async function loadMore() {
       error.value = sanitizePluginText(cause?.message || '加载更早日志失败')
     }
   } finally {
-    if (requestGeneration === generation) loadingMore.value = false
+    if (moreController === localController) {
+      loadingMore.value = false
+    }
   }
 }
 
@@ -355,7 +358,12 @@ function displayMessage(value) {
     <p v-if="loading && !entries.length" class="plugin-log-viewer__empty">正在读取运行日志…</p>
     <template v-else-if="filteredEntries.length">
       <ol class="plugin-log-list">
-        <li v-for="(entry, index) in filteredEntries" :key="entry.id || `${entry.created_at}-${index}`" :data-level="entry.level">
+        <li
+          v-for="(entry, index) in filteredEntries"
+          :key="entry.id || `${entry.created_at}-${index}`"
+          :data-level="entry.level"
+          :data-level-group="levelGroup(entry.level)"
+        >
           <header>
             <BaseBadge :tone="levelTone(entry.level)" size="sm">{{ entry.level || 'info' }}</BaseBadge>
             <strong>{{ agentLabel(entry.agent_id) }}</strong>
@@ -500,8 +508,11 @@ function displayMessage(value) {
 .plugin-log-list {
   display: grid;
   gap: 0.5rem;
+  max-height: 28rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
-  padding: 0;
+  padding: 0.15rem 0.25rem 0.15rem 0;
   list-style: none;
 }
 
@@ -511,18 +522,27 @@ function displayMessage(value) {
   min-width: 0;
   padding: 0.7rem 0.8rem;
   border: 1px solid var(--color-border-subtle);
+  border-left: 3px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-bg-subtle) 45%, var(--color-bg-surface));
 }
 
-.plugin-log-list li[data-level='error'],
-.plugin-log-list li[data-level='fatal'] {
+.plugin-log-list li[data-level-group='error'] {
   border-color: color-mix(in srgb, var(--color-danger) 28%, var(--color-border-subtle));
+  border-left-color: var(--color-danger);
 }
 
-.plugin-log-list li[data-level='warning'],
-.plugin-log-list li[data-level='warn'] {
+.plugin-log-list li[data-level-group='warning'] {
   border-color: color-mix(in srgb, var(--color-warning) 28%, var(--color-border-subtle));
+  border-left-color: var(--color-warning);
+}
+
+.plugin-log-list li[data-level-group='info'] {
+  border-left-color: var(--color-primary);
+}
+
+.plugin-log-list li[data-level-group='debug'] {
+  border-left-color: var(--color-text-muted);
 }
 
 .plugin-log-list header {
