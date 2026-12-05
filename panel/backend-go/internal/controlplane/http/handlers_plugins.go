@@ -343,6 +343,22 @@ func (d Dependencies) handlePlugins(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, errorPayload("plugin actor is unavailable"))
 		return
 	}
+	if projected, supported := d.PluginService.(interface {
+		ListProjectionsForActor(context.Context, authz.Actor) ([]service.PluginListProjection, error)
+	}); supported {
+		items, err := projected.ListProjectionsForActor(r.Context(), actor)
+		if err != nil {
+			writePluginError(w, err)
+			return
+		}
+		installed, err := d.populatePluginListPublishedEntries(r.Context(), items)
+		if err != nil {
+			writePluginError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"plugins": installed})
+		return
+	}
 	scoped, supported := d.PluginService.(interface {
 		ListForActor(context.Context, authz.Actor) ([]service.PluginSummary, error)
 	})
@@ -803,10 +819,61 @@ func pluginPublishTargetIDs(targets any) ([]string, error) {
 	return cleaned, nil
 }
 
+type cachedAgentHTTPRules struct {
+	rulesByAgent map[string][]service.HTTPRule
+	ruleByKey    map[string]*service.HTTPRule
+}
+
+func (d Dependencies) populatePluginListPublishedEntries(ctx context.Context, items []service.PluginListProjection) ([]service.PluginSummary, error) {
+	result := make([]service.PluginSummary, 0, len(items))
+	cache := &cachedAgentHTTPRules{
+		rulesByAgent: make(map[string][]service.HTTPRule),
+		ruleByKey:    make(map[string]*service.HTTPRule),
+	}
+	for _, item := range items {
+		entries, err := d.publishedPluginEntriesWithCache(ctx, item.Instances, item.AgentStatuses, cache)
+		if err != nil {
+			return nil, err
+		}
+		summary := item.Plugin.Summary
+		if summary == nil {
+			summary = &service.PluginListSummary{}
+			item.Plugin.Summary = summary
+		}
+		var firstAccessibleURL, firstAnyURL string
+		accessibleCount := 0
+		for _, entry := range entries {
+			url := strings.TrimSpace(entry.FrontendURL)
+			if url != "" && firstAnyURL == "" {
+				firstAnyURL = url
+			}
+			if entry.Enabled && entry.Accessible {
+				accessibleCount++
+				if url != "" && firstAccessibleURL == "" {
+					firstAccessibleURL = url
+				}
+			}
+		}
+		summary.PublishedEntryCount = len(entries)
+		summary.AccessibleEntryCount = accessibleCount
+		if firstAccessibleURL != "" {
+			summary.FirstPublishedURL = firstAccessibleURL
+		} else {
+			summary.FirstPublishedURL = firstAnyURL
+		}
+		result = append(result, item.Plugin)
+	}
+	return result, nil
+}
+
 func (d Dependencies) publishedPluginEntries(ctx context.Context, detail service.PluginDetail) ([]pluginPublishedEntry, error) {
-	instanceIDs := make(map[string]service.PluginInstanceDetail, len(detail.Instances))
+	return d.publishedPluginEntriesWithCache(ctx, detail.Instances, detail.AgentStatuses, nil)
+}
+
+func (d Dependencies) publishedPluginEntriesWithCache(ctx context.Context, instances []service.PluginInstanceDetail, agentStatuses []service.PluginAgentStatus, cache *cachedAgentHTTPRules) ([]pluginPublishedEntry, error) {
+	instanceIDs := make(map[string]service.PluginInstanceDetail, len(instances))
 	agentIDs := make(map[string]struct{})
-	for _, instance := range detail.Instances {
+	for _, instance := range instances {
 		if id := strings.TrimSpace(instance.ID); id != "" {
 			instanceIDs[id] = instance
 		}
@@ -832,14 +899,7 @@ func (d Dependencies) publishedPluginEntries(ctx context.Context, detail service
 	seen := make(map[string]struct{})
 	entries := make([]pluginPublishedEntry, 0)
 	for agentID := range agentIDs {
-		rules, err := d.RuleService.List(ctx, agentID)
-		if err != nil {
-			if errors.Is(err, service.ErrAgentNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		rules, err = d.filterHTTPRules(ctx, rules)
+		rules, err := d.cachedFilteredHTTPRulesForAgent(ctx, agentID, cache)
 		if err != nil {
 			return nil, err
 		}
@@ -853,7 +913,7 @@ func (d Dependencies) publishedPluginEntries(ctx context.Context, detail service
 				continue
 			}
 			seen[key] = struct{}{}
-			entries = append(entries, pluginPublishedEntryFromRule(instance.ID, rule, pluginEntryReachable(instance, detail.AgentStatuses, rule)))
+			entries = append(entries, pluginPublishedEntryFromRule(instance.ID, rule, pluginEntryReachable(instance, agentStatuses, rule)))
 		}
 	}
 	for _, instance := range instanceIDs {
@@ -873,22 +933,15 @@ func (d Dependencies) publishedPluginEntries(ctx context.Context, detail service
 			if _, exists := seen[key]; exists {
 				continue
 			}
-			rule, err := d.RuleService.Get(ctx, agentID, ruleID)
-			if err != nil {
-				if errors.Is(err, service.ErrRuleNotFound) || errors.Is(err, service.ErrAgentNotFound) {
-					continue
-				}
-				return nil, err
-			}
-			filtered, err := d.filterHTTPRules(ctx, []service.HTTPRule{rule})
+			rule, ok, err := d.cachedFilteredHTTPRule(ctx, agentID, ruleID, cache)
 			if err != nil {
 				return nil, err
 			}
-			if len(filtered) == 0 {
+			if !ok {
 				continue
 			}
 			seen[key] = struct{}{}
-			entries = append(entries, pluginPublishedEntryFromRule(instance.ID, filtered[0], pluginEntryReachable(instance, detail.AgentStatuses, filtered[0])))
+			entries = append(entries, pluginPublishedEntryFromRule(instance.ID, rule, pluginEntryReachable(instance, agentStatuses, rule)))
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -898,6 +951,73 @@ func (d Dependencies) publishedPluginEntries(ctx context.Context, detail service
 		return entries[i].RuleID < entries[j].RuleID
 	})
 	return entries, nil
+}
+
+func (d Dependencies) cachedFilteredHTTPRulesForAgent(ctx context.Context, agentID string, cache *cachedAgentHTTPRules) ([]service.HTTPRule, error) {
+	if cache != nil {
+		if cached, ok := cache.rulesByAgent[agentID]; ok {
+			return cached, nil
+		}
+	}
+	rules, err := d.RuleService.List(ctx, agentID)
+	if err != nil {
+		if errors.Is(err, service.ErrAgentNotFound) {
+			if cache != nil {
+				cache.rulesByAgent[agentID] = []service.HTTPRule{}
+			}
+			return nil, nil
+		}
+		return nil, err
+	}
+	rules, err = d.filterHTTPRules(ctx, rules)
+	if err != nil {
+		return nil, err
+	}
+	if cache != nil {
+		cache.rulesByAgent[agentID] = rules
+		for index := range rules {
+			copied := rules[index]
+			cache.ruleByKey[agentID+":"+strconv.Itoa(copied.ID)] = &copied
+		}
+	}
+	return rules, nil
+}
+
+func (d Dependencies) cachedFilteredHTTPRule(ctx context.Context, agentID string, ruleID int, cache *cachedAgentHTTPRules) (service.HTTPRule, bool, error) {
+	key := agentID + ":" + strconv.Itoa(ruleID)
+	if cache != nil {
+		if cached, ok := cache.ruleByKey[key]; ok {
+			if cached == nil {
+				return service.HTTPRule{}, false, nil
+			}
+			return *cached, true, nil
+		}
+	}
+	rule, err := d.RuleService.Get(ctx, agentID, ruleID)
+	if err != nil {
+		if errors.Is(err, service.ErrRuleNotFound) || errors.Is(err, service.ErrAgentNotFound) {
+			if cache != nil {
+				cache.ruleByKey[key] = nil
+			}
+			return service.HTTPRule{}, false, nil
+		}
+		return service.HTTPRule{}, false, err
+	}
+	filtered, err := d.filterHTTPRules(ctx, []service.HTTPRule{rule})
+	if err != nil {
+		return service.HTTPRule{}, false, err
+	}
+	if len(filtered) == 0 {
+		if cache != nil {
+			cache.ruleByKey[key] = nil
+		}
+		return service.HTTPRule{}, false, nil
+	}
+	if cache != nil {
+		copied := filtered[0]
+		cache.ruleByKey[key] = &copied
+	}
+	return filtered[0], true, nil
 }
 
 func pluginRulePublishedInstance(rule service.HTTPRule, instances map[string]service.PluginInstanceDetail) (service.PluginInstanceDetail, bool) {

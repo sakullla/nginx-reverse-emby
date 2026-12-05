@@ -224,8 +224,40 @@ type PluginSummary struct {
 	PendingKind               string    `json:"pending_kind,omitempty"`
 	PendingTargetDigest       string    `json:"pending_target_digest,omitempty"`
 	PendingRevision           int64     `json:"pending_revision,omitempty"`
-	InstalledAt               time.Time `json:"installed_at"`
-	UpdatedAt                 time.Time `json:"updated_at"`
+	InstalledAt               time.Time          `json:"installed_at"`
+	UpdatedAt                 time.Time          `json:"updated_at"`
+	Summary                   *PluginListSummary `json:"summary,omitempty"`
+}
+
+type PluginUpdateSummary struct {
+	Version    string `json:"version"`
+	SourceID   string `json:"source_id"`
+	SourceKind string `json:"source_kind"`
+	Digest     string `json:"digest"`
+}
+
+type PluginListSummary struct {
+	Name                 string               `json:"name,omitempty"`
+	Description          string               `json:"description,omitempty"`
+	HasHTTPBackend       bool                 `json:"has_http_backend"`
+	UIRouteID            string               `json:"ui_route_id,omitempty"`
+	InstanceCount        int                  `json:"instance_count"`
+	TargetAgentCount     int                  `json:"target_agent_count"`
+	AbnormalAgentCount   int                  `json:"abnormal_agent_count"`
+	PublishedEntryCount  int                  `json:"published_entry_count"`
+	AccessibleEntryCount int                  `json:"accessible_entry_count"`
+	FirstPublishedURL    string               `json:"first_published_url,omitempty"`
+	AvailableUpdate      *PluginUpdateSummary `json:"available_update,omitempty"`
+}
+
+// PluginListProjection carries the actor-scoped PluginSummary along with the
+// visible instance and agent-status subsets required by the HTTP layer to
+// project published HTTP entries with the same visibility and reachability
+// semantics as GET /plugins/{id}.
+type PluginListProjection struct {
+	Plugin        PluginSummary
+	Instances     []PluginInstanceDetail
+	AgentStatuses []PluginAgentStatus
 }
 
 type PluginInstanceDetail struct {
@@ -307,6 +339,7 @@ type PluginDetail struct {
 	Grants            []PluginGrantDetail     `json:"grants"`
 	AgentStatuses     []PluginAgentStatus     `json:"agent_statuses"`
 	PublishedEntries  []PluginPublishedEntry  `json:"published_entries"`
+	AvailableUpdate   *PluginUpdateSummary    `json:"available_update,omitempty"`
 }
 
 type PluginDeploymentFace struct {
@@ -517,7 +550,8 @@ func (s *PluginService) Detail(ctx context.Context, pluginID string) (PluginDeta
 		return PluginDetail{}, err
 	}
 	summary.ActiveVersion = packageRow.Version
-	return PluginDetail{Plugin: summary, Package: packageDetail, Faces: faces, TargetEligibility: targetEligibility, Instances: instanceDetails, Grants: grantDetails, AgentStatuses: agentStatuses, PublishedEntries: publishedEntries}, nil
+	availableUpdate := s.resolvePluginAvailableUpdate(ctx, summary, nil)
+	return PluginDetail{Plugin: summary, Package: packageDetail, Faces: faces, TargetEligibility: targetEligibility, Instances: instanceDetails, Grants: grantDetails, AgentStatuses: agentStatuses, PublishedEntries: publishedEntries, AvailableUpdate: availableUpdate}, nil
 }
 
 func (s *PluginService) pluginDeploymentProjection(ctx context.Context, manifest plugins.Manifest) ([]PluginDeploymentFace, PluginTargetEligibility, error) {
