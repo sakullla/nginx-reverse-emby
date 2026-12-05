@@ -76,6 +76,25 @@ const catalog = {
   ]
 }
 
+const pluginFixtureAgents = [
+  {
+    id: 'local',
+    name: '本机 Agent',
+    status: 'online',
+    desired_revision: 4,
+    current_revision: 4,
+    last_apply_status: 'success'
+  },
+  {
+    id: 'edge-hk',
+    name: '香港边缘节点',
+    status: 'online',
+    desired_revision: 4,
+    current_revision: 3,
+    last_apply_status: 'failed'
+  }
+]
+
 function pluginDetail(id) {
   const summary = plugins.find((item) => item.plugin_id === id) ?? {
     plugin_id: id,
@@ -85,7 +104,21 @@ function pluginDetail(id) {
   }
   const deployed = summary.plugin_id === 'official.emby-helper'
   return {
-    plugin: summary,
+    plugin: {
+      ...summary,
+      active_source_id: summary.active_source_kind === 'official' ? 'official' : 'community',
+      ...(deployed ? {
+        rollback_package_digest: 'sha256:rollback-emby-helper',
+        rollback_permissions: ['http.outbound', 'secret.use']
+      } : {})
+    },
+    ...(deployed ? {
+      available_update: {
+        version: '1.5.0',
+        source_id: 'official',
+        source_kind: 'official'
+      }
+    } : {}),
     package: {
       version: summary.version,
       manifest: {
@@ -94,8 +127,21 @@ function pluginDetail(id) {
         http_backend_providers: deployed ? [{ id: 'default', display_name: '默认' }] : []
       }
     },
-    instances: deployed ? [{ id: 'inst-emby', resource_group_id: 'default', targets: ['local'], config_version: 1, current_state: 'active' }] : [],
-    agent_statuses: deployed ? [{ instance_id: 'inst-emby', agent_id: 'local', runtime_state: 'active' }] : [],
+    instances: deployed ? [{ id: 'inst-emby', resource_group_id: 'default', targets: ['local'], config_version: 4, current_state: 'active' }] : [],
+    agent_statuses: deployed ? [{
+      instance_id: 'inst-emby',
+      agent_id: 'local',
+      target_scope: 'active',
+      runtime_state: 'active',
+      generation_id: 'gen-emby-4',
+      current_revision: 4,
+      desired_revision: 4,
+      operation_kind: 'configure',
+      operation_status: 'succeeded',
+      reported_at: '2026-10-01T08:00:00Z',
+      runtime_budget: { memory_bytes: 134217728, timeout_ms: 5000 },
+      runtime_details: { crash_count: 0, restart_count: 1 }
+    }] : [],
     published_entries: deployed ? [{
       rule_id: 12,
       agent_id: 'local',
@@ -106,6 +152,77 @@ function pluginDetail(id) {
     }] : []
   }
 }
+
+function pluginFixtureLogs(cursor) {
+  if (cursor === 'cursor-older-1') {
+    return {
+      entries: [
+        {
+          id: 98,
+          agent_id: 'control-plane',
+          level: 'info',
+          message: 'plugin instance inst-emby bootstrapped',
+          created_at: '2026-10-01T07:50:00Z'
+        }
+      ],
+      next_cursor: ''
+    }
+  }
+  return {
+    entries: [
+      {
+        id: 101,
+        agent_id: 'local',
+        level: 'info',
+        message: 'emby helper proxy ready on https://media.example.com',
+        created_at: '2026-10-01T08:00:12Z'
+      },
+      {
+        id: 100,
+        agent_id: 'local',
+        level: 'warning',
+        message: 'upstream latency above 250ms, keeping warm pool',
+        created_at: '2026-10-01T07:58:40Z'
+      },
+      {
+        id: 99,
+        agent_id: 'control-plane',
+        level: 'info',
+        message: 'revision 4 synced to target local',
+        created_at: '2026-10-01T07:55:00Z'
+      }
+    ],
+    next_cursor: 'cursor-older-1'
+  }
+}
+
+const pluginFixtureOperations = [
+  {
+    id: 'op-emby-configure',
+    kind: 'configure',
+    status: 'succeeded',
+    actor_id: 'admin',
+    target_revision: 4,
+    created_at: '2026-10-01T07:55:00Z',
+    completed_at: '2026-10-01T07:55:08Z',
+    agent_results: {
+      local: { state: 'succeeded' }
+    }
+  },
+  {
+    id: 'op-emby-upgrade-prev',
+    kind: 'upgrade',
+    status: 'failed',
+    actor_id: 'admin',
+    target_revision: 3,
+    error: 'upstream checksum mismatch, kept active version',
+    created_at: '2026-09-29T12:10:00Z',
+    completed_at: '2026-09-29T12:10:19Z',
+    agent_results: {
+      local: { state: 'failed' }
+    }
+  }
+]
 
 function json(route, body, status = 200) {
   return route.fulfill({
@@ -143,6 +260,9 @@ async function fulfillPanelApi(route, fixture) {
   if (pathname === '/plugin-resource-groups') {
     return json(route, { groups: [{ id: 'default', name: '默认组', description: '' }] })
   }
+  if (pathname === '/agents' && request.method() === 'GET') {
+    return json(route, { agents: pluginFixtureAgents })
+  }
   if (pathname === '/plugins' && request.method() === 'GET') return json(route, { plugins })
   if (pathname === '/plugins/package-detail') {
     const selection = request.postDataJSON() || {}
@@ -156,7 +276,10 @@ async function fulfillPanelApi(route, fixture) {
       }
     })
   }
-  if (/^\/plugins\/[^/]+\/operations$/.test(pathname)) return json(route, { operations: [] })
+  if (/^\/plugins\/[^/]+\/instances\/[^/]+\/logs$/.test(pathname) && request.method() === 'GET') {
+    return json(route, pluginFixtureLogs(url.searchParams.get('cursor') || ''))
+  }
+  if (/^\/plugins\/[^/]+\/operations$/.test(pathname)) return json(route, { operations: pluginFixtureOperations })
   const pluginMatch = pathname.match(/^\/plugins\/([^/]+)$/)
   if (pluginMatch && request.method() === 'GET') {
     return json(route, pluginDetail(decodeURIComponent(pluginMatch[1])))
@@ -581,6 +704,16 @@ for (const width of widths) {
       await capture('plugins')
       await open('/plugins/official.emby-helper', 'Emby 助手')
       await capture('plugin-detail')
+      await page.locator('[data-test="plugin-tab-nodes"]').click()
+      await page.locator('[data-test="plugin-agent-status-panel"]').waitFor({ timeout: 4000 })
+      await capture('plugin-detail-nodes')
+      await page.locator('[data-test="plugin-tab-logs"]').click()
+      await page.locator('[data-test="plugin-logs-panel"]').waitFor({ timeout: 4000 })
+      await page.locator('.plugin-log-list li').first().waitFor({ timeout: 4000 })
+      await capture('plugin-detail-logs')
+      await page.locator('[data-test="plugin-tab-maintenance"]').click()
+      await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
+      await capture('plugin-detail-maintenance')
       await open('/plugins/marketplace', '插件市场')
       await capture('marketplace')
       await page.getByRole('button', { name: '列表视图' }).click()

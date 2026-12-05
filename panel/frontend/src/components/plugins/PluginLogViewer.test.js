@@ -6,8 +6,9 @@ import PluginLogViewer from './PluginLogViewer.vue'
 import { setPanelTimeZone } from '../../utils/panelDateTime.js'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
-const mocks = vi.hoisted(() => ({ fetchPluginLogs: vi.fn() }))
+const mocks = vi.hoisted(() => ({ fetchPluginLogs: vi.fn(), copyText: vi.fn() }))
 vi.mock('../../api/plugins', () => ({ fetchPluginLogs: mocks.fetchPluginLogs }))
+vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
 
 const agentFilter = () => '[data-test="plugin-log-agent-filter"]'
 const levelFilter = () => '[data-test="plugin-log-level-filter"]'
@@ -22,6 +23,7 @@ describe('PluginLogViewer', () => {
 
   beforeEach(() => {
     mocks.fetchPluginLogs.mockReset()
+    mocks.copyText.mockReset().mockResolvedValue({ ok: true })
     setPanelTimeZone('Asia/Shanghai')
   })
   afterEach(() => {
@@ -341,5 +343,104 @@ describe('PluginLogViewer', () => {
     await flushPromises()
     expect(wrapper.get('.plugin-log-viewer__error').attributes('role')).toBe('alert')
     expect(wrapper.text()).toContain('log backend unreachable')
+  })
+
+  it('loads older logs via next_cursor and resets cursor on agent or instance change', async () => {
+    mocks.fetchPluginLogs
+      .mockResolvedValueOnce({
+        entries: [
+          { id: 102, agent_id: 'edge-a', level: 'info', message: 'newest', created_at: '2026-08-03T00:00:00Z' },
+          { id: 101, agent_id: 'edge-a', level: 'info', message: 'middle', created_at: '2026-08-02T00:00:00Z' }
+        ],
+        next_cursor: 'cursor-101'
+      })
+      .mockResolvedValueOnce({
+        entries: [
+          { id: 100, agent_id: 'edge-a', level: 'warning', message: 'older-entry', created_at: '2026-08-01T00:00:00Z' }
+        ],
+        next_cursor: ''
+      })
+      .mockResolvedValueOnce({
+        entries: [
+          { id: 201, agent_id: 'edge-a', level: 'info', message: 'filtered-latest', created_at: '2026-08-04T00:00:00Z' }
+        ],
+        next_cursor: 'cursor-201'
+      })
+
+    const wrapper = mountViewer({
+      pluginId: 'official.rpc',
+      instanceId: 'rpc-a',
+      agents: [{ id: 'edge-a', name: 'Edge A' }]
+    })
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(wrapper.get('[data-test="plugin-log-meta"]').text()).toContain('已加载 2 条')
+    expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="plugin-log-load-more"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchPluginLogs).toHaveBeenNthCalledWith(2, 'official.rpc', 'rpc-a', expect.objectContaining({
+      agentID: '',
+      cursor: 'cursor-101',
+      limit: 50
+    }))
+    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.text()).toContain('older-entry')
+    expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(false)
+
+    await selectOption(wrapper, agentFilter(), 'edge-a')
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('filtered-latest')
+    expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(true)
+  })
+
+  it('preserves existing entries when a manual refresh fails', async () => {
+    mocks.fetchPluginLogs
+      .mockResolvedValueOnce({
+        entries: [{ id: 1, agent_id: 'edge-a', level: 'info', message: 'existing-log', created_at: '2026-08-03T00:00:00Z' }],
+        next_cursor: ''
+      })
+      .mockRejectedValueOnce(new Error('temporary refresh timeout'))
+
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('existing-log')
+
+    await wrapper.get('[data-test="plugin-log-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="plugin-log-error"]').text()).toContain('temporary refresh timeout')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('existing-log')
+  })
+
+  it('clears active filters and copies visible logs to clipboard', async () => {
+    mocks.fetchPluginLogs.mockResolvedValue({
+      entries: [
+        { id: 1, agent_id: 'edge-a', level: 'error', message: 'boom error', created_at: '2026-08-03T00:00:00Z' },
+        { id: 2, agent_id: 'edge-a', level: 'info', message: 'normal info', created_at: '2026-08-02T00:00:00Z' }
+      ],
+      next_cursor: ''
+    })
+    const wrapper = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(false)
+    await selectOption(wrapper, levelFilter(), 'error')
+    await wrapper.get('[data-test="plugin-log-text-filter"]').setValue('boom')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(true)
+
+    await wrapper.get('[data-test="plugin-log-copy"]').trigger('click')
+    await flushPromises()
+    expect(mocks.copyText).toHaveBeenCalledTimes(1)
+    expect(mocks.copyText.mock.calls[0][0]).toContain('boom error')
+    expect(mocks.copyText.mock.calls[0][0]).not.toContain('normal info')
+
+    await wrapper.get('[data-test="plugin-log-clear-filters"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(wrapper.find('[data-test="plugin-log-clear-filters"]').exists()).toBe(false)
+    expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
   })
 })

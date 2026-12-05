@@ -68,8 +68,17 @@ describe('PluginAgentStatusTable', () => {
     })
     expect(wrapper.text()).toMatch(/edge-a|执行降级|budget_exceeded|崩溃与重试/)
     expect(wrapper.text()).toContain('generation-edge-a-8')
+    expect(wrapper.text()).toContain('运行时世代')
+    expect(wrapper.text()).toContain('配置修订')
+    expect(wrapper.text()).toContain('当前生效')
+    expect(wrapper.text()).toContain('配置更新 · 失败')
     expect(wrapper.text()).toContain('同步或启动失败')
     expect(wrapper.text()).toContain('Agent 执行面：')
+    const summary = wrapper.get('[data-test="plugin-agent-runtime-summary"]')
+    expect(summary.text()).toContain('内存预算：1.0 KiB')
+    expect(summary.text()).toContain('崩溃次数：2 次')
+    expect(summary.text()).toContain('重启次数：3 次')
+    expect(summary.text()).not.toContain('runtime-token')
     expect(wrapper.text()).not.toContain('raw-token')
     expect(wrapper.text()).not.toContain('runtime-token')
     expect(wrapper.text()).toContain('[REDACTED]')
@@ -78,7 +87,7 @@ describe('PluginAgentStatusTable', () => {
   it('offers an explicit revision retry only for actionable failed targets', async () => {
     const wrapper = mount(PluginAgentStatusTable, { props: { actionable: true, statuses: [{ face_id: 'agent-execution', instance_id: 'rpc', agent_id: 'edge', runtime_state: 'failed', desired_revision: 8, target_revision: 9 }] } })
     expect(wrapper.text()).toContain('0 / 9')
-    await wrapper.get('button').trigger('click')
+    await wrapper.get('[data-test="plugin-agent-retry"]').trigger('click')
     expect(wrapper.emitted('retry')[0][0]).toMatchObject({ agent_id: 'edge', desired_revision: 8, target_revision: 9 })
   })
 
@@ -98,7 +107,7 @@ describe('PluginAgentStatusTable', () => {
     const cards = wrapper.findAll('[data-test="plugin-agent-execution-status"]')
     expect(cards).toHaveLength(2)
     expect(cards[0].text()).toContain('Agent 离线')
-    expect(cards[1].text()).toContain('Generation 未同步')
+    expect(cards[1].text()).toContain('运行时世代未同步')
     expect(wrapper.text()).not.toContain('本地管理面失败')
   })
 
@@ -124,7 +133,7 @@ describe('PluginAgentStatusTable', () => {
     expect(cards).toHaveLength(1)
     expect(cards[0].text()).toContain('generation-8')
     expect(cards[0].text()).toContain('执行面就绪')
-    expect(cards[0].text()).toContain('pending')
+    expect(cards[0].text()).toContain('待生效')
   })
 
   it('treats prepare and activation error states as execution failures', () => {
@@ -137,9 +146,17 @@ describe('PluginAgentStatusTable', () => {
         }]
       }
     })
-    expect(wrapper.text()).toContain('activation_failed')
+    expect(wrapper.text()).toContain('激活失败')
     expect(wrapper.text()).toContain('同步或启动失败')
-    expect(wrapper.get('button').text()).toContain('重试此 Agent revision')
+    expect(wrapper.get('[data-test="plugin-agent-retry"]').text()).toContain('重试节点同步')
+    expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+  })
+
+  it('renders custom emptyText when no statuses match', () => {
+    const wrapper = mount(PluginAgentStatusTable, {
+      props: { statuses: [], emptyText: '当前实例暂无运行状态' }
+    })
+    expect(wrapper.text()).toContain('当前实例暂无运行状态')
   })
 
   it('emits uninstall for an actionable agent execution target', async () => {

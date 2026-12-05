@@ -8,12 +8,76 @@ describe('PluginOperationTimeline', () => {
 
   it('renders lifecycle audit and Agent results through the redaction boundary', () => {
     const wrapper = mount(PluginOperationTimeline, {
-      props: { operations: [{ id: 'op-1', kind: 'rollback', status: 'failed', actor_id: 'admin', target_revision: 9, error: 'password=hunter2', agent_results: { edge: { state: 'failed', secret: 'raw-secret' } } }] }
+      props: {
+        agents: [{ id: 'edge', name: '边缘节点 A' }],
+        operations: [{
+          id: 'op-1',
+          kind: 'rollback',
+          status: 'failed',
+          actor_id: 'admin',
+          target_revision: 9,
+          error: 'password=hunter2',
+          agent_results: {
+            edge: { state: 'failed', secret: 'raw-secret' },
+            'control-plane': { state: 'succeeded' }
+          }
+        }]
+      }
     })
-    expect(wrapper.text()).toMatch(/rollback|failed|admin|revision 9/)
+    expect(wrapper.text()).toContain('回滚')
+    expect(wrapper.text()).toContain('失败')
+    expect(wrapper.text()).toContain('admin')
+    expect(wrapper.text()).toContain('配置修订 9')
+    expect(wrapper.text()).not.toContain('revision 9')
+    const summary = wrapper.get('[data-test="plugin-operation-agent-summary"]')
+    expect(summary.text()).toContain('共 2 个')
+    expect(summary.text()).toContain('成功 1')
+    expect(summary.text()).toContain('失败 1')
+    expect(summary.text()).toContain('边缘节点 A · 失败')
+    expect(summary.text()).toContain('控制面 · 成功')
     expect(wrapper.text()).not.toContain('hunter2')
     expect(wrapper.text()).not.toContain('raw-secret')
     expect(wrapper.text()).toContain('[REDACTED]')
+  })
+
+  it('filters operations by status and resets from empty filtered state', async () => {
+    const operations = [
+      { id: 'op-1', kind: 'configure', status: 'succeeded', actor_id: 'system', created_at: '2026-08-03T00:00:00Z' },
+      { id: 'op-2', kind: 'upgrade', status: 'failed', actor_id: 'admin', created_at: '2026-08-02T00:00:00Z' },
+      { id: 'op-3', kind: 'enable', status: 'running', actor_id: 'admin', created_at: '2026-08-01T00:00:00Z' }
+    ]
+    const wrapper = mount(PluginOperationTimeline, { props: { operations } })
+    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.text()).toContain('操作人 系统')
+
+    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('升级')
+
+    await wrapper.get('[data-test="plugin-operation-filter-in_progress"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('启用')
+
+    await wrapper.get('[data-test="plugin-operation-filter-succeeded"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.text()).toContain('配置更新')
+
+    await wrapper.get('[data-test="plugin-operation-filter-all"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(3)
+    expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+  })
+
+  it('shows a reset action when a status filter matches no operations', async () => {
+    const wrapper = mount(PluginOperationTimeline, {
+      props: {
+        operations: [{ id: 'op-1', kind: 'configure', status: 'succeeded', created_at: '2026-08-03T00:00:00Z' }]
+      }
+    })
+    await wrapper.get('[data-test="plugin-operation-filter-failed"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(0)
+    expect(wrapper.text()).toContain('当前筛选条件下暂无操作记录')
+    await wrapper.get('[data-test="plugin-operation-filter-reset"]').trigger('click')
+    expect(wrapper.findAll('li')).toHaveLength(1)
   })
 
   it('shows only the five newest lifecycle operations', () => {

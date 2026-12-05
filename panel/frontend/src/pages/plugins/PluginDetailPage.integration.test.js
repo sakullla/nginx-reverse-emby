@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   fetchHttpRulesPage: vi.fn(),
   fetchPluginUIRoutes: vi.fn(),
   refreshActor: vi.fn(),
+  replace: vi.fn(),
+  routeQuery: {},
   actor: { permissions: ['*'], visible_resource_groups: [] }
 }))
 vi.mock('../../api/client', () => ({ api: { get: mocks.get, post: mocks.post }, longRunningRequest: { timeout: 0 } }))
@@ -29,7 +31,10 @@ vi.mock('../../api', () => ({
   fetchHttpRulesPage: mocks.fetchHttpRulesPage,
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: 'rpc.plugin' } }), useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { id: 'rpc.plugin' }, query: mocks.routeQuery }),
+  useRouter: () => ({ push: vi.fn(), replace: mocks.replace })
+}))
 vi.mock('../../api/operations', () => ({ retryRevision: vi.fn() }))
 vi.mock('../../context/useAccessControl', async (original) => {
   const actual = await original()
@@ -79,18 +84,18 @@ function isOverlay(element) {
   return Boolean(element.closest('[data-test="plugin-deploy-modal"], [data-test="plugin-instance-config-modal"], .base-modal-stub, .delete-dialog-stub'))
 }
 
-function isInMore(element) {
-  return Boolean(element.closest('[data-test="plugin-more"]'))
+function isInSecondaryTab(element) {
+  return Boolean(element.closest('[data-test="plugin-logs-panel"], [data-test="plugin-maintenance-tab-panel"]'))
 }
 
 function pagePrimaryButtons(wrapper) {
-  return wrapper.findAll('button.btn-primary').filter((button) => {
-    return !isOverlay(button.element) && !isInMore(button.element) && button.isVisible()
+  return wrapper.findAll('button.btn--primary').filter((button) => {
+    return !isOverlay(button.element) && !isInSecondaryTab(button.element) && button.isVisible()
   })
 }
 
 function mainPathButtons(wrapper) {
-  return wrapper.findAll('button').filter((button) => !isOverlay(button.element) && !isInMore(button.element))
+  return wrapper.findAll('button').filter((button) => !isOverlay(button.element) && !isInSecondaryTab(button.element))
 }
 
 function mainPathText(wrapper) {
@@ -100,32 +105,18 @@ function mainPathText(wrapper) {
   const task = wrapper.find('[data-test="plugin-task-center"]')
   if (task.exists()) parts.push(task.text())
   for (const section of wrapper.findAll('.plugin-section')) {
-    if (!isInMore(section.element) && !isOverlay(section.element)) parts.push(section.text())
+    if (!isInSecondaryTab(section.element) && !isOverlay(section.element)) parts.push(section.text())
   }
   return parts.join('\n')
 }
 
-function morePanel(wrapper) {
-  return wrapper.find('[data-test="plugin-more"]')
-}
-
-async function openMore(wrapper) {
-  const panel = morePanel(wrapper)
-  expect(panel.exists()).toBe(true)
-  if (!panel.element.open) {
-    const summary = panel.find('summary')
-    if (summary.exists()) await summary.trigger('click')
-    else panel.element.open = true
-  }
-  return panel
-}
-
-function moreButton(wrapper, text) {
-  return morePanel(wrapper).findAll('button').find((button) => button.text() === text)
+async function openTab(wrapper, tabId) {
+  await wrapper.get(`[data-test="plugin-tab-${tabId}"]`).trigger('click')
+  await flushPromises()
 }
 
 function mainPathConfigFields(wrapper) {
-  return wrapper.findAll('.declarative-field, .declarative-ui').filter((node) => !isOverlay(node.element) && !isInMore(node.element))
+  return wrapper.findAll('.declarative-field, .declarative-ui').filter((node) => !isOverlay(node.element) && !isInSecondaryTab(node.element))
 }
 
 function visibleHttpRules() {
@@ -307,6 +298,8 @@ describe('PluginDetailPage production API projection', () => {
     mocks.fetchHttpRulesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
+    mocks.replace.mockReset()
+    mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
     mocks.fetchRules.mockResolvedValue(visibleHttpRules())
     mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
@@ -505,6 +498,8 @@ describe('PluginDetailPage task-center production API projection', () => {
     mocks.fetchHttpRulesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
+    mocks.replace.mockReset()
+    mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
     mocks.fetchRules.mockResolvedValue(visibleHttpRules())
     mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
@@ -760,7 +755,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(writePaths().some((path) => path.includes('/rules'))).toBe(false)
   })
 
-  it('keeps lifecycle, diagnostics, logs, and timeline only inside 更多', async () => {
+  it('keeps lifecycle, diagnostics, logs, and timeline separated into workbench tabs with on-demand log loading', async () => {
     const wrapper = await mountDetail(productionDetail({
       plugin: {
         plugin_id: 'rpc.plugin',
@@ -787,24 +782,32 @@ describe('PluginDetailPage task-center production API projection', () => {
     expect(mainPathButtons(wrapper).map((button) => button.text()).filter((text) => MAINTENANCE_ACTION_LABELS.includes(text))).toEqual([])
     expect(wrapper.find('[data-test="plugin-lifecycle-enable"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="plugin-lifecycle-disable"]').exists()).toBe(true)
-    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('Agent 执行面状态')
-    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('Edge A')
-    expect(wrapper.get('[data-test="plugin-agent-status-panel"]').text()).toContain('configure')
+    expect(mocks.get.mock.calls.some((call) => String(call[0]).includes('/logs'))).toBe(false)
     for (const pattern of MORE_ONLY_SECTION_PATTERNS) {
       expect(mainPathText(wrapper)).not.toMatch(pattern)
     }
 
-    const more = await openMore(wrapper)
-    expect(more.get('summary').text()).toContain('更多')
+    await openTab(wrapper, 'nodes')
+    const statusPanel = wrapper.get('[data-test="plugin-agent-status-panel"]')
+    expect(statusPanel.text()).toContain('Agent 执行面状态')
+    expect(statusPanel.text()).toContain('Edge A')
+    expect(statusPanel.text()).toContain('配置更新')
+
+    await openTab(wrapper, 'logs')
+    expect(mocks.get.mock.calls.some((call) => String(call[0]).includes('/logs'))).toBe(true)
+    const logsPanel = wrapper.get('[data-test="plugin-logs-panel"]')
+    expect(logsPanel.text()).toMatch(/运行日志/)
+    expect(logsPanel.text()).toMatch(/生命周期操作与审计|操作时间线|审计/)
+    expect(logsPanel.text()).toContain('ready')
+    expect(logsPanel.text()).toContain('配置更新')
+
+    await openTab(wrapper, 'maintenance')
+    const maintPanel = wrapper.get('[data-test="plugin-maintenance-panel"]')
     for (const label of MAINTENANCE_ACTION_LABELS) {
-      expect(moreButton(wrapper, label)).toBeTruthy()
+      expect(buttonByText(maintPanel, label)).toBeTruthy()
     }
-    expect(more.text()).toMatch(/运行日志/)
-    expect(more.text()).toMatch(/生命周期操作与审计|操作时间线|审计/)
-    expect(more.text()).toContain('ready')
-    expect(more.text()).toContain('配置更新')
-    expect(more.find('.plugin-technical').exists()).toBe(false)
-    expect(more.text()).not.toContain('插件包与风险')
+    expect(maintPanel.find('.plugin-technical').exists()).toBe(false)
+    expect(maintPanel.text()).not.toContain('插件包与风险')
 
     await wrapper.get('[data-test="plugin-lifecycle-disable"]').trigger('click')
     expect(wrapper.find('.delete-dialog-stub').exists()).toBe(true)
@@ -917,6 +920,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     const agentFace = wrapper.get('[data-test="plugin-face-agent-execution"]')
     expect(agentFace.text()).toContain('Edge A')
     expect(agentFace.text()).toContain('Agent 执行面')
+    await openTab(wrapper, 'nodes')
     const executionStatus = wrapper.get('[data-test="plugin-agent-execution-status"]')
     expect(executionStatus.text()).toContain('generation-edge-a-4')
     expect(executionStatus.text()).toContain('activation_failed')

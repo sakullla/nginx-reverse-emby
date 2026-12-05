@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchAgents, fetchHttpRulesPage, fetchPluginUIRoutes } from '../../api'
 import { fetchResourceGroups } from '../../api/access'
@@ -19,6 +19,8 @@ import { enrichDeclarativeUIDocument, safePluginExport, sanitizePluginText, sche
 import { retryRevision } from '../../api/operations'
 import { filterPluginDetailForActor, resourceGroupDisplayName, useAccessControl, visibleResourceGroupsForActor } from '../../context/useAccessControl'
 import { messageStore } from '../../stores/messages'
+import { copyText } from '../../utils/clipboard.js'
+import { describePluginPermission } from '../../utils/pluginPermissions'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
@@ -31,12 +33,18 @@ import PluginInstanceConfigModal from '../../components/plugins/PluginInstanceCo
 import PluginLogViewer from '../../components/plugins/PluginLogViewer.vue'
 import PluginOperationTimeline from '../../components/operations/PluginOperationTimeline.vue'
 
+const WORKBENCH_TAB_IDS = ['overview', 'nodes', 'logs', 'maintenance']
+const FAILED_OPERATION_STATUSES = new Set(['failed', 'error', 'cancelled', 'canceled', 'rejected'])
+const IN_PROGRESS_OPERATION_STATUSES = new Set(['pending', 'running', 'applying', 'in_progress', 'queued'])
+
 const route = useRoute()
 const router = useRouter()
 const { actor, can, refreshActor } = useAccessControl()
 const loading = ref(true)
+const manualRefreshing = ref(false)
 const busy = ref('')
 const error = ref('')
+const pollError = ref('')
 const detail = ref(null)
 const operations = ref([])
 const agents = ref([])
@@ -45,11 +53,23 @@ const resourceGroups = ref([])
 const httpRules = ref([])
 const selectedInstanceID = ref('')
 const selectedFaceID = ref('')
+const agentStatusScope = ref('instance')
 const retryingAgent = ref('')
+const copiedEntryKey = ref('')
 const deployModalOpen = ref(false)
 const configModalOpen = ref(false)
 const deployIntent = ref('deploy')
 const deployPublishedEntry = ref(null)
+
+let copiedEntryTimer = 0
+
+function normalizeWorkbenchTab(raw, allowNodes = true) {
+  const value = String(Array.isArray(raw) ? raw[0] : (raw ?? '')).trim()
+  if (value === 'nodes' && !allowNodes) return 'overview'
+  return WORKBENCH_TAB_IDS.includes(value) ? value : 'overview'
+}
+
+const activeTab = ref(normalizeWorkbenchTab(route?.query?.tab, true))
 
 const admin = computed(() => can('*'))
 const canWrite = computed(() => admin.value || can('resource.write'))
@@ -61,10 +81,54 @@ const selectedSecretFields = computed(() => selectedInstance.value?.pending_oper
 const source = computed(() => ({ kind: detail.value?.plugin.active_source_kind, risk_label: detail.value?.plugin.active_source_risk_label }))
 const visibleResourceGroups = computed(() => visibleResourceGroupsForActor(resourceGroups.value, actor.value))
 const sourceLabel = computed(() => source.value.kind === 'official' ? '官方来源' : '非官方来源')
+const currentLifecycle = computed(() => String(detail.value?.plugin?.current_lifecycle || '').trim().toLowerCase())
+const desiredLifecycle = computed(() => String(detail.value?.plugin?.desired_lifecycle || '').trim().toLowerCase())
 const lifecycleLabel = computed(() => {
-  const labels = { installed: '已安装', active: '生效中', degraded: '已降级', disabled: '已停用', upgrading: '升级中', applying: '应用中', rolling_back: '回滚中' }
-  return labels[detail.value?.plugin?.current_lifecycle] || detail.value?.plugin?.current_lifecycle || '未知'
+  const labels = { installed: '已安装', active: '生效中', enabled: '已启用', degraded: '已降级', disabled: '已停用', upgrading: '升级中', applying: '应用中', rolling_back: '回滚中' }
+  return labels[currentLifecycle.value] || detail.value?.plugin?.current_lifecycle || '未知'
 })
+const lifecycleTone = computed(() => {
+  if (['active', 'enabled'].includes(currentLifecycle.value)) return 'success'
+  if (['degraded', 'failed', 'crashed'].includes(currentLifecycle.value)) return 'danger'
+  if (['upgrading', 'applying', 'rolling_back'].includes(currentLifecycle.value)) return 'warning'
+  return 'neutral'
+})
+const isAlreadyEnabled = computed(() => (
+  ['active', 'enabled'].includes(currentLifecycle.value) && desiredLifecycle.value !== 'disabled'
+))
+const isAlreadyDisabled = computed(() => (
+  currentLifecycle.value === 'disabled' && (!desiredLifecycle.value || desiredLifecycle.value === 'disabled')
+))
+const pluginVersion = computed(() => {
+  const raw = String(
+    detail.value?.package?.version
+    || detail.value?.plugin?.active_version
+    || detail.value?.plugin?.version
+    || ''
+  ).trim()
+  return formatVersionTag(raw)
+})
+const availableUpdate = computed(() => {
+  const raw = detail.value?.available_update || detail.value?.plugin?.summary?.available_update || detail.value?.plugin?.available_update
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const version = String(raw.version || '').trim()
+  if (!version) return null
+  return {
+    version,
+    source_id: String(raw.source_id || '').trim(),
+    source_kind: String(raw.source_kind || '').trim(),
+    digest: String(raw.digest || '').trim()
+  }
+})
+const availableUpdateHref = computed(() => {
+  const update = availableUpdate.value
+  const pluginID = String(detail.value?.plugin?.plugin_id || '').trim()
+  if (!update?.version || !pluginID) return ''
+  const base = `/plugins/marketplace/${encodeURIComponent(pluginID)}`
+  const sourceID = String(update.source_id || detail.value?.plugin?.active_source_id || '').trim()
+  return sourceID ? `${base}?source=${encodeURIComponent(sourceID)}` : base
+})
+
 const deploymentStatusLabel = computed(() => (detail.value?.instances || []).length ? '已部署' : '尚未部署')
 const declaredFaces = computed(() => Array.isArray(detail.value?.faces) ? detail.value.faces : [])
 const hasDeclaredFaceProjection = computed(() => declaredFaces.value.length > 0)
@@ -78,6 +142,118 @@ const canonicalLocalTargetID = computed(() => String(targetEligibility.value?.ca
 const refreshIntervalMs = 5000
 let refreshTimer = 0
 let refreshInFlight = false
+
+function formatVersionTag(version) {
+  const text = String(version || '').trim()
+  if (!text) return ''
+  return /^v/i.test(text) ? text : `v${text}`
+}
+
+function isAgentStatusFailure(value) {
+  const normalized = String(value || '').trim().toLowerCase()
+  return ['failed', 'degraded', 'crashed'].includes(normalized) || /(?:fail|error|crash)/.test(normalized)
+}
+
+function isAgentStatusAbnormal(status) {
+  const agent = agents.value.find((item) => String(item?.id || '') === String(status?.agent_id || '').trim())
+  const agentState = String(agent?.status || '').trim().toLowerCase()
+  if (status?.available === false || ['offline', 'unreachable', 'disconnected'].includes(agentState)) return true
+  if (isAgentStatusFailure(status?.runtime_state)) return true
+  if (isAgentStatusFailure(status?.operation_status)) return true
+  if (isAgentStatusFailure(status?.last_apply_status)) return true
+  return false
+}
+
+const abnormalAgentCount = computed(() => {
+  const byTarget = new Map()
+  for (const status of detail.value?.agent_statuses || []) {
+    const key = `${String(status?.instance_id || '').trim()}\u0000${String(status?.agent_id || '').trim()}`
+    const current = byTarget.get(key)
+    const priority = String(status?.target_scope || '').trim().toLowerCase() === 'pending' ? 1 : 0
+    const currentPriority = String(current?.target_scope || '').trim().toLowerCase() === 'pending' ? 1 : 0
+    if (!current || priority >= currentPriority) byTarget.set(key, status)
+  }
+  let count = 0
+  for (const status of byTarget.values()) {
+    if (isAgentStatusAbnormal(status)) count += 1
+  }
+  return count
+})
+
+const logsTabBadge = computed(() => {
+  let inProgress = 0
+  let failed = 0
+  for (const op of operations.value || []) {
+    const status = String(op?.status || '').trim().toLowerCase()
+    if (IN_PROGRESS_OPERATION_STATUSES.has(status)) inProgress += 1
+    else if (FAILED_OPERATION_STATUSES.has(status)) failed += 1
+  }
+  if (inProgress > 0) return { text: `${inProgress} 进行中`, tone: 'warning' }
+  if (failed > 0) return { text: `${failed} 失败`, tone: 'danger' }
+  return null
+})
+
+const workbenchTabs = computed(() => {
+  const tabs = [
+    { id: 'overview', label: '概览与实例', dataTest: 'plugin-tab-overview' }
+  ]
+  if (showAgentExecutionStatus.value) {
+    tabs.push({
+      id: 'nodes',
+      label: '节点执行状态',
+      badge: abnormalAgentCount.value > 0 ? abnormalAgentCount.value : undefined,
+      badgeTone: 'danger',
+      dataTest: 'plugin-tab-nodes'
+    })
+  }
+  tabs.push({
+    id: 'logs',
+    label: '日志与审计',
+    badge: logsTabBadge.value?.text,
+    badgeTone: logsTabBadge.value?.tone,
+    dataTest: 'plugin-tab-logs'
+  })
+  tabs.push({
+    id: 'maintenance',
+    label: '维护与危险操作',
+    dataTest: 'plugin-tab-maintenance'
+  })
+  return tabs
+})
+
+function selectWorkbenchTab(tabId) {
+  const normalized = normalizeWorkbenchTab(tabId, showAgentExecutionStatus.value)
+  if (activeTab.value !== normalized) {
+    activeTab.value = normalized
+  }
+  if (typeof router?.replace === 'function') {
+    const rawCurrent = route?.query?.tab
+    const currentQueryTab = String(Array.isArray(rawCurrent) ? rawCurrent[0] : (rawCurrent ?? '')).trim()
+    const targetQueryTab = normalized === 'overview' ? '' : normalized
+    if (currentQueryTab !== targetQueryTab) {
+      const nextQuery = { ...(route?.query || {}) }
+      if (targetQueryTab) nextQuery.tab = targetQueryTab
+      else delete nextQuery.tab
+      router.replace({ query: nextQuery })
+    }
+  }
+}
+
+watch(
+  () => route?.query?.tab,
+  (nextTab) => {
+    const normalized = normalizeWorkbenchTab(nextTab, showAgentExecutionStatus.value)
+    if (activeTab.value !== normalized) {
+      activeTab.value = normalized
+    }
+  }
+)
+
+watch(showAgentExecutionStatus, (allowed) => {
+  if (!allowed && activeTab.value === 'nodes') {
+    selectWorkbenchTab('overview')
+  }
+})
 
 function instanceGroupLabel(instance) {
   const groupID = String(instance?.resource_group_id || '').trim()
@@ -102,6 +278,22 @@ const faceTabs = computed(() => declaredFaces.value.map((face) => ({
   id: face.face_id,
   label: face.face_id === 'local-management' ? '本地管理面' : face.face_id === 'agent-execution' ? 'Agent 执行面' : face.face_id
 })))
+
+const filteredAgentStatuses = computed(() => {
+  const list = Array.isArray(detail.value?.agent_statuses) ? detail.value.agent_statuses : []
+  if (agentStatusScope.value === 'instance' && selectedInstance.value?.id) {
+    const id = selectedInstance.value.id
+    return list.filter((status) => String(status?.instance_id || '').trim() === id)
+  }
+  return list
+})
+
+const agentStatusEmptyText = computed(() => {
+  if (agentStatusScope.value === 'instance' && selectedInstance.value?.id && (detail.value?.agent_statuses || []).length > 0) {
+    return '当前实例暂无 Agent 执行面运行状态，可切换查看全部可见实例。'
+  }
+  return '尚无 Agent 执行面运行状态。'
+})
 
 const httpRuleOptions = computed(() => {
   const options = []
@@ -147,8 +339,12 @@ const rollbackPermissions = computed(() => {
   if (!Array.isArray(permissions)) return []
   return [...new Set(permissions.map((permission) => String(permission || '').trim()).filter(Boolean))]
 })
-const rollbackPermissionCopy = computed(() => rollbackPermissions.value.length
-  ? `回滚包将请求这些宿主能力：${rollbackPermissions.value.join('、')}。`
+const rollbackPermissionItems = computed(() => rollbackPermissions.value.map((code) => ({
+  code,
+  label: describePluginPermission(code)
+})))
+const rollbackPermissionCopy = computed(() => rollbackPermissionItems.value.length
+  ? `回滚包将请求这些宿主能力：${rollbackPermissionItems.value.map((item) => `${item.label} [${item.code}]`).join('、')}。`
   : '回滚包不请求宿主能力。')
 const pluginName = computed(() => detail.value?.package?.manifest?.name || detail.value?.plugin?.plugin_id || '')
 const confirmName = computed(() => {
@@ -201,11 +397,11 @@ const taskStateLabel = computed(() => ({
 const manageHref = computed(() => {
   const pluginID = String(detail.value?.plugin?.plugin_id || '').trim()
   const routeID = String(detail.value?.package?.manifest?.ui_route_id || '').trim()
-  const route = (uiRoutes.value || []).find((item) => {
+  const routeMatch = (uiRoutes.value || []).find((item) => {
     const id = String(item?.id || '').trim()
     return id && ((pluginID && id === pluginID) || (routeID && id === routeID))
   })
-  return String(route?.href || '').trim()
+  return String(routeMatch?.href || '').trim()
 })
 const pluginPurpose = computed(() => {
   const description = String(detail.value?.package?.manifest?.description || '').trim()
@@ -225,7 +421,7 @@ const taskHint = computed(() => {
     case 'unpublished':
       return '还差发布：填写一条入口域名。'
     case 'published-unavailable':
-      return '入口已发布，但现在还不能访问。请在下方查看节点执行状态并重试。'
+      return '入口已发布，但现在还不能访问。请切换到「节点执行状态」查看原因并重试。'
     case 'deployed':
       return ''
     default:
@@ -306,6 +502,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
+  if (copiedEntryTimer) window.clearTimeout(copiedEntryTimer)
 })
 
 function bindHttpRuleOptions(document) {
@@ -348,7 +545,7 @@ async function loadPluginUIRoutes() {
   }
 }
 
-async function load({ background = false } = {}) {
+async function load({ background = false, notifyOnError = false } = {}) {
   if (refreshInFlight) return
   refreshInFlight = true
   if (!background) {
@@ -381,12 +578,35 @@ async function load({ background = false } = {}) {
     selectedFaceID.value = faceIDs.includes(selectedFaceID.value)
       ? selectedFaceID.value
       : (faceIDs.includes('local-management') ? 'local-management' : faceIDs[0] || '')
+    error.value = ''
+    pollError.value = ''
+    if (!showAgentExecutionStatus.value && activeTab.value === 'nodes') {
+      selectWorkbenchTab('overview')
+    }
   } catch (cause) {
-    error.value = humanLoadError(cause, '读取插件详情失败')
-    if (detail.value) messageStore.error(error.value)
+    const message = humanLoadError(cause, '读取插件详情失败')
+    if (!detail.value) {
+      error.value = message
+    } else if (background) {
+      pollError.value = message
+      if (notifyOnError) messageStore.error(message)
+    } else {
+      pollError.value = message
+      messageStore.error(message)
+    }
   } finally {
     refreshInFlight = false
     if (!background) loading.value = false
+  }
+}
+
+async function handleManualRefresh() {
+  if (manualRefreshing.value) return
+  manualRefreshing.value = true
+  try {
+    await load({ background: true, notifyOnError: true })
+  } finally {
+    manualRefreshing.value = false
   }
 }
 
@@ -432,9 +652,27 @@ function startExtraDomain() {
   void openDeployModal('publish')
 }
 
+function publishedEntryKey(entry) {
+  return `${entry?.agent_id || ''}:${entry?.rule_id || ''}`
+}
+
 function publishedEntryHref(entry) {
   const url = String(entry?.frontend_url || '').trim()
   return /^https?:\/\//i.test(url) ? url : ''
+}
+
+async function copyPublishedEntry(entry) {
+  const url = sanitizePluginText(entry?.frontend_url || '').trim()
+  if (!url) return
+  const result = await copyText(url)
+  if (result.ok) {
+    copiedEntryKey.value = publishedEntryKey(entry)
+    if (copiedEntryTimer) window.clearTimeout(copiedEntryTimer)
+    copiedEntryTimer = window.setTimeout(() => { copiedEntryKey.value = '' }, 2000)
+    messageStore.success('已复制入口链接')
+  } else {
+    messageStore.error(result.error || '复制入口链接失败')
+  }
 }
 
 function agentLabel(agentID) {
@@ -538,9 +776,11 @@ async function lifecycle(action) {
 function handleLifecycleAction(action) {
   if (!admin.value || busy.value) return
   if (action === 'enable') {
+    if (isAlreadyEnabled.value) return
     lifecycle('enable')
     return
   }
+  if (action === 'disable' && isAlreadyDisabled.value) return
   confirmDialog.value = { visible: true, loading: false, action }
 }
 
@@ -679,12 +919,12 @@ async function retryAgent(status) {
   retryingAgent.value = status.agent_id
   try {
     const revision = Math.max(Number(status.desired_revision) || 0, Number(status.target_revision) || 0)
-    if (!revision) throw new Error('Agent revision 无效')
+    if (!revision) throw new Error('节点配置修订无效')
     await retryRevision({ agent_id: status.agent_id, desired_revision: revision, agents: [] }, { agent_id: status.agent_id, desired_revision: revision })
     await load()
     messageStore.success('已提交重试')
   } catch (cause) {
-    messageStore.error(sanitizePluginText(cause?.message || '重试 Agent revision 失败'))
+    messageStore.error(sanitizePluginText(cause?.message || '重试节点同步失败'))
   } finally {
     retryingAgent.value = ''
   }
@@ -718,303 +958,492 @@ async function retryAgent(status) {
       <header class="page-header">
         <div class="page-header__left">
           <RouterLink to="/plugins" class="back-link">← 已安装插件</RouterLink>
-          <h1 class="page-title">{{ detail.package.manifest?.name || detail.plugin.plugin_id }}</h1>
-          <p class="page-subtitle">{{ sourceLabel }} · {{ lifecycleLabel }} · {{ deploymentStatusLabel }}</p>
+          <div class="plugin-detail-title-row">
+            <h1 class="page-title">{{ pluginName }}</h1>
+            <BaseBadge :tone="lifecycleTone" size="sm" dot>{{ lifecycleLabel }}</BaseBadge>
+          </div>
+          <div class="page-subtitle plugin-detail-summary">
+            <span v-if="pluginVersion" class="plugin-detail-summary__version">{{ pluginVersion }}</span>
+            <span>{{ sourceLabel }}</span>
+            <span>{{ lifecycleLabel }}</span>
+            <span>{{ deploymentStatusLabel }}</span>
+            <RouterLink
+              v-if="availableUpdate && availableUpdateHref"
+              class="plugin-upgrade-pill"
+              data-test="plugin-available-update"
+              :to="availableUpdateHref"
+            >
+              可升级至 {{ formatVersionTag(availableUpdate.version) }} →
+            </RouterLink>
+          </div>
         </div>
-        <div v-if="admin" class="page-header__right plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
+        <div class="page-header__right plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
           <BaseButton
             variant="secondary"
             size="sm"
-            data-test="plugin-lifecycle-enable"
-            :disabled="!!busy"
-            @click="handleLifecycleAction('enable')"
+            data-test="plugin-detail-refresh"
+            :loading="manualRefreshing"
+            :disabled="manualRefreshing"
+            @click="handleManualRefresh"
           >
-            启用
+            刷新
           </BaseButton>
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            data-test="plugin-lifecycle-disable"
-            :disabled="!!busy"
-            @click="handleLifecycleAction('disable')"
-          >
-            停用
-          </BaseButton>
+          <template v-if="admin">
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              data-test="plugin-lifecycle-enable"
+              :loading="busy === 'enable'"
+              :disabled="Boolean(busy) || isAlreadyEnabled"
+              :title="isAlreadyEnabled ? '插件当前已启用' : '启用插件'"
+              @click="handleLifecycleAction('enable')"
+            >
+              启用
+            </BaseButton>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              data-test="plugin-lifecycle-disable"
+              :loading="busy === 'disable'"
+              :disabled="Boolean(busy) || isAlreadyDisabled"
+              :title="isAlreadyDisabled ? '插件当前已停用' : '停用插件'"
+              @click="handleLifecycleAction('disable')"
+            >
+              停用
+            </BaseButton>
+          </template>
         </div>
       </header>
+
+      <div
+        v-if="pollError"
+        class="plugin-poll-banner"
+        data-test="plugin-poll-error"
+        role="status"
+      >
+        <span>后台状态刷新失败：{{ pollError }}</span>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          data-test="plugin-poll-retry"
+          :loading="manualRefreshing"
+          :disabled="manualRefreshing"
+          @click="handleManualRefresh"
+        >
+          重试刷新
+        </BaseButton>
+      </div>
 
       <section v-if="hasPendingOperation" class="plugin-ops-panel" data-test="plugin-pending-progress" aria-label="进行中的操作">
         <header class="plugin-ops-panel__head">
           <div><h2>操作进度</h2><p>有操作尚未结束，节点执行结果会自动刷新。</p></div>
-          <button class="btn btn-secondary" type="button" @click="load({ background: true })">刷新状态</button>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :loading="manualRefreshing"
+            :disabled="manualRefreshing"
+            @click="handleManualRefresh"
+          >
+            刷新状态
+          </BaseButton>
         </header>
-        <PluginOperationTimeline :operations="operations" />
+        <PluginOperationTimeline :operations="operations" :agents="agents" />
       </section>
 
-      <section class="plugin-task" data-test="plugin-task-center" aria-label="插件任务">
-        <div class="plugin-task__head">
-          <p class="plugin-task__purpose">{{ pluginPurpose }}</p>
-          <p class="plugin-task__status" data-test="plugin-task-status">
-            <BaseBadge :tone="taskStateTone(taskState)" dot>{{ taskStateLabel }}</BaseBadge>
-          </p>
-        </div>
-        <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
-        <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">
-          当前身份可以看懂下一步，但不能提交部署或发布。
-        </p>
+      <div class="plugin-workbench">
+        <BaseTabs
+          class="plugin-workbench__tabs"
+          :tabs="workbenchTabs"
+          :model-value="activeTab"
+          aria-label="插件工作台分区"
+          data-test="plugin-workbench-tabs"
+          @update:model-value="selectWorkbenchTab"
+        />
 
-        <div v-if="manageHref" class="plugin-task__cta" data-test="plugin-manage-open">
-          <a class="btn btn-primary" data-test="plugin-open-manage" :href="manageHref">打开管理页</a>
-          <p>在当前窗口打开此插件的站内管理页。</p>
-        </div>
-
-        <div v-if="publishedEntries.length" class="plugin-http-entries" data-test="plugin-published-entries">
-          <header class="plugin-http-entries__head">
-            <div>
-              <h2>HTTP 入口</h2>
-              <p>已发布的访问域名。点域名可直接打开，状态一眼可扫。</p>
+        <div
+          v-if="activeTab === 'overview'"
+          id="tab-panel-overview"
+          class="plugin-workbench__panel"
+          role="tabpanel"
+          data-test="plugin-overview-panel"
+        >
+          <section class="plugin-task" data-test="plugin-task-center" aria-label="插件任务">
+            <div class="plugin-task__head">
+              <p class="plugin-task__purpose">{{ pluginPurpose }}</p>
+              <p class="plugin-task__status" data-test="plugin-task-status">
+                <BaseBadge :tone="taskStateTone(taskState)" dot>{{ taskStateLabel }}</BaseBadge>
+              </p>
             </div>
-            <span class="plugin-http-entries__count">{{ publishedEntries.length }} 条</span>
-          </header>
-          <ul class="plugin-http-entries__list">
-            <li
-              v-for="entry in publishedEntries"
-              :key="`${entry.agent_id}:${entry.rule_id}`"
-              class="plugin-http-entry"
-              data-test="plugin-published-entry"
-            >
-              <div class="plugin-http-entry__main">
-                <a
-                  v-if="publishedEntryHref(entry)"
-                  class="plugin-http-entry__url"
-                  :href="publishedEntryHref(entry)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >{{ sanitizePluginText(entry.frontend_url) }}</a>
-                <strong v-else class="plugin-http-entry__url">{{ sanitizePluginText(entry.frontend_url) }}</strong>
-                <div class="plugin-http-entry__meta">
-                  <BaseBadge :tone="entry.enabled ? 'success' : 'neutral'" size="sm" dot>
-                    {{ entry.enabled ? '已启用' : '未启用' }}
-                  </BaseBadge>
-                  <BaseBadge :tone="entry.accessible ? 'success' : 'warning'" size="sm" dot>
-                    {{ entry.accessible ? '可访问' : '还不能访问' }}
-                  </BaseBadge>
-                  <span class="plugin-http-entry__node">节点 {{ agentLabel(entry.agent_id) }}</span>
+            <p v-if="taskHint" class="plugin-task__hint">{{ taskHint }}</p>
+            <p v-if="!admin && showPrimaryTask" class="plugin-task__hint">
+              当前身份可以看懂下一步，但不能提交部署或发布。
+            </p>
+
+            <div v-if="manageHref" class="plugin-task__cta" data-test="plugin-manage-open">
+              <a class="btn btn--primary" data-test="plugin-open-manage" :href="manageHref">打开管理页</a>
+              <p>在当前窗口打开此插件的站内管理页。</p>
+            </div>
+
+            <div v-if="publishedEntries.length" class="plugin-http-entries" data-test="plugin-published-entries">
+              <header class="plugin-http-entries__head">
+                <div>
+                  <h2>HTTP 入口</h2>
+                  <p>已发布的访问域名。点域名可直接打开，状态一眼可扫。</p>
                 </div>
-              </div>
-              <div class="plugin-http-entry__actions">
-                <button
-                  v-if="admin"
-                  class="btn btn-secondary btn-sm"
-                  type="button"
-                  :disabled="!!busy"
-                  @click="startEditEntry(entry)"
+                <span class="plugin-http-entries__count">{{ publishedEntries.length }} 条</span>
+              </header>
+              <ul class="plugin-http-entries__list">
+                <li
+                  v-for="entry in publishedEntries"
+                  :key="`${entry.agent_id}:${entry.rule_id}`"
+                  class="plugin-http-entry"
+                  data-test="plugin-published-entry"
                 >
-                  修改入口
-                </button>
-                <button
-                  v-if="admin"
-                  class="btn btn--danger-soft btn--sm"
-                  type="button"
-                  data-test="plugin-delete-entry"
+                  <div class="plugin-http-entry__main">
+                    <a
+                      v-if="publishedEntryHref(entry)"
+                      class="plugin-http-entry__url"
+                      :href="publishedEntryHref(entry)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >{{ sanitizePluginText(entry.frontend_url) }}</a>
+                    <strong v-else class="plugin-http-entry__url">{{ sanitizePluginText(entry.frontend_url) }}</strong>
+                    <div class="plugin-http-entry__meta">
+                      <BaseBadge :tone="entry.enabled ? 'success' : 'neutral'" size="sm" dot>
+                        {{ entry.enabled ? '已启用' : '未启用' }}
+                      </BaseBadge>
+                      <BaseBadge :tone="entry.accessible ? 'success' : 'warning'" size="sm" dot>
+                        {{ entry.accessible ? '可访问' : '还不能访问' }}
+                      </BaseBadge>
+                      <span class="plugin-http-entry__node">节点 {{ agentLabel(entry.agent_id) }}</span>
+                    </div>
+                  </div>
+                  <div class="plugin-http-entry__actions">
+                    <BaseButton
+                      variant="ghost"
+                      size="sm"
+                      data-test="plugin-copy-entry"
+                      @click="copyPublishedEntry(entry)"
+                    >
+                      {{ copiedEntryKey === publishedEntryKey(entry) ? '已复制' : '复制链接' }}
+                    </BaseButton>
+                    <BaseButton
+                      v-if="admin"
+                      variant="secondary"
+                      size="sm"
+                      :disabled="!!busy"
+                      @click="startEditEntry(entry)"
+                    >
+                      修改入口
+                    </BaseButton>
+                    <BaseButton
+                      v-if="admin"
+                      variant="danger-soft"
+                      size="sm"
+                      data-test="plugin-delete-entry"
+                      :disabled="!!busy"
+                      @click="startDeleteEntry(entry)"
+                    >
+                      删除入口
+                    </BaseButton>
+                  </div>
+                </li>
+              </ul>
+              <button
+                v-if="admin && hasHTTPBackend"
+                class="plugin-http-entries__add"
+                type="button"
+                :disabled="!!busy"
+                @click="startExtraDomain"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                再发布一条域名
+              </button>
+            </div>
+
+            <div v-if="showPrimaryTask || showUninstallOnTask" class="plugin-task__actions">
+              <BaseButton
+                v-if="showPrimaryTask"
+                variant="primary"
+                data-test="plugin-task-primary"
+                :disabled="!!busy || !admin"
+                @click="startPrimaryTask"
+              >
+                {{ primaryTaskLabel }}
+              </BaseButton>
+              <BaseButton
+                v-if="showUninstallOnTask"
+                variant="danger-soft"
+                data-test="plugin-task-uninstall"
+                :disabled="!!busy"
+                @click="handleLifecycleAction('uninstall')"
+              >
+                卸载
+              </BaseButton>
+            </div>
+          </section>
+
+          <section class="plugin-section plugin-instances" data-test="plugin-instances">
+            <div class="plugin-section-heading">
+              <div>
+                <h2>实例</h2>
+                <p v-if="showInstanceTabs">查看实例状态；部署与配置编辑在弹窗中完成。</p>
+                <p v-else-if="selectedInstance">{{ instanceTabLabel(selectedInstance) }}</p>
+                <p v-else>尚未部署实例。</p>
+              </div>
+              <BaseButton
+                v-if="admin && canCreateInstance"
+                variant="secondary"
+                size="sm"
+                :disabled="!!busy"
+                @click="openDeployModal('deploy')"
+              >
+                部署
+              </BaseButton>
+              <BaseButton
+                v-if="admin && canDeployExecutionFace"
+                variant="secondary"
+                size="sm"
+                data-test="plugin-deploy-execution-face"
+                :disabled="!!busy || !!selectedInstance?.pending_operation_id"
+                :title="selectedInstance?.pending_operation_id ? '当前节点变更仍在应用，请等待完成后再修改目标。' : ''"
+                @click="openDeployModal('deploy')"
+              >
+                {{ selectedInstance?.pending_operation_id ? '节点变更应用中…' : '部署到节点' }}
+              </BaseButton>
+            </div>
+
+            <BaseTabs
+              v-if="showInstanceTabs"
+              :tabs="instanceTabs"
+              :model-value="selectedInstanceID"
+              data-test="plugin-instance-tabs"
+              @update:model-value="selectedInstanceID = $event"
+            />
+            <BaseTabs
+              v-if="faceTabs.length > 1"
+              :tabs="faceTabs"
+              :model-value="selectedFaceID"
+              data-test="plugin-face-switch"
+              @update:model-value="selectedFaceID = $event"
+            />
+            <div v-if="hasDeclaredFaceProjection" class="plugin-face-list" aria-label="插件运行面">
+              <section
+                v-if="hasLocalManagementFace && selectedFaceID === 'local-management'"
+                class="plugin-face"
+                data-test="plugin-face-local-management"
+              >
+                <div class="plugin-face__heading">
+                  <div>
+                    <strong>本地管理面</strong>
+                    <small v-if="faceHostScope('local-management')">{{ faceHostScope('local-management') }}</small>
+                  </div>
+                  <BaseBadge :tone="faceStateTone(localManagementState(selectedInstance))" size="sm" dot>
+                    {{ localManagementStateLabel(selectedInstance) }}
+                  </BaseBadge>
+                </div>
+                <p>目标固定为 {{ canonicalLocalTargetID || '本地' }}；配置与管理状态只归属当前控制面。</p>
+              </section>
+              <section
+                v-if="hasAgentExecutionFace && selectedFaceID === 'agent-execution'"
+                class="plugin-face"
+                data-test="plugin-face-agent-execution"
+              >
+                <div class="plugin-face__heading">
+                  <div>
+                    <strong>Agent 执行面</strong>
+                    <small v-if="faceHostScope('agent-execution')">{{ faceHostScope('agent-execution') }}</small>
+                  </div>
+                  <BaseBadge tone="neutral" size="sm">{{ instanceTargetIDs(selectedInstance).length }} 个目标</BaseBadge>
+                </div>
+                <p>Agent：{{ agentExecutionTargetLabels(selectedInstance) }}。同步、离线与执行错误在「节点执行状态」分区单独展示。</p>
+              </section>
+            </div>
+            <div v-if="selectedInstance" class="instance-facts">
+              <span>配置版本 {{ selectedInstance.config_version }}</span>
+              <template v-if="!hasDeclaredFaceProjection">
+                <span>目标 {{ instanceTargetLabels(selectedInstance) }}</span>
+                <span>状态 {{ localManagementStateLabel(selectedInstance) }}</span>
+              </template>
+              <div v-if="canWrite" class="instance-actions">
+                <BaseButton v-if="!formEmpty" variant="secondary" size="sm" @click="openConfigModal">编辑配置</BaseButton>
+                <BaseButton
+                  variant="danger-soft"
+                  size="sm"
+                  data-test="plugin-delete-instance"
                   :disabled="!!busy"
-                  @click="startDeleteEntry(entry)"
+                  @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: null }"
                 >
-                  删除入口
-                </button>
+                  删除实例
+                </BaseButton>
               </div>
-            </li>
-          </ul>
-          <button
-            v-if="admin && hasHTTPBackend"
-            class="plugin-http-entries__add"
-            type="button"
-            :disabled="!!busy"
-            @click="startExtraDomain"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-            再发布一条域名
-          </button>
-        </div>
-
-        <div v-if="showPrimaryTask || showUninstallOnTask" class="plugin-task__actions">
-          <button
-            v-if="showPrimaryTask"
-            class="btn btn-primary"
-            type="button"
-            data-test="plugin-task-primary"
-            :disabled="!!busy || !admin"
-            @click="startPrimaryTask"
-          >
-            {{ primaryTaskLabel }}
-          </button>
-          <button
-            v-if="showUninstallOnTask"
-            class="btn btn--danger-soft"
-            type="button"
-            data-test="plugin-task-uninstall"
-            :disabled="!!busy"
-            @click="handleLifecycleAction('uninstall')"
-          >
-            卸载
-          </button>
-        </div>
-      </section>
-
-      <section class="plugin-section plugin-instances" data-test="plugin-instances">
-        <div class="plugin-section-heading">
-          <div>
-            <h2>实例</h2>
-            <p v-if="showInstanceTabs">查看实例状态；部署与配置编辑在弹窗中完成。</p>
-            <p v-else-if="selectedInstance">{{ instanceTabLabel(selectedInstance) }}</p>
-            <p v-else>尚未部署实例。</p>
-          </div>
-          <button v-if="admin && canCreateInstance" class="btn btn-secondary" type="button" :disabled="!!busy" @click="openDeployModal('deploy')">
-            部署
-          </button>
-          <button
-            v-if="admin && canDeployExecutionFace"
-            class="btn btn-secondary"
-            type="button"
-            data-test="plugin-deploy-execution-face"
-            :disabled="!!busy || !!selectedInstance?.pending_operation_id"
-            :title="selectedInstance?.pending_operation_id ? '当前节点变更仍在应用，请等待完成后再修改目标。' : ''"
-            @click="openDeployModal('deploy')"
-          >
-            {{ selectedInstance?.pending_operation_id ? '节点变更应用中…' : '部署到节点' }}
-          </button>
-        </div>
-
-        <BaseTabs
-          v-if="showInstanceTabs"
-          :tabs="instanceTabs"
-          :model-value="selectedInstanceID"
-          data-test="plugin-instance-tabs"
-          @update:model-value="selectedInstanceID = $event"
-        />
-        <BaseTabs
-          v-if="faceTabs.length > 1"
-          :tabs="faceTabs"
-          :model-value="selectedFaceID"
-          data-test="plugin-face-switch"
-          @update:model-value="selectedFaceID = $event"
-        />
-        <div v-if="hasDeclaredFaceProjection" class="plugin-face-list" aria-label="插件运行面">
-          <section
-            v-if="hasLocalManagementFace && selectedFaceID === 'local-management'"
-            class="plugin-face"
-            data-test="plugin-face-local-management"
-          >
-            <div class="plugin-face__heading">
-              <div>
-                <strong>本地管理面</strong>
-                <small v-if="faceHostScope('local-management')">{{ faceHostScope('local-management') }}</small>
-              </div>
-              <BaseBadge :tone="faceStateTone(localManagementState(selectedInstance))" size="sm" dot>
-                {{ localManagementStateLabel(selectedInstance) }}
-              </BaseBadge>
             </div>
-            <p>目标固定为 {{ canonicalLocalTargetID || '本地' }}；配置与管理状态只归属当前控制面。</p>
-          </section>
-          <section
-            v-if="hasAgentExecutionFace && selectedFaceID === 'agent-execution'"
-            class="plugin-face"
-            data-test="plugin-face-agent-execution"
-          >
-            <div class="plugin-face__heading">
-              <div>
-                <strong>Agent 执行面</strong>
-                <small v-if="faceHostScope('agent-execution')">{{ faceHostScope('agent-execution') }}</small>
-              </div>
-              <BaseBadge tone="neutral" size="sm">{{ instanceTargetIDs(selectedInstance).length }} 个目标</BaseBadge>
-            </div>
-            <p>Agent：{{ agentExecutionTargetLabels(selectedInstance) }}。同步、离线与执行错误在此运行面单独展示。</p>
+            <p v-else class="plugin-config-empty">尚未部署。</p>
+            <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">当前身份只有只读权限。</p>
           </section>
         </div>
-        <div v-if="selectedInstance" class="instance-facts">
-          <span>配置版本 {{ selectedInstance.config_version }}</span>
-          <template v-if="!hasDeclaredFaceProjection">
-            <span>目标 {{ instanceTargetLabels(selectedInstance) }}</span>
-            <span>状态 {{ localManagementStateLabel(selectedInstance) }}</span>
-          </template>
-          <div v-if="canWrite" class="instance-actions">
-            <button v-if="!formEmpty" class="btn btn--secondary btn--sm" type="button" @click="openConfigModal">编辑配置</button>
-            <button class="btn btn--danger-soft btn--sm" type="button" data-test="plugin-delete-instance" :disabled="!!busy" @click="confirmDialog = { visible: true, loading: false, action: 'delete-instance', entry: null }">删除实例</button>
-          </div>
+
+        <section
+          v-else-if="activeTab === 'nodes' && showAgentExecutionStatus"
+          id="tab-panel-nodes"
+          class="plugin-section plugin-status-section"
+          role="tabpanel"
+          data-test="plugin-agent-status-panel"
+          aria-label="Agent 执行面状态"
+        >
+          <header class="plugin-ops-panel__head plugin-status-section__head">
+            <div>
+              <h2>Agent 执行面状态、预算与故障</h2>
+              <p>运行时世代、配置修订同步、离线与执行故障只归属 Agent 执行面；失败时可重试节点同步。</p>
+            </div>
+            <div v-if="showInstanceTabs" class="plugin-scope-toggle" role="group" aria-label="节点状态显示范围" data-test="plugin-agent-scope-toggle">
+              <button
+                type="button"
+                class="plugin-scope-toggle__btn"
+                :class="{ 'is-active': agentStatusScope === 'instance' }"
+                :aria-pressed="agentStatusScope === 'instance'"
+                data-test="plugin-agent-scope-instance"
+                @click="agentStatusScope = 'instance'"
+              >
+                仅当前实例
+              </button>
+              <button
+                type="button"
+                class="plugin-scope-toggle__btn"
+                :class="{ 'is-active': agentStatusScope === 'all' }"
+                :aria-pressed="agentStatusScope === 'all'"
+                data-test="plugin-agent-scope-all"
+                @click="agentStatusScope = 'all'"
+              >
+                全部可见实例
+              </button>
+            </div>
+          </header>
+          <BaseTabs
+            v-if="showInstanceTabs && agentStatusScope === 'instance'"
+            :tabs="instanceTabs"
+            :model-value="selectedInstanceID"
+            data-test="plugin-nodes-instance-tabs"
+            @update:model-value="selectedInstanceID = $event"
+          />
+          <PluginAgentStatusTable
+            :statuses="filteredAgentStatuses"
+            :agents="agents"
+            :actionable="admin"
+            :busy-agent="retryingAgent"
+            :empty-text="agentStatusEmptyText"
+            @retry="retryAgent"
+            @uninstall="startUninstallAgentExecution"
+          />
+        </section>
+
+        <div
+          v-else-if="activeTab === 'logs'"
+          id="tab-panel-logs"
+          class="plugin-workbench__panel"
+          role="tabpanel"
+          data-test="plugin-logs-panel"
+        >
+          <section class="plugin-ops-panel" data-test="plugin-instance-logs-panel">
+            <header class="plugin-ops-panel__head">
+              <div>
+                <h2>实例 / Agent 运行日志</h2>
+                <p>每次加载最近 50 条宿主持久化日志，按时间从新到旧，支持分页加载更早记录。</p>
+              </div>
+            </header>
+            <BaseTabs
+              v-if="showInstanceTabs"
+              :tabs="instanceTabs"
+              :model-value="selectedInstanceID"
+              data-test="plugin-logs-instance-tabs"
+              @update:model-value="selectedInstanceID = $event"
+            />
+            <PluginLogViewer
+              v-if="selectedInstance"
+              :key="selectedInstance.id"
+              :plugin-id="detail.plugin.plugin_id"
+              :instance-id="selectedInstance.id"
+              :agents="logViewerAgents"
+            />
+            <p v-else class="plugin-config-empty">尚未部署实例，暂无运行日志。</p>
+          </section>
+
+          <section class="plugin-ops-panel" data-test="plugin-audit-panel">
+            <header class="plugin-ops-panel__head">
+              <div>
+                <h2>生命周期操作与审计</h2>
+                <p>按时间倒序记录插件操作，支持按状态筛选并保留脱敏后的失败原因。</p>
+              </div>
+            </header>
+            <PluginOperationTimeline :operations="operations" :agents="agents" />
+          </section>
         </div>
-        <p v-else class="plugin-config-empty">尚未部署。</p>
-        <p v-if="selectedInstance && !canWrite" class="plugin-config-empty">当前身份只有只读权限。</p>
-      </section>
 
-      <section v-if="showAgentExecutionStatus" class="plugin-section plugin-status-section" data-test="plugin-agent-status-panel" aria-label="Agent 执行面状态">
-        <header class="plugin-ops-panel__head">
-          <div>
-            <h2>Agent 执行面状态、预算与故障</h2>
-            <p>generation、同步、离线与执行故障只归属 Agent 执行面；失败时可重试。</p>
-          </div>
-        </header>
-        <PluginAgentStatusTable :statuses="detail.agent_statuses" :agents="agents" :actionable="admin" :busy-agent="retryingAgent" @retry="retryAgent" @uninstall="startUninstallAgentExecution" />
-      </section>
-
-      <details class="plugin-ops" data-test="plugin-more">
-        <summary>
-          <span class="plugin-ops__summary-copy">
-            <span>更多</span>
-            <small>日志、审计、诊断与危险操作</small>
-          </span>
-        </summary>
-        <div class="plugin-ops__stack">
+        <div
+          v-else-if="activeTab === 'maintenance'"
+          id="tab-panel-maintenance"
+          class="plugin-workbench__panel"
+          role="tabpanel"
+          data-test="plugin-maintenance-tab-panel"
+        >
           <section class="plugin-ops-panel" data-test="plugin-maintenance-panel">
             <header class="plugin-ops-panel__head">
               <div>
                 <h2>维护与危险操作</h2>
-                <p>导出脱敏诊断、回滚到上一版本，或在危险操作区卸载插件。还在运行的插件卸载时会先停用。</p>
+                <p>导出脱敏诊断、回滚到上一版本，或在独立危险操作区卸载插件。还在运行的插件卸载时会先停用。</p>
               </div>
             </header>
             <div class="plugin-detail-actions">
-              <button class="btn btn--secondary" type="button" @click="exportSafeDiagnostics">导出脱敏诊断</button>
-              <button v-if="admin" class="btn btn--secondary" type="button" :disabled="!!busy || !detail.plugin.rollback_package_digest" @click="handleLifecycleAction('rollback')">回滚</button>
+              <BaseButton variant="secondary" size="sm" @click="exportSafeDiagnostics">导出脱敏诊断</BaseButton>
+              <BaseButton
+                v-if="admin"
+                variant="secondary"
+                size="sm"
+                :loading="busy === 'rollback'"
+                :disabled="!!busy || !detail.plugin.rollback_package_digest"
+                @click="handleLifecycleAction('rollback')"
+              >
+                回滚
+              </BaseButton>
             </div>
+
+            <div
+              v-if="admin && detail.plugin.rollback_package_digest"
+              class="plugin-rollback-preview"
+              data-test="plugin-rollback-permissions"
+            >
+              <strong>回滚版本所需宿主能力</strong>
+              <ul v-if="rollbackPermissionItems.length" class="plugin-rollback-preview__list">
+                <li v-for="item in rollbackPermissionItems" :key="item.code">
+                  <span>{{ item.label }}</span>
+                  <code>{{ item.code }}</code>
+                </li>
+              </ul>
+              <p v-else>回滚包不请求宿主能力。</p>
+            </div>
+
             <div v-if="admin" class="plugin-danger-zone" data-test="plugin-danger-zone">
               <div class="plugin-danger-zone__copy">
                 <strong>卸载插件</strong>
                 <p>卸载将移除插件及其配置，此操作不可撤销。</p>
               </div>
-              <button
-                class="btn btn--danger"
-                type="button"
+              <BaseButton
+                variant="danger"
+                size="sm"
                 data-test="plugin-uninstall"
                 :disabled="!!busy"
                 :title="uninstallNeedsDisable ? '将先停用再卸载' : (hasPendingOperation ? '有未完成操作时仍可尝试卸载' : '卸载插件')"
                 @click="handleLifecycleAction('uninstall')"
-              >卸载</button>
+              >
+                卸载
+              </BaseButton>
             </div>
           </section>
-
-          <section v-if="selectedInstance" class="plugin-ops-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>实例 / Agent 运行日志</h2>
-                <p>最近 5 条宿主持久化日志，按时间从新到旧。</p>
-              </div>
-            </header>
-            <PluginLogViewer :key="selectedInstance.id" :plugin-id="detail.plugin.plugin_id" :instance-id="selectedInstance.id" :agents="logViewerAgents" />
-          </section>
-
-          <section v-if="!hasPendingOperation" class="plugin-ops-panel">
-            <header class="plugin-ops-panel__head">
-              <div>
-                <h2>生命周期操作与审计</h2>
-                <p>最近 5 条操作记录，失败项会保留脱敏后的原因。</p>
-              </div>
-            </header>
-            <PluginOperationTimeline :operations="operations" />
-          </section>
         </div>
-      </details>
+      </div>
 
       <PluginDeployModal
         v-model="deployModalOpen"
@@ -1076,11 +1505,52 @@ async function retryAgent(status) {
 </template>
 
 <style scoped>
-.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-6); margin: 0 auto; }
+.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-5); margin: 0 auto; }
 
 .page-header__left {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.plugin-detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.plugin-detail-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+}
+
+.plugin-detail-summary > span:not(:last-child)::after {
+  content: '·';
+  margin-left: 0.65rem;
+  color: var(--color-text-muted);
+}
+
+.plugin-detail-summary__version {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.plugin-upgrade-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+}
+
+.plugin-upgrade-pill:hover {
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
 .plugin-lifecycle-controls {
@@ -1088,6 +1558,66 @@ async function retryAgent(status) {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.plugin-poll-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, var(--color-border-subtle));
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-warning-50, var(--color-warning)) 55%, var(--color-bg-surface));
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+}
+
+.plugin-workbench {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.plugin-workbench__panel {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.plugin-scope-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+}
+
+.plugin-scope-toggle__btn {
+  min-height: 1.9rem;
+  padding: 0.25rem 0.7rem;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.plugin-scope-toggle__btn.is-active {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.plugin-scope-toggle__btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 @media (max-width: 390px) {
@@ -1109,6 +1639,53 @@ async function retryAgent(status) {
 .back-link:hover { color: var(--color-primary); }
 
 .plugin-detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+.plugin-rollback-preview {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+
+.plugin-rollback-preview strong {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+}
+
+.plugin-rollback-preview p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.plugin-rollback-preview__list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-rollback-preview__list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.plugin-rollback-preview__list code {
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
 
 .plugin-status-section {
   padding: var(--space-5);
@@ -1147,68 +1724,20 @@ async function retryAgent(status) {
   font-size: var(--text-xs);
 }
 
-.plugin-ops {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-  overflow: hidden;
-}
-.plugin-ops > summary {
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 0.9rem 1.05rem;
-  cursor: pointer;
-  color: var(--color-text-primary);
-  font-size: 0.9375rem;
-  font-weight: 700;
-}
-.plugin-ops__summary-copy {
-  display: grid;
-  gap: 0.15rem;
-  min-width: 0;
-}
-.plugin-ops__summary-copy small {
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-.plugin-ops > summary::-webkit-details-marker { display: none; }
-.plugin-ops > summary::after {
-  content: '';
-  width: 0.45rem;
-  height: 0.45rem;
-  border-right: 2px solid var(--color-text-tertiary);
-  border-bottom: 2px solid var(--color-text-tertiary);
-  transform: rotate(45deg);
-  transition: transform 160ms var(--ease-default, cubic-bezier(0.4, 0, 0.2, 1));
-}
-.plugin-ops[open] > summary {
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-.plugin-ops[open] > summary::after {
-  transform: rotate(225deg);
-}
-.plugin-ops__stack {
-  display: grid;
-  gap: var(--space-4);
-  padding: 1rem 1.05rem 1.15rem;
-}
 .plugin-ops-panel {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
   overflow: hidden;
-  padding: 0.95rem 1rem;
+  padding: 1rem 1.1rem;
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--color-bg-canvas) 55%, var(--color-bg-surface));
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 .plugin-ops-panel__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
@@ -1366,7 +1895,7 @@ a.plugin-http-entry__url:hover {
   cursor: not-allowed;
 }
 
-.plugin-section { display: grid; gap: var(--space-4); padding-top: var(--space-5); border-top: 1px solid var(--color-border-subtle); }
+.plugin-section { display: grid; gap: var(--space-4); }
 .plugin-instances {
   padding: var(--space-5);
   border: 1px solid var(--color-border-subtle);
@@ -1404,12 +1933,10 @@ a.plugin-http-entry__url:hover {
   .plugin-section-heading { align-items: stretch; flex-direction: column; }
   .plugin-section-heading .btn { width: 100%; }
   .instance-actions { margin-left: 0; }
-  .plugin-ops > summary,
-  .plugin-ops__stack { padding-left: 0.85rem; padding-right: 0.85rem; }
-  .plugin-ops-panel { padding: 0.8rem 0.85rem; }
+  .plugin-ops-panel { padding: 0.85rem 0.9rem; }
   .plugin-detail-actions .btn { flex: 1 1 auto; }
   .plugin-http-entry { align-items: stretch; flex-direction: column; }
   .plugin-http-entry__actions { margin-left: 0; }
-  .plugin-http-entry__actions .btn { width: 100%; }
+  .plugin-http-entry__actions .btn { flex: 1 1 auto; }
 }
 </style>

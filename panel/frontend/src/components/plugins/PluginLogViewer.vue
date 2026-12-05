@@ -2,8 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { fetchPluginLogs } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
+import { copyText } from '../../utils/clipboard.js'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
+import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 
 const CONTROL_PLANE_AGENT_ID = 'control-plane'
@@ -38,15 +41,20 @@ const agentOptions = computed(() => {
 })
 
 const entries = ref([])
+const nextCursor = ref('')
 const agentID = ref('')
 const loading = ref(false)
+const loadingMore = ref(false)
 const error = ref('')
 const levelFilter = ref('')
 const textFilter = ref('')
 const autoRefresh = ref(false)
+const copied = ref(false)
 let generation = 0
 let controller = null
+let moreController = null
 let autoRefreshTimer = 0
+let copiedTimer = 0
 let consecutiveLoadFailures = 0
 
 const levelOptions = [
@@ -76,6 +84,9 @@ function levelGroup(level) {
   return 'info'
 }
 
+const hasLocalFilters = computed(() => Boolean(levelFilter.value || textFilter.value.trim()))
+const hasActiveFilters = computed(() => Boolean(agentID.value || hasLocalFilters.value))
+
 const filteredEntries = computed(() => {
   const level = levelFilter.value
   const needle = textFilter.value.trim().toLowerCase()
@@ -87,15 +98,17 @@ const filteredEntries = computed(() => {
   })
 })
 
-onMounted(() => load(true))
+onMounted(() => load({ force: true, resetCursor: true }))
 watch(() => [props.pluginId, props.instanceId], () => {
   const hadFilter = agentID.value !== ''
   agentID.value = ''
   entries.value = []
+  nextCursor.value = ''
+  loadingMore.value = false
   error.value = ''
-  if (!hadFilter) load(true)
+  if (!hadFilter) load({ force: true, resetCursor: true })
 })
-watch(agentID, () => load(true))
+watch(agentID, () => load({ force: true, resetCursor: true }))
 watch(autoRefresh, (enabled) => {
   stopAutoRefresh()
   if (enabled) {
@@ -106,7 +119,9 @@ watch(autoRefresh, (enabled) => {
 })
 onBeforeUnmount(() => {
   stopAutoRefresh()
+  if (copiedTimer) window.clearTimeout(copiedTimer)
   controller?.abort()
+  moreController?.abort()
 })
 
 function stopAutoRefresh() {
@@ -115,9 +130,24 @@ function stopAutoRefresh() {
   autoRefreshTimer = 0
 }
 
-async function load(selectionChanged = false) {
-  if (loading.value && !selectionChanged) return
-  if (selectionChanged) controller?.abort()
+function sortEntriesDesc(list) {
+  return [...(Array.isArray(list) ? list : [])].sort((left, right) => {
+    const leftTime = Date.parse(left?.created_at || '') || 0
+    const rightTime = Date.parse(right?.created_at || '') || 0
+    return rightTime - leftTime
+  })
+}
+
+async function load({ force = false, resetCursor = false } = {}) {
+  if (loading.value && !force) return
+  if (force) {
+    controller?.abort()
+    moreController?.abort()
+    loadingMore.value = false
+  }
+  if (resetCursor) {
+    nextCursor.value = ''
+  }
   const requestGeneration = ++generation
   controller = new AbortController()
   loading.value = true
@@ -131,13 +161,8 @@ async function load(selectionChanged = false) {
     })
     if (requestGeneration !== generation) return
     consecutiveLoadFailures = 0
-    entries.value = [...page.entries]
-      .sort((left, right) => {
-        const leftTime = Date.parse(left?.created_at || '') || 0
-        const rightTime = Date.parse(right?.created_at || '') || 0
-        return rightTime - leftTime
-      })
-      .slice(0, DEFAULT_LOG_LIMIT)
+    entries.value = sortEntriesDesc(page?.entries).slice(0, DEFAULT_LOG_LIMIT)
+    nextCursor.value = String(page?.next_cursor || '').trim()
   } catch (cause) {
     if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
       error.value = sanitizePluginText(cause?.message || '读取运行日志失败')
@@ -148,6 +173,66 @@ async function load(selectionChanged = false) {
     }
   } finally {
     if (requestGeneration === generation) loading.value = false
+  }
+}
+
+async function loadMore() {
+  const cursor = nextCursor.value
+  if (!cursor || loading.value || loadingMore.value) return
+  moreController?.abort()
+  moreController = new AbortController()
+  const requestGeneration = generation
+  loadingMore.value = true
+  error.value = ''
+  const identity = { pluginID: props.pluginId, instanceID: props.instanceId, agentID: agentID.value }
+  try {
+    const page = await fetchPluginLogs(identity.pluginID, identity.instanceID, {
+      agentID: identity.agentID,
+      cursor,
+      limit: DEFAULT_LOG_LIMIT,
+      signal: moreController.signal
+    })
+    if (requestGeneration !== generation) return
+    const existingIds = new Set(entries.value.map((item) => item?.id).filter((id) => id !== undefined && id !== null && id !== ''))
+    const incoming = sortEntriesDesc(page?.entries).filter((item) => {
+      if (item?.id !== undefined && item?.id !== null && item?.id !== '') {
+        if (existingIds.has(item.id)) return false
+        existingIds.add(item.id)
+      }
+      return true
+    })
+    entries.value = [...entries.value, ...incoming]
+    nextCursor.value = String(page?.next_cursor || '').trim()
+  } catch (cause) {
+    if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
+      error.value = sanitizePluginText(cause?.message || '加载更早日志失败')
+    }
+  } finally {
+    if (requestGeneration === generation) loadingMore.value = false
+  }
+}
+
+function clearFilters() {
+  levelFilter.value = ''
+  textFilter.value = ''
+  if (agentID.value !== '') {
+    agentID.value = ''
+  }
+}
+
+async function copyVisibleLogs() {
+  if (!filteredEntries.value.length) return
+  const payload = filteredEntries.value
+    .map((entry) => `[${formatStamp(entry.created_at)}] [${entry.level || 'info'}] [${agentLabel(entry.agent_id)}] ${displayMessage(entry.message)}`)
+    .join('\n')
+  const result = await copyText(payload)
+  if (result.ok) {
+    copied.value = true
+    if (copiedTimer) window.clearTimeout(copiedTimer)
+    copiedTimer = window.setTimeout(() => { copied.value = false }, 2000)
+    messageStore.success(`已复制 ${filteredEntries.value.length} 条日志`)
+  } else {
+    messageStore.error(result.error || '复制日志失败')
   }
 }
 
@@ -218,27 +303,87 @@ function displayMessage(value) {
           @keydown.esc.prevent="textFilter = ''"
         >
       </label>
-      <label class="plugin-log-viewer__auto">
-        <input v-model="autoRefresh" type="checkbox" data-test="plugin-log-auto-refresh">
-        <span>自动刷新</span>
-      </label>
+      <div class="plugin-log-viewer__controls">
+        <label class="plugin-log-viewer__auto">
+          <input v-model="autoRefresh" type="checkbox" data-test="plugin-log-auto-refresh">
+          <span>自动刷新</span>
+        </label>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :loading="loading"
+          :disabled="loading"
+          data-test="plugin-log-refresh"
+          @click="load({ force: true })"
+        >
+          刷新
+        </BaseButton>
+        <BaseButton
+          v-if="hasActiveFilters"
+          variant="ghost"
+          size="sm"
+          data-test="plugin-log-clear-filters"
+          @click="clearFilters"
+        >
+          清空筛选
+        </BaseButton>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :disabled="!filteredEntries.length"
+          data-test="plugin-log-copy"
+          @click="copyVisibleLogs"
+        >
+          {{ copied ? '已复制' : '复制日志' }}
+        </BaseButton>
+      </div>
     </div>
 
-    <p v-if="error" class="plugin-log-viewer__error" role="alert">{{ error }}</p>
-    <p v-else-if="loading && !entries.length" class="plugin-log-viewer__empty">正在读取运行日志…</p>
-    <ol v-else-if="filteredEntries.length" class="plugin-log-list">
-      <li v-for="(entry, index) in filteredEntries" :key="`${entry.created_at}-${index}`" :data-level="entry.level">
-        <header>
-          <BaseBadge :tone="levelTone(entry.level)" size="sm">{{ entry.level || 'info' }}</BaseBadge>
-          <strong>{{ agentLabel(entry.agent_id) }}</strong>
-          <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
-        </header>
-        <span>{{ displayMessage(entry.message) }}</span>
-        <em v-if="entry.truncated">已截断</em>
-      </li>
-    </ol>
-    <p v-else-if="!loading && entries.length && (levelFilter || textFilter.trim())" class="plugin-log-viewer__empty">没有匹配的日志条目。</p>
-    <p v-else-if="!loading && !entries.length" class="plugin-log-viewer__empty">暂无宿主持久化运行日志。</p>
+    <div v-if="entries.length" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
+      <span>
+        已加载 {{ entries.length }} 条
+        <template v-if="hasLocalFilters"> · 匹配 {{ filteredEntries.length }} 条</template>
+      </span>
+      <span>{{ nextCursor ? '可继续加载更早日志' : '已加载当前范围全部日志' }}</span>
+    </div>
+
+    <div v-if="error" class="plugin-log-viewer__error" role="alert" data-test="plugin-log-error">
+      <span>{{ error }}</span>
+      <BaseButton variant="secondary" size="sm" :disabled="loading" data-test="plugin-log-retry" @click="load({ force: true })">重试</BaseButton>
+    </div>
+
+    <p v-if="loading && !entries.length" class="plugin-log-viewer__empty">正在读取运行日志…</p>
+    <template v-else-if="filteredEntries.length">
+      <ol class="plugin-log-list">
+        <li v-for="(entry, index) in filteredEntries" :key="entry.id || `${entry.created_at}-${index}`" :data-level="entry.level">
+          <header>
+            <BaseBadge :tone="levelTone(entry.level)" size="sm">{{ entry.level || 'info' }}</BaseBadge>
+            <strong>{{ agentLabel(entry.agent_id) }}</strong>
+            <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
+          </header>
+          <span>{{ displayMessage(entry.message) }}</span>
+          <em v-if="entry.truncated">已截断</em>
+        </li>
+      </ol>
+    </template>
+    <div v-else-if="!loading && entries.length && hasLocalFilters" class="plugin-log-viewer__empty-box">
+      <p class="plugin-log-viewer__empty">没有匹配的日志条目。</p>
+      <BaseButton variant="secondary" size="sm" @click="clearFilters">清空筛选</BaseButton>
+    </div>
+    <p v-else-if="!loading && !entries.length && !error" class="plugin-log-viewer__empty">暂无宿主持久化运行日志。</p>
+
+    <div v-if="nextCursor && entries.length" class="plugin-log-viewer__footer">
+      <BaseButton
+        variant="secondary"
+        size="sm"
+        :loading="loadingMore"
+        :disabled="loading || loadingMore"
+        data-test="plugin-log-load-more"
+        @click="loadMore"
+      >
+        {{ loadingMore ? '加载中…' : '加载更早日志' }}
+      </BaseButton>
+    </div>
   </div>
 </template>
 
@@ -280,11 +425,19 @@ function displayMessage(value) {
   font: inherit;
 }
 
+.plugin-log-viewer__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
 .plugin-log-viewer__auto {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 2.4rem;
+  min-height: 2.2rem;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -297,9 +450,26 @@ function displayMessage(value) {
   accent-color: var(--color-primary);
 }
 
+.plugin-log-viewer__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .plugin-log-viewer__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
   margin: 0;
   padding: 0.65rem 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
   border-radius: var(--radius-lg);
   background: var(--color-danger-50);
   color: var(--color-danger);
@@ -312,6 +482,19 @@ function displayMessage(value) {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   text-align: center;
+}
+
+.plugin-log-viewer__empty-box {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: 0.75rem 0.5rem;
+}
+
+.plugin-log-viewer__footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 0.25rem;
 }
 
 .plugin-log-list {
@@ -382,6 +565,11 @@ function displayMessage(value) {
   .plugin-log-viewer__filter {
     width: 100%;
     flex-basis: 100%;
+  }
+
+  .plugin-log-viewer__controls {
+    width: 100%;
+    margin-left: 0;
   }
 
   .plugin-log-list header {
