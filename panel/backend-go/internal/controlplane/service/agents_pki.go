@@ -1170,15 +1170,14 @@ func (s *InternalPKIService) Revoke(ctx context.Context, request PKIActionReques
 	return operation, nil
 }
 
-// RevokeListenerForDeletion is the relay configuration deletion safety hook.
-// It revokes the canonical listener identity and publishes the new full
-// security snapshot before the listener row can disappear. Agent control
-// credentials and token-authenticated control routes are deliberately kept.
-func (s *InternalPKIService) RevokeListenerForDeletion(
+// RevokeListenerForConfigChange revokes the listener identity in the same
+// transaction as deleting the listener or replacing its certificate endpoints.
+func (s *InternalPKIService) RevokeListenerForConfigChange(
 	ctx context.Context,
 	transactionStore *storage.GormStore,
 	agentID string,
 	listenerID int,
+	reason string,
 ) (func(), error) {
 	agentID = strings.TrimSpace(agentID)
 	if transactionStore == nil || agentID == "" || listenerID <= 0 {
@@ -1202,7 +1201,7 @@ func (s *InternalPKIService) RevokeListenerForDeletion(
 	}
 	commit, err := s.revocation.CommitWithRepository(ctx, PKIRevocationRequest{
 		IdentityID: identity.ID,
-		Reason:     "relay listener deleted",
+		Reason:     reason,
 		Source:     "control_plane",
 		OperatorID: "control_plane",
 	}, repository)

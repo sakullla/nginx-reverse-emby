@@ -378,29 +378,34 @@ func (h *testHarness) identityHasState(control controlInstance, identityID, expe
 
 func loadActiveAgentCertificate(t *testing.T, dataDir string) tls.Certificate {
 	t.Helper()
-	identityRoot := filepath.Join(dataDir, "pki", "identities", "agent")
+	return loadActiveCertificate(t, dataDir, "agent")
+}
+
+func loadActiveCertificate(t *testing.T, dataDir, identity string) tls.Certificate {
+	t.Helper()
+	identityRoot := filepath.Join(dataDir, "pki", "identities", identity)
 	pointerBytes, err := os.ReadFile(filepath.Join(identityRoot, "active.json"))
 	if err != nil {
-		t.Fatalf("read active agent credential pointer: %v", err)
+		t.Fatalf("read active %s credential pointer: %v", identity, err)
 	}
 	var pointer struct {
 		Generation string `json:"generation"`
 	}
 	if err := json.Unmarshal(pointerBytes, &pointer); err != nil || pointer.Generation == "" || filepath.Base(pointer.Generation) != pointer.Generation {
-		t.Fatalf("decode active agent credential pointer: generation=%q error=%v", pointer.Generation, err)
+		t.Fatalf("decode active %s credential pointer: generation=%q error=%v", identity, pointer.Generation, err)
 	}
 	generationRoot := filepath.Join(identityRoot, "generations", pointer.Generation)
 	certificatePEM, err := os.ReadFile(filepath.Join(generationRoot, "certificate.pem"))
 	if err != nil {
-		t.Fatalf("read active agent certificate: %v", err)
+		t.Fatalf("read active %s certificate: %v", identity, err)
 	}
 	privateKeyPEM, err := os.ReadFile(filepath.Join(generationRoot, "private-key.pem"))
 	if err != nil {
-		t.Fatalf("read active agent private key: %v", err)
+		t.Fatalf("read active %s private key: %v", identity, err)
 	}
 	certificate, err := tls.X509KeyPair(certificatePEM, privateKeyPEM)
 	if err != nil {
-		t.Fatalf("load active agent certificate: %v", err)
+		t.Fatalf("load active %s certificate: %v", identity, err)
 	}
 	return certificate
 }

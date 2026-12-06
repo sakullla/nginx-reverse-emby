@@ -1883,7 +1883,8 @@ func validatePKICanonicalRelationships(ctx context.Context, db *gorm.DB, localAg
 		}
 		var listener *RelayListenerRow
 		if identity.Kind == PKIIdentityKindListener {
-			if current, found := listeners[pkiUniqueSlot(identity.AgentID, identity.ListenerID)]; found {
+			// Revoked owners retain their original certificate names after endpoint replacement.
+			if current, found := listeners[pkiUniqueSlot(identity.AgentID, identity.ListenerID)]; found && identity.State != PKIIdentityStateRevoked {
 				listener = &current
 			}
 		}

@@ -378,6 +378,40 @@ func TestRemotePKIHeartbeatAutomaticallyEnrollsProjectedRelayListener(t *testing
 	}
 }
 
+func TestRevokedRelayCredentialBackoffBelongsToProjectedIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	for _, identity := range []string{"old-owner", "current-owner"} {
+		t.Run(identity, func(t *testing.T) {
+			store := &fakeRemotePKIStore{
+				activeErr: modulepki.ErrCredentialInvalid,
+				security: modulepki.SecurityState{Snapshot: model.PKISecuritySnapshot{
+					PKIDomainID: "domain-1", TrustRoots: []model.PKITrustRoot{{AuthorityID: "ca", Generation: 1, Status: "active"}},
+				}},
+				renewal: map[string]modulepki.RenewalState{"listener-71": {
+					CredentialIdentity: identity, FailureCount: 1, NextAttemptAt: now.Add(time.Minute),
+				}},
+			}
+			handler := newRemotePKIHeartbeatHandler(store, "agent-1")
+			handler.now = func() time.Time { return now }
+			handler.observeRelayListeners([]model.RelayListener{{
+				ID: 71, AgentID: "agent-1", PublicHost: "new.example.test", PKIIdentityID: "current-owner",
+			}})
+			pending, err := handler.ensureRelayListenerRenewalsPending(t.Context(), nil, "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if identity == "current-owner" {
+				if len(pending) != 0 || len(store.savedRenewal) != 0 {
+					t.Fatal("renewal retried before the current owner's backoff expired")
+				}
+			} else if len(pending) != 1 || store.renewal["listener-71"].CredentialIdentity != "current-owner" ||
+				!store.renewal["listener-71"].NextAttemptAt.IsZero() {
+				t.Fatal("replacement listener inherited the revoked owner's renewal backoff")
+			}
+		})
+	}
+}
+
 func TestRelaySecuritySyncPrefetchesNewListenerCredentialBeforeRevisionPull(t *testing.T) {
 	now := time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC)
 	security := model.PKISecuritySnapshot{

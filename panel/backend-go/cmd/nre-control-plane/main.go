@@ -733,7 +733,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	agentControlTunnelTLS := service.NewAgentControlTunnelTLS(transportPolicy, serviceStore, pkiSupervisor)
 	agentSvc.SetPKIController(pkiProxy)
 	agentSvc.SetPKIAgentRevoker(pkiProxy.RevokeAgentForDeletion)
-	relaySvc.SetPKIListenerRevoker(pkiProxy.RevokeListenerForDeletion)
+	relaySvc.SetPKIListenerRevoker(pkiProxy.RevokeListenerForConfigChange)
 	var pkiHTTPService httpapi.PKIService = pkiProxy
 
 	var runtimeStore *storage.GormStore
@@ -1282,7 +1282,7 @@ func newControlPlanePKIRuntime(
 func fenceExistingPKIListenerDeletion(
 	store *storage.GormStore,
 	relay interface {
-		SetPKIListenerRevoker(func(context.Context, *storage.GormStore, string, int) (func(), error))
+		SetPKIListenerRevoker(func(context.Context, *storage.GormStore, string, int, string) (func(), error))
 	},
 	logger *log.Logger,
 ) {
@@ -1293,7 +1293,7 @@ func fenceExistingPKIListenerDeletion(
 	if err != nil && logger != nil {
 		logger.Printf("[pki] canonical state cannot be inspected while runtime is unavailable; listener deletion is fenced: %v", err)
 	}
-	relay.SetPKIListenerRevoker(func(context.Context, *storage.GormStore, string, int) (func(), error) {
+	relay.SetPKIListenerRevoker(func(context.Context, *storage.GormStore, string, int, string) (func(), error) {
 		return nil, fmt.Errorf("%w: internal PKI runtime is unavailable", service.ErrPKIEnrollmentAuthorityUnavailable)
 	})
 }

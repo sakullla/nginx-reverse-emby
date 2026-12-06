@@ -112,7 +112,7 @@ type relayService struct {
 	postCommitActions     *[]func()
 	rollbackActions       *[]func()
 	materialRollbacks     *[]func() error
-	pkiListenerRevoker    func(context.Context, *storage.GormStore, string, int) (func(), error)
+	pkiListenerRevoker    func(context.Context, *storage.GormStore, string, int, string) (func(), error)
 }
 
 func NewRelayListenerService(cfg config.Config, store storage.Store) *relayService {
@@ -128,7 +128,7 @@ func (s *relayService) SetLocalApplyTrigger(trigger func(context.Context) error)
 	s.localApplyTrigger = wrapLocalApplyTrigger(trigger)
 }
 
-func (s *relayService) SetPKIListenerRevoker(revoker func(context.Context, *storage.GormStore, string, int) (func(), error)) {
+func (s *relayService) SetPKIListenerRevoker(revoker func(context.Context, *storage.GormStore, string, int, string) (func(), error)) {
 	s.pkiListenerRevoker = revoker
 }
 
@@ -227,29 +227,83 @@ func (s *relayService) ensurePKIListenerIdentity(ctx context.Context, listener R
 				return fmt.Errorf("%w: revoked relay listener ID %d cannot be restored by an ordinary update", ErrInvalidArgument, listener.ID)
 			}
 		}
-		identityID, err := randomPKIIdentifier(rand.Reader)
-		if err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		if err := tx.CreatePKIIdentity(ctx, storage.PKIIdentityRow{
-			ID: identityID, PKIDomainID: settings.PKIDomainID, Kind: storage.PKIIdentityKindListener,
-			AgentID: listener.AgentID, ListenerID: listenerID, State: storage.PKIIdentityStateEnrollmentRequired,
-			CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			return err
-		}
-		eventID, err := randomPKIIdentifier(rand.Reader)
-		if err != nil {
-			return err
-		}
-		return tx.AppendPKIEvent(ctx, storage.PKIEventRow{
-			ID: eventID, PKIDomainID: settings.PKIDomainID, Type: "pki.listener.enrollment_required",
-			OccurredAt: now, Source: "control_plane", ObjectType: "identity", ObjectID: identityID,
-			Result: "success", SecurityRevision: settings.SecurityRevision,
-			DetailsJSON: fmt.Sprintf(`{"agent_id":%q,"listener_id":%q}`, listener.AgentID, listenerID),
-		})
+		return createRelayPKIIdentity(ctx, tx, settings, listener)
 	})
+}
+
+func createRelayPKIIdentity(ctx context.Context, tx *storage.PKITransaction, settings storage.PKISettingsRow, listener RelayListener) error {
+	listenerID := strconv.Itoa(listener.ID)
+	identityID, err := randomPKIIdentifier(rand.Reader)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if err := tx.CreatePKIIdentity(ctx, storage.PKIIdentityRow{
+		ID: identityID, PKIDomainID: settings.PKIDomainID, Kind: storage.PKIIdentityKindListener,
+		AgentID: listener.AgentID, ListenerID: listenerID, State: storage.PKIIdentityStateEnrollmentRequired,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return err
+	}
+	eventID, err := randomPKIIdentifier(rand.Reader)
+	if err != nil {
+		return err
+	}
+	return tx.AppendPKIEvent(ctx, storage.PKIEventRow{
+		ID: eventID, PKIDomainID: settings.PKIDomainID, Type: "pki.listener.enrollment_required",
+		OccurredAt: now, Source: "control_plane", ObjectType: "identity", ObjectID: identityID,
+		Result: "success", SecurityRevision: settings.SecurityRevision,
+		DetailsJSON: fmt.Sprintf(`{"agent_id":%q,"listener_id":%q}`, listener.AgentID, listenerID),
+	})
+}
+
+// Replace the certificate owner before changing its endpoint, in the same
+// revision transaction. The old credentials remain permanently revoked.
+func (s *relayService) rotateChangedRelayEndpoint(ctx context.Context, current, next RelayListener) error {
+	if current.PublicHost == next.PublicHost && current.ListenHost == next.ListenHost && slices.Equal(current.BindHosts, next.BindHosts) {
+		return nil
+	}
+	state, present, err := s.canonicalPKIState(ctx)
+	if err != nil || !present || state.Settings == nil {
+		return err
+	}
+	owner, found, err := storage.FindActivePKIIdentity(state, storage.PKIIdentityKindListener, next.AgentID, strconv.Itoa(next.ID))
+	if err != nil || !found || owner.State == storage.PKIIdentityStateEnrollmentRequired {
+		return err
+	}
+	oldDNS, oldIPs, err := canonicalPKIListenerSANs(relayListenerToRow(current))
+	if err != nil {
+		return err
+	}
+	newDNS, newIPs, err := canonicalPKIListenerSANs(relayListenerToRow(next))
+	if err != nil {
+		return err
+	}
+	if equalPKIStrings(oldDNS, newDNS) && equalPKIIPs(oldIPs, newIPs) {
+		return nil
+	}
+	tx, ok := s.store.(*storage.GormStore)
+	if !ok || !s.revisionMutation || s.postCommitActions == nil || s.pkiListenerRevoker == nil {
+		return fmt.Errorf("%w: changing a certified relay endpoint requires the PKI runtime", ErrPKIEnrollmentAuthorityUnavailable)
+	}
+	afterCommit, err := s.pkiListenerRevoker(ctx, tx, next.AgentID, next.ID, "relay listener certificate endpoints changed")
+	if err != nil {
+		return err
+	}
+	if err := tx.WithPKITransaction(ctx, func(pki *storage.PKITransaction) error {
+		settings, found, err := pki.GetPKISettings(ctx)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrPKIRuntimeUnavailable
+		}
+		return createRelayPKIIdentity(ctx, pki, settings, next)
+	}); err != nil {
+		return err
+	}
+	s.runAfterRevisionCommit(afterCommit)
+	return nil
 }
 
 func (s *relayService) Bootstrap(ctx context.Context) error {
@@ -1107,7 +1161,8 @@ func (s *relayService) Update(ctx context.Context, agentID string, id int, input
 		ReplayResource:      func() any { return updated },
 		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
 			txService := &relayService{
-				cfg: s.cfg, store: tx, materialRecoveryStore: s.durableMaterialStore(), revisionMutation: true, revisionNumbers: revisions,
+				cfg: s.cfg, store: tx, materialRecoveryStore: s.durableMaterialStore(),
+				pkiListenerRevoker: s.pkiListenerRevoker, revisionMutation: true, revisionNumbers: revisions,
 				postCommitActions: &postCommitActions, rollbackActions: &rollbackActions,
 				materialRollbacks: &materialRollbacks,
 			}
@@ -1224,6 +1279,9 @@ func (s *relayService) updateLegacy(ctx context.Context, agentID string, id int,
 			cleanupManagedCertificateMaterialBestEffort(ctx, s.durableMaterialStore(), prepared.NextCertRows, prepared.OriginalCertRows)
 		})
 	}
+	if err := s.rotateChangedRelayEndpoint(ctx, current, listener); err != nil {
+		return RelayListener{}, err
+	}
 	rows[targetIndex] = relayListenerToRow(listener)
 	if err := s.store.SaveRelayListeners(ctx, resolvedID, rows); err != nil {
 		if prepared.PersistCertificates {
@@ -1332,7 +1390,7 @@ func (s *relayService) Delete(ctx context.Context, agentID string, id int) (Rela
 			if mutateErr != nil || s.pkiListenerRevoker == nil {
 				return mutateErr
 			}
-			postCommit, revokeErr := s.pkiListenerRevoker(ctx, tx, resolvedID, id)
+			postCommit, revokeErr := s.pkiListenerRevoker(ctx, tx, resolvedID, id, "relay listener deleted")
 			if revokeErr != nil {
 				return revokeErr
 			}

@@ -358,13 +358,13 @@ func (s *DegradedPKIService) PrepareRelayListeners(ctx context.Context, agentID 
 	return nil, s.unavailable()
 }
 
-// RevokeListenerForDeletion is installed unconditionally. Legacy databases
+// RevokeListenerForConfigChange is installed unconditionally. Legacy databases
 // without canonical settings may delete normally; once canonical PKI exists,
 // a degraded runtime fails closed until the supervisor promotes a healthy
 // implementation in place.
-func (s *DegradedPKIService) RevokeListenerForDeletion(ctx context.Context, transactionStore *storage.GormStore, agentID string, listenerID int) (func(), error) {
+func (s *DegradedPKIService) RevokeListenerForConfigChange(ctx context.Context, transactionStore *storage.GormStore, agentID string, listenerID int, reason string) (func(), error) {
 	if healthy := s.current(); healthy != nil {
-		return healthy.RevokeListenerForDeletion(ctx, transactionStore, agentID, listenerID)
+		return healthy.RevokeListenerForConfigChange(ctx, transactionStore, agentID, listenerID, reason)
 	}
 	if transactionStore == nil || strings.TrimSpace(agentID) == "" || listenerID <= 0 {
 		return nil, fmt.Errorf("%w: listener owner is invalid", ErrInvalidArgument)

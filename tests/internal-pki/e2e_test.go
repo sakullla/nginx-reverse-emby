@@ -235,6 +235,51 @@ func TestInternalPKIQUICRelayRoundTrip(t *testing.T) {
 	h.waitForHTTPBody(control, frontendURL, "internal-pki-quic-ok")
 }
 
+func TestInternalPKIRenameRemoteRelayEndpoint(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	h := newTestHarness(t, ctx)
+	control := h.startControl(filepath.Join(h.tempRoot, "control"))
+	h.waitForPKI(control)
+	data := filepath.Join(h.tempRoot, "agent")
+	agentID, token := h.joinAndReplayRemoteAgent(control, data)
+	agent := h.startRemoteAgent(control, agentID, token, data)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("listener renewal agent log:\n%s", agent.failureLog())
+		}
+	})
+	h.waitForRemoteHeartbeat(control, agentID, agent)
+	port := reserveLoopbackPort(t)
+	id := h.createPKIRelayListenerForAgent(control, agentID, "renamed-relay", port)
+	backend, stop := startLoopbackHTTPServer(t, "relay-reachable")
+	defer stop()
+	frontend := fmt.Sprintf("http://127.0.0.1:%d", reserveLoopbackPort(t))
+	h.createRelayedHTTPRule(control, frontend, backend, id)
+	h.waitForHTTPBody(control, frontend, "relay-reachable")
+	endpoint := fmt.Sprintf("%s/panel-api/agents/%s/relay-listeners/%d", control.baseURL, url.PathEscape(agentID), id)
+	storageIdentity := fmt.Sprintf("listener-%d", id)
+	previous := loadActiveCertificate(t, data, storageIdentity).Leaf
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		response := h.mustJSON(http.MethodPut, endpoint, map[string]any{"public_host": host}, map[string]string{
+			"X-Panel-Token": h.panelToken, "Idempotency-Key": randomSecret(t, "rename"),
+		})
+		if response.Status != http.StatusAccepted {
+			t.Fatalf("change public host to %s: %d %s", host, response.Status, response.Body)
+		}
+		h.waitForMutation(control, response, "change listener certificate endpoint")
+		h.waitForHTTPBody(control, frontend, "relay-reachable")
+		current := loadActiveCertificate(t, data, storageIdentity).Leaf
+		if current.Equal(previous) || current.VerifyHostname(host) != nil {
+			t.Fatalf("expected a replacement certificate for %s, got DNS %v and IP %v", host, current.DNSNames, current.IPAddresses)
+		}
+		if host != "localhost" && current.VerifyHostname("localhost") == nil {
+			t.Fatal("replacement certificate still covers the removed public DNS name")
+		}
+		previous = current
+	}
+}
+
 func newTestHarness(t *testing.T, ctx context.Context) *testHarness {
 	t.Helper()
 	_, source, _, ok := runtime.Caller(0)

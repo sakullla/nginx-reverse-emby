@@ -816,19 +816,14 @@ func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx conte
 			return nil, fmt.Errorf("load active listener PKI credential %q: %w", storageIdentity, activeErr)
 		}
 		needsRenewal := activeErr != nil
+		projectedIdentityID := strings.TrimSpace(target.listener.PKIIdentityID)
+		identityChanged := activeErr != nil && hasState && state.CredentialIdentity != scheduleIdentity &&
+			state.CredentialIdentity != projectedIdentityID
 		if activeErr == nil {
 			if err := validateRemoteListenerCredentialOwner(active, security, target.spec, target.listener.PKIIdentityID); err != nil {
 				needsRenewal = true
-				projectedIdentityID := strings.TrimSpace(target.listener.PKIIdentityID)
 				activeIdentityID := strings.TrimSpace(active.Manifest.Credential.IdentityID)
-				if activeIdentityID != projectedIdentityID && (!hasState || strings.TrimSpace(state.CredentialIdentity) != projectedIdentityID) {
-					state = listenerProjectionRenewalState(projectedIdentityID, scheduleIdentity, security.Snapshot.PKIDomainID, now)
-					state, err = h.store.SaveRenewalState(storageIdentity, state)
-					if err != nil {
-						return nil, fmt.Errorf("reset listener PKI renewal backoff %q after identity replacement: %w", storageIdentity, err)
-					}
-					hasState = true
-				}
+				identityChanged = activeIdentityID != projectedIdentityID && (!hasState || state.CredentialIdentity != projectedIdentityID)
 			} else {
 				candidate := renewalStateForCredential(active, scheduleIdentity)
 				if !hasState || !renewalStateMatchesCredential(state, candidate) {
@@ -851,6 +846,14 @@ func (h *remotePKIHeartbeatHandler) ensureRelayListenerRenewalsPending(ctx conte
 				credential := active.Manifest.Credential
 				needsRenewal = !now.Before(state.DueAt) || !now.Before(credential.NotAfter) || now.Before(credential.NotBefore)
 			}
+		}
+		if identityChanged || !hasState && activeErr != nil {
+			state = listenerProjectionRenewalState(projectedIdentityID, scheduleIdentity, security.Snapshot.PKIDomainID, now)
+			state, err = h.store.SaveRenewalState(storageIdentity, state)
+			if err != nil {
+				return nil, fmt.Errorf("persist listener PKI renewal state %q for projected identity: %w", storageIdentity, err)
+			}
+			hasState = true
 		}
 		if hasState && !state.NextAttemptAt.IsZero() && now.Before(state.NextAttemptAt) {
 			continue
