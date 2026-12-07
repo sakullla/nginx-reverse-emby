@@ -439,7 +439,7 @@ type muxStream struct {
 	protocol byte
 
 	incoming   chan []byte
-	readEOF    chan struct{}
+	readEOF    chan struct{} // closed only by a peer FIN, not by a reset
 	done       chan struct{}
 	openResult chan error
 
@@ -491,7 +491,6 @@ func (s *muxStream) closeRead() {
 func (s *muxStream) reset() {
 	s.closeOnce.Do(func() {
 		close(s.done)
-		s.closeRead()
 		s.deliverOpenResult(errStreamReset)
 	})
 }
@@ -552,7 +551,6 @@ func (s *muxStream) Close() error {
 		sendReset = true
 		s.m.removeStream(s.id)
 		close(s.done)
-		s.closeRead()
 		s.deliverOpenResult(errStreamClosed)
 	})
 	if sendReset {

@@ -536,10 +536,29 @@ func pipeStream(stream *muxStream, conn net.Conn) {
 			abortStreamPair(stream, conn)
 		}
 	}()
-	if copyStreamToConn(stream, conn) {
-		closeConnWrite(conn)
-	} else {
-		abortStreamPair(stream, conn)
+	rawWriteDone := make(chan struct{})
+	go func() {
+		defer close(rawWriteDone)
+		if copyStreamToConn(stream, conn) {
+			closeConnWrite(conn)
+		} else {
+			abortStreamPair(stream, conn)
+		}
+	}()
+	select {
+	case <-rawWriteDone:
+	case <-stream.done:
+		// The peer can send its final DATA, FIN and RST before the raw
+		// socket accepts the tail. Give that tail a bounded drain.
+		select {
+		case <-stream.readEOF:
+			if err := conn.SetWriteDeadline(time.Now().Add(muxWriteTimeout)); err != nil {
+				_ = conn.Close()
+			}
+		default:
+			_ = conn.Close()
+		}
+		<-rawWriteDone
 	}
 	select {
 	case <-rawReadDone:

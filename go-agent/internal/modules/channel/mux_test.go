@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"net"
@@ -78,6 +79,122 @@ func TestChannelResetAfterFINReleasesIdleRawConnection(t *testing.T) {
 	case <-finished:
 	case <-time.After(time.Second):
 		t.Fatal("idle raw connection outlived a reset following FIN")
+	}
+}
+
+type blockedRawConn struct {
+	net.Conn
+	readStarted  chan struct{}
+	writeStarted chan struct{}
+	drain        chan time.Time
+	readEOF      bool
+}
+
+func (c *blockedRawConn) Read(p []byte) (int, error) {
+	select {
+	case c.readStarted <- struct{}{}:
+	default:
+	}
+	if c.readEOF {
+		return 0, io.EOF
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *blockedRawConn) Write(p []byte) (int, error) {
+	select {
+	case c.writeStarted <- struct{}{}:
+	default:
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *blockedRawConn) SetWriteDeadline(deadline time.Time) error {
+	if err := c.Conn.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	c.drain <- deadline
+	return nil
+}
+
+func TestBlockedRawSocketDuringChannelShutdown(t *testing.T) {
+	for _, mode := range []string{"reset", "tunnel-loss", "fin-tail", "fin-tail-timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			wait := func(ch <-chan struct{}, event string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(time.Second):
+					t.Fatalf("timed out waiting for %s", event)
+				}
+			}
+			left, right := net.Pipe()
+			opener := newMuxOpener(left, 0, 0)
+			defer opener.Close()
+			acceptor := newMuxAcceptor(right, 0, 0, false)
+			defer acceptor.Close()
+			// Both mux readers are live; all DATA, FIN and RST events below
+			// cross the wire for this already open stream.
+			register := func(m *mux) *muxStream {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				stream := newMuxStream(m, 1, muxProtocolTCP)
+				m.streams[stream.id] = stream
+				return stream
+			}
+			stream, remote := register(opener), register(acceptor)
+			raw, backend := net.Pipe()
+			defer backend.Close()
+			tail := mode == "fin-tail" || mode == "fin-tail-timeout"
+			probe := &blockedRawConn{Conn: raw, readStarted: make(chan struct{}, 1), writeStarted: make(chan struct{}, 1), drain: make(chan time.Time, 1), readEOF: tail}
+			finished := make(chan struct{})
+			go func() {
+				pipeStream(stream, probe)
+				close(finished)
+			}()
+			wait(probe.readStarted, "raw read")
+			if tail {
+				wait(remote.readEOF, "outbound FIN")
+			}
+			first, second := []byte("first frame"), []byte("queued tail")
+			if _, err := remote.Write(first); err != nil {
+				t.Fatal(err)
+			}
+			wait(probe.writeStarted, "blocked raw write")
+			if mode == "tunnel-loss" {
+				_ = acceptor.Close()
+			} else {
+				if tail {
+					if _, err := remote.Write(second); err != nil {
+						t.Fatal(err)
+					}
+					_ = remote.CloseWrite()
+				}
+				_ = remote.Close()
+			}
+			if tail {
+				select {
+				case deadline := <-probe.drain:
+					if delay := time.Until(deadline); delay <= 0 || delay > muxWriteTimeout {
+						t.Fatalf("unexpected tail drain deadline %v", deadline)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("blocked write did not get a drain deadline")
+				}
+				if mode == "fin-tail" {
+					want := append(first, second...)
+					got := make([]byte, len(want))
+					_ = backend.SetReadDeadline(time.Now().Add(time.Second))
+					if _, err := io.ReadFull(backend, got); err != nil || !bytes.Equal(want, got) {
+						t.Fatalf("queued tail = %q, error %v, want %q", got, err, want)
+					}
+				} else {
+					// Advance the socket deadline without waiting a full drain period.
+					_ = raw.SetWriteDeadline(time.Now())
+				}
+			}
+			wait(finished, "bridge cleanup")
+		})
 	}
 }
 
