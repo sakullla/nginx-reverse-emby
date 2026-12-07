@@ -525,10 +525,9 @@ func (r *entryRuntime) serveBridgeConn(ctx context.Context, conn net.Conn) {
 // both directions ended. An abnormal end resets both endpoints to unblock the
 // other direction.
 func pipeStream(stream *muxStream, conn net.Conn) {
-	var wg sync.WaitGroup
-	wg.Add(2)
+	rawReadDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(rawReadDone)
 		if copyConnToStream(stream, conn) {
 			// The raw peer finished sending: forward its FIN so the stream
 			// peer can still drain everything already in flight.
@@ -537,16 +536,19 @@ func pipeStream(stream *muxStream, conn net.Conn) {
 			abortStreamPair(stream, conn)
 		}
 	}()
-	go func() {
-		defer wg.Done()
-		if copyStreamToConn(stream, conn) {
-			// The stream peer finished sending: half-close the raw peer.
-			closeConnWrite(conn)
-		} else {
-			abortStreamPair(stream, conn)
-		}
-	}()
-	wg.Wait()
+	if copyStreamToConn(stream, conn) {
+		closeConnWrite(conn)
+	} else {
+		abortStreamPair(stream, conn)
+	}
+	select {
+	case <-rawReadDone:
+	case <-stream.done:
+		// A FIN allows a tail response. A subsequent reset ends that wait,
+		// even when the raw peer is idle and blocked in Read.
+		_ = conn.Close()
+		<-rawReadDone
+	}
 	_ = conn.Close()
 	_ = stream.Close()
 }
@@ -577,11 +579,11 @@ func copyConnToStream(stream *muxStream, conn net.Conn) bool {
 // copyStreamToConn pumps the mux stream into the raw connection and reports
 // whether it ended with a clean EOF (io.EOF).
 func copyStreamToConn(stream *muxStream, conn net.Conn) bool {
-	buf := make([]byte, 32*1024)
 	for {
-		n, err := stream.Read(buf)
-		if n > 0 {
-			if _, writeErr := conn.Write(buf[:n]); writeErr != nil {
+		data, err := stream.nextFrame()
+		if len(data) > 0 {
+			written, writeErr := conn.Write(data)
+			if writeErr != nil || written != len(data) {
 				return false
 			}
 		}
@@ -630,10 +632,17 @@ func (r *entryRuntime) serveBridgeUDP(ctx context.Context) {
 			}
 			return
 		}
-		payload := append([]byte(nil), buf[:n]...)
 		key := peer.String()
-		association, ok := associations[key]
-		if !ok {
+		association := associations[key]
+		if association != nil {
+			select {
+			case <-association.stream.done:
+				delete(associations, key)
+				association = nil
+			default:
+			}
+		}
+		if association == nil {
 			muxConn := r.currentMux()
 			if muxConn == nil {
 				continue
@@ -651,7 +660,7 @@ func (r *entryRuntime) serveBridgeUDP(ctx context.Context) {
 			}()
 		}
 		association.lastSeen = now
-		if _, err := association.stream.Write(payload); err != nil {
+		if _, err := association.stream.Write(buf[:n]); err != nil {
 			_ = association.stream.Close()
 			delete(associations, key)
 		}
@@ -659,11 +668,10 @@ func (r *entryRuntime) serveBridgeUDP(ctx context.Context) {
 }
 
 func (r *entryRuntime) pumpUDPAssociation(association *udpAssociation) {
-	buf := make([]byte, muxMaxPayload)
 	for {
-		n, err := association.stream.Read(buf)
-		if n > 0 {
-			if _, writeErr := r.udp.WriteToUDP(buf[:n], association.peer); writeErr != nil {
+		payload, err := association.stream.nextFrame()
+		if len(payload) > 0 {
+			if _, writeErr := r.udp.WriteToUDP(payload, association.peer); writeErr != nil {
 				return
 			}
 		}
@@ -911,24 +919,10 @@ func (r *exitRuntime) serveUDPStream(ctx context.Context, stream *muxStream) {
 		_ = socket.Close()
 		return
 	}
-	defer stream.Close()
-	defer socket.Close()
-
 	done := make(chan struct{}, 2)
 	go func() {
 		defer func() { done <- struct{}{} }()
-		buf := make([]byte, muxMaxPayload)
-		for {
-			n, readErr := stream.Read(buf)
-			if n > 0 {
-				if _, writeErr := socket.Write(buf[:n]); writeErr != nil {
-					return
-				}
-			}
-			if readErr != nil {
-				return
-			}
-		}
+		copyStreamToConn(stream, socket)
 	}()
 	go func() {
 		defer func() { done <- struct{}{} }()
@@ -951,6 +945,7 @@ func (r *exitRuntime) serveUDPStream(ctx context.Context, stream *muxStream) {
 	}()
 	<-done
 	_ = socket.Close()
+	_ = stream.Close()
 	<-done
 }
 

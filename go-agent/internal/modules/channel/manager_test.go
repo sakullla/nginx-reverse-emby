@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -449,19 +450,72 @@ func TestChannelUDPEndToEndDirect(t *testing.T) {
 		t.Fatalf("dial bridge: %v", err)
 	}
 	defer conn.Close()
-	message := []byte("udp datagram")
-	if _, err := conn.Write(message); err != nil {
-		t.Fatalf("write: %v", err)
-	}
+	messages := [][]byte{[]byte("udp datagram"), bytes.Repeat([]byte{0xa5}, 65000), []byte("tail")}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	buf := make([]byte, 64*1024)
-	n, err := conn.Read(buf)
+	for i, message := range messages {
+		if _, err := conn.Write(message); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		n, err := conn.Read(buf)
+		if err != nil || !bytes.Equal(buf[:n], message) {
+			t.Fatalf("datagram %d: received %d bytes, error %v, want %d matching bytes", i, n, err, len(message))
+		}
+	}
+}
+
+func TestChannelUDPReopensAfterSilentBackendTimesOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires live TLS and UDP sockets")
+	}
+	backend, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
-		t.Fatalf("read: %v", err)
+		t.Fatal(err)
 	}
-	if string(buf[:n]) != string(message) {
-		t.Fatalf("echo = %q, want %q", buf[:n], message)
+	defer backend.Close()
+	rig := newChannelTestRig(t, newTestCA(t, "domain-1"), ProtocolUDP, backend.LocalAddr().String())
+	rig.exit.cfg.UDPIdleTimeout = 100 * time.Millisecond
+	rig.ensureExit(t)
+	waitForStatus(t, rig.entry, "session-1", StateOnline)
+	addr, err := net.ResolveUDPAddr("udp", rig.bridge)
+	if err != nil {
+		t.Fatal(err)
 	}
+	client, err := net.DialUDP("udp", nil, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	deliver := func(message string) {
+		t.Helper()
+		if _, err := client.Write([]byte(message)); err != nil {
+			t.Fatal(err)
+		}
+		if err := backend.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		var payload [64]byte
+		n, _, err := backend.ReadFromUDP(payload[:])
+		if err != nil || string(payload[:n]) != message {
+			t.Fatalf("backend received %q, error %v, want %q", payload[:n], err, message)
+		}
+	}
+	deliver("first")
+	rig.entry.mu.Lock()
+	entry := rig.entry.sessions["session-1"].runtime.(*entryRuntime)
+	rig.entry.mu.Unlock()
+	tunnel := entry.currentMux()
+	tunnel.mu.Lock()
+	first := tunnel.streams[1]
+	tunnel.mu.Unlock()
+	if first != nil {
+		select {
+		case <-first.done:
+		case <-time.After(time.Second):
+			t.Fatal("exit failed to retire the silent backend stream")
+		}
+	}
+	deliver("first packet after idle")
 }
 
 // startHalfCloseResponser serves one response per connection, but only after

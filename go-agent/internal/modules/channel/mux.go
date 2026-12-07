@@ -431,7 +431,7 @@ func (m *mux) Done() <-chan struct{} {
 	return m.done
 }
 
-// muxStream is one logical stream. For UDP streams each Read returns exactly
+// muxStream is one logical stream. For UDP streams each nextFrame returns exactly
 // one datagram and each Write carries exactly one datagram.
 type muxStream struct {
 	m        *mux
@@ -490,46 +490,30 @@ func (s *muxStream) closeRead() {
 
 func (s *muxStream) reset() {
 	s.closeOnce.Do(func() {
-		s.closeRead()
 		close(s.done)
+		s.closeRead()
 		s.deliverOpenResult(errStreamReset)
 	})
 }
 
-func (s *muxStream) Read(p []byte) (int, error) {
-	for {
-		select {
-		case data := <-s.incoming:
-			if len(data) > len(p) {
-				return 0, fmt.Errorf("channel stream read buffer %d smaller than message %d", len(p), len(data))
-			}
-			return copy(p, data), nil
-		case <-s.readEOF:
-			select {
-			case data := <-s.incoming:
-				if len(data) > len(p) {
-					return 0, fmt.Errorf("channel stream read buffer %d smaller than message %d", len(p), len(data))
-				}
-				return copy(p, data), nil
-			default:
-			}
-			select {
-			case <-s.done:
-				return 0, errStreamReset
-			default:
-			}
-			return 0, io.EOF
-		case <-s.done:
-			select {
-			case data := <-s.incoming:
-				if len(data) > len(p) {
-					return 0, fmt.Errorf("channel stream read buffer %d smaller than message %d", len(p), len(data))
-				}
-				return copy(p, data), nil
-			default:
-			}
-			return 0, errStreamReset
-		}
+// nextFrame transfers ownership of a complete inbound frame to the reader.
+func (s *muxStream) nextFrame() ([]byte, error) {
+	select {
+	case data := <-s.incoming:
+		return data, nil
+	case <-s.done:
+	case <-s.readEOF:
+	}
+	select {
+	case data := <-s.incoming:
+		return data, nil
+	default:
+	}
+	select {
+	case <-s.done:
+		return nil, errStreamReset
+	default:
+		return nil, io.EOF
 	}
 }
 
@@ -561,12 +545,18 @@ func (s *muxStream) CloseWrite() error {
 
 // Close aborts the stream and releases it from the mux.
 func (s *muxStream) Close() error {
+	// A failed RST synchronously tears down the mux and resets its streams.
+	// Complete the local transition before entering the transport.
+	sendReset := false
 	s.closeOnce.Do(func() {
-		_ = s.m.writeFrame(muxFrameRst, s.id, nil)
+		sendReset = true
 		s.m.removeStream(s.id)
-		s.closeRead()
 		close(s.done)
+		s.closeRead()
 		s.deliverOpenResult(errStreamClosed)
 	})
+	if sendReset {
+		_ = s.m.writeFrame(muxFrameRst, s.id, nil)
+	}
 	return nil
 }
