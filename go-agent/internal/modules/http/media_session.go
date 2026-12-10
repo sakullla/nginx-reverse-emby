@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	mediaWindow                 = 16 << 20
+	mediaWindow                 = 64 << 20
 	mediaMinWindow              = 4 << 20
-	mediaMaxWindowBytes         = 128 << 20
-	mediaMaxRead                = 4 << 20
+	mediaMaxWindowBytes         = 256 << 20
+	mediaMaxRead                = 16 << 20
 	mediaPrefix                 = 32 << 10
 	mediaTransferSize           = 256 << 10
 	mediaMaxSessions            = 32

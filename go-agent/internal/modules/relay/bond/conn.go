@@ -33,6 +33,8 @@ var (
 	errLanesLost = errors.New("relay bond lost every transport")
 )
 
+const ackCoalesceFrames = 8
+
 // Conn accepts a bounded window of frames in each direction. Two goroutines
 // per lane move frames independently; no physical I/O holds the session lock.
 type Conn struct {
@@ -55,18 +57,19 @@ type Conn struct {
 	retry               *time.Timer
 	retryAfter          time.Duration
 
-	rx                           [window]frame
-	recvSeq, recvOffset, readSeq uint64
-	ackSent                      uint64
-	readAt                       int
-	recvFIN                      bool
+	rx                                [window]frame
+	recvSeq, recvOffset, readSeq      uint64
+	ackScheduledSeq, ackScheduledRead uint64
+	ackSent                           uint64
+	readAt                            int
+	recvFIN                           bool
 
 	readDeadline, writeDeadline time.Time
 	readTimer, writeTimer       *time.Timer
 }
 
 type outgoing struct {
-	wire     []byte
+	buf      *wireBuf
 	copies   uint8 // bit per physical lane with this frame in flight
 	sent     time.Time
 	replayed bool
@@ -74,13 +77,12 @@ type outgoing struct {
 
 type lane struct {
 	net.Conn
-	bit             uint8
-	busy            bool
-	lastPick        uint64
-	pending         int
-	counts          LaneStats
-	ackSeq, readSeq uint64
-	ackWire         [headerSize]byte
+	bit      uint8
+	busy     bool
+	lastPick uint64
+	pending  int
+	counts   LaneStats
+	ackWire  [headerSize]byte
 }
 
 var _ net.Conn = (*Conn)(nil)
@@ -253,6 +255,12 @@ func (c *Conn) ackLocked(f frame) error {
 			}
 		}
 		last = *s
+		if s.buf != nil {
+			s.buf.refs--
+			if s.buf.refs == 0 {
+				s.buf.release()
+			}
+		}
 		*s = outgoing{}
 	}
 	if f.seq > c.ackSeq {
@@ -273,18 +281,23 @@ func (c *Conn) writeLane(l *lane) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for c.liveLocked(l) {
-		wire, replay := c.nextWireLocked(l)
+		wire, buf, ack, replay := c.nextWireLocked(l)
 		if wire == nil {
 			c.changed.Wait()
 			continue
 		}
 		l.busy = true
-		ack := l.ackSeq
 		c.mu.Unlock()
 		n, err := l.Write(wire)
 		if err != nil || n != len(wire) {
 			c.drop(l)
 			c.mu.Lock()
+			if buf != nil {
+				buf.refs--
+				if buf.refs == 0 {
+					buf.release()
+				}
+			}
 			return
 		}
 		c.mu.Lock()
@@ -298,6 +311,12 @@ func (c *Conn) writeLane(l *lane) {
 			if replay {
 				c.stats.ReplayBytes += n
 				l.counts.ReplayBytes += n
+			}
+		}
+		if buf != nil {
+			buf.refs--
+			if buf.refs == 0 {
+				buf.release()
 			}
 		}
 		l.busy = false
@@ -338,14 +357,27 @@ func (c *Conn) wake() {
 	c.mu.Unlock()
 }
 
-func (c *Conn) nextWireLocked(l *lane) ([]byte, bool) {
-	if l.ackSeq != c.recvSeq || l.readSeq != c.readSeq {
-		l.ackSeq, l.readSeq = c.recvSeq, c.readSeq
+func (c *Conn) shouldAckLocked() bool {
+	if c.ackScheduledSeq == c.recvSeq && c.ackScheduledRead == c.readSeq {
+		return false
+	}
+	if c.recvFIN || c.ackSeq == c.nextSeq || c.readSeq == c.recvSeq {
+		return true
+	}
+	recvDelta := c.recvSeq - c.ackScheduledSeq
+	readDelta := c.readSeq - c.ackScheduledRead
+	return recvDelta >= ackCoalesceFrames || readDelta >= ackCoalesceFrames
+}
+
+func (c *Conn) nextWireLocked(l *lane) ([]byte, *wireBuf, uint64, bool) {
+	if c.shouldAckLocked() {
+		c.ackScheduledSeq = c.recvSeq
+		c.ackScheduledRead = c.readSeq
 		encodeHeader(l.ackWire[:], ackFrame, c.recvSeq, c.readSeq, 0)
-		return l.ackWire[:], false
+		return l.ackWire[:], nil, c.recvSeq, false
 	}
 	if c.ackSeq == c.nextSeq {
-		return nil, false
+		return nil, nil, 0, false
 	}
 	now := time.Now()
 	for seq := c.ackSeq; seq < c.nextSeq; seq++ {
@@ -359,7 +391,7 @@ func (c *Conn) nextWireLocked(l *lane) ([]byte, bool) {
 			// new frames from being claimed by a ready transport.
 			for _, peer := range c.lanes {
 				if peer != nil && !peer.busy && (peer.pending < l.pending || (peer.pending == l.pending && peer.lastPick < l.lastPick)) {
-					return nil, false
+					return nil, nil, 0, false
 				}
 			}
 		}
@@ -375,10 +407,11 @@ func (c *Conn) nextWireLocked(l *lane) ([]byte, bool) {
 				c.armRetryLocked()
 			}
 		}
+		s.buf.refs++
 		c.changed.Broadcast()
-		return s.wire, replay
+		return s.buf.wire, s.buf, 0, replay
 	}
-	return nil, false
+	return nil, nil, 0, false
 }
 
 func (c *Conn) Read(p []byte) (int, error) {
@@ -464,7 +497,7 @@ func (c *Conn) waitCreditLocked(limit uint64) error {
 }
 
 func (c *Conn) enqueueLocked(kind byte, p []byte) {
-	c.tx[c.nextSeq%window] = outgoing{wire: encode(kind, c.nextSeq, c.nextOffset, p)}
+	c.tx[c.nextSeq%window] = outgoing{buf: acquireWire(kind, c.nextSeq, c.nextOffset, p)}
 	c.nextSeq++
 	c.nextOffset += uint64(len(p))
 	c.changed.Broadcast()
@@ -510,6 +543,9 @@ func (c *Conn) drop(l *lane) {
 		for seq := c.ackSeq; seq < c.nextSeq; seq++ {
 			c.tx[seq%window].copies &^= l.bit
 		}
+		// A dropped lane may have carried the only pending ACK update.
+		c.ackScheduledSeq = c.ackSent
+		c.ackScheduledRead = 0
 		if c.laneCount == 0 {
 			c.finishLocked(errLanesLost)
 		} else {
@@ -524,7 +560,15 @@ func (c *Conn) drop(l *lane) {
 
 func (c *Conn) finishLocked(err error) {
 	c.err = err
-	c.tx = [window]outgoing{}
+	for i := range c.tx {
+		if c.tx[i].buf != nil {
+			c.tx[i].buf.refs--
+			if c.tx[i].buf.refs == 0 {
+				c.tx[i].buf.release()
+			}
+			c.tx[i] = outgoing{}
+		}
+	}
 	for i := range c.rx {
 		if err != errLanesLost || c.rx[i].seq >= c.recvSeq {
 			c.rx[i].release()

@@ -146,10 +146,17 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32, <-chan struct{}) {
 func checkSustainedBondTransfer(t *testing.T, c *bond.Conn) []bond.LaneStats {
 	t.Helper()
 	before := c.LaneStats()
-	if len(before) != 2 || before[0].LocalAddr == before[1].LocalAddr {
-		t.Fatalf("expected two physical connections: %+v", before)
+	if len(before) < 2 || len(before) > bond.MaxLanes {
+		t.Fatalf("expected 2..%d physical connections: %+v", bond.MaxLanes, before)
 	}
-	data := make([]byte, 16<<20)
+	seenBefore := make(map[string]struct{}, len(before))
+	for _, l := range before {
+		if _, dup := seenBefore[l.LocalAddr]; dup {
+			t.Fatalf("duplicate local address across lanes: %+v", before)
+		}
+		seenBefore[l.LocalAddr] = struct{}{}
+	}
+	data := make([]byte, 40<<20)
 	for offset := 0; offset < len(data); offset += 8 {
 		binary.LittleEndian.PutUint64(data[offset:], uint64(offset))
 	}
@@ -173,30 +180,39 @@ func checkSustainedBondTransfer(t *testing.T, c *bond.Conn) []bond.LaneStats {
 		t.Fatalf("sustained echo differs or incomplete: write=%v read=%v", writeErr, readErr)
 	}
 	after := c.LaneStats()
-	if len(after) != len(before) {
-		t.Fatalf("lost a physical connection: %+v", after)
+	if len(after) < len(before) {
+		t.Fatalf("lost a physical connection: before=%+v after=%+v", before, after)
+	}
+	beforeByAddr := make(map[string]bond.LaneStats, len(before))
+	for _, l := range before {
+		beforeByAddr[l.LocalAddr] = l
 	}
 	var received uint64
-	for i, l := range after {
-		if l.LocalAddr != before[i].LocalAddr || l.RemoteAddr != before[i].RemoteAddr {
-			t.Fatalf("physical connection changed: %+v -> %+v", before, after)
+	for _, l := range after {
+		prev := beforeByAddr[l.LocalAddr]
+		if prev.LocalAddr != "" && l.RemoteAddr != prev.RemoteAddr {
+			t.Fatalf("physical connection changed: %+v -> %+v", prev, l)
 		}
-		received += l.ReceivedBytes - before[i].ReceivedBytes
+		received += l.ReceivedBytes - prev.ReceivedBytes
 	}
 	if received < uint64(len(data)) {
 		t.Fatalf("received byte accounting %d < %d", received, len(data))
 	}
-	// The echo contained exactly len(data) distinct byte positions. Even
-	// charging all received duplicates against the smaller lane must leave
-	// at least one frame's useful data on each socket in each direction.
+	// The echo contained exactly len(data) distinct byte positions. At least
+	// two independent lanes must carry distinct useful payload in each direction.
 	duplicates := received - uint64(len(data))
 	const useful = 32 << 10
-	for i, l := range after {
-		sent := l.SentBytes - before[i].SentBytes
-		replayed := l.ReplayBytes - before[i].ReplayBytes
-		if sent < replayed+useful || l.ReceivedBytes-before[i].ReceivedBytes < duplicates+useful {
-			t.Fatalf("insufficient distinct payload on lane %d; before=%+v after=%+v duplicate echo bytes=%d", i, before, after, duplicates)
+	activeLanes := 0
+	for _, l := range after {
+		prev := beforeByAddr[l.LocalAddr]
+		sent := l.SentBytes - prev.SentBytes
+		replayed := l.ReplayBytes - prev.ReplayBytes
+		if sent >= replayed+useful && l.ReceivedBytes-prev.ReceivedBytes >= duplicates+useful {
+			activeLanes++
 		}
+	}
+	if activeLanes < 2 {
+		t.Fatalf("insufficient distinct payload across lanes (active=%d); before=%+v after=%+v duplicate echo bytes=%d", activeLanes, before, after, duplicates)
 	}
 	return after
 }
@@ -617,5 +633,42 @@ func TestBondIntermediateReportsUnsubmittedBeforeTryingOtherRoute(t *testing.T) 
 	assertRoundTrip(t, c, []byte("selected alternative"))
 	if count.Load() != 1 {
 		t.Fatalf("expected one final target, got %d", count.Load())
+	}
+}
+
+func TestBondExpandsToFourLanes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real TLS four-lane bond")
+	}
+	p := testBondPKI(t)
+	l, hop := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	target, accepts, _ := bondCountedTarget(t)
+	conn, _, err := DialWithResult(t.Context(), "tcp", target, []Hop{hop}, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	bc, ok := conn.(*bond.Conn)
+	if !ok {
+		t.Fatalf("expected *bond.Conn, got %T", conn)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(bc.LaneStats()) < bond.MaxLanes && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := len(bc.LaneStats()); got != bond.MaxLanes {
+		t.Fatalf("expected %d lanes on v2 bond, got %d", bond.MaxLanes, got)
+	}
+	after := checkSustainedBondTransfer(t, bc)
+	if len(after) != bond.MaxLanes {
+		t.Fatalf("expected %d lanes after transfer, got %d", bond.MaxLanes, len(after))
+	}
+	if accepts.Load() != 1 {
+		t.Fatalf("expected one origin accept, got %d", accepts.Load())
 	}
 }

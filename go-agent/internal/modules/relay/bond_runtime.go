@@ -32,7 +32,7 @@ var (
 	ErrOpenCommitted      = errors.New("relay target open already submitted")
 	errBondCapacity       = errors.New("relay bond session limit reached")
 	errLegacyIntermediate = errors.New("relay intermediate cannot guarantee a single downstream open")
-	// Each endpoint may hold up to 8 MiB of payload in each direction.
+	// Each endpoint may hold up to 64 MiB of lazily allocated payload per direction.
 	// Include outbound endpoints, inbound endpoints, and pending prepares
 	// in the same process-wide admission bound.
 	bondCapacity = make(chan struct{}, 32)
@@ -556,7 +556,53 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 		return nil, result, errors.Join(ErrOpenCommitted, ctx.Err())
 	}
 	result.SelectedAddress = response.SelectedAddress
+	go joinExtraBondLanes(c, mode, hop, provider, opts, key, first.binding)
 	return c, result, nil
+}
+
+// Expand a live bond to MaxLanes asynchronously so initial open latency is
+// unchanged while sustained bulk streams utilize four independent transports.
+func joinExtraBondLanes(c *bond.Conn, mode string, hop Hop, provider TLSMaterialProvider, opts DialOptions, key bond.Key, firstBinding [sha256.Size]byte) {
+	extraCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-c.Done():
+			cancel()
+		case <-extraCtx.Done():
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := 2; i < bond.MaxLanes; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dialCtx, dialCancel := context.WithTimeout(extraCtx, relayOpenTimeout(1))
+			defer dialCancel()
+			extra, err := dialBondLane(dialCtx, mode, hop, provider, opts)
+			if err != nil {
+				return
+			}
+			stopExtra := context.AfterFunc(extraCtx, func() { _ = extra.Close() })
+			err = withFrameDeadline(extra, func() error {
+				request := append([]byte{bondJoin}, key[:]...)
+				request = append(request, bondJoinProof(firstBinding, extra.binding, key)...)
+				if err := writeAll(extra, request); err != nil {
+					return err
+				}
+				return readBondAccepted(extra)
+			})
+			stopExtra()
+			if err != nil || extraCtx.Err() != nil {
+				_ = extra.Close()
+				return
+			}
+			if err := c.Join(key, extra); err != nil {
+				_ = extra.Close()
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func readBondAccepted(conn net.Conn) error {

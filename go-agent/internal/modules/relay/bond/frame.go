@@ -15,19 +15,53 @@ const (
 	ackFrame  = 3
 
 	headerSize  = 21
-	payloadSize = 32 << 10
-	window      = 256 // frames per direction, including unread application data
+	payloadSize = 256 << 10
+	window      = 256 // 256 * 256 KiB = 64 MiB per direction, allocated lazily
 	MaxLanes    = 4
 )
 
 var errProtocol = errors.New("invalid relay bond frame")
 
-var fullFrameBodies = sync.Pool{New: func() any { return new([payloadSize]byte) }}
+var (
+	fullFrameBodies = sync.Pool{New: func() any { return new([payloadSize]byte) }}
+	wireBuffers     = sync.Pool{New: func() any { return new([headerSize + payloadSize]byte) }}
+)
+
+type wireBuf struct {
+	wire   []byte
+	pooled *[headerSize + payloadSize]byte
+	refs   int
+}
+
+func acquireWire(kind byte, seq, offset uint64, body []byte) *wireBuf {
+	total := headerSize + len(body)
+	var raw []byte
+	var pooled *[headerSize + payloadSize]byte
+	if total <= headerSize+payloadSize {
+		pooled = wireBuffers.Get().(*[headerSize + payloadSize]byte)
+		raw = pooled[:total]
+	} else {
+		raw = make([]byte, total)
+	}
+	encodeHeader(raw[:headerSize], kind, seq, offset, len(body))
+	copy(raw[headerSize:], body)
+	return &wireBuf{wire: raw, pooled: pooled, refs: 1}
+}
+
+func (b *wireBuf) release() {
+	if b == nil || b.pooled == nil {
+		return
+	}
+	wireBuffers.Put(b.pooled)
+	b.pooled = nil
+	b.wire = nil
+}
 
 type frame struct {
 	kind        byte
 	seq, offset uint64
 	body        []byte
+	pooled      *[payloadSize]byte
 }
 
 // For ACK, seq is the next frame needed at the receiver, and offset is
@@ -58,7 +92,9 @@ func readFrame(r io.Reader, h *[headerSize]byte) (frame, error) {
 			return frame{}, errProtocol
 		}
 		if n == payloadSize {
-			f.body = fullFrameBodies.Get().(*[payloadSize]byte)[:]
+			p := fullFrameBodies.Get().(*[payloadSize]byte)
+			f.body = p[:]
+			f.pooled = p
 		} else {
 			f.body = make([]byte, n)
 		}
@@ -78,8 +114,8 @@ func readFrame(r io.Reader, h *[headerSize]byte) (frame, error) {
 
 // Only the reader or the receive window owns a frame body at any time.
 func (f *frame) release() {
-	if len(f.body) == payloadSize {
-		fullFrameBodies.Put((*[payloadSize]byte)(f.body))
+	if f.pooled != nil {
+		fullFrameBodies.Put(f.pooled)
 	}
 	*f = frame{}
 }

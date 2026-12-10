@@ -510,3 +510,77 @@ func TestIndependentTCPTransports(t *testing.T) {
 		t.Fatal("one TCP connection carried no payload")
 	}
 }
+
+func TestFourLanesTransferFullWindow(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, MaxLanes)
+	go func() {
+		for range MaxLanes {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	var left, right *Conn
+	for i := range MaxLanes {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := <-accepted
+		if i == 0 {
+			left, err = New(Key{11}, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { left.Close() })
+			right, err = New(Key{11}, peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { right.Close() })
+		} else {
+			if err := left.Join(Key{11}, c); err != nil {
+				t.Fatal(err)
+			}
+			if err := right.Join(Key{11}, peer); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	if err := left.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	payload := patterned(72 << 20)
+	done := send(left, payload)
+	got, err := io.ReadAll(right)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("read %d, %v", len(got), err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	stats := left.LaneStats()
+	if len(stats) != MaxLanes {
+		t.Fatalf("expected %d lanes, got %d", MaxLanes, len(stats))
+	}
+	active := 0
+	for _, s := range stats {
+		if s.SentBytes > 0 {
+			active++
+		}
+	}
+	if active < 2 {
+		t.Fatalf("expected multi-lane delivery, stats=%+v", stats)
+	}
+}

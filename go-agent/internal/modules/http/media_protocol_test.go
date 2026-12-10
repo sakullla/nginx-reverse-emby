@@ -677,7 +677,7 @@ func verifyExtendedPrefix(t *testing.T, interrupt bool) {
 }
 
 func TestIntegrationMediaLargeWindowAndMaxRead(t *testing.T) {
-	const size = 18 << 20
+	const size = mediaWindow + (2 << 20)
 	content := make([]byte, size)
 	for i := range content {
 		content[i] = byte((i/257 + i) % 251)
@@ -753,7 +753,7 @@ func TestMediaWindowBudgetScalesUnderConcurrency(t *testing.T) {
 	}()
 	for i := 0; i < fullSlots; i++ {
 		s, code := route.reserve(testMediaID(), fmt.Sprintf("k-%d", i), binding, func() {}, now, now)
-		if code != 0 || !s.publish(32<<20) {
+		if code != 0 || !s.publish(mediaWindow*2) {
 			t.Fatalf("session %d reserve/publish failed: %d", i, code)
 		}
 		sessions = append(sessions, s)
@@ -762,7 +762,7 @@ func TestMediaWindowBudgetScalesUnderConcurrency(t *testing.T) {
 		}
 	}
 	overflow, code := route.reserve(testMediaID(), "k-overflow", binding, func() {}, now, now)
-	if code != 0 || !overflow.publish(32<<20) {
+	if code != 0 || !overflow.publish(mediaWindow*2) {
 		t.Fatalf("overflow reserve/publish failed: %d", code)
 	}
 	sessions = append(sessions, overflow)
