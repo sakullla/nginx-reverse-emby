@@ -11,9 +11,12 @@ import (
 )
 
 const (
-	mediaWindow                 = 4 << 20
-	mediaMaxRead                = 2 << 20
+	mediaWindow                 = 16 << 20
+	mediaMinWindow              = 4 << 20
+	mediaMaxWindowBytes         = 128 << 20
+	mediaMaxRead                = 4 << 20
 	mediaPrefix                 = 32 << 10
+	mediaTransferSize           = 256 << 10
 	mediaMaxSessions            = 32
 	mediaMaxLanes               = 4
 	mediaMaxIDs                 = 4096
@@ -25,8 +28,9 @@ const (
 // Registry identity and byte budgets are process-wide, including retiring generations.
 var mediaRegistry = struct {
 	sync.Mutex
-	live   map[string]*mediaSession
-	recent map[string]mediaTombstone
+	live        map[string]*mediaSession
+	recent      map[string]mediaTombstone
+	windowBytes int64
 }{live: make(map[string]*mediaSession), recent: make(map[string]mediaTombstone)}
 
 type mediaTombstone struct {
@@ -60,6 +64,8 @@ type mediaSession struct {
 	timer                 *time.Timer
 	expires               time.Time
 	window                []byte
+	windowCap             int
+	windowAlloc           int64
 	length, ack, produced int64
 	lanes                 int
 	closed, sourceDone    bool
@@ -126,6 +132,12 @@ func (s *mediaSession) closeLocked() {
 	s.closed = true
 	s.cancel()
 	s.window = nil
+	if s.windowAlloc > 0 {
+		mediaRegistry.Lock()
+		mediaRegistry.windowBytes -= s.windowAlloc
+		mediaRegistry.Unlock()
+		s.windowAlloc = 0
+	}
 	s.timer.Stop()
 	s.changed.Broadcast()
 	if s.sourceDone {
@@ -198,9 +210,30 @@ func (s *mediaSession) publish(length int64) bool {
 	if s.closed {
 		return false
 	}
+	windowCap := int64(mediaWindow)
+	mediaRegistry.Lock()
+	remaining := int64(mediaMaxWindowBytes) - mediaRegistry.windowBytes
+	if remaining < windowCap {
+		windowCap = max(remaining, int64(mediaMinWindow))
+	}
+	alloc := min(length, windowCap)
+	mediaRegistry.windowBytes += alloc
+	mediaRegistry.Unlock()
+
 	s.length = length
-	s.window = make([]byte, min(length, mediaWindow))
+	s.windowCap = int(windowCap)
+	s.windowAlloc = alloc
+	s.window = make([]byte, alloc)
 	return true
+}
+
+func (s *mediaSession) windowLimit() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.windowCap > 0 {
+		return s.windowCap
+	}
+	return mediaWindow
 }
 
 func (s *mediaSession) Write(data []byte) (int, error) {
@@ -258,28 +291,33 @@ func (s *mediaSession) endLane() {
 
 // readAt waits only for the next available bytes. A slow producer must not
 // delay the first data on a lane until a full request-sized block is buffered.
-func (s *mediaSession) readAt(ctx context.Context, p []byte, offset int64) (int, error) {
+func (s *mediaSession) readAt(ctx context.Context, p []byte, offset int64) (int, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for !s.closed && offset >= s.produced && !s.sourceDone && ctx.Err() == nil {
 		s.changed.Wait()
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if s.closed || offset < s.ack {
-		return 0, io.ErrClosedPipe
+		return 0, false, io.ErrClosedPipe
 	}
 	if offset >= s.produced {
 		if s.sourceErr != nil {
-			return 0, s.sourceErr
+			return 0, false, s.sourceErr
 		}
-		return 0, io.EOF
+		return 0, false, io.EOF
 	}
+	avail := min(int64(len(p)), s.produced-offset)
 	pos := offset % int64(len(s.window))
-	n := copy(p[:min(int64(len(p)), s.produced-offset)], s.window[pos:])
+	n := copy(p[:avail], s.window[pos:])
+	if int64(n) < avail {
+		n += copy(p[n:avail], s.window)
+	}
+	more := offset+int64(n) < s.produced
 	s.expires = time.Now().Add(s.route.idle)
-	return n, nil
+	return n, more, nil
 }
 
 func (s *mediaSession) wake() {

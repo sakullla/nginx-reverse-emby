@@ -675,3 +675,109 @@ func verifyExtendedPrefix(t *testing.T, interrupt bool) {
 		t.Fatalf("join status=%d origin reads=%d", lane.status, calls.Load())
 	}
 }
+
+func TestIntegrationMediaLargeWindowAndMaxRead(t *testing.T) {
+	const size = 18 << 20
+	content := make([]byte, size)
+	for i := range content {
+		content[i] = byte((i/257 + i) % 251)
+	}
+	var calls atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+		_, _ = w.Write(content)
+	}))
+	defer origin.Close()
+	front := httptest.NewTLSServer(testMediaServer(origin.URL, true))
+	defer front.Close()
+	url, id := front.URL+"/movie", testMediaID()
+	clients := make([]*http.Client, 4)
+	clients[0] = front.Client()
+	for i := 1; i < len(clients); i++ {
+		clients[i] = &http.Client{Transport: front.Client().Transport.(*http.Transport).Clone(), Timeout: 10 * time.Second}
+		defer clients[i].CloseIdleConnections()
+	}
+	open := mediaRequest(clients[0], url, "open/1", id, "", "user", nil)
+	if open.err != nil || open.status != 200 || open.headers.Get(mediaHeader) != "session/1" {
+		t.Fatalf("open status=%d err=%v", open.status, open.err)
+	}
+	key := open.headers.Get(mediaHeader + "-Key")
+	defer mediaRequest(clients[0], url, "close/1", id, key, "user", nil)
+	if got := open.headers.Get(mediaHeader + "-Window"); got != strconv.Itoa(mediaWindow) {
+		t.Fatalf("window=%q want %d", got, mediaWindow)
+	}
+	if got := open.headers.Get(mediaHeader + "-Max-Read"); got != strconv.Itoa(mediaMaxRead) {
+		t.Fatalf("max-read=%q want %d", got, mediaMaxRead)
+	}
+	// Issue four concurrent 4 MiB lanes spanning the 16 MiB window from ack=len(open.body).
+	ack := len(open.body)
+	results := make([]mediaReply, 4)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(lane int) {
+			defer wg.Done()
+			off := ack + lane*mediaMaxRead
+			results[lane] = mediaRequest(clients[lane], url, "read/1", id, key, "user", mediaInterval(off, mediaMaxRead, ack))
+		}(i)
+	}
+	wg.Wait()
+	for i, got := range results {
+		off := ack + i*mediaMaxRead
+		if got.err != nil || got.status != 200 || !bytes.Equal(got.body, content[off:off+mediaMaxRead]) {
+			t.Fatalf("lane %d status=%d bytes=%d err=%v", i, got.status, len(got.body), got.err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("origin calls=%d want 1", calls.Load())
+	}
+}
+
+func TestMediaWindowBudgetScalesUnderConcurrency(t *testing.T) {
+	route := &mediaRoute{idle: mediaIdleTimeout}
+	var binding [32]byte
+	now := time.Now()
+	mediaRegistry.Lock()
+	initialBytes := mediaRegistry.windowBytes
+	mediaRegistry.Unlock()
+
+	const fullSlots = mediaMaxWindowBytes / mediaWindow
+	sessions := make([]*mediaSession, 0, fullSlots+1)
+	defer func() {
+		for _, s := range sessions {
+			s.stop()
+			s.finish(nil)
+		}
+	}()
+	for i := 0; i < fullSlots; i++ {
+		s, code := route.reserve(testMediaID(), fmt.Sprintf("k-%d", i), binding, func() {}, now, now)
+		if code != 0 || !s.publish(32<<20) {
+			t.Fatalf("session %d reserve/publish failed: %d", i, code)
+		}
+		sessions = append(sessions, s)
+		if s.windowLimit() != mediaWindow || len(s.window) != mediaWindow {
+			t.Fatalf("session %d windowLimit=%d len=%d want %d", i, s.windowLimit(), len(s.window), mediaWindow)
+		}
+	}
+	overflow, code := route.reserve(testMediaID(), "k-overflow", binding, func() {}, now, now)
+	if code != 0 || !overflow.publish(32<<20) {
+		t.Fatalf("overflow reserve/publish failed: %d", code)
+	}
+	sessions = append(sessions, overflow)
+	if overflow.windowLimit() != mediaMinWindow || len(overflow.window) != mediaMinWindow {
+		t.Fatalf("overflow windowLimit=%d len=%d want %d", overflow.windowLimit(), len(overflow.window), mediaMinWindow)
+	}
+	for _, s := range sessions {
+		s.stop()
+		s.finish(nil)
+	}
+	sessions = nil
+	mediaRegistry.Lock()
+	finalBytes := mediaRegistry.windowBytes
+	mediaRegistry.Unlock()
+	if finalBytes != initialBytes {
+		t.Fatalf("windowBytes leaked: got %d want %d", finalBytes, initialBytes)
+	}
+}

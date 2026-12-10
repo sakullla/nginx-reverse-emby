@@ -18,7 +18,10 @@ import (
 
 const mediaHeader = "X-Nre-Media"
 
-var mediaCopyBuffers = sync.Pool{New: func() any { return new([mediaPrefix]byte) }}
+var (
+	mediaCopyBuffers     = sync.Pool{New: func() any { return new([mediaPrefix]byte) }}
+	mediaTransferBuffers = sync.Pool{New: func() any { return new([mediaTransferSize]byte) }}
+)
 
 func isMediaHeader(name string) bool {
 	return len(name) >= len(mediaHeader) &&
@@ -167,10 +170,10 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 	stopWake := context.AfterFunc(req.Context(), s.wake)
 	defer stopWake()
 	// Wait for the first source bytes before committing a successful response.
-	scratch := mediaCopyBuffers.Get().(*[mediaPrefix]byte)
-	defer mediaCopyBuffers.Put(scratch)
-	buf := scratch[:min(length, mediaPrefix)]
-	n, err := s.readAt(req.Context(), buf, offset)
+	scratch := mediaTransferBuffers.Get().(*[mediaTransferSize]byte)
+	defer mediaTransferBuffers.Put(scratch)
+	buf := scratch[:min(length, mediaTransferSize)]
+	n, more, err := s.readAt(req.Context(), buf, offset)
 	if err != nil {
 		http.Error(w, "media source unavailable", 502)
 		return nil
@@ -180,20 +183,26 @@ func (e *routeEntry) serveMedia(w http.ResponseWriter, req *http.Request, header
 	w.Header().Set(mediaHeader, "data/1")
 	w.Header().Set(mediaHeader+"-Offset", strconv.FormatInt(offset, 10))
 	w.WriteHeader(http.StatusOK)
-	return e.writeMediaInterval(w, req.Context(), s, buf, n, offset, length)
+	return e.writeMediaInterval(w, req.Context(), s, buf, n, more, offset, length)
 }
 
 // Writes available bytes immediately, retaining only a per-request copy buffer.
-func (e *routeEntry) writeMediaInterval(w http.ResponseWriter, ctx context.Context, s *mediaSession, buf []byte, n int, offset, length int64) error {
+func (e *routeEntry) writeMediaInterval(w http.ResponseWriter, ctx context.Context, s *mediaSession, buf []byte, n int, more bool, offset, length int64) error {
 	stopWake := context.AfterFunc(ctx, s.wake)
 	defer stopWake()
 	controller := http.NewResponseController(w)
 	defer controller.SetWriteDeadline(time.Time{})
 	recorder := traffic.NewHTTPRuleRecorder(e.rule.ID)
 	defer recorder.Close()
+	deadlineRefresh := s.route.idle / 4
+	var lastDeadline time.Time
 	var err error
 	for {
-		_ = controller.SetWriteDeadline(time.Now().Add(s.route.idle))
+		now := time.Now()
+		if lastDeadline.IsZero() || now.Sub(lastDeadline) >= deadlineRefresh {
+			_ = controller.SetWriteDeadline(now.Add(s.route.idle))
+			lastDeadline = now
+		}
 		written, writeErr := w.Write(buf[:n])
 		recorder.Add(0, int64(written))
 		if writeErr != nil || written != n {
@@ -204,10 +213,12 @@ func (e *routeEntry) writeMediaInterval(w http.ResponseWriter, ctx context.Conte
 		if length == 0 {
 			return nil
 		}
-		if flushErr := flushBufferedResponse(w); flushErr != nil {
-			return nil
+		if !more {
+			if flushErr := flushBufferedResponse(w); flushErr != nil {
+				return nil
+			}
 		}
-		n, err = s.readAt(ctx, buf[:min(int64(len(buf)), length)], offset)
+		n, more, err = s.readAt(ctx, buf[:min(int64(len(buf)), length)], offset)
 		if err != nil {
 			return newStartedResponseError(err)
 		}
@@ -258,7 +269,9 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 		if state, ok := e.shouldResumeResponse(req, resp); ok && state.validator.ifRange != "" {
 			written, err = e.copyResumableBody(sink, req, resp, state, &internal, true)
 		} else {
-			written, err = io.Copy(sink, resp.Body)
+			copyBuf := mediaTransferBuffers.Get().(*[mediaTransferSize]byte)
+			written, err = io.CopyBuffer(sink, resp.Body, copyBuf[:])
+			mediaTransferBuffers.Put(copyBuf)
 			_ = resp.Body.Close()
 		}
 		if err == nil && written == resp.ContentLength {
@@ -273,7 +286,7 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 	scratch := mediaCopyBuffers.Get().(*[mediaPrefix]byte)
 	defer mediaCopyBuffers.Put(scratch)
 	prefix := scratch[:firstRead]
-	n, err := s.readAt(req.Context(), prefix, 0)
+	n, more, err := s.readAt(req.Context(), prefix, 0)
 	if err != nil {
 		s.stop()
 		return err
@@ -284,14 +297,15 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 		s.stop()
 		return context.Canceled
 	}
+	windowLimit := s.windowLimit()
 	copyProxyResponseHeaders(w.Header(), resp.Header, resp.StatusCode)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set(mediaHeader, "session/1")
 	w.Header().Set(mediaHeader+"-Session", s.id)
 	w.Header().Set(mediaHeader+"-Key", s.key)
 	w.Header().Set(mediaHeader+"-Length", strconv.FormatInt(resp.ContentLength, 10))
-	w.Header().Set(mediaHeader+"-Window", strconv.Itoa(mediaWindow))
-	w.Header().Set(mediaHeader+"-Max-Read", strconv.Itoa(mediaMaxRead))
+	w.Header().Set(mediaHeader+"-Window", strconv.Itoa(windowLimit))
+	w.Header().Set(mediaHeader+"-Max-Read", strconv.Itoa(min(mediaMaxRead, windowLimit)))
 	length := int64(n)
 	if open.prefixMax > 0 {
 		length = min(open.prefixMax, resp.ContentLength)
@@ -304,7 +318,7 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	w.WriteHeader(resp.StatusCode)
-	return e.writeMediaInterval(w, open.clientCtx, s, prefix, n, 0, length)
+	return e.writeMediaInterval(w, open.clientCtx, s, prefix, n, more, 0, length)
 }
 
 // A reused HTTP/1 connection permits an automatic GET replay when the first
