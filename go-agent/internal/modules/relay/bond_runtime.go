@@ -271,7 +271,7 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 		}
 	case bondPrepare:
 		if !reserveBond() {
-			_ = withFrameDeadline(raw, func() error { return writeAll(raw, []byte{bondBusy}) })
+			rejectBondPrepare(raw, bondBusy)
 			return
 		}
 		defer releaseBond()
@@ -678,6 +678,25 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 	}
 	result.SelectedAddress = response.SelectedAddress
 	return c, result, nil
+}
+
+// Deliver a prepare rejection before retiring the transport. Closing a QUIC
+// connection or a TCP socket with unread pipelined open bytes immediately
+// resets the link and hides the rejection code from the initiator.
+func rejectBondPrepare(raw net.Conn, code byte) {
+	if raw == nil {
+		return
+	}
+	_ = withFrameDeadline(raw, func() error {
+		if err := writeAll(raw, []byte{code}); err != nil {
+			return err
+		}
+		if cw, ok := raw.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(raw, maxRequestSize+1024))
+		return nil
+	})
 }
 
 func readBondAccepted(conn net.Conn) error {

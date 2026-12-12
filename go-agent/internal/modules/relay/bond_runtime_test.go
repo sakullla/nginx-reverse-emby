@@ -735,36 +735,43 @@ func TestBondBusyListenerFallsBackBeforeSubmitting(t *testing.T) {
 	if testing.Short() {
 		t.Skip("authenticated physical transports")
 	}
-	p := testBondPKI(t)
-	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
-	s, err := Start(t.Context(), []Listener{l}, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	target, count, _ := bondCountedTarget(t)
-	// Leave one slot for the initiator so only the listener is refused.
-	held := 0
-	for len(bondCapacity) < cap(bondCapacity)-1 {
-		bondCapacity <- struct{}{}
-		held++
-	}
-	defer func() {
-		for range held {
-			<-bondCapacity
-		}
-	}()
-	c, err := Dial(t.Context(), "tcp", target, []Hop{h}, p)
-	if err != nil {
-		t.Fatalf("busy listener: %v", err)
-	}
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
-	if _, ok := c.(*bond.Conn); ok {
-		t.Fatal("refused prepare still produced a bonded stream")
-	}
-	assertRoundTrip(t, c, []byte("ordinary after busy"))
-	if n := count.Load(); n != 1 {
-		t.Fatalf("target accepts %d", n)
+	for _, mode := range []string{ListenerTransportModeTLSTCP, ListenerTransportModeQUIC} {
+		t.Run(mode, func(t *testing.T) {
+			p := testBondPKI(t)
+			l, h := bondTestListener(t, 71, mode, true)
+			s, err := Start(t.Context(), []Listener{l}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			target, count, _ := bondCountedTarget(t)
+			// Leave one slot for the initiator so only the listener is refused.
+			held := 0
+			for len(bondCapacity) < cap(bondCapacity)-1 {
+				bondCapacity <- struct{}{}
+				held++
+			}
+			defer func() {
+				for range held {
+					<-bondCapacity
+				}
+			}()
+			for i := range 5 {
+				c, err := Dial(t.Context(), "tcp", target, []Hop{h}, p)
+				if err != nil {
+					t.Fatalf("busy listener iter %d: %v", i, err)
+				}
+				_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+				if _, ok := c.(*bond.Conn); ok {
+					c.Close()
+					t.Fatalf("iter %d: refused prepare still produced a bonded stream", i)
+				}
+				assertRoundTrip(t, c, []byte("ordinary after busy"))
+				c.Close()
+			}
+			if n := count.Load(); n != 5 {
+				t.Fatalf("target accepts %d, want 5", n)
+			}
+		})
 	}
 }

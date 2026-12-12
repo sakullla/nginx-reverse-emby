@@ -708,3 +708,149 @@ func TestBurstStartsWithSmallFrames(t *testing.T) {
 		t.Fatalf("burst did not ramp frame sizes: %v", offsets[:min(len(offsets), 4)])
 	}
 }
+
+type sinkWriteConn struct {
+	net.Conn
+	dropWrite bool
+	closed    chan struct{}
+	once      sync.Once
+}
+
+func newSinkWritePipe(bothWays bool) (*sinkWriteConn, *sinkWriteConn) {
+	a, b := net.Pipe()
+	return &sinkWriteConn{Conn: a, dropWrite: true, closed: make(chan struct{})},
+		&sinkWriteConn{Conn: b, dropWrite: bothWays, closed: make(chan struct{})}
+}
+
+func (c *sinkWriteConn) Write(p []byte) (int, error) {
+	if !c.dropWrite {
+		return c.Conn.Write(p)
+	}
+	select {
+	case <-c.closed:
+		return 0, net.ErrClosed
+	default:
+		// Model a blackholed socket whose kernel send buffer still accepts writes.
+		return len(p), nil
+	}
+}
+
+func (c *sinkWriteConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestStalledLaneProbeReplaysOnHealthyLane(t *testing.T) {
+	a0, b0 := newSinkWritePipe(false)
+	a1, b1 := net.Pipe()
+	key := Key{12}
+	left, err := New(key, a0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer left.Close()
+	right, err := New(key, b0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer right.Close()
+	if err := left.Join(key, a1); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Join(key, b1); err != nil {
+		t.Fatal(err)
+	}
+	left.SetRTTHint(50 * time.Millisecond)
+
+	msg1 := []byte("first-frame-marks-lane-stalled")
+	if _, err := left.Write(msg1); err != nil {
+		t.Fatal(err)
+	}
+	got1 := make([]byte, len(msg1))
+	_ = right.SetReadDeadline(time.Now().Add(4 * time.Second))
+	if _, err := io.ReadFull(right, got1); err != nil || !bytes.Equal(got1, msg1) {
+		t.Fatalf("first frame: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		left.mu.Lock()
+		ready := left.ackSeq == left.nextSeq && !left.lanes[0].stalledAt.IsZero() && left.lanes[0].pending == 0
+		left.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Expire the probe cooldown and let the stalled lane claim a second frame
+	// while the healthy lane is momentarily busy, then release the healthy lane.
+	left.mu.Lock()
+	if left.lanes[0].stalledAt.IsZero() {
+		left.mu.Unlock()
+		t.Fatal("expected blackholed lane to be marked stalled")
+	}
+	left.lanes[0].probeAfter = time.Time{}
+	left.lanes[1].busy = true
+	left.mu.Unlock()
+
+	msg2 := []byte("second-probe-frame-must-still-replay")
+	if _, err := left.Write(msg2); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		left.mu.Lock()
+		claimed := left.lanes[0].pending == 1
+		left.mu.Unlock()
+		if claimed {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	left.mu.Lock()
+	left.lanes[1].busy = false
+	left.changed.Broadcast()
+	left.mu.Unlock()
+
+	got2 := make([]byte, len(msg2))
+	_ = right.SetReadDeadline(time.Now().Add(4 * time.Second))
+	if _, err := io.ReadFull(right, got2); err != nil || !bytes.Equal(got2, msg2) {
+		t.Fatalf("stalled probe frame never replayed on healthy lane: %v", err)
+	}
+}
+
+func TestDuplicateFrameResendsLostAckOnHealthyLane(t *testing.T) {
+	a0, b0 := newSinkWritePipe(true)
+	a1, b1 := net.Pipe()
+	key := Key{13}
+	left, err := New(key, a0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer left.Close()
+	right, err := New(key, b0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer right.Close()
+	if err := left.Join(key, a1); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Join(key, b1); err != nil {
+		t.Fatal(err)
+	}
+	left.SetRTTHint(50 * time.Millisecond)
+	right.SetRTTHint(50 * time.Millisecond)
+
+	payload := []byte("ack-must-recover-across-healthy-lane")
+	_ = left.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = right.SetReadDeadline(time.Now().Add(5 * time.Second))
+	done := send(left, payload)
+	got, err := io.ReadAll(right)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("read payload=%q err=%v", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("CloseWrite hung after lost ACK on blackholed lane: %v", err)
+	}
+}

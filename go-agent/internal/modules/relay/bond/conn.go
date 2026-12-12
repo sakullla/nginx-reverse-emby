@@ -74,6 +74,8 @@ type Conn struct {
 	recvSeq, recvOffset, readSeq      uint64
 	ackScheduledSeq, ackScheduledRead uint64
 	ackSent                           uint64
+	ackSchedule                       uint64
+	ackNeeded                         bool
 	readAt                            int
 	recvFIN                           bool
 
@@ -90,13 +92,16 @@ type outgoing struct {
 
 type lane struct {
 	net.Conn
-	bit       uint8
-	busy      bool
-	lastPick  uint64
-	pending   int
-	counts    LaneStats
-	ackWire   [headerSize]byte
-	stalledAt time.Time // zero while the transport makes progress
+	bit        uint8
+	busy       bool
+	lastPick   uint64
+	lastAck    uint64
+	pending    int
+	counts     LaneStats
+	ackWire    [headerSize]byte
+	stalledAt  time.Time // zero while the transport makes progress
+	stalls     int
+	probeAfter time.Time
 }
 
 var _ net.Conn = (*Conn)(nil)
@@ -225,8 +230,12 @@ func (c *Conn) liveLocked(l *lane) bool {
 }
 
 func (c *Conn) receiveLocked(f *frame) error {
-	// A delayed duplicate of an already consumed frame needs no storage.
+	// A delayed duplicate of an already consumed frame needs no storage,
+	// but the peer may have missed our ACK on a stalled lane: re-send it.
 	if f.seq < c.readSeq {
+		if c.recvSeq > 0 || c.readSeq > 0 {
+			c.ackNeeded = true
+		}
 		return nil
 	}
 	if f.seq-c.readSeq >= window || f.seq == ^uint64(0) {
@@ -236,6 +245,9 @@ func (c *Conn) receiveLocked(f *frame) error {
 	if s.kind != 0 {
 		if f.kind != s.kind || f.offset != s.offset || !bytes.Equal(f.body, s.body) {
 			return errProtocol
+		}
+		if c.recvSeq > 0 || c.readSeq > 0 {
+			c.ackNeeded = true
 		}
 		return nil
 	}
@@ -294,6 +306,8 @@ func (c *Conn) ackLocked(f frame) error {
 			// Only an unambiguous delivery proves this transport recovered.
 			if s.copies == l.bit && !s.replayed {
 				l.stalledAt = time.Time{}
+				l.stalls = 0
+				l.probeAfter = time.Time{}
 			}
 		}
 		if !s.replayed {
@@ -429,14 +443,19 @@ func (c *Conn) markStallsLocked(now time.Time) {
 	if deadline.IsZero() || now.Before(deadline) {
 		return
 	}
-	head := c.tx[c.ackSeq%window].copies
+	headFrame := &c.tx[c.ackSeq%window]
+	head := headFrame.copies
 	healthy := 0
+	timeout := c.stallTimeoutLocked()
 	for _, l := range c.lanes {
 		if l == nil {
 			continue
 		}
-		if head&l.bit != 0 && l.stalledAt.IsZero() {
+		if head&l.bit != 0 && (l.stalledAt.IsZero() || headFrame.sent.After(l.stalledAt)) {
 			l.stalledAt = now
+			l.stalls++
+			backoff := timeout << min(l.stalls-1, 3)
+			l.probeAfter = now.Add(min(backoff, maxStallTimeout))
 		}
 		if l.stalledAt.IsZero() {
 			healthy++
@@ -448,9 +467,12 @@ func (c *Conn) markStallsLocked(now time.Time) {
 		for _, l := range c.lanes {
 			if l != nil {
 				l.stalledAt = time.Time{}
+				l.stalls = 0
+				l.probeAfter = time.Time{}
 			}
 		}
 		c.progressAt = now
+		c.armRetryLocked()
 	}
 }
 
@@ -468,11 +490,34 @@ func (c *Conn) replayableLocked(s *outgoing) bool {
 	return true
 }
 
+func (c *Conn) retryDeadlineLocked() time.Time {
+	if deadline := c.stallDeadlineLocked(); !deadline.IsZero() {
+		return deadline
+	}
+	// If the oldest unsent frame is waiting only because idle stalled lanes
+	// are in probe cooldown, wake when the earliest cooldown expires.
+	if c.ackSeq == c.nextSeq {
+		return time.Time{}
+	}
+	if s := &c.tx[c.ackSeq%window]; s.copies != 0 {
+		return time.Time{}
+	}
+	var earliest time.Time
+	for _, l := range c.lanes {
+		if l != nil && !l.busy && !l.probeAfter.IsZero() {
+			if earliest.IsZero() || l.probeAfter.Before(earliest) {
+				earliest = l.probeAfter
+			}
+		}
+	}
+	return earliest
+}
+
 func (c *Conn) armRetryLocked() {
 	if c.retry != nil {
 		c.retry.Stop()
 	}
-	deadline := c.stallDeadlineLocked()
+	deadline := c.retryDeadlineLocked()
 	if deadline.IsZero() {
 		return
 	}
@@ -494,7 +539,19 @@ func (c *Conn) wake() {
 	c.mu.Unlock()
 }
 
+func (c *Conn) hasHealthyLaneLocked(exclude *lane) bool {
+	for _, peer := range c.lanes {
+		if peer != nil && peer != exclude && peer.stalledAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Conn) shouldAckLocked() bool {
+	if c.ackNeeded && (c.recvSeq > 0 || c.readSeq > 0) {
+		return true
+	}
 	if c.ackScheduledSeq == c.recvSeq && c.ackScheduledRead == c.readSeq {
 		return false
 	}
@@ -506,18 +563,39 @@ func (c *Conn) shouldAckLocked() bool {
 	return recvDelta >= ackCoalesceFrames || readDelta >= ackCoalesceFrames
 }
 
+func (c *Conn) shouldSendAckOnLocked(l *lane) bool {
+	if !c.shouldAckLocked() {
+		return false
+	}
+	stalled := !l.stalledAt.IsZero()
+	if stalled && c.hasHealthyLaneLocked(l) {
+		return false
+	}
+	for _, peer := range c.lanes {
+		if peer != nil && peer != l && !peer.busy && peer.stalledAt.IsZero() && (stalled || peer.lastAck < l.lastAck) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Conn) nextWireLocked(l *lane) ([]byte, *wireBuf, uint64, bool) {
-	if c.shouldAckLocked() {
+	now := time.Now()
+	if c.ackSeq < c.nextSeq {
+		c.markStallsLocked(now)
+	}
+	if c.shouldSendAckOnLocked(l) {
+		c.ackSchedule++
+		l.lastAck = c.ackSchedule
 		c.ackScheduledSeq = c.recvSeq
 		c.ackScheduledRead = c.readSeq
+		c.ackNeeded = false
 		encodeHeader(l.ackWire[:], ackFrame, c.recvSeq, c.readSeq, 0)
 		return l.ackWire[:], nil, c.recvSeq, false
 	}
 	if c.ackSeq == c.nextSeq {
 		return nil, nil, 0, false
 	}
-	now := time.Now()
-	c.markStallsLocked(now)
 	stalled := !l.stalledAt.IsZero()
 	for seq := c.ackSeq; seq < c.nextSeq; seq++ {
 		s := &c.tx[seq%window]
@@ -526,10 +604,16 @@ func (c *Conn) nextWireLocked(l *lane) ([]byte, *wireBuf, uint64, bool) {
 				continue
 			}
 		} else {
-			// A stalled transport only takes a single probe frame; its
-			// unambiguous acknowledgement clears the stall.
-			if stalled && l.pending > 0 {
-				return nil, nil, 0, false
+			// A stalled transport only takes a single probe frame after its
+			// cooldown; its unambiguous acknowledgement clears the stall.
+			if stalled {
+				if l.pending > 0 {
+					return nil, nil, 0, false
+				}
+				if c.hasHealthyLaneLocked(l) && now.Before(l.probeAfter) {
+					c.armRetryLocked()
+					return nil, nil, 0, false
+				}
 			}
 			// Give each idle transport its turn. A slow write never prevents
 			// new frames from being claimed by a ready transport.
@@ -698,6 +782,9 @@ func (c *Conn) drop(l *lane) {
 		// A dropped lane may have carried the only pending ACK update.
 		c.ackScheduledSeq = c.ackSent
 		c.ackScheduledRead = 0
+		if c.recvSeq > 0 || c.readSeq > 0 {
+			c.ackNeeded = true
+		}
 		if c.laneCount == 0 {
 			c.finishLocked(errLanesLost)
 		} else {
