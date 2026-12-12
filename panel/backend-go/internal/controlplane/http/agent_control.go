@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -83,8 +84,13 @@ func (d Dependencies) registerAgentControlRoutes(panel *http.ServeMux) *agentCon
 			}
 			listener.ServeHTTP(w, r)
 		})
+		// The panel listener usually sits behind the deployment's reverse
+		// proxy. Tunneled agent connections inherit the carrier request's
+		// peer address, so resolve the client IP the same way legacy panel
+		// routes do; otherwise every tunneled agent reports the proxy address.
+		panelCarrier := withForwardedPeer(carrier, d.Config.TrustForwardedHeaders)
 		for _, prefix := range []string{"/api", "/panel-api"} {
-			panel.Handle("POST "+prefix+controltunnel.Path, carrier)
+			panel.Handle("POST "+prefix+controltunnel.Path, panelCarrier)
 		}
 		d.BindAgentControlTunnel(listener, tunnel.handler(routes, nil))
 	}
@@ -94,6 +100,26 @@ func (d Dependencies) registerAgentControlRoutes(panel *http.ServeMux) *agentCon
 		return control
 	}
 	return tunnel
+}
+
+// withForwardedPeer rewrites RemoteAddr to the trusted forwarded client
+// address. The dedicated agent-control TLS listener keeps its socket peer.
+func withForwardedPeer(next http.Handler, trustForwardedHeaders bool) http.Handler {
+	if !trustForwardedHeaders {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := remoteIPFromRequest(r, true)
+		if parsed := net.ParseIP(ip); parsed != nil {
+			port := "0"
+			if _, socketPort, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+				port = socketPort
+			}
+			r = r.Clone(r.Context())
+			r.RemoteAddr = net.JoinHostPort(parsed.String(), port)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (d Dependencies) newAgentControlRoutes(tls *service.AgentControlTLS, tunneled bool) *agentControlRoutes {
