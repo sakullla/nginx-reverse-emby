@@ -19,13 +19,31 @@ import (
 )
 
 const (
-	relayBondALPN        = "nre-relay-bond/1"
+	relayBondALPN = "nre-relay-bond/1"
+	// Version 2 lets the initiator choose the session key, so prepare,
+	// join and the business open are pipelined behind the TLS handshakes
+	// instead of costing two extra round trips.
+	relayBondALPNv2      = "nre-relay-bond/2"
 	relayStrictALPN      = "nre-relay-single-open/1"
 	bondPrepare     byte = 1
 	bondJoin        byte = 2
 	bondAccepted    byte = 1
 	bondBusy        byte = 2
+	bondRefused     byte = 3
 )
+
+// serverBondALPNs lists the bond protocols a listener accepts, newest first.
+var serverBondALPNs = []string{relayBondALPNv2, relayBondALPN}
+
+func bondProtocolVersion(alpn string) int {
+	switch alpn {
+	case relayBondALPNv2:
+		return 2
+	case relayBondALPN:
+		return 1
+	}
+	return 0
+}
 
 var (
 	errBondUnsupported    = errors.New("peer negotiated ordinary relay transport")
@@ -112,6 +130,7 @@ type bondSession struct {
 type bondRegistry struct {
 	mu      sync.Mutex
 	entries map[bond.Key]bondSession
+	changed chan struct{}
 }
 
 func (r *bondRegistry) register(key bond.Key, entry bondSession) bool {
@@ -124,7 +143,38 @@ func (r *bondRegistry) register(key bond.Key, entry bondSession) bool {
 		r.entries = make(map[bond.Key]bondSession)
 	}
 	r.entries[key] = entry
+	if r.changed != nil {
+		close(r.changed)
+		r.changed = nil
+	}
 	return true
+}
+
+// A pipelined join can overtake its prepare lane. Wait for the session
+// only until the shared preparation deadline; no target is opened here.
+func (r *bondRegistry) await(ctx context.Context, key bond.Key, deadline time.Time) (bondSession, bool) {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	for {
+		r.mu.Lock()
+		entry, exists := r.entries[key]
+		if exists {
+			r.mu.Unlock()
+			return entry, true
+		}
+		if r.changed == nil {
+			r.changed = make(chan struct{})
+		}
+		changed := r.changed
+		r.mu.Unlock()
+		select {
+		case <-changed:
+		case <-timer.C:
+			return bondSession{}, false
+		case <-ctx.Done():
+			return bondSession{}, false
+		}
+	}
 }
 
 func (r *bondRegistry) remove(key bond.Key) {
@@ -171,13 +221,14 @@ func bondJoinProof(first, current [sha256.Size]byte, key bond.Key) []byte {
 	return h.Sum(nil)
 }
 
-func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.ConnectionState, startBy time.Time) {
+func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.ConnectionState, startBy time.Time, rttHint time.Duration) {
 	tracked, ok := s.sessions.startChild(relayListenerEntityID(listener), "bond-lane", raw.Close)
 	if !ok {
 		return
 	}
 	defer tracked.Finish()
-	if !listener.RelayAcceleration || s.currentTrafficBlockState().Blocked {
+	version := bondProtocolVersion(state.NegotiatedProtocol)
+	if version == 0 || !listener.RelayAcceleration || s.currentTrafficBlockState().Blocked {
 		return
 	}
 	var peer [sha256.Size]byte
@@ -218,15 +269,14 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 		if err != nil {
 			return
 		}
-		s.bondSessions.mu.Lock()
-		entry, exists := s.bondSessions.entries[key]
-		s.bondSessions.mu.Unlock()
+		entry, exists := s.bondSessions.await(s.ctx, key, startBy)
 		if !exists || entry.listenerID != listener.ID || entry.peer != peer || !hmac.Equal(proof[:], bondJoinProof(entry.binding, binding, key)) {
 			return
 		}
 		if err := entry.conn.Join(key, l); err != nil {
 			return
 		}
+		entry.conn.SetRTTHint(rttHint)
 		if err := withFrameDeadline(raw, func() error { return writeAll(raw, []byte{bondAccepted}) }); err != nil {
 			return
 		}
@@ -241,19 +291,28 @@ func (s *Server) handleBondLane(raw net.Conn, listener Listener, state tls.Conne
 			return
 		}
 		defer releaseBond()
-		if _, err := rand.Read(key[:]); err != nil {
-			return
+		reply := []byte{bondAccepted}
+		if version >= 2 {
+			if err := withFrameDeadline(raw, func() error { _, err := io.ReadFull(raw, key[:]); return err }); err != nil || key == (bond.Key{}) {
+				return
+			}
+		} else {
+			if _, err := rand.Read(key[:]); err != nil {
+				return
+			}
+			reply = append(reply, key[:]...)
 		}
 		c, err := bond.New(key, l)
 		if err != nil {
 			return
 		}
 		defer c.Close()
+		c.SetRTTHint(rttHint)
 		if !s.bondSessions.register(key, bondSession{conn: c, listenerID: listener.ID, peer: peer, binding: binding}) {
+			_ = withFrameDeadline(raw, func() error { return writeAll(raw, []byte{bondRefused}) })
 			return
 		}
 		defer s.bondSessions.remove(key)
-		reply := append([]byte{bondAccepted}, key[:]...)
 		if err := withFrameDeadline(raw, func() error { return writeAll(raw, reply) }); err != nil {
 			return
 		}
@@ -363,6 +422,7 @@ func (c *ownedBondQUICStream) Close() error {
 type bondTransport struct {
 	net.Conn
 	binding [sha256.Size]byte
+	rtt     time.Duration // handshake round-trip estimate, zero if unknown
 }
 
 func authenticatedBondTransport(conn net.Conn, state tls.ConnectionState) (*bondTransport, error) {
@@ -374,6 +434,42 @@ func authenticatedBondTransport(conn net.Conn, state tls.ConnectionState) (*bond
 	return &bondTransport{Conn: conn, binding: b}, nil
 }
 
+// bondAcceptGate consumes the listener's one-byte admission reply in front
+// of the first bond frame. Requests are pipelined behind it, and a refusal
+// proves the listener never read the business open on this lane.
+type bondAcceptGate struct {
+	net.Conn
+	once     sync.Once
+	err      error
+	rejected chan struct{}
+}
+
+func newBondAcceptGate(conn net.Conn) *bondAcceptGate {
+	return &bondAcceptGate{Conn: conn, rejected: make(chan struct{})}
+}
+
+func (g *bondAcceptGate) Read(p []byte) (int, error) {
+	g.once.Do(func() {
+		if err := readBondAccepted(g.Conn); err != nil {
+			g.err = err
+			close(g.rejected)
+		}
+	})
+	if g.err != nil {
+		return 0, g.err
+	}
+	return g.Conn.Read(p)
+}
+
+func (g *bondAcceptGate) rejection() error {
+	select {
+	case <-g.rejected:
+		return g.err
+	default:
+		return nil
+	}
+}
+
 // Each call creates a fresh physical transport. No stream pool participates.
 func dialBondLane(ctx context.Context, mode string, hop Hop, provider TLSMaterialProvider, opts DialOptions) (*bondTransport, error) {
 	cfg, err := clientTLSConfig(ctx, provider, hop.Listener, hop.Address, hop.ServerName)
@@ -382,12 +478,12 @@ func dialBondLane(ctx context.Context, mode string, hop Hop, provider TLSMateria
 	}
 	if mode == ListenerTransportModeQUIC {
 		cfg = relayQUICTLSConfig(cfg)
-		cfg.NextProtos = []string{relayBondALPN, relayStrictALPN, relayQUICALPN}
+		cfg.NextProtos = []string{relayBondALPNv2, relayStrictALPN, relayQUICALPN}
 		session, err := dialQUICRelayHop(ctx, hop.Address, cfg)
 		if err != nil {
 			return nil, err
 		}
-		if session.ConnectionState().TLS.NegotiatedProtocol != relayBondALPN {
+		if session.ConnectionState().TLS.NegotiatedProtocol != relayBondALPNv2 {
 			_ = session.CloseWithError(0, "ordinary relay transport")
 			return nil, errBondUnsupported
 		}
@@ -396,26 +492,37 @@ func dialBondLane(ctx context.Context, mode string, hop Hop, provider TLSMateria
 			_ = session.CloseWithError(0, "cannot open lane")
 			return nil, err
 		}
-		return authenticatedBondTransport(&ownedBondQUICStream{&quicStreamConn{conn: session, stream: stream}}, session.ConnectionState().TLS)
+		lane, err := authenticatedBondTransport(&ownedBondQUICStream{&quicStreamConn{conn: session, stream: stream}}, session.ConnectionState().TLS)
+		if lane != nil {
+			lane.rtt = session.ConnectionStats().MinRTT
+		}
+		return lane, err
 	}
+	started := time.Now()
 	raw, err := dialRelayRawTCP(ctx, hop, opts)
 	if err != nil {
 		return nil, err
 	}
-	cfg.NextProtos = []string{relayBondALPN, relayStrictALPN}
+	cfg.NextProtos = []string{relayBondALPNv2, relayStrictALPN}
 	tc := tls.Client(raw, cfg)
 	if err := handshakeTLS(ctx, tc); err != nil {
 		_ = raw.Close()
 		return nil, err
 	}
-	if tc.ConnectionState().NegotiatedProtocol != relayBondALPN {
+	if tc.ConnectionState().NegotiatedProtocol != relayBondALPNv2 {
 		_ = tc.Close()
 		return nil, errBondUnsupported
 	}
+	var conn net.Conn = tc
 	if listenerUsesEarlyWindowMask(hop.Listener) {
-		return authenticatedBondTransport(wrapConnWithEarlyWindowMask(tc, defaultEarlyWindowMaskConfig()), tc.ConnectionState())
+		conn = wrapConnWithEarlyWindowMask(tc, defaultEarlyWindowMaskConfig())
 	}
-	return authenticatedBondTransport(tc, tc.ConnectionState())
+	lane, err := authenticatedBondTransport(conn, tc.ConnectionState())
+	if lane != nil && opts.OutboundProxyURL == "" {
+		// TCP connect plus a TLS 1.3 handshake take two round trips.
+		lane.rtt = time.Since(started) / 2
+	}
+	return lane, err
 }
 
 // Open exactly two independent, authenticated physical lanes. No prepare,
@@ -493,24 +600,28 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 			_ = second.Close()
 		}
 	}()
-	stopFirst := context.AfterFunc(ctx, func() { _ = first.Close() })
-	defer stopFirst()
 	var key bond.Key
-	err = withFrameDeadline(first, func() error {
-		if err := writeAll(first, []byte{bondPrepare}); err != nil {
-			return err
-		}
-		if err := readBondAccepted(first); err != nil {
-			return err
-		}
-		_, err := io.ReadFull(first, key[:])
-		return err
-	})
-	if err != nil {
+	if _, err := rand.Read(key[:]); err != nil {
 		_ = first.Close()
 		return nil, result, err
 	}
-	c, err := bond.New(key, first)
+	// Prepare and join are written without waiting for their replies. The
+	// listener reads the business open only after admitting the prepare
+	// lane, so any refusal read by the gate proves it was never submitted.
+	prepare := append([]byte{bondPrepare}, key[:]...)
+	join := append([]byte{bondJoin}, key[:]...)
+	join = append(join, bondJoinProof(first.binding, second.binding, key)...)
+	for _, w := range []struct {
+		conn    net.Conn
+		request []byte
+	}{{first, prepare}, {second, join}} {
+		if err := withWriteDeadline(w.conn, getRelayFrameTimeout(), func() error { return writeAll(w.conn, w.request) }); err != nil {
+			_ = first.Close()
+			return nil, result, err
+		}
+	}
+	firstGate, secondGate := newBondAcceptGate(first), newBondAcceptGate(second)
+	c, err := bond.New(key, firstGate)
 	if err != nil {
 		_ = first.Close()
 		return nil, result, err
@@ -520,38 +631,38 @@ func dialBond(ctx context.Context, mode, target string, chain []Hop, provider TL
 		return nil, result, err
 	}
 	transferred = true
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	defer stop()
-	stopJoin := context.AfterFunc(ctx, func() { _ = second.Close() })
-	err = withFrameDeadline(second, func() error {
-		request := append([]byte{bondJoin}, key[:]...)
-		request = append(request, bondJoinProof(first.binding, second.binding, key)...)
-		if err := writeAll(second, request); err != nil {
-			return err
-		}
-		return readBondAccepted(second)
-	})
-	stopJoin()
-	if err == nil {
-		err = c.Join(key, second)
-	}
-	secondJoined = err == nil
-	if err != nil {
+	if err := c.Join(key, secondGate); err != nil {
 		_ = c.Close()
-		// The first peer supported the extension. A join sent elsewhere
-		// cannot turn into an unbound business open via legacy fallback.
 		return nil, result, fmt.Errorf("join relay bond: %v", err)
 	}
+	secondJoined = true
+	for _, lane := range []*bondTransport{first, second} {
+		c.SetRTTHint(lane.rtt)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	// A refused prepare means the session never existed; stop waiting for
+	// the open response instead of letting the join lane time out.
+	go func() {
+		select {
+		case <-firstGate.rejected:
+			_ = c.Close()
+		case <-c.Done():
+		}
+	}()
 	request := relayOpenFrame{Kind: "tcp", Target: target, Chain: chain[1:], Metadata: relayMetadataForDialOptions("tcp", opts), InitialData: opts.InitialPayload}
 	response, err := exchangeRelayOpenFrame(c, request)
 	if err != nil {
 		_ = c.Close()
+		if rejected := firstGate.rejection(); rejected != nil {
+			return nil, result, rejected
+		}
 		if response.NotSubmitted {
 			return nil, result, err
 		}
 		return nil, result, errors.Join(ErrOpenCommitted, err)
 	}
-	if !stop() || !stopFirst() || ctx.Err() != nil {
+	if !stop() || ctx.Err() != nil {
 		_ = c.Close()
 		return nil, result, errors.Join(ErrOpenCommitted, ctx.Err())
 	}

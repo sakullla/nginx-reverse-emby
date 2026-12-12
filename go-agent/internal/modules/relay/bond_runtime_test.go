@@ -330,14 +330,11 @@ func TestBondJoinBindsVerifiedIdentityListenerAndTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	if err := writeAll(first, []byte{bondPrepare}); err != nil {
+	key := bond.Key{9, 1, 7}
+	if err := writeAll(first, append([]byte{bondPrepare}, key[:]...)); err != nil {
 		t.Fatal(err)
 	}
 	if err := readBondAccepted(first); err != nil {
-		t.Fatal(err)
-	}
-	var key bond.Key
-	if _, err := io.ReadFull(first, key[:]); err != nil {
 		t.Fatal(err)
 	}
 	other := *p
@@ -617,5 +614,171 @@ func TestBondIntermediateReportsUnsubmittedBeforeTryingOtherRoute(t *testing.T) 
 	assertRoundTrip(t, c, []byte("selected alternative"))
 	if count.Load() != 1 {
 		t.Fatalf("expected one final target, got %d", count.Load())
+	}
+}
+
+// dialLegacyBondLane speaks the released nre-relay-bond/1 client handshake.
+func dialLegacyBondLane(t *testing.T, hop Hop, p TLSMaterialProvider) *bondTransport {
+	t.Helper()
+	cfg, err := clientTLSConfig(t.Context(), p, hop.Listener, hop.Address, hop.ServerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.NextProtos = []string{relayBondALPN, relayStrictALPN}
+	tc, err := tls.Dial("tcp4", hop.Address, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tc.ConnectionState().NegotiatedProtocol; got != relayBondALPN {
+		tc.Close()
+		t.Fatalf("legacy client negotiated %q", got)
+	}
+	lane, err := authenticatedBondTransport(tc, tc.ConnectionState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lane
+}
+
+func TestBondListenerServesReleasedVersionOneClients(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	target, count, _ := bondCountedTarget(t)
+	first, second := dialLegacyBondLane(t, h, p), dialLegacyBondLane(t, h, p)
+	defer first.Close()
+	defer second.Close()
+	_ = first.SetDeadline(time.Now().Add(4 * time.Second))
+	_ = second.SetDeadline(time.Now().Add(4 * time.Second))
+	if err := writeAll(first, []byte{bondPrepare}); err != nil {
+		t.Fatal(err)
+	}
+	if err := readBondAccepted(first); err != nil {
+		t.Fatal(err)
+	}
+	var key bond.Key
+	if _, err := io.ReadFull(first, key[:]); err != nil {
+		t.Fatal(err)
+	}
+	c, err := bond.New(key, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	request := append([]byte{bondJoin}, key[:]...)
+	if err := writeAll(second, append(request, bondJoinProof(first.binding, second.binding, key)...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := readBondAccepted(second); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.SetDeadline(time.Time{})
+	_ = second.SetDeadline(time.Time{})
+	if err := c.Join(key, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exchangeRelayOpenFrame(c, relayOpenFrame{Kind: "tcp", Target: target}); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+	assertRoundTrip(t, c, bytes.Repeat([]byte{3}, 256<<10))
+	if n := count.Load(); n != 1 {
+		t.Fatalf("target accepts %d", n)
+	}
+}
+
+// Version 2 pipelines prepare, join and the open. A join that overtakes its
+// prepare lane waits for the session instead of being rejected.
+func TestBondPipelinedJoinMayArriveFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, err := dialBondLane(t.Context(), l.TransportMode, h, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := dialBondLane(t.Context(), l.TransportMode, h, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	key := bond.Key{4, 2}
+	join := append([]byte{bondJoin}, key[:]...)
+	if err := writeAll(second, append(join, bondJoinProof(first.binding, second.binding, key)...)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := writeAll(first, append([]byte{bondPrepare}, key[:]...)); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = second.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := readBondAccepted(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := readBondAccepted(second); err != nil {
+		t.Fatalf("join that preceded prepare: %v", err)
+	}
+	s.bondSessions.mu.Lock()
+	entry := s.bondSessions.entries[key]
+	s.bondSessions.mu.Unlock()
+	if entry.conn == nil || len(entry.conn.LaneStats()) != 2 {
+		t.Fatal("pipelined join did not attach")
+	}
+}
+
+// The pipelined open follows a prepare that the listener refuses for
+// capacity. The refusal proves the open was unread, so the ordinary path
+// submits the target exactly once.
+func TestBondBusyListenerFallsBackBeforeSubmitting(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	target, count, _ := bondCountedTarget(t)
+	// Leave one slot for the initiator so only the listener is refused.
+	held := 0
+	for len(bondCapacity) < cap(bondCapacity)-1 {
+		bondCapacity <- struct{}{}
+		held++
+	}
+	defer func() {
+		for range held {
+			<-bondCapacity
+		}
+	}()
+	c, err := Dial(t.Context(), "tcp", target, []Hop{h}, p)
+	if err != nil {
+		t.Fatalf("busy listener: %v", err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, ok := c.(*bond.Conn); ok {
+		t.Fatal("refused prepare still produced a bonded stream")
+	}
+	assertRoundTrip(t, c, []byte("ordinary after busy"))
+	if n := count.Load(); n != 1 {
+		t.Fatalf("target accepts %d", n)
 	}
 }

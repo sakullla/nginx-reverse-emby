@@ -125,7 +125,7 @@ func TestBondPartialAuthenticationReleasesBothLanes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.NextProtos = []string{relayBondALPN}
+	config.NextProtos = []string{relayBondALPNv2}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	validDone := make(chan struct{})

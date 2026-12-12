@@ -134,7 +134,7 @@ func (s *Server) acceptQUICLoop(ln *quic.Listener, listener Listener, releaseAss
 
 func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 	defer s.untrackQUICConn(conn)
-	if conn.ConnectionState().TLS.NegotiatedProtocol == relayBondALPN {
+	if bondProtocolVersion(conn.ConnectionState().TLS.NegotiatedProtocol) != 0 {
 		defer conn.CloseWithError(0, "relay bond lane finished")
 		// QUIC does not expose an opened stream to the receiver until the
 		// peer sends on it. Share one preparation deadline with the first byte.
@@ -143,7 +143,7 @@ func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 		stream, err := conn.AcceptStream(ctx)
 		cancel()
 		if err == nil {
-			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy)
+			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy, conn.ConnectionStats().MinRTT)
 		}
 		return
 	}
@@ -553,7 +553,7 @@ func serverQUICTLSConfig(ctx context.Context, provider TLSMaterialProvider, list
 	cfg := relayQUICTLSConfig(base)
 	cfg.NextProtos = []string{relayStrictALPN, relayQUICALPN}
 	if listener.RelayAcceleration {
-		cfg.NextProtos = []string{relayBondALPN, relayStrictALPN, relayQUICALPN}
+		cfg.NextProtos = append(append([]string(nil), serverBondALPNs...), relayStrictALPN, relayQUICALPN)
 	}
 	return cfg, nil
 }

@@ -93,19 +93,22 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 
 	tlsConfig.NextProtos = []string{relayStrictALPN}
 	if listener.RelayAcceleration {
-		tlsConfig.NextProtos = []string{relayBondALPN, relayStrictALPN}
+		tlsConfig.NextProtos = append(append([]string(nil), serverBondALPNs...), relayStrictALPN)
 	}
 	clientConn := tls.Server(rawConn, tlsConfig)
+	handshakeStarted := time.Now()
 	if err := handshakeTLS(s.ctx, clientConn); err != nil {
 		return
 	}
+	// A server-side TLS 1.3 handshake waits one round trip for the client Finished.
+	handshakeRTT := time.Since(handshakeStarted)
 
 	relayClientConn := net.Conn(clientConn)
 	if listenerUsesEarlyWindowMask(listener) {
 		relayClientConn = wrapConnWithEarlyWindowMask(clientConn, defaultEarlyWindowMaskConfig())
 	}
-	if state := clientConn.ConnectionState(); state.NegotiatedProtocol == relayBondALPN {
-		s.handleBondLane(relayClientConn, listener, state, time.Now().Add(relayOpenTimeout(1)))
+	if state := clientConn.ConnectionState(); bondProtocolVersion(state.NegotiatedProtocol) != 0 {
+		s.handleBondLane(relayClientConn, listener, state, time.Now().Add(relayOpenTimeout(1)), handshakeRTT)
 		return
 	}
 	s.handleMuxTLSTCPConn(relayClientConn, listener)

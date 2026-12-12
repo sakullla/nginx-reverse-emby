@@ -463,3 +463,104 @@ func TestIndependentTCPTransports(t *testing.T) {
 		t.Fatal("one TCP connection carried no payload")
 	}
 }
+
+// delayedLane models a healthy long-haul transport: writes are buffered
+// like a kernel socket and delivered in order after a one-way delay.
+type delayedLane struct {
+	net.Conn
+	queue chan delayedWrite
+	once  sync.Once
+	done  chan struct{}
+}
+
+type delayedWrite struct {
+	due  time.Time
+	data []byte
+}
+
+func delay(c net.Conn) *delayedLane {
+	l := &delayedLane{Conn: c, queue: make(chan delayedWrite, 4096), done: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case w := <-l.queue:
+				time.Sleep(time.Until(w.due))
+				if _, err := l.Conn.Write(w.data); err != nil {
+					return
+				}
+			case <-l.done:
+				return
+			}
+		}
+	}()
+	return l
+}
+
+func (l *delayedLane) write(p []byte, oneWay time.Duration) (int, error) {
+	select {
+	case <-l.done:
+		return 0, net.ErrClosed
+	case l.queue <- delayedWrite{due: time.Now().Add(oneWay), data: append([]byte(nil), p...)}:
+		return len(p), nil
+	}
+}
+
+func (l *delayedLane) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return l.Conn.Close()
+}
+
+type oneWayLane struct {
+	*delayedLane
+	oneWay time.Duration
+}
+
+func (l oneWayLane) Write(p []byte) (int, error) { return l.write(p, l.oneWay) }
+
+func TestHealthyLongRoundTripLanesDoNotReplay(t *testing.T) {
+	const oneWay = 450 * time.Millisecond // RTT above the former fixed 750 ms retry
+	key := Key{9}
+	var left, right *Conn
+	for i := range 2 {
+		a, b := net.Pipe()
+		la, lb := oneWayLane{delay(a), oneWay}, oneWayLane{delay(b), oneWay}
+		if i == 0 {
+			var err error
+			if left, err = New(key, la); err != nil {
+				t.Fatal(err)
+			}
+			if right, err = New(key, lb); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { left.Close(); right.Close() })
+			continue
+		}
+		if err := left.Join(key, la); err != nil {
+			t.Fatal(err)
+		}
+		if err := right.Join(key, lb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left.SetRTTHint(2 * oneWay)
+	right.SetRTTHint(2 * oneWay)
+	_ = left.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = right.SetDeadline(time.Now().Add(10 * time.Second))
+	b := patterned(96*payloadSize + 5)
+	done := send(left, b)
+	got, err := io.ReadAll(right)
+	if err != nil || !bytes.Equal(got, b) {
+		t.Fatalf("bytes=%d err=%v", len(got), err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if stats := left.Stats(); stats.ReplayBytes != 0 || stats.DataBytes != uint64(len(b)) {
+		t.Fatalf("healthy lanes duplicated payload: %+v", stats)
+	}
+	for i, lane := range left.LaneStats() {
+		if lane.SentBytes == 0 {
+			t.Fatalf("lane %d carried no payload", i)
+		}
+	}
+}
