@@ -236,16 +236,41 @@ func (e *routeEntry) candidates(ctx context.Context) ([]httpCandidate, error) {
 	return out, nil
 }
 
-func cloneDefaultTransport() *http.Transport {
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		return base.Clone()
+// HTTP/2 flow-control windows bound one stream's rate to window/RTT. Go's
+// default 4 MiB stream window caps a long-haul or relayed HTTPS backend at
+// about 24 MiB/s with a 160 ms round trip, well below the path capacity.
+// Larger windows only buffer data the downstream client has not yet read.
+const (
+	backendHTTP2StreamWindow     = 16 << 20
+	backendHTTP2ConnectionWindow = 64 << 20
+)
+
+func tuneBackendHTTP2(transport *http.Transport) {
+	if transport.HTTP2 == nil {
+		transport.HTTP2 = &http.HTTP2Config{}
 	}
-	return &http.Transport{}
+	if transport.HTTP2.MaxReceiveBufferPerStream < backendHTTP2StreamWindow {
+		transport.HTTP2.MaxReceiveBufferPerStream = backendHTTP2StreamWindow
+	}
+	if transport.HTTP2.MaxReceiveBufferPerConnection < backendHTTP2ConnectionWindow {
+		transport.HTTP2.MaxReceiveBufferPerConnection = backendHTTP2ConnectionWindow
+	}
+}
+
+func cloneDefaultTransport() *http.Transport {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	tuneBackendHTTP2(transport)
+	return transport
 }
 
 func cloneTransport(base *http.Transport) *http.Transport {
 	if base != nil {
-		return base.Clone()
+		transport := base.Clone()
+		tuneBackendHTTP2(transport)
+		return transport
 	}
 	return cloneDefaultTransport()
 }
