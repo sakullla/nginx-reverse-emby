@@ -145,9 +145,19 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32, <-chan struct{}) {
 // business transfer backlogged across windows and drain its echo concurrently.
 func checkSustainedBondTransfer(t *testing.T, c *bond.Conn) []bond.LaneStats {
 	t.Helper()
+	// Secondary lanes join as their handshakes complete.
+	deadline := time.Now().Add(3 * time.Second)
 	before := c.LaneStats()
-	if len(before) != 2 || before[0].LocalAddr == before[1].LocalAddr {
-		t.Fatalf("expected two physical connections: %+v", before)
+	for len(before) < bondLaneCount && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		before = c.LaneStats()
+	}
+	seen := make(map[string]bool)
+	for _, l := range before {
+		seen[l.LocalAddr] = true
+	}
+	if len(before) != bondLaneCount || len(seen) != len(before) {
+		t.Fatalf("expected %d physical connections: %+v", bondLaneCount, before)
 	}
 	data := make([]byte, 16<<20)
 	for offset := 0; offset < len(data); offset += 8 {
@@ -617,84 +627,7 @@ func TestBondIntermediateReportsUnsubmittedBeforeTryingOtherRoute(t *testing.T) 
 	}
 }
 
-// dialLegacyBondLane speaks the released nre-relay-bond/1 client handshake.
-func dialLegacyBondLane(t *testing.T, hop Hop, p TLSMaterialProvider) *bondTransport {
-	t.Helper()
-	cfg, err := clientTLSConfig(t.Context(), p, hop.Listener, hop.Address, hop.ServerName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.NextProtos = []string{relayBondALPN, relayStrictALPN}
-	tc, err := tls.Dial("tcp4", hop.Address, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tc.ConnectionState().NegotiatedProtocol; got != relayBondALPN {
-		tc.Close()
-		t.Fatalf("legacy client negotiated %q", got)
-	}
-	lane, err := authenticatedBondTransport(tc, tc.ConnectionState())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lane
-}
-
-func TestBondListenerServesReleasedVersionOneClients(t *testing.T) {
-	if testing.Short() {
-		t.Skip("authenticated physical transports")
-	}
-	p := testBondPKI(t)
-	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
-	s, err := Start(t.Context(), []Listener{l}, p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	target, count, _ := bondCountedTarget(t)
-	first, second := dialLegacyBondLane(t, h, p), dialLegacyBondLane(t, h, p)
-	defer first.Close()
-	defer second.Close()
-	_ = first.SetDeadline(time.Now().Add(4 * time.Second))
-	_ = second.SetDeadline(time.Now().Add(4 * time.Second))
-	if err := writeAll(first, []byte{bondPrepare}); err != nil {
-		t.Fatal(err)
-	}
-	if err := readBondAccepted(first); err != nil {
-		t.Fatal(err)
-	}
-	var key bond.Key
-	if _, err := io.ReadFull(first, key[:]); err != nil {
-		t.Fatal(err)
-	}
-	c, err := bond.New(key, first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	request := append([]byte{bondJoin}, key[:]...)
-	if err := writeAll(second, append(request, bondJoinProof(first.binding, second.binding, key)...)); err != nil {
-		t.Fatal(err)
-	}
-	if err := readBondAccepted(second); err != nil {
-		t.Fatal(err)
-	}
-	_ = first.SetDeadline(time.Time{})
-	_ = second.SetDeadline(time.Time{})
-	if err := c.Join(key, second); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := exchangeRelayOpenFrame(c, relayOpenFrame{Kind: "tcp", Target: target}); err != nil {
-		t.Fatal(err)
-	}
-	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
-	assertRoundTrip(t, c, bytes.Repeat([]byte{3}, 256<<10))
-	if n := count.Load(); n != 1 {
-		t.Fatalf("target accepts %d", n)
-	}
-}
-
-// Version 2 pipelines prepare, join and the open. A join that overtakes its
+// Prepare, join and the open are pipelined. A join that overtakes its
 // prepare lane waits for the session instead of being rejected.
 func TestBondPipelinedJoinMayArriveFirst(t *testing.T) {
 	if testing.Short() {

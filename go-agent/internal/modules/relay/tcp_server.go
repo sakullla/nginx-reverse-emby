@@ -93,7 +93,7 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 
 	tlsConfig.NextProtos = []string{relayStrictALPN}
 	if listener.RelayAcceleration {
-		tlsConfig.NextProtos = append(append([]string(nil), serverBondALPNs...), relayStrictALPN)
+		tlsConfig.NextProtos = []string{relayBondALPN, relayStrictALPN}
 	}
 	clientConn := tls.Server(rawConn, tlsConfig)
 	handshakeStarted := time.Now()
@@ -107,7 +107,7 @@ func (s *Server) handleConn(rawConn net.Conn, listener Listener) {
 	if listenerUsesEarlyWindowMask(listener) {
 		relayClientConn = wrapConnWithEarlyWindowMask(clientConn, defaultEarlyWindowMaskConfig())
 	}
-	if state := clientConn.ConnectionState(); bondProtocolVersion(state.NegotiatedProtocol) != 0 {
+	if state := clientConn.ConnectionState(); state.NegotiatedProtocol == relayBondALPN {
 		s.handleBondLane(relayClientConn, listener, state, time.Now().Add(relayOpenTimeout(1)), handshakeRTT)
 		return
 	}
