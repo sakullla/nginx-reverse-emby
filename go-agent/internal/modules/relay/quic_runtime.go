@@ -143,7 +143,7 @@ func (s *Server) handleQUICConn(conn *quic.Conn, listener Listener) {
 		stream, err := conn.AcceptStream(ctx)
 		cancel()
 		if err == nil {
-			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy)
+			s.handleBondLane(&quicStreamConn{conn: conn, stream: stream}, listener, conn.ConnectionState().TLS, startBy, conn.ConnectionStats().MinRTT)
 		}
 		return
 	}

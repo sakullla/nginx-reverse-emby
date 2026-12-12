@@ -145,9 +145,19 @@ func bondCountedTarget(t *testing.T) (string, *atomic.Int32, <-chan struct{}) {
 // business transfer backlogged across windows and drain its echo concurrently.
 func checkSustainedBondTransfer(t *testing.T, c *bond.Conn) []bond.LaneStats {
 	t.Helper()
+	// Secondary lanes join as their handshakes complete.
+	deadline := time.Now().Add(3 * time.Second)
 	before := c.LaneStats()
-	if len(before) < 2 || len(before) > bond.MaxLanes {
-		t.Fatalf("expected 2..%d physical connections: %+v", bond.MaxLanes, before)
+	for len(before) < bondLaneCount && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		before = c.LaneStats()
+	}
+	seen := make(map[string]bool)
+	for _, l := range before {
+		seen[l.LocalAddr] = true
+	}
+	if len(before) != bondLaneCount || len(seen) != len(before) {
+		t.Fatalf("expected %d physical connections: %+v", bondLaneCount, before)
 	}
 	seenBefore := make(map[string]struct{}, len(before))
 	for _, l := range before {
@@ -346,14 +356,11 @@ func TestBondJoinBindsVerifiedIdentityListenerAndTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	if err := writeAll(first, []byte{bondPrepare}); err != nil {
+	key := bond.Key{9, 1, 7}
+	if err := writeAll(first, append([]byte{bondPrepare}, key[:]...)); err != nil {
 		t.Fatal(err)
 	}
 	if err := readBondAccepted(first); err != nil {
-		t.Fatal(err)
-	}
-	var key bond.Key
-	if _, err := io.ReadFull(first, key[:]); err != nil {
 		t.Fatal(err)
 	}
 	other := *p
@@ -670,5 +677,94 @@ func TestBondExpandsToFourLanes(t *testing.T) {
 	}
 	if accepts.Load() != 1 {
 		t.Fatalf("expected one origin accept, got %d", accepts.Load())
+	}
+}
+
+// Prepare, join and the open are pipelined. A join that overtakes its
+// prepare lane waits for the session instead of being rejected.
+func TestBondPipelinedJoinMayArriveFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, err := dialBondLane(t.Context(), l.TransportMode, h, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := dialBondLane(t.Context(), l.TransportMode, h, p, DialOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	key := bond.Key{4, 2}
+	join := append([]byte{bondJoin}, key[:]...)
+	if err := writeAll(second, append(join, bondJoinProof(first.binding, second.binding, key)...)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := writeAll(first, append([]byte{bondPrepare}, key[:]...)); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = second.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := readBondAccepted(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := readBondAccepted(second); err != nil {
+		t.Fatalf("join that preceded prepare: %v", err)
+	}
+	s.bondSessions.mu.Lock()
+	entry := s.bondSessions.entries[key]
+	s.bondSessions.mu.Unlock()
+	if entry.conn == nil || len(entry.conn.LaneStats()) != 2 {
+		t.Fatal("pipelined join did not attach")
+	}
+}
+
+// The pipelined open follows a prepare that the listener refuses for
+// capacity. The refusal proves the open was unread, so the ordinary path
+// submits the target exactly once.
+func TestBondBusyListenerFallsBackBeforeSubmitting(t *testing.T) {
+	if testing.Short() {
+		t.Skip("authenticated physical transports")
+	}
+	p := testBondPKI(t)
+	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
+	s, err := Start(t.Context(), []Listener{l}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	target, count, _ := bondCountedTarget(t)
+	// Leave one slot for the initiator so only the listener is refused.
+	held := 0
+	for len(bondCapacity) < cap(bondCapacity)-1 {
+		bondCapacity <- struct{}{}
+		held++
+	}
+	defer func() {
+		for range held {
+			<-bondCapacity
+		}
+	}()
+	c, err := Dial(t.Context(), "tcp", target, []Hop{h}, p)
+	if err != nil {
+		t.Fatalf("busy listener: %v", err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, ok := c.(*bond.Conn); ok {
+		t.Fatal("refused prepare still produced a bonded stream")
+	}
+	assertRoundTrip(t, c, []byte("ordinary after busy"))
+	if n := count.Load(); n != 1 {
+		t.Fatalf("target accepts %d", n)
 	}
 }

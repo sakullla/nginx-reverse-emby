@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay/bond"
 )
 
 func TestBondParallelWrongPeerDoesNotFallback(t *testing.T) {
@@ -106,91 +107,89 @@ func TestBondParallelPreparationCancellation(t *testing.T) {
 	}
 }
 
-// One real TLS handshake finishes before the second peer presents the wrong
-// listener identity. Neither physical connection may receive a target or a
-// prepare operation, and both must be released when authentication fails.
-func TestBondPartialAuthenticationReleasesBothLanes(t *testing.T) {
+// A secondary lane whose peer presents the wrong listener identity never
+// joins the session. The stream proceeds on authenticated lanes, the bad
+// connection receives no prepare, join or payload, and the target opens once.
+func TestBondSecondaryAuthenticationFailureNeverJoins(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real TLS and PKI")
 	}
+	defer func(n int) { bondLaneCount = n }(bondLaneCount)
+	bondLaneCount = 2
 	p := testBondPKI(t)
 	l, h := bondTestListener(t, 71, ListenerTransportModeTLSTCP, true)
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	s, err := Start(t.Context(), []Listener{l}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	h.Address = ln.Addr().String()
+	defer s.Close()
+	bad, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bad.Close()
 	config, err := serverTLSConfig(t.Context(), p, l)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config.NextProtos = []string{relayBondALPN}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	validDone := make(chan struct{})
-	bad := config.Clone()
-	bad.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		select {
-		case <-validDone:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	config.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		cert := p.certs["listener-72"]
 		return &cert, nil
 	}
 	type observation struct {
-		valid                             bool
-		handshakeErr, errorAfterHandshake error
-		n                                 int64
+		handshakeErr error
+		n            int64
 	}
-	results := make(chan observation, 2)
+	results := make(chan observation, 1)
 	go func() {
-		for i, cfg := range []*tls.Config{config, bad} {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				secure := tls.Server(c, cfg)
-				_ = secure.SetDeadline(time.Now().Add(3 * time.Second))
-				handshakeErr := secure.HandshakeContext(ctx)
-				if i == 0 {
-					close(validDone)
-				}
-				var n int64
-				var readErr error
-				if handshakeErr == nil {
-					n, readErr = io.Copy(io.Discard, secure)
-				}
-				results <- observation{i == 0, handshakeErr, readErr, n}
-			}()
+		c, err := bad.Accept()
+		if err != nil {
+			return
 		}
+		defer c.Close()
+		secure := tls.Server(c, config)
+		_ = secure.SetDeadline(time.Now().Add(3 * time.Second))
+		err = secure.HandshakeContext(t.Context())
+		var n int64
+		if err == nil {
+			n, _ = io.Copy(io.Discard, secure)
+		}
+		results <- observation{err, n}
 	}()
+	oldDial := relayDialContext
+	var dials atomic.Int32
+	relayDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if dials.Add(1) == 2 {
+			// Before commit, an identity failure aborts the whole dial;
+			// this lane finishes after the authenticated one committed.
+			time.Sleep(200 * time.Millisecond)
+			addr = bad.Addr().String()
+		}
+		return oldDial(ctx, network, addr)
+	}
+	defer func() { relayDialContext = oldDial }()
 	target, accepts, _ := bondCountedTarget(t)
-	c, _, err := DialWithResult(ctx, "tcp", target, []Hop{h}, p)
-	if err == nil || errors.Is(err, ErrOpenCommitted) {
-		if c != nil {
-			c.Close()
-		}
-		t.Fatalf("expected pre-commit authentication rejection, got %v", err)
+	conn, err := Dial(t.Context(), "tcp", target, []Hop{h}, p)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for range 2 {
-		select {
-		case r := <-results:
-			if r.valid && (r.handshakeErr != nil || r.errorAfterHandshake != nil || r.n != 0) {
-				t.Fatalf("valid lane not released cleanly before prepare: %+v", r)
-			}
-			if !r.valid && r.handshakeErr == nil {
-				t.Fatal("invalid peer authenticated")
-			}
-		case <-ctx.Done():
-			t.Fatal("failed handshake pair leaked a connection")
+	defer conn.Close()
+	select {
+	case r := <-results:
+		if r.handshakeErr == nil {
+			t.Fatalf("wrong identity authenticated and received %d bytes", r.n)
 		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("bad lane never completed its handshake")
 	}
-	if accepts.Load() != 0 {
-		t.Fatalf("target accepts %d", accepts.Load())
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	assertRoundTrip(t, conn, []byte("authenticated lanes only"))
+	if lanes := conn.(*bond.Conn).LaneStats(); len(lanes) != 1 {
+		t.Fatalf("unauthenticated lane joined: %+v", lanes)
+	}
+	if n := accepts.Load(); n != 1 {
+		t.Fatalf("target accepts %d", n)
 	}
 }
 

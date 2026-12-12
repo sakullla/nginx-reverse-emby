@@ -33,7 +33,10 @@ var (
 	errLanesLost = errors.New("relay bond lost every transport")
 )
 
-const ackCoalesceFrames = 8
+const (
+	ackCoalesceFrames = 8
+	initialFrameSize  = 8 << 10
+)
 
 // Conn accepts a bounded window of frames in each direction. Two goroutines
 // per lane move frames independently; no physical I/O holds the session lock.
@@ -55,7 +58,17 @@ type Conn struct {
 	schedule            uint64
 	stats               Stats
 	retry               *time.Timer
-	retryAfter          time.Duration
+	// Replays are reserved for transports that hold the oldest unacknowledged
+	// frame without progress. Queueing on a healthy transport is not a stall.
+	minRTT, rttHint time.Duration
+	progressAt      time.Time
+	// Smoothed wait and variation of the oldest frame between acknowledgement
+	// advances: the quantity compared against the stall timeout. It absorbs
+	// skew between transports queued behind one shared bottleneck.
+	headWait, headVar time.Duration
+	// frameLimit grows from initialFrameSize so the first bytes of a burst
+	// fit in fresh congestion windows instead of waiting for a whole frame.
+	frameLimit int
 
 	rx                                [window]frame
 	recvSeq, recvOffset, readSeq      uint64
@@ -77,12 +90,13 @@ type outgoing struct {
 
 type lane struct {
 	net.Conn
-	bit      uint8
-	busy     bool
-	lastPick uint64
-	pending  int
-	counts   LaneStats
-	ackWire  [headerSize]byte
+	bit       uint8
+	busy      bool
+	lastPick  uint64
+	pending   int
+	counts    LaneStats
+	ackWire   [headerSize]byte
+	stalledAt time.Time // zero while the transport makes progress
 }
 
 var _ net.Conn = (*Conn)(nil)
@@ -93,7 +107,7 @@ func New(key Key, first net.Conn) (*Conn, error) {
 	if key == (Key{}) || first == nil {
 		return nil, ErrJoin
 	}
-	c := &Conn{key: key, retryAfter: initialRetryDelay, local: first.LocalAddr(), remote: first.RemoteAddr(), done: make(chan struct{})}
+	c := &Conn{key: key, local: first.LocalAddr(), remote: first.RemoteAddr(), done: make(chan struct{})}
 	c.changed = sync.NewCond(&c.mu)
 	if err := c.Join(key, first); err != nil {
 		return nil, err
@@ -124,6 +138,20 @@ func (c *Conn) Join(key Key, transport net.Conn) error {
 		return nil
 	}
 	return ErrJoin
+}
+
+// SetRTTHint seeds stall detection before the first acknowledgement, using
+// a round-trip time measured by the transport handshake. Smaller values win.
+func (c *Conn) SetRTTHint(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rttHint == 0 || d < c.rttHint {
+		c.rttHint = d
+		c.armRetryLocked()
+	}
 }
 
 func (c *Conn) LaneStats() []LaneStats {
@@ -243,18 +271,37 @@ func (c *Conn) ackLocked(f frame) error {
 	if f.seq > c.nextSeq || f.offset > f.seq {
 		return errProtocol
 	}
-	var last outgoing
+	now := time.Now()
+	if f.seq > c.ackSeq {
+		if head := &c.tx[c.ackSeq%window]; !head.sent.IsZero() && !head.replayed {
+			start := head.sent
+			if c.progressAt.After(start) {
+				start = c.progressAt
+			}
+			c.observeHeadWaitLocked(now.Sub(start))
+		}
+	}
 	for seq := c.ackSeq; seq < f.seq; seq++ {
 		s := &c.tx[seq%window]
 		if s.sent.IsZero() {
 			return errProtocol
 		}
 		for _, l := range c.lanes {
-			if l != nil && s.copies&l.bit != 0 {
-				l.pending--
+			if l == nil || s.copies&l.bit == 0 {
+				continue
+			}
+			l.pending--
+			// Only an unambiguous delivery proves this transport recovered.
+			if s.copies == l.bit && !s.replayed {
+				l.stalledAt = time.Time{}
 			}
 		}
-		last = *s
+		if !s.replayed {
+			// The minimum excludes queueing behind earlier frames.
+			if sample := now.Sub(s.sent); sample > 0 && (c.minRTT == 0 || sample < c.minRTT) {
+				c.minRTT = sample
+			}
+		}
 		if s.buf != nil {
 			s.buf.refs--
 			if s.buf.refs == 0 {
@@ -264,13 +311,8 @@ func (c *Conn) ackLocked(f frame) error {
 		*s = outgoing{}
 	}
 	if f.seq > c.ackSeq {
-		// Include queueing on the transport. Ambiguous retransmitted
-		// samples can raise the timeout, but cannot make it more aggressive.
-		target := min(max(3*time.Since(last.sent), 250*time.Millisecond), 12*time.Second)
-		if !last.replayed || target > c.retryAfter {
-			c.retryAfter = (7*c.retryAfter + target) / 8
-		}
 		c.ackSeq = f.seq
+		c.progressAt = now
 		c.armRetryLocked()
 	}
 	c.peerRead = max(c.peerRead, f.offset)
@@ -324,22 +366,117 @@ func (c *Conn) writeLane(l *lane) {
 	}
 }
 
-// A secondary copy is only needed when its original transport failed, or an
-// older frame has stalled while an independent transport remains writable.
-const initialRetryDelay = 750 * time.Millisecond
+// A secondary copy is only needed when its original transport failed, or the
+// oldest frame has stalled while an independent transport remains writable.
+// Frames queued behind earlier data on a healthy transport are never copied:
+// duplicates share the same bottleneck and reduce useful throughput.
+const (
+	defaultStallRTT = time.Second
+	minStallTimeout = 750 * time.Millisecond
+	maxStallTimeout = 12 * time.Second
+)
+
+// RFC 6298 style smoothing of the observed head-of-line wait.
+func (c *Conn) observeHeadWaitLocked(sample time.Duration) {
+	if sample < 0 {
+		return
+	}
+	if c.headWait == 0 && c.headVar == 0 {
+		c.headWait, c.headVar = sample, sample/2
+		return
+	}
+	diff := c.headWait - sample
+	if diff < 0 {
+		diff = -diff
+	}
+	c.headVar = (3*c.headVar + diff) / 4
+	c.headWait = (7*c.headWait + sample) / 8
+}
+
+func (c *Conn) stallTimeoutLocked() time.Duration {
+	rtt := c.minRTT
+	if rtt == 0 {
+		rtt = c.rttHint
+	}
+	if rtt == 0 {
+		rtt = defaultStallRTT
+	}
+	// Allow one loss-recovery round trip inside the transport, and the
+	// usual variation of head-of-line waits seen on this session.
+	timeout := max(2*rtt+500*time.Millisecond, c.headWait+4*c.headVar)
+	return min(max(timeout, minStallTimeout), maxStallTimeout)
+}
+
+// The oldest unacknowledged frame stalls when neither it nor any earlier
+// acknowledgement progressed within the timeout.
+func (c *Conn) stallDeadlineLocked() time.Time {
+	if c.laneCount < 2 || c.ackSeq == c.nextSeq {
+		return time.Time{}
+	}
+	s := &c.tx[c.ackSeq%window]
+	if s.sent.IsZero() || s.copies == 0 {
+		return time.Time{}
+	}
+	start := s.sent
+	if c.progressAt.After(start) {
+		start = c.progressAt
+	}
+	return start.Add(c.stallTimeoutLocked())
+}
+
+func (c *Conn) markStallsLocked(now time.Time) {
+	deadline := c.stallDeadlineLocked()
+	if deadline.IsZero() || now.Before(deadline) {
+		return
+	}
+	head := c.tx[c.ackSeq%window].copies
+	healthy := 0
+	for _, l := range c.lanes {
+		if l == nil {
+			continue
+		}
+		if head&l.bit != 0 && l.stalledAt.IsZero() {
+			l.stalledAt = now
+		}
+		if l.stalledAt.IsZero() {
+			healthy++
+		}
+	}
+	if healthy == 0 {
+		// Every transport looks stalled; restart observation instead of
+		// cycling duplicates through equally blocked transports.
+		for _, l := range c.lanes {
+			if l != nil {
+				l.stalledAt = time.Time{}
+			}
+		}
+		c.progressAt = now
+	}
+}
+
+// A frame may be copied when every transport carrying it had already stalled
+// when the frame was assigned to it.
+func (c *Conn) replayableLocked(s *outgoing) bool {
+	for _, l := range c.lanes {
+		if l == nil || s.copies&l.bit == 0 {
+			continue
+		}
+		if l.stalledAt.IsZero() || s.sent.After(l.stalledAt) {
+			return false
+		}
+	}
+	return true
+}
 
 func (c *Conn) armRetryLocked() {
 	if c.retry != nil {
 		c.retry.Stop()
 	}
-	if c.laneCount < 2 || c.ackSeq == c.nextSeq {
+	deadline := c.stallDeadlineLocked()
+	if deadline.IsZero() {
 		return
 	}
-	s := &c.tx[c.ackSeq%window]
-	if s.sent.IsZero() {
-		return
-	}
-	delay := time.Until(s.sent.Add(c.retryAfter))
+	delay := time.Until(deadline)
 	if delay <= 0 {
 		c.changed.Broadcast()
 		return
@@ -380,17 +517,24 @@ func (c *Conn) nextWireLocked(l *lane) ([]byte, *wireBuf, uint64, bool) {
 		return nil, nil, 0, false
 	}
 	now := time.Now()
+	c.markStallsLocked(now)
+	stalled := !l.stalledAt.IsZero()
 	for seq := c.ackSeq; seq < c.nextSeq; seq++ {
 		s := &c.tx[seq%window]
 		if s.copies != 0 {
-			if s.copies&l.bit != 0 || now.Sub(s.sent) < c.retryAfter {
+			if stalled || s.copies&l.bit != 0 || !c.replayableLocked(s) {
 				continue
 			}
 		} else {
+			// A stalled transport only takes a single probe frame; its
+			// unambiguous acknowledgement clears the stall.
+			if stalled && l.pending > 0 {
+				return nil, nil, 0, false
+			}
 			// Give each idle transport its turn. A slow write never prevents
 			// new frames from being claimed by a ready transport.
 			for _, peer := range c.lanes {
-				if peer != nil && !peer.busy && (peer.pending < l.pending || (peer.pending == l.pending && peer.lastPick < l.lastPick)) {
+				if peer != nil && peer != l && !peer.busy && peer.stalledAt.IsZero() && (stalled || peer.pending < l.pending || (peer.pending == l.pending && peer.lastPick < l.lastPick)) {
 					return nil, nil, 0, false
 				}
 			}
@@ -400,12 +544,13 @@ func (c *Conn) nextWireLocked(l *lane) ([]byte, *wireBuf, uint64, bool) {
 		s.copies |= l.bit
 		l.pending++
 		replay := !s.sent.IsZero()
-		s.replayed = replay
-		if !replay {
-			s.sent = now
-			if seq == c.ackSeq {
-				c.armRetryLocked()
-			}
+		if replay {
+			s.replayed = true
+		}
+		// Copies restart stall timing for frames that are not yet old.
+		s.sent = now
+		if seq == c.ackSeq {
+			c.armRetryLocked()
 		}
 		s.buf.refs++
 		c.changed.Broadcast()
@@ -471,7 +616,14 @@ func (c *Conn) Write(p []byte) (int, error) {
 		if err := c.waitCreditLocked(window - 1); err != nil {
 			return written, err
 		}
-		n := min(len(p), payloadSize)
+		// A new burst after the peer acknowledged everything restarts with
+		// small frames: a receiver delivers nothing until a whole frame
+		// arrives, and fresh congestion windows hold only a few packets.
+		if c.ackSeq == c.nextSeq || c.frameLimit == 0 {
+			c.frameLimit = initialFrameSize
+		}
+		n := min(len(p), c.frameLimit)
+		c.frameLimit = min(2*c.frameLimit, payloadSize)
 		c.enqueueLocked(dataFrame, p[:n])
 		written += n
 		p = p[n:]
