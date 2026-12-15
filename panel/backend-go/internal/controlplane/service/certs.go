@@ -2202,11 +2202,15 @@ func (s *certificateService) assertManagedDNSSubmissionAllowed(ctx context.Conte
 			}
 			return err
 		}
-		if pluginhost.IsDomesticDNSProvider(credential.Provider) {
+		if pluginhost.IsPluginManagedDNSProvider(credential.Provider) {
 			if strings.TrimSpace(credential.Token) != "" {
-				return errors.New("domestic DNS provider returned a token")
+				return errors.New("plugin DNS provider returned a token")
 			}
 			return nil
+		}
+		provider := strings.ToLower(strings.TrimSpace(credential.Provider))
+		if provider != "" && provider != pluginhost.DNSProviderCloudflare {
+			return errors.New("DNS provider returned an invalid provider")
 		}
 		if issuer.cloudflareEnabled && strings.TrimSpace(credential.Token) != "" {
 			return nil

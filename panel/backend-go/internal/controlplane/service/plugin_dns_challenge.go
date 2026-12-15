@@ -38,11 +38,11 @@ type pluginDNS01Session struct {
 	zone string
 }
 
-type domesticDNSError struct {
+type pluginDNSError struct {
 	detail string
 }
 
-func (e *domesticDNSError) Error() string {
+func (e *pluginDNSError) Error() string {
 	if e == nil || e.detail == "" {
 		return "DNS provider record operation failed"
 	}
@@ -55,7 +55,7 @@ func newPluginDNS01Solver(config pluginDNS01Config) (*pluginDNS01Solver, error) 
 		return nil, err
 	}
 	if config.Records == nil {
-		return nil, &domesticDNSError{detail: "DNS provider record client is unavailable"}
+		return nil, &pluginDNSError{detail: "DNS provider record client is unavailable"}
 	}
 	ttl := config.TTL
 	if ttl < 1 {
@@ -83,14 +83,14 @@ func (s *pluginDNS01Solver) Present(ctx context.Context, challenge acmeflow.Chal
 	if s.propagation != nil {
 		target, resolveErr := s.propagation.ResolveCNAME(ctx, name)
 		if resolveErr != nil {
-			return domesticProviderError(resolveErr)
+			return pluginDNSProviderError(resolveErr)
 		}
 		if trimmed := strings.TrimSpace(target); trimmed != "" {
 			name = trimmed
 		}
 	}
 	if err := s.records.EnsureRecord(ctx, s.domain, "TXT", name, challenge.DNSValue, s.ttl); err != nil {
-		return domesticProviderError(err)
+		return pluginDNSProviderError(err)
 	}
 	s.mu.Lock()
 	s.sessions[pluginDNSChallengeKey(challenge)] = pluginDNS01Session{name: name, zone: s.domain}
@@ -103,11 +103,11 @@ func (s *pluginDNS01Solver) Wait(ctx context.Context, challenge acmeflow.Challen
 		return err
 	}
 	if s.propagation == nil {
-		return &domesticDNSError{detail: "DNS propagation resolver is unavailable"}
+		return &pluginDNSError{detail: "DNS propagation resolver is unavailable"}
 	}
 	session, ok := s.session(challenge)
 	if !ok {
-		return &domesticDNSError{detail: "DNS challenge was not presented"}
+		return &pluginDNSError{detail: "DNS challenge was not presented"}
 	}
 	zone := session.zone
 	if discoverer, ok := s.propagation.(interface {
@@ -115,14 +115,14 @@ func (s *pluginDNS01Solver) Wait(ctx context.Context, challenge acmeflow.Challen
 	}); ok {
 		discovered, _, err := discoverer.DiscoverAuthority(ctx, session.name)
 		if err != nil {
-			return domesticProviderError(err)
+			return pluginDNSProviderError(err)
 		}
 		if strings.TrimSpace(discovered) != "" {
 			zone = discovered
 		}
 	}
 	if err := s.propagation.WaitTXT(ctx, session.name, challenge.DNSValue, zone); err != nil {
-		return domesticProviderError(err)
+		return pluginDNSProviderError(err)
 	}
 	return nil
 }
@@ -133,7 +133,7 @@ func (s *pluginDNS01Solver) Cleanup(ctx context.Context, challenge acmeflow.Chal
 		return nil
 	}
 	if err := s.records.DeleteRecord(ctx, s.domain, "TXT", session.name, challenge.DNSValue); err != nil {
-		return domesticProviderError(err)
+		return pluginDNSProviderError(err)
 	}
 	s.mu.Lock()
 	delete(s.sessions, pluginDNSChallengeKey(challenge))
@@ -150,7 +150,7 @@ func (s *pluginDNS01Solver) session(challenge acmeflow.Challenge) (pluginDNS01Se
 
 func pluginDNSChallengeName(challenge acmeflow.Challenge) (string, error) {
 	if challenge.Type != acmeflow.ChallengeDNS01 || challenge.Identifier.Type != acmeflow.IdentifierDNS || strings.TrimSpace(challenge.DNSValue) == "" {
-		return "", &domesticDNSError{detail: "DNS-01 challenge is invalid"}
+		return "", &pluginDNSError{detail: "DNS-01 challenge is invalid"}
 	}
 	domain, err := normalizePluginDNSDomain(challenge.Identifier.Value)
 	if err != nil {
@@ -167,18 +167,18 @@ func normalizePluginDNSDomain(domain string) (string, error) {
 	domain = strings.ToLower(strings.TrimRight(strings.TrimSpace(domain), "."))
 	domain = strings.TrimPrefix(domain, "*.")
 	if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " \t\r\n\x00/") {
-		return "", &domesticDNSError{detail: "DNS challenge domain is invalid"}
+		return "", &pluginDNSError{detail: "DNS challenge domain is invalid"}
 	}
 	return domain, nil
 }
 
-func domesticProviderError(err error) error {
+func pluginDNSProviderError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var domestic *domesticDNSError
-	if errors.As(err, &domestic) {
-		return domestic
+	var providerErr *pluginDNSError
+	if errors.As(err, &providerErr) {
+		return providerErr
 	}
 	detail := strings.TrimSpace(sanitize.Text(err.Error(), nil))
 	if len(detail) > 300 {
@@ -187,5 +187,5 @@ func domesticProviderError(err error) error {
 	if detail == "" {
 		detail = "DNS provider record operation failed"
 	}
-	return &domesticDNSError{detail: detail}
+	return &pluginDNSError{detail: detail}
 }

@@ -148,3 +148,59 @@ func TestManagedCertificateIssuerModeFollowsDomesticMapping(t *testing.T) {
 		t.Fatal("mapped provider failure fell through")
 	}
 }
+
+func TestPluginDNSTokenResolverSupportsAnyNonCloudflareProvider(t *testing.T) {
+	t.Parallel()
+	providers := []string{"route53", "digitalocean", "hetzner", "porkbun", "webhook", "custom-dns"}
+	for _, provider := range providers {
+		provider := provider
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			host := &fakePluginDNSProviderHost{
+				fakePluginDNSTokenHost: fakePluginDNSTokenHost{active: true, token: "must-not-leak"},
+				resolution:             pluginhost.DNSProviderResolution{Provider: provider},
+			}
+			resolver := NewPluginDNSTokenResolver(host, "env-cf-token")
+			credential, err := resolver.ResolveCredential(t.Context(), "edge.example.org")
+			if err != nil || credential.Provider != provider || credential.Token != "" || !credential.Mapped {
+				t.Fatalf("credential=%+v err=%v", credential, err)
+			}
+			token, err := resolver.Resolve(t.Context(), "edge.example.org")
+			if !errors.Is(err, pluginhost.ErrDNSProviderNotCloudflare) || token != "" || strings.Contains(err.Error(), "env-cf-token") {
+				t.Fatalf("Resolve token=%q err=%v", token, err)
+			}
+			if err := resolver.EnsureRecord(t.Context(), "edge.example.org", "TXT", "_acme-challenge.edge.example.org", "digest", 120); err != nil {
+				t.Fatalf("EnsureRecord err=%v", err)
+			}
+			if err := resolver.DeleteRecord(t.Context(), "edge.example.org", "TXT", "_acme-challenge.edge.example.org", "digest"); err != nil {
+				t.Fatalf("DeleteRecord err=%v", err)
+			}
+			if host.ensured != 1 || host.deleted != 1 {
+				t.Fatalf("ensured=%d deleted=%d", host.ensured, host.deleted)
+			}
+
+			mode, err := managedCertificateIssuerModeForDomain(false, resolver.ResolveCredential, t.Context(), "edge.example.org", false)
+			if err != nil || mode != "master_cf_dns" {
+				t.Fatalf("issuer mode=%q err=%v, want master_cf_dns", mode, err)
+			}
+		})
+	}
+
+	// Reject malformed provider IDs and unexpected tokens on plugin-managed providers.
+	if _, err := credentialFromResolution(pluginhost.DNSProviderResolution{Provider: "route53", Token: "leak"}); err == nil || strings.Contains(err.Error(), "leak") {
+		t.Fatalf("token on plugin provider err=%v", err)
+	}
+	if _, err := credentialFromResolution(pluginhost.DNSProviderResolution{Provider: "bad/provider"}); err == nil {
+		t.Fatal("malformed provider ID was accepted")
+	}
+
+	// Unmapped domains still fall back to CF_TOKEN env fallback.
+	fallbackHost := &fakePluginDNSProviderHost{
+		fakePluginDNSTokenHost: fakePluginDNSTokenHost{active: true, err: pluginhost.ErrDNSTokenNotMapped},
+	}
+	resolver := NewPluginDNSTokenResolver(fallbackHost, "env-cf-token")
+	credential, err := resolver.ResolveCredential(t.Context(), "unmapped.example.com")
+	if err != nil || credential.Provider != pluginhost.DNSProviderCloudflare || credential.Token != "env-cf-token" || credential.Mapped {
+		t.Fatalf("fallback credential=%+v err=%v", credential, err)
+	}
+}

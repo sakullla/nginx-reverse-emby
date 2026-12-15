@@ -20,8 +20,9 @@ type pluginDNSProviderHost interface {
 	DeleteDNSRecord(context.Context, string, string, string, string) error
 }
 
-// DNSCredential is the control-plane view of one domain. Domestic mappings set
-// Provider and leave Token empty so the value cannot be handed to Cloudflare.
+// DNSCredential is the control-plane view of one domain. Plugin-managed record
+// mappings set Provider and leave Token empty so credentials are never handed
+// to Cloudflare.
 type DNSCredential struct {
 	Provider string
 	Token    string
@@ -57,14 +58,14 @@ func (r *PluginDNSTokenResolver) Resolve(ctx context.Context, domain string) (st
 	if err != nil {
 		return "", err
 	}
-	if pluginhost.IsDomesticDNSProvider(credential.Provider) || credential.Token == "" {
+	if pluginhost.IsPluginManagedDNSProvider(credential.Provider) || credential.Token == "" {
 		return "", fmt.Errorf("%w: DNS provider %s does not provide a Cloudflare token for %s", pluginhost.ErrDNSProviderNotCloudflare, credential.Provider, strings.TrimSpace(domain))
 	}
 	return credential.Token, nil
 }
 
-// ResolveCredential reports the winning mapping. A domestic provider is not
-// converted into an environment Cloudflare token.
+// ResolveCredential reports the winning mapping. A plugin-managed record
+// provider is not converted into an environment Cloudflare token.
 func (r *PluginDNSTokenResolver) ResolveCredential(ctx context.Context, domain string) (DNSCredential, error) {
 	if r == nil {
 		return DNSCredential{}, fmt.Errorf("%w: Cloudflare domain %s has no available token", errDNSCredentialUnavailable, strings.TrimSpace(domain))
@@ -126,13 +127,16 @@ func credentialFromResolution(resolved pluginhost.DNSProviderResolution) (DNSCre
 	if provider == "" {
 		provider = pluginhost.DNSProviderCloudflare
 	}
-	if pluginhost.IsDomesticDNSProvider(provider) {
+	if pluginhost.IsPluginManagedDNSProvider(provider) {
 		if resolved.Token != "" {
-			return DNSCredential{}, errors.New("domestic DNS provider returned a token")
+			return DNSCredential{}, errors.New("plugin DNS provider returned a token")
 		}
 		return DNSCredential{Provider: provider, Mapped: true}, nil
 	}
-	if provider != pluginhost.DNSProviderCloudflare || resolved.Token == "" {
+	if provider != pluginhost.DNSProviderCloudflare {
+		return DNSCredential{}, errors.New("DNS provider returned an invalid provider")
+	}
+	if resolved.Token == "" {
 		return DNSCredential{}, errors.New("DNS provider returned an invalid token")
 	}
 	return DNSCredential{Provider: pluginhost.DNSProviderCloudflare, Token: resolved.Token, Mapped: true}, nil

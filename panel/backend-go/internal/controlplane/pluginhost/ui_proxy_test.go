@@ -3,10 +3,13 @@
 package pluginhost
 
 import (
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -304,4 +307,162 @@ func testPluginUIInstance(generation string, declaration Declaration, address st
 		uiEndpoint:  Endpoint{Network: "tcp", Address: address, Cookie: "cookie"},
 	}
 	return instance
+}
+
+func TestIsPluginManagedDNSProviderAndValidation(t *testing.T) {
+	t.Parallel()
+	managed := []string{
+		DNSProviderAliyun,
+		DNSProviderDNSPodCN,
+		DNSProviderDNSPodCom,
+		DNSProviderTencentDNS,
+		"route53",
+		"digitalocean",
+		"hetzner",
+		"porkbun",
+		"webhook",
+		" Route53 ",
+		"acme_dns",
+		"custom.provider-v2",
+	}
+	for _, provider := range managed {
+		if !IsPluginManagedDNSProvider(provider) {
+			t.Fatalf("IsPluginManagedDNSProvider(%q) = false, want true", provider)
+		}
+		if !IsDomesticDNSProvider(provider) {
+			t.Fatalf("IsDomesticDNSProvider(%q) alias = false, want true", provider)
+		}
+	}
+
+	notManaged := []string{
+		"",
+		"   ",
+		DNSProviderCloudflare,
+		"CLOUDFLARE",
+		" cloudflare ",
+		"-leading-dash",
+		".leading-dot",
+		"_leading-underscore",
+		"bad/provider",
+		"bad provider",
+		"bad\nprovider",
+		strings.Repeat("a", 65),
+	}
+	for _, provider := range notManaged {
+		if IsPluginManagedDNSProvider(provider) {
+			t.Fatalf("IsPluginManagedDNSProvider(%q) = true, want false", provider)
+		}
+		if IsDomesticDNSProvider(provider) {
+			t.Fatalf("IsDomesticDNSProvider(%q) alias = true, want false", provider)
+		}
+	}
+}
+
+func TestResolveAndMutateRecordsForGeneralizedNonCloudflareProviders(t *testing.T) {
+	t.Parallel()
+	const leakedSecret = "provider-secret-must-not-escape"
+	domainProviders := map[string]string{
+		"edge.route53.example":      "route53",
+		"edge.do.example":           "digitalocean",
+		"edge.hetzner.example":      "hetzner",
+		"edge.porkbun.example":      "porkbun",
+		"edge.webhook.example":      "webhook",
+		"edge.custom.example":       "custom_dns.v1",
+		"edge.invalid.example":      "bad/provider",
+		"edge.cloudflare.example":   DNSProviderCloudflare,
+	}
+	var ensured []string
+	var deleted []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set(internalDNSProviderVersionHeader, "1")
+		var body struct {
+			Domain  string `json:"domain"`
+			Type    string `json:"type"`
+			Name    string `json:"name"`
+			Content string `json:"content"`
+			TTL     int    `json:"ttl"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			http.Error(writer, "bad request", http.StatusBadRequest)
+			return
+		}
+		switch request.URL.Path {
+		case internalDNSResolvePath:
+			provider, ok := domainProviders[body.Domain]
+			if !ok {
+				http.NotFound(writer, request)
+				return
+			}
+			if provider == DNSProviderCloudflare {
+				_ = json.NewEncoder(writer).Encode(struct {
+					Token    []byte `json:"token"`
+					Provider string `json:"provider"`
+				}{Token: []byte("cf-mapped-token"), Provider: provider})
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(struct {
+				Token    []byte `json:"token"`
+				Provider string `json:"provider"`
+			}{Token: []byte(leakedSecret), Provider: provider})
+		case internalDNSEnsurePath:
+			ensured = append(ensured, body.Domain+":"+body.Type+":"+body.Name+":"+body.Content)
+			writer.WriteHeader(http.StatusNoContent)
+		case internalDNSDeletePath:
+			deleted = append(deleted, body.Domain+":"+body.Type+":"+body.Name+":"+body.Content)
+			writer.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	host := dnsProviderTestHost(t, server)
+	for _, tc := range []struct {
+		domain   string
+		provider string
+	}{
+		{"edge.route53.example", "route53"},
+		{"edge.do.example", "digitalocean"},
+		{"edge.hetzner.example", "hetzner"},
+		{"edge.porkbun.example", "porkbun"},
+		{"edge.webhook.example", "webhook"},
+		{"edge.custom.example", "custom_dns.v1"},
+	} {
+		resolved, err := host.ResolveDNSProvider(t.Context(), "*."+strings.ToUpper(tc.domain)+".")
+		if err != nil {
+			t.Fatalf("ResolveDNSProvider(%s) err = %v", tc.domain, err)
+		}
+		if resolved.Provider != tc.provider || resolved.Token != "" {
+			t.Fatalf("ResolveDNSProvider(%s) = %+v, want provider=%s empty token", tc.domain, resolved, tc.provider)
+		}
+		if _, err := host.ResolveDNSToken(t.Context(), tc.domain); !errors.Is(err, ErrDNSProviderNotCloudflare) || strings.Contains(err.Error(), leakedSecret) {
+			t.Fatalf("ResolveDNSToken(%s) err = %v", tc.domain, err)
+		}
+		if err := host.EnsureDNSRecord(t.Context(), tc.domain, "A", tc.domain, "203.0.113.10", 120); err != nil {
+			t.Fatalf("EnsureDNSRecord(A, %s) err = %v", tc.domain, err)
+		}
+		if err := host.EnsureDNSRecord(t.Context(), tc.domain, "TXT", "_acme-challenge."+tc.domain, "digest", 120); err != nil {
+			t.Fatalf("EnsureDNSRecord(TXT, %s) err = %v", tc.domain, err)
+		}
+		if err := host.DeleteDNSRecord(t.Context(), tc.domain, "TXT", "_acme-challenge."+tc.domain, "digest"); err != nil {
+			t.Fatalf("DeleteDNSRecord(TXT, %s) err = %v", tc.domain, err)
+		}
+	}
+	if len(ensured) != 12 || len(deleted) != 6 {
+		t.Fatalf("ensured=%d deleted=%d, want 12 and 6", len(ensured), len(deleted))
+	}
+
+	if _, err := host.ResolveDNSProvider(t.Context(), "edge.invalid.example"); err == nil || !strings.Contains(err.Error(), "invalid provider") {
+		t.Fatalf("invalid provider err = %v", err)
+	}
+	if err := host.EnsureDNSRecord(t.Context(), "unmapped.example", "A", "unmapped.example", "203.0.113.10", 120); !errors.Is(err, ErrDNSTokenNotMapped) {
+		t.Fatalf("unmapped EnsureDNSRecord err = %v, want ErrDNSTokenNotMapped", err)
+	}
+	token, err := host.ResolveDNSToken(t.Context(), "edge.cloudflare.example")
+	if err != nil || token != "cf-mapped-token" {
+		t.Fatalf("cloudflare token=%q err=%v", token, err)
+	}
+	if err := host.EnsureDNSRecord(t.Context(), "edge.cloudflare.example", "A", "edge.cloudflare.example", "203.0.113.10", 120); !errors.Is(err, ErrDNSProviderNotCloudflare) {
+		t.Fatalf("cloudflare EnsureDNSRecord err = %v, want ErrDNSProviderNotCloudflare", err)
+	}
 }

@@ -67,8 +67,9 @@ func (s *DDNSService) SetTokenResolver(resolve func(context.Context, string) (st
 	s.resolverReady = ready
 }
 
-// SetRecordProvider routes domestic mappings to the plugin record API. Cloudflare
-// mappings and environment fallback still use the Cloudflare client.
+// SetRecordProvider routes plugin-managed DNS provider mappings to the plugin
+// record API. Cloudflare mappings and environment fallback still use the
+// Cloudflare client.
 func (s *DDNSService) SetRecordProvider(records managedDNSRecordProvider) {
 	if s == nil {
 		return
@@ -337,9 +338,9 @@ func (s *DDNSService) upsertDomain(ctx context.Context, domain string, desired [
 		if err != nil {
 			return err
 		}
-		if pluginhost.IsDomesticDNSProvider(credential.Provider) {
+		if pluginhost.IsPluginManagedDNSProvider(credential.Provider) {
 			if credential.Token != "" {
-				return errors.New("domestic DNS provider returned a token")
+				return errors.New("plugin DNS provider returned a token")
 			}
 			ttl := s.cfg.DDNS.TTL
 			if ttl < 1 {
@@ -351,6 +352,10 @@ func (s *DDNSService) upsertDomain(ctx context.Context, domain string, desired [
 				}
 			}
 			return nil
+		}
+		provider := strings.ToLower(strings.TrimSpace(credential.Provider))
+		if provider != "" && provider != pluginhost.DNSProviderCloudflare {
+			return errors.New("DNS provider returned an invalid provider")
 		}
 		token := strings.TrimSpace(credential.Token)
 		if token == "" {

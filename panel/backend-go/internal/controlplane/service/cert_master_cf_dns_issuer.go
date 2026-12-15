@@ -154,7 +154,7 @@ func (i *masterCFDNSManagedCertificateIssuer) issue(ctx context.Context, cert Ma
 		AccountStore:  state,
 	})
 	if err != nil {
-		return managedCertificateRenewalResult{}, annotateDomesticDNSError(normalizeManagedCertificateACMEError("master_issue", acmeflow.CategoryProtocol, err), err)
+		return managedCertificateRenewalResult{}, annotatePluginDNSError(normalizeManagedCertificateACMEError("master_issue", acmeflow.CategoryProtocol, err), err)
 	}
 
 	leaf, err := parseManagedCertificateLeaf(result.CertificatePEM)
@@ -197,9 +197,9 @@ func (i *masterCFDNSManagedCertificateIssuer) solverFor(ctx context.Context, dom
 		if err != nil {
 			return nil, readableManagedDNSError(err)
 		}
-		if pluginhost.IsDomesticDNSProvider(credential.Provider) {
+		if pluginhost.IsPluginManagedDNSProvider(credential.Provider) {
 			if credential.Token != "" {
-				return nil, errors.New("domestic DNS provider returned a token")
+				return nil, errors.New("plugin DNS provider returned a token")
 			}
 			return func(masterACMEStateStore) (masterACMESolver, error) {
 				propagation, propagationErr := i.challengePropagation()
@@ -213,6 +213,10 @@ func (i *masterCFDNSManagedCertificateIssuer) solverFor(ctx context.Context, dom
 					TTL:         cloudflare.DefaultRecordTTL,
 				})
 			}, nil
+		}
+		provider := strings.ToLower(strings.TrimSpace(credential.Provider))
+		if provider != "" && provider != pluginhost.DNSProviderCloudflare {
+			return nil, errors.New("DNS provider returned an invalid provider")
 		}
 		if !i.cloudflareEnabled {
 			return nil, fmt.Errorf("%w: managed certificates require ACME_DNS_PROVIDER=cf and CF_Token", ErrInvalidArgument)
@@ -263,15 +267,15 @@ func readableManagedDNSError(err error) error {
 	if err == nil {
 		return nil
 	}
-	return domesticProviderError(err)
+	return pluginDNSProviderError(err)
 }
 
-func annotateDomesticDNSError(normalized, cause error) error {
-	var domestic *domesticDNSError
-	if normalized == nil || !errors.As(cause, &domestic) || strings.TrimSpace(domestic.detail) == "" || strings.Contains(normalized.Error(), domestic.detail) {
+func annotatePluginDNSError(normalized, cause error) error {
+	var providerErr *pluginDNSError
+	if normalized == nil || !errors.As(cause, &providerErr) || strings.TrimSpace(providerErr.detail) == "" || strings.Contains(normalized.Error(), providerErr.detail) {
 		return normalized
 	}
-	return fmt.Errorf("%w: %s", normalized, domestic.detail)
+	return fmt.Errorf("%w: %s", normalized, providerErr.detail)
 }
 
 func (i *masterCFDNSManagedCertificateIssuer) tokenForDomain(ctx context.Context, domain string) (string, error) {

@@ -63,22 +63,50 @@ var (
 )
 
 // DNSProviderResolution is the winning dns.provider mapping for one domain.
-// Domestic providers leave Token empty; that response must not be given to a
-// Cloudflare client.
+// Plugin-managed record providers leave Token empty; that response must not be
+// given to a Cloudflare client.
 type DNSProviderResolution struct {
 	Provider string
 	Token    string
 }
 
-// IsDomesticDNSProvider reports the four providers whose records are written
-// by the plugin instead of the control-plane Cloudflare client.
-func IsDomesticDNSProvider(provider string) bool {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case DNSProviderAliyun, DNSProviderDNSPodCN, DNSProviderDNSPodCom, DNSProviderTencentDNS:
-		return true
-	default:
+// IsPluginManagedDNSProvider reports whether provider delegates DNS record
+// mutations to a dns.provider plugin via /.nre/providers/dns/records/{ensure,delete}.
+// Any valid non-Cloudflare provider ID uses the plugin record contract; empty
+// and "cloudflare" use the legacy Cloudflare token path.
+func IsPluginManagedDNSProvider(provider string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(provider))
+	if normalized == "" || normalized == DNSProviderCloudflare {
 		return false
 	}
+	return validDNSProviderID(normalized)
+}
+
+// IsDomesticDNSProvider is retained as a backwards-compatible alias for
+// IsPluginManagedDNSProvider so legacy callers route any plugin-managed DNS
+// provider through the unified record contract.
+func IsDomesticDNSProvider(provider string) bool {
+	return IsPluginManagedDNSProvider(provider)
+}
+
+func validDNSProviderID(provider string) bool {
+	if len(provider) == 0 || len(provider) > 64 {
+		return false
+	}
+	for i := 0; i < len(provider); i++ {
+		c := provider[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !isAlphaNum {
+				return false
+			}
+			continue
+		}
+		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 type pluginUIHTTPClient struct {
@@ -311,14 +339,14 @@ func (h *Host) HasActiveDNSProvider() bool {
 }
 
 // ResolveDNSToken asks published dns.provider instances for the longest-suffix
-// Cloudflare mapping they own. A domestic mapping is not a Cloudflare token and
-// must not fall through to an environment credential.
+// Cloudflare mapping they own. A plugin-managed record provider mapping is not
+// a Cloudflare token and must not fall through to an environment credential.
 func (h *Host) ResolveDNSToken(ctx context.Context, domain string) (string, error) {
 	resolved, err := h.ResolveDNSProvider(ctx, domain)
 	if err != nil {
 		return "", err
 	}
-	if IsDomesticDNSProvider(resolved.Provider) || resolved.Token == "" {
+	if IsPluginManagedDNSProvider(resolved.Provider) || resolved.Token == "" {
 		return "", ErrDNSProviderNotCloudflare
 	}
 	return resolved.Token, nil
@@ -337,14 +365,15 @@ func (h *Host) ResolveDNSProvider(ctx context.Context, domain string) (DNSProvid
 	return resolved, nil
 }
 
-// EnsureDNSRecord asks the winning domestic provider to create or update one
-// A, AAAA, or TXT record. Cloudflare and unmapped suffixes are not written.
+// EnsureDNSRecord asks the winning plugin-managed DNS provider to create or
+// update one A, AAAA, or TXT record. Cloudflare and unmapped suffixes are not
+// written through the plugin record endpoint.
 func (h *Host) EnsureDNSRecord(ctx context.Context, domain, recordType, name, content string, ttl int) error {
 	return h.mutateDNSRecord(ctx, internalDNSEnsurePath, "dns-ensure", domain, recordType, name, content, &ttl)
 }
 
-// DeleteDNSRecord asks the winning domestic provider to remove one TXT whose
-// name and content both match. Other records are left untouched.
+// DeleteDNSRecord asks the winning plugin-managed DNS provider to remove one
+// TXT record whose name and content both match. Other records are left untouched.
 func (h *Host) DeleteDNSRecord(ctx context.Context, domain, recordType, name, content string) error {
 	return h.mutateDNSRecord(ctx, internalDNSDeletePath, "dns-delete", domain, recordType, name, content, nil)
 }
@@ -395,7 +424,10 @@ func (h *Host) mutateDNSRecord(ctx context.Context, path, operation, domain, rec
 	if err != nil {
 		return err
 	}
-	if instance == nil || !IsDomesticDNSProvider(resolved.Provider) {
+	if instance == nil {
+		return ErrDNSTokenNotMapped
+	}
+	if !IsPluginManagedDNSProvider(resolved.Provider) {
 		return ErrDNSProviderNotCloudflare
 	}
 	recordType = strings.ToUpper(strings.TrimSpace(recordType))
@@ -508,16 +540,16 @@ func (h *Host) resolveDNSProviderFromInstance(ctx context.Context, instance *Ins
 	if !stillActive {
 		return DNSProviderResolution{}, ErrDNSProviderUnavailable
 	}
-	if IsDomesticDNSProvider(provider) {
-		return DNSProviderResolution{Provider: provider}, nil
+	if provider == DNSProviderCloudflare {
+		if len(result.Token) == 0 || len(result.Token) > 4096 {
+			return DNSProviderResolution{}, errors.New("DNS provider returned an invalid token")
+		}
+		return DNSProviderResolution{Provider: DNSProviderCloudflare, Token: string(result.Token)}, nil
 	}
-	if provider != DNSProviderCloudflare {
-		return DNSProviderResolution{}, errors.New("DNS provider returned an unknown provider")
+	if !IsPluginManagedDNSProvider(provider) {
+		return DNSProviderResolution{}, errors.New("DNS provider returned an invalid provider")
 	}
-	if len(result.Token) == 0 || len(result.Token) > 4096 {
-		return DNSProviderResolution{}, errors.New("DNS provider returned an invalid token")
-	}
-	return DNSProviderResolution{Provider: DNSProviderCloudflare, Token: string(result.Token)}, nil
+	return DNSProviderResolution{Provider: provider}, nil
 }
 
 func (h *Host) postDNSProvider(ctx context.Context, instance *Instance, path, operationPrefix string, body []byte) (*http.Response, context.CancelFunc, error) {
