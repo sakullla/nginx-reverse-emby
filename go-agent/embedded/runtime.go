@@ -52,6 +52,7 @@ type PluginDependencyTarget = model.PluginDependencyTarget
 type PluginRuntimeStatus = model.PluginRuntimeStatus
 type PluginRuntimeLogEntry = model.PluginRuntimeLogEntry
 type PluginRuntimeLogReport = model.PluginRuntimeLogReport
+type PluginPolicyEventReport = model.PluginPolicyEventReport
 type PluginGenerationSecretHandle = model.PluginGenerationSecretHandle
 type PluginSecretRedemptionRequest = model.PluginSecretRedemptionRequest
 type PluginRedeemedSecret = model.PluginRedeemedSecret

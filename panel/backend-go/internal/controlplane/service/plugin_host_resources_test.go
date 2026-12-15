@@ -961,6 +961,33 @@ func TestPluginHostEventListQueriesDedicatedPolicyEventsFromHeartbeat(t *testing
 	if len(page1.Events) != 1 || page1.Events[0].Action != "allow" || page1.Events[0].Disposition != "allow" || page1.Events[0].Path != "/healthz" || page1.NextCursor == "" {
 		t.Fatalf("page1 = %+v", page1)
 	}
+
+	// Invalid cursor maps to non-retryable ErrorInvalidArgument.
+	badCursorPayload, err := json.Marshal(pluginsdk.EventListRequest{
+		AgentID: "edge-a",
+		Cursor:  "not-a-valid-cursor",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badCursorResp := manager.DispatchPluginHostResource(t.Context(), candidate, pluginsdk.HostRuntimeCall{
+		Operation: pluginsdk.HostRuntimeEventList,
+		Payload:   badCursorPayload,
+	})
+	if badCursorResp.Error == nil || badCursorResp.Error.Code != pluginsdk.ErrorInvalidArgument || badCursorResp.Error.Retryable {
+		t.Fatalf("invalid cursor error = %+v, want non-retryable ErrorInvalidArgument", badCursorResp.Error)
+	}
+
+	// Transient context/storage failure maps to retryable ErrorUnavailable.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	transientResp := manager.DispatchPluginHostResource(canceledCtx, candidate, pluginsdk.HostRuntimeCall{
+		Operation: pluginsdk.HostRuntimeEventList,
+		Payload:   pagePayload,
+	})
+	if transientResp.Error == nil || transientResp.Error.Code != pluginsdk.ErrorUnavailable || !transientResp.Error.Retryable {
+		t.Fatalf("transient store error = %+v, want retryable ErrorUnavailable", transientResp.Error)
+	}
 }
 
 func TestPluginHostHTTPBackendOfferReplaceFeedsAgentCatalog(t *testing.T) {

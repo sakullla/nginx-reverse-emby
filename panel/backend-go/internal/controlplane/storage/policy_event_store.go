@@ -26,6 +26,11 @@ const (
 	pluginPolicyEventSiteMaxBytes       = 256
 )
 
+var (
+	ErrInvalidPluginPolicyEventCursor = errors.New("plugin policy event cursor is invalid")
+	ErrInvalidPluginPolicyEventQuery  = errors.New("plugin policy event query is invalid")
+)
+
 // RecordPluginPolicyEvents validates, sanitizes, persists (idempotently per
 // agent_id + event_id), and enforces bounded rolling retention on
 // plugin_policy_events.
@@ -130,7 +135,7 @@ func (s *GormStore) ListPluginPolicyEvents(ctx context.Context, query PluginPoli
 	query.Path = strings.TrimSpace(query.Path)
 	query.Disposition = strings.TrimSpace(query.Disposition)
 	if query.PluginID == "" {
-		return PluginPolicyEventPage{}, errors.New("plugin policy event plugin_id is required")
+		return PluginPolicyEventPage{}, ErrInvalidPluginPolicyEventQuery
 	}
 	if query.Limit <= 0 {
 		query.Limit = pluginPolicyEventDefaultLimit
@@ -296,12 +301,12 @@ func encodePluginPolicyEventCursor(createdAt time.Time, id uint64) string {
 func decodePluginPolicyEventCursor(cursor string) (time.Time, uint64, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil || len(raw) != 16 {
-		return time.Time{}, 0, errors.New("plugin policy event cursor is invalid")
+		return time.Time{}, 0, ErrInvalidPluginPolicyEventCursor
 	}
 	nanos := int64(binary.BigEndian.Uint64(raw[0:8]))
 	id := binary.BigEndian.Uint64(raw[8:16])
 	if nanos <= 0 || id == 0 {
-		return time.Time{}, 0, errors.New("plugin policy event cursor is invalid")
+		return time.Time{}, 0, ErrInvalidPluginPolicyEventCursor
 	}
 	return time.Unix(0, nanos).UTC(), id, nil
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	pluginprocess "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/process"
 )
 
@@ -82,6 +83,14 @@ func (c *SyncController) BuildSyncPlan(ctx context.Context, applied model.Snapsh
 	if len(plan.Request.PluginLogs) > 0 {
 		sent := model.ClonePluginRuntimeLogReports(plan.Request.PluginLogs)
 		plan.Request.PluginLogsAcknowledged = func() error { return outbox.AcknowledgePluginLogReports(sent) }
+	}
+	if policyEvents := pluginpolicy.SnapshotPolicyEvents(model.MaxPolicyEventsPerHeartbeat); len(policyEvents) > 0 {
+		sent := model.ClonePluginPolicyEventReports(policyEvents)
+		plan.Request.PolicyEvents = sent
+		plan.Request.PolicyEventsAcknowledged = func() error {
+			pluginpolicy.AcknowledgePolicyEvents(sent)
+			return nil
+		}
 	}
 	plan.Request.LastApplyRevision = boundedInt64Revision(parseInt64Default(meta["last_apply_revision"], applied.Revision))
 	plan.Request.LastApplyStatus = strings.TrimSpace(meta["last_apply_status"])

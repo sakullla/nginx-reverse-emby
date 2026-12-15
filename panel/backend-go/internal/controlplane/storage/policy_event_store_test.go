@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -169,5 +170,12 @@ func TestPluginPolicyEventStoreRecordListFilterPaginateAndPrune(t *testing.T) {
 	}
 	if len(afterPrune.Rows) != 3 || afterPrune.Rows[0].EventID != "evt-extra-4" || afterPrune.Rows[2].EventID != "evt-extra-2" {
 		t.Fatalf("afterPrune = %+v", afterPrune.Rows)
+	}
+
+	if _, err := store.ListPluginPolicyEvents(t.Context(), PluginPolicyEventQuery{PluginID: "waf", Cursor: "invalid-cursor"}); !errors.Is(err, ErrInvalidPluginPolicyEventCursor) {
+		t.Fatalf("invalid cursor error = %v, want ErrInvalidPluginPolicyEventCursor", err)
+	}
+	if _, err := store.ListPluginPolicyEvents(t.Context(), PluginPolicyEventQuery{}); !errors.Is(err, ErrInvalidPluginPolicyEventQuery) {
+		t.Fatalf("empty plugin_id error = %v, want ErrInvalidPluginPolicyEventQuery", err)
 	}
 }

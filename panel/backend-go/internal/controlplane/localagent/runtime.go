@@ -319,6 +319,11 @@ func (a syncSourceAdapter) Sync(ctx context.Context, request goagentembedded.Syn
 			return goagentembedded.Snapshot{}, err
 		}
 	}
+	if len(request.PolicyEvents) > 0 && request.PolicyEventsAcknowledged != nil {
+		if err := request.PolicyEventsAcknowledged(); err != nil {
+			return goagentembedded.Snapshot{}, err
+		}
+	}
 	return toEmbeddedSnapshot(snapshot), nil
 }
 
@@ -662,6 +667,11 @@ func fromEmbeddedSyncRequest(request goagentembedded.SyncRequest) SyncRequest {
 	}
 	if data, err := json.Marshal(request.PluginLogs); err == nil {
 		_ = json.Unmarshal(data, &copyValue.PluginLogs)
+	}
+	if len(request.PolicyEvents) > 0 {
+		if data, err := json.Marshal(request.PolicyEvents); err == nil {
+			_ = json.Unmarshal(data, &copyValue.PolicyEvents)
+		}
 	}
 	if statsPresent {
 		if data, err := json.Marshal(request.Stats); err == nil {

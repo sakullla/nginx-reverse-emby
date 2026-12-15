@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -327,7 +328,13 @@ func (state *AtomicState) putLocked(namespace, key string, value []byte, ttl tim
 			nsExpires = make(map[string]int64)
 			state.expires[namespace] = nsExpires
 		}
-		deadline := now + ttl.Nanoseconds()
+		ttlNS := ttl.Nanoseconds()
+		var deadline int64
+		if now > math.MaxInt64-ttlNS {
+			deadline = math.MaxInt64
+		} else {
+			deadline = now + ttlNS
+		}
 		if deadline <= 0 {
 			deadline = 1
 		}

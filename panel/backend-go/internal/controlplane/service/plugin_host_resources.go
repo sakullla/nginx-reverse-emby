@@ -809,7 +809,10 @@ func (manager *PluginCapabilityManager) pluginHostEventList(ctx context.Context,
 			Cursor:      input.Cursor,
 		})
 		if err != nil {
-			return pluginsdk.EventListResponse{}, errPluginHostInvalid
+			if errors.Is(err, storage.ErrInvalidPluginPolicyEventCursor) || errors.Is(err, storage.ErrInvalidPluginPolicyEventQuery) {
+				return pluginsdk.EventListResponse{}, errPluginHostInvalid
+			}
+			return pluginsdk.EventListResponse{}, err
 		}
 		if len(page.Rows) > 0 || input.Cursor != "" {
 			events := make([]pluginsdk.PolicyEvent, 0, len(page.Rows))

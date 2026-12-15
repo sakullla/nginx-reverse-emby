@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -360,5 +361,28 @@ func TestAtomicStateCompareAndSwapValueConcurrencyAndTTLEviction(t *testing.T) {
 	swapped, _, _, err = ttlState.CompareAndSwapValue("ns", "other", false, nil, []byte("b"), 0)
 	if err != nil || !swapped {
 		t.Fatalf("insert after TTL eviction failed: swapped=%v err=%v", swapped, err)
+	}
+}
+
+func TestAtomicStateLargeTTLSaturatesWithoutSignedOverflow(t *testing.T) {
+	clock := NewMonotonicClock()
+	// Simulate positive uptime so now + math.MaxInt64 would overflow signed int64 without saturation.
+	clock.last.Store(int64(time.Hour))
+	state, err := NewAtomicStateWithClock(AtomicStateLimits{
+		TotalEntries: 4, NamespaceEntries: 4, TotalBytes: 256, NamespaceBytes: 256, KeyBytes: 32, ValueBytes: 32,
+	}, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped, cur, present, err := state.CompareAndSwapValue("ns", "max-ttl", false, nil, []byte("alive"), time.Duration(math.MaxInt64))
+	if err != nil || !swapped || !present || string(cur) != "alive" {
+		t.Fatalf("max-TTL insert = swapped=%v present=%v cur=%q err=%v", swapped, present, cur, err)
+	}
+	if deadline := state.expires["ns"]["max-ttl"]; deadline != math.MaxInt64 {
+		t.Fatalf("saturated deadline = %d, want math.MaxInt64 (%d)", deadline, int64(math.MaxInt64))
+	}
+	got, found := state.Get("ns", "max-ttl")
+	if !found || string(got) != "alive" {
+		t.Fatalf("max-TTL key prematurely expired: found=%v val=%q", found, got)
 	}
 }

@@ -27,6 +27,7 @@ type SyncRequest struct {
 	LastSeenIPv6              string
 	PluginStatuses            []storage.PluginRuntimeStatus
 	PluginLogs                []storage.PluginRuntimeLogReport
+	PolicyEvents              []storage.PluginPolicyEventReport
 }
 
 type SnapshotStore interface {
@@ -69,6 +70,10 @@ type localPluginRuntimeReportStore interface {
 
 type localPluginRuntimeLogStore interface {
 	RecordPluginRuntimeLogReport(context.Context, string, storage.PluginRuntimeLogReport) (bool, error)
+}
+
+type localPluginPolicyEventStore interface {
+	RecordPluginPolicyEvents(context.Context, string, []storage.PluginPolicyEventReport) (int, error)
 }
 
 func NewSyncSource(store SnapshotStore, agentID string) *SyncSource {
@@ -130,6 +135,15 @@ func (s *SyncSource) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		}
 	} else if len(request.PluginLogs) > 0 {
 		return Snapshot{}, errors.New("plugin runtime log ingestion is unavailable")
+	}
+	if len(request.PolicyEvents) > 0 {
+		if policyEventStore, ok := s.store.(localPluginPolicyEventStore); ok {
+			if _, err := policyEventStore.RecordPluginPolicyEvents(ctx, s.agentID, request.PolicyEvents); err != nil {
+				if !discardPluginTelemetryError(err) {
+					return Snapshot{}, err
+				}
+			}
+		}
 	}
 	snapshot, err := s.store.LoadLocalSnapshot(ctx, s.agentID)
 	if err != nil {
@@ -248,6 +262,7 @@ func cloneSyncRequest(request SyncRequest) SyncRequest {
 	copyValue := request
 	copyValue.PluginStatuses = append([]storage.PluginRuntimeStatus(nil), request.PluginStatuses...)
 	copyValue.PluginLogs = append([]storage.PluginRuntimeLogReport(nil), request.PluginLogs...)
+	copyValue.PolicyEvents = append([]storage.PluginPolicyEventReport(nil), request.PolicyEvents...)
 	if len(request.ManagedCertificateReports) > 0 {
 		copyValue.ManagedCertificateReports = append([]storage.ManagedCertificateReport(nil), request.ManagedCertificateReports...)
 	}

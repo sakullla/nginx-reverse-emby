@@ -12,8 +12,10 @@ import (
 )
 
 type scopedSourceFixture struct {
-	received PluginSecretRedemptionRequest
-	result   json.RawMessage
+	received     PluginSecretRedemptionRequest
+	result       json.RawMessage
+	lastSync     SyncRequest
+	syncCalls    int
 }
 
 type capabilityAuditStateSink struct{}
@@ -38,7 +40,9 @@ func TestEmbeddedCapabilityAuditDefaultsOffWithoutAuditPath(t *testing.T) {
 	}
 }
 
-func (s *scopedSourceFixture) Sync(context.Context, SyncRequest) (Snapshot, error) {
+func (s *scopedSourceFixture) Sync(_ context.Context, request SyncRequest) (Snapshot, error) {
+	s.syncCalls++
+	s.lastSync = request
 	return Snapshot{}, nil
 }
 func (s *scopedSourceFixture) RedeemScopedPluginSecret(_ context.Context, request PluginSecretRedemptionRequest) (json.RawMessage, error) {
@@ -66,5 +70,34 @@ func TestEmbeddedScopedRedemptionPreservesRuntimeAndProviderIdentity(t *testing.
 	}
 	if err := (&Runtime{}).RevokePluginGeneration(t.Context(), PluginGenerationRevokeRequest{}); err == nil {
 		t.Fatal("missing exact generation runtime acknowledged revoke")
+	}
+}
+
+func TestEmbeddedSyncAdapterForwardsPolicyEventsAndAcknowledgement(t *testing.T) {
+	source := &scopedSourceFixture{}
+	adapter := syncClientAdapter{source: source}
+	acked := false
+	req := SyncRequest{
+		CurrentRevision: 2,
+		PolicyEvents: []PluginPolicyEventReport{{
+			EventID:  "local-evt-1",
+			PluginID: "waf",
+			Path:     "/login",
+			Code:     "waf.rule_match",
+			Action:   "deny",
+		}},
+		PolicyEventsAcknowledged: func() error {
+			acked = true
+			return nil
+		},
+	}
+	if _, err := adapter.Sync(t.Context(), req); err != nil {
+		t.Fatalf("adapter.Sync() error = %v", err)
+	}
+	if source.syncCalls != 1 || len(source.lastSync.PolicyEvents) != 1 || source.lastSync.PolicyEvents[0].EventID != "local-evt-1" || source.lastSync.PolicyEventsAcknowledged == nil {
+		t.Fatalf("forwarded sync request = %+v", source.lastSync)
+	}
+	if err := source.lastSync.PolicyEventsAcknowledged(); err != nil || !acked {
+		t.Fatalf("forwarded PolicyEventsAcknowledged failed: err=%v acked=%v", err, acked)
 	}
 }

@@ -4,11 +4,12 @@ package core
 
 import (
 	"context"
-
 	"errors"
+	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 )
 
 type syncControllerClient struct {
@@ -150,4 +151,36 @@ func copySyncControllerRuntimeState(state RuntimeState) RuntimeState {
 		}
 	}
 	return copied
+}
+
+func TestSyncPlanPopulatesAndAcknowledgesPolicyEvents(t *testing.T) {
+	pluginpolicy.ResetDefaultPolicyEventOutbox()
+	t.Cleanup(pluginpolicy.ResetDefaultPolicyEventOutbox)
+
+	pluginpolicy.EnqueuePolicyEvent(model.PluginPolicyEventReport{
+		PluginID: "waf",
+		Site:     "local.example.com",
+		Path:     "/admin/panel",
+		Code:     "waf.rule_match",
+		Action:   "deny",
+	})
+
+	controller := &SyncController{Store: newSyncControllerStore()}
+	plan, err := controller.BuildSyncPlan(t.Context(), model.Snapshot{Revision: 3})
+	if err != nil {
+		t.Fatalf("BuildSyncPlan() error = %v", err)
+	}
+	if len(plan.Request.PolicyEvents) != 1 || plan.Request.PolicyEvents[0].Path != "/admin/panel" || plan.Request.PolicyEventsAcknowledged == nil {
+		t.Fatalf("sync plan policy events = %+v", plan.Request.PolicyEvents)
+	}
+	// Still queued until acknowledged.
+	if remaining := pluginpolicy.SnapshotPolicyEvents(10); len(remaining) != 1 {
+		t.Fatalf("outbox drained before acknowledgement: %+v", remaining)
+	}
+	if err := plan.Request.PolicyEventsAcknowledged(); err != nil {
+		t.Fatalf("PolicyEventsAcknowledged() error = %v", err)
+	}
+	if remaining := pluginpolicy.SnapshotPolicyEvents(10); len(remaining) != 0 {
+		t.Fatalf("outbox not drained after acknowledgement: %+v", remaining)
+	}
 }
