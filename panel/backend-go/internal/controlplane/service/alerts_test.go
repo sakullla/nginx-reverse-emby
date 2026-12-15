@@ -550,8 +550,10 @@ func TestAlertTriggersNodeCertAndPKI(t *testing.T) {
 	}
 	_ = svc.WaitIdle(ctx)
 	receivedMu.Lock()
-	if len(received) != 0 {
-		t.Fatalf("expected 0 alerts on cold-start baseline, got %+v", received)
+	for _, ev := range received {
+		if et := ev["event_type"].(string); et == AlertEventNodeOffline || et == AlertEventNodeRecovered {
+			t.Fatalf("expected 0 node alerts on cold-start baseline, got %+v", received)
+		}
 	}
 	receivedMu.Unlock()
 
@@ -620,23 +622,56 @@ func (r *recordingAlertEmitter) snapshot() []AlertEvent {
 }
 
 func TestTrafficQuotaWarningThresholdAndBlockRecoveryAlerts(t *testing.T) {
-	store, _ := newTestAlertStoreAndVault(t)
+	store, vault := newTestAlertStoreAndVault(t)
 	ctx := context.Background()
-	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "agent-q", Name: "Quota Agent"}); err != nil {
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "Local Node"}); err != nil {
 		t.Fatalf("SaveAgent failed: %v", err)
 	}
 
+	var receivedMu sync.Mutex
+	var received []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		receivedMu.Lock()
+		if et, ok := payload["event_type"].(string); ok {
+			received = append(received, et)
+		}
+		receivedMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(next time.Time) {
+		nowMu.Lock()
+		now = next
+		nowMu.Unlock()
+	}
+
+	alertSvc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      5 * time.Millisecond,
+		Now:                 getNow,
+	})
+	alertSvc.Start()
+	defer func() { _ = alertSvc.Close() }()
+
 	trafficSvc := NewTrafficService(TrafficServiceConfig{
 		Enabled:  true,
-		Now:      func() time.Time { return now },
+		Now:      getNow,
 		Timezone: time.UTC,
 	}, store)
-	emitter := &recordingAlertEmitter{}
-	trafficSvc.SetAlertEmitter(emitter)
+	trafficSvc.SetAlertEmitter(alertSvc)
 
 	// Default warning threshold is 80%
-	pol, err := trafficSvc.GetPolicy(ctx, "agent-q")
+	pol, err := trafficSvc.GetPolicy(ctx, "local")
 	if err != nil {
 		t.Fatalf("GetPolicy failed: %v", err)
 	}
@@ -647,7 +682,7 @@ func TestTrafficQuotaWarningThresholdAndBlockRecoveryAlerts(t *testing.T) {
 	// Set quota = 1000 bytes, warning = 70%, block_when_exceeded = true
 	quota := int64(1000)
 	warnPct := 70
-	updated, err := trafficSvc.UpdatePolicy(ctx, "agent-q", TrafficPolicy{
+	updated, err := trafficSvc.UpdatePolicy(ctx, "local", TrafficPolicy{
 		Direction:               "both",
 		CycleStartDay:           1,
 		MonthlyQuotaBytes:       &quota,
@@ -661,62 +696,82 @@ func TestTrafficQuotaWarningThresholdAndBlockRecoveryAlerts(t *testing.T) {
 		t.Fatalf("expected warning_threshold_percent=70, got %+v", updated.WarningThresholdPercent)
 	}
 
-	// Ingest 750 bytes -> crosses 70% warning threshold once
+	// Local-agent heartbeat 1 crosses 70% BEFORE any alert channel is configured.
+	// It must NOT permanently suppress future delivery once a channel is added.
 	stats750 := AgentStats{
 		"traffic": map[string]any{
 			"total": map[string]any{"rx_bytes": uint64(400), "tx_bytes": uint64(350)},
 		},
 	}
-	if err := trafficSvc.IngestHeartbeat(ctx, "agent-q", stats750); err != nil {
+	if err := trafficSvc.IngestHeartbeat(ctx, "local", stats750); err != nil {
 		t.Fatalf("IngestHeartbeat 750 failed: %v", err)
 	}
-	// Ingest 850 bytes -> same billing cycle, must NOT emit duplicate warning
+	if blocked, _, err := trafficSvc.BlockState(ctx, "local"); err != nil || blocked {
+		t.Fatalf("expected unblocked at 750/1000, got blocked=%v err=%v", blocked, err)
+	}
+	_ = alertSvc.WaitIdle(ctx)
+
+	// Now create an enabled webhook channel.
+	if _, err := alertSvc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Traffic Alerts",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL},
+	}); err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	// Heartbeat 2 (850 bytes) should deliver traffic.quota_warning once.
 	stats850 := AgentStats{
 		"traffic": map[string]any{
 			"total": map[string]any{"rx_bytes": uint64(450), "tx_bytes": uint64(400)},
 		},
 	}
-	if err := trafficSvc.IngestHeartbeat(ctx, "agent-q", stats850); err != nil {
+	if err := trafficSvc.IngestHeartbeat(ctx, "local", stats850); err != nil {
 		t.Fatalf("IngestHeartbeat 850 failed: %v", err)
 	}
+	_ = alertSvc.WaitIdle(ctx)
 
-	events := emitter.snapshot()
-	if len(events) != 1 || events[0].EventType != AlertEventTrafficQuotaWarning || !events[0].DedupOnce {
-		t.Fatalf("expected exactly 1 cycle-deduped quota warning, got %+v", events)
+	// Heartbeat 3 (900 bytes) in same cycle must be deduplicated by AlertService DedupOnce.
+	stats900 := AgentStats{
+		"traffic": map[string]any{
+			"total": map[string]any{"rx_bytes": uint64(500), "tx_bytes": uint64(400)},
+		},
 	}
+	if err := trafficSvc.IngestHeartbeat(ctx, "local", stats900); err != nil {
+		t.Fatalf("IngestHeartbeat 900 failed: %v", err)
+	}
+	_ = alertSvc.WaitIdle(ctx)
 
-	// Trigger block and recovery via policy recomputation
-	smallQuota := int64(500)
-	if _, err := trafficSvc.UpdatePolicy(ctx, "agent-q", TrafficPolicy{
-		Direction:               "both",
-		CycleStartDay:           1,
-		MonthlyQuotaBytes:       &smallQuota,
-		BlockWhenExceeded:       true,
-		WarningThresholdPercent: &warnPct,
-	}); err != nil {
-		t.Fatalf("UpdatePolicy small quota failed: %v", err)
+	// Local-agent heartbeat 4 exceeds quota (1200 bytes) -> triggers traffic.quota_blocked
+	// directly via local-agent sync path (IngestHeartbeat + BlockState), without UpdatePolicy.
+	stats1200 := AgentStats{
+		"traffic": map[string]any{
+			"total": map[string]any{"rx_bytes": uint64(700), "tx_bytes": uint64(500)},
+		},
 	}
-	largeQuota := int64(5000)
-	if _, err := trafficSvc.UpdatePolicy(ctx, "agent-q", TrafficPolicy{
-		Direction:               "both",
-		CycleStartDay:           1,
-		MonthlyQuotaBytes:       &largeQuota,
-		BlockWhenExceeded:       true,
-		WarningThresholdPercent: &warnPct,
-	}); err != nil {
-		t.Fatalf("UpdatePolicy large quota failed: %v", err)
+	if err := trafficSvc.IngestHeartbeat(ctx, "local", stats1200); err != nil {
+		t.Fatalf("IngestHeartbeat 1200 failed: %v", err)
 	}
+	if blocked, _, err := trafficSvc.BlockState(ctx, "local"); err != nil || !blocked {
+		t.Fatalf("expected blocked at 1200/1000, got blocked=%v err=%v", blocked, err)
+	}
+	_ = alertSvc.WaitIdle(ctx)
 
-	events = emitter.snapshot()
-	types := make([]string, 0, len(events))
-	for _, ev := range events {
-		types = append(types, ev.EventType)
+	// Advance clock to next billing cycle -> local-agent BlockState detects recovery and emits traffic.quota_recovered.
+	setNow(time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC))
+	if blocked, _, err := trafficSvc.BlockState(ctx, "local"); err != nil || blocked {
+		t.Fatalf("expected unblocked in new billing cycle, got blocked=%v err=%v", blocked, err)
 	}
-	if len(types) != 3 ||
-		types[0] != AlertEventTrafficQuotaWarning ||
-		types[1] != AlertEventTrafficQuotaBlocked ||
-		types[2] != AlertEventTrafficQuotaRecovered {
-		t.Fatalf("unexpected traffic alert sequence: %v", types)
+	_ = alertSvc.WaitIdle(ctx)
+
+	receivedMu.Lock()
+	got := append([]string(nil), received...)
+	receivedMu.Unlock()
+	if len(got) != 3 ||
+		got[0] != AlertEventTrafficQuotaWarning ||
+		got[1] != AlertEventTrafficQuotaBlocked ||
+		got[2] != AlertEventTrafficQuotaRecovered {
+		t.Fatalf("unexpected local-agent traffic alert sequence: %v", got)
 	}
 }
 
@@ -758,5 +813,246 @@ func TestCertificateRenewalFailureEmitsAlert(t *testing.T) {
 	events := emitter.snapshot()
 	if len(events) != 1 || events[0].EventType != AlertEventCertRenewalFailed || events[0].TargetID != "1" {
 		t.Fatalf("expected 1 cert.renewal_failed alert, got %+v", events)
+	}
+}
+
+func TestLocalHTTP01CertificateFailureAlerts(t *testing.T) {
+	now := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	baseRow := managedCertificateToRow(ManagedCertificate{
+		ID:              21,
+		Domain:          "http01.example.com",
+		Enabled:         true,
+		Scope:           "domain",
+		IssuerMode:      "local_http01",
+		TargetAgentIDs:  []string{"edge-1"},
+		CertificateType: "acme",
+		Status:          "pending",
+		Revision:        2,
+	})
+
+	// 1. Explicit agent certificate report transitions pending -> error
+	nextRows, _, alerts, changed := applyManagedCertificateHeartbeatReportsWithAlerts(
+		[]storage.ManagedCertificateRow{baseRow},
+		"edge-1",
+		[]ManagedCertificateHeartbeatReport{
+			{
+				ID:         21,
+				Domain:     "http01.example.com",
+				Status:     "error",
+				LastError:  "http-01 challenge failed: connection refused",
+				RetryCount: 1,
+				UpdatedAt:  now.Format(time.RFC3339),
+			},
+		},
+		now,
+	)
+	if !changed || len(alerts) != 1 || alerts[0].EventType != AlertEventCertRenewalFailed || alerts[0].TargetID != "21" {
+		t.Fatalf("expected 1 local_http01 report failure alert, got changed=%v alerts=%+v", changed, alerts)
+	}
+
+	// 2. Identical error report does NOT emit a duplicate alert
+	_, _, dupAlerts, _ := applyManagedCertificateHeartbeatReportsWithAlerts(
+		nextRows,
+		"edge-1",
+		[]ManagedCertificateHeartbeatReport{
+			{
+				ID:         21,
+				Domain:     "http01.example.com",
+				Status:     "error",
+				LastError:  "http-01 challenge failed: connection refused",
+				RetryCount: 1,
+				UpdatedAt:  now.Format(time.RFC3339),
+			},
+		},
+		now,
+	)
+	if len(dupAlerts) != 0 {
+		t.Fatalf("expected 0 alerts for unchanged error report, got %+v", dupAlerts)
+	}
+
+	// 3. Incremented RetryCount or changed LastError emits again
+	_, _, retryAlerts, _ := applyManagedCertificateHeartbeatReportsWithAlerts(
+		nextRows,
+		"edge-1",
+		[]ManagedCertificateHeartbeatReport{
+			{
+				ID:         21,
+				Domain:     "http01.example.com",
+				Status:     "error",
+				LastError:  "http-01 challenge failed: timeout",
+				RetryCount: 2,
+				UpdatedAt:  now.Add(time.Minute).Format(time.RFC3339),
+			},
+		},
+		now.Add(time.Minute),
+	)
+	if len(retryAlerts) != 1 || retryAlerts[0].EventType != AlertEventCertRenewalFailed {
+		t.Fatalf("expected 1 alert on updated local_http01 error/retry, got %+v", retryAlerts)
+	}
+
+	// 4. Legacy agent applyStatus == "error" reconciliation emits cert.renewal_failed
+	rules := []storage.HTTPRuleRow{
+		{ID: 1, AgentID: "edge-1", FrontendURL: "https://http01.example.com", Enabled: true},
+	}
+	_, legacyAlerts, legacyChanged := reconcileLocalHTTP01CertificatesForAgentWithAlerts(
+		[]storage.ManagedCertificateRow{baseRow},
+		"edge-1",
+		[]string{"cert_install", "local_acme"},
+		rules,
+		2,
+		"error",
+		"acme http-01 port 80 unreachable",
+		map[int]struct{}{},
+		now,
+	)
+	if !legacyChanged || len(legacyAlerts) != 1 || legacyAlerts[0].EventType != AlertEventCertRenewalFailed {
+		t.Fatalf("expected 1 legacy local_http01 reconcile failure alert, got changed=%v alerts=%+v", legacyChanged, legacyAlerts)
+	}
+}
+
+func TestAlertServiceCloseDoesNotStallOnHangingTarget(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	releaseServer := make(chan struct{})
+	started := make(chan struct{}, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-releaseServer:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer func() {
+		close(releaseServer)
+		srv.Close()
+	}()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RequestTimeout:      10 * time.Second,
+		RetryBaseDelay:      time.Second,
+	})
+	svc.Start()
+
+	cooldown := 0
+	if _, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:            "Hanging Hook",
+		Type:            AlertChannelTypeWebhook,
+		Config:          map[string]any{"url": srv.URL},
+		CooldownSeconds: &cooldown,
+	}); err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	for i := 0; i < 6; i++ {
+		svc.Emit(AlertEvent{
+			EventType: AlertEventNodeOffline,
+			TargetID:  "agent-hang",
+			Title:     "Hang test",
+		})
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for worker to hit hanging server")
+	}
+
+	closeStart := time.Now()
+	if err := svc.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if elapsed := time.Since(closeStart); elapsed > time.Second {
+		t.Fatalf("Close() stalled for %v against hanging endpoint", elapsed)
+	}
+}
+
+func TestAlertUpdateChannelRejectsTypeChange(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	ctx := context.Background()
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:    "TG Channel",
+		Type:    AlertChannelTypeTelegram,
+		Config:  map[string]any{"chat_id": "-1001"},
+		Secrets: map[string]string{"bot_token": "123:ABC"},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	_, err = svc.UpdateChannel(ctx, ch.ID, AlertChannelInput{
+		Name:   "TG Converted",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": "https://hooks.example.com/alerts"},
+	})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument when changing channel type, got %v", err)
+	}
+}
+
+func TestAlertSMTPDisplayNameEnvelopeAndConcurrentDedup(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	// 1. SMTP display-name From extracts bare address for EnvelopeFrom
+	parsed, err := parseSMTPChannelConfig(map[string]any{
+		"host": "smtp.example.com",
+		"port": 587,
+		"from": "NRE Alerts <alerts@example.com>",
+		"to":   []string{"Ops <ops@example.com>"},
+	})
+	if err != nil {
+		t.Fatalf("parseSMTPChannelConfig failed: %v", err)
+	}
+	if parsed.EnvelopeFrom != "alerts@example.com" || parsed.From != "NRE Alerts <alerts@example.com>" {
+		t.Fatalf("unexpected SMTP from parsing: from=%q envelope=%q", parsed.From, parsed.EnvelopeFrom)
+	}
+
+	// 2. Concurrent identical events across 2 workers produce only 1 delivery
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		time.Sleep(60 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{
+		AllowPrivateTargets: true,
+		RetryBaseDelay:      5 * time.Millisecond,
+	})
+	svc.Start()
+	defer func() { _ = svc.Close() }()
+
+	cooldown := 300
+	if _, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:            "Concurrent Hook",
+		Type:            AlertChannelTypeWebhook,
+		Config:          map[string]any{"url": srv.URL},
+		CooldownSeconds: &cooldown,
+	}); err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	ev := AlertEvent{
+		EventType: AlertEventNodeOffline,
+		TargetID:  "agent-race",
+		DedupKey:  "node.offline:agent-race",
+		Title:     "Race test",
+	}
+	svc.Emit(ev)
+	svc.Emit(ev)
+	if err := svc.WaitIdle(ctx); err != nil {
+		t.Fatalf("WaitIdle failed: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected exactly 1 delivery for concurrent duplicate events, got %d", hits.Load())
 	}
 }

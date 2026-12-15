@@ -587,14 +587,18 @@ func (s *certificateService) SetAlertEmitter(emitter AlertEmitter) {
 	s.alertEmitter = emitter
 }
 
-func (s *certificateService) effectiveAlertEmitter() AlertEmitter {
-	if s != nil && s.alertEmitter != nil {
-		return s.alertEmitter
-	}
+func effectiveDefaultCertificateAlertEmitter() AlertEmitter {
 	defaultCertAlertEmitterMu.RLock()
 	emitter := defaultCertAlertEmitter
 	defaultCertAlertEmitterMu.RUnlock()
 	return emitter
+}
+
+func (s *certificateService) effectiveAlertEmitter() AlertEmitter {
+	if s != nil && s.alertEmitter != nil {
+		return s.alertEmitter
+	}
+	return effectiveDefaultCertificateAlertEmitter()
 }
 
 func (s *certificateService) emitCertificateFailureAlert(cert ManagedCertificate, stage string, failureErr error) {
@@ -3097,8 +3101,18 @@ func normalizeManagedCertificateHeartbeatReports(reports []ManagedCertificateHea
 }
 
 func applyManagedCertificateHeartbeatReports(rows []storage.ManagedCertificateRow, agentID string, reports []ManagedCertificateHeartbeatReport, now time.Time) ([]storage.ManagedCertificateRow, map[int]struct{}, bool) {
+	nextRows, reportedCertIDs, alerts, changed := applyManagedCertificateHeartbeatReportsWithAlerts(rows, agentID, reports, now)
+	if emitter := effectiveDefaultCertificateAlertEmitter(); emitter != nil {
+		for _, event := range alerts {
+			emitter.Emit(event)
+		}
+	}
+	return nextRows, reportedCertIDs, changed
+}
+
+func applyManagedCertificateHeartbeatReportsWithAlerts(rows []storage.ManagedCertificateRow, agentID string, reports []ManagedCertificateHeartbeatReport, now time.Time) ([]storage.ManagedCertificateRow, map[int]struct{}, []AlertEvent, bool) {
 	if strings.TrimSpace(agentID) == "" || len(reports) == 0 {
-		return rows, map[int]struct{}{}, false
+		return rows, map[int]struct{}{}, nil, false
 	}
 
 	reportsByID := make(map[int]ManagedCertificateHeartbeatReport, len(reports))
@@ -3113,6 +3127,7 @@ func applyManagedCertificateHeartbeatReports(rows []storage.ManagedCertificateRo
 	}
 
 	reportedCertIDs := make(map[int]struct{}, len(reportsByID))
+	var failureAlerts []AlertEvent
 	changed := false
 	nextRows := append([]storage.ManagedCertificateRow(nil), rows...)
 	for index, row := range nextRows {
@@ -3142,31 +3157,47 @@ func applyManagedCertificateHeartbeatReports(rows []storage.ManagedCertificateRo
 		if !managedCertificateEqual(cert, next) {
 			nextRows[index] = managedCertificateToRow(next)
 			changed = true
+			if isLocalReport {
+				if alertEvent, shouldEmit := buildLocalHTTP01FailureAlert(cert, next, agentID, now); shouldEmit {
+					failureAlerts = append(failureAlerts, alertEvent)
+				}
+			}
 		}
 	}
-	return nextRows, reportedCertIDs, changed
+	return nextRows, reportedCertIDs, failureAlerts, changed
 }
 
 func reconcileLocalHTTP01CertificatesForAgent(rows []storage.ManagedCertificateRow, agentID string, capabilities []string, rules []storage.HTTPRuleRow, applyRevision int, applyStatus string, applyMessage string, reportedCertIDs map[int]struct{}, now time.Time) ([]storage.ManagedCertificateRow, bool) {
+	nextRows, alerts, changed := reconcileLocalHTTP01CertificatesForAgentWithAlerts(rows, agentID, capabilities, rules, applyRevision, applyStatus, applyMessage, reportedCertIDs, now)
+	if emitter := effectiveDefaultCertificateAlertEmitter(); emitter != nil {
+		for _, event := range alerts {
+			emitter.Emit(event)
+		}
+	}
+	return nextRows, changed
+}
+
+func reconcileLocalHTTP01CertificatesForAgentWithAlerts(rows []storage.ManagedCertificateRow, agentID string, capabilities []string, rules []storage.HTTPRuleRow, applyRevision int, applyStatus string, applyMessage string, reportedCertIDs map[int]struct{}, now time.Time) ([]storage.ManagedCertificateRow, []AlertEvent, bool) {
 	if strings.TrimSpace(agentID) == "" || applyRevision <= 0 {
-		return rows, false
+		return rows, nil, false
 	}
 	// Modern agents report certificate outcomes explicitly. A successful older
 	// configuration may not contain the current HTTPS rule or its certificate;
 	// treating that heartbeat as issuance fabricates an active certificate and
 	// overwrites its failure. Retain inference only for legacy agents.
 	if agentHasCapability(capabilities, managedCertificateReportsCapability) {
-		return rows, false
+		return rows, nil, false
 	}
 	if !agentHasCapability(capabilities, "cert_install") || !agentHasCapability(capabilities, "local_acme") {
-		return rows, false
+		return rows, nil, false
 	}
 	status := strings.ToLower(strings.TrimSpace(applyStatus))
 	if status != "success" && status != "error" {
-		return rows, false
+		return rows, nil, false
 	}
 
 	appliedAt := now.UTC().Format(time.RFC3339)
+	var failureAlerts []AlertEvent
 	changed := false
 	nextRows := append([]storage.ManagedCertificateRow(nil), rows...)
 	for index, row := range nextRows {
@@ -3217,10 +3248,61 @@ func reconcileLocalHTTP01CertificatesForAgent(rows []storage.ManagedCertificateR
 			if !managedCertificateEqual(cert, next) {
 				nextRows[index] = managedCertificateToRow(next)
 				changed = true
+				if alertEvent, shouldEmit := buildLocalHTTP01FailureAlert(cert, next, agentID, now); shouldEmit {
+					failureAlerts = append(failureAlerts, alertEvent)
+				}
 			}
 		}
 	}
-	return nextRows, changed
+	return nextRows, failureAlerts, changed
+}
+
+func buildLocalHTTP01FailureAlert(prev, next ManagedCertificate, agentID string, now time.Time) (AlertEvent, bool) {
+	prevStatus := strings.ToLower(strings.TrimSpace(prev.Status))
+	nextStatus := strings.ToLower(strings.TrimSpace(next.Status))
+	prevErr := strings.TrimSpace(prev.LastError)
+	nextErr := strings.TrimSpace(next.LastError)
+
+	topFailure := nextStatus == "error" && (prevStatus != "error" || (nextErr != "" && nextErr != prevErr) || next.RetryCount > prev.RetryCount)
+
+	trimmedAgentID := strings.TrimSpace(agentID)
+	prevAgentRep := prev.AgentReports[trimmedAgentID]
+	nextAgentRep := next.AgentReports[trimmedAgentID]
+	prevAgentStatus := strings.ToLower(strings.TrimSpace(prevAgentRep.Status))
+	nextAgentStatus := strings.ToLower(strings.TrimSpace(nextAgentRep.Status))
+	prevAgentErr := strings.TrimSpace(prevAgentRep.LastError)
+	nextAgentErr := strings.TrimSpace(nextAgentRep.LastError)
+
+	agentFailure := nextAgentStatus == "error" && (prevAgentStatus != "error" || (nextAgentErr != "" && nextAgentErr != prevAgentErr))
+
+	if !topFailure && !agentFailure {
+		return AlertEvent{}, false
+	}
+	errMsg := nextErr
+	if errMsg == "" {
+		errMsg = nextAgentErr
+	}
+	if errMsg == "" {
+		errMsg = "local ACME HTTP-01 issuance/renewal failed"
+	}
+	return AlertEvent{
+		EventType: AlertEventCertRenewalFailed,
+		Severity:  "critical",
+		TargetID:  strconv.Itoa(next.ID),
+		DedupKey:  fmt.Sprintf("%s:%d", AlertEventCertRenewalFailed, next.ID),
+		Title:     fmt.Sprintf("证书签发/续签失败: %s", next.Domain),
+		Summary:   fmt.Sprintf("节点 %s 上的公网 HTTP-01 证书 %s (#%d) 签发/续签失败：%s", trimmedAgentID, next.Domain, next.ID, errMsg),
+		Details: map[string]any{
+			"cert_id":     next.ID,
+			"domain":      next.Domain,
+			"agent_id":    trimmedAgentID,
+			"issuer_mode": next.IssuerMode,
+			"stage":       "local_http01",
+			"retry_count": next.RetryCount,
+			"error":       errMsg,
+		},
+		OccurredAt: now.UTC(),
+	}, true
 }
 
 func findManagedCertificateHeartbeatReport(cert ManagedCertificate, reportsByID map[int]ManagedCertificateHeartbeatReport, reportsByDomain map[string]ManagedCertificateHeartbeatReport) (ManagedCertificateHeartbeatReport, bool) {

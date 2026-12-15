@@ -38,7 +38,9 @@ export async function deleteAlertChannel(id) {
 }
 
 export async function testAlertChannel(id) {
-  const res = await api.post(`/alerts/channels/${encodeURIComponent(id)}/test`)
+  const res = await api.post(`/alerts/channels/${encodeURIComponent(id)}/test`, null, {
+    timeout: 15000
+  })
   return res.data?.delivery
 }
 

@@ -123,13 +123,13 @@ type trafficWarningThresholdStore interface {
 }
 
 type trafficService struct {
-	enabled          bool
-	store            trafficStore
-	now              func() time.Time
-	tz               *time.Location
-	alertEmitter     AlertEmitter
-	warningEmittedMu sync.Mutex
-	warningEmitted   map[string]struct{}
+	enabled             bool
+	store               trafficStore
+	now                 func() time.Time
+	tz                  *time.Location
+	alertEmitter        AlertEmitter
+	blockAlertMu        sync.Mutex
+	lastObservedBlocked map[string]bool
 }
 
 func NewTrafficService(cfg TrafficServiceConfig, store trafficStore) *trafficService {
@@ -142,11 +142,11 @@ func NewTrafficService(cfg TrafficServiceConfig, store trafficStore) *trafficSer
 		tz = time.UTC
 	}
 	return &trafficService{
-		enabled:        cfg.Enabled,
-		store:          store,
-		now:            now,
-		tz:             tz,
-		warningEmitted: make(map[string]struct{}),
+		enabled:             cfg.Enabled,
+		store:               store,
+		now:                 now,
+		tz:                  tz,
+		lastObservedBlocked: make(map[string]bool),
 	}
 }
 
@@ -155,6 +155,10 @@ func (s *trafficService) SetAlertEmitter(emitter AlertEmitter) {
 		return
 	}
 	s.alertEmitter = emitter
+}
+
+func (s *trafficService) ObservesTrafficBlockAlerts() bool {
+	return s != nil && s.alertEmitter != nil
 }
 
 func NewTrafficServiceConfig(enabled bool, timezoneName string) (TrafficServiceConfig, error) {
@@ -537,6 +541,15 @@ func (s *trafficService) Summary(ctx context.Context, agentID string) (TrafficSu
 }
 
 func (s *trafficService) BlockState(ctx context.Context, agentID string) (bool, string, error) {
+	blocked, reason, err := s.computeBlockState(ctx, agentID)
+	if err != nil {
+		return false, "", err
+	}
+	s.observeTrafficBlockState(ctx, agentID, false, false, blocked, reason)
+	return blocked, reason, nil
+}
+
+func (s *trafficService) computeBlockState(ctx context.Context, agentID string) (bool, string, error) {
 	if err := s.requireEnabled(); err != nil {
 		return false, "", err
 	}
@@ -1019,8 +1032,43 @@ func (s *trafficService) recomputeAgentTrafficBlockState(ctx context.Context, ag
 	}); err != nil {
 		return err
 	}
-	emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), agentID, previousBlocked, summary.Blocked, reason)
+	s.observeTrafficBlockState(ctx, agentID, previousBlocked, true, summary.Blocked, reason)
 	return nil
+}
+
+func (s *trafficService) observeTrafficBlockState(ctx context.Context, agentID string, knownPrev bool, hasKnownPrev bool, blocked bool, reason string) {
+	if s == nil || s.alertEmitter == nil {
+		return
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return
+	}
+	s.blockAlertMu.Lock()
+	if s.lastObservedBlocked == nil {
+		s.lastObservedBlocked = make(map[string]bool)
+	}
+	prev, tracked := s.lastObservedBlocked[agentID]
+	s.blockAlertMu.Unlock()
+
+	if !tracked {
+		if hasKnownPrev {
+			prev = knownPrev
+		} else if stateStore, ok := s.store.(trafficBlockStateStore); ok {
+			if storedBlocked, _, found, err := stateStore.GetAgentTrafficState(ctx, agentID); err == nil && found {
+				prev = storedBlocked
+			}
+		}
+	}
+
+	s.blockAlertMu.Lock()
+	if cur, ok := s.lastObservedBlocked[agentID]; ok {
+		prev = cur
+	}
+	s.lastObservedBlocked[agentID] = blocked
+	s.blockAlertMu.Unlock()
+
+	emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), agentID, prev, blocked, reason)
 }
 
 func (s *trafficService) decorateTrafficPolicy(ctx context.Context, agentID string, policy TrafficPolicy) TrafficPolicy {
@@ -1046,7 +1094,8 @@ func (s *trafficService) evaluateQuotaWarningAlert(ctx context.Context, agentID 
 	if err != nil {
 		return
 	}
-	if summary.MonthlyQuotaBytes == nil || *summary.MonthlyQuotaBytes <= 0 || summary.Blocked {
+	s.observeTrafficBlockState(ctx, agentID, false, false, summary.Blocked, summary.BlockReason)
+	if summary.MonthlyQuotaBytes == nil || *summary.MonthlyQuotaBytes <= 0 {
 		return
 	}
 	threshold := defaultTrafficWarningThresholdPct
@@ -1057,17 +1106,6 @@ func (s *trafficService) evaluateQuotaWarningAlert(ctx context.Context, agentID 
 		return
 	}
 	dedupKey := fmt.Sprintf("%s:%s:%s", AlertEventTrafficQuotaWarning, agentID, summary.CycleStart)
-	s.warningEmittedMu.Lock()
-	if s.warningEmitted == nil {
-		s.warningEmitted = make(map[string]struct{})
-	}
-	if _, already := s.warningEmitted[dedupKey]; already {
-		s.warningEmittedMu.Unlock()
-		return
-	}
-	s.warningEmitted[dedupKey] = struct{}{}
-	s.warningEmittedMu.Unlock()
-
 	s.alertEmitter.Emit(AlertEvent{
 		EventType: AlertEventTrafficQuotaWarning,
 		Severity:  "warning",

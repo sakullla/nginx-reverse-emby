@@ -1809,7 +1809,9 @@ func (s *agentService) persistHeartbeatTrafficBlockState(ctx context.Context, ro
 		}); err != nil {
 			return err
 		}
-		emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), row.ID, previousBlocked, blocked, reason)
+		if observer, ok := s.trafficService.(interface{ ObservesTrafficBlockAlerts() bool }); !ok || !observer.ObservesTrafficBlockAlerts() {
+			emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), row.ID, previousBlocked, blocked, reason)
+		}
 	}
 	return nil
 }
@@ -1855,9 +1857,12 @@ func (s *agentService) reconcileManagedCertificatesFromHeartbeat(ctx context.Con
 
 	capabilities := parseStringArray(row.CapabilitiesJSON)
 	now := s.now()
+	var failureAlerts []AlertEvent
 	update := func(rows []storage.ManagedCertificateRow) ([]storage.ManagedCertificateRow, bool, error) {
-		nextRows, reportedCertIDs, changed := applyManagedCertificateHeartbeatReports(rows, row.ID, request.ManagedCertificateReports, now)
-		nextRows, reconciled := reconcileLocalHTTP01CertificatesForAgent(nextRows, row.ID, capabilities, rules, row.LastApplyRevision, row.LastApplyStatus, row.LastApplyMessage, reportedCertIDs, now)
+		failureAlerts = nil
+		nextRows, reportedCertIDs, reportAlerts, changed := applyManagedCertificateHeartbeatReportsWithAlerts(rows, row.ID, request.ManagedCertificateReports, now)
+		nextRows, reconcileAlerts, reconciled := reconcileLocalHTTP01CertificatesForAgentWithAlerts(nextRows, row.ID, capabilities, rules, row.LastApplyRevision, row.LastApplyStatus, row.LastApplyMessage, reportedCertIDs, now)
+		failureAlerts = append(reportAlerts, reconcileAlerts...)
 		return nextRows, changed || reconciled, nil
 	}
 	if atomicStore, ok := s.store.(storage.ManagedCertificateUpdateStore); ok {
@@ -1882,6 +1887,15 @@ func (s *agentService) reconcileManagedCertificatesFromHeartbeat(ctx context.Con
 			return s.store.SaveManagedCertificates(ctx, nextRows)
 		}(); err != nil {
 			return err
+		}
+	}
+	emitter := s.alertEmitter
+	if emitter == nil {
+		emitter = effectiveDefaultCertificateAlertEmitter()
+	}
+	if emitter != nil {
+		for _, event := range failureAlerts {
+			emitter.Emit(event)
 		}
 	}
 	fullStore, ok := s.store.(storage.Store)

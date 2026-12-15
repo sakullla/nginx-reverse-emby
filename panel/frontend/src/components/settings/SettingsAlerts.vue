@@ -443,7 +443,7 @@ const form = reactive({
   enabled: true,
   cooldown_seconds: 300,
   events: [],
-  webhook: { url: '', method: 'POST' },
+  webhook: { url: '', method: 'POST', headers: null },
   telegram: { chat_id: '', api_base_url: 'https://api.telegram.org' },
   smtp: { host: '', port: 587, username: '', from: '', to: '', use_tls: false, starttls: true },
   bark: { server_url: 'https://api.day.app', group: 'NRE', sound: '' },
@@ -504,7 +504,11 @@ function resetForm(channel = null) {
   const cfg = channel?.config || {}
   form.webhook = {
     url: channel?.type === 'webhook' ? (cfg.url || '') : '',
-    method: channel?.type === 'webhook' ? (cfg.method || 'POST') : 'POST'
+    method: channel?.type === 'webhook' ? (cfg.method || 'POST') : 'POST',
+    headers:
+      channel?.type === 'webhook' && cfg.headers && typeof cfg.headers === 'object'
+        ? { ...cfg.headers }
+        : null
   }
   form.telegram = {
     chat_id: channel?.type === 'telegram' ? (cfg.chat_id || '') : '',
@@ -557,6 +561,9 @@ function buildPayload() {
   }
   if (form.type === 'webhook') {
     payload.config = { url: form.webhook.url, method: form.webhook.method || 'POST' }
+    if (form.webhook.headers && Object.keys(form.webhook.headers).length > 0) {
+      payload.config.headers = { ...form.webhook.headers }
+    }
     if (form.secrets.secret.trim()) payload.secrets.secret = form.secrets.secret.trim()
     if (form.secrets.bearer_token.trim()) payload.secrets.bearer_token = form.secrets.bearer_token.trim()
   } else if (form.type === 'telegram') {

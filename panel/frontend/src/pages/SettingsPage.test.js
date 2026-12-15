@@ -175,4 +175,56 @@ describe('SettingsPage', () => {
     expect(wrapper.find('[data-testid="alert-feedback"]').text()).toContain('测试通知已成功发送')
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(2)
   })
+
+  it('preserves existing webhook custom headers when editing a channel in SettingsAlerts', async () => {
+    alertsApi.fetchAlertChannels.mockResolvedValue([
+      {
+        id: 'alch_hdr',
+        name: 'Custom Header Hook',
+        type: 'webhook',
+        enabled: true,
+        events: ['node.offline'],
+        config: {
+          url: 'https://hooks.example.com/alerts',
+          method: 'POST',
+          headers: { 'X-Tenant': 'ops', 'X-Env': 'prod' }
+        },
+        has_secret: true,
+        secret_fields: ['secret'],
+        cooldown_seconds: 300
+      }
+    ])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.updateAlertChannel.mockResolvedValue({
+      id: 'alch_hdr',
+      name: 'Custom Header Hook',
+      type: 'webhook',
+      enabled: true
+    })
+
+    const wrapper = mount(SettingsAlerts, {
+      global: {
+        stubs: {
+          BaseModal: { template: '<div v-if="modelValue"><slot /></div>', props: ['modelValue'] },
+          DeleteConfirmDialog: { template: '<div />' }
+        }
+      }
+    })
+    await flushPromises()
+
+    await wrapper.find('[data-testid="alert-edit-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(alertsApi.updateAlertChannel).toHaveBeenCalledWith(
+      'alch_hdr',
+      expect.objectContaining({
+        config: expect.objectContaining({
+          url: 'https://hooks.example.com/alerts',
+          headers: { 'X-Tenant': 'ops', 'X-Env': 'prod' }
+        })
+      })
+    )
+  })
 })

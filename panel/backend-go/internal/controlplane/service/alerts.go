@@ -215,19 +215,22 @@ type AlertService struct {
 	workersWG        sync.WaitGroup
 	patrolWG         sync.WaitGroup
 	cooldownMemo     map[string]time.Time
+	inflightDedup    map[string]struct{}
 	nodeBaselineInit bool
 	nodeStatuses     map[string]string
+	persistedNodes   map[string]string
 	pkiAlertLevels   map[string]PKIAlertLevel
 }
 
 type smtpChannelConfig struct {
-	Host     string
-	Port     int
-	Username string
-	From     string
-	To       []string
-	UseTLS   bool
-	StartTLS bool
+	Host         string
+	Port         int
+	Username     string
+	From         string
+	EnvelopeFrom string
+	To           []string
+	UseTLS       bool
+	StartTLS     bool
 }
 
 func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOptions) *AlertService {
@@ -277,7 +280,9 @@ func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOp
 		queue:               make(chan AlertEvent, alertQueueCapacity),
 		stopCh:              make(chan struct{}),
 		cooldownMemo:        make(map[string]time.Time),
+		inflightDedup:       make(map[string]struct{}),
 		nodeStatuses:        make(map[string]string),
+		persistedNodes:      make(map[string]string),
 		pkiAlertLevels:      make(map[string]PKIAlertLevel),
 	}
 	if opts.HTTPClient != nil {
@@ -409,14 +414,19 @@ func (s *AlertService) runWorker(stopCh <-chan struct{}) {
 		case <-stopCh:
 			for {
 				select {
-				case event := <-s.queue:
-					s.dispatchEvent(context.Background(), event)
+				case <-s.queue:
 					s.inflight.Done()
 				default:
 					return
 				}
 			}
 		case event := <-s.queue:
+			select {
+			case <-stopCh:
+				s.inflight.Done()
+				continue
+			default:
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			go func() {
@@ -447,6 +457,13 @@ func (s *AlertService) runPatrolLoop(stopCh <-chan struct{}) {
 	if s.agents != nil {
 		if err := s.CheckNodes(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Printf("[alerts] initial node baseline check failed: %v", err)
+		}
+	}
+	// Run an initial certificate expiry scan on startup; the 24h durable
+	// cooldown prevents duplicate notifications across restarts.
+	if s.certificates != nil && ctx.Err() == nil {
+		if err := s.CheckExpiringCertificates(ctx); err != nil && ctx.Err() == nil {
+			s.logger.Printf("[alerts] initial certificate expiry check failed: %v", err)
 		}
 	}
 
@@ -496,9 +513,28 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 	}
 	now := s.now().UTC()
 	var events []AlertEvent
+	var toPersist []storage.AlertNodeStateRow
+
+	s.mu.Lock()
+	needLoadPersisted := !s.nodeBaselineInit
+	s.mu.Unlock()
+	var loadedPersisted map[string]string
+	if needLoadPersisted && s.store != nil {
+		if rows, loadErr := s.store.ListAlertNodeStates(ctx); loadErr == nil {
+			loadedPersisted = make(map[string]string, len(rows))
+			for _, row := range rows {
+				loadedPersisted[row.AgentID] = row.Status
+			}
+		}
+	}
 
 	s.mu.Lock()
 	firstPass := !s.nodeBaselineInit
+	if firstPass && loadedPersisted != nil {
+		for id, st := range loadedPersisted {
+			s.persistedNodes[id] = st
+		}
+	}
 	s.nodeBaselineInit = true
 	seen := make(map[string]struct{}, len(agents))
 	for _, agent := range agents {
@@ -509,6 +545,14 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 		seen[agent.ID] = struct{}{}
 		prev, existed := s.nodeStatuses[agent.ID]
 		s.nodeStatuses[agent.ID] = status
+		if persisted, ok := s.persistedNodes[agent.ID]; !ok || persisted != status {
+			s.persistedNodes[agent.ID] = status
+			toPersist = append(toPersist, storage.AlertNodeStateRow{
+				AgentID:   agent.ID,
+				Status:    status,
+				UpdatedAt: now,
+			})
+		}
 		if firstPass || !existed || prev == status {
 			continue
 		}
@@ -547,17 +591,9 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 
-	if s.store != nil {
-		for _, agent := range agents {
-			status := strings.ToLower(strings.TrimSpace(agent.Status))
-			if status != "online" {
-				status = "offline"
-			}
-			_ = s.store.SaveAlertNodeState(ctx, storage.AlertNodeStateRow{
-				AgentID:   agent.ID,
-				Status:    status,
-				UpdatedAt: now,
-			})
+	if s.store != nil && len(toPersist) > 0 {
+		for _, row := range toPersist {
+			_ = s.store.SaveAlertNodeState(ctx, row)
 		}
 	}
 
@@ -799,6 +835,9 @@ func (s *AlertService) prepareChannelRow(ctx context.Context, channelID string, 
 	channelType := strings.ToLower(strings.TrimSpace(input.Type))
 	if channelType == "" && existing != nil {
 		channelType = existing.Type
+	}
+	if existing != nil && channelType != existing.Type {
+		return storage.AlertChannelRow{}, fmt.Errorf("%w: alert channel type cannot be changed after creation", ErrInvalidArgument)
 	}
 	switch channelType {
 	case AlertChannelTypeWebhook, AlertChannelTypeTelegram, AlertChannelTypeSMTP, AlertChannelTypeBark:
@@ -1212,76 +1251,99 @@ func (s *AlertService) newHTTPClient() *http.Client {
 }
 
 func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
+	if ctx.Err() != nil {
+		return
+	}
 	rows, err := s.store.ListAlertChannels(ctx)
 	if err != nil {
-		s.logger.Printf("[alerts] failed to list channels for %s: %v", event.EventType, err)
+		if ctx.Err() == nil {
+			s.logger.Printf("[alerts] failed to list channels for %s: %v", event.EventType, err)
+		}
 		return
 	}
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			return
+		}
 		if !row.Enabled {
 			continue
 		}
 		if !channelSubscribesEvent(row, event.EventType) {
 			continue
 		}
-		if s.shouldSuppressByCooldown(ctx, row, event) {
+		acquired, memoKey := s.tryAcquireCooldownSlot(ctx, row, event)
+		if !acquired {
 			continue
 		}
-		s.deliverToChannel(ctx, row, event, alertMaxRetries)
+		delivery := s.deliverToChannel(ctx, row, event, alertMaxRetries)
+		s.releaseCooldownSlot(memoKey, delivery.Status == "sent")
 	}
 }
 
-func (s *AlertService) shouldSuppressByCooldown(ctx context.Context, row storage.AlertChannelRow, event AlertEvent) bool {
+func (s *AlertService) tryAcquireCooldownSlot(ctx context.Context, row storage.AlertChannelRow, event AlertEvent) (bool, string) {
 	if event.EventType == AlertEventTest {
-		return false
+		return true, ""
 	}
 	dedupKey := strings.TrimSpace(event.DedupKey)
 	if dedupKey == "" {
-		return false
+		return true, ""
 	}
 	now := s.now().UTC()
 	memoKey := row.ID + "\x00" + dedupKey
-
-	if event.DedupOnce {
-		s.mu.Lock()
-		_, exists := s.cooldownMemo[memoKey]
-		s.mu.Unlock()
-		if exists {
-			return true
-		}
-		found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, time.Time{})
-		if err == nil && found {
-			s.mu.Lock()
-			s.cooldownMemo[memoKey] = now
-			s.mu.Unlock()
-			return true
-		}
-		return false
-	}
 
 	cooldown := time.Duration(row.CooldownSeconds) * time.Second
 	if event.CooldownOverride > cooldown {
 		cooldown = event.CooldownOverride
 	}
-	if cooldown <= 0 {
-		return false
+	enforceCooldown := event.DedupOnce || cooldown > 0
+	if !enforceCooldown {
+		return true, ""
 	}
 
 	s.mu.Lock()
-	lastSent, ok := s.cooldownMemo[memoKey]
-	s.mu.Unlock()
-	if ok && now.Sub(lastSent) < cooldown {
-		return true
+	if _, busy := s.inflightDedup[memoKey]; busy {
+		s.mu.Unlock()
+		return false, ""
 	}
+	if event.DedupOnce {
+		if _, exists := s.cooldownMemo[memoKey]; exists {
+			s.mu.Unlock()
+			return false, ""
+		}
+	} else {
+		if lastSent, ok := s.cooldownMemo[memoKey]; ok && now.Sub(lastSent) < cooldown {
+			s.mu.Unlock()
+			return false, ""
+		}
+	}
+	s.inflightDedup[memoKey] = struct{}{}
+	s.mu.Unlock()
 
-	found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, now.Add(-cooldown))
+	var since time.Time
+	if !event.DedupOnce {
+		since = now.Add(-cooldown)
+	}
+	found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, since)
 	if err == nil && found {
 		s.mu.Lock()
+		delete(s.inflightDedup, memoKey)
 		s.cooldownMemo[memoKey] = now
 		s.mu.Unlock()
-		return true
+		return false, ""
 	}
-	return false
+	return true, memoKey
+}
+
+func (s *AlertService) releaseCooldownSlot(memoKey string, delivered bool) {
+	if memoKey == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.inflightDedup, memoKey)
+	if delivered {
+		s.cooldownMemo[memoKey] = s.now().UTC()
+	}
+	s.mu.Unlock()
 }
 
 func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, maxRetries int) AlertDelivery {
@@ -1303,6 +1365,10 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 			totalAttempts = 1
 		}
 		for attempt := 1; attempt <= totalAttempts; attempt++ {
+			if ctx.Err() != nil {
+				lastErr = ctx.Err()
+				break
+			}
 			attempts = attempt
 			attemptCtx, cancel := context.WithTimeout(ctx, s.requestTimeout)
 			err := s.sendOnce(attemptCtx, row, secretValues, event)
@@ -1312,6 +1378,9 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 				break
 			}
 			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
 			if attempt < totalAttempts {
 				delay := s.retryBaseDelay << uint(attempt-1)
 				timer := time.NewTimer(delay)
@@ -1331,10 +1400,25 @@ func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertCh
 	if lastErr != nil {
 		status = "failed"
 		errMsg = redactSecretStrings(lastErr.Error(), secretValues)
-	} else if event.EventType != AlertEventTest && strings.TrimSpace(event.DedupKey) != "" {
-		s.mu.Lock()
-		s.cooldownMemo[row.ID+"\x00"+strings.TrimSpace(event.DedupKey)] = s.now().UTC()
-		s.mu.Unlock()
+	}
+	// If shutdown canceled an in-flight async delivery, return immediately
+	// without stalling Close() on a canceled DB write.
+	if ctx.Err() != nil && event.EventType != AlertEventTest {
+		return AlertDelivery{
+			ChannelID:    row.ID,
+			ChannelName:  row.Name,
+			ChannelType:  row.Type,
+			EventType:    event.EventType,
+			TargetID:     event.TargetID,
+			DedupKey:     event.DedupKey,
+			Severity:     event.Severity,
+			Title:        event.Title,
+			Summary:      event.Summary,
+			Status:       status,
+			Attempts:     attempts,
+			ErrorMessage: errMsg,
+			CreatedAt:    s.now().UTC().Format(time.RFC3339),
+		}
 	}
 
 	saved, saveErr := s.store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
@@ -1576,7 +1660,15 @@ func defaultAlertSMTPSender(ctx context.Context, cfg smtpChannelConfig, password
 			return err
 		}
 	}
-	if err := client.Mail(cfg.From); err != nil {
+	envelopeFrom := strings.TrimSpace(cfg.EnvelopeFrom)
+	if envelopeFrom == "" {
+		if parsed, parseErr := mail.ParseAddress(cfg.From); parseErr == nil {
+			envelopeFrom = parsed.Address
+		} else {
+			envelopeFrom = cfg.From
+		}
+	}
+	if err := client.Mail(envelopeFrom); err != nil {
 		return err
 	}
 	for _, recipient := range cfg.To {
@@ -1627,7 +1719,8 @@ func parseSMTPChannelConfig(raw map[string]any) (smtpChannelConfig, error) {
 	if from == "" || strings.ContainsAny(from, "\r\n") {
 		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.from is required", ErrInvalidArgument)
 	}
-	if _, err := mail.ParseAddress(from); err != nil {
+	parsedFrom, err := mail.ParseAddress(from)
+	if err != nil {
 		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.from is invalid", ErrInvalidArgument)
 	}
 	to := stringSliceConfigValue(raw, "to")
@@ -1656,13 +1749,14 @@ func parseSMTPChannelConfig(raw map[string]any) (smtpChannelConfig, error) {
 	useTLS := boolConfigValue(raw, "use_tls", port == 465)
 	startTLS := boolConfigValue(raw, "starttls", !useTLS)
 	return smtpChannelConfig{
-		Host:     host,
-		Port:     port,
-		Username: username,
-		From:     from,
-		To:       cleanTo,
-		UseTLS:   useTLS,
-		StartTLS: startTLS,
+		Host:         host,
+		Port:         port,
+		Username:     username,
+		From:         from,
+		EnvelopeFrom: parsedFrom.Address,
+		To:           cleanTo,
+		UseTLS:       useTLS,
+		StartTLS:     startTLS,
 	}, nil
 }
 
