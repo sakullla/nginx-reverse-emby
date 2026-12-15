@@ -24,6 +24,7 @@ import (
 	httpapi "github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/http"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/localagent"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -737,7 +738,13 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	var pkiHTTPService httpapi.PKIService = pkiProxy
 
 	var runtimeStore *storage.GormStore
+	var alertSvc *service.AlertService
 	closeServices := func() error {
+		service.SetDefaultCertificateAlertEmitter(nil)
+		var alertErr error
+		if alertSvc != nil {
+			alertErr = alertSvc.Close()
+		}
 		revisionReconciler.Close()
 		ddnsSvc.Close()
 		pkiErr := pkiSupervisor.Close()
@@ -748,8 +755,38 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		}
 		rpcErr := closeRuntimeWithRetry(rpcRuntimeHost)
 		storeErr := serviceStore.Close()
-		return errors.Join(pkiErr, taskErr, runtimeErr, rpcErr, storeErr)
+		return errors.Join(alertErr, pkiErr, taskErr, runtimeErr, rpcErr, storeErr)
 	}
+
+	var secretVault *secrets.Vault
+	if serviceStore.SecurityStoreAvailable() {
+		if keyring, keyErr := secrets.KeyringFromEnvironment(); keyErr == nil {
+			vault, vaultErr := secrets.NewVault(serviceStore, keyring)
+			if vaultErr != nil {
+				_ = closeServices()
+				return nil, fmt.Errorf("initialize secret vault: %w", vaultErr)
+			}
+			if _, migrateErr := vault.MigrateToCurrentKey(context.Background()); migrateErr != nil {
+				_ = closeServices()
+				return nil, fmt.Errorf("migrate secret vault key: %w", migrateErr)
+			}
+			secretVault = vault
+		} else if !errors.Is(keyErr, secrets.ErrKeyNotConfigured) {
+			_ = closeServices()
+			return nil, fmt.Errorf("load secret vault key: %w", keyErr)
+		}
+	}
+
+	alertSvc = service.NewAlertService(serviceStore, secretVault, service.AlertServiceOptions{
+		Agents:       agentSvc,
+		Certificates: certSvc,
+		PKI:          pkiProxy,
+		Logger:       logger,
+	})
+	trafficSvc.SetAlertEmitter(alertSvc)
+	agentSvc.SetAlertEmitter(alertSvc)
+	certSvc.SetAlertEmitter(alertSvc)
+	service.SetDefaultCertificateAlertEmitter(alertSvc)
 
 	var runLocalAgent func(context.Context) error
 	migrationOptions := service.ControlMigrationOptions{
@@ -818,8 +855,10 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		L4RuleService:           l4Svc,
 		VersionPolicyService:    versionSvc,
 		EgressProfileService:    egressSvc,
+		AlertService:            alertSvc,
 		RelayListenerService:    relaySvc,
 		CertificateService:      certSvc,
+		SecretVault:             secretVault,
 		BackupService:           service.NewBackupService(cfg, serviceStore),
 		PKIService:              pkiHTTPService,
 		AgentControlTLS:         agentControlTLS,
@@ -860,6 +899,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	// when an agent disappears before its next pull.
 	ddnsSvc.Start()
 	revisionReconciler.Start()
+	alertSvc.Start()
 
 	controlPlaneApp := app.New(cfg, handler, logger, runLocalAgent)
 	if agentControlHandler != nil {

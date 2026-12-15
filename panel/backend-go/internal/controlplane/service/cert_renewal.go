@@ -584,7 +584,11 @@ func (s *certificateService) recordManagedCertificateRenewalFailure(ctx context.
 	}
 	rows, cert, index = freshRows, fresh, freshIndex
 	if s.mutationExecutor == nil || s.revisionMutation {
-		return s.recordManagedCertificateRenewalFailureLegacy(ctx, cert, failureErr, rows, index)
+		next, saveErr := s.recordManagedCertificateRenewalFailureLegacy(ctx, cert, failureErr, rows, index)
+		if saveErr == nil && !s.revisionMutation {
+			s.emitCertificateFailureAlert(next, "renew", failureErr)
+		}
+		return next, saveErr
 	}
 	targetAgentIDs, err := s.certificateMutationTargetAgentIDs(ctx, cert)
 	if err != nil {
@@ -626,6 +630,7 @@ func (s *certificateService) recordManagedCertificateRenewalFailure(ctx context.
 		return next, nil
 	}
 	runConfigPostCommitActions(postCommitActions)
+	s.emitCertificateFailureAlert(next, "renew", failureErr)
 	return next, nil
 }
 

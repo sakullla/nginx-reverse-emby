@@ -190,6 +190,7 @@ type certificateService struct {
 	now                     func() time.Time
 	renewalIssuer           managedCertificateRenewalIssuer
 	localApplyTrigger       func(context.Context) error
+	alertEmitter            AlertEmitter
 	mutationExecutor        *revision.Executor
 	generationStore         storage.ManagedCertificateGenerationStore
 	generationRecoveryStore storage.ManagedCertificateGenerationStore
@@ -565,8 +566,86 @@ func (s *certificateService) saveManagedCertificateMaterial(ctx context.Context,
 	return nil
 }
 
+var (
+	defaultCertAlertEmitterMu sync.RWMutex
+	defaultCertAlertEmitter   AlertEmitter
+)
+
+// SetDefaultCertificateAlertEmitter sets a process-wide fallback alert emitter
+// used by short-lived background certificate issuance/renewal workers.
+func SetDefaultCertificateAlertEmitter(emitter AlertEmitter) {
+	defaultCertAlertEmitterMu.Lock()
+	defaultCertAlertEmitter = emitter
+	defaultCertAlertEmitterMu.Unlock()
+}
+
 func (s *certificateService) SetLocalApplyTrigger(trigger func(context.Context) error) {
 	s.localApplyTrigger = wrapLocalApplyTrigger(trigger)
+}
+
+func (s *certificateService) SetAlertEmitter(emitter AlertEmitter) {
+	s.alertEmitter = emitter
+}
+
+func (s *certificateService) effectiveAlertEmitter() AlertEmitter {
+	if s != nil && s.alertEmitter != nil {
+		return s.alertEmitter
+	}
+	defaultCertAlertEmitterMu.RLock()
+	emitter := defaultCertAlertEmitter
+	defaultCertAlertEmitterMu.RUnlock()
+	return emitter
+}
+
+func (s *certificateService) emitCertificateFailureAlert(cert ManagedCertificate, stage string, failureErr error) {
+	emitter := s.effectiveAlertEmitter()
+	if emitter == nil || failureErr == nil {
+		return
+	}
+	actionLabel := "续签"
+	if stage == "issue" {
+		actionLabel = "签发"
+	}
+	emitter.Emit(AlertEvent{
+		EventType: AlertEventCertRenewalFailed,
+		Severity:  "critical",
+		TargetID:  strconv.Itoa(cert.ID),
+		DedupKey:  fmt.Sprintf("%s:%d", AlertEventCertRenewalFailed, cert.ID),
+		Title:     fmt.Sprintf("证书%s失败: %s", actionLabel, cert.Domain),
+		Summary:   fmt.Sprintf("证书 %s (#%d) %s失败：%s", cert.Domain, cert.ID, actionLabel, strings.TrimSpace(failureErr.Error())),
+		Details: map[string]any{
+			"cert_id": cert.ID,
+			"domain":  cert.Domain,
+			"stage":   stage,
+			"error":   strings.TrimSpace(failureErr.Error()),
+		},
+		OccurredAt: s.now().UTC(),
+	})
+}
+
+// CertificateExpiresSoon reports whether a managed certificate is within the
+// expiry warning window (scaling short-lived Let's Encrypt IP certs to 1/3 of
+// their total lifetime).
+func CertificateExpiresSoon(cert ManagedCertificate, now, defaultThreshold time.Time) bool {
+	if cert.NotAfter == "" {
+		return false
+	}
+	notAfter, err := time.Parse(time.RFC3339, cert.NotAfter)
+	if err != nil || !notAfter.After(now) {
+		return false
+	}
+	threshold := defaultThreshold
+	window := defaultThreshold.Sub(now)
+	if cert.Scope == "ip" && cert.CertificateType == "acme" && cert.IssuerMode == "local_http01" {
+		issuedAt, parseErr := time.Parse(time.RFC3339Nano, cert.LastIssueAt)
+		if parseErr == nil && issuedAt.Before(notAfter) {
+			lifetime := notAfter.Sub(issuedAt)
+			if scaled := lifetime / 3; scaled > 0 && scaled < window {
+				threshold = now.Add(scaled)
+			}
+		}
+	}
+	return !notAfter.After(threshold)
 }
 
 func (s *certificateService) List(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
@@ -2070,6 +2149,9 @@ func (s *certificateService) failManagedCertificateIssue(ctx context.Context, ro
 		if err != nil {
 			return ManagedCertificate{}, err
 		}
+		if !s.revisionMutation {
+			s.emitCertificateFailureAlert(current, "issue", issueErr)
+		}
 		return ManagedCertificate{}, issueErr
 	}
 	targetAgentIDs, err := s.certificateMutationTargetAgentIDs(ctx, current)
@@ -2115,6 +2197,7 @@ func (s *certificateService) failManagedCertificateIssue(ctx context.Context, ro
 		return stale, nil
 	}
 	runConfigPostCommitActions(postCommitActions)
+	s.emitCertificateFailureAlert(current, "issue", issueErr)
 	return ManagedCertificate{}, issueErr
 }
 

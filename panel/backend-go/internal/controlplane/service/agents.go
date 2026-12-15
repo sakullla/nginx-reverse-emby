@@ -409,6 +409,7 @@ type agentService struct {
 	now                        func() time.Time
 	localMonitorRefreshTrigger func(context.Context) error
 	ddnsReconciler             DDNSReconciler
+	alertEmitter               AlertEmitter
 	bundledCacheMu             sync.Mutex
 	bundledCache               map[string]bundledPackageCacheEntry
 	managedCertificateUpdateMu sync.Mutex
@@ -515,6 +516,10 @@ func (s *agentService) SetLocalMonitorRefreshTrigger(trigger func(context.Contex
 // heartbeat path with a no-op trigger, which is the default until wired.
 func (s *agentService) SetDDNSReconciler(reconciler DDNSReconciler) {
 	s.ddnsReconciler = reconciler
+}
+
+func (s *agentService) SetAlertEmitter(emitter AlertEmitter) {
+	s.alertEmitter = emitter
 }
 
 // triggerDDNSReconcile fires the master DDNS reconciler after a heartbeat,
@@ -1804,6 +1809,7 @@ func (s *agentService) persistHeartbeatTrafficBlockState(ctx context.Context, ro
 		}); err != nil {
 			return err
 		}
+		emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), row.ID, previousBlocked, blocked, reason)
 	}
 	return nil
 }

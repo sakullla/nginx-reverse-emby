@@ -8,13 +8,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	"gorm.io/gorm"
 )
 
-const trafficAggregateTopRulesLimit = 10
+const (
+	trafficAggregateTopRulesLimit      = 10
+	defaultTrafficWarningThresholdPct  = 80
+)
 
 type TrafficServiceConfig struct {
 	Enabled  bool
@@ -113,11 +117,19 @@ type trafficSecurityTransactionStore interface {
 	SecurityTransaction(context.Context, func(*storage.GormStore) error) error
 }
 
+type trafficWarningThresholdStore interface {
+	GetTrafficWarningThreshold(context.Context, string) (int, bool, error)
+	SaveTrafficWarningThreshold(context.Context, string, int) error
+}
+
 type trafficService struct {
-	enabled bool
-	store   trafficStore
-	now     func() time.Time
-	tz      *time.Location
+	enabled          bool
+	store            trafficStore
+	now              func() time.Time
+	tz               *time.Location
+	alertEmitter     AlertEmitter
+	warningEmittedMu sync.Mutex
+	warningEmitted   map[string]struct{}
 }
 
 func NewTrafficService(cfg TrafficServiceConfig, store trafficStore) *trafficService {
@@ -130,11 +142,19 @@ func NewTrafficService(cfg TrafficServiceConfig, store trafficStore) *trafficSer
 		tz = time.UTC
 	}
 	return &trafficService{
-		enabled: cfg.Enabled,
-		store:   store,
-		now:     now,
-		tz:      tz,
+		enabled:        cfg.Enabled,
+		store:          store,
+		now:            now,
+		tz:             tz,
+		warningEmitted: make(map[string]struct{}),
 	}
+}
+
+func (s *trafficService) SetAlertEmitter(emitter AlertEmitter) {
+	if s == nil {
+		return
+	}
+	s.alertEmitter = emitter
 }
 
 func NewTrafficServiceConfig(enabled bool, timezoneName string) (TrafficServiceConfig, error) {
@@ -318,6 +338,7 @@ func (s *trafficService) IngestHeartbeat(ctx context.Context, agentID string, st
 			if err != nil {
 				return err
 			}
+			s.evaluateQuotaWarningAlert(ctx, agentID)
 			return quotaErr
 		}
 		ingestStore := s.store.(trafficCursorBatchDeltaEventStore)
@@ -332,6 +353,7 @@ func (s *trafficService) IngestHeartbeat(ctx context.Context, agentID string, st
 			}
 		}
 	}
+	s.evaluateQuotaWarningAlert(ctx, agentID)
 	return nil
 }
 
@@ -601,7 +623,7 @@ func (s *trafficService) summaryWithPolicyNoBreakdowns(ctx context.Context, agen
 }
 
 func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID string, policyRow storage.AgentTrafficPolicyRow, includeBreakdowns bool) (TrafficSummary, error) {
-	policy := trafficPolicyFromRow(policyRow)
+	policy := s.decorateTrafficPolicy(ctx, agentID, trafficPolicyFromRow(policyRow))
 	start, end := monthlyCycleWindow(s.now().In(s.tz), policy.CycleStartDay)
 	stats, err := s.cycleStats(ctx, agentID, policy, start, end)
 	if err != nil {
@@ -877,7 +899,7 @@ func (s *trafficService) GetPolicy(ctx context.Context, agentID string) (Traffic
 	if err != nil {
 		return TrafficPolicy{}, err
 	}
-	return trafficPolicyFromRow(row), nil
+	return s.decorateTrafficPolicy(ctx, agentID, trafficPolicyFromRow(row)), nil
 }
 
 func (s *trafficService) UpdatePolicy(ctx context.Context, agentID string, input TrafficPolicy) (TrafficPolicy, error) {
@@ -907,6 +929,9 @@ func (s *trafficService) UpdatePolicy(ctx context.Context, agentID string, input
 	}
 	if input.MonthlyRetentionMonths != nil && *input.MonthlyRetentionMonths < 0 {
 		return TrafficPolicy{}, fmt.Errorf("%w: monthly_retention_months must be non-negative", ErrInvalidArgument)
+	}
+	if input.WarningThresholdPercent != nil && (*input.WarningThresholdPercent < 0 || *input.WarningThresholdPercent > 100) {
+		return TrafficPolicy{}, fmt.Errorf("%w: warning_threshold_percent must be between 0 and 100", ErrInvalidArgument)
 	}
 	row := storage.AgentTrafficPolicyRow{
 		AgentID:                agentID,
@@ -943,10 +968,23 @@ func (s *trafficService) UpdatePolicy(ctx context.Context, agentID string, input
 			}
 		}
 	}
+	if input.WarningThresholdPercent != nil {
+		if thresholdStore, ok := s.store.(trafficWarningThresholdStore); ok {
+			if err := thresholdStore.SaveTrafficWarningThreshold(ctx, agentID, *input.WarningThresholdPercent); err != nil {
+				return TrafficPolicy{}, err
+			}
+		}
+	}
 	if err := s.recomputeAgentTrafficBlockState(ctx, agentID); err != nil {
 		return TrafficPolicy{}, err
 	}
-	return trafficPolicyFromRow(row), nil
+	s.evaluateQuotaWarningAlert(ctx, agentID)
+	updated := s.decorateTrafficPolicy(ctx, agentID, trafficPolicyFromRow(row))
+	if input.WarningThresholdPercent != nil {
+		pct := *input.WarningThresholdPercent
+		updated.WarningThresholdPercent = &pct
+	}
+	return updated, nil
 }
 
 func (s *trafficService) recomputeAgentTrafficBlockState(ctx context.Context, agentID string) error {
@@ -972,12 +1010,121 @@ func (s *trafficService) recomputeAgentTrafficBlockState(ctx context.Context, ag
 	if err := stateStore.SaveAgentTrafficState(ctx, agentID, summary.Blocked, reason); err != nil {
 		return err
 	}
-	return s.recordTrafficEvent(ctx, agentID, "traffic_block_state_changed", "traffic block state changed", map[string]any{
+	if err := s.recordTrafficEvent(ctx, agentID, "traffic_block_state_changed", "traffic block state changed", map[string]any{
 		"previous_blocked": previousBlocked,
 		"previous_reason":  previousReason,
 		"blocked":          summary.Blocked,
 		"reason":           reason,
 		"source":           "policy_update",
+	}); err != nil {
+		return err
+	}
+	emitTrafficBlockStateAlert(s.alertEmitter, s.now().UTC(), agentID, previousBlocked, summary.Blocked, reason)
+	return nil
+}
+
+func (s *trafficService) decorateTrafficPolicy(ctx context.Context, agentID string, policy TrafficPolicy) TrafficPolicy {
+	pct := defaultTrafficWarningThresholdPct
+	if thresholdStore, ok := s.store.(trafficWarningThresholdStore); ok {
+		if stored, found, err := thresholdStore.GetTrafficWarningThreshold(ctx, agentID); err == nil && found {
+			pct = stored
+		}
+	}
+	policy.WarningThresholdPercent = &pct
+	return policy
+}
+
+func (s *trafficService) evaluateQuotaWarningAlert(ctx context.Context, agentID string) {
+	if s == nil || !s.enabled || s.alertEmitter == nil {
+		return
+	}
+	policyRow, err := s.store.GetTrafficPolicy(ctx, agentID)
+	if err != nil {
+		return
+	}
+	summary, err := s.summaryWithPolicyNoBreakdowns(ctx, agentID, policyRow)
+	if err != nil {
+		return
+	}
+	if summary.MonthlyQuotaBytes == nil || *summary.MonthlyQuotaBytes <= 0 || summary.Blocked {
+		return
+	}
+	threshold := defaultTrafficWarningThresholdPct
+	if summary.Policy.WarningThresholdPercent != nil {
+		threshold = *summary.Policy.WarningThresholdPercent
+	}
+	if threshold <= 0 || summary.QuotaPercent < float64(threshold) {
+		return
+	}
+	dedupKey := fmt.Sprintf("%s:%s:%s", AlertEventTrafficQuotaWarning, agentID, summary.CycleStart)
+	s.warningEmittedMu.Lock()
+	if s.warningEmitted == nil {
+		s.warningEmitted = make(map[string]struct{})
+	}
+	if _, already := s.warningEmitted[dedupKey]; already {
+		s.warningEmittedMu.Unlock()
+		return
+	}
+	s.warningEmitted[dedupKey] = struct{}{}
+	s.warningEmittedMu.Unlock()
+
+	s.alertEmitter.Emit(AlertEvent{
+		EventType: AlertEventTrafficQuotaWarning,
+		Severity:  "warning",
+		TargetID:  agentID,
+		DedupKey:  dedupKey,
+		DedupOnce: true,
+		Title:     fmt.Sprintf("节点流量配额预警: %s", agentID),
+		Summary:   fmt.Sprintf("节点 %s 当前计费周期流量已达 %.1f%%（预警阈值 %d%%）。", agentID, summary.QuotaPercent, threshold),
+		Details: map[string]any{
+			"agent_id":                  agentID,
+			"cycle_start":               summary.CycleStart,
+			"used_bytes":                summary.UsedBytes,
+			"monthly_quota_bytes":       *summary.MonthlyQuotaBytes,
+			"quota_percent":             summary.QuotaPercent,
+			"warning_threshold_percent": threshold,
+		},
+		OccurredAt: s.now().UTC(),
+	})
+}
+
+func emitTrafficBlockStateAlert(emitter AlertEmitter, now time.Time, agentID string, previousBlocked, blocked bool, reason string) {
+	if emitter == nil || previousBlocked == blocked {
+		return
+	}
+	if blocked {
+		summary := fmt.Sprintf("节点 %s 触发流量配额阻断。", agentID)
+		if strings.TrimSpace(reason) != "" {
+			summary = fmt.Sprintf("节点 %s 触发流量配额阻断：%s", agentID, strings.TrimSpace(reason))
+		}
+		emitter.Emit(AlertEvent{
+			EventType: AlertEventTrafficQuotaBlocked,
+			Severity:  "critical",
+			TargetID:  agentID,
+			DedupKey:  fmt.Sprintf("%s:%s", AlertEventTrafficQuotaBlocked, agentID),
+			Title:     fmt.Sprintf("节点流量超额阻断: %s", agentID),
+			Summary:   summary,
+			Details: map[string]any{
+				"agent_id": agentID,
+				"blocked":  true,
+				"reason":   strings.TrimSpace(reason),
+			},
+			OccurredAt: now,
+		})
+		return
+	}
+	emitter.Emit(AlertEvent{
+		EventType: AlertEventTrafficQuotaRecovered,
+		Severity:  "info",
+		TargetID:  agentID,
+		DedupKey:  fmt.Sprintf("%s:%s", AlertEventTrafficQuotaRecovered, agentID),
+		Title:     fmt.Sprintf("节点流量阻断已解除: %s", agentID),
+		Summary:   fmt.Sprintf("节点 %s 已恢复正常流量转发。", agentID),
+		Details: map[string]any{
+			"agent_id": agentID,
+			"blocked":  false,
+		},
+		OccurredAt: now,
 	})
 }
 

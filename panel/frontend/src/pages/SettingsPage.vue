@@ -2,7 +2,7 @@
   <div class="settings-page">
     <div class="settings-page__header">
       <h1 class="settings-page__title">系统设置</h1>
-      <p class="settings-page__desc">按任务管理偏好、备份恢复、网络出口与系统信息</p>
+      <p class="settings-page__desc">按任务管理偏好、备份恢复、网络出口、告警通知与系统信息</p>
     </div>
     <div class="settings-layout">
       <SettingsNav :active-tab="activeTab" :tabs="tabs" @update:active-tab="selectTab">
@@ -20,6 +20,10 @@
             <path d="M7 17L17 7" />
             <path d="M8 7h9v9" />
           </svg>
+          <svg v-else-if="tab.id === 'alerts'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
           <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
             <line x1="12" y1="11" x2="12" y2="16" />
@@ -31,6 +35,7 @@
         <SettingsGeneral v-if="activeTab === 'preferences'" />
         <SettingsDataMgmt v-else-if="activeTab === 'backup'" />
         <SettingsNetworkEgress v-else-if="activeTab === 'egress'" />
+        <SettingsAlerts v-else-if="activeTab === 'alerts'" />
         <SettingsAbout v-else-if="activeTab === 'about'" />
       </div>
     </div>
@@ -44,14 +49,16 @@ import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
 import SettingsNetworkEgress from '../components/settings/SettingsNetworkEgress.vue'
+import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
 import '../components/settings/design-language.css'
 
-// 任务四区：偏好 / 备份恢复 / 网络出口 / 系统关于（图标由 tab-icon 插槽渲染内联 SVG）
+// 任务五区：偏好 / 备份恢复 / 网络出口 / 告警通知 / 系统关于（图标由 tab-icon 插槽渲染内联 SVG）
 const tabs = [
   { id: 'preferences', label: '偏好' },
   { id: 'backup', label: '备份恢复' },
   { id: 'egress', label: '网络出口' },
+  { id: 'alerts', label: '告警通知' },
   { id: 'about', label: '系统关于' }
 ]
 

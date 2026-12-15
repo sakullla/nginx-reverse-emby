@@ -1,0 +1,1951 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/mail"
+	"net/smtp"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+const (
+	AlertChannelTypeWebhook  = "webhook"
+	AlertChannelTypeTelegram = "telegram"
+	AlertChannelTypeSMTP     = "smtp"
+	AlertChannelTypeBark     = "bark"
+
+	AlertEventNodeOffline           = "node.offline"
+	AlertEventNodeRecovered         = "node.recovered"
+	AlertEventTrafficQuotaWarning   = "traffic.quota_warning"
+	AlertEventTrafficQuotaBlocked   = "traffic.quota_blocked"
+	AlertEventTrafficQuotaRecovered = "traffic.quota_recovered"
+	AlertEventCertExpiring          = "cert.expiring"
+	AlertEventCertRenewalFailed     = "cert.renewal_failed"
+	AlertEventPKIAlert              = "pki.alert"
+	AlertEventTest                  = "alert.test"
+
+	alertDefaultCooldownSeconds = 300
+	alertMaxCooldownSeconds     = 86400
+	alertQueueCapacity          = 256
+	alertWorkerCount            = 2
+	alertRequestTimeout         = 10 * time.Second
+	alertMaxRetries             = 2
+	alertDefaultRetryBaseDelay  = time.Second
+	alertDefaultNodeInterval    = 30 * time.Second
+	alertDefaultPKIInterval     = 60 * time.Second
+	alertDefaultCertInterval    = 6 * time.Hour
+	alertCertExpiryWindow       = 30 * 24 * time.Hour
+	alertCertExpiryCooldown     = 24 * time.Hour
+	alertMaxRedirects           = 3
+	alertMaxResponseBodyRead    = 4096
+	alertConfigSecretFieldsKey  = "_configured_secret_fields"
+)
+
+var (
+	ErrAlertChannelNotFound  = errors.New("alert channel not found")
+	ErrAlertVaultUnavailable = errors.New("alert secret vault is unavailable")
+)
+
+var validAlertEventTypes = map[string]struct{}{
+	AlertEventNodeOffline:           {},
+	AlertEventNodeRecovered:         {},
+	AlertEventTrafficQuotaWarning:   {},
+	AlertEventTrafficQuotaBlocked:   {},
+	AlertEventTrafficQuotaRecovered: {},
+	AlertEventCertExpiring:          {},
+	AlertEventCertRenewalFailed:     {},
+	AlertEventPKIAlert:              {},
+}
+
+// AlertEmitter publishes non-blocking operational alert events.
+type AlertEmitter interface {
+	Emit(AlertEvent)
+}
+
+type AlertEvent struct {
+	EventType        string         `json:"event_type"`
+	Severity         string         `json:"severity"`
+	TargetID         string         `json:"target_id"`
+	DedupKey         string         `json:"dedup_key"`
+	DedupOnce        bool           `json:"-"`
+	CooldownOverride time.Duration  `json:"-"`
+	Title            string         `json:"title"`
+	Summary          string         `json:"summary"`
+	Details          map[string]any `json:"details,omitempty"`
+	OccurredAt       time.Time      `json:"occurred_at"`
+}
+
+type AlertChannel struct {
+	ID              string         `json:"id"`
+	Name            string         `json:"name"`
+	Type            string         `json:"type"`
+	Enabled         bool           `json:"enabled"`
+	Events          []string       `json:"events"`
+	Config          map[string]any `json:"config"`
+	HasSecret       bool           `json:"has_secret"`
+	SecretFields    []string       `json:"secret_fields"`
+	CooldownSeconds int            `json:"cooldown_seconds"`
+	CreatedAt       string         `json:"created_at"`
+	UpdatedAt       string         `json:"updated_at"`
+}
+
+type AlertChannelInput struct {
+	Name            string            `json:"name"`
+	Type            string            `json:"type"`
+	Enabled         *bool             `json:"enabled,omitempty"`
+	Events          []string          `json:"events"`
+	Config          map[string]any    `json:"config"`
+	Secrets         map[string]string `json:"secrets,omitempty"`
+	ClearSecrets    []string          `json:"clear_secrets,omitempty"`
+	CooldownSeconds *int              `json:"cooldown_seconds,omitempty"`
+}
+
+type AlertDelivery struct {
+	ID           uint64 `json:"id"`
+	ChannelID    string `json:"channel_id"`
+	ChannelName  string `json:"channel_name"`
+	ChannelType  string `json:"channel_type"`
+	EventType    string `json:"event_type"`
+	TargetID     string `json:"target_id"`
+	DedupKey     string `json:"dedup_key"`
+	Severity     string `json:"severity"`
+	Title        string `json:"title"`
+	Summary      string `json:"summary"`
+	Status       string `json:"status"`
+	Attempts     int    `json:"attempts"`
+	ErrorMessage string `json:"error_message,omitempty"`
+	CreatedAt    string `json:"created_at"`
+}
+
+type AlertDeliveryQuery struct {
+	ChannelID string
+	EventType string
+	Status    string
+	Limit     int
+}
+
+type AlertStore interface {
+	ListAlertChannels(context.Context) ([]storage.AlertChannelRow, error)
+	GetAlertChannel(context.Context, string) (storage.AlertChannelRow, bool, error)
+	SaveAlertChannel(context.Context, storage.AlertChannelRow) error
+	DeleteAlertChannel(context.Context, string) (bool, error)
+	RecordAlertDelivery(context.Context, storage.AlertDeliveryRow) (storage.AlertDeliveryRow, error)
+	ListAlertDeliveries(context.Context, storage.AlertDeliveryQuery) ([]storage.AlertDeliveryRow, error)
+	HasRecentAlertDelivery(context.Context, string, string, time.Time) (bool, error)
+	ListAlertNodeStates(context.Context) ([]storage.AlertNodeStateRow, error)
+	SaveAlertNodeState(context.Context, storage.AlertNodeStateRow) error
+}
+
+type AlertAgentLister interface {
+	List(context.Context) ([]AgentSummary, error)
+}
+
+type AlertCertificateLister interface {
+	List(context.Context, string) ([]ManagedCertificate, error)
+}
+
+type AlertPKIProvider interface {
+	Alerts(context.Context) ([]PKIDerivedAlert, error)
+}
+
+type AlertSMTPSender func(ctx context.Context, cfg smtpChannelConfig, password string, subject string, body string) error
+
+type AlertServiceOptions struct {
+	Agents              AlertAgentLister
+	Certificates        AlertCertificateLister
+	PKI                 AlertPKIProvider
+	HTTPClient          *http.Client
+	SMTPSender          AlertSMTPSender
+	AllowPrivateTargets bool
+	Now                 func() time.Time
+	RetryBaseDelay      time.Duration
+	RequestTimeout      time.Duration
+	NodePatrolInterval  time.Duration
+	PKIPatrolInterval   time.Duration
+	CertPatrolInterval  time.Duration
+	Logger              *log.Logger
+}
+
+type AlertService struct {
+	store               AlertStore
+	vault               *secrets.Vault
+	agents              AlertAgentLister
+	certificates        AlertCertificateLister
+	pki                 AlertPKIProvider
+	httpClient          *http.Client
+	smtpSender          AlertSMTPSender
+	allowPrivateTargets bool
+	now                 func() time.Time
+	retryBaseDelay      time.Duration
+	requestTimeout      time.Duration
+	nodePatrolInterval  time.Duration
+	pkiPatrolInterval   time.Duration
+	certPatrolInterval  time.Duration
+	logger              *log.Logger
+
+	queue    chan AlertEvent
+	inflight sync.WaitGroup
+
+	mu               sync.Mutex
+	started          bool
+	closed           bool
+	stopCh           chan struct{}
+	workersWG        sync.WaitGroup
+	patrolWG         sync.WaitGroup
+	cooldownMemo     map[string]time.Time
+	nodeBaselineInit bool
+	nodeStatuses     map[string]string
+	pkiAlertLevels   map[string]PKIAlertLevel
+}
+
+type smtpChannelConfig struct {
+	Host     string
+	Port     int
+	Username string
+	From     string
+	To       []string
+	UseTLS   bool
+	StartTLS bool
+}
+
+func NewAlertService(store AlertStore, vault *secrets.Vault, opts AlertServiceOptions) *AlertService {
+	now := opts.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	retryBase := opts.RetryBaseDelay
+	if retryBase <= 0 {
+		retryBase = alertDefaultRetryBaseDelay
+	}
+	reqTimeout := opts.RequestTimeout
+	if reqTimeout <= 0 {
+		reqTimeout = alertRequestTimeout
+	}
+	nodeInterval := opts.NodePatrolInterval
+	if nodeInterval <= 0 {
+		nodeInterval = alertDefaultNodeInterval
+	}
+	pkiInterval := opts.PKIPatrolInterval
+	if pkiInterval <= 0 {
+		pkiInterval = alertDefaultPKIInterval
+	}
+	certInterval := opts.CertPatrolInterval
+	if certInterval <= 0 {
+		certInterval = alertDefaultCertInterval
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	svc := &AlertService{
+		store:               store,
+		vault:               vault,
+		agents:              opts.Agents,
+		certificates:        opts.Certificates,
+		pki:                 opts.PKI,
+		smtpSender:          opts.SMTPSender,
+		allowPrivateTargets: opts.AllowPrivateTargets,
+		now:                 now,
+		retryBaseDelay:      retryBase,
+		requestTimeout:      reqTimeout,
+		nodePatrolInterval:  nodeInterval,
+		pkiPatrolInterval:   pkiInterval,
+		certPatrolInterval:  certInterval,
+		logger:              logger,
+		queue:               make(chan AlertEvent, alertQueueCapacity),
+		stopCh:              make(chan struct{}),
+		cooldownMemo:        make(map[string]time.Time),
+		nodeStatuses:        make(map[string]string),
+		pkiAlertLevels:      make(map[string]PKIAlertLevel),
+	}
+	if opts.HTTPClient != nil {
+		svc.httpClient = opts.HTTPClient
+	} else {
+		svc.httpClient = svc.newHTTPClient()
+	}
+	if svc.smtpSender == nil {
+		svc.smtpSender = defaultAlertSMTPSender
+	}
+	return svc
+}
+
+// Start launches the bounded async delivery workers and periodic background
+// patrol goroutines. Calling Start multiple times is safe and idempotent.
+func (s *AlertService) Start() {
+	s.mu.Lock()
+	if s.started || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.started = true
+	stopCh := s.stopCh
+	s.mu.Unlock()
+
+	for i := 0; i < alertWorkerCount; i++ {
+		s.workersWG.Add(1)
+		go func() {
+			defer s.workersWG.Done()
+			s.runWorker(stopCh)
+		}()
+	}
+
+	if s.agents != nil || s.pki != nil || s.certificates != nil {
+		s.patrolWG.Add(1)
+		go func() {
+			defer s.patrolWG.Done()
+			s.runPatrolLoop(stopCh)
+		}()
+	}
+}
+
+// Close stops background patrols and delivery workers gracefully.
+func (s *AlertService) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	close(s.stopCh)
+	started := s.started
+	s.mu.Unlock()
+
+	if started {
+		s.patrolWG.Wait()
+		s.workersWG.Wait()
+	}
+	return nil
+}
+
+// WaitIdle blocks until all currently queued alert events have finished
+// processing or ctx is canceled. Intended for deterministic testing.
+func (s *AlertService) WaitIdle(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.inflight.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Emit enqueues an alert event for asynchronous delivery without blocking the
+// caller. When the queue is full or the service is closed, the event is dropped
+// with a warning log rather than stalling control-plane operations.
+func (s *AlertService) Emit(event AlertEvent) {
+	if s == nil || s.store == nil {
+		return
+	}
+	event.EventType = strings.TrimSpace(event.EventType)
+	if event.EventType == "" {
+		return
+	}
+	if strings.TrimSpace(event.Severity) == "" {
+		event.Severity = "warning"
+	}
+	if event.OccurredAt.IsZero() {
+		event.OccurredAt = s.now().UTC()
+	} else {
+		event.OccurredAt = event.OccurredAt.UTC()
+	}
+	if strings.TrimSpace(event.DedupKey) == "" {
+		event.DedupKey = event.EventType + ":" + strings.TrimSpace(event.TargetID)
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if !s.started {
+		s.mu.Unlock()
+		s.Start()
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+	}
+	s.inflight.Add(1)
+	select {
+	case s.queue <- event:
+		s.mu.Unlock()
+	default:
+		s.inflight.Done()
+		s.mu.Unlock()
+		s.logger.Printf("[alerts] queue full; dropping event %s (%s)", event.EventType, event.TargetID)
+	}
+}
+
+func (s *AlertService) runWorker(stopCh <-chan struct{}) {
+	for {
+		select {
+		case <-stopCh:
+			for {
+				select {
+				case event := <-s.queue:
+					s.dispatchEvent(context.Background(), event)
+					s.inflight.Done()
+				default:
+					return
+				}
+			}
+		case event := <-s.queue:
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() {
+				select {
+				case <-stopCh:
+					cancel()
+				case <-done:
+				}
+			}()
+			s.dispatchEvent(ctx, event)
+			close(done)
+			cancel()
+			s.inflight.Done()
+		}
+	}
+}
+
+func (s *AlertService) runPatrolLoop(stopCh <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-stopCh
+		cancel()
+	}()
+
+	// Establish initial node baseline immediately on startup so cold-start
+	// restarts never emit false offline/recovery alerts.
+	if s.agents != nil {
+		if err := s.CheckNodes(ctx); err != nil && ctx.Err() == nil {
+			s.logger.Printf("[alerts] initial node baseline check failed: %v", err)
+		}
+	}
+
+	nodeTicker := time.NewTicker(s.nodePatrolInterval)
+	defer nodeTicker.Stop()
+	pkiTicker := time.NewTicker(s.pkiPatrolInterval)
+	defer pkiTicker.Stop()
+	certTicker := time.NewTicker(s.certPatrolInterval)
+	defer certTicker.Stop()
+
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-nodeTicker.C:
+			if s.agents != nil {
+				if err := s.CheckNodes(ctx); err != nil && ctx.Err() == nil {
+					s.logger.Printf("[alerts] node patrol check failed: %v", err)
+				}
+			}
+		case <-pkiTicker.C:
+			if s.pki != nil {
+				if err := s.CheckPKIAlerts(ctx); err != nil && ctx.Err() == nil {
+					s.logger.Printf("[alerts] pki patrol check failed: %v", err)
+				}
+			}
+		case <-certTicker.C:
+			if s.certificates != nil {
+				if err := s.CheckExpiringCertificates(ctx); err != nil && ctx.Err() == nil {
+					s.logger.Printf("[alerts] certificate expiry check failed: %v", err)
+				}
+			}
+		}
+	}
+}
+
+// CheckNodes inspects current agent statuses and emits node.offline /
+// node.recovered on state transitions. The first call establishes a baseline
+// snapshot without emitting alerts so cold starts do not cause false positives.
+func (s *AlertService) CheckNodes(ctx context.Context) error {
+	if s.agents == nil {
+		return nil
+	}
+	agents, err := s.agents.List(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	var events []AlertEvent
+
+	s.mu.Lock()
+	firstPass := !s.nodeBaselineInit
+	s.nodeBaselineInit = true
+	seen := make(map[string]struct{}, len(agents))
+	for _, agent := range agents {
+		status := strings.ToLower(strings.TrimSpace(agent.Status))
+		if status != "online" {
+			status = "offline"
+		}
+		seen[agent.ID] = struct{}{}
+		prev, existed := s.nodeStatuses[agent.ID]
+		s.nodeStatuses[agent.ID] = status
+		if firstPass || !existed || prev == status {
+			continue
+		}
+		name := strings.TrimSpace(agent.Name)
+		if name == "" {
+			name = agent.ID
+		}
+		if prev == "online" && status == "offline" {
+			events = append(events, AlertEvent{
+				EventType:  AlertEventNodeOffline,
+				Severity:   "critical",
+				TargetID:   agent.ID,
+				DedupKey:   fmt.Sprintf("%s:%s", AlertEventNodeOffline, agent.ID),
+				Title:      fmt.Sprintf("节点离线: %s", name),
+				Summary:    fmt.Sprintf("节点 %s (%s) 心跳超时，状态已转为离线。", name, agent.ID),
+				Details:    map[string]any{"agent_id": agent.ID, "agent_name": name, "last_seen_at": agent.LastSeenAt},
+				OccurredAt: now,
+			})
+		} else if prev == "offline" && status == "online" {
+			events = append(events, AlertEvent{
+				EventType:  AlertEventNodeRecovered,
+				Severity:   "info",
+				TargetID:   agent.ID,
+				DedupKey:   fmt.Sprintf("%s:%s", AlertEventNodeRecovered, agent.ID),
+				Title:      fmt.Sprintf("节点恢复在线: %s", name),
+				Summary:    fmt.Sprintf("节点 %s (%s) 已重新恢复在线。", name, agent.ID),
+				Details:    map[string]any{"agent_id": agent.ID, "agent_name": name, "last_seen_at": agent.LastSeenAt},
+				OccurredAt: now,
+			})
+		}
+	}
+	for id := range s.nodeStatuses {
+		if _, ok := seen[id]; !ok {
+			delete(s.nodeStatuses, id)
+		}
+	}
+	s.mu.Unlock()
+
+	if s.store != nil {
+		for _, agent := range agents {
+			status := strings.ToLower(strings.TrimSpace(agent.Status))
+			if status != "online" {
+				status = "offline"
+			}
+			_ = s.store.SaveAlertNodeState(ctx, storage.AlertNodeStateRow{
+				AgentID:   agent.ID,
+				Status:    status,
+				UpdatedAt: now,
+			})
+		}
+	}
+
+	for _, event := range events {
+		s.Emit(event)
+	}
+	return nil
+}
+
+// CheckExpiringCertificates scans managed public certificates using the shared
+// CertificateExpiresSoon helper and emits cert.expiring alerts.
+func (s *AlertService) CheckExpiringCertificates(ctx context.Context) error {
+	if s.certificates == nil {
+		return nil
+	}
+	certs, err := s.certificates.List(ctx, "")
+	if err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	threshold := now.Add(alertCertExpiryWindow)
+	for _, cert := range certs {
+		if !cert.Enabled {
+			continue
+		}
+		if !CertificateExpiresSoon(cert, now, threshold) {
+			continue
+		}
+		notAfter, parseErr := time.Parse(time.RFC3339, cert.NotAfter)
+		daysLeft := 0
+		if parseErr == nil {
+			daysLeft = int(notAfter.Sub(now).Hours() / 24)
+			if daysLeft < 0 {
+				daysLeft = 0
+			}
+		}
+		s.Emit(AlertEvent{
+			EventType:        AlertEventCertExpiring,
+			Severity:         "warning",
+			TargetID:         strconv.Itoa(cert.ID),
+			DedupKey:         fmt.Sprintf("%s:%d:%s", AlertEventCertExpiring, cert.ID, cert.NotAfter),
+			CooldownOverride: alertCertExpiryCooldown,
+			Title:            fmt.Sprintf("证书即将过期: %s", cert.Domain),
+			Summary:          fmt.Sprintf("证书 %s (#%d) 将于 %s 过期（剩余约 %d 天）。", cert.Domain, cert.ID, cert.NotAfter, daysLeft),
+			Details: map[string]any{
+				"cert_id":   cert.ID,
+				"domain":    cert.Domain,
+				"not_after": cert.NotAfter,
+				"days_left": daysLeft,
+			},
+			OccurredAt: now,
+		})
+	}
+	return nil
+}
+
+// CheckPKIAlerts consumes DerivePKIAlerts output from the PKI service and
+// dispatches notifications only when an alert is newly added or its severity
+// escalates.
+func (s *AlertService) CheckPKIAlerts(ctx context.Context) error {
+	if s.pki == nil {
+		return nil
+	}
+	alerts, err := s.pki.Alerts(ctx)
+	if err != nil {
+		if errors.Is(err, ErrPKIRuntimeUnavailable) {
+			return nil
+		}
+		return err
+	}
+	now := s.now().UTC()
+	var events []AlertEvent
+
+	s.mu.Lock()
+	active := make(map[string]PKIAlertLevel, len(alerts))
+	for _, alert := range alerts {
+		active[alert.ID] = alert.Level
+		prevLevel, existed := s.pkiAlertLevels[alert.ID]
+		if existed && pkiAlertRank(alert.Level) <= pkiAlertRank(prevLevel) {
+			continue
+		}
+		severity := "warning"
+		if alert.Level == PKIAlertCritical || alert.Level == PKIAlertFailedClosed {
+			severity = "critical"
+		}
+		reason := strings.TrimSpace(alert.Reason)
+		if reason == "" {
+			reason = alert.Kind
+		}
+		events = append(events, AlertEvent{
+			EventType: AlertEventPKIAlert,
+			Severity:  severity,
+			TargetID:  alert.ObjectID,
+			DedupKey:  fmt.Sprintf("%s:%s:%s", AlertEventPKIAlert, alert.ID, alert.Level),
+			Title:     fmt.Sprintf("内部 PKI 异常 (%s): %s", alert.Level, alert.ObjectID),
+			Summary:   fmt.Sprintf("PKI 对象 %s/%s 触发 %s 告警（级别 %s）：%s", alert.ObjectType, alert.ObjectID, alert.Kind, alert.Level, reason),
+			Details: map[string]any{
+				"alert_id":    alert.ID,
+				"kind":        alert.Kind,
+				"object_type": alert.ObjectType,
+				"object_id":   alert.ObjectID,
+				"level":       string(alert.Level),
+				"reason":      reason,
+			},
+			OccurredAt: now,
+		})
+	}
+	s.pkiAlertLevels = active
+	s.mu.Unlock()
+
+	for _, event := range events {
+		s.Emit(event)
+	}
+	return nil
+}
+
+// ListChannels returns all configured alert channels with secrets redacted.
+func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannel, error) {
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AlertChannel, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, alertChannelFromRow(row))
+	}
+	return result, nil
+}
+
+// GetChannel returns a single alert channel with secrets redacted.
+func (s *AlertService) GetChannel(ctx context.Context, id string) (AlertChannel, error) {
+	row, found, err := s.store.GetAlertChannel(ctx, id)
+	if err != nil {
+		return AlertChannel{}, err
+	}
+	if !found {
+		return AlertChannel{}, ErrAlertChannelNotFound
+	}
+	return alertChannelFromRow(row), nil
+}
+
+// CreateChannel validates non-secret config, encrypts secrets into Secret
+// Vault, and persists the new channel.
+func (s *AlertService) CreateChannel(ctx context.Context, input AlertChannelInput) (AlertChannel, error) {
+	channelID := randomAlertChannelID()
+	row, err := s.prepareChannelRow(ctx, channelID, nil, input)
+	if err != nil {
+		return AlertChannel{}, err
+	}
+	if err := s.store.SaveAlertChannel(ctx, row); err != nil {
+		return AlertChannel{}, err
+	}
+	return alertChannelFromRow(row), nil
+}
+
+// UpdateChannel updates an alert channel, rotating Vault secrets when new
+// secrets are provided and preserving existing Vault secrets when omitted.
+func (s *AlertService) UpdateChannel(ctx context.Context, id string, input AlertChannelInput) (AlertChannel, error) {
+	existing, found, err := s.store.GetAlertChannel(ctx, id)
+	if err != nil {
+		return AlertChannel{}, err
+	}
+	if !found {
+		return AlertChannel{}, ErrAlertChannelNotFound
+	}
+	row, err := s.prepareChannelRow(ctx, existing.ID, &existing, input)
+	if err != nil {
+		return AlertChannel{}, err
+	}
+	if err := s.store.SaveAlertChannel(ctx, row); err != nil {
+		return AlertChannel{}, err
+	}
+	return alertChannelFromRow(row), nil
+}
+
+// DeleteChannel removes an alert channel by ID.
+func (s *AlertService) DeleteChannel(ctx context.Context, id string) error {
+	deleted, err := s.store.DeleteAlertChannel(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !deleted {
+		return ErrAlertChannelNotFound
+	}
+	return nil
+}
+
+// TestChannel sends an immediate synchronous test notification through the
+// specified channel and records the delivery outcome.
+func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertDelivery, error) {
+	row, found, err := s.store.GetAlertChannel(ctx, id)
+	if err != nil {
+		return AlertDelivery{}, err
+	}
+	if !found {
+		return AlertDelivery{}, ErrAlertChannelNotFound
+	}
+	now := s.now().UTC()
+	event := AlertEvent{
+		EventType:  AlertEventTest,
+		Severity:   "info",
+		TargetID:   row.ID,
+		DedupKey:   fmt.Sprintf("%s:%s:%d", AlertEventTest, row.ID, now.UnixNano()),
+		Title:      "NRE 告警测试通知",
+		Summary:    fmt.Sprintf("这是一条来自 NRE 控制面的测试告警，用于验证渠道「%s」连通性。", row.Name),
+		Details:    map[string]any{"channel_id": row.ID, "channel_name": row.Name, "test": true},
+		OccurredAt: now,
+	}
+	delivery := s.deliverToChannel(ctx, row, event, 0)
+	return delivery, nil
+}
+
+// ListDeliveries queries bounded alert delivery history.
+func (s *AlertService) ListDeliveries(ctx context.Context, query AlertDeliveryQuery) ([]AlertDelivery, error) {
+	rows, err := s.store.ListAlertDeliveries(ctx, storage.AlertDeliveryQuery{
+		ChannelID: query.ChannelID,
+		EventType: query.EventType,
+		Status:    query.Status,
+		Limit:     query.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AlertDelivery, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, alertDeliveryFromRow(row))
+	}
+	return result, nil
+}
+
+func (s *AlertService) prepareChannelRow(ctx context.Context, channelID string, existing *storage.AlertChannelRow, input AlertChannelInput) (storage.AlertChannelRow, error) {
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return storage.AlertChannelRow{}, fmt.Errorf("%w: alert channel name is required", ErrInvalidArgument)
+	}
+	if len(name) > 120 {
+		return storage.AlertChannelRow{}, fmt.Errorf("%w: alert channel name is too long", ErrInvalidArgument)
+	}
+	channelType := strings.ToLower(strings.TrimSpace(input.Type))
+	if channelType == "" && existing != nil {
+		channelType = existing.Type
+	}
+	switch channelType {
+	case AlertChannelTypeWebhook, AlertChannelTypeTelegram, AlertChannelTypeSMTP, AlertChannelTypeBark:
+	default:
+		return storage.AlertChannelRow{}, fmt.Errorf("%w: unsupported alert channel type %q", ErrInvalidArgument, channelType)
+	}
+
+	enabled := true
+	if existing != nil {
+		enabled = existing.Enabled
+	}
+	if input.Enabled != nil {
+		enabled = *input.Enabled
+	}
+
+	cooldown := alertDefaultCooldownSeconds
+	if existing != nil {
+		cooldown = existing.CooldownSeconds
+	}
+	if input.CooldownSeconds != nil {
+		if *input.CooldownSeconds < 0 || *input.CooldownSeconds > alertMaxCooldownSeconds {
+			return storage.AlertChannelRow{}, fmt.Errorf("%w: cooldown_seconds must be between 0 and %d", ErrInvalidArgument, alertMaxCooldownSeconds)
+		}
+		cooldown = *input.CooldownSeconds
+	}
+
+	events, err := normalizeAlertEvents(input.Events)
+	if err != nil {
+		return storage.AlertChannelRow{}, err
+	}
+
+	sanitizedConfig, err := s.validateAndNormalizeChannelConfig(channelType, input.Config)
+	if err != nil {
+		return storage.AlertChannelRow{}, err
+	}
+
+	secretRef, configuredSecretFields, err := s.syncChannelSecrets(ctx, channelID, channelType, existing, input.Secrets, input.ClearSecrets)
+	if err != nil {
+		return storage.AlertChannelRow{}, err
+	}
+
+	// Enforce required secret fields per channel type.
+	switch channelType {
+	case AlertChannelTypeTelegram:
+		if !stringSliceContains(configuredSecretFields, "bot_token") {
+			return storage.AlertChannelRow{}, fmt.Errorf("%w: telegram channel requires secrets.bot_token", ErrInvalidArgument)
+		}
+	case AlertChannelTypeBark:
+		if !stringSliceContains(configuredSecretFields, "device_key") {
+			return storage.AlertChannelRow{}, fmt.Errorf("%w: bark channel requires secrets.device_key", ErrInvalidArgument)
+		}
+	}
+
+	storedConfig := make(map[string]any, len(sanitizedConfig)+1)
+	for k, v := range sanitizedConfig {
+		storedConfig[k] = v
+	}
+	if len(configuredSecretFields) > 0 {
+		storedConfig[alertConfigSecretFieldsKey] = configuredSecretFields
+	}
+	eventsJSON, _ := json.Marshal(events)
+	configJSON, _ := json.Marshal(storedConfig)
+	now := s.now().UTC().Truncate(time.Microsecond)
+	createdAt := now
+	if existing != nil && !existing.CreatedAt.IsZero() {
+		createdAt = existing.CreatedAt
+	}
+	return storage.AlertChannelRow{
+		ID:              channelID,
+		Name:            name,
+		Type:            channelType,
+		Enabled:         enabled,
+		EventsJSON:      string(eventsJSON),
+		ConfigJSON:      string(configJSON),
+		SecretRef:       secretRef,
+		CooldownSeconds: cooldown,
+		CreatedAt:       createdAt,
+		UpdatedAt:       now,
+	}, nil
+}
+
+func (s *AlertService) syncChannelSecrets(
+	ctx context.Context,
+	channelID string,
+	channelType string,
+	existing *storage.AlertChannelRow,
+	incoming map[string]string,
+	clearKeys []string,
+) (string, []string, error) {
+	allowedKeys := allowedSecretFieldsForChannel(channelType)
+	cleanedIncoming := make(map[string]string)
+	for k, v := range incoming {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key == "" {
+			continue
+		}
+		if _, ok := allowedKeys[key]; !ok {
+			return "", nil, fmt.Errorf("%w: unsupported secret field %q for %s channel", ErrInvalidArgument, k, channelType)
+		}
+		trimmedVal := strings.TrimSpace(v)
+		if trimmedVal != "" {
+			cleanedIncoming[key] = trimmedVal
+		}
+	}
+	clearSet := make(map[string]struct{}, len(clearKeys))
+	for _, k := range clearKeys {
+		key := strings.ToLower(strings.TrimSpace(k))
+		if key != "" {
+			clearSet[key] = struct{}{}
+		}
+	}
+
+	existingRef := ""
+	existingFields := []string{}
+	if existing != nil {
+		existingRef = strings.TrimSpace(existing.SecretRef)
+		existingFields = extractConfiguredSecretFields(existing.ConfigJSON)
+	}
+
+	if len(cleanedIncoming) == 0 && len(clearSet) == 0 {
+		return existingRef, existingFields, nil
+	}
+	if s.vault == nil {
+		return "", nil, ErrAlertVaultUnavailable
+	}
+
+	merged := make(map[string]string)
+	if existingRef != "" {
+		resolved, err := s.resolveChannelSecrets(ctx, existingRef)
+		if err != nil {
+			return "", nil, err
+		}
+		for k, v := range resolved {
+			if _, ok := allowedKeys[k]; ok && strings.TrimSpace(v) != "" {
+				merged[k] = v
+			}
+		}
+	}
+	for k := range clearSet {
+		delete(merged, k)
+	}
+	for k, v := range cleanedIncoming {
+		merged[k] = v
+	}
+
+	fieldNames := make([]string, 0, len(merged))
+	for k := range merged {
+		fieldNames = append(fieldNames, k)
+	}
+	sort.Strings(fieldNames)
+
+	if len(merged) == 0 {
+		return "", []string{}, nil
+	}
+
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return "", nil, err
+	}
+	op := alertVaultOperationContext(channelID)
+	if existingRef != "" {
+		if _, err := s.vault.Rotate(ctx, op, existingRef, string(encoded)); err != nil {
+			return "", nil, fmt.Errorf("rotate alert channel secret: %w", err)
+		}
+		return existingRef, fieldNames, nil
+	}
+	meta, err := s.vault.Create(ctx, op, "alert-channel-"+channelID, "alert.channel."+channelID, string(encoded))
+	if err != nil {
+		return "", nil, fmt.Errorf("create alert channel secret: %w", err)
+	}
+	return meta.ID, fieldNames, nil
+}
+
+func (s *AlertService) resolveChannelSecrets(ctx context.Context, secretRef string) (map[string]string, error) {
+	secretRef = strings.TrimSpace(secretRef)
+	if secretRef == "" {
+		return map[string]string{}, nil
+	}
+	if s.vault == nil {
+		return nil, ErrAlertVaultUnavailable
+	}
+	plaintext, err := s.vault.Resolve(ctx, alertVaultOperationContext(secretRef), secretRef)
+	if err != nil {
+		return nil, err
+	}
+	defer clearBytes(plaintext)
+	out := map[string]string{}
+	if err := json.Unmarshal(plaintext, &out); err != nil {
+		return nil, fmt.Errorf("decode alert channel secret: %w", err)
+	}
+	return out, nil
+}
+
+func (s *AlertService) validateAndNormalizeChannelConfig(channelType string, raw map[string]any) (map[string]any, error) {
+	if raw == nil {
+		raw = map[string]any{}
+	}
+	switch channelType {
+	case AlertChannelTypeWebhook:
+		targetURL := strings.TrimSpace(stringConfigValue(raw, "url"))
+		if targetURL == "" {
+			return nil, fmt.Errorf("%w: webhook config.url is required", ErrInvalidArgument)
+		}
+		if err := s.validateOutboundURL(targetURL); err != nil {
+			return nil, err
+		}
+		method := strings.ToUpper(strings.TrimSpace(stringConfigValue(raw, "method")))
+		if method == "" {
+			method = http.MethodPost
+		}
+		if method != http.MethodPost && method != http.MethodPut {
+			return nil, fmt.Errorf("%w: webhook config.method must be POST or PUT", ErrInvalidArgument)
+		}
+		out := map[string]any{
+			"url":    targetURL,
+			"method": method,
+		}
+		if headers, ok := raw["headers"].(map[string]any); ok && len(headers) > 0 {
+			cleanHeaders := make(map[string]string, len(headers))
+			for k, v := range headers {
+				hk := strings.TrimSpace(k)
+				hv := strings.TrimSpace(fmt.Sprint(v))
+				if hk == "" || hv == "" {
+					continue
+				}
+				if strings.EqualFold(hk, "authorization") || strings.ContainsAny(hk, "\r\n") || strings.ContainsAny(hv, "\r\n") {
+					return nil, fmt.Errorf("%w: invalid webhook header %q (use secrets.bearer_token for Authorization)", ErrInvalidArgument, hk)
+				}
+				cleanHeaders[hk] = hv
+			}
+			if len(cleanHeaders) > 0 {
+				out["headers"] = cleanHeaders
+			}
+		}
+		return out, nil
+
+	case AlertChannelTypeTelegram:
+		chatID := strings.TrimSpace(stringConfigValue(raw, "chat_id"))
+		if chatID == "" {
+			return nil, fmt.Errorf("%w: telegram config.chat_id is required", ErrInvalidArgument)
+		}
+		apiBase := strings.TrimRight(strings.TrimSpace(stringConfigValue(raw, "api_base_url")), "/")
+		if apiBase == "" {
+			apiBase = "https://api.telegram.org"
+		}
+		if err := s.validateOutboundURL(apiBase); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"chat_id":      chatID,
+			"api_base_url": apiBase,
+		}, nil
+
+	case AlertChannelTypeSMTP:
+		smtpCfg, err := parseSMTPChannelConfig(raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"host":     smtpCfg.Host,
+			"port":     smtpCfg.Port,
+			"username": smtpCfg.Username,
+			"from":     smtpCfg.From,
+			"to":       smtpCfg.To,
+			"use_tls":  smtpCfg.UseTLS,
+			"starttls": smtpCfg.StartTLS,
+		}, nil
+
+	case AlertChannelTypeBark:
+		serverURL := strings.TrimRight(strings.TrimSpace(stringConfigValue(raw, "server_url")), "/")
+		if serverURL == "" {
+			serverURL = "https://api.day.app"
+		}
+		if err := s.validateOutboundURL(serverURL); err != nil {
+			return nil, err
+		}
+		group := strings.TrimSpace(stringConfigValue(raw, "group"))
+		if group == "" {
+			group = "NRE"
+		}
+		out := map[string]any{
+			"server_url": serverURL,
+			"group":      group,
+		}
+		if sound := strings.TrimSpace(stringConfigValue(raw, "sound")); sound != "" {
+			out["sound"] = sound
+		}
+		return out, nil
+
+	default:
+		return nil, fmt.Errorf("%w: unsupported channel type %q", ErrInvalidArgument, channelType)
+	}
+}
+
+func (s *AlertService) validateOutboundURL(rawURL string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("%w: invalid outbound URL: %v", ErrInvalidArgument, err)
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "https" && scheme != "http" {
+		return fmt.Errorf("%w: outbound URL scheme must be http or https", ErrInvalidArgument)
+	}
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return fmt.Errorf("%w: outbound URL host is required", ErrInvalidArgument)
+	}
+	if s.allowPrivateTargets {
+		return nil
+	}
+	return validatePublicAlertHost(host)
+}
+
+func validatePublicAlertHost(host string) error {
+	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if lower == "" || lower == "localhost" || strings.HasSuffix(lower, ".localhost") ||
+		strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".internal") ||
+		lower == "metadata.google.internal" {
+		return fmt.Errorf("%w: outbound URL target host %q is blocked by SSRF guard", ErrInvalidArgument, host)
+	}
+	if ip := net.ParseIP(lower); ip != nil {
+		if isDisallowedAlertIP(ip) {
+			return fmt.Errorf("%w: outbound URL target IP %q is blocked by SSRF guard", ErrInvalidArgument, host)
+		}
+	}
+	return nil
+}
+
+func isDisallowedAlertIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+		// Block RFC 6598 CGNAT 100.64.0.0/10 and 0.0.0.0/8 explicitly.
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+		if v4[0] == 0 {
+			return true
+		}
+	}
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	return false
+}
+
+func (s *AlertService) newHTTPClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	transport := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		MaxIdleConns:        16,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 5 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if s.allowPrivateTargets {
+				return dialer.DialContext(ctx, network, addr)
+			}
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			if err := validatePublicAlertHost(host); err != nil {
+				return nil, err
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if isDisallowedAlertIP(ip) {
+					return nil, fmt.Errorf("outbound target IP %s blocked by SSRF guard", ip.String())
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("no IP addresses resolved for %s", host)
+			}
+			for _, ipAddr := range ips {
+				if isDisallowedAlertIP(ipAddr.IP) {
+					return nil, fmt.Errorf("resolved IP %s for %s blocked by SSRF guard", ipAddr.IP.String(), host)
+				}
+			}
+			var lastErr error
+			for _, ipAddr := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				lastErr = dialErr
+			}
+			return nil, lastErr
+		},
+	}
+	return &http.Client{
+		Timeout:   s.requestTimeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= alertMaxRedirects {
+				return errors.New("too many redirects")
+			}
+			return s.validateOutboundURL(req.URL.String())
+		},
+	}
+}
+
+func (s *AlertService) dispatchEvent(ctx context.Context, event AlertEvent) {
+	rows, err := s.store.ListAlertChannels(ctx)
+	if err != nil {
+		s.logger.Printf("[alerts] failed to list channels for %s: %v", event.EventType, err)
+		return
+	}
+	for _, row := range rows {
+		if !row.Enabled {
+			continue
+		}
+		if !channelSubscribesEvent(row, event.EventType) {
+			continue
+		}
+		if s.shouldSuppressByCooldown(ctx, row, event) {
+			continue
+		}
+		s.deliverToChannel(ctx, row, event, alertMaxRetries)
+	}
+}
+
+func (s *AlertService) shouldSuppressByCooldown(ctx context.Context, row storage.AlertChannelRow, event AlertEvent) bool {
+	if event.EventType == AlertEventTest {
+		return false
+	}
+	dedupKey := strings.TrimSpace(event.DedupKey)
+	if dedupKey == "" {
+		return false
+	}
+	now := s.now().UTC()
+	memoKey := row.ID + "\x00" + dedupKey
+
+	if event.DedupOnce {
+		s.mu.Lock()
+		_, exists := s.cooldownMemo[memoKey]
+		s.mu.Unlock()
+		if exists {
+			return true
+		}
+		found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, time.Time{})
+		if err == nil && found {
+			s.mu.Lock()
+			s.cooldownMemo[memoKey] = now
+			s.mu.Unlock()
+			return true
+		}
+		return false
+	}
+
+	cooldown := time.Duration(row.CooldownSeconds) * time.Second
+	if event.CooldownOverride > cooldown {
+		cooldown = event.CooldownOverride
+	}
+	if cooldown <= 0 {
+		return false
+	}
+
+	s.mu.Lock()
+	lastSent, ok := s.cooldownMemo[memoKey]
+	s.mu.Unlock()
+	if ok && now.Sub(lastSent) < cooldown {
+		return true
+	}
+
+	found, err := s.store.HasRecentAlertDelivery(ctx, row.ID, dedupKey, now.Add(-cooldown))
+	if err == nil && found {
+		s.mu.Lock()
+		s.cooldownMemo[memoKey] = now
+		s.mu.Unlock()
+		return true
+	}
+	return false
+}
+
+func (s *AlertService) deliverToChannel(ctx context.Context, row storage.AlertChannelRow, event AlertEvent, maxRetries int) AlertDelivery {
+	secretValues, secretErr := s.resolveChannelSecrets(ctx, row.SecretRef)
+	defer func() {
+		for k := range secretValues {
+			delete(secretValues, k)
+		}
+	}()
+
+	var lastErr error
+	attempts := 0
+	if secretErr != nil {
+		attempts = 1
+		lastErr = secretErr
+	} else {
+		totalAttempts := 1 + maxRetries
+		if totalAttempts < 1 {
+			totalAttempts = 1
+		}
+		for attempt := 1; attempt <= totalAttempts; attempt++ {
+			attempts = attempt
+			attemptCtx, cancel := context.WithTimeout(ctx, s.requestTimeout)
+			err := s.sendOnce(attemptCtx, row, secretValues, event)
+			cancel()
+			if err == nil {
+				lastErr = nil
+				break
+			}
+			lastErr = err
+			if attempt < totalAttempts {
+				delay := s.retryBaseDelay << uint(attempt-1)
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					lastErr = ctx.Err()
+					attempt = totalAttempts
+				case <-timer.C:
+				}
+			}
+		}
+	}
+
+	status := "sent"
+	errMsg := ""
+	if lastErr != nil {
+		status = "failed"
+		errMsg = redactSecretStrings(lastErr.Error(), secretValues)
+	} else if event.EventType != AlertEventTest && strings.TrimSpace(event.DedupKey) != "" {
+		s.mu.Lock()
+		s.cooldownMemo[row.ID+"\x00"+strings.TrimSpace(event.DedupKey)] = s.now().UTC()
+		s.mu.Unlock()
+	}
+
+	saved, saveErr := s.store.RecordAlertDelivery(ctx, storage.AlertDeliveryRow{
+		ChannelID:    row.ID,
+		ChannelName:  row.Name,
+		ChannelType:  row.Type,
+		EventType:    event.EventType,
+		TargetID:     event.TargetID,
+		DedupKey:     event.DedupKey,
+		Severity:     event.Severity,
+		Title:        event.Title,
+		Summary:      event.Summary,
+		Status:       status,
+		Attempts:     attempts,
+		ErrorMessage: errMsg,
+		CreatedAt:    s.now().UTC(),
+	})
+	if saveErr != nil {
+		s.logger.Printf("[alerts] failed to record delivery for channel %s: %v", row.ID, saveErr)
+		return AlertDelivery{
+			ChannelID:    row.ID,
+			ChannelName:  row.Name,
+			ChannelType:  row.Type,
+			EventType:    event.EventType,
+			TargetID:     event.TargetID,
+			DedupKey:     event.DedupKey,
+			Severity:     event.Severity,
+			Title:        event.Title,
+			Summary:      event.Summary,
+			Status:       status,
+			Attempts:     attempts,
+			ErrorMessage: errMsg,
+			CreatedAt:    s.now().UTC().Format(time.RFC3339),
+		}
+	}
+	return alertDeliveryFromRow(saved)
+}
+
+func (s *AlertService) sendOnce(ctx context.Context, row storage.AlertChannelRow, secretValues map[string]string, event AlertEvent) error {
+	cfg := parseStoredChannelConfig(row.ConfigJSON)
+	switch row.Type {
+	case AlertChannelTypeWebhook:
+		return s.sendWebhook(ctx, cfg, secretValues, event)
+	case AlertChannelTypeTelegram:
+		return s.sendTelegram(ctx, cfg, secretValues, event)
+	case AlertChannelTypeSMTP:
+		return s.sendSMTP(ctx, cfg, secretValues, event)
+	case AlertChannelTypeBark:
+		return s.sendBark(ctx, cfg, secretValues, event)
+	default:
+		return fmt.Errorf("unsupported alert channel type %q", row.Type)
+	}
+}
+
+func (s *AlertService) sendWebhook(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
+	targetURL := strings.TrimSpace(stringConfigValue(cfg, "url"))
+	if err := s.validateOutboundURL(targetURL); err != nil {
+		return err
+	}
+	method := strings.ToUpper(strings.TrimSpace(stringConfigValue(cfg, "method")))
+	if method == "" {
+		method = http.MethodPost
+	}
+	payload := map[string]any{
+		"event_type":  event.EventType,
+		"severity":    event.Severity,
+		"target_id":   event.TargetID,
+		"dedup_key":   event.DedupKey,
+		"title":       event.Title,
+		"summary":     event.Summary,
+		"occurred_at": event.OccurredAt.UTC().Format(time.RFC3339),
+		"details":     event.Details,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "NRE-AlertCenter/1.0")
+	if headers, ok := cfg["headers"].(map[string]any); ok {
+		for k, v := range headers {
+			hk := strings.TrimSpace(k)
+			hv := strings.TrimSpace(fmt.Sprint(v))
+			if hk != "" && hv != "" && !strings.EqualFold(hk, "authorization") {
+				req.Header.Set(hk, hv)
+			}
+		}
+	}
+	if bearer := strings.TrimSpace(secretValues["bearer_token"]); bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if signingSecret := strings.TrimSpace(secretValues["secret"]); signingSecret != "" {
+		mac := hmac.New(sha256.New, []byte(signingSecret))
+		_, _ = mac.Write(body)
+		req.Header.Set("X-NRE-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	return s.doHTTPAlertRequest(req)
+}
+
+func (s *AlertService) sendTelegram(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
+	botToken := strings.TrimSpace(secretValues["bot_token"])
+	if botToken == "" {
+		return errors.New("telegram bot_token is not configured")
+	}
+	chatID := strings.TrimSpace(stringConfigValue(cfg, "chat_id"))
+	if chatID == "" {
+		return errors.New("telegram chat_id is not configured")
+	}
+	apiBase := strings.TrimRight(strings.TrimSpace(stringConfigValue(cfg, "api_base_url")), "/")
+	if apiBase == "" {
+		apiBase = "https://api.telegram.org"
+	}
+	if err := s.validateOutboundURL(apiBase); err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", apiBase, url.PathEscape(botToken))
+	text := formatAlertPlainText(event)
+	body, err := json.Marshal(map[string]any{
+		"chat_id": chatID,
+		"text":    text,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return s.doHTTPAlertRequest(req)
+}
+
+func (s *AlertService) sendBark(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
+	deviceKey := strings.TrimSpace(secretValues["device_key"])
+	if deviceKey == "" {
+		return errors.New("bark device_key is not configured")
+	}
+	serverURL := strings.TrimRight(strings.TrimSpace(stringConfigValue(cfg, "server_url")), "/")
+	if serverURL == "" {
+		serverURL = "https://api.day.app"
+	}
+	if err := s.validateOutboundURL(serverURL); err != nil {
+		return err
+	}
+	payload := map[string]any{
+		"device_key": deviceKey,
+		"title":      event.Title,
+		"body":       formatAlertBody(event),
+	}
+	if group := strings.TrimSpace(stringConfigValue(cfg, "group")); group != "" {
+		payload["group"] = group
+	}
+	if sound := strings.TrimSpace(stringConfigValue(cfg, "sound")); sound != "" {
+		payload["sound"] = sound
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/push", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return s.doHTTPAlertRequest(req)
+}
+
+func (s *AlertService) sendSMTP(ctx context.Context, cfg map[string]any, secretValues map[string]string, event AlertEvent) error {
+	smtpCfg, err := parseSMTPChannelConfig(cfg)
+	if err != nil {
+		return err
+	}
+	subject := fmt.Sprintf("[NRE][%s] %s", strings.ToUpper(event.Severity), sanitizeHeaderLine(event.Title))
+	body := formatAlertPlainText(event)
+	return s.smtpSender(ctx, smtpCfg, secretValues["password"], subject, body)
+}
+
+func (s *AlertService) doHTTPAlertRequest(req *http.Request) error {
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, alertMaxResponseBodyRead))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(snippet))
+		if msg != "" {
+			return fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+		}
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func defaultAlertSMTPSender(ctx context.Context, cfg smtpChannelConfig, password string, subject string, body string) error {
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	dialer := &net.Dialer{Timeout: alertRequestTimeout}
+	var conn net.Conn
+	var err error
+	if cfg.UseTLS {
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config:    &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	client, err := smtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer func() {
+		_ = client.Close()
+	}()
+
+	if !cfg.UseTLS && cfg.StartTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(&tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}); err != nil {
+				return err
+			}
+		}
+	}
+	if cfg.Username != "" || password != "" {
+		if err := client.Auth(smtp.PlainAuth("", cfg.Username, password, cfg.Host)); err != nil {
+			return err
+		}
+	}
+	if err := client.Mail(cfg.From); err != nil {
+		return err
+	}
+	for _, recipient := range cfg.To {
+		if err := client.Rcpt(recipient); err != nil {
+			return err
+		}
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return err
+	}
+	msg := buildSMTPMessage(cfg.From, cfg.To, subject, body)
+	if _, err := writer.Write([]byte(msg)); err != nil {
+		_ = writer.Close()
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
+}
+
+func buildSMTPMessage(from string, to []string, subject string, body string) string {
+	encodedSubject := mime.QEncoding.Encode("utf-8", sanitizeHeaderLine(subject))
+	var b strings.Builder
+	b.WriteString("From: " + sanitizeHeaderLine(from) + "\r\n")
+	b.WriteString("To: " + sanitizeHeaderLine(strings.Join(to, ", ")) + "\r\n")
+	b.WriteString("Subject: " + encodedSubject + "\r\n")
+	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
+	b.WriteString("MIME-Version: 1.0\r\n")
+	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	b.WriteString("\r\n")
+	b.WriteString(body)
+	b.WriteString("\r\n")
+	return b.String()
+}
+
+func parseSMTPChannelConfig(raw map[string]any) (smtpChannelConfig, error) {
+	host := strings.TrimSpace(stringConfigValue(raw, "host"))
+	if host == "" || strings.ContainsAny(host, "\r\n ") {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.host is required", ErrInvalidArgument)
+	}
+	port := intConfigValue(raw, "port", 587)
+	if port < 1 || port > 65535 {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.port must be between 1 and 65535", ErrInvalidArgument)
+	}
+	from := strings.TrimSpace(stringConfigValue(raw, "from"))
+	if from == "" || strings.ContainsAny(from, "\r\n") {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.from is required", ErrInvalidArgument)
+	}
+	if _, err := mail.ParseAddress(from); err != nil {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.from is invalid", ErrInvalidArgument)
+	}
+	to := stringSliceConfigValue(raw, "to")
+	if len(to) == 0 {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.to requires at least one recipient", ErrInvalidArgument)
+	}
+	cleanTo := make([]string, 0, len(to))
+	for _, recipient := range to {
+		addr := strings.TrimSpace(recipient)
+		if addr == "" {
+			continue
+		}
+		if strings.ContainsAny(addr, "\r\n") {
+			return smtpChannelConfig{}, fmt.Errorf("%w: smtp recipient is invalid", ErrInvalidArgument)
+		}
+		parsed, err := mail.ParseAddress(addr)
+		if err != nil {
+			return smtpChannelConfig{}, fmt.Errorf("%w: smtp recipient %q is invalid", ErrInvalidArgument, addr)
+		}
+		cleanTo = append(cleanTo, parsed.Address)
+	}
+	if len(cleanTo) == 0 {
+		return smtpChannelConfig{}, fmt.Errorf("%w: smtp config.to requires at least one recipient", ErrInvalidArgument)
+	}
+	username := strings.TrimSpace(stringConfigValue(raw, "username"))
+	useTLS := boolConfigValue(raw, "use_tls", port == 465)
+	startTLS := boolConfigValue(raw, "starttls", !useTLS)
+	return smtpChannelConfig{
+		Host:     host,
+		Port:     port,
+		Username: username,
+		From:     from,
+		To:       cleanTo,
+		UseTLS:   useTLS,
+		StartTLS: startTLS,
+	}, nil
+}
+
+func formatAlertPlainText(event AlertEvent) string {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("[%s] %s\n", strings.ToUpper(event.Severity), event.Title))
+	if strings.TrimSpace(event.Summary) != "" {
+		b.WriteString(event.Summary)
+		b.WriteString("\n")
+	}
+	b.WriteString(fmt.Sprintf("事件类型: %s\n", event.EventType))
+	if strings.TrimSpace(event.TargetID) != "" {
+		b.WriteString(fmt.Sprintf("目标对象: %s\n", event.TargetID))
+	}
+	b.WriteString(fmt.Sprintf("触发时间: %s", event.OccurredAt.UTC().Format(time.RFC3339)))
+	return b.String()
+}
+
+func formatAlertBody(event AlertEvent) string {
+	if strings.TrimSpace(event.Summary) != "" {
+		return fmt.Sprintf("%s\n(%s · %s)", event.Summary, event.EventType, event.OccurredAt.UTC().Format(time.RFC3339))
+	}
+	return fmt.Sprintf("%s · %s", event.EventType, event.OccurredAt.UTC().Format(time.RFC3339))
+}
+
+func normalizeAlertEvents(events []string) ([]string, error) {
+	if len(events) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]struct{}, len(events))
+	out := make([]string, 0, len(events))
+	for _, raw := range events {
+		item := strings.TrimSpace(raw)
+		if item == "" {
+			continue
+		}
+		if item == "*" {
+			return []string{}, nil
+		}
+		if _, ok := validAlertEventTypes[item]; !ok {
+			return nil, fmt.Errorf("%w: unsupported alert event type %q", ErrInvalidArgument, item)
+		}
+		if _, dup := seen[item]; dup {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func channelSubscribesEvent(row storage.AlertChannelRow, eventType string) bool {
+	if eventType == AlertEventTest {
+		return true
+	}
+	var subscribed []string
+	if err := json.Unmarshal([]byte(row.EventsJSON), &subscribed); err != nil {
+		return false
+	}
+	if len(subscribed) == 0 {
+		return true
+	}
+	for _, item := range subscribed {
+		if item == "*" || item == eventType {
+			return true
+		}
+	}
+	return false
+}
+
+func allowedSecretFieldsForChannel(channelType string) map[string]struct{} {
+	switch channelType {
+	case AlertChannelTypeWebhook:
+		return map[string]struct{}{"secret": {}, "bearer_token": {}}
+	case AlertChannelTypeTelegram:
+		return map[string]struct{}{"bot_token": {}}
+	case AlertChannelTypeSMTP:
+		return map[string]struct{}{"password": {}}
+	case AlertChannelTypeBark:
+		return map[string]struct{}{"device_key": {}}
+	default:
+		return map[string]struct{}{}
+	}
+}
+
+func alertChannelFromRow(row storage.AlertChannelRow) AlertChannel {
+	var events []string
+	if err := json.Unmarshal([]byte(row.EventsJSON), &events); err != nil || events == nil {
+		events = []string{}
+	}
+	cfg := parseStoredChannelConfig(row.ConfigJSON)
+	secretFields := extractConfiguredSecretFields(row.ConfigJSON)
+	delete(cfg, alertConfigSecretFieldsKey)
+	return AlertChannel{
+		ID:              row.ID,
+		Name:            row.Name,
+		Type:            row.Type,
+		Enabled:         row.Enabled,
+		Events:          events,
+		Config:          cfg,
+		HasSecret:       strings.TrimSpace(row.SecretRef) != "" || len(secretFields) > 0,
+		SecretFields:    secretFields,
+		CooldownSeconds: row.CooldownSeconds,
+		CreatedAt:       row.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:       row.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func alertDeliveryFromRow(row storage.AlertDeliveryRow) AlertDelivery {
+	return AlertDelivery{
+		ID:           row.ID,
+		ChannelID:    row.ChannelID,
+		ChannelName:  row.ChannelName,
+		ChannelType:  row.ChannelType,
+		EventType:    row.EventType,
+		TargetID:     row.TargetID,
+		DedupKey:     row.DedupKey,
+		Severity:     row.Severity,
+		Title:        row.Title,
+		Summary:      row.Summary,
+		Status:       row.Status,
+		Attempts:     row.Attempts,
+		ErrorMessage: row.ErrorMessage,
+		CreatedAt:    row.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func parseStoredChannelConfig(raw string) map[string]any {
+	out := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return map[string]any{}
+	}
+	return out
+}
+
+func extractConfiguredSecretFields(configJSON string) []string {
+	cfg := parseStoredChannelConfig(configJSON)
+	raw, ok := cfg[alertConfigSecretFieldsKey]
+	if !ok {
+		return []string{}
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return []string{}
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if str, ok := item.(string); ok && strings.TrimSpace(str) != "" {
+			out = append(out, strings.TrimSpace(str))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func alertVaultOperationContext(id string) secrets.OperationContext {
+	return secrets.OperationContext{
+		ActorID:         "system.alerts",
+		SessionID:       "service",
+		CorrelationID:   "alerts:" + id,
+		ResourceGroupID: authz.DefaultResourceGroup,
+	}
+}
+
+func redactSecretStrings(message string, secretValues map[string]string) string {
+	redacted := message
+	for _, secret := range secretValues {
+		val := strings.TrimSpace(secret)
+		if val == "" {
+			continue
+		}
+		redacted = strings.ReplaceAll(redacted, val, "[REDACTED]")
+		escaped := url.PathEscape(val)
+		if escaped != val {
+			redacted = strings.ReplaceAll(redacted, escaped, "[REDACTED]")
+		}
+	}
+	return redacted
+}
+
+func clearBytes(buf []byte) {
+	for i := range buf {
+		buf[i] = 0
+	}
+}
+
+func randomAlertChannelID() string {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("alch_%d", time.Now().UTC().UnixNano())
+	}
+	return "alch_" + hex.EncodeToString(buf)
+}
+
+func sanitizeHeaderLine(raw string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(raw))
+}
+
+func stringConfigValue(cfg map[string]any, key string) string {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return ""
+	}
+	if str, ok := raw.(string); ok {
+		return str
+	}
+	return fmt.Sprint(raw)
+}
+
+func intConfigValue(cfg map[string]any, key string, fallback int) int {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return fallback
+	}
+	switch v := raw.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	case json.Number:
+		if parsed, err := v.Int64(); err == nil {
+			return int(parsed)
+		}
+	case string:
+		if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func boolConfigValue(cfg map[string]any, key string, fallback bool) bool {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return fallback
+	}
+	if b, ok := raw.(bool); ok {
+		return b
+	}
+	return fallback
+}
+
+func stringSliceConfigValue(cfg map[string]any, key string) []string {
+	raw, ok := cfg[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return append([]string(nil), v...)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if str, ok := item.(string); ok && strings.TrimSpace(str) != "" {
+				out = append(out, strings.TrimSpace(str))
+			}
+		}
+		return out
+	case string:
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func stringSliceContains(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}

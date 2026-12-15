@@ -44,14 +44,15 @@ func (e TrafficServiceError) Unwrap() error {
 }
 
 type TrafficPolicy struct {
-	AgentID                string `json:"agent_id"`
-	Direction              string `json:"direction"`
-	CycleStartDay          int    `json:"cycle_start_day"`
-	MonthlyQuotaBytes      *int64 `json:"monthly_quota_bytes"`
-	BlockWhenExceeded      bool   `json:"block_when_exceeded"`
-	HourlyRetentionDays    int    `json:"hourly_retention_days"`
-	DailyRetentionMonths   int    `json:"daily_retention_months"`
-	MonthlyRetentionMonths *int   `json:"monthly_retention_months"`
+	AgentID                 string `json:"agent_id"`
+	Direction               string `json:"direction"`
+	CycleStartDay           int    `json:"cycle_start_day"`
+	MonthlyQuotaBytes       *int64 `json:"monthly_quota_bytes"`
+	BlockWhenExceeded       bool   `json:"block_when_exceeded"`
+	WarningThresholdPercent *int   `json:"warning_threshold_percent,omitempty"`
+	HourlyRetentionDays     int    `json:"hourly_retention_days"`
+	DailyRetentionMonths    int    `json:"daily_retention_months"`
+	MonthlyRetentionMonths  *int   `json:"monthly_retention_months"`
 }
 
 type TrafficSummary struct {
