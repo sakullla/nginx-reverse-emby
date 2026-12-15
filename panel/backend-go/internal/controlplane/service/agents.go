@@ -219,6 +219,7 @@ type HeartbeatRequest struct {
 	PKIEnrollmentRequests     []PKIControlEnrollmentRequest       `json:"pki_enrollment_requests,omitempty"`
 	PluginStatuses            []storage.PluginRuntimeStatus       `json:"plugin_statuses,omitempty"`
 	PluginLogs                []storage.PluginRuntimeLogReport    `json:"plugin_logs,omitempty"`
+	PolicyEvents              []storage.PluginPolicyEventReport   `json:"policy_events,omitempty"`
 	HasAgentURL               bool                                `json:"-"`
 	HasTags                   bool                                `json:"-"`
 	HasCapabilities           bool                                `json:"-"`
@@ -1455,6 +1456,17 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		}
 	} else if len(request.PluginLogs) > 0 {
 		return HeartbeatReply{}, errors.New("plugin runtime log ingestion is unavailable")
+	}
+	if len(request.PolicyEvents) > 0 {
+		if policyEventStore, ok := s.store.(interface {
+			RecordPluginPolicyEvents(context.Context, string, []storage.PluginPolicyEventReport) (int, error)
+		}); ok {
+			if _, err := policyEventStore.RecordPluginPolicyEvents(ctx, row.ID, request.PolicyEvents); err != nil {
+				if !discardPluginHeartbeatTelemetryError(err) {
+					return HeartbeatReply{}, err
+				}
+			}
+		}
 	}
 	// Fire-and-forget: fresh reported IPs may warrant a master-side A/AAAA
 	// refresh. This MUST NOT affect the heartbeat return — triggerDDNSReconcile

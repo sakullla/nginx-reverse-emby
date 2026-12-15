@@ -99,6 +99,113 @@ func TestWASMHostNormalizedHTTPSnapshotUsesOneFixedResponse(t *testing.T) {
 	}
 }
 
+type atomicClockPolicyHost struct {
+	testPolicyHost
+	now uint64
+	err error
+	cas func(context.Context, pluginsdk.PolicyStateCASRequest) (pluginsdk.PolicyStateCASResponse, error)
+}
+
+func (h *atomicClockPolicyHost) MonotonicNow(context.Context) (uint64, error) {
+	return h.now, h.err
+}
+
+func (h *atomicClockPolicyHost) StateCompareAndSwap(ctx context.Context, req pluginsdk.PolicyStateCASRequest) (pluginsdk.PolicyStateCASResponse, error) {
+	return h.cas(ctx, req)
+}
+
+func TestWASMHostMonotonicNowAndStateCASDispatch(t *testing.T) {
+	host := &atomicClockPolicyHost{
+		now: 9876543210,
+		cas: func(_ context.Context, req pluginsdk.PolicyStateCASRequest) (pluginsdk.PolicyStateCASResponse, error) {
+			if req.Key != "rl:1" || req.ExpectedPresent || string(req.NewValue) != "tok1" || req.TTLMilliseconds != 5000 {
+				t.Fatalf("unexpected CAS request: %+v", req)
+			}
+			return pluginsdk.PolicyStateCASResponse{
+				Swapped:        true,
+				CurrentPresent: true,
+				CurrentValue:   []byte("tok1"),
+			}, nil
+		},
+	}
+
+	encodedNow, status, _ := dispatchHost(t.Context(), host, pluginsdk.PolicyHostMonotonicNow, nil)
+	if status != pluginsdk.PolicyStatusOK {
+		t.Fatalf("monotonic_now status = %d", status)
+	}
+	nowMsg, err := decodePolicyMessage("MonotonicNowResponse", encodedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := messageUint64(nowMsg, "nanoseconds"); got != 9876543210 {
+		t.Fatalf("monotonic_now nanoseconds = %d, want 9876543210", got)
+	}
+	if _, status, _ := dispatchHost(t.Context(), host, pluginsdk.PolicyHostMonotonicNow, []byte{0x08, 0x01}); status != pluginsdk.PolicyStatusInvalidArgument {
+		t.Fatalf("non-empty monotonic_now request status = %d, want invalid argument", status)
+	}
+	if _, status, _ := dispatchHost(t.Context(), &testPolicyHost{}, pluginsdk.PolicyHostMonotonicNow, nil); status != pluginsdk.PolicyStatusIncompatibleABI {
+		t.Fatalf("legacy host monotonic_now status = %d, want incompatible ABI", status)
+	}
+
+	casReqMsg, err := newPolicyMessage("StateCompareAndSwapRequest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	casReqMsg.Set(policyField(casReqMsg, "key"), protoreflect.ValueOfString("rl:1"))
+	setMessageBool(casReqMsg, "expected_present", false)
+	setMessageBytes(casReqMsg, "new_value", []byte("tok1"))
+	casReqMsg.Set(policyField(casReqMsg, "ttl_ms"), protoreflect.ValueOfUint64(5000))
+	encodedReq, err := (proto.MarshalOptions{Deterministic: true}).Marshal(casReqMsg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedResp, status, _ := dispatchHost(t.Context(), host, pluginsdk.PolicyHostStateCAS, encodedReq)
+	if status != pluginsdk.PolicyStatusOK {
+		t.Fatalf("state_cas status = %d", status)
+	}
+	casRespMsg, err := decodePolicyMessage("StateCompareAndSwapResponse", encodedResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !messageBool(casRespMsg, "swapped") || !messageBool(casRespMsg, "current_present") || string(messageBytes(casRespMsg, "current_value")) != "tok1" {
+		t.Fatalf("state_cas response mismatch: swapped=%v present=%v val=%q",
+			messageBool(casRespMsg, "swapped"), messageBool(casRespMsg, "current_present"), string(messageBytes(casRespMsg, "current_value")))
+	}
+	if _, status, _ := dispatchHost(t.Context(), &testPolicyHost{}, pluginsdk.PolicyHostStateCAS, encodedReq); status != pluginsdk.PolicyStatusIncompatibleABI {
+		t.Fatalf("legacy host state_cas status = %d, want incompatible ABI", status)
+	}
+
+	// Verify a compiled WASM guest importing both additive functions runs cleanly.
+	wasmBytes, err := compatfixture.PolicyV1GuestWASMWithOptionalImports(pluginsdk.PolicyHostMonotonicNow, pluginsdk.PolicyHostStateCAS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(wasmBytes)
+	artifact, err := AcceptVerifiedArtifact(wasmBytes, hex.EncodeToString(digest[:]), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := NewRuntime(t.Context(), RuntimeOptions{MaxMemoryPages: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	gen, err := rt.CompileGeneration(t.Context(), artifact, GenerationConfig{
+		ID:          "gen-cas-clock",
+		InitRequest: compatfixture.CanonicalPolicyV1InitRequest(),
+		Budget:      Budget{MaxMemoryPages: 16, MaxConcurrency: 2, Timeout: time.Second},
+	})
+	if err != nil {
+		t.Fatalf("CompileGeneration() with monotonic_now + state_cas failed: %v", err)
+	}
+	if err := gen.Ready(t.Context()); err != nil {
+		t.Fatalf("Ready() failed: %v", err)
+	}
+	if _, err := gen.Evaluate(t.Context(), &testPolicyHost{}, compatfixture.CanonicalPolicyV1EvaluateRequest()); err != nil {
+		t.Fatalf("Evaluate() failed: %v", err)
+	}
+}
+
 func TestWASMVerifiedBoundaryAndGenerationReuse(t *testing.T) {
 	wasmBytes := compatfixture.PolicyV1GuestWASM()
 	digest := sha256.Sum256(wasmBytes)

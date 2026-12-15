@@ -34,8 +34,10 @@ option go_package = "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/policy
 // nre_host_read_field, nre_host_read_normalized_http,
 // nre_host_read_trusted_source, nre_host_dataset_query, nre_host_dataset_resolve,
 // nre_host_read_body_window, nre_host_state_get,
-// nre_host_state_put, nre_host_emit_event, and nre_host_add_metric. The
-// normalized HTTP, trusted source and dataset imports are additive and optional; the original six imports
+// nre_host_state_put, nre_host_emit_event, nre_host_add_metric,
+// nre_host_monotonic_now, and nre_host_state_cas. The
+// normalized HTTP, trusted source, dataset, monotonic clock, and atomic state
+// CAS imports are additive and optional; the original six imports
 // remain required for every policy/v1 guest. Every
 // signature is (request_ptr: i32, request_len: i32, response_ptr: i32,
 // response_capacity: i32) -> i64. Requests and responses are the protobuf
@@ -58,7 +60,11 @@ option go_package = "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/policy
 // imports are unchanged.
 // read_body_window uses ReadBodyWindowRequest/BytesResponse, state_get uses
 // StateGetRequest/BytesResponse, and state_put, emit_event, and add_metric use
-// their corresponding request with an empty response. The returned frame is
+// their corresponding request with an empty response.
+// monotonic_now uses an empty MonotonicNowRequest and MonotonicNowResponse,
+// requiring policy.monotonic-clock.
+// state_cas uses StateCompareAndSwapRequest and StateCompareAndSwapResponse,
+// requiring policy.atomic-state. The returned frame is
 // (status << 32) | response_length.
 // A RESOURCE_EXHAUSTED status with a length larger than response_capacity
 // writes no partial response and permits a bounded retry. The host never
@@ -327,4 +333,24 @@ message DatasetQueryResponse {
   // The single echoed reference and 64 compact entries fit a 4 KiB frame even
   // at maximum reference-field lengths. No per-entry provenance is repeated.
   repeated DatasetMatch matches = 3;
+}
+
+message MonotonicNowRequest {}
+
+message MonotonicNowResponse {
+  uint64 nanoseconds = 1;
+}
+
+message StateCompareAndSwapRequest {
+  string key = 1;
+  bool expected_present = 2;
+  bytes expected_value = 3;
+  bytes new_value = 4;
+  uint64 ttl_ms = 5;
+}
+
+message StateCompareAndSwapResponse {
+  bool swapped = 1;
+  bool current_present = 2;
+  bytes current_value = 3;
 }

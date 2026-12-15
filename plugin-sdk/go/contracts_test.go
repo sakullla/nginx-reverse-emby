@@ -87,11 +87,13 @@ func TestPolicyV1WASMABICallingConventionIsStable(t *testing.T) {
 	guest := PolicyV1GuestFunctions()
 	host := PolicyV1HostFunctions()
 	requiredHost := PolicyV1RequiredHostFunctions()
-	if len(guest) != 6 || len(host) != 10 || len(requiredHost) != 6 || PolicyHostModule != PolicyABIV1 {
-		t.Fatalf("unexpected policy ABI surface: guest=%d host=%d module=%q", len(guest), len(host), PolicyHostModule)
+	if len(guest) != 6 || len(host) != 12 || len(requiredHost) != 6 || PolicyHostModule != PolicyABIV1 {
+		t.Fatalf("unexpected policy ABI surface: guest=%d host=%d required=%d module=%q", len(guest), len(host), len(requiredHost), PolicyHostModule)
 	}
-	if _, ok := requiredHost[PolicyHostReadNormalizedHTTP]; ok {
-		t.Fatal("additive normalized HTTP import became mandatory for legacy policy/v1 guests")
+	for _, additive := range []string{PolicyHostReadNormalizedHTTP, PolicyHostMonotonicNow, PolicyHostStateCAS} {
+		if _, ok := requiredHost[additive]; ok {
+			t.Fatalf("additive import %q became mandatory for legacy policy/v1 guests", additive)
+		}
 	}
 	if got := guest[PolicyExportEvaluate]; !sameWASMSignature(got, WASMFunctionSignature{Parameters: []WASMValueType{WASMI32, WASMI32}, Results: []WASMValueType{WASMI64}}) {
 		t.Fatalf("evaluate signature changed: %+v", got)

@@ -4,9 +4,10 @@ package hostapi
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"strings"
-
+	"sync"
 	"testing"
 	"time"
 
@@ -271,5 +272,93 @@ func TestHostAPICapabilityRevokeCancelsLeaseWithoutWaitingForQuota(t *testing.T)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("canceled handle lease did not return")
+	}
+}
+
+func TestAtomicStateCompareAndSwapValueConcurrencyAndTTLEviction(t *testing.T) {
+	state, err := NewAtomicState(AtomicStateLimits{
+		TotalEntries:     4,
+		NamespaceEntries: 2,
+		TotalBytes:       128,
+		NamespaceBytes:   64,
+		KeyBytes:         32,
+		ValueBytes:       32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Insert absent entry fails if expectedPresent=true.
+	swapped, current, present, err := state.CompareAndSwapValue("ns", "k1", true, []byte("v0"), []byte("v1"), 0)
+	if err != nil || swapped || present || len(current) != 0 {
+		t.Fatalf("absent CAS(expectedPresent=true) = swapped=%v present=%v current=%q err=%v", swapped, present, current, err)
+	}
+	// Insert absent entry succeeds when expectedPresent=false.
+	swapped, current, present, err = state.CompareAndSwapValue("ns", "k1", false, nil, []byte("v1"), 0)
+	if err != nil || !swapped || !present || string(current) != "v1" {
+		t.Fatalf("absent CAS(expectedPresent=false) = swapped=%v present=%v current=%q err=%v", swapped, present, current, err)
+	}
+	// Mismatched expected returns current value without mutating.
+	swapped, current, present, err = state.CompareAndSwapValue("ns", "k1", true, []byte("wrong"), []byte("v2"), 0)
+	if err != nil || swapped || !present || string(current) != "v1" {
+		t.Fatalf("mismatched CAS = swapped=%v present=%v current=%q err=%v", swapped, present, current, err)
+	}
+
+	// Concurrent CAS counter increments must not lose updates.
+	const workers = 8
+	const perWorker = 25
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perWorker; j++ {
+				for {
+					cur, found := state.Get("ns", "counter")
+					var next uint64 = 1
+					if found && len(cur) == 8 {
+						next = binary.BigEndian.Uint64(cur) + 1
+					}
+					buf := make([]byte, 8)
+					binary.BigEndian.PutUint64(buf, next)
+					ok, _, _, casErr := state.CompareAndSwapValue("ns", "counter", found, cur, buf, 0)
+					if casErr != nil {
+						t.Errorf("concurrent CAS error: %v", casErr)
+						return
+					}
+					if ok {
+						break
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	finalBytes, ok := state.Get("ns", "counter")
+	if !ok || len(finalBytes) != 8 || binary.BigEndian.Uint64(finalBytes) != workers*perWorker {
+		t.Fatalf("final counter = %v (ok=%v), want %d", finalBytes, ok, workers*perWorker)
+	}
+
+	// TTL eviction reclaims capacity for new keys.
+	ttlState, err := NewAtomicState(AtomicStateLimits{
+		TotalEntries: 1, NamespaceEntries: 1, TotalBytes: 64, NamespaceBytes: 64, KeyBytes: 32, ValueBytes: 32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped, _, _, err = ttlState.CompareAndSwapValue("ns", "ephemeral", false, nil, []byte("a"), 15*time.Millisecond)
+	if err != nil || !swapped {
+		t.Fatalf("ephemeral insert = swapped=%v err=%v", swapped, err)
+	}
+	if _, _, _, err := ttlState.CompareAndSwapValue("ns", "other", false, nil, []byte("b"), 0); !errors.Is(err, ErrAtomicStateCapacity) {
+		t.Fatalf("expected capacity error before expiry, got %v", err)
+	}
+	time.Sleep(25 * time.Millisecond)
+	if _, found := ttlState.Get("ns", "ephemeral"); found {
+		t.Fatal("expired key was still returned by Get")
+	}
+	swapped, _, _, err = ttlState.CompareAndSwapValue("ns", "other", false, nil, []byte("b"), 0)
+	if err != nil || !swapped {
+		t.Fatalf("insert after TTL eviction failed: swapped=%v err=%v", swapped, err)
 	}
 }

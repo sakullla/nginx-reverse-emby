@@ -52,13 +52,14 @@ func NewGenerationEvaluator(generationID string, definitions []model.PluginPolic
 		observer = observability.Default()
 	}
 	capabilityAuditor, _ := observer.(hostapi.Auditor)
+	clock := hostapi.NewMonotonicClock()
 	return &GenerationEvaluator{
 		generationID:      generationID,
 		policies:          policies,
 		modules:           modules,
 		observer:          observer,
-		state:             newGenerationState(),
-		clock:             hostapi.NewMonotonicClock(),
+		state:             newGenerationState(clock),
+		clock:             clock,
 		capabilityAuditor: capabilityAuditor,
 	}, nil
 }

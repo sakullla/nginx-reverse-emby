@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
@@ -24,32 +25,34 @@ const (
 	maxStateValueBytes        = 4096
 )
 
-type instanceState struct {
-	values  map[string][]byte
-	entries int
-	bytes   int
-}
-
 type generationState struct {
-	mu      sync.Mutex
-	values  map[string]*instanceState
-	entries int
-	bytes   int
+	atomic *hostapi.AtomicState
 }
 
-func newGenerationState() *generationState {
-	return &generationState{values: make(map[string]*instanceState)}
+func newGenerationState(clocks ...*hostapi.MonotonicClock) *generationState {
+	var clock *hostapi.MonotonicClock
+	if len(clocks) > 0 {
+		clock = clocks[0]
+	}
+	state, err := hostapi.NewAtomicStateWithClock(hostapi.AtomicStateLimits{
+		TotalEntries:     maxGenerationStateEntries,
+		NamespaceEntries: maxInstanceStateEntries,
+		TotalBytes:       maxGenerationStateBytes,
+		NamespaceBytes:   maxInstanceStateBytes,
+		KeyBytes:         maxStateKeyBytes,
+		ValueBytes:       maxStateValueBytes,
+	}, clock)
+	if err != nil {
+		panic(err)
+	}
+	return &generationState{atomic: state}
 }
 
 func (state *generationState) get(instanceID, key string) ([]byte, bool) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	instance := state.values[instanceID]
-	if instance == nil {
+	if state == nil || state.atomic == nil {
 		return nil, false
 	}
-	value, ok := instance.values[key]
-	return append([]byte(nil), value...), ok
+	return state.atomic.Get(instanceID, key)
 }
 
 func (state *generationState) put(instanceID, key string, value []byte) error {
@@ -59,38 +62,40 @@ func (state *generationState) put(instanceID, key string, value []byte) error {
 	if len(value) > maxStateValueBytes {
 		return resourceExhausted("state-value-budget", "state value is too large")
 	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	instance := state.values[instanceID]
-	if instance == nil {
-		instance = &instanceState{values: make(map[string][]byte)}
+	if state == nil || state.atomic == nil {
+		return errors.New("generation state is unavailable")
 	}
-	previous, exists := instance.values[key]
-	nextInstanceEntries := instance.entries
-	if !exists {
-		nextInstanceEntries++
+	if err := state.atomic.Put(instanceID, key, value); err != nil {
+		return mapAtomicStateError(err)
 	}
-	nextInstanceBytes := instance.bytes - len(previous) + len(value)
-	if nextInstanceEntries > maxInstanceStateEntries || nextInstanceBytes > maxInstanceStateBytes {
-		return resourceExhausted("state-capacity", "instance state capacity exhausted")
-	}
-	nextGenerationEntries := state.entries
-	if !exists {
-		nextGenerationEntries++
-	}
-	nextGenerationBytes := state.bytes - len(previous) + len(value)
-	if nextGenerationEntries > maxGenerationStateEntries || nextGenerationBytes > maxGenerationStateBytes {
-		return resourceExhausted("state-capacity", "generation state capacity exhausted")
-	}
-	if state.values[instanceID] == nil {
-		state.values[instanceID] = instance
-	}
-	instance.values[key] = append([]byte(nil), value...)
-	instance.entries = nextInstanceEntries
-	instance.bytes = nextInstanceBytes
-	state.entries = nextGenerationEntries
-	state.bytes = nextGenerationBytes
 	return nil
+}
+
+func (state *generationState) compareAndSwap(instanceID, key string, expectedPresent bool, expectedValue, newValue []byte, ttl time.Duration) (bool, []byte, bool, error) {
+	if len(key) == 0 || len(key) > maxStateKeyBytes {
+		return false, nil, false, resourceExhausted("state-key-budget", "state key is missing or too large")
+	}
+	if len(expectedValue) > maxStateValueBytes || len(newValue) > maxStateValueBytes {
+		return false, nil, false, resourceExhausted("state-value-budget", "state value is too large")
+	}
+	if state == nil || state.atomic == nil {
+		return false, nil, false, errors.New("generation state is unavailable")
+	}
+	swapped, current, currentPresent, err := state.atomic.CompareAndSwapValue(instanceID, key, expectedPresent, expectedValue, newValue, ttl)
+	if err != nil {
+		return false, current, currentPresent, mapAtomicStateError(err)
+	}
+	return swapped, current, currentPresent, nil
+}
+
+func mapAtomicStateError(err error) error {
+	if errors.Is(err, hostapi.ErrAtomicStateCapacity) {
+		return resourceExhausted("state-capacity", "atomic state capacity exhausted")
+	}
+	if errors.Is(err, hostapi.ErrAtomicStateInvalid) {
+		return resourceExhausted("state-key-budget", "state key or value exceeds its bound")
+	}
+	return err
 }
 
 type requestHost struct {
@@ -103,6 +108,7 @@ type requestHost struct {
 	stage             model.PolicyStage
 	state             *generationState
 	observer          observability.Observer
+	eventOutbox       *PolicyEventOutbox
 	clock             *hostapi.MonotonicClock
 	authorizer        *hostapi.Authorizer
 	capabilityAuditor hostapi.Auditor
@@ -247,6 +253,54 @@ func (host *requestHost) StatePut(ctx context.Context, key string, value []byte)
 	return host.state.put(host.instanceID, key, value)
 }
 
+func (host *requestHost) MonotonicNow(ctx context.Context) (uint64, error) {
+	if err := host.authorizeCapability(ctx, pluginsdk.CapabilityPolicyMonotonicClock); err != nil {
+		return 0, err
+	}
+	if host.clock == nil {
+		host.clock = hostapi.NewMonotonicClock()
+	}
+	now := host.clock.NowNanoseconds()
+	if now < 0 {
+		return 0, nil
+	}
+	return uint64(now), nil
+}
+
+func (host *requestHost) StateCompareAndSwap(ctx context.Context, request pluginsdk.PolicyStateCASRequest) (pluginsdk.PolicyStateCASResponse, error) {
+	if err := host.authorizeCapability(ctx, pluginsdk.CapabilityPolicyAtomicState); err != nil {
+		return pluginsdk.PolicyStateCASResponse{}, err
+	}
+	if host.state == nil {
+		return pluginsdk.PolicyStateCASResponse{}, errors.New("generation state is unavailable")
+	}
+	var ttl time.Duration
+	if request.TTLMilliseconds > 0 {
+		const maxMillis = uint64(math.MaxInt64 / int64(time.Millisecond))
+		ms := request.TTLMilliseconds
+		if ms > maxMillis {
+			ms = maxMillis
+		}
+		ttl = time.Duration(ms) * time.Millisecond
+	}
+	swapped, current, currentPresent, err := host.state.compareAndSwap(
+		host.instanceID,
+		request.Key,
+		request.ExpectedPresent,
+		request.ExpectedValue,
+		request.NewValue,
+		ttl,
+	)
+	if err != nil {
+		return pluginsdk.PolicyStateCASResponse{}, err
+	}
+	return pluginsdk.PolicyStateCASResponse{
+		Swapped:        swapped,
+		CurrentPresent: currentPresent,
+		CurrentValue:   current,
+	}, nil
+}
+
 func (host *requestHost) EmitEvent(ctx context.Context, event pluginsdk.PolicySecurityEvent) error {
 	if !host.granted("event.emit") {
 		return permissionDenied("policy event emission is not granted")
@@ -274,7 +328,56 @@ func (host *requestHost) EmitEvent(ctx context.Context, event pluginsdk.PolicySe
 		Name: observability.PolicyHostEvent, Outcome: "observed", Reason: event.Code.String(),
 		SecurityCode: event.Code.String(), SecurityAction: event.Action.String(), SecurityTemplate: event.Template(),
 	})
+	host.recordPolicyEvent(event)
 	return nil
+}
+
+func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) {
+	if host == nil || strings.TrimSpace(host.stage.PluginID) == "" {
+		return
+	}
+	outbox := host.eventOutbox
+	if outbox == nil {
+		outbox = defaultPolicyEventOutbox
+	}
+	reason := ""
+	if event.Reason != pluginsdk.PolicySecurityEventReasonNone {
+		reason = event.Reason.String()
+	}
+	domainSource := ""
+	if event.DomainSource != pluginsdk.PolicyDomainSourceUnspecified {
+		domainSource = event.DomainSource.String()
+	}
+	ruleID := ""
+	if event.RuleIndex > 0 {
+		ruleID = strconv.FormatUint(uint64(event.RuleIndex), 10)
+	}
+	sourceAddr := ""
+	if host.input.metadata.source.Addr().IsValid() {
+		sourceAddr = host.input.metadata.source.Addr().Unmap().String()
+	}
+	action := event.Action.String()
+	outbox.Enqueue(model.PluginPolicyEventReport{
+		PluginID:            host.stage.PluginID,
+		InstanceID:          host.instanceID,
+		GenerationID:        host.generationID,
+		PolicyID:            host.policyID,
+		EntryID:             host.input.entryID,
+		Site:                string(host.input.fields[FieldRequestHost]),
+		Path:                string(host.input.fields[FieldRequestPath]),
+		SourceAddress:       sourceAddr,
+		Code:                event.Code.String(),
+		Action:              action,
+		Disposition:         action,
+		Reason:              reason,
+		DomainSource:        domainSource,
+		RuleIndex:           event.RuleIndex,
+		RuleID:              ruleID,
+		DatasetIndex:        event.DatasetIndex,
+		ClassificationIndex: event.ClassificationIndex,
+		OutboundIndex:       event.OutboundIndex,
+		CreatedAt:           time.Now().UTC(),
+	})
 }
 
 func (host *requestHost) AddMetric(ctx context.Context, name string, delta int64) error {
@@ -414,4 +517,8 @@ func (host *requestHost) String() string {
 	return fmt.Sprintf("policy host %s/%s", host.policyID, host.instanceID)
 }
 
-var _ Host = (*requestHost)(nil)
+var (
+	_ Host                               = (*requestHost)(nil)
+	_ pluginsdk.PolicyMonotonicClockHost = (*requestHost)(nil)
+	_ pluginsdk.PolicyAtomicStateHost    = (*requestHost)(nil)
+)

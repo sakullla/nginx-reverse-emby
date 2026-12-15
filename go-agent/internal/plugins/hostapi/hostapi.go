@@ -15,7 +15,11 @@ import (
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
-var ErrDenied = errors.New("agent plugin host capability denied")
+var (
+	ErrDenied              = errors.New("agent plugin host capability denied")
+	ErrAtomicStateInvalid  = errors.New("atomic state key or value exceeds its bound")
+	ErrAtomicStateCapacity = errors.New("atomic state capacity exhausted")
+)
 
 type Quota interface {
 	Consume(context.Context, pluginsdk.HostCapabilityCall) error
@@ -133,7 +137,9 @@ type AtomicStateLimits struct {
 type AtomicState struct {
 	mu         sync.Mutex
 	limits     AtomicStateLimits
+	clock      *MonotonicClock
 	values     map[string]map[string][]byte
+	expires    map[string]map[string]int64
 	entries    map[string]int
 	bytes      map[string]int
 	totalEntry int
@@ -141,59 +147,197 @@ type AtomicState struct {
 }
 
 func NewAtomicState(limits AtomicStateLimits) (*AtomicState, error) {
+	return NewAtomicStateWithClock(limits, NewMonotonicClock())
+}
+
+func NewAtomicStateWithClock(limits AtomicStateLimits, clock *MonotonicClock) (*AtomicState, error) {
 	if limits.TotalEntries <= 0 || limits.NamespaceEntries <= 0 || limits.TotalBytes <= 0 || limits.NamespaceBytes <= 0 || limits.KeyBytes <= 0 || limits.ValueBytes <= 0 {
 		return nil, errors.New("atomic state limits must be positive")
 	}
-	return &AtomicState{limits: limits, values: make(map[string]map[string][]byte), entries: make(map[string]int), bytes: make(map[string]int)}, nil
+	if clock == nil {
+		clock = NewMonotonicClock()
+	}
+	return &AtomicState{
+		limits:  limits,
+		clock:   clock,
+		values:  make(map[string]map[string][]byte),
+		expires: make(map[string]map[string]int64),
+		entries: make(map[string]int),
+		bytes:   make(map[string]int),
+	}, nil
+}
+
+func (state *AtomicState) nowNS() int64 {
+	if state.clock == nil {
+		return 0
+	}
+	return state.clock.NowNanoseconds()
+}
+
+func (state *AtomicState) isExpiredLocked(namespace, key string, now int64) bool {
+	nsExpires := state.expires[namespace]
+	if nsExpires == nil {
+		return false
+	}
+	deadline, ok := nsExpires[key]
+	return ok && deadline > 0 && now >= deadline
+}
+
+func (state *AtomicState) deleteLocked(namespace, key string) {
+	values := state.values[namespace]
+	if values == nil {
+		return
+	}
+	previous, exists := values[key]
+	if !exists {
+		return
+	}
+	delete(values, key)
+	if nsExpires := state.expires[namespace]; nsExpires != nil {
+		delete(nsExpires, key)
+		if len(nsExpires) == 0 {
+			delete(state.expires, namespace)
+		}
+	}
+	state.entries[namespace]--
+	state.totalEntry--
+	state.bytes[namespace] -= len(previous)
+	state.totalBytes -= len(previous)
+	if len(values) == 0 {
+		delete(state.values, namespace)
+		delete(state.entries, namespace)
+		delete(state.bytes, namespace)
+	}
+}
+
+func (state *AtomicState) evictExpiredNamespaceLocked(namespace string, now int64) {
+	nsExpires := state.expires[namespace]
+	if len(nsExpires) == 0 {
+		return
+	}
+	for key, deadline := range nsExpires {
+		if deadline > 0 && now >= deadline {
+			state.deleteLocked(namespace, key)
+		}
+	}
+}
+
+func (state *AtomicState) evictExpiredAllLocked(now int64) {
+	for namespace := range state.expires {
+		state.evictExpiredNamespaceLocked(namespace, now)
+	}
 }
 
 func (state *AtomicState) Get(namespace, key string) ([]byte, bool) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if state.isExpiredLocked(namespace, key, state.nowNS()) {
+		state.deleteLocked(namespace, key)
+		return nil, false
+	}
 	value, ok := state.values[namespace][key]
-	return append([]byte(nil), value...), ok
+	if !ok {
+		return nil, false
+	}
+	return append([]byte(nil), value...), true
 }
 
 func (state *AtomicState) Put(namespace, key string, value []byte) error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return state.putLocked(namespace, key, value)
+	return state.putLocked(namespace, key, value, 0, state.nowNS())
 }
 
 func (state *AtomicState) CompareAndSwap(namespace, key string, expected, replacement []byte) (bool, error) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	current, found := state.values[namespace][key]
-	if (!found && expected != nil) || (found && !bytes.Equal(current, expected)) {
-		return false, nil
-	}
-	if err := state.putLocked(namespace, key, replacement); err != nil {
-		return false, err
-	}
-	return true, nil
+	swapped, _, _, err := state.CompareAndSwapValue(namespace, key, expected != nil, expected, replacement, 0)
+	return swapped, err
 }
 
-func (state *AtomicState) putLocked(namespace, key string, value []byte) error {
+func (state *AtomicState) CompareAndSwapValue(namespace, key string, expectedPresent bool, expectedValue, newValue []byte, ttl time.Duration) (bool, []byte, bool, error) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	now := state.nowNS()
+	if state.isExpiredLocked(namespace, key, now) {
+		state.deleteLocked(namespace, key)
+	}
+	current, found := state.values[namespace][key]
+	if expectedPresent != found || (found && !bytes.Equal(current, expectedValue)) {
+		if !found {
+			return false, nil, false, nil
+		}
+		return false, append([]byte(nil), current...), true, nil
+	}
+	if err := state.putLocked(namespace, key, newValue, ttl, now); err != nil {
+		if !found {
+			return false, nil, false, err
+		}
+		return false, append([]byte(nil), current...), true, err
+	}
+	return true, append([]byte(nil), newValue...), true, nil
+}
+
+func (state *AtomicState) putLocked(namespace, key string, value []byte, ttl time.Duration, now int64) error {
 	if namespace == "" || key == "" || len(key) > state.limits.KeyBytes || len(value) > state.limits.ValueBytes {
-		return errors.New("atomic state key or value exceeds its bound")
+		return ErrAtomicStateInvalid
+	}
+	if state.isExpiredLocked(namespace, key, now) {
+		state.deleteLocked(namespace, key)
+	}
+	checkCapacity := func() (int, int, int, int, bool) {
+		values := state.values[namespace]
+		var previous []byte
+		var exists bool
+		if values != nil {
+			previous, exists = values[key]
+		}
+		namespaceEntries, totalEntries := state.entries[namespace], state.totalEntry
+		if !exists {
+			namespaceEntries++
+			totalEntries++
+		}
+		namespaceBytes := state.bytes[namespace] - len(previous) + len(value)
+		totalBytes := state.totalBytes - len(previous) + len(value)
+		over := namespaceEntries > state.limits.NamespaceEntries ||
+			totalEntries > state.limits.TotalEntries ||
+			namespaceBytes > state.limits.NamespaceBytes ||
+			totalBytes > state.limits.TotalBytes
+		return namespaceEntries, totalEntries, namespaceBytes, totalBytes, over
+	}
+	namespaceEntries, totalEntries, namespaceBytes, totalBytes, over := checkCapacity()
+	if over {
+		state.evictExpiredNamespaceLocked(namespace, now)
+		namespaceEntries, totalEntries, namespaceBytes, totalBytes, over = checkCapacity()
+	}
+	if over {
+		state.evictExpiredAllLocked(now)
+		namespaceEntries, totalEntries, namespaceBytes, totalBytes, over = checkCapacity()
+	}
+	if over {
+		return ErrAtomicStateCapacity
 	}
 	values := state.values[namespace]
 	if values == nil {
 		values = make(map[string][]byte)
+		state.values[namespace] = values
 	}
-	previous, exists := values[key]
-	namespaceEntries, totalEntries := state.entries[namespace], state.totalEntry
-	if !exists {
-		namespaceEntries++
-		totalEntries++
-	}
-	namespaceBytes := state.bytes[namespace] - len(previous) + len(value)
-	totalBytes := state.totalBytes - len(previous) + len(value)
-	if namespaceEntries > state.limits.NamespaceEntries || totalEntries > state.limits.TotalEntries || namespaceBytes > state.limits.NamespaceBytes || totalBytes > state.limits.TotalBytes {
-		return errors.New("atomic state capacity exhausted")
-	}
-	state.values[namespace] = values
 	values[key] = append([]byte(nil), value...)
+	if ttl > 0 {
+		nsExpires := state.expires[namespace]
+		if nsExpires == nil {
+			nsExpires = make(map[string]int64)
+			state.expires[namespace] = nsExpires
+		}
+		deadline := now + ttl.Nanoseconds()
+		if deadline <= 0 {
+			deadline = 1
+		}
+		nsExpires[key] = deadline
+	} else if nsExpires := state.expires[namespace]; nsExpires != nil {
+		delete(nsExpires, key)
+		if len(nsExpires) == 0 {
+			delete(state.expires, namespace)
+		}
+	}
 	state.entries[namespace], state.totalEntry = namespaceEntries, totalEntries
 	state.bytes[namespace], state.totalBytes = namespaceBytes, totalBytes
 	return nil

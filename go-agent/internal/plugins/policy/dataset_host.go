@@ -106,3 +106,9 @@ func (*initializationHost) AddMetric(context.Context, string, int64) error { ret
 func (*initializationHost) ReadNormalizedHTTP(context.Context) (sdk.PolicyNormalizedHTTP, error) {
 	return sdk.PolicyNormalizedHTTP{}, initUnavailable()
 }
+func (*initializationHost) MonotonicNow(context.Context) (uint64, error) {
+	return 0, initUnavailable()
+}
+func (*initializationHost) StateCompareAndSwap(context.Context, sdk.PolicyStateCASRequest) (sdk.PolicyStateCASResponse, error) {
+	return sdk.PolicyStateCASResponse{}, initUnavailable()
+}

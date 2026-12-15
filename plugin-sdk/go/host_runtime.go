@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -354,10 +355,16 @@ type InstanceConfigResponse struct {
 	Stored bool `json:"stored"`
 }
 
-// EventListRequest lists recent host audit events for the calling plugin.
+// EventListRequest lists recent host policy/audit events for the calling plugin.
 type EventListRequest struct {
-	AgentID string `json:"agent_id"`
-	Code    string `json:"code,omitempty"`
+	AgentID     string `json:"agent_id"`
+	Code        string `json:"code,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Disposition string `json:"disposition,omitempty"`
+	Since       string `json:"since,omitempty"`
+	Until       string `json:"until,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	Cursor      string `json:"cursor,omitempty"`
 }
 
 func (request EventListRequest) Validate() error {
@@ -369,10 +376,38 @@ func (request EventListRequest) Validate() error {
 			return fmt.Errorf("event.list code: %w", err)
 		}
 	}
+	if request.Path != "" {
+		if len(request.Path) > 512 || strings.ContainsAny(request.Path, "\r\n\x00") {
+			return errors.New("event.list path is invalid")
+		}
+	}
+	if request.Disposition != "" {
+		if err := ValidatePolicyIdentity(request.Disposition); err != nil {
+			return fmt.Errorf("event.list disposition: %w", err)
+		}
+	}
+	if request.Since != "" {
+		if _, err := time.Parse(time.RFC3339Nano, request.Since); err != nil {
+			return errors.New("event.list since must be RFC3339")
+		}
+	}
+	if request.Until != "" {
+		if _, err := time.Parse(time.RFC3339Nano, request.Until); err != nil {
+			return errors.New("event.list until must be RFC3339")
+		}
+	}
+	if request.Limit < 0 || request.Limit > 500 {
+		return errors.New("event.list limit must be within 0..500")
+	}
+	if request.Cursor != "" {
+		if len(request.Cursor) > 256 || request.Cursor != strings.TrimSpace(request.Cursor) || strings.ContainsAny(request.Cursor, " \t\r\n\x00") {
+			return errors.New("event.list cursor is invalid")
+		}
+	}
 	return nil
 }
 
-// PolicyEvent is one projected waf.rule_match (or similar) host audit event.
+// PolicyEvent is one projected waf.rule_match (or similar) host policy/audit event.
 type PolicyEvent struct {
 	Context     *PolicyDiagnosticContext `json:"context,omitempty"`
 	Site        string                   `json:"site,omitempty"`
@@ -382,11 +417,15 @@ type PolicyEvent struct {
 	Reason      string                   `json:"reason,omitempty"`
 	Code        string                   `json:"code,omitempty"`
 	Action      string                   `json:"action,omitempty"`
+	CreatedAt   string                   `json:"created_at,omitempty"`
+	Path        string                   `json:"path,omitempty"`
+	AgentID     string                   `json:"agent_id,omitempty"`
 }
 
 // EventListResponse is the event.list payload.
 type EventListResponse struct {
-	Events []PolicyEvent `json:"events"`
+	Events     []PolicyEvent `json:"events"`
+	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
 func validateHostRuntimeRawJSON(field string, raw json.RawMessage, required bool) error {

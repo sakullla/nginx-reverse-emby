@@ -843,8 +843,123 @@ func TestPluginHostEventListReturnsWAFRuleMatch(t *testing.T) {
 	if err := json.Unmarshal(listed.Payload, &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Events) != 1 || result.Events[0].Code != "waf.rule_match" || result.Events[0].Action != "deny" || result.Events[0].Disposition != "deny" || result.Events[0].Site != "app.example.com" || result.Events[0].RuleID != "r1" || result.Events[0].Digest != "abc" || result.Events[0].Reason != "xss" {
+	if len(result.Events) != 1 || result.Events[0].Code != "waf.rule_match" || result.Events[0].Action != "deny" || result.Events[0].Disposition != "deny" || result.Events[0].Site != "app.example.com" || result.Events[0].RuleID != "r1" || result.Events[0].Digest != "abc" || result.Events[0].Reason != "xss" || result.Events[0].CreatedAt == "" || result.Events[0].AgentID != "edge-a" {
 		t.Fatalf("event.list = %+v", result)
+	}
+}
+
+func TestPluginHostEventListQueriesDedicatedPolicyEventsFromHeartbeat(t *testing.T) {
+	t.Parallel()
+	store := newServiceOwnerStore(t)
+	if err := store.SaveAgent(t.Context(), storage.AgentRow{
+		ID:         "edge-a",
+		Name:       "edge-a",
+		AgentToken: "edge-token-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agentSvc := NewAgentService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	eventTime := time.Date(2026, 12, 15, 11, 30, 0, 0, time.UTC)
+	if _, err := agentSvc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID: "edge-a",
+		Name:    "edge-a",
+		PolicyEvents: []storage.PluginPolicyEventReport{
+			{
+				EventID:       "hb-evt-1",
+				PluginID:      "example.plugin",
+				InstanceID:    "inst-1",
+				GenerationID:  "gen-1",
+				EntryID:       "http:7",
+				Site:          "app.example.com",
+				Path:          "/api/v1/items?secret=1",
+				SourceAddress: "198.51.100.42",
+				Code:          "waf.rule_match",
+				Action:        "deny",
+				Disposition:   "deny",
+				Reason:        "rule_matched",
+				RuleID:        "waf-sqli-1",
+				CreatedAt:     eventTime,
+			},
+			{
+				EventID:       "hb-evt-2",
+				PluginID:      "example.plugin",
+				InstanceID:    "inst-1",
+				GenerationID:  "gen-1",
+				EntryID:       "http:7",
+				Site:          "app.example.com",
+				Path:          "/healthz",
+				SourceAddress: "198.51.100.43",
+				Code:          "ip.rule_match",
+				Action:        "allow",
+				Disposition:   "allow",
+				RuleIndex:     2,
+				CreatedAt:     eventTime.Add(time.Minute),
+			},
+		},
+	}, "edge-token-1"); err != nil {
+		t.Fatalf("Heartbeat() error = %v", err)
+	}
+
+	manager := &PluginCapabilityManager{store: store}
+	candidate := pluginCallCandidate()
+	candidate.Grants = []string{"event.emit"}
+
+	// Query filtered by path and disposition.
+	payload, err := json.Marshal(pluginsdk.EventListRequest{
+		AgentID:     "edge-a",
+		Code:        "waf.rule_match",
+		Path:        "/api/v1/items",
+		Disposition: "deny",
+		Since:       eventTime.Add(-time.Minute).Format(time.RFC3339),
+		Until:       eventTime.Add(time.Minute).Format(time.RFC3339),
+		Limit:       10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := manager.DispatchPluginHostResource(t.Context(), candidate, pluginsdk.HostRuntimeCall{
+		Operation: pluginsdk.HostRuntimeEventList,
+		Payload:   payload,
+	})
+	if listed.Error != nil {
+		t.Fatalf("event.list error = %v", listed.Error)
+	}
+	var result pluginsdk.EventListResponse
+	if err := json.Unmarshal(listed.Payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Events) != 1 {
+		t.Fatalf("filtered events = %+v", result.Events)
+	}
+	got := result.Events[0]
+	if got.CreatedAt != eventTime.Format(time.RFC3339) || got.Path != "/api/v1/items" || got.AgentID != "edge-a" || got.Site != "app.example.com" || got.RuleID != "waf-sqli-1" || got.Disposition != "deny" || got.Action != "deny" {
+		t.Fatalf("projected policy event = %+v", got)
+	}
+	if got.Context == nil || got.Context.SourceAddress != "198.51.100.42" || got.Context.EntryID != "http:7" || got.Context.NodeID != "edge-a" {
+		t.Fatalf("projected diagnostic context = %+v", got.Context)
+	}
+
+	// Verify unfiltered query preserves "allow" disposition and supports pagination.
+	pagePayload, err := json.Marshal(pluginsdk.EventListRequest{
+		AgentID: "edge-a",
+		Limit:   1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page1Resp := manager.DispatchPluginHostResource(t.Context(), candidate, pluginsdk.HostRuntimeCall{
+		Operation: pluginsdk.HostRuntimeEventList,
+		Payload:   pagePayload,
+	})
+	if page1Resp.Error != nil {
+		t.Fatalf("page1 event.list error = %v", page1Resp.Error)
+	}
+	var page1 pluginsdk.EventListResponse
+	if err := json.Unmarshal(page1Resp.Payload, &page1); err != nil {
+		t.Fatal(err)
+	}
+	if len(page1.Events) != 1 || page1.Events[0].Action != "allow" || page1.Events[0].Disposition != "allow" || page1.Events[0].Path != "/healthz" || page1.NextCursor == "" {
+		t.Fatalf("page1 = %+v", page1)
 	}
 }
 

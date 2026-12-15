@@ -108,6 +108,8 @@ const (
 	PolicyHostStatePut           = "nre_host_state_put"
 	PolicyHostEmitEvent          = "nre_host_emit_event"
 	PolicyHostAddMetric          = "nre_host_add_metric"
+	PolicyHostMonotonicNow       = "nre_host_monotonic_now"
+	PolicyHostStateCAS           = "nre_host_state_cas"
 
 	PolicyABIMajorVersion uint32 = 1
 )
@@ -144,7 +146,7 @@ func PolicyV1GuestFunctions() map[string]WASMFunctionSignature {
 // Every call uses protobuf request bytes and a caller-owned response buffer:
 // (request_ptr, request_len, response_ptr, response_capacity) -> status/length.
 func PolicyV1HostFunctions() map[string]WASMFunctionSignature {
-	result := make(map[string]WASMFunctionSignature, 9)
+	result := make(map[string]WASMFunctionSignature, 12)
 	for _, name := range []string{
 		PolicyHostReadField,
 		PolicyHostReadNormalizedHTTP,
@@ -156,6 +158,8 @@ func PolicyV1HostFunctions() map[string]WASMFunctionSignature {
 		PolicyHostStatePut,
 		PolicyHostEmitEvent,
 		PolicyHostAddMetric,
+		PolicyHostMonotonicNow,
+		PolicyHostStateCAS,
 	} {
 		result[name] = wasmSignature(
 			[]WASMValueType{WASMI32, WASMI32, WASMI32, WASMI32},
@@ -174,6 +178,8 @@ func PolicyV1RequiredHostFunctions() map[string]WASMFunctionSignature {
 	delete(result, PolicyHostReadTrustedSource)
 	delete(result, PolicyHostDatasetQuery)
 	delete(result, PolicyHostDatasetResolve)
+	delete(result, PolicyHostMonotonicNow)
+	delete(result, PolicyHostStateCAS)
 	return result
 }
 
@@ -389,6 +395,36 @@ type PolicyNormalizedHTTP struct {
 // and guests remain source- and binary-compatible with the original v1 ABI.
 type PolicyNormalizedHTTPHost interface {
 	ReadNormalizedHTTP(context.Context) (PolicyNormalizedHTTP, error)
+}
+
+// PolicyMonotonicClockHost is optional for policy/v1 hosts and backs the
+// additive nre_host_monotonic_now import gated by policy.monotonic-clock.
+type PolicyMonotonicClockHost interface {
+	MonotonicNow(context.Context) (uint64, error)
+}
+
+// PolicyStateCASRequest carries one atomic compare-and-swap mutation for a
+// generation-scoped policy state entry.
+type PolicyStateCASRequest struct {
+	Key             string
+	ExpectedPresent bool
+	ExpectedValue   []byte
+	NewValue        []byte
+	TTLMilliseconds uint64
+}
+
+// PolicyStateCASResponse reports whether the compare-and-swap succeeded along
+// with the current entry state observed under the host lock.
+type PolicyStateCASResponse struct {
+	Swapped        bool
+	CurrentPresent bool
+	CurrentValue   []byte
+}
+
+// PolicyAtomicStateHost is optional for policy/v1 hosts and backs the additive
+// nre_host_state_cas import gated by policy.atomic-state.
+type PolicyAtomicStateHost interface {
+	StateCompareAndSwap(context.Context, PolicyStateCASRequest) (PolicyStateCASResponse, error)
 }
 
 type RPCHandshakeRequest struct {

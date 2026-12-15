@@ -145,6 +145,34 @@ func TestPolicyDatasetResolveImportIsOptionalAndRequiresActualHostSupport(t *tes
 	}
 }
 
+func TestPolicyMonotonicClockAndAtomicStateImportsAreOptionalAndCapabilityGated(t *testing.T) {
+	module, err := compatfixture.PolicyV1GuestWASMWithOptionalImports(pluginsdk.PolicyHostMonotonicNow, pluginsdk.PolicyHostStateCAS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	available := make([]string, 0)
+	for name := range pluginsdk.PolicyV1HostFunctions() {
+		available = append(available, name)
+	}
+	scopes := []string{string(pluginsdk.CapabilityPolicyMonotonicClock), string(pluginsdk.CapabilityPolicyAtomicState)}
+	if err := pluginsdk.ValidatePolicyV1WASMForHost(module, 1<<20, scopes, scopes, available); err != nil {
+		t.Fatalf("monotonic-clock + atomic-state module rejected: %v", err)
+	}
+	legacy := make([]string, 0)
+	for name := range pluginsdk.PolicyV1RequiredHostFunctions() {
+		legacy = append(legacy, name)
+	}
+	if err := pluginsdk.ValidatePolicyV1WASMForHost(module, 1<<20, scopes, scopes, legacy); err == nil {
+		t.Fatal("legacy Host lacking monotonic-clock/state-cas accepted extended guest")
+	}
+	for _, missing := range [][]string{nil, scopes[:1], scopes[1:]} {
+		if pluginsdk.ValidatePolicyV1WASMForHost(module, 1<<20, scopes, missing, available) == nil ||
+			pluginsdk.ValidatePolicyV1WASMForHost(module, 1<<20, missing, scopes, available) == nil {
+			t.Fatalf("missing grant/declaration %v was accepted", missing)
+		}
+	}
+}
+
 func insertWASMSectionBefore(t *testing.T, module []byte, beforeID, sectionID byte, payload []byte) []byte {
 	t.Helper()
 	for offset := pluginsdk.WASMModuleV1HeaderSize; offset < len(module); {

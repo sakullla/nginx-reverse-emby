@@ -75,6 +75,10 @@ func ValidatePolicyV1ImportGrant(name string, declared, granted []string) error 
 		fallthrough
 	case PolicyHostReadTrustedSource:
 		return ValidateHostCapabilityGrant(CapabilityPolicyTrustedSource, declared, granted)
+	case PolicyHostMonotonicNow:
+		return ValidateHostCapabilityGrant(CapabilityPolicyMonotonicClock, declared, granted)
+	case PolicyHostStateCAS:
+		return ValidateHostCapabilityGrant(CapabilityPolicyAtomicState, declared, granted)
 	default:
 		if _, ok := PolicyV1HostFunctions()[name]; !ok {
 			return fmt.Errorf("unsupported policy Host import %q", name)

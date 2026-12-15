@@ -164,6 +164,7 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		&PluginRuntimeStateRow{},
 		&PluginControlPlaneLogOutboxRow{},
 		&PluginRuntimeLogReportRow{},
+		&PluginPolicyEventRow{},
 	); err != nil {
 		return err
 	}

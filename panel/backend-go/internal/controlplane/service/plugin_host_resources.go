@@ -777,9 +777,55 @@ func (manager *PluginCapabilityManager) pluginHostEventList(ctx context.Context,
 	if decodePluginHostPayload(raw, &input) != nil || input.Validate() != nil {
 		return pluginsdk.EventListResponse{}, errPluginHostInvalid
 	}
+	var since, until *time.Time
+	if input.Since != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, input.Since)
+		if err != nil {
+			return pluginsdk.EventListResponse{}, errPluginHostInvalid
+		}
+		utc := parsed.UTC()
+		since = &utc
+	}
+	if input.Until != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, input.Until)
+		if err != nil {
+			return pluginsdk.EventListResponse{}, errPluginHostInvalid
+		}
+		utc := parsed.UTC()
+		until = &utc
+	}
+	if policyEventStore, ok := manager.store.(interface {
+		ListPluginPolicyEvents(context.Context, storage.PluginPolicyEventQuery) (storage.PluginPolicyEventPage, error)
+	}); ok {
+		page, err := policyEventStore.ListPluginPolicyEvents(ctx, storage.PluginPolicyEventQuery{
+			PluginID:    candidate.Identity.PluginID,
+			AgentID:     input.AgentID,
+			Code:        input.Code,
+			Path:        input.Path,
+			Disposition: input.Disposition,
+			Since:       since,
+			Until:       until,
+			Limit:       input.Limit,
+			Cursor:      input.Cursor,
+		})
+		if err != nil {
+			return pluginsdk.EventListResponse{}, errPluginHostInvalid
+		}
+		if len(page.Rows) > 0 || input.Cursor != "" {
+			events := make([]pluginsdk.PolicyEvent, 0, len(page.Rows))
+			for _, row := range page.Rows {
+				events = append(events, projectPluginPolicyEventRow(row))
+			}
+			return pluginsdk.EventListResponse{Events: events, NextCursor: page.NextCursor}, nil
+		}
+	}
 	store, ok := manager.store.(pluginHostResourceStore)
 	if !ok {
 		return pluginsdk.EventListResponse{}, errPluginHostUnavailable
+	}
+	limit := input.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 100
 	}
 	rows, err := store.ListAuditEvents(ctx, 100)
 	if err != nil {
@@ -791,13 +837,60 @@ func (manager *PluginCapabilityManager) pluginHostEventList(ctx context.Context,
 		if row.ActorID != actor {
 			continue
 		}
+		if since != nil && row.CreatedAt.UTC().Before(*since) {
+			continue
+		}
+		if until != nil && row.CreatedAt.UTC().After(*until) {
+			continue
+		}
 		event, ok := projectPluginHostPolicyEvent(row, input)
 		if !ok {
 			continue
 		}
 		events = append(events, event)
+		if len(events) >= limit {
+			break
+		}
 	}
 	return pluginsdk.EventListResponse{Events: events}, nil
+}
+
+func projectPluginPolicyEventRow(row storage.PluginPolicyEventRow) pluginsdk.PolicyEvent {
+	action := pluginHostPolicyEventAction(row.Action)
+	disposition := pluginHostPolicyEventAction(firstNonEmpty(row.Disposition, action))
+	var diagnostic *pluginsdk.PolicyDiagnosticContext
+	if row.InstanceID != "" || row.EntryID != "" || row.SourceAddress != "" || row.GenerationID != "" {
+		mode := "enforce"
+		if disposition == "observe" {
+			mode = "observe"
+		}
+		diagnostic = &pluginsdk.PolicyDiagnosticContext{
+			InstanceID:    row.InstanceID,
+			EntryID:       row.EntryID,
+			NodeID:        row.AgentID,
+			Generation:    row.GenerationID,
+			SourceAddress: row.SourceAddress,
+			RuleID:        row.RuleID,
+			Mode:          mode,
+		}
+	}
+	createdAt := ""
+	if !row.CreatedAt.IsZero() {
+		createdAt = row.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	return pluginsdk.PolicyEvent{
+		Context:     diagnostic,
+		Site:        row.Site,
+		RuleID:      row.RuleID,
+		Digest:      row.Digest,
+		Disposition: disposition,
+		Reason:      row.Reason,
+		Code:        row.Code,
+		Action:      firstNonEmpty(action, disposition),
+		CreatedAt:   createdAt,
+		Path:        row.Path,
+		AgentID:     row.AgentID,
+	}
 }
 
 func projectPluginHostPolicyEvent(row storage.AuditEventRow, request pluginsdk.EventListRequest) (pluginsdk.PolicyEvent, bool) {
@@ -826,14 +919,23 @@ func projectPluginHostPolicyEvent(row storage.AuditEventRow, request pluginsdk.E
 	if request.Code != "" && row.Action != request.Code && metaString("code") != request.Code {
 		return pluginsdk.PolicyEvent{}, false
 	}
-	if request.AgentID != "" {
-		agentID := firstNonEmpty(row.TargetID, metaString("agent_id"))
-		if agentID != "" && agentID != request.AgentID {
-			return pluginsdk.PolicyEvent{}, false
-		}
+	agentID := firstNonEmpty(row.TargetID, metaString("agent_id"))
+	if request.AgentID != "" && agentID != "" && agentID != request.AgentID {
+		return pluginsdk.PolicyEvent{}, false
+	}
+	path := metaString("path")
+	if request.Path != "" && !strings.Contains(path, request.Path) {
+		return pluginsdk.PolicyEvent{}, false
 	}
 	action := pluginHostPolicyEventAction(firstNonEmpty(metaString("action"), metaString("disposition"), row.Result))
 	disposition := pluginHostPolicyEventAction(firstNonEmpty(metaString("disposition"), action))
+	if request.Disposition != "" && disposition != request.Disposition && action != request.Disposition {
+		return pluginsdk.PolicyEvent{}, false
+	}
+	createdAt := ""
+	if !row.CreatedAt.IsZero() {
+		createdAt = row.CreatedAt.UTC().Format(time.RFC3339)
+	}
 	return pluginsdk.PolicyEvent{
 		Site:        metaString("site"),
 		RuleID:      metaString("rule_id", "ruleId"),
@@ -842,13 +944,16 @@ func projectPluginHostPolicyEvent(row storage.AuditEventRow, request pluginsdk.E
 		Reason:      metaString("reason"),
 		Code:        code,
 		Action:      firstNonEmpty(action, disposition),
+		CreatedAt:   createdAt,
+		Path:        path,
+		AgentID:     agentID,
 	}, true
 }
 
 func pluginHostPolicyEventAction(value string) string {
-	switch strings.TrimSpace(value) {
-	case "observe", "deny":
-		return strings.TrimSpace(value)
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "observe", "deny", "allow", "direct", "upstream":
+		return strings.ToLower(strings.TrimSpace(value))
 	default:
 		return ""
 	}

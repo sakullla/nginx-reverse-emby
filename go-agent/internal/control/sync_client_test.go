@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 )
 
 func TestRevisionHeartbeatDeliversUpdateBeforePluginValidation(t *testing.T) {
@@ -249,5 +250,62 @@ func TestHeartbeatSyncPreservesExplicitEmptyCertificatePayloads(t *testing.T) {
 	}
 	if snap.CertificatePolicies == nil || len(snap.CertificatePolicies) != 0 {
 		t.Fatalf("expected explicit empty certificate policies slice, got %+v", snap.CertificatePolicies)
+	}
+}
+
+func TestHeartbeatForwardsPolicyEventsFromOutboxAndAcknowledgesOnlyOnSuccess(t *testing.T) {
+	outbox := pluginpolicy.NewPolicyEventOutbox(16)
+	outbox.Enqueue(model.PluginPolicyEventReport{
+		PluginID: "waf",
+		Site:     "app.example.com",
+		Path:     "/login",
+		Code:     "waf.rule_match",
+		Action:   "deny",
+	})
+
+	// Failed heartbeat must NOT acknowledge policy events.
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer failServer.Close()
+	failClient := NewSyncClient(SyncClientConfig{
+		MasterURL:         failServer.URL,
+		AgentToken:        "token",
+		AgentID:           "edge-1",
+		PolicyEventOutbox: outbox,
+	}, failServer.Client())
+	if _, err := failClient.Sync(t.Context(), SyncRequest{CurrentRevision: 1}); err == nil {
+		t.Fatal("expected failed heartbeat error")
+	}
+	if outbox.Len() != 1 {
+		t.Fatalf("failed heartbeat acknowledged policy events: remaining=%d", outbox.Len())
+	}
+
+	// Successful heartbeat delivers policy_events and acknowledges them.
+	var received struct {
+		PolicyEvents []model.PluginPolicyEventReport `json:"policy_events"`
+	}
+	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Errorf("decode heartbeat body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"sync":{"desired_revision":1}}`)
+	}))
+	defer okServer.Close()
+	okClient := NewSyncClient(SyncClientConfig{
+		MasterURL:         okServer.URL,
+		AgentToken:        "token",
+		AgentID:           "edge-1",
+		PolicyEventOutbox: outbox,
+	}, okServer.Client())
+	if _, err := okClient.Sync(t.Context(), SyncRequest{CurrentRevision: 1}); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if len(received.PolicyEvents) != 1 || received.PolicyEvents[0].Path != "/login" || received.PolicyEvents[0].Site != "app.example.com" || received.PolicyEvents[0].Code != "waf.rule_match" {
+		t.Fatalf("received policy_events = %+v", received.PolicyEvents)
+	}
+	if outbox.Len() != 0 {
+		t.Fatalf("outbox not drained after acknowledged heartbeat: remaining=%d", outbox.Len())
 	}
 }

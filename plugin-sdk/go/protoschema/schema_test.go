@@ -90,6 +90,10 @@ func TestPolicyV1DescriptorSurfaceIsStable(t *testing.T) {
 		{"DatasetQueryRequest", []fieldExpectation{{"reference", 1, protoreflect.MessageKind, false, "nre.plugin.policy.v1.DatasetReference"}, {"classifications", 2, protoreflect.MessageKind, true, "nre.plugin.policy.v1.DatasetClassification"}, {"max_duration_micros", 3, protoreflect.Uint32Kind, false, ""}, {"max_response_bytes", 4, protoreflect.Uint32Kind, false, ""}}},
 		{"DatasetMatch", []fieldExpectation{{"index", 1, protoreflect.Uint32Kind, false, ""}, {"matched", 2, protoreflect.BoolKind, false, ""}, {"coverage", 3, protoreflect.EnumKind, false, "nre.plugin.policy.v1.DatasetMatch.Coverage"}}},
 		{"DatasetQueryResponse", []fieldExpectation{{"reference", 1, protoreflect.MessageKind, false, "nre.plugin.policy.v1.DatasetReference"}, {"status", 2, protoreflect.EnumKind, false, "nre.plugin.policy.v1.DatasetQueryResponse.Status"}, {"matches", 3, protoreflect.MessageKind, true, "nre.plugin.policy.v1.DatasetMatch"}}},
+		{"MonotonicNowRequest", []fieldExpectation{}},
+		{"MonotonicNowResponse", []fieldExpectation{{"nanoseconds", 1, protoreflect.Uint64Kind, false, ""}}},
+		{"StateCompareAndSwapRequest", []fieldExpectation{{"key", 1, protoreflect.StringKind, false, ""}, {"expected_present", 2, protoreflect.BoolKind, false, ""}, {"expected_value", 3, protoreflect.BytesKind, false, ""}, {"new_value", 4, protoreflect.BytesKind, false, ""}, {"ttl_ms", 5, protoreflect.Uint64Kind, false, ""}}},
+		{"StateCompareAndSwapResponse", []fieldExpectation{{"swapped", 1, protoreflect.BoolKind, false, ""}, {"current_present", 2, protoreflect.BoolKind, false, ""}, {"current_value", 3, protoreflect.BytesKind, false, ""}}},
 	})
 	assertEnum(t, file.Enums().ByName("ABIStatus"), []enumValueExpectation{{"ABI_STATUS_OK", 0}, {"ABI_STATUS_INVALID_ARGUMENT", 1}, {"ABI_STATUS_PERMISSION_DENIED", 2}, {"ABI_STATUS_RESOURCE_EXHAUSTED", 3}, {"ABI_STATUS_DEADLINE_EXCEEDED", 4}, {"ABI_STATUS_UNAVAILABLE", 5}, {"ABI_STATUS_INCOMPATIBLE_ABI", 6}, {"ABI_STATUS_INTERNAL", 7}})
 	assertRuntimeErrorEnum(t, file.Enums().ByName("RuntimeErrorCode"))

@@ -217,8 +217,54 @@ func TestPluginCallAndHTTPRuleRequestsValidateWithoutInterpretingActionNames(t *
 	if err := (EventListRequest{AgentID: "edge-a", Code: "waf.rule_match"}).Validate(); err != nil {
 		t.Fatalf("event.list code: %v", err)
 	}
-	if err := (EventListRequest{AgentID: "edge-a", Code: "contains\nnewline"}).Validate(); err == nil {
-		t.Fatal("event.list accepted an invalid code")
+	if err := (EventListRequest{
+		AgentID:     "edge-a",
+		Code:        "waf.rule_match",
+		Path:        "/api/v1/login",
+		Disposition: "deny",
+		Since:       "2026-12-15T00:00:00Z",
+		Until:       "2026-12-15T12:00:00Z",
+		Limit:       50,
+		Cursor:      "MTIzNDU6Ng",
+	}).Validate(); err != nil {
+		t.Fatalf("event.list extended filters: %v", err)
+	}
+	for _, invalid := range []EventListRequest{
+		{AgentID: "edge-a", Code: "contains\nnewline"},
+		{AgentID: "edge-a", Path: "/bad\npath"},
+		{AgentID: "edge-a", Disposition: "bad\nmode"},
+		{AgentID: "edge-a", Since: "not-a-timestamp"},
+		{AgentID: "edge-a", Until: "not-a-timestamp"},
+		{AgentID: "edge-a", Limit: -1},
+		{AgentID: "edge-a", Limit: 501},
+		{AgentID: "edge-a", Cursor: "bad cursor"},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("event.list accepted invalid filter %+v", invalid)
+		}
+	}
+	eventResp := EventListResponse{
+		Events: []PolicyEvent{{
+			Site:        "app.example.com",
+			Path:        "/login",
+			AgentID:     "edge-a",
+			CreatedAt:   "2026-12-15T12:00:00Z",
+			Disposition: "deny",
+			Code:        "waf.rule_match",
+			Action:      "deny",
+		}},
+		NextCursor: "cursor-1",
+	}
+	encodedEvents, err := json.Marshal(eventResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedEvents EventListResponse
+	if err := json.Unmarshal(encodedEvents, &decodedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if len(decodedEvents.Events) != 1 || decodedEvents.Events[0].CreatedAt != "2026-12-15T12:00:00Z" || decodedEvents.Events[0].Path != "/login" || decodedEvents.Events[0].AgentID != "edge-a" || decodedEvents.NextCursor != "cursor-1" {
+		t.Fatalf("event.list response round-trip = %+v", decodedEvents)
 	}
 	if err := (HostRuntimeCall{Operation: HostRuntimeHTTPRule}).Validate(); err != nil {
 		t.Fatalf("http.rule host operation: %v", err)

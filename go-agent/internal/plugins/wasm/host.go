@@ -248,9 +248,69 @@ func dispatchHost(ctx context.Context, host pluginsdk.PolicyHost, name string, r
 			return nil, pluginsdk.PolicyStatusInvalidArgument, ""
 		}
 		return encodeEmpty(host.AddMetric(ctx, messageString(message, "name"), messageInt64(message, "delta")))
+	case pluginsdk.PolicyHostMonotonicNow:
+		if len(request) != 0 {
+			return nil, pluginsdk.PolicyStatusInvalidArgument, ""
+		}
+		clockHost, ok := host.(pluginsdk.PolicyMonotonicClockHost)
+		if !ok {
+			return nil, pluginsdk.PolicyStatusIncompatibleABI, ""
+		}
+		nanoseconds, err := clockHost.MonotonicNow(ctx)
+		return encodeMonotonicNowResponse(nanoseconds, err)
+	case pluginsdk.PolicyHostStateCAS:
+		message, err := decodePolicyMessage("StateCompareAndSwapRequest", request)
+		if err != nil || len(message.ProtoReflect().GetUnknown()) != 0 {
+			return nil, pluginsdk.PolicyStatusInvalidArgument, ""
+		}
+		casHost, ok := host.(pluginsdk.PolicyAtomicStateHost)
+		if !ok {
+			return nil, pluginsdk.PolicyStatusIncompatibleABI, ""
+		}
+		response, err := casHost.StateCompareAndSwap(ctx, pluginsdk.PolicyStateCASRequest{
+			Key:             messageString(message, "key"),
+			ExpectedPresent: messageBool(message, "expected_present"),
+			ExpectedValue:   messageBytes(message, "expected_value"),
+			NewValue:        messageBytes(message, "new_value"),
+			TTLMilliseconds: messageUint64(message, "ttl_ms"),
+		})
+		return encodeStateCASResponse(response, err)
 	default:
 		return nil, pluginsdk.PolicyStatusPermissionDenied, ""
 	}
+}
+
+func encodeMonotonicNowResponse(nanoseconds uint64, hostErr error) ([]byte, pluginsdk.PolicyStatus, pluginsdk.BudgetDimension) {
+	if hostErr != nil {
+		return nil, statusForHostError(hostErr), budgetDimensionForHostError(hostErr)
+	}
+	if nanoseconds == 0 {
+		return nil, pluginsdk.PolicyStatusOK, ""
+	}
+	encoded := make([]byte, 0, 12)
+	encoded = protowire.AppendTag(encoded, 1, protowire.VarintType)
+	encoded = protowire.AppendVarint(encoded, nanoseconds)
+	return encoded, pluginsdk.PolicyStatusOK, ""
+}
+
+func encodeStateCASResponse(response pluginsdk.PolicyStateCASResponse, hostErr error) ([]byte, pluginsdk.PolicyStatus, pluginsdk.BudgetDimension) {
+	if hostErr != nil {
+		return nil, statusForHostError(hostErr), budgetDimensionForHostError(hostErr)
+	}
+	encoded := make([]byte, 0, len(response.CurrentValue)+12)
+	if response.Swapped {
+		encoded = protowire.AppendTag(encoded, 1, protowire.VarintType)
+		encoded = protowire.AppendVarint(encoded, 1)
+	}
+	if response.CurrentPresent {
+		encoded = protowire.AppendTag(encoded, 2, protowire.VarintType)
+		encoded = protowire.AppendVarint(encoded, 1)
+	}
+	if len(response.CurrentValue) != 0 {
+		encoded = protowire.AppendTag(encoded, 3, protowire.BytesType)
+		encoded = protowire.AppendBytes(encoded, response.CurrentValue)
+	}
+	return encoded, pluginsdk.PolicyStatusOK, ""
 }
 
 func encodeNormalizedHTTPResponse(value pluginsdk.PolicyNormalizedHTTP, hostErr error) ([]byte, pluginsdk.PolicyStatus, pluginsdk.BudgetDimension) {
@@ -401,6 +461,10 @@ func messageBytes(message protoreflect.ProtoMessage, name protoreflect.Name) []b
 
 func messageUint32(message protoreflect.ProtoMessage, name protoreflect.Name) uint32 {
 	return uint32(message.ProtoReflect().Get(policyField(message, name)).Uint())
+}
+
+func messageUint64(message protoreflect.ProtoMessage, name protoreflect.Name) uint64 {
+	return message.ProtoReflect().Get(policyField(message, name)).Uint()
 }
 
 func messageInt64(message protoreflect.ProtoMessage, name protoreflect.Name) int64 {

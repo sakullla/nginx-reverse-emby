@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
@@ -28,6 +29,13 @@ var errHeartbeatRouteChanged = errors.New("heartbeat reply arrived over the supe
 // ddns module. The reporter may perform a throttled refresh when it is due.
 type DDNSReporter interface {
 	LastSeenIPs(context.Context) (string, string)
+}
+
+// PolicyEventOutbox exposes bounded pending policy security events for
+// heartbeat batching and post-authentication acknowledgement.
+type PolicyEventOutbox interface {
+	Snapshot(limit int) []model.PluginPolicyEventReport
+	Acknowledge(events []model.PluginPolicyEventReport)
 }
 
 type SyncClientConfig struct {
@@ -54,6 +62,9 @@ type SyncClientConfig struct {
 	// PKIHeartbeatHandler consumes tunnel PKI control data on every heartbeat,
 	// independently of ordinary runtime revision changes.
 	PKIHeartbeatHandler PKIHeartbeatHandler
+	// PolicyEventOutbox supplies pending policy security events to forward on
+	// heartbeat. When nil, Sync falls back to the process default policy outbox.
+	PolicyEventOutbox PolicyEventOutbox
 }
 
 type SyncClient struct {
@@ -79,6 +90,8 @@ type SyncRequest struct {
 	PluginStatuses            []model.PluginRuntimeStatus
 	PluginLogs                []model.PluginRuntimeLogReport
 	PluginLogsAcknowledged    func() error
+	PolicyEvents              []model.PluginPolicyEventReport
+	PolicyEventsAcknowledged  func() error
 	RuntimePackageSHA256      string
 	PackageStaging            bool
 }
@@ -124,6 +137,25 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		request.LastSeenIPv4 = ipv4
 		request.LastSeenIPv6 = ipv6
 	}
+	if len(request.PolicyEvents) == 0 {
+		if c.cfg.PolicyEventOutbox != nil {
+			if pending := c.cfg.PolicyEventOutbox.Snapshot(model.MaxPolicyEventsPerHeartbeat); len(pending) > 0 {
+				sent := model.ClonePluginPolicyEventReports(pending)
+				request.PolicyEvents = sent
+				request.PolicyEventsAcknowledged = func() error {
+					c.cfg.PolicyEventOutbox.Acknowledge(sent)
+					return nil
+				}
+			}
+		} else if pending := pluginpolicy.SnapshotPolicyEvents(model.MaxPolicyEventsPerHeartbeat); len(pending) > 0 {
+			sent := model.ClonePluginPolicyEventReports(pending)
+			request.PolicyEvents = sent
+			request.PolicyEventsAcknowledged = func() error {
+				pluginpolicy.AcknowledgePolicyEvents(sent)
+				return nil
+			}
+		}
+	}
 	snapshot, err := c.syncHeartbeat(ctx, request)
 	if errors.Is(err, errHeartbeatRouteChanged) {
 		return c.syncHeartbeat(ctx, request)
@@ -160,6 +192,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		ControlMigration          *model.AgentControlMigrationReport `json:"control_migration,omitempty"`
 		PluginStatuses            []model.PluginRuntimeStatus        `json:"plugin_statuses,omitempty"`
 		PluginLogs                []model.PluginRuntimeLogReport     `json:"plugin_logs,omitempty"`
+		PolicyEvents              []model.PluginPolicyEventReport    `json:"policy_events,omitempty"`
 	}{
 		Name:             c.cfg.AgentName,
 		AgentID:          c.cfg.AgentID,
@@ -186,6 +219,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 	payload.LastSeenIPv6 = request.LastSeenIPv6
 	payload.PluginStatuses = append([]model.PluginRuntimeStatus(nil), request.PluginStatuses...)
 	payload.PluginLogs = model.ClonePluginRuntimeLogReports(request.PluginLogs)
+	payload.PolicyEvents = model.ClonePluginPolicyEventReports(request.PolicyEvents)
 
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -227,6 +261,9 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 			return Snapshot{}, errHeartbeatRouteChanged
 		}
 		if err := acknowledgePluginLogs(request); err != nil {
+			return Snapshot{}, err
+		}
+		if err := acknowledgePolicyEvents(request); err != nil {
 			return Snapshot{}, err
 		}
 		return Snapshot{}, nil
@@ -324,6 +361,9 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 	if err := acknowledgePluginLogs(request); err != nil {
 		return Snapshot{}, err
 	}
+	if err := acknowledgePolicyEvents(request); err != nil {
+		return Snapshot{}, err
+	}
 
 	return snapshot, nil
 }
@@ -345,6 +385,13 @@ func acknowledgePluginLogs(request SyncRequest) error {
 		return nil
 	}
 	return request.PluginLogsAcknowledged()
+}
+
+func acknowledgePolicyEvents(request SyncRequest) error {
+	if len(request.PolicyEvents) == 0 || request.PolicyEventsAcknowledged == nil {
+		return nil
+	}
+	return request.PolicyEventsAcknowledged()
 }
 
 func (c *SyncClient) PullRevision(ctx context.Context) (model.RevisionPull, error) {
