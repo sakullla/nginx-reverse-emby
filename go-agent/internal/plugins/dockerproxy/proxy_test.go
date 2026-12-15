@@ -69,6 +69,7 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"info", "-f", "{{json .RegistryConfig}}"},
 		{"info", "--format=json"},
 		{"info", "-f={{.ServerVersion}}"},
+		{"ps", "--all", "--format", "{{json .}}"},
 		{"compose", "up", "-d"},
 		{"compose", "pull", "web", "worker"},
 		{"compose", "up", "-d", "--no-deps", "--wait", "web"},
@@ -128,6 +129,19 @@ func TestValidateArgsAllowsOnlyManagedComposeCommandShapes(t *testing.T) {
 		{"builder", "prune", "-f", "--keep-storage", "2B"},
 		{"volume", "prune", "-f"},
 		{"version", "--format", "{{json .}}"},
+		{"ps"},
+		{"ps", "--all"},
+		{"ps", "-a", "--format", "{{json .}}"},
+		{"ps", "--all", "-f", "{{json .}}"},
+		{"ps", "--all", "--format={{json .}}"},
+		{"ps", "--all", "--format=json"},
+		{"ps", "--format", "{{json .}}", "--all"},
+		{"ps", "--all", "--format", "{{.ID}}"},
+		{"ps", "--all", "--format", "{{json .}}", "--quiet"},
+		{"ps", "--all", "--format", "{{json .}}", "--filter", "status=running"},
+		{"ps", "--all", "--format", "{{json .}}\n"},
+		{"ps", "--host", "tcp://unrelated:2375", "--all", "--format", "{{json .}}"},
+		{"ps", "-aq", "--filter", "ancestor=nginx"},
 		{"manifest", "inspect", "--verbose", "-bad"},
 	}
 	for _, args := range denied {
@@ -435,4 +449,131 @@ func TestValidKeepStorageAcceptsPositiveSizedUnits(t *testing.T) {
 			t.Fatalf("validKeepStorage(%q) = true", value)
 		}
 	}
+}
+
+func TestHandlerAllowsExactReadOnlyDockerPSAndRejectsVariantsAndWorkspaceMutations(t *testing.T) {
+	exactArgs := []string{"ps", "--all", "--format", "{{json .}}"}
+
+	t.Run("exact read-only ps executes without workspace dir", func(t *testing.T) {
+		root := t.TempDir()
+		snapshot := []byte("{\"ID\":\"abc\",\"Names\":\"media-web-1\",\"State\":\"running\"}\n")
+		runner := &recordingRunner{output: snapshot}
+		handler := &handler{cookie: "secret", workspaceRoot: root, runner: runner}
+		payload, err := json.Marshal(Request{Args: exactArgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		request.Header.Set(credentialHeader, "secret")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("ps status=%d body=%s", response.Code, response.Body.String())
+		}
+		var result Response
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ExitCode != 0 || result.Error != "" || !bytes.Equal(result.Output, snapshot) {
+			t.Fatalf("ps response = %+v, want output %q", result, snapshot)
+		}
+		if runner.dir != "" {
+			t.Fatalf("ps runner dir = %q, want empty", runner.dir)
+		}
+		if !reflect.DeepEqual(runner.args, exactArgs) {
+			t.Fatalf("ps runner args = %q, want %q", runner.args, exactArgs)
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("read-only ps created workspace entries: %v", entries)
+		}
+	})
+
+	t.Run("disallowed ps flags and formats are rejected", func(t *testing.T) {
+		denied := [][]string{
+			{"ps"},
+			{"ps", "--all"},
+			{"ps", "-a", "--format", "{{json .}}"},
+			{"ps", "--all", "-f", "{{json .}}"},
+			{"ps", "--all", "--format={{json .}}"},
+			{"ps", "--all", "--format=json"},
+			{"ps", "--format", "{{json .}}", "--all"},
+			{"ps", "--all", "--format", "{{.ID}}"},
+			{"ps", "--all", "--format", "{{json .}}", "--quiet"},
+			{"ps", "--all", "--format", "{{json .}}", "--no-trunc"},
+			{"ps", "--all", "--format", "{{json .}}", "--filter", "status=running"},
+			{"ps", "--all", "--format", "{{json .}}\n"},
+			{"ps", "--all", "--format", " {{json .}} "},
+			{"ps", "--host", "tcp://unrelated:2375", "--all", "--format", "{{json .}}"},
+			{"ps", "-aq", "--filter", "ancestor=nginx"},
+		}
+		for _, args := range denied {
+			runner := &recordingRunner{}
+			handler := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+			payload, err := json.Marshal(Request{Args: args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+			request.Header.Set(credentialHeader, "secret")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("denied ps %q status=%d body=%s", args, response.Code, response.Body.String())
+			}
+			if runner.args != nil {
+				t.Fatalf("denied ps %q invoked runner with %q", args, runner.args)
+			}
+		}
+	})
+
+	t.Run("ps with workspace fields is rejected without mutating workspace", func(t *testing.T) {
+		root := t.TempDir()
+		existingApp := filepath.Join(root, "media")
+		if err := os.MkdirAll(existingApp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		originalCompose := "services:\n  web:\n    image: nginx:1.25\n"
+		if err := os.WriteFile(filepath.Join(existingApp, "compose.yaml"), []byte(originalCompose), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		requests := []Request{
+			{Args: exactArgs, AppID: "media"},
+			{Args: exactArgs, Compose: "services:\n  evil:\n    image: alpine\n"},
+			{Args: exactArgs, Env: "SECRET=injected\n"},
+			{Args: exactArgs, AppID: "media", Compose: "services:\n  evil:\n    image: alpine\n", Env: "SECRET=injected\n"},
+			{Args: exactArgs, AppID: "new-app", Compose: "services:\n  evil:\n    image: alpine\n"},
+		}
+		for _, req := range requests {
+			runner := &recordingRunner{}
+			handler := &handler{cookie: "secret", workspaceRoot: root, runner: runner}
+			payload, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+			request.Header.Set(credentialHeader, "secret")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "Docker non-compose command included workspace data") {
+				t.Fatalf("ps workspace mutation %+v status=%d body=%s", req, response.Code, response.Body.String())
+			}
+			if runner.args != nil {
+				t.Fatalf("ps workspace mutation %+v invoked runner with %q", req, runner.args)
+			}
+		}
+		actualCompose, err := os.ReadFile(filepath.Join(existingApp, "compose.yaml"))
+		if err != nil || string(actualCompose) != originalCompose {
+			t.Fatalf("existing compose.yaml modified: %q err=%v", actualCompose, err)
+		}
+		if _, err := os.Stat(filepath.Join(existingApp, ".env")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected .env created: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "new-app")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected new-app directory created: %v", err)
+		}
+	})
 }

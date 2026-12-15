@@ -469,6 +469,11 @@ func validateArgs(args []string) error {
 		if len(args) == 1 || len(args) == 3 && (args[1] == "--format" || args[1] == "-f") || len(args) == 2 && (strings.HasPrefix(args[1], "--format=") || strings.HasPrefix(args[1], "-f=")) {
 			return nil
 		}
+	case "ps":
+		// Read-only container snapshot used by docker-app batch runtime status probing.
+		if len(args) == 4 && args[1] == "--all" && args[2] == "--format" && args[3] == "{{json .}}" {
+			return nil
+		}
 	case "compose":
 		if len(args) == 2 {
 			switch args[1] {
