@@ -373,7 +373,11 @@ function onMenuSelect(rule, item) {
 function listenTitle(rule) {
   const host = rule?.listen_host ?? ''
   const port = rule?.listen_port
+  const portEnd = Number(rule?.listen_port_end)
   if (host === '' && (port === undefined || port === null || port === '')) return '-'
+  if (Number.isInteger(portEnd) && portEnd > Number(port)) {
+    return `${host}:${port}-${portEnd}`
+  }
   return `${host}:${port}`
 }
 

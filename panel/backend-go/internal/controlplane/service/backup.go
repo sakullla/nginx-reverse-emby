@@ -2525,7 +2525,19 @@ func l4ConflictKey(agentID string, protocol string, listenHost string, listenPor
 }
 
 func l4RuleConflictKey(rule L4Rule) string {
-	return l4ConflictKey(rule.AgentID, rule.Protocol, effectiveL4ListenHost(rule), rule.ListenPort, effectiveL4ListenStack(rule))
+	base := l4ConflictKey(rule.AgentID, rule.Protocol, effectiveL4ListenHost(rule), rule.ListenPort, effectiveL4ListenStack(rule))
+	if rule.ListenPortEnd > rule.ListenPort {
+		base += fmt.Sprintf("-%d", rule.ListenPortEnd)
+	}
+	if strings.EqualFold(strings.TrimSpace(rule.ListenMode), "tls_sni") {
+		sniParts := append([]string(nil), rule.SNIHosts...)
+		slices.Sort(sniParts)
+		if rule.SNIDefault {
+			sniParts = append(sniParts, "*")
+		}
+		base += "|tls_sni|" + strings.Join(sniParts, ",")
+	}
+	return base
 }
 
 func l4BackupConflictKey(agentID string, protocol string, listenHost string, listenPort int) string {
@@ -2534,7 +2546,7 @@ func l4BackupConflictKey(agentID string, protocol string, listenHost string, lis
 
 func backupL4ListenModeSupported(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(defaultString(mode, "tcp"))) {
-	case "tcp", "proxy":
+	case "tcp", "proxy", "tls_sni":
 		return true
 	default:
 		return false
@@ -2634,6 +2646,10 @@ func backupHTTPRuleFromRule(rule HTTPRule) BackupHTTPRule {
 }
 
 func backupL4RuleFromRule(rule L4Rule) BackupL4Rule {
+	tuning := rule.Tuning
+	if len(rule.Tuning.ProxyProtocol.TrustedPeers) > 0 {
+		tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...)
+	}
 	return BackupL4Rule{
 		ID:              rule.ID,
 		AgentID:         rule.AgentID,
@@ -2641,15 +2657,19 @@ func backupL4RuleFromRule(rule L4Rule) BackupL4Rule {
 		Protocol:        rule.Protocol,
 		ListenHost:      rule.ListenHost,
 		ListenPort:      rule.ListenPort,
+		ListenPortEnd:   rule.ListenPortEnd,
+		BackendPortMode: rule.BackendPortMode,
 		UpstreamHost:    rule.UpstreamHost,
 		UpstreamPort:    rule.UpstreamPort,
 		Backends:        append([]L4Backend(nil), rule.Backends...),
 		LoadBalancing:   rule.LoadBalancing,
-		Tuning:          rule.Tuning,
+		Tuning:          tuning,
 		RelayChain:      append([]int(nil), rule.RelayChain...),
 		RelayLayers:     cloneIntLayers(rule.RelayLayers),
 		RelayObfs:       rule.RelayObfs,
 		ListenMode:      rule.ListenMode,
+		SNIHosts:        append([]string(nil), rule.SNIHosts...),
+		SNIDefault:      rule.SNIDefault,
 		EgressProfileID: copyOptionalInt(rule.EgressProfileID),
 		ProxyEntryAuth:  rule.ProxyEntryAuth,
 		PolicyRef:       cloneRulePolicyRef(rule.PolicyRef),
@@ -2809,17 +2829,26 @@ func httpRuleInputFromBackup(rule BackupHTTPRule, listenerIDMap map[int]int, egr
 func l4RuleInputFromBackup(rule BackupL4Rule, listenerIDMap map[int]int, egressProfileID *int) L4RuleInput {
 	backends := backupL4Backends(rule.Backends, rule.UpstreamHost, rule.UpstreamPort)
 	relayLayers := backupRelayLayers(rule.RelayChain, rule.RelayLayers, listenerIDMap)
+	tuning := rule.Tuning
+	if len(rule.Tuning.ProxyProtocol.TrustedPeers) > 0 {
+		tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...)
+	}
+	sniHosts := append([]string(nil), rule.SNIHosts...)
 	return L4RuleInput{
 		Name:            backupStringPtr(rule.Name),
 		Protocol:        backupStringPtr(rule.Protocol),
 		ListenHost:      backupStringPtr(rule.ListenHost),
 		ListenPort:      backupIntPtr(rule.ListenPort),
+		ListenPortEnd:   backupIntPtr(rule.ListenPortEnd),
+		BackendPortMode: backupStringPtr(rule.BackendPortMode),
 		Backends:        &backends,
 		LoadBalancing:   &rule.LoadBalancing,
-		Tuning:          &rule.Tuning,
+		Tuning:          &tuning,
 		RelayLayers:     relayLayers,
 		RelayObfs:       backupBoolPtr(rule.RelayObfs),
 		ListenMode:      backupStringPtr(rule.ListenMode),
+		SNIHosts:        &sniHosts,
+		SNIDefault:      backupBoolPtr(rule.SNIDefault),
 		EgressProfileID: copyOptionalInt(egressProfileID),
 		ProxyEntryAuth: &L4ProxyEntryAuth{
 			Enabled:  rule.ProxyEntryAuth.Enabled,

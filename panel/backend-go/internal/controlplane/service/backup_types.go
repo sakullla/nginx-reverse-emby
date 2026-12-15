@@ -108,6 +108,8 @@ type BackupL4Rule struct {
 	Protocol        string             `json:"protocol"`
 	ListenHost      string             `json:"listen_host"`
 	ListenPort      int                `json:"listen_port"`
+	ListenPortEnd   int                `json:"listen_port_end,omitempty"`
+	BackendPortMode string             `json:"backend_port_mode,omitempty"`
 	UpstreamHost    string             `json:"upstream_host,omitempty"`
 	UpstreamPort    int                `json:"upstream_port,omitempty"`
 	Backends        []L4Backend        `json:"backends,omitempty"`
@@ -117,6 +119,8 @@ type BackupL4Rule struct {
 	RelayLayers     [][]int            `json:"relay_layers,omitempty"`
 	RelayObfs       bool               `json:"relay_obfs,omitempty"`
 	ListenMode      string             `json:"listen_mode,omitempty"`
+	SNIHosts        []string           `json:"sni_hosts,omitempty"`
+	SNIDefault      bool               `json:"sni_default,omitempty"`
 	EgressProfileID *int               `json:"egress_profile_id,omitempty"`
 	ProxyEgressMode string             `json:"proxy_egress_mode,omitempty"`
 	ProxyEgressURL  string             `json:"proxy_egress_url,omitempty"`

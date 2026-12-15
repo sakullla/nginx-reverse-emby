@@ -2014,6 +2014,10 @@ func normalizeL4RuleRow(row *L4RuleRow) {
 	row.Name = defaultString(row.Name, "")
 	row.Protocol = defaultString(row.Protocol, "tcp")
 	row.ListenHost = defaultString(row.ListenHost, "0.0.0.0")
+	if row.ListenPortEnd <= 0 || row.ListenPortEnd == row.ListenPort {
+		row.ListenPortEnd = 0
+	}
+	row.BackendPortMode = strings.ToLower(strings.TrimSpace(row.BackendPortMode))
 	row.UpstreamHost = defaultString(row.UpstreamHost, "")
 	row.BackendsJSON = defaultJSON(row.BackendsJSON, "[]")
 	row.LoadBalancingJSON = normalizeLoadBalancingJSON(row.LoadBalancingJSON)
@@ -2021,6 +2025,7 @@ func normalizeL4RuleRow(row *L4RuleRow) {
 	row.RelayChainJSON = defaultJSON(row.RelayChainJSON, "[]")
 	row.RelayLayersJSON = defaultJSON(row.RelayLayersJSON, "[]")
 	row.ListenMode = defaultString(row.ListenMode, "tcp")
+	row.SNIHostsJSON = defaultJSON(row.SNIHostsJSON, "[]")
 	row.ProxyEntryAuthJSON = defaultJSON(row.ProxyEntryAuthJSON, "{}")
 	row.EgressProfileID = copyOptionalPositiveInt(row.EgressProfileID)
 	row.TagsJSON = defaultJSON(row.TagsJSON, "[]")
@@ -2622,21 +2627,40 @@ func isSyncL4RuleRowValid(row L4RuleRow) bool {
 	if protocol != "tcp" && protocol != "udp" {
 		return false
 	}
+	if row.ListenPort < 1 || row.ListenPort > 65535 {
+		return false
+	}
 
 	listenMode := strings.ToLower(strings.TrimSpace(row.ListenMode))
 	switch listenMode {
 	case "proxy":
-		if row.ListenPort < 1 || row.ListenPort > 65535 {
+		if row.ListenPortEnd != 0 && row.ListenPortEnd != row.ListenPort {
 			return false
 		}
 		return true
+	case "tls_sni":
+		if protocol != "tcp" {
+			return false
+		}
+		if row.ListenPortEnd != 0 && row.ListenPortEnd != row.ListenPort {
+			return false
+		}
+		if len(parseStringSlice(row.SNIHostsJSON)) == 0 && !row.SNIDefault {
+			return false
+		}
+		return len(parseL4Backends(row.BackendsJSON)) > 0
 	case "", "tcp":
 	default:
 		return false
 	}
 
-	if row.ListenPort < 1 || row.ListenPort > 65535 {
-		return false
+	if row.ListenPortEnd != 0 {
+		if row.ListenPortEnd < row.ListenPort || row.ListenPortEnd > 65535 {
+			return false
+		}
+		if row.ListenPortEnd-row.ListenPort+1 > 1000 {
+			return false
+		}
 	}
 	return len(parseL4Backends(row.BackendsJSON)) > 0
 }
@@ -2798,18 +2822,22 @@ func snapshotL4Rules(rows []L4RuleRow, intent bool) []L4Rule {
 			backends = parseL4BackendsForIntent(row.BackendsJSON)
 		}
 		rules = append(rules, L4Rule{
-			ID:            row.ID,
-			AgentID:       row.AgentID,
-			Name:          row.Name,
-			Protocol:      defaultString(row.Protocol, "tcp"),
-			ListenHost:    defaultString(row.ListenHost, "0.0.0.0"),
-			ListenPort:    row.ListenPort,
-			Backends:      backends,
-			LoadBalancing: parseLoadBalancingStrategy(row.LoadBalancingJSON),
-			Tuning:        parseL4Tuning(row.TuningJSON),
-			RelayLayers:   parseIntLayers(row.RelayLayersJSON),
-			RelayObfs:     row.RelayObfs,
-			ListenMode:    defaultString(row.ListenMode, "tcp"),
+			ID:              row.ID,
+			AgentID:         row.AgentID,
+			Name:            row.Name,
+			Protocol:        defaultString(row.Protocol, "tcp"),
+			ListenHost:      defaultString(row.ListenHost, "0.0.0.0"),
+			ListenPort:      row.ListenPort,
+			ListenPortEnd:   row.ListenPortEnd,
+			BackendPortMode: strings.ToLower(strings.TrimSpace(row.BackendPortMode)),
+			Backends:        backends,
+			LoadBalancing:   parseLoadBalancingStrategy(row.LoadBalancingJSON),
+			Tuning:          parseL4Tuning(row.TuningJSON),
+			RelayLayers:     parseIntLayers(row.RelayLayersJSON),
+			RelayObfs:       row.RelayObfs,
+			ListenMode:      defaultString(row.ListenMode, "tcp"),
+			SNIHosts:        parseStringSlice(row.SNIHostsJSON),
+			SNIDefault:      row.SNIDefault,
 
 			EgressProfileID: copyOptionalPositiveInt(row.EgressProfileID),
 

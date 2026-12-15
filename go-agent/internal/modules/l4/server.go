@@ -61,6 +61,7 @@ type Server struct {
 	udpPolicyLocks        map[string]*udpPolicyFlowLock
 	udpReplyTimeout       time.Duration
 	udpSessionIdleTimeout time.Duration
+	sniPeekTimeout        time.Duration
 	upstreamScore         *model.ScoreStore
 
 	// udpPacketSem bounds the number of concurrently in-flight per-packet
@@ -187,33 +188,72 @@ func newServerWithOptions(
 			s.Close()
 			return nil, err
 		}
+	}
+	if err := validateL4RuleConflicts(rules); err != nil {
+		s.Close()
+		return nil, err
+	}
 
-		if options.ingress != nil {
-			if err := s.startGenerationRule(ctx, options.generationID, options.ingress, rule); err != nil {
-				s.Close()
-				return nil, err
+	sniGroupOrder := make([]string, 0)
+	sniGroups := make(map[string][]model.L4Rule)
+	for _, rule := range rules {
+		if isTLSSNIRule(rule) {
+			key := l4BindingKey(rule)
+			if _, exists := sniGroups[key]; !exists {
+				sniGroupOrder = append(sniGroupOrder, key)
 			}
-			s.bindingKeys = append(s.bindingKeys, l4BindingKey(rule))
+			sniGroups[key] = append(sniGroups[key], rule)
 			continue
 		}
 
-		switch strings.ToLower(rule.Protocol) {
-		case "tcp":
-			if err := s.startTCPListener(rule); err != nil {
-				s.Close()
-				return nil, err
+		for _, expanded := range expandL4RulePorts(rule) {
+			if options.ingress != nil {
+				if err := s.startGenerationRule(ctx, options.generationID, options.ingress, expanded); err != nil {
+					s.Close()
+					return nil, err
+				}
+				s.bindingKeys = append(s.bindingKeys, l4BindingKey(expanded))
+				continue
 			}
-			s.bindingKeys = append(s.bindingKeys, l4BindingKey(rule))
-		case "udp":
-			if err := s.startUDPListener(rule); err != nil {
+
+			switch strings.ToLower(expanded.Protocol) {
+			case "tcp":
+				if err := s.startTCPListener(expanded); err != nil {
+					s.Close()
+					return nil, err
+				}
+				s.bindingKeys = append(s.bindingKeys, l4BindingKey(expanded))
+			case "udp":
+				if err := s.startUDPListener(expanded); err != nil {
+					s.Close()
+					return nil, err
+				}
+				s.bindingKeys = append(s.bindingKeys, l4BindingKey(expanded))
+			default:
 				s.Close()
-				return nil, err
+				return nil, fmt.Errorf("unsupported protocol %q", expanded.Protocol)
 			}
-			s.bindingKeys = append(s.bindingKeys, l4BindingKey(rule))
-		default:
-			s.Close()
-			return nil, fmt.Errorf("unsupported protocol %q", rule.Protocol)
 		}
+	}
+
+	for _, key := range sniGroupOrder {
+		router, err := buildSNIRouter(sniGroups[key], s.requiresSingleTCP)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		if options.ingress != nil {
+			if err := s.startGenerationSNIRouter(ctx, options.generationID, options.ingress, router); err != nil {
+				s.Close()
+				return nil, err
+			}
+		} else {
+			if err := s.startSNITCPListener(router); err != nil {
+				s.Close()
+				return nil, err
+			}
+		}
+		s.bindingKeys = append(s.bindingKeys, router.key)
 	}
 	return s, nil
 }

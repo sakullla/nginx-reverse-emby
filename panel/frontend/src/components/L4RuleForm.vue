@@ -100,6 +100,40 @@
           <p v-else class="field-hint">一般填 0.0.0.0 表示监听所有网卡</p>
         </div>
 
+        <div v-if="supportsPortRange" class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="l4-listen-port-end">结束端口（可选）</label>
+            <input
+              id="l4-listen-port-end"
+              v-model="form.listen_port_end"
+              data-test="listen-port-end"
+              class="input"
+              :class="{ 'input--error': fieldErrors.listen_port_end }"
+              type="number"
+              min="1"
+              max="65535"
+              placeholder="留空表示单端口"
+              :aria-invalid="fieldErrors.listen_port_end ? 'true' : undefined"
+              :aria-describedby="fieldErrors.listen_port_end ? 'l4-listen-port-end-error' : undefined"
+              @input="onListenPortEndInput"
+            >
+            <FieldError v-if="fieldErrors.listen_port_end" id="l4-listen-port-end-error">{{ fieldErrors.listen_port_end }}</FieldError>
+            <p v-else class="field-hint">填写大于起始端口的值即可启用连续端口段（最多 1000 个端口）</p>
+          </div>
+
+          <div v-if="hasPortRange" class="form-group">
+            <label class="form-label">后端端口映射</label>
+            <BaseSelect
+              v-model="form.backend_port_mode"
+              name="backend-port-mode"
+              aria-label="后端端口映射"
+              class="rule-form__select"
+              :options="BACKEND_PORT_MODE_OPTIONS"
+            />
+            <p class="field-hint">偏移映射按端口差值递增；固定映射全部转发至后端端口</p>
+          </div>
+        </div>
+
         <div v-if="requiresBackends" class="form-group form-group--block">
           <div class="backends-header">
             <label class="form-label form-label--required">后端服务器</label>
@@ -231,7 +265,7 @@
         <div class="section-header">
           <div>
             <h3 class="section-title">工作模式</h3>
-            <p class="section-description">普通转发，或作为 SOCKS/HTTP 代理入口</p>
+            <p class="section-description">普通转发、TLS SNI 透明分流，或作为 SOCKS/HTTP 代理入口</p>
           </div>
         </div>
 
@@ -245,11 +279,48 @@
             :invalid="Boolean(fieldErrors.listen_mode)"
             :aria-describedby="fieldErrors.listen_mode ? 'l4-listen-mode-error' : undefined"
             :options="listenModeOptions"
-            @update:model-value="fieldErrors.listen_mode = ''"
+            @update:model-value="handleListenModeChange"
           />
         </div>
 
         <FieldError v-if="fieldErrors.listen_mode" id="l4-listen-mode-error">{{ fieldErrors.listen_mode }}</FieldError>
+
+        <template v-if="isTLSSNIMode">
+          <div class="form-group">
+            <label class="form-label" for="l4-sni-hosts">SNI 域名列表</label>
+            <textarea
+              id="l4-sni-hosts"
+              v-model="form.sni_hosts_text"
+              data-test="sni-hosts"
+              class="input input--textarea"
+              :class="{ 'input--error': fieldErrors.sni_hosts }"
+              rows="3"
+              placeholder="每行或逗号分隔，例如 app.example.com、*.media.example.com"
+              :aria-invalid="fieldErrors.sni_hosts ? 'true' : undefined"
+              :aria-describedby="fieldErrors.sni_hosts ? 'l4-sni-hosts-error' : undefined"
+              @input="fieldErrors.sni_hosts = ''"
+            ></textarea>
+            <FieldError v-if="fieldErrors.sni_hosts" id="l4-sni-hosts-error">{{ fieldErrors.sni_hosts }}</FieldError>
+            <p v-else class="field-hint">同一监听端口可配置多条不冲突的 TLS SNI 规则，无需终止 TLS</p>
+          </div>
+
+          <div class="option-list">
+            <label class="option-row" :class="{ 'option-row--active': form.sni_default }">
+              <input
+                v-model="form.sni_default"
+                data-test="sni-default"
+                type="checkbox"
+                class="toggle__input"
+                @change="fieldErrors.sni_hosts = ''"
+              >
+              <span class="toggle__slider"></span>
+              <span class="option-row__content">
+                <span class="option-row__label">设为默认回退规则</span>
+                <span class="option-row__desc">当 ClientHello SNI 未匹配同端口其他规则时转发至此规则</span>
+              </span>
+            </label>
+          </div>
+        </template>
 
         <div v-if="form.protocol === 'udp' && form.listen_mode === 'proxy'" class="relay-alert relay-alert--warning">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -323,6 +394,19 @@
               <span class="option-row__desc">向后端传递客户端真实 IP</span>
             </span>
           </label>
+        </div>
+
+        <div v-if="form.tuning.proxy_protocol.decode || form.trusted_peers_text" class="form-group">
+          <label class="form-label" for="l4-proxy-trusted-peers">可信代理来源 (Trusted Peers)</label>
+          <textarea
+            id="l4-proxy-trusted-peers"
+            v-model="form.trusted_peers_text"
+            data-test="proxy-protocol-trusted-peers"
+            class="input input--textarea"
+            rows="2"
+            placeholder="每行或逗号分隔 IP / CIDR，例如 10.0.0.0/8, 127.0.0.1/32"
+          ></textarea>
+          <p class="field-hint">仅对来自可信前置代理的 PROXY Protocol 源 IP 在策略评估时生效</p>
         </div>
       </div>
 
@@ -484,12 +568,19 @@ import BaseSelect from './base/BaseSelect.vue'
 import ConfirmDialog from './base/ConfirmDialog.vue'
 import FieldError from './base/FieldError.vue'
 import { buildProxyEntryAuthPayload } from './l4/proxyEntryAuth'
-import { getDefaultTuning, mergeTuning, resetTuningForProtocol } from './l4/tuningState'
+import { getDefaultTuning, mergeTuning, normalizeTrustedPeersList, resetTuningForProtocol } from './l4/tuningState'
 
 const L4_PROTOCOL_OPTIONS = [
   { value: 'tcp', label: 'TCP' },
   { value: 'udp', label: 'UDP' }
 ]
+
+const BACKEND_PORT_MODE_OPTIONS = [
+  { value: 'offset', label: '偏移映射 (端口一一对应)' },
+  { value: 'fixed', label: '固定映射 (全部映射至后端端口)' }
+]
+
+const MAX_L4_PORT_RANGE_COUNT = 1000
 
 const LB_STRATEGY_OPTIONS = [
   { value: 'adaptive', label: '自适应 (Adaptive)' },
@@ -534,13 +625,6 @@ const enabledEgressProfiles = computed(() => egressProfiles.value.filter((profil
 
 let backendIdCounter = 0
 
-function isIpAddress(value) {
-  if (!value) return false
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(value)) return true
-  if (/^[0-9A-Fa-f:]+$/.test(value) && value.includes(':')) return true
-  return false
-}
-
 function createBackend(data = {}) {
   const host = data.host || ''
   const port = data.port || 0
@@ -550,9 +634,6 @@ function createBackend(data = {}) {
     address,
     host,
     port,
-    resolve: data.resolve || false,
-    backup: data.backup || false,
-    max_conns: data.max_conns || 0,
   }
 }
 
@@ -561,6 +642,21 @@ const SUPPORTED_L4_STRATEGIES = new Set(['adaptive', 'round_robin', 'random'])
 function normalizeL4Strategy(value) {
   const strategy = String(value || '').trim().toLowerCase()
   return SUPPORTED_L4_STRATEGIES.has(strategy) ? strategy : 'adaptive'
+}
+
+function normalizeSNIHostsList(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => String(item || '').trim().toLowerCase().replace(/\.+$/, ''))
+      .filter(Boolean)
+  }
+  if (typeof value === 'string') {
+    return value
+      .split(/[\s,]+/)
+      .map((item) => item.trim().toLowerCase().replace(/\.+$/, ''))
+      .filter(Boolean)
+  }
+  return []
 }
 
 function normalizeInitialBackends(initialData) {
@@ -572,22 +668,35 @@ function normalizeInitialBackends(initialData) {
 
 function createFormState(initialData) {
   const protocol = initialData?.protocol || 'tcp'
-  const initialListenMode = initialData?.listen_mode === 'proxy' ? 'proxy' : 'tcp'
+  const rawMode = String(initialData?.listen_mode || 'tcp').toLowerCase()
+  const initialListenMode = rawMode === 'proxy'
+    ? 'proxy'
+    : (rawMode === 'tls_sni' && protocol === 'tcp' ? 'tls_sni' : 'tcp')
   const rawPort = initialData?.listen_port
   const listenPort = rawPort != null && rawPort !== '' && Number(rawPort) > 0 ? Number(rawPort) : ''
+  const rawPortEnd = initialData?.listen_port_end
+  const listenPortEnd = rawPortEnd != null && rawPortEnd !== '' && Number(rawPortEnd) > 0 ? Number(rawPortEnd) : ''
+  const backendPortMode = String(initialData?.backend_port_mode || '').toLowerCase() === 'fixed' ? 'fixed' : 'offset'
+  const tuning = mergeTuning(initialData?.tuning, protocol)
+  const sniHosts = normalizeSNIHostsList(initialData?.sni_hosts)
   return {
     protocol,
     listen_host: initialData?.listen_host || '0.0.0.0',
     listen_port: listenPort,
+    listen_port_end: initialListenMode === 'tcp' ? listenPortEnd : '',
+    backend_port_mode: backendPortMode,
     backends: normalizeInitialBackends(initialData),
     load_balancing: {
       strategy: normalizeL4Strategy(initialData?.load_balancing?.strategy),
     },
-    tuning: mergeTuning(initialData?.tuning, protocol),
+    tuning,
+    trusted_peers_text: tuning.proxy_protocol.trusted_peers.join('\n'),
     egress_profile_id: initialData?.egress_profile_id == null ? 0 : Number(initialData.egress_profile_id),
     enabled: initialData?.enabled !== false,
     tags: Array.isArray(initialData?.tags) ? [...initialData.tags] : [],
     listen_mode: initialListenMode,
+    sni_hosts_text: sniHosts.join('\n'),
+    sni_default: initialData?.sni_default === true,
     proxy_entry_auth: {
       enabled: initialData?.proxy_entry_auth?.enabled === true,
       username: initialData?.proxy_entry_auth?.username || '',
@@ -603,7 +712,7 @@ const form = ref(createFormState(props.initialData))
 const activeTab = ref('basic')
 const tagInput = ref('')
 const error = ref('')
-const fieldErrors = ref({ listen_port: '', listen_mode: '' })
+const fieldErrors = ref({ listen_port: '', listen_port_end: '', listen_mode: '', sni_hosts: '' })
 const backendErrors = ref([])
 const dragState = ref({ from: -1, to: -1 })
 const formRef = ref(null)
@@ -615,8 +724,8 @@ const isSubmitting = computed(() => (
 ))
 
 const tabErrors = computed(() => ({
-  basic: Boolean(fieldErrors.value.listen_port) || backendErrors.value.some(Boolean),
-  protocol: Boolean(fieldErrors.value.listen_mode),
+  basic: Boolean(fieldErrors.value.listen_port || fieldErrors.value.listen_port_end) || backendErrors.value.some(Boolean),
+  protocol: Boolean(fieldErrors.value.listen_mode || fieldErrors.value.sni_hosts),
   relay: false
 }))
 
@@ -642,14 +751,19 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   protocol: form.value.protocol,
   listen_host: form.value.listen_host,
   listen_port: form.value.listen_port === '' || form.value.listen_port == null ? '' : Number(form.value.listen_port),
+  listen_port_end: form.value.listen_port_end === '' || form.value.listen_port_end == null ? '' : Number(form.value.listen_port_end),
+  backend_port_mode: form.value.backend_port_mode,
   backends: form.value.backends.map((b) => ({ address: b.address })),
   strategy: form.value.load_balancing?.strategy,
   proxy_protocol_decode: Boolean(form.value.tuning?.proxy_protocol?.decode),
   proxy_protocol_send: Boolean(form.value.tuning?.proxy_protocol?.send),
+  proxy_protocol_trusted_peers: normalizeTrustedPeersList(form.value.trusted_peers_text),
   egress_profile_id: Number(form.value.egress_profile_id) || 0,
   enabled: form.value.enabled,
   tags: form.value.tags,
   listen_mode: form.value.listen_mode,
+  sni_hosts: normalizeSNIHostsList(form.value.sni_hosts_text),
+  sni_default: Boolean(form.value.sni_default),
   proxy_entry_auth: {
     enabled: Boolean(form.value.proxy_entry_auth?.enabled),
     username: form.value.proxy_entry_auth?.username || '',
@@ -706,7 +820,22 @@ function resetBackendErrors() {
 
 function onListenPortInput() {
   if (fieldErrors.value.listen_port) fieldErrors.value.listen_port = ''
+  if (fieldErrors.value.listen_port_end) fieldErrors.value.listen_port_end = ''
   updateAutoTags()
+}
+
+function onListenPortEndInput() {
+  if (fieldErrors.value.listen_port_end) fieldErrors.value.listen_port_end = ''
+  updateAutoTags()
+}
+
+function handleListenModeChange() {
+  fieldErrors.value.listen_mode = ''
+  fieldErrors.value.sni_hosts = ''
+  if (form.value.listen_mode !== 'tcp') {
+    form.value.listen_port_end = ''
+    fieldErrors.value.listen_port_end = ''
+  }
 }
 
 function onDragStart(index) {
@@ -730,22 +859,42 @@ function onDragEnd() {
   dragState.value = { from: -1, to: -1 }
 }
 
+const parsedTrustedPeers = computed(() => normalizeTrustedPeersList(form.value.trusted_peers_text))
+
 const hasTuningChanges = computed(() => {
   const defaults = getDefaultTuning(form.value.protocol)
   const t = form.value.tuning
   return (
     t.proxy_protocol.decode !== defaults.proxy_protocol.decode ||
-    t.proxy_protocol.send !== defaults.proxy_protocol.send
+    t.proxy_protocol.send !== defaults.proxy_protocol.send ||
+    parsedTrustedPeers.value.length > 0
   )
 })
 
 const isProxyEntry = computed(() => form.value.listen_mode === 'proxy')
+const isTLSSNIMode = computed(() => form.value.listen_mode === 'tls_sni')
 const isProxyEntryAuthAvailable = computed(() => form.value.listen_mode === 'proxy')
 const requiresBackends = computed(() => !isProxyEntry.value)
-const listenModeOptions = computed(() => [
-  { value: 'tcp', label: form.value.protocol === 'udp' ? 'UDP 转发' : 'TCP 转发' },
-  { value: 'proxy', label: 'SOCKS / HTTP 代理' }
-])
+const supportsPortRange = computed(() => form.value.listen_mode === 'tcp')
+const hasPortRange = computed(() => {
+  if (!supportsPortRange.value) return false
+  const start = Number(form.value.listen_port)
+  const end = Number(form.value.listen_port_end)
+  return Number.isInteger(end) && end > 0 && (!Number.isInteger(start) || end > start)
+})
+const listenModeOptions = computed(() => {
+  if (form.value.protocol === 'udp') {
+    return [
+      { value: 'tcp', label: 'UDP 转发' },
+      { value: 'proxy', label: 'SOCKS / HTTP 代理' }
+    ]
+  }
+  return [
+    { value: 'tcp', label: 'TCP 转发' },
+    { value: 'tls_sni', label: 'TLS SNI 透明分流' },
+    { value: 'proxy', label: 'SOCKS / HTTP 代理' }
+  ]
+})
 const filteredEgressProfiles = computed(() => enabledEgressProfiles.value.filter((profile) => {
   if (String(form.value.protocol).toLowerCase() !== 'udp') return true
   return profile.type !== 'http'
@@ -785,12 +934,10 @@ const samePortTCPProxyRule = computed(() => {
 })
 
 const hasProtocolTuning = computed(() => {
-  const defaults = getDefaultTuning(form.value.protocol)
-  const t = form.value.tuning
   return (
-    t.proxy_protocol.decode !== defaults.proxy_protocol.decode ||
-    t.proxy_protocol.send !== defaults.proxy_protocol.send ||
+    hasTuningChanges.value ||
     isProxyEntry.value ||
+    isTLSSNIMode.value ||
     selectedEgressProfileID.value != null
   )
 })
@@ -839,7 +986,7 @@ watch(() => props.initialData, (value) => {
   tagInput.value = ''
   dragState.value = { from: -1, to: -1 }
   error.value = ''
-  fieldErrors.value = { listen_port: '', listen_mode: '' }
+  fieldErrors.value = { listen_port: '', listen_port_end: '', listen_mode: '', sni_hosts: '' }
   resetBackendErrors()
   activeTab.value = 'basic'
   markClean()
@@ -848,7 +995,11 @@ watch(() => props.initialData, (value) => {
 watch(() => form.value.protocol, (newProto) => {
   form.value.tuning = resetTuningForProtocol(form.value.tuning, newProto)
   if (newProto === 'udp') {
+    form.value.trusted_peers_text = ''
     form.value.relay_obfs = false
+    if (form.value.listen_mode === 'tls_sni') {
+      form.value.listen_mode = 'tcp'
+    }
   }
 })
 
@@ -869,11 +1020,11 @@ watch([() => form.value.relay_layers, firstRelayListener], ([relayLayers]) => {
 
 const LB_TAG_MAP = { adaptive: 'ADP', round_robin: 'RR', random: 'RND' }
 const LB_TAG_SET = new Set(Object.values(LB_TAG_MAP))
-const LISTEN_MODE_LABELS = { tcp: 'TCP转发', udp: 'UDP转发', proxy: '代理' }
+const LISTEN_MODE_LABELS = { tcp: 'TCP转发', udp: 'UDP转发', proxy: '代理', tls_sni: 'TLS SNI' }
 const LISTEN_MODE_LABEL_SET = new Set(Object.values(LISTEN_MODE_LABELS))
 
 function isL4AutoTag(t) {
-  return t === 'TCP' || t === 'UDP' || /^:\d+$/.test(t) ||
+  return t === 'TCP' || t === 'UDP' || /^:\d+(-\d+)?$/.test(t) ||
     /^(TCP|UDP) 监听端口 \d+/.test(t) ||
     t.startsWith('监听端口') || t.startsWith('上游端口') ||
     LB_TAG_SET.has(t) ||
@@ -885,20 +1036,29 @@ function getListenModeTag(mode, protocol) {
   const m = String(mode || '').toLowerCase()
   const p = String(protocol || '').toLowerCase()
   if (m === 'proxy') return '代理'
+  if (m === 'tls_sni') return 'TLS SNI'
   return p === 'udp' ? 'UDP转发' : 'TCP转发'
+}
+
+function formatPortAutoTag(port, portEnd) {
+  if (!port) return null
+  if (portEnd && portEnd > port) return `:${port}-${portEnd}`
+  return `:${port}`
 }
 
 function updateAutoTags() {
   if (isEdit.value) return
   const protocol = form.value.protocol.toUpperCase()
   const listenPort = Number(form.value.listen_port)
+  const listenPortEnd = supportsPortRange.value ? Number(form.value.listen_port_end) : 0
+  const portTag = formatPortAutoTag(listenPort, listenPortEnd)
   const lbTag = LB_TAG_MAP[form.value.load_balancing.strategy]
   const modeTag = getListenModeTag(form.value.listen_mode, form.value.protocol)
   const relayTag = (Array.isArray(form.value.relay_layers) && form.value.relay_layers.length > 0) ? 'Relay' : null
   form.value.tags = form.value.tags.filter(t => !isL4AutoTag(t))
   const sysTags = [
     protocol,
-    ...(listenPort ? [`:${listenPort}`] : []),
+    ...(portTag ? [portTag] : []),
     ...(lbTag ? [lbTag] : []),
     modeTag,
     ...(relayTag ? [relayTag] : []),
@@ -938,8 +1098,6 @@ function parseBackendAddress(index) {
     backend.host = address
     backend.port = 0
   }
-  const cleanHost = backend.host?.replace(/^\[|\]$/g, '') || ''
-  backend.resolve = !isIpAddress(cleanHost)
 }
 
 function addTag() {
@@ -954,24 +1112,22 @@ function removeTag(index) {
   form.value.tags.splice(index, 1)
 }
 
-function cleanValue(v) {
-  if (v === '' || v === null || v === undefined) return undefined
-  if (typeof v === 'number' && isNaN(v)) return undefined
-  return v
-}
-
 function buildPayload() {
   form.value.backends.forEach((_, index) => parseBackendAddress(index))
 
   const protocol = form.value.protocol.toUpperCase()
   const listenPort = Number(form.value.listen_port)
+  const rawPortEnd = form.value.listen_port_end
+  const parsedPortEnd = supportsPortRange.value && rawPortEnd !== '' && rawPortEnd != null ? Number(rawPortEnd) : 0
+  const listenPortEnd = parsedPortEnd > listenPort ? parsedPortEnd : 0
+  const portTag = formatPortAutoTag(listenPort, listenPortEnd)
   const lbTag = LB_TAG_MAP[form.value.load_balancing.strategy]
   const modeTag = getListenModeTag(form.value.listen_mode, form.value.protocol)
   const relayTag = (Array.isArray(form.value.relay_layers) && form.value.relay_layers.length > 0) ? 'Relay' : null
   const userTags = form.value.tags.filter(t => !isL4AutoTag(t))
   const sysTags = [
     protocol,
-    ...(listenPort ? [`:${listenPort}`] : []),
+    ...(portTag ? [portTag] : []),
     ...(lbTag ? [lbTag] : []),
     modeTag,
     ...(relayTag ? [relayTag] : []),
@@ -988,10 +1144,14 @@ function buildPayload() {
     ? buildProxyEntryAuthPayload(props.initialData?.proxy_entry_auth, form.value.proxy_entry_auth)
     : { enabled: false, username: '', password: '' }
 
+  const sniHosts = isTLSSNIMode.value ? normalizeSNIHostsList(form.value.sni_hosts_text) : []
+
   const payload = {
     protocol: form.value.protocol,
     listen_host: form.value.listen_host.trim(),
     listen_port: listenPort,
+    listen_port_end: listenPortEnd,
+    backend_port_mode: listenPortEnd > listenPort ? (form.value.backend_port_mode === 'fixed' ? 'fixed' : 'offset') : '',
     backends: requiresBackends.value ? validBackends : [],
     load_balancing: {
       strategy: normalizeL4Strategy(form.value.load_balancing.strategy),
@@ -999,6 +1159,8 @@ function buildPayload() {
     enabled: form.value.enabled,
     tags: [...sysTags, ...userTags],
     listen_mode: form.value.listen_mode,
+    sni_hosts: sniHosts,
+    sni_default: isTLSSNIMode.value ? Boolean(form.value.sni_default) : false,
     relay_layers: Array.isArray(form.value.relay_layers) ? form.value.relay_layers.map((l) => [...l]) : [],
     relay_obfs: form.value.protocol === 'tcp'
       && firstRelayListener.value?.transport_mode === 'tls_tcp'
@@ -1016,38 +1178,14 @@ function buildPayload() {
   }
   if (hasTuningChanges.value || isEdit.value) {
     const t = form.value.tuning
-    const tuning = {
-      listen: {
-        reuseport: t.listen.reuseport,
-        backlog: cleanValue(t.listen.backlog),
-        so_keepalive: t.listen.so_keepalive,
-        tcp_nodelay: t.listen.tcp_nodelay,
-      },
-      proxy: {
-        connect_timeout: cleanValue(t.proxy.connect_timeout),
-        idle_timeout: cleanValue(t.proxy.idle_timeout),
-        buffer_size: cleanValue(t.proxy.buffer_size),
-      },
-      upstream: {
-        max_conns: cleanValue(t.upstream.max_conns),
-        max_fails: cleanValue(t.upstream.max_fails),
-        fail_timeout: cleanValue(t.upstream.fail_timeout),
-      },
-      limit_conn: {
-        key: cleanValue(t.limit_conn.key),
-        count: cleanValue(t.limit_conn.count),
-        zone_size: cleanValue(t.limit_conn.zone_size),
-      },
+    const isUdp = form.value.protocol === 'udp'
+    payload.tuning = {
       proxy_protocol: {
-        decode: form.value.protocol === 'udp' ? false : t.proxy_protocol.decode,
-        send: form.value.protocol === 'udp' ? false : t.proxy_protocol.send,
+        decode: isUdp ? false : Boolean(t.proxy_protocol.decode),
+        send: isUdp ? false : Boolean(t.proxy_protocol.send),
+        trusted_peers: isUdp ? [] : parsedTrustedPeers.value,
       },
     }
-    if (form.value.protocol === 'udp') {
-      tuning.proxy.udp_proxy_requests = cleanValue(t.proxy.udp_proxy_requests)
-      tuning.proxy.udp_proxy_responses = cleanValue(t.proxy.udp_proxy_responses)
-    }
-    payload.tuning = tuning
   }
 
   return payload
@@ -1056,7 +1194,7 @@ function buildPayload() {
 async function handleSubmit() {
   if (isSubmitting.value) return
   error.value = ''
-  fieldErrors.value = { listen_port: '', listen_mode: '' }
+  fieldErrors.value = { listen_port: '', listen_port_end: '', listen_mode: '', sni_hosts: '' }
   backendErrors.value = form.value.backends.map(() => '')
   form.value.backends.forEach((_, index) => parseBackendAddress(index))
 
@@ -1068,15 +1206,52 @@ async function handleSubmit() {
     validationErrors.push(fieldErrors.value.listen_port)
   }
 
+  const rawPortEnd = form.value.listen_port_end
+  let listenPortEnd = 0
+  if (supportsPortRange.value && rawPortEnd !== '' && rawPortEnd != null) {
+    listenPortEnd = Number(rawPortEnd)
+    if (!Number.isInteger(listenPortEnd) || listenPortEnd < 1 || listenPortEnd > 65535) {
+      fieldErrors.value.listen_port_end = '结束端口必须在 1-65535 之间'
+      validationErrors.push(fieldErrors.value.listen_port_end)
+    } else if (Number.isInteger(listenPort) && listenPortEnd < listenPort) {
+      fieldErrors.value.listen_port_end = '结束端口不能小于起始端口'
+      validationErrors.push(fieldErrors.value.listen_port_end)
+    } else if (Number.isInteger(listenPort) && (listenPortEnd - listenPort + 1) > MAX_L4_PORT_RANGE_COUNT) {
+      fieldErrors.value.listen_port_end = `端口段最多支持 ${MAX_L4_PORT_RANGE_COUNT} 个连续端口`
+      validationErrors.push(fieldErrors.value.listen_port_end)
+    }
+  }
+
   const validBackends = form.value.backends.filter(b => b.host && b.port)
   if (requiresBackends.value && validBackends.length === 0) {
     backendErrors.value = form.value.backends.map(() => '请填写有效的 IP:端口 或 域名:端口')
     validationErrors.push('至少需要一个有效的后端服务器')
+  } else if (
+    supportsPortRange.value
+    && Number.isInteger(listenPort)
+    && listenPortEnd > listenPort
+    && form.value.backend_port_mode !== 'fixed'
+  ) {
+    const span = listenPortEnd - listenPort
+    form.value.backends.forEach((b, index) => {
+      if (b.host && b.port && (Number(b.port) + span > 65535)) {
+        backendErrors.value[index] = `偏移映射后端口超出 65535（${b.port}+${span}）`
+        validationErrors.push(backendErrors.value[index])
+      }
+    })
   }
 
   if (!samePortTCPProxyRule.value) {
     fieldErrors.value.listen_mode = '需要先维护同端口 TCP SOCKS5 入口规则'
     validationErrors.push(fieldErrors.value.listen_mode)
+  }
+
+  if (isTLSSNIMode.value) {
+    const hosts = normalizeSNIHostsList(form.value.sni_hosts_text)
+    if (hosts.length === 0 && !form.value.sni_default) {
+      fieldErrors.value.sni_hosts = 'TLS SNI 模式至少需要填写一个 SNI 域名，或启用默认回退规则'
+      validationErrors.push(fieldErrors.value.sni_hosts)
+    }
   }
 
   if (validationErrors.length > 0) {
@@ -2081,5 +2256,15 @@ async function handleSubmit() {
     border-left: 1px solid var(--color-border-subtle);
     border-top: none;
   }
+}
+
+.input--textarea {
+  height: auto;
+  min-height: 4rem;
+  padding: 0.5rem 0.65rem;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
 </style>

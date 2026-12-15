@@ -365,7 +365,7 @@ func validateL4Rules(rules []model.L4Rule, relayListeners []model.RelayListener,
 			}
 		}
 	}
-	return nil
+	return validateL4RuleConflicts(rules)
 }
 
 func flattenRelayLayers(layers [][]int) []int {
@@ -378,8 +378,16 @@ func flattenRelayLayers(layers [][]int) []int {
 
 func l4RuleBindingKeys(rules []model.L4Rule) []string {
 	keys := make([]string, 0, len(rules))
+	seen := make(map[string]struct{}, len(rules))
 	for _, rule := range rules {
-		keys = append(keys, l4RuleBindingKey(rule))
+		for _, expanded := range expandL4RulePorts(rule) {
+			key := l4RuleBindingKey(expanded)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
+		}
 	}
 	return keys
 }

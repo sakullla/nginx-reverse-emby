@@ -441,14 +441,16 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	embedded.L4Rules = make([]goagentembedded.L4Rule, 0, len(snapshot.L4Rules))
 	for _, rule := range snapshot.L4Rules {
 		embedded.L4Rules = append(embedded.L4Rules, goagentembedded.L4Rule{
-			ID:            rule.ID,
-			Enabled:       true,
-			Name:          rule.Name,
-			Protocol:      rule.Protocol,
-			ListenHost:    rule.ListenHost,
-			ListenPort:    rule.ListenPort,
-			Backends:      toEmbeddedL4Backends(rule.Backends),
-			LoadBalancing: goagentembedded.LoadBalancing{Strategy: rule.LoadBalancing.Strategy},
+			ID:              rule.ID,
+			Enabled:         true,
+			Name:            rule.Name,
+			Protocol:        rule.Protocol,
+			ListenHost:      rule.ListenHost,
+			ListenPort:      rule.ListenPort,
+			ListenPortEnd:   rule.ListenPortEnd,
+			BackendPortMode: rule.BackendPortMode,
+			Backends:        toEmbeddedL4Backends(rule.Backends),
+			LoadBalancing:   goagentembedded.LoadBalancing{Strategy: rule.LoadBalancing.Strategy},
 			Tuning: goagentembedded.L4Tuning{
 				ProxyProtocol: goagentembedded.L4ProxyProtocolTuning{
 					Decode:       rule.Tuning.ProxyProtocol.Decode,
@@ -459,6 +461,8 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			RelayLayers:     cloneRelayLayers(rule.RelayLayers),
 			RelayObfs:       rule.RelayObfs,
 			ListenMode:      rule.ListenMode,
+			SNIHosts:        append([]string(nil), rule.SNIHosts...),
+			SNIDefault:      rule.SNIDefault,
 			EgressProfileID: copyOptionalInt(rule.EgressProfileID),
 			ProxyEntryAuth: goagentembedded.L4ProxyEntryAuth{
 				Enabled:  rule.ProxyEntryAuth.Enabled,

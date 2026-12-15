@@ -143,7 +143,11 @@ const statusLabel = computed(() => syncStatusLabel(status.value))
 const listenTitle = computed(() => {
   const host = props.rule?.listen_host ?? ''
   const port = props.rule?.listen_port
+  const portEnd = Number(props.rule?.listen_port_end)
   if (host === '' && (port === undefined || port === null || port === '')) return ''
+  if (Number.isInteger(portEnd) && portEnd > Number(port)) {
+    return `${host}:${port}-${portEnd}`
+  }
   return `${host}:${port}`
 })
 const listenTitleParts = computed(() => breakableUrl(listenTitle.value))
@@ -158,12 +162,14 @@ const protoTone = computed(() => {
 const listenModeLabel = computed(() => {
   const mode = String(props.rule?.listen_mode || '').toLowerCase()
   if (mode === 'proxy') return '代理'
+  if (mode === 'tls_sni') return 'TLS SNI'
   return ''
 })
 
 const listenModeTone = computed(() => {
   const mode = String(props.rule?.listen_mode || '').toLowerCase()
   if (mode === 'proxy') return 'primary'
+  if (mode === 'tls_sni') return 'success'
   return 'neutral'
 })
 
@@ -217,22 +223,22 @@ const lbLabel = computed(() => LB_MAP[props.rule.load_balancing?.strategy] || 'A
 const lbTitle = computed(() => LB_TITLES[props.rule.load_balancing?.strategy] || '自适应 (Adaptive)')
 
 const tuningTags = computed(() => {
-  const t = props.rule.tuning
-  if (!t) return []
   const tags = []
-  const isUdp = props.rule.protocol === 'udp'
-  const defaultIdle = isUdp ? '20s' : '10m'
-  if (t.proxy?.idle_timeout && t.proxy.idle_timeout !== defaultIdle) tags.push(`超时:${t.proxy.idle_timeout}`)
-  if (t.proxy?.connect_timeout && t.proxy.connect_timeout !== '10s') tags.push(`连接:${t.proxy.connect_timeout}`)
-  if (t.limit_conn?.count && Number(t.limit_conn.count) > 0) tags.push(`限连:${t.limit_conn.count}`)
-  const mf = t.upstream?.max_fails
-  const ft = t.upstream?.fail_timeout
-  if ((mf !== undefined && mf !== 3) || (ft && ft !== '30s')) tags.push(`健检:${mf ?? 3}/${ft || '30s'}`)
-  if (t.listen?.reuseport === true && !isUdp) tags.push('reuseport')
-  if (t.listen?.so_keepalive === true) tags.push('keepalive')
-  if (t.proxy?.buffer_size && t.proxy.buffer_size !== '16k') tags.push(`buf:${t.proxy.buffer_size}`)
-  if (t.proxy_protocol?.decode) tags.push('PP接收')
-  if (t.proxy_protocol?.send) tags.push('PP发送')
+  const t = props.rule.tuning
+  if (t?.proxy_protocol?.decode) tags.push('PP接收')
+  if (t?.proxy_protocol?.send) tags.push('PP发送')
+  if (Array.isArray(t?.proxy_protocol?.trusted_peers) && t.proxy_protocol.trusted_peers.length > 0) {
+    tags.push(`PP可信:${t.proxy_protocol.trusted_peers.length}`)
+  }
+  if (String(props.rule?.listen_mode || '').toLowerCase() === 'tls_sni') {
+    const hosts = Array.isArray(props.rule?.sni_hosts) ? props.rule.sni_hosts : []
+    if (hosts.length > 0) {
+      tags.push(`SNI:${hosts[0]}${hosts.length > 1 ? ` +${hosts.length - 1}` : ''}`)
+    }
+    if (props.rule?.sni_default) {
+      tags.push('SNI默认')
+    }
+  }
   return tags
 })
 

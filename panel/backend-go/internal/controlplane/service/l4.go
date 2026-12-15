@@ -20,6 +20,7 @@ var ErrRuleNotFound = errors.New("rule not found")
 var ErrL4Unsupported = errors.New("agent does not support L4 rules")
 
 const redactedProxyPassword = "xxxxx"
+const maxL4PortRangeCount = 1000
 
 type L4Backend struct {
 	Host string `json:"host"`
@@ -47,22 +48,26 @@ type L4Tuning struct {
 }
 
 type L4Rule struct {
-	ID            int             `json:"id"`
-	AgentID       string          `json:"agent_id"`
-	AgentName     string          `json:"agent_name,omitempty"`
-	Name          string          `json:"name"`
-	Protocol      string          `json:"protocol"`
-	ListenHost    string          `json:"listen_host"`
-	ListenPort    int             `json:"listen_port"`
-	UpstreamHost  string          `json:"-"`
-	UpstreamPort  int             `json:"-"`
-	Backends      []L4Backend     `json:"backends"`
-	LoadBalancing L4LoadBalancing `json:"load_balancing"`
-	Tuning        L4Tuning        `json:"tuning"`
-	RelayChain    []int           `json:"-"`
-	RelayLayers   [][]int         `json:"relay_layers"`
-	RelayObfs     bool            `json:"relay_obfs"`
-	ListenMode    string          `json:"listen_mode"`
+	ID              int             `json:"id"`
+	AgentID         string          `json:"agent_id"`
+	AgentName       string          `json:"agent_name,omitempty"`
+	Name            string          `json:"name"`
+	Protocol        string          `json:"protocol"`
+	ListenHost      string          `json:"listen_host"`
+	ListenPort      int             `json:"listen_port"`
+	ListenPortEnd   int             `json:"listen_port_end,omitempty"`
+	BackendPortMode string          `json:"backend_port_mode,omitempty"`
+	UpstreamHost    string          `json:"-"`
+	UpstreamPort    int             `json:"-"`
+	Backends        []L4Backend     `json:"backends"`
+	LoadBalancing   L4LoadBalancing `json:"load_balancing"`
+	Tuning          L4Tuning        `json:"tuning"`
+	RelayChain      []int           `json:"-"`
+	RelayLayers     [][]int         `json:"relay_layers"`
+	RelayObfs       bool            `json:"relay_obfs"`
+	ListenMode      string          `json:"listen_mode"`
+	SNIHosts        []string        `json:"sni_hosts,omitempty"`
+	SNIDefault      bool            `json:"sni_default,omitempty"`
 
 	EgressProfileID *int `json:"egress_profile_id,omitempty"`
 
@@ -74,20 +79,24 @@ type L4Rule struct {
 }
 
 type L4RuleInput struct {
-	ID            *int             `json:"id,omitempty"`
-	Name          *string          `json:"name,omitempty"`
-	Protocol      *string          `json:"protocol,omitempty"`
-	ListenHost    *string          `json:"listen_host,omitempty"`
-	ListenPort    *int             `json:"listen_port,omitempty"`
-	UpstreamHost  *string          `json:"upstream_host,omitempty"`
-	UpstreamPort  *int             `json:"upstream_port,omitempty"`
-	Backends      *[]L4Backend     `json:"backends,omitempty"`
-	LoadBalancing *L4LoadBalancing `json:"load_balancing,omitempty"`
-	Tuning        *L4Tuning        `json:"tuning,omitempty"`
-	RelayChain    *[]int           `json:"relay_chain,omitempty"`
-	RelayLayers   *[][]int         `json:"relay_layers,omitempty"`
-	RelayObfs     *bool            `json:"relay_obfs,omitempty"`
-	ListenMode    *string          `json:"listen_mode,omitempty"`
+	ID              *int             `json:"id,omitempty"`
+	Name            *string          `json:"name,omitempty"`
+	Protocol        *string          `json:"protocol,omitempty"`
+	ListenHost      *string          `json:"listen_host,omitempty"`
+	ListenPort      *int             `json:"listen_port,omitempty"`
+	ListenPortEnd   *int             `json:"listen_port_end,omitempty"`
+	BackendPortMode *string          `json:"backend_port_mode,omitempty"`
+	UpstreamHost    *string          `json:"upstream_host,omitempty"`
+	UpstreamPort    *int             `json:"upstream_port,omitempty"`
+	Backends        *[]L4Backend     `json:"backends,omitempty"`
+	LoadBalancing   *L4LoadBalancing `json:"load_balancing,omitempty"`
+	Tuning          *L4Tuning        `json:"tuning,omitempty"`
+	RelayChain      *[]int           `json:"relay_chain,omitempty"`
+	RelayLayers     *[][]int         `json:"relay_layers,omitempty"`
+	RelayObfs       *bool            `json:"relay_obfs,omitempty"`
+	ListenMode      *string          `json:"listen_mode,omitempty"`
+	SNIHosts        *[]string        `json:"sni_hosts,omitempty"`
+	SNIDefault      *bool            `json:"sni_default,omitempty"`
 
 	EgressProfileID *int `json:"egress_profile_id,omitempty"`
 
@@ -194,9 +203,24 @@ func (s *l4Service) ListPage(ctx context.Context, query ListQuery) ([]L4Rule, Pa
 		rule.AgentName = resolveAgentDisplayName(names, rule.AgentID)
 		identity := rule.Name
 		if identity == "" {
-			identity = rule.ListenHost + ":" + strconv.Itoa(rule.ListenPort)
+			identity = formatL4ListenSpec(rule.ListenHost, rule.ListenPort, rule.ListenPortEnd)
 		}
-		searchFields := []string{identity, rule.Name, rule.ListenHost, strconv.Itoa(rule.ListenPort), rule.Protocol, rule.AgentID, rule.AgentName, strings.Join(rule.Tags, " ")}
+		searchFields := []string{
+			identity,
+			rule.Name,
+			rule.ListenHost,
+			strconv.Itoa(rule.ListenPort),
+			formatL4ListenSpec(rule.ListenHost, rule.ListenPort, rule.ListenPortEnd),
+			rule.Protocol,
+			rule.ListenMode,
+			strings.Join(rule.SNIHosts, " "),
+			rule.AgentID,
+			rule.AgentName,
+			strings.Join(rule.Tags, " "),
+		}
+		if rule.ListenPortEnd > rule.ListenPort {
+			searchFields = append(searchFields, strconv.Itoa(rule.ListenPortEnd))
+		}
 		for _, backend := range rule.Backends {
 			host := strings.TrimSpace(backend.Host)
 			port := strconv.Itoa(backend.Port)
@@ -374,7 +398,7 @@ func (s *l4Service) createLegacy(ctx context.Context, agentID string, input L4Ru
 
 	rollbackL4Rows := append([]storage.L4RuleRow(nil), rows...)
 	rows = append(rows, l4RuleToRow(rule))
-	if err := consumeResourceQuota(ctx, s.store, "l4_rule", fmt.Sprintf("%s:%d", resolvedID, rule.ID), "agent", resolvedID, "public_port_count", 1); err != nil {
+	if err := consumeResourceQuota(ctx, s.store, "l4_rule", fmt.Sprintf("%s:%d", resolvedID, rule.ID), "agent", resolvedID, "public_port_count", int64(l4RulePortCount(rule))); err != nil {
 		return L4Rule{}, err
 	}
 	if err := s.store.SaveL4Rules(ctx, resolvedID, rows); err != nil {
@@ -531,6 +555,11 @@ func (s *l4Service) updateLegacy(ctx context.Context, agentID string, id int, in
 	}
 
 	rollbackL4Rows := append([]storage.L4RuleRow(nil), rows...)
+	if portDelta := int64(l4RulePortCount(rule) - l4RulePortCount(current)); portDelta != 0 {
+		if err := consumeResourceQuota(ctx, s.store, "l4_rule", fmt.Sprintf("%s:%d", resolvedID, rule.ID), "agent", resolvedID, "public_port_count", portDelta); err != nil {
+			return L4Rule{}, err
+		}
+	}
 	rows[targetIndex] = l4RuleToRow(rule)
 	if err := s.store.SaveL4Rules(ctx, resolvedID, rows); err != nil {
 		return L4Rule{}, err
@@ -649,7 +678,7 @@ func (s *l4Service) deleteLegacy(ctx context.Context, agentID string, id int) (L
 	if err != nil {
 		return L4Rule{}, err
 	}
-	if err := consumeResourceQuota(ctx, s.store, "l4_rule", fmt.Sprintf("%s:%d", resolvedID, deleted.ID), "agent", resolvedID, "public_port_count", -1); err != nil {
+	if err := consumeResourceQuota(ctx, s.store, "l4_rule", fmt.Sprintf("%s:%d", resolvedID, deleted.ID), "agent", resolvedID, "public_port_count", -int64(l4RulePortCount(deleted))); err != nil {
 		return L4Rule{}, err
 	}
 	if err := s.store.SaveL4Rules(ctx, resolvedID, nextRows); err != nil {
@@ -847,11 +876,14 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 	if listenMode == "" {
 		listenMode = "tcp"
 	}
-	if listenMode != "tcp" && listenMode != "proxy" {
-		return L4Rule{}, fmt.Errorf("%w: listen_mode must be tcp or proxy", ErrInvalidArgument)
+	if listenMode != "tcp" && listenMode != "proxy" && listenMode != "tls_sni" {
+		return L4Rule{}, fmt.Errorf("%w: listen_mode must be tcp, proxy, or tls_sni", ErrInvalidArgument)
 	}
 	if listenMode == "proxy" && protocol != "tcp" && protocol != "udp" {
 		return L4Rule{}, fmt.Errorf("%w: listen_mode=proxy requires protocol tcp or udp", ErrInvalidArgument)
+	}
+	if listenMode == "tls_sni" && protocol != "tcp" {
+		return L4Rule{}, fmt.Errorf("%w: listen_mode=tls_sni requires protocol tcp", ErrInvalidArgument)
 	}
 
 	listenHost := defaultString(pointerString(input.ListenHost), fallback.ListenHost)
@@ -865,6 +897,48 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 	}
 	if listenPort < 0 || listenPort > 65535 {
 		return L4Rule{}, fmt.Errorf("%w: listen_port must be a valid port", ErrInvalidArgument)
+	}
+	listenPortEnd := fallback.ListenPortEnd
+	if input.ListenPortEnd != nil {
+		listenPortEnd = *input.ListenPortEnd
+	}
+	if listenPortEnd < 0 || listenPortEnd > 65535 {
+		return L4Rule{}, fmt.Errorf("%w: listen_port_end must be between 0 and 65535", ErrInvalidArgument)
+	}
+	if listenPortEnd == listenPort {
+		listenPortEnd = 0
+	}
+	if listenPortEnd > 0 {
+		if listenPort == 0 {
+			return L4Rule{}, fmt.Errorf("%w: listen_port must be a valid port when listen_port_end is set", ErrInvalidArgument)
+		}
+		if listenPortEnd < listenPort {
+			return L4Rule{}, fmt.Errorf("%w: listen_port_end must be greater than or equal to listen_port", ErrInvalidArgument)
+		}
+		if listenPortEnd-listenPort+1 > maxL4PortRangeCount {
+			return L4Rule{}, fmt.Errorf("%w: listen port range cannot exceed %d ports", ErrInvalidArgument, maxL4PortRangeCount)
+		}
+		if listenMode == "proxy" {
+			return L4Rule{}, fmt.Errorf("%w: listen_mode=proxy does not support port ranges", ErrInvalidArgument)
+		}
+		if listenMode == "tls_sni" {
+			return L4Rule{}, fmt.Errorf("%w: listen_mode=tls_sni does not support port ranges", ErrInvalidArgument)
+		}
+	}
+
+	backendPortMode := strings.ToLower(strings.TrimSpace(fallback.BackendPortMode))
+	if input.BackendPortMode != nil {
+		backendPortMode = strings.ToLower(strings.TrimSpace(*input.BackendPortMode))
+	}
+	switch backendPortMode {
+	case "", "offset", "fixed":
+	default:
+		return L4Rule{}, fmt.Errorf("%w: backend_port_mode must be offset or fixed", ErrInvalidArgument)
+	}
+	if listenPortEnd == 0 {
+		backendPortMode = ""
+	} else if backendPortMode == "" {
+		backendPortMode = "offset"
 	}
 	egressProfileID, egressProfileErr := normalizeEgressProfileIDInput(input.EgressProfileID, fallback.EgressProfileID)
 	if egressProfileErr != nil {
@@ -930,6 +1004,33 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 		upstreamHost = ""
 		upstreamPort = 0
 	}
+	if listenPortEnd > listenPort && backendPortMode == "offset" {
+		span := listenPortEnd - listenPort
+		for _, backend := range backends {
+			if backend.Port+span > 65535 {
+				return L4Rule{}, fmt.Errorf("%w: offset backend port %d+%d exceeds 65535", ErrInvalidArgument, backend.Port, span)
+			}
+		}
+	}
+	var sniHosts []string
+	var sniDefault bool
+	if listenMode == "tls_sni" {
+		rawSNIHosts := fallback.SNIHosts
+		if input.SNIHosts != nil {
+			rawSNIHosts = *input.SNIHosts
+		}
+		sniHosts, err = normalizeL4SNIHosts(rawSNIHosts)
+		if err != nil {
+			return L4Rule{}, err
+		}
+		sniDefault = fallback.SNIDefault
+		if input.SNIDefault != nil {
+			sniDefault = *input.SNIDefault
+		}
+		if len(sniHosts) == 0 && !sniDefault {
+			return L4Rule{}, fmt.Errorf("%w: listen_mode=tls_sni requires at least one sni_hosts entry or sni_default", ErrInvalidArgument)
+		}
+	}
 	relayObfs := false
 	if fallback.ID > 0 {
 		relayObfs = fallback.RelayObfs
@@ -962,7 +1063,11 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 		name = strings.TrimSpace(fallback.Name)
 	}
 	if name == "" {
-		name = fmt.Sprintf("%s %d", strings.ToUpper(protocol), listenPort)
+		if listenPortEnd > listenPort {
+			name = fmt.Sprintf("%s %d-%d", strings.ToUpper(protocol), listenPort, listenPortEnd)
+		} else {
+			name = fmt.Sprintf("%s %d", strings.ToUpper(protocol), listenPort)
+		}
 	}
 
 	return L4Rule{
@@ -972,6 +1077,8 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 		Protocol:        protocol,
 		ListenHost:      listenHost,
 		ListenPort:      listenPort,
+		ListenPortEnd:   listenPortEnd,
+		BackendPortMode: backendPortMode,
 		UpstreamHost:    upstreamHost,
 		UpstreamPort:    upstreamPort,
 		Backends:        backends,
@@ -981,6 +1088,8 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 		RelayLayers:     relayLayers,
 		RelayObfs:       relayObfs,
 		ListenMode:      listenMode,
+		SNIHosts:        sniHosts,
+		SNIDefault:      sniDefault,
 		EgressProfileID: egressProfileID,
 		ProxyEntryAuth:  proxyEntryAuth,
 		PolicyRef:       policyRef,
@@ -1225,17 +1334,24 @@ func ensureUniqueL4Listen(rules []L4Rule, next L4Rule, excludeID int) error {
 		return fmt.Errorf("%w: udp proxy entry requires a same-port TCP SOCKS5 proxy entry on the same agent", ErrInvalidArgument)
 	}
 
-	nextListenHost := effectiveL4ListenHost(next)
+	nextListenSpec := formatL4ListenSpec(effectiveL4ListenHost(next), next.ListenPort, next.ListenPortEnd)
 	for _, rule := range rules {
 		if rule.ID == excludeID {
 			continue
 		}
 		if l4ListenConflicts(rule, next) {
+			if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) {
+				return newConflictError(
+					"tls_sni listen %s:%s has conflicting SNI route with rule #%d",
+					next.Protocol,
+					nextListenSpec,
+					rule.ID,
+				)
+			}
 			return newConflictError(
-				"listen %s:%s:%d conflicts with rule #%d",
+				"listen %s:%s conflicts with rule #%d",
 				next.Protocol,
-				nextListenHost,
-				next.ListenPort,
+				nextListenSpec,
 				rule.ID,
 			)
 		}
@@ -1268,6 +1384,110 @@ func isTCPProxyControlRule(rule L4Rule) bool {
 		strings.EqualFold(strings.TrimSpace(rule.Protocol), "tcp")
 }
 
+func isTLSSNIL4Rule(rule L4Rule) bool {
+	return strings.EqualFold(strings.TrimSpace(rule.ListenMode), "tls_sni") &&
+		strings.EqualFold(strings.TrimSpace(rule.Protocol), "tcp")
+}
+
+func l4RulePortBounds(rule L4Rule) (int, int) {
+	start := rule.ListenPort
+	end := rule.ListenPortEnd
+	if end <= start {
+		end = start
+	}
+	return start, end
+}
+
+func l4RulePortCount(rule L4Rule) int {
+	start, end := l4RulePortBounds(rule)
+	if start <= 0 || end < start {
+		return 1
+	}
+	return end - start + 1
+}
+
+func formatL4ListenSpec(host string, port int, portEnd int) string {
+	if portEnd > port {
+		return fmt.Sprintf("%s:%d-%d", host, port, portEnd)
+	}
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+func normalizeL4SNIHosts(hosts []string) ([]string, error) {
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	normalized := make([]string, 0, len(hosts))
+	seen := make(map[string]struct{}, len(hosts))
+	for _, raw := range hosts {
+		host, err := normalizeL4SNIHost(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[host]; dup {
+			continue
+		}
+		seen[host] = struct{}{}
+		normalized = append(normalized, host)
+	}
+	return normalized, nil
+}
+
+func normalizeL4SNIHost(raw string) (string, error) {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	host = strings.TrimSuffix(host, ".")
+	if host == "" {
+		return "", fmt.Errorf("%w: sni_hosts contains an empty hostname", ErrInvalidArgument)
+	}
+	if len(host) > 253 || strings.ContainsAny(host, " \t\r\n:/") {
+		return "", fmt.Errorf("%w: invalid sni hostname %q", ErrInvalidArgument, raw)
+	}
+	checkHost := host
+	if strings.HasPrefix(host, "*.") {
+		checkHost = host[2:]
+		if checkHost == "" || strings.Contains(checkHost, "*") {
+			return "", fmt.Errorf("%w: invalid wildcard sni hostname %q", ErrInvalidArgument, raw)
+		}
+	} else if strings.Contains(host, "*") {
+		return "", fmt.Errorf("%w: wildcard sni hostname must start with '*.' (%q)", ErrInvalidArgument, raw)
+	}
+	if net.ParseIP(checkHost) != nil {
+		return "", fmt.Errorf("%w: sni hostname cannot be an IP address (%q)", ErrInvalidArgument, raw)
+	}
+	labels := strings.Split(checkHost, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("%w: invalid sni hostname %q", ErrInvalidArgument, raw)
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return "", fmt.Errorf("%w: invalid sni hostname %q", ErrInvalidArgument, raw)
+			}
+		}
+	}
+	return host, nil
+}
+
+func l4SNIRoutesConflict(a L4Rule, b L4Rule) bool {
+	if a.SNIDefault && b.SNIDefault {
+		return true
+	}
+	if len(a.SNIHosts) == 0 || len(b.SNIHosts) == 0 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(a.SNIHosts))
+	for _, host := range a.SNIHosts {
+		seen[strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))] = struct{}{}
+	}
+	for _, host := range b.SNIHosts {
+		if _, ok := seen[strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func hasSamePortTCPProxyEntry(rules []L4Rule, next L4Rule, excludeID int) bool {
 	for _, rule := range rules {
 		if rule.ID == excludeID {
@@ -1284,11 +1504,21 @@ func hasSamePortTCPProxyEntry(rules []L4Rule, next L4Rule, excludeID int) bool {
 }
 
 func l4ListenConflicts(rule L4Rule, next L4Rule) bool {
-	if !strings.EqualFold(strings.TrimSpace(rule.Protocol), strings.TrimSpace(next.Protocol)) ||
-		rule.ListenPort != next.ListenPort {
+	if !strings.EqualFold(strings.TrimSpace(rule.Protocol), strings.TrimSpace(next.Protocol)) {
 		return false
 	}
-	return effectiveL4ListenHost(rule) == effectiveL4ListenHost(next)
+	if effectiveL4ListenHost(rule) != effectiveL4ListenHost(next) {
+		return false
+	}
+	rStart, rEnd := l4RulePortBounds(rule)
+	nStart, nEnd := l4RulePortBounds(next)
+	if rStart > nEnd || nStart > rEnd {
+		return false
+	}
+	if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) {
+		return l4SNIRoutesConflict(rule, next)
+	}
+	return true
 }
 
 func effectiveL4ListenHost(rule L4Rule) string {
@@ -1309,21 +1539,40 @@ func l4RuleFromRow(row storage.L4RuleRow) L4Rule {
 		proxyEntryAuth = L4ProxyEntryAuth{}
 	}
 
+	listenPortEnd := row.ListenPortEnd
+	if listenPortEnd <= row.ListenPort {
+		listenPortEnd = 0
+	}
+	backendPortMode := strings.ToLower(strings.TrimSpace(row.BackendPortMode))
+	if listenPortEnd == 0 {
+		backendPortMode = ""
+	}
+	var sniHosts []string
+	var sniDefault bool
+	if listenMode == "tls_sni" {
+		sniHosts = parseStringArray(row.SNIHostsJSON)
+		sniDefault = row.SNIDefault
+	}
+
 	rule := L4Rule{
-		ID:            row.ID,
-		AgentID:       row.AgentID,
-		Name:          row.Name,
-		Protocol:      defaultString(row.Protocol, "tcp"),
-		ListenHost:    defaultString(row.ListenHost, "0.0.0.0"),
-		ListenPort:    row.ListenPort,
-		UpstreamHost:  "",
-		UpstreamPort:  0,
-		LoadBalancing: L4LoadBalancing{Strategy: "adaptive"},
-		Tuning:        L4Tuning{ProxyProtocol: L4ProxyProtocolTuning{}},
-		RelayChain:    []int{},
-		RelayLayers:   [][]int{},
-		RelayObfs:     row.RelayObfs,
-		ListenMode:    listenMode,
+		ID:              row.ID,
+		AgentID:         row.AgentID,
+		Name:            row.Name,
+		Protocol:        defaultString(row.Protocol, "tcp"),
+		ListenHost:      defaultString(row.ListenHost, "0.0.0.0"),
+		ListenPort:      row.ListenPort,
+		ListenPortEnd:   listenPortEnd,
+		BackendPortMode: backendPortMode,
+		UpstreamHost:    "",
+		UpstreamPort:    0,
+		LoadBalancing:   L4LoadBalancing{Strategy: "adaptive"},
+		Tuning:          L4Tuning{ProxyProtocol: L4ProxyProtocolTuning{}},
+		RelayChain:      []int{},
+		RelayLayers:     [][]int{},
+		RelayObfs:       row.RelayObfs,
+		ListenMode:      listenMode,
+		SNIHosts:        sniHosts,
+		SNIDefault:      sniDefault,
 
 		EgressProfileID: normalizeOptionalPositiveInt(row.EgressProfileID),
 
@@ -1359,15 +1608,22 @@ func l4RulesFromRows(rows []storage.L4RuleRow) []L4Rule {
 }
 
 func l4RuleRowSupported(row storage.L4RuleRow) bool {
+	protocol := strings.ToLower(strings.TrimSpace(defaultString(row.Protocol, "tcp")))
 	switch strings.ToLower(strings.TrimSpace(defaultString(row.ListenMode, "tcp"))) {
 	case "tcp", "proxy":
 		return true
+	case "tls_sni":
+		return protocol == "" || protocol == "tcp"
 	default:
 		return false
 	}
 }
 
 func l4RuleToRow(rule L4Rule) storage.L4RuleRow {
+	sniHosts := rule.SNIHosts
+	if sniHosts == nil {
+		sniHosts = []string{}
+	}
 	return storage.L4RuleRow{
 		ID:                rule.ID,
 		AgentID:           rule.AgentID,
@@ -1375,6 +1631,8 @@ func l4RuleToRow(rule L4Rule) storage.L4RuleRow {
 		Protocol:          rule.Protocol,
 		ListenHost:        rule.ListenHost,
 		ListenPort:        rule.ListenPort,
+		ListenPortEnd:     rule.ListenPortEnd,
+		BackendPortMode:   rule.BackendPortMode,
 		UpstreamHost:      "",
 		UpstreamPort:      0,
 		BackendsJSON:      marshalJSON(rule.Backends, "[]"),
@@ -1384,6 +1642,8 @@ func l4RuleToRow(rule L4Rule) storage.L4RuleRow {
 		RelayLayersJSON:   marshalJSON(rule.RelayLayers, "[]"),
 		RelayObfs:         rule.RelayObfs,
 		ListenMode:        defaultString(rule.ListenMode, "tcp"),
+		SNIHostsJSON:      marshalJSON(sniHosts, "[]"),
+		SNIDefault:        rule.SNIDefault,
 
 		EgressProfileID: normalizeOptionalPositiveInt(rule.EgressProfileID),
 

@@ -33,8 +33,12 @@ func (s *Server) startTCPListenerOn(ln net.Listener, rule model.L4Rule) {
 }
 
 func (s *Server) listenTCP(rule model.L4Rule, addr string) (net.Listener, error) {
+	return s.listenTCPWithMode(s.requiresSingleTCP(rule), addr)
+}
+
+func (s *Server) listenTCPWithMode(singleTCP bool, addr string) (net.Listener, error) {
 	var config net.ListenConfig
-	if s.requiresSingleTCP(rule) {
+	if singleTCP {
 		// Preserve reset versus FIN on the business socket of an accelerated rule.
 		config.SetMultipathTCP(false)
 	}
@@ -109,11 +113,16 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 	if err != nil {
 		return
 	}
+	s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
+}
+
+func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) {
 	if !s.allowTCPPolicy(rule, client, downstreamSource, downstreamProxyInfo) {
 		return
 	}
 
 	var initialPayload []byte
+	var err error
 	if s.canPrefetchRelayPayload(rule) {
 		initialPayload, downstreamSource, err = s.prefetchRelayInitialPayload(client, downstreamSource)
 		if err != nil {

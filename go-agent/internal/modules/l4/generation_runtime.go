@@ -723,6 +723,10 @@ func (m *l4IngressManager) currentPacketEndpoint(bindingKey string) *ingress.Pac
 }
 
 func (m *l4IngressManager) acquire(ctx context.Context, generationID string, rule model.L4Rule, server *Server) (*l4IngressLease, error) {
+	return m.acquireWithSingleTCP(ctx, generationID, rule, server, server.requiresSingleTCP(rule))
+}
+
+func (m *l4IngressManager) acquireWithSingleTCP(ctx context.Context, generationID string, rule model.L4Rule, server *Server, wantSingle bool) (*l4IngressLease, error) {
 	if m == nil || server == nil {
 		return nil, errors.New("l4 generation ingress is not configured")
 	}
@@ -737,7 +741,6 @@ func (m *l4IngressManager) acquire(ctx context.Context, generationID string, rul
 	}
 	binding := m.bindings[key]
 	inherited := binding == nil && m.processStreams != nil && m.processStreams.ImportPending()
-	wantSingle := server.requiresSingleTCP(rule)
 	if binding == nil {
 		binding = &l4IngressBinding{key: key, singleTCP: wantSingle}
 		var err error
@@ -745,11 +748,11 @@ func (m *l4IngressManager) acquire(ctx context.Context, generationID string, rul
 		case l4RuleIsTCP(rule):
 			if m.processStreams != nil {
 				binding.stream, err = m.processStreams.NewBroker(ctx, "l4:"+key, func(context.Context) (net.Listener, error) {
-					return server.listenTCP(rule, l4ListenAddress(rule))
+					return server.listenTCPWithMode(wantSingle, l4ListenAddress(rule))
 				})
 			} else {
 				var listener net.Listener
-				listener, err = server.listenTCP(rule, l4ListenAddress(rule))
+				listener, err = server.listenTCPWithMode(wantSingle, l4ListenAddress(rule))
 				if err == nil {
 					binding.stream = ingress.NewStreamBroker(listener)
 					if binding.stream == nil {
@@ -922,6 +925,16 @@ func (s *Server) startGenerationRule(ctx context.Context, generationID string, m
 			broker:            lease.binding.packet,
 		}, rule)
 	}
+	return nil
+}
+
+func (s *Server) startGenerationSNIRouter(ctx context.Context, generationID string, manager *l4IngressManager, router *sniRouter) error {
+	lease, err := manager.acquireWithSingleTCP(ctx, generationID, router.listenRule, s, router.singleTCP)
+	if err != nil {
+		return err
+	}
+	s.ingressLeases = append(s.ingressLeases, lease)
+	s.startSNITCPListenerOn(lease.stream, router)
 	return nil
 }
 

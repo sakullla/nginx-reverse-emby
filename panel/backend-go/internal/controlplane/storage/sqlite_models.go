@@ -135,6 +135,8 @@ type L4RuleRow struct {
 	Protocol           string `gorm:"column:protocol"`
 	ListenHost         string `gorm:"column:listen_host"`
 	ListenPort         int    `gorm:"column:listen_port"`
+	ListenPortEnd      int    `gorm:"column:listen_port_end;not null;default:0"`
+	BackendPortMode    string `gorm:"column:backend_port_mode;not null;default:''"`
 	UpstreamHost       string `gorm:"column:upstream_host"`
 	UpstreamPort       int    `gorm:"column:upstream_port"`
 	BackendsJSON       string `gorm:"column:backends"`
@@ -144,6 +146,8 @@ type L4RuleRow struct {
 	RelayLayersJSON    string `gorm:"column:relay_layers"`
 	RelayObfs          bool   `gorm:"column:relay_obfs"`
 	ListenMode         string `gorm:"column:listen_mode;not null;default:'tcp'"`
+	SNIHostsJSON       string `gorm:"column:sni_hosts;not null;default:'[]'"`
+	SNIDefault         bool   `gorm:"column:sni_default;not null;default:false"`
 	EgressProfileID    *int   `gorm:"column:egress_profile_id"`
 	ProxyEntryAuthJSON string `gorm:"column:proxy_entry_auth;not null;default:'{}'"`
 	PolicyRefJSON      string `gorm:"column:policy_ref;not null;default:''"`

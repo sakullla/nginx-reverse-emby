@@ -144,6 +144,36 @@ describe('L4RuleItem actions', () => {
     expect(bulk.emitted('traffic-click')).toBeUndefined()
     expect(bulk.emitted('edit')).toBeUndefined()
   })
+
+  it('renders port ranges, TLS SNI badge, and proxy_protocol trusted_peers without legacy tuning tags', () => {
+    const rangeRule = {
+      ...tcpRule,
+      listen_port: 10000,
+      listen_port_end: 10010,
+      tuning: {
+        listen: { reuseport: true },
+        proxy_protocol: { decode: true, send: true, trusted_peers: ['10.0.0.0/8'] }
+      }
+    }
+    const rangeWrapper = mountAttached(L4RuleItem, { rule: rangeRule })
+    expect(rangeWrapper.get('.l4-card__title').text()).toBe('0.0.0.0:10000-10010')
+    expect(rangeWrapper.text()).toContain('PP接收')
+    expect(rangeWrapper.text()).toContain('PP发送')
+    expect(rangeWrapper.text()).toContain('PP可信:1')
+    expect(rangeWrapper.text()).not.toContain('reuseport')
+
+    const sniRule = {
+      ...tcpRule,
+      listen_port: 443,
+      listen_mode: 'tls_sni',
+      sni_hosts: ['app.example.com', '*.media.example.com'],
+      sni_default: true
+    }
+    const sniWrapper = mountAttached(L4RuleItem, { rule: sniRule })
+    expect(sniWrapper.text()).toContain('TLS SNI')
+    expect(sniWrapper.text()).toContain('SNI:app.example.com +1')
+    expect(sniWrapper.text()).toContain('SNI默认')
+  })
 })
 
 describe('L4RuleTable', () => {

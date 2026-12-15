@@ -406,6 +406,8 @@ func snapshotL4RuleSupported(rule L4Rule) bool {
 	switch strings.ToLower(strings.TrimSpace(rule.ListenMode)) {
 	case "", "tcp", "proxy":
 		return true
+	case "tls_sni":
+		return protocol == "" || protocol == "tcp"
 	default:
 		return false
 	}
@@ -746,6 +748,8 @@ type L4Rule struct {
 	Protocol        string           `json:"protocol"`
 	ListenHost      string           `json:"listen_host"`
 	ListenPort      int              `json:"listen_port"`
+	ListenPortEnd   int              `json:"listen_port_end,omitempty"`
+	BackendPortMode string           `json:"backend_port_mode,omitempty"`
 	UpstreamHost    string           `json:"-"`
 	UpstreamPort    int              `json:"-"`
 	Backends        []L4Backend      `json:"backends,omitempty"`
@@ -755,6 +759,8 @@ type L4Rule struct {
 	RelayLayers     [][]int          `json:"relay_layers,omitempty"`
 	RelayObfs       bool             `json:"relay_obfs,omitempty"`
 	ListenMode      string           `json:"listen_mode,omitempty"`
+	SNIHosts        []string         `json:"sni_hosts,omitempty"`
+	SNIDefault      bool             `json:"sni_default,omitempty"`
 	EgressProfileID *int             `json:"egress_profile_id,omitempty"`
 	ProxyEntryAuth  L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
 	PolicyRef       *PolicyRef       `json:"policy_ref,omitempty"`

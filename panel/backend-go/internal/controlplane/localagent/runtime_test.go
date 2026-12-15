@@ -131,6 +131,61 @@ func TestEmbeddedSnapshotProjectsR1HTTPProxyFeatures(t *testing.T) {
 	}
 }
 
+func TestEmbeddedSnapshotProjectsR1L4RangeAndSNIFeatures(t *testing.T) {
+	snapshot := Snapshot{
+		L4Rules: []storage.L4Rule{
+			{
+				ID:              21,
+				Name:            "range-rule",
+				Protocol:        "tcp",
+				ListenHost:      "0.0.0.0",
+				ListenPort:      10000,
+				ListenPortEnd:   10005,
+				BackendPortMode: "offset",
+				ListenMode:      "tcp",
+				Backends:        []storage.L4Backend{{Host: "127.0.0.1", Port: 20000}},
+				Tuning: storage.L4Tuning{
+					ProxyProtocol: storage.L4ProxyProtocolTuning{
+						Decode:       true,
+						Send:         true,
+						TrustedPeers: []string{"10.0.0.0/8"},
+					},
+				},
+			},
+			{
+				ID:         22,
+				Name:       "sni-rule",
+				Protocol:   "tcp",
+				ListenHost: "0.0.0.0",
+				ListenPort: 443,
+				ListenMode: "tls_sni",
+				SNIHosts:   []string{"app.example.com", "*.media.example.com"},
+				SNIDefault: true,
+				Backends:   []storage.L4Backend{{Host: "127.0.0.1", Port: 8443}},
+			},
+		},
+	}
+	got := toEmbeddedSnapshot(snapshot)
+	if len(got.L4Rules) != 2 {
+		t.Fatalf("expected 2 L4 rules, got %d", len(got.L4Rules))
+	}
+	r0 := got.L4Rules[0]
+	if r0.ListenPortEnd != 10005 || r0.BackendPortMode != "offset" {
+		t.Fatalf("port range fields lost: %+v", r0)
+	}
+	if !r0.Tuning.ProxyProtocol.Decode || !r0.Tuning.ProxyProtocol.Send || !reflect.DeepEqual(r0.Tuning.ProxyProtocol.TrustedPeers, []string{"10.0.0.0/8"}) {
+		t.Fatalf("proxy protocol fields lost: %+v", r0.Tuning.ProxyProtocol)
+	}
+	r1 := got.L4Rules[1]
+	if r1.ListenMode != "tls_sni" || !r1.SNIDefault || !reflect.DeepEqual(r1.SNIHosts, []string{"app.example.com", "*.media.example.com"}) {
+		t.Fatalf("sni fields lost: %+v", r1)
+	}
+	snapshot.L4Rules[1].SNIHosts[0] = "mutated.example.com"
+	if r1.SNIHosts[0] != "app.example.com" {
+		t.Fatalf("embedded SNIHosts aliased source snapshot slice")
+	}
+}
+
 type failingPolicyEventStore struct {
 	SnapshotStore
 	err error

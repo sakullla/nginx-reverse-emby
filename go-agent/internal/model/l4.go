@@ -24,12 +24,14 @@ type L4Tuning struct {
 }
 
 type L4Rule struct {
-	ID         int    `json:"id,omitempty"`
-	AgentID    string `json:"agent_id,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Protocol   string `json:"protocol"`
-	ListenHost string `json:"listen_host"`
-	ListenPort int    `json:"listen_port"`
+	ID              int    `json:"id,omitempty"`
+	AgentID         string `json:"agent_id,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Protocol        string `json:"protocol"`
+	ListenHost      string `json:"listen_host"`
+	ListenPort      int    `json:"listen_port"`
+	ListenPortEnd   int    `json:"listen_port_end,omitempty"`
+	BackendPortMode string `json:"backend_port_mode,omitempty"`
 	// UpstreamHost is retained only to ignore legacy payloads; runtime uses Backends.
 	UpstreamHost string `json:"upstream_host"`
 	// UpstreamPort is retained only to ignore legacy payloads; runtime uses Backends.
@@ -42,6 +44,8 @@ type L4Rule struct {
 	RelayLayers     [][]int          `json:"relay_layers,omitempty"`
 	RelayObfs       bool             `json:"relay_obfs,omitempty"`
 	ListenMode      string           `json:"listen_mode,omitempty"`
+	SNIHosts        []string         `json:"sni_hosts,omitempty"`
+	SNIDefault      bool             `json:"sni_default,omitempty"`
 	EgressProfileID *int             `json:"egress_profile_id,omitempty"`
 	ProxyEntryAuth  L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
 	PolicyRef       *PolicyRef       `json:"policy_ref,omitempty"`

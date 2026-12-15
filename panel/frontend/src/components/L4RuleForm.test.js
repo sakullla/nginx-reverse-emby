@@ -224,13 +224,22 @@ describe('L4RuleForm egress profile and relay path', () => {
 
 
 
-  it('offers only forwarding and proxy listener modes', async () => {
+  it('offers forwarding, tls_sni, and proxy modes for TCP, and hides tls_sni for UDP', async () => {
     const wrapper = mountForm()
 
     await switchTab(wrapper, '转发设置')
+    const tcpOptions = await getSelectOptions(wrapper, MODE_SELECT)
+    expect(tcpOptions.map((option) => option.value)).toEqual([
+      'tcp',
+      'tls_sni',
+      'proxy'
+    ])
 
-    const options = await getSelectOptions(wrapper, MODE_SELECT)
-    expect(options.map((option) => option.value)).toEqual([
+    await switchTab(wrapper, '基础配置')
+    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
+    await switchTab(wrapper, '转发设置')
+    const udpOptions = await getSelectOptions(wrapper, MODE_SELECT)
+    expect(udpOptions.map((option) => option.value)).toEqual([
       'tcp',
       'proxy'
     ])
@@ -541,5 +550,121 @@ describe('L4RuleForm usability', () => {
     await flushPromises()
     expect(wrapper.get('.rule-form__submit').find('.spinner').exists()).toBe(false)
     expect(wrapper.emitted('success')).toHaveLength(1)
+  })
+})
+
+describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
+  beforeEach(() => {
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+  })
+
+  it('submits bounded port ranges with offset/fixed backend port mapping and validates bounds', async () => {
+    const wrapper = mountForm()
+
+    await listenPortInput(wrapper).setValue('10000')
+    await wrapper.get('[data-test="listen-port-end"]').setValue('11500')
+    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.1:20000')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('端口段最多支持 1000 个连续端口')
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-test="listen-port-end"]').setValue('10010')
+    await selectOption(wrapper, '[data-name="backend-port-mode"]', 'fixed')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    const payload = mocks.createMutateAsync.mock.calls[0][0]
+    expect(payload).toMatchObject({
+      protocol: 'tcp',
+      listen_port: 10000,
+      listen_port_end: 10010,
+      backend_port_mode: 'fixed',
+      backends: [{ host: '10.0.0.1', port: 20000 }],
+    })
+    expect(payload.backends[0]).not.toHaveProperty('resolve')
+    expect(payload.backends[0]).not.toHaveProperty('backup')
+    expect(payload.backends[0]).not.toHaveProperty('max_conns')
+    expect(payload.tags).toContain(':10000-10010')
+  })
+
+  it('supports TCP tls_sni mode with sni_hosts and sni_default validation and submission', async () => {
+    const wrapper = mountForm()
+
+    await listenPortInput(wrapper).setValue('443')
+    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.2:8443')
+    await switchTab(wrapper, '转发设置')
+    await selectOption(wrapper, MODE_SELECT, 'tls_sni')
+
+    // Submitting without sni_hosts or sni_default fails validation on protocol tab.
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('#l4-sni-hosts-error').text()).toContain('SNI')
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-test="sni-hosts"]').setValue('App.Example.com\n*.media.example.com')
+    await wrapper.get('[data-test="sni-default"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    const payload = mocks.createMutateAsync.mock.calls[0][0]
+    expect(payload).toMatchObject({
+      protocol: 'tcp',
+      listen_port: 443,
+      listen_port_end: 0,
+      listen_mode: 'tls_sni',
+      sni_hosts: ['app.example.com', '*.media.example.com'],
+      sni_default: true,
+    })
+    expect(payload.tags).toContain('TLS SNI')
+  })
+
+  it('exposes proxy_protocol.trusted_peers and omits legacy nginx tuning blocks on submit', async () => {
+    const wrapper = mountEditForm({
+      id: 42,
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 9000,
+      listen_mode: 'tcp',
+      backends: [{ host: '10.0.0.5', port: 9001 }],
+      tuning: {
+        listen: { reuseport: true },
+        proxy: { idle_timeout: '10m' },
+        upstream: { max_fails: 3 },
+        limit_conn: { count: 10 },
+        proxy_protocol: {
+          decode: true,
+          send: false,
+          trusted_peers: ['10.0.0.0/8'],
+        },
+      },
+    })
+
+    await flushPromises()
+    await switchTab(wrapper, '转发设置')
+    const peersInput = wrapper.get('[data-test="proxy-protocol-trusted-peers"]')
+    expect(peersInput.element.value).toBe('10.0.0.0/8')
+
+    await peersInput.setValue('10.0.0.0/8, 127.0.0.1/32')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    const payload = mocks.updateMutateAsync.mock.calls[0][0]
+    expect(payload.tuning).toEqual({
+      proxy_protocol: {
+        decode: true,
+        send: false,
+        trusted_peers: ['10.0.0.0/8', '127.0.0.1/32'],
+      },
+    })
+    expect(payload.tuning).not.toHaveProperty('listen')
+    expect(payload.tuning).not.toHaveProperty('proxy')
+    expect(payload.tuning).not.toHaveProperty('upstream')
+    expect(payload.tuning).not.toHaveProperty('limit_conn')
   })
 })

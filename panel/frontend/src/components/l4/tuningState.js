@@ -1,48 +1,45 @@
-export function getDefaultTuning(protocol = 'tcp') {
-  const isUdp = protocol === 'udp'
+export function getDefaultTuning(_protocol = 'tcp') {
   return {
-    listen: {
-      reuseport: isUdp,
-      backlog: null,
-      so_keepalive: false,
-      tcp_nodelay: true,
-    },
-    proxy: {
-      connect_timeout: '10s',
-      idle_timeout: isUdp ? '20s' : '10m',
-      buffer_size: '16k',
-      udp_proxy_requests: null,
-      udp_proxy_responses: null,
-    },
-    upstream: {
-      max_conns: 0,
-      max_fails: 3,
-      fail_timeout: '30s',
-    },
-    limit_conn: {
-      key: '$binary_remote_addr',
-      count: null,
-      zone_size: '10m',
-    },
     proxy_protocol: {
       decode: false,
       send: false,
+      trusted_peers: [],
     },
   }
 }
 
-export function mergeTuning(saved, protocol) {
+export function normalizeTrustedPeersList(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+  }
+  if (typeof value === 'string') {
+    return value
+      .split(/[\s,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+export function mergeTuning(saved, protocol = 'tcp') {
   const defaults = getDefaultTuning(protocol)
-  if (!saved || typeof saved !== 'object') return defaults
+  if (!saved || typeof saved !== 'object' || String(protocol || '').toLowerCase() === 'udp') {
+    return defaults
+  }
+  const pp = saved.proxy_protocol && typeof saved.proxy_protocol === 'object'
+    ? saved.proxy_protocol
+    : {}
   return {
-    listen: { ...defaults.listen, ...(saved.listen || {}) },
-    proxy: { ...defaults.proxy, ...(saved.proxy || {}) },
-    upstream: { ...defaults.upstream, ...(saved.upstream || {}) },
-    limit_conn: { ...defaults.limit_conn, ...(saved.limit_conn || {}) },
-    proxy_protocol: { ...defaults.proxy_protocol, ...(saved.proxy_protocol || {}) },
+    proxy_protocol: {
+      decode: Boolean(pp.decode),
+      send: Boolean(pp.send),
+      trusted_peers: normalizeTrustedPeersList(pp.trusted_peers),
+    },
   }
 }
 
 export function resetTuningForProtocol(_currentTuning, protocol) {
-  return mergeTuning(null, protocol)
+  return getDefaultTuning(protocol)
 }
