@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -81,5 +82,99 @@ func TestStaticHandlerNegotiatesVersionedAssets(t *testing.T) {
 				t.Fatalf("%s %s: body = %q, want %q", method, tc.name, w.Body.String(), want)
 			}
 		}
+	}
+}
+
+func TestStaticHandlerServesJoinAgentPowerShellScript(t *testing.T) {
+	deps := Dependencies{
+		Config: config.Config{
+			PublicURL: "https://panel.example.com/edge",
+		},
+	}
+
+	for _, path := range []string{
+		"/join-agent.ps1",
+		"/panel-api/public/join-agent.ps1",
+		"/api/public/join-agent.ps1",
+	} {
+		t.Run("GET "+path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w := httptest.NewRecorder()
+			deps.staticHandler().ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+			}
+			if got := w.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+				t.Fatalf("Content-Type = %q, want %q", got, "text/plain; charset=utf-8")
+			}
+			if got := w.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want %q", got, "no-store")
+			}
+			body := w.Body.String()
+			if strings.Contains(body, "__DEFAULT_MASTER_URL__") || strings.Contains(body, "__DEFAULT_ASSET_BASE_URL__") {
+				t.Fatalf("script still contains unreplaced default placeholders")
+			}
+			if !strings.Contains(body, "$DefaultMasterUrl = 'https://panel.example.com/edge'") {
+				t.Fatalf("script missing substituted default master URL")
+			}
+			if !strings.Contains(body, "$DefaultAssetBaseUrl = 'https://panel.example.com/edge/panel-api/public/agent-assets'") {
+				t.Fatalf("script missing substituted default asset base URL")
+			}
+		})
+	}
+
+	t.Run("HEAD /join-agent.ps1", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodHead, "/join-agent.ps1", nil)
+		w := httptest.NewRecorder()
+		deps.staticHandler().ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+		if w.Body.Len() != 0 {
+			t.Fatalf("HEAD response body length = %d, want 0", w.Body.Len())
+		}
+	})
+
+	t.Run("POST /join-agent.ps1 rejected", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/join-agent.ps1", nil)
+		w := httptest.NewRecorder()
+		deps.staticHandler().ServeHTTP(w, req)
+
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+		}
+	})
+}
+
+func TestStaticHandlerJoinAgentPowerShellRespectsPanelPublicPathAndEscaping(t *testing.T) {
+	deps := Dependencies{
+		Config: config.Config{
+			PublicURL:       "https://panel.example.com/o'reilly",
+			PanelPublicPath: "/panel-secret",
+		},
+	}
+
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/join-agent.ps1", http.StatusNotFound},
+		{"/panel-secret/join-agent.ps1", http.StatusOK},
+		{"/panel-api/public/join-agent.ps1", http.StatusOK},
+		{"/api/public/join-agent.ps1", http.StatusOK},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			w := httptest.NewRecorder()
+			deps.staticHandler().ServeHTTP(w, req)
+			if w.Code != tc.code {
+				t.Fatalf("status = %d, want %d", w.Code, tc.code)
+			}
+			if tc.code == http.StatusOK && !strings.Contains(w.Body.String(), "$DefaultMasterUrl = 'https://panel.example.com/o''reilly'") {
+				t.Fatalf("single quote was not escaped for PowerShell single-quoted string")
+			}
+		})
 	}
 }

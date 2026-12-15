@@ -21,6 +21,10 @@ func (d Dependencies) staticHandler() http.Handler {
 		}
 
 		path := r.URL.Path
+		if path == "/panel-api/public/join-agent.ps1" || path == "/api/public/join-agent.ps1" {
+			d.handleJoinAgentPowerShellScript(w, r)
+			return
+		}
 		if strings.HasPrefix(path, "/panel-api/") || strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/agent-api/") {
 			http.NotFound(w, r)
 			return
@@ -39,6 +43,11 @@ func (d Dependencies) staticHandler() http.Handler {
 				http.NotFound(w, r)
 				return
 			}
+		}
+
+		if path == "/join-agent.ps1" {
+			d.handleJoinAgentPowerShellScript(w, r)
+			return
 		}
 
 		distRoot := filepath.Clean(d.Config.FrontendDistDir)
@@ -199,16 +208,54 @@ func (d Dependencies) buildJoinAgentScript(r *http.Request) (string, error) {
 	return replacer.Replace(string(content)), nil
 }
 
-func (d Dependencies) joinAgentScriptPath() (string, error) {
-	candidates := []string{
-		filepath.Join(d.Config.FrontendDistDir, "..", "..", "..", "scripts", "join-agent.sh"),
-		filepath.Join("scripts", "join-agent.sh"),
-		"/opt/nginx-reverse-emby/scripts/join-agent.sh",
+func (d Dependencies) handleJoinAgentPowerShellScript(w http.ResponseWriter, r *http.Request) {
+	script, err := d.buildJoinAgentPowerShellScript(r)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorPayload("join script not available"))
+		return
 	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeBody(w, r, http.StatusOK, []byte(script), "text/plain; charset=utf-8")
+}
+
+func (d Dependencies) buildJoinAgentPowerShellScript(r *http.Request) (string, error) {
+	scriptPath, err := d.namedScriptPath("join-agent.ps1")
+	if err != nil {
+		return "", err
+	}
+
+	content, err := os.ReadFile(scriptPath)
+	if err != nil {
+		return "", err
+	}
+
+	baseURL := d.requestBaseURL(r)
+	assetBaseURL := baseURL + "/panel-api/public/agent-assets"
+	replacer := strings.NewReplacer(
+		"__DEFAULT_MASTER_URL__", escapeForSingleQuotedPowerShell(baseURL),
+		"__DEFAULT_ASSET_BASE_URL__", escapeForSingleQuotedPowerShell(assetBaseURL),
+	)
+	return replacer.Replace(string(content)), nil
+}
+
+func (d Dependencies) joinAgentScriptPath() (string, error) {
+	return d.namedScriptPath("join-agent.sh")
+}
+
+func (d Dependencies) namedScriptPath(filename string) (string, error) {
+	candidates := make([]string, 0, 4)
+	if strings.TrimSpace(d.Config.FrontendDistDir) != "" {
+		candidates = append(candidates, filepath.Join(d.Config.FrontendDistDir, "..", "..", "..", "scripts", filename))
+	}
+	candidates = append(candidates,
+		filepath.Join("scripts", filename),
+		filepath.Join("/opt/nginx-reverse-emby/scripts", filename),
+	)
 
 	if _, filePath, _, ok := runtime.Caller(0); ok {
 		repoRoot := filepath.Clean(filepath.Join(filepath.Dir(filePath), "..", "..", "..", "..", ".."))
-		candidates = append(candidates, filepath.Join(repoRoot, "scripts", "join-agent.sh"))
+		candidates = append(candidates, filepath.Join(repoRoot, "scripts", filename))
 	}
 
 	for _, candidate := range candidates {
@@ -287,6 +334,11 @@ func escapeForDoubleQuotedShell(value string) string {
 		"`", "\\`",
 	)
 	return replacer.Replace(value)
+}
+
+func escapeForSingleQuotedPowerShell(value string) string {
+	cleaned := strings.NewReplacer("\r", "", "\n", "").Replace(value)
+	return strings.ReplaceAll(cleaned, "'", "''")
 }
 
 func staticContentType(filePath string) string {

@@ -182,7 +182,7 @@
               <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <polyline points="20 6 9 17 4 12"/>
               </svg>
-              {{ copied ? '已复制' : (selectedPlatform === 'windows' ? '复制令牌' : '复制命令') }}
+              {{ copied ? '已复制' : '复制命令' }}
             </button>
           </div>
           <div
@@ -194,10 +194,7 @@
           >
             <code class="join-command-line">{{ displayJoinCommand }}</code>
           </div>
-          <p v-if="joinCAFingerprint && selectedPlatform === 'windows'" class="join-status__text">
-            登记 CA 指纹 <code>{{ joinCAFingerprint }}</code>
-          </p>
-          <p v-else-if="joinLocalBootstrap" class="join-status__text">
+          <p v-if="joinLocalBootstrap" class="join-status__text">
             通过受信管理通道获取令牌、CA 指纹和安装文件。将脚本、Agent 二进制与清单放到同一目录后运行。
           </p>
         </section>
@@ -556,6 +553,14 @@ const joinScriptUrl = computed(() => {
   return `${origin}/panel-api/public/join-agent.sh`
 })
 
+const joinPowerShellScriptUrl = computed(() => {
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  const base = typeof window !== 'undefined' && window.__NRE_PANEL_BASE__
+    ? String(window.__NRE_PANEL_BASE__).replace(/\/+$/, '')
+    : ''
+  return `${origin}${base}/join-agent.ps1`
+})
+
 const joinCAFingerprint = computed(() => {
   const pin = joinEnrollmentToken.value?.control_ca_sha256 || ''
   return useOneTimeToken.value && /^[a-f0-9]{64}$/i.test(pin) ? pin : ''
@@ -566,6 +571,10 @@ const joinLocalBootstrap = computed(() => joinCAFingerprint.value && !joinMaster
 
 function shellArgument(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'"
+}
+
+function powershellArgument(value) {
+  return "'" + String(value).replaceAll("'", "''") + "'"
 }
 
 const joinCommandModeFlag = computed(() => (useOneTimeToken.value ? '' : '--fixed-register-token'))
@@ -585,7 +594,22 @@ const joinCommandState = computed(() => {
 const displayJoinCommand = computed(() => {
   if (joinCommandState.value === 'loading') return '正在创建令牌...'
   if (!activeJoinToken.value) return '令牌尚未就绪。生成成功后，这里会显示可复制的完整命令。'
-  if (selectedPlatform.value === 'windows') return activeJoinToken.value
+  if (selectedPlatform.value === 'windows') {
+    const modeFlag = useOneTimeToken.value ? '' : ' -FixedRegisterToken'
+    const flags = `-RegisterToken ${powershellArgument(activeJoinToken.value)}${modeFlag} -InstallService`
+    if (!joinCAFingerprint.value) {
+      return `& ([scriptblock]::Create((irm ${powershellArgument(joinPowerShellScriptUrl.value)}))) ${flags}`
+    }
+    const master = joinMasterUrl.value.replace(/\/+$/, '')
+    const trustedFlags = `-MasterUrl ${powershellArgument(master)} -ControlCaSha256 ${powershellArgument(joinCAFingerprint.value)} ${flags}`
+    if (joinLocalBootstrap.value) {
+      return `.\\join-agent.ps1 ${trustedFlags}`
+    }
+    const hasPanelBase = typeof window !== 'undefined' && Boolean(window.__NRE_PANEL_BASE__)
+    const scriptUrl = hasPanelBase ? `${master}/panel-api/public/join-agent.ps1` : `${master}/join-agent.ps1`
+    const assetBaseUrl = `${master}/panel-api/public/agent-assets`
+    return `& ([scriptblock]::Create((irm ${powershellArgument(scriptUrl)}))) ${trustedFlags} -AssetBaseUrl ${powershellArgument(assetBaseUrl)}`
+  }
   const modeFlag = joinCommandModeFlag.value ? ` ${joinCommandModeFlag.value}` : ''
   const flags = `--register-token ${shellArgument(activeJoinToken.value)}${modeFlag} ${joinInstallFlag.value}`
   if (!joinCAFingerprint.value) return `curl -fsSL ${joinScriptUrl.value} | sh -s -- ${flags}`
@@ -709,9 +733,10 @@ const platforms = computed(() => [
     id: 'windows',
     label: 'Windows',
     steps: [
-      '准备单独构建或发布的 nre-agent.exe',
-      '获取控制面的 register token 或已生成的 agent_token',
-      '在 Windows 服务或计划任务中启动 agent 并确保可访问控制面',
+      '在目标主机以管理员身份打开 PowerShell 并执行命令',
+      '脚本会自动下载对应架构的 nre-agent.exe 并校验 SHA256',
+      '自动完成节点注册、写入配置并注册开机自启任务/服务',
+      '节点上线后会出现在列表中',
     ],
   },
 ])
@@ -749,7 +774,7 @@ async function copyCommand() {
       document.body.removeChild(textarea)
       if (!success) throw new Error('execCommand failed')
     }
-    messageStore.success(selectedPlatform.value === 'windows' ? '已复制令牌' : '已复制到剪贴板')
+    messageStore.success('已复制到剪贴板')
     copied.value = true
     clearCopyTimeout()
     copyTimeout = setTimeout(() => {

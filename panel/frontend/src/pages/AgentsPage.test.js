@@ -154,6 +154,72 @@ describe('AgentsPage join modal', () => {
     }
   })
 
+  it.each([
+    ['https://panel.example/edge', false],
+    ['http://panel.example:8080/edge', true]
+  ])('renders a one-line PowerShell join command on the Windows tab for %s', async (master, localInstall) => {
+    const fingerprint = 'c'.repeat(64)
+    createPkiEnrollmentToken.mockResolvedValue({
+      token: "win-one-time'token",
+      control_ca_sha256: fingerprint,
+      control_master_url: master,
+      expires_at: '2030-01-01T00:00:00Z'
+    })
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+
+    try {
+      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await flushPromises()
+      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
+      expect(windowsTab).toBeTruthy()
+      await windowsTab.trigger('click')
+      await nextTick()
+
+      const command = wrapper.get('.join-command-line').text()
+      expect(command).toContain(`-MasterUrl '${master}'`)
+      expect(command).toContain(`-ControlCaSha256 '${fingerprint}'`)
+      expect(command).toContain("-RegisterToken 'win-one-time''token'")
+      expect(command).toContain('-InstallService')
+      expect(wrapper.text()).toContain('复制命令')
+      expect(wrapper.text()).not.toContain('复制令牌')
+
+      if (localInstall) {
+        expect(command).toMatch(/^\.\\join-agent\.ps1 /)
+      } else {
+        expect(command).toContain(`& ([scriptblock]::Create((irm '${master}/join-agent.ps1')))`)
+        expect(command).toContain(`-AssetBaseUrl '${master}/panel-api/public/agent-assets'`)
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('renders a one-line PowerShell join command for fixed register token on the Windows tab', async () => {
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+
+    try {
+      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await flushPromises()
+      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
+      await windowsTab.trigger('click')
+      const checkbox = wrapper.get('.join-token-card__checkbox')
+      await checkbox.setValue(false)
+      await nextTick()
+
+      const command = wrapper.get('.join-command-line').text()
+      expect(command).toContain("/join-agent.ps1')))")
+      expect(command).toContain("-RegisterToken 'fixed-token'")
+      expect(command).toContain('-FixedRegisterToken')
+      expect(command).toContain('-InstallService')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('does not overlay a stale package snapshot after the monitor stream disconnects', async () => {
     const running = 'b'.repeat(64)
     agentsData.value = [{
