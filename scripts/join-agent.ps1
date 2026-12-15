@@ -4,9 +4,10 @@
 
 .DESCRIPTION
     Downloads nre-agent-windows-{amd64|arm64}.exe and its manifest, verifies SHA-256 and size,
-    registers the agent (supports both one-time PKI enrollment tokens and fixed register tokens),
-    persists configuration with restricted Windows ACLs, and installs a background Windows
-    Scheduled Task (or NSSM Windows Service when available).
+    registers the agent (supports pinned-CA PKI enrollment via enroll-control, direct one-time
+    PKI enrollment token registration with local ECDSA P-256 key/CSR/response staging, and
+    legacy fixed register tokens), persists configuration with restricted Windows ACLs, and
+    installs a background Windows Scheduled Task (or NSSM Windows Service when available).
 
 .EXAMPLE
     & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
@@ -77,7 +78,7 @@ Optional:
   -AgentName NAME              Agent display name (default: current hostname)
   -AgentToken TOKEN            Agent heartbeat token (default: auto-generated)
   -AgentUrl URL                Optional public URL for display / direct access
-  -DataDir DIR                 Install directory (default: %ProgramData%\nre-agent or %LOCALAPPDATA%\nre-agent)
+  -DataDir DIR                 Install directory (default: %ProgramData%\nre-agent for admins, %LOCALAPPDATA%\nre-agent otherwise)
   -Version VERSION             Agent version sent during registration (default: 1)
   -Tags TAGS                   Comma-separated tags, e.g. edge,windows
   -BinaryUrl URL               Download URL override for nre-agent.exe
@@ -99,6 +100,111 @@ Examples:
 if ($Help) {
     Show-Usage
     return
+}
+
+function Get-JsonPropertyValue {
+    param(
+        [object]$Object,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+    if ($null -eq $Object) {
+        return $null
+    }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -eq $prop) {
+        return $null
+    }
+    return $prop.Value
+}
+
+function ConvertTo-JsonStringLiteral {
+    param([AllowEmptyString()][string]$Value)
+    if ($null -eq $Value) {
+        $Value = ''
+    }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $ch = $Value[$i]
+        switch ([int][char]$ch) {
+            0x22 { [void]$sb.Append('\"') }
+            0x5C { [void]$sb.Append('\\') }
+            0x08 { [void]$sb.Append('\b') }
+            0x0C { [void]$sb.Append('\f') }
+            0x0A { [void]$sb.Append('\n') }
+            0x0D { [void]$sb.Append('\r') }
+            0x09 { [void]$sb.Append('\t') }
+            default {
+                if ([int][char]$ch -lt 0x20) {
+                    [void]$sb.AppendFormat('\u{0:x4}', [int][char]$ch)
+                } else {
+                    [void]$sb.Append($ch)
+                }
+            }
+        }
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Extract-JsonObjectRaw {
+    param(
+        [Parameter(Mandatory = $true)][string]$JsonText,
+        [Parameter(Mandatory = $true)][string]$Key
+    )
+    $wanted = ConvertTo-JsonStringLiteral $Key
+    $len = $JsonText.Length
+    $inString = $false
+    $escaped = $false
+    for ($i = 0; $i -lt $len; $i++) {
+        $ch = $JsonText[$i]
+        if ($inString) {
+            if ($escaped) {
+                $escaped = $false
+            } elseif ($ch -eq '\') {
+                $escaped = $true
+            } elseif ($ch -eq '"') {
+                $inString = $false
+            }
+            continue
+        }
+        if ($ch -eq '"') {
+            if ($i + $wanted.Length -le $len -and $JsonText.Substring($i, $wanted.Length) -ceq $wanted) {
+                $j = $i + $wanted.Length
+                while ($j -lt $len -and [char]::IsWhiteSpace($JsonText[$j])) { $j++ }
+                if ($j -lt $len -and $JsonText[$j] -eq ':') {
+                    $j++
+                    while ($j -lt $len -and [char]::IsWhiteSpace($JsonText[$j])) { $j++ }
+                    if ($j -lt $len -and $JsonText[$j] -eq '{') {
+                        $start = $j
+                        $depth = 0
+                        $quoted = $false
+                        $esc = $false
+                        for ($k = $start; $k -lt $len; $k++) {
+                            $c = $JsonText[$k]
+                            if ($quoted) {
+                                if ($esc) { $esc = $false }
+                                elseif ($c -eq '\') { $esc = $true }
+                                elseif ($c -eq '"') { $quoted = $false }
+                            } elseif ($c -eq '"') {
+                                $quoted = $true
+                            } elseif ($c -eq '{') {
+                                $depth++
+                            } elseif ($c -eq '}') {
+                                $depth--
+                                if ($depth -eq 0) {
+                                    return $JsonText.Substring($start, $k - $start + 1)
+                                }
+                            }
+                        }
+                        return $null
+                    }
+                }
+            }
+            $inString = $true
+        }
+    }
+    return $null
 }
 
 function Test-IsAdministrator {
@@ -187,27 +293,52 @@ function New-RandomHexToken {
     return ([System.BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())
 }
 
+function Get-Sha256HexBytes {
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($Bytes)
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant())
+}
+
 function Set-RestrictedAcl {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][ValidateSet('directory', 'file')][string]$Kind
     )
-    try {
-        $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $inheritance = if ($Kind -eq 'directory') { 'OICI' } else { '' }
-        $sddl = "D:P(A;$inheritance;GA;;;$sid)(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
-        $sections = [System.Security.AccessControl.AccessControlSections]::Access
-        if ($Kind -eq 'directory') {
-            $acl = [System.IO.Directory]::GetAccessControl($Path, $sections)
-            $acl.SetSecurityDescriptorSddlForm($sddl, $sections)
-            [System.IO.Directory]::SetAccessControl($Path, $acl)
-        } else {
-            $acl = [System.IO.File]::GetAccessControl($Path, $sections)
-            $acl.SetSecurityDescriptorSddlForm($sddl, $sections)
-            [System.IO.File]::SetAccessControl($Path, $acl)
-        }
-    } catch {
-        Write-Warning "Failed to tighten ACL on ${Path}: $($_.Exception.Message)"
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $inheritance = if ($Kind -eq 'directory') { 'OICI' } else { '' }
+    $sddl = "D:P(A;$inheritance;GA;;;$sid)(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
+    $sections = [System.Security.AccessControl.AccessControlSections]::Access
+    $acl = Get-Acl -LiteralPath $Path
+    if ($null -eq $acl) {
+        throw "Failed to read ACL for private path: $Path"
+    }
+    $acl.SetSecurityDescriptorSddlForm($sddl, $sections)
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Assert-SafeNonSymlinkPath {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][ValidateSet('directory', 'file')][string]$ExpectedKind,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+    $item = Get-Item -LiteralPath $Path -Force
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "$Label must not be a symbolic link or junction: $Path"
+    }
+    if ($ExpectedKind -eq 'directory' -and -not $item.PSIsContainer) {
+        throw "$Label must be a directory: $Path"
+    }
+    if ($ExpectedKind -eq 'file' -and $item.PSIsContainer) {
+        throw "$Label must be a file: $Path"
     }
 }
 
@@ -217,18 +348,262 @@ function Ensure-RealDirectory {
         [switch]$Private
     )
     if (Test-Path -LiteralPath $Path) {
-        $item = Get-Item -LiteralPath $Path -Force
-        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw "Refusing to use symbolic link or junction directory: $Path"
-        }
-        if (-not $item.PSIsContainer) {
-            throw "Expected directory path but found file: $Path"
-        }
+        Assert-SafeNonSymlinkPath -Path $Path -ExpectedKind 'directory' -Label 'Directory'
     } else {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
     }
+    Assert-SafeNonSymlinkPath -Path $Path -ExpectedKind 'directory' -Label 'Directory'
     if ($Private) {
         Set-RestrictedAcl -Path $Path -Kind 'directory'
+    }
+}
+
+function Ensure-TunnelPkiDirectoryChain {
+    param([Parameter(Mandatory = $true)][string]$RootDataDir)
+    Ensure-RealDirectory -Path $RootDataDir
+    Ensure-RealDirectory -Path (Join-Path $RootDataDir 'pki') -Private
+    Ensure-RealDirectory -Path (Join-Path $RootDataDir 'pki\identities') -Private
+    Ensure-RealDirectory -Path (Join-Path $RootDataDir 'pki\identities\agent') -Private
+}
+
+# --- Pure .NET ASN.1 DER / ECDSA P-256 key + PKCS#10 CSR helpers (PS 5.1 & 7+) ---
+
+function Join-ByteArrays {
+    param([Parameter(Mandatory = $true)][object[]]$Parts)
+    $ms = New-Object System.IO.MemoryStream
+    try {
+        foreach ($part in $Parts) {
+            if ($null -eq $part) { continue }
+            $bytes = [byte[]]$part
+            if ($bytes.Length -gt 0) {
+                $ms.Write($bytes, 0, $bytes.Length)
+            }
+        }
+        return , ([byte[]]$ms.ToArray())
+    } finally {
+        $ms.Dispose()
+    }
+}
+
+function Encode-DerLength {
+    param([Parameter(Mandatory = $true)][int]$Length)
+    if ($Length -lt 0) {
+        throw "Invalid DER length: $Length"
+    }
+    if ($Length -lt 128) {
+        return , ([byte[]]@([byte]$Length))
+    }
+    $lenBytes = New-Object System.Collections.Generic.List[byte]
+    $n = $Length
+    while ($n -gt 0) {
+        $lenBytes.Insert(0, [byte]($n -band 0xFF))
+        $n = [int][math]::Floor($n / 256)
+    }
+    $prefix = [byte](0x80 -bor $lenBytes.Count)
+    $lenBytes.Insert(0, $prefix)
+    return , ([byte[]]$lenBytes.ToArray())
+}
+
+function Encode-DerTlv {
+    param(
+        [Parameter(Mandatory = $true)][byte]$Tag,
+        [AllowEmptyCollection()][byte[]]$Content
+    )
+    if ($null -eq $Content) {
+        $Content = [byte[]]@()
+    }
+    $lenBytes = Encode-DerLength -Length $Content.Length
+    return , (Join-ByteArrays -Parts ([object[]]@([byte[]]@($Tag), $lenBytes, $Content)))
+}
+
+function Encode-DerSequence {
+    param([AllowEmptyCollection()][byte[]]$Content)
+    return , (Encode-DerTlv -Tag 0x30 -Content $Content)
+}
+
+function Encode-DerSet {
+    param([AllowEmptyCollection()][byte[]]$Content)
+    return , (Encode-DerTlv -Tag 0x31 -Content $Content)
+}
+
+function Encode-DerOctetString {
+    param([AllowEmptyCollection()][byte[]]$Content)
+    return , (Encode-DerTlv -Tag 0x04 -Content $Content)
+}
+
+function Encode-DerBitString {
+    param([Parameter(Mandatory = $true)][byte[]]$Content)
+    $body = Join-ByteArrays -Parts ([object[]]@([byte[]]@(0x00), $Content))
+    return , (Encode-DerTlv -Tag 0x03 -Content $body)
+}
+
+function Encode-DerIntegerUnsigned {
+    param([Parameter(Mandatory = $true)][byte[]]$BigEndianBytes)
+    $start = 0
+    while ($start -lt ($BigEndianBytes.Length - 1) -and $BigEndianBytes[$start] -eq 0x00) {
+        $start++
+    }
+    $sliceLen = $BigEndianBytes.Length - $start
+    $trimmed = New-Object byte[] $sliceLen
+    [Array]::Copy($BigEndianBytes, $start, $trimmed, 0, $sliceLen)
+    if (($trimmed[0] -band 0x80) -ne 0) {
+        $trimmed = Join-ByteArrays -Parts ([object[]]@([byte[]]@(0x00), $trimmed))
+    }
+    return , (Encode-DerTlv -Tag 0x02 -Content $trimmed)
+}
+
+function Encode-DerUtf8String {
+    param([Parameter(Mandatory = $true)][string]$Text)
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    return , (Encode-DerTlv -Tag 0x0C -Content $bytes)
+}
+
+function Pad-FixedBigEndian {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Bytes,
+        [int]$Size = 32
+    )
+    if ($Bytes.Length -eq $Size) {
+        return , $Bytes
+    }
+    if ($Bytes.Length -gt $Size) {
+        throw "EC coordinate exceeds expected $Size bytes (got $($Bytes.Length))"
+    }
+    $padded = New-Object byte[] $Size
+    [Array]::Copy($Bytes, 0, $padded, $Size - $Bytes.Length, $Bytes.Length)
+    return , $padded
+}
+
+function Convert-DerToCanonicalPem {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][byte[]]$DerBytes
+    )
+    $b64 = [System.Convert]::ToBase64String($DerBytes)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("-----BEGIN $Label-----")
+    for ($i = 0; $i -lt $b64.Length; $i += 64) {
+        $chunkLen = [math]::Min(64, $b64.Length - $i)
+        $lines.Add($b64.Substring($i, $chunkLen))
+    }
+    $lines.Add("-----END $Label-----")
+    return (($lines -join "`n") + "`n")
+}
+
+function New-EcdsaP256KeyAndCsr {
+    param(
+        [string]$DomainId = '',
+        [string]$AgentId = ''
+    )
+    $oidEcPublicKey     = [byte[]]@(0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01)
+    $oidPrime256v1      = [byte[]]@(0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07)
+    $oidEcdsaWithSha256 = [byte[]]@(0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02)
+    $oidCommonName      = [byte[]]@(0x06, 0x03, 0x55, 0x04, 0x03)
+    $oidExtReq          = [byte[]]@(0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x0E)
+    $oidSan             = [byte[]]@(0x06, 0x03, 0x55, 0x1D, 0x11)
+
+    $ecdsa = $null
+    $params = $null
+    try {
+        try {
+            $ecdsa = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve]::NamedCurves.nistP256)
+            $params = $ecdsa.ExportParameters($true)
+        } catch {
+            if ($null -ne $ecdsa) {
+                $ecdsa.Dispose()
+                $ecdsa = $null
+            }
+            $cngParams = New-Object System.Security.Cryptography.CngKeyCreationParameters
+            $cngParams.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
+            $cngKey = [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $cngParams)
+            $ecdsa = New-Object System.Security.Cryptography.ECDsaCng($cngKey)
+            $params = $ecdsa.ExportParameters($true)
+        }
+
+        $d  = Pad-FixedBigEndian -Bytes ([byte[]]$params.D) -Size 32
+        $qx = Pad-FixedBigEndian -Bytes ([byte[]]$params.Q.X) -Size 32
+        $qy = Pad-FixedBigEndian -Bytes ([byte[]]$params.Q.Y) -Size 32
+
+        $algId = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@($oidEcPublicKey, $oidPrime256v1)))
+        $pubPoint = Join-ByteArrays -Parts ([object[]]@([byte[]]@(0x04), $qx, $qy))
+        $pubBitString = Encode-DerBitString -Content $pubPoint
+        $spkiDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@($algId, $pubBitString)))
+
+        $ecPrivKeyDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+            [byte[]]@(0x02, 0x01, 0x01),
+            (Encode-DerOctetString -Content $d),
+            (Encode-DerTlv -Tag 0xA1 -Content $pubBitString)
+        )))
+        $pkcs8Der = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+            [byte[]]@(0x02, 0x01, 0x00),
+            $algId,
+            (Encode-DerOctetString -Content $ecPrivKeyDer)
+        )))
+
+        $versionDer = [byte[]]@(0x02, 0x01, 0x00)
+        if (-not [string]::IsNullOrWhiteSpace($DomainId) -and -not [string]::IsNullOrWhiteSpace($AgentId)) {
+            $identityUri = "spiffe://$DomainId/agent/$AgentId"
+            $cnRdn = Encode-DerSet -Content (Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+                $oidCommonName,
+                (Encode-DerUtf8String -Text $identityUri)
+            ))))
+            $subjectDer = Encode-DerSequence -Content $cnRdn
+
+            $sanUriDer = Encode-DerTlv -Tag 0x86 -Content ([System.Text.Encoding]::ASCII.GetBytes($identityUri))
+            $sanValueDer = Encode-DerSequence -Content $sanUriDer
+            $sanExtDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+                $oidSan,
+                (Encode-DerOctetString -Content $sanValueDer)
+            )))
+            $extReqAttrDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+                $oidExtReq,
+                (Encode-DerSet -Content (Encode-DerSequence -Content $sanExtDer))
+            )))
+            $attributesDer = Encode-DerTlv -Tag 0xA0 -Content $extReqAttrDer
+        } else {
+            $subjectDer = [byte[]]@(0x30, 0x00)
+            $attributesDer = [byte[]]@(0xA0, 0x00)
+        }
+
+        $criDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+            $versionDer,
+            $subjectDer,
+            $spkiDer,
+            $attributesDer
+        )))
+
+        $rawSig = [byte[]]$ecdsa.SignData($criDer, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+        if ($rawSig.Length -eq 64) {
+            $rBytes = New-Object byte[] 32
+            $sBytes = New-Object byte[] 32
+            [Array]::Copy($rawSig, 0, $rBytes, 0, 32)
+            [Array]::Copy($rawSig, 32, $sBytes, 0, 32)
+            $sigDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+                (Encode-DerIntegerUnsigned -BigEndianBytes $rBytes),
+                (Encode-DerIntegerUnsigned -BigEndianBytes $sBytes)
+            )))
+        } elseif ($rawSig.Length -gt 8 -and $rawSig[0] -eq 0x30) {
+            $sigDer = $rawSig
+        } else {
+            throw "Unexpected ECDSA P-256 signature length: $($rawSig.Length)"
+        }
+
+        $sigAlgDer = Encode-DerSequence -Content $oidEcdsaWithSha256
+        $csrDer = Encode-DerSequence -Content (Join-ByteArrays -Parts ([object[]]@(
+            $criDer,
+            $sigAlgDer,
+            (Encode-DerBitString -Content $sigDer)
+        )))
+
+        return [pscustomobject]@{
+            PrivateKeyPem       = (Convert-DerToCanonicalPem -Label 'PRIVATE KEY' -DerBytes $pkcs8Der)
+            CsrPem              = (Convert-DerToCanonicalPem -Label 'CERTIFICATE REQUEST' -DerBytes $csrDer)
+            PublicKeySha256     = (Get-Sha256HexBytes -Bytes $spkiDer)
+        }
+    } finally {
+        if ($null -ne $ecdsa) {
+            $ecdsa.Dispose()
+        }
     }
 }
 
@@ -328,6 +703,18 @@ function Get-CompanionManifestUrl {
     return "$base.manifest.json$query$fragment"
 }
 
+function Test-HasAdoptedControl {
+    param([string]$Dir)
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $Dir '.agent-control-migration.json'))
+}
+
+function Test-HasStrictControlMarker {
+    param([string]$Dir)
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $Dir '.strict-control-transport'))
+}
+
 function Test-UsesAuthenticatedControl {
     param(
         [string]$CtrlUrl,
@@ -341,13 +728,7 @@ function Test-UsesAuthenticatedControl {
     if ($CtrlMode -eq 'strict') {
         return $true
     }
-    if (-not [string]::IsNullOrWhiteSpace($Dir)) {
-        if ((Test-Path -LiteralPath (Join-Path $Dir '.agent-control-migration.json')) -or
-            (Test-Path -LiteralPath (Join-Path $Dir '.strict-control-transport'))) {
-            return $true
-        }
-    }
-    return $false
+    return ((Test-HasAdoptedControl -Dir $Dir) -or (Test-HasStrictControlMarker -Dir $Dir))
 }
 
 function Invoke-AssetDownload {
@@ -379,20 +760,26 @@ function Verify-BinaryManifest {
         throw "Package manifest missing: $ManifestPath"
     }
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
-    if ([int]$manifest.schema_version -ne 1) {
-        throw "Unsupported package manifest schema: $($manifest.schema_version)"
+    $schemaVersion = Get-JsonPropertyValue -Object $manifest -Name 'schema_version'
+    $manifestFilename = [string](Get-JsonPropertyValue -Object $manifest -Name 'filename')
+    $manifestPlatform = [string](Get-JsonPropertyValue -Object $manifest -Name 'platform')
+    $manifestSize = Get-JsonPropertyValue -Object $manifest -Name 'size'
+    $manifestSha = [string](Get-JsonPropertyValue -Object $manifest -Name 'sha256')
+
+    if ([int]$schemaVersion -ne 1) {
+        throw "Unsupported package manifest schema: $schemaVersion"
     }
-    if ([string]$manifest.filename -ne $ExpectedFilename) {
-        throw "Package manifest filename mismatch: got '$($manifest.filename)', expected '$ExpectedFilename'"
+    if ($manifestFilename -ne $ExpectedFilename) {
+        throw "Package manifest filename mismatch: got '$manifestFilename', expected '$ExpectedFilename'"
     }
-    if ([string]$manifest.platform -ne $ExpectedPlatform) {
-        throw "Package manifest platform mismatch: got '$($manifest.platform)', expected '$ExpectedPlatform'"
+    if ($manifestPlatform -ne $ExpectedPlatform) {
+        throw "Package manifest platform mismatch: got '$manifestPlatform', expected '$ExpectedPlatform'"
     }
-    $expectedSize = [int64]$manifest.size
+    $expectedSize = [int64]$manifestSize
     if ($expectedSize -le 0) {
         throw "Package manifest size must be positive"
     }
-    $expectedSha = ([string]$manifest.sha256).Trim().ToLowerInvariant()
+    $expectedSha = $manifestSha.Trim().ToLowerInvariant()
     if ($expectedSha -notmatch '^[0-9a-f]{64}$') {
         throw "Package manifest SHA-256 is invalid"
     }
@@ -524,6 +911,364 @@ function Invoke-NativeAgentProcess {
     }
 }
 
+function Read-HttpResponseUtf8Text {
+    param([Parameter(Mandatory = $true)][object]$Response)
+    $rawStream = Get-JsonPropertyValue -Object $Response -Name 'RawContentStream'
+    if ($null -ne $rawStream) {
+        if ($rawStream.CanSeek) {
+            $rawStream.Position = 0
+        }
+        $ms = New-Object System.IO.MemoryStream
+        try {
+            $rawStream.CopyTo($ms)
+            return [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+        } finally {
+            $ms.Dispose()
+        }
+    }
+    return [string](Get-JsonPropertyValue -Object $Response -Name 'Content')
+}
+
+function Load-SecurityAckIfPresent {
+    param([Parameter(Mandatory = $true)][string]$RootDataDir)
+    $ackFile = Join-Path $RootDataDir 'pki\security\ack.json'
+    if (-not (Test-Path -LiteralPath $ackFile -PathType Leaf)) {
+        return ''
+    }
+    Assert-SafeNonSymlinkPath -Path $ackFile -ExpectedKind 'file' -Label 'Stored PKI acknowledgement'
+    $raw = ([System.IO.File]::ReadAllText($ackFile, [System.Text.Encoding]::UTF8) -replace '[\r\n]', '').Trim()
+    if ($raw -match '(?i)token|secret|private[_-]?key|password') {
+        Write-Warning 'Ignoring unsafe local PKI security acknowledgement'
+        return ''
+    }
+    if ($raw.StartsWith('{') -and $raw.EndsWith('}')) {
+        return $raw
+    }
+    return ''
+}
+
+function Load-StagedRegistrationIfPresent {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDataDir,
+        [Parameter(Mandatory = $true)][bool]$ControlTokenPersisted
+    )
+    $stagedFile = Join-Path $RootDataDir 'pki\identities\agent\pending\response.json'
+    if (-not (Test-Path -LiteralPath $stagedFile -PathType Leaf)) {
+        return $null
+    }
+    Assert-SafeNonSymlinkPath -Path $stagedFile -ExpectedKind 'file' -Label 'Stored tunnel registration response'
+    Set-RestrictedAcl -Path $stagedFile -Kind 'file'
+    $raw = [System.IO.File]::ReadAllText($stagedFile, [System.Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return $null
+    }
+    $parsed = $raw | ConvertFrom-Json
+    $stagedAgentId = [string](Get-JsonPropertyValue -Object $parsed -Name 'agent_id')
+    $cred = Get-JsonPropertyValue -Object $parsed -Name 'tunnel_credential'
+    $sec = Get-JsonPropertyValue -Object $parsed -Name 'security_snapshot'
+    $stagedCertId = [string](Get-JsonPropertyValue -Object $cred -Name 'certificate_id')
+    $stagedDomainId = [string](Get-JsonPropertyValue -Object $sec -Name 'pki_domain_id')
+    if ([string]::IsNullOrWhiteSpace($stagedAgentId) -or [string]::IsNullOrWhiteSpace($stagedCertId) -or [string]::IsNullOrWhiteSpace($stagedDomainId)) {
+        throw 'Stored tunnel registration response is incomplete'
+    }
+    if (-not $ControlTokenPersisted) {
+        return $null
+    }
+    return [pscustomobject]@{
+        AgentId  = $stagedAgentId
+        DomainId = $stagedDomainId
+    }
+}
+
+function Load-ActiveRegistrationIfPresent {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDataDir,
+        [string]$CurrentAgentId,
+        [string]$CurrentDomainId,
+        [string]$CurrentAgentToken,
+        [bool]$ControlTokenPersisted,
+        [bool]$ForceReenroll
+    )
+    $identityRoot = Join-Path $RootDataDir 'pki\identities\agent'
+    $activeFile = Join-Path $identityRoot 'active.json'
+    if (-not (Test-Path -LiteralPath $activeFile)) {
+        return [pscustomobject]@{ Present = $false; ReenrollRequired = $false; AgentId = $CurrentAgentId; DomainId = $CurrentDomainId }
+    }
+    Assert-SafeNonSymlinkPath -Path $activeFile -ExpectedKind 'file' -Label 'Stored active tunnel credential pointer'
+    $active = ([System.IO.File]::ReadAllText($activeFile, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+    $generation = [string](Get-JsonPropertyValue -Object $active -Name 'generation')
+    if ([string]::IsNullOrWhiteSpace($generation) -or $generation -eq '.' -or $generation -eq '..' -or $generation -notmatch '^[A-Za-z0-9._-]+$') {
+        throw 'Stored active tunnel credential generation is invalid'
+    }
+    $manifestPath = Join-Path $identityRoot "generations\$generation\manifest.json"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        throw 'Stored active tunnel credential manifest is unavailable'
+    }
+    Assert-SafeNonSymlinkPath -Path $manifestPath -ExpectedKind 'file' -Label 'Stored active tunnel credential manifest'
+    $manifest = ([System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+    $expectation = Get-JsonPropertyValue -Object $manifest -Name 'expectation'
+    $credential = Get-JsonPropertyValue -Object $manifest -Name 'credential'
+    $activeAgentId = [string](Get-JsonPropertyValue -Object $expectation -Name 'agent_id')
+    $activeDomainId = [string](Get-JsonPropertyValue -Object $manifest -Name 'pki_domain_id')
+    $activeCertId = [string](Get-JsonPropertyValue -Object $credential -Name 'certificate_id')
+    if ([string]::IsNullOrWhiteSpace($activeAgentId) -or [string]::IsNullOrWhiteSpace($activeDomainId) -or [string]::IsNullOrWhiteSpace($activeCertId)) {
+        throw 'Stored active tunnel credential metadata is incomplete'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CurrentAgentId) -and $CurrentAgentId -ne $activeAgentId) {
+        throw 'Stored active tunnel credential belongs to a different agent'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($CurrentDomainId) -and $CurrentDomainId -ne $activeDomainId) {
+        throw 'Stored active tunnel credential belongs to a different PKI domain'
+    }
+    if (-not $ControlTokenPersisted -or [string]::IsNullOrWhiteSpace($CurrentAgentToken)) {
+        throw 'Stored active tunnel credential requires its durable control token'
+    }
+
+    $renewalFile = Join-Path $identityRoot 'renewal.json'
+    if (Test-Path -LiteralPath $renewalFile) {
+        Assert-SafeNonSymlinkPath -Path $renewalFile -ExpectedKind 'file' -Label 'Stored tunnel credential renewal state'
+        Set-RestrictedAcl -Path $renewalFile -Kind 'file'
+        $renewal = ([System.IO.File]::ReadAllText($renewalFile, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+        $reenroll = Get-JsonPropertyValue -Object $renewal -Name 'reenrollment_required'
+        if ($reenroll -eq $true) {
+            Write-Host '[JOIN] Active tunnel credential requires one-time-token re-enrollment'
+            return [pscustomobject]@{ Present = $false; ReenrollRequired = $true; AgentId = $activeAgentId; DomainId = $activeDomainId }
+        }
+    }
+    if ($ForceReenroll) {
+        Write-Host '[JOIN] Explicit one-time-token tunnel re-enrollment requested'
+        return [pscustomobject]@{ Present = $false; ReenrollRequired = $true; AgentId = $activeAgentId; DomainId = $activeDomainId }
+    }
+    return [pscustomobject]@{ Present = $true; ReenrollRequired = $false; AgentId = $activeAgentId; DomainId = $activeDomainId }
+}
+
+function Prepare-LocalTunnelEnrollment {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDataDir,
+        [string]$CurrentAgentId,
+        [string]$CurrentDomainId,
+        [string]$CurrentAgentToken,
+        [bool]$ControlTokenPersisted,
+        [bool]$ForceReenroll
+    )
+    Ensure-TunnelPkiDirectoryChain -RootDataDir $RootDataDir
+    $identityRoot = Join-Path $RootDataDir 'pki\identities\agent'
+    $pendingRoot = Join-Path $identityRoot 'pending'
+    Assert-SafeNonSymlinkPath -Path $pendingRoot -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
+
+    $activeState = Load-ActiveRegistrationIfPresent `
+        -RootDataDir $RootDataDir `
+        -CurrentAgentId $CurrentAgentId `
+        -CurrentDomainId $CurrentDomainId `
+        -CurrentAgentToken $CurrentAgentToken `
+        -ControlTokenPersisted:$ControlTokenPersisted `
+        -ForceReenroll:$ForceReenroll
+
+    $resolvedAgentId = $activeState.AgentId
+    $resolvedDomainId = $activeState.DomainId
+
+    if ($activeState.Present) {
+        return [pscustomobject]@{
+            ActivePresent    = $true
+            StagedPresent    = $false
+            RequestId        = ''
+            CsrPem           = ''
+            AgentId          = $resolvedAgentId
+            DomainId         = $resolvedDomainId
+            SecurityAckRaw   = (Load-SecurityAckIfPresent -RootDataDir $RootDataDir)
+        }
+    }
+
+    $pendingKey = Join-Path $pendingRoot 'private-key.pem'
+    $pendingCsr = Join-Path $pendingRoot 'request.csr.pem'
+    $pendingJournal = Join-Path $pendingRoot 'request.json'
+
+    if ((Test-Path -LiteralPath $pendingKey -PathType Leaf) -and
+        (Test-Path -LiteralPath $pendingCsr -PathType Leaf) -and
+        (Test-Path -LiteralPath $pendingJournal -PathType Leaf) -and
+        ((Get-Item -LiteralPath $pendingKey).Length -gt 0) -and
+        ((Get-Item -LiteralPath $pendingCsr).Length -gt 0) -and
+        ((Get-Item -LiteralPath $pendingJournal).Length -gt 0)) {
+
+        foreach ($privDir in @((Join-Path $RootDataDir 'pki'), (Join-Path $RootDataDir 'pki\identities'), $identityRoot, $pendingRoot)) {
+            Assert-SafeNonSymlinkPath -Path $privDir -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
+            Set-RestrictedAcl -Path $privDir -Kind 'directory'
+        }
+        foreach ($privFile in @($pendingKey, $pendingCsr, $pendingJournal)) {
+            Assert-SafeNonSymlinkPath -Path $privFile -ExpectedKind 'file' -Label 'Stored tunnel enrollment file'
+            Set-RestrictedAcl -Path $privFile -Kind 'file'
+        }
+
+        $journal = ([System.IO.File]::ReadAllText($pendingJournal, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
+        $reqObj = Get-JsonPropertyValue -Object $journal -Name 'request'
+        $reqId = [string](Get-JsonPropertyValue -Object $reqObj -Name 'request_id')
+        $journalCsr = [string](Get-JsonPropertyValue -Object $reqObj -Name 'csr_pem')
+        $journalAgentId = [string](Get-JsonPropertyValue -Object $journal -Name 'agent_id')
+        $journalDomainId = [string](Get-JsonPropertyValue -Object $journal -Name 'pki_domain_id')
+        $csrText = [System.IO.File]::ReadAllText($pendingCsr, [System.Text.Encoding]::UTF8)
+
+        if ([string]::IsNullOrWhiteSpace($reqId) -or $reqId -notmatch '^[0-9a-f]{32}$' -or
+            [string]::IsNullOrWhiteSpace($csrText) -or
+            $csrText.TrimEnd("`r", "`n") -cne $journalCsr.TrimEnd("`r", "`n")) {
+            throw 'Stored tunnel enrollment request is incomplete or invalid'
+        }
+
+        $staged = Load-StagedRegistrationIfPresent -RootDataDir $RootDataDir -ControlTokenPersisted:$ControlTokenPersisted
+        if ($null -ne $staged) {
+            return [pscustomobject]@{
+                ActivePresent  = $false
+                StagedPresent  = $true
+                RequestId      = $reqId
+                CsrPem         = $csrText
+                AgentId        = $staged.AgentId
+                DomainId       = $staged.DomainId
+                SecurityAckRaw = (Load-SecurityAckIfPresent -RootDataDir $RootDataDir)
+            }
+        }
+
+        return [pscustomobject]@{
+            ActivePresent  = $false
+            StagedPresent  = $false
+            RequestId      = $reqId
+            CsrPem         = $csrText
+            AgentId        = $journalAgentId
+            DomainId       = $journalDomainId
+            SecurityAckRaw = (Load-SecurityAckIfPresent -RootDataDir $RootDataDir)
+        }
+    }
+
+    if (Test-Path -LiteralPath $pendingRoot) {
+        throw 'Stored tunnel enrollment is incomplete; refusing to replace its private key'
+    }
+
+    if ((-not [string]::IsNullOrWhiteSpace($resolvedAgentId) -and [string]::IsNullOrWhiteSpace($resolvedDomainId)) -or
+        ([string]::IsNullOrWhiteSpace($resolvedAgentId) -and -not [string]::IsNullOrWhiteSpace($resolvedDomainId))) {
+        Write-Warning '[JOIN] Ignoring incomplete stable PKI identity; starting fresh enrollment'
+        $resolvedAgentId = ''
+        $resolvedDomainId = ''
+    }
+
+    $pendingSuffix = New-RandomHexToken -ByteCount 8
+    $pendingTmp = Join-Path $identityRoot ".pending-$pendingSuffix"
+    if (Test-Path -LiteralPath $pendingTmp) {
+        throw "Tunnel enrollment staging path already exists: $pendingTmp"
+    }
+
+    $published = $false
+    try {
+        Ensure-RealDirectory -Path $pendingTmp -Private
+
+        $keyMaterial = New-EcdsaP256KeyAndCsr -DomainId $resolvedDomainId -AgentId $resolvedAgentId
+        $requestId = New-RandomHexToken -ByteCount 16
+        $createdAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+
+        $requestJson = '{"request_id":' + (ConvertTo-JsonStringLiteral $requestId) +
+            ',"kind":"agent","purpose":"client_auth","csr_pem":' + (ConvertTo-JsonStringLiteral $keyMaterial.CsrPem) + '}'
+        $fingerprintPayload = '{"storage_identity":"agent","pki_domain_id":' + (ConvertTo-JsonStringLiteral $resolvedDomainId) +
+            ',"agent_id":' + (ConvertTo-JsonStringLiteral $resolvedAgentId) +
+            ',"request":' + $requestJson + '}'
+        $requestFingerprint = Get-Sha256HexBytes -Bytes ([System.Text.Encoding]::UTF8.GetBytes($fingerprintPayload))
+
+        $journalJson = '{"version":1,"storage_identity":"agent","request":' + $requestJson +
+            ',"pki_domain_id":' + (ConvertTo-JsonStringLiteral $resolvedDomainId) +
+            ',"agent_id":' + (ConvertTo-JsonStringLiteral $resolvedAgentId) +
+            ',"request_fingerprint_sha256":' + (ConvertTo-JsonStringLiteral $requestFingerprint) +
+            ',"public_key_fingerprint_sha256":' + (ConvertTo-JsonStringLiteral $keyMaterial.PublicKeySha256) +
+            ',"created_at":' + (ConvertTo-JsonStringLiteral $createdAt) + '}'
+
+        Write-Utf8NoBomFile -Path (Join-Path $pendingTmp 'private-key.pem') -Content $keyMaterial.PrivateKeyPem -Private
+        Write-Utf8NoBomFile -Path (Join-Path $pendingTmp 'request.csr.pem') -Content $keyMaterial.CsrPem -Private
+        Write-Utf8NoBomFile -Path (Join-Path $pendingTmp 'request.json') -Content $journalJson -Private
+
+        Ensure-TunnelPkiDirectoryChain -RootDataDir $RootDataDir
+        Assert-SafeNonSymlinkPath -Path $pendingRoot -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
+        if (Test-Path -LiteralPath $pendingRoot) {
+            throw 'Stored tunnel enrollment appeared while preparing a new private key'
+        }
+        Move-Item -LiteralPath $pendingTmp -Destination $pendingRoot
+        $published = $true
+
+        Set-RestrictedAcl -Path $pendingRoot -Kind 'directory'
+        Set-RestrictedAcl -Path (Join-Path $pendingRoot 'private-key.pem') -Kind 'file'
+        Set-RestrictedAcl -Path (Join-Path $pendingRoot 'request.csr.pem') -Kind 'file'
+        Set-RestrictedAcl -Path (Join-Path $pendingRoot 'request.json') -Kind 'file'
+
+        return [pscustomobject]@{
+            ActivePresent  = $false
+            StagedPresent  = $false
+            RequestId      = $requestId
+            CsrPem         = $keyMaterial.CsrPem
+            AgentId        = $resolvedAgentId
+            DomainId       = $resolvedDomainId
+            SecurityAckRaw = (Load-SecurityAckIfPresent -RootDataDir $RootDataDir)
+        }
+    } finally {
+        if (-not $published -and (Test-Path -LiteralPath $pendingTmp)) {
+            Remove-Item -LiteralPath $pendingTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Stage-PkiRegistrationResponse {
+    param(
+        [Parameter(Mandatory = $true)][string]$RawResponseJson,
+        [Parameter(Mandatory = $true)][string]$RootDataDir,
+        [Parameter(Mandatory = $true)][string]$EnvPath,
+        [Parameter(Mandatory = $true)][hashtable]$EnvMap,
+        [switch]$RequirePendingDir
+    )
+    $pkiRaw = Extract-JsonObjectRaw -JsonText $RawResponseJson -Key 'pki'
+    if ([string]::IsNullOrWhiteSpace($pkiRaw)) {
+        throw 'Registration response is missing PKI material'
+    }
+    $credRaw = Extract-JsonObjectRaw -JsonText $pkiRaw -Key 'tunnel_credential'
+    if ([string]::IsNullOrWhiteSpace($credRaw)) {
+        throw 'Registration response is missing tunnel credential'
+    }
+    $secRaw = Extract-JsonObjectRaw -JsonText $pkiRaw -Key 'security_snapshot'
+    if ([string]::IsNullOrWhiteSpace($secRaw)) {
+        throw 'Registration response is missing signed security snapshot'
+    }
+
+    $pkiObj = $pkiRaw | ConvertFrom-Json
+    $credObj = $credRaw | ConvertFrom-Json
+    $secObj = $secRaw | ConvertFrom-Json
+
+    $regAgentId = [string](Get-JsonPropertyValue -Object $pkiObj -Name 'agent_id')
+    $regAgentToken = [string](Get-JsonPropertyValue -Object $pkiObj -Name 'agent_token')
+    $regDomainId = [string](Get-JsonPropertyValue -Object $secObj -Name 'pki_domain_id')
+    $certId = [string](Get-JsonPropertyValue -Object $credObj -Name 'certificate_id')
+
+    if ([string]::IsNullOrWhiteSpace($regAgentId) -or [string]::IsNullOrWhiteSpace($regAgentToken) -or
+        [string]::IsNullOrWhiteSpace($regDomainId) -or [string]::IsNullOrWhiteSpace($certId)) {
+        throw 'Registration response contains incomplete PKI identity metadata'
+    }
+
+    $EnvMap['NRE_AGENT_ID'] = $regAgentId
+    $EnvMap['NRE_AGENT_TOKEN'] = $regAgentToken
+    $EnvMap['NRE_PKI_DOMAIN_ID'] = $regDomainId
+    # Persist durable control token before staging public response.json.
+    Write-AgentEnv -EnvPath $EnvPath -EnvMap $EnvMap
+
+    $pendingRoot = Join-Path $RootDataDir 'pki\identities\agent\pending'
+    if (Test-Path -LiteralPath $pendingRoot -PathType Container) {
+        $stagedJson = '{"agent_id":' + (ConvertTo-JsonStringLiteral $regAgentId) +
+            ',"tunnel_credential":' + $credRaw +
+            ',"security_snapshot":' + $secRaw + '}'
+        $responseFile = Join-Path $pendingRoot 'response.json'
+        Write-Utf8NoBomFile -Path $responseFile -Content $stagedJson -Private
+    } elseif ($RequirePendingDir) {
+        throw "Pending tunnel enrollment directory missing while staging registration response: $pendingRoot"
+    }
+
+    Write-Host "[JOIN] Registered agent $regAgentId with tunnel certificate $certId"
+    return [pscustomobject]@{
+        AgentId    = $regAgentId
+        AgentToken = $regAgentToken
+        DomainId   = $regDomainId
+    }
+}
+
 function Stop-ExistingWindowsAgent {
     param([string]$TargetBinPath)
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
@@ -614,8 +1359,8 @@ function Install-ScheduledTaskRuntime {
             $trigger = New-ScheduledTaskTrigger -AtStartup
             $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
         } else {
-            $trigger = New-ScheduledTaskTrigger -AtLogOn
             $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
             $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
         }
         $settings = New-ScheduledTaskSettingsSet `
@@ -656,22 +1401,27 @@ function Install-NssmServiceRuntime {
     if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
         $psExe = 'powershell.exe'
     }
-    $serviceArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$LauncherPath`""
     $existingSvc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    if ($null -eq $existingSvc) {
-        & $NssmPath install $ServiceName $psExe $serviceArgs | Out-Null
+    if ($null -ne $existingSvc) {
+        & $NssmPath remove $ServiceName confirm | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            throw "nssm install failed with exit code $LASTEXITCODE"
+            throw "nssm remove failed with exit code $LASTEXITCODE"
         }
-    } else {
-        & $NssmPath set $ServiceName Application $psExe | Out-Null
-        & $NssmPath set $ServiceName AppParameters $serviceArgs | Out-Null
+    }
+    & $NssmPath install $ServiceName $psExe '-NoProfile' '-NonInteractive' '-ExecutionPolicy' 'Bypass' '-File' $LauncherPath | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "nssm install failed with exit code $LASTEXITCODE"
     }
     & $NssmPath set $ServiceName AppDirectory $WorkingDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set AppDirectory failed with exit code $LASTEXITCODE" }
     & $NssmPath set $ServiceName DisplayName 'NRE Go Agent' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set DisplayName failed with exit code $LASTEXITCODE" }
     & $NssmPath set $ServiceName Start SERVICE_AUTO_START | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set Start failed with exit code $LASTEXITCODE" }
     & $NssmPath set $ServiceName AppStdout (Join-Path $WorkingDir 'agent.stdout.log') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set AppStdout failed with exit code $LASTEXITCODE" }
     & $NssmPath set $ServiceName AppStderr (Join-Path $WorkingDir 'agent.stderr.log') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "nssm set AppStderr failed with exit code $LASTEXITCODE" }
     & $NssmPath start $ServiceName | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "nssm start failed with exit code $LASTEXITCODE"
@@ -733,7 +1483,7 @@ $platform = "windows-$arch"
 $assetName = "nre-agent-$platform.exe"
 
 if ([string]::IsNullOrWhiteSpace($DataDir)) {
-    $DataDir = Get-DefaultDataDir -PreferSystemScope:($isAdmin -or $InstallService)
+    $DataDir = Get-DefaultDataDir -PreferSystemScope:$isAdmin
 }
 $DataDir = [System.IO.Path]::GetFullPath($DataDir)
 
@@ -743,6 +1493,7 @@ $BinPath = Join-Path $BinDir 'nre-agent.exe'
 $BinTmpPath = Join-Path $BinDir "nre-agent.tmp.$PID.exe"
 $LauncherPath = Join-Path $BinDir 'run-agent.ps1'
 
+$agentControlTokenPersisted = -not [string]::IsNullOrWhiteSpace($AgentToken)
 $existingEnv = Read-AgentEnv -EnvPath $EnvFile
 if ([string]::IsNullOrWhiteSpace($MasterUrl) -and $existingEnv.ContainsKey('NRE_MASTER_URL')) {
     $MasterUrl = $existingEnv['NRE_MASTER_URL']
@@ -766,6 +1517,7 @@ $agentId = if ($existingEnv.ContainsKey('NRE_AGENT_ID')) { $existingEnv['NRE_AGE
 $pkiDomainId = if ($existingEnv.ContainsKey('NRE_PKI_DOMAIN_ID')) { $existingEnv['NRE_PKI_DOMAIN_ID'] } else { '' }
 if ($existingEnv.ContainsKey('NRE_AGENT_TOKEN') -and -not [string]::IsNullOrWhiteSpace($existingEnv['NRE_AGENT_TOKEN'])) {
     $AgentToken = $existingEnv['NRE_AGENT_TOKEN']
+    $agentControlTokenPersisted = $true
 }
 if ([string]::IsNullOrWhiteSpace($AgentUrl) -and $existingEnv.ContainsKey('NRE_AGENT_URL')) {
     $AgentUrl = $existingEnv['NRE_AGENT_URL']
@@ -811,12 +1563,23 @@ if ([string]::IsNullOrWhiteSpace($AgentToken)) {
     $AgentToken = New-RandomHexToken -ByteCount 24
 }
 
+$hasAdoptedControl = Test-HasAdoptedControl -Dir $DataDir
+$hasStrictMarker = Test-HasStrictControlMarker -Dir $DataDir
+if ($hasStrictMarker -and $ControlTransportMode -ne 'strict' -and -not $hasAdoptedControl) {
+    throw 'Persisted Agent transport policy requires strict mode'
+}
+
 $authenticatedControl = Test-UsesAuthenticatedControl -CtrlUrl $ControlUrl -CtrlCaSha256 $ControlCaSha256 -CtrlMode $ControlTransportMode -Dir $DataDir
-if ($authenticatedControl -and $FixedRegisterToken) {
-    throw "Trusted Agent enrollment requires a one-time enrollment token (do not combine with -FixedRegisterToken)"
+if ($authenticatedControl) {
+    if ([string]::IsNullOrWhiteSpace($ControlCaSha256) -and -not $hasAdoptedControl) {
+        throw 'Trusted Agent enrollment requires -ControlCaSha256'
+    }
+    if ($FixedRegisterToken) {
+        throw 'Trusted Agent enrollment requires a one-time enrollment token (do not combine with -FixedRegisterToken)'
+    }
 }
 if ($FixedRegisterToken -and $ForcePkiReenroll) {
-    throw "-FixedRegisterToken cannot be combined with -ForcePkiReenroll"
+    throw '-FixedRegisterToken cannot be combined with -ForcePkiReenroll'
 }
 
 Ensure-RealDirectory -Path $DataDir
@@ -826,95 +1589,73 @@ $scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRo
 Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
 
-Write-Host "[JOIN] Preparing $assetName in $BinPath"
-Copy-OrDownloadBinary `
-    -AssetName $assetName `
-    -ExpectedPlatform $platform `
-    -DestPath $BinTmpPath `
-    -LocalScriptDir $scriptDir `
-    -CustomBinaryUrl $BinaryUrl `
-    -CustomManifestUrl $ManifestUrl `
-    -AssetsRootUrl $AssetBaseUrl `
-    -NormalizedMasterUrl $MasterUrl `
-    -AuthenticatedControl:$authenticatedControl
+$pkiActiveRegistrationPresent = $false
+$pkiStagedRegistrationPresent = $false
+$pkiEnrollmentRequestId = ''
+$pkiTunnelCsrPem = ''
+$pkiSecurityAckRaw = ''
+$binaryReady = $false
 
-$tagList = @()
-if (-not [string]::IsNullOrWhiteSpace($Tags)) {
-    $tagList = @($Tags.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-}
-$capList = @($agentCapabilities.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-if ($capList.Count -eq 0) {
-    $capList = @('http_rules', 'l4', 'cert_install')
-}
-
-$payloadObj = [ordered]@{
-    agent_id       = $agentId
-    name           = $AgentName
-    agent_url      = $AgentUrl
-    agent_token    = $AgentToken
-    version        = $Version
-    platform       = $platform
-    tags           = $tagList
-    capabilities   = $capList
-    mode           = 'pull'
-    register_token = $RegisterToken
-}
-$payloadJson = $payloadObj | ConvertTo-Json -Depth 5 -Compress
-
-if (-not [string]::IsNullOrWhiteSpace($ControlCaSha256)) {
-    Ensure-RealDirectory -Path (Join-Path $DataDir 'pki') -Private
-    Ensure-RealDirectory -Path (Join-Path $DataDir 'pki\identities') -Private
-    Ensure-RealDirectory -Path (Join-Path $DataDir 'pki\identities\agent') -Private
-
-    $targetDisplay = if ($ControlUrl) { $ControlUrl } else { $MasterUrl }
-    Write-Host "[JOIN] Enrolling Go agent with pinned CA at $targetDisplay ..."
-    $enrollArgs = @('enroll-control')
-    if ($ForcePkiReenroll) {
-        $enrollArgs += '--reenroll'
+if ($authenticatedControl) {
+    Ensure-TunnelPkiDirectoryChain -RootDataDir $DataDir
+    Assert-SafeNonSymlinkPath -Path (Join-Path $DataDir 'pki\identities\agent\pending') -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
+    if (-not $ForcePkiReenroll) {
+        $staged = Load-StagedRegistrationIfPresent -RootDataDir $DataDir -ControlTokenPersisted:$agentControlTokenPersisted
+        if ($null -ne $staged) {
+            $agentId = $staged.AgentId
+            $pkiDomainId = $staged.DomainId
+            $pkiStagedRegistrationPresent = $true
+        }
     }
-    $enrollEnv = @{
-        NRE_MASTER_URL               = $MasterUrl
-        NRE_AGENT_CONTROL_URL        = $ControlUrl
-        NRE_AGENT_CONTROL_CA_SHA256  = $ControlCaSha256
-        NRE_CONTROL_TRANSPORT_MODE   = $ControlTransportMode
-        NRE_DATA_DIR                 = $DataDir
-        NRE_AGENT_ID                 = $agentId
-        NRE_AGENT_TOKEN              = $AgentToken
+    Write-Host "[JOIN] Preparing $assetName in $BinPath"
+    Copy-OrDownloadBinary `
+        -AssetName $assetName `
+        -ExpectedPlatform $platform `
+        -DestPath $BinTmpPath `
+        -LocalScriptDir $scriptDir `
+        -CustomBinaryUrl $BinaryUrl `
+        -CustomManifestUrl $ManifestUrl `
+        -AssetsRootUrl $AssetBaseUrl `
+        -NormalizedMasterUrl $MasterUrl `
+        -AuthenticatedControl:$authenticatedControl
+    $binaryReady = $true
+
+    if (-not $ForcePkiReenroll -and -not $pkiStagedRegistrationPresent -and -not [string]::IsNullOrWhiteSpace($agentId)) {
+        $checkEnv = @{
+            NRE_MASTER_URL              = $MasterUrl
+            NRE_AGENT_CONTROL_URL       = $ControlUrl
+            NRE_AGENT_CONTROL_CA_SHA256 = $ControlCaSha256
+            NRE_CONTROL_TRANSPORT_MODE  = $ControlTransportMode
+            NRE_DATA_DIR                = $DataDir
+            NRE_AGENT_ID                = $agentId
+            NRE_AGENT_TOKEN             = $AgentToken
+        }
+        $checkRes = Invoke-NativeAgentProcess -FilePath $BinTmpPath -Arguments @('check-control') -Environment $checkEnv
+        if ($checkRes.ExitCode -eq 0) {
+            $pkiActiveRegistrationPresent = $true
+        }
     }
-    $result = Invoke-NativeAgentProcess -FilePath $BinTmpPath -Arguments $enrollArgs -Environment $enrollEnv -StdinText $payloadJson
-    if ($result.ExitCode -ne 0) {
+    if (-not $pkiActiveRegistrationPresent -and -not $pkiStagedRegistrationPresent -and [string]::IsNullOrWhiteSpace($ControlCaSha256)) {
         Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
-        throw "Agent PKI enrollment failed (exit code $($result.ExitCode)): $($result.Stderr.Trim())"
+        throw 'Provide the current trusted CA fingerprint (-ControlCaSha256) for Agent recovery'
     }
-    $reply = $result.Stdout | ConvertFrom-Json
-    if (-not $reply.pki -or -not $reply.pki.agent_id -or -not $reply.pki.agent_token) {
-        throw "Enrollment response is missing PKI agent identity metadata"
-    }
-    $agentId = [string]$reply.pki.agent_id
-    $AgentToken = [string]$reply.pki.agent_token
-    if ($reply.pki.security_snapshot -and $reply.pki.security_snapshot.pki_domain_id) {
-        $pkiDomainId = [string]$reply.pki.security_snapshot.pki_domain_id
-    }
-    $certId = if ($reply.pki.tunnel_credential) { [string]$reply.pki.tunnel_credential.certificate_id } else { '' }
-    Write-Host "[JOIN] Enrolled agent $agentId (certificate $certId)"
-} else {
-    $registerEndpoint = "$MasterUrl/panel-api/agents/register"
-    Write-Host "[JOIN] Registering Go agent to: $registerEndpoint"
-    $headers = @{
-        'X-Register-Token' = $RegisterToken
-        'X-Agent-Token'    = $AgentToken
-    }
-    $reply = Invoke-RestMethod -Method Post -Uri $registerEndpoint -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $payloadJson
-    if ($reply.agent -and $reply.agent.id) {
-        $agentId = [string]$reply.agent.id
-    } elseif ($reply.pki -and $reply.pki.agent_id) {
-        $agentId = [string]$reply.pki.agent_id
-    }
-    if ([string]::IsNullOrWhiteSpace($agentId)) {
-        throw "Registered agent id missing from register response"
-    }
-    Write-Host "[JOIN] Registered agent $agentId"
+} elseif (-not $FixedRegisterToken) {
+    $prep = Prepare-LocalTunnelEnrollment `
+        -RootDataDir $DataDir `
+        -CurrentAgentId $agentId `
+        -CurrentDomainId $pkiDomainId `
+        -CurrentAgentToken $AgentToken `
+        -ControlTokenPersisted:$agentControlTokenPersisted `
+        -ForceReenroll:$ForcePkiReenroll
+
+    $pkiActiveRegistrationPresent = $prep.ActivePresent
+    $pkiStagedRegistrationPresent = $prep.StagedPresent
+    $pkiEnrollmentRequestId = $prep.RequestId
+    $pkiTunnelCsrPem = $prep.CsrPem
+    $pkiSecurityAckRaw = $prep.SecurityAckRaw
+    $agentId = $prep.AgentId
+    $pkiDomainId = $prep.DomainId
 }
 
 $envMap = @{
@@ -933,6 +1674,117 @@ $envMap = @{
     NRE_CONTROL_TRANSPORT_MODE  = $ControlTransportMode
 }
 Write-AgentEnv -EnvPath $EnvFile -EnvMap $envMap
+
+$tagList = @()
+if (-not [string]::IsNullOrWhiteSpace($Tags)) {
+    $tagList = @($Tags.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+}
+$capList = @($agentCapabilities.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+if ($capList.Count -eq 0) {
+    $capList = @('http_rules', 'l4', 'cert_install')
+}
+
+$tagsJson = '[' + (($tagList | ForEach-Object { ConvertTo-JsonStringLiteral $_ }) -join ',') + ']'
+$capsJson = '[' + (($capList | ForEach-Object { ConvertTo-JsonStringLiteral $_ }) -join ',') + ']'
+
+$payloadParts = New-Object System.Collections.Generic.List[string]
+$payloadParts.Add('"agent_id":' + (ConvertTo-JsonStringLiteral $agentId))
+$payloadParts.Add('"name":' + (ConvertTo-JsonStringLiteral $AgentName))
+$payloadParts.Add('"agent_url":' + (ConvertTo-JsonStringLiteral $AgentUrl))
+$payloadParts.Add('"agent_token":' + (ConvertTo-JsonStringLiteral $AgentToken))
+$payloadParts.Add('"version":' + (ConvertTo-JsonStringLiteral $Version))
+$payloadParts.Add('"platform":' + (ConvertTo-JsonStringLiteral $platform))
+$payloadParts.Add('"tags":' + $tagsJson)
+$payloadParts.Add('"capabilities":' + $capsJson)
+$payloadParts.Add('"mode":"pull"')
+$payloadParts.Add('"pki_enrollment_request_id":' + (ConvertTo-JsonStringLiteral $pkiEnrollmentRequestId))
+$payloadParts.Add('"tunnel_csr_pem":' + (ConvertTo-JsonStringLiteral $pkiTunnelCsrPem))
+if (-not [string]::IsNullOrWhiteSpace($pkiSecurityAckRaw)) {
+    $payloadParts.Add('"pki_security_ack":' + $pkiSecurityAckRaw)
+}
+$payloadParts.Add('"register_token":' + (ConvertTo-JsonStringLiteral $RegisterToken))
+$payloadJson = '{' + ($payloadParts -join ',') + '}'
+
+if ($pkiActiveRegistrationPresent) {
+    Write-Host "[JOIN] Reusing active tunnel registration for agent $agentId"
+} elseif ($pkiStagedRegistrationPresent) {
+    Write-Host "[JOIN] Reusing staged tunnel registration for agent $agentId"
+} elseif (-not [string]::IsNullOrWhiteSpace($ControlCaSha256)) {
+    $targetDisplay = if ($ControlUrl) { $ControlUrl } else { $MasterUrl }
+    Write-Host "[JOIN] Enrolling Go agent with pinned CA at $targetDisplay ..."
+    $enrollArgs = @('enroll-control')
+    if ($ForcePkiReenroll) {
+        $enrollArgs += '--reenroll'
+    }
+    $enrollEnv = @{
+        NRE_MASTER_URL              = $MasterUrl
+        NRE_AGENT_CONTROL_URL       = $ControlUrl
+        NRE_AGENT_CONTROL_CA_SHA256 = $ControlCaSha256
+        NRE_CONTROL_TRANSPORT_MODE  = $ControlTransportMode
+        NRE_DATA_DIR                = $DataDir
+        NRE_AGENT_ID                = $agentId
+        NRE_AGENT_TOKEN             = $AgentToken
+    }
+    $result = Invoke-NativeAgentProcess -FilePath $BinTmpPath -Arguments $enrollArgs -Environment $enrollEnv -StdinText $payloadJson
+    if ($result.ExitCode -ne 0) {
+        Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
+        throw "Agent PKI enrollment failed (exit code $($result.ExitCode)): $($result.Stderr.Trim())"
+    }
+    $stagedResult = Stage-PkiRegistrationResponse -RawResponseJson $result.Stdout -RootDataDir $DataDir -EnvPath $EnvFile -EnvMap $envMap
+    $agentId = $stagedResult.AgentId
+    $AgentToken = $stagedResult.AgentToken
+    $pkiDomainId = $stagedResult.DomainId
+} else {
+    $registerEndpoint = "$MasterUrl/panel-api/agents/register"
+    Write-Host "[JOIN] Registering Go agent to: $registerEndpoint"
+    $headers = @{
+        'X-Register-Token' = $RegisterToken
+        'X-Agent-Token'    = $AgentToken
+    }
+    $payloadBytes = [System.Text.Encoding]::UTF8.GetBytes($payloadJson)
+    $httpResp = Invoke-WebRequest -Method Post -Uri $registerEndpoint -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $payloadBytes -UseBasicParsing
+    $rawRespText = Read-HttpResponseUtf8Text -Response $httpResp
+    $replyObj = $rawRespText | ConvertFrom-Json
+    $agentObj = Get-JsonPropertyValue -Object $replyObj -Name 'agent'
+    $registeredAgentId = [string](Get-JsonPropertyValue -Object $agentObj -Name 'id')
+    if ([string]::IsNullOrWhiteSpace($registeredAgentId)) {
+        $pkiObj = Get-JsonPropertyValue -Object $replyObj -Name 'pki'
+        $registeredAgentId = [string](Get-JsonPropertyValue -Object $pkiObj -Name 'agent_id')
+    }
+    if ([string]::IsNullOrWhiteSpace($registeredAgentId)) {
+        throw 'Registered agent id missing from register response'
+    }
+    if ($FixedRegisterToken) {
+        $agentId = $registeredAgentId
+        Write-Host "[JOIN] Registered agent $agentId with reusable master token (Relay mTLS not enrolled)"
+    } else {
+        $stagedResult = Stage-PkiRegistrationResponse -RawResponseJson $rawRespText -RootDataDir $DataDir -EnvPath $EnvFile -EnvMap $envMap -RequirePendingDir
+        $agentId = $stagedResult.AgentId
+        $AgentToken = $stagedResult.AgentToken
+        $pkiDomainId = $stagedResult.DomainId
+    }
+}
+
+$envMap['NRE_AGENT_ID'] = $agentId
+$envMap['NRE_AGENT_TOKEN'] = $AgentToken
+$envMap['NRE_PKI_DOMAIN_ID'] = $pkiDomainId
+Write-AgentEnv -EnvPath $EnvFile -EnvMap $envMap
+
+if (-not $binaryReady) {
+    Write-Host "[JOIN] Preparing $assetName in $BinPath"
+    Copy-OrDownloadBinary `
+        -AssetName $assetName `
+        -ExpectedPlatform $platform `
+        -DestPath $BinTmpPath `
+        -LocalScriptDir $scriptDir `
+        -CustomBinaryUrl $BinaryUrl `
+        -CustomManifestUrl $ManifestUrl `
+        -AssetsRootUrl $AssetBaseUrl `
+        -NormalizedMasterUrl $MasterUrl `
+        -AuthenticatedControl:$authenticatedControl
+}
+
 Write-AgentLauncher -LauncherPath $LauncherPath -EnvPath $EnvFile -BinPath $BinPath -WorkingDir $DataDir
 
 Stop-ExistingWindowsAgent -TargetBinPath $BinPath

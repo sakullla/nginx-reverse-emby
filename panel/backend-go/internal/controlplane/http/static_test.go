@@ -121,6 +121,33 @@ func TestStaticHandlerServesJoinAgentPowerShellScript(t *testing.T) {
 			if !strings.Contains(body, "$DefaultAssetBaseUrl = 'https://panel.example.com/edge/panel-api/public/agent-assets'") {
 				t.Fatalf("script missing substituted default asset base URL")
 			}
+			// Guard critical cross-version PowerShell and PKI enrollment contracts.
+			for _, forbidden := range []string{
+				"[System.IO.Directory]::GetAccessControl",
+				"[System.IO.File]::GetAccessControl",
+				"[System.IO.Directory]::SetAccessControl",
+				"[System.IO.File]::SetAccessControl",
+			} {
+				if strings.Contains(body, forbidden) {
+					t.Fatalf("script must not rely on .NET Framework-only ACL API %q", forbidden)
+				}
+			}
+			for _, required := range []string{
+				"Get-Acl -LiteralPath",
+				"Set-Acl -LiteralPath",
+				"Prepare-LocalTunnelEnrollment",
+				"Stage-PkiRegistrationResponse",
+				"pki_enrollment_request_id",
+				"tunnel_csr_pem",
+				"New-ScheduledTaskTrigger -AtLogOn -User $currentUser",
+				"Get-DefaultDataDir -PreferSystemScope:$isAdmin",
+				"[System.Text.Encoding]::UTF8.GetBytes($payloadJson)",
+				"& $NssmPath install $ServiceName $psExe '-NoProfile' '-NonInteractive' '-ExecutionPolicy' 'Bypass' '-File' $LauncherPath",
+			} {
+				if !strings.Contains(body, required) {
+					t.Fatalf("script missing required contract snippet %q", required)
+				}
+			}
 		})
 	}
 
