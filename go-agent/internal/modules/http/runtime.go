@@ -45,11 +45,12 @@ type Runtime struct {
 const defaultHTTPGenerationDrainTimeout = 10 * time.Minute
 
 type runtimeListenerSpec struct {
-	address    string
-	bindingKey string
-	scheme     string
-	hostnames  []string
-	listener   model.HTTPListener
+	address        string
+	bindingKey     string
+	scheme         string
+	hostnames      []string
+	listener       model.HTTPListener
+	redirectRoutes []synthesizedRedirectRoute
 }
 
 func ValidateRules(ctx context.Context, rules []model.HTTPRule, relayListeners []model.RelayListener, providers Providers) error {
@@ -108,7 +109,10 @@ func StartWithResourcesAndOptions(
 	}
 	servers := make([]*Server, 0, len(specs))
 	for _, spec := range specs {
-		server, err := newServerWithResilience(spec.listener, relayListeners, providers, backendCache, sharedTransport, resilience)
+		server, err := newServerWithOptions(spec.listener, relayListeners, providers, backendCache, sharedTransport, resilience, serverBuildOptions{
+			redirectRoutes: spec.redirectRoutes,
+			globalHTTP3:    http3Enabled,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -156,9 +160,10 @@ func StartWithResourcesAndOptions(
 			}
 		}(server, listener)
 
-		if http3Enabled && spec.scheme == "https" {
+		if specHTTP3Active(spec, http3Enabled) {
 			handle, err := startHTTP3Server(ctx, servers[idx], spec, providers.TLS)
 			if err != nil {
+				servers[idx].disableAltSvc()
 				log.Printf("[proxy] http3 startup failed on %s: %v", spec.bindingKey, err)
 				continue
 			}
@@ -287,11 +292,21 @@ func (r *Runtime) SetTrafficBlockState(state TrafficBlockState) {
 
 func buildRuntimeListenerSpecs(ctx context.Context, rules []model.HTTPRule, relayListeners []model.RelayListener, providers Providers) ([]runtimeListenerSpec, error) {
 	groups := make(map[string][]model.HTTPRule)
+	redirectGroups := make(map[string][]synthesizedRedirectRoute)
 	addresses := make(map[string]string)
 	schemes := make(map[string]string)
 	addressSchemes := make(map[string]string)
 	hosts := make(map[string]map[string]struct{})
 	order := make([]string, 0)
+
+	redirectPort := strings.TrimSpace(defaultHTTPRedirectPort)
+	if redirectPort == "" {
+		redirectPort = "80"
+	}
+	redirectKey := "http:" + redirectPort
+	redirectAddress := "0.0.0.0:" + redirectPort
+	explicitRedirectPortBindings := make(map[string]string)
+	synthesizedRedirects := make([]synthesizedRedirectRoute, 0)
 
 	for _, rule := range rules {
 		spec, err := runtimeRuleSpec(rule)
@@ -312,11 +327,37 @@ func buildRuntimeListenerSpecs(ctx context.Context, rules []model.HTTPRule, rela
 			hosts[spec.key] = make(map[string]struct{})
 		}
 		groups[spec.key] = append(groups[spec.key], rule)
+
+		host := HostFromRule(rule)
+		cleanPath := FrontendPathFromRule(rule)
+		if spec.key == redirectKey {
+			explicitRedirectPortBindings[host+"\x00"+cleanPath] = rule.FrontendURL
+		}
+		if rule.RedirectHTTPToHTTPS {
+			if spec.scheme != "https" {
+				return nil, fmt.Errorf("http rule %q: redirect_http_to_https is only supported for https frontend_url", rule.FrontendURL)
+			}
+			if rule.RedirectHTTPStatus != 0 && rule.RedirectHTTPStatus != http.StatusMovedPermanently && rule.RedirectHTTPStatus != http.StatusPermanentRedirect {
+				return nil, fmt.Errorf("http rule %q: redirect_http_status must be 301 or 308", rule.FrontendURL)
+			}
+			_, targetPort := ruleFrontendSchemeAndPort(rule)
+			if targetPort == redirectPort {
+				return nil, fmt.Errorf("http rule %q: redirect_http_to_https cannot share port %s with an https listener", rule.FrontendURL, redirectPort)
+			}
+			synthesizedRedirects = append(synthesizedRedirects, synthesizedRedirectRoute{
+				ruleID:            rule.ID,
+				sourceFrontendURL: rule.FrontendURL,
+				host:              host,
+				frontendPath:      cleanPath,
+				targetPort:        targetPort,
+				statusCode:        redirectStatusCode(rule.RedirectHTTPStatus),
+			})
+		}
+
 		if spec.scheme == "https" {
 			if providers.TLS == nil {
 				return nil, fmt.Errorf("http rule %q: https frontend is not supported without certificate bindings", rule.FrontendURL)
 			}
-			host := HostFromRule(rule)
 			if host == "" {
 				return nil, fmt.Errorf("http rule %q: frontend_url must include a host", rule.FrontendURL)
 			}
@@ -327,6 +368,31 @@ func buildRuntimeListenerSpecs(ctx context.Context, rules []model.HTTPRule, rela
 		}
 	}
 
+	if len(synthesizedRedirects) > 0 {
+		if scheme, exists := addressSchemes[redirectAddress]; exists && scheme != "http" {
+			return nil, fmt.Errorf("http listener %s cannot serve HTTP and HTTPS in the same generation", redirectAddress)
+		}
+		addressSchemes[redirectAddress] = "http"
+		seenRedirectBindings := make(map[string]string, len(synthesizedRedirects))
+		for _, route := range synthesizedRedirects {
+			bindingID := route.host + "\x00" + route.frontendPath
+			if existing, conflict := explicitRedirectPortBindings[bindingID]; conflict {
+				return nil, fmt.Errorf("http rule %q: redirect_http_to_https conflicts with explicit http binding %q on port %s", route.sourceFrontendURL, existing, redirectPort)
+			}
+			if existing, duplicate := seenRedirectBindings[bindingID]; duplicate {
+				return nil, fmt.Errorf("http rule %q: redirect_http_to_https conflicts with redirect from %q on port %s", route.sourceFrontendURL, existing, redirectPort)
+			}
+			seenRedirectBindings[bindingID] = route.sourceFrontendURL
+			if _, ok := addresses[redirectKey]; !ok {
+				order = append(order, redirectKey)
+				addresses[redirectKey] = redirectAddress
+				schemes[redirectKey] = "http"
+				hosts[redirectKey] = make(map[string]struct{})
+			}
+			redirectGroups[redirectKey] = append(redirectGroups[redirectKey], route)
+		}
+	}
+
 	specs := make([]runtimeListenerSpec, 0, len(order))
 	for _, key := range order {
 		hostnames := make([]string, 0, len(hosts[key]))
@@ -334,10 +400,11 @@ func buildRuntimeListenerSpecs(ctx context.Context, rules []model.HTTPRule, rela
 			hostnames = append(hostnames, host)
 		}
 		specs = append(specs, runtimeListenerSpec{
-			address:    addresses[key],
-			bindingKey: key,
-			scheme:     schemes[key],
-			hostnames:  hostnames,
+			address:        addresses[key],
+			bindingKey:     key,
+			scheme:         schemes[key],
+			hostnames:      hostnames,
+			redirectRoutes: redirectGroups[key],
 			listener: model.HTTPListener{
 				Rules: groups[key],
 			},

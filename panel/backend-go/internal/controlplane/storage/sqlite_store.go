@@ -1999,6 +1999,8 @@ func normalizeHTTPRuleRow(row *HTTPRuleRow) {
 	row.UserAgent = defaultString(row.UserAgent, "")
 	row.CustomHeadersJSON = defaultJSON(row.CustomHeadersJSON, "[]")
 	row.EgressProfileID = copyOptionalPositiveInt(row.EgressProfileID)
+	row.HTTP3Enabled = copyOptionalBool(row.HTTP3Enabled)
+	row.ResponseHeadersJSON = defaultJSON(row.ResponseHeadersJSON, "[]")
 }
 
 func normalizeLocalAgentStateRow(row *LocalAgentStateRow) {
@@ -2668,13 +2670,117 @@ func snapshotHTTPRules(rows []HTTPRuleRow, intent bool) []HTTPRule {
 			EgressProfileID:    copyOptionalPositiveInt(row.EgressProfileID),
 			TrustedProxyRanges: parseStringSlice(row.TrustedProxyRangesJSON),
 
-			RelayLayers: parseIntLayers(row.RelayLayersJSON),
-			RelayObfs:   row.RelayObfs,
-			PolicyRef:   parsePolicyRef(row.PolicyRefJSON),
-			Revision:    int64(row.Revision),
+			RelayLayers:         parseIntLayers(row.RelayLayersJSON),
+			RelayObfs:           row.RelayObfs,
+			PolicyRef:           parsePolicyRef(row.PolicyRefJSON),
+			RedirectHTTPToHTTPS: row.RedirectHTTPToHTTPS,
+			RedirectHTTPStatus:  row.RedirectHTTPStatus,
+			HTTP3Enabled:        copyOptionalBool(row.HTTP3Enabled),
+			BasicAuth:           parseHTTPBasicAuth(row.BasicAuthJSON),
+			ResponseHeaders:     parseHTTPResponseHeaders(row.ResponseHeadersJSON),
+			SecurityHeaders:     parseHTTPSecurityHeaders(row.SecurityHeadersJSON),
+			CORS:                parseHTTPCORSConfig(row.CORSJSON),
+			UpstreamTLS:         parseHTTPUpstreamTLS(row.UpstreamTLSJSON),
+			Timeouts:            parseHTTPTimeouts(row.TimeoutsJSON),
+			Revision:            int64(row.Revision),
 		})
 	}
 	return rules
+}
+
+func copyOptionalBool(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func parseHTTPBasicAuth(raw string) *HTTPBasicAuth {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var auth HTTPBasicAuth
+	if err := json.Unmarshal([]byte(raw), &auth); err != nil {
+		return nil
+	}
+	if !auth.Enabled && len(auth.Users) == 0 && strings.TrimSpace(auth.Realm) == "" {
+		return nil
+	}
+	return &auth
+}
+
+func parseHTTPResponseHeaders(raw string) []HTTPResponseHeader {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "[]" {
+		return nil
+	}
+	var headers []HTTPResponseHeader
+	if err := json.Unmarshal([]byte(raw), &headers); err != nil || len(headers) == 0 {
+		return nil
+	}
+	return headers
+}
+
+func parseHTTPSecurityHeaders(raw string) *HTTPSecurityHeaders {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var sec HTTPSecurityHeaders
+	if err := json.Unmarshal([]byte(raw), &sec); err != nil {
+		return nil
+	}
+	if !sec.HSTS && strings.TrimSpace(sec.XFrameOptions) == "" && strings.TrimSpace(sec.ReferrerPolicy) == "" {
+		return nil
+	}
+	return &sec
+}
+
+func parseHTTPCORSConfig(raw string) *HTTPCORSConfig {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var cors HTTPCORSConfig
+	if err := json.Unmarshal([]byte(raw), &cors); err != nil {
+		return nil
+	}
+	if !cors.Enabled && len(cors.AllowOrigins) == 0 && len(cors.AllowMethods) == 0 && len(cors.AllowHeaders) == 0 && len(cors.ExposeHeaders) == 0 {
+		return nil
+	}
+	return &cors
+}
+
+func parseHTTPUpstreamTLS(raw string) *HTTPUpstreamTLS {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var tlsCfg HTTPUpstreamTLS
+	if err := json.Unmarshal([]byte(raw), &tlsCfg); err != nil {
+		return nil
+	}
+	if !tlsCfg.InsecureSkipVerify && strings.TrimSpace(tlsCfg.ServerName) == "" {
+		return nil
+	}
+	return &tlsCfg
+}
+
+func parseHTTPTimeouts(raw string) *HTTPTimeouts {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var timeouts HTTPTimeouts
+	if err := json.Unmarshal([]byte(raw), &timeouts); err != nil {
+		return nil
+	}
+	if timeouts.DialMs <= 0 && timeouts.TLSHandshakeMs <= 0 && timeouts.ResponseHeaderMs <= 0 {
+		return nil
+	}
+	return &timeouts
 }
 
 func SnapshotL4Rules(rows []L4RuleRow) []L4Rule {

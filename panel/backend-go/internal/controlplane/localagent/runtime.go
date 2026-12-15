@@ -423,10 +423,19 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			PassProxyHeaders:     rule.PassProxyHeaders,
 			UserAgent:            rule.UserAgent,
 			CustomHeaders:        toEmbeddedHTTPHeaders(rule.CustomHeaders),
-			TrustedProxyRanges:   append([]string(nil), rule.TrustedProxyRanges...),
-			PolicyRef:            toEmbeddedPolicyRef(rule.PolicyRef),
-			RelayLayers:          cloneRelayLayers(rule.RelayLayers),
-			Revision:             rule.Revision,
+			TrustedProxyRanges:  append([]string(nil), rule.TrustedProxyRanges...),
+			PolicyRef:           toEmbeddedPolicyRef(rule.PolicyRef),
+			RedirectHTTPToHTTPS: rule.RedirectHTTPToHTTPS,
+			RedirectHTTPStatus:  rule.RedirectHTTPStatus,
+			HTTP3Enabled:        copyOptionalBool(rule.HTTP3Enabled),
+			BasicAuth:           toEmbeddedHTTPBasicAuth(rule.BasicAuth),
+			ResponseHeaders:     toEmbeddedHTTPResponseHeaders(rule.ResponseHeaders),
+			SecurityHeaders:     toEmbeddedHTTPSecurityHeaders(rule.SecurityHeaders),
+			CORS:                toEmbeddedHTTPCORSConfig(rule.CORS),
+			UpstreamTLS:         toEmbeddedHTTPUpstreamTLS(rule.UpstreamTLS),
+			Timeouts:            toEmbeddedHTTPTimeouts(rule.Timeouts),
+			RelayLayers:         cloneRelayLayers(rule.RelayLayers),
+			Revision:            rule.Revision,
 		})
 	}
 	embedded.L4Rules = make([]goagentembedded.L4Rule, 0, len(snapshot.L4Rules))
@@ -576,6 +585,99 @@ func toEmbeddedPolicyRef(ref *storage.PolicyRef) *goagentembedded.PolicyRef {
 		_ = json.Unmarshal(encoded, &result.StageModes)
 	}
 	return result
+}
+
+func copyOptionalBool(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func toEmbeddedHTTPBasicAuth(auth *storage.HTTPBasicAuth) *goagentembedded.HTTPBasicAuth {
+	if auth == nil {
+		return nil
+	}
+	out := &goagentembedded.HTTPBasicAuth{
+		Enabled: auth.Enabled,
+		Realm:   auth.Realm,
+	}
+	if len(auth.Users) > 0 {
+		out.Users = make([]goagentembedded.HTTPBasicAuthUser, len(auth.Users))
+		for i, u := range auth.Users {
+			out.Users[i] = goagentembedded.HTTPBasicAuthUser{
+				Username:     u.Username,
+				PasswordHash: u.PasswordHash,
+			}
+		}
+	}
+	return out
+}
+
+func toEmbeddedHTTPResponseHeaders(headers []storage.HTTPResponseHeader) []goagentembedded.HTTPResponseHeader {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make([]goagentembedded.HTTPResponseHeader, len(headers))
+	for i, h := range headers {
+		out[i] = goagentembedded.HTTPResponseHeader{
+			Name:      h.Name,
+			Value:     h.Value,
+			Operation: h.Operation,
+		}
+	}
+	return out
+}
+
+func toEmbeddedHTTPSecurityHeaders(sec *storage.HTTPSecurityHeaders) *goagentembedded.HTTPSecurityHeaders {
+	if sec == nil {
+		return nil
+	}
+	return &goagentembedded.HTTPSecurityHeaders{
+		HSTS:                  sec.HSTS,
+		HSTSMaxAge:            sec.HSTSMaxAge,
+		HSTSIncludeSubDomains: sec.HSTSIncludeSubDomains,
+		HSTSPreload:           sec.HSTSPreload,
+		XFrameOptions:         sec.XFrameOptions,
+		ReferrerPolicy:        sec.ReferrerPolicy,
+	}
+}
+
+func toEmbeddedHTTPCORSConfig(cors *storage.HTTPCORSConfig) *goagentembedded.HTTPCORSConfig {
+	if cors == nil {
+		return nil
+	}
+	return &goagentembedded.HTTPCORSConfig{
+		Enabled:          cors.Enabled,
+		AllowOrigins:     append([]string(nil), cors.AllowOrigins...),
+		AllowMethods:     append([]string(nil), cors.AllowMethods...),
+		AllowHeaders:     append([]string(nil), cors.AllowHeaders...),
+		ExposeHeaders:    append([]string(nil), cors.ExposeHeaders...),
+		AllowCredentials: cors.AllowCredentials,
+		MaxAge:           cors.MaxAge,
+	}
+}
+
+func toEmbeddedHTTPUpstreamTLS(tlsCfg *storage.HTTPUpstreamTLS) *goagentembedded.HTTPUpstreamTLS {
+	if tlsCfg == nil {
+		return nil
+	}
+	return &goagentembedded.HTTPUpstreamTLS{
+		InsecureSkipVerify: tlsCfg.InsecureSkipVerify,
+		ServerName:         tlsCfg.ServerName,
+	}
+}
+
+func toEmbeddedHTTPTimeouts(timeouts *storage.HTTPTimeouts) *goagentembedded.HTTPTimeouts {
+	if timeouts == nil {
+		return nil
+	}
+	return &goagentembedded.HTTPTimeouts{
+		DialMs:           timeouts.DialMs,
+		TLSHandshakeMs:   timeouts.TLSHandshakeMs,
+		ResponseHeaderMs: timeouts.ResponseHeaderMs,
+	}
 }
 
 func toEmbeddedPluginPolicies(policies []storage.PluginPolicy) []goagentembedded.PluginPolicy {

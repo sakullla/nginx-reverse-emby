@@ -102,6 +102,15 @@ type HTTPRuleRow struct {
 	EgressProfileID        *int   `gorm:"column:egress_profile_id"`
 	TrustedProxyRangesJSON string `gorm:"column:trusted_proxy_ranges;not null;default:'[]'"`
 	PolicyRefJSON          string `gorm:"column:policy_ref;not null;default:''"`
+	RedirectHTTPToHTTPS    bool   `gorm:"column:redirect_http_to_https;not null;default:false"`
+	RedirectHTTPStatus     int    `gorm:"column:redirect_http_status;not null;default:0"`
+	HTTP3Enabled           *bool  `gorm:"column:http3_enabled"`
+	BasicAuthJSON          string `gorm:"column:basic_auth;not null;default:''"`
+	ResponseHeadersJSON    string `gorm:"column:response_headers;not null;default:'[]'"`
+	SecurityHeadersJSON    string `gorm:"column:security_headers;not null;default:''"`
+	CORSJSON               string `gorm:"column:cors;not null;default:''"`
+	UpstreamTLSJSON        string `gorm:"column:upstream_tls;not null;default:''"`
+	TimeoutsJSON           string `gorm:"column:timeouts;not null;default:''"`
 	Revision               int    `gorm:"column:revision"`
 }
 

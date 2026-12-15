@@ -261,6 +261,62 @@
         </div>
       </div>
 
+      <!-- HTTPS 入口选项 -->
+      <div v-if="frontendProtocol === 'https://'" class="settings-card settings-card--compact" data-test="https-entry-card">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">HTTPS 入口选项</h3>
+            <p class="section-description">HTTP 自动跳转与 HTTP/3 (QUIC) 协议设置</p>
+          </div>
+        </div>
+
+        <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.redirect_http_to_https }">
+            <input
+              v-model="form.redirect_http_to_https"
+              name="redirect_http_to_https"
+              type="checkbox"
+              class="toggle__input"
+              @change="errors.submit = ''"
+            >
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">HTTP 自动跳转 HTTPS</span>
+              <span class="option-row__desc">自动在 :80 合成跳转路由，将同域名 HTTP 访问重定向到当前 HTTPS 地址</span>
+            </span>
+          </label>
+        </div>
+
+        <div class="form-row">
+          <div v-if="form.redirect_http_to_https" class="form-group">
+            <label class="form-label">跳转状态码</label>
+            <div class="select-wrapper">
+              <BaseSelect
+                v-model="form.redirect_http_status"
+                name="redirect-http-status"
+                aria-label="HTTP 跳转状态码"
+                class="rule-form__select"
+                :options="REDIRECT_STATUS_OPTIONS"
+              />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">HTTP/3 (QUIC)</label>
+            <div class="select-wrapper">
+              <BaseSelect
+                v-model="form.http3_mode"
+                name="http3-mode"
+                aria-label="HTTP/3 开关"
+                class="rule-form__select"
+                :options="HTTP3_MODE_OPTIONS"
+              />
+            </div>
+            <p class="field-hint">启用时将在 HTTPS 响应中自动下发 Alt-Svc 协议头</p>
+          </div>
+        </div>
+      </div>
+
       <!-- 启用：左侧文案，右侧开关，避免整行右侧空白 -->
       <div class="settings-card settings-card--compact settings-card--status">
         <label class="toggle toggle--status" :class="{ 'toggle--active': form.enabled }">
@@ -364,6 +420,446 @@
             <p class="field-hint">只影响这台 Agent 去连后端时怎么出站，不影响用户入口</p>
           </div>
         </div>
+      </div>
+
+      <!-- 站点访问认证 (HTTP Basic Auth) -->
+      <div class="settings-card settings-card--compact" data-test="basic-auth-card">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">站点访问认证 (Basic Auth)</h3>
+            <p class="section-description">在 WASM 策略插件之后执行基础认证，密码经 bcrypt 加密保存且永不回显</p>
+          </div>
+        </div>
+
+        <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.basic_auth.enabled }">
+            <input
+              v-model="form.basic_auth.enabled"
+              name="basic_auth_enabled"
+              type="checkbox"
+              class="toggle__input"
+              @change="clearR1Errors('basic_auth')"
+            >
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">启用 HTTP Basic Auth</span>
+              <span class="option-row__desc">未通过认证的访问返回 401；开启 CORS 时 OPTIONS 预检自动放行</span>
+            </span>
+          </label>
+        </div>
+
+        <template v-if="form.basic_auth.enabled">
+          <div class="form-group form-group--block">
+            <label for="basic-auth-realm" class="form-label">认证域 (Realm)</label>
+            <input
+              id="basic-auth-realm"
+              v-model="form.basic_auth.realm"
+              type="text"
+              class="input input--compact"
+              placeholder="Restricted"
+              @input="clearR1Errors('basic_auth')"
+            >
+          </div>
+
+          <div class="section-header section-header--split">
+            <span class="form-label">认证用户</span>
+            <button
+              type="button"
+              class="btn btn--secondary btn--sm"
+              data-test="add-basic-auth-user"
+              @click="addBasicAuthUser"
+            >
+              + 添加用户
+            </button>
+          </div>
+
+          <div v-if="form.basic_auth.users.length" class="headers-table">
+            <div class="headers-table__head">
+              <span class="headers-table__th">用户名</span>
+              <span class="headers-table__th">密码</span>
+              <span class="headers-table__th--action"></span>
+            </div>
+            <div class="headers-table__body">
+              <div
+                v-for="(user, index) in form.basic_auth.users"
+                :key="`basic-auth-user-${index}`"
+                class="headers-table__row"
+              >
+                <div class="headers-table__cell">
+                  <input
+                    v-model="user.username"
+                    type="text"
+                    class="input input--compact"
+                    data-test="basic-auth-username"
+                    placeholder="用户名"
+                    :aria-invalid="r1Errors.basic_auth ? 'true' : undefined"
+                    @input="clearR1Errors('basic_auth')"
+                  >
+                </div>
+                <div class="headers-table__cell">
+                  <input
+                    v-model="user.password"
+                    type="password"
+                    autocomplete="new-password"
+                    class="input input--compact"
+                    data-test="basic-auth-password"
+                    :placeholder="user.has_password ? '留空保持原密码' : '设置密码'"
+                    :aria-invalid="r1Errors.basic_auth ? 'true' : undefined"
+                    @input="clearR1Errors('basic_auth')"
+                  >
+                </div>
+                <div class="headers-table__cell--action">
+                  <button
+                    type="button"
+                    class="btn btn--icon btn--danger-ghost"
+                    title="删除用户"
+                    @click="removeBasicAuthUser(index)"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="3 6 5 6 21 6"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <FieldError v-if="r1Errors.basic_auth">{{ r1Errors.basic_auth }}</FieldError>
+        </template>
+      </div>
+
+      <!-- 安全头、CORS 与自定义响应头 -->
+      <div class="settings-card settings-card--compact" data-test="response-security-cors-card">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">安全头、CORS 与响应头</h3>
+            <p class="section-description">配置常用安全响应头、跨域预检策略以及自定义响应头覆写/删除</p>
+          </div>
+        </div>
+
+        <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.security_headers.hsts }">
+            <input
+              v-model="form.security_headers.hsts"
+              name="security_hsts"
+              type="checkbox"
+              class="toggle__input"
+              @change="errors.submit = ''"
+            >
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">启用 HSTS (Strict-Transport-Security)</span>
+              <span class="option-row__desc">仅在 HTTPS 响应中下发</span>
+            </span>
+          </label>
+        </div>
+
+        <div v-if="form.security_headers.hsts" class="form-row">
+          <div class="form-group">
+            <label for="hsts-max-age" class="form-label">HSTS Max-Age (秒)</label>
+            <input
+              id="hsts-max-age"
+              v-model.number="form.security_headers.hsts_max_age"
+              type="number"
+              min="0"
+              class="input input--compact"
+              placeholder="31536000"
+            >
+          </div>
+          <div class="form-group r1-inline-checks">
+            <label class="r1-check">
+              <input v-model="form.security_headers.hsts_include_subdomains" name="hsts_include_subdomains" type="checkbox">
+              <span>includeSubDomains</span>
+            </label>
+            <label class="r1-check">
+              <input v-model="form.security_headers.hsts_preload" name="hsts_preload" type="checkbox">
+              <span>preload</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">X-Frame-Options</label>
+            <div class="select-wrapper">
+              <BaseSelect
+                v-model="form.security_headers.x_frame_options"
+                name="security-x-frame-options"
+                aria-label="X-Frame-Options"
+                class="rule-form__select"
+                :options="X_FRAME_OPTIONS"
+              />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Referrer-Policy</label>
+            <div class="select-wrapper">
+              <BaseSelect
+                v-model="form.security_headers.referrer_policy"
+                name="security-referrer-policy"
+                aria-label="Referrer-Policy"
+                class="rule-form__select"
+                :options="REFERRER_POLICY_OPTIONS"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.cors.enabled }">
+            <input
+              v-model="form.cors.enabled"
+              name="cors_enabled"
+              type="checkbox"
+              class="toggle__input"
+              @change="clearR1Errors('cors')"
+            >
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">启用 CORS 跨域支持</span>
+              <span class="option-row__desc">自动处理 OPTIONS 预检请求（返回 204）并注入 CORS 响应头</span>
+            </span>
+          </label>
+        </div>
+
+        <template v-if="form.cors.enabled">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="cors-allow-origins" class="form-label">Allow Origins (逗号分隔)</label>
+              <input
+                id="cors-allow-origins"
+                v-model="form.cors.allow_origins_text"
+                type="text"
+                class="input input--compact"
+                placeholder="https://app.example.com 或 *"
+                :aria-invalid="r1Errors.cors ? 'true' : undefined"
+                @input="clearR1Errors('cors')"
+              >
+            </div>
+            <div class="form-group">
+              <label for="cors-allow-methods" class="form-label">Allow Methods</label>
+              <input
+                id="cors-allow-methods"
+                v-model="form.cors.allow_methods_text"
+                type="text"
+                class="input input--compact"
+                placeholder="GET, POST, PUT, PATCH, DELETE, OPTIONS"
+                @input="clearR1Errors('cors')"
+              >
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="cors-allow-headers" class="form-label">Allow Headers</label>
+              <input
+                id="cors-allow-headers"
+                v-model="form.cors.allow_headers_text"
+                type="text"
+                class="input input--compact"
+                placeholder="Authorization, Content-Type"
+                @input="clearR1Errors('cors')"
+              >
+            </div>
+            <div class="form-group">
+              <label for="cors-expose-headers" class="form-label">Expose Headers</label>
+              <input
+                id="cors-expose-headers"
+                v-model="form.cors.expose_headers_text"
+                type="text"
+                class="input input--compact"
+                placeholder="X-Request-Id"
+                @input="clearR1Errors('cors')"
+              >
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="cors-max-age" class="form-label">Preflight Max-Age (秒)</label>
+              <input
+                id="cors-max-age"
+                v-model.number="form.cors.max_age"
+                type="number"
+                min="0"
+                class="input input--compact"
+                placeholder="600"
+              >
+            </div>
+            <div class="form-group r1-inline-checks">
+              <label class="r1-check">
+                <input
+                  v-model="form.cors.allow_credentials"
+                  name="cors_allow_credentials"
+                  type="checkbox"
+                  @change="clearR1Errors('cors')"
+                >
+                <span>Allow Credentials</span>
+              </label>
+            </div>
+          </div>
+          <FieldError v-if="r1Errors.cors">{{ r1Errors.cors }}</FieldError>
+        </template>
+
+        <div class="section-header section-header--split">
+          <span class="form-label">自定义响应头</span>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm"
+            data-test="add-response-header"
+            @click="addResponseHeader"
+          >
+            + 添加响应头
+          </button>
+        </div>
+
+        <div v-if="form.response_headers.length" class="headers-table">
+          <div class="headers-table__head headers-table__head--response">
+            <span class="headers-table__th">操作</span>
+            <span class="headers-table__th">名称</span>
+            <span class="headers-table__th">值</span>
+            <span class="headers-table__th--action"></span>
+          </div>
+          <div class="headers-table__body">
+            <div
+              v-for="(header, index) in form.response_headers"
+              :key="`resp-header-${index}`"
+              class="headers-table__row headers-table__row--response"
+            >
+              <div class="headers-table__cell">
+                <BaseSelect
+                  v-model="header.operation"
+                  :name="`response-header-op-${index}`"
+                  aria-label="响应头操作"
+                  class="rule-form__select"
+                  :options="RESPONSE_HEADER_OP_OPTIONS"
+                />
+              </div>
+              <div class="headers-table__cell">
+                <input
+                  v-model="header.name"
+                  type="text"
+                  class="input input--compact"
+                  data-test="response-header-name"
+                  placeholder="X-Response-Header"
+                  :aria-invalid="r1Errors.response_headers ? 'true' : undefined"
+                  @input="clearR1Errors('response_headers')"
+                >
+              </div>
+              <div class="headers-table__cell">
+                <input
+                  v-model="header.value"
+                  type="text"
+                  class="input input--compact"
+                  data-test="response-header-value"
+                  :disabled="header.operation === 'delete'"
+                  :placeholder="header.operation === 'delete' ? '删除操作无需填值' : 'value'"
+                  @input="clearR1Errors('response_headers')"
+                >
+              </div>
+              <div class="headers-table__cell--action">
+                <button
+                  type="button"
+                  class="btn btn--icon btn--danger-ghost"
+                  title="删除响应头"
+                  @click="removeResponseHeader(index)"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <FieldError v-if="r1Errors.response_headers">{{ r1Errors.response_headers }}</FieldError>
+      </div>
+
+      <!-- 上游 TLS 与超时 -->
+      <div class="settings-card settings-card--compact" data-test="upstream-tls-timeouts-card">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">上游 TLS 与超时</h3>
+            <p class="section-description">按规则定制回源 TLS 校验、SNI 覆写与连接/响应超时（留空沿用节点默认值）</p>
+          </div>
+        </div>
+
+        <div class="option-list">
+          <label class="option-row" :class="{ 'option-row--active': form.upstream_tls.insecure_skip_verify }">
+            <input
+              v-model="form.upstream_tls.insecure_skip_verify"
+              name="upstream_tls_insecure"
+              type="checkbox"
+              class="toggle__input"
+              @change="clearR1Errors('upstream')"
+            >
+            <span class="toggle__slider"></span>
+            <span class="option-row__content">
+              <span class="option-row__label">跳过上游 TLS 证书校验</span>
+              <span class="option-row__desc">仅用于内网自签证书回源场景</span>
+            </span>
+          </label>
+        </div>
+
+        <div class="form-group form-group--block">
+          <label for="upstream-tls-server-name" class="form-label">上游 TLS SNI 覆写</label>
+          <input
+            id="upstream-tls-server-name"
+            v-model="form.upstream_tls.server_name"
+            type="text"
+            class="input input--compact"
+            placeholder="留空默认使用后端主机名，例如 origin.internal"
+            :aria-invalid="r1Errors.upstream ? 'true' : undefined"
+            @input="clearR1Errors('upstream')"
+          >
+        </div>
+
+        <div class="form-row r1-timeouts-row">
+          <div class="form-group">
+            <label for="timeout-dial-ms" class="form-label">连接超时 (ms)</label>
+            <input
+              id="timeout-dial-ms"
+              v-model="form.timeouts.dial_ms"
+              type="number"
+              min="0"
+              max="3600000"
+              class="input input--compact"
+              placeholder="默认"
+              :aria-invalid="r1Errors.upstream ? 'true' : undefined"
+              @input="clearR1Errors('upstream')"
+            >
+          </div>
+          <div class="form-group">
+            <label for="timeout-tls-ms" class="form-label">TLS 握手超时 (ms)</label>
+            <input
+              id="timeout-tls-ms"
+              v-model="form.timeouts.tls_handshake_ms"
+              type="number"
+              min="0"
+              max="3600000"
+              class="input input--compact"
+              placeholder="默认"
+              :aria-invalid="r1Errors.upstream ? 'true' : undefined"
+              @input="clearR1Errors('upstream')"
+            >
+          </div>
+          <div class="form-group">
+            <label for="timeout-response-header-ms" class="form-label">响应头超时 (ms)</label>
+            <input
+              id="timeout-response-header-ms"
+              v-model="form.timeouts.response_header_ms"
+              type="number"
+              min="0"
+              max="3600000"
+              class="input input--compact"
+              placeholder="默认"
+              :aria-invalid="r1Errors.upstream ? 'true' : undefined"
+              @input="clearR1Errors('upstream')"
+            >
+          </div>
+        </div>
+        <FieldError v-if="r1Errors.upstream">{{ r1Errors.upstream }}</FieldError>
       </div>
 
       <!-- User-Agent -->
@@ -642,6 +1138,37 @@ const LB_STRATEGY_OPTIONS = [
   { value: 'random', label: '随机 (Random)' }
 ]
 
+const REDIRECT_STATUS_OPTIONS = [
+  { value: '301', label: '301 永久重定向' },
+  { value: '308', label: '308 保留方法永久重定向' }
+]
+
+const HTTP3_MODE_OPTIONS = [
+  { value: 'inherit', label: '继承节点全局设置' },
+  { value: 'enabled', label: '强制开启 (HTTP/3 + Alt-Svc)' },
+  { value: 'disabled', label: '强制关闭' }
+]
+
+const X_FRAME_OPTIONS = [
+  { value: '', label: '不设置' },
+  { value: 'DENY', label: 'DENY' },
+  { value: 'SAMEORIGIN', label: 'SAMEORIGIN' }
+]
+
+const REFERRER_POLICY_OPTIONS = [
+  { value: '', label: '不设置' },
+  { value: 'strict-origin-when-cross-origin', label: 'strict-origin-when-cross-origin' },
+  { value: 'no-referrer', label: 'no-referrer' },
+  { value: 'same-origin', label: 'same-origin' },
+  { value: 'no-referrer-when-downgrade', label: 'no-referrer-when-downgrade' }
+]
+
+const RESPONSE_HEADER_OP_OPTIONS = [
+  { value: 'set', label: '设置 (set)' },
+  { value: 'add', label: '追加 (add)' },
+  { value: 'delete', label: '删除 (delete)' }
+]
+
 const TAB_ORDER = ['basic', 'headers', 'relay']
 
 const UA_PRESETS = [
@@ -795,13 +1322,20 @@ const errors = ref({
   backend: '',
   submit: ''
 })
+const r1Errors = ref({
+  basic_auth: '',
+  cors: '',
+  response_headers: '',
+  upstream: ''
+})
 const dragState = ref({ from: -1, to: -1 })
 const frontendProtocol = ref('https://')
 const formRef = ref(null)
 
 const tabErrors = computed(() => ({
   basic: Boolean(errors.value.frontend_url || errors.value.backend),
-  headers: headerErrors.value.some((item) => Boolean(item?.name || item?.value)),
+  headers: headerErrors.value.some((item) => Boolean(item?.name || item?.value))
+    || Boolean(r1Errors.value.basic_auth || r1Errors.value.cors || r1Errors.value.response_headers || r1Errors.value.upstream),
   relay: false
 }))
 
@@ -836,6 +1370,15 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   user_agent: form.value.user_agent,
   custom_headers: form.value.custom_headers,
   egress_profile_id: Number(form.value.egress_profile_id) || 0,
+  redirect_http_to_https: form.value.redirect_http_to_https,
+  redirect_http_status: form.value.redirect_http_status,
+  http3_mode: form.value.http3_mode,
+  basic_auth: form.value.basic_auth,
+  response_headers: form.value.response_headers,
+  security_headers: form.value.security_headers,
+  cors: form.value.cors,
+  upstream_tls: form.value.upstream_tls,
+  timeouts: form.value.timeouts,
   relay_layers: form.value.relay_layers,
   relay_obfs: form.value.relay_obfs
 }))
@@ -914,6 +1457,17 @@ const hasRequestHeaderConfig = computed(() => {
     || form.value.rillight_acceleration
     || form.value.proxy_redirect === false
     || (Number(form.value.egress_profile_id) || 0) > 0
+    || form.value.basic_auth.enabled
+    || form.value.response_headers.length > 0
+    || form.value.security_headers.hsts
+    || Boolean(form.value.security_headers.x_frame_options)
+    || Boolean(form.value.security_headers.referrer_policy)
+    || form.value.cors.enabled
+    || form.value.upstream_tls.insecure_skip_verify
+    || Boolean(form.value.upstream_tls.server_name.trim())
+    || Number(form.value.timeouts.dial_ms) > 0
+    || Number(form.value.timeouts.tls_handshake_ms) > 0
+    || Number(form.value.timeouts.response_header_ms) > 0
   )
 })
 
@@ -1003,6 +1557,7 @@ watch(
     errors.value.frontend_url = ''
     errors.value.backend = ''
     errors.value.submit = ''
+    r1Errors.value = { basic_auth: '', cors: '', response_headers: '', upstream: '' }
     activeTab.value = 'basic'
     const parsed = parseUrl(form.value.frontend_url)
     frontendProtocol.value = parsed.protocol
@@ -1046,6 +1601,41 @@ function createDefaultForm() {
     user_agent: '',
     custom_headers: [],
     egress_profile_id: 0,
+    redirect_http_to_https: false,
+    redirect_http_status: '301',
+    http3_mode: 'inherit',
+    basic_auth: {
+      enabled: false,
+      realm: '',
+      users: []
+    },
+    response_headers: [],
+    security_headers: {
+      hsts: false,
+      hsts_max_age: 31536000,
+      hsts_include_subdomains: false,
+      hsts_preload: false,
+      x_frame_options: '',
+      referrer_policy: ''
+    },
+    cors: {
+      enabled: false,
+      allow_origins_text: '',
+      allow_methods_text: '',
+      allow_headers_text: '',
+      expose_headers_text: '',
+      allow_credentials: false,
+      max_age: 0
+    },
+    upstream_tls: {
+      insecure_skip_verify: false,
+      server_name: ''
+    },
+    timeouts: {
+      dial_ms: '',
+      tls_handshake_ms: '',
+      response_header_ms: ''
+    },
     relay_layers: [],
     relay_obfs: false
   }
@@ -1131,6 +1721,55 @@ function createFormState(initialData) {
     user_agent: String(initialData.user_agent || ''),
     custom_headers: normalizeCustomHeaders(initialData.custom_headers),
     egress_profile_id: initialData.egress_profile_id == null ? 0 : Number(initialData.egress_profile_id),
+    redirect_http_to_https: initialData.redirect_http_to_https === true,
+    redirect_http_status: Number(initialData.redirect_http_status) === 308 ? '308' : '301',
+    http3_mode: initialData.http3_enabled === true ? 'enabled' : (initialData.http3_enabled === false ? 'disabled' : 'inherit'),
+    basic_auth: {
+      enabled: initialData.basic_auth?.enabled === true,
+      realm: String(initialData.basic_auth?.realm || ''),
+      users: Array.isArray(initialData.basic_auth?.users)
+        ? initialData.basic_auth.users.map((u) => ({
+            username: String(u?.username || ''),
+            password: '',
+            has_password: u?.has_password === true
+          }))
+        : []
+    },
+    response_headers: Array.isArray(initialData.response_headers)
+      ? initialData.response_headers.map((h) => ({
+          name: String(h?.name || ''),
+          value: h?.value == null ? '' : String(h.value),
+          operation: ['set', 'add', 'delete'].includes(String(h?.operation || '').toLowerCase())
+            ? String(h.operation).toLowerCase()
+            : 'set'
+        }))
+      : [],
+    security_headers: {
+      hsts: initialData.security_headers?.hsts === true,
+      hsts_max_age: Number(initialData.security_headers?.hsts_max_age) || 31536000,
+      hsts_include_subdomains: initialData.security_headers?.hsts_include_subdomains === true,
+      hsts_preload: initialData.security_headers?.hsts_preload === true,
+      x_frame_options: String(initialData.security_headers?.x_frame_options || ''),
+      referrer_policy: String(initialData.security_headers?.referrer_policy || '')
+    },
+    cors: {
+      enabled: initialData.cors?.enabled === true,
+      allow_origins_text: Array.isArray(initialData.cors?.allow_origins) ? initialData.cors.allow_origins.join(', ') : '',
+      allow_methods_text: Array.isArray(initialData.cors?.allow_methods) ? initialData.cors.allow_methods.join(', ') : '',
+      allow_headers_text: Array.isArray(initialData.cors?.allow_headers) ? initialData.cors.allow_headers.join(', ') : '',
+      expose_headers_text: Array.isArray(initialData.cors?.expose_headers) ? initialData.cors.expose_headers.join(', ') : '',
+      allow_credentials: initialData.cors?.allow_credentials === true,
+      max_age: Number(initialData.cors?.max_age) || 0
+    },
+    upstream_tls: {
+      insecure_skip_verify: initialData.upstream_tls?.insecure_skip_verify === true,
+      server_name: String(initialData.upstream_tls?.server_name || '')
+    },
+    timeouts: {
+      dial_ms: initialData.timeouts?.dial_ms > 0 ? String(initialData.timeouts.dial_ms) : '',
+      tls_handshake_ms: initialData.timeouts?.tls_handshake_ms > 0 ? String(initialData.timeouts.tls_handshake_ms) : '',
+      response_header_ms: initialData.timeouts?.response_header_ms > 0 ? String(initialData.timeouts.response_header_ms) : ''
+    },
     relay_layers: getRelayLayers(initialData),
     relay_obfs: initialData.relay_obfs === true
   }
@@ -1349,6 +1988,115 @@ function clearHeaderFieldError(index, field) {
   headerErrors.value[index][field] = ''
 }
 
+function clearR1Errors(field) {
+  errors.value.submit = ''
+  if (field && field in r1Errors.value) {
+    r1Errors.value[field] = ''
+  }
+}
+
+function addBasicAuthUser() {
+  form.value.basic_auth.users.push({ username: '', password: '', has_password: false })
+  clearR1Errors('basic_auth')
+}
+
+function removeBasicAuthUser(index) {
+  form.value.basic_auth.users.splice(index, 1)
+  clearR1Errors('basic_auth')
+}
+
+function addResponseHeader() {
+  form.value.response_headers.push({ operation: 'set', name: '', value: '' })
+  clearR1Errors('response_headers')
+}
+
+function removeResponseHeader(index) {
+  form.value.response_headers.splice(index, 1)
+  clearR1Errors('response_headers')
+}
+
+function parseCommaList(text) {
+  return String(text || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function parseOptionalNonNegInt(raw) {
+  const s = String(raw ?? '').trim()
+  if (!s) return 0
+  const n = Number(s)
+  return Number.isInteger(n) ? n : NaN
+}
+
+function validateR1Fields() {
+  r1Errors.value = { basic_auth: '', cors: '', response_headers: '', upstream: '' }
+
+  if (form.value.basic_auth.enabled) {
+    const users = form.value.basic_auth.users
+    if (!users.length) {
+      r1Errors.value.basic_auth = '启用 Basic Auth 时至少需要一个用户'
+    } else {
+      const seen = new Set()
+      for (const user of users) {
+        const username = String(user.username || '').trim()
+        if (!username) {
+          r1Errors.value.basic_auth = '用户名不能为空'
+          break
+        }
+        if (/[:\r\n]/.test(username)) {
+          r1Errors.value.basic_auth = '用户名不能包含冒号或换行符'
+          break
+        }
+        if (seen.has(username)) {
+          r1Errors.value.basic_auth = `用户名 ${username} 重复`
+          break
+        }
+        seen.add(username)
+        if (!user.password && !user.has_password) {
+          r1Errors.value.basic_auth = `用户 ${username} 需要设置密码`
+          break
+        }
+      }
+    }
+  }
+
+  if (form.value.cors.enabled) {
+    const origins = parseCommaList(form.value.cors.allow_origins_text)
+    if (form.value.cors.allow_credentials && origins.includes('*')) {
+      r1Errors.value.cors = '启用 Allow Credentials 时不能使用通配符 * 来源'
+    }
+  }
+
+  for (const h of form.value.response_headers) {
+    const name = String(h?.name || '').trim()
+    const val = h?.value == null ? '' : String(h.value)
+    if (!name || !HEADER_NAME_PATTERN.test(name)) {
+      r1Errors.value.response_headers = '响应头名称不能为空且须为合法 HTTP Header 名称'
+      break
+    }
+    if (/[\r\n]/.test(val)) {
+      r1Errors.value.response_headers = '响应头值不能包含换行符'
+      break
+    }
+  }
+
+  const serverName = String(form.value.upstream_tls.server_name || '').trim()
+  if (serverName && /[\s/:]/.test(serverName)) {
+    r1Errors.value.upstream = '上游 TLS SNI 仅填写主机名，不要包含协议、路径或端口'
+  } else {
+    for (const raw of [form.value.timeouts.dial_ms, form.value.timeouts.tls_handshake_ms, form.value.timeouts.response_header_ms]) {
+      const n = parseOptionalNonNegInt(raw)
+      if (Number.isNaN(n) || n < 0 || n > 3600000) {
+        r1Errors.value.upstream = '超时必须为 0 ~ 3600000 之间的整数毫秒'
+        break
+      }
+    }
+  }
+
+  return !r1Errors.value.basic_auth && !r1Errors.value.cors && !r1Errors.value.response_headers && !r1Errors.value.upstream
+}
+
 function handleCustomHeaderNameInput(index) {
   if (shouldValidateCustomHeaders.value) {
     validateCustomHeaderRows()
@@ -1462,15 +2210,18 @@ function validate() {
 
   const basicValid = validateBasicFields()
   const headersValid = validateCustomHeaderRows()
+  const r1Valid = validateR1Fields()
 
   if (!basicValid) {
     activeTab.value = 'basic'
-  } else if (!headersValid) {
+  } else if (!headersValid || !r1Valid) {
     activeTab.value = 'headers'
-    advancedMoreOpen.value = true
+    if (!headersValid) {
+      advancedMoreOpen.value = true
+    }
   }
 
-  return basicValid && headersValid
+  return basicValid && headersValid && r1Valid
 }
 
 async function handleSubmit() {
@@ -1525,6 +2276,104 @@ async function handleSubmit() {
       payload.egress_profile_id = selectedEgressProfileID.value
     } else if (isEdit.value && Number(form.value.egress_profile_id) === 0) {
       payload.egress_profile_id = 0
+    }
+
+    const isHttpsFrontend = frontendProtocol.value === 'https://'
+    if (isHttpsFrontend && form.value.redirect_http_to_https) {
+      payload.redirect_http_to_https = true
+      payload.redirect_http_status = Number(form.value.redirect_http_status) === 308 ? 308 : 301
+    } else if (isEdit.value || props.initialData?.redirect_http_to_https) {
+      payload.redirect_http_to_https = false
+      payload.redirect_http_status = 0
+    }
+
+    if (isHttpsFrontend) {
+      if (form.value.http3_mode === 'enabled') {
+        payload.http3_enabled = true
+      } else if (form.value.http3_mode === 'disabled') {
+        payload.http3_enabled = false
+      } else if (isEdit.value) {
+        payload.http3_enabled = null
+      }
+    } else if (isEdit.value) {
+      payload.http3_enabled = null
+    }
+
+    if (form.value.basic_auth.enabled) {
+      payload.basic_auth = {
+        enabled: true,
+        realm: form.value.basic_auth.realm.trim(),
+        users: form.value.basic_auth.users.map((u) => {
+          const entry = { username: String(u.username || '').trim() }
+          if (u.password) entry.password = u.password
+          return entry
+        })
+      }
+    } else if (isEdit.value && props.initialData?.basic_auth) {
+      payload.basic_auth = { enabled: false, realm: '', users: [] }
+    }
+
+    if (form.value.response_headers.length > 0) {
+      payload.response_headers = form.value.response_headers.map((h) => ({
+        operation: h.operation || 'set',
+        name: String(h.name || '').trim(),
+        value: h.operation === 'delete' ? '' : String(h.value ?? '')
+      }))
+    } else if (isEdit.value && Array.isArray(props.initialData?.response_headers) && props.initialData.response_headers.length > 0) {
+      payload.response_headers = []
+    }
+
+    const hasSecHeaders = form.value.security_headers.hsts
+      || Boolean(form.value.security_headers.x_frame_options)
+      || Boolean(form.value.security_headers.referrer_policy)
+    if (hasSecHeaders) {
+      payload.security_headers = {
+        hsts: form.value.security_headers.hsts,
+        hsts_max_age: form.value.security_headers.hsts ? (Number(form.value.security_headers.hsts_max_age) || 31536000) : 0,
+        hsts_include_subdomains: form.value.security_headers.hsts && form.value.security_headers.hsts_include_subdomains,
+        hsts_preload: form.value.security_headers.hsts && form.value.security_headers.hsts_preload,
+        x_frame_options: form.value.security_headers.x_frame_options,
+        referrer_policy: form.value.security_headers.referrer_policy
+      }
+    } else if (isEdit.value && props.initialData?.security_headers) {
+      payload.security_headers = { hsts: false, x_frame_options: '', referrer_policy: '' }
+    }
+
+    if (form.value.cors.enabled) {
+      payload.cors = {
+        enabled: true,
+        allow_origins: parseCommaList(form.value.cors.allow_origins_text),
+        allow_methods: parseCommaList(form.value.cors.allow_methods_text),
+        allow_headers: parseCommaList(form.value.cors.allow_headers_text),
+        expose_headers: parseCommaList(form.value.cors.expose_headers_text),
+        allow_credentials: form.value.cors.allow_credentials,
+        max_age: Number(form.value.cors.max_age) || 0
+      }
+    } else if (isEdit.value && props.initialData?.cors) {
+      payload.cors = { enabled: false }
+    }
+
+    const serverName = form.value.upstream_tls.server_name.trim()
+    if (form.value.upstream_tls.insecure_skip_verify || serverName) {
+      payload.upstream_tls = {
+        insecure_skip_verify: form.value.upstream_tls.insecure_skip_verify,
+        server_name: serverName
+      }
+    } else if (isEdit.value && props.initialData?.upstream_tls) {
+      payload.upstream_tls = { insecure_skip_verify: false, server_name: '' }
+    }
+
+    const dialMs = parseOptionalNonNegInt(form.value.timeouts.dial_ms)
+    const tlsMs = parseOptionalNonNegInt(form.value.timeouts.tls_handshake_ms)
+    const respMs = parseOptionalNonNegInt(form.value.timeouts.response_header_ms)
+    if (dialMs > 0 || tlsMs > 0 || respMs > 0) {
+      payload.timeouts = {
+        dial_ms: dialMs,
+        tls_handshake_ms: tlsMs,
+        response_header_ms: respMs
+      }
+    } else if (isEdit.value && props.initialData?.timeouts) {
+      payload.timeouts = { dial_ms: 0, tls_handshake_ms: 0, response_header_ms: 0 }
     }
 
     if (isEdit.value) {
@@ -2971,6 +3820,32 @@ async function handleSubmit() {
   .section-description {
     font-size: 0.6875rem;
   }
+}
+
+.r1-inline-checks {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.9rem;
+  padding-top: 1.35rem;
+}
+
+.r1-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.r1-timeouts-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.headers-table__head--response,
+.headers-table__row--response {
+  grid-template-columns: 7.5rem 1fr 1fr auto;
 }
 
 </style>

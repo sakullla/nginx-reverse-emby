@@ -780,7 +780,11 @@ func prepareGenerationRuntime(
 	}
 	providers.providerTracker = runtime.tracker
 	for _, spec := range specs {
-		proxy, err := newServerWithResilience(spec.listener, relayListeners, providers, backendCache, sharedTransport, resilience)
+		specHTTP3 := specHTTP3Active(spec, http3Enabled)
+		proxy, err := newServerWithOptions(spec.listener, relayListeners, providers, backendCache, sharedTransport, resilience, serverBuildOptions{
+			redirectRoutes: spec.redirectRoutes,
+			globalHTTP3:    http3Enabled,
+		})
 		if err != nil {
 			_ = runtime.Close()
 			return nil, err
@@ -788,7 +792,7 @@ func prepareGenerationRuntime(
 		handler := &generationHTTPHandler{
 			server: proxy, tracker: runtime.tracker, ingress: ingressManager, bindingKey: spec.bindingKey,
 		}
-		lease, err := ingressManager.acquire(ctx, generationID, spec, providers, http3Enabled)
+		lease, err := ingressManager.acquire(ctx, generationID, spec, providers, specHTTP3)
 		if err != nil {
 			_ = runtime.Close()
 			return nil, err
@@ -820,7 +824,7 @@ func prepareGenerationRuntime(
 			}
 		}(server, listener)
 
-		if http3Enabled && spec.scheme == "https" {
+		if specHTTP3 {
 			handle, err := startHTTP3ServerOnPacket(lifetimeCtx, handler, spec, providers.TLS, lease.packet, lease.binding.quicClassifier)
 			if err != nil {
 				_ = runtime.Close()

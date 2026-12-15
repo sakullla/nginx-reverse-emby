@@ -641,25 +641,81 @@ type PluginPolicy struct {
 	Stages   []PolicyStage `json:"stages"`
 }
 
+type HTTPBasicAuthUser struct {
+	Username     string `json:"username"`
+	PasswordHash string `json:"password_hash,omitempty"`
+}
+
+type HTTPBasicAuth struct {
+	Enabled bool                `json:"enabled,omitempty"`
+	Realm   string              `json:"realm,omitempty"`
+	Users   []HTTPBasicAuthUser `json:"users,omitempty"`
+}
+
+type HTTPResponseHeader struct {
+	Name      string `json:"name"`
+	Value     string `json:"value,omitempty"`
+	Operation string `json:"operation,omitempty"`
+}
+
+type HTTPSecurityHeaders struct {
+	HSTS                  bool   `json:"hsts,omitempty"`
+	HSTSMaxAge            int    `json:"hsts_max_age,omitempty"`
+	HSTSIncludeSubDomains bool   `json:"hsts_include_subdomains,omitempty"`
+	HSTSPreload           bool   `json:"hsts_preload,omitempty"`
+	XFrameOptions         string `json:"x_frame_options,omitempty"`
+	ReferrerPolicy        string `json:"referrer_policy,omitempty"`
+}
+
+type HTTPCORSConfig struct {
+	Enabled          bool     `json:"enabled,omitempty"`
+	AllowOrigins     []string `json:"allow_origins,omitempty"`
+	AllowMethods     []string `json:"allow_methods,omitempty"`
+	AllowHeaders     []string `json:"allow_headers,omitempty"`
+	ExposeHeaders    []string `json:"expose_headers,omitempty"`
+	AllowCredentials bool     `json:"allow_credentials,omitempty"`
+	MaxAge           int      `json:"max_age,omitempty"`
+}
+
+type HTTPUpstreamTLS struct {
+	InsecureSkipVerify bool   `json:"insecure_skip_verify,omitempty"`
+	ServerName         string `json:"server_name,omitempty"`
+}
+
+type HTTPTimeouts struct {
+	DialMs           int `json:"dial_ms,omitempty"`
+	TLSHandshakeMs   int `json:"tls_handshake_ms,omitempty"`
+	ResponseHeaderMs int `json:"response_header_ms,omitempty"`
+}
+
 type HTTPRule struct {
-	ID                   int           `json:"id,omitempty"`
-	AgentID              string        `json:"agent_id,omitempty"`
-	FrontendURL          string        `json:"frontend_url"`
-	BackendURL           string        `json:"-"`
-	Backends             []HTTPBackend `json:"backends,omitempty"`
-	LoadBalancing        LoadBalancing `json:"load_balancing,omitempty"`
-	ProxyRedirect        bool          `json:"proxy_redirect,omitempty"`
-	RillightAcceleration bool          `json:"rillight_acceleration,omitempty"`
-	PassProxyHeaders     bool          `json:"pass_proxy_headers,omitempty"`
-	UserAgent            string        `json:"user_agent,omitempty"`
-	CustomHeaders        []HTTPHeader  `json:"custom_headers,omitempty"`
-	EgressProfileID      *int          `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges   []string      `json:"trusted_proxy_ranges,omitempty"`
-	RelayChain           []int         `json:"-"`
-	RelayLayers          [][]int       `json:"relay_layers,omitempty"`
-	RelayObfs            bool          `json:"relay_obfs,omitempty"`
-	PolicyRef            *PolicyRef    `json:"policy_ref,omitempty"`
-	Revision             int64         `json:"revision,omitempty"`
+	ID                   int                  `json:"id,omitempty"`
+	AgentID              string               `json:"agent_id,omitempty"`
+	FrontendURL          string               `json:"frontend_url"`
+	BackendURL           string               `json:"-"`
+	Backends             []HTTPBackend        `json:"backends,omitempty"`
+	LoadBalancing        LoadBalancing        `json:"load_balancing,omitempty"`
+	ProxyRedirect        bool                 `json:"proxy_redirect,omitempty"`
+	RillightAcceleration bool                 `json:"rillight_acceleration,omitempty"`
+	PassProxyHeaders     bool                 `json:"pass_proxy_headers,omitempty"`
+	UserAgent            string               `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPHeader         `json:"custom_headers,omitempty"`
+	EgressProfileID      *int                 `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string             `json:"trusted_proxy_ranges,omitempty"`
+	RelayChain           []int                `json:"-"`
+	RelayLayers          [][]int              `json:"relay_layers,omitempty"`
+	RelayObfs            bool                 `json:"relay_obfs,omitempty"`
+	PolicyRef            *PolicyRef           `json:"policy_ref,omitempty"`
+	RedirectHTTPToHTTPS  bool                 `json:"redirect_http_to_https,omitempty"`
+	RedirectHTTPStatus   int                  `json:"redirect_http_status,omitempty"`
+	HTTP3Enabled         *bool                `json:"http3_enabled,omitempty"`
+	BasicAuth            *HTTPBasicAuth       `json:"basic_auth,omitempty"`
+	ResponseHeaders      []HTTPResponseHeader `json:"response_headers,omitempty"`
+	SecurityHeaders      *HTTPSecurityHeaders `json:"security_headers,omitempty"`
+	CORS                 *HTTPCORSConfig      `json:"cors,omitempty"`
+	UpstreamTLS          *HTTPUpstreamTLS     `json:"upstream_tls,omitempty"`
+	Timeouts             *HTTPTimeouts        `json:"timeouts,omitempty"`
+	Revision             int64                `json:"revision,omitempty"`
 }
 
 type L4Backend struct {

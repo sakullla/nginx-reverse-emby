@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type Server struct {
 	routes            map[string][]*routeEntry
 	policyEvaluator   policy.Evaluator
 	trafficBlockState trafficBlockStateValue
+	http3Disabled     atomic.Bool
 }
 
 type TLSMaterialProvider interface {
@@ -50,6 +52,9 @@ type Providers struct {
 }
 
 type routeEntry struct {
+	server                     *Server
+	redirect                   *synthesizedRedirectRoute
+	altSvc                     string
 	media                      *mediaRoute
 	rule                       model.HTTPRule
 	backends                   backendSelection
@@ -182,6 +187,11 @@ func newServer(
 	return newServerWithResilience(listener, relayListeners, providers, backendCache, sharedTransport, StreamResilienceOptions{})
 }
 
+type serverBuildOptions struct {
+	redirectRoutes []synthesizedRedirectRoute
+	globalHTTP3    bool
+}
+
 func newServerWithResilience(
 	listener model.HTTPListener,
 	relayListeners []model.RelayListener,
@@ -189,6 +199,18 @@ func newServerWithResilience(
 	backendCache *model.Cache,
 	sharedTransport *http.Transport,
 	resilience StreamResilienceOptions,
+) (*Server, error) {
+	return newServerWithOptions(listener, relayListeners, providers, backendCache, sharedTransport, resilience, serverBuildOptions{})
+}
+
+func newServerWithOptions(
+	listener model.HTTPListener,
+	relayListeners []model.RelayListener,
+	providers Providers,
+	backendCache *model.Cache,
+	sharedTransport *http.Transport,
+	resilience StreamResilienceOptions,
+	opts serverBuildOptions,
 ) (*Server, error) {
 	s := &Server{routes: make(map[string][]*routeEntry), policyEvaluator: providers.PolicyEvaluator}
 	relayListenersByID := make(map[int]model.RelayListener, len(relayListeners))
@@ -217,16 +239,29 @@ func newServerWithResilience(
 		if len(targets) == 0 {
 			continue
 		}
-		transport := sharedTransport
-		entryDirectInteractiveTransport := directInteractiveTransport
-		entryDirectBulkTransport := directBulkTransport
+		transport, entryDirectInteractiveTransport, entryDirectBulkTransport := pooledDirectTransportsForRule(
+			sharedTransport,
+			directInteractiveTransport,
+			directBulkTransport,
+			rule,
+		)
 		var relayTransport *http.Transport
 		var relayInteractiveTransport *http.Transport
 		var relayBulkTransport *http.Transport
+		dialTimeoutMs := 0
+		if rule.Timeouts != nil {
+			dialTimeoutMs = rule.Timeouts.DialMs
+		}
 		if ruleUsesRelay(rule) {
-			relayTransport, relayInteractiveTransport, relayBulkTransport, err = newRelayTransports(rule, relayListenersByID, providers.Relay, providers.FinalHopDialer, sharedTransport, backendCache)
+			ruleBase := deriveRuleBaseTransport(sharedTransport, rule)
+			relayTransport, relayInteractiveTransport, relayBulkTransport, err = newRelayTransports(rule, relayListenersByID, providers.Relay, providers.FinalHopDialer, ruleBase, backendCache)
 			if err != nil {
 				return nil, err
+			}
+			if dialTimeoutMs > 0 {
+				wrapDialContextWithTimeout(relayTransport, dialTimeoutMs)
+				wrapDialContextWithTimeout(relayInteractiveTransport, dialTimeoutMs)
+				wrapDialContextWithTimeout(relayBulkTransport, dialTimeoutMs)
 			}
 			transport = relayTransport
 			entryDirectInteractiveTransport = nil
@@ -237,7 +272,8 @@ func newServerWithResilience(
 				return nil, err
 			}
 			if !strings.EqualFold(strings.TrimSpace(profile.Type), "direct") {
-				transport, entryDirectInteractiveTransport, entryDirectBulkTransport, err = newEgressTransports(rule, egressDialer, sharedTransport)
+				ruleBase := deriveRuleBaseTransport(sharedTransport, rule)
+				transport, entryDirectInteractiveTransport, entryDirectBulkTransport, err = newEgressTransports(rule, egressDialer, ruleBase)
 				if err != nil {
 					return nil, err
 				}
@@ -245,6 +281,11 @@ func newServerWithResilience(
 					configureEgressTransportWithFinalHop(transport, rule, egressDialer, providers.FinalHopDialer)
 					configureEgressTransportWithFinalHop(entryDirectInteractiveTransport, rule, egressDialer, providers.FinalHopDialer)
 					configureEgressTransportWithFinalHop(entryDirectBulkTransport, rule, egressDialer, providers.FinalHopDialer)
+				}
+				if dialTimeoutMs > 0 {
+					wrapDialContextWithTimeout(transport, dialTimeoutMs)
+					wrapDialContextWithTimeout(entryDirectInteractiveTransport, dialTimeoutMs)
+					wrapDialContextWithTimeout(entryDirectBulkTransport, dialTimeoutMs)
 				}
 			}
 		}
@@ -256,6 +297,8 @@ func newServerWithResilience(
 		}
 		scope := strings.ToLower(strings.TrimSpace(rule.FrontendURL))
 		s.routes[hostKey] = append(s.routes[hostKey], &routeEntry{
+			server:                     s,
+			altSvc:                     altSvcHeaderForRule(rule, ruleHTTP3Active(rule, opts.globalHTTP3)),
 			rule:                       rule,
 			media:                      media,
 			backends:                   newBackendSelection(targets, rule, scope),
@@ -275,8 +318,44 @@ func newServerWithResilience(
 			providerIdleTimeout:        providers.providerIdleTimeout,
 		})
 	}
+	for _, route := range opts.redirectRoutes {
+		routeCopy := route
+		s.routes[routeCopy.host] = append(s.routes[routeCopy.host], &routeEntry{
+			server:   s,
+			redirect: &routeCopy,
+			rule: model.HTTPRule{
+				ID:          routeCopy.ruleID,
+				FrontendURL: routeCopy.sourceFrontendURL,
+			},
+			frontendPath: routeCopy.frontendPath,
+		})
+	}
 
 	return s, nil
+}
+
+func (s *Server) disableAltSvc() {
+	if s != nil {
+		s.http3Disabled.Store(true)
+	}
+}
+
+func (s *Server) altSvcForEntry(entry *routeEntry) string {
+	if s == nil || entry == nil || s.http3Disabled.Load() {
+		return ""
+	}
+	return entry.altSvc
+}
+
+func (e *routeEntry) applyResponseHeaders(dst http.Header, req *http.Request) {
+	if e == nil {
+		return
+	}
+	altSvc := e.altSvc
+	if e.server != nil {
+		altSvc = e.server.altSvcForEntry(e)
+	}
+	applyRuleResponseHeaders(dst, req, e.rule, altSvc)
 }
 
 func egressResolverFromProviders(providers Providers) moduleegress.ProfileResolver {
@@ -305,9 +384,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			http.Error(w, body, http.StatusTooManyRequests)
 			return
 		}
+		if entry.redirect != nil {
+			serveSynthesizedRedirect(w, req, *entry.redirect)
+			return
+		}
 		control, req := takeMediaHeaders(req)
 		if decision, allowed := s.allowPolicyRequest(req, entry.rule); !allowed {
 			writeHTTPPolicyDecision(w, decision)
+			return
+		}
+		if isCORSPreflight(entry.rule, req) {
+			handleCORSPreflight(w, req, entry.rule, s.altSvcForEntry(entry))
+			return
+		}
+		if !checkBasicAuth(entry.rule.BasicAuth, req) {
+			entry.applyResponseHeaders(w.Header(), req)
+			writeBasicAuthChallenge(w, entry.rule.BasicAuth)
 			return
 		}
 		if err := entry.serveMedia(w, req, control); err != nil {
@@ -549,7 +641,9 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 			if providerScope != nil {
 				responseWriter = providerScope.responseWriter(w)
 			}
-			written, err := copyResponse(responseWriter, resp, recorder)
+			written, err := copyResponseWithHeaders(responseWriter, resp, recorder, func(header http.Header) {
+				e.applyResponseHeaders(header, req)
+			})
 			if err != nil {
 				if isBenignStreamingResponseTermination(resp, err) {
 					return nil

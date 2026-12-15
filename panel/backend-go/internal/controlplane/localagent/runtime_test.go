@@ -79,6 +79,58 @@ func TestEmbeddedSnapshotProjectsAccelerationOptions(t *testing.T) {
 	}
 }
 
+func TestEmbeddedSnapshotProjectsR1HTTPProxyFeatures(t *testing.T) {
+	http3On := true
+	snapshot := Snapshot{
+		Rules: []storage.HTTPRule{{
+			ID:                  9,
+			FrontendURL:         "https://r1.example.com/",
+			RedirectHTTPToHTTPS: true,
+			RedirectHTTPStatus:  308,
+			HTTP3Enabled:        &http3On,
+			BasicAuth: &storage.HTTPBasicAuth{
+				Enabled: true,
+				Realm:   "Private",
+				Users:   []storage.HTTPBasicAuthUser{{Username: "admin", PasswordHash: "$2a$10$hash"}},
+			},
+			ResponseHeaders: []storage.HTTPResponseHeader{{Name: "X-Custom", Value: "1", Operation: "set"}},
+			SecurityHeaders: &storage.HTTPSecurityHeaders{HSTS: true, HSTSMaxAge: 31536000, XFrameOptions: "DENY"},
+			CORS:            &storage.HTTPCORSConfig{Enabled: true, AllowOrigins: []string{"https://app.example.com"}},
+			UpstreamTLS:     &storage.HTTPUpstreamTLS{InsecureSkipVerify: true, ServerName: "origin.internal"},
+			Timeouts:        &storage.HTTPTimeouts{DialMs: 2000, TLSHandshakeMs: 3000, ResponseHeaderMs: 5000},
+		}},
+	}
+	got := toEmbeddedSnapshot(snapshot)
+	if len(got.Rules) != 1 {
+		t.Fatalf("expected 1 rule, got %d", len(got.Rules))
+	}
+	r := got.Rules[0]
+	if !r.RedirectHTTPToHTTPS || r.RedirectHTTPStatus != 308 {
+		t.Fatalf("redirect fields lost: %+v", r)
+	}
+	if r.HTTP3Enabled == nil || !*r.HTTP3Enabled {
+		t.Fatalf("http3_enabled lost: %+v", r.HTTP3Enabled)
+	}
+	if r.BasicAuth == nil || !r.BasicAuth.Enabled || len(r.BasicAuth.Users) != 1 || r.BasicAuth.Users[0].PasswordHash != "$2a$10$hash" {
+		t.Fatalf("basic_auth lost: %+v", r.BasicAuth)
+	}
+	if len(r.ResponseHeaders) != 1 || r.ResponseHeaders[0].Name != "X-Custom" {
+		t.Fatalf("response_headers lost: %+v", r.ResponseHeaders)
+	}
+	if r.SecurityHeaders == nil || !r.SecurityHeaders.HSTS || r.SecurityHeaders.XFrameOptions != "DENY" {
+		t.Fatalf("security_headers lost: %+v", r.SecurityHeaders)
+	}
+	if r.CORS == nil || !r.CORS.Enabled || len(r.CORS.AllowOrigins) != 1 {
+		t.Fatalf("cors lost: %+v", r.CORS)
+	}
+	if r.UpstreamTLS == nil || !r.UpstreamTLS.InsecureSkipVerify || r.UpstreamTLS.ServerName != "origin.internal" {
+		t.Fatalf("upstream_tls lost: %+v", r.UpstreamTLS)
+	}
+	if r.Timeouts == nil || r.Timeouts.DialMs != 2000 || r.Timeouts.TLSHandshakeMs != 3000 || r.Timeouts.ResponseHeaderMs != 5000 {
+		t.Fatalf("timeouts lost: %+v", r.Timeouts)
+	}
+}
+
 type failingPolicyEventStore struct {
 	SnapshotStore
 	err error

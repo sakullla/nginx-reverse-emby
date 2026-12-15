@@ -64,6 +64,7 @@ func (e *routeEntry) copyResumableResponse(w http.ResponseWriter, req *http.Requ
 
 func (e *routeEntry) copyResumableBody(w http.ResponseWriter, req *http.Request, resp *http.Response, state resumableResponse, recorder *traffic.Recorder, exclusive bool) (int64, error) {
 	copyProxyResponseHeaders(w.Header(), resp.Header, resp.StatusCode)
+	e.applyResponseHeaders(w.Header(), req)
 	w.Header().Set("Content-Length", strconv.FormatInt(state.responseLength(), 10))
 	w.WriteHeader(resp.StatusCode)
 	fail := func(stage string, attempts int, sentBytes int64, err error) (int64, error) {

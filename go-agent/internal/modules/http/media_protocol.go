@@ -299,6 +299,7 @@ func (e *routeEntry) publishMedia(w http.ResponseWriter, open *mediaOpen, req *h
 	}
 	windowLimit := s.windowLimit()
 	copyProxyResponseHeaders(w.Header(), resp.Header, resp.StatusCode)
+	e.applyResponseHeaders(w.Header(), req)
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set(mediaHeader, "session/1")
 	w.Header().Set(mediaHeader+"-Session", s.id)

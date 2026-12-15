@@ -23,6 +23,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func newConfigMutationExecutor(cfg config.Config, store any) *revision.Executor {
@@ -215,25 +216,72 @@ func runConfigPostCommitActions(actions []func()) {
 	}
 }
 
+type OptionalBool struct {
+	Set   bool
+	Value *bool
+}
+
+func (o *OptionalBool) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		o.Value = nil
+		return nil
+	}
+	var value bool
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	o.Value = &value
+	return nil
+}
+
+func (o OptionalBool) MarshalJSON() ([]byte, error) {
+	if o.Value == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(*o.Value)
+}
+
+type HTTPBasicAuthUserInput struct {
+	Username string `json:"username"`
+	Password string `json:"password,omitempty"`
+}
+
+type HTTPBasicAuthInput struct {
+	Enabled bool                     `json:"enabled"`
+	Realm   string                   `json:"realm,omitempty"`
+	Users   []HTTPBasicAuthUserInput `json:"users,omitempty"`
+}
+
 type HTTPRuleInput struct {
-	ID                   *int                `json:"id,omitempty"`
-	FrontendURL          *string             `json:"frontend_url,omitempty"`
-	BackendURL           *string             `json:"backend_url,omitempty"`
-	Backends             *[]HTTPRuleBackend  `json:"backends,omitempty"`
-	LoadBalancing        *HTTPLoadBalancing  `json:"load_balancing,omitempty"`
-	Enabled              *bool               `json:"enabled,omitempty"`
-	Tags                 *[]string           `json:"tags,omitempty"`
-	ProxyRedirect        *bool               `json:"proxy_redirect,omitempty"`
-	RillightAcceleration *bool               `json:"rillight_acceleration,omitempty"`
-	RelayChain           *[]int              `json:"relay_chain,omitempty"`
-	RelayLayers          *[][]int            `json:"relay_layers,omitempty"`
-	RelayObfs            *bool               `json:"relay_obfs,omitempty"`
-	PassProxyHeaders     *bool               `json:"pass_proxy_headers,omitempty"`
-	UserAgent            *string             `json:"user_agent,omitempty"`
-	CustomHeaders        *[]HTTPCustomHeader `json:"custom_headers,omitempty"`
-	EgressProfileID      *int                `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges   *[]string           `json:"trusted_proxy_ranges,omitempty"`
-	PolicyRef            *storage.PolicyRef  `json:"policy_ref,omitempty"`
+	ID                   *int                  `json:"id,omitempty"`
+	FrontendURL          *string               `json:"frontend_url,omitempty"`
+	BackendURL           *string               `json:"backend_url,omitempty"`
+	Backends             *[]HTTPRuleBackend    `json:"backends,omitempty"`
+	LoadBalancing        *HTTPLoadBalancing    `json:"load_balancing,omitempty"`
+	Enabled              *bool                 `json:"enabled,omitempty"`
+	Tags                 *[]string             `json:"tags,omitempty"`
+	ProxyRedirect        *bool                 `json:"proxy_redirect,omitempty"`
+	RillightAcceleration *bool                 `json:"rillight_acceleration,omitempty"`
+	RelayChain           *[]int                `json:"relay_chain,omitempty"`
+	RelayLayers          *[][]int              `json:"relay_layers,omitempty"`
+	RelayObfs            *bool                 `json:"relay_obfs,omitempty"`
+	PassProxyHeaders     *bool                 `json:"pass_proxy_headers,omitempty"`
+	UserAgent            *string               `json:"user_agent,omitempty"`
+	CustomHeaders        *[]HTTPCustomHeader   `json:"custom_headers,omitempty"`
+	EgressProfileID      *int                  `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   *[]string             `json:"trusted_proxy_ranges,omitempty"`
+	PolicyRef            *storage.PolicyRef    `json:"policy_ref,omitempty"`
+	RedirectHTTPToHTTPS  *bool                 `json:"redirect_http_to_https,omitempty"`
+	RedirectHTTPStatus   *int                  `json:"redirect_http_status,omitempty"`
+	HTTP3Enabled         OptionalBool          `json:"http3_enabled,omitempty"`
+	BasicAuth            *HTTPBasicAuthInput   `json:"basic_auth,omitempty"`
+	ResponseHeaders      *[]HTTPResponseHeader `json:"response_headers,omitempty"`
+	SecurityHeaders      *HTTPSecurityHeaders  `json:"security_headers,omitempty"`
+	CORS                 *HTTPCORSConfig       `json:"cors,omitempty"`
+	UpstreamTLS          *HTTPUpstreamTLS      `json:"upstream_tls,omitempty"`
+	Timeouts             *HTTPTimeouts         `json:"timeouts,omitempty"`
 }
 
 type ruleStore interface {
@@ -325,7 +373,7 @@ func (s *ruleService) List(ctx context.Context, agentID string) ([]HTTPRule, err
 
 	rules := make([]HTTPRule, 0, len(rows))
 	for _, row := range rows {
-		rules = append(rules, httpRuleFromRow(row))
+		rules = append(rules, redactHTTPRule(httpRuleFromRow(row)))
 	}
 	return rules, nil
 }
@@ -374,7 +422,7 @@ func (s *ruleService) ListPage(ctx context.Context, query ListQuery) ([]HTTPRule
 
 	filtered := make([]HTTPRule, 0, len(rows))
 	for _, row := range rows {
-		rule := httpRuleFromRow(row)
+		rule := redactHTTPRule(httpRuleFromRow(row))
 		if strings.TrimSpace(rule.AgentID) == "" {
 			rule.AgentID = row.AgentID
 		}
@@ -429,7 +477,7 @@ func (s *ruleService) Get(ctx context.Context, agentID string, id int) (HTTPRule
 	if !ok {
 		return HTTPRule{}, ErrRuleNotFound
 	}
-	return httpRuleFromRow(row), nil
+	return redactHTTPRule(httpRuleFromRow(row)), nil
 }
 
 func (s *ruleService) Create(ctx context.Context, agentID string, input HTTPRuleInput) (HTTPRule, error) {
@@ -615,7 +663,7 @@ func (s *ruleService) createLegacy(ctx context.Context, agentID string, input HT
 		certID := certID
 		s.runAfterRevisionCommit(func() { ManagedCertificateDispatcher().Submit(certID) })
 	}
-	return rule, nil
+	return redactHTTPRule(rule), nil
 }
 
 func (s *ruleService) Update(ctx context.Context, agentID string, id int, input HTTPRuleInput) (HTTPRule, error) {
@@ -844,7 +892,7 @@ func (s *ruleService) updateLegacy(ctx context.Context, agentID string, id int, 
 	if err := s.dropHTTPRulePluginBindings(ctx, resolvedID, rule.ID, dropped); err != nil {
 		return rollbackPostSave(err)
 	}
-	return rule, nil
+	return redactHTTPRule(rule), nil
 }
 
 func (s *ruleService) Delete(ctx context.Context, agentID string, id int) (HTTPRule, error) {
@@ -1001,7 +1049,7 @@ func (s *ruleService) deleteLegacy(ctx context.Context, agentID string, id int) 
 	if err := s.dropHTTPRulePluginBindings(ctx, resolvedID, deleted.ID, pluginProviderInstanceIDs(deleted)); err != nil {
 		return rollbackPostSave(err)
 	}
-	return deleted, nil
+	return redactHTTPRule(deleted), nil
 }
 
 func (s *ruleService) ensureAgentExists(ctx context.Context, agentID string) (string, error) {
@@ -1923,6 +1971,98 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 		return HTTPRule{}, err
 	}
 
+	parsedFrontend, _ := url.Parse(frontendURL)
+	frontendScheme := ""
+	frontendPort := ""
+	if parsedFrontend != nil {
+		frontendScheme = strings.ToLower(strings.TrimSpace(parsedFrontend.Scheme))
+		frontendPort = parsedFrontend.Port()
+	}
+
+	redirectHTTPToHTTPS := fallback.RedirectHTTPToHTTPS
+	if input.RedirectHTTPToHTTPS != nil {
+		redirectHTTPToHTTPS = *input.RedirectHTTPToHTTPS
+	}
+	redirectHTTPStatus := fallback.RedirectHTTPStatus
+	if input.RedirectHTTPStatus != nil {
+		redirectHTTPStatus = *input.RedirectHTTPStatus
+	}
+	if redirectHTTPToHTTPS {
+		if frontendScheme != "https" {
+			return HTTPRule{}, fmt.Errorf("%w: redirect_http_to_https is only supported for https frontend_url", ErrInvalidArgument)
+		}
+		if frontendPort == "80" {
+			return HTTPRule{}, fmt.Errorf("%w: redirect_http_to_https cannot be enabled when https frontend_url listens on port 80", ErrInvalidArgument)
+		}
+		if redirectHTTPStatus == 0 {
+			redirectHTTPStatus = 301
+		}
+		if redirectHTTPStatus != 301 && redirectHTTPStatus != 308 {
+			return HTTPRule{}, fmt.Errorf("%w: redirect_http_status must be 301 or 308", ErrInvalidArgument)
+		}
+	} else {
+		if input.RedirectHTTPStatus != nil && *input.RedirectHTTPStatus != 0 && *input.RedirectHTTPStatus != 301 && *input.RedirectHTTPStatus != 308 {
+			return HTTPRule{}, fmt.Errorf("%w: redirect_http_status must be 301 or 308", ErrInvalidArgument)
+		}
+		redirectHTTPStatus = 0
+	}
+
+	http3Enabled := copyOptionalBoolValue(fallback.HTTP3Enabled)
+	if input.HTTP3Enabled.Set || input.HTTP3Enabled.Value != nil {
+		http3Enabled = copyOptionalBoolValue(input.HTTP3Enabled.Value)
+	}
+	if frontendScheme != "https" {
+		if http3Enabled != nil && *http3Enabled {
+			return HTTPRule{}, fmt.Errorf("%w: http3_enabled is only supported for https frontend_url", ErrInvalidArgument)
+		}
+		http3Enabled = nil
+	}
+
+	basicAuth, err := normalizeHTTPBasicAuthInput(input.BasicAuth, fallback.BasicAuth)
+	if err != nil {
+		return HTTPRule{}, err
+	}
+
+	responseHeaders := cloneHTTPResponseHeaders(fallback.ResponseHeaders)
+	if input.ResponseHeaders != nil {
+		responseHeaders, err = normalizeHTTPResponseHeaders(*input.ResponseHeaders)
+		if err != nil {
+			return HTTPRule{}, err
+		}
+	}
+
+	securityHeaders := cloneHTTPSecurityHeaders(fallback.SecurityHeaders)
+	if input.SecurityHeaders != nil {
+		securityHeaders, err = normalizeHTTPSecurityHeaders(input.SecurityHeaders)
+		if err != nil {
+			return HTTPRule{}, err
+		}
+	}
+
+	corsConfig := cloneHTTPCORSConfig(fallback.CORS)
+	if input.CORS != nil {
+		corsConfig, err = normalizeHTTPCORSConfig(input.CORS)
+		if err != nil {
+			return HTTPRule{}, err
+		}
+	}
+
+	upstreamTLS := cloneHTTPUpstreamTLS(fallback.UpstreamTLS)
+	if input.UpstreamTLS != nil {
+		upstreamTLS, err = normalizeHTTPUpstreamTLS(input.UpstreamTLS)
+		if err != nil {
+			return HTTPRule{}, err
+		}
+	}
+
+	timeouts := cloneHTTPTimeouts(fallback.Timeouts)
+	if input.Timeouts != nil {
+		timeouts, err = normalizeHTTPTimeouts(input.Timeouts)
+		if err != nil {
+			return HTTPRule{}, err
+		}
+	}
+
 	egressProfileID, err := normalizeEgressProfileIDInput(input.EgressProfileID, fallback.EgressProfileID)
 	if err != nil {
 		return HTTPRule{}, err
@@ -1963,6 +2103,15 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 		EgressProfileID:      egressProfileID,
 		TrustedProxyRanges:   trustedProxyRanges,
 		PolicyRef:            policyRef,
+		RedirectHTTPToHTTPS:  redirectHTTPToHTTPS,
+		RedirectHTTPStatus:   redirectHTTPStatus,
+		HTTP3Enabled:         http3Enabled,
+		BasicAuth:            basicAuth,
+		ResponseHeaders:      responseHeaders,
+		SecurityHeaders:      securityHeaders,
+		CORS:                 corsConfig,
+		UpstreamTLS:          upstreamTLS,
+		Timeouts:             timeouts,
 		Revision:             fallback.Revision,
 	}, nil
 }
@@ -2457,6 +2606,15 @@ func httpRuleFromRow(row storage.HTTPRuleRow) HTTPRule {
 		EgressProfileID:      normalizeOptionalPositiveInt(row.EgressProfileID),
 		TrustedProxyRanges:   parseStringArray(row.TrustedProxyRangesJSON),
 		PolicyRef:            parseRulePolicyRef(row.PolicyRefJSON),
+		RedirectHTTPToHTTPS:  row.RedirectHTTPToHTTPS,
+		RedirectHTTPStatus:   row.RedirectHTTPStatus,
+		HTTP3Enabled:         copyOptionalBoolValue(row.HTTP3Enabled),
+		BasicAuth:            parseRuleBasicAuth(row.BasicAuthJSON),
+		ResponseHeaders:      parseRuleResponseHeaders(row.ResponseHeadersJSON),
+		SecurityHeaders:      parseRuleSecurityHeaders(row.SecurityHeadersJSON),
+		CORS:                 parseRuleCORSConfig(row.CORSJSON),
+		UpstreamTLS:          parseRuleUpstreamTLS(row.UpstreamTLSJSON),
+		Timeouts:             parseRuleTimeouts(row.TimeoutsJSON),
 		Revision:             row.Revision,
 	}
 }
@@ -2482,8 +2640,507 @@ func httpRuleToRow(rule HTTPRule) storage.HTTPRuleRow {
 		EgressProfileID:        normalizeOptionalPositiveInt(rule.EgressProfileID),
 		TrustedProxyRangesJSON: marshalJSON(rule.TrustedProxyRanges, "[]"),
 		PolicyRefJSON:          marshalJSON(rule.PolicyRef, ""),
+		RedirectHTTPToHTTPS:    rule.RedirectHTTPToHTTPS,
+		RedirectHTTPStatus:     rule.RedirectHTTPStatus,
+		HTTP3Enabled:           copyOptionalBoolValue(rule.HTTP3Enabled),
+		BasicAuthJSON:          marshalRuleBasicAuth(rule.BasicAuth),
+		ResponseHeadersJSON:    marshalJSON(rule.ResponseHeaders, "[]"),
+		SecurityHeadersJSON:    marshalJSON(rule.SecurityHeaders, ""),
+		CORSJSON:               marshalJSON(rule.CORS, ""),
+		UpstreamTLSJSON:        marshalJSON(rule.UpstreamTLS, ""),
+		TimeoutsJSON:           marshalJSON(rule.Timeouts, ""),
 		Revision:               rule.Revision,
 	}
+}
+
+func redactHTTPRule(rule HTTPRule) HTTPRule {
+	if rule.BasicAuth == nil {
+		return rule
+	}
+	redacted := &HTTPBasicAuth{
+		Enabled: rule.BasicAuth.Enabled,
+		Realm:   rule.BasicAuth.Realm,
+	}
+	if len(rule.BasicAuth.Users) > 0 {
+		redacted.Users = make([]HTTPBasicAuthUser, len(rule.BasicAuth.Users))
+		for i, u := range rule.BasicAuth.Users {
+			redacted.Users[i] = HTTPBasicAuthUser{
+				Username:    u.Username,
+				HasPassword: u.HasPassword || u.PasswordHash != "",
+			}
+		}
+	}
+	rule.BasicAuth = redacted
+	return rule
+}
+
+func copyOptionalBoolValue(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func cloneHTTPBasicAuth(auth *HTTPBasicAuth) *HTTPBasicAuth {
+	if auth == nil {
+		return nil
+	}
+	out := &HTTPBasicAuth{
+		Enabled: auth.Enabled,
+		Realm:   auth.Realm,
+	}
+	if len(auth.Users) > 0 {
+		out.Users = append([]HTTPBasicAuthUser(nil), auth.Users...)
+	}
+	return out
+}
+
+func cloneHTTPResponseHeaders(headers []HTTPResponseHeader) []HTTPResponseHeader {
+	if len(headers) == 0 {
+		return nil
+	}
+	return append([]HTTPResponseHeader(nil), headers...)
+}
+
+func cloneHTTPSecurityHeaders(sec *HTTPSecurityHeaders) *HTTPSecurityHeaders {
+	if sec == nil {
+		return nil
+	}
+	c := *sec
+	return &c
+}
+
+func cloneHTTPCORSConfig(cors *HTTPCORSConfig) *HTTPCORSConfig {
+	if cors == nil {
+		return nil
+	}
+	out := *cors
+	out.AllowOrigins = append([]string(nil), cors.AllowOrigins...)
+	out.AllowMethods = append([]string(nil), cors.AllowMethods...)
+	out.AllowHeaders = append([]string(nil), cors.AllowHeaders...)
+	out.ExposeHeaders = append([]string(nil), cors.ExposeHeaders...)
+	return &out
+}
+
+func cloneHTTPUpstreamTLS(tlsCfg *HTTPUpstreamTLS) *HTTPUpstreamTLS {
+	if tlsCfg == nil {
+		return nil
+	}
+	c := *tlsCfg
+	return &c
+}
+
+func cloneHTTPTimeouts(timeouts *HTTPTimeouts) *HTTPTimeouts {
+	if timeouts == nil {
+		return nil
+	}
+	c := *timeouts
+	return &c
+}
+
+func normalizeHTTPBasicAuthInput(input *HTTPBasicAuthInput, fallback *HTTPBasicAuth) (*HTTPBasicAuth, error) {
+	if input == nil {
+		return cloneHTTPBasicAuth(fallback), nil
+	}
+	existingHashes := make(map[string]string)
+	if fallback != nil {
+		for _, u := range fallback.Users {
+			if u.Username != "" && u.PasswordHash != "" {
+				existingHashes[u.Username] = u.PasswordHash
+			}
+		}
+	}
+	realm := strings.TrimSpace(input.Realm)
+	if strings.ContainsAny(realm, "\r\n") {
+		return nil, fmt.Errorf("%w: basic_auth realm must not contain CR or LF", ErrInvalidArgument)
+	}
+	seenUsers := make(map[string]struct{}, len(input.Users))
+	users := make([]HTTPBasicAuthUser, 0, len(input.Users))
+	for _, u := range input.Users {
+		username := strings.TrimSpace(u.Username)
+		if username == "" {
+			return nil, fmt.Errorf("%w: basic_auth username is required", ErrInvalidArgument)
+		}
+		if strings.ContainsAny(username, ":\r\n") {
+			return nil, fmt.Errorf("%w: basic_auth username %q contains invalid characters", ErrInvalidArgument, username)
+		}
+		if _, dup := seenUsers[username]; dup {
+			return nil, fmt.Errorf("%w: duplicate basic_auth username %q", ErrInvalidArgument, username)
+		}
+		seenUsers[username] = struct{}{}
+
+		hash := ""
+		if u.Password != "" {
+			if len([]byte(u.Password)) > 72 {
+				return nil, fmt.Errorf("%w: basic_auth password for %q exceeds 72-byte bcrypt limit", ErrInvalidArgument, username)
+			}
+			generated, err := bcrypt.GenerateFromPassword([]byte(u.Password), bcrypt.DefaultCost)
+			if err != nil {
+				return nil, fmt.Errorf("hash basic_auth password: %w", err)
+			}
+			hash = string(generated)
+		} else if existing, ok := existingHashes[username]; ok {
+			hash = existing
+		} else {
+			return nil, fmt.Errorf("%w: basic_auth user %q requires a password", ErrInvalidArgument, username)
+		}
+		users = append(users, HTTPBasicAuthUser{
+			Username:     username,
+			HasPassword:  true,
+			PasswordHash: hash,
+		})
+	}
+	if input.Enabled && len(users) == 0 {
+		return nil, fmt.Errorf("%w: basic_auth requires at least one user when enabled", ErrInvalidArgument)
+	}
+	if input.Enabled && realm == "" {
+		realm = "Restricted"
+	}
+	if !input.Enabled && len(users) == 0 && realm == "" {
+		return nil, nil
+	}
+	return &HTTPBasicAuth{
+		Enabled: input.Enabled,
+		Realm:   realm,
+		Users:   users,
+	}, nil
+}
+
+func isValidHTTPHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeHTTPResponseHeaders(headers []HTTPResponseHeader) ([]HTTPResponseHeader, error) {
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	normalized := make([]HTTPResponseHeader, 0, len(headers))
+	for _, h := range headers {
+		name := strings.TrimSpace(h.Name)
+		if !isValidHTTPHeaderName(name) {
+			return nil, fmt.Errorf("%w: response_headers name %q is invalid", ErrInvalidArgument, h.Name)
+		}
+		if strings.ContainsAny(h.Value, "\r\n") {
+			return nil, fmt.Errorf("%w: response_headers value for %q must not contain CR or LF", ErrInvalidArgument, name)
+		}
+		op := strings.ToLower(strings.TrimSpace(h.Operation))
+		switch op {
+		case "", "set":
+			op = "set"
+		case "add":
+			op = "add"
+		case "delete", "del", "remove":
+			op = "delete"
+		default:
+			return nil, fmt.Errorf("%w: response_headers operation %q must be set, add, or delete", ErrInvalidArgument, h.Operation)
+		}
+		val := strings.TrimSpace(h.Value)
+		if op == "delete" {
+			val = ""
+		}
+		normalized = append(normalized, HTTPResponseHeader{
+			Name:      name,
+			Value:     val,
+			Operation: op,
+		})
+	}
+	return normalized, nil
+}
+
+var allowedReferrerPolicies = map[string]struct{}{
+	"no-referrer":                     {},
+	"no-referrer-when-downgrade":      {},
+	"origin":                          {},
+	"origin-when-cross-origin":        {},
+	"same-origin":                     {},
+	"strict-origin":                   {},
+	"strict-origin-when-cross-origin": {},
+	"unsafe-url":                      {},
+}
+
+func normalizeHTTPSecurityHeaders(sec *HTTPSecurityHeaders) (*HTTPSecurityHeaders, error) {
+	if sec == nil {
+		return nil, nil
+	}
+	if sec.HSTSMaxAge < 0 {
+		return nil, fmt.Errorf("%w: security_headers hsts_max_age must be >= 0", ErrInvalidArgument)
+	}
+	xfo := strings.ToUpper(strings.TrimSpace(sec.XFrameOptions))
+	if xfo != "" && xfo != "DENY" && xfo != "SAMEORIGIN" {
+		return nil, fmt.Errorf("%w: security_headers x_frame_options must be DENY or SAMEORIGIN", ErrInvalidArgument)
+	}
+	rp := strings.ToLower(strings.TrimSpace(sec.ReferrerPolicy))
+	if rp != "" {
+		if _, ok := allowedReferrerPolicies[rp]; !ok {
+			return nil, fmt.Errorf("%w: security_headers referrer_policy %q is invalid", ErrInvalidArgument, sec.ReferrerPolicy)
+		}
+	}
+	if !sec.HSTS && xfo == "" && rp == "" {
+		return nil, nil
+	}
+	maxAge := sec.HSTSMaxAge
+	if sec.HSTS && maxAge == 0 {
+		maxAge = 31536000
+	}
+	return &HTTPSecurityHeaders{
+		HSTS:                  sec.HSTS,
+		HSTSMaxAge:            maxAge,
+		HSTSIncludeSubDomains: sec.HSTS && sec.HSTSIncludeSubDomains,
+		HSTSPreload:           sec.HSTS && sec.HSTSPreload,
+		XFrameOptions:         xfo,
+		ReferrerPolicy:        rp,
+	}, nil
+}
+
+func normalizeCORSStringList(items []string, field string) ([]string, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, raw := range items {
+		if strings.ContainsAny(raw, "\r\n") {
+			return nil, fmt.Errorf("%w: cors %s must not contain CR or LF", ErrInvalidArgument, field)
+		}
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func normalizeHTTPCORSConfig(cors *HTTPCORSConfig) (*HTTPCORSConfig, error) {
+	if cors == nil {
+		return nil, nil
+	}
+	origins, err := normalizeCORSStringList(cors.AllowOrigins, "allow_origins")
+	if err != nil {
+		return nil, err
+	}
+	methods, err := normalizeCORSStringList(cors.AllowMethods, "allow_methods")
+	if err != nil {
+		return nil, err
+	}
+	headers, err := normalizeCORSStringList(cors.AllowHeaders, "allow_headers")
+	if err != nil {
+		return nil, err
+	}
+	expose, err := normalizeCORSStringList(cors.ExposeHeaders, "expose_headers")
+	if err != nil {
+		return nil, err
+	}
+	if cors.MaxAge < 0 {
+		return nil, fmt.Errorf("%w: cors max_age must be >= 0", ErrInvalidArgument)
+	}
+	if cors.Enabled && cors.AllowCredentials {
+		for _, o := range origins {
+			if o == "*" {
+				return nil, fmt.Errorf("%w: cors allow_credentials cannot be combined with wildcard \"*\" origin", ErrInvalidArgument)
+			}
+		}
+	}
+	if !cors.Enabled && len(origins) == 0 && len(methods) == 0 && len(headers) == 0 && len(expose) == 0 {
+		return nil, nil
+	}
+	return &HTTPCORSConfig{
+		Enabled:          cors.Enabled,
+		AllowOrigins:     origins,
+		AllowMethods:     methods,
+		AllowHeaders:     headers,
+		ExposeHeaders:    expose,
+		AllowCredentials: cors.AllowCredentials,
+		MaxAge:           cors.MaxAge,
+	}, nil
+}
+
+func normalizeHTTPUpstreamTLS(tlsCfg *HTTPUpstreamTLS) (*HTTPUpstreamTLS, error) {
+	if tlsCfg == nil {
+		return nil, nil
+	}
+	serverName := strings.TrimSpace(tlsCfg.ServerName)
+	if serverName != "" {
+		if strings.ContainsAny(serverName, " \t\r\n/:") {
+			return nil, fmt.Errorf("%w: upstream_tls server_name %q must be a hostname without scheme, path, or port", ErrInvalidArgument, tlsCfg.ServerName)
+		}
+	}
+	if !tlsCfg.InsecureSkipVerify && serverName == "" {
+		return nil, nil
+	}
+	return &HTTPUpstreamTLS{
+		InsecureSkipVerify: tlsCfg.InsecureSkipVerify,
+		ServerName:         serverName,
+	}, nil
+}
+
+const maxHTTPTimeoutMs = 3600000
+
+func normalizeHTTPTimeouts(timeouts *HTTPTimeouts) (*HTTPTimeouts, error) {
+	if timeouts == nil {
+		return nil, nil
+	}
+	for _, field := range []struct {
+		name string
+		val  int
+	}{
+		{"dial_ms", timeouts.DialMs},
+		{"tls_handshake_ms", timeouts.TLSHandshakeMs},
+		{"response_header_ms", timeouts.ResponseHeaderMs},
+	} {
+		if field.val < 0 || field.val > maxHTTPTimeoutMs {
+			return nil, fmt.Errorf("%w: timeouts %s must be between 0 and %d", ErrInvalidArgument, field.name, maxHTTPTimeoutMs)
+		}
+	}
+	if timeouts.DialMs == 0 && timeouts.TLSHandshakeMs == 0 && timeouts.ResponseHeaderMs == 0 {
+		return nil, nil
+	}
+	return &HTTPTimeouts{
+		DialMs:           timeouts.DialMs,
+		TLSHandshakeMs:   timeouts.TLSHandshakeMs,
+		ResponseHeaderMs: timeouts.ResponseHeaderMs,
+	}, nil
+}
+
+func marshalRuleBasicAuth(auth *HTTPBasicAuth) string {
+	if auth == nil {
+		return ""
+	}
+	dto := storage.HTTPBasicAuth{
+		Enabled: auth.Enabled,
+		Realm:   auth.Realm,
+	}
+	if len(auth.Users) > 0 {
+		dto.Users = make([]storage.HTTPBasicAuthUser, len(auth.Users))
+		for i, u := range auth.Users {
+			dto.Users[i] = storage.HTTPBasicAuthUser{
+				Username:     u.Username,
+				PasswordHash: u.PasswordHash,
+			}
+		}
+	}
+	return marshalJSON(dto, "")
+}
+
+func parseRuleBasicAuth(raw string) *HTTPBasicAuth {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var dto storage.HTTPBasicAuth
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		return nil
+	}
+	if !dto.Enabled && len(dto.Users) == 0 && strings.TrimSpace(dto.Realm) == "" {
+		return nil
+	}
+	out := &HTTPBasicAuth{
+		Enabled: dto.Enabled,
+		Realm:   dto.Realm,
+	}
+	if len(dto.Users) > 0 {
+		out.Users = make([]HTTPBasicAuthUser, len(dto.Users))
+		for i, u := range dto.Users {
+			out.Users[i] = HTTPBasicAuthUser{
+				Username:     u.Username,
+				HasPassword:  u.PasswordHash != "",
+				PasswordHash: u.PasswordHash,
+			}
+		}
+	}
+	return out
+}
+
+func parseRuleResponseHeaders(raw string) []HTTPResponseHeader {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "[]" {
+		return nil
+	}
+	var headers []HTTPResponseHeader
+	if err := json.Unmarshal([]byte(raw), &headers); err != nil || len(headers) == 0 {
+		return nil
+	}
+	return headers
+}
+
+func parseRuleSecurityHeaders(raw string) *HTTPSecurityHeaders {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var sec HTTPSecurityHeaders
+	if err := json.Unmarshal([]byte(raw), &sec); err != nil {
+		return nil
+	}
+	if !sec.HSTS && strings.TrimSpace(sec.XFrameOptions) == "" && strings.TrimSpace(sec.ReferrerPolicy) == "" {
+		return nil
+	}
+	return &sec
+}
+
+func parseRuleCORSConfig(raw string) *HTTPCORSConfig {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var cors HTTPCORSConfig
+	if err := json.Unmarshal([]byte(raw), &cors); err != nil {
+		return nil
+	}
+	if !cors.Enabled && len(cors.AllowOrigins) == 0 && len(cors.AllowMethods) == 0 && len(cors.AllowHeaders) == 0 && len(cors.ExposeHeaders) == 0 {
+		return nil
+	}
+	return &cors
+}
+
+func parseRuleUpstreamTLS(raw string) *HTTPUpstreamTLS {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var tlsCfg HTTPUpstreamTLS
+	if err := json.Unmarshal([]byte(raw), &tlsCfg); err != nil {
+		return nil
+	}
+	if !tlsCfg.InsecureSkipVerify && strings.TrimSpace(tlsCfg.ServerName) == "" {
+		return nil
+	}
+	return &tlsCfg
+}
+
+func parseRuleTimeouts(raw string) *HTTPTimeouts {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil
+	}
+	var timeouts HTTPTimeouts
+	if err := json.Unmarshal([]byte(raw), &timeouts); err != nil {
+		return nil
+	}
+	if timeouts.DialMs <= 0 && timeouts.TLSHandshakeMs <= 0 && timeouts.ResponseHeaderMs <= 0 {
+		return nil
+	}
+	return &timeouts
 }
 
 func normalizeTrustedPeerRanges(values []string) ([]string, error) {
@@ -2694,7 +3351,8 @@ func maxInt(values ...int) int {
 func validateUniqueHTTPFrontendBinding(rows []storage.HTTPRuleRow) error {
 	seen := make(map[string]int, len(rows))
 	for _, row := range rows {
-		binding, ok := frontendBindingIdentity(httpRuleFromRow(row))
+		rule := httpRuleFromRow(row)
+		binding, ok := frontendBindingIdentity(rule)
 		if !ok {
 			continue
 		}
@@ -2702,8 +3360,32 @@ func validateUniqueHTTPFrontendBinding(rows []storage.HTTPRuleRow) error {
 			return newConflictError("frontend_url conflicts with existing rule: %d", existingID)
 		}
 		seen[binding] = row.ID
+		if redirectBinding, hasRedirect := synthesizedHTTPRedirectBindingIdentity(rule); hasRedirect {
+			if existingID, exists := seen[redirectBinding]; exists && existingID != row.ID {
+				return newConflictError("redirect_http_to_https conflicts with existing rule on port 80: %d", existingID)
+			}
+			seen[redirectBinding] = row.ID
+		}
 	}
 	return nil
+}
+
+func synthesizedHTTPRedirectBindingIdentity(rule HTTPRule) (string, bool) {
+	if !rule.RedirectHTTPToHTTPS {
+		return "", false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rule.FrontendURL))
+	if err != nil || parsed == nil {
+		return "", false
+	}
+	if strings.ToLower(strings.TrimSpace(parsed.Scheme)) != "https" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" {
+		return "", false
+	}
+	return "http://" + host + ":80" + normalizeRuleFrontendPath(parsed.Path), true
 }
 
 func frontendBindingIdentity(rule HTTPRule) (string, bool) {

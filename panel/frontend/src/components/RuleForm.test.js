@@ -669,6 +669,176 @@ describe('RuleForm usability', () => {
   })
 })
 
+describe('RuleForm R1 HTTP proxy features', () => {
+  beforeEach(() => {
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.query.data.value = { agentId: 'edge-a', providers: [] }
+    mocks.query.isLoading.value = false
+    mocks.query.isFetching.value = false
+    mocks.query.isError.value = false
+    mocks.query.isSuccess.value = true
+    mocks.query.error.value = null
+    mocks.relayListeners.value = []
+  })
+
+  function tabButton(wrapper, tab) {
+    return wrapper.get(`.form-tabs__btn[data-tab="${tab}"]`)
+  }
+
+  it('submits HTTPS redirect, HTTP/3 toggle, Basic Auth, security/CORS/response headers, and upstream TLS/timeouts', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    await fillFrontend(wrapper, 'media.example.com')
+    await wrapper.get('#backend-url').setValue('10.0.0.5:8920')
+
+    // HTTPS entry card on basic tab
+    await wrapper.get('input[name="redirect_http_to_https"]').setValue(true)
+    await selectOption(wrapper, '[data-name="redirect-http-status"]', '308')
+    await selectOption(wrapper, '[data-name="http3-mode"]', 'enabled')
+
+    // Advanced tab
+    await tabButton(wrapper, 'headers').trigger('click')
+    expect(wrapper.findAll('select')).toHaveLength(0)
+
+    // Basic Auth
+    await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
+    await wrapper.get('#basic-auth-realm').setValue('Private Media')
+    await wrapper.get('[data-test="add-basic-auth-user"]').trigger('click')
+    await wrapper.get('[data-test="basic-auth-username"]').setValue('alice')
+    await wrapper.get('[data-test="basic-auth-password"]').setValue('secret123')
+
+    // Security headers
+    await wrapper.get('input[name="security_hsts"]').setValue(true)
+    await wrapper.get('input[name="hsts_include_subdomains"]').setValue(true)
+    await selectOption(wrapper, '[data-name="security-x-frame-options"]', 'DENY')
+    await selectOption(wrapper, '[data-name="security-referrer-policy"]', 'strict-origin-when-cross-origin')
+
+    // CORS
+    await wrapper.get('input[name="cors_enabled"]').setValue(true)
+    await wrapper.get('#cors-allow-origins').setValue('https://app.example.com, https://web.example.com')
+    await wrapper.get('#cors-allow-methods').setValue('GET, POST')
+    await wrapper.get('#cors-allow-headers').setValue('Authorization, Content-Type')
+    await wrapper.get('#cors-expose-headers').setValue('X-Request-Id')
+    await wrapper.get('input[name="cors_allow_credentials"]').setValue(true)
+    await wrapper.get('#cors-max-age').setValue('600')
+
+    // Custom response headers
+    await wrapper.get('[data-test="add-response-header"]').trigger('click')
+    await selectOption(wrapper, '[data-name="response-header-op-0"]', 'delete')
+    await wrapper.get('[data-test="response-header-name"]').setValue('X-Powered-By')
+
+    // Upstream TLS & timeouts
+    await wrapper.get('input[name="upstream_tls_insecure"]').setValue(true)
+    await wrapper.get('#upstream-tls-server-name').setValue('origin.internal')
+    await wrapper.get('#timeout-dial-ms').setValue('2000')
+    await wrapper.get('#timeout-tls-ms').setValue('3000')
+    await wrapper.get('#timeout-response-header-ms').setValue('15000')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    const payload = mocks.createMutateAsync.mock.calls[0][0]
+    expect(payload.redirect_http_to_https).toBe(true)
+    expect(payload.redirect_http_status).toBe(308)
+    expect(payload.http3_enabled).toBe(true)
+    expect(payload.basic_auth).toEqual({
+      enabled: true,
+      realm: 'Private Media',
+      users: [{ username: 'alice', password: 'secret123' }]
+    })
+    expect(payload.security_headers).toEqual({
+      hsts: true,
+      hsts_max_age: 31536000,
+      hsts_include_subdomains: true,
+      hsts_preload: false,
+      x_frame_options: 'DENY',
+      referrer_policy: 'strict-origin-when-cross-origin'
+    })
+    expect(payload.cors).toEqual({
+      enabled: true,
+      allow_origins: ['https://app.example.com', 'https://web.example.com'],
+      allow_methods: ['GET', 'POST'],
+      allow_headers: ['Authorization', 'Content-Type'],
+      expose_headers: ['X-Request-Id'],
+      allow_credentials: true,
+      max_age: 600
+    })
+    expect(payload.response_headers).toEqual([
+      { operation: 'delete', name: 'X-Powered-By', value: '' }
+    ])
+    expect(payload.upstream_tls).toEqual({
+      insecure_skip_verify: true,
+      server_name: 'origin.internal'
+    })
+    expect(payload.timeouts).toEqual({
+      dial_ms: 2000,
+      tls_handshake_ms: 3000,
+      response_header_ms: 15000
+    })
+  })
+
+  it('preserves existing Basic Auth users without requiring password re-entry on edit and resets HTTP/3 to inherit', async () => {
+    const wrapper = mountForm({
+      id: 88,
+      frontend_url: 'https://auth.example.com',
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      http3_enabled: true,
+      basic_auth: {
+        enabled: true,
+        realm: 'Vault',
+        users: [{ username: 'alice', has_password: true }]
+      }
+    })
+    await flushPromises()
+
+    // Reset HTTP/3 from enabled back to inherit (null)
+    await selectOption(wrapper, '[data-name="http3-mode"]', 'inherit')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    const payload = mocks.updateMutateAsync.mock.calls[0][0]
+    expect(payload.http3_enabled).toBeNull()
+    expect(payload.basic_auth).toEqual({
+      enabled: true,
+      realm: 'Vault',
+      users: [{ username: 'alice' }]
+    })
+  })
+
+  it('validates Basic Auth empty users and CORS wildcard with credentials', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    await fillFrontend(wrapper, 'validate.example.com')
+    await wrapper.get('#backend-url').setValue('10.0.0.5:8096')
+    await tabButton(wrapper, 'headers').trigger('click')
+
+    await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
+    await wrapper.get('input[name="cors_enabled"]').setValue(true)
+    await wrapper.get('#cors-allow-origins').setValue('*')
+    await wrapper.get('input[name="cors_allow_credentials"]').setValue(true)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('启用 Basic Auth 时至少需要一个用户')
+    expect(wrapper.text()).toContain('启用 Allow Credentials 时不能使用通配符 * 来源')
+  })
+
+  it('hides HTTPS entry card for plain http:// frontends', async () => {
+    const wrapper = mountForm({
+      id: 89,
+      frontend_url: 'http://plain.example.com',
+      backends: [{ url: 'http://127.0.0.1:8096' }]
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="https-entry-card"]').exists()).toBe(false)
+  })
+})
+
 function publishedPortFixture(agentId, extra = {}) {
   return {
     kind: 'published_port',

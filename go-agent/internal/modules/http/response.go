@@ -15,6 +15,10 @@ import (
 )
 
 func copyResponse(w http.ResponseWriter, resp *http.Response, recorder *traffic.Recorder) (int64, error) {
+	return copyResponseWithHeaders(w, resp, recorder, nil)
+}
+
+func copyResponseWithHeaders(w http.ResponseWriter, resp *http.Response, recorder *traffic.Recorder, customizeHeaders func(http.Header)) (int64, error) {
 	if resp == nil {
 		return 0, nil
 	}
@@ -22,6 +26,9 @@ func copyResponse(w http.ResponseWriter, resp *http.Response, recorder *traffic.
 		defer resp.Body.Close()
 	}
 	copyProxyResponseHeaders(w.Header(), resp.Header, resp.StatusCode)
+	if customizeHeaders != nil {
+		customizeHeaders(w.Header())
+	}
 	w.WriteHeader(resp.StatusCode)
 	if proxyResponseNeedsImmediateFlush(resp) {
 		if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
