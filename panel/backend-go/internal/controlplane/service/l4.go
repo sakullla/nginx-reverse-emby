@@ -1334,13 +1334,14 @@ func ensureUniqueL4Listen(rules []L4Rule, next L4Rule, excludeID int) error {
 		return fmt.Errorf("%w: udp proxy entry requires a same-port TCP SOCKS5 proxy entry on the same agent", ErrInvalidArgument)
 	}
 
+	nextListenHost := normalizeSnapshotListenHost(effectiveL4ListenHost(next))
 	nextListenSpec := formatL4ListenSpec(effectiveL4ListenHost(next), next.ListenPort, next.ListenPortEnd)
 	for _, rule := range rules {
 		if rule.ID == excludeID {
 			continue
 		}
 		if l4ListenConflicts(rule, next) {
-			if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) {
+			if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) && normalizeSnapshotListenHost(effectiveL4ListenHost(rule)) == nextListenHost {
 				return newConflictError(
 					"tls_sni listen %s:%s has conflicting SNI route with rule #%d",
 					next.Protocol,
@@ -1507,7 +1508,9 @@ func l4ListenConflicts(rule L4Rule, next L4Rule) bool {
 	if !strings.EqualFold(strings.TrimSpace(rule.Protocol), strings.TrimSpace(next.Protocol)) {
 		return false
 	}
-	if effectiveL4ListenHost(rule) != effectiveL4ListenHost(next) {
+	ruleHost := normalizeSnapshotListenHost(effectiveL4ListenHost(rule))
+	nextHost := normalizeSnapshotListenHost(effectiveL4ListenHost(next))
+	if !snapshotHostsOverlap(ruleHost, nextHost) {
 		return false
 	}
 	rStart, rEnd := l4RulePortBounds(rule)
@@ -1515,7 +1518,7 @@ func l4ListenConflicts(rule L4Rule, next L4Rule) bool {
 	if rStart > nEnd || nStart > rEnd {
 		return false
 	}
-	if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) {
+	if isTLSSNIL4Rule(rule) && isTLSSNIL4Rule(next) && ruleHost == nextHost {
 		return l4SNIRoutesConflict(rule, next)
 	}
 	return true

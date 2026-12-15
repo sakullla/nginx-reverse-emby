@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
@@ -574,5 +575,255 @@ func TestL4RuleR1BackupExportPreviewImportRoundTrip(t *testing.T) {
 	gotSNIB := byName["sni-beta-default"]
 	if gotSNIB.ListenMode != "tls_sni" || !gotSNIB.SNIDefault || !reflect.DeepEqual(gotSNIB.SNIHosts, sniBHosts) {
 		t.Fatalf("restored sni-beta-default mismatch: %+v", gotSNIB)
+	}
+}
+
+func isL4ConflictErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrConflict) {
+		return true
+	}
+	var revErr *revision.Error
+	return errors.As(err, &revErr) && revErr.Code == revision.ErrorCodeConflict
+}
+
+func TestL4RuleR1MutationExecutorAndSnapshotValidation(t *testing.T) {
+	ctx := WithSystemMutationPrincipal(context.Background(), "system:test")
+	svc, store := newR1TestL4Service(t)
+
+	// Seed an HTTP rule on :10005 and a Relay listener on 127.0.0.1:10008 and 0.0.0.0:13007.
+	if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{
+		{
+			ID:           501,
+			AgentID:      "local",
+			FrontendURL:  "http://web.example.com:10005",
+			BackendsJSON: `[{"url":"http://127.0.0.1:8080"}]`,
+			Enabled:      true,
+			Revision:     1,
+		},
+		{
+			ID:           502,
+			AgentID:      "local",
+			FrontendURL:  "https://tls.example.com:8443",
+			BackendsJSON: `[{"url":"http://127.0.0.1:8081"}]`,
+			Enabled:      true,
+			Revision:     1,
+		},
+	}); err != nil {
+		t.Fatalf("SaveHTTPRules() error = %v", err)
+	}
+	if err := store.SaveRelayListeners(ctx, "local", []storage.RelayListenerRow{
+		{
+			ID:            601,
+			AgentID:       "local",
+			Name:          "relay-loopback",
+			ListenHost:    "127.0.0.1",
+			BindHostsJSON: `["127.0.0.1"]`,
+			ListenPort:    10008,
+			PublicHost:    "127.0.0.1",
+			PublicPort:    10008,
+			Enabled:       true,
+			TransportMode: "tls_tcp",
+			Revision:      1,
+		},
+		{
+			ID:            602,
+			AgentID:       "local",
+			Name:          "relay-any",
+			ListenHost:    "0.0.0.0",
+			BindHostsJSON: `["0.0.0.0"]`,
+			ListenPort:    13007,
+			PublicHost:    "0.0.0.0",
+			PublicPort:    13007,
+			Enabled:       true,
+			TransportMode: "tls_tcp",
+			Revision:      1,
+		},
+	}); err != nil {
+		t.Fatalf("SaveRelayListeners() error = %v", err)
+	}
+
+	// 1. Coexisting tls_sni rules on the exact same (tcp, 0.0.0.0, 443) succeed through real mutationExecutor + FullSnapshotValidator.
+	sniAlpha := []string{"alpha.example.com"}
+	rule1, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("0.0.0.0"),
+		ListenPort: r1IntPtr(443),
+		ListenMode: r1StrPtr("tls_sni"),
+		SNIHosts:   &sniAlpha,
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 9441}},
+	})
+	if err != nil {
+		t.Fatalf("Create(tls_sni rule1) error = %v", err)
+	}
+
+	sniBeta := []string{"*.media.example.com"}
+	rule2, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("0.0.0.0"),
+		ListenPort: r1IntPtr(443),
+		ListenMode: r1StrPtr("tls_sni"),
+		SNIHosts:   &sniBeta,
+		SNIDefault: r1BoolPtr(true),
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 9442}},
+	})
+	if err != nil {
+		t.Fatalf("Create(coexisting tls_sni rule2) error = %v", err)
+	}
+
+	// 2. Updating rule2 with another non-colliding SNI host succeeds through mutationExecutor.
+	sniBetaUpdated := []string{"*.media.example.com", "gamma.example.com"}
+	if _, err := svc.Update(ctx, "local", rule2.ID, L4RuleInput{
+		SNIHosts: &sniBetaUpdated,
+	}); err != nil {
+		t.Fatalf("Update(coexisting tls_sni rule2) error = %v", err)
+	}
+
+	// 3. Updating rule2 to collide with rule1's SNI host fails with conflict.
+	sniCollide := []string{"ALPHA.EXAMPLE.COM"}
+	if _, err := svc.Update(ctx, "local", rule2.ID, L4RuleInput{
+		SNIHosts: &sniCollide,
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict updating rule2 to duplicate SNI host, got %v", err)
+	}
+
+	// 4. Creating tls_sni on different-but-overlapping host (127.0.0.1:443 vs 0.0.0.0:443) fails with conflict.
+	sniDelta := []string{"delta.example.com"}
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("127.0.0.1"),
+		ListenPort: r1IntPtr(443),
+		ListenMode: r1StrPtr("tls_sni"),
+		SNIHosts:   &sniDelta,
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 9443}},
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for tls_sni on overlapping bind host 127.0.0.1:443 vs 0.0.0.0:443, got %v", err)
+	}
+
+	// 5. Creating tls_sni on HTTP-occupied port 8443 fails via FullSnapshotValidator.
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("0.0.0.0"),
+		ListenPort: r1IntPtr(8443),
+		ListenMode: r1StrPtr("tls_sni"),
+		SNIHosts:   &sniDelta,
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 9443}},
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for tls_sni on HTTP-occupied port 8443, got %v", err)
+	}
+
+	// 6. Port range colliding with HTTP rule at :10005 fails via FullSnapshotValidator.
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:        r1StrPtr("tcp"),
+		ListenHost:      r1StrPtr("0.0.0.0"),
+		ListenPort:      r1IntPtr(10000),
+		ListenPortEnd:   r1IntPtr(10006),
+		BackendPortMode: r1StrPtr("fixed"),
+		Backends:        &[]L4Backend{{Host: "127.0.0.1", Port: 20000}},
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for L4 range 10000-10006 overlapping HTTP :10005, got %v", err)
+	}
+
+	// 7. Port range on 0.0.0.0 colliding with Relay listener on 127.0.0.1:10008 fails via FullSnapshotValidator.
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:        r1StrPtr("tcp"),
+		ListenHost:      r1StrPtr("0.0.0.0"),
+		ListenPort:      r1IntPtr(10007),
+		ListenPortEnd:   r1IntPtr(10010),
+		BackendPortMode: r1StrPtr("fixed"),
+		Backends:        &[]L4Backend{{Host: "127.0.0.1", Port: 20001}},
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for L4 range 10007-10010 on 0.0.0.0 overlapping Relay 127.0.0.1:10008, got %v", err)
+	}
+
+	// 8. Port range on 0.0.0.0:12000-12010 succeeds; overlapping L4 on 127.0.0.1:12005 is rejected.
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:        r1StrPtr("tcp"),
+		ListenHost:      r1StrPtr("0.0.0.0"),
+		ListenPort:      r1IntPtr(12000),
+		ListenPortEnd:   r1IntPtr(12010),
+		BackendPortMode: r1StrPtr("offset"),
+		Backends:        &[]L4Backend{{Host: "127.0.0.1", Port: 22000}},
+	}); err != nil {
+		t.Fatalf("Create(range 12000-12010) error = %v", err)
+	}
+	if _, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("127.0.0.1"),
+		ListenPort: r1IntPtr(12005),
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 22005}},
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for 127.0.0.1:12005 overlapping 0.0.0.0:12000-12010, got %v", err)
+	}
+
+	// 9. Expanding an existing L4 rule via Update into Relay-occupied port 13007 fails via FullSnapshotValidator.
+	expandable, err := svc.Create(ctx, "local", L4RuleInput{
+		Protocol:   r1StrPtr("tcp"),
+		ListenHost: r1StrPtr("0.0.0.0"),
+		ListenPort: r1IntPtr(13000),
+		Backends:   &[]L4Backend{{Host: "127.0.0.1", Port: 23000}},
+	})
+	if err != nil {
+		t.Fatalf("Create(expandable 13000) error = %v", err)
+	}
+	if _, err := svc.Update(ctx, "local", expandable.ID, L4RuleInput{
+		ListenPortEnd: r1IntPtr(13010),
+	}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict expanding L4 rule into Relay-occupied port 13007, got %v", err)
+	}
+	_ = rule1
+}
+
+func TestFullSnapshotValidatorR1L4RangeAndSNIClaims(t *testing.T) {
+	validator := FullSnapshotValidator{}
+	target := revision.Target{AgentID: "local"}
+	ctx := context.Background()
+
+	// Valid coexisting tls_sni rules on the exact same normalized host ("*" and "0.0.0.0" both normalize to "0.0.0.0").
+	validSnap := storage.Snapshot{
+		L4Rules: []storage.L4Rule{
+			{
+				ID: 1, AgentID: "local", Protocol: "tcp", ListenHost: "0.0.0.0", ListenPort: 443,
+				ListenMode: "tls_sni", SNIHosts: []string{"a.example.com"},
+				Backends: []storage.L4Backend{{Host: "127.0.0.1", Port: 8443}},
+			},
+			{
+				ID: 2, AgentID: "local", Protocol: "tcp", ListenHost: "*", ListenPort: 443,
+				ListenMode: "tls_sni", SNIHosts: []string{"b.example.com"}, SNIDefault: true,
+				Backends: []storage.L4Backend{{Host: "127.0.0.1", Port: 8444}},
+			},
+		},
+	}
+	if err := validator.Validate(ctx, revision.SnapshotValidation{Target: target, Snapshot: validSnap}); err != nil {
+		t.Fatalf("expected valid coexisting tls_sni snapshot to pass, got %v", err)
+	}
+
+	// Reject tls_sni rules on different-but-overlapping hosts (0.0.0.0 vs 127.0.0.1).
+	overlapHostSNI := storage.Snapshot{
+		L4Rules: []storage.L4Rule{
+			validSnap.L4Rules[0],
+			{
+				ID: 2, AgentID: "local", Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 443,
+				ListenMode: "tls_sni", SNIHosts: []string{"b.example.com"},
+				Backends: []storage.L4Backend{{Host: "127.0.0.1", Port: 8444}},
+			},
+		},
+	}
+	if err := validator.Validate(ctx, revision.SnapshotValidation{Target: target, Snapshot: overlapHostSNI}); !isL4ConflictErr(err) {
+		t.Fatalf("expected conflict for tls_sni on 0.0.0.0 vs 127.0.0.1, got %v", err)
+	}
+
+	// Reject malformed snapshot with tls_sni + port range.
+	badRangeSNI := storage.Snapshot{
+		L4Rules: []storage.L4Rule{{
+			ID: 1, AgentID: "local", Protocol: "tcp", ListenHost: "0.0.0.0", ListenPort: 443, ListenPortEnd: 445,
+			ListenMode: "tls_sni", SNIHosts: []string{"a.example.com"},
+			Backends: []storage.L4Backend{{Host: "127.0.0.1", Port: 8443}},
+		}},
+	}
+	if err := validator.Validate(ctx, revision.SnapshotValidation{Target: target, Snapshot: badRangeSNI}); err == nil {
+		t.Fatalf("expected error for tls_sni with ListenPortEnd > ListenPort")
 	}
 }

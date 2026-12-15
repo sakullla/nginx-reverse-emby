@@ -216,16 +216,78 @@ func validateSnapshotResources(snapshot storage.Snapshot) error {
 			return revision.NewError(revision.ErrorCodeConflict, fmt.Sprintf("L4 snapshot rule id %d is duplicated", rule.ID), nil)
 		}
 		l4IDs[rule.ID] = struct{}{}
+		protocol := strings.ToLower(strings.TrimSpace(rule.Protocol))
+		if protocol != "tcp" && protocol != "udp" {
+			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has unsupported protocol %q", rule.ID, rule.Protocol), nil)
+		}
 		if rule.ListenPort < 1 || rule.ListenPort > 65535 {
 			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has an invalid listen port", rule.ID), nil)
 		}
-		proxyEntry := strings.EqualFold(strings.TrimSpace(rule.ListenMode), "proxy")
+		listenMode := strings.ToLower(strings.TrimSpace(rule.ListenMode))
+		if listenMode == "" {
+			listenMode = "tcp"
+		}
+		switch listenMode {
+		case "tcp", "proxy":
+		case "tls_sni":
+			if protocol != "tcp" {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d listen_mode=tls_sni requires protocol tcp", rule.ID), nil)
+			}
+		default:
+			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has unsupported listen_mode %q", rule.ID, rule.ListenMode), nil)
+		}
+		portEnd := rule.ListenPortEnd
+		if portEnd < 0 || portEnd > 65535 {
+			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has an invalid listen_port_end", rule.ID), nil)
+		}
+		if portEnd == rule.ListenPort {
+			portEnd = 0
+		}
+		if portEnd > 0 {
+			if portEnd < rule.ListenPort {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d listen_port_end must be >= listen_port", rule.ID), nil)
+			}
+			if portEnd-rule.ListenPort+1 > maxL4PortRangeCount {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d listen port range exceeds %d ports", rule.ID, maxL4PortRangeCount), nil)
+			}
+			if listenMode == "proxy" || listenMode == "tls_sni" {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d listen_mode=%s does not support port ranges", rule.ID, listenMode), nil)
+			}
+		}
+		backendPortMode := strings.ToLower(strings.TrimSpace(rule.BackendPortMode))
+		switch backendPortMode {
+		case "", "offset", "fixed":
+		default:
+			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has unsupported backend_port_mode %q", rule.ID, rule.BackendPortMode), nil)
+		}
+		proxyEntry := listenMode == "proxy"
 		if len(rule.Backends) == 0 && !proxyEntry {
 			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has no backend", rule.ID), nil)
+		}
+		if listenMode == "tls_sni" {
+			if len(rule.SNIHosts) == 0 && !rule.SNIDefault {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d listen_mode=tls_sni requires sni_hosts or sni_default", rule.ID), nil)
+			}
+			for _, host := range rule.SNIHosts {
+				if _, err := normalizeL4SNIHost(host); err != nil {
+					return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has an invalid sni host %q", rule.ID, host), err)
+				}
+			}
+		}
+		span := 0
+		if portEnd > rule.ListenPort {
+			span = portEnd - rule.ListenPort
+		}
+		effectivePortMode := backendPortMode
+		if span > 0 && effectivePortMode == "" {
+			effectivePortMode = "offset"
 		}
 		for _, backend := range rule.Backends {
 			if strings.TrimSpace(backend.Host) == "" || backend.Port < 1 || backend.Port > 65535 {
 				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has an invalid backend", rule.ID), nil)
+			}
+			if span > 0 && effectivePortMode == "offset" && backend.Port+span > 65535 {
+				return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d offset backend port exceeds 65535", rule.ID), nil)
 			}
 		}
 	}
@@ -497,10 +559,33 @@ func validateSnapshotTargetResourceOwner(kind string, resourceID int, targetAgen
 }
 
 type snapshotListenerClaim struct {
-	network string
-	host    string
-	port    int
-	owner   string
+	network    string
+	host       string
+	portStart  int
+	portEnd    int
+	owner      string
+	tlsSNI     bool
+	sniHosts   []string
+	sniDefault bool
+}
+
+func snapshotSNIRoutesConflict(aHosts []string, aDefault bool, bHosts []string, bDefault bool) bool {
+	if aDefault && bDefault {
+		return true
+	}
+	if len(aHosts) == 0 || len(bHosts) == 0 {
+		return false
+	}
+	seen := make(map[string]struct{}, len(aHosts))
+	for _, host := range aHosts {
+		seen[strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))] = struct{}{}
+	}
+	for _, host := range bHosts {
+		if _, ok := seen[strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func validateSnapshotListenerClaims(snapshot storage.Snapshot) error {
@@ -517,9 +602,21 @@ func validateSnapshotListenerClaims(snapshot storage.Snapshot) error {
 		if network != "tcp" && network != "udp" {
 			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("L4 rule %d has unsupported protocol %q", rule.ID, rule.Protocol), nil)
 		}
+		portStart := rule.ListenPort
+		portEnd := rule.ListenPortEnd
+		if portEnd <= 0 {
+			portEnd = portStart
+		}
+		tlsSNI := network == "tcp" && strings.EqualFold(strings.TrimSpace(rule.ListenMode), "tls_sni")
 		claims = append(claims, snapshotListenerClaim{
-			network: network, host: rule.ListenHost, port: rule.ListenPort,
-			owner: fmt.Sprintf("L4 rule %d", rule.ID),
+			network:    network,
+			host:       rule.ListenHost,
+			portStart:  portStart,
+			portEnd:    portEnd,
+			owner:      fmt.Sprintf("L4 rule %d", rule.ID),
+			tlsSNI:     tlsSNI,
+			sniHosts:   rule.SNIHosts,
+			sniDefault: rule.SNIDefault,
 		})
 	}
 	for _, listener := range snapshot.RelayListeners {
@@ -540,27 +637,48 @@ func validateSnapshotListenerClaims(snapshot storage.Snapshot) error {
 		}
 		for _, host := range hosts {
 			claims = append(claims, snapshotListenerClaim{
-				network: network, host: host, port: listener.ListenPort,
-				owner: fmt.Sprintf("relay listener %d", listener.ID),
+				network:   network,
+				host:      host,
+				portStart: listener.ListenPort,
+				portEnd:   listener.ListenPort,
+				owner:     fmt.Sprintf("relay listener %d", listener.ID),
 			})
 		}
 	}
 	for i := range claims {
 		claims[i].host = normalizeSnapshotListenHost(claims[i].host)
-		if claims[i].port < 1 || claims[i].port > 65535 {
+		if claims[i].portStart < 1 || claims[i].portStart > 65535 || claims[i].portEnd < claims[i].portStart || claims[i].portEnd > 65535 {
 			return revision.NewError(revision.ErrorCodeUnprocessable, fmt.Sprintf("%s has an invalid listen port", claims[i].owner), nil)
 		}
 		for j := 0; j < i; j++ {
-			if claims[i].owner == claims[j].owner || claims[i].network != claims[j].network || claims[i].port != claims[j].port {
+			if claims[i].owner == claims[j].owner || claims[i].network != claims[j].network {
 				continue
 			}
-			if snapshotHostsOverlap(claims[i].host, claims[j].host) {
+			if claims[i].portStart > claims[j].portEnd || claims[j].portStart > claims[i].portEnd {
+				continue
+			}
+			if !snapshotHostsOverlap(claims[i].host, claims[j].host) {
+				continue
+			}
+			if claims[i].tlsSNI && claims[j].tlsSNI &&
+				claims[i].host == claims[j].host &&
+				claims[i].portStart == claims[i].portEnd &&
+				claims[j].portStart == claims[j].portEnd &&
+				claims[i].portStart == claims[j].portStart {
+				if !snapshotSNIRoutesConflict(claims[i].sniHosts, claims[i].sniDefault, claims[j].sniHosts, claims[j].sniDefault) {
+					continue
+				}
 				return revision.NewError(
 					revision.ErrorCodeConflict,
-					fmt.Sprintf("%s conflicts with %s on %s %s:%d", claims[i].owner, claims[j].owner, claims[i].network, claims[i].host, claims[i].port),
+					fmt.Sprintf("%s conflicts with %s on tls_sni %s %s:%d", claims[i].owner, claims[j].owner, claims[i].network, claims[i].host, claims[i].portStart),
 					nil,
 				)
 			}
+			return revision.NewError(
+				revision.ErrorCodeConflict,
+				fmt.Sprintf("%s conflicts with %s on %s %s", claims[i].owner, claims[j].owner, claims[i].network, formatL4ListenSpec(claims[i].host, claims[i].portStart, claims[i].portEnd)),
+				nil,
+			)
 		}
 	}
 	return nil
@@ -589,7 +707,7 @@ func snapshotHTTPListenerClaim(rule storage.HTTPRule) (snapshotListenerClaim, er
 		}
 	}
 	return snapshotListenerClaim{
-		network: "tcp", host: "0.0.0.0", port: port,
+		network: "tcp", host: "0.0.0.0", portStart: port, portEnd: port,
 		owner: fmt.Sprintf("HTTP %s ingress", scheme),
 	}, nil
 }
