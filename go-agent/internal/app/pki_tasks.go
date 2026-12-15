@@ -12,6 +12,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/control"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	modulepki "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/pki"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
 
@@ -27,6 +28,9 @@ type remoteAgentTaskHandler struct {
 
 	transferMu sync.RWMutex
 	transfers  control.NodeTransferManager
+
+	accessLogsMu sync.RWMutex
+	accessLogs   *observability.AccessLogStore
 }
 
 func newRemoteAgentTaskHandler(diagnostics control.TaskHandler, pki *remotePKIHeartbeatHandler) *remoteAgentTaskHandler {
@@ -40,6 +44,24 @@ func (h *remoteAgentTaskHandler) setNodeTransferManager(manager control.NodeTran
 	h.transferMu.Lock()
 	h.transfers = manager
 	h.transferMu.Unlock()
+}
+
+func (h *remoteAgentTaskHandler) setAccessLogStore(store *observability.AccessLogStore) {
+	if h == nil {
+		return
+	}
+	h.accessLogsMu.Lock()
+	h.accessLogs = store
+	h.accessLogsMu.Unlock()
+}
+
+func (h *remoteAgentTaskHandler) accessLogStore() *observability.AccessLogStore {
+	if h == nil {
+		return nil
+	}
+	h.accessLogsMu.RLock()
+	defer h.accessLogsMu.RUnlock()
+	return h.accessLogs
 }
 
 func (h *remoteAgentTaskHandler) setTunnelSecurityReconciler(reconcile func(context.Context) error) {
@@ -64,6 +86,8 @@ func (h *remoteAgentTaskHandler) HandleTask(ctx context.Context, task control.Ta
 		return h.handleChannelTask(ctx, task)
 	case control.TaskTypeNodeTransferServe, control.TaskTypeNodeTransferReceive, control.TaskTypeNodeTransferStatus, control.TaskTypeNodeTransferClose:
 		return h.handleNodeTransferTask(ctx, task)
+	case control.TaskTypeQueryAccessLogs, control.TaskTypeQueryAgentLogs:
+		return control.HandleLogQueryTask(task, h.accessLogStore(), observability.DefaultProcessLogBuffer())
 	default:
 		if h.diagnostics == nil {
 			return nil, fmt.Errorf("unsupported task type %q", task.TaskType)

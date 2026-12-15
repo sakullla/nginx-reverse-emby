@@ -10,6 +10,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 const udpPacketBufferSize = 64 * 1024
@@ -45,6 +46,24 @@ type udpSession struct {
 	initErr               error
 	writeMu               sync.Mutex
 	trafficRecorder       *traffic.Recorder
+	startedAt             time.Time
+	metricsStarted        bool
+	finishMetricsOnce     sync.Once
+}
+
+func (u *udpSession) finishObservability() {
+	if u == nil || !u.metricsStarted {
+		return
+	}
+	u.finishMetricsOnce.Do(func() {
+		outcome := "ok"
+		errMsg := ""
+		if u.initErr != nil {
+			outcome = "error"
+			errMsg = u.initErr.Error()
+		}
+		recordL4Access("udp", u.ruleID, u.peer, "", u.targetAddr, outcome, errMsg, time.Since(u.startedAt))
+	})
 }
 
 type udpUpstream interface {
@@ -520,6 +539,11 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 	}
 	close(session.ready)
 	session.ready = nil
+	session.startedAt = time.Now()
+	session.metricsStarted = true
+	if rule.ID > 0 {
+		observability.DefaultBusinessMetrics().ObserveL4Start(rule.ID, "udp")
+	}
 	s.udpSessions[key] = session
 	s.udpMu.Unlock()
 	s.admissionMu.RUnlock()
@@ -870,6 +894,7 @@ func (s *Server) closeUDPSessionIfCurrent(key string, expected *udpSession) {
 		_ = session.upstream.Close()
 	}
 	if session != nil {
+		session.finishObservability()
 		if session.sessionHandle != nil {
 			session.sessionHandle.Finish()
 		}
@@ -895,6 +920,7 @@ func (s *Server) closeUDPSessions() {
 			_ = session.upstream.Close()
 		}
 		if session != nil {
+			session.finishObservability()
 			if session.sessionHandle != nil {
 				session.sessionHandle.Finish()
 			}

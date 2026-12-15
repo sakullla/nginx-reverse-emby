@@ -44,3 +44,72 @@ func ClonePluginPolicyEventReports(events []PluginPolicyEventReport) []PluginPol
 	copy(cloned, events)
 	return cloned
 }
+
+// HTTPRuleMetricsReport carries cumulative per-rule HTTP request counters,
+// latency histogram buckets, and current active requests for Prometheus export.
+type HTTPRuleMetricsReport struct {
+	RuleID             int               `json:"rule_id"`
+	RequestsByStatus   map[string]uint64 `json:"requests_by_status,omitempty"`
+	ActiveRequests     int64             `json:"active_requests"`
+	DurationSumSeconds float64           `json:"duration_sum_seconds"`
+	DurationCount      uint64            `json:"duration_count"`
+	DurationBuckets    []uint64          `json:"duration_buckets,omitempty"`
+}
+
+// L4RuleMetricsReport carries per-rule L4 active connections/sessions and
+// cumulative connection counts by outcome for Prometheus export.
+type L4RuleMetricsReport struct {
+	RuleID               int               `json:"rule_id"`
+	Protocol             string            `json:"protocol"`
+	ActiveConnections    int64             `json:"active_connections"`
+	ConnectionsByOutcome map[string]uint64 `json:"connections_by_outcome,omitempty"`
+}
+
+// AgentBusinessMetricsReport is the bounded per-agent business metrics snapshot
+// exported locally and reported by remote agents on heartbeat.
+type AgentBusinessMetricsReport struct {
+	AgentID     string                  `json:"agent_id,omitempty"`
+	CollectedAt time.Time               `json:"collected_at,omitempty"`
+	Buckets     []float64               `json:"buckets,omitempty"`
+	HTTP        []HTTPRuleMetricsReport `json:"http,omitempty"`
+	L4          []L4RuleMetricsReport   `json:"l4,omitempty"`
+}
+
+func CloneAgentBusinessMetricsReport(report *AgentBusinessMetricsReport) *AgentBusinessMetricsReport {
+	if report == nil {
+		return nil
+	}
+	out := &AgentBusinessMetricsReport{
+		AgentID:     report.AgentID,
+		CollectedAt: report.CollectedAt,
+		Buckets:     append([]float64(nil), report.Buckets...),
+	}
+	if len(report.HTTP) > 0 {
+		out.HTTP = make([]HTTPRuleMetricsReport, len(report.HTTP))
+		for i, item := range report.HTTP {
+			cloned := item
+			if len(item.RequestsByStatus) > 0 {
+				cloned.RequestsByStatus = make(map[string]uint64, len(item.RequestsByStatus))
+				for k, v := range item.RequestsByStatus {
+					cloned.RequestsByStatus[k] = v
+				}
+			}
+			cloned.DurationBuckets = append([]uint64(nil), item.DurationBuckets...)
+			out.HTTP[i] = cloned
+		}
+	}
+	if len(report.L4) > 0 {
+		out.L4 = make([]L4RuleMetricsReport, len(report.L4))
+		for i, item := range report.L4 {
+			cloned := item
+			if len(item.ConnectionsByOutcome) > 0 {
+				cloned.ConnectionsByOutcome = make(map[string]uint64, len(item.ConnectionsByOutcome))
+				for k, v := range item.ConnectionsByOutcome {
+					cloned.ConnectionsByOutcome[k] = v
+				}
+			}
+			out.L4[i] = cloned
+		}
+	}
+	return out
+}

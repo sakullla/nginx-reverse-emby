@@ -907,3 +907,15 @@ func (r *Runtime) ActivateStrictControlMigration(ctx context.Context) error {
 	}
 	return runtime.ActivateStrictControlMigration(ctx)
 }
+
+func (r *Runtime) HandleLogTask(ctx context.Context, taskType string, payload map[string]any) (map[string]any, error) {
+	if r != nil && r.runtime != nil {
+		if handler, ok := r.runtime.(interface {
+			HandleLogTask(context.Context, string, map[string]any) (map[string]any, error)
+		}); ok {
+			return handler.HandleLogTask(ctx, taskType, payload)
+		}
+	}
+	var fallback *goagentembedded.Runtime
+	return fallback.HandleLogTask(ctx, taskType, payload)
+}

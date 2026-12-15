@@ -14,6 +14,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -75,8 +76,76 @@ func (d Dependencies) requirePanelToken(next http.Handler) http.Handler {
 		if d.replayPanelMutation(w, r) {
 			return
 		}
-		next.ServeHTTP(w, r)
+		d.withCRUDMutationAudit(next).ServeHTTP(w, r)
 	})
+}
+
+const (
+	metricsVaultSecretNamePrimary = "system.metrics_token"
+	metricsVaultSecretNameLegacy  = "metrics_token"
+	metricsVaultSecretPurpose     = "metrics_scrape"
+)
+
+// requireMetricsOrPanelToken allows the dedicated read-only NRE_METRICS_TOKEN
+// (from environment or Secret Vault) ONLY on GET/HEAD /api/metrics and
+// /panel-api/metrics. All other methods or tokens fall through to
+// requirePanelToken, and NRE_METRICS_TOKEN is strictly rejected everywhere else.
+func (d Dependencies) requireMetricsOrPanelToken(next http.Handler) http.Handler {
+	panelProtected := d.requirePanelToken(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if presented := presentedMetricsToken(r); presented != "" {
+				if expected := d.resolveMetricsToken(r.Context()); expected != "" && tokenMatches(expected, presented) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
+		panelProtected.ServeHTTP(w, r)
+	})
+}
+
+func presentedMetricsToken(r *http.Request) string {
+	if token := strings.TrimSpace(r.Header.Get("X-Metrics-Token")); token != "" {
+		return token
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > len("bearer ") && strings.EqualFold(auth[:len("bearer ")], "bearer ") {
+		return strings.TrimSpace(auth[len("bearer "):])
+	}
+	return ""
+}
+
+func (d Dependencies) resolveMetricsToken(ctx context.Context) string {
+	if token := strings.TrimSpace(d.Config.MetricsToken); token != "" {
+		return token
+	}
+	if d.SecretVault == nil {
+		return ""
+	}
+	items, err := d.SecretVault.List(ctx, nil)
+	if err != nil {
+		return ""
+	}
+	for _, item := range items {
+		name := strings.ToLower(strings.TrimSpace(item.Name))
+		purpose := strings.ToLower(strings.TrimSpace(item.Purpose))
+		if name != metricsVaultSecretNamePrimary && name != metricsVaultSecretNameLegacy && purpose != metricsVaultSecretPurpose {
+			continue
+		}
+		raw, err := d.SecretVault.Resolve(ctx, secrets.OperationContext{
+			ActorID:         "system:metrics-scrape",
+			ResourceGroupID: item.ResourceGroupID,
+		}, item.ID)
+		if err != nil {
+			continue
+		}
+		token := strings.TrimSpace(string(raw))
+		clear(raw)
+		if token != "" {
+			return token
+		}
+	}
+	return ""
 }
 
 func panelIdentityIdempotencyScope(r *http.Request, actor authz.Actor) string {

@@ -184,6 +184,8 @@ func (s *LocalTaskSession) handleTask(ctx context.Context, envelope service.Task
 		result, taskErr = s.handleChannelTask(ctx, envelope)
 	case service.TaskTypeProbeBackendReachability:
 		result, taskErr = probeLocalBackendReachability(ctx, s.agentID, envelope.Payload)
+	case service.TaskTypeQueryAccessLogs, service.TaskTypeQueryAgentLogs:
+		result, taskErr = s.handleLogTask(ctx, envelope)
 	default:
 		taskErr = fmt.Errorf("unsupported task type %q", envelope.Type)
 	}
@@ -207,6 +209,16 @@ func (s *LocalTaskSession) handleTask(ctx context.Context, envelope service.Task
 	}); reportErr != nil {
 		log.Printf("[local-agent] failed to report task result: %v", reportErr)
 	}
+}
+
+func (s *LocalTaskSession) handleLogTask(ctx context.Context, envelope service.TaskEnvelope) (map[string]any, error) {
+	if runner, ok := s.diagnostics.(interface {
+		HandleLogTask(context.Context, string, map[string]any) (map[string]any, error)
+	}); ok && runner != nil {
+		return runner.HandleLogTask(ctx, envelope.Type, envelope.Payload)
+	}
+	var fallback *goagentembedded.Runtime
+	return fallback.HandleLogTask(ctx, envelope.Type, envelope.Payload)
 }
 
 func (s *LocalTaskSession) handlePluginGenerationRevoke(ctx context.Context, envelope service.TaskEnvelope) (map[string]any, error) {

@@ -90,6 +90,7 @@ type App struct {
 	policyWASM             *pluginwasm.Runtime
 	rpcGeneration          *pluginrpc.GenerationModule
 	capabilityAudit        *observability.AsyncCapabilityAuditor
+	accessLogs             *observability.AccessLogStore
 	rpcProcesses           *pluginprocess.Supervisor
 	rpcHost                *pluginrpc.Host
 	rpcProcessesClose      func(context.Context) error
@@ -605,6 +606,8 @@ func New(cfg Config) (*App, error) {
 	app.nodeTransfers = nodeTransferService
 	taskHandler.setNodeTransferManager(newNodeTransferManager(nodeTransferService))
 	taskHandler.setTunnelSecurityReconciler(app.reconcileTunnelSecurityAfterTask)
+	app.initAccessLogStore(cfg.DataDir)
+	taskHandler.setAccessLogStore(app.accessLogs)
 	app.relayTimeoutReset = resetRelayTimeouts
 	restoreRelayTimeouts = false
 	return app, nil
@@ -1285,6 +1288,13 @@ func (a *App) closeDataPlaneRuntimes() error {
 			errs = append(errs, err)
 		} else {
 			a.capabilityAudit = nil
+		}
+	}
+	if a.accessLogs != nil {
+		if err := a.accessLogs.Close(); err != nil {
+			errs = append(errs, err)
+		} else {
+			a.accessLogs = nil
 		}
 	}
 	if a.rpcProcesses != nil {

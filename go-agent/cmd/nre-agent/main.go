@@ -11,6 +11,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/app"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/hotrestart"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/dockerproxy"
 )
 
@@ -18,6 +19,7 @@ func main() {
 	if filepath.Base(os.Args[0]) == "docker" && os.Getenv(dockerproxy.EndpointEnv) != "" {
 		os.Exit(dockerproxy.RunCLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 	}
+	observability.InstallProcessLogCapture(observability.DefaultProcessLogBuffer())
 	if len(os.Args) > 1 && os.Args[1] == "enroll-control" {
 		replacePending := len(os.Args) == 3 && os.Args[2] == "--reenroll"
 		if len(os.Args) != 2 && !replacePending {

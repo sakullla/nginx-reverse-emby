@@ -13,6 +13,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 const (
@@ -428,9 +429,26 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	}
 
 	// Re-track connection and register generation session under the matched rule ID.
+	startedAt := time.Now()
+	if rule.ID > 0 {
+		observability.DefaultBusinessMetrics().ObserveL4Start(rule.ID, "tls_sni")
+	}
+	outcome := "ok"
+	upstreamAddr := ""
+	errMsg := ""
+	defer func() {
+		host := sni
+		if host == "" {
+			host = l4ListenAddress(rule)
+		}
+		recordL4Access("tls_sni", rule.ID, client.RemoteAddr(), host, upstreamAddr, outcome, errMsg, time.Since(startedAt))
+	}()
+
 	s.trackTCPConn(client, rule.ID)
 	sessionHandle, err := s.registerSession(rule.ID, "tcp", l4ConnectionSession{conn: client})
 	if err != nil {
+		outcome = "error"
+		errMsg = err.Error()
 		return
 	}
 	if sessionHandle != nil {
@@ -438,6 +456,8 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	}
 
 	if state := s.currentTrafficBlockState(); state.Blocked {
+		outcome = "blocked"
+		errMsg = state.Reason
 		return
 	}
 
@@ -453,10 +473,12 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	downstreamSource := bufio.NewReaderSize(prefixed, bufSize)
 	if len(peeked) > 0 {
 		if _, peekErr := downstreamSource.Peek(len(peeked)); peekErr != nil {
+			outcome = "error"
+			errMsg = peekErr.Error()
 			return
 		}
 	}
 
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
-	s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
+	outcome, upstreamAddr, errMsg = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
 }

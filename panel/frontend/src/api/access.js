@@ -219,7 +219,30 @@ export function unbindResource(input) {
 export const fetchQuotaPolicies = () => api.get('/access/quota-policies').then(body).then((data) => data.quota_policies)
 export const fetchQuotaOverview = () => api.get('/access/quota-policies').then(body)
 export const saveQuotaPolicy = (input) => api.post('/access/quota-policies', input).then(body).then((data) => data.quota_policy)
-export const fetchAuditEvents = (limit = 100) => api.get('/access/audit-events', { params: { limit } }).then(body).then((data) => data.audit_events)
+function auditEventsParams(limitOrQuery = 100) {
+  if (limitOrQuery != null && typeof limitOrQuery === 'object') {
+    const next = {}
+    for (const [key, value] of Object.entries(limitOrQuery)) {
+      if (value == null) continue
+      const str = String(value).trim()
+      if (str !== '') next[key] = str
+    }
+    if (!next.limit) next.limit = 50
+    return { params: next }
+  }
+  return { params: { limit: limitOrQuery ?? 100 } }
+}
+
+export const fetchAuditEvents = (limitOrQuery = 100) =>
+  api.get('/access/audit-events', auditEventsParams(limitOrQuery)).then(body).then((data) => data.audit_events)
+
+export const fetchAuditEventsPage = (query = {}) =>
+  api.get('/access/audit-events', auditEventsParams(query)).then(body).then((data) => ({
+    audit_events: Array.isArray(data?.audit_events) ? data.audit_events : [],
+    next_cursor: data?.next_cursor || '',
+    has_more: Boolean(data?.has_more),
+    total: Number(data?.total ?? 0)
+  }))
 export const fetchSecrets = () => api.get('/access/secrets').then(body).then((data) => data.secrets)
 export const createSecret = (input) => api.post('/access/secrets', input).then(body)
 export const rotateSecret = (id, value) => api.post(`/access/secrets/${encodeURIComponent(id)}/rotate`, { value }).then(body).then((data) => data.secret)

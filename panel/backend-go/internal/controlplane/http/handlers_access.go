@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
@@ -656,20 +657,116 @@ func (d Dependencies) handleQuotaPolicies(w http.ResponseWriter, r *http.Request
 }
 
 func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := d.requireAccessPermission(w, r, authz.PermissionAuditRead); !ok {
-		return
-	}
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, errorPayloadCode("method_not_allowed", "method not allowed"))
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	events, err := d.AccessManager.ListAuditEvents(r.Context(), limit)
+	if d.AccessManager != nil {
+		if _, ok := d.requireAccessPermission(w, r, authz.PermissionAuditRead); !ok {
+			return
+		}
+	} else if d.AuditStore == nil {
+		writeAccessError(w, authz.ErrUnauthorized)
+		return
+	}
+
+	q := r.URL.Query()
+	filter := storage.AuditEventFilter{
+		Action:     strings.TrimSpace(q.Get("action")),
+		TargetKind: strings.TrimSpace(q.Get("target_kind")),
+		TargetID:   strings.TrimSpace(q.Get("target_id")),
+		ActorID:    strings.TrimSpace(q.Get("actor_id")),
+		Result:     strings.TrimSpace(q.Get("result")),
+		Query:      strings.TrimSpace(q.Get("q")),
+		Cursor:     strings.TrimSpace(q.Get("cursor")),
+	}
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		limit, err := strconv.Atoi(rawLimit)
+		if err != nil || limit <= 0 {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid limit"))
+			return
+		}
+		filter.Limit = limit
+	}
+	if rawSince := strings.TrimSpace(q.Get("since")); rawSince != "" {
+		parsed, err := parseAuditQueryTime(rawSince)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid since timestamp"))
+			return
+		}
+		filter.Since = &parsed
+	}
+	if rawUntil := strings.TrimSpace(q.Get("until")); rawUntil != "" {
+		parsed, err := parseAuditQueryTime(rawUntil)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid until timestamp"))
+			return
+		}
+		filter.Until = &parsed
+	}
+
+	if d.AuditStore != nil {
+		page, err := d.AuditStore.QueryAuditEvents(r.Context(), filter)
+		if err != nil {
+			if strings.Contains(strings.ToLower(err.Error()), "invalid audit cursor") {
+				writeJSON(w, http.StatusBadRequest, errorPayload("invalid cursor"))
+				return
+			}
+			writeAccessError(w, err)
+			return
+		}
+		events := make([]authz.AuditEvent, 0, len(page.Events))
+		for _, row := range page.Events {
+			metadata := map[string]any{}
+			_ = json.Unmarshal([]byte(row.MetadataJSON), &metadata)
+			events = append(events, authz.AuditEvent{
+				ID:              row.ID,
+				ActorID:         row.ActorID,
+				SessionID:       row.SessionID,
+				Action:          row.Action,
+				TargetKind:      row.TargetKind,
+				TargetID:        row.TargetID,
+				ResourceGroupID: row.ResourceGroupID,
+				CorrelationID:   row.CorrelationID,
+				Result:          row.Result,
+				ErrorClass:      row.ErrorClass,
+				Metadata:        sanitizeAuditMap(metadata),
+				CreatedAt:       row.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"audit_events": events,
+			"next_cursor":  page.NextCursor,
+			"has_more":     page.HasMore,
+			"total":        page.Total,
+		})
+		return
+	}
+
+	events, err := d.AccessManager.ListAuditEvents(r.Context(), filter.Limit)
 	if err != nil {
 		writeAccessError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "audit_events": events})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"audit_events": events,
+		"next_cursor":  "",
+		"has_more":     false,
+		"total":        len(events),
+	})
+}
+
+func parseAuditQueryTime(raw string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+	}
+	return parsed.UTC(), nil
 }
 
 func (d Dependencies) handleSecrets(w http.ResponseWriter, r *http.Request) {

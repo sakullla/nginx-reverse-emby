@@ -13,6 +13,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 func (s *Server) startTCPListener(rule model.L4Rule) error {
@@ -89,10 +90,27 @@ func isTemporaryAcceptError(err error) bool {
 }
 
 func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
+	startedAt := time.Now()
+	protocol := "tcp"
+	if isProxyEntryRule(rule) {
+		protocol = "proxy"
+	}
+	if rule.ID > 0 {
+		observability.DefaultBusinessMetrics().ObserveL4Start(rule.ID, protocol)
+	}
+	outcome := "ok"
+	upstreamAddr := ""
+	errMsg := ""
+	defer func() {
+		recordL4Access(protocol, rule.ID, client.RemoteAddr(), l4ListenAddress(rule), upstreamAddr, outcome, errMsg, time.Since(startedAt))
+	}()
+
 	defer s.untrackTCPConn(client)
 	defer client.Close()
 	sessionHandle, err := s.registerSession(rule.ID, "tcp", l4ConnectionSession{conn: client})
 	if err != nil {
+		outcome = "error"
+		errMsg = err.Error()
 		return
 	}
 	if sessionHandle != nil {
@@ -100,6 +118,8 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 	}
 
 	if state := s.currentTrafficBlockState(); state.Blocked {
+		outcome = "blocked"
+		errMsg = state.Reason
 		return
 	}
 
@@ -111,14 +131,16 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 
 	downstreamSource, downstreamProxyInfo, err := s.prepareTCPDownstream(client, rule)
 	if err != nil {
+		outcome = "error"
+		errMsg = err.Error()
 		return
 	}
-	s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
+	outcome, upstreamAddr, errMsg = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
 }
 
-func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) {
+func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string) {
 	if !s.allowTCPPolicy(rule, client, downstreamSource, downstreamProxyInfo) {
-		return
+		return "denied", "", "policy denied"
 	}
 
 	var initialPayload []byte
@@ -126,7 +148,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 	if s.canPrefetchRelayPayload(rule) {
 		initialPayload, downstreamSource, err = s.prefetchRelayInitialPayload(client, downstreamSource)
 		if err != nil {
-			return
+			return "error", "", err.Error()
 		}
 	}
 
@@ -135,7 +157,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		TrafficClass:   relayTCPDialTrafficClass(initialPayload),
 	})
 	if err != nil {
-		return
+		return "error", candidate.address, err.Error()
 	}
 	s.trackTCPConn(upstream, rule.ID)
 	defer s.untrackTCPConn(upstream)
@@ -143,7 +165,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 
 	if err := s.writeTCPProxyHeader(upstream, client, downstreamProxyInfo, rule); err != nil {
 		s.observeCandidateFailure(candidate)
-		return
+		return "error", candidate.address, err.Error()
 	}
 	s.observeCandidateSuccess(candidate, connectDuration)
 
@@ -152,6 +174,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
 	copyBidirectionalTCPFrom(client, downstreamSource, upstream, recorder)
+	return "ok", candidate.address, ""
 }
 
 func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, recorder *traffic.Recorder) {

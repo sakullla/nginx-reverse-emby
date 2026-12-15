@@ -88,6 +88,7 @@ func NewEmbedded(cfg Config, st core.Store, client SyncClient, options ...Embedd
 		return nil, fmt.Errorf("initialize channel session manager: %w", channelErr)
 	}
 	app.channelManager = channelManager
+	app.initAccessLogStore(cfg.DataDir)
 	app.relayTimeoutReset = resetRelayTimeouts
 	restoreRelayTimeouts = false
 	return app, nil

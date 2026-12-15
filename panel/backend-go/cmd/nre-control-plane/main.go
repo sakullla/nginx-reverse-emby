@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	goagentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/app"
@@ -80,6 +81,7 @@ func runMain(args []string) error {
 }
 
 var runControlPlaneFromEnv = func() error {
+	goagentembedded.InstallProcessLogCapture()
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
 		return err
@@ -858,6 +860,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		AlertService:            alertSvc,
 		RelayListenerService:    relaySvc,
 		CertificateService:      certSvc,
+		AuditStore:              serviceStore,
 		SecretVault:             secretVault,
 		BackupService:           service.NewBackupService(cfg, serviceStore),
 		PKIService:              pkiHTTPService,

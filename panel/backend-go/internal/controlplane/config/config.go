@@ -45,6 +45,7 @@ type Config struct {
 	PKIMasterKeyFile                  string
 	PanelToken                        string
 	RegisterToken                     string
+	MetricsToken                      string
 	PublicURL                         string
 	PanelPublicPath                   string
 	TrustForwardedHeaders             bool
@@ -264,6 +265,7 @@ func LoadFromEnv() (Config, error) {
 		return Config{}, errors.New("NRE_REGISTER_TOKEN must be changed from the example placeholder value")
 	}
 	cfg.RegisterToken = registerToken
+	cfg.MetricsToken = strings.TrimSpace(os.Getenv("NRE_METRICS_TOKEN"))
 
 	if val := strings.TrimSpace(os.Getenv("NRE_PUBLIC_URL")); val != "" {
 		publicURL, err := normalizePublicURL(val)

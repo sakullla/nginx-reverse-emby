@@ -18,8 +18,10 @@ import (
 	"sync"
 	"time"
 
+	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/observability"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/plugins"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -275,9 +277,10 @@ type HeartbeatRequest struct {
 	PKISecurityAck            *storage.PKISecurityAcknowledgement `json:"pki_security_ack,omitempty"`
 	PKIEnrollmentRequests     []PKIControlEnrollmentRequest       `json:"pki_enrollment_requests,omitempty"`
 	PluginStatuses            []storage.PluginRuntimeStatus       `json:"plugin_statuses,omitempty"`
-	PluginLogs                []storage.PluginRuntimeLogReport    `json:"plugin_logs,omitempty"`
-	PolicyEvents              []storage.PluginPolicyEventReport   `json:"policy_events,omitempty"`
-	HasAgentURL               bool                                `json:"-"`
+	PluginLogs                []storage.PluginRuntimeLogReport          `json:"plugin_logs,omitempty"`
+	PolicyEvents              []storage.PluginPolicyEventReport         `json:"policy_events,omitempty"`
+	BusinessMetrics           *agentembedded.AgentBusinessMetricsReport `json:"business_metrics,omitempty"`
+	HasAgentURL               bool                                      `json:"-"`
 	HasTags                   bool                                `json:"-"`
 	HasCapabilities           bool                                `json:"-"`
 }
@@ -1141,6 +1144,7 @@ func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary
 		}
 		return AgentSummary{}, err
 	}
+	observability.DefaultBusinessMetricsRegistry().RemoveAgent(agentID)
 	return deleted, nil
 }
 
@@ -1529,6 +1533,9 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 				}
 			}
 		}
+	}
+	if request.BusinessMetrics != nil {
+		observability.DefaultBusinessMetricsRegistry().UpdateAgent(row.ID, *request.BusinessMetrics)
 	}
 	// Fire-and-forget: fresh reported IPs may warrant a master-side A/AAAA
 	// refresh. This MUST NOT affect the heartbeat return — triggerDDNSReconcile

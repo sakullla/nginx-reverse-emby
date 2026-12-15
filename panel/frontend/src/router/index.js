@@ -35,6 +35,12 @@ const routes = [
         meta: { title: '节点详情' }
       },
       {
+        path: 'logs',
+        name: 'logs',
+        component: () => import('../pages/LogsPage.vue'),
+        meta: { title: '日志中心' }
+      },
+      {
         path: 'services',
         name: 'services',
         component: () => import('../pages/ServicesPage.vue'),

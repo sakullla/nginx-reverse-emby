@@ -30,7 +30,10 @@ func (d Dependencies) handleObservabilityMetrics(w http.ResponseWriter, r *http.
 	if err := observability.Default().WritePrometheus(w); err != nil {
 		return
 	}
-	_ = agentembedded.WriteObservabilityMetrics(w)
+	if err := agentembedded.WriteObservabilityMetrics(w); err != nil {
+		return
+	}
+	_ = observability.DefaultBusinessMetricsRegistry().WritePrometheus(w, d.Config.LocalAgentID, d.Config.EnableLocalAgent)
 }
 
 func (d Dependencies) handleAgentMonitorStream(w http.ResponseWriter, r *http.Request) {

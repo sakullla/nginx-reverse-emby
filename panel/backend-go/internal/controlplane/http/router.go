@@ -219,6 +219,11 @@ type HTTPBackendProviderAPI interface {
 	HTTPBackendProviderForActor(context.Context, string, string, string, authz.Actor) (service.HTTPBackendProvider, error)
 }
 
+type AuditEventStore interface {
+	AppendAuditEvent(context.Context, storage.AuditEventRow) error
+	QueryAuditEvents(context.Context, storage.AuditEventFilter) (storage.AuditEventPage, error)
+}
+
 type Dependencies struct {
 	Config                       config.Config
 	SystemService                SystemService
@@ -252,6 +257,7 @@ type Dependencies struct {
 	PluginCapabilityService      PluginCapabilityAPI
 	PluginRuntimeHost            *service.PluginRuntimeHost
 	AccessManager                *authz.Manager
+	AuditStore                   AuditEventStore
 	SecretVault                  *secrets.Vault
 	MonitorStreamRefreshInterval time.Duration
 	MonitorStreamMaxAge          time.Duration
@@ -465,6 +471,7 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/access/resource-bindings", resolved.requirePanelToken(http.HandlerFunc(resolved.handleResourceBindings)))
 		mux.Handle(prefix+"/access/quota-policies", resolved.requirePanelToken(http.HandlerFunc(resolved.handleQuotaPolicies)))
 		mux.Handle(prefix+"/access/audit-events", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAuditEvents)))
+		mux.Handle(prefix+"/audit-logs", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAuditEvents)))
 		mux.Handle(prefix+"/access/secrets", resolved.requirePanelToken(http.HandlerFunc(resolved.handleSecrets)))
 		mux.Handle(prefix+"/access/secrets/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleSecret)))
 		mux.Handle(prefix+"/access/secrets/{id}/rotate", resolved.requirePanelToken(http.HandlerFunc(resolved.handleSecretRotate)))
@@ -509,9 +516,11 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/pki/operations/{operationID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePKIOperation)))
 		mux.Handle(prefix+"/agents", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgents)))
 		mux.Handle(prefix+"/agents/monitor-stream", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentMonitorStream)))
-		mux.Handle(prefix+"/metrics", resolved.requirePanelToken(http.HandlerFunc(resolved.handleObservabilityMetrics)))
+		mux.Handle(prefix+"/metrics", resolved.requireMetricsOrPanelToken(http.HandlerFunc(resolved.handleObservabilityMetrics)))
 		mux.Handle(prefix+"/agents/{agentID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgent)))
 		mux.Handle(prefix+"/agents/{agentID}/stats", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentStats)))
+		mux.Handle(prefix+"/agents/{agentID}/access-logs", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentAccessLogs)))
+		mux.Handle(prefix+"/agents/{agentID}/logs", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentRuntimeLogs)))
 		mux.Handle(prefix+"/agents/{agentID}/apply", resolved.requirePanelToken(http.HandlerFunc(resolved.handleApplyAgent)))
 		mux.Handle(prefix+"/agents/{agentID}/revisions/rollback", resolved.requirePanelToken(http.HandlerFunc(resolved.handleRevisionRollback)))
 		mux.Handle(prefix+"/agents/{agentID}/revisions/{revision}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentRevisionStatus)))
@@ -707,6 +716,9 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		if err := d.AccessManager.EnsureDefaults(context.Background()); err != nil {
 			return Dependencies{}, fmt.Errorf("bootstrap access control: %w", err)
 		}
+	}
+	if d.AuditStore == nil && store.SecurityStoreAvailable() {
+		d.AuditStore = store
 	}
 	if d.SecretVault == nil && store.SecurityStoreAvailable() {
 		if keyring, keyErr := secrets.KeyringFromEnvironment(); keyErr == nil {

@@ -1,0 +1,310 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+)
+
+const (
+	defaultLogQueryTimeout = 10 * time.Second
+	defaultLogQueryLimit   = 200
+	maxLogQueryLimit       = 1000
+)
+
+type logTaskWaiter interface {
+	CreateAndDispatchContext(context.Context, service.TaskCreateRequest) (service.TaskRecord, error)
+	WaitForTask(context.Context, string) (service.TaskRecord, error)
+}
+
+func (d Dependencies) handleAgentAccessLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	agentID := strings.TrimSpace(r.PathValue("agentID"))
+	if agentID == "" {
+		writeJSON(w, http.StatusBadRequest, errorPayload("agent_id is required"))
+		return
+	}
+	if visible, err := d.visibleResource(r.Context(), "agent", agentID); err != nil {
+		writeAccessError(w, err)
+		return
+	} else if !visible {
+		writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
+		return
+	}
+	if d.AgentService != nil {
+		if _, err := d.AgentService.Get(r.Context(), agentID); err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+	}
+
+	payload, err := buildAccessLogTaskPayload(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
+		return
+	}
+	d.dispatchAgentLogQuery(w, r, agentID, service.TaskTypeQueryAccessLogs, payload)
+}
+
+func (d Dependencies) handleAgentRuntimeLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	agentID := strings.TrimSpace(r.PathValue("agentID"))
+	if agentID == "" {
+		writeJSON(w, http.StatusBadRequest, errorPayload("agent_id is required"))
+		return
+	}
+	if visible, err := d.visibleResource(r.Context(), "agent", agentID); err != nil {
+		writeAccessError(w, err)
+		return
+	} else if !visible {
+		writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
+		return
+	}
+	if d.AgentService != nil {
+		if _, err := d.AgentService.Get(r.Context(), agentID); err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+	}
+
+	payload, err := buildRuntimeLogTaskPayload(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
+		return
+	}
+	d.dispatchAgentLogQuery(w, r, agentID, service.TaskTypeQueryAgentLogs, payload)
+}
+
+func (d Dependencies) dispatchAgentLogQuery(w http.ResponseWriter, r *http.Request, agentID, taskType string, payload map[string]any) {
+	if d.TaskService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":            false,
+			"code":          "agent_offline",
+			"agent_offline": true,
+			"message":       "agent task stream is unavailable",
+		})
+		return
+	}
+
+	queryCtx, cancel := context.WithTimeout(r.Context(), defaultLogQueryTimeout)
+	defer cancel()
+
+	var (
+		record service.TaskRecord
+		err    error
+	)
+	if waiter, ok := d.TaskService.(logTaskWaiter); ok {
+		record, err = waiter.CreateAndDispatchContext(queryCtx, service.TaskCreateRequest{
+			AgentID: agentID,
+			Type:    taskType,
+			Payload: payload,
+			TTL:     defaultLogQueryTimeout,
+		})
+		if err == nil {
+			record, err = waiter.WaitForTask(queryCtx, record.ID)
+		}
+	} else {
+		record, err = d.TaskService.CreateAndDispatch(service.TaskCreateRequest{
+			AgentID: agentID,
+			Type:    taskType,
+			Payload: payload,
+			TTL:     defaultLogQueryTimeout,
+		})
+		if err == nil {
+			record, err = pollTaskUntilTerminal(queryCtx, d.TaskService, agentID, record.ID)
+		}
+	}
+
+	if err != nil {
+		if errors.Is(err, service.ErrAgentNotFound) || strings.Contains(strings.ToLower(err.Error()), "task session unavailable") {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"ok":            false,
+				"code":          "agent_offline",
+				"agent_offline": true,
+				"message":       "节点当前离线或任务通道未连接，无法拉取实时日志",
+			})
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			writeJSON(w, http.StatusGatewayTimeout, map[string]any{
+				"ok":      false,
+				"code":    "log_query_timeout",
+				"message": "查询节点日志超时",
+			})
+			return
+		}
+		status, errBody := mapServiceError(err)
+		writeJSON(w, status, errBody)
+		return
+	}
+
+	if record.State != "completed" {
+		msg := strings.TrimSpace(record.Error)
+		if msg == "" {
+			msg = "节点执行日志查询失败"
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":      false,
+			"code":    "log_query_failed",
+			"message": msg,
+		})
+		return
+	}
+
+	entries, _ := record.Result["entries"].([]any)
+	if entries == nil {
+		entries = []any{}
+	}
+	total := 0
+	switch v := record.Result["total"].(type) {
+	case float64:
+		total = int(v)
+	case int:
+		total = v
+	}
+	truncated, _ := record.Result["truncated"].(bool)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"agent_id":  agentID,
+		"entries":   entries,
+		"total":     total,
+		"truncated": truncated,
+	})
+}
+
+func pollTaskUntilTerminal(ctx context.Context, tasks TaskService, agentID, taskID string) (service.TaskRecord, error) {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		rec, err := tasks.Get(ctx, agentID, taskID)
+		if err != nil {
+			return service.TaskRecord{}, err
+		}
+		if rec.State == "completed" || rec.State == "failed" {
+			return rec, nil
+		}
+		select {
+		case <-ctx.Done():
+			return service.TaskRecord{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func buildAccessLogTaskPayload(r *http.Request) (map[string]any, error) {
+	q := r.URL.Query()
+	payload := map[string]any{}
+	if protocol := strings.TrimSpace(q.Get("protocol")); protocol != "" {
+		payload["protocol"] = protocol
+	}
+	if statusClass := strings.TrimSpace(q.Get("status_class")); statusClass != "" {
+		payload["status_class"] = statusClass
+	}
+	if keyword := strings.TrimSpace(q.Get("q")); keyword != "" {
+		payload["q"] = keyword
+	}
+	if rawRuleID := strings.TrimSpace(q.Get("rule_id")); rawRuleID != "" {
+		id, err := strconv.Atoi(rawRuleID)
+		if err != nil || id < 0 {
+			return nil, errors.New("invalid rule_id")
+		}
+		payload["rule_id"] = id
+	}
+	if rawStatus := strings.TrimSpace(q.Get("status")); rawStatus != "" {
+		if strings.HasSuffix(strings.ToLower(rawStatus), "xx") {
+			payload["status_class"] = strings.ToLower(rawStatus)
+		} else {
+			code, err := strconv.Atoi(rawStatus)
+			if err != nil || code < 100 || code > 599 {
+				return nil, errors.New("invalid status")
+			}
+			payload["status"] = code
+		}
+	}
+	if since := strings.TrimSpace(q.Get("since")); since != "" {
+		if _, err := parseQueryTimestamp(since); err != nil {
+			return nil, errors.New("invalid since timestamp")
+		}
+		payload["since"] = since
+	}
+	if until := strings.TrimSpace(q.Get("until")); until != "" {
+		if _, err := parseQueryTimestamp(until); err != nil {
+			return nil, errors.New("invalid until timestamp")
+		}
+		payload["until"] = until
+	}
+	limit := defaultLogQueryLimit
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			return nil, errors.New("invalid limit")
+		}
+		if parsed > maxLogQueryLimit {
+			parsed = maxLogQueryLimit
+		}
+		limit = parsed
+	}
+	payload["limit"] = limit
+	return payload, nil
+}
+
+func buildRuntimeLogTaskPayload(r *http.Request) (map[string]any, error) {
+	q := r.URL.Query()
+	payload := map[string]any{}
+	if level := strings.TrimSpace(q.Get("level")); level != "" {
+		payload["level"] = strings.ToLower(level)
+	}
+	if keyword := strings.TrimSpace(q.Get("q")); keyword != "" {
+		payload["q"] = keyword
+	}
+	if since := strings.TrimSpace(q.Get("since")); since != "" {
+		if _, err := parseQueryTimestamp(since); err != nil {
+			return nil, errors.New("invalid since timestamp")
+		}
+		payload["since"] = since
+	}
+	if until := strings.TrimSpace(q.Get("until")); until != "" {
+		if _, err := parseQueryTimestamp(until); err != nil {
+			return nil, errors.New("invalid until timestamp")
+		}
+		payload["until"] = until
+	}
+	limit := defaultLogQueryLimit
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed <= 0 {
+			return nil, errors.New("invalid limit")
+		}
+		if parsed > maxLogQueryLimit {
+			parsed = maxLogQueryLimit
+		}
+		limit = parsed
+	}
+	payload["limit"] = limit
+	return payload, nil
+}
+
+func parseQueryTimestamp(raw string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+	}
+	return parsed.UTC(), nil
+}

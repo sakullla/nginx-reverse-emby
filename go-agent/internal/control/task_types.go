@@ -7,6 +7,8 @@ const (
 	TaskTypePKIForceRotation         = "pki_force_rotation"
 	TaskTypePluginCall               = "plugin.call"
 	TaskTypeProbeBackendReachability = "probe_backend_reachability"
+	TaskTypeQueryAccessLogs          = "query_access_logs"
+	TaskTypeQueryAgentLogs           = "query_agent_logs"
 )
 
 const (

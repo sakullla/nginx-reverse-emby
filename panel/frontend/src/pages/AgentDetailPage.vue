@@ -463,6 +463,67 @@
               </div>
             </BaseListCard>
           </TrafficCollapsibleSection>
+
+          <TrafficCollapsibleSection
+            class="agent-detail__section"
+            icon="i-mdi-text-box-outline"
+            title="运行日志"
+            :subtitle="runtimeLogsSubtitle"
+            data-testid="detail-runtime-logs-section"
+          >
+            <BaseListCard class="info-card agent-detail__panel agent-detail__panel--inset" :clickable="false">
+              <div class="runtime-logs" data-testid="detail-runtime-logs-panel">
+                <form class="runtime-logs__toolbar" @submit.prevent="loadRuntimeLogs">
+                  <select
+                    v-model="runtimeLogLevel"
+                    class="input-base runtime-logs__select"
+                    aria-label="日志级别"
+                    data-testid="detail-runtime-logs-level"
+                    @change="loadRuntimeLogs"
+                  >
+                    <option value="">全部级别</option>
+                    <option value="error">ERROR</option>
+                    <option value="warn">WARN</option>
+                    <option value="info">INFO</option>
+                    <option value="debug">DEBUG</option>
+                  </select>
+                  <input
+                    v-model.trim="runtimeLogKeyword"
+                    type="search"
+                    class="input-base runtime-logs__search"
+                    placeholder="按关键词筛选运行日志..."
+                    data-testid="detail-runtime-logs-search"
+                  />
+                  <BaseButton
+                    type="submit"
+                    variant="secondary"
+                    size="sm"
+                    :disabled="runtimeLogsLoading"
+                    data-testid="detail-runtime-logs-refresh"
+                  >
+                    {{ runtimeLogsLoading ? '加载中…' : (runtimeLogsLoaded ? '刷新日志' : '拉取运行日志') }}
+                  </BaseButton>
+                </form>
+
+                <p v-if="runtimeLogsOffline" class="runtime-logs__notice runtime-logs__notice--warn" data-testid="detail-runtime-logs-offline">
+                  {{ runtimeLogsOffline }}
+                </p>
+                <p v-else-if="runtimeLogsError" class="runtime-logs__notice runtime-logs__notice--error" data-testid="detail-runtime-logs-error">
+                  {{ runtimeLogsError }}
+                </p>
+                <div v-else-if="runtimeLogEntries.length" class="runtime-logs__list" data-testid="detail-runtime-logs-list">
+                  <div v-for="(entry, idx) in runtimeLogEntries" :key="`${entry.timestamp}-${idx}`" class="runtime-logs__row">
+                    <span class="runtime-logs__time">{{ formatRuntimeLogTime(entry.timestamp) }}</span>
+                    <BaseBadge :tone="runtimeLogLevelTone(entry.level)" size="sm">{{ (entry.level || 'info').toUpperCase() }}</BaseBadge>
+                    <span class="runtime-logs__msg">{{ entry.message }}</span>
+                  </div>
+                </div>
+                <p v-else class="empty-hint">
+                  {{ runtimeLogsLoaded ? '暂无匹配的节点运行日志' : '点击“拉取运行日志”通过任务通道实时查看节点最近运行与错误日志' }}
+                </p>
+              </div>
+            </BaseListCard>
+          </TrafficCollapsibleSection>
         </div>
       </section>
     </div>
@@ -766,6 +827,7 @@ import { useCertificates } from '../hooks/useCertificates'
 import { useRelayListeners } from '../hooks/useRelayListeners'
 import { useAgents, useDeleteAgent, useUpdateAgent } from '../hooks/useAgents'
 import { applyConfig, fetchAgentStats, fetchSystemInfo } from '../api'
+import { fetchAgentRuntimeLogs } from '../api/logs'
 import { useCalibrateTraffic, useCleanupTraffic, useTrafficPolicy, useTrafficSummary, useTrafficTrend, useUpdateTrafficPolicy } from '../hooks/useTraffic'
 import { messageStore } from '../stores/messages'
 import { buildOutboundProxyPayload } from './outboundProxyURL'
@@ -1886,6 +1948,79 @@ function packageStatusLabel(status) {
   if (status === 'aligned') return '已同步'
   if (status === 'pending') return '待更新'
   return '—'
+}
+
+const runtimeLogLevel = ref('')
+const runtimeLogKeyword = ref('')
+const runtimeLogEntries = ref([])
+const runtimeLogsLoading = ref(false)
+const runtimeLogsLoaded = ref(false)
+const runtimeLogsError = ref('')
+const runtimeLogsOffline = ref('')
+
+const runtimeLogsSubtitle = computed(() => {
+  if (runtimeLogsOffline.value) return '节点离线'
+  if (!runtimeLogsLoaded.value) return '按需通过任务通道拉取'
+  return `${runtimeLogEntries.value.length} 条记录`
+})
+
+watch(agentId, () => {
+  runtimeLogEntries.value = []
+  runtimeLogsLoaded.value = false
+  runtimeLogsError.value = ''
+  runtimeLogsOffline.value = ''
+})
+
+async function loadRuntimeLogs() {
+  if (!agentId.value) return
+  runtimeLogsLoading.value = true
+  runtimeLogsError.value = ''
+  runtimeLogsOffline.value = ''
+  if (agent.value && !agent.value.is_local && getAgentStatus(agent.value) !== 'online') {
+    runtimeLogEntries.value = []
+    runtimeLogsLoaded.value = true
+    runtimeLogsOffline.value = '节点当前离线，无法拉取实时运行日志。'
+    runtimeLogsLoading.value = false
+    return
+  }
+  try {
+    const res = await fetchAgentRuntimeLogs(agentId.value, {
+      level: runtimeLogLevel.value,
+      q: runtimeLogKeyword.value,
+      limit: 200
+    })
+    runtimeLogEntries.value = res.entries || []
+    runtimeLogsLoaded.value = true
+  } catch (err) {
+    runtimeLogEntries.value = []
+    runtimeLogsLoaded.value = true
+    if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
+      runtimeLogsOffline.value = err?.serverMessage || '节点当前离线或任务通道未连接，无法拉取实时运行日志。'
+    } else {
+      runtimeLogsError.value = err?.serverMessage || err?.message || '拉取节点运行日志失败'
+    }
+  } finally {
+    runtimeLogsLoading.value = false
+  }
+}
+
+function formatRuntimeLogTime(raw) {
+  if (!raw) return '—'
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? String(raw) : d.toLocaleTimeString()
+}
+
+function runtimeLogLevelTone(level) {
+  switch (String(level || '').toLowerCase()) {
+    case 'error':
+      return 'danger'
+    case 'warn':
+      return 'warning'
+    case 'debug':
+      return 'neutral'
+    default:
+      return 'primary'
+  }
 }
 </script>
 
@@ -3275,5 +3410,76 @@ function packageStatusLabel(status) {
 }
 @media (min-width: 2560px) {
   .agent-detail { max-width: 2000px; }
+}
+
+.runtime-logs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+}
+
+.runtime-logs__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.runtime-logs__select {
+  width: auto;
+  min-width: 110px;
+}
+
+.runtime-logs__search {
+  flex: 1 1 200px;
+}
+
+.runtime-logs__notice {
+  margin: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+}
+
+.runtime-logs__notice--warn {
+  background: color-mix(in srgb, var(--color-warning, #d97706) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 35%, transparent);
+}
+
+.runtime-logs__notice--error {
+  background: color-mix(in srgb, var(--color-danger, #dc2626) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-danger, #dc2626) 35%, transparent);
+}
+
+.runtime-logs__list {
+  max-height: 24rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--text-xs);
+}
+
+.runtime-logs__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.runtime-logs__time {
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.runtime-logs__msg {
+  color: var(--color-text-primary);
+  flex: 1;
 }
 </style>

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
 )
@@ -36,6 +37,12 @@ type DDNSReporter interface {
 type PolicyEventOutbox interface {
 	Snapshot(limit int) []model.PluginPolicyEventReport
 	Acknowledge(events []model.PluginPolicyEventReport)
+}
+
+// BusinessMetricsReporter exposes per-rule HTTP and L4 business metrics for
+// heartbeat reporting to the control plane Prometheus exporter.
+type BusinessMetricsReporter interface {
+	Snapshot(agentID string) model.AgentBusinessMetricsReport
 }
 
 type SyncClientConfig struct {
@@ -65,6 +72,9 @@ type SyncClientConfig struct {
 	// PolicyEventOutbox supplies pending policy security events to forward on
 	// heartbeat. When nil, Sync falls back to the process default policy outbox.
 	PolicyEventOutbox PolicyEventOutbox
+	// BusinessMetricsReporter supplies per-rule HTTP/L4 business metrics snapshots
+	// for heartbeat reporting. When nil, Sync falls back to the process default.
+	BusinessMetricsReporter BusinessMetricsReporter
 }
 
 type SyncClient struct {
@@ -92,6 +102,7 @@ type SyncRequest struct {
 	PluginLogsAcknowledged    func() error
 	PolicyEvents              []model.PluginPolicyEventReport
 	PolicyEventsAcknowledged  func() error
+	BusinessMetrics           *model.AgentBusinessMetricsReport
 	RuntimePackageSHA256      string
 	PackageStaging            bool
 }
@@ -156,6 +167,18 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 			}
 		}
 	}
+	if request.BusinessMetrics == nil {
+		reporter := c.cfg.BusinessMetricsReporter
+		if reporter == nil {
+			reporter = observability.DefaultBusinessMetrics()
+		}
+		if reporter != nil {
+			snapshot := reporter.Snapshot(c.cfg.AgentID)
+			if len(snapshot.HTTP) > 0 || len(snapshot.L4) > 0 {
+				request.BusinessMetrics = &snapshot
+			}
+		}
+	}
 	snapshot, err := c.syncHeartbeat(ctx, request)
 	if errors.Is(err, errHeartbeatRouteChanged) {
 		return c.syncHeartbeat(ctx, request)
@@ -193,6 +216,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		PluginStatuses            []model.PluginRuntimeStatus        `json:"plugin_statuses,omitempty"`
 		PluginLogs                []model.PluginRuntimeLogReport     `json:"plugin_logs,omitempty"`
 		PolicyEvents              []model.PluginPolicyEventReport    `json:"policy_events,omitempty"`
+		BusinessMetrics           *model.AgentBusinessMetricsReport  `json:"business_metrics,omitempty"`
 	}{
 		Name:             c.cfg.AgentName,
 		AgentID:          c.cfg.AgentID,
@@ -220,6 +244,7 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 	payload.PluginStatuses = append([]model.PluginRuntimeStatus(nil), request.PluginStatuses...)
 	payload.PluginLogs = model.ClonePluginRuntimeLogReports(request.PluginLogs)
 	payload.PolicyEvents = model.ClonePluginPolicyEventReports(request.PolicyEvents)
+	payload.BusinessMetrics = model.CloneAgentBusinessMetricsReport(request.BusinessMetrics)
 
 	data, err := json.Marshal(payload)
 	if err != nil {

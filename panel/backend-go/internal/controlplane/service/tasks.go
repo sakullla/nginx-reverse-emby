@@ -27,6 +27,8 @@ const (
 	TaskTypeNodeTransferReceive    = "node-transfer.receive"
 	TaskTypeNodeTransferStatus     = "node-transfer.status"
 	TaskTypeNodeTransferClose      = "node-transfer.close"
+	TaskTypeQueryAccessLogs        = "query_access_logs"
+	TaskTypeQueryAgentLogs         = "query_agent_logs"
 )
 
 const taskDeadlineExceededError = "task deadline exceeded"
@@ -750,7 +752,7 @@ func isAllowedTaskType(taskType string) bool {
 	case TaskTypeDiagnoseHTTPRule, TaskTypeDiagnoseL4TCPRule, TaskTypePKISecurityUpdate, TaskTypePKIForceRotation, TaskTypePluginCall,
 		TaskTypeChannelEnsure, TaskTypeChannelTeardown, TaskTypeChannelStatus, TaskTypePluginGenerationRevoke,
 		TaskTypeNodeTransferServe, TaskTypeNodeTransferReceive, TaskTypeNodeTransferStatus, TaskTypeNodeTransferClose,
-		TaskTypeProbeBackendReachability:
+		TaskTypeProbeBackendReachability, TaskTypeQueryAccessLogs, TaskTypeQueryAgentLogs:
 		return true
 	default:
 		return false

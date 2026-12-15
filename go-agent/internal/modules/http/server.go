@@ -10,6 +10,7 @@ import (
 	moduleegress "github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/egress"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/relay"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/rpc"
 	"io"
@@ -374,41 +375,60 @@ func (r moduleEgressResolver) Resolve(id *int, network string) (model.EgressProf
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	startedAt := time.Now()
 	host := normalizeHost(req.Host)
 	if entry := s.routeFor(host, req.URL.Path); entry != nil {
+		ruleID := entry.rule.ID
+		if ruleID > 0 {
+			observability.DefaultBusinessMetrics().ObserveHTTPStart(ruleID)
+		}
+		rw := newAccessLogResponseWriter(w)
+		outcome := ""
+		errMsg := ""
+		defer func() {
+			recordHTTPAccess(req, ruleID, host, rw.status, rw.bytesOut, time.Since(startedAt), outcome, errMsg)
+		}()
+
 		if state := s.currentTrafficBlockState(); state.Blocked {
 			body := "traffic blocked"
 			if state.Reason != "" {
 				body = state.Reason
 			}
-			http.Error(w, body, http.StatusTooManyRequests)
+			outcome = "blocked"
+			http.Error(rw, body, http.StatusTooManyRequests)
 			return
 		}
 		if entry.redirect != nil {
-			serveSynthesizedRedirect(w, req, *entry.redirect)
+			outcome = "redirect"
+			serveSynthesizedRedirect(rw, req, *entry.redirect)
 			return
 		}
 		control, req := takeMediaHeaders(req)
 		if decision, allowed := s.allowPolicyRequest(req, entry.rule); !allowed {
-			writeHTTPPolicyDecision(w, decision)
+			outcome = "denied"
+			writeHTTPPolicyDecision(rw, decision)
 			return
 		}
 		if isCORSPreflight(entry.rule, req) {
-			handleCORSPreflight(w, req, entry.rule, s.altSvcForEntry(entry))
+			outcome = "ok"
+			handleCORSPreflight(rw, req, entry.rule, s.altSvcForEntry(entry))
 			return
 		}
 		if !checkBasicAuth(entry.rule.BasicAuth, req) {
-			entry.applyResponseHeaders(w.Header(), req)
-			writeBasicAuthChallenge(w, entry.rule.BasicAuth)
+			outcome = "unauthorized"
+			entry.applyResponseHeaders(rw.Header(), req)
+			writeBasicAuthChallenge(rw, entry.rule.BasicAuth)
 			return
 		}
-		if err := entry.serveMedia(w, req, control); err != nil {
+		if err := entry.serveMedia(rw, req, control); err != nil {
+			errMsg = err.Error()
+			outcome = "error"
 			log.Printf("[proxy] bad gateway for %s %s (host=%s frontend=%s): %v", req.Method, req.URL.Path, host, entry.rule.FrontendURL, err)
 			var startedErr *startedResponseError
 			if errors.As(err, &startedErr) {
 				return
 			}
-			http.Error(w, fmt.Sprintf("bad gateway: %v", err), http.StatusBadGateway)
+			http.Error(rw, fmt.Sprintf("bad gateway: %v", err), http.StatusBadGateway)
 		}
 		return
 	}
