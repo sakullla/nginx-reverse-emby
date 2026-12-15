@@ -1094,7 +1094,9 @@ func (s *trafficService) evaluateQuotaWarningAlert(ctx context.Context, agentID 
 	if err != nil {
 		return
 	}
-	s.observeTrafficBlockState(ctx, agentID, false, false, summary.Blocked, summary.BlockReason)
+	if blocked, reason, blockErr := s.computeBlockState(ctx, agentID); blockErr == nil {
+		s.observeTrafficBlockState(ctx, agentID, false, false, blocked, reason)
+	}
 	if summary.MonthlyQuotaBytes == nil || *summary.MonthlyQuotaBytes <= 0 {
 		return
 	}

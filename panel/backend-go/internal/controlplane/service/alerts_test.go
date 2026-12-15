@@ -1056,3 +1056,102 @@ func TestAlertSMTPDisplayNameEnvelopeAndConcurrentDedup(t *testing.T) {
 		t.Fatalf("expected exactly 1 delivery for concurrent duplicate events, got %d", hits.Load())
 	}
 }
+
+func TestRemoteAgentStickyBlockDoesNotFlapAcrossBillingCycleRollover(t *testing.T) {
+	store, _ := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "remote-sticky", Name: "Remote Sticky"}); err != nil {
+		t.Fatalf("SaveAgent failed: %v", err)
+	}
+
+	var nowMu sync.Mutex
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(next time.Time) {
+		nowMu.Lock()
+		now = next
+		nowMu.Unlock()
+	}
+
+	trafficSvc := NewTrafficService(TrafficServiceConfig{
+		Enabled:  true,
+		Now:      getNow,
+		Timezone: time.UTC,
+	}, store)
+	emitter := &recordingAlertEmitter{}
+	trafficSvc.SetAlertEmitter(emitter)
+
+	quota := int64(1000)
+	warnPct := 0
+	if _, err := trafficSvc.UpdatePolicy(ctx, "remote-sticky", TrafficPolicy{
+		Direction:               "both",
+		CycleStartDay:           1,
+		MonthlyQuotaBytes:       &quota,
+		BlockWhenExceeded:       true,
+		WarningThresholdPercent: &warnPct,
+	}); err != nil {
+		t.Fatalf("UpdatePolicy failed: %v", err)
+	}
+
+	// Cycle 1: remote heartbeat exceeds quota, persists sticky AgentTrafficState.
+	stats1200 := AgentStats{
+		"traffic": map[string]any{
+			"total": map[string]any{"rx_bytes": uint64(700), "tx_bytes": uint64(500)},
+		},
+	}
+	if err := trafficSvc.IngestHeartbeat(ctx, "remote-sticky", stats1200); err != nil {
+		t.Fatalf("IngestHeartbeat 1200 failed: %v", err)
+	}
+	blocked, reason, err := trafficSvc.BlockState(ctx, "remote-sticky")
+	if err != nil || !blocked {
+		t.Fatalf("expected blocked in cycle 1, got blocked=%v reason=%q err=%v", blocked, reason, err)
+	}
+	if err := store.SaveAgentTrafficState(ctx, "remote-sticky", blocked, reason); err != nil {
+		t.Fatalf("SaveAgentTrafficState failed: %v", err)
+	}
+
+	events := emitter.snapshot()
+	if len(events) != 1 || events[0].EventType != AlertEventTrafficQuotaBlocked {
+		t.Fatalf("expected exactly 1 initial quota_blocked alert, got %+v", events)
+	}
+
+	// Roll over to next billing cycle while sticky AgentTrafficState remains true.
+	// Remote heartbeat (IngestHeartbeat + BlockState) must NOT flap recovered -> blocked.
+	setNow(time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC))
+	stats1300 := AgentStats{
+		"traffic": map[string]any{
+			"total": map[string]any{"rx_bytes": uint64(750), "tx_bytes": uint64(550)},
+		},
+	}
+	if err := trafficSvc.IngestHeartbeat(ctx, "remote-sticky", stats1300); err != nil {
+		t.Fatalf("IngestHeartbeat 1300 in new cycle failed: %v", err)
+	}
+	blocked, _, err = trafficSvc.BlockState(ctx, "remote-sticky")
+	if err != nil || !blocked {
+		t.Fatalf("expected sticky blocked state to remain true across rollover, got blocked=%v err=%v", blocked, err)
+	}
+
+	events = emitter.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("expected zero flapping alerts across billing-cycle rollover, got %+v", events)
+	}
+
+	// Recomputing via UpdatePolicy clears the sticky block and emits quota_recovered once.
+	if _, err := trafficSvc.UpdatePolicy(ctx, "remote-sticky", TrafficPolicy{
+		Direction:               "both",
+		CycleStartDay:           1,
+		MonthlyQuotaBytes:       &quota,
+		BlockWhenExceeded:       true,
+		WarningThresholdPercent: &warnPct,
+	}); err != nil {
+		t.Fatalf("UpdatePolicy clear sticky block failed: %v", err)
+	}
+	events = emitter.snapshot()
+	if len(events) != 2 || events[1].EventType != AlertEventTrafficQuotaRecovered {
+		t.Fatalf("expected 1 quota_recovered after clearing sticky block, got %+v", events)
+	}
+}
