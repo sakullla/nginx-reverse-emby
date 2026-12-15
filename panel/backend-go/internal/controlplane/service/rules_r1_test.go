@@ -106,6 +106,20 @@ func TestHTTPRuleR1RedirectValidationAndConflictDetection(t *testing.T) {
 	if err := validateUniqueHTTPFrontendBinding([]storage.HTTPRuleRow{httpsRedirectRow, otherHost80Row}); err != nil {
 		t.Fatalf("unexpected conflict for different host: %v", err)
 	}
+
+	// HTTPS listener on port 80 conflicts with any rule synthesizing an HTTP redirect on port 80 (both orderings).
+	httpsPort80Row := storage.HTTPRuleRow{
+		ID:          13,
+		AgentID:     "local",
+		FrontendURL: "https://other.example.com:80/",
+		Enabled:     true,
+	}
+	if err := validateUniqueHTTPFrontendBinding([]storage.HTTPRuleRow{httpsPort80Row, httpsRedirectRow}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict when another rule binds https://...:80 alongside redirect_http_to_https, got %v", err)
+	}
+	if err := validateUniqueHTTPFrontendBinding([]storage.HTTPRuleRow{httpsRedirectRow, httpsPort80Row}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict in reverse order for https://...:80 vs redirect_http_to_https, got %v", err)
+	}
 }
 
 func TestHTTPRuleR1HTTP3TriState(t *testing.T) {
@@ -366,5 +380,133 @@ func TestHTTPRuleR1HeadersSecurityCORSUpstreamValidationAndSnapshotRoundTrip(t *
 	}
 	if len(ar.ResponseHeaders) != 2 || ar.SecurityHeaders == nil || !ar.SecurityHeaders.HSTS || ar.CORS == nil || !ar.CORS.Enabled || ar.UpstreamTLS == nil || ar.UpstreamTLS.ServerName != "origin.internal" || ar.Timeouts == nil || ar.Timeouts.ResponseHeaderMs != 15000 {
 		t.Fatalf("R1 fields mismatch in agent snapshot: %+v", ar)
+	}
+}
+
+func TestHTTPRuleR1BackupExportImportRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	srcCfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true, DataDir: t.TempDir()}
+	srcStore, err := storage.NewSQLiteStore(srcCfg.DataDir, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srcStore.Close() })
+
+	srcRules := NewRuleService(srcCfg, srcStore)
+	base := HTTPRule{
+		AgentID:     "local",
+		FrontendURL: "https://backup-r1.example.com:8443/app",
+		Backends:    []HTTPRuleBackend{{URL: "https://10.0.0.9:8920"}},
+	}
+	normalized, err := srcRules.normalizeHTTPRuleInput(ctx, HTTPRuleInput{
+		RedirectHTTPToHTTPS: r1BoolPtr(true),
+		RedirectHTTPStatus:  r1IntPtr(308),
+		HTTP3Enabled:        OptionalBool{Set: true, Value: r1BoolPtr(true)},
+		BasicAuth: &HTTPBasicAuthInput{
+			Enabled: true,
+			Realm:   "Backup Vault",
+			Users:   []HTTPBasicAuthUserInput{{Username: "ops", Password: "backup-secret-password"}},
+		},
+		ResponseHeaders: &[]HTTPResponseHeader{
+			{Name: "X-Edge", Value: "nre", Operation: "set"},
+			{Name: "X-Powered-By", Operation: "delete"},
+		},
+		SecurityHeaders: &HTTPSecurityHeaders{
+			HSTS:                  true,
+			HSTSMaxAge:            63072000,
+			HSTSIncludeSubDomains: true,
+			HSTSPreload:           true,
+			XFrameOptions:         "DENY",
+			ReferrerPolicy:        "no-referrer",
+		},
+		CORS: &HTTPCORSConfig{
+			Enabled:          true,
+			AllowOrigins:     []string{"https://console.example.com"},
+			AllowMethods:     []string{"GET", "POST"},
+			AllowHeaders:     []string{"Authorization"},
+			ExposeHeaders:    []string{"X-Trace-Id"},
+			AllowCredentials: true,
+			MaxAge:           900,
+		},
+		UpstreamTLS: &HTTPUpstreamTLS{
+			InsecureSkipVerify: true,
+			ServerName:         "origin.backup.internal",
+		},
+		Timeouts: &HTTPTimeouts{
+			DialMs:           1500,
+			TLSHandshakeMs:   2500,
+			ResponseHeaderMs: 12000,
+		},
+	}, base, 7)
+	if err != nil {
+		t.Fatalf("normalizeHTTPRuleInput() error = %v", err)
+	}
+	origHash := normalized.BasicAuth.Users[0].PasswordHash
+	if err := srcStore.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{httpRuleToRow(normalized)}); err != nil {
+		t.Fatalf("SaveHTTPRules() error = %v", err)
+	}
+
+	archive, _, err := NewBackupService(srcCfg, srcStore).Export(ctx)
+	if err != nil {
+		t.Fatalf("Export() error = %v", err)
+	}
+
+	dstCfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true, DataDir: t.TempDir()}
+	dstStore, err := storage.NewSQLiteStore(dstCfg.DataDir, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dstStore.Close() })
+
+	res, err := NewBackupService(dstCfg, dstStore).Import(ctx, archive)
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if res.Summary.Imported.HTTPRules != 1 {
+		t.Fatalf("expected 1 imported HTTP rule, got summary=%+v report=%+v", res.Summary, res.Report)
+	}
+
+	rows, err := dstStore.ListHTTPRules(ctx, "local")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("dst ListHTTPRules() rows=%d err=%v", len(rows), err)
+	}
+	restored := httpRuleFromRow(rows[0])
+	if !restored.RedirectHTTPToHTTPS || restored.RedirectHTTPStatus != 308 {
+		t.Fatalf("restored redirect mismatch: %+v", restored)
+	}
+	if restored.HTTP3Enabled == nil || !*restored.HTTP3Enabled {
+		t.Fatalf("restored http3_enabled mismatch: %+v", restored.HTTP3Enabled)
+	}
+	if restored.BasicAuth == nil || !restored.BasicAuth.Enabled || restored.BasicAuth.Realm != "Backup Vault" || len(restored.BasicAuth.Users) != 1 {
+		t.Fatalf("restored basic_auth mismatch: %+v", restored.BasicAuth)
+	}
+	if restored.BasicAuth.Users[0].PasswordHash != origHash {
+		t.Fatalf("expected backup import to preserve exact bcrypt hash without re-hashing")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(restored.BasicAuth.Users[0].PasswordHash), []byte("backup-secret-password")); err != nil {
+		t.Fatalf("restored bcrypt hash verification failed: %v", err)
+	}
+	if len(restored.ResponseHeaders) != 2 || restored.ResponseHeaders[0].Name != "X-Edge" || restored.ResponseHeaders[1].Operation != "delete" {
+		t.Fatalf("restored response_headers mismatch: %+v", restored.ResponseHeaders)
+	}
+	if restored.SecurityHeaders == nil || !restored.SecurityHeaders.HSTS || restored.SecurityHeaders.HSTSMaxAge != 63072000 || !restored.SecurityHeaders.HSTSPreload || restored.SecurityHeaders.XFrameOptions != "DENY" || restored.SecurityHeaders.ReferrerPolicy != "no-referrer" {
+		t.Fatalf("restored security_headers mismatch: %+v", restored.SecurityHeaders)
+	}
+	if restored.CORS == nil || !restored.CORS.Enabled || !restored.CORS.AllowCredentials || restored.CORS.MaxAge != 900 || len(restored.CORS.AllowOrigins) != 1 {
+		t.Fatalf("restored cors mismatch: %+v", restored.CORS)
+	}
+	if restored.UpstreamTLS == nil || !restored.UpstreamTLS.InsecureSkipVerify || restored.UpstreamTLS.ServerName != "origin.backup.internal" {
+		t.Fatalf("restored upstream_tls mismatch: %+v", restored.UpstreamTLS)
+	}
+	if restored.Timeouts == nil || restored.Timeouts.DialMs != 1500 || restored.Timeouts.TLSHandshakeMs != 2500 || restored.Timeouts.ResponseHeaderMs != 12000 {
+		t.Fatalf("restored timeouts mismatch: %+v", restored.Timeouts)
+	}
+
+	// Malformed non-bcrypt password_hash in backup must be rejected.
+	if _, err := normalizeBackupHTTPBasicAuth(&storage.HTTPBasicAuth{
+		Enabled: true,
+		Users:   []storage.HTTPBasicAuthUser{{Username: "ops", PasswordHash: "not-a-bcrypt-hash"}},
+	}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected ErrInvalidArgument for invalid bcrypt hash in backup, got %v", err)
 	}
 }

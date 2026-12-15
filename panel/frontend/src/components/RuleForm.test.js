@@ -837,6 +837,50 @@ describe('RuleForm R1 HTTP proxy features', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="https-entry-card"]').exists()).toBe(false)
   })
+
+  it('requires password entry when copying a Basic Auth rule or renaming an existing Basic Auth user', async () => {
+    // Case 1: Copy mode (no id in initialData) must NOT claim password can stay blank and must fail client validation.
+    const copyWrapper = mountForm({
+      frontend_url: 'https://copy-auth.example.com',
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      basic_auth: {
+        enabled: true,
+        realm: 'Vault',
+        users: [{ username: 'alice', has_password: true }]
+      }
+    })
+    await flushPromises()
+    await tabButton(copyWrapper, 'headers').trigger('click')
+    expect(copyWrapper.get('[data-test="basic-auth-password"]').attributes('placeholder')).toBe('设置密码')
+
+    await copyWrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(copyWrapper.text()).toContain('用户 alice 需要设置密码')
+
+    // Case 2: Edit mode renaming an existing user clears stored-password eligibility and requires a password.
+    const editWrapper = mountForm({
+      id: 90,
+      frontend_url: 'https://rename-auth.example.com',
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      basic_auth: {
+        enabled: true,
+        realm: 'Vault',
+        users: [{ username: 'alice', has_password: true }]
+      }
+    })
+    await flushPromises()
+    await tabButton(editWrapper, 'headers').trigger('click')
+    expect(editWrapper.get('[data-test="basic-auth-password"]').attributes('placeholder')).toBe('留空保持原密码')
+
+    await editWrapper.get('[data-test="basic-auth-username"]').setValue('bob')
+    expect(editWrapper.get('[data-test="basic-auth-password"]').attributes('placeholder')).toBe('设置密码')
+
+    await editWrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    expect(editWrapper.text()).toContain('用户 bob 需要设置密码')
+  })
 })
 
 function publishedPortFixture(agentId, extra = {}) {

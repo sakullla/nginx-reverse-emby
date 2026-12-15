@@ -372,7 +372,7 @@ func TestBasicAuthRunsAfterPolicyAndSkipsCORSPreflight(t *testing.T) {
 		t.Fatalf("wrong-pass status = %d, want 401", recWrong.Code)
 	}
 
-	// CORS OPTIONS preflight without credentials -> 204
+	// CORS OPTIONS preflight (with Origin + Access-Control-Request-Method) without credentials -> 204
 	reqPreflight := httptest.NewRequest(http.MethodOptions, "https://secure.example.com/secret", nil)
 	reqPreflight.Header.Set("Origin", "https://spa.example.com")
 	reqPreflight.Header.Set("Access-Control-Request-Method", "POST")
@@ -392,6 +392,31 @@ func TestBasicAuthRunsAfterPolicyAndSkipsCORSPreflight(t *testing.T) {
 	}
 	if upstreamHits.Load() != 0 {
 		t.Fatalf("upstream should not be called yet, hits=%d", upstreamHits.Load())
+	}
+
+	// Non-preflight OPTIONS request with Origin but WITHOUT Access-Control-Request-Method
+	// must NOT bypass Basic Auth and must proxy to upstream once authenticated.
+	reqNonPreflightUnauth := httptest.NewRequest(http.MethodOptions, "https://secure.example.com/secret", nil)
+	reqNonPreflightUnauth.Header.Set("Origin", "https://spa.example.com")
+	recNonPreflightUnauth := httptest.NewRecorder()
+	srvAllow.ServeHTTP(recNonPreflightUnauth, reqNonPreflightUnauth)
+	if recNonPreflightUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("non-preflight OPTIONS without auth status = %d, want 401", recNonPreflightUnauth.Code)
+	}
+	if upstreamHits.Load() != 0 {
+		t.Fatalf("upstream must not be called for unauthenticated non-preflight OPTIONS, hits=%d", upstreamHits.Load())
+	}
+
+	reqNonPreflightAuth := httptest.NewRequest(http.MethodOptions, "https://secure.example.com/secret", nil)
+	reqNonPreflightAuth.Header.Set("Origin", "https://spa.example.com")
+	reqNonPreflightAuth.SetBasicAuth("alice", "s3cr3t")
+	recNonPreflightAuth := httptest.NewRecorder()
+	srvAllow.ServeHTTP(recNonPreflightAuth, reqNonPreflightAuth)
+	if recNonPreflightAuth.Code != http.StatusOK || recNonPreflightAuth.Body.String() != "protected-ok" {
+		t.Fatalf("authenticated non-preflight OPTIONS status=%d body=%q, want 200 protected-ok", recNonPreflightAuth.Code, recNonPreflightAuth.Body.String())
+	}
+	if upstreamHits.Load() != 1 {
+		t.Fatalf("expected authenticated non-preflight OPTIONS to hit upstream once, hits=%d", upstreamHits.Load())
 	}
 
 	// Valid Basic Auth -> 200

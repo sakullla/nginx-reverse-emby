@@ -86,10 +86,19 @@ type BackupHTTPRule struct {
 	PassProxyHeaders     bool               `json:"pass_proxy_headers"`
 	UserAgent            string             `json:"user_agent,omitempty"`
 	CustomHeaders        []HTTPCustomHeader `json:"custom_headers,omitempty"`
-	EgressProfileID      *int               `json:"egress_profile_id,omitempty"`
-	TrustedProxyRanges   []string           `json:"trusted_proxy_ranges,omitempty"`
-	PolicyRef            *storage.PolicyRef `json:"policy_ref,omitempty"`
-	Revision             int                `json:"revision,omitempty"`
+	EgressProfileID      *int                   `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string               `json:"trusted_proxy_ranges,omitempty"`
+	PolicyRef            *storage.PolicyRef     `json:"policy_ref,omitempty"`
+	RedirectHTTPToHTTPS  bool                   `json:"redirect_http_to_https,omitempty"`
+	RedirectHTTPStatus   int                    `json:"redirect_http_status,omitempty"`
+	HTTP3Enabled         *bool                  `json:"http3_enabled,omitempty"`
+	BasicAuth            *storage.HTTPBasicAuth `json:"basic_auth,omitempty"`
+	ResponseHeaders      []HTTPResponseHeader   `json:"response_headers,omitempty"`
+	SecurityHeaders      *HTTPSecurityHeaders   `json:"security_headers,omitempty"`
+	CORS                 *HTTPCORSConfig        `json:"cors,omitempty"`
+	UpstreamTLS          *HTTPUpstreamTLS       `json:"upstream_tls,omitempty"`
+	Timeouts             *HTTPTimeouts          `json:"timeouts,omitempty"`
+	Revision             int                    `json:"revision,omitempty"`
 }
 
 type BackupL4Rule struct {

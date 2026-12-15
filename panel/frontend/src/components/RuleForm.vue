@@ -503,7 +503,7 @@
                     autocomplete="new-password"
                     class="input input--compact"
                     data-test="basic-auth-password"
-                    :placeholder="user.has_password ? '留空保持原密码' : '设置密码'"
+                    :placeholder="userKeepsStoredPassword(user) ? '留空保持原密码' : '设置密码'"
                     :aria-invalid="r1Errors.basic_auth ? 'true' : undefined"
                     @input="clearR1Errors('basic_auth')"
                   >
@@ -1728,11 +1728,16 @@ function createFormState(initialData) {
       enabled: initialData.basic_auth?.enabled === true,
       realm: String(initialData.basic_auth?.realm || ''),
       users: Array.isArray(initialData.basic_auth?.users)
-        ? initialData.basic_auth.users.map((u) => ({
-            username: String(u?.username || ''),
-            password: '',
-            has_password: u?.has_password === true
-          }))
+        ? initialData.basic_auth.users.map((u) => {
+            const username = String(u?.username || '')
+            const hasStoredPassword = Boolean(initialData.id) && u?.has_password === true
+            return {
+              username,
+              password: '',
+              has_password: hasStoredPassword,
+              original_username: hasStoredPassword ? username.trim() : ''
+            }
+          })
         : []
     },
     response_headers: Array.isArray(initialData.response_headers)
@@ -1996,8 +2001,16 @@ function clearR1Errors(field) {
 }
 
 function addBasicAuthUser() {
-  form.value.basic_auth.users.push({ username: '', password: '', has_password: false })
+  form.value.basic_auth.users.push({ username: '', password: '', has_password: false, original_username: '' })
   clearR1Errors('basic_auth')
+}
+
+function userKeepsStoredPassword(user) {
+  return Boolean(
+    user?.has_password
+    && user?.original_username
+    && String(user?.username || '').trim() === user.original_username
+  )
 }
 
 function removeBasicAuthUser(index) {
@@ -2053,7 +2066,7 @@ function validateR1Fields() {
           break
         }
         seen.add(username)
-        if (!user.password && !user.has_password) {
+        if (!user.password && !userKeepsStoredPassword(user)) {
           r1Errors.value.basic_auth = `用户 ${username} 需要设置密码`
           break
         }

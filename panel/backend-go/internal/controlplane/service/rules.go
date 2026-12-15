@@ -3023,10 +3023,18 @@ func normalizeHTTPTimeouts(timeouts *HTTPTimeouts) (*HTTPTimeouts, error) {
 }
 
 func marshalRuleBasicAuth(auth *HTTPBasicAuth) string {
-	if auth == nil {
+	dto := storageHTTPBasicAuthFromRule(auth)
+	if dto == nil {
 		return ""
 	}
-	dto := storage.HTTPBasicAuth{
+	return marshalJSON(*dto, "")
+}
+
+func storageHTTPBasicAuthFromRule(auth *HTTPBasicAuth) *storage.HTTPBasicAuth {
+	if auth == nil {
+		return nil
+	}
+	dto := &storage.HTTPBasicAuth{
 		Enabled: auth.Enabled,
 		Realm:   auth.Realm,
 	}
@@ -3039,7 +3047,59 @@ func marshalRuleBasicAuth(auth *HTTPBasicAuth) string {
 			}
 		}
 	}
-	return marshalJSON(dto, "")
+	return dto
+}
+
+func normalizeBackupHTTPBasicAuth(in *storage.HTTPBasicAuth) (*HTTPBasicAuth, error) {
+	if in == nil {
+		return nil, nil
+	}
+	realm := strings.TrimSpace(in.Realm)
+	if strings.ContainsAny(realm, "\r\n") {
+		return nil, fmt.Errorf("%w: basic_auth realm must not contain CR or LF", ErrInvalidArgument)
+	}
+	seenUsers := make(map[string]struct{}, len(in.Users))
+	users := make([]HTTPBasicAuthUser, 0, len(in.Users))
+	for _, u := range in.Users {
+		username := strings.TrimSpace(u.Username)
+		if username == "" {
+			return nil, fmt.Errorf("%w: basic_auth username is required", ErrInvalidArgument)
+		}
+		if strings.ContainsAny(username, ":\r\n") {
+			return nil, fmt.Errorf("%w: basic_auth username %q contains invalid characters", ErrInvalidArgument, username)
+		}
+		if _, dup := seenUsers[username]; dup {
+			return nil, fmt.Errorf("%w: duplicate basic_auth username %q", ErrInvalidArgument, username)
+		}
+		seenUsers[username] = struct{}{}
+
+		hash := strings.TrimSpace(u.PasswordHash)
+		if hash == "" {
+			return nil, fmt.Errorf("%w: basic_auth user %q is missing password_hash in backup", ErrInvalidArgument, username)
+		}
+		if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+			return nil, fmt.Errorf("%w: basic_auth user %q has invalid bcrypt password_hash", ErrInvalidArgument, username)
+		}
+		users = append(users, HTTPBasicAuthUser{
+			Username:     username,
+			HasPassword:  true,
+			PasswordHash: hash,
+		})
+	}
+	if in.Enabled && len(users) == 0 {
+		return nil, fmt.Errorf("%w: basic_auth requires at least one user when enabled", ErrInvalidArgument)
+	}
+	if in.Enabled && realm == "" {
+		realm = "Restricted"
+	}
+	if !in.Enabled && len(users) == 0 && realm == "" {
+		return nil, nil
+	}
+	return &HTTPBasicAuth{
+		Enabled: in.Enabled,
+		Realm:   realm,
+		Users:   users,
+	}, nil
 }
 
 func parseRuleBasicAuth(raw string) *HTTPBasicAuth {
@@ -3350,6 +3410,8 @@ func maxInt(values ...int) int {
 
 func validateUniqueHTTPFrontendBinding(rows []storage.HTTPRuleRow) error {
 	seen := make(map[string]int, len(rows))
+	httpsPort80RuleID := 0
+	redirectPort80RuleID := 0
 	for _, row := range rows {
 		rule := httpRuleFromRow(row)
 		binding, ok := frontendBindingIdentity(rule)
@@ -3360,14 +3422,29 @@ func validateUniqueHTTPFrontendBinding(rows []storage.HTTPRuleRow) error {
 			return newConflictError("frontend_url conflicts with existing rule: %d", existingID)
 		}
 		seen[binding] = row.ID
+		if isHTTPSPort80Binding(rule) {
+			httpsPort80RuleID = row.ID
+		}
 		if redirectBinding, hasRedirect := synthesizedHTTPRedirectBindingIdentity(rule); hasRedirect {
 			if existingID, exists := seen[redirectBinding]; exists && existingID != row.ID {
 				return newConflictError("redirect_http_to_https conflicts with existing rule on port 80: %d", existingID)
 			}
 			seen[redirectBinding] = row.ID
+			redirectPort80RuleID = row.ID
 		}
 	}
+	if httpsPort80RuleID != 0 && redirectPort80RuleID != 0 {
+		return newConflictError("redirect_http_to_https conflicts with https listener on port 80: %d", httpsPort80RuleID)
+	}
 	return nil
+}
+
+func isHTTPSPort80Binding(rule HTTPRule) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rule.FrontendURL))
+	if err != nil || parsed == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(parsed.Scheme), "https") && parsed.Port() == "80"
 }
 
 func synthesizedHTTPRedirectBindingIdentity(rule HTTPRule) (string, bool) {

@@ -2006,13 +2006,18 @@ func (s *backupService) importHTTPRules(ctx context.Context, incoming []BackupHT
 			result.addSkippedInvalid("http_rule", key, "egress profile was not imported")
 			continue
 		}
+		importedBasicAuth, err := normalizeBackupHTTPBasicAuth(item.BasicAuth)
+		if err != nil {
+			result.addSkippedInvalid("http_rule", key, err.Error())
+			continue
+		}
 		input := httpRuleInputFromBackup(item, listenerIDMap, egressProfileID)
 		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
 			result.addSkippedInvalid("http_rule", key, "relay listener reference not available")
 			continue
 		}
 
-		normalized, err := ruleSvc.normalizeHTTPRuleInput(ctx, input, HTTPRule{AgentID: resolvedAgentID}, 0)
+		normalized, err := ruleSvc.normalizeHTTPRuleInput(ctx, input, HTTPRule{AgentID: resolvedAgentID, BasicAuth: importedBasicAuth}, 0)
 		if err != nil {
 			result.addSkippedInvalid("http_rule", key, err.Error())
 			continue
@@ -2615,6 +2620,15 @@ func backupHTTPRuleFromRule(rule HTTPRule) BackupHTTPRule {
 		EgressProfileID:      copyOptionalInt(rule.EgressProfileID),
 		TrustedProxyRanges:   append([]string(nil), rule.TrustedProxyRanges...),
 		PolicyRef:            cloneRulePolicyRef(rule.PolicyRef),
+		RedirectHTTPToHTTPS:  rule.RedirectHTTPToHTTPS,
+		RedirectHTTPStatus:   rule.RedirectHTTPStatus,
+		HTTP3Enabled:         copyOptionalBoolValue(rule.HTTP3Enabled),
+		BasicAuth:            storageHTTPBasicAuthFromRule(rule.BasicAuth),
+		ResponseHeaders:      cloneHTTPResponseHeaders(rule.ResponseHeaders),
+		SecurityHeaders:      cloneHTTPSecurityHeaders(rule.SecurityHeaders),
+		CORS:                 cloneHTTPCORSConfig(rule.CORS),
+		UpstreamTLS:          cloneHTTPUpstreamTLS(rule.UpstreamTLS),
+		Timeouts:             cloneHTTPTimeouts(rule.Timeouts),
 		Revision:             rule.Revision,
 	}
 }
@@ -2781,6 +2795,14 @@ func httpRuleInputFromBackup(rule BackupHTTPRule, listenerIDMap map[int]int, egr
 		EgressProfileID:      copyOptionalInt(egressProfileID),
 		TrustedProxyRanges:   &rule.TrustedProxyRanges,
 		PolicyRef:            cloneRulePolicyRef(rule.PolicyRef),
+		RedirectHTTPToHTTPS:  backupBoolPtr(rule.RedirectHTTPToHTTPS),
+		RedirectHTTPStatus:   backupIntPtr(rule.RedirectHTTPStatus),
+		HTTP3Enabled:         OptionalBool{Set: true, Value: copyOptionalBoolValue(rule.HTTP3Enabled)},
+		ResponseHeaders:      &rule.ResponseHeaders,
+		SecurityHeaders:      cloneHTTPSecurityHeaders(rule.SecurityHeaders),
+		CORS:                 cloneHTTPCORSConfig(rule.CORS),
+		UpstreamTLS:          cloneHTTPUpstreamTLS(rule.UpstreamTLS),
+		Timeouts:             cloneHTTPTimeouts(rule.Timeouts),
 	}
 }
 

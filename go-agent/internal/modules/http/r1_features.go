@@ -181,7 +181,8 @@ func isCORSPreflight(rule model.HTTPRule, req *http.Request) bool {
 	if req.Method != http.MethodOptions {
 		return false
 	}
-	return strings.TrimSpace(req.Header.Get("Origin")) != ""
+	return strings.TrimSpace(req.Header.Get("Origin")) != "" &&
+		strings.TrimSpace(req.Header.Get("Access-Control-Request-Method")) != ""
 }
 
 func matchCORSOrigin(cors *model.HTTPCORSConfig, origin string) (string, bool, bool) {
