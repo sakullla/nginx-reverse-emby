@@ -214,7 +214,6 @@
       size="xl"
       flush
       data-test="rules-form-drawer"
-      :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
       @update:model-value="handleFormModalUpdate"
     >
@@ -236,7 +235,6 @@
       size="xl"
       flush
       data-test="rules-copy-drawer"
-      :close-on-click-modal="false"
       :before-close="copyFormGuard.guardBeforeClose"
       @update:model-value="handleCopyModalUpdate"
     >

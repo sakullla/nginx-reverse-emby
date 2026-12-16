@@ -1,5 +1,5 @@
 <template>
-  <form ref="formRef" class="rule-form" @submit.prevent="handleSubmit">
+  <form ref="formRef" class="rule-form" novalidate @submit.prevent="handleSubmit">
     <div class="rule-form__body">
       <!-- Live Traffic Path Preview -->
       <RuleFlowPreview
@@ -499,7 +499,7 @@
                 name="security_hsts"
                 type="checkbox"
                 class="toggle__input"
-                @change="errors.submit = ''"
+                @change="clearR1Errors('security_headers')"
               >
               <span class="toggle__slider" aria-hidden="true" />
               <span class="option-row__content">
@@ -517,7 +517,10 @@
                   type="number"
                   min="0"
                   class="input input--compact"
+                  :class="{ 'input--error': r1Errors.security_headers }"
                   placeholder="31536000"
+                  :aria-invalid="r1Errors.security_headers ? 'true' : undefined"
+                  @input="clearR1Errors('security_headers')"
                 >
               </div>
               <div class="form-group inline-checks">
@@ -531,6 +534,7 @@
                 </label>
               </div>
             </div>
+            <FieldError v-if="r1Errors.security_headers">{{ r1Errors.security_headers }}</FieldError>
 
             <div class="form-row">
               <div class="form-group">
@@ -569,7 +573,7 @@
                 name="cors_enabled"
                 type="checkbox"
                 class="toggle__input"
-                @change="clearR1Errors('cors')"
+                @change="clearCorsErrors"
               >
               <span class="toggle__slider" aria-hidden="true" />
               <span class="option-row__content">
@@ -637,7 +641,10 @@
                     type="number"
                     min="0"
                     class="input input--compact"
+                    :class="{ 'input--error': r1Errors.cors_max_age }"
                     placeholder="600"
+                    :aria-invalid="r1Errors.cors_max_age ? 'true' : undefined"
+                    @input="clearR1Errors('cors_max_age')"
                   >
                 </div>
                 <div class="form-group inline-checks">
@@ -653,6 +660,7 @@
                 </div>
               </div>
               <FieldError v-if="r1Errors.cors">{{ r1Errors.cors }}</FieldError>
+              <FieldError v-if="r1Errors.cors_max_age">{{ r1Errors.cors_max_age }}</FieldError>
             </template>
           </div>
 
@@ -1420,7 +1428,9 @@ const errors = ref({
 })
 const r1Errors = ref({
   basic_auth: '',
+  security_headers: '',
   cors: '',
+  cors_max_age: '',
   response_headers: '',
   upstream: ''
 })
@@ -1532,7 +1542,7 @@ const routingConfiguredCount = computed(() => (
 
 const sectionErrors = computed(() => ({
   security: Boolean(r1Errors.value.basic_auth),
-  headers: Boolean(r1Errors.value.cors || r1Errors.value.response_headers),
+  headers: Boolean(r1Errors.value.security_headers || r1Errors.value.cors || r1Errors.value.cors_max_age || r1Errors.value.response_headers),
   upstream: Boolean(r1Errors.value.upstream) || headerErrors.value.some((item) => Boolean(item?.name || item?.value)),
   routing: false
 }))
@@ -1775,7 +1785,7 @@ watch(
     errors.value.frontend_url = ''
     errors.value.backend = ''
     errors.value.submit = ''
-    r1Errors.value = { basic_auth: '', cors: '', response_headers: '', upstream: '' }
+    r1Errors.value = { basic_auth: '', security_headers: '', cors: '', cors_max_age: '', response_headers: '', upstream: '' }
     const parsed = parseUrl(form.value.frontend_url)
     frontendProtocol.value = parsed.protocol
     markClean()
@@ -2209,6 +2219,11 @@ function clearR1Errors(field) {
   }
 }
 
+function clearCorsErrors() {
+  clearR1Errors('cors')
+  clearR1Errors('cors_max_age')
+}
+
 function addBasicAuthUser() {
   form.value.basic_auth.users.push({ username: '', password: '', has_password: false, original_username: '' })
   clearR1Errors('basic_auth')
@@ -2252,7 +2267,7 @@ function parseOptionalNonNegInt(raw) {
 }
 
 function validateR1Fields() {
-  r1Errors.value = { basic_auth: '', cors: '', response_headers: '', upstream: '' }
+  r1Errors.value = { basic_auth: '', security_headers: '', cors: '', cors_max_age: '', response_headers: '', upstream: '' }
 
   if (form.value.basic_auth.enabled) {
     const users = form.value.basic_auth.users
@@ -2283,10 +2298,21 @@ function validateR1Fields() {
     }
   }
 
+  if (form.value.security_headers.hsts) {
+    const hstsMaxAge = parseOptionalNonNegInt(form.value.security_headers.hsts_max_age)
+    if (Number.isNaN(hstsMaxAge) || hstsMaxAge < 0) {
+      r1Errors.value.security_headers = t('ruleWorkbench.validation.hstsMaxAgeInvalid')
+    }
+  }
+
   if (form.value.cors.enabled) {
     const origins = parseCommaList(form.value.cors.allow_origins_text)
     if (form.value.cors.allow_credentials && origins.includes('*')) {
       r1Errors.value.cors = t('ruleWorkbench.validation.corsWildcardCredentials')
+    }
+    const corsMaxAge = parseOptionalNonNegInt(form.value.cors.max_age)
+    if (Number.isNaN(corsMaxAge) || corsMaxAge < 0) {
+      r1Errors.value.cors_max_age = t('ruleWorkbench.validation.corsMaxAgeInvalid')
     }
   }
 
@@ -2316,7 +2342,12 @@ function validateR1Fields() {
     }
   }
 
-  return !r1Errors.value.basic_auth && !r1Errors.value.cors && !r1Errors.value.response_headers && !r1Errors.value.upstream
+  return !r1Errors.value.basic_auth
+    && !r1Errors.value.security_headers
+    && !r1Errors.value.cors
+    && !r1Errors.value.cors_max_age
+    && !r1Errors.value.response_headers
+    && !r1Errors.value.upstream
 }
 
 function handleCustomHeaderNameInput(index) {
@@ -2436,7 +2467,7 @@ function validate() {
   if (r1Errors.value.basic_auth) {
     openSections.security = true
   }
-  if (r1Errors.value.cors || r1Errors.value.response_headers) {
+  if (r1Errors.value.security_headers || r1Errors.value.cors || r1Errors.value.cors_max_age || r1Errors.value.response_headers) {
     openSections.headers = true
   }
   if (r1Errors.value.upstream || !headersValid) {
@@ -3243,7 +3274,7 @@ async function handleSubmit() {
   transform: translateX(0.95rem);
 }
 
-.toggle__input:focus-visible + .toggle__slider {
+.toggle__input:focus-visible ~ .toggle__slider {
   box-shadow: var(--shadow-focus);
 }
 

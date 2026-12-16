@@ -233,6 +233,8 @@ export default {
       basicAuthDuplicateUsername: '用户名 {username} 重复',
       basicAuthNeedPassword: '用户 {username} 需要设置密码',
       corsWildcardCredentials: '启用 Allow Credentials 时不能使用通配符 * 来源',
+      hstsMaxAgeInvalid: 'HSTS Max-Age 必须为不小于 0 的整数秒',
+      corsMaxAgeInvalid: 'CORS Preflight Max-Age 必须为不小于 0 的整数秒',
       responseHeaderInvalidName: '响应头名称不能为空且须为合法 HTTP Header 名称',
       responseHeaderInvalidValue: '响应头值不能包含换行符',
       upstreamSniInvalid: '上游 TLS SNI 仅填写主机名，不要包含协议、路径或端口',

@@ -1178,6 +1178,56 @@ describe('RuleForm progressive workbench UX', () => {
     expect(wrapper.text()).toContain('Relay Chain, Egress & Logging')
     expect(wrapper.text()).not.toMatch(/[\u4E00-\u9FFF]/)
   })
+
+  it('uses novalidate so collapsed keepMounted number inputs validate via handleSubmit, auto-expand, and focus', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+
+    expect(wrapper.get('form').attributes('novalidate')).toBeDefined()
+
+    await fillFrontend(wrapper, 'nums.example.com')
+    await wrapper.get('#backend-url').setValue('10.0.0.10:8080')
+
+    // Set negative HSTS max-age and negative CORS max-age, then collapse headers section
+    await openSection(wrapper, 'headers')
+    await wrapper.get('input[name="security_hsts"]').setValue(true)
+    await wrapper.get('#hsts-max-age').setValue('-10')
+    await wrapper.get('input[name="cors_enabled"]').setValue(true)
+    await wrapper.get('#cors-max-age').setValue('-5')
+    await sectionTrigger(wrapper, 'headers').trigger('click')
+    expect(sectionTrigger(wrapper, 'headers').attributes('aria-expanded')).toBe('false')
+
+    // Set negative dial timeout, then collapse upstream section
+    await openSection(wrapper, 'upstream')
+    await wrapper.get('#timeout-dial-ms').setValue('-1')
+    await sectionTrigger(wrapper, 'upstream').trigger('click')
+    expect(sectionTrigger(wrapper, 'upstream').attributes('aria-expanded')).toBe('false')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(sectionTrigger(wrapper, 'headers').attributes('aria-expanded')).toBe('true')
+    expect(sectionTrigger(wrapper, 'upstream').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.text()).toContain('HSTS Max-Age 必须为不小于 0 的整数秒')
+    expect(wrapper.text()).toContain('CORS Preflight Max-Age 必须为不小于 0 的整数秒')
+    expect(wrapper.text()).toContain('超时必须为 0 ~ 3600000 之间的整数毫秒')
+    expect(document.activeElement).toBe(wrapper.get('#hsts-max-age').element)
+
+    // Fix HSTS max-age -> next submit focuses #cors-max-age
+    await wrapper.get('#hsts-max-age').setValue('31536000')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(wrapper.get('#cors-max-age').element)
+
+    // Fix CORS max-age and dial timeout -> submits cleanly
+    await wrapper.get('#cors-max-age').setValue('600')
+    await wrapper.get('#timeout-dial-ms').setValue('2000')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+  })
 })
 
 function publishedPortFixture(agentId, extra = {}) {

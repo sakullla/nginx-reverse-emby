@@ -829,4 +829,94 @@ describe('RulesPage boundary states', () => {
     await flushPromises()
     expect(document.body.querySelector('.rule-form-stub')).toBeNull()
   })
+
+  it('closes clean Add/Edit and Copy BaseDrawers on backdrop click and guards dirty drawers with ConfirmDialog', async () => {
+    rulesData = [{ id: 10, agent_id: 1, enabled: true, frontend_url: 'https://copy.example.com', tags: [] }]
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClients.push(queryClient)
+    const wrapper = mount(RulesPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient }]],
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+          AgentSearchSelect: { props: ['modelValue', 'agents'], template: '<div />' },
+          RuleForm: {
+            name: 'RuleForm',
+            props: ['initialData', 'agentId'],
+            emits: ['dirty-change', 'success', 'cancel', 'navigate-listeners'],
+            template: '<div class="rule-form-stub" />'
+          },
+          RuleCard: {
+            name: 'RuleCard',
+            props: ['rule', 'agent', 'providerCatalog', 'providerCatalogStatus', 'selectable', 'selected'],
+            template: '<div class="rule-card-stub" />'
+          },
+          RuleTable: true,
+          DeleteConfirmDialog: true,
+          RuleDiagnosticModal: true,
+          TrafficTrendModal: true,
+          IdCandidateModal: true,
+          CreateAgentPicker: true,
+          ViewToggle: true,
+          OperationStatusList: true,
+          ListPagination: true
+        }
+      }
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    // Add/Edit drawer: clean backdrop click closes immediately
+    await wrapper.get('button[aria-label="添加规则"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-form-drawer"]')).not.toBeNull()
+    document.body.querySelector('[data-test="rules-form-drawer"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-form-drawer"]')).toBeNull()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).toBeNull()
+
+    // Add/Edit drawer: dirty backdrop click triggers unsaved confirm
+    await wrapper.get('button[aria-label="添加规则"]').trigger('click')
+    await flushPromises()
+    wrapper.findComponent({ name: 'RuleForm' }).vm.$emit('dirty-change', true)
+    await flushPromises()
+    document.body.querySelector('[data-test="rules-form-drawer"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-unsaved-confirm"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-test="rules-form-drawer"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-form-drawer"]')).toBeNull()
+
+    // Copy drawer: clean backdrop click closes immediately; dirty backdrop click guards with ConfirmDialog
+    wrapper.findComponent({ name: 'RuleCard' }).vm.$emit('copy', rulesData[0])
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-copy-drawer"]')).not.toBeNull()
+    document.body.querySelector('[data-test="rules-copy-drawer"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-copy-drawer"]')).toBeNull()
+
+    wrapper.findComponent({ name: 'RuleCard' }).vm.$emit('copy', rulesData[0])
+    await flushPromises()
+    const forms = wrapper.findAllComponents({ name: 'RuleForm' })
+    forms[forms.length - 1].vm.$emit('dirty-change', true)
+    await flushPromises()
+    document.body.querySelector('[data-test="rules-copy-drawer"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-copy-unsaved-confirm"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-test="rules-copy-drawer"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-copy-unsaved-confirm"]')).toBeNull()
+    expect(document.body.querySelector('[data-test="rules-copy-drawer"]')).not.toBeNull()
+
+    document.body.querySelector('[data-test="rules-copy-drawer"]').click()
+    await flushPromises()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="rules-copy-drawer"]')).toBeNull()
+  })
 })

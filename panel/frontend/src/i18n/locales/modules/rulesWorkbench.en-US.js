@@ -233,6 +233,8 @@ export default {
       basicAuthDuplicateUsername: 'Duplicate username: {username}',
       basicAuthNeedPassword: 'User {username} requires a password',
       corsWildcardCredentials: 'Cannot use wildcard * origin when Allow Credentials is enabled',
+      hstsMaxAgeInvalid: 'HSTS Max-Age must be a non-negative integer (seconds)',
+      corsMaxAgeInvalid: 'CORS Preflight Max-Age must be a non-negative integer (seconds)',
       responseHeaderInvalidName: 'Response header name must be a valid non-empty HTTP header name',
       responseHeaderInvalidValue: 'Response header value cannot contain line breaks',
       upstreamSniInvalid: 'Upstream TLS SNI must be a hostname only (no protocol, path, or port)',
