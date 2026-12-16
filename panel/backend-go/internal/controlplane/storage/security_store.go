@@ -2155,7 +2155,7 @@ func (s *GormStore) AppendAuditEvent(ctx context.Context, row AuditEventRow) err
 		return err
 	}
 	if auditAppendCounter.Add(1)%auditPruneEveryNWrites == 0 {
-		_, _ = s.PruneAuditEvents(ctx, defaultAuditRetentionMaxRows, defaultAuditRetentionMaxAge)
+		_, _ = s.PruneAuditEvents(ctx, ResolveLogMaxRows(defaultAuditRetentionMaxRows), ResolveLogRetentionAge())
 	}
 	return nil
 }

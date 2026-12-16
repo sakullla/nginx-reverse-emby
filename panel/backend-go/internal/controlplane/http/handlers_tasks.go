@@ -456,7 +456,7 @@ type sseTaskSession struct {
 	closed       bool
 }
 
-const taskSessionWriteTimeout = 5 * time.Second
+const taskSessionWriteTimeout = 15 * time.Second
 
 func newSSETaskSession(writer http.ResponseWriter, flusher http.Flusher, cancel context.CancelFunc) *sseTaskSession {
 	return &sseTaskSession{

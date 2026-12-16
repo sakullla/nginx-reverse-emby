@@ -37,8 +37,9 @@ const taskDeadlineExceededError = "task deadline exceeded"
 // state, then removed by the background prune loop so the in-memory tasks map
 // cannot grow without bound over the process lifetime.
 const (
-	defaultTaskRetention     = time.Hour
-	defaultTaskPruneInterval = 10 * time.Minute
+	defaultTaskRetention             = time.Hour
+	defaultTaskPruneInterval         = 10 * time.Minute
+	defaultSessionReconnectGraceWindow = 2 * time.Minute
 )
 
 var ErrTaskNotFound = fmt.Errorf("%w: task not found", ErrRuleNotFound)
@@ -140,10 +141,13 @@ type TaskService struct {
 
 	mu                     sync.RWMutex
 	sessions               map[string]taskSessionState
+	lastSessionAt          map[string]time.Time
+	sessionWaiters         map[string]chan struct{}
 	closing                map[string]*taskSessionCloseState
 	revoked                map[string]struct{}
 	sessionFenceGeneration map[string]uint64
 	tasks                  map[string]TaskRecord
+	taskWaiters            map[string]chan struct{}
 	seq                    uint64
 
 	pruneCtx    context.Context
@@ -173,10 +177,13 @@ func NewTaskService(cfg TaskServiceConfig) *TaskService {
 		retention:              retention,
 		pruneInterval:          pruneInterval,
 		sessions:               make(map[string]taskSessionState),
+		lastSessionAt:          make(map[string]time.Time),
+		sessionWaiters:         make(map[string]chan struct{}),
 		closing:                make(map[string]*taskSessionCloseState),
 		revoked:                make(map[string]struct{}),
 		sessionFenceGeneration: make(map[string]uint64),
 		tasks:                  make(map[string]TaskRecord),
+		taskWaiters:            make(map[string]chan struct{}),
 		pruneDone:              make(chan struct{}),
 	}
 	s.startPruneLoop()
@@ -243,6 +250,10 @@ func (s *TaskService) pruneTerminalTasks(now time.Time) int {
 			continue
 		}
 		delete(s.tasks, id)
+		if ch := s.taskWaiters[id]; ch != nil {
+			close(ch)
+			delete(s.taskWaiters, id)
+		}
 		removed++
 	}
 	return removed
@@ -272,6 +283,11 @@ func (s *TaskService) RegisterSession(reg TaskSessionRegistration) error {
 		remoteAddr: strings.TrimSpace(reg.RemoteAddr),
 		session:    reg.Session,
 	}
+	s.lastSessionAt[agentID] = s.now().UTC()
+	if ch := s.sessionWaiters[agentID]; ch != nil {
+		close(ch)
+		delete(s.sessionWaiters, agentID)
+	}
 	s.mu.Unlock()
 
 	if existingSession != nil {
@@ -291,6 +307,7 @@ func (s *TaskService) UnregisterSession(agentID string, session TaskSession) {
 	s.mu.Lock()
 	if current, ok := s.sessions[agentID]; ok && current.session == session {
 		delete(s.sessions, agentID)
+		s.lastSessionAt[agentID] = s.now().UTC()
 	}
 	s.mu.Unlock()
 }
@@ -357,6 +374,11 @@ func (s *TaskService) CloseAgentSessionsContext(ctx context.Context, agentID str
 	s.mu.Lock()
 	s.advanceAgentSessionFenceLocked(agentID)
 	s.revoked[agentID] = struct{}{}
+	delete(s.lastSessionAt, agentID)
+	if ch := s.sessionWaiters[agentID]; ch != nil {
+		close(ch)
+		delete(s.sessionWaiters, agentID)
+	}
 	legacyClose = s.closing[agentID]
 	if legacyClose != nil {
 		legacyClose.allowGeneration = 0
@@ -583,36 +605,108 @@ func (s *TaskService) HasSession(agentID string) bool {
 	return ok && session.session != nil
 }
 
+// WaitForSession briefly waits for a recently connected Agent's task stream to
+// re-register across a transient packet-loss reconnect blip. Never-connected,
+// revoked, or long-offline Agents return false immediately without stalling.
+func (s *TaskService) WaitForSession(ctx context.Context, agentID string, maxWait time.Duration) bool {
+	agentID = strings.TrimSpace(agentID)
+	if s == nil || agentID == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxWait <= 0 {
+		return s.HasSession(agentID)
+	}
+	deadline := time.Now().Add(maxWait)
+	for {
+		s.mu.Lock()
+		if _, revoked := s.revoked[agentID]; revoked {
+			s.mu.Unlock()
+			return false
+		}
+		if session, ok := s.sessions[agentID]; ok && session.session != nil {
+			s.mu.Unlock()
+			return true
+		}
+		lastSeen, hadSession := s.lastSessionAt[agentID]
+		if !hadSession || s.now().UTC().Sub(lastSeen) > defaultSessionReconnectGraceWindow {
+			s.mu.Unlock()
+			return false
+		}
+		ch := s.sessionWaiters[agentID]
+		if ch == nil {
+			ch = make(chan struct{})
+			s.sessionWaiters[agentID] = ch
+		}
+		s.mu.Unlock()
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return s.HasSession(agentID)
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+			return s.HasSession(agentID)
+		}
+	}
+}
+
 func (s *TaskService) WaitForTask(ctx context.Context, taskID string) (TaskRecord, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
+	taskID = strings.TrimSpace(taskID)
 	for {
 		s.mu.Lock()
-		record, ok := s.tasks[strings.TrimSpace(taskID)]
+		record, ok := s.tasks[taskID]
 		if ok {
 			record = s.expireTaskIfDeadlineExceededLocked(record, s.now().UTC())
 			s.tasks[record.ID] = record
 		}
-		s.mu.Unlock()
 		if !ok {
+			s.mu.Unlock()
 			return TaskRecord{}, ErrTaskNotFound
 		}
 		switch record.State {
 		case "completed":
+			s.mu.Unlock()
 			return record, nil
 		case "failed":
+			s.mu.Unlock()
 			if record.Error == "" {
 				return record, errors.New("task failed")
 			}
 			return record, fmt.Errorf("task failed: %s", record.Error)
 		}
+		ch := s.taskWaiters[taskID]
+		if ch == nil {
+			ch = make(chan struct{})
+			s.taskWaiters[taskID] = ch
+		}
+		waitDuration := 250 * time.Millisecond
+		if !record.Deadline.IsZero() {
+			if until := record.Deadline.Sub(s.now().UTC()); until > 0 && until < waitDuration {
+				waitDuration = until + time.Millisecond
+			}
+		}
+		s.mu.Unlock()
+
+		timer := time.NewTimer(waitDuration)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return record, ctx.Err()
-		case <-ticker.C:
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
@@ -693,6 +787,10 @@ func (s *TaskService) ApplyUpdate(_ context.Context, input TaskUpdateInput) erro
 	record.Error = strings.TrimSpace(input.Error)
 	record.UpdatedAt = s.now().UTC()
 	s.tasks[taskID] = record
+	if ch := s.taskWaiters[taskID]; ch != nil {
+		close(ch)
+		delete(s.taskWaiters, taskID)
+	}
 	return nil
 }
 

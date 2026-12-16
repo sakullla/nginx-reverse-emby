@@ -19,11 +19,13 @@ const (
 	DefaultAccessLogMaxFileBytes    = 4 << 20  // 4 MiB per active file
 	DefaultAccessLogMaxTotalBytes   = 16 << 20 // 16 MiB total across active + archives
 	DefaultAccessLogMaxArchives     = 3
-	DefaultAccessLogRetention       = 7 * 24 * time.Hour
+	DefaultAccessLogRetentionDays   = 3
+	DefaultAccessLogRetention       = DefaultAccessLogRetentionDays * 24 * time.Hour
 	DefaultAccessLogMinFreeBytes    = 64 << 20 // 64 MiB free disk guard
 	DefaultAccessLogQueryLimit      = 200
 	MaxAccessLogQueryLimit          = 1000
 	maxAccessLogEncodedRecordBytes  = 8 << 10
+	minAccessLogFileBytes           = 256 << 10
 )
 
 type AccessLogConfig struct {
@@ -44,16 +46,100 @@ func DefaultAccessLogConfig(path string) AccessLogConfig {
 			enabled = parsed
 		}
 	}
+	retention := DefaultAccessLogRetention
+	if raw := firstNonEmptyEnv("NRE_ACCESS_LOG_RETENTION_DAYS", "NRE_LOG_RETENTION_DAYS"); raw != "" {
+		if days, err := strconv.Atoi(raw); err == nil && days > 0 {
+			retention = time.Duration(days) * 24 * time.Hour
+		}
+	}
+	maxTotalBytes := int64(DefaultAccessLogMaxTotalBytes)
+	if raw := firstNonEmptyEnv("NRE_ACCESS_LOG_MAX_SIZE", "NRE_ACCESS_LOG_MAX_SIZE_MB", "NRE_LOG_MAX_SIZE", "NRE_LOG_MAX_SIZE_MB"); raw != "" {
+		if parsed, ok := parseLogSizeBytes(raw); ok && parsed > 0 {
+			maxTotalBytes = parsed
+		}
+	}
+	maxFileBytes := int64(DefaultAccessLogMaxFileBytes)
+	if quarter := maxTotalBytes / 4; quarter < maxFileBytes {
+		maxFileBytes = quarter
+	}
+	if maxFileBytes < minAccessLogFileBytes {
+		maxFileBytes = min(maxTotalBytes, minAccessLogFileBytes)
+	}
+	minFreeBytes := uint64(DefaultAccessLogMinFreeBytes)
+	if raw := firstNonEmptyEnv("NRE_ACCESS_LOG_MIN_FREE_MB", "NRE_LOG_MIN_FREE_MB"); raw != "" {
+		if mb, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			minFreeBytes = mb << 20
+		}
+	}
 	return AccessLogConfig{
 		Enabled:       enabled,
 		Path:          path,
 		RingCapacity:  DefaultAccessLogRingCapacity,
-		MaxFileBytes:  DefaultAccessLogMaxFileBytes,
-		MaxTotalBytes: DefaultAccessLogMaxTotalBytes,
+		MaxFileBytes:  maxFileBytes,
+		MaxTotalBytes: maxTotalBytes,
 		MaxArchives:   DefaultAccessLogMaxArchives,
-		Retention:     DefaultAccessLogRetention,
-		MinFreeBytes:  DefaultAccessLogMinFreeBytes,
+		Retention:     retention,
+		MinFreeBytes:  minFreeBytes,
 	}
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, key := range keys {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// parseLogSizeBytes accepts either a bare integer (interpreted as MiB) or a
+// human-readable byte size with suffix k/kb/kib/m/mb/mib/g/gb/gib/b.
+func parseLogSizeBytes(raw string) (int64, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return 0, false
+	}
+	multiplier := int64(1 << 20) // bare integer = MiB
+	switch {
+	case strings.HasSuffix(s, "gib"):
+		multiplier = 1 << 30
+		s = strings.TrimSuffix(s, "gib")
+	case strings.HasSuffix(s, "gb"):
+		multiplier = 1 << 30
+		s = strings.TrimSuffix(s, "gb")
+	case strings.HasSuffix(s, "g"):
+		multiplier = 1 << 30
+		s = strings.TrimSuffix(s, "g")
+	case strings.HasSuffix(s, "mib"):
+		multiplier = 1 << 20
+		s = strings.TrimSuffix(s, "mib")
+	case strings.HasSuffix(s, "mb"):
+		multiplier = 1 << 20
+		s = strings.TrimSuffix(s, "mb")
+	case strings.HasSuffix(s, "m"):
+		multiplier = 1 << 20
+		s = strings.TrimSuffix(s, "m")
+	case strings.HasSuffix(s, "kib"):
+		multiplier = 1 << 10
+		s = strings.TrimSuffix(s, "kib")
+	case strings.HasSuffix(s, "kb"):
+		multiplier = 1 << 10
+		s = strings.TrimSuffix(s, "kb")
+	case strings.HasSuffix(s, "k"):
+		multiplier = 1 << 10
+		s = strings.TrimSuffix(s, "k")
+	case strings.HasSuffix(s, "b"):
+		multiplier = 1
+		s = strings.TrimSuffix(s, "b")
+	}
+	value, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || value <= 0 {
+		return 0, false
+	}
+	if value > (1<<62)/multiplier {
+		return 0, false
+	}
+	return value * multiplier, true
 }
 
 type AccessLogEntry struct {

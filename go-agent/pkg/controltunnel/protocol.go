@@ -21,11 +21,11 @@ const (
 	sessionBytes    = 24
 	maxFragment     = 32 << 10
 	defaultCapacity = 256
-	openTimeout     = 3 * time.Second
-	pollTimeout     = 4 * time.Second
-	writeTimeout    = 12 * time.Second
-	exchangeLimit   = 20 * time.Second
-	handshakeIdle   = 20 * time.Second
+	openTimeout     = 10 * time.Second
+	pollTimeout     = 12 * time.Second
+	writeTimeout    = 20 * time.Second
+	exchangeLimit   = 35 * time.Second
+	handshakeIdle   = 35 * time.Second
 	sessionIdle     = 90 * time.Second
 )
 

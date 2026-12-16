@@ -80,11 +80,21 @@ services:
       ACME_DNS_PROVIDER: ${ACME_DNS_PROVIDER:-}
       CF_TOKEN: ${CF_TOKEN:-}
 
+      # 低磁盘空间日志保留策略：默认保留 3 天、总大小上限 16 MiB（可按需调整）
+      NRE_LOG_RETENTION_DAYS: ${NRE_LOG_RETENTION_DAYS:-3}
+      NRE_LOG_MAX_SIZE_MB: ${NRE_LOG_MAX_SIZE_MB:-16}
+
       # 可选：出站 HTTP(S) 代理（如市场刷新拉取 Git 仓库）。
       # host 网络容器内可用 http://192.168.65.254:<端口> 访问宿主机回环代理。
       HTTP_PROXY: ${HTTP_PROXY:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,::1}
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "${NRE_CONTAINER_LOG_MAX_SIZE:-10m}"
+        max-file: "${NRE_CONTAINER_LOG_MAX_FILE:-3}"
 
     volumes:
       - ./data:/opt/nginx-reverse-emby/panel/data

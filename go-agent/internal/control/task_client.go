@@ -22,7 +22,7 @@ import (
 const (
 	maxTaskMessageLineBytes       = 4 * 1024 * 1024
 	maxConcurrentTaskExecutions   = 4
-	taskStreamMessageWriteTimeout = 5 * time.Second
+	taskStreamMessageWriteTimeout = 15 * time.Second
 	// Keep the application-level stream active before common 60-second proxy
 	// and NAT idle cutoffs. Sending the first ping at the cutoff races teardown
 	// and creates a recurring window where plugin.call has no Agent session.
@@ -69,11 +69,12 @@ func (e streamStatusError) Error() string {
 }
 
 type TaskClient struct {
-	cfg           TaskClientConfig
-	transport     *http.Transport
-	sessionSeq    uint64
-	sessionMu     sync.Mutex
-	cancelSession context.CancelFunc
+	cfg             TaskClientConfig
+	transport       *http.Transport
+	sessionSeq      uint64
+	streamSupported atomic.Bool
+	sessionMu       sync.Mutex
+	cancelSession   context.CancelFunc
 }
 
 func NewTaskClient(cfg TaskClientConfig) *TaskClient {
@@ -173,8 +174,10 @@ func (c *TaskClient) Run(ctx context.Context) error {
 
 func (c *TaskClient) runStreamSession(ctx context.Context) error {
 	sessionID := c.nextSessionID()
-	if err := c.probeStreamSession(ctx, sessionID); err != nil {
-		return err
+	if !c.streamSupported.Load() {
+		if err := c.probeStreamSession(ctx, sessionID); err != nil {
+			return err
+		}
 	}
 
 	sessionCtx, cancelSession := context.WithCancel(ctx)
@@ -232,10 +235,14 @@ func (c *TaskClient) runStreamSession(ctx context.Context) error {
 	if resp.StatusCode != http.StatusOK {
 		_ = pw.Close()
 		c.discardConnections()
-		return streamStatusError{
+		statusErr := streamStatusError{
 			statusCode: resp.StatusCode,
 			status:     resp.Status,
 		}
+		if isStreamUnavailable(statusErr) {
+			c.streamSupported.Store(false)
+		}
+		return statusErr
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -245,6 +252,7 @@ func (c *TaskClient) runStreamSession(ctx context.Context) error {
 		c.discardConnections()
 		return fmt.Errorf("task stream returned content type %q", contentType)
 	}
+	c.streamSupported.Store(true)
 
 	if err := <-helloWritten; err != nil {
 		return err
@@ -598,12 +606,18 @@ func (c *TaskClient) handleSSEEvent(ctx context.Context, eventName string, data 
 type taskUpdateFunc func(context.Context, string, map[string]any) error
 
 func (c *TaskClient) handleTaskMessage(ctx context.Context, task TaskMessage, update taskUpdateFunc) error {
-	if strings.TrimSpace(task.TaskID) == "" || strings.TrimSpace(task.TaskType) == "" {
+	taskType := strings.TrimSpace(task.TaskType)
+	if strings.TrimSpace(task.TaskID) == "" || taskType == "" {
 		return nil
 	}
 
-	if err := update(ctx, task.TaskID, map[string]any{"state": "running"}); err != nil {
-		return err
+	// Synchronous plugin.call RPCs transition directly from dispatched to
+	// completed/failed; skipping the extra blocking "running" write halves
+	// upload pipe traffic and avoids aborting RPCs on momentary packet-loss stalls.
+	if taskType != TaskTypePluginCall {
+		if err := update(ctx, task.TaskID, map[string]any{"state": "running"}); err != nil {
+			return err
+		}
 	}
 
 	taskCtx, cancel := contextWithTaskDeadline(ctx, task.Deadline)
@@ -613,10 +627,10 @@ func (c *TaskClient) handleTaskMessage(ctx context.Context, task TaskMessage, up
 		result map[string]any
 		err    error
 	)
-	if strings.TrimSpace(task.TaskType) == TaskTypePluginGenerationRevoke {
+	if taskType == TaskTypePluginGenerationRevoke {
 		revoker, _ := c.cfg.PluginCaller.(PluginGenerationRevoker)
 		result, err = HandlePluginGenerationRevokeTask(taskCtx, revoker, task)
-	} else if strings.TrimSpace(task.TaskType) == TaskTypePluginCall {
+	} else if taskType == TaskTypePluginCall {
 		result, err = HandlePluginCallTask(taskCtx, c.cfg.PluginCaller, task)
 	} else if c.cfg.Handler == nil {
 		return update(ctx, task.TaskID, map[string]any{
@@ -632,7 +646,7 @@ func (c *TaskClient) handleTaskMessage(ctx context.Context, task TaskMessage, up
 			"error": err.Error(),
 		})
 	}
-	if strings.TrimSpace(task.TaskType) == TaskTypeProbeBackendReachability {
+	if taskType == TaskTypeProbeBackendReachability {
 		result = withProbeExecutingNode(c.cfg.AgentID, result)
 	}
 	return update(ctx, task.TaskID, map[string]any{

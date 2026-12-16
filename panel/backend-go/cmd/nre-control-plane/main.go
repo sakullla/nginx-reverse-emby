@@ -734,6 +734,10 @@ type orphanedPluginOperationRetentionStore interface {
 	FailOrphanedPluginOperations(context.Context, time.Time, time.Time) (int64, error)
 }
 
+type logRetentionStore interface {
+	PruneAllLogs(context.Context, time.Time) error
+}
+
 var openRevisionRetentionStore = func(cfg config.Config) (revisionRetentionStore, error) {
 	return openRuntimeStore(cfg)
 }
@@ -745,6 +749,12 @@ var runRevisionRetentionPass = func(ctx context.Context, cfg config.Config) erro
 	}
 	now := time.Now().UTC()
 	_, pruneErr := store.PruneRevisionHistory(ctx, storage.RevisionRetentionPolicy{Now: now})
+	var logPruneErr error
+	if logStore, ok := store.(logRetentionStore); ok {
+		if err := logStore.PruneAllLogs(ctx, now); err != nil {
+			logPruneErr = fmt.Errorf("prune control-plane logs: %w", err)
+		}
+	}
 	var orphanedOperationErr error
 	if orphanedStore, ok := store.(orphanedPluginOperationRetentionStore); ok {
 		_, orphanedOperationErr = orphanedStore.FailOrphanedPluginOperations(ctx, now.Add(-storage.DefaultOrphanedPluginOperationGrace), now)
@@ -778,7 +788,7 @@ var runRevisionRetentionPass = func(ctx context.Context, cfg config.Config) erro
 			runtimePruneErr = fmt.Errorf("prune plugin runtime directories: %w", runtimePruneErr)
 		}
 	}
-	return errors.Join(pruneErr, orphanedOperationErr, referenceErr, runtimePruneErr, closeErr)
+	return errors.Join(pruneErr, logPruneErr, orphanedOperationErr, referenceErr, runtimePruneErr, closeErr)
 }
 
 func startRevisionRetentionLoop(ctx context.Context, cfg config.Config, logger *log.Logger) <-chan struct{} {

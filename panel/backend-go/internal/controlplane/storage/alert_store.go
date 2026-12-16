@@ -121,8 +121,8 @@ func (s *SQLiteStore) RecordAlertDelivery(ctx context.Context, row AlertDelivery
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
-		cutoff := row.CreatedAt.Add(-alertDeliveryRetentionAge)
-		return pruneAlertDeliveriesTx(tx, alertDeliveryRetentionRows, cutoff)
+		cutoff := row.CreatedAt.Add(-ResolveLogRetentionAge())
+		return pruneAlertDeliveriesTx(tx, ResolveLogMaxRows(alertDeliveryRetentionRows), cutoff)
 	})
 	return row, err
 }

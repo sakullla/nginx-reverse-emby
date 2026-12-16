@@ -68,9 +68,10 @@ func (s *GormStore) RecordPluginPolicyEvents(ctx context.Context, authenticatedA
 			return result.Error
 		}
 		inserted = int(result.RowsAffected)
-		cutoff := now.Add(-pluginPolicyEventRetentionAge)
+		cutoff := now.Add(-ResolveLogRetentionAge())
+		maxRows := ResolveLogMaxRows(pluginPolicyEventRetentionPerPlugin)
 		for pluginID := range plugins {
-			if err := prunePluginPolicyEventsTx(tx, pluginID, pluginPolicyEventRetentionPerPlugin, cutoff); err != nil {
+			if err := prunePluginPolicyEventsTx(tx, pluginID, maxRows, cutoff); err != nil {
 				return err
 			}
 		}

@@ -1151,8 +1151,16 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 		return nil, errPluginHostDenied
 	}
 	tasks := pluginHostState(manager).taskDispatcher()
-	if tasks == nil || !tasks.HasSession(input.AgentID) {
+	if tasks == nil {
 		return nil, errPluginHostUnavailable
+	}
+	sessionWaiter, hasSessionWaiter := tasks.(interface {
+		WaitForSession(context.Context, string, time.Duration) bool
+	})
+	if !tasks.HasSession(input.AgentID) {
+		if !hasSessionWaiter || !sessionWaiter.WaitForSession(ctx, input.AgentID, 4*time.Second) {
+			return nil, errPluginHostUnavailable
+		}
 	}
 	payload := map[string]any{
 		"plugin_id":   candidate.Identity.PluginID,
@@ -1168,6 +1176,13 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 		Type:    TaskTypePluginCall,
 		Payload: payload,
 	})
+	if err != nil && errors.Is(err, errTaskSessionUnavailable) && hasSessionWaiter && sessionWaiter.WaitForSession(ctx, input.AgentID, 4*time.Second) {
+		record, err = tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{
+			AgentID: input.AgentID,
+			Type:    TaskTypePluginCall,
+			Payload: payload,
+		})
+	}
 	if err != nil {
 		if errors.Is(err, errTaskSessionUnavailable) {
 			return nil, errPluginHostUnavailable
