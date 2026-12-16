@@ -133,7 +133,13 @@ function normalizeL4Backends(rule = {}) {
 }
 
 function normalizeL4Rule(rule = {}) {
-  const listenMode = rule.listen_mode === 'proxy' ? 'proxy' : 'tcp'
+  const rawMode = String(rule.listen_mode || 'tcp').trim().toLowerCase()
+  const listenMode = rawMode === 'proxy'
+    ? 'proxy'
+    : (rawMode === 'tls_sni' ? 'tls_sni' : 'tcp')
+  const sniHosts = listenMode === 'tls_sni' && Array.isArray(rule.sni_hosts)
+    ? rule.sni_hosts.map((host) => String(host || '').trim()).filter(Boolean)
+    : []
   const egressProfileID = normalizeEgressProfileID(rule)
   return {
     ...rule,
@@ -143,6 +149,8 @@ function normalizeL4Rule(rule = {}) {
     },
     relay_obfs: rule.relay_obfs === true,
     listen_mode: listenMode,
+    sni_hosts: sniHosts,
+    sni_default: listenMode === 'tls_sni' && rule.sni_default === true,
     proxy_entry_auth: listenMode === 'proxy'
       ? {
           enabled: rule.proxy_entry_auth?.enabled === true,

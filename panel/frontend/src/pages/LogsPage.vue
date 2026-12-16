@@ -266,26 +266,31 @@
 
       <!-- Desktop Table -->
       <div class="logs-table-wrap">
-        <table class="logs-table" data-testid="access-logs-table">
+        <table class="logs-table logs-table--access" data-testid="access-logs-table">
+          <colgroup>
+            <col class="logs-col--access-time" />
+            <col class="logs-col--access-rule" />
+            <col class="logs-col--access-target" />
+            <col class="logs-col--access-status" />
+            <col class="logs-col--access-duration" />
+            <col class="logs-col--access-traffic" />
+          </colgroup>
           <thead>
             <tr>
-              <th>{{ t('logs.colTime') }}</th>
-              <th>{{ t('logs.colProtocol') }}</th>
-              <th>{{ t('logs.colRule') }}</th>
-              <th>{{ t('logs.colClientIp') }}</th>
+              <th>{{ t('logs.colTimeClient') }}</th>
+              <th>{{ t('logs.colProtoRule') }}</th>
               <th>{{ t('logs.colRequestTarget') }}</th>
-              <th>{{ t('logs.colUpstream') }}</th>
-              <th>{{ t('logs.colStatusResult') }}</th>
+              <th>{{ t('logs.statusLabel') }}</th>
               <th>{{ t('logs.colDuration') }}</th>
               <th>{{ t('logs.colTraffic') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="accessLoading && !pagedAccessEntries.length">
-              <td colspan="9" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
+              <td colspan="6" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
             </tr>
             <tr v-else-if="!accessLoading && !pagedAccessEntries.length">
-              <td colspan="9" class="logs-empty">
+              <td colspan="6" class="logs-empty">
                 <div class="logs-empty-state">
                   <span>{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
                   <BaseButton
@@ -312,41 +317,63 @@
               @keydown.enter.prevent="openDetail('access', entry)"
               @keydown.space.prevent="openDetail('access', entry)"
             >
-              <td class="logs-mono logs-nowrap logs-time-cell">{{ formatTime(entry.timestamp) }}</td>
-              <td>
-                <BaseBadge tone="neutral" size="sm" mono>
-                  {{ (entry.protocol || 'http').toUpperCase() }}
-                </BaseBadge>
+              <td class="logs-time-stack">
+                <div class="logs-mono logs-time-cell logs-ellipsis" :title="formatTime(entry.timestamp)">
+                  {{ formatTime(entry.timestamp) }}
+                </div>
+                <div class="logs-mono logs-subtext logs-ellipsis" :title="entry.client_ip || ''">
+                  {{ entry.client_ip || '—' }}
+                </div>
               </td>
               <td class="logs-rule-cell">
-                <template v-if="entry.rule_id">
-                  <span v-if="resolveRuleLabel(entry)" class="logs-rule-label" :title="`${resolveRuleLabel(entry)} (#${entry.rule_id})`">
-                    {{ resolveRuleLabel(entry) }}
-                  </span>
-                  <span class="logs-rule-id logs-mono">#{{ entry.rule_id }}</span>
-                </template>
-                <span v-else class="logs-muted">—</span>
+                <div class="logs-rule-top">
+                  <BaseBadge tone="neutral" size="sm" mono>
+                    {{ (entry.protocol || 'http').toUpperCase() }}
+                  </BaseBadge>
+                  <span v-if="entry.rule_id" class="logs-rule-id logs-mono">#{{ entry.rule_id }}</span>
+                  <span v-else class="logs-muted logs-mono">—</span>
+                </div>
+                <div
+                  v-if="entry.rule_id && resolveRuleLabel(entry)"
+                  class="logs-rule-label"
+                  :title="`${resolveRuleLabel(entry)} (#${entry.rule_id})`"
+                >
+                  {{ resolveRuleLabel(entry) }}
+                </div>
               </td>
-              <td class="logs-mono logs-nowrap">{{ entry.client_ip || '—' }}</td>
               <td class="logs-target">
                 <div class="logs-target__main">
                   <span v-if="entry.method" class="logs-method" :class="methodClass(entry.method)">
                     {{ entry.method }}
                   </span>
-                  <span class="logs-mono logs-target__text">{{ formatAccessTarget(entry) }}</span>
+                  <span class="logs-mono logs-target__text" :title="formatAccessTarget(entry)">
+                    {{ formatAccessTarget(entry) }}
+                  </span>
                 </div>
-                <div v-if="entry.error" class="logs-target__err">{{ entry.error }}</div>
+                <div
+                  v-if="entry.upstream"
+                  class="logs-mono logs-target__upstream logs-ellipsis"
+                  :title="entry.upstream"
+                >
+                  → {{ entry.upstream }}
+                </div>
+                <div v-if="entry.error" class="logs-target__err" :title="entry.error">{{ entry.error }}</div>
               </td>
-              <td class="logs-mono logs-upstream" :title="entry.upstream || ''">{{ entry.upstream || '—' }}</td>
               <td class="logs-nowrap">
                 <BaseBadge :tone="accessStatusTone(entry)" size="sm" mono>
                   {{ entry.status ? `${entry.status}` : (entry.outcome || 'ok') }}
                 </BaseBadge>
               </td>
-              <td class="logs-mono logs-nowrap" :class="latencyClass(entry.duration_ms)">
+              <td class="logs-mono logs-nowrap logs-ellipsis" :class="latencyClass(entry.duration_ms)">
                 {{ entry.duration_ms != null ? `${entry.duration_ms} ms` : '—' }}
               </td>
-              <td class="logs-mono logs-nowrap logs-traffic-cell">{{ formatBytePair(entry.bytes_in, entry.bytes_out) }}</td>
+              <td class="logs-mono logs-traffic-cell">
+                <template v-if="entry.bytes_in || entry.bytes_out">
+                  <div class="logs-traffic-line logs-ellipsis">↓ {{ formatBytes(entry.bytes_in) }}</div>
+                  <div class="logs-traffic-line logs-subtext logs-ellipsis">↑ {{ formatBytes(entry.bytes_out) }}</div>
+                </template>
+                <span v-else class="logs-muted">—</span>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -397,6 +424,7 @@
             <span class="logs-mono logs-card__time">{{ formatTime(entry.timestamp) }}</span>
           </div>
           <div class="logs-card__main logs-mono">{{ formatAccessTarget(entry) }}</div>
+          <div v-if="entry.upstream" class="logs-card__upstream logs-mono">→ {{ entry.upstream }}</div>
           <div v-if="entry.error" class="logs-target__err">{{ entry.error }}</div>
           <div class="logs-card__meta">
             <span v-if="entry.rule_id">
@@ -622,7 +650,13 @@
 
       <!-- Runtime Desktop Table -->
       <div class="logs-table-wrap">
-        <table class="logs-table" data-testid="runtime-logs-table">
+        <table class="logs-table logs-table--runtime" data-testid="runtime-logs-table">
+          <colgroup>
+            <col class="logs-col--runtime-time" />
+            <col class="logs-col--runtime-level" />
+            <col class="logs-col--runtime-source" />
+            <col class="logs-col--runtime-message" />
+          </colgroup>
           <thead>
             <tr>
               <th>{{ t('logs.colTime') }}</th>
@@ -663,13 +697,17 @@
               @keydown.enter.prevent="openDetail('runtime', entry)"
               @keydown.space.prevent="openDetail('runtime', entry)"
             >
-              <td class="logs-mono logs-nowrap logs-time-cell">{{ formatTime(entry.timestamp) }}</td>
+              <td class="logs-mono logs-time-cell logs-ellipsis" :title="formatTime(entry.timestamp)">
+                {{ formatTime(entry.timestamp) }}
+              </td>
               <td class="logs-nowrap">
                 <BaseBadge :tone="runtimeLevelTone(entry.level)" size="sm" mono>
                   {{ (entry.level || 'info').toUpperCase() }}
                 </BaseBadge>
               </td>
-              <td class="logs-mono logs-source-cell">{{ entry.source || '—' }}</td>
+              <td class="logs-mono logs-source-cell logs-ellipsis" :title="entry.source || ''">
+                {{ entry.source || '—' }}
+              </td>
               <td class="logs-message-cell">
                 <span class="logs-mono logs-message-text">{{ entry.message || '—' }}</span>
               </td>
@@ -951,7 +989,15 @@
 
       <!-- Audit Desktop Table -->
       <div class="logs-table-wrap">
-        <table class="logs-table" data-testid="audit-logs-table">
+        <table class="logs-table logs-table--audit" data-testid="audit-logs-table">
+          <colgroup>
+            <col class="logs-col--audit-time" />
+            <col class="logs-col--audit-actor" />
+            <col class="logs-col--audit-action" />
+            <col class="logs-col--audit-target" />
+            <col class="logs-col--audit-result" />
+            <col class="logs-col--audit-meta" />
+          </colgroup>
           <thead>
             <tr>
               <th>{{ t('logs.colTime') }}</th>
@@ -994,10 +1040,14 @@
               @keydown.enter.prevent="openDetail('audit', ev)"
               @keydown.space.prevent="openDetail('audit', ev)"
             >
-              <td class="logs-mono logs-nowrap logs-time-cell">{{ formatTime(ev.created_at) }}</td>
-              <td class="logs-mono logs-nowrap">{{ ev.actor_id || 'bootstrap' }}</td>
+              <td class="logs-mono logs-time-cell logs-ellipsis" :title="formatTime(ev.created_at)">
+                {{ formatTime(ev.created_at) }}
+              </td>
+              <td class="logs-mono logs-ellipsis" :title="ev.actor_id || 'bootstrap'">
+                {{ ev.actor_id || 'bootstrap' }}
+              </td>
               <td class="logs-mono logs-action-cell">{{ ev.action }}</td>
-              <td class="logs-mono">{{ formatAuditTarget(ev) }}</td>
+              <td class="logs-mono logs-audit-target-cell">{{ formatAuditTarget(ev) }}</td>
               <td class="logs-nowrap">
                 <BaseBadge :tone="auditResultTone(ev.result)" size="sm">
                   {{ formatAuditResultLabel(ev.result) }}
@@ -1261,8 +1311,7 @@ const hasAccessFilters = computed(() =>
     accessFilter.protocol ||
     accessFilter.statusClass ||
     accessFilter.timeRange ||
-    accessFilter.since ||
-    accessFilter.until ||
+    (accessFilter.timeRange === 'custom' && (accessFilter.since || accessFilter.until)) ||
     accessFilter.ruleId ||
     accessFilter.q
   )
@@ -1272,8 +1321,7 @@ const hasRuntimeFilters = computed(() =>
   Boolean(
     runtimeFilter.level ||
     runtimeFilter.timeRange ||
-    runtimeFilter.since ||
-    runtimeFilter.until ||
+    (runtimeFilter.timeRange === 'custom' && (runtimeFilter.since || runtimeFilter.until)) ||
     runtimeFilter.q
   )
 )
@@ -1283,8 +1331,7 @@ const hasAuditFilters = computed(() =>
     auditFilter.targetKind ||
     auditFilter.result ||
     auditFilter.timeRange ||
-    auditFilter.since ||
-    auditFilter.until ||
+    (auditFilter.timeRange === 'custom' && (auditFilter.since || auditFilter.until)) ||
     auditFilter.q
   )
 )
@@ -1747,6 +1794,8 @@ function selectAccessStatus(nextVal) {
 function selectAccessTimeRange(nextVal) {
   accessFilter.timeRange = nextVal
   if (nextVal !== 'custom') {
+    accessFilter.since = ''
+    accessFilter.until = ''
     loadAccessLogs()
   }
 }
@@ -1765,6 +1814,8 @@ function selectRuntimeLevel(nextVal) {
 function selectRuntimeTimeRange(nextVal) {
   runtimeFilter.timeRange = nextVal
   if (nextVal !== 'custom') {
+    runtimeFilter.since = ''
+    runtimeFilter.until = ''
     loadRuntimeLogs()
   }
 }
@@ -1787,6 +1838,8 @@ function selectAuditResult(nextVal) {
 function selectAuditTimeRange(nextVal) {
   auditFilter.timeRange = nextVal
   if (nextVal !== 'custom') {
+    auditFilter.since = ''
+    auditFilter.until = ''
     loadAuditLogs(1)
   }
 }
@@ -1986,7 +2039,7 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false } = {}) {
     }
     auditEvents.value = nextEvents
     auditLoaded.value = true
-    auditPage.value = nextPage
+    auditPage.value = nextTotal === 0 ? 1 : nextPage
     auditHasMore.value = Boolean(page.has_more)
     auditTotal.value = nextTotal
   } catch (err) {
@@ -2030,15 +2083,16 @@ function formatAccessTarget(entry) {
   return entry.host || entry.path || entry.upstream || '—'
 }
 
+function formatBytes(n) {
+  const val = Number(n || 0)
+  if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(1)} MB`
+  if (val >= 1024) return `${(val / 1024).toFixed(1)} KB`
+  return `${val} B`
+}
+
 function formatBytePair(inBytes, outBytes) {
-  const formatOne = (n) => {
-    const val = Number(n || 0)
-    if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(1)} MB`
-    if (val >= 1024) return `${(val / 1024).toFixed(1)} KB`
-    return `${val} B`
-  }
   if (!inBytes && !outBytes) return '—'
-  return `↓${formatOne(inBytes)} / ↑${formatOne(outBytes)}`
+  return `↓${formatBytes(inBytes)} / ↑${formatBytes(outBytes)}`
 }
 
 function accessStatusTone(entry) {
@@ -2613,23 +2667,92 @@ onUnmounted(() => {
 /* Desktop Table */
 .logs-table-wrap {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
+  box-sizing: border-box;
 }
 
 .logs-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
 
+.logs-col--access-time {
+  width: 18%;
+}
+
+.logs-col--access-rule {
+  width: 16%;
+}
+
+.logs-col--access-target {
+  width: 34%;
+}
+
+.logs-col--access-status {
+  width: 10%;
+}
+
+.logs-col--access-duration {
+  width: 9%;
+}
+
+.logs-col--access-traffic {
+  width: 13%;
+}
+
+.logs-col--runtime-time {
+  width: 18%;
+}
+
+.logs-col--runtime-level {
+  width: 10%;
+}
+
+.logs-col--runtime-source {
+  width: 18%;
+}
+
+.logs-col--runtime-message {
+  width: 54%;
+}
+
+.logs-col--audit-time {
+  width: 18%;
+}
+
+.logs-col--audit-actor {
+  width: 11%;
+}
+
+.logs-col--audit-action {
+  width: 17%;
+}
+
+.logs-col--audit-target {
+  width: 16%;
+}
+
+.logs-col--audit-result {
+  width: 10%;
+}
+
+.logs-col--audit-meta {
+  width: 28%;
+}
+
 .logs-table th,
 .logs-table td {
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-2-5);
   text-align: left;
   border-bottom: 1px solid var(--color-border-subtle);
   vertical-align: top;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .logs-table th {
@@ -2638,6 +2761,8 @@ onUnmounted(() => {
   color: var(--color-text-tertiary);
   background: var(--color-bg-subtle);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .logs-table tbody tr:last-child td {
@@ -2674,8 +2799,22 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.logs-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .logs-muted {
   color: var(--color-text-muted);
+}
+
+.logs-subtext {
+  color: var(--color-text-tertiary);
+}
+
+.logs-time-stack {
+  line-height: 1.45;
 }
 
 .logs-time-cell {
@@ -2683,11 +2822,19 @@ onUnmounted(() => {
 }
 
 .logs-rule-cell {
-  max-width: 190px;
+  min-width: 0;
+}
+
+.logs-rule-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 
 .logs-rule-label {
   display: block;
+  margin-top: 3px;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   color: var(--color-text-primary);
@@ -2698,6 +2845,9 @@ onUnmounted(() => {
 
 .logs-rule-id {
   color: var(--color-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .logs-method {
@@ -2737,33 +2887,43 @@ onUnmounted(() => {
 }
 
 .logs-target {
-  max-width: 340px;
+  min-width: 0;
 }
 
 .logs-target__main {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1-5);
   min-width: 0;
 }
 
 .logs-target__text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   word-break: break-all;
+  line-height: 1.45;
+  color: var(--color-text-primary);
+}
+
+.logs-target__upstream {
+  margin-top: 3px;
+  color: var(--color-text-tertiary);
+  line-height: 1.35;
 }
 
 .logs-target__err {
   margin-top: 3px;
   font-size: var(--text-xs);
   color: var(--color-danger);
-  word-break: break-word;
-}
-
-.logs-upstream {
-  max-width: 210px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-secondary);
+  word-break: break-word;
 }
 
 .logs-latency--warn {
@@ -2778,16 +2938,19 @@ onUnmounted(() => {
 
 .logs-traffic-cell {
   color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.logs-traffic-line {
+  font-variant-numeric: tabular-nums;
 }
 
 .logs-source-cell {
-  max-width: 180px;
   color: var(--color-text-secondary);
-  word-break: break-word;
 }
 
 .logs-message-cell {
-  max-width: 640px;
+  min-width: 0;
 }
 
 .logs-message-text {
@@ -2796,27 +2959,38 @@ onUnmounted(() => {
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 
 .logs-action-cell {
   font-weight: var(--font-medium);
   color: var(--color-text-primary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.logs-audit-target-cell {
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .logs-meta-cell {
-  max-width: 320px;
+  min-width: 0;
 }
 
 .logs-meta-code {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   color: var(--color-text-secondary);
   word-break: break-all;
 }
 
-/* Mobile Card List (shown <= 768px) */
+/* Tablet & Mobile Card List (shown <= 1024px) */
 .logs-card-list {
   display: none;
   flex-direction: column;
@@ -2885,6 +3059,12 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
+.logs-card__upstream {
+  color: var(--color-text-tertiary);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
 .logs-card__meta {
   display: flex;
   flex-wrap: wrap;
@@ -2936,12 +3116,6 @@ onUnmounted(() => {
   .logs-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-@media (max-width: 768px) {
-  .logs-panel {
-    padding: var(--space-3);
-  }
 
   .logs-table-wrap {
     display: none;
@@ -2949,6 +3123,12 @@ onUnmounted(() => {
 
   .logs-card-list {
     display: flex;
+  }
+}
+
+@media (max-width: 768px) {
+  .logs-panel {
+    padding: var(--space-3);
   }
 
   .logs-field--agent,

@@ -245,6 +245,86 @@ describe('paginated list fetchers', () => {
     expect(l4.items[0].agent_id).toBe('local')
     expect(relay.items[0].agent_id).toBe('edge')
   })
+
+  it('preserves tls_sni listen_mode, trimmed sni_hosts, and sni_default across L4 fetch and mutations', async () => {
+    requests.get.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        rules: [
+          {
+            id: 11,
+            agent_id: 'local',
+            protocol: 'tcp',
+            listen_host: '0.0.0.0',
+            listen_port: 8443,
+            listen_mode: ' TLS_SNI ',
+            sni_hosts: [' stream.example.com ', '', '  *.media.example.com  '],
+            sni_default: true,
+            backends: [{ host: '10.0.0.2', port: 443 }]
+          },
+          {
+            id: 12,
+            agent_id: 'local',
+            protocol: 'tcp',
+            listen_host: '0.0.0.0',
+            listen_port: 25565,
+            listen_mode: 'tcp',
+            sni_hosts: ['ignored.example.com'],
+            sni_default: true,
+            backends: [{ host: '10.0.0.3', port: 25565 }]
+          }
+        ],
+        total: 2,
+        page: 1,
+        page_size: 20
+      }
+    })
+    requests.post.mockResolvedValueOnce({
+      data: {
+        rule: {
+          id: 13,
+          protocol: 'tcp',
+          listen_host: '0.0.0.0',
+          listen_port: 443,
+          listen_mode: 'tls_sni',
+          sni_hosts: [' app.example.com ', '   '],
+          sni_default: false,
+          backends: [{ host: '10.0.0.4', port: 8443 }]
+        }
+      }
+    })
+
+    const page = await runtime.fetchL4RulesPage({ agentId: 'local' })
+    expect(page.items[0]).toMatchObject({
+      id: 11,
+      listen_mode: 'tls_sni',
+      sni_hosts: ['stream.example.com', '*.media.example.com'],
+      sni_default: true,
+      proxy_entry_auth: { enabled: false, username: '', password: '' }
+    })
+    expect(page.items[1]).toMatchObject({
+      id: 12,
+      listen_mode: 'tcp',
+      sni_hosts: [],
+      sni_default: false
+    })
+
+    const created = await runtime.createL4Rule('local', {
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 443,
+      listen_mode: 'tls_sni',
+      sni_hosts: ['app.example.com'],
+      sni_default: false,
+      backends: [{ host: '10.0.0.4', port: 8443 }]
+    })
+    expect(created).toMatchObject({
+      id: 13,
+      listen_mode: 'tls_sni',
+      sni_hosts: ['app.example.com'],
+      sni_default: false
+    })
+  })
 })
 
 describe('runtime plugin resource group catalog', () => {
