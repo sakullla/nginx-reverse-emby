@@ -150,6 +150,17 @@
 
           <div class="logs-toolbar__actions">
             <BaseButton
+              v-if="hasAccessFilters"
+              type="button"
+              variant="secondary"
+              size="md"
+              :disabled="accessLoading"
+              data-testid="access-reset-filters-btn"
+              @click="resetAccessFilters"
+            >
+              {{ t('logs.resetFilters') }}
+            </BaseButton>
+            <BaseButton
               type="submit"
               variant="primary"
               size="md"
@@ -233,8 +244,18 @@
       <div v-if="accessOfflineNotice" class="logs-banner logs-banner--warn" role="status" data-testid="logs-agent-offline">
         <strong>{{ t('logs.offlinePrefix') }}</strong>{{ accessOfflineNotice }}
       </div>
-      <div v-else-if="accessError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-access-error">
-        {{ accessError }}
+      <div v-else-if="effectiveAccessError" class="logs-banner logs-banner--error logs-banner--with-action" role="alert" data-testid="logs-access-error">
+        <span>{{ effectiveAccessError }}</span>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          :disabled="accessLoading"
+          data-testid="access-retry-btn"
+          @click="loadAccessLogs()"
+        >
+          {{ t('common.retry') }}
+        </BaseButton>
       </div>
       <div v-else-if="accessLogEnabled === false" class="logs-banner logs-banner--warn" role="status" data-testid="logs-access-disabled">
         <strong>{{ t('logs.accessDisabledTitle') }}</strong>{{ t('logs.accessDisabledDesc') }}
@@ -264,7 +285,21 @@
               <td colspan="9" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
             </tr>
             <tr v-else-if="!accessLoading && !pagedAccessEntries.length">
-              <td colspan="9" class="logs-empty">{{ t('logs.emptyAccess') }}</td>
+              <td colspan="9" class="logs-empty">
+                <div class="logs-empty-state">
+                  <span>{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+                  <BaseButton
+                    v-if="hasAccessFilters"
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="access-empty-clear-filters-btn"
+                    @click="resetAccessFilters"
+                  >
+                    {{ t('logs.clearFiltersBtn') }}
+                  </BaseButton>
+                </div>
+              </td>
             </tr>
             <tr
               v-for="(entry, idx) in pagedAccessEntries"
@@ -323,7 +358,19 @@
           {{ t('logs.loadingLogs') }}
         </div>
         <div v-else-if="!accessLoading && !pagedAccessEntries.length" class="logs-empty-card">
-          {{ t('logs.emptyAccess') }}
+          <div class="logs-empty-state">
+            <span>{{ hasAccessFilters ? t('logs.emptyAccessFiltered') : t('logs.emptyAccess') }}</span>
+            <BaseButton
+              v-if="hasAccessFilters"
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="access-card-empty-clear-filters-btn"
+              @click="resetAccessFilters"
+            >
+              {{ t('logs.clearFiltersBtn') }}
+            </BaseButton>
+          </div>
         </div>
         <article
           v-for="(entry, idx) in pagedAccessEntries"
@@ -464,6 +511,17 @@
 
           <div class="logs-toolbar__actions">
             <BaseButton
+              v-if="hasRuntimeFilters"
+              type="button"
+              variant="secondary"
+              size="md"
+              :disabled="runtimeLoading"
+              data-testid="runtime-reset-filters-btn"
+              @click="resetRuntimeFilters"
+            >
+              {{ t('logs.resetFilters') }}
+            </BaseButton>
+            <BaseButton
               type="submit"
               variant="primary"
               size="md"
@@ -545,8 +603,18 @@
       <div v-if="runtimeOfflineNotice" class="logs-banner logs-banner--warn" role="status" data-testid="logs-agent-offline">
         <strong>{{ t('logs.offlinePrefix') }}</strong>{{ runtimeOfflineNotice }}
       </div>
-      <div v-else-if="runtimeError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-runtime-error">
-        {{ runtimeError }}
+      <div v-else-if="effectiveRuntimeError" class="logs-banner logs-banner--error logs-banner--with-action" role="alert" data-testid="logs-runtime-error">
+        <span>{{ effectiveRuntimeError }}</span>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          :disabled="runtimeLoading"
+          data-testid="runtime-retry-btn"
+          @click="loadRuntimeLogs()"
+        >
+          {{ t('common.retry') }}
+        </BaseButton>
       </div>
       <div v-if="runtimeTruncated && runtimeEntries.length > 0" class="logs-banner logs-banner--info" role="status">
         {{ t('logs.truncatedHint', { count: runtimeEntries.length }) }}
@@ -568,7 +636,21 @@
               <td colspan="4" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
             </tr>
             <tr v-else-if="!runtimeLoading && !pagedRuntimeEntries.length">
-              <td colspan="4" class="logs-empty">{{ t('logs.emptyRuntime') }}</td>
+              <td colspan="4" class="logs-empty">
+                <div class="logs-empty-state">
+                  <span>{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+                  <BaseButton
+                    v-if="hasRuntimeFilters"
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="runtime-empty-clear-filters-btn"
+                    @click="resetRuntimeFilters"
+                  >
+                    {{ t('logs.clearFiltersBtn') }}
+                  </BaseButton>
+                </div>
+              </td>
             </tr>
             <tr
               v-for="(entry, idx) in pagedRuntimeEntries"
@@ -602,7 +684,19 @@
           {{ t('logs.loadingLogs') }}
         </div>
         <div v-else-if="!runtimeLoading && !pagedRuntimeEntries.length" class="logs-empty-card">
-          {{ t('logs.emptyRuntime') }}
+          <div class="logs-empty-state">
+            <span>{{ hasRuntimeFilters ? t('logs.emptyRuntimeFiltered') : t('logs.emptyRuntime') }}</span>
+            <BaseButton
+              v-if="hasRuntimeFilters"
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="runtime-card-empty-clear-filters-btn"
+              @click="resetRuntimeFilters"
+            >
+              {{ t('logs.clearFiltersBtn') }}
+            </BaseButton>
+          </div>
         </div>
         <article
           v-for="(entry, idx) in pagedRuntimeEntries"
@@ -712,6 +806,17 @@
           </label>
 
           <div class="logs-toolbar__actions">
+            <BaseButton
+              v-if="hasAuditFilters"
+              type="button"
+              variant="secondary"
+              size="md"
+              :disabled="auditLoading"
+              data-testid="audit-reset-filters-btn"
+              @click="resetAuditFilters"
+            >
+              {{ t('logs.resetFilters') }}
+            </BaseButton>
             <BaseButton
               type="submit"
               variant="primary"
@@ -830,8 +935,18 @@
       <div v-if="auditNotice" class="logs-banner logs-banner--info" role="status" data-testid="logs-audit-notice">
         {{ auditNotice }}
       </div>
-      <div v-if="auditError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-audit-error">
-        {{ auditError }}
+      <div v-if="auditError" class="logs-banner logs-banner--error logs-banner--with-action" role="alert" data-testid="logs-audit-error">
+        <span>{{ auditError }}</span>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          :disabled="auditLoading"
+          data-testid="audit-retry-btn"
+          @click="loadAuditLogs(auditPage)"
+        >
+          {{ t('common.retry') }}
+        </BaseButton>
       </div>
 
       <!-- Audit Desktop Table -->
@@ -852,7 +967,21 @@
               <td colspan="6" class="logs-empty">{{ t('logs.loadingLogs') }}</td>
             </tr>
             <tr v-else-if="!auditLoading && !auditEvents.length">
-              <td colspan="6" class="logs-empty">{{ t('logs.emptyAudit') }}</td>
+              <td colspan="6" class="logs-empty">
+                <div class="logs-empty-state">
+                  <span>{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+                  <BaseButton
+                    v-if="hasAuditFilters"
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    data-testid="audit-empty-clear-filters-btn"
+                    @click="resetAuditFilters"
+                  >
+                    {{ t('logs.clearFiltersBtn') }}
+                  </BaseButton>
+                </div>
+              </td>
             </tr>
             <tr
               v-for="ev in auditEvents"
@@ -888,7 +1017,19 @@
           {{ t('logs.loadingLogs') }}
         </div>
         <div v-else-if="!auditLoading && !auditEvents.length" class="logs-empty-card">
-          {{ t('logs.emptyAudit') }}
+          <div class="logs-empty-state">
+            <span>{{ hasAuditFilters ? t('logs.emptyAuditFiltered') : t('logs.emptyAudit') }}</span>
+            <BaseButton
+              v-if="hasAuditFilters"
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="audit-card-empty-clear-filters-btn"
+              @click="resetAuditFilters"
+            >
+              {{ t('logs.clearFiltersBtn') }}
+            </BaseButton>
+          </div>
         </div>
         <article
           v-for="ev in auditEvents"
@@ -1024,7 +1165,13 @@ function resolveTimeWindow(filter) {
 
 const activeTab = ref(normalizeTab(route.query?.tab))
 const agents = ref([])
+const agentsError = ref('')
 const selectedAgentId = ref('')
+
+// Monotonic request sequence counters to prevent out-of-order async settlement
+let accessRequestSeq = 0
+let runtimeRequestSeq = 0
+let auditRequestSeq = 0
 
 // Non-blocking rule label cache per agent: { [agentId]: { http: Record<string,string>, l4: Record<string,string>, list: Array } }
 const ruleCache = reactive({})
@@ -1105,6 +1252,42 @@ function isAgentOnline(agent) {
 
 const selectedAgent = computed(() => agents.value.find((a) => a.id === selectedAgentId.value) || null)
 const selectedAgentOnline = computed(() => Boolean(selectedAgent.value && (selectedAgent.value.is_local || isAgentOnline(selectedAgent.value))))
+
+const effectiveAccessError = computed(() => accessError.value || agentsError.value)
+const effectiveRuntimeError = computed(() => runtimeError.value || agentsError.value)
+
+const hasAccessFilters = computed(() =>
+  Boolean(
+    accessFilter.protocol ||
+    accessFilter.statusClass ||
+    accessFilter.timeRange ||
+    accessFilter.since ||
+    accessFilter.until ||
+    accessFilter.ruleId ||
+    accessFilter.q
+  )
+)
+
+const hasRuntimeFilters = computed(() =>
+  Boolean(
+    runtimeFilter.level ||
+    runtimeFilter.timeRange ||
+    runtimeFilter.since ||
+    runtimeFilter.until ||
+    runtimeFilter.q
+  )
+)
+
+const hasAuditFilters = computed(() =>
+  Boolean(
+    auditFilter.targetKind ||
+    auditFilter.result ||
+    auditFilter.timeRange ||
+    auditFilter.since ||
+    auditFilter.until ||
+    auditFilter.q
+  )
+)
 
 const agentOptions = computed(() =>
   agents.value.map((item) => ({
@@ -1385,6 +1568,20 @@ const accessRuleOptions = computed(() => {
     })
   }
 
+  const activeRuleId = String(accessFilter.ruleId || '').trim()
+  if (activeRuleId && !seen.has(activeRuleId)) {
+    const fallbackLabel =
+      (protoFilter === 'http'
+        ? cache?.http?.[activeRuleId]
+        : protoFilter === 'l4'
+          ? cache?.l4?.[activeRuleId]
+          : cache?.http?.[activeRuleId] || cache?.l4?.[activeRuleId]) || ''
+    options.push({
+      value: activeRuleId,
+      label: fallbackLabel ? `#${activeRuleId} · ${fallbackLabel}` : `#${activeRuleId}`
+    })
+  }
+
   return options
 })
 
@@ -1455,9 +1652,9 @@ function selectTab(tab) {
   router?.replace?.({ query: { ...route.query, tab: next } }).catch?.(() => {})
   if (next === 'audit' && !auditLoaded.value) {
     loadAuditLogs(1)
-  } else if (next === 'runtime' && selectedAgentId.value && !runtimeLoaded.value) {
+  } else if (next === 'runtime' && !runtimeLoaded.value && (selectedAgentId.value || !agentsError.value)) {
     loadRuntimeLogs()
-  } else if (next === 'access' && selectedAgentId.value && !accessLoaded.value) {
+  } else if (next === 'access' && !accessLoaded.value && (selectedAgentId.value || !agentsError.value)) {
     loadAccessLogs()
   }
 }
@@ -1470,9 +1667,9 @@ watch(
       activeTab.value = normalized
       if (normalized === 'audit' && !auditLoaded.value) {
         loadAuditLogs(1)
-      } else if (normalized === 'runtime' && selectedAgentId.value && !runtimeLoaded.value) {
+      } else if (normalized === 'runtime' && !runtimeLoaded.value && (selectedAgentId.value || !agentsError.value)) {
         loadRuntimeLogs()
-      } else if (normalized === 'access' && selectedAgentId.value && !accessLoaded.value) {
+      } else if (normalized === 'access' && !accessLoaded.value && (selectedAgentId.value || !agentsError.value)) {
         loadAccessLogs()
       }
     }
@@ -1496,8 +1693,44 @@ function handleAgentChange(nextId) {
 }
 
 function handleAccessProtocolChange(nextVal) {
-  accessFilter.protocol = String(nextVal || '')
+  const nextProto = String(nextVal || '')
+  if (accessFilter.protocol !== nextProto) {
+    accessFilter.protocol = nextProto
+    accessFilter.ruleId = ''
+  }
   loadAccessLogs()
+}
+
+function resetAccessFilters() {
+  accessFilter.protocol = ''
+  accessFilter.statusClass = ''
+  accessFilter.timeRange = ''
+  accessFilter.since = ''
+  accessFilter.until = ''
+  accessFilter.ruleId = ''
+  accessFilter.q = ''
+  accessPage.value = 1
+  loadAccessLogs()
+}
+
+function resetRuntimeFilters() {
+  runtimeFilter.level = ''
+  runtimeFilter.timeRange = ''
+  runtimeFilter.since = ''
+  runtimeFilter.until = ''
+  runtimeFilter.q = ''
+  runtimePage.value = 1
+  loadRuntimeLogs()
+}
+
+function resetAuditFilters() {
+  auditFilter.targetKind = ''
+  auditFilter.result = ''
+  auditFilter.timeRange = ''
+  auditFilter.since = ''
+  auditFilter.until = ''
+  auditFilter.q = ''
+  loadAuditLogs(1)
 }
 
 function handleAccessRuleChange(nextVal) {
@@ -1565,6 +1798,7 @@ function handleAuditPageSizeChange(val) {
 
 // Data loaders
 async function loadAgents() {
+  agentsError.value = ''
   try {
     const list = await panelApi.fetchAgents()
     agents.value = Array.isArray(list) ? list : []
@@ -1578,22 +1812,32 @@ async function loadAgents() {
     if (selectedAgentId.value) {
       void ensureRuleLabels(selectedAgentId.value)
     }
+    return true
   } catch (err) {
-    accessError.value = err?.message || t('logs.errorLoadAgents')
+    agentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')
+    return false
   }
 }
 
 async function loadAccessLogs({ fromPoll = false } = {}) {
-  if (!selectedAgentId.value) {
-    accessEntries.value = []
-    accessTruncated.value = false
-    accessLoaded.value = true
-    return
-  }
+  const seq = ++accessRequestSeq
   accessLoading.value = true
   accessError.value = ''
   accessOfflineNotice.value = ''
   accessLogEnabled.value = true
+
+  if (!selectedAgentId.value || !agents.value.length) {
+    await loadAgents()
+    if (seq !== accessRequestSeq) return
+    if (!selectedAgentId.value) {
+      accessEntries.value = []
+      accessTruncated.value = false
+      accessLoaded.value = true
+      accessLoading.value = false
+      if (agentsError.value && autoRefreshEnabled.value) stopAutoRefresh({ paused: true })
+      return
+    }
+  }
 
   const selected = agents.value.find((a) => a.id === selectedAgentId.value)
   if (selected && !selected.is_local && !isAgentOnline(selected)) {
@@ -1618,6 +1862,7 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
       until,
       limit: 200
     })
+    if (seq !== accessRequestSeq) return
     accessEntries.value = res?.entries || []
     accessTruncated.value = Boolean(res?.truncated)
     accessLoaded.value = true
@@ -1625,6 +1870,7 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
     else if (accessPage.value > accessTotalPages.value) accessPage.value = accessTotalPages.value
     accessLogEnabled.value = res?.enabled !== false
   } catch (err) {
+    if (seq !== accessRequestSeq) return
     accessEntries.value = []
     accessTruncated.value = false
     accessLoaded.value = true
@@ -1635,20 +1881,30 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
     }
     if (autoRefreshEnabled.value) stopAutoRefresh({ paused: true })
   } finally {
-    accessLoading.value = false
+    if (seq === accessRequestSeq) {
+      accessLoading.value = false
+    }
   }
 }
 
 async function loadRuntimeLogs({ fromPoll = false } = {}) {
-  if (!selectedAgentId.value) {
-    runtimeEntries.value = []
-    runtimeTruncated.value = false
-    runtimeLoaded.value = true
-    return
-  }
+  const seq = ++runtimeRequestSeq
   runtimeLoading.value = true
   runtimeError.value = ''
   runtimeOfflineNotice.value = ''
+
+  if (!selectedAgentId.value || !agents.value.length) {
+    await loadAgents()
+    if (seq !== runtimeRequestSeq) return
+    if (!selectedAgentId.value) {
+      runtimeEntries.value = []
+      runtimeTruncated.value = false
+      runtimeLoaded.value = true
+      runtimeLoading.value = false
+      if (agentsError.value && autoRefreshEnabled.value) stopAutoRefresh({ paused: true })
+      return
+    }
+  }
 
   const selected = agents.value.find((a) => a.id === selectedAgentId.value)
   if (selected && !selected.is_local && !isAgentOnline(selected)) {
@@ -1679,12 +1935,14 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
       until,
       limit: 200
     })
+    if (seq !== runtimeRequestSeq) return
     runtimeEntries.value = res?.entries || []
     runtimeTruncated.value = Boolean(res?.truncated)
     runtimeLoaded.value = true
     if (!fromPoll) runtimePage.value = 1
     else if (runtimePage.value > runtimeTotalPages.value) runtimePage.value = runtimeTotalPages.value
   } catch (err) {
+    if (seq !== runtimeRequestSeq) return
     runtimeEntries.value = []
     runtimeTruncated.value = false
     runtimeLoaded.value = true
@@ -1695,11 +1953,14 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
     }
     if (autoRefreshEnabled.value) stopAutoRefresh({ paused: true })
   } finally {
-    runtimeLoading.value = false
+    if (seq === runtimeRequestSeq) {
+      runtimeLoading.value = false
+    }
   }
 }
 
-async function loadAuditLogs(targetPage = 1) {
+async function loadAuditLogs(targetPage = 1, { fromPoll = false } = {}) {
+  const seq = ++auditRequestSeq
   const nextPage = Number.isFinite(Number(targetPage)) && Number(targetPage) >= 1 ? Math.floor(Number(targetPage)) : 1
   auditLoading.value = true
   auditError.value = ''
@@ -1714,17 +1975,29 @@ async function loadAuditLogs(targetPage = 1) {
       limit: auditPageSize.value,
       page: nextPage
     })
-    auditEvents.value = page.audit_events || []
+    if (seq !== auditRequestSeq) return
+    const nextEvents = page.audit_events || []
+    const nextTotal = Number(page.total ?? nextEvents.length)
+    const maxPages = Math.max(1, Math.ceil(nextTotal / auditPageSize.value))
+    if (nextTotal > 0 && nextPage > maxPages) {
+      auditTotal.value = nextTotal
+      auditPage.value = maxPages
+      return loadAuditLogs(maxPages, { fromPoll })
+    }
+    auditEvents.value = nextEvents
     auditLoaded.value = true
     auditPage.value = nextPage
     auditHasMore.value = Boolean(page.has_more)
-    auditTotal.value = Number(page.total ?? auditEvents.value.length)
+    auditTotal.value = nextTotal
   } catch (err) {
+    if (seq !== auditRequestSeq) return
     auditLoaded.value = true
     auditError.value = err?.response?.data?.message || err?.message || t('logs.errorQueryAudit')
     if (autoRefreshEnabled.value) stopAutoRefresh({ paused: true })
   } finally {
-    auditLoading.value = false
+    if (seq === auditRequestSeq) {
+      auditLoading.value = false
+    }
   }
 }
 
@@ -1839,9 +2112,8 @@ function formatMetadataPreview(meta) {
 }
 
 onMounted(async () => {
-  await loadAgents()
   if (activeTab.value === 'audit') {
-    await loadAuditLogs(1)
+    await Promise.all([loadAgents(), loadAuditLogs(1)])
   } else if (activeTab.value === 'runtime') {
     await loadRuntimeLogs()
   } else {
@@ -2301,6 +2573,22 @@ onUnmounted(() => {
   background: var(--color-danger-50);
   border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
   color: var(--color-danger);
+}
+
+.logs-banner--with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.logs-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2-5);
 }
 
 .logs-banner--info {

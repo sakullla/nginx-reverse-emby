@@ -561,4 +561,282 @@ describe('LogsPage', () => {
     await nextTick()
     expect(CJK_RE.test(document.querySelector('[data-testid="log-detail-drawer"]').textContent)).toBe(false)
   })
+
+  it('distinguishes true-empty vs filtered-empty and resets filters across access, runtime, and audit tabs', async () => {
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Access true-empty: no reset button, generic empty message
+    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="access-empty-clear-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无匹配的代理访问日志')
+
+    // Apply filter -> empty result -> shows filtered-empty message + toolbar reset + empty-state clear buttons
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="access-empty-clear-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="access-card-empty-clear-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('当前筛选条件下无匹配的代理访问日志')
+
+    // Click empty-state Clear Filters -> clears filters and reloads
+    await wrapper.get('[data-testid="access-empty-clear-filters-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ protocol: '', status_class: '', rule_id: '', q: '' })
+    )
+
+    // Runtime tab filtered-empty + reset
+    fetchAgentRuntimeLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(false)
+
+    fetchAgentRuntimeLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    await wrapper.get('[data-testid="runtime-level-pill-error"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="runtime-empty-clear-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="runtime-logs-table"]').text()).toContain('当前筛选条件下无匹配的节点运行日志')
+
+    await wrapper.get('[data-testid="runtime-reset-filters-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(false)
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ level: '', q: '' })
+    )
+
+    // Audit tab filtered-empty + reset
+    fetchAuditEventsPageMock.mockResolvedValueOnce({
+      audit_events: [],
+      total: 0,
+      has_more: false,
+      page: 1,
+      limit: 50,
+      total_pages: 0
+    })
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(false)
+
+    fetchAuditEventsPageMock.mockResolvedValueOnce({
+      audit_events: [],
+      total: 0,
+      has_more: false,
+      page: 1,
+      limit: 50,
+      total_pages: 0
+    })
+    await wrapper.get('[data-testid="audit-result-pill-denied"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="audit-empty-clear-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('当前筛选条件下无匹配的操作审计记录')
+
+    await wrapper.get('[data-testid="audit-empty-clear-filters-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(false)
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target_kind: '', result: '', q: '', page: 1 })
+    )
+  })
+
+  it('surfaces fetchAgents failure on runtime and access tabs and recovers via inline Retry buttons', async () => {
+    // Direct visit to ?tab=runtime when fetchAgents fails
+    mockRoute.query = { tab: 'runtime' }
+    fetchAgentsMock.mockRejectedValueOnce(new Error('agents backend unavailable'))
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="logs-runtime-error"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="logs-runtime-error"]').text()).toContain('agents backend unavailable')
+    expect(wrapper.find('[data-testid="runtime-retry-btn"]').exists()).toBe(true)
+
+    // Retry should re-run fetchAgents() and then load runtime logs
+    await wrapper.get('[data-testid="runtime-retry-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(fetchAgentsMock).toHaveBeenCalledTimes(2)
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200 }))
+    expect(wrapper.find('[data-testid="logs-runtime-error"]').exists()).toBe(false)
+
+    // Access query failure exposes inline access-retry-btn
+    fetchAgentAccessLogsMock.mockRejectedValueOnce(new Error('access query timeout'))
+    await wrapper.get('[data-testid="logs-tab-access"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-access-error"]').text()).toContain('access query timeout')
+    await wrapper.get('[data-testid="access-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-access-error"]').exists()).toBe(false)
+
+    // Audit query failure exposes inline audit-retry-btn
+    fetchAuditEventsPageMock.mockRejectedValueOnce(new Error('audit db busy'))
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="logs-audit-error"]').text()).toContain('audit db busy')
+    await wrapper.get('[data-testid="audit-retry-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="logs-audit-error"]').exists()).toBe(false)
+  })
+
+  it('clears ruleId on protocol change and preserves fallback option when active uncached ruleId disappears from entries', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Select uncached rule #99 (present in initial entries)
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    await selectBaseOption(wrapper, 'access-filter-rule', '99')
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ rule_id: '99' })
+    )
+    // Even though entries is now empty, BaseSelect must keep displaying #99 (NOT '全部规则')
+    const ruleTrigger = wrapper.get('[data-testid="access-filter-rule"] .base-select__trigger')
+    expect(ruleTrigger.text()).toContain('#99')
+
+    // Switching protocol to l4 clears stale ruleId so it is not sent
+    await selectBaseOption(wrapper, 'access-filter-protocol', 'l4')
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ protocol: 'l4', rule_id: '' })
+    )
+    expect(ruleTrigger.text()).toContain('全部规则')
+  })
+
+  it('ignores stale out-of-order async responses via monotonic request sequence guards', async () => {
+    let resolveSlowAccess
+    const slowAccessPromise = new Promise((resolve) => {
+      resolveSlowAccess = resolve
+    })
+    fetchAgentAccessLogsMock.mockReturnValueOnce(slowAccessPromise)
+
+    const wrapper = trackMount()
+    await nextTick()
+    await flushPromises()
+
+    // Switch to offline node while slow local request is still in-flight
+    await selectBaseOption(wrapper, 'access-filter-agent', 'edge-offline')
+    expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
+
+    // Now settle the superseded slow local request -> must NOT overwrite offline state or entries
+    resolveSlowAccess({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        {
+          timestamp: '2026-12-15T12:00:00Z',
+          protocol: 'https',
+          rule_id: 12,
+          host: 'stale.example.com',
+          path: '/stale',
+          status: 200
+        }
+      ],
+      total: 1,
+      truncated: false
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).not.toContain('stale.example.com')
+  })
+
+  it('falls back to execCommand copy when clipboard.writeText rejects and clamps audit page when total shrinks', async () => {
+    const execCommandMock = vi.fn(() => true)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('permission denied')) },
+      configurable: true
+    })
+    document.execCommand = execCommandMock
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    await wrapper.findAll('[data-testid="access-log-row"]')[0].trigger('click')
+    await nextTick()
+    const drawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    const copyBtn = drawer.querySelector('[data-testid="log-detail-copy-json"]')
+    copyBtn.click()
+    await flushPromises()
+    expect(execCommandMock).toHaveBeenCalledWith('copy')
+    expect(copyBtn.textContent).toContain('已复制')
+
+    drawer.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    // Switch to Audit tab (total=80, page 1 of 2), then request page 2 while total shrinks to 10 (1 page)
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+
+    fetchAuditEventsPageMock
+      .mockResolvedValueOnce({
+        audit_events: [],
+        has_more: false,
+        total: 10,
+        page: 2,
+        limit: 50,
+        total_pages: 1
+      })
+      .mockResolvedValueOnce({
+        audit_events: [
+          {
+            id: 'audit_clamped_page1',
+            actor_id: 'bootstrap',
+            action: 'http_rule.clamped_ok',
+            target_kind: 'http_rule',
+            target_id: 'local:1',
+            result: 'succeeded',
+            metadata: {},
+            created_at: '2026-12-15T12:06:00Z'
+          }
+        ],
+        has_more: false,
+        total: 10,
+        page: 1,
+        limit: 50,
+        total_pages: 1
+      })
+
+    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('http_rule.clamped_ok')
+  })
 })

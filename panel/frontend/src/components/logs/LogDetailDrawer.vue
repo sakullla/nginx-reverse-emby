@@ -406,27 +406,43 @@ function buildSummaryText() {
 
 async function copyText(text, kind) {
   if (!text) return
-  try {
-    if (navigator?.clipboard?.writeText) {
+  let copied = false
+  if (navigator?.clipboard?.writeText) {
+    try {
       await navigator.clipboard.writeText(text)
-    } else if (typeof document !== 'undefined') {
-      const textarea = document.createElement('textarea')
+      copied = true
+    } catch {
+      copied = false
+    }
+  }
+  if (!copied && typeof document !== 'undefined') {
+    let textarea = null
+    try {
+      textarea = document.createElement('textarea')
       textarea.value = text
       textarea.setAttribute('readonly', '')
       textarea.style.position = 'fixed'
       textarea.style.opacity = '0'
       document.body.appendChild(textarea)
       textarea.select()
-      document.execCommand?.('copy')
-      document.body.removeChild(textarea)
+      const result = document.execCommand?.('copy')
+      copied = result !== false
+    } catch {
+      copied = false
+    } finally {
+      if (textarea && textarea.parentNode) {
+        textarea.parentNode.removeChild(textarea)
+      }
     }
+  }
+  if (copied) {
     copiedKind.value = kind
     clearCopyTimer()
     copyResetTimer = setTimeout(() => {
       copiedKind.value = ''
       copyResetTimer = null
     }, 2000)
-  } catch {
+  } else {
     copiedKind.value = ''
   }
 }
