@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -46,6 +47,10 @@ type udpSession struct {
 	initErr               error
 	writeMu               sync.Mutex
 	trafficRecorder       *traffic.Recorder
+	listenAddr            string
+	accessLogEnabled      *bool
+	bytesIn               atomic.Int64
+	bytesOut              atomic.Int64
 	startedAt             time.Time
 	metricsStarted        bool
 	finishMetricsOnce     sync.Once
@@ -62,7 +67,7 @@ func (u *udpSession) finishObservability() {
 			outcome = "error"
 			errMsg = u.initErr.Error()
 		}
-		recordL4Access("udp", u.ruleID, u.peer, "", u.targetAddr, outcome, errMsg, time.Since(u.startedAt))
+		recordL4Access("udp", u.ruleID, u.accessLogEnabled, u.peer, u.listenAddr, u.targetAddr, outcome, errMsg, u.bytesIn.Load(), u.bytesOut.Load(), time.Since(u.startedAt))
 	})
 }
 
@@ -397,6 +402,7 @@ func (s *Server) proxyUDPPacket(listener udpListener, rule model.L4Rule, payload
 	}
 	session.trafficRecorder.Add(int64(len(payload)), 0)
 	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
+	session.bytesIn.Add(int64(len(payload)))
 	s.markUDPSessionWrite(session)
 }
 
@@ -424,6 +430,7 @@ func (s *Server) proxySOCKS5UDPPacket(listener udpListener, rule model.L4Rule, p
 	}
 	session.trafficRecorder.Add(int64(len(packet.Payload)), 0)
 	session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
+	session.bytesIn.Add(int64(len(packet.Payload)))
 	s.markUDPSessionWrite(session)
 }
 
@@ -539,6 +546,11 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 	}
 	close(session.ready)
 	session.ready = nil
+	session.listenAddr = l4ListenAddress(rule)
+	if rule.AccessLogEnabled != nil {
+		v := *rule.AccessLogEnabled
+		session.accessLogEnabled = &v
+	}
 	session.startedAt = time.Now()
 	session.metricsStarted = true
 	if rule.ID > 0 {
@@ -773,6 +785,7 @@ func (s *Server) pipeUDPReplies(session *udpSession) {
 		}
 		session.trafficRecorder.Add(0, int64(len(payload)))
 		session.trafficRecorder.FlushIfPendingBelow(32 * 1024)
+		session.bytesOut.Add(int64(len(payload)))
 	}
 }
 

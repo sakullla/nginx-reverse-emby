@@ -418,6 +418,17 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <label class="form-label">代理访问日志</label>
+          <BaseSelect
+            v-model="form.access_log_mode"
+            name="l4-access-log-mode"
+            aria-label="代理访问日志"
+            :options="ACCESS_LOG_MODE_OPTIONS"
+          />
+          <p class="field-hint">默认跟随节点全局设置，可按规则单独开启或关闭（不影响 Prometheus 指标）</p>
+        </div>
+
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">负载均衡策略</label>
@@ -693,6 +704,7 @@ function createFormState(initialData) {
     trusted_peers_text: tuning.proxy_protocol.trusted_peers.join('\n'),
     egress_profile_id: initialData?.egress_profile_id == null ? 0 : Number(initialData.egress_profile_id),
     enabled: initialData?.enabled !== false,
+    access_log_mode: initialData?.access_log_enabled === true ? 'enabled' : (initialData?.access_log_enabled === false ? 'disabled' : 'inherit'),
     tags: Array.isArray(initialData?.tags) ? [...initialData.tags] : [],
     listen_mode: initialListenMode,
     sni_hosts_text: sniHosts.join('\n'),
@@ -706,6 +718,12 @@ function createFormState(initialData) {
     relay_obfs: initialData?.relay_obfs === true,
   }
 }
+
+const ACCESS_LOG_MODE_OPTIONS = [
+  { value: 'inherit', label: '跟随全局默认' },
+  { value: 'enabled', label: '开启' },
+  { value: 'disabled', label: '关闭' },
+]
 
 const form = ref(createFormState(props.initialData))
 
@@ -760,6 +778,7 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   proxy_protocol_trusted_peers: normalizeTrustedPeersList(form.value.trusted_peers_text),
   egress_profile_id: Number(form.value.egress_profile_id) || 0,
   enabled: form.value.enabled,
+  access_log_mode: form.value.access_log_mode,
   tags: form.value.tags,
   listen_mode: form.value.listen_mode,
   sni_hosts: normalizeSNIHostsList(form.value.sni_hosts_text),
@@ -1167,6 +1186,13 @@ function buildPayload() {
       && Array.isArray(form.value.relay_layers)
       && form.value.relay_layers.length > 0
       && form.value.relay_obfs === true,
+  }
+  if (form.value.access_log_mode === 'enabled') {
+    payload.access_log_enabled = true
+  } else if (form.value.access_log_mode === 'disabled') {
+    payload.access_log_enabled = false
+  } else if (isEdit.value) {
+    payload.access_log_enabled = null
   }
   if (proxyEntryAuth !== undefined) {
     payload.proxy_entry_auth = proxyEntryAuth

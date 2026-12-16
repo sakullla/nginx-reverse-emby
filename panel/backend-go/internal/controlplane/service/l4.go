@@ -71,9 +71,10 @@ type L4Rule struct {
 
 	EgressProfileID *int `json:"egress_profile_id,omitempty"`
 
-	ProxyEntryAuth L4ProxyEntryAuth   `json:"proxy_entry_auth"`
-	PolicyRef      *storage.PolicyRef `json:"policy_ref,omitempty"`
-	Enabled        bool               `json:"enabled"`
+	ProxyEntryAuth   L4ProxyEntryAuth   `json:"proxy_entry_auth"`
+	PolicyRef        *storage.PolicyRef `json:"policy_ref,omitempty"`
+	AccessLogEnabled *bool              `json:"access_log_enabled,omitempty"`
+	Enabled          bool               `json:"enabled"`
 	Tags           []string           `json:"tags"`
 	Revision       int                `json:"revision"`
 }
@@ -100,9 +101,10 @@ type L4RuleInput struct {
 
 	EgressProfileID *int `json:"egress_profile_id,omitempty"`
 
-	ProxyEntryAuth *L4ProxyEntryAuth  `json:"proxy_entry_auth,omitempty"`
-	PolicyRef      *storage.PolicyRef `json:"policy_ref,omitempty"`
-	Enabled        *bool              `json:"enabled,omitempty"`
+	ProxyEntryAuth   *L4ProxyEntryAuth  `json:"proxy_entry_auth,omitempty"`
+	PolicyRef        *storage.PolicyRef `json:"policy_ref,omitempty"`
+	AccessLogEnabled OptionalBool       `json:"access_log_enabled,omitempty"`
+	Enabled          *bool              `json:"enabled,omitempty"`
 	Tags           *[]string          `json:"tags,omitempty"`
 }
 
@@ -1070,32 +1072,38 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 		}
 	}
 
+	accessLogEnabled := copyOptionalBoolValue(fallback.AccessLogEnabled)
+	if input.AccessLogEnabled.Set || input.AccessLogEnabled.Value != nil {
+		accessLogEnabled = copyOptionalBoolValue(input.AccessLogEnabled.Value)
+	}
+
 	return L4Rule{
-		ID:              id,
-		AgentID:         fallback.AgentID,
-		Name:            name,
-		Protocol:        protocol,
-		ListenHost:      listenHost,
-		ListenPort:      listenPort,
-		ListenPortEnd:   listenPortEnd,
-		BackendPortMode: backendPortMode,
-		UpstreamHost:    upstreamHost,
-		UpstreamPort:    upstreamPort,
-		Backends:        backends,
-		LoadBalancing:   loadBalancing,
-		Tuning:          tuning,
-		RelayChain:      relayChain,
-		RelayLayers:     relayLayers,
-		RelayObfs:       relayObfs,
-		ListenMode:      listenMode,
-		SNIHosts:        sniHosts,
-		SNIDefault:      sniDefault,
-		EgressProfileID: egressProfileID,
-		ProxyEntryAuth:  proxyEntryAuth,
-		PolicyRef:       policyRef,
-		Enabled:         enabled,
-		Tags:            tags,
-		Revision:        fallback.Revision,
+		ID:               id,
+		AgentID:          fallback.AgentID,
+		Name:             name,
+		Protocol:         protocol,
+		ListenHost:       listenHost,
+		ListenPort:       listenPort,
+		ListenPortEnd:    listenPortEnd,
+		BackendPortMode:  backendPortMode,
+		UpstreamHost:     upstreamHost,
+		UpstreamPort:     upstreamPort,
+		Backends:         backends,
+		LoadBalancing:    loadBalancing,
+		Tuning:           tuning,
+		RelayChain:       relayChain,
+		RelayLayers:      relayLayers,
+		RelayObfs:        relayObfs,
+		ListenMode:       listenMode,
+		SNIHosts:         sniHosts,
+		SNIDefault:       sniDefault,
+		EgressProfileID:  egressProfileID,
+		ProxyEntryAuth:   proxyEntryAuth,
+		PolicyRef:        policyRef,
+		AccessLogEnabled: accessLogEnabled,
+		Enabled:          enabled,
+		Tags:             tags,
+		Revision:         fallback.Revision,
 	}, nil
 }
 
@@ -1579,9 +1587,10 @@ func l4RuleFromRow(row storage.L4RuleRow) L4Rule {
 
 		EgressProfileID: normalizeOptionalPositiveInt(row.EgressProfileID),
 
-		ProxyEntryAuth: proxyEntryAuth,
-		PolicyRef:      parseRulePolicyRef(row.PolicyRefJSON),
-		Enabled:        row.Enabled,
+		ProxyEntryAuth:   proxyEntryAuth,
+		PolicyRef:        parseRulePolicyRef(row.PolicyRefJSON),
+		AccessLogEnabled: copyOptionalBoolValue(row.AccessLogEnabled),
+		Enabled:          row.Enabled,
 		Tags:           parseStringArray(row.TagsJSON),
 		Revision:       row.Revision,
 	}
@@ -1652,6 +1661,7 @@ func l4RuleToRow(rule L4Rule) storage.L4RuleRow {
 
 		ProxyEntryAuthJSON: marshalJSON(rule.ProxyEntryAuth, "{}"),
 		PolicyRefJSON:      marshalJSON(rule.PolicyRef, ""),
+		AccessLogEnabled:   copyOptionalBoolValue(rule.AccessLogEnabled),
 		Enabled:            rule.Enabled,
 		TagsJSON:           marshalJSON(rule.Tags, "[]"),
 		Revision:           rule.Revision,

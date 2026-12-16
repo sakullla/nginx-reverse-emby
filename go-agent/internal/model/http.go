@@ -95,6 +95,7 @@ type HTTPRule struct {
 	CORS                *HTTPCORSConfig      `json:"cors,omitempty"`
 	UpstreamTLS         *HTTPUpstreamTLS     `json:"upstream_tls,omitempty"`
 	Timeouts            *HTTPTimeouts        `json:"timeouts,omitempty"`
+	AccessLogEnabled    *bool                `json:"access_log_enabled,omitempty"`
 	Enabled             bool                 `json:"enabled"`
 	Tags                []string             `json:"tags,omitempty"`
 	Revision            int64                `json:"revision,omitempty"`

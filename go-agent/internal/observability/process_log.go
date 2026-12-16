@@ -283,14 +283,12 @@ func InstallProcessLogCapture(buf *ProcessLogBuffer) {
 	}
 	processLogCaptureInstalled = true
 	log.SetOutput(io.MultiWriter(os.Stderr, buf.LineWriter("stderr")))
-	current := slog.Default()
-	if current != nil {
-		wrapped := slog.New(buf.WrapSlogHandler(current.Handler()))
-		slog.SetDefault(wrapped)
-		defaultRecorder.mu.Lock()
-		defaultRecorder.logger = wrapped
-		defaultRecorder.mu.Unlock()
-	}
+	// Wrap a fresh stderr slog handler directly rather than slog.Default().Handler()
+	// (whose defaultHandler delegates to log.Default()), avoiding double-capture and
+	// ensuring every slog attribute passes through teeSlogHandler redaction once.
+	wrapped := slog.New(buf.WrapSlogHandler(slog.NewTextHandler(os.Stderr, nil)))
+	slog.SetDefault(wrapped)
+	defaultRecorder.SetLogger(wrapped)
 }
 
 func slogLevelName(level slog.Level) string {

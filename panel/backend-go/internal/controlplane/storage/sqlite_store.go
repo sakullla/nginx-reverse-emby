@@ -2000,6 +2000,7 @@ func normalizeHTTPRuleRow(row *HTTPRuleRow) {
 	row.CustomHeadersJSON = defaultJSON(row.CustomHeadersJSON, "[]")
 	row.EgressProfileID = copyOptionalPositiveInt(row.EgressProfileID)
 	row.HTTP3Enabled = copyOptionalBool(row.HTTP3Enabled)
+	row.AccessLogEnabled = copyOptionalBool(row.AccessLogEnabled)
 	row.ResponseHeadersJSON = defaultJSON(row.ResponseHeadersJSON, "[]")
 }
 
@@ -2028,6 +2029,7 @@ func normalizeL4RuleRow(row *L4RuleRow) {
 	row.SNIHostsJSON = defaultJSON(row.SNIHostsJSON, "[]")
 	row.ProxyEntryAuthJSON = defaultJSON(row.ProxyEntryAuthJSON, "{}")
 	row.EgressProfileID = copyOptionalPositiveInt(row.EgressProfileID)
+	row.AccessLogEnabled = copyOptionalBool(row.AccessLogEnabled)
 	row.TagsJSON = defaultJSON(row.TagsJSON, "[]")
 }
 
@@ -2706,6 +2708,7 @@ func snapshotHTTPRules(rows []HTTPRuleRow, intent bool) []HTTPRule {
 			CORS:                parseHTTPCORSConfig(row.CORSJSON),
 			UpstreamTLS:         parseHTTPUpstreamTLS(row.UpstreamTLSJSON),
 			Timeouts:            parseHTTPTimeouts(row.TimeoutsJSON),
+			AccessLogEnabled:    copyOptionalBool(row.AccessLogEnabled),
 			Revision:            int64(row.Revision),
 		})
 	}
@@ -2841,9 +2844,10 @@ func snapshotL4Rules(rows []L4RuleRow, intent bool) []L4Rule {
 
 			EgressProfileID: copyOptionalPositiveInt(row.EgressProfileID),
 
-			ProxyEntryAuth: parseL4ProxyEntryAuth(row.ProxyEntryAuthJSON),
-			PolicyRef:      parsePolicyRef(row.PolicyRefJSON),
-			Revision:       int64(row.Revision),
+			ProxyEntryAuth:   parseL4ProxyEntryAuth(row.ProxyEntryAuthJSON),
+			PolicyRef:        parsePolicyRef(row.PolicyRefJSON),
+			AccessLogEnabled: copyOptionalBool(row.AccessLogEnabled),
+			Revision:         int64(row.Revision),
 		})
 	}
 	return rules

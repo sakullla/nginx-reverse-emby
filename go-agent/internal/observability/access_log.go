@@ -91,6 +91,7 @@ type AccessLogQueryResult struct {
 	Entries   []AccessLogEntry `json:"entries"`
 	Total     int              `json:"total"`
 	Truncated bool             `json:"truncated"`
+	Enabled   bool             `json:"enabled"`
 }
 
 type AccessLogStore struct {
@@ -132,6 +133,12 @@ func SetDefaultAccessLogStore(store *AccessLogStore) *AccessLogStore {
 func RecordAccessLog(entry AccessLogEntry) {
 	if store := DefaultAccessLogStore(); store != nil {
 		store.Record(entry)
+	}
+}
+
+func RecordAccessLogForRule(ruleOverride *bool, entry AccessLogEntry) {
+	if store := DefaultAccessLogStore(); store != nil {
+		store.RecordWithOverride(ruleOverride, entry)
 	}
 }
 
@@ -201,14 +208,28 @@ func (s *AccessLogStore) Enabled() bool {
 }
 
 func (s *AccessLogStore) Record(entry AccessLogEntry) {
+	s.RecordWithOverride(nil, entry)
+}
+
+func (s *AccessLogStore) RecordWithOverride(ruleOverride *bool, entry AccessLogEntry) {
 	if s == nil {
+		return
+	}
+	if ruleOverride != nil && !*ruleOverride {
 		return
 	}
 	sanitized := sanitizeAccessLogEntry(entry)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.cfg.Enabled || s.closed {
+	if s.closed {
+		return
+	}
+	effectiveEnabled := s.cfg.Enabled
+	if ruleOverride != nil {
+		effectiveEnabled = *ruleOverride
+	}
+	if !effectiveEnabled {
 		return
 	}
 
@@ -350,6 +371,7 @@ func (s *AccessLogStore) Query(q AccessLogQuery) AccessLogQueryResult {
 	keyword := strings.ToLower(strings.TrimSpace(q.Keyword))
 
 	s.mu.Lock()
+	enabled := s.cfg.Enabled && !s.closed
 	snapshot := make([]AccessLogEntry, 0, s.count)
 	for i := 0; i < s.count; i++ {
 		idx := (s.head - 1 - i + len(s.ring)) % len(s.ring)
@@ -372,6 +394,7 @@ func (s *AccessLogStore) Query(q AccessLogQuery) AccessLogQueryResult {
 		Entries:   entries,
 		Total:     total,
 		Truncated: total > len(entries),
+		Enabled:   enabled,
 	}
 }
 

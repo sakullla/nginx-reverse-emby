@@ -386,7 +386,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		outcome := ""
 		errMsg := ""
 		defer func() {
-			recordHTTPAccess(req, ruleID, host, rw.status, rw.bytesOut, time.Since(startedAt), outcome, errMsg)
+			recordHTTPAccess(req, entry.rule, host, rw.status, rw.bytesOut, time.Since(startedAt), rw.Upstream(), outcome, errMsg)
 		}()
 
 		if state := s.currentTrafficBlockState(); state.Blocked {
@@ -550,6 +550,7 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 			if e.backendCache.IsInBackoff(backoffAddr) && !candidate.probeBackoff {
 				break
 			}
+			setResponseUpstream(w, formatCandidateUpstream(candidate, e.rule))
 			stripMediaHeaders(attemptReq.Header)
 			attemptReq, providerLease, providerScope, err := e.acquireProviderRequest(w, attemptReq, candidate)
 			if err != nil {

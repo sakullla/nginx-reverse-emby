@@ -176,14 +176,24 @@ func (d Dependencies) dispatchAgentLogQuery(w http.ResponseWriter, r *http.Reque
 		total = v
 	}
 	truncated, _ := record.Result["truncated"].(bool)
-
-	writeJSON(w, http.StatusOK, map[string]any{
+	payloadResp := map[string]any{
 		"ok":        true,
 		"agent_id":  agentID,
 		"entries":   entries,
 		"total":     total,
 		"truncated": truncated,
-	})
+	}
+	if taskType == service.TaskTypeQueryAccessLogs {
+		enabled := true
+		if rawEnabled, exists := record.Result["enabled"]; exists {
+			if b, ok := rawEnabled.(bool); ok {
+				enabled = b
+			}
+		}
+		payloadResp["enabled"] = enabled
+	}
+
+	writeJSON(w, http.StatusOK, payloadResp)
 }
 
 func pollTaskUntilTerminal(ctx context.Context, tasks TaskService, agentID, taskID string) (service.TaskRecord, error) {

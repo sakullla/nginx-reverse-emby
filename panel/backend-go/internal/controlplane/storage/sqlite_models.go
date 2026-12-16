@@ -111,6 +111,7 @@ type HTTPRuleRow struct {
 	CORSJSON               string `gorm:"column:cors;not null;default:''"`
 	UpstreamTLSJSON        string `gorm:"column:upstream_tls;not null;default:''"`
 	TimeoutsJSON           string `gorm:"column:timeouts;not null;default:''"`
+	AccessLogEnabled       *bool  `gorm:"column:access_log_enabled"`
 	Revision               int    `gorm:"column:revision"`
 }
 
@@ -151,6 +152,7 @@ type L4RuleRow struct {
 	EgressProfileID    *int   `gorm:"column:egress_profile_id"`
 	ProxyEntryAuthJSON string `gorm:"column:proxy_entry_auth;not null;default:'{}'"`
 	PolicyRefJSON      string `gorm:"column:policy_ref;not null;default:''"`
+	AccessLogEnabled   *bool  `gorm:"column:access_log_enabled"`
 	Enabled            bool   `gorm:"column:enabled"`
 	TagsJSON           string `gorm:"column:tags"`
 	Revision           int    `gorm:"column:revision"`

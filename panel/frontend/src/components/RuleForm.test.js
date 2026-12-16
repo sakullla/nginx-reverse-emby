@@ -808,6 +808,33 @@ describe('RuleForm R1 HTTP proxy features', () => {
     })
   })
 
+  it('supports tri-state per-rule access_log_enabled (inherit/enabled/disabled)', async () => {
+    const createWrapper = mountForm()
+    await flushPromises()
+    await fillFrontend(createWrapper, 'quiet-http.example.com')
+    await createWrapper.get('#backend-url').setValue('10.0.0.5:8096')
+    await selectOption(createWrapper, '[data-name="access-log-mode"]', 'disabled')
+    await createWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].access_log_enabled).toBe(false)
+
+    const editWrapper = mountForm({
+      id: 91,
+      frontend_url: 'https://quiet-http.example.com',
+      backends: [{ url: 'http://10.0.0.5:8096' }],
+      access_log_enabled: false
+    })
+    await flushPromises()
+    await selectOption(editWrapper, '[data-name="access-log-mode"]', 'inherit')
+    await editWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0].access_log_enabled).toBeNull()
+  })
+
   it('validates Basic Auth empty users and CORS wildcard with credentials', async () => {
     const wrapper = mountForm()
     await flushPromises()

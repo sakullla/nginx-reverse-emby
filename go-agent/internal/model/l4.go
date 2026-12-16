@@ -47,9 +47,10 @@ type L4Rule struct {
 	SNIHosts        []string         `json:"sni_hosts,omitempty"`
 	SNIDefault      bool             `json:"sni_default,omitempty"`
 	EgressProfileID *int             `json:"egress_profile_id,omitempty"`
-	ProxyEntryAuth  L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
-	PolicyRef       *PolicyRef       `json:"policy_ref,omitempty"`
-	Enabled         bool             `json:"enabled"`
+	ProxyEntryAuth   L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
+	PolicyRef        *PolicyRef       `json:"policy_ref,omitempty"`
+	AccessLogEnabled *bool            `json:"access_log_enabled,omitempty"`
+	Enabled          bool             `json:"enabled"`
 	Tags            []string         `json:"tags,omitempty"`
 	Revision        int64            `json:"revision,omitempty"`
 }

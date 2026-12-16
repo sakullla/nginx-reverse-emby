@@ -191,3 +191,66 @@ func TestBusinessMetricsPrometheusExport(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessLogPerRuleOverrideAndEnabledFlag(t *testing.T) {
+	storeEnabled, err := NewAccessLogStore(AccessLogConfig{Enabled: true, RingCapacity: 10})
+	if err != nil {
+		t.Fatalf("NewAccessLogStore: %v", err)
+	}
+	f := false
+	tr := true
+	storeEnabled.RecordWithOverride(&f, AccessLogEntry{Protocol: "http", RuleID: 1, Host: "suppressed.example.com"})
+	storeEnabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", RuleID: 2, Host: "inherited.example.com"})
+	res := storeEnabled.Query(AccessLogQuery{Limit: 10})
+	if !res.Enabled {
+		t.Fatalf("expected Enabled=true")
+	}
+	if res.Total != 1 || res.Entries[0].RuleID != 2 {
+		t.Fatalf("expected only rule 2 logged, got %#v", res)
+	}
+
+	storeDisabled, err := NewAccessLogStore(AccessLogConfig{Enabled: false, RingCapacity: 10})
+	if err != nil {
+		t.Fatalf("NewAccessLogStore disabled: %v", err)
+	}
+	storeDisabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", RuleID: 3, Host: "global-off.example.com"})
+	storeDisabled.RecordWithOverride(&tr, AccessLogEntry{Protocol: "http", RuleID: 4, Host: "forced-on.example.com"})
+	resOff := storeDisabled.Query(AccessLogQuery{Limit: 10})
+	if resOff.Enabled {
+		t.Fatalf("expected Enabled=false when global access logging is disabled")
+	}
+	if resOff.Total != 1 || resOff.Entries[0].RuleID != 4 {
+		t.Fatalf("expected only explicit override rule 4 logged, got %#v", resOff)
+	}
+}
+
+func TestProcessLogCaptureNoDuplicateAndRecorderLoggerSafe(t *testing.T) {
+	buf := NewProcessLogBuffer(16)
+	var stderrSink bytes.Buffer
+	handler := buf.WrapSlogHandler(slog.NewTextHandler(&stderrSink, nil))
+	logger := slog.New(handler)
+
+	// Log one slog record containing a sensitive key and verify it appears once and redacted.
+	logger.Info("sync completed", "agent_id", "edge-1", "api_token", "raw-token-secret-xyz")
+	res := buf.Query(ProcessLogQuery{Limit: 10})
+	if res.Total != 1 {
+		t.Fatalf("expected exactly 1 captured slog entry (no double capture), got %d", res.Total)
+	}
+	if strings.Contains(res.Entries[0].Message, "raw-token-secret-xyz") {
+		t.Fatalf("expected sensitive attr redacted, got %q", res.Entries[0].Message)
+	}
+
+	// Verify concurrent Observe + SetLogger does not race.
+	rec := NewRecorder(logger)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			rec.SetLogger(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+		}
+	}()
+	for i := 0; i < 50; i++ {
+		rec.Observe(t.Context(), Event{Name: RevisionApply, Outcome: "applied"})
+	}
+	<-done
+}

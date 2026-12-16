@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
 )
@@ -57,5 +58,47 @@ func TestBusinessMetricsRegistryAggregatesRemoteAgents(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("expected empty output after agent removal, got %q", buf.String())
+	}
+}
+
+func TestBusinessMetricsRegistryClearsOnEmptyRestartAndZeroesStaleGauges(t *testing.T) {
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	reg := NewBusinessMetricsRegistry()
+	reg.SetClock(func() time.Time { return now })
+	reg.SetStaleAfter(1 * time.Minute)
+
+	reg.UpdateAgent("edge-1", agentembedded.AgentBusinessMetricsReport{
+		HTTP: []agentembedded.HTTPRuleMetricsReport{
+			{RuleID: 1, ActiveRequests: 7, RequestsByStatus: map[string]uint64{"2xx": 4}},
+		},
+		L4: []agentembedded.L4RuleMetricsReport{
+			{RuleID: 2, Protocol: "tcp", ActiveConnections: 5, ConnectionsByOutcome: map[string]uint64{"ok": 3}},
+		},
+	})
+
+	// Advance clock beyond staleness threshold -> active gauges must zero out!
+	now = now.Add(2 * time.Minute)
+	var buf bytes.Buffer
+	if err := reg.WritePrometheus(&buf, "local", false); err != nil {
+		t.Fatalf("WritePrometheus stale: %v", err)
+	}
+	staleOut := buf.String()
+	for _, want := range []string{
+		`nre_http_active_requests{agent_id="edge-1",rule_id="1"} 0`,
+		`nre_l4_active_connections{agent_id="edge-1",rule_id="2",protocol="tcp"} 0`,
+	} {
+		if !strings.Contains(staleOut, want) {
+			t.Fatalf("expected stale gauge zeroed %q in:\n%s", want, staleOut)
+		}
+	}
+
+	// Empty snapshot from restarted remote agent replaces old rules completely.
+	reg.UpdateAgent("edge-1", agentembedded.AgentBusinessMetricsReport{AgentID: "edge-1"})
+	buf.Reset()
+	if err := reg.WritePrometheus(&buf, "local", false); err != nil {
+		t.Fatalf("WritePrometheus empty restart: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("expected empty output after restarted agent empty heartbeat, got:\n%s", buf.String())
 	}
 }

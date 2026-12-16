@@ -159,6 +159,18 @@ var defaultRecorder = NewRecorder(slog.Default())
 
 func Default() *Recorder { return defaultRecorder }
 
+func (r *Recorder) SetLogger(logger *slog.Logger) {
+	if r == nil {
+		return
+	}
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	r.mu.Lock()
+	r.logger = logger
+	r.mu.Unlock()
+}
+
 func (r *Recorder) Observe(ctx context.Context, event Event) {
 	if r == nil {
 		return
@@ -180,11 +192,12 @@ func (r *Recorder) Observe(ctx context.Context, event Event) {
 			}
 		}
 	}
+	logger := r.logger
 	r.mu.Unlock()
-	if outcome == "noop" {
+	if outcome == "noop" || logger == nil {
 		return
 	}
-	r.logger.InfoContext(ctx, "agent lifecycle event",
+	logger.InfoContext(ctx, "agent lifecycle event",
 		"event", name, "outcome", outcome,
 		"operation_id", clean(event.OperationID), "agent_id", clean(event.AgentID),
 		"revision", event.Revision, "generation_id", clean(event.GenerationID),

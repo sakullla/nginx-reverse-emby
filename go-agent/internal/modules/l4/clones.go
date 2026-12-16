@@ -12,6 +12,10 @@ func cloneL4Rules(rules []model.L4Rule) []model.L4Rule {
 		cloned[i].Tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rules[i].Tuning.ProxyProtocol.TrustedPeers...)
 		cloned[i].SNIHosts = append([]string(nil), rules[i].SNIHosts...)
 		cloned[i].PolicyRef = clonePolicyRef(rules[i].PolicyRef)
+		if rules[i].AccessLogEnabled != nil {
+			v := *rules[i].AccessLogEnabled
+			cloned[i].AccessLogEnabled = &v
+		}
 	}
 	return cloned
 }

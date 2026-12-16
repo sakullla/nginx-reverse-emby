@@ -65,6 +65,39 @@
           </select>
         </label>
 
+        <label class="logs-field">
+          <span class="logs-field__label">时间范围</span>
+          <select v-model="accessFilter.timeRange" class="logs-input" data-testid="access-filter-time-range" @change="loadAccessLogs">
+            <option value="">全部时间</option>
+            <option value="15m">最近 15 分钟</option>
+            <option value="1h">最近 1 小时</option>
+            <option value="6h">最近 6 小时</option>
+            <option value="24h">最近 24 小时</option>
+            <option value="custom">自定义时间</option>
+          </select>
+        </label>
+
+        <template v-if="accessFilter.timeRange === 'custom'">
+          <label class="logs-field">
+            <span class="logs-field__label">开始时间</span>
+            <input
+              v-model="accessFilter.since"
+              type="datetime-local"
+              class="logs-input"
+              data-testid="access-filter-since"
+            />
+          </label>
+          <label class="logs-field">
+            <span class="logs-field__label">结束时间</span>
+            <input
+              v-model="accessFilter.until"
+              type="datetime-local"
+              class="logs-input"
+              data-testid="access-filter-until"
+            />
+          </label>
+        </template>
+
         <label class="logs-field logs-field--narrow">
           <span class="logs-field__label">规则 ID</span>
           <input
@@ -83,7 +116,7 @@
             v-model.trim="accessFilter.q"
             type="search"
             class="logs-input"
-            placeholder="搜索域名、路径、客户端 IP、错误..."
+            placeholder="搜索域名、路径、上游、客户端 IP、错误..."
             data-testid="access-filter-q"
           />
         </label>
@@ -101,6 +134,9 @@
       <div v-else-if="accessError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-access-error">
         {{ accessError }}
       </div>
+      <div v-else-if="accessLogEnabled === false" class="logs-banner logs-banner--warn" role="status" data-testid="logs-access-disabled">
+        <strong>访问日志已关闭：</strong>该节点全局已禁用代理访问日志（NRE_ACCESS_LOG_ENABLED=false），仅显式开启访问日志的规则会记录条目。
+      </div>
 
       <div class="logs-table-wrap">
         <table class="logs-table" data-testid="access-logs-table">
@@ -111,6 +147,7 @@
               <th>规则</th>
               <th>客户端 IP</th>
               <th>请求 / 目标</th>
+              <th>上游</th>
               <th>状态 / 结果</th>
               <th>耗时</th>
               <th>流量</th>
@@ -118,7 +155,7 @@
           </thead>
           <tbody>
             <tr v-if="!accessLoading && !accessEntries.length">
-              <td colspan="8" class="logs-empty">暂无匹配的代理访问日志</td>
+              <td colspan="9" class="logs-empty">暂无匹配的代理访问日志</td>
             </tr>
             <tr v-for="(entry, idx) in accessEntries" :key="`${entry.timestamp}-${idx}`">
               <td class="logs-mono logs-nowrap">{{ formatTime(entry.timestamp) }}</td>
@@ -132,6 +169,7 @@
                 </div>
                 <div v-if="entry.error" class="logs-target__err">{{ entry.error }}</div>
               </td>
+              <td class="logs-mono logs-upstream" :title="entry.upstream || ''">{{ entry.upstream || '—' }}</td>
               <td class="logs-nowrap">
                 <BaseBadge :tone="accessStatusTone(entry)" size="sm">
                   {{ entry.status ? `${entry.status}` : (entry.outcome || 'ok') }}
@@ -175,6 +213,39 @@
             <option value="denied">拒绝</option>
           </select>
         </label>
+
+        <label class="logs-field">
+          <span class="logs-field__label">时间范围</span>
+          <select v-model="auditFilter.timeRange" class="logs-input" data-testid="audit-filter-time-range" @change="loadAuditLogs(false)">
+            <option value="">全部时间</option>
+            <option value="15m">最近 15 分钟</option>
+            <option value="1h">最近 1 小时</option>
+            <option value="6h">最近 6 小时</option>
+            <option value="24h">最近 24 小时</option>
+            <option value="custom">自定义时间</option>
+          </select>
+        </label>
+
+        <template v-if="auditFilter.timeRange === 'custom'">
+          <label class="logs-field">
+            <span class="logs-field__label">开始时间</span>
+            <input
+              v-model="auditFilter.since"
+              type="datetime-local"
+              class="logs-input"
+              data-testid="audit-filter-since"
+            />
+          </label>
+          <label class="logs-field">
+            <span class="logs-field__label">结束时间</span>
+            <input
+              v-model="auditFilter.until"
+              type="datetime-local"
+              class="logs-input"
+              data-testid="audit-filter-until"
+            />
+          </label>
+        </template>
 
         <label class="logs-field logs-field--grow">
           <span class="logs-field__label">关键词 / 动作</span>
@@ -263,6 +334,39 @@ function normalizeTab(raw) {
   return VALID_TABS.has(val) ? val : 'access'
 }
 
+const PRESET_MS = {
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000
+}
+
+function toRFC3339(raw) {
+  const val = String(raw || '').trim()
+  if (!val) return ''
+  const parsed = new Date(val)
+  if (Number.isNaN(parsed.getTime())) return ''
+  return parsed.toISOString()
+}
+
+function resolveTimeWindow(filter) {
+  const preset = String(filter?.timeRange || '').trim()
+  if (!preset) return { since: '', until: '' }
+  if (preset === 'custom') {
+    return {
+      since: toRFC3339(filter.since),
+      until: toRFC3339(filter.until)
+    }
+  }
+  const offsetMs = PRESET_MS[preset]
+  if (!offsetMs) return { since: '', until: '' }
+  const now = new Date()
+  return {
+    since: new Date(now.getTime() - offsetMs).toISOString(),
+    until: now.toISOString()
+  }
+}
+
 const activeTab = ref(normalizeTab(route.query?.tab))
 const agents = ref([])
 
@@ -270,10 +374,14 @@ const accessFilter = reactive({
   agentId: '',
   protocol: '',
   statusClass: '',
+  timeRange: '',
+  since: '',
+  until: '',
   ruleId: '',
   q: ''
 })
 const accessEntries = ref([])
+const accessLogEnabled = ref(true)
 const accessLoading = ref(false)
 const accessError = ref('')
 const accessOfflineNotice = ref('')
@@ -281,6 +389,9 @@ const accessOfflineNotice = ref('')
 const auditFilter = reactive({
   targetKind: '',
   result: '',
+  timeRange: '',
+  since: '',
+  until: '',
   q: ''
 })
 const auditEvents = ref([])
@@ -339,6 +450,7 @@ async function loadAccessLogs() {
   accessLoading.value = true
   accessError.value = ''
   accessOfflineNotice.value = ''
+  accessLogEnabled.value = true
 
   const selected = agents.value.find((a) => a.id === accessFilter.agentId)
   if (selected && !selected.is_local && !isAgentOnline(selected)) {
@@ -349,14 +461,18 @@ async function loadAccessLogs() {
   }
 
   try {
+    const { since, until } = resolveTimeWindow(accessFilter)
     const res = await fetchAgentAccessLogs(accessFilter.agentId, {
       protocol: accessFilter.protocol,
       status_class: accessFilter.statusClass,
       rule_id: accessFilter.ruleId,
       q: accessFilter.q,
+      since,
+      until,
       limit: 200
     })
     accessEntries.value = res.entries || []
+    accessLogEnabled.value = res.enabled !== false
   } catch (err) {
     accessEntries.value = []
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
@@ -373,10 +489,13 @@ async function loadAuditLogs(append = false) {
   auditLoading.value = true
   auditError.value = ''
   try {
+    const { since, until } = resolveTimeWindow(auditFilter)
     const page = await fetchAuditEventsPage({
       target_kind: auditFilter.targetKind,
       result: auditFilter.result,
       q: auditFilter.q,
+      since,
+      until,
       limit: 50,
       cursor: append ? auditNextCursor.value : ''
     })
@@ -404,7 +523,6 @@ function formatTime(raw) {
 
 function formatAccessTarget(entry) {
   if (entry.host && entry.path) return `${entry.host}${entry.path}`
-  if (entry.host && entry.upstream) return `${entry.host} → ${entry.upstream}`
   return entry.host || entry.path || entry.upstream || '—'
 }
 
@@ -643,6 +761,14 @@ onMounted(async () => {
 
 .logs-nowrap {
   white-space: nowrap;
+}
+
+.logs-upstream {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
 }
 
 .logs-method {

@@ -319,6 +319,20 @@
 
       <!-- 启用：左侧文案，右侧开关，避免整行右侧空白 -->
       <div class="settings-card settings-card--compact settings-card--status">
+        <div class="form-group">
+          <label class="form-label">代理访问日志</label>
+          <div class="select-wrapper">
+            <BaseSelect
+              v-model="form.access_log_mode"
+              name="access-log-mode"
+              aria-label="代理访问日志"
+              class="rule-form__select"
+              :options="ACCESS_LOG_MODE_OPTIONS"
+            />
+          </div>
+          <p class="field-hint">默认继承节点全局访问日志设置，可按规则单独开启或关闭</p>
+        </div>
+
         <label class="toggle toggle--status" :class="{ 'toggle--active': form.enabled }">
           <input
             v-model="form.enabled"
@@ -1149,6 +1163,12 @@ const HTTP3_MODE_OPTIONS = [
   { value: 'disabled', label: '强制关闭' }
 ]
 
+const ACCESS_LOG_MODE_OPTIONS = [
+  { value: 'inherit', label: '跟随全局默认' },
+  { value: 'enabled', label: '开启' },
+  { value: 'disabled', label: '关闭' }
+]
+
 const X_FRAME_OPTIONS = [
   { value: '', label: '不设置' },
   { value: 'DENY', label: 'DENY' },
@@ -1373,6 +1393,7 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   redirect_http_to_https: form.value.redirect_http_to_https,
   redirect_http_status: form.value.redirect_http_status,
   http3_mode: form.value.http3_mode,
+  access_log_mode: form.value.access_log_mode,
   basic_auth: form.value.basic_auth,
   response_headers: form.value.response_headers,
   security_headers: form.value.security_headers,
@@ -1604,6 +1625,7 @@ function createDefaultForm() {
     redirect_http_to_https: false,
     redirect_http_status: '301',
     http3_mode: 'inherit',
+    access_log_mode: 'inherit',
     basic_auth: {
       enabled: false,
       realm: '',
@@ -1724,6 +1746,7 @@ function createFormState(initialData) {
     redirect_http_to_https: initialData.redirect_http_to_https === true,
     redirect_http_status: Number(initialData.redirect_http_status) === 308 ? '308' : '301',
     http3_mode: initialData.http3_enabled === true ? 'enabled' : (initialData.http3_enabled === false ? 'disabled' : 'inherit'),
+    access_log_mode: initialData.access_log_enabled === true ? 'enabled' : (initialData.access_log_enabled === false ? 'disabled' : 'inherit'),
     basic_auth: {
       enabled: initialData.basic_auth?.enabled === true,
       realm: String(initialData.basic_auth?.realm || ''),
@@ -2310,6 +2333,14 @@ async function handleSubmit() {
       }
     } else if (isEdit.value) {
       payload.http3_enabled = null
+    }
+
+    if (form.value.access_log_mode === 'enabled') {
+      payload.access_log_enabled = true
+    } else if (form.value.access_log_mode === 'disabled') {
+      payload.access_log_enabled = false
+    } else if (isEdit.value) {
+      payload.access_log_enabled = null
     }
 
     if (form.value.basic_auth.enabled) {

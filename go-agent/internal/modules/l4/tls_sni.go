@@ -436,12 +436,13 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	outcome := "ok"
 	upstreamAddr := ""
 	errMsg := ""
+	var bytesIn, bytesOut int64
 	defer func() {
 		host := sni
 		if host == "" {
 			host = l4ListenAddress(rule)
 		}
-		recordL4Access("tls_sni", rule.ID, client.RemoteAddr(), host, upstreamAddr, outcome, errMsg, time.Since(startedAt))
+		recordL4Access("tls_sni", rule.ID, rule.AccessLogEnabled, client.RemoteAddr(), host, upstreamAddr, outcome, errMsg, bytesIn, bytesOut, time.Since(startedAt))
 	}()
 
 	s.trackTCPConn(client, rule.ID)
@@ -480,5 +481,5 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 	}
 
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
-	outcome, upstreamAddr, errMsg = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
+	outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
 }

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
@@ -86,6 +87,17 @@ const (
 	metricsVaultSecretPurpose     = "metrics_scrape"
 )
 
+type cachedMetricsVaultToken struct {
+	secretID string
+	version  uint64
+	digest   [32]byte
+}
+
+var (
+	metricsVaultCacheMu sync.RWMutex
+	metricsVaultCache   = map[*secrets.Vault]cachedMetricsVaultToken{}
+)
+
 // requireMetricsOrPanelToken allows the dedicated read-only NRE_METRICS_TOKEN
 // (from environment or Secret Vault) ONLY on GET/HEAD /api/metrics and
 // /panel-api/metrics. All other methods or tokens fall through to
@@ -95,7 +107,7 @@ func (d Dependencies) requireMetricsOrPanelToken(next http.Handler) http.Handler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			if presented := presentedMetricsToken(r); presented != "" {
-				if expected := d.resolveMetricsToken(r.Context()); expected != "" && tokenMatches(expected, presented) {
+				if d.matchesMetricsToken(r.Context(), presented) {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -115,37 +127,77 @@ func presentedMetricsToken(r *http.Request) string {
 	return ""
 }
 
-func (d Dependencies) resolveMetricsToken(ctx context.Context) string {
-	if token := strings.TrimSpace(d.Config.MetricsToken); token != "" {
-		return token
+func (d Dependencies) matchesMetricsToken(ctx context.Context, presented string) bool {
+	if presented == "" {
+		return false
+	}
+	if envToken := strings.TrimSpace(d.Config.MetricsToken); envToken != "" {
+		return tokenMatches(envToken, presented)
 	}
 	if d.SecretVault == nil {
-		return ""
+		return false
 	}
+	expectedDigest, ok := d.cachedMetricsTokenDigest(ctx)
+	if !ok {
+		return false
+	}
+	presentedDigest := sha256.Sum256([]byte(presented))
+	return subtle.ConstantTimeCompare(expectedDigest[:], presentedDigest[:]) == 1
+}
+
+// cachedMetricsTokenDigest resolves the Vault-stored metrics token at most once
+// per (secret.ID, secret.ActiveVersion), avoiding per-request SQLite writes and
+// secret.use audit flooding on repeated or unauthenticated scrapes.
+func (d Dependencies) cachedMetricsTokenDigest(ctx context.Context) ([32]byte, bool) {
 	items, err := d.SecretVault.List(ctx, nil)
 	if err != nil {
-		return ""
+		return [32]byte{}, false
 	}
-	for _, item := range items {
+	var matched *secrets.Metadata
+	for i := range items {
+		item := items[i]
 		name := strings.ToLower(strings.TrimSpace(item.Name))
 		purpose := strings.ToLower(strings.TrimSpace(item.Purpose))
-		if name != metricsVaultSecretNamePrimary && name != metricsVaultSecretNameLegacy && purpose != metricsVaultSecretPurpose {
-			continue
-		}
-		raw, err := d.SecretVault.Resolve(ctx, secrets.OperationContext{
-			ActorID:         "system:metrics-scrape",
-			ResourceGroupID: item.ResourceGroupID,
-		}, item.ID)
-		if err != nil {
-			continue
-		}
-		token := strings.TrimSpace(string(raw))
-		clear(raw)
-		if token != "" {
-			return token
+		if name == metricsVaultSecretNamePrimary || name == metricsVaultSecretNameLegacy || purpose == metricsVaultSecretPurpose {
+			matched = &item
+			break
 		}
 	}
-	return ""
+	if matched == nil {
+		metricsVaultCacheMu.Lock()
+		delete(metricsVaultCache, d.SecretVault)
+		metricsVaultCacheMu.Unlock()
+		return [32]byte{}, false
+	}
+
+	metricsVaultCacheMu.RLock()
+	cached, exists := metricsVaultCache[d.SecretVault]
+	metricsVaultCacheMu.RUnlock()
+	if exists && cached.secretID == matched.ID && cached.version == matched.ActiveVersion {
+		return cached.digest, true
+	}
+
+	raw, err := d.SecretVault.Resolve(ctx, secrets.OperationContext{
+		ActorID:         "system:metrics-scrape",
+		ResourceGroupID: matched.ResourceGroupID,
+	}, matched.ID)
+	if err != nil {
+		return [32]byte{}, false
+	}
+	token := strings.TrimSpace(string(raw))
+	clear(raw)
+	if token == "" {
+		return [32]byte{}, false
+	}
+	digest := sha256.Sum256([]byte(token))
+	metricsVaultCacheMu.Lock()
+	metricsVaultCache[d.SecretVault] = cachedMetricsVaultToken{
+		secretID: matched.ID,
+		version:  matched.ActiveVersion,
+		digest:   digest,
+	}
+	metricsVaultCacheMu.Unlock()
+	return digest, true
 }
 
 func panelIdentityIdempotencyScope(r *http.Request, actor authz.Actor) string {

@@ -98,6 +98,7 @@ type BackupHTTPRule struct {
 	CORS                 *HTTPCORSConfig        `json:"cors,omitempty"`
 	UpstreamTLS          *HTTPUpstreamTLS       `json:"upstream_tls,omitempty"`
 	Timeouts             *HTTPTimeouts          `json:"timeouts,omitempty"`
+	AccessLogEnabled     *bool                  `json:"access_log_enabled,omitempty"`
 	Revision             int                    `json:"revision,omitempty"`
 }
 
@@ -124,9 +125,10 @@ type BackupL4Rule struct {
 	EgressProfileID *int               `json:"egress_profile_id,omitempty"`
 	ProxyEgressMode string             `json:"proxy_egress_mode,omitempty"`
 	ProxyEgressURL  string             `json:"proxy_egress_url,omitempty"`
-	ProxyEntryAuth  L4ProxyEntryAuth   `json:"proxy_entry_auth,omitempty"`
-	PolicyRef       *storage.PolicyRef `json:"policy_ref,omitempty"`
-	Enabled         bool               `json:"enabled"`
+	ProxyEntryAuth   L4ProxyEntryAuth   `json:"proxy_entry_auth,omitempty"`
+	PolicyRef        *storage.PolicyRef `json:"policy_ref,omitempty"`
+	AccessLogEnabled *bool              `json:"access_log_enabled,omitempty"`
+	Enabled          bool               `json:"enabled"`
 	Tags            []string           `json:"tags,omitempty"`
 	Revision        int                `json:"revision,omitempty"`
 }

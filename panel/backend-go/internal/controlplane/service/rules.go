@@ -282,6 +282,7 @@ type HTTPRuleInput struct {
 	CORS                 *HTTPCORSConfig       `json:"cors,omitempty"`
 	UpstreamTLS          *HTTPUpstreamTLS      `json:"upstream_tls,omitempty"`
 	Timeouts             *HTTPTimeouts         `json:"timeouts,omitempty"`
+	AccessLogEnabled     OptionalBool          `json:"access_log_enabled,omitempty"`
 }
 
 type ruleStore interface {
@@ -2063,6 +2064,11 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 		}
 	}
 
+	accessLogEnabled := copyOptionalBoolValue(fallback.AccessLogEnabled)
+	if input.AccessLogEnabled.Set || input.AccessLogEnabled.Value != nil {
+		accessLogEnabled = copyOptionalBoolValue(input.AccessLogEnabled.Value)
+	}
+
 	egressProfileID, err := normalizeEgressProfileIDInput(input.EgressProfileID, fallback.EgressProfileID)
 	if err != nil {
 		return HTTPRule{}, err
@@ -2112,6 +2118,7 @@ func (s *ruleService) normalizeHTTPRuleInput(ctx context.Context, input HTTPRule
 		CORS:                 corsConfig,
 		UpstreamTLS:          upstreamTLS,
 		Timeouts:             timeouts,
+		AccessLogEnabled:     accessLogEnabled,
 		Revision:             fallback.Revision,
 	}, nil
 }
@@ -2615,6 +2622,7 @@ func httpRuleFromRow(row storage.HTTPRuleRow) HTTPRule {
 		CORS:                 parseRuleCORSConfig(row.CORSJSON),
 		UpstreamTLS:          parseRuleUpstreamTLS(row.UpstreamTLSJSON),
 		Timeouts:             parseRuleTimeouts(row.TimeoutsJSON),
+		AccessLogEnabled:     copyOptionalBoolValue(row.AccessLogEnabled),
 		Revision:             row.Revision,
 	}
 }
@@ -2649,6 +2657,7 @@ func httpRuleToRow(rule HTTPRule) storage.HTTPRuleRow {
 		CORSJSON:               marshalJSON(rule.CORS, ""),
 		UpstreamTLSJSON:        marshalJSON(rule.UpstreamTLS, ""),
 		TimeoutsJSON:           marshalJSON(rule.Timeouts, ""),
+		AccessLogEnabled:       copyOptionalBoolValue(rule.AccessLogEnabled),
 		Revision:               rule.Revision,
 	}
 }

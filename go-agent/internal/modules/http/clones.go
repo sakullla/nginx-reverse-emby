@@ -15,6 +15,10 @@ func cloneHTTPRules(rules []model.HTTPRule) []model.HTTPRule {
 			v := *rules[i].HTTP3Enabled
 			cloned[i].HTTP3Enabled = &v
 		}
+		if rules[i].AccessLogEnabled != nil {
+			v := *rules[i].AccessLogEnabled
+			cloned[i].AccessLogEnabled = &v
+		}
 		if rules[i].BasicAuth != nil {
 			authCopy := *rules[i].BasicAuth
 			authCopy.Users = append([]model.HTTPBasicAuthUser(nil), rules[i].BasicAuth.Users...)

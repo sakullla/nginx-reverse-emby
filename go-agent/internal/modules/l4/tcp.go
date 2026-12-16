@@ -101,8 +101,9 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 	outcome := "ok"
 	upstreamAddr := ""
 	errMsg := ""
+	var bytesIn, bytesOut int64
 	defer func() {
-		recordL4Access(protocol, rule.ID, client.RemoteAddr(), l4ListenAddress(rule), upstreamAddr, outcome, errMsg, time.Since(startedAt))
+		recordL4Access(protocol, rule.ID, rule.AccessLogEnabled, client.RemoteAddr(), l4ListenAddress(rule), upstreamAddr, outcome, errMsg, bytesIn, bytesOut, time.Since(startedAt))
 	}()
 
 	defer s.untrackTCPConn(client)
@@ -125,7 +126,7 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
 	if isProxyEntryRule(rule) {
-		s.handleProxyEntryConnection(client, rule, recorder)
+		outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.handleProxyEntryConnection(client, rule, recorder)
 		return
 	}
 
@@ -135,12 +136,12 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 		errMsg = err.Error()
 		return
 	}
-	outcome, upstreamAddr, errMsg = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
+	outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.forwardTCPConnection(client, downstreamSource, downstreamProxyInfo, rule, recorder)
 }
 
-func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string) {
+func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string, int64, int64) {
 	if !s.allowTCPPolicy(rule, client, downstreamSource, downstreamProxyInfo) {
-		return "denied", "", "policy denied"
+		return "denied", "", "policy denied", 0, 0
 	}
 
 	var initialPayload []byte
@@ -148,7 +149,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 	if s.canPrefetchRelayPayload(rule) {
 		initialPayload, downstreamSource, err = s.prefetchRelayInitialPayload(client, downstreamSource)
 		if err != nil {
-			return "error", "", err.Error()
+			return "error", "", err.Error(), 0, 0
 		}
 	}
 
@@ -157,7 +158,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		TrafficClass:   relayTCPDialTrafficClass(initialPayload),
 	})
 	if err != nil {
-		return "error", candidate.address, err.Error()
+		return "error", candidate.address, err.Error(), 0, 0
 	}
 	s.trackTCPConn(upstream, rule.ID)
 	defer s.untrackTCPConn(upstream)
@@ -165,7 +166,7 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 
 	if err := s.writeTCPProxyHeader(upstream, client, downstreamProxyInfo, rule); err != nil {
 		s.observeCandidateFailure(candidate)
-		return "error", candidate.address, err.Error()
+		return "error", candidate.address, err.Error(), 0, 0
 	}
 	s.observeCandidateSuccess(candidate, connectDuration)
 
@@ -173,11 +174,11 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		recorder.Add(int64(len(initialPayload)), 0)
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
-	copyBidirectionalTCPFrom(client, downstreamSource, upstream, recorder)
-	return "ok", candidate.address, ""
+	inBytes, outBytes := copyBidirectionalTCPFrom(client, downstreamSource, upstream, recorder)
+	return "ok", candidate.address, "", int64(len(initialPayload)) + inBytes, outBytes
 }
 
-func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, recorder *traffic.Recorder) {
+func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string, int64, int64) {
 	auth := model.EntryAuth{
 		Enabled:  rule.ProxyEntryAuth.Enabled,
 		Username: rule.ProxyEntryAuth.Username,
@@ -185,11 +186,11 @@ func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, 
 	}
 	req, err := model.ReadClientRequest(s.ctx, client, auth)
 	if err != nil {
-		return
+		return "error", "", err.Error(), 0, 0
 	}
 	if !s.allowProxyEntryTCPPolicy(rule, client, req.Target, req.InitialPayload) {
 		_ = model.WriteClientRequestFailure(client, req, http.StatusForbidden)
-		return
+		return "denied", req.Target, "policy denied", 0, 0
 	}
 	if req.Protocol == "socks5-udp" {
 		bindAddr := s.proxyUDPBindAddr(client, rule)
@@ -197,11 +198,11 @@ func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, 
 		unregister, err := s.registerProxyUDPAssociation(client, rule, req, associationAddr)
 		if err != nil {
 			_ = model.WriteClientRequestFailure(client, req, 0)
-			return
+			return "error", req.Target, err.Error(), 0, 0
 		}
 		defer unregister()
 		if err := model.WriteClientRequestSuccessWithBind(client, req, bindAddr); err != nil {
-			return
+			return "error", req.Target, err.Error(), 0, 0
 		}
 		done := make(chan struct{}, 1)
 		go func() {
@@ -223,29 +224,30 @@ func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, 
 			}
 		}()
 		<-done
-		return
+		return "ok", req.Target, "", 0, 0
 	}
 	upstream, err := s.dialProxyEntryUpstream(rule, req.Target)
 	if err != nil {
 		_ = model.WriteClientRequestFailure(client, req, http.StatusBadGateway)
-		return
+		return "error", req.Target, err.Error(), 0, 0
 	}
 	s.trackTCPConn(upstream, rule.ID)
 	defer s.untrackTCPConn(upstream)
 	defer upstream.Close()
 	if err := model.WriteClientRequestSuccess(client, req); err != nil {
-		return
+		return "error", req.Target, err.Error(), 0, 0
 	}
 	if len(req.InitialPayload) > 0 {
 		if _, err := upstream.Write(req.InitialPayload); err != nil {
-			return
+			return "error", req.Target, err.Error(), 0, 0
 		}
 		recorder = l4RecorderOrAggregate(recorder)
 		recorder.Add(int64(len(req.InitialPayload)), 0)
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
 
-	copyBidirectionalTCP(client, upstream, recorder)
+	inBytes, outBytes := copyBidirectionalTCP(client, upstream, recorder)
+	return "ok", req.Target, "", int64(len(req.InitialPayload)) + inBytes, outBytes
 }
 
 func (s *Server) dialProxyEntryUpstream(rule model.L4Rule, target string) (net.Conn, error) {
@@ -255,29 +257,35 @@ func (s *Server) dialProxyEntryUpstream(rule model.L4Rule, target string) (net.C
 	return s.dialTCPLocalEgress(rule, target)
 }
 
-func copyBidirectionalTCP(a net.Conn, b net.Conn, recorder *traffic.Recorder) {
-	copyBidirectionalTCPFrom(a, a, b, recorder)
+func copyBidirectionalTCP(a net.Conn, b net.Conn, recorder *traffic.Recorder) (int64, int64) {
+	return copyBidirectionalTCPFrom(a, a, b, recorder)
 }
 
-func copyBidirectionalTCPFrom(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder) {
+func copyBidirectionalTCPFrom(client net.Conn, clientSource io.Reader, upstream net.Conn, recorder *traffic.Recorder) (int64, int64) {
 	recorder = l4RecorderOrAggregate(recorder)
 	done := make(chan struct{})
-	copySide := func(dst, src net.Conn, reader io.Reader, inbound bool) {
-		_, err := copyL4TCP(dst, reader, inbound, recorder)
+	var bytesIn, bytesOut int64
+	copySide := func(dst, src net.Conn, reader io.Reader, inbound bool) int64 {
+		n, err := copyL4TCP(dst, reader, inbound, recorder)
 		if err == nil {
 			err = closeTCPWrite(dst)
 		}
 		if err != nil {
 			relay.AbortTCP(client)
 			relay.AbortTCP(upstream)
-			return
+			return n
 		}
 		closeTCPRead(src)
+		return n
 	}
-	go func() { copySide(upstream, client, clientSource, true); close(done) }()
-	copySide(client, upstream, upstream, false)
+	go func() {
+		bytesIn = copySide(upstream, client, clientSource, true)
+		close(done)
+	}()
+	bytesOut = copySide(client, upstream, upstream, false)
 	<-done
 	recorder.Flush()
+	return bytesIn, bytesOut
 }
 
 func l4RecorderOrAggregate(recorder *traffic.Recorder) *traffic.Recorder {

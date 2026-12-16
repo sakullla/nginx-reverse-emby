@@ -37,6 +37,7 @@ describe('LogsPage', () => {
     ])
     fetchAgentAccessLogsMock.mockResolvedValue({
       agent_id: 'local',
+      enabled: true,
       entries: [
         {
           timestamp: '2026-12-15T12:00:00Z',
@@ -46,6 +47,7 @@ describe('LogsPage', () => {
           method: 'GET',
           host: 'media.example.com',
           path: '/play?token=[REDACTED]',
+          upstream: 'http://127.0.0.1:8096',
           status: 200,
           outcome: 'ok',
           duration_ms: 14,
@@ -75,13 +77,31 @@ describe('LogsPage', () => {
     })
   })
 
-  it('loads and renders redacted access logs for the selected node', async () => {
+  it('loads and renders redacted access logs including upstream for the selected node', async () => {
     const wrapper = mount(LogsPage)
     await flushPromises()
 
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200 }))
-    expect(wrapper.find('[data-testid="access-logs-table"]').text()).toContain('media.example.com/play?token=[REDACTED]')
-    expect(wrapper.find('[data-testid="access-logs-table"]').text()).toContain('200')
+    const tableText = wrapper.find('[data-testid="access-logs-table"]').text()
+    expect(tableText).toContain('media.example.com/play?token=[REDACTED]')
+    expect(tableText).toContain('http://127.0.0.1:8096')
+    expect(tableText).toContain('200')
+    wrapper.unmount()
+  })
+
+  it('renders disabled banner when agent reports access logging disabled', async () => {
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: false,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    const wrapper = mount(LogsPage)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="logs-access-disabled"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="logs-access-disabled"]').text()).toContain('访问日志已关闭')
     wrapper.unmount()
   })
 
@@ -97,7 +117,30 @@ describe('LogsPage', () => {
     wrapper.unmount()
   })
 
-  it('switches to global audit log tab, filters, and paginates with cursor', async () => {
+  it('passes RFC3339 since/until from time-range preset and custom inputs on access logs', async () => {
+    const wrapper = mount(LogsPage)
+    await flushPromises()
+
+    await wrapper.find('[data-testid="access-filter-time-range"]').setValue('1h')
+    await flushPromises()
+    const presetCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
+    expect(presetCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
+    expect(presetCall.until).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
+
+    await wrapper.find('[data-testid="access-filter-time-range"]').setValue('custom')
+    await flushPromises()
+    await wrapper.find('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
+    await wrapper.find('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    const customCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
+    expect(customCall.since).toBe(new Date('2026-12-15T10:00').toISOString())
+    expect(customCall.until).toBe(new Date('2026-12-15T12:00').toISOString())
+    wrapper.unmount()
+  })
+
+  it('switches to global audit log tab, filters by time range, and paginates with cursor', async () => {
     const wrapper = mount(LogsPage)
     await flushPromises()
 
@@ -107,6 +150,12 @@ describe('LogsPage', () => {
     expect(fetchAuditEventsPageMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, cursor: '' }))
     expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('http_rule.create')
     expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('[REDACTED]')
+
+    await wrapper.find('[data-testid="audit-filter-time-range"]').setValue('24h')
+    await flushPromises()
+    const auditTimeCall = fetchAuditEventsPageMock.mock.calls.at(-1)[0]
+    expect(auditTimeCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
+    expect(auditTimeCall.until).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
 
     fetchAuditEventsPageMock.mockResolvedValueOnce({
       audit_events: [

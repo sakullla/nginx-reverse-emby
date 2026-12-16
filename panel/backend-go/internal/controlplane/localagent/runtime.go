@@ -434,6 +434,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			CORS:                toEmbeddedHTTPCORSConfig(rule.CORS),
 			UpstreamTLS:         toEmbeddedHTTPUpstreamTLS(rule.UpstreamTLS),
 			Timeouts:            toEmbeddedHTTPTimeouts(rule.Timeouts),
+			AccessLogEnabled:    copyOptionalBool(rule.AccessLogEnabled),
 			RelayLayers:         cloneRelayLayers(rule.RelayLayers),
 			Revision:            rule.Revision,
 		})
@@ -469,8 +470,9 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 				Username: rule.ProxyEntryAuth.Username,
 				Password: rule.ProxyEntryAuth.Password,
 			},
-			PolicyRef: toEmbeddedPolicyRef(rule.PolicyRef),
-			Revision:  rule.Revision,
+			PolicyRef:        toEmbeddedPolicyRef(rule.PolicyRef),
+			AccessLogEnabled: copyOptionalBool(rule.AccessLogEnabled),
+			Revision:         rule.Revision,
 		})
 	}
 	embedded.RelayListeners = make([]goagentembedded.RelayListener, 0, len(snapshot.RelayListeners))

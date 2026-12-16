@@ -667,4 +667,35 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     expect(payload.tuning).not.toHaveProperty('upstream')
     expect(payload.tuning).not.toHaveProperty('limit_conn')
   })
+
+  it('supports tri-state per-rule access_log_enabled on L4 rules', async () => {
+    const createWrapper = mountForm()
+    await listenPortInput(createWrapper).setValue('15000')
+    await createWrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.9:15001')
+    await switchTab(createWrapper, '转发设置')
+    await selectOption(createWrapper, '[data-name="l4-access-log-mode"]', 'disabled')
+    await createWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].access_log_enabled).toBe(false)
+
+    const editWrapper = mountEditForm({
+      id: 77,
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 15000,
+      backends: [{ host: '10.0.0.9', port: 15001 }],
+      access_log_enabled: false,
+      enabled: true,
+    })
+    await flushPromises()
+    await switchTab(editWrapper, '转发设置')
+    await selectOption(editWrapper, '[data-name="l4-access-log-mode"]', 'inherit')
+    await editWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0].access_log_enabled).toBeNull()
+  })
 })

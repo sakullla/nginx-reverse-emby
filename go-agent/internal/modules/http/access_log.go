@@ -6,20 +6,88 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
 )
 
 type accessLogResponseWriter struct {
-	w          http.ResponseWriter
-	status     int
-	bytesOut   int64
-	wroteHead  bool
+	w         http.ResponseWriter
+	status    int
+	bytesOut  int64
+	wroteHead bool
+	mu        sync.Mutex
+	upstream  string
 }
 
 func newAccessLogResponseWriter(w http.ResponseWriter) *accessLogResponseWriter {
 	return &accessLogResponseWriter{w: w, status: http.StatusOK}
+}
+
+func (rw *accessLogResponseWriter) SetUpstream(upstream string) {
+	if rw == nil {
+		return
+	}
+	rw.mu.Lock()
+	rw.upstream = strings.TrimSpace(upstream)
+	rw.mu.Unlock()
+}
+
+func (rw *accessLogResponseWriter) Upstream() string {
+	if rw == nil {
+		return ""
+	}
+	rw.mu.Lock()
+	defer rw.mu.Unlock()
+	return rw.upstream
+}
+
+func setResponseUpstream(w http.ResponseWriter, upstream string) {
+	upstream = strings.TrimSpace(upstream)
+	if w == nil || upstream == "" {
+		return
+	}
+	for current := w; current != nil; {
+		if setter, ok := current.(interface{ SetUpstream(string) }); ok {
+			setter.SetUpstream(upstream)
+			return
+		}
+		unwrapper, ok := current.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		current = unwrapper.Unwrap()
+	}
+}
+
+func formatCandidateUpstream(candidate httpCandidate, rule model.HTTPRule) string {
+	base := ""
+	if candidate.provider != nil {
+		if key := strings.TrimSpace(candidate.providerKey); key != "" {
+			base = "plugin:" + key
+		} else {
+			base = "plugin:" + candidate.provider.InstanceID() + "/" + candidate.provider.ProviderID()
+		}
+	} else if candidate.target != nil {
+		u := *candidate.target
+		u.User = nil
+		u.RawQuery = ""
+		u.Fragment = ""
+		if u.Scheme != "" && u.Host != "" {
+			base = u.Scheme + "://" + u.Host
+		} else {
+			base = u.String()
+		}
+	}
+	if base == "" {
+		return ""
+	}
+	if ruleUsesRelay(rule) {
+		return "relay->" + base
+	}
+	return base
 }
 
 func (rw *accessLogResponseWriter) Header() http.Header {
@@ -101,12 +169,12 @@ func httpOutcomeForStatus(status int) string {
 	}
 }
 
-func recordHTTPAccess(req *http.Request, ruleID int, host string, status int, bytesOut int64, duration time.Duration, outcome, errMsg string) {
+func recordHTTPAccess(req *http.Request, rule model.HTTPRule, host string, status int, bytesOut int64, duration time.Duration, upstream, outcome, errMsg string) {
 	if req == nil {
 		return
 	}
-	if ruleID > 0 {
-		observability.DefaultBusinessMetrics().ObserveHTTPEnd(ruleID, status, duration)
+	if rule.ID > 0 {
+		observability.DefaultBusinessMetrics().ObserveHTTPEnd(rule.ID, status, duration)
 	}
 	if outcome == "" {
 		outcome = httpOutcomeForStatus(status)
@@ -119,10 +187,10 @@ func recordHTTPAccess(req *http.Request, ruleID int, host string, status int, by
 	if req.ContentLength > 0 {
 		bytesIn = req.ContentLength
 	}
-	observability.RecordAccessLog(observability.AccessLogEntry{
+	observability.RecordAccessLogForRule(rule.AccessLogEnabled, observability.AccessLogEntry{
 		Timestamp:  time.Now().UTC(),
 		Protocol:   httpProtocolForRequest(req),
-		RuleID:     ruleID,
+		RuleID:     rule.ID,
 		ClientIP:   clientIPFromRequest(req),
 		Method:     req.Method,
 		Host:       host,
@@ -132,6 +200,7 @@ func recordHTTPAccess(req *http.Request, ruleID int, host string, status int, by
 		DurationMs: duration.Milliseconds(),
 		BytesIn:    bytesIn,
 		BytesOut:   bytesOut,
+		Upstream:   upstream,
 		UserAgent:  req.UserAgent(),
 		Error:      errMsg,
 	})

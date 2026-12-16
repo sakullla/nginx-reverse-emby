@@ -174,9 +174,7 @@ func (c *SyncClient) Sync(ctx context.Context, request SyncRequest) (Snapshot, e
 		}
 		if reporter != nil {
 			snapshot := reporter.Snapshot(c.cfg.AgentID)
-			if len(snapshot.HTTP) > 0 || len(snapshot.L4) > 0 {
-				request.BusinessMetrics = &snapshot
-			}
+			request.BusinessMetrics = &snapshot
 		}
 	}
 	snapshot, err := c.syncHeartbeat(ctx, request)

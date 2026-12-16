@@ -2641,6 +2641,7 @@ func backupHTTPRuleFromRule(rule HTTPRule) BackupHTTPRule {
 		CORS:                 cloneHTTPCORSConfig(rule.CORS),
 		UpstreamTLS:          cloneHTTPUpstreamTLS(rule.UpstreamTLS),
 		Timeouts:             cloneHTTPTimeouts(rule.Timeouts),
+		AccessLogEnabled:     copyOptionalBoolValue(rule.AccessLogEnabled),
 		Revision:             rule.Revision,
 	}
 }
@@ -2671,9 +2672,10 @@ func backupL4RuleFromRule(rule L4Rule) BackupL4Rule {
 		SNIHosts:        append([]string(nil), rule.SNIHosts...),
 		SNIDefault:      rule.SNIDefault,
 		EgressProfileID: copyOptionalInt(rule.EgressProfileID),
-		ProxyEntryAuth:  rule.ProxyEntryAuth,
-		PolicyRef:       cloneRulePolicyRef(rule.PolicyRef),
-		Enabled:         rule.Enabled,
+		ProxyEntryAuth:   rule.ProxyEntryAuth,
+		PolicyRef:        cloneRulePolicyRef(rule.PolicyRef),
+		AccessLogEnabled: copyOptionalBoolValue(rule.AccessLogEnabled),
+		Enabled:          rule.Enabled,
 		Tags:            append([]string(nil), rule.Tags...),
 		Revision:        rule.Revision,
 	}
@@ -2823,6 +2825,7 @@ func httpRuleInputFromBackup(rule BackupHTTPRule, listenerIDMap map[int]int, egr
 		CORS:                 cloneHTTPCORSConfig(rule.CORS),
 		UpstreamTLS:          cloneHTTPUpstreamTLS(rule.UpstreamTLS),
 		Timeouts:             cloneHTTPTimeouts(rule.Timeouts),
+		AccessLogEnabled:     OptionalBool{Set: true, Value: copyOptionalBoolValue(rule.AccessLogEnabled)},
 	}
 }
 
@@ -2855,8 +2858,9 @@ func l4RuleInputFromBackup(rule BackupL4Rule, listenerIDMap map[int]int, egressP
 			Username: rule.ProxyEntryAuth.Username,
 			Password: rule.ProxyEntryAuth.Password,
 		},
-		PolicyRef: cloneRulePolicyRef(rule.PolicyRef),
-		Enabled:   backupBoolPtr(rule.Enabled),
+		PolicyRef:        cloneRulePolicyRef(rule.PolicyRef),
+		AccessLogEnabled: OptionalBool{Set: true, Value: copyOptionalBoolValue(rule.AccessLogEnabled)},
+		Enabled:          backupBoolPtr(rule.Enabled),
 		Tags:      &rule.Tags,
 	}
 }

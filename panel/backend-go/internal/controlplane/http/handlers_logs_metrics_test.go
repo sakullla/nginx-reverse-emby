@@ -228,16 +228,21 @@ func TestMetricsTokenScopeAndBusinessMetricsExport(t *testing.T) {
 
 func TestVaultBackedMetricsTokenWorksOnlyOnMetrics(t *testing.T) {
 	vaultToken := "vault-stored-metrics-token-456"
-	handler, _, _ := newT7TestRouter(t, "", func(vault *secrets.Vault) {
-		_, err := vault.Create(context.Background(), secrets.OperationContext{
+	var createdVault *secrets.Vault
+	var createdSecretID string
+	handler, store, _ := newT7TestRouter(t, "", func(vault *secrets.Vault) {
+		createdVault = vault
+		meta, err := vault.Create(context.Background(), secrets.OperationContext{
 			ActorID:         "bootstrap",
 			ResourceGroupID: authz.DefaultResourceGroup,
 		}, "system.metrics_token", "metrics_scrape", vaultToken)
 		if err != nil {
 			t.Fatalf("vault.Create: %v", err)
 		}
+		createdSecretID = meta.ID
 	})
 
+	// First valid scrape populates the in-memory digest cache (at most 1 secret.use audit row).
 	reqOK := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
 	reqOK.Header.Set("X-Metrics-Token", vaultToken)
 	recOK := httptest.NewRecorder()
@@ -246,8 +251,68 @@ func TestVaultBackedMetricsTokenWorksOnlyOnMetrics(t *testing.T) {
 		t.Fatalf("expected 200 with Vault metrics token, got %d: %s", recOK.Code, recOK.Body.String())
 	}
 
+	pageBefore, err := store.QueryAuditEvents(context.Background(), storage.AuditEventFilter{Action: "secret.use", Limit: 500})
+	if err != nil {
+		t.Fatalf("QueryAuditEvents before: %v", err)
+	}
+	if pageBefore.Total > 1 {
+		t.Fatalf("expected at most 1 secret.use audit row after initial resolve, got %d", pageBefore.Total)
+	}
+
+	// Repeated valid AND bogus unauthenticated scrapes MUST NOT write additional secret.use audit rows.
+	for i := 0; i < 10; i++ {
+		reqValid := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
+		reqValid.Header.Set("X-Metrics-Token", vaultToken)
+		recValid := httptest.NewRecorder()
+		handler.ServeHTTP(recValid, reqValid)
+		if recValid.Code != http.StatusOK {
+			t.Fatalf("cached scrape %d failed: %d", i, recValid.Code)
+		}
+
+		reqBogus := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
+		reqBogus.Header.Set("X-Metrics-Token", "bogus-unauthenticated-probe")
+		recBogus := httptest.NewRecorder()
+		handler.ServeHTTP(recBogus, reqBogus)
+		if recBogus.Code != http.StatusUnauthorized {
+			t.Fatalf("bogus scrape %d expected 401, got %d", i, recBogus.Code)
+		}
+	}
+
+	pageAfter, err := store.QueryAuditEvents(context.Background(), storage.AuditEventFilter{Action: "secret.use", Limit: 500})
+	if err != nil {
+		t.Fatalf("QueryAuditEvents after: %v", err)
+	}
+	if pageAfter.Total != pageBefore.Total {
+		t.Fatalf("SECURITY/PERF REGRESSION: repeated/bogus /api/metrics scrapes created %d extra secret.use audit rows", pageAfter.Total-pageBefore.Total)
+	}
+
+	// Rotating the Vault secret refreshes the cached digest automatically.
+	rotatedToken := "vault-rotated-metrics-token-789"
+	if _, err := createdVault.Rotate(context.Background(), secrets.OperationContext{
+		ActorID:         "bootstrap",
+		ResourceGroupID: authz.DefaultResourceGroup,
+	}, createdSecretID, rotatedToken); err != nil {
+		t.Fatalf("vault.Rotate: %v", err)
+	}
+
+	reqOld := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
+	reqOld.Header.Set("X-Metrics-Token", vaultToken)
+	recOld := httptest.NewRecorder()
+	handler.ServeHTTP(recOld, reqOld)
+	if recOld.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old rotated metrics token rejected with 401, got %d", recOld.Code)
+	}
+
+	reqNew := httptest.NewRequest(http.MethodGet, "/api/metrics", nil)
+	reqNew.Header.Set("X-Metrics-Token", rotatedToken)
+	recNew := httptest.NewRecorder()
+	handler.ServeHTTP(recNew, reqNew)
+	if recNew.Code != http.StatusOK {
+		t.Fatalf("expected rotated metrics token accepted with 200, got %d", recNew.Code)
+	}
+
 	reqDenied := httptest.NewRequest(http.MethodGet, "/api/agents", nil)
-	reqDenied.Header.Set("Authorization", "Bearer "+vaultToken)
+	reqDenied.Header.Set("Authorization", "Bearer "+rotatedToken)
 	recDenied := httptest.NewRecorder()
 	handler.ServeHTTP(recDenied, reqDenied)
 	if recDenied.Code != http.StatusUnauthorized && recDenied.Code != http.StatusForbidden {
@@ -382,3 +447,96 @@ func TestCRUDMutationAuditMiddlewareRedactsSecretsAndFilters(t *testing.T) {
 		t.Fatalf("expected redacted http_rule.create audit event, got: %s", auditBody)
 	}
 }
+
+func TestPerRuleAccessLogEnabledAndDisabledQueryFlag(t *testing.T) {
+	handler, store, taskSvc := newT7TestRouter(t, "", nil)
+
+	// 1. Create HTTP rule with access_log_enabled=false.
+	httpBody := `{"frontend_url":"https://quiet-http.example.com","backends":[{"url":"http://127.0.0.1:8096"}],"access_log_enabled":false}`
+	reqHTTP := httptest.NewRequest(http.MethodPost, "/api/agents/local/rules", strings.NewReader(httpBody))
+	reqHTTP.Header.Set("Content-Type", "application/json")
+	reqHTTP.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
+	recHTTP := httptest.NewRecorder()
+	handler.ServeHTTP(recHTTP, reqHTTP)
+	if recHTTP.Code != http.StatusCreated && recHTTP.Code != http.StatusAccepted && recHTTP.Code != http.StatusOK {
+		t.Fatalf("create http rule failed: %d %s", recHTTP.Code, recHTTP.Body.String())
+	}
+	if !strings.Contains(recHTTP.Body.String(), `"access_log_enabled":false`) {
+		t.Fatalf("expected access_log_enabled:false in HTTP rule response: %s", recHTTP.Body.String())
+	}
+
+	// 2. Create L4 rule with access_log_enabled=false.
+	l4Body := `{"protocol":"tcp","listen_host":"0.0.0.0","listen_port":19001,"backends":[{"host":"127.0.0.1","port":19002}],"access_log_enabled":false}`
+	reqL4 := httptest.NewRequest(http.MethodPost, "/api/agents/local/l4-rules", strings.NewReader(l4Body))
+	reqL4.Header.Set("Content-Type", "application/json")
+	reqL4.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
+	recL4 := httptest.NewRecorder()
+	handler.ServeHTTP(recL4, reqL4)
+	if recL4.Code != http.StatusCreated && recL4.Code != http.StatusAccepted && recL4.Code != http.StatusOK {
+		t.Fatalf("create l4 rule failed: %d %s", recL4.Code, recL4.Body.String())
+	}
+	if !strings.Contains(recL4.Body.String(), `"access_log_enabled":false`) {
+		t.Fatalf("expected access_log_enabled:false in L4 rule response: %s", recL4.Body.String())
+	}
+
+	// Verify snapshot propagation carries access_log_enabled=false for both HTTP and L4 rules.
+	snap, err := store.LoadLocalSnapshot(context.Background(), "local")
+	if err != nil {
+		t.Fatalf("LoadLocalSnapshot: %v", err)
+	}
+	if len(snap.Rules) == 0 || snap.Rules[0].AccessLogEnabled == nil || *snap.Rules[0].AccessLogEnabled {
+		t.Fatalf("expected HTTP rule snapshot access_log_enabled=false, got %+v", snap.Rules)
+	}
+	if len(snap.L4Rules) == 0 || snap.L4Rules[0].AccessLogEnabled == nil || *snap.L4Rules[0].AccessLogEnabled {
+		t.Fatalf("expected L4 rule snapshot access_log_enabled=false, got %+v", snap.L4Rules)
+	}
+
+	// 3. Verify enabled=false from task stream is forwarded in /api/agents/{id}/access-logs.
+	if err := store.SaveAgent(context.Background(), storage.AgentRow{ID: "edge-disabled", Name: "Quiet Edge", AgentToken: "tok-q"}); err != nil {
+		t.Fatalf("SaveAgent: %v", err)
+	}
+	if err := taskSvc.RegisterSession(service.TaskSessionRegistration{
+		AgentID: "edge-disabled", SessionID: "sess-disabled",
+		Session: &stubDisabledAccessLogSession{tasks: taskSvc, agentID: "edge-disabled"},
+	}); err != nil {
+		t.Fatalf("RegisterSession: %v", err)
+	}
+	reqLogs := httptest.NewRequest(http.MethodGet, "/api/agents/edge-disabled/access-logs", nil)
+	reqLogs.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
+	recLogs := httptest.NewRecorder()
+	handler.ServeHTTP(recLogs, reqLogs)
+	if recLogs.Code != http.StatusOK {
+		t.Fatalf("access-logs disabled check failed: %d %s", recLogs.Code, recLogs.Body.String())
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(recLogs.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if parsed["enabled"] != false {
+		t.Fatalf("expected enabled=false in response, got %#v", parsed)
+	}
+}
+
+type stubDisabledAccessLogSession struct {
+	tasks   *service.TaskService
+	agentID string
+}
+
+func (s *stubDisabledAccessLogSession) SendTask(env service.TaskEnvelope) error {
+	go func() {
+		_ = s.tasks.ApplyUpdate(context.Background(), service.TaskUpdateInput{
+			AgentID: s.agentID,
+			TaskID:  env.ID,
+			State:   "completed",
+			Result: map[string]any{
+				"entries":   []any{},
+				"total":     0,
+				"truncated": false,
+				"enabled":   false,
+			},
+		})
+	}()
+	return nil
+}
+
+func (s *stubDisabledAccessLogSession) Close() error { return nil }

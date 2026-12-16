@@ -19,11 +19,11 @@ func l4ClientIP(addr net.Addr) string {
 	return raw
 }
 
-func recordL4Access(protocol string, ruleID int, clientAddr net.Addr, host, upstream, outcome, errMsg string, duration time.Duration) {
+func recordL4Access(protocol string, ruleID int, accessLogEnabled *bool, clientAddr net.Addr, host, upstream, outcome, errMsg string, bytesIn, bytesOut int64, duration time.Duration) {
 	if ruleID > 0 {
 		observability.DefaultBusinessMetrics().ObserveL4End(ruleID, protocol, outcome)
 	}
-	observability.RecordAccessLog(observability.AccessLogEntry{
+	observability.RecordAccessLogForRule(accessLogEnabled, observability.AccessLogEntry{
 		Timestamp:  time.Now().UTC(),
 		Protocol:   protocol,
 		RuleID:     ruleID,
@@ -32,6 +32,8 @@ func recordL4Access(protocol string, ruleID int, clientAddr net.Addr, host, upst
 		Upstream:   upstream,
 		Outcome:    outcome,
 		DurationMs: duration.Milliseconds(),
+		BytesIn:    bytesIn,
+		BytesOut:   bytesOut,
 		Error:      errMsg,
 	})
 }

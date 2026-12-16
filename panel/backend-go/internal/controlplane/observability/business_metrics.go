@@ -4,16 +4,26 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
 )
+
+const DefaultRemoteMetricsStaleAfter = 2 * time.Minute
+
+type remoteAgentMetricsEntry struct {
+	report    agentembedded.AgentBusinessMetricsReport
+	updatedAt time.Time
+}
 
 // BusinessMetricsRegistry stores the latest reported per-rule HTTP and L4
 // business metric snapshots for remote agents and merges them with the live
 // embedded local agent snapshot during Prometheus scrapes.
 type BusinessMetricsRegistry struct {
-	mu     sync.RWMutex
-	remote map[string]agentembedded.AgentBusinessMetricsReport
+	mu         sync.RWMutex
+	remote     map[string]remoteAgentMetricsEntry
+	now        func() time.Time
+	staleAfter time.Duration
 }
 
 var defaultBusinessMetricsRegistry = NewBusinessMetricsRegistry()
@@ -24,8 +34,28 @@ func DefaultBusinessMetricsRegistry() *BusinessMetricsRegistry {
 
 func NewBusinessMetricsRegistry() *BusinessMetricsRegistry {
 	return &BusinessMetricsRegistry{
-		remote: make(map[string]agentembedded.AgentBusinessMetricsReport),
+		remote:     make(map[string]remoteAgentMetricsEntry),
+		now:        time.Now,
+		staleAfter: DefaultRemoteMetricsStaleAfter,
 	}
+}
+
+func (r *BusinessMetricsRegistry) SetClock(now func() time.Time) {
+	if r == nil || now == nil {
+		return
+	}
+	r.mu.Lock()
+	r.now = now
+	r.mu.Unlock()
+}
+
+func (r *BusinessMetricsRegistry) SetStaleAfter(d time.Duration) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.staleAfter = d
+	r.mu.Unlock()
 }
 
 func (r *BusinessMetricsRegistry) UpdateAgent(agentID string, report agentembedded.AgentBusinessMetricsReport) {
@@ -38,7 +68,14 @@ func (r *BusinessMetricsRegistry) UpdateAgent(agentID string, report agentembedd
 	}
 	report.AgentID = agentID
 	r.mu.Lock()
-	r.remote[agentID] = cloneBusinessMetricsReport(report)
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	r.remote[agentID] = remoteAgentMetricsEntry{
+		report:    cloneBusinessMetricsReport(report),
+		updatedAt: nowFn().UTC(),
+	}
 	r.mu.Unlock()
 }
 
@@ -60,19 +97,36 @@ func (r *BusinessMetricsRegistry) Reset() {
 		return
 	}
 	r.mu.Lock()
-	r.remote = make(map[string]agentembedded.AgentBusinessMetricsReport)
+	r.remote = make(map[string]remoteAgentMetricsEntry)
 	r.mu.Unlock()
 }
 
 func (r *BusinessMetricsRegistry) SnapshotReports(localAgentID string, includeLocal bool) []agentembedded.AgentBusinessMetricsReport {
 	localAgentID = strings.TrimSpace(localAgentID)
 	r.mu.RLock()
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
+	staleAfter := r.staleAfter
 	reports := make([]agentembedded.AgentBusinessMetricsReport, 0, len(r.remote)+1)
-	for id, rep := range r.remote {
+	for id, entry := range r.remote {
 		if includeLocal && localAgentID != "" && id == localAgentID {
 			continue
 		}
-		reports = append(reports, cloneBusinessMetricsReport(rep))
+		cloned := cloneBusinessMetricsReport(entry.report)
+		if staleAfter > 0 && now.Sub(entry.updatedAt) > staleAfter {
+			for i := range cloned.HTTP {
+				cloned.HTTP[i].ActiveRequests = 0
+			}
+			for i := range cloned.L4 {
+				cloned.L4[i].ActiveConnections = 0
+			}
+		}
+		if len(cloned.HTTP) > 0 || len(cloned.L4) > 0 {
+			reports = append(reports, cloned)
+		}
 	}
 	r.mu.RUnlock()
 

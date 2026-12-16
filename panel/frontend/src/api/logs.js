@@ -33,7 +33,8 @@ export function fetchAgentAccessLogs(agentId, params = {}) {
       agent_id: data?.agent_id || String(agentId || '').trim(),
       entries: Array.isArray(data?.entries) ? data.entries : [],
       total: Number(data?.total ?? 0),
-      truncated: Boolean(data?.truncated)
+      truncated: Boolean(data?.truncated),
+      enabled: data?.enabled !== false
     }))
     .catch(normalizeLogError)
 }
@@ -47,7 +48,8 @@ export function fetchAgentRuntimeLogs(agentId, params = {}) {
       agent_id: data?.agent_id || String(agentId || '').trim(),
       entries: Array.isArray(data?.entries) ? data.entries : [],
       total: Number(data?.total ?? 0),
-      truncated: Boolean(data?.truncated)
+      truncated: Boolean(data?.truncated),
+      enabled: data?.enabled !== false
     }))
     .catch(normalizeLogError)
 }
