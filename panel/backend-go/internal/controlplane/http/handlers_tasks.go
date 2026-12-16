@@ -268,8 +268,9 @@ func (d Dependencies) handleAgentTaskSession(w http.ResponseWriter, r *http.Requ
 		log.Printf("[tasks] unregistered SSE session agent=%q session=%q", agent.ID, sessionID)
 	}()
 
-	fmt.Fprintf(w, ": task-session-open %s\n\n", time.Now().UTC().Format(time.RFC3339))
-	flusher.Flush()
+	if err := session.SendCommentContext(sessionCtx, fmt.Sprintf("task-session-open %s", time.Now().UTC().Format(time.RFC3339))); err != nil {
+		return
+	}
 
 	<-sessionCtx.Done()
 }
@@ -493,6 +494,20 @@ func (s *sseTaskSession) SendTaskContext(ctx context.Context, task service.TaskE
 		return err
 	}
 
+	return s.writeFrameContext(ctx, fmt.Sprintf("event: task\ndata: %s\n\n", payload))
+}
+
+func (s *sseTaskSession) SendCommentContext(ctx context.Context, comment string) error {
+	return s.writeFrameContext(ctx, fmt.Sprintf(": %s\n\n", comment))
+}
+
+func (s *sseTaskSession) writeFrameContext(ctx context.Context, frame string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	controller := http.NewResponseController(s.writer)
 	deadline := time.Now().Add(taskSessionWriteTimeout)
 	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
@@ -512,8 +527,7 @@ func (s *sseTaskSession) SendTaskContext(ctx context.Context, task service.TaskE
 	s.stateMu.Unlock()
 	defer s.activeWrites.Done()
 	defer s.clearWriteDeadline(controller)
-	_, err = fmt.Fprintf(s.writer, "event: task\ndata: %s\n\n", payload)
-	if err != nil {
+	if _, err := io.WriteString(s.writer, frame); err != nil {
 		return err
 	}
 	s.flusher.Flush()

@@ -23,9 +23,9 @@ const (
 	defaultCapacity = 256
 	openTimeout     = 8 * time.Second
 	pollTimeout     = 4 * time.Second
-	writeTimeout    = 20 * time.Second
-	exchangeLimit   = 35 * time.Second
-	handshakeIdle   = 35 * time.Second
+	writeTimeout    = 18 * time.Second
+	exchangeLimit   = 28 * time.Second
+	handshakeIdle   = 28 * time.Second
 	sessionIdle     = 90 * time.Second
 )
 

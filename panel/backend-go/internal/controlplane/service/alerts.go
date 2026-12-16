@@ -209,6 +209,9 @@ type AlertService struct {
 	inflight sync.WaitGroup
 
 	mu               sync.Mutex
+	nodeCheckMu      sync.Mutex
+	certCheckMu      sync.Mutex
+	pkiCheckMu       sync.Mutex
 	started          bool
 	closed           bool
 	stopCh           chan struct{}
@@ -507,6 +510,8 @@ func (s *AlertService) CheckNodes(ctx context.Context) error {
 	if s.agents == nil {
 		return nil
 	}
+	s.nodeCheckMu.Lock()
+	defer s.nodeCheckMu.Unlock()
 	agents, err := s.agents.List(ctx)
 	if err != nil {
 		return err
@@ -609,6 +614,8 @@ func (s *AlertService) CheckExpiringCertificates(ctx context.Context) error {
 	if s.certificates == nil {
 		return nil
 	}
+	s.certCheckMu.Lock()
+	defer s.certCheckMu.Unlock()
 	certs, err := s.certificates.List(ctx, "")
 	if err != nil {
 		return err
@@ -657,6 +664,8 @@ func (s *AlertService) CheckPKIAlerts(ctx context.Context) error {
 	if s.pki == nil {
 		return nil
 	}
+	s.pkiCheckMu.Lock()
+	defer s.pkiCheckMu.Unlock()
 	alerts, err := s.pki.Alerts(ctx)
 	if err != nil {
 		if errors.Is(err, ErrPKIRuntimeUnavailable) {
