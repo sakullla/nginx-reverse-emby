@@ -101,7 +101,7 @@ func TestConfigLoadFromEnvSetupModeAndBootstrapPersistence(t *testing.T) {
 
 func TestSetupModeLifecycleSecurityAndHotInitialization(t *testing.T) {
 	clearSetupTokenEnv(t)
-	dataDir := t.TempDir()
+	dataDir := newWritableTestDataDir(t)
 	distDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<!doctype html><html><body>NRE</body></html>"), 0o644); err != nil {
 		t.Fatalf("write index.html: %v", err)
@@ -382,7 +382,7 @@ func TestSetupModeLifecycleSecurityAndHotInitialization(t *testing.T) {
 
 func TestNormalModeSetupEndpointsAlwaysLocked(t *testing.T) {
 	cfg := config.Default()
-	cfg.DataDir = t.TempDir()
+	cfg.DataDir = newWritableTestDataDir(t)
 	cfg.PanelToken = "normal-env-panel-token-1234567890"
 	cfg.RegisterToken = "normal-env-register-token-1234567890"
 	cfg.SetupMode = false
@@ -419,7 +419,7 @@ func TestNormalModeSetupEndpointsAlwaysLocked(t *testing.T) {
 
 func TestSetupCompleteAcceptsCustomTokens(t *testing.T) {
 	clearSetupTokenEnv(t)
-	dataDir := t.TempDir()
+	dataDir := newWritableTestDataDir(t)
 	cfg := config.Default()
 	cfg.DataDir = dataDir
 	cfg.SetupMode = true

@@ -43,7 +43,7 @@ func TestAlertHandlersCRUDTestDeliveryAndRedaction(t *testing.T) {
 	defer func() { _ = alertSvc.Close() }()
 
 	cfg := config.Default()
-	cfg.DataDir = t.TempDir()
+	cfg.DataDir = newWritableTestDataDir(t)
 	cfg.PanelToken = "panel-secret-token"
 	handler, err := NewRouter(Dependencies{
 		Config:       cfg,
