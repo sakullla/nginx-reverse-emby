@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { routerKey } from 'vue-router'
 import L4RuleForm from './L4RuleForm.vue'
+import { setLocale } from '../i18n'
 import { getSelectOptions, getSelectValue, selectOption } from '../test/selectHelpers'
 
 const mountedWrappers = []
@@ -9,6 +11,7 @@ const mountedWrappers = []
 afterEach(() => {
   while (mountedWrappers.length) mountedWrappers.pop().unmount()
   document.body.innerHTML = ''
+  setLocale('zh-CN', { persist: false })
 })
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +52,6 @@ vi.mock('../hooks/useRelayListeners', () => ({
     }
   })
 }))
-
 
 vi.mock('../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({
@@ -106,42 +108,57 @@ function mountEditForm(initialData, l4Rules = []) {
   return wrapper
 }
 
-const PROTOCOL_SELECT = '[data-name="protocol"]'
-const MODE_SELECT = '[data-name="listen-mode"]'
 const EGRESS_SELECT = '[data-name="egress-profile"]'
 
 function listenPortInput(wrapper) {
   return wrapper.get('.protocol-input-group__port')
 }
 
-async function switchTab(wrapper, name) {
-  const tab = wrapper.findAll('.form-tabs__btn').find((btn) => btn.text().includes(name))
-  if (!tab) throw new Error(`Missing tab: ${name}`)
-  await tab.trigger('click')
+function backendInput(wrapper) {
+  return wrapper.get('[data-test="backend-address"]')
+}
+
+async function selectProtocol(wrapper, proto) {
+  await wrapper.get(`[data-test="l4-protocol-${proto}"]`).trigger('click')
   await flushPromises()
 }
 
-async function openAdvancedMore(wrapper) {
-  if (wrapper.find(EGRESS_SELECT).exists()) return
-  const toggle = wrapper.find('.more-toggle')
-  if (!toggle.exists()) throw new Error('Missing more toggle')
-  await toggle.trigger('click')
+async function selectMode(wrapper, mode) {
+  await wrapper.get(`[data-test="l4-mode-card-${mode}"]`).trigger('click')
   await flushPromises()
+}
+
+async function openSection(wrapper, sectionTestId) {
+  const section = wrapper.get(`[data-test="${sectionTestId}"]`)
+  const trigger = section.get('.workbench-section__trigger')
+  if (trigger.attributes('aria-expanded') !== 'true') {
+    await trigger.trigger('click')
+    await flushPromises()
+  }
+  return section
+}
+
+async function closeSection(wrapper, sectionTestId) {
+  const section = wrapper.get(`[data-test="${sectionTestId}"]`)
+  const trigger = section.get('.workbench-section__trigger')
+  if (trigger.attributes('aria-expanded') === 'true') {
+    await trigger.trigger('click')
+    await flushPromises()
+  }
+  return section
 }
 
 describe('L4RuleForm egress profile and relay path', () => {
   beforeEach(() => {
-    mocks.createMutateAsync.mockReset()
-    mocks.updateMutateAsync.mockReset()
-    mocks.createMutateAsync.mockResolvedValue({})
-    mocks.updateMutateAsync.mockResolvedValue({})
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({ capabilities: [] })
   })
 
-  it('keeps egress profile in the 转发设置 tab and removes old egress mode controls', async () => {
+  it('keeps egress profile in the routing workbench section and removes old egress mode controls', async () => {
     const wrapper = mountForm()
 
-    await switchTab(wrapper, '转发设置')
-    await openAdvancedMore(wrapper)
+    await openSection(wrapper, 'section-routing')
 
     expect(wrapper.findAll('select')).toHaveLength(0)
     expect(wrapper.get(EGRESS_SELECT).exists()).toBe(true)
@@ -154,11 +171,9 @@ describe('L4RuleForm egress profile and relay path', () => {
     const wrapper = mountForm()
 
     await listenPortInput(wrapper).setValue('25565')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:25565')
-    await switchTab(wrapper, '转发设置')
-    await openAdvancedMore(wrapper)
+    await backendInput(wrapper).setValue('upstream.local:25565')
+    await openSection(wrapper, 'section-routing')
     await selectOption(wrapper, EGRESS_SELECT, '32')
-    await switchTab(wrapper, 'Relay 配置')
     await wrapper.findComponent({ name: 'RelayChainInput' }).vm.$emit('update:modelValue', [[7], [8, 9]])
     await flushPromises()
     await wrapper.get('form').trigger('submit')
@@ -188,8 +203,10 @@ describe('L4RuleForm egress profile and relay path', () => {
     })
 
     await flushPromises()
-    await switchTab(wrapper, '转发设置')
-    await openAdvancedMore(wrapper)
+    expect(wrapper.get('[data-test="l4-mode-card-proxy"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-test="l4-backends-section"]').exists()).toBe(false)
+
+    await openSection(wrapper, 'section-routing')
     expect(wrapper.text()).not.toContain('出口模式')
     expect(getSelectValue(wrapper, EGRESS_SELECT)).toBe('32')
 
@@ -220,8 +237,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     })
 
     await flushPromises()
-    await switchTab(wrapper, '转发设置')
-    await openAdvancedMore(wrapper)
+    await openSection(wrapper, 'section-routing')
     await selectOption(wrapper, EGRESS_SELECT, '0')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -233,27 +249,30 @@ describe('L4RuleForm egress profile and relay path', () => {
     })
   })
 
-
-
-  it('offers forwarding, tls_sni, and proxy modes for TCP, and hides tls_sni for UDP', async () => {
+  it('surfaces mode-first visual selector cards and safely converges TCP/UDP with tls_sni', async () => {
     const wrapper = mountForm()
 
-    await switchTab(wrapper, '转发设置')
-    const tcpOptions = await getSelectOptions(wrapper, MODE_SELECT)
-    expect(tcpOptions.map((option) => option.value)).toEqual([
-      'tcp',
-      'tls_sni',
-      'proxy'
-    ])
+    expect(wrapper.get('[data-test="l4-mode-card-tcp"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-test="l4-mode-card-tls_sni"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="l4-mode-card-proxy"]').exists()).toBe(true)
 
-    await switchTab(wrapper, '基础配置')
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
-    await switchTab(wrapper, '转发设置')
-    const udpOptions = await getSelectOptions(wrapper, MODE_SELECT)
-    expect(udpOptions.map((option) => option.value)).toEqual([
-      'tcp',
-      'proxy'
-    ])
+    // Switch to TLS SNI -> inline SNI panel appears, port range hidden
+    await selectMode(wrapper, 'tls_sni')
+    expect(wrapper.find('[data-test="l4-sni-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="l4-port-range-panel"]').exists()).toBe(false)
+
+    // Switch protocol to UDP -> TLS SNI safely converges back to port forward (tcp mode) and hides PROXY Protocol section
+    await selectProtocol(wrapper, 'udp')
+    expect(wrapper.get('[data-test="l4-mode-card-tcp"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-test="l4-sni-panel"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="section-proxy-protocol"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="l4-mode-card-tls_sni"]').text()).toContain('仅 TCP')
+
+    // Clicking TLS SNI card while on UDP automatically switches protocol back to TCP
+    await selectMode(wrapper, 'tls_sni')
+    expect(wrapper.get('[data-test="l4-protocol-tcp"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.get('[data-test="l4-mode-card-tls_sni"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-test="section-proxy-protocol"]').exists()).toBe(true)
   })
 
   it('defaults listen port to empty string on create so placeholder 25565 is visible', () => {
@@ -267,7 +286,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     const wrapper = mountForm()
 
     await listenPortInput(wrapper).setValue('0')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:9000')
+    await backendInput(wrapper).setValue('upstream.local:9000')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -275,7 +294,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
   })
 
-  it('rejects UDP proxy entry without same-port TCP SOCKS5 rule', async () => {
+  it('rejects UDP proxy entry without same-port TCP SOCKS5 rule and displays UDP hint inline', async () => {
     const wrapper = mountFormWithRules([
       {
         id: 2,
@@ -286,10 +305,13 @@ describe('L4RuleForm egress profile and relay path', () => {
       }
     ])
 
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
+    await selectMode(wrapper, 'proxy')
+    await selectProtocol(wrapper, 'udp')
     await listenPortInput(wrapper).setValue('1080')
-    await switchTab(wrapper, '转发设置')
-    await selectOption(wrapper, MODE_SELECT, 'proxy')
+
+    expect(wrapper.find('[data-test="l4-backends-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="l4-udp-proxy-hint"]').exists()).toBe(true)
+
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -308,10 +330,9 @@ describe('L4RuleForm egress profile and relay path', () => {
       }
     ])
 
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
+    await selectMode(wrapper, 'proxy')
+    await selectProtocol(wrapper, 'udp')
     await listenPortInput(wrapper).setValue('1080')
-    await switchTab(wrapper, '转发设置')
-    await selectOption(wrapper, MODE_SELECT, 'proxy')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -321,17 +342,17 @@ describe('L4RuleForm egress profile and relay path', () => {
       protocol: 'udp',
       listen_mode: 'proxy',
       listen_host: '0.0.0.0',
-      listen_port: 1080
+      listen_port: 1080,
+      backends: []
     })
   })
 
   it('does not duplicate UDP direct mode auto tags', async () => {
     const wrapper = mountForm()
 
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
-    await flushPromises()
+    await selectProtocol(wrapper, 'udp')
     await listenPortInput(wrapper).setValue('5353')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:5353')
+    await backendInput(wrapper).setValue('upstream.local:5353')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -343,9 +364,8 @@ describe('L4RuleForm egress profile and relay path', () => {
   it('filters HTTP egress profiles from UDP rules', async () => {
     const wrapper = mountForm()
 
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
-    await switchTab(wrapper, '转发设置')
-    await openAdvancedMore(wrapper)
+    await selectProtocol(wrapper, 'udp')
+    await openSection(wrapper, 'section-routing')
 
     const options = (await getSelectOptions(wrapper, EGRESS_SELECT)).map((option) => option.label)
 
@@ -358,7 +378,7 @@ describe('L4RuleForm egress profile and relay path', () => {
   it('links the listen port error to the port input for screen readers', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:9000')
+    await backendInput(wrapper).setValue('upstream.local:9000')
     await listenPortInput(wrapper).setValue('0')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -372,7 +392,7 @@ describe('L4RuleForm egress profile and relay path', () => {
   it('clears the per-field port error once the port is corrected', async () => {
     const wrapper = mountForm()
 
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:9000')
+    await backendInput(wrapper).setValue('upstream.local:9000')
     await listenPortInput(wrapper).setValue('0')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -391,7 +411,7 @@ describe('L4RuleForm egress profile and relay path', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const backend = wrapper.get('input[placeholder="IP:端口 或 域名:端口"]')
+    const backend = backendInput(wrapper)
     expect(backend.attributes('aria-invalid')).toBe('true')
     expect(backend.attributes('aria-describedby')).toBe('l4-backend-0-error')
     expect(wrapper.get('#l4-backend-0-error').text()).toContain('IP:端口')
@@ -399,85 +419,77 @@ describe('L4RuleForm egress profile and relay path', () => {
   })
 })
 
-describe('L4RuleForm usability', () => {
+describe('L4RuleForm usability, live flow preview, and auto-expand validation', () => {
   beforeEach(() => {
     mocks.createMutateAsync.mockReset().mockResolvedValue({})
     mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({ capabilities: [] })
   })
-
-  function tabButton(wrapper, tab) {
-    return wrapper.get(`.form-tabs__btn[data-tab="${tab}"]`)
-  }
 
   it('places the add-backend action below the backend list and appends a row', async () => {
     const wrapper = mountForm()
     const list = wrapper.get('.backends-list')
-    const add = wrapper.findAll('button').find((button) => button.text() === '+ 添加后端')
-    expect(add).toBeTruthy()
+    const add = wrapper.get('[data-test="add-backend"]')
     expect(wrapper.get('.backends-header').text()).not.toContain('添加后端')
     expect(list.element.compareDocumentPosition(add.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     await add.trigger('click')
-    expect(wrapper.findAll('input[placeholder="IP:端口 或 域名:端口"]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-test="backend-address"]')).toHaveLength(2)
   })
 
-  it('marks the basic tab and focuses the first invalid field after a failed submit', async () => {
-    const wrapper = mount(L4RuleForm, {
-      props: { agentId: 'local' },
-      attachTo: document.body,
-      global: { stubs: { RouterLink: true } }
-    })
+  it('focuses the first invalid field after a failed submit', async () => {
+    const wrapper = mountForm()
     await listenPortInput(wrapper).setValue('25565')
-    await switchTab(wrapper, '转发设置')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const basic = tabButton(wrapper, 'basic')
-    expect(basic.attributes('aria-selected')).toBe('true')
-    expect(basic.find('.form-tabs__dot--error').exists()).toBe(true)
-    expect(basic.attributes('aria-describedby')).toBe('l4-rule-form-tab-error-hint')
-    expect(tabButton(wrapper, 'protocol').find('.form-tabs__dot--error').exists()).toBe(false)
-    expect(document.activeElement).toBe(wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').element)
-    wrapper.unmount()
+    expect(document.activeElement).toBe(backendInput(wrapper).element)
   })
 
-  it('switches to the forwarding tab and focuses the mode select when the same-port TCP rule is missing', async () => {
+  it('focuses the active proxy mode card when the same-port TCP rule is missing', async () => {
     const wrapper = mountFormWithRules([])
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
+    await selectMode(wrapper, 'proxy')
+    await selectProtocol(wrapper, 'udp')
     await listenPortInput(wrapper).setValue('1080')
-    await switchTab(wrapper, '转发设置')
-    await selectOption(wrapper, MODE_SELECT, 'proxy')
-    await switchTab(wrapper, 'Relay')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const protocolTab = tabButton(wrapper, 'protocol')
-    expect(protocolTab.attributes('aria-selected')).toBe('true')
-    expect(protocolTab.find('.form-tabs__dot--error').exists()).toBe(true)
-    const mode = wrapper.get(MODE_SELECT)
-    expect(mode.attributes('aria-invalid')).toBe('true')
-    expect(document.activeElement).toBe(mode.element)
+    const proxyCard = wrapper.get('[data-test="l4-mode-card-proxy"]')
+    expect(proxyCard.attributes('aria-invalid')).toBe('true')
+    expect(proxyCard.attributes('aria-describedby')).toBe('l4-listen-mode-error')
+    expect(document.activeElement).toBe(proxyCard.element)
   })
 
-  it('validates all tabs on submit so both basic and forwarding tab error dots appear together', async () => {
-    const wrapper = mountFormWithRules([])
-    await selectOption(wrapper, PROTOCOL_SELECT, 'udp')
-    await switchTab(wrapper, '转发设置')
-    await selectOption(wrapper, MODE_SELECT, 'proxy')
+  it('auto-expands a collapsed WorkbenchSection with validation errors and focuses the invalid input', async () => {
+    const wrapper = mountForm()
+    await listenPortInput(wrapper).setValue('25565')
+    await backendInput(wrapper).setValue('10.0.0.5:25565')
 
-    // listen_port is empty (basic tab error) AND same-port TCP proxy rule is missing (protocol tab error)
+    // Open PROXY Protocol section, enable decode, enter an invalid CIDR, then collapse it
+    await openSection(wrapper, 'section-proxy-protocol')
+    await wrapper.get('[data-test="proxy-protocol-decode"]').setValue(true)
+    await wrapper.get('[data-test="proxy-protocol-trusted-peers"]').setValue('not-an-ip-cidr')
+    await closeSection(wrapper, 'section-proxy-protocol')
+
+    expect(
+      wrapper.get('[data-test="section-proxy-protocol"] .workbench-section__trigger').attributes('aria-expanded')
+    ).toBe('false')
+
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(tabButton(wrapper, 'basic').find('.form-tabs__dot--error').exists()).toBe(true)
-    expect(tabButton(wrapper, 'protocol').find('.form-tabs__dot--error').exists()).toBe(true)
-    expect(tabButton(wrapper, 'basic').attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(listenPortInput(wrapper).element)
+    expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    const section = wrapper.get('[data-test="section-proxy-protocol"]')
+    expect(section.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(section.find('[data-test="workbench-section-error"]').exists()).toBe(true)
+    const peersInput = wrapper.get('[data-test="proxy-protocol-trusted-peers"]')
+    expect(peersInput.attributes('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(peersInput.element)
   })
 
-  it('supports Left/Right/Home/End keyboard navigation across tabs and guards dirty 管理监听器 link', async () => {
+  it('supports keyboard navigation across mode cards and guards dirty 管理监听器 link', async () => {
     const routerPush = vi.fn()
     const wrapper = mountForm({
       provide: {
@@ -489,32 +501,35 @@ describe('L4RuleForm usability', () => {
     })
     await flushPromises()
 
-    const basicTab = tabButton(wrapper, 'basic')
-    const protocolTab = tabButton(wrapper, 'protocol')
-    const relayTab = tabButton(wrapper, 'relay')
-    expect(basicTab.attributes('aria-controls')).toBeTruthy()
-
-    await basicTab.trigger('keydown', { key: 'ArrowRight' })
-    await flushPromises()
-    expect(protocolTab.attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(protocolTab.element)
-
-    await protocolTab.trigger('keydown', { key: 'End' })
-    await flushPromises()
-    expect(relayTab.attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(relayTab.element)
-
-    // Clean link click navigates immediately.
+    // Clean link click navigates immediately before any edits.
+    await openSection(wrapper, 'section-routing')
     await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
     await flushPromises()
     expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
     routerPush.mockClear()
 
-    // Dirty link click prompts ConfirmDialog.
-    await relayTab.trigger('keydown', { key: 'Home' })
+    // Keyboard navigation across mode cards.
+    const tcpCard = wrapper.get('[data-test="l4-mode-card-tcp"]')
+    const sniCard = wrapper.get('[data-test="l4-mode-card-tls_sni"]')
+    const proxyCard = wrapper.get('[data-test="l4-mode-card-proxy"]')
+
+    await tcpCard.trigger('keydown', { key: 'ArrowRight' })
     await flushPromises()
+    expect(sniCard.attributes('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(sniCard.element)
+
+    await sniCard.trigger('keydown', { key: 'End' })
+    await flushPromises()
+    expect(proxyCard.attributes('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(proxyCard.element)
+
+    await proxyCard.trigger('keydown', { key: 'Home' })
+    await flushPromises()
+    expect(tcpCard.attributes('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(tcpCard.element)
+
+    // Dirty link click prompts ConfirmDialog.
     await listenPortInput(wrapper).setValue('25565')
-    await switchTab(wrapper, 'Relay')
     await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
     await flushPromises()
 
@@ -526,10 +541,53 @@ describe('L4RuleForm usability', () => {
     expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
   })
 
+  it('updates live L4FlowPreview in real time and jumps to collapsed modules on pipeline chip click', async () => {
+    const wrapper = mountEditForm({
+      id: 88,
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 9000,
+      listen_port_end: 9010,
+      backend_port_mode: 'offset',
+      listen_mode: 'tcp',
+      backends: [
+        { host: '10.0.0.1', port: 9000 },
+        { host: '10.0.0.2', port: 9000 }
+      ],
+      tuning: { proxy_protocol: { decode: true, send: true, trusted_peers: ['10.0.0.0/8'] } },
+      relay_layers: [[7], [8]],
+      egress_profile_id: 32,
+      enabled: true
+    })
+    await flushPromises()
+
+    const preview = wrapper.get('[data-test="l4-flow-preview"]')
+    expect(preview.get('[data-test="l4-flow-listen"]').text()).toContain('0.0.0.0:9000-9010')
+    expect(preview.get('[data-test="l4-flow-target"]').text()).toContain('10.0.0.1:9000')
+    expect(preview.get('[data-test="l4-flow-target"]').text()).toContain('2 个后端')
+    expect(preview.get('[data-test="l4-flow-chip-proxy-protocol"]').exists()).toBe(true)
+    expect(preview.get('[data-test="l4-flow-chip-relay"]').text()).toContain('Relay 2 跳')
+
+    // All advanced sections start collapsed, with configured badges visible
+    expect(
+      wrapper.get('[data-test="section-proxy-protocol"] .workbench-section__trigger').attributes('aria-expanded')
+    ).toBe('false')
+    expect(
+      wrapper.get('[data-test="section-proxy-protocol"] [data-test="workbench-section-configured"]').exists()
+    ).toBe(true)
+
+    // Clicking the PROXY Protocol flow chip expands the section
+    await preview.get('[data-test="l4-flow-chip-proxy-protocol"]').trigger('click')
+    await flushPromises()
+    expect(
+      wrapper.get('[data-test="section-proxy-protocol"] .workbench-section__trigger').attributes('aria-expanded')
+    ).toBe('true')
+  })
+
   it('shows the API rejection in the footer and keeps the form open', async () => {
     mocks.createMutateAsync.mockRejectedValue({ response: { data: { message: '端口 25565 已被占用' } } })
     const wrapper = mountForm()
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:9000')
+    await backendInput(wrapper).setValue('upstream.local:9000')
     await listenPortInput(wrapper).setValue('25565')
 
     await wrapper.get('form').trigger('submit')
@@ -544,7 +602,7 @@ describe('L4RuleForm usability', () => {
     let resolveCreate
     mocks.createMutateAsync.mockImplementation(() => new Promise((resolve) => { resolveCreate = resolve }))
     const wrapper = mountForm()
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('upstream.local:9000')
+    await backendInput(wrapper).setValue('upstream.local:9000')
     await listenPortInput(wrapper).setValue('25565')
 
     await wrapper.get('form').trigger('submit')
@@ -568,14 +626,20 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
   beforeEach(() => {
     mocks.createMutateAsync.mockReset().mockResolvedValue({})
     mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({ capabilities: [] })
   })
 
   it('submits bounded port ranges with offset/fixed backend port mapping and validates bounds', async () => {
     const wrapper = mountForm()
 
     await listenPortInput(wrapper).setValue('10000')
+    // Port range starts collapsed behind toggle on create
+    expect(wrapper.find('[data-test="listen-port-end"]').exists()).toBe(false)
+    await wrapper.get('[data-test="port-range-toggle"]').setValue(true)
+    await flushPromises()
+
     await wrapper.get('[data-test="listen-port-end"]').setValue('11500')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.1:20000')
+    await backendInput(wrapper).setValue('10.0.0.1:20000')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -605,12 +669,11 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
   it('supports TCP tls_sni mode with sni_hosts and sni_default validation and submission', async () => {
     const wrapper = mountForm()
 
+    await selectMode(wrapper, 'tls_sni')
     await listenPortInput(wrapper).setValue('443')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.2:8443')
-    await switchTab(wrapper, '转发设置')
-    await selectOption(wrapper, MODE_SELECT, 'tls_sni')
+    await backendInput(wrapper).setValue('10.0.0.2:8443')
 
-    // Submitting without sni_hosts or sni_default fails validation on protocol tab.
+    // Submitting without sni_hosts or sni_default fails validation
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('#l4-sni-hosts-error').text()).toContain('SNI')
@@ -656,7 +719,7 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     })
 
     await flushPromises()
-    await switchTab(wrapper, '转发设置')
+    await openSection(wrapper, 'section-proxy-protocol')
     const peersInput = wrapper.get('[data-test="proxy-protocol-trusted-peers"]')
     expect(peersInput.element.value).toBe('10.0.0.0/8')
 
@@ -682,8 +745,8 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
   it('supports tri-state per-rule access_log_enabled on L4 rules', async () => {
     const createWrapper = mountForm()
     await listenPortInput(createWrapper).setValue('15000')
-    await createWrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.9:15001')
-    await switchTab(createWrapper, '转发设置')
+    await backendInput(createWrapper).setValue('10.0.0.9:15001')
+    await openSection(createWrapper, 'section-routing')
     await selectOption(createWrapper, '[data-name="l4-access-log-mode"]', 'disabled')
     await createWrapper.get('form').trigger('submit')
     await flushPromises()
@@ -701,7 +764,7 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
       enabled: true,
     })
     await flushPromises()
-    await switchTab(editWrapper, '转发设置')
+    await openSection(editWrapper, 'section-routing')
     await selectOption(editWrapper, '[data-name="l4-access-log-mode"]', 'inherit')
     await editWrapper.get('form').trigger('submit')
     await flushPromises()
@@ -742,8 +805,8 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     const wrapper = mountForm()
     await flushPromises()
     await listenPortInput(wrapper).setValue('25565')
-    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.8:25565')
-    await switchTab(wrapper, '转发设置')
+    await backendInput(wrapper).setValue('10.0.0.8:25565')
+    await openSection(wrapper, 'section-security')
 
     expect(mocks.fetchPluginCapabilitiesStatus).toHaveBeenCalledWith({
       ids: ['ip-policy', 'rate-limit'],
@@ -766,7 +829,7 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     const offlineWrapper = mountForm()
     await flushPromises()
     await listenPortInput(offlineWrapper).setValue('25566')
-    await offlineWrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.8:25566')
+    await backendInput(offlineWrapper).setValue('10.0.0.8:25566')
     await offlineWrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -813,12 +876,100 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     })
 
     mocks.createMutateAsync.mockReset().mockResolvedValue({})
-    await switchTab(copyWrapper, '转发设置')
+    await openSection(copyWrapper, 'section-security')
     await selectOption(copyWrapper, '[data-name="inline-policy-ref"]', 'ip-strict')
     await copyWrapper.get('form').trigger('submit')
     await flushPromises()
 
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'ip-strict' })
+  })
+
+  it('renders cleanly in en-US with zero leaked Chinese text across all modes, expanded sections, and validation errors', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountForm({
+      stubs: {
+        RouterLink: true,
+        RelayChainInput: true
+      }
+    })
+    await flushPromises()
+    await nextTick()
+
+    await openSection(wrapper, 'section-proxy-protocol')
+    await openSection(wrapper, 'section-security')
+    await openSection(wrapper, 'section-routing')
+    await wrapper.get('[data-test="port-range-toggle"]').setValue(true)
+    await wrapper.get('[data-test="proxy-protocol-decode"]').setValue(true)
+    await wrapper.get('[data-test="proxy-protocol-trusted-peers"]').setValue('bad-cidr')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.text()).toContain('Operating Mode')
+    expect(wrapper.text()).toContain('Port Forward')
+    expect(wrapper.text()).toContain('TLS SNI Routing')
+    expect(wrapper.text()).toContain('Proxy Entry')
+    expect(wrapper.text()).toContain('Decode PROXY Protocol')
+    expect(wrapper.text()).toContain('Relay Chain')
+    expect(wrapper.text()).toContain('Listen port must be between 1 and 65535')
+    expect(wrapper.text().match(/[\u4e00-\u9fff]+/g) || []).toEqual([])
+
+    await selectMode(wrapper, 'tls_sni')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('TLS SNI mode requires at least one SNI hostname')
+    expect(wrapper.text().match(/[\u4e00-\u9fff]+/g) || []).toEqual([])
+
+    await selectMode(wrapper, 'proxy')
+    await wrapper.get('[data-test="proxy-auth-toggle"]').setValue(true)
+    await selectProtocol(wrapper, 'udp')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('UDP SOCKS5 entry requires a matching TCP SOCKS5 proxy rule')
+    expect(wrapper.text().match(/[\u4e00-\u9fff]+/g) || []).toEqual([])
+  })
+
+  it('guards redacted proxy_entry_auth password changes with inline validation error and preserves unchanged auth on edit', async () => {
+    const wrapper = mountEditForm({
+      id: 55,
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 1080,
+      listen_mode: 'proxy',
+      proxy_entry_auth: { enabled: true, username: 'alice', password: '' },
+      backends: []
+    })
+    await flushPromises()
+
+    // Submitting unchanged redacted auth omits proxy_entry_auth so server retains stored secret
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).not.toHaveProperty('proxy_entry_auth')
+
+    // Changing username without re-entering password triggers inline error on password input
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    await wrapper.get('[data-test="proxy-auth-username"]').setValue('bob')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
+    const passInput = wrapper.get('[data-test="proxy-auth-password"]')
+    expect(passInput.attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('#l4-proxy-auth-password-error').exists()).toBe(true)
+    expect(document.activeElement).toBe(passInput.element)
+
+    // Re-entering password allows submission
+    await passInput.setValue('new-secret')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0].proxy_entry_auth).toEqual({
+      enabled: true,
+      username: 'bob',
+      password: 'new-secret'
+    })
   })
 })

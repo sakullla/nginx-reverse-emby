@@ -94,7 +94,7 @@ function mountPage() {
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
         AgentSearchSelect: { props: ['modelValue', 'agents'], template: '<div />' },
         L4RuleForm: true,
-        BaseModal: true,
+        BaseDrawer: true,
         DeleteConfirmDialog: DeleteDialogStub,
         RuleDiagnosticModal: true,
         TrafficTrendModal: true,
@@ -159,8 +159,8 @@ describe('L4RulesPage bulk mode', () => {
 
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
     // Editor never opened by the selecting clicks.
-    const modalOpen = wrapper.findAllComponents({ name: 'BaseModal' }).some((m) => m.props('modelValue') === true)
-    expect(modalOpen).toBe(false)
+    const drawerOpen = wrapper.findAllComponents({ name: 'BaseDrawer' }).some((m) => m.props('modelValue') === true)
+    expect(drawerOpen).toBe(false)
 
     await wrapper.get('[data-bulk-action="cancel"]').trigger('click')
     expect(wrapper.find('.bulk-action-bar').exists()).toBe(false)
@@ -397,7 +397,7 @@ describe('L4RulesPage boundary states', () => {
     expect(wrapper.find('[data-testid="l4-bulk-toggle"]').exists()).toBe(false)
   })
 
-  it('uses a single root element and guards dirty L4RuleForm modals with ConfirmDialog', async () => {
+  it('uses a single root element and guards dirty L4RuleForm BaseDrawer (size=xl) workbenches with ConfirmDialog', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     queryClients.push(queryClient)
     const wrapper = mount(L4RulesPage, {
@@ -429,9 +429,14 @@ describe('L4RulesPage boundary states', () => {
     expect(wrapper.element.nodeType).toBe(Node.ELEMENT_NODE)
     expect(wrapper.element.classList.contains('rules-page')).toBe(true)
 
+    const drawers = wrapper.findAllComponents({ name: 'BaseDrawer' })
+    expect(drawers).toHaveLength(2)
+    expect(drawers.every((drawer) => drawer.props('size') === 'xl')).toBe(true)
+
     // Clean form closes immediately on Escape
     await wrapper.get('button[aria-label="添加 L4 规则"]').trigger('click')
     await flushPromises()
+    expect(document.body.querySelector('[data-test="l4-rule-drawer"]')).not.toBeNull()
     expect(document.body.querySelector('.l4-form-stub')).not.toBeNull()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
@@ -459,5 +464,23 @@ describe('L4RulesPage boundary states', () => {
     document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(document.body.querySelector('.l4-form-stub')).toBeNull()
+
+    // Copy action opens the Copy BaseDrawer (size=xl) without rule id
+    wrapper.findAllComponents({ name: 'L4RuleItem' })[0].vm.$emit('copy', rulesData[0])
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="l4-rule-copy-drawer"]')).not.toBeNull()
+    const copyForm = wrapper.findAllComponents({ name: 'L4RuleForm' }).find((f) => f.exists())
+    expect(copyForm.props('initialData')).not.toHaveProperty('id')
+  })
+
+  it('opens the Add L4 BaseDrawer automatically when ?create=1 is present in route query', async () => {
+    route = reactive({ query: { agentId: '1', create: '1' } })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const addDrawer = wrapper.findAllComponents({ name: 'BaseDrawer' })[0]
+    expect(addDrawer.props('modelValue')).toBe(true)
+    expect(addDrawer.props('size')).toBe('xl')
+    expect(routerReplace).toHaveBeenCalled()
   })
 })

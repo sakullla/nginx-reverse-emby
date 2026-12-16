@@ -190,14 +190,16 @@
     <!-- Loading — skeleton mirrors the target layout so the swap feels seamless -->
     <SkeletonList v-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
-    <!-- Add/Edit Modal -->
-    <BaseModal
+    <!-- Add/Edit Workbench Drawer -->
+    <BaseDrawer
       :model-value="showAddForm || !!editingRule"
-      :title="editingRule ? '编辑 L4 规则' : '添加 L4 规则'"
+      :title="editingRule ? t('l4Workbench.editTitle') : t('l4Workbench.createTitle')"
       :subtitle="formModalSubtitle"
-      size="lg"
+      size="xl"
+      flush
       :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
+      data-test="l4-rule-drawer"
       @update:model-value="handleFormModalUpdate"
     >
       <L4RuleForm
@@ -209,16 +211,18 @@
         @cancel="requestCloseForm"
         @navigate-listeners="closeForm"
       />
-    </BaseModal>
+    </BaseDrawer>
 
-    <!-- Copy Modal -->
-    <BaseModal
+    <!-- Copy Workbench Drawer -->
+    <BaseDrawer
       :model-value="showCopyModal"
-      title="复制 L4 规则"
+      :title="t('l4Workbench.copyTitle')"
       :subtitle="formModalSubtitle"
-      size="lg"
+      size="xl"
+      flush
       :close-on-click-modal="false"
       :before-close="copyFormGuard.guardBeforeClose"
+      data-test="l4-rule-copy-drawer"
       @update:model-value="handleCopyModalUpdate"
     >
       <L4RuleForm
@@ -231,7 +235,7 @@
         @cancel="requestCloseCopy"
         @navigate-listeners="closeCopy"
       />
-    </BaseModal>
+    </BaseDrawer>
 
     <ConfirmDialog
       v-model="formGuard.confirmOpen.value"
@@ -325,7 +329,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
-import { locale } from '../i18n/index.js'
+import { locale, t } from '../i18n/index.js'
 
 const subtitleText = computed(() => {
   if (!hasAgentFilter.value) {
@@ -348,7 +352,7 @@ import IdCandidateModal from '../components/IdCandidateModal.vue'
 import L4RuleForm from '../components/L4RuleForm.vue'
 import L4RuleItem from '../components/l4/L4RuleItem.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
-import BaseModal from '../components/base/BaseModal.vue'
+import BaseDrawer from '../components/base/BaseDrawer.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import RuleDiagnosticModal from '../components/RuleDiagnosticModal.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
@@ -410,7 +414,7 @@ const selectedAgent = computed(() => agentsData.value?.find(a => a.id === agentI
 const formAgent = computed(() => agentsData.value?.find((a) => String(a.id) === String(formAgentId.value)))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
-  return name ? `目标节点 · ${name}` : ''
+  return name ? t('l4Workbench.targetNode', { name }) : ''
 })
 
 const page = ref(1)
@@ -625,6 +629,16 @@ function requireMutationAgent(resource, actionLabel = '操作') {
   }
   return resolved.agentId
 }
+
+// Workbench drawers & unsaved-change guards (declared before useCreateQueryParam)
+const showAddForm = ref(false)
+const editingRule = ref(null)
+const copyingRule = ref(null)
+const showCopyModal = ref(false)
+const formDirty = ref(false)
+const copyFormDirty = ref(false)
+const formGuard = useUnsavedGuard({ isDirty: formDirty })
+const copyFormGuard = useUnsavedGuard({ isDirty: copyFormDirty })
 
 function startCreate() {
   const resolved = resolveCreateAgentId(agentFilter.value, allAgents.value, {
@@ -950,14 +964,6 @@ async function confirmBulkDelete() {
 }
 
 // Modals
-const showAddForm = ref(false)
-const editingRule = ref(null)
-const copyingRule = ref(null)
-const showCopyModal = ref(false)
-const formDirty = ref(false)
-const copyFormDirty = ref(false)
-const formGuard = useUnsavedGuard({ isDirty: formDirty })
-const copyFormGuard = useUnsavedGuard({ isDirty: copyFormDirty })
 const deletingRule = ref(null)
 const deleteError = ref('')
 const showDiagnostic = ref(false)
