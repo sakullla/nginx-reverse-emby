@@ -52,6 +52,12 @@ const routes = [
         meta: { title: '日志中心', titleKey: 'routes.logs' }
       },
       {
+        path: 'notifications',
+        name: 'notifications',
+        component: () => import('../pages/NotificationsPage.vue'),
+        meta: { title: '通知中心', titleKey: 'routes.notifications' }
+      },
+      {
         path: 'services',
         name: 'services',
         component: () => import('../pages/ServicesPage.vue'),

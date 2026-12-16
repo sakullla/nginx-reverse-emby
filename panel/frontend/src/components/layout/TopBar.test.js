@@ -61,6 +61,15 @@ describe('TopBar', () => {
     expect(wrapper.find('[aria-current="page"]').text()).toBe('证书中心')
   })
 
+  it('renders infrastructure breadcrumb for the standalone notifications route', () => {
+    setRoute({ name: 'notifications', path: '/notifications', meta: { title: '通知中心', titleKey: 'routes.notifications' } })
+    const wrapper = mountTopBar()
+
+    const crumbs = wrapper.find('.topbar__crumbs')
+    expect(crumbs.text()).toContain('基础设施')
+    expect(wrapper.find('[aria-current="page"]').text()).toBe('通知中心')
+  })
+
   it('does not fall back to the brand name when a route has no title', () => {
     setRoute({ name: 'unknown', path: '/x', meta: {} })
     const wrapper = mountTopBar()

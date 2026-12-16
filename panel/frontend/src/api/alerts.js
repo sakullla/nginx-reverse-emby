@@ -53,3 +53,11 @@ export async function fetchAlertDeliveries(params = {}) {
   const res = await api.get('/alerts/deliveries', { params: query })
   return Array.isArray(res.data?.deliveries) ? res.data.deliveries : []
 }
+
+export async function clearAlertDeliveries() {
+  const res = await api.delete('/alerts/deliveries')
+  return {
+    ok: Boolean(res.data?.ok),
+    deleted: Number(res.data?.deleted || 0)
+  }
+}

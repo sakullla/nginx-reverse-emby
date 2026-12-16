@@ -179,15 +179,23 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     expect(input.attributes('aria-controls')).toBe('global-search-results')
 
     const navItems = wrapper.findAll('.result-item--quick-nav')
-    expect(navItems.length).toBe(11)
+    expect(navItems.length).toBe(13)
     expect(wrapper.text()).toContain('首页')
     expect(wrapper.text()).toContain('内部 PKI')
     expect(wrapper.text()).toContain('系统设置')
+    expect(wrapper.text()).toContain('通知中心')
+    expect(wrapper.text()).toContain('日志中心')
 
     await wrapper.get('.global-search-panel').trigger('keydown', { key: 'ArrowDown' })
     await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
     expect(mocks.push).toHaveBeenCalledWith('/services')
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+
+    mocks.push.mockReset()
+    const notifNav = navItems.find((item) => item.text().includes('通知中心'))
+    expect(notifNav).toBeTruthy()
+    await notifNav.trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/notifications')
   })
 
   it('updates combobox aria-expanded/aria-controls dynamically when no results match', async () => {

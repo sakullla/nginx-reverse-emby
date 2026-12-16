@@ -129,6 +129,24 @@ describe('mobile navigation state semantics', () => {
     expect(trigger.attributes('class')).toContain('active')
   })
 
+  it('offers notifications in the more menu and highlights More when active', async () => {
+    const trigger = render()
+    await trigger.trigger('click')
+    await flushPromises()
+    const notifLink = wrapper.get('a[href="/notifications"]')
+    expect(notifLink.text()).toContain('通知中心')
+    expect(notifLink.attributes('role')).toBe('menuitem')
+    expect(notifLink.attributes('aria-current')).toBeUndefined()
+
+    route.path = '/notifications'
+    route.fullPath = '/notifications'
+    await flushPromises()
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('a[href="/notifications"]').attributes('aria-current')).toBe('page')
+    expect(trigger.attributes('class')).toContain('active')
+  })
+
   it('renders intact settings gear SVG, distinct plugin vs marketplace icons, and sits above mobile BulkActionBar', async () => {
     const trigger = render()
     await trigger.trigger('click')

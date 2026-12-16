@@ -54,7 +54,34 @@ export default {
       detailError: 'Error Diagnostics (Redacted)',
       copyError: 'Copy Error',
       copyDetail: 'Copy Details',
-      inspectDeliveryHint: 'Click to inspect details'
+      copied: 'Copied',
+      copyFailed: 'Copy failed',
+      inspectDeliveryHint: 'Click to inspect details',
+      cooldownNoCooldown: 'No cooldown',
+      cooldownMinutes: 'Cooldown {minutes} min',
+      cooldownHours: 'Cooldown {hours} hr',
+      channelSectionBasic: 'Basic Settings',
+      channelSectionConfig: 'Channel Configuration',
+      channelSectionEvents: 'Event Subscriptions',
+      customHeadersPreserved: '{count} custom header(s) preserved',
+      filteredEmptyDeliveries: 'No delivery records match the current filters',
+      resetFilters: 'Reset Filters',
+      typeDescriptions: {
+        webhook: 'Send JSON alerts to any HTTP endpoint with optional HMAC signing and Bearer auth',
+        telegram: 'Push real-time ops alerts to a Telegram chat or group via Bot API',
+        smtp: 'Deliver email alerts through your SMTP server with TLS / STARTTLS',
+        bark: 'Send instant iOS push notifications via Bark server'
+      },
+      eventDescriptions: {
+        'node.offline': 'Triggered when a node heartbeat times out',
+        'node.recovered': 'Triggered when an offline node reconnects',
+        'traffic.quota_warning': 'Triggered when traffic usage reaches warning threshold',
+        'traffic.quota_blocked': 'Triggered when traffic exceeds quota and is blocked',
+        'traffic.quota_recovered': 'Triggered when traffic quota block is lifted',
+        'cert.expiring': 'Triggered when a managed certificate is nearing expiry',
+        'cert.renewal_failed': 'Triggered when automatic certificate issuance or renewal fails',
+        'pki.alert': 'Triggered on internal CA or node identity certificate anomalies'
+      }
     }
   }
 }

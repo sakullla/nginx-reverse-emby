@@ -151,7 +151,9 @@ const QUICK_NAV_ITEMS = [
   { id: 'agents', label: '节点管理', description: '查看、编辑和接入 Agent 节点', to: '/agents' },
   { id: 'plugins', label: '已安装插件', description: '管理已安装插件及运行状态', to: '/plugins' },
   { id: 'plugin-marketplace', label: '插件市场', description: '浏览与安装扩展插件', to: '/plugins/marketplace' },
-  { id: 'settings', label: '系统设置', description: '偏好、备份、出网配置与关于', to: '/settings' }
+  { id: 'settings', label: '系统设置', description: '偏好、备份、出网配置与关于', to: '/settings' },
+  { id: 'notifications', label: '通知中心', description: '管理主动告警渠道与投递历史', to: '/notifications' },
+  { id: 'logs', label: '日志中心', description: '查看代理访问、节点运行与操作审计日志', to: '/logs' }
 ]
 
 function makeResult(type, key, agentId, agentName, online, items) {

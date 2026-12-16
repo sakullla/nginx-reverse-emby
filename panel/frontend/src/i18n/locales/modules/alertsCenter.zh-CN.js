@@ -54,7 +54,34 @@ export default {
       detailError: '错误诊断（已脱敏）',
       copyError: '复制错误',
       copyDetail: '复制详情',
-      inspectDeliveryHint: '点击查看完整详情'
+      copied: '已复制',
+      copyFailed: '复制失败',
+      inspectDeliveryHint: '点击查看完整详情',
+      cooldownNoCooldown: '无冷却',
+      cooldownMinutes: '冷却 {minutes} 分钟',
+      cooldownHours: '冷却 {hours} 小时',
+      channelSectionBasic: '基础配置',
+      channelSectionConfig: '渠道参数',
+      channelSectionEvents: '告警事件订阅',
+      customHeadersPreserved: '已保留 {count} 项自定义请求头',
+      filteredEmptyDeliveries: '当前筛选条件下暂无投递记录',
+      resetFilters: '重置筛选',
+      typeDescriptions: {
+        webhook: '向任意 HTTP 接口推送 JSON 告警，支持 HMAC 签名与 Bearer 鉴权',
+        telegram: '通过 Telegram Bot 推送实时运维消息至个人或群组',
+        smtp: '通过自建或企业邮箱服务器发送邮件告警通知',
+        bark: '快速向 iOS 设备推送 Bark 强提醒通知'
+      },
+      eventDescriptions: {
+        'node.offline': '节点心跳超时或失联时触发',
+        'node.recovered': '离线节点重新恢复在线连接',
+        'traffic.quota_warning': '流量使用达到预设预警阈值',
+        'traffic.quota_blocked': '流量超额触发自动限流或阻断',
+        'traffic.quota_recovered': '流量配额重置或解除阻断状态',
+        'cert.expiring': '公网证书临近到期提醒',
+        'cert.renewal_failed': 'ACME 证书自动签发或续签失败',
+        'pki.alert': '内部 CA 或节点身份证书出现异常'
+      }
     }
   }
 }

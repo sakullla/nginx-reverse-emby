@@ -125,6 +125,23 @@ describe('Sidebar navigation semantics', () => {
     sidebar.unmount()
   })
 
+  it('links notifications next to logs under the infrastructure group and marks active state', async () => {
+    pluginRoutes.value = []
+    route.name = 'notifications'
+    route.path = '/notifications'
+    const sidebar = mount(Sidebar)
+    await flushPromises()
+    const infraGroup = sidebar.findAll('.nav-group')
+      .find((group) => group.find('.nav-group__header').text().includes('基础设施'))
+    expect(infraGroup).toBeTruthy()
+    const notifLink = infraGroup.findAll('a').find((a) => a.attributes('href') === '/notifications')
+    expect(notifLink).toBeTruthy()
+    expect(notifLink.text()).toContain('通知中心')
+    expect(notifLink.classes()).toContain('sidebar__nav-item--child-active')
+    expect(notifLink.attributes('aria-current')).toBe('page')
+    sidebar.unmount()
+  })
+
   it('marks the active top-level item with aria-current', async () => {
     route.name = 'settings'
     route.path = '/settings'
