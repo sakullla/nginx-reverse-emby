@@ -104,7 +104,7 @@ function mountPage() {
           props: ['rules', 'agent', 'providerCatalog', 'providerCatalogStatus', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
           template: '<div class="rule-table-stub" />'
         },
-        BaseModal: true,
+        BaseDrawer: true,
         DeleteConfirmDialog: true,
         RuleDiagnosticModal: true,
         TrafficTrendModal: true,
@@ -163,17 +163,45 @@ describe('RulesPage filter integration', () => {
     expect(link.attributes('rel')).toBe('noopener')
   })
 
-  it('opens the create form directly when arriving from the onboarding checklist', async () => {
+  it('opens the create workbench drawer directly when arriving from the onboarding checklist', async () => {
     route = reactive({ query: { agentId: '1', create: '1' } })
     const wrapper = mountPage()
     await flushPromises()
 
     expect(routerReplace).toHaveBeenCalledWith({ query: { agentId: '1' } })
     expect(route.query.create).toBeUndefined()
-    const openModal = wrapper
-      .findAllComponents({ name: 'BaseModal' })
-      .some((modal) => modal.props('modelValue') === true)
-    expect(openModal).toBe(true)
+    const openDrawer = wrapper
+      .findAllComponents({ name: 'BaseDrawer' })
+      .find((drawer) => drawer.props('modelValue') === true)
+    expect(openDrawer).toBeTruthy()
+    expect(openDrawer.props('size')).toBe('xl')
+    expect(openDrawer.props('title')).toBe('新建 HTTP 规则')
+  })
+
+  it('hosts edit and copy rule forms in BaseDrawer size=xl', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const card = wrapper.findComponent({ name: 'RuleCard' })
+    card.vm.$emit('edit', rulesData[0])
+    await flushPromises()
+
+    const editDrawer = wrapper
+      .findAllComponents({ name: 'BaseDrawer' })
+      .find((drawer) => drawer.props('dataTest') === 'rules-form-drawer')
+    expect(editDrawer.props('modelValue')).toBe(true)
+    expect(editDrawer.props('size')).toBe('xl')
+    expect(editDrawer.props('title')).toBe('编辑 HTTP 规则')
+
+    card.vm.$emit('copy', rulesData[0])
+    await flushPromises()
+
+    const copyDrawer = wrapper
+      .findAllComponents({ name: 'BaseDrawer' })
+      .find((drawer) => drawer.props('dataTest') === 'rules-copy-drawer')
+    expect(copyDrawer.props('modelValue')).toBe(true)
+    expect(copyDrawer.props('size')).toBe('xl')
+    expect(copyDrawer.props('title')).toBe('复制 HTTP 规则')
   })
 
   it('consumes filter state from the URL into the list query', () => {

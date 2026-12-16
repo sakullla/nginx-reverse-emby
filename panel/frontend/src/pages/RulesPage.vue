@@ -206,12 +206,14 @@
     <!-- Loading — skeleton mirrors the target layout so the swap feels seamless -->
     <SkeletonList v-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
-    <!-- Add/Edit Form Modal -->
-    <BaseModal
+    <!-- Add/Edit Rule Workbench Drawer -->
+    <BaseDrawer
       :model-value="showAddForm || !!editingRule"
-      :title="editingRule ? '编辑规则' : '添加规则'"
+      :title="editingRule ? t('ruleWorkbench.editTitle') : t('ruleWorkbench.createTitle')"
       :subtitle="formModalSubtitle"
-      size="lg"
+      size="xl"
+      flush
+      data-test="rules-form-drawer"
       :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
       @update:model-value="handleFormModalUpdate"
@@ -224,14 +226,16 @@
         @cancel="requestCloseForm"
         @navigate-listeners="closeForm"
       />
-    </BaseModal>
+    </BaseDrawer>
 
-    <!-- Copy Modal -->
-    <BaseModal
+    <!-- Copy Rule Workbench Drawer -->
+    <BaseDrawer
       :model-value="showCopyModal"
-      title="复制规则"
+      :title="t('ruleWorkbench.copyTitle')"
       :subtitle="formModalSubtitle"
-      size="lg"
+      size="xl"
+      flush
+      data-test="rules-copy-drawer"
       :close-on-click-modal="false"
       :before-close="copyFormGuard.guardBeforeClose"
       @update:model-value="handleCopyModalUpdate"
@@ -245,7 +249,7 @@
         @cancel="requestCloseCopy"
         @navigate-listeners="closeCopy"
       />
-    </BaseModal>
+    </BaseDrawer>
 
     <ConfirmDialog
       v-model="formGuard.confirmOpen.value"
@@ -337,7 +341,9 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
-import { locale } from '../i18n/index.js'
+import { locale, useI18n } from '../i18n/index.js'
+
+const { t } = useI18n()
 
 const subtitleText = computed(() => {
   if (!hasAgentFilter.value) {
@@ -359,7 +365,7 @@ import IdCandidateModal from '../components/IdCandidateModal.vue'
 import RuleForm from '../components/RuleForm.vue'
 import RuleCard from '../components/rules/RuleCard.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
-import BaseModal from '../components/base/BaseModal.vue'
+import BaseDrawer from '../components/base/BaseDrawer.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import RuleDiagnosticModal from '../components/RuleDiagnosticModal.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
@@ -480,7 +486,7 @@ const httpBackendProviders = computed(() => (
 const formAgent = computed(() => agentsData.value?.find((a) => String(a.id) === String(formAgentId.value)))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
-  return name ? `目标节点 · ${name}` : ''
+  return name ? t('ruleWorkbench.targetAgent', { name }) : ''
 })
 
 const page = ref(1)

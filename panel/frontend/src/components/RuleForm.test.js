@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { routerKey } from 'vue-router'
 import RuleForm from './RuleForm.vue'
 import { getSelectOptions, getSelectValue, selectOption } from '../test/selectHelpers'
+import { setLocale } from '../i18n'
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
@@ -70,7 +71,21 @@ const mountedWrappers = []
 afterEach(() => {
   while (mountedWrappers.length) mountedWrappers.pop().unmount()
   document.body.innerHTML = ''
+  setLocale('zh-CN', { persist: false })
 })
+
+function sectionTrigger(wrapper, sectionId) {
+  return wrapper.get(`[data-test="workbench-section-${sectionId}"] .workbench-section__trigger`)
+}
+
+async function openSection(wrapper, sectionId) {
+  const trigger = sectionTrigger(wrapper, sectionId)
+  if (trigger.attributes('aria-expanded') !== 'true') {
+    await trigger.trigger('click')
+    await flushPromises()
+  }
+  return wrapper.get(`[data-test="workbench-section-${sectionId}"]`)
+}
 
 function mountForm(initialData = null, agentId = 'edge-a', extraGlobal = {}) {
   const wrapper = mount(RuleForm, {
@@ -511,10 +526,6 @@ describe('RuleForm usability', () => {
     return wrapper
   }
 
-  function tabButton(wrapper, tab) {
-    return wrapper.get(`.form-tabs__btn[data-tab="${tab}"]`)
-  }
-
   it.each([undefined, true])('edits Rillight acceleration from its stored value %s', async (stored) => {
     const wrapper = mountForm({
       id: 41,
@@ -522,7 +533,7 @@ describe('RuleForm usability', () => {
       backends: [{ url: 'https://origin.example.net' }],
       rillight_acceleration: stored
     })
-    await tabButton(wrapper, 'headers').trigger('click')
+    await openSection(wrapper, 'upstream')
     const toggle = wrapper.get('input[name="rillight_acceleration"]')
     expect(toggle.element.checked).toBe(stored === true)
 
@@ -545,45 +556,41 @@ describe('RuleForm usability', () => {
     expect(wrapper.findAll('.backends-list .protocol-input-group__host')).toHaveLength(2)
   })
 
-  it('returns to the basic tab, marks it and focuses the first invalid field', async () => {
+  it('focuses the first invalid core field on empty submit and clears errors once filled', async () => {
     const wrapper = mountAttached()
     await flushPromises()
-    await tabButton(wrapper, 'headers').trigger('click')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const basic = tabButton(wrapper, 'basic')
-    expect(basic.attributes('aria-selected')).toBe('true')
-    expect(basic.find('.form-tabs__dot--error').exists()).toBe(true)
-    expect(basic.attributes('aria-describedby')).toBe('rule-form-tab-error-hint')
+    expect(wrapper.get('#frontend-url').attributes('aria-invalid')).toBe('true')
     expect(document.activeElement).toBe(wrapper.get('#frontend-url').element)
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
 
     await wrapper.get('#frontend-url').setValue('media.example.com')
     await wrapper.get('#backend-url').setValue('192.168.1.10:8096')
-    expect(tabButton(wrapper, 'basic').find('.form-tabs__dot--error').exists()).toBe(false)
+    expect(wrapper.get('#frontend-url').attributes('aria-invalid')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('switches to the advanced tab and focuses an invalid custom header', async () => {
+  it('auto-expands a collapsed upstream section and focuses an invalid custom header on submit', async () => {
     const wrapper = mountAttached()
     await flushPromises()
     await fillFrontend(wrapper)
     await wrapper.get('#backend-url').setValue('192.168.1.10:8096')
-    await tabButton(wrapper, 'headers').trigger('click')
-    await wrapper.get('.more-toggle').trigger('click')
-    const addHeader = wrapper.findAll('.more-panel button').find((button) => button.text() === '添加')
-    await addHeader.trigger('click')
-    await tabButton(wrapper, 'basic').trigger('click')
+
+    await openSection(wrapper, 'upstream')
+    await wrapper.get('[data-test="add-custom-header"]').trigger('click')
+    // Collapse upstream section before submitting
+    await sectionTrigger(wrapper, 'upstream').trigger('click')
+    expect(sectionTrigger(wrapper, 'upstream').attributes('aria-expanded')).toBe('false')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    const headers = tabButton(wrapper, 'headers')
-    expect(headers.attributes('aria-selected')).toBe('true')
-    expect(headers.find('.form-tabs__dot--error').exists()).toBe(true)
-    expect(tabButton(wrapper, 'basic').find('.form-tabs__dot--error').exists()).toBe(false)
+    const upstreamSection = wrapper.get('[data-test="workbench-section-upstream"]')
+    expect(sectionTrigger(wrapper, 'upstream').attributes('aria-expanded')).toBe('true')
+    expect(upstreamSection.classes()).toContain('workbench-section--error')
     expect(document.activeElement).toBe(wrapper.get('input[placeholder="X-Custom-Header"]').element)
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -604,36 +611,6 @@ describe('RuleForm usability', () => {
     expect(wrapper.emitted('success')).toBeUndefined()
   })
 
-  it('supports Left/Right/Home/End keyboard navigation across tabs and wires aria-controls', async () => {
-    const wrapper = mountAttached()
-    await flushPromises()
-
-    const basicTab = tabButton(wrapper, 'basic')
-    const headersTab = tabButton(wrapper, 'headers')
-    const relayTab = tabButton(wrapper, 'relay')
-    expect(basicTab.attributes('aria-controls')).toBeTruthy()
-    expect(wrapper.get(`#${basicTab.attributes('aria-controls')}`).attributes('aria-labelledby')).toBe(basicTab.attributes('id'))
-
-    await basicTab.trigger('keydown', { key: 'ArrowRight' })
-    await flushPromises()
-    expect(headersTab.attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(headersTab.element)
-
-    await headersTab.trigger('keydown', { key: 'End' })
-    await flushPromises()
-    expect(relayTab.attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(relayTab.element)
-
-    await relayTab.trigger('keydown', { key: 'ArrowLeft' })
-    await flushPromises()
-    expect(headersTab.attributes('aria-selected')).toBe('true')
-
-    await headersTab.trigger('keydown', { key: 'Home' })
-    await flushPromises()
-    expect(basicTab.attributes('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(basicTab.element)
-  })
-
   it('prompts via ConfirmDialog before following 管理监听器 when dirty, and navigates immediately when clean', async () => {
     mocks.relayListeners.value = [{ id: 1, name: 'relay-hk', transport_mode: 'tls_tcp' }]
     const routerPush = vi.fn()
@@ -648,16 +625,14 @@ describe('RuleForm usability', () => {
     await flushPromises()
 
     // Clean state: navigates immediately.
-    await tabButton(wrapper, 'relay').trigger('click')
+    await openSection(wrapper, 'routing')
     await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
     await flushPromises()
     expect(routerPush).toHaveBeenCalledWith('/relay-listeners')
     routerPush.mockClear()
 
     // Dirty state: opens ConfirmDialog and only navigates if confirmed.
-    await tabButton(wrapper, 'basic').trigger('click')
     await fillFrontend(wrapper, 'dirty.example.com')
-    await tabButton(wrapper, 'relay').trigger('click')
     await wrapper.get('[data-test="manage-relay-listeners"]').trigger('click')
     await flushPromises()
 
@@ -692,39 +667,34 @@ describe('RuleForm R1 HTTP proxy features', () => {
     mocks.relayListeners.value = []
   })
 
-  function tabButton(wrapper, tab) {
-    return wrapper.get(`.form-tabs__btn[data-tab="${tab}"]`)
-  }
-
   it('submits HTTPS redirect, HTTP/3 toggle, Basic Auth, security/CORS/response headers, and upstream TLS/timeouts', async () => {
     const wrapper = mountForm()
     await flushPromises()
     await fillFrontend(wrapper, 'media.example.com')
     await wrapper.get('#backend-url').setValue('10.0.0.5:8920')
 
-    // HTTPS entry card on basic tab
+    // HTTPS options in core section
     await wrapper.get('input[name="redirect_http_to_https"]').setValue(true)
     await selectOption(wrapper, '[data-name="redirect-http-status"]', '308')
     await selectOption(wrapper, '[data-name="http3-mode"]', 'enabled')
 
-    // Advanced tab
-    await tabButton(wrapper, 'headers').trigger('click')
     expect(wrapper.findAll('select')).toHaveLength(0)
 
-    // Basic Auth
+    // Module 1: Access Security -> Basic Auth
+    await openSection(wrapper, 'security')
     await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
     await wrapper.get('#basic-auth-realm').setValue('Private Media')
     await wrapper.get('[data-test="add-basic-auth-user"]').trigger('click')
     await wrapper.get('[data-test="basic-auth-username"]').setValue('alice')
     await wrapper.get('[data-test="basic-auth-password"]').setValue('secret123')
 
-    // Security headers
+    // Module 2: Security headers, CORS, Response headers
+    await openSection(wrapper, 'headers')
     await wrapper.get('input[name="security_hsts"]').setValue(true)
     await wrapper.get('input[name="hsts_include_subdomains"]').setValue(true)
     await selectOption(wrapper, '[data-name="security-x-frame-options"]', 'DENY')
     await selectOption(wrapper, '[data-name="security-referrer-policy"]', 'strict-origin-when-cross-origin')
 
-    // CORS
     await wrapper.get('input[name="cors_enabled"]').setValue(true)
     await wrapper.get('#cors-allow-origins').setValue('https://app.example.com, https://web.example.com')
     await wrapper.get('#cors-allow-methods').setValue('GET, POST')
@@ -733,12 +703,12 @@ describe('RuleForm R1 HTTP proxy features', () => {
     await wrapper.get('input[name="cors_allow_credentials"]').setValue(true)
     await wrapper.get('#cors-max-age').setValue('600')
 
-    // Custom response headers
     await wrapper.get('[data-test="add-response-header"]').trigger('click')
     await selectOption(wrapper, '[data-name="response-header-op-0"]', 'delete')
     await wrapper.get('[data-test="response-header-name"]').setValue('X-Powered-By')
 
-    // Upstream TLS & timeouts
+    // Module 3: Upstream TLS & timeouts
+    await openSection(wrapper, 'upstream')
     await wrapper.get('input[name="upstream_tls_insecure"]').setValue(true)
     await wrapper.get('#upstream-tls-server-name').setValue('origin.internal')
     await wrapper.get('#timeout-dial-ms').setValue('2000')
@@ -823,6 +793,7 @@ describe('RuleForm R1 HTTP proxy features', () => {
     await flushPromises()
     await fillFrontend(createWrapper, 'quiet-http.example.com')
     await createWrapper.get('#backend-url').setValue('10.0.0.5:8096')
+    await openSection(createWrapper, 'routing')
     await selectOption(createWrapper, '[data-name="access-log-mode"]', 'disabled')
     await createWrapper.get('form').trigger('submit')
     await flushPromises()
@@ -837,6 +808,7 @@ describe('RuleForm R1 HTTP proxy features', () => {
       access_log_enabled: false
     })
     await flushPromises()
+    await openSection(editWrapper, 'routing')
     await selectOption(editWrapper, '[data-name="access-log-mode"]', 'inherit')
     await editWrapper.get('form').trigger('submit')
     await flushPromises()
@@ -845,22 +817,31 @@ describe('RuleForm R1 HTTP proxy features', () => {
     expect(mocks.updateMutateAsync.mock.calls[0][0].access_log_enabled).toBeNull()
   })
 
-  it('validates Basic Auth empty users and CORS wildcard with credentials', async () => {
+  it('validates Basic Auth empty users and CORS wildcard with credentials and auto-expands both sections', async () => {
     const wrapper = mountForm()
     await flushPromises()
     await fillFrontend(wrapper, 'validate.example.com')
     await wrapper.get('#backend-url').setValue('10.0.0.5:8096')
-    await tabButton(wrapper, 'headers').trigger('click')
 
+    await openSection(wrapper, 'security')
     await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
+    await sectionTrigger(wrapper, 'security').trigger('click')
+
+    await openSection(wrapper, 'headers')
     await wrapper.get('input[name="cors_enabled"]').setValue(true)
     await wrapper.get('#cors-allow-origins').setValue('*')
     await wrapper.get('input[name="cors_allow_credentials"]').setValue(true)
+    await sectionTrigger(wrapper, 'headers').trigger('click')
+
+    expect(sectionTrigger(wrapper, 'security').attributes('aria-expanded')).toBe('false')
+    expect(sectionTrigger(wrapper, 'headers').attributes('aria-expanded')).toBe('false')
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
     expect(mocks.createMutateAsync).not.toHaveBeenCalled()
+    expect(sectionTrigger(wrapper, 'security').attributes('aria-expanded')).toBe('true')
+    expect(sectionTrigger(wrapper, 'headers').attributes('aria-expanded')).toBe('true')
     expect(wrapper.text()).toContain('启用 Basic Auth 时至少需要一个用户')
     expect(wrapper.text()).toContain('启用 Allow Credentials 时不能使用通配符 * 来源')
   })
@@ -887,7 +868,7 @@ describe('RuleForm R1 HTTP proxy features', () => {
       }
     })
     await flushPromises()
-    await tabButton(copyWrapper, 'headers').trigger('click')
+    await openSection(copyWrapper, 'security')
     expect(copyWrapper.get('[data-test="basic-auth-password"]').attributes('placeholder')).toBe('设置密码')
 
     await copyWrapper.get('form').trigger('submit')
@@ -907,7 +888,7 @@ describe('RuleForm R1 HTTP proxy features', () => {
       }
     })
     await flushPromises()
-    await tabButton(editWrapper, 'headers').trigger('click')
+    await openSection(editWrapper, 'security')
     expect(editWrapper.get('[data-test="basic-auth-password"]').attributes('placeholder')).toBe('留空保持原密码')
 
     await editWrapper.get('[data-test="basic-auth-username"]').setValue('bob')
@@ -979,8 +960,7 @@ describe('RuleForm inline plugin capability shortcuts', () => {
     const wrapper = mountForm()
     await fillFrontend(wrapper, 'secure.example.com')
     await wrapper.get('#backend-url').setValue('10.0.0.2:8080')
-    await wrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
-    await flushPromises()
+    await openSection(wrapper, 'security')
 
     expect(mocks.fetchPluginCapabilitiesStatus).toHaveBeenCalledWith({
       ids: ['waf', 'ip-policy', 'rate-limit'],
@@ -1002,8 +982,7 @@ describe('RuleForm inline plugin capability shortcuts', () => {
       backends: [{ url: 'http://10.0.0.2:8080' }],
       policy_ref: { id: 'waf-default' }
     })
-    await editWrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
-    await flushPromises()
+    await openSection(editWrapper, 'security')
     await editWrapper.get('[data-test="inline-policy-binding-clear"]').trigger('click')
     await editWrapper.get('form').trigger('submit')
     await flushPromises()
@@ -1018,8 +997,7 @@ describe('RuleForm inline plugin capability shortcuts', () => {
     const wrapper = mountForm()
     await fillFrontend(wrapper, 'offline-ok.example.com')
     await wrapper.get('#backend-url').setValue('10.0.0.3:8080')
-    await wrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
-    await flushPromises()
+    await openSection(wrapper, 'security')
 
     expect(wrapper.get('[data-test="plugin-capability-load-error"]').text()).toContain('不影响保存当前配置')
 
@@ -1067,14 +1045,138 @@ describe('RuleForm inline plugin capability shortcuts', () => {
 
     // Switching policy_ref on a copied rule submits the newly selected policy without stale overlay
     mocks.createMutateAsync.mockReset().mockResolvedValue({})
-    await copyWrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
-    await flushPromises()
+    await openSection(copyWrapper, 'security')
     await selectOption(copyWrapper, '[data-name="inline-policy-ref"]', 'waf-strict')
     await copyWrapper.get('form').trigger('submit')
     await flushPromises()
 
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'waf-strict' })
+  })
+})
+
+describe('RuleForm progressive workbench UX', () => {
+  beforeEach(() => {
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({ marketplace_available: false, capabilities: [] })
+    mocks.query.data.value = { agentId: 'edge-a', providers: [] }
+    mocks.query.isLoading.value = false
+    mocks.query.isFetching.value = false
+    mocks.query.isError.value = false
+    mocks.query.isSuccess.value = true
+    mocks.query.error.value = null
+    mocks.relayListeners.value = []
+  })
+
+  it('updates RuleFlowPreview in real time and jumps to collapsed modules when clicking capability badges', async () => {
+    const wrapper = mountForm({
+      id: 51,
+      frontend_url: 'https://app.example.com',
+      backends: [{ url: 'http://10.0.0.1:8080' }, { url: 'http://10.0.0.2:8080' }],
+      redirect_http_to_https: true,
+      redirect_http_status: 308,
+      http3_enabled: true,
+      basic_auth: { enabled: true, realm: 'Admin', users: [{ username: 'root', has_password: true }] },
+      security_headers: { hsts: true, x_frame_options: 'SAMEORIGIN', referrer_policy: '' },
+      cors: { enabled: true, allow_origins: ['https://web.example.com'] },
+      relay_layers: [[1], [2]]
+    })
+    await flushPromises()
+
+    const preview = wrapper.get('[data-test="rule-flow-preview"]')
+    expect(preview.text()).toContain('app.example.com')
+    expect(preview.text()).toContain('HTTP→HTTPS 308')
+    expect(preview.text()).toContain('HTTP/3')
+    expect(preview.text()).toContain('Basic Auth')
+    expect(preview.text()).toContain('安全头')
+    expect(preview.text()).toContain('CORS')
+    expect(preview.text()).toContain('Relay 2 跳')
+    expect(preview.text()).toContain('2 个后端')
+
+    // All 4 advanced modules start collapsed even when configured, showing configured count badges
+    expect(sectionTrigger(wrapper, 'security').attributes('aria-expanded')).toBe('false')
+    expect(sectionTrigger(wrapper, 'headers').attributes('aria-expanded')).toBe('false')
+    expect(sectionTrigger(wrapper, 'routing').attributes('aria-expanded')).toBe('false')
+
+    // Clicking the Basic Auth capability badge expands the security module
+    await wrapper.get('[data-test="rule-flow-cap-basic-auth"]').trigger('click')
+    await flushPromises()
+    expect(sectionTrigger(wrapper, 'security').attributes('aria-expanded')).toBe('true')
+
+    // Clicking the Relay badge expands the routing module
+    await wrapper.get('[data-test="rule-flow-cap-relay"]').trigger('click')
+    await flushPromises()
+    expect(sectionTrigger(wrapper, 'routing').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('shows direct-forward indicator in RuleFlowPreview when no policies or relay are configured', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    expect(wrapper.get('[data-test="rule-flow-direct"]').text()).toContain('直连转发')
+  })
+
+  it('applies create-mode scene presets without overwriting entered domain or backend and hides presets on edit/copy', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    expect(wrapper.find('[data-test="rule-presets"]').exists()).toBe(true)
+
+    await fillFrontend(wrapper, 'emby.myhome.io')
+    await wrapper.get('#backend-url').setValue('192.168.10.8:8096')
+
+    // Apply HTTPS Site preset
+    await wrapper.get('[data-preset="https-site"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#frontend-url').element.value).toBe('emby.myhome.io')
+    expect(wrapper.get('#backend-url').element.value).toBe('192.168.10.8:8096')
+    expect(wrapper.get('input[name="redirect_http_to_https"]').element.checked).toBe(true)
+    expect(wrapper.get('[data-test="rule-flow-cap-security-headers"]').exists()).toBe(true)
+
+    // Apply Emby / Media Server preset
+    await wrapper.get('[data-preset="media-server"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#frontend-url').element.value).toBe('emby.myhome.io')
+    expect(wrapper.get('#backend-url').element.value).toBe('192.168.10.8:8096')
+    expect(wrapper.get('input[name="rillight_acceleration"]').element.checked).toBe(true)
+
+    // Apply Intranet HTTP preset -> switches to HTTP and hides HTTPS options
+    await wrapper.get('[data-preset="intranet-http"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#frontend-url').element.value).toBe('emby.myhome.io')
+    expect(wrapper.get('#backend-url').element.value).toBe('192.168.10.8:8096')
+    expect(wrapper.find('[data-test="https-entry-card"]').exists()).toBe(false)
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].frontend_url).toBe('http://emby.myhome.io')
+    expect(mocks.createMutateAsync.mock.calls[0][0].backends).toEqual([{ url: 'https://192.168.10.8:8096' }])
+
+    // Hidden on edit and copy
+    const editWrapper = mountForm({ id: 52, frontend_url: 'https://edit.example.com', backends: [{ url: 'http://10.0.0.1:80' }] })
+    expect(editWrapper.find('[data-test="rule-presets"]').exists()).toBe(false)
+
+    const copyWrapper = mountForm({ frontend_url: 'https://copy.example.com', backends: [{ url: 'http://10.0.0.1:80' }] })
+    expect(copyWrapper.find('[data-test="rule-presets"]').exists()).toBe(false)
+  })
+
+  it('renders RuleForm in en-US across core and all 4 expanded workbench modules with zero Chinese leaks', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountForm()
+    await flushPromises()
+
+    await openSection(wrapper, 'security')
+    await openSection(wrapper, 'headers')
+    await openSection(wrapper, 'upstream')
+    await openSection(wrapper, 'routing')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Core Configuration')
+    expect(wrapper.text()).toContain('Access Security & Protection')
+    expect(wrapper.text()).toContain('Security Headers, CORS & Response Headers')
+    expect(wrapper.text()).toContain('Upstream & Proxy Tuning')
+    expect(wrapper.text()).toContain('Relay Chain, Egress & Logging')
+    expect(wrapper.text()).not.toMatch(/[\u4E00-\u9FFF]/)
   })
 })
 
