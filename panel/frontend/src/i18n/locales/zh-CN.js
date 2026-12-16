@@ -1,4 +1,30 @@
-export default {
+import rulesWorkbench from './modules/rulesWorkbench.zh-CN'
+import l4Workbench from './modules/l4Workbench.zh-CN'
+import alertsCenter from './modules/alertsCenter.zh-CN'
+import logsCenter from './modules/logsCenter.zh-CN'
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function deepMergeLocales(...sources) {
+  const result = {}
+  for (const source of sources) {
+    if (!isPlainObject(source)) continue
+    for (const [key, value] of Object.entries(source)) {
+      if (isPlainObject(value) && isPlainObject(result[key])) {
+        result[key] = deepMergeLocales(result[key], value)
+      } else if (isPlainObject(value)) {
+        result[key] = deepMergeLocales(value)
+      } else {
+        result[key] = value
+      }
+    }
+  }
+  return result
+}
+
+const baseMessages = {
   common: {
     confirm: '确认',
     cancel: '取消',
@@ -499,5 +525,25 @@ export default {
     feedbackEnabled: '{name} 已启用。',
     feedbackEnableFailed: '{name} 启用失败：{error}（不影响保存当前配置）',
     feedbackEnableDetailHint: '请前往插件详情检查'
+  },
+  drawer: {
+    closeAria: '关闭抽屉'
+  },
+  workbench: {
+    configured: '已配置',
+    configuredCount: '已配置 {count} 项',
+    hasErrors: '存在错误',
+    errorCount: '{count} 项错误',
+    expand: '展开',
+    collapse: '收起',
+    optional: '可选'
   }
 }
+
+export default deepMergeLocales(
+  baseMessages,
+  rulesWorkbench,
+  l4Workbench,
+  alertsCenter,
+  logsCenter
+)

@@ -1,4 +1,30 @@
-export default {
+import rulesWorkbench from './modules/rulesWorkbench.en-US'
+import l4Workbench from './modules/l4Workbench.en-US'
+import alertsCenter from './modules/alertsCenter.en-US'
+import logsCenter from './modules/logsCenter.en-US'
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function deepMergeLocales(...sources) {
+  const result = {}
+  for (const source of sources) {
+    if (!isPlainObject(source)) continue
+    for (const [key, value] of Object.entries(source)) {
+      if (isPlainObject(value) && isPlainObject(result[key])) {
+        result[key] = deepMergeLocales(result[key], value)
+      } else if (isPlainObject(value)) {
+        result[key] = deepMergeLocales(value)
+      } else {
+        result[key] = value
+      }
+    }
+  }
+  return result
+}
+
+const baseMessages = {
   common: {
     confirm: 'Confirm',
     cancel: 'Cancel',
@@ -499,5 +525,25 @@ export default {
     feedbackEnabled: '{name} enabled.',
     feedbackEnableFailed: 'Failed to enable {name}: {error} (saving this form is not affected)',
     feedbackEnableDetailHint: 'Please inspect in Plugin Details'
+  },
+  drawer: {
+    closeAria: 'Close drawer'
+  },
+  workbench: {
+    configured: 'Configured',
+    configuredCount: '{count} configured',
+    hasErrors: 'Has errors',
+    errorCount: '{count} error(s)',
+    expand: 'Expand',
+    collapse: 'Collapse',
+    optional: 'Optional'
   }
 }
+
+export default deepMergeLocales(
+  baseMessages,
+  rulesWorkbench,
+  l4Workbench,
+  alertsCenter,
+  logsCenter
+)
