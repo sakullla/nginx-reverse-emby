@@ -314,6 +314,9 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 			}
 			return "alert_channel." + verb, "alert_channel", id, true
 		}
+		if len(parts) == 2 && parts[1] == "deliveries" && method == http.MethodDelete {
+			return "alert_delivery.clear", "alert_delivery", "all", true
+		}
 		return "alert." + verb, "alert", strings.Join(parts[1:], "/"), true
 
 	case "version-policies":

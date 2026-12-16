@@ -191,6 +191,21 @@ func (s *SQLiteStore) ListAlertDeliveries(ctx context.Context, query AlertDelive
 	return rows, nil
 }
 
+// ClearAlertDeliveries deletes all persisted alert delivery history rows and
+// returns the number of deleted rows without modifying alert channels.
+func (s *SQLiteStore) ClearAlertDeliveries(ctx context.Context) (int64, error) {
+	var deleted int64
+	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		res := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&AlertDeliveryRow{})
+		if res.Error != nil {
+			return res.Error
+		}
+		deleted = res.RowsAffected
+		return nil
+	})
+	return deleted, err
+}
+
 // HasRecentAlertDelivery reports whether a successful delivery for (channelID,
 // dedupKey) already exists at or after since. When since is zero, any
 // historical successful delivery matches (used for per-billing-cycle dedup).

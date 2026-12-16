@@ -1155,3 +1155,67 @@ func TestRemoteAgentStickyBlockDoesNotFlapAcrossBillingCycleRollover(t *testing.
 		t.Fatalf("expected 1 quota_recovered after clearing sticky block, got %+v", events)
 	}
 }
+
+func TestAlertServiceClearDeliveries(t *testing.T) {
+	store, vault := newTestAlertStoreAndVault(t)
+	ctx := context.Background()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	svc := NewAlertService(store, vault, AlertServiceOptions{AllowPrivateTargets: true})
+	defer func() { _ = svc.Close() }()
+
+	ch, err := svc.CreateChannel(ctx, AlertChannelInput{
+		Name:   "Clear Test Hook",
+		Type:   AlertChannelTypeWebhook,
+		Config: map[string]any{"url": srv.URL},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel failed: %v", err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := svc.TestChannel(ctx, ch.ID); err != nil {
+			t.Fatalf("TestChannel[%d] failed: %v", i, err)
+		}
+	}
+
+	before, err := svc.ListDeliveries(ctx, AlertDeliveryQuery{Limit: 10})
+	if err != nil || len(before) != 2 {
+		t.Fatalf("expected 2 deliveries before clear, got len=%d err=%v", len(before), err)
+	}
+
+	deleted, err := svc.ClearDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("ClearDeliveries failed: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("ClearDeliveries deleted=%d, want 2", deleted)
+	}
+
+	after, err := svc.ListDeliveries(ctx, AlertDeliveryQuery{Limit: 10})
+	if err != nil || len(after) != 0 {
+		t.Fatalf("expected 0 deliveries after clear, got len=%d err=%v", len(after), err)
+	}
+
+	// Channel remains intact
+	gotCh, err := svc.GetChannel(ctx, ch.ID)
+	if err != nil || gotCh.ID != ch.ID {
+		t.Fatalf("expected channel %s preserved after clear, got %+v err=%v", ch.ID, gotCh, err)
+	}
+
+	// Subsequent clear on empty table returns 0
+	deletedAgain, err := svc.ClearDeliveries(ctx)
+	if err != nil || deletedAgain != 0 {
+		t.Fatalf("expected deleted=0 on empty clear, got deleted=%d err=%v", deletedAgain, err)
+	}
+
+	// Uninitialized service returns error
+	var nilSvc *AlertService
+	if _, err := nilSvc.ClearDeliveries(ctx); err == nil {
+		t.Fatalf("expected error from nil AlertService.ClearDeliveries")
+	}
+}

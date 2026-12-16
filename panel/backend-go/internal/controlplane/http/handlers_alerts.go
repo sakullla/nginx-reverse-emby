@@ -126,37 +126,49 @@ func (d Dependencies) handleAlertChannelTest(w http.ResponseWriter, r *http.Requ
 }
 
 func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.NotFound(w, r)
-		return
-	}
 	if d.AlertService == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errorPayload("alert service unavailable"))
 		return
 	}
-	q := r.URL.Query()
-	limit := 50
-	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
-		parsed, err := strconv.Atoi(rawLimit)
-		if err != nil || parsed <= 0 {
-			writeJSON(w, http.StatusBadRequest, errorPayload("invalid limit"))
+	switch r.Method {
+	case http.MethodGet:
+		q := r.URL.Query()
+		limit := 50
+		if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+			parsed, err := strconv.Atoi(rawLimit)
+			if err != nil || parsed <= 0 {
+				writeJSON(w, http.StatusBadRequest, errorPayload("invalid limit"))
+				return
+			}
+			limit = parsed
+		}
+		deliveries, err := d.AlertService.ListDeliveries(r.Context(), service.AlertDeliveryQuery{
+			ChannelID: strings.TrimSpace(q.Get("channel_id")),
+			EventType: strings.TrimSpace(q.Get("event_type")),
+			Status:    strings.TrimSpace(q.Get("status")),
+			Limit:     limit,
+		})
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
 			return
 		}
-		limit = parsed
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"deliveries": deliveries,
+		})
+	case http.MethodDelete:
+		deleted, err := d.AlertService.ClearDeliveries(r.Context())
+		if err != nil {
+			status, payload := mapServiceError(err)
+			writeJSON(w, status, payload)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"deleted": deleted,
+		})
+	default:
+		http.NotFound(w, r)
 	}
-	deliveries, err := d.AlertService.ListDeliveries(r.Context(), service.AlertDeliveryQuery{
-		ChannelID: strings.TrimSpace(q.Get("channel_id")),
-		EventType: strings.TrimSpace(q.Get("event_type")),
-		Status:    strings.TrimSpace(q.Get("status")),
-		Limit:     limit,
-	})
-	if err != nil {
-		status, payload := mapServiceError(err)
-		writeJSON(w, status, payload)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"deliveries": deliveries,
-	})
 }

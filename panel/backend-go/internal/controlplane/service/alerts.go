@@ -153,6 +153,7 @@ type AlertStore interface {
 	DeleteAlertChannel(context.Context, string) (bool, error)
 	RecordAlertDelivery(context.Context, storage.AlertDeliveryRow) (storage.AlertDeliveryRow, error)
 	ListAlertDeliveries(context.Context, storage.AlertDeliveryQuery) ([]storage.AlertDeliveryRow, error)
+	ClearAlertDeliveries(context.Context) (int64, error)
 	HasRecentAlertDelivery(context.Context, string, string, time.Time) (bool, error)
 	ListAlertNodeStates(context.Context) ([]storage.AlertNodeStateRow, error)
 	SaveAlertNodeState(context.Context, storage.AlertNodeStateRow) error
@@ -831,6 +832,15 @@ func (s *AlertService) ListDeliveries(ctx context.Context, query AlertDeliveryQu
 		result = append(result, alertDeliveryFromRow(row))
 	}
 	return result, nil
+}
+
+// ClearDeliveries removes all stored alert delivery history rows and returns
+// the number of deleted entries.
+func (s *AlertService) ClearDeliveries(ctx context.Context) (int64, error) {
+	if s == nil || s.store == nil {
+		return 0, fmt.Errorf("alert store unavailable")
+	}
+	return s.store.ClearAlertDeliveries(ctx)
 }
 
 func (s *AlertService) prepareChannelRow(ctx context.Context, channelID string, existing *storage.AlertChannelRow, input AlertChannelInput) (storage.AlertChannelRow, error) {

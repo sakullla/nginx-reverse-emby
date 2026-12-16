@@ -118,6 +118,7 @@ type AlertService interface {
 	DeleteChannel(context.Context, string) error
 	TestChannel(context.Context, string) (service.AlertDelivery, error)
 	ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error)
+	ClearDeliveries(context.Context) (int64, error)
 }
 
 type RelayListenerService interface {
@@ -314,6 +315,10 @@ func (unavailableAlertService) TestChannel(context.Context, string) (service.Ale
 
 func (unavailableAlertService) ListDeliveries(context.Context, service.AlertDeliveryQuery) ([]service.AlertDelivery, error) {
 	return nil, fmt.Errorf("alert service unavailable")
+}
+
+func (unavailableAlertService) ClearDeliveries(context.Context) (int64, error) {
+	return 0, fmt.Errorf("alert service unavailable")
 }
 
 func (unavailableBackupService) Export(context.Context) ([]byte, string, error) {

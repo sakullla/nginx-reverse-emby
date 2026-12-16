@@ -159,3 +159,89 @@ func TestAlertTrafficThresholdAndNodeStateStore(t *testing.T) {
 		t.Fatalf("unexpected node states: %+v err=%v", states, err)
 	}
 }
+
+func TestClearAlertDeliveriesPreservesChannels(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore failed: %v", err)
+	}
+	defer func() {
+		_ = store.Close()
+	}()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	for _, id := range []string{"alch_a", "alch_b"} {
+		if err := store.SaveAlertChannel(ctx, AlertChannelRow{
+			ID:              id,
+			Name:            "Channel " + id,
+			Type:            "webhook",
+			Enabled:         true,
+			EventsJSON:      `["node.offline"]`,
+			ConfigJSON:      `{"url":"https://hooks.example.com/` + id + `"}`,
+			CooldownSeconds: 60,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}); err != nil {
+			t.Fatalf("SaveAlertChannel(%s) failed: %v", id, err)
+		}
+	}
+
+	for i := 0; i < 3; i++ {
+		chID := "alch_a"
+		if i == 2 {
+			chID = "alch_b"
+		}
+		if _, err := store.RecordAlertDelivery(ctx, AlertDeliveryRow{
+			ChannelID:   chID,
+			ChannelName: "Channel " + chID,
+			ChannelType: "webhook",
+			EventType:   "node.offline",
+			TargetID:    "agent-1",
+			DedupKey:    "node.offline:agent-1",
+			Severity:    "critical",
+			Title:       "Node offline",
+			Summary:     "agent-1 went offline",
+			Status:      "sent",
+			Attempts:    1,
+			CreatedAt:   now.Add(time.Duration(i) * time.Second),
+		}); err != nil {
+			t.Fatalf("RecordAlertDelivery[%d] failed: %v", i, err)
+		}
+	}
+
+	deleted, err := store.ClearAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("ClearAlertDeliveries failed: %v", err)
+	}
+	if deleted != 3 {
+		t.Fatalf("ClearAlertDeliveries deleted=%d, want 3", deleted)
+	}
+
+	remaining, err := store.ListAlertDeliveries(ctx, AlertDeliveryQuery{Limit: 20})
+	if err != nil {
+		t.Fatalf("ListAlertDeliveries failed: %v", err)
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("expected 0 deliveries after clear, got %d", len(remaining))
+	}
+
+	// Alert channels must remain untouched
+	channels, err := store.ListAlertChannels(ctx)
+	if err != nil {
+		t.Fatalf("ListAlertChannels failed: %v", err)
+	}
+	if len(channels) != 2 {
+		t.Fatalf("expected 2 channels preserved after clear, got %d", len(channels))
+	}
+
+	// Clearing an empty table succeeds with deleted=0
+	deletedAgain, err := store.ClearAlertDeliveries(ctx)
+	if err != nil {
+		t.Fatalf("second ClearAlertDeliveries failed: %v", err)
+	}
+	if deletedAgain != 0 {
+		t.Fatalf("second ClearAlertDeliveries deleted=%d, want 0", deletedAgain)
+	}
+}
