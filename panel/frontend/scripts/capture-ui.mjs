@@ -227,6 +227,293 @@ const pluginFixtureOperations = [
   }
 ]
 
+function createAlertFixtureChannels() {
+  return [
+    {
+      id: 'ch-webhook',
+      name: 'Ops Webhook',
+      type: 'webhook',
+      enabled: true,
+      cooldown_seconds: 300,
+      has_secret: true,
+      events: ['node.offline', 'node.recovered', 'cert.renewal_failed'],
+      config: {
+        url: 'https://hooks.ops.example.com/nre-alerts',
+        headers: { 'X-Env': 'production' }
+      }
+    },
+    {
+      id: 'ch-telegram',
+      name: 'SRE Telegram Group',
+      type: 'telegram',
+      enabled: true,
+      cooldown_seconds: 60,
+      has_secret: true,
+      events: [],
+      config: {
+        chat_id: '-1001928374650',
+        api_base: 'https://api.telegram.org'
+      }
+    },
+    {
+      id: 'ch-smtp',
+      name: 'Ops Mail Relay',
+      type: 'smtp',
+      enabled: false,
+      cooldown_seconds: 900,
+      has_secret: true,
+      events: ['traffic.quota_warning', 'traffic.quota_blocked', 'cert.expiring'],
+      config: {
+        host: 'smtp.example.com',
+        port: 587,
+        from: 'alerts@example.com',
+        to: ['oncall@example.com'],
+        tls: true
+      }
+    },
+    {
+      id: 'ch-bark',
+      name: 'On-Call iPhone',
+      type: 'bark',
+      enabled: true,
+      cooldown_seconds: 0,
+      has_secret: true,
+      events: ['pki.alert', 'node.offline'],
+      config: {
+        server: 'https://api.day.app',
+        group: 'NRE'
+      }
+    }
+  ]
+}
+
+function createAlertFixtureDeliveries() {
+  return [
+    {
+      id: 'del-101',
+      channel_id: 'ch-webhook',
+      channel_name: 'Ops Webhook',
+      channel_type: 'webhook',
+      event_type: 'node.recovered',
+      status: 'sent',
+      attempts: 1,
+      title: L('节点恢复在线: edge-hk-01', 'Node Recovered: edge-hk-01'),
+      summary: L('边缘节点 edge-hk-01 已重新建立心跳连接，延迟 24ms', 'Edge node edge-hk-01 reconnected with 24ms heartbeat latency'),
+      created_at: '2026-12-16T09:42:10Z'
+    },
+    {
+      id: 'del-102',
+      channel_id: 'ch-webhook',
+      channel_name: 'Ops Webhook',
+      channel_type: 'webhook',
+      event_type: 'cert.renewal_failed',
+      status: 'failed',
+      attempts: 3,
+      title: L('证书续签失败: media.example.com', 'Certificate Renewal Failed: media.example.com'),
+      summary: L('ACME DNS-01 校验超时，当前证书将于 9 天后到期', 'ACME DNS-01 challenge timed out; current certificate expires in 9 days'),
+      error_message: 'POST https://hooks.ops.example.com/nre-alerts -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
+      created_at: '2026-12-16T09:15:44Z'
+    },
+    {
+      id: 'del-103',
+      channel_id: 'ch-telegram',
+      channel_name: 'SRE Telegram Group',
+      channel_type: 'telegram',
+      event_type: 'traffic.quota_warning',
+      status: 'sent',
+      attempts: 1,
+      title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
+      summary: L('节点 edge-1 本周期流量已达月度配额 85.4% (1.71 TiB / 2.00 TiB)', 'Node edge-1 reached 85.4% of monthly quota (1.71 TiB / 2.00 TiB)'),
+      created_at: '2026-12-16T08:05:19Z'
+    },
+    {
+      id: 'del-104',
+      channel_id: 'ch-bark',
+      channel_name: 'On-Call iPhone',
+      channel_type: 'bark',
+      event_type: 'node.offline',
+      status: 'sent',
+      attempts: 1,
+      title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
+      summary: L('节点 us-west-02 连续 3 次心跳超时，当前标记为离线', 'Node us-west-02 missed 3 consecutive heartbeats and is marked offline'),
+      created_at: '2026-12-16T07:30:02Z'
+    }
+  ]
+}
+
+const logFixtureAccessEntries = [
+  {
+    timestamp: '2026-12-16T09:51:12Z',
+    protocol: 'http',
+    rule_id: 1,
+    client_ip: '203.0.113.42',
+    method: 'GET',
+    host: 'local.jellyfin.staging.proxy.services.internal.company.io',
+    path: '/Videos/4821/stream.mkv',
+    upstream: 'http://192.168.1.11:8096',
+    status: 200,
+    outcome: 'ok',
+    duration_ms: 48,
+    bytes_in: 642,
+    bytes_out: 4812940,
+    user_agent: 'Infuse-Direct/7.8.2',
+    headers: {
+      'x-forwarded-proto': 'https',
+      'x-request-id': 'req-9f21a'
+    }
+  },
+  {
+    timestamp: '2026-12-16T09:49:44Z',
+    protocol: 'http',
+    rule_id: 2,
+    client_ip: '198.51.100.18',
+    method: 'GET',
+    host: 'local.plex.dev.proxy.infra.production.aws.cloud',
+    path: '/Items/1092/Images/Primary',
+    upstream: 'http://192.168.1.12:32400',
+    status: 304,
+    outcome: 'ok',
+    duration_ms: 14,
+    bytes_in: 410,
+    bytes_out: 256
+  },
+  {
+    timestamp: '2026-12-16T09:47:19Z',
+    protocol: 'http',
+    rule_id: 2,
+    client_ip: '198.51.100.99',
+    method: 'POST',
+    host: 'local.plex.dev.proxy.infra.production.aws.cloud',
+    path: '/Users/AuthenticateByName',
+    upstream: 'http://192.168.1.12:32400',
+    status: 401,
+    outcome: 'unauthorized',
+    duration_ms: 9,
+    bytes_in: 820,
+    bytes_out: 312,
+    error: 'basic auth credentials rejected for realm "Admin Portal"'
+  },
+  {
+    timestamp: '2026-12-16T09:44:05Z',
+    protocol: 'http',
+    rule_id: 3,
+    client_ip: '203.0.113.88',
+    method: 'GET',
+    host: 'local.navidrome.test.proxy.apps.staging.devops.net',
+    path: '/rest/ping.view',
+    upstream: 'http://192.168.1.13:4533',
+    status: 502,
+    outcome: 'error',
+    duration_ms: 5012,
+    bytes_in: 512,
+    bytes_out: 184,
+    error: 'dial tcp 192.168.1.13:4533: i/o timeout after 5000ms'
+  },
+  {
+    timestamp: '2026-12-16T09:40:31Z',
+    protocol: 'l4',
+    rule_id: 1,
+    client_ip: '203.0.113.77',
+    host: '0.0.0.0:25565',
+    upstream: '192.168.1.20:25565',
+    status: 0,
+    outcome: 'ok',
+    duration_ms: 18420,
+    bytes_in: 128400,
+    bytes_out: 942100
+  }
+]
+
+const logFixtureRuntimeEntries = [
+  {
+    timestamp: '2026-12-16T09:50:12Z',
+    level: 'error',
+    source: 'http-proxy',
+    message: 'upstream dial tcp 192.168.1.13:4533: i/o timeout (rule_id=3, host=local.navidrome.test.proxy.apps.staging.devops.net)'
+  },
+  {
+    timestamp: '2026-12-16T09:48:30Z',
+    level: 'warn',
+    source: 'acme-renew',
+    message: 'DNS-01 propagation check retry 2/5 for media.example.com; waiting 15s'
+  },
+  {
+    timestamp: '2026-12-16T09:45:01Z',
+    level: 'info',
+    source: 'config-apply',
+    message: 'applied desired revision 5 (100 HTTP rules, 5 L4 rules, 2 TLS certs) in 18ms'
+  },
+  {
+    timestamp: '2026-12-16T09:41:55Z',
+    level: 'debug',
+    source: 'relay-mux',
+    message: 'keepalive probe ok on listener relay-hk-tls (rtt=23.4ms)'
+  }
+]
+
+function createLogFixtureAuditEvents() {
+  return [
+    {
+      id: 'aud-301',
+      created_at: '2026-12-16T09:52:00Z',
+      actor_id: 'admin',
+      action: 'http_rule.update',
+      target_kind: 'http_rule',
+      target_id: '2',
+      result: 'succeeded',
+      metadata: {
+        agent_id: 'local',
+        frontend_url: 'https://local.plex.dev.proxy.infra.production.aws.cloud',
+        basic_auth_enabled: true,
+        http3_enabled: true,
+        changed_fields: ['basic_auth', 'cors', 'http3_enabled']
+      }
+    },
+    {
+      id: 'aud-302',
+      created_at: '2026-12-16T09:40:15Z',
+      actor_id: 'admin',
+      action: 'alert_channel.create',
+      target_kind: 'alert_channel',
+      target_id: 'ch-webhook',
+      result: 'succeeded',
+      metadata: {
+        type: 'webhook',
+        events: ['node.offline', 'node.recovered', 'cert.renewal_failed'],
+        vault_encrypted: true
+      }
+    },
+    {
+      id: 'aud-303',
+      created_at: '2026-12-16T09:20:08Z',
+      actor_id: 'ops-viewer',
+      action: 'alert_delivery.clear',
+      target_kind: 'alert_delivery',
+      target_id: 'all',
+      result: 'denied',
+      metadata: {
+        reason: 'missing required permission alerts.write',
+        ip: '198.51.100.44'
+      }
+    },
+    {
+      id: 'aud-304',
+      created_at: '2026-12-16T08:55:42Z',
+      actor_id: 'admin',
+      action: 'l4_rule.create',
+      target_kind: 'l4_rule',
+      target_id: '2',
+      result: 'succeeded',
+      metadata: {
+        agent_id: 'local',
+        listen_mode: 'tls_sni',
+        listen_port: 8443,
+        sni_hosts: ['stream.example.com', '*.media.example.com']
+      }
+    }
+  ]
+}
+
 function json(route, body, status = 200) {
   return route.fulfill({
     status,
@@ -293,6 +580,144 @@ async function fulfillPanelApi(route, fixture) {
     const id = decodeURIComponent(entriesMatch[1])
     return json(route, { entries: catalog[id] ?? [], direct_plugin: null })
   }
+  if (pathname === '/alerts/channels' && request.method() === 'GET') {
+    return json(route, { channels: fixture.alertChannels })
+  }
+  if (pathname === '/alerts/channels' && request.method() === 'POST') {
+    const payload = request.postDataJSON() || {}
+    const created = {
+      id: `ch-${fixture.alertChannels.length + 1}`,
+      name: payload.name || 'New Channel',
+      type: payload.type || 'webhook',
+      enabled: payload.enabled !== false,
+      cooldown_seconds: Number(payload.cooldown_seconds || 0),
+      has_secret: Boolean(payload.secrets && Object.keys(payload.secrets).length),
+      events: Array.isArray(payload.events) ? payload.events : [],
+      config: payload.config || {}
+    }
+    fixture.alertChannels.push(created)
+    return json(route, { channel: created }, 201)
+  }
+  const alertChannelMatch = pathname.match(/^\/alerts\/channels\/([^/]+)$/)
+  if (alertChannelMatch && request.method() === 'PUT') {
+    const id = decodeURIComponent(alertChannelMatch[1])
+    const payload = request.postDataJSON() || {}
+    const idx = fixture.alertChannels.findIndex((item) => item.id === id)
+    if (idx !== -1) {
+      fixture.alertChannels[idx] = { ...fixture.alertChannels[idx], ...payload, id }
+      return json(route, { channel: fixture.alertChannels[idx] })
+    }
+    return json(route, { channel: { ...payload, id } })
+  }
+  if (alertChannelMatch && request.method() === 'DELETE') {
+    const id = decodeURIComponent(alertChannelMatch[1])
+    fixture.alertChannels = fixture.alertChannels.filter((item) => item.id !== id)
+    return json(route, { ok: true })
+  }
+  const alertTestMatch = pathname.match(/^\/alerts\/channels\/([^/]+)\/test$/)
+  if (alertTestMatch && request.method() === 'POST') {
+    const id = decodeURIComponent(alertTestMatch[1])
+    const ch = fixture.alertChannels.find((item) => item.id === id)
+    const delivery = {
+      id: `del-test-${Date.now()}`,
+      channel_id: id,
+      channel_name: ch?.name || id,
+      channel_type: ch?.type || 'webhook',
+      event_type: 'test',
+      status: 'sent',
+      attempts: 1,
+      title: L('测试告警通知', 'Test Alert Notification'),
+      summary: L('测试通知发送成功', 'Test notification delivered successfully'),
+      created_at: new Date().toISOString()
+    }
+    fixture.alertDeliveries.unshift(delivery)
+    return json(route, { delivery })
+  }
+  if (pathname === '/alerts/deliveries' && request.method() === 'GET') {
+    const statusFilter = (url.searchParams.get('status') || '').trim()
+    const channelFilter = (url.searchParams.get('channel_id') || '').trim()
+    const eventFilter = (url.searchParams.get('event_type') || '').trim()
+    const deliveries = fixture.alertDeliveries.filter((item) => {
+      if (statusFilter && item.status !== statusFilter) return false
+      if (channelFilter && item.channel_id !== channelFilter) return false
+      if (eventFilter && item.event_type !== eventFilter) return false
+      return true
+    })
+    return json(route, { deliveries })
+  }
+  if (pathname === '/alerts/deliveries' && request.method() === 'DELETE') {
+    const deleted = fixture.alertDeliveries.length
+    fixture.alertDeliveries = []
+    return json(route, { ok: true, deleted })
+  }
+  const accessLogsMatch = pathname.match(/^\/agents\/([^/]+)\/access-logs$/)
+  if (accessLogsMatch && request.method() === 'GET') {
+    const agentId = decodeURIComponent(accessLogsMatch[1])
+    const proto = (url.searchParams.get('protocol') || '').trim().toLowerCase()
+    const statusClass = (url.searchParams.get('status_class') || '').trim().toLowerCase()
+    const ruleId = (url.searchParams.get('rule_id') || '').trim()
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+    const entries = logFixtureAccessEntries.filter((entry) => {
+      if (proto && entry.protocol !== proto) return false
+      if (ruleId && String(entry.rule_id) !== ruleId) return false
+      if (statusClass === '2xx' && !(entry.status >= 200 && entry.status < 300)) return false
+      if (statusClass === '3xx' && !(entry.status >= 300 && entry.status < 400)) return false
+      if (statusClass === '4xx' && !(entry.status >= 400 && entry.status < 500)) return false
+      if (statusClass === '5xx' && !(entry.status >= 500)) return false
+      if (q && !JSON.stringify(entry).toLowerCase().includes(q)) return false
+      return true
+    })
+    return json(route, {
+      agent_id: agentId,
+      enabled: true,
+      total: entries.length,
+      truncated: false,
+      entries
+    })
+  }
+  const runtimeLogsMatch = pathname.match(/^\/agents\/([^/]+)\/logs$/)
+  if (runtimeLogsMatch && request.method() === 'GET') {
+    const agentId = decodeURIComponent(runtimeLogsMatch[1])
+    const level = (url.searchParams.get('level') || '').trim().toLowerCase()
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+    const entries = logFixtureRuntimeEntries.filter((entry) => {
+      if (level && entry.level !== level) return false
+      if (q && !JSON.stringify(entry).toLowerCase().includes(q)) return false
+      return true
+    })
+    return json(route, {
+      agent_id: agentId,
+      enabled: true,
+      total: entries.length,
+      truncated: false,
+      entries
+    })
+  }
+  if (pathname === '/access/audit-events' && request.method() === 'GET') {
+    const targetKind = (url.searchParams.get('target_kind') || '').trim().toLowerCase()
+    const resultFilter = (url.searchParams.get('result') || '').trim().toLowerCase()
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+    const auditEvents = fixture.auditEvents.filter((evt) => {
+      if (targetKind && evt.target_kind !== targetKind) return false
+      if (resultFilter && evt.result !== resultFilter) return false
+      if (q && !JSON.stringify(evt).toLowerCase().includes(q)) return false
+      return true
+    })
+    return json(route, {
+      audit_events: auditEvents,
+      total: auditEvents.length,
+      page: 1,
+      limit: 50,
+      total_pages: 1,
+      has_more: false,
+      next_cursor: ''
+    })
+  }
+  if (pathname === '/access/audit-events' && request.method() === 'DELETE') {
+    const deleted = fixture.auditEvents.length
+    fixture.auditEvents = []
+    return json(route, { ok: true, deleted })
+  }
   if (pathname === '/revision-events') return json(route, { events: [], next_cursor: 0 })
   if (pathname.startsWith('/operations/')) return json(route, { operation_id: 'op-1', apply_status: 'applied', completed_at: '2026-10-01T08:00:00Z', agents: [] })
   if (pathname === '/pki/control-migration') return json(route, { migration: fixture.migration })
@@ -334,7 +759,12 @@ const browser = await launchBrowser()
 for (const width of widths) {
   for (const theme of themes) {
     const context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1, hasTouch: width < 1024, locale: captureLocale })
-    const fixture = { migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 } }
+    const fixture = {
+      migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 },
+      alertChannels: createAlertFixtureChannels(),
+      alertDeliveries: createAlertFixtureDeliveries(),
+      auditEvents: createLogFixtureAuditEvents()
+    }
     await context.route('**/panel-api/**', (route) => fulfillPanelApi(route, fixture))
     await context.addInitScript(({ initialTheme, initialLocale }) => {
       localStorage.setItem('panel_token', 'admin')
@@ -625,8 +1055,9 @@ for (const width of widths) {
       await page.getByRole('button', { name: L('添加规则', 'Add Rule') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('rules-create')
-      await page.locator('[data-tab="headers"]').click()
-      await capture('rules-proxy-behavior')
+      await page.locator('[data-test="workbench-section-security"] .workbench-section__trigger').click()
+      await page.locator('[data-test="workbench-section-upstream"] .workbench-section__trigger').click()
+      await capture('rules-workbench-advanced')
       await closeDialog()
       await page.getByRole('button', { name: L('筛选', 'Filter') }).click()
       await capture('rules-filter')
@@ -650,6 +1081,48 @@ for (const width of widths) {
       await page.getByRole('button', { name: L('添加 L4 规则', 'Add L4 Rule') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('l4-create')
+      await page.locator('[data-test="section-proxy-protocol"] .workbench-section__trigger').click()
+      await page.locator('[data-test="section-routing"] .workbench-section__trigger').click()
+      await capture('l4-workbench-advanced')
+      await closeDialog()
+    })
+
+    await step('notifications', async () => {
+      await open('/notifications', L('通知中心', 'Notification Center'))
+      await page.locator('[data-testid="alert-channel-card"]').first().waitFor({ timeout: 8000 })
+      await capture('notifications')
+      await page.locator('[data-testid="alert-create-btn"]').click()
+      await page.locator('[data-testid="alert-channel-drawer"]').waitFor({ timeout: 4000 })
+      await capture('notifications-create')
+      await closeDialog()
+      await page.locator('[data-testid="alert-delivery-row"]').nth(1).click()
+      await page.locator('[data-testid="delivery-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('notifications-delivery-detail')
+      await closeDialog()
+    })
+
+    await step('logs', async () => {
+      await open('/logs', L('日志中心', 'Log Center'))
+      const accessItem = page.locator('[data-testid="access-log-row"], [data-testid="access-log-card"]').filter({ visible: true }).first()
+      await accessItem.waitFor({ timeout: 8000 })
+      await capture('logs-access')
+      await accessItem.click()
+      await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('logs-access-detail')
+      await closeDialog()
+
+      await page.locator('[data-testid="logs-tab-runtime"]').click()
+      const runtimeItem = page.locator('[data-testid="runtime-log-row"], [data-testid="runtime-log-card"]').filter({ visible: true }).first()
+      await runtimeItem.waitFor({ timeout: 8000 })
+      await capture('logs-runtime')
+
+      await page.locator('[data-testid="logs-tab-audit"]').click()
+      const auditItem = page.locator('[data-testid="audit-log-row"], [data-testid="audit-log-card"]').filter({ visible: true }).first()
+      await auditItem.waitFor({ timeout: 8000 })
+      await capture('logs-audit')
+      await auditItem.click()
+      await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('logs-audit-detail')
       await closeDialog()
     })
 

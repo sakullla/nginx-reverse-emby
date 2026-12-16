@@ -22,6 +22,7 @@ import TopBar from '../components/layout/TopBar.vue'
 import LoginPage from '../pages/LoginPage.vue'
 import SetupWizardPage from '../pages/SetupWizardPage.vue'
 import LogsPage from '../pages/LogsPage.vue'
+import NotificationsPage from '../pages/NotificationsPage.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
@@ -65,8 +66,64 @@ const mocks = vi.hoisted(() => ({
   routerReplace: vi.fn(async () => undefined),
   verifyToken: vi.fn(async () => true),
   fetchAgents: vi.fn(async () => [{ id: 'local', name: 'local', is_local: true, status: 'online' }]),
-  fetchAgentAccessLogs: vi.fn(async () => ({ entries: [], enabled: true })),
-  fetchAuditEventsPage: vi.fn(async () => ({ audit_events: [], total: 0, has_more: false, next_cursor: '' })),
+  fetchRules: vi.fn(async () => [{ id: 1, frontend_url: 'https://emby.example.com' }]),
+  fetchL4Rules: vi.fn(async () => [{ id: 2, protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565 }]),
+  fetchAgentAccessLogs: vi.fn(async () => ({
+    entries: [
+      {
+        timestamp: '2026-12-16T10:00:00Z',
+        protocol: 'http',
+        rule_id: 1,
+        client_ip: '203.0.113.10',
+        method: 'GET',
+        host: 'emby.example.com',
+        path: '/System/Info',
+        upstream: 'http://192.168.1.10:8096',
+        status: 200,
+        outcome: 'ok',
+        duration_ms: 42,
+        bytes_in: 512,
+        bytes_out: 4096
+      }
+    ],
+    enabled: true,
+    total: 1,
+    truncated: false
+  })),
+  fetchAgentRuntimeLogs: vi.fn(async () => ({
+    entries: [
+      {
+        timestamp: '2026-12-16T10:01:00Z',
+        level: 'error',
+        source: 'http-proxy',
+        message: 'upstream dial timeout after 5000ms'
+      }
+    ],
+    enabled: true,
+    total: 1,
+    truncated: false
+  })),
+  fetchAuditEventsPage: vi.fn(async () => ({
+    audit_events: [
+      {
+        id: 'evt-1',
+        created_at: '2026-12-16T10:02:00Z',
+        actor_id: 'admin',
+        action: 'alert_delivery.clear',
+        target_kind: 'alert_delivery',
+        target_id: 'all',
+        result: 'succeeded',
+        metadata: { deleted: 2, source: 'panel' }
+      }
+    ],
+    total: 1,
+    page: 1,
+    limit: 50,
+    total_pages: 1,
+    has_more: false,
+    next_cursor: ''
+  })),
+  clearAuditEvents: vi.fn(async () => ({ ok: true, deleted: 1 })),
   fetchSetupStatus: vi.fn(async () => ({ ok: true, setup_required: true })),
   completeSetup: vi.fn(async () => ({ panel_token: 'tok-1', register_token: 'reg-1' })),
   fetchAlertChannels: vi.fn(async () => [
@@ -93,6 +150,19 @@ const mocks = vi.hoisted(() => ({
       title: 'Node Offline',
       summary: 'edge-1 went offline',
       created_at: '2026-12-15T10:00:00Z'
+    },
+    {
+      id: 'del-2',
+      channel_id: 'ch-1',
+      channel_name: 'Ops Webhook',
+      channel_type: 'webhook',
+      event_type: 'cert.renewal_failed',
+      status: 'failed',
+      attempts: 3,
+      title: 'Certificate Renewal Failed',
+      summary: 'ACME challenge failed for media.example.com',
+      error_message: 'HTTP 502 Bad Gateway from webhook endpoint',
+      created_at: '2026-12-16T08:30:00Z'
     }
   ]),
   fetchPluginCapabilitiesStatus: vi.fn(async () => ({
@@ -165,14 +235,18 @@ vi.mock('@tanstack/vue-query', async () => {
 vi.mock('../api', () => ({
   verifyToken: mocks.verifyToken,
   fetchAgents: mocks.fetchAgents,
+  fetchRules: mocks.fetchRules,
+  fetchL4Rules: mocks.fetchL4Rules,
   fetchHTTPBackendProviders: vi.fn(async () => [])
 }))
 vi.mock('../api/access', () => ({
   logout: vi.fn(async () => undefined),
-  fetchAuditEventsPage: mocks.fetchAuditEventsPage
+  fetchAuditEventsPage: mocks.fetchAuditEventsPage,
+  clearAuditEvents: mocks.clearAuditEvents
 }))
 vi.mock('../api/logs', () => ({
-  fetchAgentAccessLogs: mocks.fetchAgentAccessLogs
+  fetchAgentAccessLogs: mocks.fetchAgentAccessLogs,
+  fetchAgentRuntimeLogs: mocks.fetchAgentRuntimeLogs
 }))
 vi.mock('../api/setup', () => ({
   fetchSetupStatus: mocks.fetchSetupStatus,
@@ -187,7 +261,8 @@ vi.mock('../api/alerts', async (importOriginal) => {
     createAlertChannel: vi.fn(async () => ({})),
     updateAlertChannel: vi.fn(async () => ({})),
     deleteAlertChannel: vi.fn(async () => undefined),
-    testAlertChannel: vi.fn(async () => ({ status: 'sent' }))
+    testAlertChannel: vi.fn(async () => ({ status: 'sent' })),
+    clearAlertDeliveries: vi.fn(async () => ({ ok: true, deleted: 2 }))
   }
 })
 vi.mock('../api/plugins', () => ({
@@ -537,6 +612,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
 
     expect(sidebar.text()).toContain('NRE')
     expect(sidebar.text()).toContain('HTTP Rules')
+    expect(sidebar.text()).toContain('Notifications')
     expect(sidebar.text()).toContain('Log Center'.replace('Log Center', 'Logs'))
     expect(sidebar.text()).not.toContain('Nginx Proxy')
     expect(topbar.text()).toContain('Traffic')
@@ -545,30 +621,87 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(collectLeakedChinese(topbar.element)).toEqual([])
   })
 
-  it('renders LogsPage (access & audit tabs) in en-US with zero Chinese leaks', async () => {
+  it('renders 3-tab LogsPage (access, runtime, audit) and LogDetailDrawer in en-US with zero Chinese leaks', async () => {
     const wrapper = trackMount(LogsPage)
     await flushPromises()
+    await nextTick()
 
     expect(wrapper.text()).toContain('Log Center')
     expect(wrapper.text()).toContain('Proxy Access Logs')
+    expect(wrapper.text()).toContain('Node Runtime Logs')
+    expect(wrapper.text()).toContain('Global Audit Logs')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="access-log-row"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Proxy Access Log Details')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    await document.body.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('upstream dial timeout')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="runtime-log-row"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Node Runtime Log Details')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    await document.body.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
 
     await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('Global Audit Logs')
+    await nextTick()
+    expect(wrapper.text()).toContain('alert_delivery.clear')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="audit-log-row"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Audit Event Details')
+    expect(collectLeakedChinese(document.body)).toEqual([])
   })
 
-  it('renders SettingsAlerts and SettingsAbout in en-US with zero Chinese leaks', async () => {
-    const alerts = trackMount(SettingsAlerts)
+  it('renders NotificationsPage, SettingsAlerts (drawers & confirm), and SettingsAbout in en-US with zero Chinese leaks', async () => {
+    const notifications = trackMount(NotificationsPage)
     await flushPromises()
+    await nextTick()
+    expect(notifications.text()).toContain('Notification Center')
+    expect(notifications.text()).toContain('Delivery History')
+    expect(notifications.text()).toContain('Clear History')
+    expect(collectLeakedChinese(notifications.element)).toEqual([])
+
+    await notifications.get('[data-testid="alert-create-btn"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Event Subscriptions')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    notifications.unmount()
+
+    const alerts = trackMount(SettingsAlerts, { props: { embedded: true } })
+    await flushPromises()
+    await nextTick()
     expect(alerts.text()).toContain('Alert Notifications')
     expect(alerts.text()).toContain('Delivery History')
     expect(collectLeakedChinese(alerts.element)).toEqual([])
 
-    await alerts.get('[data-testid="alert-create-btn"]').trigger('click')
+    const deliveryRows = alerts.findAll('[data-testid="alert-delivery-row"]')
+    expect(deliveryRows.length).toBeGreaterThanOrEqual(2)
+    await deliveryRows[1].trigger('click')
     await nextTick()
+    expect(document.body.textContent).toContain('Delivery Details')
+    expect(document.body.textContent).toContain('Error Diagnostics (Redacted)')
     expect(collectLeakedChinese(document.body)).toEqual([])
+    alerts.unmount()
+
+    const clearAlerts = trackMount(SettingsAlerts)
+    await flushPromises()
+    await clearAlerts.get('[data-testid="delivery-clear-btn"]').trigger('click')
+    await nextTick()
+    expect(document.body.textContent).toContain('Clear Delivery History')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    clearAlerts.unmount()
 
     const about = trackMount(SettingsAbout)
     await flushPromises()
@@ -606,53 +739,104 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     dialog.unmount()
   })
 
-  it('renders RuleForm across all tabs in en-US with zero Chinese leaks', async () => {
+  it('renders redesigned RuleForm across core, presets, and all 4 WorkbenchSections in en-US with zero Chinese leaks', async () => {
     const wrapper = trackMount(RuleForm, {
       props: { agentId: 'local' }
     })
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.text()).toContain('Basic')
+    expect(wrapper.text()).toContain('Quick Presets')
+    expect(wrapper.text()).toContain('Core Configuration')
     expect(wrapper.text()).toContain('Frontend URL')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    await wrapper.get('[data-tab="headers"]').trigger('click')
+    await wrapper.get('[data-test="workbench-section-security"] .workbench-section__trigger').trigger('click')
+    await nextTick()
+    await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('HTTP Basic Auth')
+    expect(wrapper.text()).toContain('Auth Realm')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="workbench-section-headers"] .workbench-section__trigger').trigger('click')
+    await nextTick()
+    await wrapper.get('input[name="security_hsts"]').setValue(true)
+    await wrapper.get('input[name="cors_enabled"]').setValue(true)
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('Security Response Headers')
+    expect(wrapper.text()).toContain('CORS Policy')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="workbench-section-upstream"] .workbench-section__trigger').trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.text()).toContain('Proxy Behavior')
-    expect(wrapper.text()).toContain('HTTP Basic Auth')
+    expect(wrapper.text()).toContain('Upstream TLS & Timeouts')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    await wrapper.get('[data-tab="relay"]').trigger('click')
+    await wrapper.get('[data-test="workbench-section-routing"] .workbench-section__trigger').trigger('click')
     await flushPromises()
     await nextTick()
-    expect(wrapper.text()).toContain('Relay Chain')
+    expect(wrapper.text()).toContain('Relay Forwarding Chain')
+    expect(wrapper.text()).toContain('Egress Profile')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    expect(collectLeakedChinese(document.body)).toEqual([])
   })
 
-  it('renders L4RuleForm across all tabs in en-US with zero Chinese leaks', async () => {
+  it('renders redesigned L4RuleForm across all operating modes and WorkbenchSections in en-US with zero Chinese leaks', async () => {
     const wrapper = trackMount(L4RuleForm, {
       props: { agentId: 'local' }
     })
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.text()).toContain('Listen Entry')
     expect(wrapper.text()).toContain('Operating Mode')
+    expect(wrapper.text()).toContain('Listen Entry')
+    expect(wrapper.text()).toContain('Port Forward')
+    expect(wrapper.text()).toContain('TLS SNI Routing')
+    expect(wrapper.text()).toContain('Proxy Entry')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    await wrapper.get('[data-tab="protocol"]').trigger('click')
+    await wrapper.get('[data-test="port-range-toggle"]').setValue(true)
+    await nextTick()
+    expect(wrapper.text()).toContain('Backend Port Mapping')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="section-proxy-protocol"] .workbench-section__trigger').trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.text()).toContain('Decode PROXY Protocol')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    await wrapper.get('[data-tab="relay"]').trigger('click')
+    await wrapper.get('[data-test="section-security"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('Security Protection Plugins')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="section-routing"] .workbench-section__trigger').trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.text()).toContain('Relay Chain')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="l4-mode-card-tls_sni"]').trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain('SNI Hostnames')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-test="l4-mode-card-proxy"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-test="proxy-auth-toggle"]').setValue(true)
+    await wrapper.get('[data-test="l4-protocol-udp"]').trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain('Proxy Entry Auth')
+    expect(wrapper.text()).toContain('UDP SOCKS5')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    expect(collectLeakedChinese(document.body)).toEqual([])
   })
 
   it('renders CertificateForm and AgentDdnsForm in en-US with zero Chinese leaks', async () => {

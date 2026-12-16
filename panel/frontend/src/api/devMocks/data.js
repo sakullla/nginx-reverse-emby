@@ -270,7 +270,7 @@ function generateMockRules(count) {
     const envPrefix = env ? `${env}.` : ''
     const subdomain = `${svc.name}${instance}.${envPrefix}proxy`
     const ip = `192.168.${Math.floor(i / 50) + 1}.${(i % 50) + 10}`
-    rules.push({
+    const rule = {
       id: i,
       frontend_url: `https://${subdomain}.${domain}`,
       backends: [{ url: `http://${ip}:${svc.port}` }],
@@ -283,7 +283,51 @@ function generateMockRules(count) {
       custom_headers: [],
       relay_layers: [],
       relay_obfs: false
-    })
+    }
+    if (i === 1) {
+      rule.redirect_http_to_https = true
+      rule.redirect_http_status = 301
+      rule.http3_enabled = true
+      rule.rillight_acceleration = true
+      rule.security_headers = {
+        hsts: true,
+        hsts_max_age: 31536000,
+        hsts_include_subdomains: true,
+        hsts_preload: false,
+        x_frame_options: 'SAMEORIGIN',
+        referrer_policy: 'strict-origin-when-cross-origin'
+      }
+    } else if (i === 2) {
+      rule.redirect_http_to_https = true
+      rule.redirect_http_status = 308
+      rule.http3_enabled = true
+      rule.basic_auth = {
+        enabled: true,
+        realm: 'Admin Portal',
+        users: [{ username: 'ops', has_password: true }]
+      }
+      rule.cors = {
+        enabled: true,
+        allow_origins: ['https://app.example.com'],
+        allow_methods: ['GET', 'POST', 'OPTIONS'],
+        allow_headers: ['Authorization', 'Content-Type'],
+        expose_headers: [],
+        max_age: 600,
+        allow_credentials: false
+      }
+    } else if (i === 3) {
+      rule.http3_enabled = false
+      rule.upstream_tls = {
+        insecure_skip_verify: true,
+        server_name: 'origin.internal'
+      }
+      rule.timeouts = {
+        dial_ms: 5000,
+        tls_handshake_ms: 5000,
+        response_header_ms: 15000
+      }
+    }
+    rules.push(rule)
   }
   return rules
 }
@@ -401,7 +445,13 @@ function normalizeL4Backends(rule = {}) {
 }
 
 function normalizeL4Rule(rule = {}) {
-  const listenMode = rule.listen_mode === 'proxy' ? 'proxy' : 'tcp'
+  const rawMode = String(rule.listen_mode || 'tcp').trim().toLowerCase()
+  const listenMode = rawMode === 'proxy'
+    ? 'proxy'
+    : (rawMode === 'tls_sni' ? 'tls_sni' : 'tcp')
+  const sniHosts = listenMode === 'tls_sni' && Array.isArray(rule.sni_hosts)
+    ? rule.sni_hosts.map((host) => String(host || '').trim()).filter(Boolean)
+    : []
   const egressProfileID = normalizeEgressProfileID(rule)
   return {
     ...rule,
@@ -411,6 +461,8 @@ function normalizeL4Rule(rule = {}) {
     },
     relay_obfs: rule.relay_obfs === true,
     listen_mode: listenMode,
+    sni_hosts: sniHosts,
+    sni_default: listenMode === 'tls_sni' && rule.sni_default === true,
     proxy_entry_auth: listenMode === 'proxy'
       ? {
           enabled: rule.proxy_entry_auth?.enabled === true,
@@ -1585,6 +1637,43 @@ const mockL4RulesByAgent = (() => {
           relay_obfs: false,
           enabled: true,
           tags: ['TCP', ':25565', 'game']
+        },
+        {
+          id: nextId++,
+          agent_id: 'local',
+          protocol: 'tcp',
+          listen_mode: 'tls_sni',
+          listen_host: '0.0.0.0',
+          listen_port: 8443,
+          sni_hosts: ['stream.example.com', '*.media.example.com'],
+          sni_default: false,
+          backends: [
+            { host: '192.168.1.30', port: 8443 }
+          ],
+          load_balancing: { strategy: 'adaptive' },
+          relay_layers: [],
+          relay_obfs: false,
+          enabled: true,
+          tags: ['TCP', ':8443', 'tls-sni', 'media']
+        },
+        {
+          id: nextId++,
+          agent_id: 'local',
+          protocol: 'tcp',
+          listen_mode: 'proxy',
+          listen_host: '0.0.0.0',
+          listen_port: 1080,
+          proxy_entry_auth: {
+            enabled: true,
+            username: 'ops-proxy',
+            password: ''
+          },
+          backends: [],
+          load_balancing: { strategy: 'adaptive' },
+          relay_layers: [],
+          relay_obfs: false,
+          enabled: true,
+          tags: ['TCP', ':1080', 'proxy']
         },
         ...generateMockL4Rules('local', 2, nextId)
       ]
