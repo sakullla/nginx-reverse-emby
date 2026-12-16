@@ -4,12 +4,7 @@
       <div class="rules-page__header-left">
         <h1 class="rules-page__title">L4 规则</h1>
         <p class="rules-page__subtitle">
-          <template v-if="hasAgentFilter">
-            共 {{ listTotal }} 条 · 本页 {{ rules.length }} 条 · 启用 {{ enabledCount }} 条
-          </template>
-          <template v-else>
-            暂无可用节点
-          </template>
+          {{ subtitleText }}
         </p>
       </div>
       <div class="rules-page__header-right">
@@ -330,6 +325,17 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
+import { locale } from '../i18n/index.js'
+
+const subtitleText = computed(() => {
+  if (!hasAgentFilter.value) {
+    return locale.value === 'en-US' ? 'No nodes available' : '暂无可用节点'
+  }
+  if (locale.value === 'en-US') {
+    return `${listTotal.value} total · ${rules.value.length} on page · ${enabledCount.value} enabled`
+  }
+  return `共 ${listTotal.value} 条 · 本页 ${rules.value.length} 条 · 启用 ${enabledCount.value} 条`
+})
 import { useL4RulesList, useCreateL4Rule, useUpdateL4Rule, useDeleteL4Rule } from '../hooks/useL4Rules'
 import { useCreateQueryParam } from '../hooks/useCreateQueryParam'
 import { useDiagnoseL4Rule, useDiagnosticTask } from '../hooks/useDiagnostics'

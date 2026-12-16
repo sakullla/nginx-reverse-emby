@@ -99,6 +99,7 @@
 import { computed } from 'vue'
 import { agentTrafficBytes, formatBytes, formatQuota, usagePercent } from '../../utils/trafficStats.js'
 import { rate } from '../../utils/agentMetrics.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   summary: { type: Object, default: () => ({}) },
@@ -122,12 +123,15 @@ const usedSub = computed(() => {
   if (showLoading.value) return null
   if (!hasQuota.value) return null
   if (percent.value == null) return null
+  if (locale.value === 'en-US') {
+    return `${percent.value}% of quota · Quota ${formatQuota(props.summary.monthly_quota_bytes, 'Unlimited')}`
+  }
   return `占额度 ${percent.value}% · 额度 ${formatQuota(props.summary.monthly_quota_bytes, '无限制')}`
 })
 
 const remainingDisplay = computed(() => {
   if (showLoading.value) return '—'
-  if (!hasQuota.value) return '无限制'
+  if (!hasQuota.value) return locale.value === 'en-US' ? 'Unlimited' : '无限制'
   if (props.summary.remaining_bytes != null && props.summary.remaining_bytes !== '') {
     return formatBytes(props.summary.remaining_bytes)
   }
@@ -138,7 +142,7 @@ const remainingDisplay = computed(() => {
 
 const remainingSub = computed(() => {
   if (showLoading.value) return null
-  if (!hasQuota.value) return '未设置月额度'
+  if (!hasQuota.value) return locale.value === 'en-US' ? 'No monthly quota set' : '未设置月额度'
   return null
 })
 

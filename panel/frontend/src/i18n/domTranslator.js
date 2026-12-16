@@ -168,6 +168,41 @@ export function createDomTranslator(rootEl) {
     }
   }
 
+  function untrackNode(node) {
+    if (!node) return
+    if (node.nodeType === 3) {
+      trackedTextNodes.delete(node)
+      textOriginals.delete(node)
+      textLastWritten.delete(node)
+      return
+    }
+    if (node.nodeType !== 1) return
+    trackedElements.delete(node)
+    attrOriginals.delete(node)
+    attrLastWritten.delete(node)
+    const children = node.childNodes
+    for (let i = 0; i < children.length; i += 1) {
+      untrackNode(children[i])
+    }
+  }
+
+  function pruneDisconnected() {
+    for (const node of trackedTextNodes) {
+      if (!node.isConnected) {
+        trackedTextNodes.delete(node)
+        textOriginals.delete(node)
+        textLastWritten.delete(node)
+      }
+    }
+    for (const el of trackedElements) {
+      if (!el.isConnected) {
+        trackedElements.delete(el)
+        attrOriginals.delete(el)
+        attrLastWritten.delete(el)
+      }
+    }
+  }
+
   function ensureObserver() {
     if (observer || typeof MutationObserver === 'undefined' || !rootEl) return
     observer = new MutationObserver((mutations) => {
@@ -180,10 +215,18 @@ export function createDomTranslator(rootEl) {
           } else if (m.type === 'attributes') {
             processElementAttrs(m.target)
           } else if (m.type === 'childList') {
+            for (const removed of m.removedNodes) {
+              if (!removed.isConnected) {
+                untrackNode(removed)
+              }
+            }
             for (const added of m.addedNodes) {
               translateSubtree(added)
             }
           }
+        }
+        if (trackedTextNodes.size > 500 || trackedElements.size > 500) {
+          pruneDisconnected()
         }
       } finally {
         isApplying = false
@@ -214,6 +257,7 @@ export function createDomTranslator(rootEl) {
     }
     isApplying = true
     try {
+      pruneDisconnected()
       translateSubtree(rootEl)
     } finally {
       isApplying = false
@@ -226,7 +270,14 @@ export function createDomTranslator(rootEl) {
     restoreAll()
   }
 
-  return { apply, disconnect }
+  function getTrackedCounts() {
+    return {
+      textNodes: trackedTextNodes.size,
+      elements: trackedElements.size
+    }
+  }
+
+  return { apply, disconnect, pruneDisconnected, getTrackedCounts }
 }
 
 export function useAutoI18n(targetRef) {

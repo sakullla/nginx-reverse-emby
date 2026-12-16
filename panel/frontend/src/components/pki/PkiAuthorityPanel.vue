@@ -17,14 +17,14 @@
         :status="authorityStatusTone(authority.status)"
       >
         <template #header-left>
-          <span class="authority-card__title">第 {{ authority.generation }} 代</span>
+          <span class="authority-card__title">{{ locale === 'en-US' ? `Generation ${authority.generation}` : `第 ${authority.generation} 代` }}</span>
           <PkiStatusBadge :status="authority.status" :label="authorityStatusLabel(authority.status)" />
         </template>
         <p class="authority-card__hint">
           {{ authority.status === 'active' ? '正在给节点签发证书' : '已不再作为主信任根' }}
         </p>
         <template #footer>
-          <span class="authority-card__meta">有效至 {{ formatDay(authority.not_after) }}</span>
+          <span class="authority-card__meta">{{ locale === 'en-US' ? `Valid until ${formatDay(authority.not_after)}` : `有效至 ${formatDay(authority.not_after)}` }}</span>
         </template>
       </BaseListCard>
 
@@ -40,6 +40,7 @@
 import BaseListCard from '../base/BaseListCard.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
+import { locale } from '../../i18n'
 
 const props = defineProps({
   authorities: { type: Array, default: () => [] },
@@ -59,7 +60,7 @@ function formatDay(value) {
   if (!value) return '—'
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return props.formatDate(value)
-  return parsed.toLocaleDateString('zh-CN')
+  return parsed.toLocaleDateString(locale.value)
 }
 </script>
 

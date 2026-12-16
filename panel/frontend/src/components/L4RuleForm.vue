@@ -585,6 +585,7 @@ import { useCreateL4Rule, useUpdateL4Rule } from '../hooks/useL4Rules'
 import { useAllRelayListeners } from '../hooks/useRelayListeners'
 import { useEgressProfiles } from '../hooks/useEgressProfiles'
 import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { locale } from '../i18n'
 import { useAutoI18n } from '../i18n/domTranslator'
 import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
@@ -743,11 +744,11 @@ function createFormState(initialData) {
   }
 }
 
-const ACCESS_LOG_MODE_OPTIONS = [
-  { value: 'inherit', label: '跟随全局默认' },
-  { value: 'enabled', label: '开启' },
-  { value: 'disabled', label: '关闭' },
-]
+const ACCESS_LOG_MODE_OPTIONS = computed(() => [
+  { value: 'inherit', label: locale.value === 'en-US' ? 'Follow Global Default' : '跟随全局默认' },
+  { value: 'enabled', label: locale.value === 'en-US' ? 'On' : '开启' },
+  { value: 'disabled', label: locale.value === 'en-US' ? 'Off' : '关闭' },
+])
 
 const form = ref(createFormState(props.initialData))
 

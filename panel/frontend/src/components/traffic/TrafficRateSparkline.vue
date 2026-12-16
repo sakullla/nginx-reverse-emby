@@ -16,6 +16,7 @@
 <script setup>
 import { computed } from 'vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   points: { type: Array, default: () => [] },
@@ -23,11 +24,12 @@ const props = defineProps({
 })
 
 const labelText = computed(() => {
+  const en = locale.value === 'en-US'
   switch (props.granularity) {
-    case 'hour': return '当前小时'
-    case 'day': return '今日用量'
-    case 'month': return '当月用量'
-    default: return '当前用量'
+    case 'hour': return en ? 'Current Hour' : '当前小时'
+    case 'day': return en ? 'Today' : '今日用量'
+    case 'month': return en ? 'This Month' : '当月用量'
+    default: return en ? 'Current Usage' : '当前用量'
   }
 })
 
@@ -43,7 +45,7 @@ const currentRate = computed(() => {
 })
 
 const series = computed(() => [{
-  name: '用量',
+  name: locale.value === 'en-US' ? 'Usage' : '用量',
   data: sparkData.value
 }])
 

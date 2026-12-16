@@ -85,12 +85,21 @@
 import { ref, computed, watch } from 'vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n/index.js'
 
-const pageSizeOptions = [
-  { value: 10, label: '10 条/页' },
-  { value: 20, label: '20 条/页' },
-  { value: 50, label: '50 条/页' }
-]
+const pageSizeOptions = computed(() => (
+  locale.value === 'en-US'
+    ? [
+        { value: 10, label: '10 / page' },
+        { value: 20, label: '20 / page' },
+        { value: 50, label: '50 / page' }
+      ]
+    : [
+        { value: 10, label: '10 条/页' },
+        { value: 20, label: '20 条/页' },
+        { value: 50, label: '50 条/页' }
+      ]
+))
 
 const props = defineProps({
   rows: { type: Array, default: () => [] },
@@ -167,15 +176,16 @@ function rowKey(row) {
 }
 
 function rowLabel(row) {
+  const en = locale.value === 'en-US'
   switch (row.scope_type) {
     case 'http': return 'HTTP'
     case 'l4': return 'L4'
     case 'relay': return 'Relay'
-    case 'http_rule': return `HTTP 规则 #${row.scope_id}`
-    case 'l4_rule': return `L4 规则 #${row.scope_id}`
-    case 'relay_listener': return `Relay 监听 #${row.scope_id}`
-    case 'host_total': return '主机总计'
-    case 'host_interface': return `接口 ${row.scope_id}`
+    case 'http_rule': return en ? `HTTP Rule #${row.scope_id}` : `HTTP 规则 #${row.scope_id}`
+    case 'l4_rule': return en ? `L4 Rule #${row.scope_id}` : `L4 规则 #${row.scope_id}`
+    case 'relay_listener': return en ? `Relay Listener #${row.scope_id}` : `Relay 监听 #${row.scope_id}`
+    case 'host_total': return en ? 'Host Total' : '主机总计'
+    case 'host_interface': return en ? `Interface ${row.scope_id}` : `接口 ${row.scope_id}`
     default: return row.scope_id ? `${row.scope_type} #${row.scope_id}` : row.scope_type || '-'
   }
 }

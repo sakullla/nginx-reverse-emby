@@ -20,7 +20,7 @@
     <template v-if="migration?.enabled">
       <div class="migration-progress" role="status">
         <strong>{{ phases[migration.phase] || '正在检查' }}</strong>
-        <span>{{ migration.ready }} / {{ migration.required }} 个节点就绪</span>
+        <span>{{ locale === 'en-US' ? `${migration.ready} / ${migration.required} nodes ready` : `${migration.ready} / ${migration.required} 个节点就绪` }}</span>
       </div>
       <ul v-if="migration.blockers?.length" class="migration-blockers" aria-label="等待处理的链路">
         <li v-for="(blocker, index) in migration.blockers" :key="index">
@@ -32,7 +32,7 @@
           </div>
           <span>{{ reasons[blocker.code] || '等待确认当前链路' }}</span>
           <time v-if="proofTime(blocker.last_proof)" :datetime="blocker.last_proof">
-            上次握手 {{ proofTime(blocker.last_proof) }}
+            {{ locale === 'en-US' ? `Last handshake ${proofTime(blocker.last_proof)}` : `上次握手 ${proofTime(blocker.last_proof)}` }}
           </time>
         </li>
       </ul>
@@ -46,6 +46,7 @@ import BaseButton from '../base/BaseButton.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { api } from '../../api/client'
+import { locale } from '../../i18n/index.js'
 
 defineProps({
   agentDisplayName: { type: Function, default: (id) => id }
@@ -99,7 +100,7 @@ const reasons = {
 function proofTime(value) {
   if (!value || value.startsWith('0001-')) return ''
   const time = new Date(value)
-  return Number.isNaN(time.getTime()) ? '' : time.toLocaleString()
+  return Number.isNaN(time.getTime()) ? '' : time.toLocaleString(locale.value)
 }
 
 function scheduleRefresh() {

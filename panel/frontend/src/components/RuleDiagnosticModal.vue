@@ -14,7 +14,7 @@
           <div class="diagnostic-modal__eyebrow">{{ kindLabel }}</div>
           <h3 class="diagnostic-modal__headline">{{ ruleLabel }}</h3>
           <p class="diagnostic-modal__subtitle">{{ endpointLabel }}</p>
-          <p v-if="agentLabel" class="diagnostic-modal__meta">节点: {{ agentLabel }}</p>
+          <p v-if="agentLabel" class="diagnostic-modal__meta">{{ locale === 'en-US' ? `Node: ${agentLabel}` : `节点: ${agentLabel}` }}</p>
         </div>
         <span
           class="diagnostic-modal__state"
@@ -69,7 +69,7 @@
           <div class="diagnostic-section__title">Relay 路径探测</div>
           <div v-for="(pathReport, pathIndex) in relayPaths" :key="pathIndex" class="relay-path-card">
             <div class="relay-path-card__header">
-              <span class="relay-path-card__name">路径 {{ pathIndex + 1 }}</span>
+              <span class="relay-path-card__name">{{ locale === 'en-US' ? `Path ${pathIndex + 1}` : `路径 ${pathIndex + 1}` }}</span>
               <span v-if="pathReport.selected" class="pill pill--success">已选中</span>
               <span :class="`pill pill--${pathReport.success ? 'success' : 'danger'}`">
                 {{ pathReport.success ? '成功' : '失败' }}
@@ -122,7 +122,7 @@
         <div v-if="backendSummaries.length" class="diagnostic-modal__backends">
           <button type="button" class="diagnostic-modal__section-title diagnostic-modal__section-title--toggle" @click="showBackends = !showBackends">
             <span>后端延迟</span>
-            <span v-if="backendSummaries.length" class="diagnostic-modal__sample-count">{{ backendSummaries.length }} 个</span>
+            <span v-if="backendSummaries.length" class="diagnostic-modal__sample-count">{{ locale === 'en-US' ? `${backendSummaries.length} items` : `${backendSummaries.length} 个` }}</span>
             <span class="diagnostic-modal__toggle" :class="{ 'diagnostic-modal__toggle--open': showBackends }">▸</span>
           </button>
           <Transition name="slide-expand">
@@ -199,7 +199,7 @@
                       </div>
                     </div>
                     <div v-if="showHTTPAdaptiveMetrics && displayAdaptive(backend)?.reason" class="diagnostic-backend-item__reason">
-                      原因: {{ reasonLabel(displayAdaptive(backend)?.reason) }}
+                      {{ locale === 'en-US' ? `Reason: ${reasonLabel(displayAdaptive(backend)?.reason)}` : `原因: ${reasonLabel(displayAdaptive(backend)?.reason)}` }}
                     </div>
                     <div v-if="backend.children?.length" class="diagnostic-backend-item__children">
                       <div class="diagnostic-backend-item__child-title">已解析候选</div>
@@ -208,9 +208,9 @@
                           <code class="diagnostic-child-item__name">{{ backendDisplayLabel(child) }}</code>
                           <code v-if="backendDisplayAddress(child)" class="diagnostic-child-item__address">{{ backendDisplayAddress(child) }}</code>
                           <span v-if="child.adaptive?.preferred" class="diagnostic-backend-item__preferred">当前优选</span>
-                          <span class="diagnostic-child-item__metric">历史延迟 {{ formatHistoryLatency(child.adaptive) }}</span>
-                          <span class="diagnostic-child-item__metric">稳定性 {{ formatPercent(child.adaptive?.stability) }}</span>
-                          <span class="diagnostic-child-item__metric">近24h成功 {{ child.adaptive?.recent_succeeded ?? 0 }}</span>
+                          <span class="diagnostic-child-item__metric">{{ locale === 'en-US' ? `History Latency ${formatHistoryLatency(child.adaptive)}` : `历史延迟 ${formatHistoryLatency(child.adaptive)}` }}</span>
+                          <span class="diagnostic-child-item__metric">{{ locale === 'en-US' ? `Stability ${formatPercent(child.adaptive?.stability)}` : `稳定性 ${formatPercent(child.adaptive?.stability)}` }}</span>
+                          <span class="diagnostic-child-item__metric">{{ locale === 'en-US' ? `24h OK ${child.adaptive?.recent_succeeded ?? 0}` : `近24h成功 ${child.adaptive?.recent_succeeded ?? 0}` }}</span>
                         </div>
                       </div>
                     </div>
@@ -224,7 +224,7 @@
         <div class="diagnostic-modal__samples">
           <button type="button" class="diagnostic-modal__section-title diagnostic-modal__section-title--toggle" @click="showSamples = !showSamples">
             <span>探测样本</span>
-            <span v-if="samples.length" class="diagnostic-modal__sample-count">{{ samples.length }} 次</span>
+            <span v-if="samples.length" class="diagnostic-modal__sample-count">{{ locale === 'en-US' ? `${samples.length} runs` : `${samples.length} 次` }}</span>
             <span class="diagnostic-modal__toggle" :class="{ 'diagnostic-modal__toggle--open': showSamples }">▸</span>
           </button>
           <div v-if="showSamples" class="diagnostic-sample-list">
@@ -285,6 +285,7 @@ import { diagnosticStateLabel, diagnosticStateTone } from '../hooks/useDiagnosti
 import { buildDiagnosticConclusion } from '../utils/diagnosticConclusion'
 import { copyText } from '../utils/clipboard.js'
 import { messageStore } from '../stores/messages.js'
+import { locale } from '../i18n/index.js'
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -301,7 +302,10 @@ defineEmits(['update:modelValue', 'retry'])
 const state = computed(() => props.task?.state || 'pending')
 const busy = computed(() => !['completed', 'failed'].includes(state.value))
 const summary = computed(() => props.task?.result?.summary || null)
-const title = computed(() => props.kind === 'l4_tcp' ? 'L4 规则诊断' : 'HTTP 规则诊断')
+const title = computed(() => {
+  if (locale.value === 'en-US') return props.kind === 'l4_tcp' ? 'L4 Rule Diagnostics' : 'HTTP Rule Diagnostics'
+  return props.kind === 'l4_tcp' ? 'L4 规则诊断' : 'HTTP 规则诊断'
+})
 const kindLabel = computed(() => props.kind === 'l4_tcp' ? 'TCP PATH DIAGNOSIS' : 'HTTP PATH DIAGNOSIS')
 const stateLabel = computed(() => diagnosticStateLabel(state.value))
 const tone = computed(() => diagnosticStateTone(state.value))
@@ -678,24 +682,28 @@ function formatPathRoute(pathReport) {
 }
 
 function formatHopLabel(hop) {
+  const en = locale.value === 'en-US'
+  const entry = en ? 'Entry' : '入口'
+  const relayPrefix = en ? 'Relay #' : '中继器 #'
+  const backendFmt = (v) => en ? `Backend (${v || '-'})` : `后端(${v || '-'})`
   if (hop.from === 'client') {
     if (hop.to_listener_name) {
       const agentLabel = formatRelayAgentLabel(hop.to_agent_name)
-      return `入口 → ${hop.to_listener_name}${agentLabel}`
+      return `${entry} → ${hop.to_listener_name}${agentLabel}`
     }
-    if (hop.to_listener_id) return `入口 → 中继器 #${hop.to_listener_id}`
-    return `入口 → 后端(${hop.to || '-'})`
+    if (hop.to_listener_id) return `${entry} → ${relayPrefix}${hop.to_listener_id}`
+    return `${entry} → ${backendFmt(hop.to)}`
   }
   const fromAgent = formatRelayAgentLabel(hop.from_agent_name)
   const from = hop.from_listener_name
     ? `${hop.from_listener_name}${fromAgent}`
-    : (hop.from_listener_id ? `中继器 #${hop.from_listener_id}` : (hop.from || '-'))
+    : (hop.from_listener_id ? `${relayPrefix}${hop.from_listener_id}` : (hop.from || '-'))
   if (hop.to_listener_name) {
     const toAgent = formatRelayAgentLabel(hop.to_agent_name)
     return `${from} → ${hop.to_listener_name}${toAgent}`
   }
-  if (hop.to_listener_id) return `${from} → 中继器 #${hop.to_listener_id}`
-  return `${from} → 后端(${hop.to || '-'})`
+  if (hop.to_listener_id) return `${from} → ${relayPrefix}${hop.to_listener_id}`
+  return `${from} → ${backendFmt(hop.to)}`
 }
 
 function formatRelayAgentLabel(value) {
@@ -738,22 +746,22 @@ function formatScore(value) {
 }
 
 function reasonLabel(value) {
-  return {
-    performance_higher: '综合性能更高',
-    stability_higher: '近24h稳定性更高'
-  }[value] || value || '-'
+  const map = locale.value === 'en-US'
+    ? { performance_higher: 'Higher overall performance', stability_higher: 'Higher 24h stability' }
+    : { performance_higher: '综合性能更高', stability_higher: '近24h稳定性更高' }
+  return map[value] || value || '-'
 }
 
 function trafficShareLabel(value) {
-  return {
-    normal: '主流量',
-    cold: '冷启动探索',
-    recovery: '恢复探索'
-  }[value] || value || '-'
+  const map = locale.value === 'en-US'
+    ? { normal: 'Primary Traffic', cold: 'Cold-Start Probe', recovery: 'Recovery Probe' }
+    : { normal: '主流量', cold: '冷启动探索', recovery: '恢复探索' }
+  return map[value] || value || '-'
 }
 
 function outlierLabel(value) {
   if (value == null) return '-'
+  if (locale.value === 'en-US') return value ? 'Demoted' : 'Normal'
   return value ? '已降权' : '正常'
 }
 
@@ -792,11 +800,11 @@ function hopIsFailed(hop) {
 }
 
 function hopStatusLabel(hop) {
-  return {
-    success: '成功',
-    failed: '失败',
-    untested: '未检测'
-  }[hopState(hop)] || '未知'
+  const en = locale.value === 'en-US'
+  const map = en
+    ? { success: 'OK', failed: 'Failed', untested: 'Untested' }
+    : { success: '成功', failed: '失败', untested: '未检测' }
+  return map[hopState(hop)] || (en ? 'Unknown' : '未知')
 }
 
 function hopStatusTone(hop) {

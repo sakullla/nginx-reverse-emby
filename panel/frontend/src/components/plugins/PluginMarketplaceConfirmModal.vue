@@ -3,6 +3,7 @@ import { computed, proxyRefs } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import { describePluginPermission } from '../../utils/pluginPermissions'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({ catalog: { type: Object, required: true } })
 const state = proxyRefs(props.catalog)
@@ -58,7 +59,7 @@ const submitLabel = computed(() => {
     <div class="confirmation">
       <section v-if="state.hasPendingDetailLink" class="confirmation__status" role="status" data-test="marketplace-pending-status">
         <span class="confirmation__eyebrow">已提交 · 等待完成</span>
-        <h4>{{ state.pendingOperationLabel }}正在处理</h4>
+        <h4>{{ locale === 'en-US' ? `${state.pendingOperationLabel} in progress` : `${state.pendingOperationLabel}正在处理` }}</h4>
         <p>该插件有未完成的操作。查看进度可了解节点执行结果；结束后刷新状态再继续。</p>
         <BaseButton
           variant="secondary"
@@ -103,7 +104,7 @@ const submitLabel = computed(() => {
             {{ step.label }}
           </li>
         </ol>
-        <small>已等待 {{ state.downloadElapsedSec }} 秒</small>
+        <small>{{ locale === 'en-US' ? `Waited ${state.downloadElapsedSec}s` : `已等待 ${state.downloadElapsedSec} 秒` }}</small>
       </div>
       <template v-else-if="!state.hasPendingDetailLink">
         <div class="confirmation__identity">

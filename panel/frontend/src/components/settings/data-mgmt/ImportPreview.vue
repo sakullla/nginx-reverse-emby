@@ -32,6 +32,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { locale } from '../../../i18n/index.js'
 
 const props = defineProps({
   previewResult: { type: Object, required: true }
@@ -73,7 +74,7 @@ const previewSections = computed(() => {
 function formatTimestamp(value) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 </script>
 

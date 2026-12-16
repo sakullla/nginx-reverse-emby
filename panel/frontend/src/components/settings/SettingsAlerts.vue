@@ -414,7 +414,7 @@ import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import { useI18n } from '../../i18n'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const channelTypes = ALERT_CHANNEL_TYPES
 const eventTypes = ALERT_EVENT_TYPES
 
@@ -493,7 +493,7 @@ function formatTime(raw) {
   if (!raw) return '-'
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return raw
-  return date.toLocaleString()
+  return date.toLocaleString(locale.value)
 }
 
 function hasSecretField(field) {

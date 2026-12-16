@@ -1,6 +1,7 @@
 import { computed, readonly, ref } from 'vue'
 import { fetchCurrentActor } from '../api/access'
 import { credentialVersion, onCredentialIdentityChange } from '../api/authState'
+import { locale } from '../i18n/index.js'
 
 const actor = ref(null)
 const loading = ref(false)
@@ -115,7 +116,9 @@ export function pickDefaultResourceGroupID(groups) {
 
 export function resourceGroupDisplayName(group) {
   if (!group || typeof group !== 'object') return ''
-  if (group.id === 'default' && (!group.name || group.name === 'default')) return '默认组'
+  if (group.id === 'default' && (!group.name || group.name === 'default')) {
+    return locale.value === 'en-US' ? 'Default Group' : '默认组'
+  }
   return group.name || group.id
 }
 
@@ -129,7 +132,7 @@ export function resourceGroupDisplayDescription(group) {
   if (!group || typeof group !== 'object') return ''
   const description = String(group.description || '').trim()
   if (group.id === 'default' && STOCK_DEFAULT_DESCRIPTIONS.has(description.toLowerCase())) {
-    return '未另行指定的资源'
+    return locale.value === 'en-US' ? 'Resources not explicitly assigned to another group' : '未另行指定的资源'
   }
   return description
 }

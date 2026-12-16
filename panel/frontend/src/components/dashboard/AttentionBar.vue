@@ -51,6 +51,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   attention: { type: Object, default: null },
@@ -67,18 +68,19 @@ function agentTarget(group, fallback = '/agents') {
 const signals = computed(() => {
   const a = props.attention
   if (!a) return []
+  const en = locale.value === 'en-US'
   const list = []
   if (a.offline?.count > 0) {
-    list.push({ key: 'offline', count: a.offline.count, label: '个节点离线', to: '/agents?status=offline' })
+    list.push({ key: 'offline', count: a.offline.count, label: en ? (a.offline.count === 1 ? 'node offline' : 'nodes offline') : '个节点离线', to: '/agents?status=offline' })
   }
   if (a.blocked?.count > 0) {
-    list.push({ key: 'blocked', count: a.blocked.count, label: '个节点流量阻断', to: agentTarget(a.blocked) })
+    list.push({ key: 'blocked', count: a.blocked.count, label: en ? (a.blocked.count === 1 ? 'node traffic blocked' : 'nodes traffic blocked') : '个节点流量阻断', to: agentTarget(a.blocked) })
   }
   if (a.expiring_certs?.count > 0) {
-    list.push({ key: 'certs', count: a.expiring_certs.count, label: '个证书即将过期', to: '/certs?expiring=true' })
+    list.push({ key: 'certs', count: a.expiring_certs.count, label: en ? (a.expiring_certs.count === 1 ? 'certificate expiring soon' : 'certificates expiring soon') : '个证书即将过期', to: '/certs?expiring=true' })
   }
   if (a.sync_failed?.count > 0) {
-    list.push({ key: 'sync', count: a.sync_failed.count, label: '个节点同步失败', to: agentTarget(a.sync_failed, '/agents?status=failed') })
+    list.push({ key: 'sync', count: a.sync_failed.count, label: en ? (a.sync_failed.count === 1 ? 'node sync failed' : 'nodes sync failed') : '个节点同步失败', to: agentTarget(a.sync_failed, '/agents?status=failed') })
   }
   return list
 })

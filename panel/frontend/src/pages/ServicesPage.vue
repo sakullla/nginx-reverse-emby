@@ -2,10 +2,10 @@
   <div class="services-page" :class="{ 'services-page--bulk-active': bulkBarVisible }">
     <header class="page-header">
       <div class="page-header__left">
-        <h1 class="page-title">服务</h1>
+        <h1 class="page-title">{{ t('nav.services') }}</h1>
         <p class="page-subtitle" data-testid="services-summary">
           <template v-if="services.length">
-            共 {{ summaryCounts.total }} 项 · 已就绪 {{ summaryCounts.ready }} · 处理中 {{ summaryCounts.pending }} · 失败 {{ summaryCounts.failed }}
+            {{ summaryLine }}
           </template>
           <template v-else>
             添加、查看、修改和删除接入。未完成状态只展示控制面返回的结果。
@@ -313,6 +313,9 @@ import ErrorState from '../components/base/ErrorState.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
+import { useI18n } from '../i18n'
+
+const { locale, t } = useI18n()
 import { copyText } from '../utils/clipboard.js'
 import { messageStore } from '../stores/messages.js'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
@@ -363,6 +366,13 @@ const statusFilterFields = [
 
 const filterValues = computed(() => ({ status: statusFilter.value }))
 const summaryCounts = computed(() => summarizeServices(services.value))
+const summaryLine = computed(() => {
+  const { total, ready, pending, failed } = summaryCounts.value
+  if (locale.value === 'en-US') {
+    return `${total} total · ${ready} ready · ${pending} pending · ${failed} failed`
+  }
+  return `共 ${total} 项 · 已就绪 ${ready} · 处理中 ${pending} · 失败 ${failed}`
+})
 const filteredServices = computed(() => filterAccessServices(services.value, {
   agentId: agentFilter.value,
   q: searchQuery.value,

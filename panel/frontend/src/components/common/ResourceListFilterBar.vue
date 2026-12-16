@@ -106,7 +106,7 @@
                   <span
                     v-if="activeFilterCount > 0"
                     class="resource-list-filter-bar__panel-count"
-                  >已选 {{ activeFilterCount }} 项</span>
+                  >{{ locale === 'en-US' ? `${activeFilterCount} selected` : `已选 ${activeFilterCount} 项` }}</span>
                 </div>
                 <div class="resource-list-filter-bar__panel-actions">
                   <button
@@ -194,8 +194,8 @@
                           class="resource-list-filter-bar__multi-search"
                           type="search"
                           :value="multiSearchOf(field.key)"
-                          :placeholder="`搜索${field.label || field.key}`"
-                          :aria-label="`搜索${field.label || field.key}`"
+                          :placeholder="locale === 'en-US' ? `Search ${translateZhText(field.label || field.key)}` : `搜索${field.label || field.key}`"
+                          :aria-label="locale === 'en-US' ? `Search ${translateZhText(field.label || field.key)}` : `搜索${field.label || field.key}`"
                           @input="onMultiSearchInput(field.key, $event.target.value)"
                         />
                       </div>
@@ -235,14 +235,14 @@
                         v-if="selectedMultiOptions(field).length"
                         class="resource-list-filter-bar__multi-selected"
                         role="group"
-                        :aria-label="`已选${field.label || field.key}`"
+                        :aria-label="locale === 'en-US' ? `Selected ${translateZhText(field.label || field.key)}` : `已选${field.label || field.key}`"
                       >
                         <button
                           v-for="option in selectedMultiOptions(field)"
                           :key="`${field.key}:selected:${option.value}`"
                           type="button"
                           class="resource-list-filter-bar__chip resource-list-filter-bar__chip--panel resource-list-filter-bar__chip--active"
-                          :title="`移除 ${option.label}`"
+                          :title="locale === 'en-US' ? `Remove ${translateZhText(option.label)}` : `移除 ${option.label}`"
                           @click="onMultiToggle(field, option.value)"
                         >
                           <span>{{ option.label }}</span>
@@ -269,8 +269,8 @@
                           class="resource-list-filter-bar__multi-search"
                           type="search"
                           :value="multiSearchOf(field.key)"
-                          :placeholder="`搜索${field.label || field.key}`"
-                          :aria-label="`搜索${field.label || field.key}`"
+                          :placeholder="locale === 'en-US' ? `Search ${translateZhText(field.label || field.key)}` : `搜索${field.label || field.key}`"
+                          :aria-label="locale === 'en-US' ? `Search ${translateZhText(field.label || field.key)}` : `搜索${field.label || field.key}`"
                           @input="onMultiSearchInput(field.key, $event.target.value)"
                         />
                       </div>
@@ -317,10 +317,10 @@
         :key="tag.key"
         type="button"
         class="resource-list-filter-bar__condition"
-        :title="`移除筛选：${tag.label}`"
+        :title="locale === 'en-US' ? `Remove filter: ${translateZhText(tag.label)}` : `移除筛选：${tag.label}`"
         @click="removeCondition(tag)"
       >
-        <span class="resource-list-filter-bar__condition-label">{{ tag.label }}: {{ tag.text }}</span>
+        <span class="resource-list-filter-bar__condition-label">{{ locale === 'en-US' ? `${translateZhText(tag.label)}: ${translateZhText(tag.text)}` : `${tag.label}: ${tag.text}` }}</span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
           <path d="M18 6L6 18M6 6l12 12" />
         </svg>
@@ -339,6 +339,8 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import AgentSearchSelect from './AgentSearchSelect.vue'
+import { locale } from '../../i18n/index.js'
+import { translateZhText } from '../../i18n/domTranslator.js'
 
 const props = defineProps({
   agentId: { type: String, default: '' },

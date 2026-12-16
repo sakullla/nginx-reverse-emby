@@ -1,3 +1,5 @@
+import { locale } from '../i18n/index.js'
+
 function normalizeBytes(value) {
   const number = Number(value)
   return Number.isFinite(number) ? Math.max(0, number) : 0
@@ -120,9 +122,13 @@ export function formatBytes(value) {
   return `${size.toFixed(size >= 10 ? 1 : 2)} ${units[unitIndex]}`
 }
 
-export function formatQuota(value, unlimitedLabel = '无限制') {
+export function formatQuota(value, unlimitedLabel) {
   const bytes = normalizeNullableBytes(value)
-  return bytes == null ? unlimitedLabel : formatBytes(bytes)
+  if (bytes == null) {
+    if (unlimitedLabel !== undefined) return unlimitedLabel
+    return locale.value === 'en-US' ? 'Unlimited' : '无限制'
+  }
+  return formatBytes(bytes)
 }
 
 export function normalizeTrafficTrendPoint(point = {}, direction = 'both') {
@@ -184,9 +190,19 @@ export function formatPercentage(value, fallback = '—') {
 export function formatRetentionHint(value, unit, emptyLabel = '') {
   const amount = Number(value)
   if (!Number.isFinite(amount) || amount <= 0) return emptyLabel
+  const en = locale.value === 'en-US'
   if (unit === 'days') {
-    return amount < 30 ? `约 ${Math.round(amount)} 天` : `约 ${Math.round(amount / 30)} 个月`
+    if (amount < 30) {
+      const n = Math.round(amount)
+      return en ? `~${n} day${n === 1 ? '' : 's'}` : `约 ${n} 天`
+    }
+    const m = Math.round(amount / 30)
+    return en ? `~${m} month${m === 1 ? '' : 's'}` : `约 ${m} 个月`
   }
-  if (amount < 12) return `约 ${Math.round(amount * 30)} 天`
-  return `约 ${Math.round(amount / 12)} 年`
+  if (amount < 12) {
+    const d = Math.round(amount * 30)
+    return en ? `~${d} days` : `约 ${d} 天`
+  }
+  const y = Math.round(amount / 12)
+  return en ? `~${y} year${y === 1 ? '' : 's'}` : `约 ${y} 年`
 }

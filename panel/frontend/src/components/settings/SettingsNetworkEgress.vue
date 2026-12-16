@@ -68,13 +68,13 @@
           <div class="egress-card__top">
             <div class="egress-card__identity">
               <div class="egress-card__title-row">
-                <h3 class="egress-card__name">{{ profile.name || `出口 #${profile.id}` }}</h3>
+                <h3 class="egress-card__name">{{ profile.name || (locale === 'en-US' ? `Egress #${profile.id}` : `出口 #${profile.id}`) }}</h3>
                 <span
                   class="egress-card__status"
                   :class="profile.enabled === false ? 'egress-card__status--off' : 'egress-card__status--on'"
                 >
                   <i class="egress-card__status-dot" />
-                  {{ profile.enabled === false ? '停用' : '启用' }}
+                  {{ profile.enabled === false ? t('common.disabled') : t('common.enabled') }}
                 </span>
               </div>
 
@@ -84,7 +84,7 @@
                 <span class="egress-card__id">#{{ profile.id }}</span>
                 <template v-if="profile.revision != null">
                   <span class="egress-card__sep" aria-hidden="true">·</span>
-                  <span class="egress-card__rev">修订 {{ profile.revision }}</span>
+                  <span class="egress-card__rev">{{ locale === 'en-US' ? `Rev ${profile.revision}` : `修订 ${profile.revision}` }}</span>
                 </template>
               </div>
             </div>
@@ -147,6 +147,9 @@ import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
+import { useI18n } from '../../i18n'
+
+const { locale, t } = useI18n()
 
 const TYPE_LABELS = {
   direct: '直连',

@@ -18,7 +18,7 @@
           <strong>{{ onlineCount }}</strong><span class="cluster-metrics__nodes-total">/ {{ agents.length }}</span>
         </span>
         <span class="cluster-metrics__nodes-label">节点在线</span>
-        <span v-if="offlineCount > 0" class="cluster-metrics__nodes-sub cluster-metrics__nodes-sub--danger">{{ offlineCount }} 个离线</span>
+        <span v-if="offlineCount > 0" class="cluster-metrics__nodes-sub cluster-metrics__nodes-sub--danger">{{ locale === 'en-US' ? `${offlineCount} offline` : `${offlineCount} 个离线` }}</span>
         <span v-else class="cluster-metrics__nodes-sub">全部在线</span>
       </span>
     </RouterLink>
@@ -67,7 +67,9 @@
           <span class="cluster-metrics__row-value">{{ certsTotal }}</span>
         </span>
         <span class="cluster-metrics__row-sub">
-          {{ certsExpiring > 0 ? `${certsExpiring} 个即将过期` : '证书正常' }}
+          {{ certsExpiring > 0
+            ? (locale === 'en-US' ? `${certsExpiring} expiring soon` : `${certsExpiring} 个即将过期`)
+            : (locale === 'en-US' ? 'All Healthy' : '证书正常') }}
         </span>
       </RouterLink>
     </div>
@@ -76,6 +78,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   agents: { type: Array, default: () => [] },
@@ -135,7 +138,7 @@ function segmentsBy(countKey) {
   if (restCount > 0) {
     segments.push({
       id: '__rest',
-      name: '其他',
+      name: locale.value === 'en-US' ? 'Other' : '其他',
       count: restCount,
       percent: Math.max(2, Math.round((restCount / total) * 100)),
       color: 'var(--color-border-strong, #cbd5e1)'

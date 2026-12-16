@@ -1148,6 +1148,7 @@ import { useEgressProfiles } from '../hooks/useEgressProfiles'
 import { useAgent } from '../context/AgentContext'
 import { fetchHTTPBackendProviders } from '../api'
 import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { locale } from '../i18n'
 import { useAutoI18n } from '../i18n/domTranslator'
 import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
@@ -1179,11 +1180,11 @@ const HTTP3_MODE_OPTIONS = [
   { value: 'disabled', label: '强制关闭' }
 ]
 
-const ACCESS_LOG_MODE_OPTIONS = [
-  { value: 'inherit', label: '跟随全局默认' },
-  { value: 'enabled', label: '开启' },
-  { value: 'disabled', label: '关闭' }
-]
+const ACCESS_LOG_MODE_OPTIONS = computed(() => [
+  { value: 'inherit', label: locale.value === 'en-US' ? 'Follow Global Default' : '跟随全局默认' },
+  { value: 'enabled', label: locale.value === 'en-US' ? 'On' : '开启' },
+  { value: 'disabled', label: locale.value === 'en-US' ? 'Off' : '关闭' }
+])
 
 const X_FRAME_OPTIONS = [
   { value: '', label: '不设置' },

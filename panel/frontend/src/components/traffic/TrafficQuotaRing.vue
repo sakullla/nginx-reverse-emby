@@ -12,7 +12,7 @@
         <span class="tqr-legend-item__name">{{ agent.name || agent.agent_id }}</span>
         <span class="tqr-legend-item__value">{{ formatBytes(agent.used_bytes || 0) }}</span>
       </div>
-      <p v-if="extraAgentCount > 0" class="tqr-legend-more">+{{ extraAgentCount }} 个其他节点</p>
+      <p v-if="extraAgentCount > 0" class="tqr-legend-more">{{ locale === 'en-US' ? `+${extraAgentCount} other nodes` : `+${extraAgentCount} 个其他节点` }}</p>
     </div>
     <div v-else class="traffic-quota-ring__info">
       <span class="traffic-quota-ring__label">{{ infoLabel }}</span>
@@ -24,6 +24,7 @@
 <script setup>
 import { computed } from 'vue'
 import { formatBytes, formatQuota, usagePercent } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   usedBytes: { type: Number, default: 0 },
@@ -75,13 +76,14 @@ const series = computed(() => {
 })
 
 const chartLabels = computed(() => {
+  const en = locale.value === 'en-US'
   if (isDistribution.value) {
     return sortedAgents.value.map(a => a.name || a.agent_id)
   }
   if (effectiveQuota.value == null || effectiveQuota.value <= 0) {
-    return ['已用']
+    return [en ? 'Used' : '已用']
   }
-  return ['已用', '剩余']
+  return en ? ['Used', 'Remaining'] : ['已用', '剩余']
 })
 
 const chartColors = computed(() => {
@@ -124,7 +126,9 @@ const chartOptions = computed(() => ({
           total: {
             show: true,
             showAlways: true,
-            label: isDistribution.value ? '总用量' : '额度',
+            label: locale.value === 'en-US'
+              ? (isDistribution.value ? 'Total' : 'Quota')
+              : (isDistribution.value ? '总用量' : '额度'),
             color: 'var(--color-text-tertiary)',
             fontSize: '11px',
             formatter: () => {
@@ -150,8 +154,9 @@ const chartOptions = computed(() => ({
 }))
 
 const infoLabel = computed(() => {
-  if (isDistribution.value) return '节点分布'
-  return '已用 / 额度'
+  const en = locale.value === 'en-US'
+  if (isDistribution.value) return en ? 'Node Distribution' : '节点分布'
+  return en ? 'Used / Quota' : '已用 / 额度'
 })
 
 const infoValue = computed(() => {

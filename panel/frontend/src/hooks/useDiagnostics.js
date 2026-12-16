@@ -2,6 +2,7 @@ import { computed, unref } from 'vue'
 import { useMutation, useQuery } from '@tanstack/vue-query'
 import * as api from '../api'
 import { messageStore } from '../stores/messages'
+import { locale } from '../i18n/index.js'
 
 const TERMINAL_STATES = new Set(['completed', 'failed'])
 
@@ -63,6 +64,15 @@ export function useDiagnoseL4Rule(agentId) {
 }
 
 export function diagnosticStateLabel(state) {
+  if (locale.value === 'en-US') {
+    return {
+      pending: 'Queued',
+      dispatched: 'Dispatched',
+      running: 'Running',
+      completed: 'Completed',
+      failed: 'Failed'
+    }[state] || 'Processing'
+  }
   return {
     pending: '等待派发',
     dispatched: '已派发',

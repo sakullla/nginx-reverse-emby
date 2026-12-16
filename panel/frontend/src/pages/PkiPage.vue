@@ -209,7 +209,10 @@
         </div>
         <div class="pki-field">
           <label for="pki-action-confirmation" class="pki-field__label">明确确认</label>
-          <span class="pki-field__hint">请输入 <strong class="mono">{{ pendingAction?.confirmText }}</strong> 以继续</span>
+          <span class="pki-field__hint">
+            <template v-if="locale === 'en-US'">Type <strong class="mono">{{ pendingAction?.confirmText }}</strong> to continue</template>
+            <template v-else>请输入 <strong class="mono">{{ pendingAction?.confirmText }}</strong> 以继续</template>
+          </span>
           <input
             id="pki-action-confirmation"
             v-model="actionConfirmation"
@@ -247,6 +250,7 @@ import ErrorState from '../components/base/ErrorState.vue'
 import FieldError from '../components/base/FieldError.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
+import { locale } from '../i18n'
 import PkiAttentionPanel from '../components/pki/PkiAttentionPanel.vue'
 import PkiAuditPanel from '../components/pki/PkiAuditPanel.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
@@ -311,9 +315,14 @@ const {
 } = usePkiOperations()
 
 const headerSubtitle = computed(() => {
+  const en = locale.value === 'en-US'
   const status = overview.value.runtime_status
-  if (!overview.value.pki_domain_id && !status) return '给节点签发内部证书，处理换证、撤销和备份'
-  const parts = ['节点互信']
+  if (!overview.value.pki_domain_id && !status) {
+    return en
+      ? 'Issue internal certificates for nodes, and manage rotation, revocation, and backups'
+      : '给节点签发内部证书，处理换证、撤销和备份'
+  }
+  const parts = [en ? 'Node Trust' : '节点互信']
   if (status) parts.push(runtimeStatusLabel(status))
   return parts.join(' · ')
 })
@@ -338,15 +347,10 @@ const agentNameById = computed(() => {
 })
 
 function kindLabel(kind) {
-  return ({
-    agent: '节点',
-    listener: '监听器',
-    authority: '信任根',
-    domain: '域',
-    identity: '身份',
-    certificate: '证书',
-    backup: '备份'
-  })[String(kind || '').toLowerCase()] || kind || ''
+  const map = locale.value === 'en-US'
+    ? { agent: 'Node', listener: 'Listener', authority: 'Trust Root', domain: 'Domain', identity: 'Identity', certificate: 'Certificate', backup: 'Backup' }
+    : { agent: '节点', listener: '监听器', authority: '信任根', domain: '域', identity: '身份', certificate: '证书', backup: '备份' }
+  return map[String(kind || '').toLowerCase()] || kind || ''
 }
 
 function agentDisplayName(agentID) {
@@ -410,16 +414,18 @@ function objectRefLabel(objectType, objectID) {
 
   if (type === 'authority' || type === 'ca' || id.startsWith('ca-')) {
     const authority = authorities.value.find(item => item.id === id)
-    if (authority?.generation != null) return `第 ${authority.generation} 代信任根`
-    return '内部信任根'
+    if (authority?.generation != null) {
+      return locale.value === 'en-US' ? `Gen ${authority.generation} Trust Root` : `第 ${authority.generation} 代信任根`
+    }
+    return locale.value === 'en-US' ? 'Internal Trust Root' : '内部信任根'
   }
 
   if (type === 'backup' || id.startsWith('backup-')) {
-    return '备份'
+    return locale.value === 'en-US' ? 'Backup' : '备份'
   }
 
-  if (id === 'domain') return '整个内部 PKI'
-  return kindLabel(type) || '相关对象'
+  if (id === 'domain') return locale.value === 'en-US' ? 'Entire Internal PKI' : '整个内部 PKI'
+  return kindLabel(type) || (locale.value === 'en-US' ? 'Related Object' : '相关对象')
 }
 
 function field(value, snake, pascal) {
@@ -474,157 +480,140 @@ function formatDate(value) {
   if (!value) return '—'
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return String(value)
-  return parsed.toLocaleString('zh-CN', { hour12: false })
+  return parsed.toLocaleString(locale.value, { hour12: false })
 }
 
 function formatDay(value) {
   if (!value) return '—'
   const parsed = new Date(value)
   if (Number.isNaN(parsed.getTime())) return String(value)
-  return parsed.toLocaleDateString('zh-CN')
+  return parsed.toLocaleDateString(locale.value)
 }
 
 function runtimeStatusLabel(status) {
-  return ({
-    healthy: '健康',
-    degraded: '降级',
-    unavailable: '不可用',
-    unknown: '未知'
-  })[String(status || '').toLowerCase()] || status || '未知'
+  const en = locale.value === 'en-US'
+  const map = en
+    ? { healthy: 'Healthy', degraded: 'Degraded', unavailable: 'Unavailable', unknown: 'Unknown' }
+    : { healthy: '健康', degraded: '降级', unavailable: '不可用', unknown: '未知' }
+  return map[String(status || '').toLowerCase()] || status || (en ? 'Unknown' : '未知')
 }
 
 function operationStateLabel(state) {
-  return ({
-    accepted: '已受理',
-    running: '执行中',
-    blocked: '已阻断',
-    succeeded: '已成功',
-    failed: '已失败',
-    cancelled: '已取消'
-  })[String(state || '').toLowerCase()] || state || '—'
+  const map = locale.value === 'en-US'
+    ? { accepted: 'Accepted', running: 'Running', blocked: 'Blocked', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled' }
+    : { accepted: '已受理', running: '执行中', blocked: '已阻断', succeeded: '已成功', failed: '已失败', cancelled: '已取消' }
+  return map[String(state || '').toLowerCase()] || state || '—'
 }
 
 function alertLevelLabel(level) {
-  return ({
-    failed_closed: '失败关闭',
-    critical: '严重',
-    warning: '警告'
-  })[String(level || '').toLowerCase()] || level || '告警'
+  const en = locale.value === 'en-US'
+  const map = en
+    ? { failed_closed: 'Fail-Closed', critical: 'Critical', warning: 'Warning' }
+    : { failed_closed: '失败关闭', critical: '严重', warning: '警告' }
+  return map[String(level || '').toLowerCase()] || level || (en ? 'Alert' : '告警')
 }
 
 function alertKindLabel(kind) {
+  const en = locale.value === 'en-US'
   const value = String(kind || '').toLowerCase()
-  return ({
-    endpoint_renewal_delayed: '续签延迟',
-    enrollment_required: '尚未登记',
-    ca_overlap_window: '旧信任根退出中',
-    renewal_due: '即将续签',
-  })[value] || (kind ? String(kind).replace(/_/g, ' ') : '需要关注')
+  const map = en
+    ? {
+        endpoint_renewal_delayed: 'Renewal Delayed',
+        enrollment_required: 'Enrollment Required',
+        ca_overlap_window: 'Old CA Retiring',
+        renewal_due: 'Renewal Due',
+      }
+    : {
+        endpoint_renewal_delayed: '续签延迟',
+        enrollment_required: '尚未登记',
+        ca_overlap_window: '旧信任根退出中',
+        renewal_due: '即将续签',
+      }
+  return map[value] || (kind ? String(kind).replace(/_/g, ' ') : (en ? 'Needs Attention' : '需要关注'))
 }
 
 function purposeLabel(purpose) {
-  return ({
-    client_auth: '客户端认证',
-    server_auth: '服务端认证',
-    both: '双向认证'
-  })[String(purpose || '').toLowerCase()] || purpose || '—'
+  const map = locale.value === 'en-US'
+    ? { client_auth: 'Client Auth', server_auth: 'Server Auth', both: 'Mutual Auth' }
+    : { client_auth: '客户端认证', server_auth: '服务端认证', both: '双向认证' }
+  return map[String(purpose || '').toLowerCase()] || purpose || '—'
 }
 
 function nextActionLabel(value) {
+  const en = locale.value === 'en-US'
   const raw = String(value || '').trim()
-  if (!raw || raw === '—') return '无需处理'
+  if (!raw || raw === '—') return en ? 'No action needed' : '无需处理'
   const key = raw.toLowerCase()
-  if (key === 'renew at one-third lifetime') return '到期前自动续签'
-  if (key === 'force rotate pending') return '正在换证'
-  if (key.includes('force rotate')) return '正在换证'
-  if (key.startsWith('renew')) return '计划续签'
+  if (key === 'renew at one-third lifetime') return en ? 'Auto-renew before expiry' : '到期前自动续签'
+  if (key === 'force rotate pending' || key.includes('force rotate')) return en ? 'Rotating' : '正在换证'
+  if (key.startsWith('renew')) return en ? 'Scheduled renewal' : '计划续签'
   return raw
 }
 
 function phaseLabel(value) {
   const raw = String(value || '').trim()
   if (!raw || raw === '—' || raw === 'idle') return ''
-  return ({
-    awaiting_agent_ack: '等待节点确认',
-    renewing: '续签中',
-    rotating: '轮转中',
-    overlapping: '新旧证书并存',
-  })[raw.toLowerCase()] || raw
+  const map = locale.value === 'en-US'
+    ? { awaiting_agent_ack: 'Awaiting Node Ack', renewing: 'Renewing', rotating: 'Rotating', overlapping: 'Overlapping Certs' }
+    : { awaiting_agent_ack: '等待节点确认', renewing: '续签中', rotating: '轮转中', overlapping: '新旧证书并存' }
+  return map[raw.toLowerCase()] || raw
 }
 
 function eventTypeLabel(type) {
-  return ({
-    force_rotate: '强制换证',
-    revoke: '撤销',
-    ca_rotate: '轮转信任根',
-    emergency_ca_rotate: '紧急轮转信任根',
-    enrollment: '登记',
-    protected_export: '导出备份',
-    protected_import: '导入备份',
-    handshake_reject: '握手被拒绝',
-    rotate: '换证',
-  })[String(type || '').toLowerCase()] || type || '—'
+  const map = locale.value === 'en-US'
+    ? { force_rotate: 'Force Rotate', revoke: 'Revoke', ca_rotate: 'Rotate Trust Root', emergency_ca_rotate: 'Emergency CA Rotation', enrollment: 'Enrollment', protected_export: 'Export Backup', protected_import: 'Import Backup', handshake_reject: 'Handshake Rejected', rotate: 'Rotate' }
+    : { force_rotate: '强制换证', revoke: '撤销', ca_rotate: '轮转信任根', emergency_ca_rotate: '紧急轮转信任根', enrollment: '登记', protected_export: '导出备份', protected_import: '导入备份', handshake_reject: '握手被拒绝', rotate: '换证' }
+  return map[String(type || '').toLowerCase()] || type || '—'
 }
 
 function eventResultLabel(result) {
-  return ({
-    success: '成功',
-    succeeded: '成功',
-    failed: '失败',
-    rejected: '已拒绝',
-  })[String(result || '').toLowerCase()] || result || '—'
+  const map = locale.value === 'en-US'
+    ? { success: 'Succeeded', succeeded: 'Succeeded', failed: 'Failed', rejected: 'Rejected' }
+    : { success: '成功', succeeded: '成功', failed: '失败', rejected: '已拒绝' }
+  return map[String(result || '').toLowerCase()] || result || '—'
 }
 
 function sourceLabel(source) {
-  return ({
-    panel: '管理端',
-    agent: '节点',
-    relay: '中继',
-    'control-plane': '控制面',
-    scheduler: '定时任务',
-  })[String(source || '').toLowerCase()] || source || '—'
+  const map = locale.value === 'en-US'
+    ? { panel: 'Panel', agent: 'Node', relay: 'Relay', 'control-plane': 'Control Plane', scheduler: 'Scheduler' }
+    : { panel: '管理端', agent: '节点', relay: '中继', 'control-plane': '控制面', scheduler: '定时任务' }
+  return map[String(source || '').toLowerCase()] || source || '—'
 }
 
 function reasonLabel(reason) {
+  const en = locale.value === 'en-US'
   const raw = String(reason || '').trim()
   if (!raw) return ''
   const key = raw.toLowerCase()
-  if (key.includes('compromised')) return '密钥可能已泄露'
-  if (key.includes('one-third')) return '证书已用过约三分之一寿命'
-  if (key.includes('revoked certificate')) return '对方出示了已撤销的证书'
-  if (key.includes('tunnel')) return '节点还没有可用的内部证书，相关中继不可用。'
-  if (key.includes('ca generation') || key.includes('overlap')) return '旧信任根还在退出，请确认在线节点已经跟上。'
-  if (key.includes('manual renew')) return '手动给边缘节点换证'
-  if (key.includes('auto enrollment')) return '本机节点自动登记'
-  if (key.includes('scheduled')) return '按计划续签'
+  if (key.includes('compromised')) return en ? 'Key may be compromised' : '密钥可能已泄露'
+  if (key.includes('one-third')) return en ? 'Certificate has reached one-third of its lifetime' : '证书已用过约三分之一寿命'
+  if (key.includes('revoked certificate')) return en ? 'Peer presented a revoked certificate' : '对方出示了已撤销的证书'
+  if (key.includes('tunnel')) return en ? 'Node has no usable internal certificate; related relays are unavailable.' : '节点还没有可用的内部证书，相关中继不可用。'
+  if (key.includes('ca generation') || key.includes('overlap')) return en ? 'Old trust root is still retiring; verify online nodes have updated.' : '旧信任根还在退出，请确认在线节点已经跟上。'
+  if (key.includes('manual renew')) return en ? 'Manual rotation for edge node' : '手动给边缘节点换证'
+  if (key.includes('auto enrollment')) return en ? 'Local node auto-enrollment' : '本机节点自动登记'
+  if (key.includes('scheduled')) return en ? 'Scheduled renewal' : '按计划续签'
   return raw
 }
 
 function authorityStatusLabel(status) {
-  return ({
-    active: '活动',
-    prepared: '已准备',
-    retiring: '退出中',
-    retired: '已退出',
-    revoked: '已撤销'
-  })[String(status || '').toLowerCase()] || status || '—'
+  const map = locale.value === 'en-US'
+    ? { active: 'Active', prepared: 'Prepared', retiring: 'Retiring', retired: 'Retired', revoked: 'Revoked' }
+    : { active: '活动', prepared: '已准备', retiring: '退出中', retired: '已退出', revoked: '已撤销' }
+  return map[String(status || '').toLowerCase()] || status || '—'
 }
 
 function operationLabel(kind) {
-  return ({
-    revoke: '撤销证书',
-    force_rotate: '强制换证',
-    ca_rotate: '日常轮转信任根',
-    emergency_ca_rotate: '紧急轮转信任根',
-    protected_export: '导出备份',
-    protected_import: '导入备份',
-    activate: '迁移激活'
-  })[kind] || kind || '内部证书操作'
+  const en = locale.value === 'en-US'
+  const map = en
+    ? { revoke: 'Revoke Certificate', force_rotate: 'Force Rotate', ca_rotate: 'Routine CA Rotation', emergency_ca_rotate: 'Emergency CA Rotation', protected_export: 'Export Backup', protected_import: 'Import Backup', activate: 'Migration Activation' }
+    : { revoke: '撤销证书', force_rotate: '强制换证', ca_rotate: '日常轮转信任根', emergency_ca_rotate: '紧急轮转信任根', protected_export: '导出备份', protected_import: '导入备份', activate: '迁移激活' }
+  return map[kind] || kind || (en ? 'Internal PKI Operation' : '内部证书操作')
 }
 
 function operationTargetLabel(operation = {}) {
   const target = String(operation.target_id || '').trim()
-  if (!target || target === 'domain') return '整个内部 PKI'
+  if (!target || target === 'domain') return locale.value === 'en-US' ? 'Entire Internal PKI' : '整个内部 PKI'
   return objectRefLabel('identity', target) || objectRefLabel('', target) || target
 }
 

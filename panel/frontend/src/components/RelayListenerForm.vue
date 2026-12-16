@@ -383,6 +383,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { useCertificates } from '../hooks/useCertificates'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
+import { locale } from '../i18n'
+import { useAutoI18n } from '../i18n/domTranslator'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import {
@@ -397,10 +399,10 @@ const TRANSPORT_MODE_OPTIONS = [
   { value: 'quic', label: 'QUIC' }
 ]
 
-const OBFS_MODE_OPTIONS = [
-  { value: 'off', label: '关闭' },
+const OBFS_MODE_OPTIONS = computed(() => [
+  { value: 'off', label: locale.value === 'en-US' ? 'Off' : '关闭' },
   { value: 'early_window_v2', label: 'early_window_v2' }
-]
+])
 
 const CERTIFICATE_SOURCE_OPTIONS = [
   { value: 'auto_relay_ca', label: '自动签发（Relay CA）' },
@@ -431,10 +433,11 @@ const updateRelayListener = useUpdateRelayListener(props.agentId)
 const { data: certificatesData } = useCertificates(props.agentId)
 
 const formRef = ref(null)
+useAutoI18n(formRef)
 const submitting = ref(false)
 const certificates = computed(() => certificatesData.value ?? [])
 const certificateOptions = computed(() => [
-  { value: '', label: '请选择证书' },
+  { value: '', label: locale.value === 'en-US' ? 'Select certificate' : '请选择证书' },
   ...certificates.value.map((cert) => ({
     value: String(cert.id),
     label: `#${cert.id} ${cert.domain}`

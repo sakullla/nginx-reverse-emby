@@ -43,7 +43,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n'
 import EmptyState from '../base/EmptyState.vue'
+
+const SHORT_EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 defineOptions({ name: 'TrafficTrendChart' })
 
@@ -227,8 +230,17 @@ function formatLabel(point) {
   if (props.granularity === 'hour') {
     return `${parts.hour}:${parts.minute}`
   }
+  const isEn = locale.value === 'en-US'
   if (props.granularity === 'month') {
+    if (isEn) {
+      const m = SHORT_EN_MONTHS[parts.month - 1] || String(parts.month)
+      return `${m} ${String(parts.year).slice(-2)}`
+    }
     return `${String(parts.year).slice(-2)}年${parts.month}月`
+  }
+  if (isEn) {
+    const m = SHORT_EN_MONTHS[parts.month - 1] || String(parts.month)
+    return `${m} ${parts.day}`
   }
   return `${parts.month}月${parts.day}日`
 }
@@ -330,8 +342,9 @@ const series = computed(() => {
   const points = alignedPoints.value
   const datasets = []
 
+  const isEn = locale.value === 'en-US'
   datasets.push({
-    name: '用量',
+    name: isEn ? 'Usage' : '用量',
     data: points.map((point) => point?.accounted_bytes ?? null)
   })
 
@@ -340,21 +353,21 @@ const series = computed(() => {
 
   if (Array.isArray(props.prevPoints) && props.prevPoints.length > 0) {
     datasets.push({
-      name: '上期',
+      name: isEn ? 'Previous' : '上期',
       data: alignPrevSeries(bucketStarts.value, props.points, props.prevPoints)
     })
   }
 
   if (props.budgetBytes != null && props.budgetBytes > 0 && props.granularity !== 'month') {
     datasets.push({
-      name: '日均预算',
+      name: isEn ? 'Daily Budget' : '日均预算',
       data: bucketStarts.value.map(() => props.budgetBytes)
     })
   }
 
   if (props.quotaBytes != null && props.quotaBytes > 0 && props.granularity === 'month') {
     datasets.push({
-      name: '月额度',
+      name: isEn ? 'Monthly Quota' : '月额度',
       data: bucketStarts.value.map(() => props.quotaBytes)
     })
   }
@@ -364,11 +377,15 @@ const series = computed(() => {
 
 const seriesStyles = {
   '用量': { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  Usage: { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
   RX: { color: '#22b8cf', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
   TX: { color: '#34c38f', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
   '上期': { color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  Previous: { color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
   '日均预算': { color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Daily Budget': { color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
   '月额度': { color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Monthly Quota': { color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
   HTTP: { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
   L4: { color: '#22b8cf', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
   Relay: { color: '#34c38f', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }

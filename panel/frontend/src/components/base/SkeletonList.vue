@@ -3,9 +3,9 @@
     class="skeleton-list"
     :class="`skeleton-list--${variant}`"
     role="status"
-    :aria-label="label"
+    :aria-label="resolvedLabel"
   >
-    <span class="visually-hidden">{{ label }}</span>
+    <span class="visually-hidden">{{ resolvedLabel }}</span>
     <div
       v-for="i in count"
       :key="i"
@@ -32,7 +32,10 @@
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { locale } from '../../i18n/index.js'
+
+const props = defineProps({
   variant: {
     type: String,
     default: 'rows',
@@ -44,8 +47,13 @@ defineProps({
   },
   label: {
     type: String,
-    default: '内容加载中'
+    default: ''
   }
+})
+
+const resolvedLabel = computed(() => {
+  if (props.label) return props.label
+  return locale.value === 'en-US' ? 'Loading content' : '内容加载中'
 })
 </script>
 

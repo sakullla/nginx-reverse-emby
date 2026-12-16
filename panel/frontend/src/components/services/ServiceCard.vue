@@ -14,7 +14,7 @@
         type="checkbox"
         class="service-card__select"
         :checked="selected"
-        :aria-label="`选择服务 ${serviceTitle}`"
+        :aria-label="locale === 'en-US' ? `Select service ${serviceTitle}` : `选择服务 ${serviceTitle}`"
         @click.stop="$emit('select', service)"
         @keydown.enter.stop
         @keydown.space.stop
@@ -27,7 +27,7 @@
         size="sm"
         data-testid="service-switch-phase"
       >
-        {{ service.switch_phase }}
+        {{ localizeServiceText(service.switch_phase) }}
       </BaseBadge>
     </template>
 
@@ -115,7 +115,7 @@
       </svg>
       <div class="service-card__steps-body">
         <span class="service-card__steps-label">未完成环节</span>
-        <span class="service-card__steps-text">{{ steps.join('；') }}</span>
+        <span class="service-card__steps-text">{{ steps.join(locale === 'en-US' ? '; ' : '；') }}</span>
       </div>
     </div>
 
@@ -127,7 +127,7 @@
         data-testid="service-probe"
       >
         <span class="service-card__probe-head">
-          <span class="service-card__probe-node">节点探测 {{ probe.agentId || '未知节点' }}</span>
+          <span class="service-card__probe-node">{{ locale === 'en-US' ? `Node Probe ${probe.agentId || 'Unknown Node'}` : `节点探测 ${probe.agentId || '未知节点'}` }}</span>
           <BaseBadge :tone="probeTone(probe)" size="sm" mono>{{ probe.text }}</BaseBadge>
           <BaseBadge
             v-if="probe.verification"
@@ -170,6 +170,7 @@ import {
   certificateText,
   certificateTone,
   incompleteSteps,
+  localizeServiceText,
   pathText,
   probeText,
   probeTone,
@@ -177,6 +178,7 @@ import {
   serviceSummaryTone,
   serviceTrafficText,
 } from '../../utils/accessService.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -196,8 +198,12 @@ function onCardClick() {
   emit('detail', props.service)
 }
 
-const serviceTitle = computed(() => props.service?.name || '未命名服务')
-const summaryLabel = computed(() => props.service?.summary || '控制面没有返回摘要')
+const serviceTitle = computed(() => props.service?.name || (locale.value === 'en-US' ? 'Untitled Service' : '未命名服务'))
+const summaryLabel = computed(() => (
+  props.service?.summary
+    ? localizeServiceText(props.service.summary)
+    : (locale.value === 'en-US' ? 'No summary returned by control plane' : '控制面没有返回摘要')
+))
 const summaryTone = computed(() => serviceSummaryTone(props.service))
 const cardStatus = computed(() => (summaryTone.value === 'primary' ? 'neutral' : summaryTone.value))
 const pathLabel = computed(() => pathText(props.service?.path))

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { fetchPluginLogs } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { copyText } from '../../utils/clipboard.js'
+import { locale } from '../../i18n/index.js'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
@@ -344,8 +345,13 @@ function displayMessage(value) {
 
     <div v-if="entries.length" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
       <span>
-        已加载 {{ entries.length }} 条
-        <template v-if="hasLocalFilters"> · 匹配 {{ filteredEntries.length }} 条</template>
+        <template v-if="locale === 'en-US'">
+          Loaded {{ entries.length }}<template v-if="hasLocalFilters"> · {{ filteredEntries.length }} matched</template>
+        </template>
+        <template v-else>
+          已加载 {{ entries.length }} 条
+          <template v-if="hasLocalFilters"> · 匹配 {{ filteredEntries.length }} 条</template>
+        </template>
       </span>
       <span>{{ nextCursor ? '可继续加载更早日志' : '已加载当前范围全部日志' }}</span>
     </div>

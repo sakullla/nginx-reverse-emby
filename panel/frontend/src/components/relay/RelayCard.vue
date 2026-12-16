@@ -113,6 +113,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { locale } from '../../i18n/index.js'
 import BaseListCard from '../base/BaseListCard.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
@@ -186,14 +187,15 @@ const transportTone = computed(() => (isQuic.value ? 'primary' : 'warning'))
 
 const certChip = computed(() => {
   if (props.listener?.certificate_id) {
+    const en = locale.value === 'en-US'
     return {
       key: 'cert',
-      label: `证书 #${props.listener.certificate_id}`,
+      label: en ? `Cert #${props.listener.certificate_id}` : `证书 #${props.listener.certificate_id}`,
       tone: 'neutral',
       subtone: 'secondary',
       shape: 'square',
       mono: true,
-      title: `绑定证书 #${props.listener.certificate_id}`
+      title: en ? `Bound certificate #${props.listener.certificate_id}` : `绑定证书 #${props.listener.certificate_id}`
     }
   }
   return {
@@ -217,7 +219,7 @@ const obfsChip = computed(() => {
       subtone: 'secondary',
       shape: 'square',
       mono: true,
-      title: 'TLS 隐匿 early_window_v2'
+      title: locale.value === 'en-US' ? 'TLS Stealth early_window_v2' : 'TLS 隐匿 early_window_v2'
     }
   }
   return null

@@ -3,6 +3,7 @@
 // rates and CPU/memory/disk display consistent.
 
 import { formatBytes as formatBytesBase } from './trafficStats.js'
+import { locale } from '../i18n/index.js'
 
 export { formatBytesBase as formatBytes }
 
@@ -45,12 +46,21 @@ export function rate(value) {
 export function cpuUsage(source = {}, opts = {}) {
   const used = metricNumber(source.cpu_used_cores)
   const total = metricNumber(source.cpu_total_cores)
+  const en = locale.value === 'en-US'
   if (Number.isFinite(used) && Number.isFinite(total) && total > 0) {
+    if (en) {
+      return opts.compact
+        ? `${used.toFixed(1)}/${total.toFixed(0)}c`
+        : `${used.toFixed(1)} / ${total.toFixed(0)} cores`
+    }
     return opts.compact
       ? `${used.toFixed(1)}/${total.toFixed(0)}核`
       : `${used.toFixed(1)} / ${total.toFixed(0)} 核`
   }
   if (Number.isFinite(used)) {
+    if (en) {
+      return opts.compact ? `${used.toFixed(1)}c` : `${used.toFixed(1)} cores`
+    }
     return opts.compact ? `${used.toFixed(1)}核` : `${used.toFixed(1)} 核`
   }
   return percent(source.cpu_usage_percent)

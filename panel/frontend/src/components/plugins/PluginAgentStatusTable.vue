@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
+import { locale } from '../../i18n/index.js'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseListCard from '../base/BaseListCard.vue'
@@ -33,9 +34,10 @@ function targetScopePriority(status) {
 }
 
 function targetScopeLabel(scope) {
+  const en = locale.value === 'en-US'
   const value = String(scope || '').trim().toLowerCase()
-  if (value === 'active') return '当前生效'
-  if (value === 'pending') return '待生效'
+  if (value === 'active') return en ? 'Active' : '当前生效'
+  if (value === 'pending') return en ? 'Pending' : '待生效'
   return sanitizePluginText(scope) || '—'
 }
 
@@ -131,43 +133,44 @@ function runtimeHighlights(status) {
   const budget = status?.runtime_budget && typeof status.runtime_budget === 'object' ? status.runtime_budget : null
   const runtime = status?.runtime_details && typeof status.runtime_details === 'object' ? status.runtime_details : null
 
+  const en = locale.value === 'en-US'
   if (budget) {
     const mem = budget.memory_bytes ?? budget.max_memory_bytes
     if (Number.isFinite(Number(mem)) && Number(mem) > 0) {
-      items.push({ key: 'budget-mem', label: '内存预算', value: formatBytes(mem), tone: 'neutral' })
+      items.push({ key: 'budget-mem', label: en ? 'Memory Budget' : '内存预算', value: formatBytes(mem), tone: 'neutral' })
     }
     const cpu = budget.cpu_millis ?? budget.max_cpu_millis
     if (Number.isFinite(Number(cpu)) && Number(cpu) > 0) {
-      items.push({ key: 'budget-cpu', label: 'CPU 预算', value: `${Number(cpu)}m`, tone: 'neutral' })
+      items.push({ key: 'budget-cpu', label: en ? 'CPU Budget' : 'CPU 预算', value: `${Number(cpu)}m`, tone: 'neutral' })
     }
     if (Number.isFinite(Number(budget.timeout_ms)) && Number(budget.timeout_ms) > 0) {
-      items.push({ key: 'budget-timeout', label: '超时预算', value: `${Number(budget.timeout_ms)} ms`, tone: 'neutral' })
+      items.push({ key: 'budget-timeout', label: en ? 'Timeout Budget' : '超时预算', value: `${Number(budget.timeout_ms)} ms`, tone: 'neutral' })
     }
     if (Number.isFinite(Number(budget.concurrency)) && Number(budget.concurrency) > 0) {
-      items.push({ key: 'budget-concurrency', label: '并发预算', value: `${Number(budget.concurrency)}`, tone: 'neutral' })
+      items.push({ key: 'budget-concurrency', label: en ? 'Concurrency Budget' : '并发预算', value: `${Number(budget.concurrency)}`, tone: 'neutral' })
     }
   }
 
   if (runtime) {
     if (Number.isFinite(Number(runtime.crash_count))) {
       const crashes = Number(runtime.crash_count)
-      items.push({ key: 'runtime-crash', label: '崩溃次数', value: `${crashes} 次`, tone: crashes > 0 ? 'danger' : 'neutral' })
+      items.push({ key: 'runtime-crash', label: en ? 'Crashes' : '崩溃次数', value: en ? `${crashes}` : `${crashes} 次`, tone: crashes > 0 ? 'danger' : 'neutral' })
     }
     if (Number.isFinite(Number(runtime.restart_count))) {
       const restarts = Number(runtime.restart_count)
-      items.push({ key: 'runtime-restart', label: '重启次数', value: `${restarts} 次`, tone: restarts > 0 ? 'warning' : 'neutral' })
+      items.push({ key: 'runtime-restart', label: en ? 'Restarts' : '重启次数', value: en ? `${restarts}` : `${restarts} 次`, tone: restarts > 0 ? 'warning' : 'neutral' })
     }
     const rss = runtime.memory_bytes ?? runtime.rss_bytes
     if (Number.isFinite(Number(rss)) && Number(rss) > 0) {
-      items.push({ key: 'runtime-mem', label: '内存占用', value: formatBytes(rss), tone: 'neutral' })
+      items.push({ key: 'runtime-mem', label: en ? 'Memory Usage' : '内存占用', value: formatBytes(rss), tone: 'neutral' })
     }
     const exitCode = runtime.last_exit_code ?? runtime.exit_code
     if (exitCode !== undefined && exitCode !== null && Number.isFinite(Number(exitCode))) {
       const code = Number(exitCode)
-      items.push({ key: 'runtime-exit', label: '退出码', value: String(code), tone: code !== 0 ? 'danger' : 'neutral' })
+      items.push({ key: 'runtime-exit', label: en ? 'Exit Code' : '退出码', value: String(code), tone: code !== 0 ? 'danger' : 'neutral' })
     }
     if (Number.isFinite(Number(runtime.pid)) && Number(runtime.pid) > 0) {
-      items.push({ key: 'runtime-pid', label: '进程号', value: String(Number(runtime.pid)), tone: 'neutral' })
+      items.push({ key: 'runtime-pid', label: en ? 'PID' : '进程号', value: String(Number(runtime.pid)), tone: 'neutral' })
     }
   }
 
@@ -236,7 +239,7 @@ function runtimeHighlights(status) {
           :tone="item.tone"
           size="sm"
         >
-          {{ item.label }}：{{ item.value }}
+          {{ locale === 'en-US' ? `${item.label}: ${item.value}` : `${item.label}：${item.value}` }}
         </BaseBadge>
       </div>
 

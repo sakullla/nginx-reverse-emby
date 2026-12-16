@@ -1,4 +1,5 @@
 import { evaluateCondition, isEmptyValue, resolvePointer } from './pluginCondition'
+import { locale } from '../i18n/index.js'
 
 const REDACTED = '[REDACTED]'
 const sensitiveKey = /(?:^|[_-])(authorization|cookie|credential|password|private[_-]?key|secret|token|api[_-]?key|value)(?:$|[_-])/i
@@ -518,14 +519,37 @@ export function safePluginExport(detail, operations) {
 }
 
 export function pluginRiskNotices(packageDetail = {}, source = {}) {
+  const en = locale.value === 'en-US'
   const permissions = Array.isArray(packageDetail.permissions) ? packageDetail.permissions.map(String) : []
   const manifest = packageDetail.manifest || {}
   const notices = []
-  if (source.kind && source.kind !== 'official') notices.push('非官方来源：安装或升级前必须复核签名身份、权限差异与来源风险。')
-  if (permissions.some((item) => /docker/i.test(item))) notices.push('Docker 权限属于宿主级高风险能力；插件可能控制容器与宿主资源。')
-  if (permissions.some((item) => /unsandboxed/i.test(item)) || manifest.runtime?.sandbox === false) notices.push('该插件请求非沙箱运行授权，故障或越权可能影响宿主。')
-  if (/waf/i.test(manifest.id || '') || (manifest.extension_points || []).some((item) => /waf/i.test(item))) notices.push('WAF fail-closed 会在插件不可用时阻断直接依赖流量，请确认可用性预算。')
-  if (/rate/i.test(manifest.id || '') || permissions.some((item) => /rate/i.test(item))) notices.push('限速状态按节点本地维护；多 Agent 部署不会自动形成全局共享计数器。')
-  notices.push('边界：插件不能注入宿主前端代码；业务插件实现与第三方控制面扩展不在本面板加载范围内。')
+  if (source.kind && source.kind !== 'official') {
+    notices.push(en
+      ? 'Unofficial source: verify signing identity, permission diff, and source risk before installing or upgrading.'
+      : '非官方来源：安装或升级前必须复核签名身份、权限差异与来源风险。')
+  }
+  if (permissions.some((item) => /docker/i.test(item))) {
+    notices.push(en
+      ? 'Docker permission is a high-risk host-level capability; the plugin may control containers and host resources.'
+      : 'Docker 权限属于宿主级高风险能力；插件可能控制容器与宿主资源。')
+  }
+  if (permissions.some((item) => /unsandboxed/i.test(item)) || manifest.runtime?.sandbox === false) {
+    notices.push(en
+      ? 'This plugin requests unsandboxed execution; faults or privilege escalation may affect the host.'
+      : '该插件请求非沙箱运行授权，故障或越权可能影响宿主。')
+  }
+  if (/waf/i.test(manifest.id || '') || (manifest.extension_points || []).some((item) => /waf/i.test(item))) {
+    notices.push(en
+      ? 'WAF fail-closed blocks dependent traffic if the plugin is unavailable; verify your availability budget.'
+      : 'WAF fail-closed 会在插件不可用时阻断直接依赖流量，请确认可用性预算。')
+  }
+  if (/rate/i.test(manifest.id || '') || permissions.some((item) => /rate/i.test(item))) {
+    notices.push(en
+      ? 'Rate-limit state is maintained locally per node; multi-Agent deployments do not share global counters automatically.'
+      : '限速状态按节点本地维护；多 Agent 部署不会自动形成全局共享计数器。')
+  }
+  notices.push(en
+    ? 'Boundary: plugins cannot inject host frontend code; custom plugin UIs and third-party control-plane extensions are not loaded in this panel.'
+    : '边界：插件不能注入宿主前端代码；业务插件实现与第三方控制面扩展不在本面板加载范围内。')
   return notices
 }

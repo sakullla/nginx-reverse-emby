@@ -1,3 +1,5 @@
+import { locale } from '../i18n/index.js'
+
 export function isRevisionReportAckFailure(message) {
   const text = String(message || '').toLowerCase()
   return text.includes('/api/agent-revisions/') && text.includes('/report failed')
@@ -39,11 +41,18 @@ function normalizeRevision(value, fallback = 0) {
 }
 
 export function getAgentStatusLabel(status) {
-  const map = { online: '在线', offline: '离线', failed: '失败', pending: '同步中' }
+  const map = locale.value === 'en-US'
+    ? { online: 'Online', offline: 'Offline', failed: 'Failed', pending: 'Syncing' }
+    : { online: '在线', offline: '离线', failed: '失败', pending: '同步中' }
   return map[status] || '—'
 }
 
 export function getModeLabel(mode) {
+  if (locale.value === 'en-US') {
+    if (mode === 'local') return 'Local'
+    if (mode === 'master') return 'Master'
+    return 'Pull'
+  }
   if (mode === 'local') return '本机'
   if (mode === 'master') return '主控'
   return '拉取'
@@ -101,7 +110,7 @@ export function getAgentEndpointDisplay(agent) {
 export function timeAgo(date) {
   if (!date) return '—'
   const seconds = Math.floor((Date.now() - new Date(date)) / 1000)
-  if (seconds < 60) return '刚刚'
+  if (seconds < 60) return locale.value === 'en-US' ? 'Just now' : '刚刚'
   const m = Math.floor(seconds / 60)
   if (m < 60) return `${m}m`
   const h = Math.floor(m / 60)
@@ -111,11 +120,13 @@ export function timeAgo(date) {
 
 export function timeAgoLong(date) {
   if (!date) return '—'
+  const en = locale.value === 'en-US'
   const seconds = Math.floor((Date.now() - new Date(date)) / 1000)
-  if (seconds < 60) return '刚刚'
+  if (seconds < 60) return en ? 'Just now' : '刚刚'
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 60) return en ? `${minutes}m ago` : `${minutes} 分钟前`
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
-  return `${Math.floor(hours / 24)} 天前`
+  if (hours < 24) return en ? `${hours}h ago` : `${hours} 小时前`
+  const days = Math.floor(hours / 24)
+  return en ? `${days}d ago` : `${days} 天前`
 }

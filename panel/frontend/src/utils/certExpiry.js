@@ -1,8 +1,10 @@
+import { locale } from '../i18n'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
 
-function pluralDays(days) {
-  return `${days} 天`
+function pluralDays(days, isEn) {
+  return isEn ? `${days}d` : `${days} 天`
 }
 
 /**
@@ -18,9 +20,12 @@ export function certExpiryInfo(notAfter, nowMs = Date.now()) {
   const ts = notAfter instanceof Date ? notAfter.getTime() : Date.parse(notAfter)
   if (Number.isNaN(ts)) return null
 
+  const activeLocale = locale.value || 'zh-CN'
+  const isEn = activeLocale === 'en-US'
+
   let dateLabel = ''
   try {
-    dateLabel = new Date(ts).toLocaleString('zh-CN', {
+    dateLabel = new Date(ts).toLocaleString(activeLocale, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -37,7 +42,9 @@ export function certExpiryInfo(notAfter, nowMs = Date.now()) {
     return {
       expired: true,
       daysLeft: 0,
-      remainingLabel: daysAgo > 0 ? `已过期 ${pluralDays(daysAgo)}` : '已过期',
+      remainingLabel: daysAgo > 0
+        ? (isEn ? `Expired ${pluralDays(daysAgo, true)} ago` : `已过期 ${pluralDays(daysAgo, false)}`)
+        : (isEn ? 'Expired' : '已过期'),
       tone: 'danger',
       dateLabel,
     }
@@ -46,10 +53,12 @@ export function certExpiryInfo(notAfter, nowMs = Date.now()) {
   const daysLeft = Math.floor(diffMs / DAY_MS)
   let remainingLabel
   if (daysLeft >= 1) {
-    remainingLabel = `剩余 ${pluralDays(daysLeft)}`
+    remainingLabel = isEn ? `${pluralDays(daysLeft, true)} left` : `剩余 ${pluralDays(daysLeft, false)}`
   } else {
     const hoursLeft = Math.floor(diffMs / HOUR_MS)
-    remainingLabel = hoursLeft >= 1 ? `剩余 ${hoursLeft} 小时` : '即将到期'
+    remainingLabel = hoursLeft >= 1
+      ? (isEn ? `${hoursLeft}h left` : `剩余 ${hoursLeft} 小时`)
+      : (isEn ? 'Expiring soon' : '即将到期')
   }
 
   let tone = 'success'

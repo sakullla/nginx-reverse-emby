@@ -6,13 +6,25 @@ import { sanitizePluginText } from '../api/pluginSecurity'
 import { messageStore } from '../stores/messages'
 import { formatPanelDateTime } from '../utils/panelDateTime.js'
 import { pluginOperationKindLabel } from '../utils/pluginOperationLabels.js'
+import { locale } from '../i18n/index.js'
 
-const downloadSteps = [
+function isEn() {
+  return locale.value === 'en-US'
+}
+
+const downloadStepsZh = [
   { id: 'connect', label: '连接市场源' },
   { id: 'download', label: '下载签名包' },
   { id: 'verify', label: '校验完整性' },
   { id: 'permissions', label: '读取权限' }
 ]
+const downloadStepsEn = [
+  { id: 'connect', label: 'Connect to marketplace source' },
+  { id: 'download', label: 'Download signed package' },
+  { id: 'verify', label: 'Verify integrity' },
+  { id: 'permissions', label: 'Read permissions' }
+]
+const downloadSteps = downloadStepsZh
 
 export function sourceQueryValue(source) {
   if (Array.isArray(source)) return String(source[0] || '').trim()
@@ -49,7 +61,7 @@ export function pluginTitle(item) {
   if (name) return name
   const id = String(plugin.id || '').trim()
   if (id) return id
-  return '未命名插件'
+  return isEn() ? 'Untitled Plugin' : '未命名插件'
 }
 
 export function pluginBlurb(item) {
@@ -57,13 +69,14 @@ export function pluginBlurb(item) {
 }
 
 export function sourceKindLabel(kind) {
+  if (isEn()) return kind === 'official' ? 'Official' : 'Custom'
   return kind === 'official' ? '官方来源' : '非官方来源'
 }
 
 export function sourceName(sourceItem) {
   const name = String(sourceItem?.name || '').trim()
   if (!name) return ''
-  if (name === sourceKindLabel(sourceItem?.kind)) return ''
+  if (name === sourceKindLabel(sourceItem?.kind) || name === '官方来源' || name === '非官方来源') return ''
   return name
 }
 
@@ -154,7 +167,7 @@ export function useMarketplaceCatalog() {
     const index = downloadSteps.findIndex((step) => step.id === downloadPhase.value)
     return index >= 0 ? index : 0
   })
-  const downloadStepStates = computed(() => downloadSteps.map((step, index) => ({
+  const downloadStepStates = computed(() => (isEn() ? downloadStepsEn : downloadStepsZh).map((step, index) => ({
     ...step,
     status: index < downloadStepIndex.value
       ? 'done'
@@ -163,20 +176,27 @@ export function useMarketplaceCatalog() {
         : 'pending'
   })))
   const downloadPhaseLabel = computed(() => {
-    if (downloadPhase.value === 'connect') return '正在连接市场源'
+    const en = isEn()
+    if (downloadPhase.value === 'connect') return en ? 'Connecting to marketplace source' : '正在连接市场源'
     if (downloadPhase.value === 'download') {
       const size = packageSizeLabel(selected.value)
+      if (en) return size ? `Downloading signed package (~${size})` : 'Downloading signed package'
       return size ? `正在下载签名包（约 ${size}）` : '正在下载签名包'
     }
-    if (downloadPhase.value === 'verify') return '正在校验签名与完整性'
-    if (downloadPhase.value === 'permissions') return '正在解析所需权限'
-    return '签名包已就绪'
+    if (downloadPhase.value === 'verify') return en ? 'Verifying signature and integrity' : '正在校验签名与完整性'
+    if (downloadPhase.value === 'permissions') return en ? 'Parsing required permissions' : '正在解析所需权限'
+    return en ? 'Signed package ready' : '签名包已就绪'
   })
-  const downloadHint = computed(() => (
-    source.value.kind === 'official'
+  const downloadHint = computed(() => {
+    if (isEn()) {
+      return source.value.kind === 'official'
+        ? 'Initial download may take a minute or two. You can confirm installation once verified.'
+        : 'Downloading and verifying the signed package. Required permissions will appear once complete.'
+    }
+    return source.value.kind === 'official'
       ? '首次下载可能需要一两分钟，校验完成后可确认安装。'
       : '正在下载并校验签名包，完成后会显示所需权限。'
-  ))
+  })
 
   const source = computed(() => selected.value?.source || {})
   const installedPlugin = computed(() => installed.value.find((item) => item.plugin_id === selected.value?.plugin.id))
@@ -209,11 +229,32 @@ export function useMarketplaceCatalog() {
   const pluginPurpose = computed(() => {
     const description = sanitizePluginText(detail.value?.manifest?.description || '').trim()
     if (description) return description
+    if (isEn()) {
+      return hasHTTPBackend.value
+        ? 'After installing, deploy the plugin to a node and set an entry domain to publish.'
+        : 'After installing, deploy the plugin to a node to use it there.'
+    }
     return hasHTTPBackend.value
       ? '安装后把插件部署到一个节点，再填写一条入口域名即可发布。'
       : '安装后把插件部署到一个节点即可在该节点上使用。'
   })
   const nextStepHint = computed(() => {
+    if (isEn()) {
+      if (hasPendingOperation()) return `${pendingOperationLabel.value} is in progress. Check progress and wait for completion before installing or updating.`
+      if (alreadyInstalled.value) {
+        return hasHTTPBackend.value
+          ? 'Current version is installed. Next: open details to deploy or publish an entry domain.'
+          : 'Current version is installed. Next: open details to deploy.'
+      }
+      if (isUpgrade.value) {
+        return hasHTTPBackend.value
+          ? 'Upgrading opens details. Next: deploy to a node and publish a domain.'
+          : 'Upgrading opens details. Next: deploy to a node.'
+      }
+      return hasHTTPBackend.value
+        ? 'Installing opens details. Next: deploy to a node and configure an entry domain.'
+        : 'Installing opens details. Next: deploy to a node.'
+    }
     if (hasPendingOperation()) return `${pendingOperationLabel.value}正在处理，可查看进度；结束后再安装或更新。`
     if (alreadyInstalled.value) {
       return hasHTTPBackend.value
@@ -231,9 +272,10 @@ export function useMarketplaceCatalog() {
   })
 
   const catalogUpdatedLabel = computed(() => {
-    if (!lastCatalogCompletedAt.value) return '尚未更新'
+    const fallback = isEn() ? 'Not updated yet' : '尚未更新'
+    if (!lastCatalogCompletedAt.value) return fallback
     const formatted = formatPanelDateTime(lastCatalogCompletedAt.value, '')
-    return formatted || '尚未更新'
+    return formatted || fallback
   })
 
   onMounted(load)
@@ -436,8 +478,16 @@ export function useMarketplaceCatalog() {
     return String(current?.active_version || '').trim()
   }
 
+  function installedStatusCode(item) {
+    const current = installed.value.find((plugin) => plugin.plugin_id === item?.plugin.id)
+    if (!current) return 'not_installed'
+    if (String(current.pending_operation_id || '').trim()) return 'pending'
+    if (pluginHasUpgrade(current, item)) return 'upgrade'
+    return 'installed'
+  }
+
   function hasUpgradeVersionDiff(item) {
-    if (installedStatus(item) !== '可升级') return false
+    if (installedStatusCode(item) !== 'upgrade') return false
     const currentVer = installedVersion(item)
     const marketVer = String(item?.plugin?.version || '').trim()
     return Boolean(currentVer && marketVer && currentVer !== marketVer)
@@ -452,18 +502,23 @@ export function useMarketplaceCatalog() {
   }
 
   function installedStatus(item) {
-    const current = installed.value.find((plugin) => plugin.plugin_id === item?.plugin.id)
-    if (!current) return '未安装'
-    if (String(current.pending_operation_id || '').trim()) return '处理中'
-    if (pluginHasUpgrade(current, item)) return '可升级'
+    const code = installedStatusCode(item)
+    if (isEn()) {
+      if (code === 'not_installed') return 'Not Installed'
+      if (code === 'pending') return 'In Progress'
+      if (code === 'upgrade') return 'Update Available'
+      return 'Installed'
+    }
+    if (code === 'not_installed') return '未安装'
+    if (code === 'pending') return '处理中'
+    if (code === 'upgrade') return '可升级'
     return '已安装'
   }
 
   function statusTone(item) {
-    const status = installedStatus(item)
-    if (status === '已安装') return 'success'
-    if (status === '可升级') return 'warning'
-    if (status === '处理中') return 'warning'
+    const code = installedStatusCode(item)
+    if (code === 'installed') return 'success'
+    if (code === 'upgrade' || code === 'pending') return 'warning'
     return 'neutral'
   }
 
@@ -521,15 +576,21 @@ export function useMarketplaceCatalog() {
   }
 
   function cardActionLabel(item) {
-    const status = installedStatus(item)
-    if (status === '可升级') return '更新'
-    if (status === '已安装') return '打开'
-    if (status === '处理中') return '查看进度'
+    const code = installedStatusCode(item)
+    if (isEn()) {
+      if (code === 'upgrade') return 'Update'
+      if (code === 'installed') return 'Open'
+      if (code === 'pending') return 'Progress'
+      return 'Install'
+    }
+    if (code === 'upgrade') return '更新'
+    if (code === 'installed') return '打开'
+    if (code === 'pending') return '查看进度'
     return '安装'
   }
 
   function tableActionClass(item) {
-    return cardActionLabel(item) === '打开' ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'
+    return installedStatusCode(item) === 'installed' ? 'btn btn--ghost btn--sm' : 'btn btn--primary btn--sm'
   }
 
   async function startCardAction(item) {
@@ -539,12 +600,12 @@ export function useMarketplaceCatalog() {
     actionError.value = ''
     detail.value = previewPackageDetail(item)
     detailPrepared.value = false
-    const status = installedStatus(item)
-    if (status === '处理中') {
+    const code = installedStatusCode(item)
+    if (code === 'pending') {
       confirmVisible.value = true
       return
     }
-    if (status === '已安装') {
+    if (code === 'installed') {
       await router.push(`/plugins/${encodeURIComponent(item.plugin.id)}`)
       return
     }
@@ -703,6 +764,7 @@ export function useMarketplaceCatalog() {
     hasUpgradeVersionDiff,
     versionComparisonLabel,
     installedStatus,
+    installedStatusCode,
     statusTone,
     cardActionLabel,
     tableActionClass,

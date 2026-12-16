@@ -120,6 +120,7 @@ import {
   getCertificateUsageLabel,
 } from '../../utils/certificateTemplates'
 import { certExpiryInfo } from '../../utils/certExpiry.js'
+import { locale } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 
@@ -168,7 +169,7 @@ function certStatusBadge(cert) {
 
 function formatDate(val) {
   if (!val) return '—'
-  try { return new Date(val).toLocaleDateString('zh-CN') } catch { return val }
+  try { return new Date(val).toLocaleDateString(locale.value) } catch { return val }
 }
 
 function expiryInfoFor(cert) {
@@ -180,7 +181,7 @@ function nextRetryLabel(cert) {
   if (!ts || ts <= 0) return ''
   let formatted
   try {
-    formatted = new Date(ts * 1000).toLocaleString('zh-CN', {
+    formatted = new Date(ts * 1000).toLocaleString(locale.value, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -190,6 +191,10 @@ function nextRetryLabel(cert) {
     return ''
   }
   const retryCount = Number(cert?.retry_count) || 0
+  if (locale.value === 'en-US') {
+    const countPart = retryCount > 0 ? ` (attempt #${retryCount})` : ''
+    return `Next retry ${formatted}${countPart}`
+  }
   const countPart = retryCount > 0 ? `（第 ${retryCount} 次）` : ''
   return `下次重试 ${formatted}${countPart}`
 }

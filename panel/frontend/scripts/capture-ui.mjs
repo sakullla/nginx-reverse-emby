@@ -417,7 +417,7 @@ for (const width of widths) {
 
     async function open(urlPath, readyText) {
       await page.goto(`${baseURL}${urlPath}`, { waitUntil: 'domcontentloaded' })
-      await page.getByText(readyText, { exact: false }).first().waitFor({ timeout: 20000 })
+      await page.locator('main').getByText(readyText, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 20000 })
     }
 
     const visibleMenu = () => page.locator('[data-testid="base-action-menu-panel"]:visible')

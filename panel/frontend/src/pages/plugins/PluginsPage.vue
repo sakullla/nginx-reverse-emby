@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchPluginUIRoutes } from '../../api'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
+import { locale } from '../../i18n/index.js'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { filterPluginDetailForActor, useAccessControl } from '../../context/useAccessControl'
 import BaseListCard from '../../components/base/BaseListCard.vue'
@@ -306,14 +307,15 @@ function availableUpdateHref(item) {
 
 function opsSummary(item) {
   if (item.detail_load_error || item.instance_count <= 0) return null
+  const en = locale.value === 'en-US'
   const parts = []
   if (item.target_agent_count > 0) {
-    parts.push(`${item.target_agent_count} 个节点`)
+    parts.push(en ? `${item.target_agent_count} node${item.target_agent_count === 1 ? '' : 's'}` : `${item.target_agent_count} 个节点`)
   } else {
-    parts.push(`${item.instance_count} 个实例`)
+    parts.push(en ? `${item.instance_count} instance${item.instance_count === 1 ? '' : 's'}` : `${item.instance_count} 个实例`)
   }
   if (item.abnormal_agent_count > 0) {
-    parts.push(`${item.abnormal_agent_count} 个异常`)
+    parts.push(en ? `${item.abnormal_agent_count} abnormal` : `${item.abnormal_agent_count} 个异常`)
   }
   return {
     text: parts.join(' · '),
@@ -553,7 +555,9 @@ function openDetail(item) {
     </div>
 
     <p v-if="!loading && detailFailureCount" class="plugins-page__warning" role="status">
-      {{ detailFailureCount }} 个插件的详情读取失败，已保留在列表中；请打开详情重试。
+      {{ locale === 'en-US'
+        ? `Failed to load details for ${detailFailureCount} plugin(s). They remain listed; open details to retry.`
+        : `${detailFailureCount} 个插件的详情读取失败，已保留在列表中；请打开详情重试。` }}
     </p>
 
     <SkeletonList
@@ -651,7 +655,7 @@ function openDetail(item) {
               @keydown.enter.stop
               @keydown.space.stop
             >
-              可升级至 {{ formatVersionTag(item.available_update.version) }}
+              {{ locale === 'en-US' ? `Update to ${formatVersionTag(item.available_update.version)}` : `可升级至 ${formatVersionTag(item.available_update.version)}` }}
             </RouterLink>
           </div>
           <template #footer>
@@ -741,7 +745,7 @@ function openDetail(item) {
                     @keydown.enter.stop
                     @keydown.space.stop
                   >
-                    可升级至 {{ formatVersionTag(item.available_update.version) }}
+                    {{ locale === 'en-US' ? `Update to ${formatVersionTag(item.available_update.version)}` : `可升级至 ${formatVersionTag(item.available_update.version)}` }}
                   </RouterLink>
                 </div>
               </td>

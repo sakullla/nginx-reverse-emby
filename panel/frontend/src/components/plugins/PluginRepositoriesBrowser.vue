@@ -28,13 +28,13 @@
           <div class="repository-detail__eyebrow">
             <span>{{ purposeLabel(selectedSource.purpose) }}</span>
             <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-              {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || '风险未标注' }}
+              {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}
             </span>
           </div>
         </div>
 
         <p v-if="selectedSource.last_error" class="repository-alert repository-alert--error">
-          最近刷新失败：{{ selectedSource.last_error }}
+          {{ locale === 'en-US' ? `Last refresh failed: ${selectedSource.last_error}` : `最近刷新失败：${selectedSource.last_error}` }}
         </p>
 
         <dl class="repository-detail__facts">
@@ -93,9 +93,9 @@
       <template v-else>
         <div class="repository-catalog-bar" data-test="repository-catalog-bar">
           <p class="repository-catalog-bar__summary">
-            共 {{ sources.length }} 个仓库源
+            {{ locale === 'en-US' ? `${sources.length} repositories` : `共 ${sources.length} 个仓库源` }}
             <span v-if="failedCount > 0" class="repository-catalog-bar__failed">
-              · {{ failedCount }} 个刷新异常
+              {{ locale === 'en-US' ? ` · ${failedCount} refresh failed` : ` · ${failedCount} 个刷新异常` }}
             </span>
           </p>
           <BaseButton
@@ -130,10 +130,10 @@
               :title="source.last_error"
               data-test="repository-card-error"
             >
-              刷新失败：{{ source.last_error }}
+              {{ locale === 'en-US' ? `Refresh failed: ${source.last_error}` : `刷新失败：${source.last_error}` }}
             </p>
             <template #footer>
-              <span class="repository-card__risk">{{ sourceKindLabel(source) }} · {{ source.risk_label || '风险未标注' }}</span>
+              <span class="repository-card__risk">{{ sourceKindLabel(source) }} · {{ source.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}</span>
               <BaseButton
                 variant="ghost"
                 size="sm"
@@ -141,7 +141,7 @@
                 :loading="isRefreshing(source.id)"
                 :disabled="isRefreshing(source.id) || refreshingAll"
                 :data-test="`repository-card-refresh-${source.id}`"
-                :aria-label="`刷新 ${sourceDisplayName(source)}`"
+                :aria-label="locale === 'en-US' ? `Refresh ${sourceDisplayName(source)}` : `刷新 ${sourceDisplayName(source)}`"
                 @click.stop="refreshOne(source)"
               >
                 {{ isRefreshing(source.id) ? '刷新中…' : '刷新' }}
@@ -165,13 +165,13 @@
             <div class="repository-detail__eyebrow">
               <span>{{ purposeLabel(selectedSource.purpose) }}</span>
               <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-                {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || '风险未标注' }}
+                {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}
               </span>
             </div>
           </div>
 
           <p v-if="selectedSource.last_error" class="repository-alert repository-alert--error">
-            最近刷新失败：{{ selectedSource.last_error }}
+            {{ locale === 'en-US' ? `Last refresh failed: ${selectedSource.last_error}` : `最近刷新失败：${selectedSource.last_error}` }}
           </p>
 
           <dl class="repository-detail__facts">
@@ -267,6 +267,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue'
 import { sanitizePluginText } from '../../api/pluginSecurity'
+import { locale } from '../../i18n'
 import {
   createRepositorySource,
   deleteRepositorySource,
@@ -587,15 +588,17 @@ function isOfficial(source) {
 }
 
 function purposeLabel(purpose) {
+  if (locale.value === 'en-US') return purpose === 'plugin' ? 'Plugin Package' : 'Marketplace Index'
   return purpose === 'plugin' ? '插件包' : '市场索引'
 }
 
 function sourceKindLabel(source) {
+  if (locale.value === 'en-US') return isOfficial(source) ? 'Official' : 'Custom'
   return isOfficial(source) ? '官方来源' : '自定义来源'
 }
 
 function sourceDisplayName(source) {
-  return String(source?.name || source?.id || '未命名来源').trim()
+  return String(source?.name || source?.id || (locale.value === 'en-US' ? 'Unnamed Source' : '未命名来源')).trim()
 }
 
 function statusOf(source) {
@@ -608,17 +611,21 @@ function statusBadgeTone(source) {
 
 function formatInterval(value) {
   const nanoseconds = Number(value) || 0
-  if (nanoseconds <= 0) return '不自动刷新'
+  if (nanoseconds <= 0) return locale.value === 'en-US' ? 'Manual only' : '不自动刷新'
   const minutes = nanoseconds / 60_000_000_000
-  if (minutes >= 60 && Number.isInteger(minutes / 60)) return `${minutes / 60} 小时`
-  if (Number.isInteger(minutes)) return `${minutes} 分钟`
+  if (minutes >= 60 && Number.isInteger(minutes / 60)) {
+    return locale.value === 'en-US' ? `${minutes / 60}h` : `${minutes / 60} 小时`
+  }
+  if (Number.isInteger(minutes)) {
+    return locale.value === 'en-US' ? `${minutes}m` : `${minutes} 分钟`
+  }
   return `${nanoseconds} ns`
 }
 
 function formatDate(value) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 
 defineExpose({

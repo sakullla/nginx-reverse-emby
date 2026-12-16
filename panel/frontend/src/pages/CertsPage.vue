@@ -249,6 +249,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
+import { locale } from '../i18n/index.js'
 import { useAgents } from '../hooks/useAgents'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
@@ -695,7 +696,13 @@ function clearAllFilters() {
 const activeCount = computed(() => certificates.value.filter((cert) => cert.enabled && cert.status === 'active').length)
 const issuingCount = computed(() => certificates.value.filter((cert) => cert.status === 'issuing').length)
 const publicSubtitle = computed(() => {
-  if (!hasAgentFilter.value) return '暂无可用节点'
+  const en = locale.value === 'en-US'
+  if (!hasAgentFilter.value) return en ? 'No nodes available' : '暂无可用节点'
+  if (en) {
+    const parts = [`${listTotal.value} total`, `${certificates.value.length} on page`, `${activeCount.value} active`]
+    if (issuingCount.value) parts.push(`${issuingCount.value} issuing`)
+    return parts.join(' · ')
+  }
   const parts = [`共 ${listTotal.value} 项`, `本页 ${certificates.value.length} 项`, `${activeCount.value} 生效中`]
   if (issuingCount.value) parts.push(`${issuingCount.value} 签发中`)
   return parts.join(' · ')

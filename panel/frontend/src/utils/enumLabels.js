@@ -1,3 +1,5 @@
+import { locale } from '../i18n/index.js'
+
 // 共享枚举 → { label, tone } 映射，供表格组件统一渲染徽章。
 // 未知枚举值统一兜底：原值大写 + neutral，调用方无需额外判断。
 
@@ -32,8 +34,15 @@ function lookup(map, key) {
   return map[key] || { label: String(key).toUpperCase(), tone: 'neutral' }
 }
 
+const STATUS_MAP_EN = {
+  active: { label: 'Active', tone: 'success' },
+  pending: { label: 'Pending Sync', tone: 'warning' },
+  failed: { label: 'Sync Failed', tone: 'danger' },
+  disabled: { label: 'Disabled', tone: 'neutral' },
+}
+
 export function getStatusBadge(status) {
-  return lookup(STATUS_MAP, status)
+  return lookup(locale.value === 'en-US' ? STATUS_MAP_EN : STATUS_MAP, status)
 }
 
 export function getProtocolBadge(protocol) {

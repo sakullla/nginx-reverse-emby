@@ -6,7 +6,7 @@
           <button class="text-button" @click="selectAll">全选</button>
           <button class="text-button" @click="deselectAll">取消全选</button>
         </div>
-        <span class="export-toolbar__count">已选 {{ selectedCount }} / 共 {{ exportItems.length }} 项</span>
+        <span class="export-toolbar__count">{{ selectedSummaryText }}</span>
       </div>
       <button
         class="btn btn--primary"
@@ -46,6 +46,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { locale } from '../../../i18n/index.js'
 import { exportBackup, exportBackupSelective } from '../../../api'
 import { messageStore } from '../../../stores/messages'
 
@@ -63,29 +64,40 @@ const exportSelection = ref({
 })
 const exporting = ref(false)
 
-const exportItems = [
-  { key: 'agents', label: '节点', icon: '🖥️' },
-  { key: 'http_rules', label: 'HTTP 规则', icon: '🌐' },
-  { key: 'l4_rules', label: 'L4 规则', icon: '🔌' },
-  { key: 'relay_listeners', label: '中继监听', icon: '📡' },
-  { key: 'certificates', label: '证书', icon: '🔒' },
-  { key: 'version_policies', label: '版本策略', icon: '📋' }
-]
+const exportItems = computed(() => {
+  const en = locale.value === 'en-US'
+  return [
+    { key: 'agents', label: en ? 'Nodes' : '节点', icon: '🖥️' },
+    { key: 'http_rules', label: en ? 'HTTP Rules' : 'HTTP 规则', icon: '🌐' },
+    { key: 'l4_rules', label: en ? 'L4 Rules' : 'L4 规则', icon: '🔌' },
+    { key: 'relay_listeners', label: en ? 'Relay Listeners' : '中继监听', icon: '📡' },
+    { key: 'certificates', label: en ? 'Certificates' : '证书', icon: '🔒' },
+    { key: 'version_policies', label: en ? 'Version Policies' : '版本策略', icon: '📋' }
+  ]
+})
 
 const hasAnySelection = computed(() => Object.values(exportSelection.value).some(Boolean))
 const selectedCount = computed(() => Object.values(exportSelection.value).filter(Boolean).length)
-const allSelected = computed(() => exportItems.every(item => exportSelection.value[item.key]))
+const selectedSummaryText = computed(() => (
+  locale.value === 'en-US'
+    ? `Selected ${selectedCount.value} / ${exportItems.value.length} items`
+    : `已选 ${selectedCount.value} / 共 ${exportItems.value.length} 项`
+))
+const allSelected = computed(() => exportItems.value.every(item => exportSelection.value[item.key]))
 const exportButtonText = computed(() => {
-  if (exporting.value) return '导出中...'
-  if (!hasAnySelection.value) return '导出备份'
-  return allSelected.value ? '导出全部备份' : '导出选中备份'
+  const en = locale.value === 'en-US'
+  if (exporting.value) return en ? 'Exporting...' : '导出中...'
+  if (!hasAnySelection.value) return en ? 'Export Backup' : '导出备份'
+  return allSelected.value
+    ? (en ? 'Export All' : '导出全部备份')
+    : (en ? 'Export Selected' : '导出选中备份')
 })
 
 function selectAll() {
-  exportItems.forEach(item => { exportSelection.value[item.key] = true })
+  exportItems.value.forEach(item => { exportSelection.value[item.key] = true })
 }
 function deselectAll() {
-  exportItems.forEach(item => { exportSelection.value[item.key] = false })
+  exportItems.value.forEach(item => { exportSelection.value[item.key] = false })
 }
 
 function downloadBlob(blob, filename) {
@@ -101,7 +113,7 @@ function downloadBlob(blob, filename) {
 
 async function handleExport() {
   const selected = Object.entries(exportSelection.value).filter(([, v]) => v).map(([k]) => k)
-  const allSelected = selected.length === exportItems.length
+  const allSelected = selected.length === exportItems.value.length
   exporting.value = true
   try {
     const result = allSelected ? await exportBackup() : await exportBackupSelective(selected)

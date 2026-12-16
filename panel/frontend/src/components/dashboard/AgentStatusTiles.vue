@@ -29,6 +29,7 @@
 <script setup>
 import { getAgentSyncStatus } from '../../utils/syncStatus'
 import { getAgentEndpointLabel } from '../../utils/agentHelpers'
+import { locale } from '../../i18n/index.js'
 
 defineProps({
   agents: { type: Array, default: () => [] },
@@ -36,15 +37,24 @@ defineProps({
   detailed: { type: Boolean, default: false }
 })
 
-const STATUS_LABELS = {
+const STATUS_LABELS_ZH = {
   online: '已同步',
   pending: '待同步',
   failed: '同步失败',
   offline: '离线'
 }
 
+const STATUS_LABELS_EN = {
+  online: 'Synced',
+  pending: 'Pending Sync',
+  failed: 'Sync Failed',
+  offline: 'Offline'
+}
+
 function statusLabel(agent) {
-  return STATUS_LABELS[getAgentSyncStatus(agent)] || '未知'
+  const en = locale.value === 'en-US'
+  const map = en ? STATUS_LABELS_EN : STATUS_LABELS_ZH
+  return map[getAgentSyncStatus(agent)] || (en ? 'Unknown' : '未知')
 }
 
 // 磁贴副信息展示节点入口地址:优先 DDNS 域名,其次 agent_url 主机名 / last_seen IP
@@ -57,7 +67,8 @@ function tileTitle(agent) {
   const name = agent.name || agent.id
   const status = statusLabel(agent)
   const endpoint = endpointLabel(agent)
-  return endpoint ? `${name}，${status}，${endpoint}` : `${name}，${status}`
+  const sep = locale.value === 'en-US' ? ', ' : '，'
+  return endpoint ? `${name}${sep}${status}${sep}${endpoint}` : `${name}${sep}${status}`
 }
 
 function tileClass(agent) {

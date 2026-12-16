@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchAgents, fetchHttpRulesPage, fetchPluginUIRoutes } from '../../api'
 import { fetchResourceGroups } from '../../api/access'
+import { locale } from '../../i18n/index.js'
 import {
   configurePlugin,
   deletePluginInstance,
@@ -734,6 +735,19 @@ function localManagementState(instance) {
 
 function localManagementStateLabel(instance) {
   const state = localManagementState(instance)
+  if (locale.value === 'en-US') {
+    const mapEn = {
+      active: 'Admin UI Ready',
+      ready: 'Admin UI Ready',
+      applying: 'Applying Config',
+      pending: 'Pending Apply',
+      degraded: 'Admin UI Degraded',
+      failed: 'Failed',
+      undeployed: 'Not Deployed',
+      disabled: 'Disabled'
+    }
+    return mapEn[state] || state
+  }
   return LOCAL_MANAGEMENT_STATE_LABELS[state] || state
 }
 
@@ -973,7 +987,7 @@ async function retryAgent(status) {
               data-test="plugin-available-update"
               :to="availableUpdateHref"
             >
-              可升级至 {{ formatVersionTag(availableUpdate.version) }} →
+              {{ locale === 'en-US' ? `Update to ${formatVersionTag(availableUpdate.version)} →` : `可升级至 ${formatVersionTag(availableUpdate.version)} →` }}
             </RouterLink>
           </div>
         </div>
@@ -1021,7 +1035,7 @@ async function retryAgent(status) {
         data-test="plugin-poll-error"
         role="status"
       >
-        <span>后台状态刷新失败：{{ pollError }}</span>
+        <span>{{ locale === 'en-US' ? `Background status refresh failed: ${pollError}` : `后台状态刷新失败：${pollError}` }}</span>
         <BaseButton
           variant="secondary"
           size="sm"
@@ -1090,7 +1104,7 @@ async function retryAgent(status) {
                   <h2>HTTP 入口</h2>
                   <p>已发布的访问域名。点域名可直接打开，状态一眼可扫。</p>
                 </div>
-                <span class="plugin-http-entries__count">{{ publishedEntries.length }} 条</span>
+                <span class="plugin-http-entries__count">{{ locale === 'en-US' ? `${publishedEntries.length} total` : `${publishedEntries.length} 条` }}</span>
               </header>
               <ul class="plugin-http-entries__list">
                 <li
@@ -1115,7 +1129,7 @@ async function retryAgent(status) {
                       <BaseBadge :tone="entry.accessible ? 'success' : 'warning'" size="sm" dot>
                         {{ entry.accessible ? '可访问' : '还不能访问' }}
                       </BaseBadge>
-                      <span class="plugin-http-entry__node">节点 {{ agentLabel(entry.agent_id) }}</span>
+                      <span class="plugin-http-entry__node">{{ locale === 'en-US' ? `Node ${agentLabel(entry.agent_id)}` : `节点 ${agentLabel(entry.agent_id)}` }}</span>
                     </div>
                   </div>
                   <div class="plugin-http-entry__actions">
@@ -1245,7 +1259,9 @@ async function retryAgent(status) {
                     {{ localManagementStateLabel(selectedInstance) }}
                   </BaseBadge>
                 </div>
-                <p>目标固定为 {{ canonicalLocalTargetID || '本地' }}；配置与管理状态只归属当前控制面。</p>
+                <p>{{ locale === 'en-US'
+                  ? `Target pinned to ${canonicalLocalTargetID || 'local'}; configuration and management state belong strictly to the current control plane.`
+                  : `目标固定为 ${canonicalLocalTargetID || '本地'}；配置与管理状态只归属当前控制面。` }}</p>
               </section>
               <section
                 v-if="hasAgentExecutionFace && selectedFaceID === 'agent-execution'"
@@ -1257,16 +1273,18 @@ async function retryAgent(status) {
                     <strong>Agent 执行面</strong>
                     <small v-if="faceHostScope('agent-execution')">{{ faceHostScope('agent-execution') }}</small>
                   </div>
-                  <BaseBadge tone="neutral" size="sm">{{ instanceTargetIDs(selectedInstance).length }} 个目标</BaseBadge>
+                  <BaseBadge tone="neutral" size="sm">{{ locale === 'en-US' ? `${instanceTargetIDs(selectedInstance).length} targets` : `${instanceTargetIDs(selectedInstance).length} 个目标` }}</BaseBadge>
                 </div>
-                <p>Agent：{{ agentExecutionTargetLabels(selectedInstance) }}。同步、离线与执行错误在「节点执行状态」分区单独展示。</p>
+                <p>{{ locale === 'en-US'
+                  ? `Agent: ${agentExecutionTargetLabels(selectedInstance)}. Sync, offline, and execution errors are shown separately under Node Status.`
+                  : `Agent：${agentExecutionTargetLabels(selectedInstance)}。同步、离线与执行错误在「节点执行状态」分区单独展示。` }}</p>
               </section>
             </div>
             <div v-if="selectedInstance" class="instance-facts">
-              <span>配置版本 {{ selectedInstance.config_version }}</span>
+              <span>{{ locale === 'en-US' ? `Config v${selectedInstance.config_version}` : `配置版本 ${selectedInstance.config_version}` }}</span>
               <template v-if="!hasDeclaredFaceProjection">
-                <span>目标 {{ instanceTargetLabels(selectedInstance) }}</span>
-                <span>状态 {{ localManagementStateLabel(selectedInstance) }}</span>
+                <span>{{ locale === 'en-US' ? `Target ${instanceTargetLabels(selectedInstance)}` : `目标 ${instanceTargetLabels(selectedInstance)}` }}</span>
+                <span>{{ locale === 'en-US' ? `Status ${localManagementStateLabel(selectedInstance)}` : `状态 ${localManagementStateLabel(selectedInstance)}` }}</span>
               </template>
               <div v-if="canWrite" class="instance-actions">
                 <BaseButton v-if="!formEmpty" variant="secondary" size="sm" @click="openConfigModal">编辑配置</BaseButton>

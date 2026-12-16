@@ -62,8 +62,8 @@
 
         <p v-if="readablePurpose(row)" class="identity-card__purpose">{{ readablePurpose(row) }}</p>
         <p class="identity-card__meta">
-          <span>{{ row.revoked ? '已停用' : (row.notAfter ? `有效至 ${row.notAfterLabel || formatDate(row.notAfter)}` : '还没有证书') }}</span>
-          <span v-if="row.nextActionLabel && row.nextActionLabel !== '无需处理'">{{ row.nextActionLabel }}</span>
+          <span>{{ row.revoked ? (locale === 'en-US' ? 'Revoked' : '已停用') : (row.notAfter ? (locale === 'en-US' ? `Valid until ${row.notAfterLabel || formatDate(row.notAfter)}` : `有效至 ${row.notAfterLabel || formatDate(row.notAfter)}`) : (locale === 'en-US' ? 'No certificate yet' : '还没有证书')) }}</span>
+          <span v-if="row.nextActionLabel && row.nextActionLabel !== '无需处理' && row.nextActionLabel !== 'No action needed'">{{ row.nextActionLabel }}</span>
         </p>
 
         <template #footer>
@@ -124,9 +124,9 @@
         <p class="identity-inspect__lede">
           {{ purposeLabel(inspected.purpose) }}
           ·
-          {{ inspected.revoked ? '已停用' : `有效至 ${inspected.notAfterLabel || formatDate(inspected.notAfter)}` }}
+          {{ inspected.revoked ? (locale === 'en-US' ? 'Revoked' : '已停用') : (locale === 'en-US' ? `Valid until ${inspected.notAfterLabel || formatDate(inspected.notAfter)}` : `有效至 ${inspected.notAfterLabel || formatDate(inspected.notAfter)}`) }}
         </p>
-        <p class="identity-inspect__next">{{ inspected.nextActionLabel || '无需处理' }}</p>
+        <p class="identity-inspect__next">{{ inspected.nextActionLabel || (locale === 'en-US' ? 'No action needed' : '无需处理') }}</p>
         <p v-if="inspected.latestError" class="danger-text">{{ inspected.latestError }}</p>
         <details class="identity-inspect__tech">
           <summary>技术详情</summary>
@@ -185,6 +185,7 @@ import BaseModal from '../base/BaseModal.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   identities: { type: Array, default: () => [] },
@@ -203,37 +204,32 @@ const inspected = ref(null)
 
 function stateLabel(value) {
   const raw = String(value || '').trim()
-  return ({
-    active: '正常',
-    revoked: '已撤销',
-    enrollment_required: '尚未登记',
-    pending: '等待中',
-    superseded: '已替换',
-    expired: '已过期',
-    prepared: '已准备',
-  })[raw.toLowerCase()] || raw || '—'
+  const map = locale.value === 'en-US'
+    ? { active: 'Healthy', revoked: 'Revoked', enrollment_required: 'Enrollment Required', pending: 'Pending', superseded: 'Superseded', expired: 'Expired', prepared: 'Prepared' }
+    : { active: '正常', revoked: '已撤销', enrollment_required: '尚未登记', pending: '等待中', superseded: '已替换', expired: '已过期', prepared: '已准备' }
+  return map[raw.toLowerCase()] || raw || '—'
 }
 
 function rotationLabel(value) {
   const raw = String(value || '').trim()
   if (!raw || raw === '—' || raw === 'idle') return ''
-  return ({
-    renewing: '续签中',
-    rotating: '换证中',
-    overlapping: '新旧并存',
-  })[raw.toLowerCase()] || raw
+  const map = locale.value === 'en-US'
+    ? { renewing: 'Renewing', rotating: 'Rotating', overlapping: 'Overlapping' }
+    : { renewing: '续签中', rotating: '换证中', overlapping: '新旧并存' }
+  return map[raw.toLowerCase()] || raw
 }
 
 function identityBadge(row = {}) {
-  if (row.revoked) return { status: 'revoked', label: '已撤销' }
+  const en = locale.value === 'en-US'
+  if (row.revoked) return { status: 'revoked', label: en ? 'Revoked' : '已撤销' }
   const phase = rotationLabel(row.rotationPhase)
   if (phase) return { status: row.rotationPhase, label: phase }
-  if (row.canRotate) return { status: 'active', label: '正常' }
+  if (row.canRotate) return { status: 'active', label: en ? 'Healthy' : '正常' }
   return { status: 'warning', label: stateLabel(row.revocation) }
 }
 
 function identityFooter(row = {}) {
-  if (row.revoked) return row.revocation || '已撤销'
+  if (row.revoked) return row.revocation || (locale.value === 'en-US' ? 'Revoked' : '已撤销')
   return stateLabel(row.revocation)
 }
 

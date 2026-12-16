@@ -115,6 +115,7 @@ import BaseIconButton from './base/BaseIconButton.vue'
 import BaseListCard from './base/BaseListCard.vue'
 import { getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
+import { locale } from '../i18n/index.js'
 
 const props = defineProps({
   agent: { type: Object, required: true }
@@ -154,11 +155,14 @@ const metricsEmpty = computed(() => {
 })
 
 const showOfflinePanel = computed(() => isOffline.value || metricsEmpty.value)
-const lastSeenText = computed(() => (props.agent.last_seen_at ? timeAgoLong(props.agent.last_seen_at) : '从未上报'))
+const lastSeenText = computed(() => (props.agent.last_seen_at ? timeAgoLong(props.agent.last_seen_at) : (locale.value === 'en-US' ? 'Never reported' : '从未上报')))
 const offlineTitle = computed(() => (isOffline.value ? '节点离线' : '暂无监控数据'))
-const offlineSubtitle = computed(() => (props.agent.last_seen_at
-  ? `最后在线 ${timeAgoLong(props.agent.last_seen_at)}`
-  : '从未上报'))
+const offlineSubtitle = computed(() => {
+  const en = locale.value === 'en-US'
+  return props.agent.last_seen_at
+    ? (en ? `Last online ${timeAgoLong(props.agent.last_seen_at)}` : `最后在线 ${timeAgoLong(props.agent.last_seen_at)}`)
+    : (en ? 'Never reported' : '从未上报')
+})
 const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.tags.length > 0)
 </script>
 

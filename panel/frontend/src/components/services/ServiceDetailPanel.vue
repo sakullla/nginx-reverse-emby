@@ -86,13 +86,13 @@
 
     <header class="service-detail__hero">
       <div class="service-detail__hero-head">
-        <h2 class="service-detail__title">{{ service.name || '未命名服务' }}</h2>
+        <h2 class="service-detail__title">{{ service.name || (locale === 'en-US' ? 'Untitled Service' : '未命名服务') }}</h2>
         <div class="service-detail__badges">
           <BaseBadge :tone="summaryTone" size="md" dot data-testid="detail-summary">
-            {{ service.summary || '控制面没有返回摘要' }}
+            {{ service.summary ? localizeServiceText(service.summary) : (locale === 'en-US' ? 'No summary returned by control plane' : '控制面没有返回摘要') }}
           </BaseBadge>
           <BaseBadge v-if="service.switch_phase" tone="warning" size="md">
-            {{ service.switch_phase }}
+            {{ localizeServiceText(service.switch_phase) }}
           </BaseBadge>
           <BaseBadge v-if="service.advanced" tone="warning" size="md">
             高级规则
@@ -162,14 +162,14 @@
         <div class="service-detail__item">
           <dt>切换阶段</dt>
           <dd>
-            <BaseBadge v-if="service.switch_phase" tone="warning" size="sm">{{ service.switch_phase }}</BaseBadge>
-            <span v-else>无</span>
+            <BaseBadge v-if="service.switch_phase" tone="warning" size="sm">{{ localizeServiceText(service.switch_phase) }}</BaseBadge>
+            <span v-else>{{ locale === 'en-US' ? 'None' : '无' }}</span>
           </dd>
         </div>
         <div class="service-detail__item">
           <dt>未完成环节</dt>
           <dd :class="{ 'service-detail__pending-text': steps.length }">
-            {{ steps.length ? steps.join('；') : '无' }}
+            {{ steps.length ? steps.join(locale === 'en-US' ? '; ' : '；') : (locale === 'en-US' ? 'None' : '无') }}
           </dd>
         </div>
         <div class="service-detail__item">
@@ -303,6 +303,7 @@ import {
   certificateText,
   certificateTone,
   incompleteSteps,
+  localizeServiceText,
   pathText,
   probeText,
   probeTone,
@@ -311,6 +312,7 @@ import {
   serviceSummaryTone,
   serviceTrafficText,
 } from '../../utils/accessService.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -335,13 +337,14 @@ const showRetry = computed(() => (
 ))
 const applyDetailText = computed(() => {
   const apply = props.service?.apply || {}
+  const en = locale.value === 'en-US'
   const parts = []
-  if (!apply.pending) parts.push('控制面没有把生效标为待处理')
-  if (apply.old_entry_may_receive) parts.push('旧入口仍可能接收新请求')
-  if (apply.new_entry_applied) parts.push('新入口已应用')
-  if (apply.listener_applied) parts.push('监听器已生效')
-  if (apply.certificate_ready) parts.push('证书已就绪')
-  return parts.join('；')
+  if (!apply.pending) parts.push(en ? 'Control plane did not mark apply as pending' : '控制面没有把生效标为待处理')
+  if (apply.old_entry_may_receive) parts.push(en ? 'Old entry may still receive new requests' : '旧入口仍可能接收新请求')
+  if (apply.new_entry_applied) parts.push(en ? 'New entry applied' : '新入口已应用')
+  if (apply.listener_applied) parts.push(en ? 'Listener applied' : '监听器已生效')
+  if (apply.certificate_ready) parts.push(en ? 'Certificate ready' : '证书已就绪')
+  return parts.join(en ? '; ' : '；')
 })
 
 function agentLabel(id) {

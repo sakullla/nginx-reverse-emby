@@ -445,6 +445,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onScopeDispose } from 'vue'
 import { useRouter } from 'vue-router'
+import { locale } from '../i18n/index.js'
 import { useAgents, useUpdateAgent, useDeleteAgent } from '../hooks/useAgents'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
@@ -648,6 +649,10 @@ async function confirmBulkDelete() {
 const subtitleText = computed(() => {
   const total = agents.value.length
   const shown = filteredAgents.value.length
+  if (locale.value === 'en-US') {
+    const countLabel = shown === total ? `${total} nodes` : `${shown} / ${total} nodes`
+    return `${countLabel} · ${onlineCount.value} online · ${totalHttpRules.value} HTTP / ${totalL4Rules.value} L4 rules`
+  }
   const countLabel = shown === total ? `${total} 个节点` : `${shown} / ${total} 个节点`
   return `${countLabel} · ${onlineCount.value} 在线 · ${totalHttpRules.value} HTTP / ${totalL4Rules.value} L4 规则`
 })
@@ -820,12 +825,18 @@ const joinStatusTone = computed(() => {
 
 const joinStatusText = computed(() => {
   if (useOneTimeToken.value) {
-    if (joinTokenBusy.value) return '正在创建一次性登记令牌…'
+    const en = locale.value === 'en-US'
+    if (joinTokenBusy.value) return en ? 'Creating one-time enrollment token…' : '正在创建一次性登记令牌…'
     if (joinTokenError.value) return joinTokenError.value
     if (joinEnrollmentToken.value) {
-      return `一次性令牌可用 · 默认 10 分钟有效 · 有效期至 ${new Date(joinEnrollmentToken.value.expires_at).toLocaleString()}`
+      const expiresText = new Date(joinEnrollmentToken.value.expires_at).toLocaleString(locale.value)
+      return en
+        ? `One-time token ready · Valid for 10 min · Expires ${expiresText}`
+        : `一次性令牌可用 · 默认 10 分钟有效 · 有效期至 ${expiresText}`
     }
-    return '尚未取得一次性令牌，请重新生成后再复制命令。'
+    return en
+      ? 'No one-time token acquired yet. Please regenerate before copying the command.'
+      : '尚未取得一次性令牌，请重新生成后再复制命令。'
   }
   if (activeJoinToken.value) return '已使用固定令牌；可重复加入，但不会签发 Relay mTLS 凭据。'
   return '固定令牌不可用：请检查控制面 master register token 配置后重试。'

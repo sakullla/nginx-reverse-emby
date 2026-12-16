@@ -16,7 +16,7 @@
   </div>
   <div v-else class="traffic-bar" @click.stop="$emit('click')">
     <div class="traffic-bar__header">
-      <span class="traffic-bar__label">用量 {{ formatBytes(accounted) }}</span>
+      <span class="traffic-bar__label">{{ usageLabel }}</span>
       <span class="traffic-bar__percent" :class="`traffic-bar__percent--${color}`">
         {{ percentLabel }}
       </span>
@@ -29,8 +29,8 @@
       />
     </div>
     <div class="traffic-bar__detail">
-      <span>入 {{ formatBytes(rx) }}</span>
-      <span>出 {{ formatBytes(tx) }}</span>
+      <span>{{ rxLabel }}</span>
+      <span>{{ txLabel }}</span>
     </div>
   </div>
 </template>
@@ -38,6 +38,7 @@
 <script setup>
 import { computed } from 'vue'
 import { formatBytes, usagePercent, quotaColorThreshold } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   accounted: { type: Number, default: 0 },
@@ -57,13 +58,25 @@ const percent = computed(() => {
 
 const color = computed(() => quotaColorThreshold(percent.value))
 
+const usageLabel = computed(() => (
+  locale.value === 'en-US' ? `Usage ${formatBytes(props.accounted)}` : `用量 ${formatBytes(props.accounted)}`
+))
+
+const rxLabel = computed(() => (
+  locale.value === 'en-US' ? `RX ${formatBytes(props.rx)}` : `入 ${formatBytes(props.rx)}`
+))
+
+const txLabel = computed(() => (
+  locale.value === 'en-US' ? `TX ${formatBytes(props.tx)}` : `出 ${formatBytes(props.tx)}`
+))
+
 const percentLabel = computed(() => {
   if (!props.nodeTotal || props.nodeTotal <= 0) return ''
-  return `占节点 ${percent.value}%`
+  return locale.value === 'en-US' ? `${percent.value}% of node` : `占节点 ${percent.value}%`
 })
 
 const compactTitle = computed(() => {
-  const parts = [`用量 ${formatBytes(props.accounted)}`, `入 ${formatBytes(props.rx)}`, `出 ${formatBytes(props.tx)}`]
+  const parts = [usageLabel.value, rxLabel.value, txLabel.value]
   if (percentLabel.value) parts.push(percentLabel.value)
   return parts.join(' · ')
 })

@@ -61,6 +61,7 @@
 <script setup>
 import { computed } from 'vue'
 import StatCard from '../base/StatCard.vue'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   overview: { type: Object, default: () => ({}) },
@@ -69,14 +70,25 @@ const props = defineProps({
   runtimeStatusLabel: { type: Function, required: true },
 })
 
-const domainValue = computed(() => (props.overview.pki_domain_id ? '已启用' : '尚未初始化'))
+const domainValue = computed(() => {
+  const en = locale.value === 'en-US'
+  return props.overview.pki_domain_id ? (en ? 'Enabled' : '已启用') : (en ? 'Not Initialized' : '尚未初始化')
+})
 const domainTone = computed(() => (props.overview.pki_domain_id ? 'success' : 'warning'))
-const domainSub = computed(() => (props.overview.pki_domain_id ? '节点之间可以互相认证' : '还没有内部信任根'))
+const domainSub = computed(() => {
+  const en = locale.value === 'en-US'
+  return props.overview.pki_domain_id
+    ? (en ? 'Nodes can authenticate each other' : '节点之间可以互相认证')
+    : (en ? 'No internal trust root yet' : '还没有内部信任根')
+})
 const versionValue = computed(() => props.overview.security_revision ?? props.overview.pki_epoch ?? '—')
 const identityTotal = computed(() => props.overview.identity_count ?? props.identityCount)
 const certificateTotal = computed(() => props.overview.certificate_count ?? props.certificateCount)
 const countsValue = computed(() => identityTotal.value ?? 0)
-const countsSub = computed(() => `${certificateTotal.value ?? 0} 张证书`)
+const countsSub = computed(() => {
+  const n = certificateTotal.value ?? 0
+  return locale.value === 'en-US' ? `${n} certificate${n === 1 ? '' : 's'}` : `${n} 张证书`
+})
 const runtimeLabel = computed(() => props.runtimeStatusLabel(props.overview.runtime_status))
 const runtimeTone = computed(() => {
   const value = String(props.overview.runtime_status || '').toLowerCase()

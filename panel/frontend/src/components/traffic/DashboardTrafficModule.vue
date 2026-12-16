@@ -69,7 +69,7 @@
           <div class="dt-kpi-row" data-testid="health-kpi-grid">
             <div class="dt-kpi dt-kpi--status">
               <span class="dt-kpi__badge dt-kpi__badge--success" data-testid="health-badge">概览</span>
-              <span class="dt-kpi__meta">{{ overviewAgents.length }} 个节点</span>
+              <span class="dt-kpi__meta">{{ locale === 'en-US' ? `${overviewAgents.length} nodes` : `${overviewAgents.length} 个节点` }}</span>
             </div>
             <div class="dt-kpi">
               <span class="dt-kpi__label">已用</span>
@@ -177,6 +177,7 @@ import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import { formatBytes, usagePercent } from '../../utils/trafficStats.js'
+import { locale } from '../../i18n/index.js'
 
 const router = useRouter()
 
@@ -398,7 +399,7 @@ const usedSubLabel = computed(() => {
   const quota = selectedSummary.value?.quota_bytes
   if (quota == null) return '—'
   const pct = usagePercent(selectedSummary.value?.used_bytes || 0, quota)
-  return `占额度 ${pct ?? '—'}%`
+  return locale.value === 'en-US' ? `${pct ?? '—'}% of quota` : `占额度 ${pct ?? '—'}%`
 })
 
 const usageLabel = computed(() => {

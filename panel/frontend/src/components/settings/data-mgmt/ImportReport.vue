@@ -56,6 +56,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { locale } from '../../../i18n/index.js'
 
 const KIND_LABELS = {
   agent: '节点',
@@ -92,7 +93,7 @@ function summaryTotal(group = {}) {
 function formatTimestamp(value) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
 </script>
 

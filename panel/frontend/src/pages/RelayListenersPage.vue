@@ -3,8 +3,7 @@
     <div class='relay-page__header'>
       <div class='relay-page__header-left'>
         <h1 class='relay-page__title'>Relay 监听器</h1>
-        <p v-if='hasAgentFilter' class='relay-page__subtitle'>共 {{ listTotal }} 个 · 本页 {{ listeners.length }} 个 · 默认自动签发证书</p>
-        <p v-else class='relay-page__subtitle'>暂无可用节点</p>
+        <p class='relay-page__subtitle'>{{ subtitleText }}</p>
       </div>
       <div class='relay-page__header-right'>
         <a
@@ -266,6 +265,17 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
+import { locale } from '../i18n/index.js'
+
+const subtitleText = computed(() => {
+  if (!hasAgentFilter.value) {
+    return locale.value === 'en-US' ? 'No nodes available' : '暂无可用节点'
+  }
+  if (locale.value === 'en-US') {
+    return `${listTotal.value} total · ${listeners.value.length} on page · Auto-issued cert by default`
+  }
+  return `共 ${listTotal.value} 个 · 本页 ${listeners.value.length} 个 · 默认自动签发证书`
+})
 import { useAgents } from '../hooks/useAgents'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'

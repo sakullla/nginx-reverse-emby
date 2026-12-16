@@ -14,6 +14,7 @@
 <script setup>
 import { computed } from 'vue'
 import BaseBadge from '../base/BaseBadge.vue'
+import { locale } from '../../i18n/index.js'
 
 const props = defineProps({
   /** Resource item that may carry agent_name / agent_id from list APIs. */
@@ -48,10 +49,11 @@ const resolvedId = computed(() => firstNonEmpty(
 const label = computed(() => resolvedName.value || resolvedId.value || '')
 
 const titleText = computed(() => {
+  const prefix = locale.value === 'en-US' ? 'Node' : '节点'
   if (resolvedName.value && resolvedId.value && resolvedName.value !== resolvedId.value) {
-    return `节点 ${resolvedName.value} (${resolvedId.value})`
+    return `${prefix} ${resolvedName.value} (${resolvedId.value})`
   }
-  if (label.value) return `节点 ${label.value}`
-  return '节点'
+  if (label.value) return `${prefix} ${label.value}`
+  return prefix
 })
 </script>

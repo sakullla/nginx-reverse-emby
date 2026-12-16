@@ -15,6 +15,7 @@ import ViewToggle from '../../components/common/ViewToggle.vue'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useViewToggle } from '../../composables/useViewToggle'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
+import { locale } from '../../i18n/index.js'
 
 const PAGE_SIZE = 20
 
@@ -87,6 +88,7 @@ const {
   hasUpgradeVersionDiff,
   versionComparisonLabel,
   installedStatus,
+  installedStatusCode,
   statusTone,
   cardActionLabel,
   tableActionClass,
@@ -183,25 +185,26 @@ const sourceAndQueryFilteredPackages = computed(() => (
 
 const statusFilterOptions = computed(() => {
   const list = sourceAndQueryFilteredPackages.value
+  const en = locale.value === 'en-US'
   let installedCount = 0
   let updatesCount = 0
   for (const item of list) {
-    const status = installedStatus(item)
-    if (status !== '未安装') installedCount += 1
-    if (status === '可升级') updatesCount += 1
+    const code = installedStatusCode(item)
+    if (code !== 'not_installed') installedCount += 1
+    if (code === 'upgrade') updatesCount += 1
   }
   return [
-    { value: 'all', label: '全部', count: list.length },
-    { value: 'installed', label: '已安装', count: installedCount },
-    { value: 'updates', label: '可升级', count: updatesCount },
+    { value: 'all', label: en ? 'All' : '全部', count: list.length },
+    { value: 'installed', label: en ? 'Installed' : '已安装', count: installedCount },
+    { value: 'updates', label: en ? 'Updates' : '可升级', count: updatesCount },
   ]
 })
 
 const filteredPackages = computed(() => (
   sourceAndQueryFilteredPackages.value.filter((item) => {
-    const status = installedStatus(item)
-    if (statusFilter.value === 'installed' && status === '未安装') return false
-    if (statusFilter.value === 'updates' && status !== '可升级') return false
+    const code = installedStatusCode(item)
+    if (statusFilter.value === 'installed' && code === 'not_installed') return false
+    if (statusFilter.value === 'updates' && code !== 'upgrade') return false
     return true
   })
 ))
@@ -338,22 +341,22 @@ function onRepositoriesUpdated() {
           aria-label="按来源筛选"
           data-test="marketplace-source-filter"
         >
-          <option value="all">全部来源（{{ sourceCounts.all }}）</option>
-          <option value="official">官方来源（{{ sourceCounts.official }}）</option>
-          <option value="custom">自定义来源（{{ sourceCounts.custom }}）</option>
-          <optgroup v-if="specificSourceOptions.length" label="指定仓库源">
+          <option value="all">{{ locale === 'en-US' ? `All Sources (${sourceCounts.all})` : `全部来源（${sourceCounts.all}）` }}</option>
+          <option value="official">{{ locale === 'en-US' ? `Official (${sourceCounts.official})` : `官方来源（${sourceCounts.official}）` }}</option>
+          <option value="custom">{{ locale === 'en-US' ? `Custom (${sourceCounts.custom})` : `自定义来源（${sourceCounts.custom}）` }}</option>
+          <optgroup v-if="specificSourceOptions.length" :label="locale === 'en-US' ? 'Specific Repository' : '指定仓库源'">
             <option
               v-for="src in specificSourceOptions"
               :key="src.value"
               :value="src.value"
             >
-              {{ src.label }}（{{ src.count }}）
+              {{ locale === 'en-US' ? `${src.label} (${src.count})` : `${src.label}（${src.count}）` }}
             </option>
           </optgroup>
         </select>
       </div>
       <div class="marketplace-toolbar__trailing">
-        <span class="marketplace-count" role="status">{{ filteredPackages.length }} 个插件</span>
+        <span class="marketplace-count" role="status">{{ locale === 'en-US' ? `${filteredPackages.length} plugins` : `${filteredPackages.length} 个插件` }}</span>
         <ViewToggle v-if="packages.length" v-model:view="view" />
       </div>
     </section>

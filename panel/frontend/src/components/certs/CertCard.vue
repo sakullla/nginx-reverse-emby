@@ -93,12 +93,12 @@
       >
         {{ chip.label }}
       </BaseBadge>
-      <span v-if="formattedDate" class="cert-card__date" :title="`签发时间 ${formattedDate}`">{{ formattedDate }}</span>
+      <span v-if="formattedDate" class="cert-card__date" :title="locale === 'en-US' ? `Issued ${formattedDate}` : `签发时间 ${formattedDate}`">{{ formattedDate }}</span>
     </div>
 
     <div v-if="expiry" class="cert-card__expiry">
       <BaseBadge :tone="expiry.tone" size="sm">{{ expiry.remainingLabel }}</BaseBadge>
-      <span class="cert-card__expiry-date" :title="`到期时间 ${expiry.dateLabel}`">到期 {{ expiry.dateLabel }}</span>
+      <span class="cert-card__expiry-date" :title="locale === 'en-US' ? `Expires ${expiry.dateLabel}` : `到期时间 ${expiry.dateLabel}`">{{ locale === 'en-US' ? `Expires ${expiry.dateLabel}` : `到期 ${expiry.dateLabel}` }}</span>
     </div>
 
     <p v-if="cert.last_error" class="cert-card__error">
@@ -130,6 +130,7 @@ import {
 import { certCardStatusLabel, certCardStatusTone } from '../../utils/resourceCardStatus.js'
 import { certExpiryInfo } from '../../utils/certExpiry.js'
 import { softBreakParts } from '../../utils/softBreak.js'
+import { locale } from '../../i18n'
 
 const props = defineProps({
   cert: { type: Object, required: true },
@@ -172,7 +173,7 @@ const scopeLabel = computed(() => (props.cert.scope === 'ip' ? 'IP' : '域名'))
 function formatUnixSeconds(unix) {
   if (!unix || unix <= 0) return ''
   try {
-    return new Date(unix * 1000).toLocaleString('zh-CN', {
+    return new Date(unix * 1000).toLocaleString(locale.value, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -189,6 +190,10 @@ const nextRetryLabel = computed(() => {
   const formatted = formatUnixSeconds(ts)
   if (!formatted) return ''
   const retryCount = Number(props.cert.retry_count) || 0
+  if (locale.value === 'en-US') {
+    const countPart = retryCount > 0 ? ` (attempt #${retryCount})` : ''
+    return `Next retry ${formatted}${countPart}`
+  }
   const countPart = retryCount > 0 ? `（第 ${retryCount} 次）` : ''
   return `下次重试 ${formatted}${countPart}`
 })
@@ -314,7 +319,7 @@ const formattedDate = computed(() => {
   const dateStr = props.cert.last_issue_at
   if (!dateStr) return ''
   try {
-    return new Date(dateStr).toLocaleString('zh-CN', {
+    return new Date(dateStr).toLocaleString(locale.value, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',

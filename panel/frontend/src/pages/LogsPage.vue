@@ -326,7 +326,7 @@ import { fetchAuditEventsPage } from '../api/access'
 import { getAgentStatus } from '../utils/agentHelpers.js'
 import { useI18n } from '../i18n'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -520,7 +520,7 @@ function formatTime(raw) {
   if (!raw) return '—'
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString()
+  return date.toLocaleString(locale.value)
 }
 
 function formatAccessTarget(entry) {

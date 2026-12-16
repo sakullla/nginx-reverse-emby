@@ -2,7 +2,7 @@
   <div class="agent-detail" v-if="agent">
     <div class="agent-detail__stack">
     <div class="agent-detail__back">
-      <RouterLink to="/agents" class="back-link">← {{ detailLabels.backToAgents }}</RouterLink>
+      <RouterLink to="/agents" class="back-link">{{ locale === 'en-US' ? '← Back to Nodes' : `← ${detailLabels.backToAgents}` }}</RouterLink>
     </div>
 
     <OperationStatusList :agent-id="agentId" />
@@ -438,7 +438,7 @@
                     <span>解析状态</span>
                     <span><BaseBadge :tone="ddnsStatusBadge(agent.ddns_status?.status).tone" size="sm">{{ ddnsStatusBadge(agent.ddns_status?.status).label }}</BaseBadge></span>
                   </div>
-                  <div class="info-row info-row--clean"><span>最后活跃</span><span>{{ agent.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : '—' }}</span></div>
+                  <div class="info-row info-row--clean"><span>最后活跃</span><span>{{ agent.last_seen_at ? new Date(agent.last_seen_at).toLocaleString(locale) : '—' }}</span></div>
                 </div>
               </BaseListCard>
 
@@ -459,7 +459,7 @@
                   <BaseBadge :tone="syncStatusTone" size="sm">{{ syncStatusLabel }}</BaseBadge>
                 </div>
                 <div class="info-row info-row--clean"><span>{{ detailLabels.sync.message }}</span><span>{{ agent.last_apply_message || '—' }}</span></div>
-                <div class="info-row info-row--clean"><span>{{ detailLabels.sync.time }}</span><span>{{ agent.last_apply_at ? new Date(agent.last_apply_at).toLocaleString() : '—' }}</span></div>
+                <div class="info-row info-row--clean"><span>{{ detailLabels.sync.time }}</span><span>{{ agent.last_apply_at ? new Date(agent.last_apply_at).toLocaleString(locale) : '—' }}</span></div>
               </div>
             </BaseListCard>
           </TrafficCollapsibleSection>
@@ -806,6 +806,7 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
+import { locale } from '../i18n'
 import AgentStatusBadge from '../components/AgentStatusBadge.vue'
 import BaseListCard from '../components/base/BaseListCard.vue'
 import BaseBadge from '../components/base/BaseBadge.vue'
@@ -951,8 +952,8 @@ function toggleListExpanded(key) {
 
 function listMoreLabel(total, key) {
   return expandedLists.value[key]
-    ? detailLabels.listFooter.collapse
-    : `${detailLabels.listFooter.viewAll} ${total} 条`
+    ? (locale.value === 'en-US' ? 'Collapse' : detailLabels.listFooter.collapse)
+    : (locale.value === 'en-US' ? `View all ${total}` : `${detailLabels.listFooter.viewAll} ${total} 条`)
 }
 
 const { data: agentStatsData, dataUpdatedAt: agentStatsUpdatedAt, isError: agentStatsIsError, isFetched: agentStatsIsFetched, refetch: refetchAgentStats } = useQuery({
@@ -1097,9 +1098,12 @@ const detailMetricsEmpty = computed(() => {
 const showOfflinePanel = computed(() => detailIsOffline.value
   || (detailMetricsEmpty.value && agentStatsIsFetched.value))
 const offlineTitle = computed(() => (detailIsOffline.value ? '节点离线' : '暂无监控数据'))
-const lastSeenText = computed(() => (agent.value?.last_seen_at
-  ? `最后在线 ${timeAgoLong(agent.value.last_seen_at)}`
-  : '从未上报'))
+const lastSeenText = computed(() => {
+  const en = locale.value === 'en-US'
+  return agent.value?.last_seen_at
+    ? (en ? `Last online ${timeAgoLong(agent.value.last_seen_at)}` : `最后在线 ${timeAgoLong(agent.value.last_seen_at)}`)
+    : (en ? 'Never reported' : '从未上报')
+})
 const displayIPv4 = computed(() => agent.value?.last_seen_ipv4 || agent.value?.ddns_status?.last_resolved_ipv4 || '')
 const identityIPv4 = computed(() => displayIPv4.value || agent.value?.last_seen_ip || '')
 const displayIPv6 = computed(() => agent.value?.last_seen_ipv6 || agent.value?.ddns_status?.last_resolved_ipv6 || '')
@@ -1712,7 +1716,7 @@ function isIntegerInRange(value, min, max) {
 
 function formatCycle(start, end) {
   if (!start || !end) return '—'
-  return `${new Date(start).toLocaleDateString()} - ${new Date(end).toLocaleDateString()}`
+  return `${new Date(start).toLocaleDateString(locale.value)} - ${new Date(end).toLocaleDateString(locale.value)}`
 }
 
 function formatTrendLabel(bucketStart) {
@@ -1720,12 +1724,12 @@ function formatTrendLabel(bucketStart) {
   const date = new Date(bucketStart)
   if (Number.isNaN(date.getTime())) return '—'
   if (trafficTrendGranularity.value === 'hour') {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   }
   if (trafficTrendGranularity.value === 'month') {
-    return date.toLocaleDateString('zh-CN', { year: '2-digit', month: 'short' })
+    return date.toLocaleDateString(locale.value, { year: '2-digit', month: 'short' })
   }
-  return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
+  return date.toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
 }
 
 function trafficTrendKey(point, index) {
@@ -1816,7 +1820,7 @@ function formatIssuedAt(value) {
       ? new Date(value > 1e12 ? value : value * 1000)
       : new Date(value)
     if (Number.isNaN(date.getTime())) return ''
-    return date.toLocaleString('zh-CN', {
+    return date.toLocaleString(locale.value, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -1959,9 +1963,9 @@ const runtimeLogsError = ref('')
 const runtimeLogsOffline = ref('')
 
 const runtimeLogsSubtitle = computed(() => {
-  if (runtimeLogsOffline.value) return '节点离线'
-  if (!runtimeLogsLoaded.value) return '按需通过任务通道拉取'
-  return `${runtimeLogEntries.value.length} 条记录`
+  if (runtimeLogsOffline.value) return locale.value === 'en-US' ? 'Node offline' : '节点离线'
+  if (!runtimeLogsLoaded.value) return locale.value === 'en-US' ? 'Fetched on demand via task channel' : '按需通过任务通道拉取'
+  return locale.value === 'en-US' ? `${runtimeLogEntries.value.length} entries` : `${runtimeLogEntries.value.length} 条记录`
 })
 
 watch(agentId, () => {

@@ -32,6 +32,23 @@ import RuleForm from '../components/RuleForm.vue'
 import L4RuleForm from '../components/L4RuleForm.vue'
 import CertificateForm from '../components/CertificateForm.vue'
 import AgentDdnsForm from '../components/agent/AgentDdnsForm.vue'
+import RelayListenerForm from '../components/RelayListenerForm.vue'
+import RuleDiagnosticModal from '../components/RuleDiagnosticModal.vue'
+import ServiceCard from '../components/services/ServiceCard.vue'
+import PkiHealthOverview from '../components/pki/PkiHealthOverview.vue'
+import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
+import ExportPanel from '../components/settings/data-mgmt/ExportPanel.vue'
+import TrafficBar from '../components/traffic/TrafficBar.vue'
+import TrafficSummaryCards from '../components/traffic/TrafficSummaryCards.vue'
+import { pathText, certificateText, serviceTrafficText, incompleteSteps } from './accessService.js'
+import { buildDiagnosticConclusion } from './diagnosticConclusion.js'
+import { timeAgoLong } from './agentHelpers.js'
+import { cpuUsage } from './agentMetrics.js'
+import { certExpiryInfo } from './certExpiry.js'
+import { describePluginPermission } from './pluginPermissions.js'
+import { pluginOperationKindLabel, pluginOperationStatusLabel } from './pluginOperationLabels.js'
+import { repositorySourceStatus } from './pluginSourceStatus.js'
+import { pluginRiskNotices } from '../api/pluginSecurity.js'
 import { ThemeProvider } from '../context/ThemeContext'
 
 const CJK_RE = /[\u4e00-\u9fff]/
@@ -230,12 +247,15 @@ vi.mock('../hooks/useL4Rules', () => ({
   useUpdateL4Rule: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
 }))
 vi.mock('../hooks/useRelayListeners', () => ({
-  useAllRelayListeners: () => ({ data: ref([]) })
+  useAllRelayListeners: () => ({ data: ref([]) }),
+  useCreateRelayListener: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
+  useUpdateRelayListener: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
 }))
 vi.mock('../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({ data: ref([]) })
 }))
 vi.mock('../hooks/useCertificates', () => ({
+  useCertificates: () => ({ data: ref([]) }),
   useCreateCertificate: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
   useUpdateCertificate: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
 }))
@@ -451,6 +471,31 @@ describe('DOM translator reversibility', () => {
     const unknown = '某个未收录的自定义中文提示'
     expect(translateZhText(unknown)).toBe(unknown)
   })
+
+  it('prunes removed and disconnected nodes while en-US stays active', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const translator = createDomTranslator(container)
+    translator.apply('en-US')
+
+    const child = document.createElement('div')
+    child.setAttribute('title', '基础配置')
+    child.textContent = '基础配置'
+    container.appendChild(child)
+    await nextTick()
+    translator.apply('en-US')
+
+    expect(child.textContent).toBe('Basic')
+    expect(translator.getTrackedCounts().textNodes).toBeGreaterThan(0)
+    expect(translator.getTrackedCounts().elements).toBeGreaterThan(0)
+
+    child.remove()
+    await nextTick()
+    translator.apply('en-US')
+
+    expect(translator.getTrackedCounts()).toEqual({ textNodes: 0, elements: 0 })
+    translator.disconnect()
+  })
 })
 
 describe('en-US rendering with zero leaked Chinese across key views', () => {
@@ -637,5 +682,150 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(ddnsForm.text()).toContain('Enable DDNS')
     expect(ddnsForm.text()).toContain('Multi-DNS Credential Center')
     expect(collectLeakedChinese(ddnsForm.element)).toEqual([])
+  })
+
+  it('uses accurate context-sensitive labels in en-US (Services, Off, Enabled)', async () => {
+    expect(t('nav.services')).toBe('Services')
+    expect(t('common.enabled')).toBe('Enabled')
+    expect(t('common.disabled')).toBe('Disabled')
+
+    const relayForm = trackMount(RelayListenerForm, {
+      props: { agentId: 'local' }
+    })
+    await flushPromises()
+    await nextTick()
+    const transportTab = relayForm.find('[data-tab="transport"]')
+    if (transportTab.exists()) {
+      await transportTab.trigger('click')
+      await nextTick()
+    }
+    expect(relayForm.text()).toContain('Off')
+    expect(relayForm.text()).not.toContain('Close')
+    expect(collectLeakedChinese(relayForm.element)).toEqual([])
+  })
+
+  it('localizes reactive helper outputs in en-US with zero Chinese leaks', () => {
+    expect(pathText({ summary: '单跳 Relay 转发', mode: 'relay' })).toBe('Single-Hop Relay (relay)')
+    expect(certificateText({ state: 'ready', not_after: '2027-02-15' }).label).toBe('Expires 2027-02-15')
+    expect(serviceTrafficText({ state: 'ok', rx_bytes: 1024, label: '近 24 小时' })).toEqual({ text: 'RX 1.00 KiB', detail: 'Last 24h' })
+    expect(serviceTrafficText({ state: 'unavailable' }).text).toBe('No data')
+    expect(incompleteSteps({ summary: '待确认', switch_phase: '等待新入口生效', apply: { pending: true } })).toEqual([
+      'Pending confirmation',
+      'Waiting for new entry',
+      'Pending apply'
+    ])
+
+    const conclusion = buildDiagnosticConclusion({
+      kind: 'http',
+      state: 'completed',
+      result: { summary: { sent: 4, succeeded: 4, failed: 0, avg_latency_ms: 18 } }
+    })
+    expect(conclusion.headline).toBe('HTTP Reverse Proxy link healthy: all 4 probes succeeded')
+    expect(CJK_RE.test(conclusion.detail)).toBe(false)
+
+    expect(timeAgoLong(new Date(Date.now() - 5 * 60 * 1000).toISOString())).toBe('5m ago')
+    expect(cpuUsage({ cpu_used_cores: 1.4, cpu_total_cores: 8 }, { compact: true })).toBe('1.4/8c')
+    expect(certExpiryInfo('2027-02-15T00:00:00Z', Date.parse('2027-02-01T00:00:00Z')).remainingLabel).toBe('14d left')
+    expect(describePluginPermission('http.inspect')).toBe('Inspect HTTP requests')
+    expect(pluginOperationKindLabel('upgrade')).toBe('Upgrade')
+    expect(pluginOperationStatusLabel('running')).toBe('Running')
+    expect(repositorySourceStatus({ current_resolved_oid: 'abc123', last_result: 'succeeded' }).label).toBe('Available')
+    for (const notice of pluginRiskNotices({ permissions: ['docker'] }, { kind: 'custom' })) {
+      expect(CJK_RE.test(notice)).toBe(false)
+    }
+  })
+
+  it('renders RuleDiagnosticModal, PKI panels, ServiceCard, ExportPanel, and Traffic cards in en-US with zero Chinese leaks', async () => {
+    const translator = createDomTranslator(document.body)
+    translator.apply('en-US')
+    try {
+      const diag = trackMount(RuleDiagnosticModal, {
+        props: {
+          modelValue: true,
+          kind: 'http',
+          ruleLabel: 'media.example.com',
+          endpointLabel: 'https://media.example.com',
+          agentLabel: 'edge-01',
+          canRetry: true,
+          task: {
+            state: 'completed',
+            result: {
+              summary: { sent: 3, succeeded: 3, failed: 0, avg_latency_ms: 24 },
+              relay_paths: [{
+                path: [1],
+                selected: true,
+                success: true,
+                latency_ms: 24,
+                hops: [{ from: 'client', to_listener_name: 'relay-a', success: true, latency_ms: 12 }]
+              }]
+            }
+          }
+        }
+      })
+      const pkiHealth = trackMount(PkiHealthOverview, {
+        attachTo: document.body,
+        props: {
+          overview: { pki_domain_id: 'dom-1', security_revision: 3, identity_count: 4, certificate_count: 5, runtime_status: 'healthy' },
+          runtimeStatusLabel: () => 'Healthy'
+        }
+      })
+      const pkiAuth = trackMount(PkiAuthorityPanel, {
+        attachTo: document.body,
+        props: {
+          authorities: [{ id: 'ca-1', generation: 2, status: 'active', not_after: '2028-01-01T00:00:00Z' }],
+          authorityStatusLabel: () => 'Active',
+          formatDate: (v) => v
+        }
+      })
+      const svcCard = trackMount(ServiceCard, {
+        attachTo: document.body,
+        props: {
+          service: {
+            id: 'svc-1',
+            name: 'Emby Media',
+            summary: '已就绪',
+            entry_url: 'https://emby.example.com',
+            entry_agent_id: 'edge-01',
+            service_agent_id: 'local',
+            path: { summary: '单跳 Relay 转发', mode: 'relay' },
+            certificate: { state: 'ready', not_after: '2027-02-15' },
+            traffic: { state: 'ok', accounted_bytes: 2048, label: '近 24 小时' },
+            probes: [{ agent_id: 'edge-01', status: 'connected' }]
+          }
+        }
+      })
+      const exportPanel = trackMount(ExportPanel, { attachTo: document.body })
+      const trafficBar = trackMount(TrafficBar, {
+        attachTo: document.body,
+        props: { accounted: 1024, rx: 512, tx: 512, nodeTotal: 4096 }
+      })
+      const trafficSummary = trackMount(TrafficSummaryCards, {
+        attachTo: document.body,
+        props: {
+          summary: { accounted_bytes: 1024, rx_bytes: 512, tx_bytes: 512, monthly_quota_bytes: 4096 }
+        }
+      })
+      await flushPromises()
+      await nextTick()
+      translator.apply('en-US')
+
+      expect(document.body.textContent).toContain('HTTP Rule Diagnostics')
+      expect(document.body.textContent).toContain('Generation 2')
+      expect(document.body.textContent).toContain('Single-Hop Relay (relay)')
+      expect(document.body.textContent).toContain('Selected 6 / 6 items')
+      expect(document.body.textContent).toContain('Relay Listeners')
+      expect(document.body.textContent).toContain('Version Policies')
+      expect(collectLeakedChinese(document.body)).toEqual([])
+
+      diag.unmount()
+      pkiHealth.unmount()
+      pkiAuth.unmount()
+      svcCard.unmount()
+      exportPanel.unmount()
+      trafficBar.unmount()
+      trafficSummary.unmount()
+    } finally {
+      translator.disconnect()
+    }
   })
 })
