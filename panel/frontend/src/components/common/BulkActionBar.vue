@@ -23,30 +23,43 @@
       >{{ allSelected ? '取消全选' : '全选本页' }}</BaseButton>
     </div>
     <div class="bulk-action-bar__actions">
-      <BaseButton
-        v-if="showEnable"
-        variant="secondary"
-        size="sm"
-        :disabled="actionsDisabled"
-        data-bulk-action="enable"
-        @click="$emit('enable')"
-      >启用</BaseButton>
-      <BaseButton
-        v-if="showDisable"
-        variant="secondary"
-        size="sm"
-        :disabled="actionsDisabled"
-        data-bulk-action="disable"
-        @click="$emit('disable')"
-      >禁用</BaseButton>
-      <BaseButton
-        v-if="showDelete"
-        variant="danger-soft"
-        size="sm"
-        :disabled="actionsDisabled"
-        data-bulk-action="delete"
-        @click="$emit('delete')"
-      >删除</BaseButton>
+      <template v-if="hasDeclarativeActions">
+        <BaseButton
+          v-for="item in actions"
+          :key="item.id"
+          :variant="item.variant || 'secondary'"
+          size="sm"
+          :disabled="actionsDisabled || Boolean(item.disabled)"
+          :data-bulk-action="item.id"
+          @click="$emit('action', item.id)"
+        >{{ item.label }}</BaseButton>
+      </template>
+      <template v-else>
+        <BaseButton
+          v-if="showEnable"
+          variant="secondary"
+          size="sm"
+          :disabled="actionsDisabled"
+          data-bulk-action="enable"
+          @click="$emit('enable')"
+        >启用</BaseButton>
+        <BaseButton
+          v-if="showDisable"
+          variant="secondary"
+          size="sm"
+          :disabled="actionsDisabled"
+          data-bulk-action="disable"
+          @click="$emit('disable')"
+        >禁用</BaseButton>
+        <BaseButton
+          v-if="showDelete"
+          variant="danger-soft"
+          size="sm"
+          :disabled="actionsDisabled"
+          data-bulk-action="delete"
+          @click="$emit('delete')"
+        >删除</BaseButton>
+      </template>
       <BaseButton
         variant="ghost"
         size="sm"
@@ -72,11 +85,14 @@ const props = defineProps({
   showSelectAll: { type: Boolean, default: false },
   showEnable: { type: Boolean, default: true },
   showDisable: { type: Boolean, default: true },
-  showDelete: { type: Boolean, default: true }
+  showDelete: { type: Boolean, default: true },
+  /** Optional declarative actions: [{ id, label, variant?, disabled? }] */
+  actions: { type: Array, default: null }
 })
 
-defineEmits(['enable', 'disable', 'delete', 'cancel', 'toggle-all'])
+defineEmits(['enable', 'disable', 'delete', 'cancel', 'toggle-all', 'action'])
 
+const hasDeclarativeActions = computed(() => Array.isArray(props.actions))
 const actionsDisabled = computed(() => props.busy || props.count === 0)
 
 const selectAllAriaPressed = computed(() => {

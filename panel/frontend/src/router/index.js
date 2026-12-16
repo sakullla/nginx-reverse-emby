@@ -1,11 +1,19 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { verifyToken } from '../api'
 import { clearCredentials, clearSessionToken, getStoredAuthToken } from '../api/authState'
+import { onSetupRequired } from '../api/client'
+import { fetchSetupStatus } from '../api/setup'
 
 const AppShell = () => import('../components/layout/AppShell.vue')
 const DashboardPage = () => import('../pages/DashboardPage.vue')
 
 const routes = [
+  {
+    path: '/setup',
+    name: 'setup',
+    component: () => import('../pages/SetupWizardPage.vue'),
+    meta: { title: '首次初始化' }
+  },
   {
     path: '/login',
     name: 'login',
@@ -147,13 +155,46 @@ const router = createRouter({
   history: createWebHistory(window.__NRE_PANEL_BASE__ || import.meta.env.BASE_URL || '/'),
   routes,
   scrollBehavior(to, from, savedPosition) {
-    // The login page renders outside AppShell — no .content container to scroll.
-    if (to.name === 'login') return false
+    // The login/setup pages render outside AppShell — no .content container to scroll.
+    if (to.name === 'login' || to.name === 'setup') return false
     if (savedPosition) {
       return { el: CONTENT_SELECTOR, top: contentScrollPositions.get(to.fullPath) ?? 0 }
     }
     if (to.hash) return { el: to.hash, behavior: 'smooth' }
     return { el: CONTENT_SELECTOR, top: 0 }
+  }
+})
+
+let setupCompletedCached = false
+
+export function markSetupCompleted() {
+  setupCompletedCached = true
+}
+
+export function resetSetupStatusCache() {
+  setupCompletedCached = false
+}
+
+async function isSetupRequired() {
+  if (setupCompletedCached) return false
+  try {
+    const status = await fetchSetupStatus()
+    if (status?.setup_required) {
+      return true
+    }
+    if (status?.ok) {
+      setupCompletedCached = true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+onSetupRequired(() => {
+  setupCompletedCached = false
+  if (router.currentRoute.value?.name !== 'setup') {
+    router.replace({ name: 'setup' }).catch(() => {})
   }
 })
 
@@ -164,6 +205,15 @@ function loginRedirect(to) {
 }
 
 export async function authGuard(to, from) {
+  const setupRequired = await isSetupRequired()
+  if (setupRequired) {
+    if (to.name === 'setup') return true
+    return { name: 'setup' }
+  }
+  if (to.name === 'setup') {
+    return getStoredAuthToken() ? { name: 'dashboard' } : { name: 'login' }
+  }
+
   // Allow login route through
   if (to.name === 'login') return true
 

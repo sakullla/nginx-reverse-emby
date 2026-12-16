@@ -3,10 +3,22 @@
     :status="cardStatus"
     clickable
     class="service-card"
+    :class="{ 'service-card--selectable': selectable, 'service-card--selected': selectable && selected }"
+    :aria-selected="selectable ? (selected ? 'true' : 'false') : null"
     data-testid="service-card"
-    @click="$emit('detail', service)"
+    @click="onCardClick"
   >
     <template #header-left>
+      <input
+        v-if="selectable"
+        type="checkbox"
+        class="service-card__select"
+        :checked="selected"
+        :aria-label="`选择服务 ${serviceTitle}`"
+        @click.stop="$emit('select', service)"
+        @keydown.enter.stop
+        @keydown.space.stop
+      />
       <h2 class="service-card__title" :title="serviceTitle">{{ serviceTitle }}</h2>
       <BaseBadge :tone="summaryTone" dot data-testid="service-summary">{{ summaryLabel }}</BaseBadge>
       <BaseBadge
@@ -39,6 +51,7 @@
       </a>
       <BaseIconButton
         title="修改"
+        :disabled="selectable"
         data-action="edit"
         @click="$emit('edit', service)"
       >
@@ -47,7 +60,7 @@
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
         </svg>
       </BaseIconButton>
-      <BaseActionMenu :items="menuItems" @select="onMenuSelect" />
+      <BaseActionMenu v-if="!selectable" :items="menuItems" @select="onMenuSelect" />
     </template>
 
     <div class="service-card__endpoint">
@@ -169,9 +182,19 @@ const props = defineProps({
   service: { type: Object, required: true },
   entryAgentLabel: { type: String, default: '' },
   serviceAgentLabel: { type: String, default: '' },
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['copy', 'detail', 'edit', 'delete'])
+const emit = defineEmits(['copy', 'detail', 'edit', 'delete', 'select'])
+
+function onCardClick() {
+  if (props.selectable) {
+    emit('select', props.service)
+    return
+  }
+  emit('detail', props.service)
+}
 
 const serviceTitle = computed(() => props.service?.name || '未命名服务')
 const summaryLabel = computed(() => props.service?.summary || '控制面没有返回摘要')
@@ -212,6 +235,20 @@ function onMenuSelect(item) {
 </script>
 
 <style scoped>
+.service-card--selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.service-card__select {
+  width: 16px;
+  height: 16px;
+  margin: 0 0.15rem 0 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .service-card__title {
   margin: 0;
   min-width: 0;

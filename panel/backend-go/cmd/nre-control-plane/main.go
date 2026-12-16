@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -93,6 +94,16 @@ var runControlPlaneFromEnv = func() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if cfg.SetupMode {
+		if err := runControlPlaneInSetupMode(ctx, cfg, log.Default()); err != nil {
+			return err
+		}
+		if !service.ManagedCertificateDispatcher().WaitWithTimeout(managedCertificateIssuanceShutdownTimeout) {
+			log.Println("[cert] shutdown: timed out waiting for in-flight certificate issuance to finish")
+		}
+		return nil
+	}
 
 	if err := initializeControlPlane(ctx, cfg); err != nil {
 		return err
@@ -183,13 +194,205 @@ func parseMigrateStorageCommand(args []string) (*migrateStorageCommand, error) {
 }
 
 func logPanelTokenWarning(logger *log.Logger, cfg config.Config) {
-	if strings.TrimSpace(cfg.PanelToken) != "" {
+	if cfg.SetupMode || strings.TrimSpace(cfg.PanelToken) != "" {
 		return
 	}
 	if logger == nil {
 		logger = log.Default()
 	}
 	logger.Println("[security] panel token is empty; panel API authentication is disabled")
+}
+
+func runControlPlaneInSetupMode(ctx context.Context, cfg config.Config, logger *log.Logger) error {
+	if logger == nil {
+		logger = log.Default()
+	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	var (
+		mu             sync.Mutex
+		runtimeCleanup func() error
+		runtimeCancel  context.CancelFunc
+		runtimeWG      sync.WaitGroup
+		extraServers   []*http.Server
+	)
+
+	cleanupAll := func() error {
+		mu.Lock()
+		cancel := runtimeCancel
+		cleanup := runtimeCleanup
+		servers := append([]*http.Server(nil), extraServers...)
+		runtimeCancel = nil
+		runtimeCleanup = nil
+		extraServers = nil
+		mu.Unlock()
+
+		if cancel != nil {
+			cancel()
+		}
+		var err error
+		for _, srv := range servers {
+			shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+			if sErr := srv.Shutdown(shutdownCtx); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+				err = errors.Join(err, sErr, srv.Close())
+			}
+			cancelShutdown()
+		}
+		done := make(chan struct{})
+		go func() {
+			runtimeWG.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			logger.Println("[setup] timed out waiting for background runtime goroutines to stop")
+		}
+		if cleanup != nil {
+			err = errors.Join(err, cleanup())
+		}
+		return err
+	}
+
+	setupHandler, err := httpapi.NewRouter(httpapi.Dependencies{
+		Config:      cfg,
+		SetupLogger: logger,
+		SetupOnComplete: func(_ context.Context, completedCfg config.Config) (http.Handler, error) {
+			if err := initializeControlPlane(runCtx, completedCfg); err != nil {
+				return nil, err
+			}
+			service.ManagedCertificateDispatcher().SetBaseContext(runCtx)
+			startTrafficCleanupLoop(runCtx, completedCfg, logger)
+			startRevisionRetentionLoop(runCtx, completedCfg, logger)
+
+			var dnsTokenResolver *service.PluginDNSTokenResolver
+			rt, err := newControlPlaneRuntime(completedCfg, logger, func(resolver *service.PluginDNSTokenResolver) {
+				dnsTokenResolver = resolver
+			})
+			if err != nil {
+				return nil, err
+			}
+			startManagedCertificateAutoRenewLoop(runCtx, completedCfg, logger, dnsTokenResolver)
+			service.ManagedCertificateDispatcher().SetSignFunc(service.ManagedCertificateBackgroundSignerWithDNSProvider(completedCfg, func() (storage.Store, error) {
+				return openRuntimeStore(completedCfg)
+			}, nil, dnsTokenResolver))
+			startManagedCertificateIssuanceRecovery(runCtx, completedCfg, logger, dnsTokenResolver != nil)
+
+			bgCtx, bgCancel := context.WithCancel(runCtx)
+			serverContext := func(net.Listener) context.Context { return bgCtx }
+			var startedServers []*http.Server
+
+			if rt.agentControlHandler != nil && rt.agentControlTLS != nil {
+				srv := &http.Server{
+					Addr:              completedCfg.AgentControlListen,
+					Handler:           rt.agentControlHandler,
+					TLSConfig:         rt.agentControlTLS.Config(),
+					ErrorLog:          logger,
+					ReadHeaderTimeout: 10 * time.Second,
+					ConnContext:       rt.agentControlTLS.ConnContext,
+					ConnState:         rt.agentControlTLS.ConnState,
+					BaseContext:       serverContext,
+				}
+				startedServers = append(startedServers, srv)
+				runtimeWG.Add(1)
+				go func() {
+					defer runtimeWG.Done()
+					if sErr := srv.ListenAndServeTLS("", ""); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+						logger.Printf("[agent-control] TLS server stopped: %v", sErr)
+					}
+				}()
+			}
+
+			if rt.agentTunnel != nil && rt.agentTunnelHandler != nil && rt.agentControlTunnelTLS != nil {
+				srv := &http.Server{
+					Handler:           rt.agentTunnelHandler,
+					TLSConfig:         rt.agentControlTunnelTLS.Config(),
+					ErrorLog:          logger,
+					ReadHeaderTimeout: 10 * time.Second,
+					ConnContext:       rt.agentControlTunnelTLS.ConnContext,
+					ConnState:         rt.agentControlTunnelTLS.ConnState,
+					BaseContext:       serverContext,
+				}
+				startedServers = append(startedServers, srv)
+				runtimeWG.Add(1)
+				go func() {
+					defer runtimeWG.Done()
+					if sErr := srv.ServeTLS(rt.agentTunnel, "", ""); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+						logger.Printf("[agent-tunnel] TLS server stopped: %v", sErr)
+					}
+				}()
+			}
+
+			if rt.pkiMaintainer != nil {
+				runtimeWG.Add(1)
+				go func() {
+					defer runtimeWG.Done()
+					if pErr := rt.pkiMaintainer(bgCtx); pErr != nil && !errors.Is(pErr, context.Canceled) && !errors.Is(pErr, context.DeadlineExceeded) {
+						logger.Printf("[pki] lease maintenance stopped: %v", pErr)
+					}
+				}()
+			}
+
+			if completedCfg.EnableLocalAgent && rt.runLocalAgent != nil {
+				runtimeWG.Add(1)
+				go func() {
+					defer runtimeWG.Done()
+					if lErr := rt.runLocalAgent(bgCtx); lErr != nil && !errors.Is(lErr, context.Canceled) {
+						logger.Printf("[local-agent] runtime stopped: %v", lErr)
+					}
+				}()
+			}
+
+			mu.Lock()
+			runtimeCancel = bgCancel
+			runtimeCleanup = rt.cleanup
+			extraServers = startedServers
+			mu.Unlock()
+
+			return rt.handler, nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	server := &http.Server{
+		Addr:        cfg.ListenAddr,
+		Handler:     setupHandler,
+		ErrorLog:    logger,
+		BaseContext: func(net.Listener) context.Context { return runCtx },
+	}
+
+	serverErrCh := make(chan error, 1)
+	go func() {
+		err := server.ListenAndServe()
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serverErrCh <- err
+	}()
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		cancelRun()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		if sErr := server.Shutdown(shutdownCtx); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) {
+			runErr = errors.Join(runErr, sErr, server.Close())
+		}
+		cancelShutdown()
+		runErr = errors.Join(runErr, <-serverErrCh)
+	case err := <-serverErrCh:
+		cancelRun()
+		if err != nil {
+			runErr = err
+		} else if ctx.Err() == nil {
+			runErr = errors.New("http server exited unexpectedly")
+		}
+	}
+
+	return errors.Join(runErr, cleanupAll())
 }
 
 var newHandler = func(cfg config.Config) (http.Handler, error) {
@@ -645,7 +848,39 @@ func runRevisionRetentionStartupPass(ctx context.Context, cfg config.Config) err
 	return lastErr
 }
 
+type controlPlaneRuntime struct {
+	handler               http.Handler
+	runLocalAgent         func(context.Context) error
+	agentControlHandler   http.Handler
+	agentControlTLS       *service.AgentControlTLS
+	agentTunnel           *controltunnel.Listener
+	agentTunnelHandler    http.Handler
+	agentControlTunnelTLS *service.AgentControlTLS
+	pkiMaintainer         func(context.Context) error
+	cleanup               func() error
+}
+
 func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResolver func(*service.PluginDNSTokenResolver)) (*app.App, error) {
+	if logger == nil {
+		logger = log.Default()
+	}
+	rt, err := newControlPlaneRuntime(cfg, logger, bindDNSTokenResolver)
+	if err != nil {
+		return nil, err
+	}
+	controlPlaneApp := app.New(cfg, rt.handler, logger, rt.runLocalAgent)
+	if rt.agentControlHandler != nil && rt.agentControlTLS != nil {
+		controlPlaneApp.SetAgentControlServer(cfg.AgentControlListen, rt.agentControlHandler, rt.agentControlTLS.Config(),
+			rt.agentControlTLS.ConnContext, rt.agentControlTLS.ConnState)
+	}
+	controlPlaneApp.SetAgentControlTunnel(rt.agentTunnel, rt.agentTunnelHandler, rt.agentControlTunnelTLS.Config(),
+		rt.agentControlTunnelTLS.ConnContext, rt.agentControlTunnelTLS.ConnState)
+	controlPlaneApp.SetPKIMaintainer(rt.pkiMaintainer)
+	controlPlaneApp.SetCleanup(rt.cleanup)
+	return controlPlaneApp, nil
+}
+
+func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenResolver func(*service.PluginDNSTokenResolver)) (*controlPlaneRuntime, error) {
 	if logger == nil {
 		logger = log.Default()
 	}
@@ -762,7 +997,7 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 
 	var secretVault *secrets.Vault
 	if serviceStore.SecurityStoreAvailable() {
-		if keyring, keyErr := secrets.KeyringFromEnvironment(); keyErr == nil {
+		if keyring, keyErr := secrets.KeyringFromConfig(cfg.VaultMasterKey, cfg.PanelToken); keyErr == nil {
 			vault, vaultErr := secrets.NewVault(serviceStore, keyring)
 			if vaultErr != nil {
 				_ = closeServices()
@@ -904,19 +1139,14 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 	revisionReconciler.Start()
 	alertSvc.Start()
 
-	controlPlaneApp := app.New(cfg, handler, logger, runLocalAgent)
 	if agentControlHandler != nil {
-		controlPlaneApp.SetAgentControlServer(cfg.AgentControlListen, agentControlHandler, agentControlTLS.Config(),
-			agentControlTLS.ConnContext, agentControlTLS.ConnState)
 		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)
 	}
 	if agentTunnel == nil || agentTunnelHandler == nil {
 		_ = closeApp()
 		return nil, errors.New("Agent control tunnel routes are unavailable")
 	}
-	controlPlaneApp.SetAgentControlTunnel(agentTunnel, agentTunnelHandler, agentControlTunnelTLS.Config(),
-		agentControlTunnelTLS.ConnContext, agentControlTunnelTLS.ConnState)
-	controlPlaneApp.SetPKIMaintainer(func(ctx context.Context) error {
+	pkiMaintainer := func(ctx context.Context) error {
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {
@@ -927,11 +1157,20 @@ func newControlPlaneApp(cfg config.Config, logger *log.Logger, bindDNSTokenResol
 		cancel()
 		<-done
 		return err
-	})
-	controlPlaneApp.SetCleanup(func() error {
-		return errors.Join(agentTunnel.Close(), closeApp())
-	})
-	return controlPlaneApp, nil
+	}
+	return &controlPlaneRuntime{
+		handler:               handler,
+		runLocalAgent:         runLocalAgent,
+		agentControlHandler:   agentControlHandler,
+		agentControlTLS:       agentControlTLS,
+		agentTunnel:           agentTunnel,
+		agentTunnelHandler:    agentTunnelHandler,
+		agentControlTunnelTLS: agentControlTunnelTLS,
+		pkiMaintainer:         pkiMaintainer,
+		cleanup: func() error {
+			return errors.Join(agentTunnel.Close(), closeApp())
+		},
+	}, nil
 }
 
 func localPluginSecretServiceBinding(source *localagent.SyncSource) func(httpapi.AgentPluginSecretService) error {

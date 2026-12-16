@@ -2,9 +2,21 @@
   <BaseListCard
     :status="statusTone"
     :disabled="!cert.enabled"
-    @click="$emit('edit', cert)"
+    :class="{ 'cert-card--selectable': selectable, 'cert-card--selected': selectable && selected }"
+    :aria-selected="selectable ? (selected ? 'true' : 'false') : null"
+    @click="onCardClick"
   >
     <template #header-left>
+      <input
+        v-if="selectable"
+        type="checkbox"
+        class="cert-card__select"
+        :checked="selected"
+        :aria-label="`选择证书 #${cert.id}`"
+        @click.stop="$emit('select', cert)"
+        @keydown.enter.stop
+        @keydown.space.stop
+      />
       <BaseBadge tone="neutral" subtone="secondary" mono>#{{ cert.id }}</BaseBadge>
       <span v-if="cert.domain" class="cert-card__name-group">
         <span
@@ -47,19 +59,20 @@
         v-else-if="cert.status === 'pending' || cert.status === 'error'"
         tone="success"
         title="签发"
+        :disabled="selectable"
         @click="$emit('issue', cert)"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton title="编辑" @click="$emit('edit', cert)">
+      <BaseIconButton title="编辑" :disabled="selectable" @click="$emit('edit', cert)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton v-if="canDelete" tone="danger" title="删除" @click="$emit('delete', cert)">
+      <BaseIconButton v-if="canDelete" tone="danger" title="删除" :disabled="selectable" @click="$emit('delete', cert)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="3 6 5 6 21 6"/>
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -121,9 +134,19 @@ import { softBreakParts } from '../../utils/softBreak.js'
 const props = defineProps({
   cert: { type: Object, required: true },
   agent: { type: Object, default: null },
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'delete', 'issue'])
+const emit = defineEmits(['edit', 'delete', 'issue', 'select'])
+
+function onCardClick() {
+  if (props.selectable) {
+    emit('select', props.cert)
+    return
+  }
+  emit('edit', props.cert)
+}
 
 // agent prop is the page-selected node; when set, every card would repeat the same badge.
 const showAgentBadge = computed(() => !props.agent)
@@ -320,6 +343,20 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
 </script>
 
 <style scoped>
+.cert-card--selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.cert-card__select {
+  width: 16px;
+  height: 16px;
+  margin: 0 0.15rem 0 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .cert-card__name-group {
   display: inline-flex;
   align-items: center;

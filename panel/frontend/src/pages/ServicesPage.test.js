@@ -945,4 +945,54 @@ describe('service page', () => {
       routerReplaceImpl = prevReplace
     }
   })
+
+  it('supports bulk retry and bulk delete with partial failure summary', async () => {
+    stored.push(
+      view({ id: 'svc-a', name: '服务 A', summary: '失败' }),
+      view({ id: 'svc-b', name: '服务 B', summary: '失败' })
+    )
+    api.retryAccessService
+      .mockResolvedValueOnce(view({ id: 'svc-a', name: '服务 A', summary: '已就绪' }))
+      .mockRejectedValueOnce(new Error('节点离线'))
+    api.deleteAccessService.mockResolvedValue({ ok: true })
+
+    const errSpy = vi.spyOn(messageStore, 'error').mockImplementation(() => {})
+    const okSpy = vi.spyOn(messageStore, 'success').mockImplementation(() => {})
+
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+      await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+      expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
+
+      await wrapper.get('[data-bulk-action="retry"]').trigger('click')
+      await flushPromises()
+
+      expect(api.retryAccessService).toHaveBeenCalledTimes(2)
+      expect(errSpy).toHaveBeenCalledWith(
+        expect.stringContaining('已重试 1 项，失败 1 项：节点离线'),
+        '批量重试未全部成功'
+      )
+      expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+
+      // Confirm bulk delete for the remaining selected failed service
+      await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+      await flushPromises()
+
+      const confirmBtn = Array.from(document.body.querySelectorAll('button'))
+        .find((btn) => btn.textContent?.includes('确认删除'))
+      expect(confirmBtn).toBeTruthy()
+      confirmBtn.click()
+      await flushPromises()
+
+      expect(api.deleteAccessService).toHaveBeenCalledTimes(1)
+      expect(api.deleteAccessService.mock.calls[0][0]).toBe('svc-b')
+      expect(okSpy).toHaveBeenCalledWith('已删除 1 项')
+    } finally {
+      errSpy.mockRestore()
+      okSpy.mockRestore()
+    }
+  })
 })

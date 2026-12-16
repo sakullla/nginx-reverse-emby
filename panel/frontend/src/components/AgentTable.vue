@@ -3,6 +3,18 @@
     <table class="agent-table">
       <thead>
         <tr>
+          <th v-if="selectable" class="agent-table__col-select">
+            <input
+              type="checkbox"
+              class="agent-table__checkbox"
+              aria-label="全选本页"
+              :checked="allSelected"
+              :indeterminate.prop="indeterminate"
+              :disabled="!agents.length"
+              data-testid="agent-table-select-all"
+              @change="$emit('select-all')"
+            />
+          </th>
           <th>节点</th>
           <th>状态</th>
           <th>模式</th>
@@ -17,14 +29,26 @@
           v-for="agent in agents"
           :key="agent.id"
           class="agent-table__row"
-          :class="{ 'agent-table__row--clickable': clickable }"
-          :tabindex="clickable ? 0 : null"
-          :role="clickable ? 'button' : null"
-          :aria-label="`查看节点 ${agent.name} 详情`"
+          :class="{
+            'agent-table__row--clickable': clickable || selectable,
+            'agent-table__row--selected': selectable && isSelected(agent)
+          }"
+          :tabindex="(clickable || selectable) ? 0 : null"
+          :role="(clickable || selectable) ? 'button' : null"
+          :aria-label="selectable ? `选择节点 ${agent.name}` : `查看节点 ${agent.name} 详情`"
           @click="handleRowClick(agent)"
           @keydown.enter="handleRowClick(agent)"
           @keydown.space.prevent="handleRowClick(agent)"
         >
+          <td v-if="selectable" class="agent-table__cell-select" @click.stop @keydown.stop>
+            <input
+              type="checkbox"
+              class="agent-table__checkbox"
+              :aria-label="`选择节点 ${agent.name}`"
+              :checked="isSelected(agent)"
+              @change="$emit('select', agent)"
+            />
+          </td>
           <td>
             <div class="agent-cell">
               <span class="agent-cell__name">{{ agent.name }}</span>
@@ -40,13 +64,13 @@
           <td>{{ timeAgo(agent.last_seen_at) }}</td>
           <td v-if="showActions" @click.stop @keydown.stop>
             <div class="agent-table__actions">
-              <button class="agent-table__action" :aria-label="`重命名 ${agent.name}`" title="重命名" @click="$emit('rename', agent)">
+              <button class="agent-table__action" :aria-label="`重命名 ${agent.name}`" title="重命名" :disabled="selectable" @click="$emit('rename', agent)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
               </button>
-              <button v-if="!agent.is_local" class="agent-table__action agent-table__action--delete" :aria-label="`删除节点 ${agent.name}`" title="删除" @click="$emit('delete', agent)">
+              <button v-if="!agent.is_local" class="agent-table__action agent-table__action--delete" :aria-label="`删除节点 ${agent.name}`" title="删除" :disabled="selectable" @click="$emit('delete', agent)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"/>
                   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -65,15 +89,27 @@
         v-for="agent in agents"
         :key="agent.id"
         class="agent-cards__item"
-        :class="{ 'agent-cards__item--clickable': clickable }"
-        :tabindex="clickable ? 0 : null"
-        :role="clickable ? 'button' : null"
-        :aria-label="`查看节点 ${agent.name} 详情`"
+        :class="{
+          'agent-cards__item--clickable': clickable || selectable,
+          'agent-cards__item--selected': selectable && isSelected(agent)
+        }"
+        :tabindex="(clickable || selectable) ? 0 : null"
+        :role="(clickable || selectable) ? 'button' : null"
+        :aria-label="selectable ? `选择节点 ${agent.name}` : `查看节点 ${agent.name} 详情`"
         @click="handleRowClick(agent)"
         @keydown.enter="handleRowClick(agent)"
         @keydown.space.prevent="handleRowClick(agent)"
       >
         <div class="agent-cards__top">
+          <input
+            v-if="selectable"
+            type="checkbox"
+            class="agent-table__checkbox"
+            :aria-label="`选择节点 ${agent.name}`"
+            :checked="isSelected(agent)"
+            @click.stop
+            @change="$emit('select', agent)"
+          />
           <AgentStatusBadge :agent="agent" />
           <span class="agent-cards__name">{{ agent.name }}</span>
           <div v-if="showActions" class="agent-table__actions" @click.stop @keydown.stop>
@@ -111,12 +147,27 @@ import { getModeLabel, getAgentEndpointLabel, timeAgo } from '../utils/agentHelp
 const props = defineProps({
   agents: { type: Array, default: () => [] },
   showActions: { type: Boolean, default: true },
-  clickable: { type: Boolean, default: false }
+  clickable: { type: Boolean, default: false },
+  selectable: { type: Boolean, default: false },
+  selectedKeys: { type: [Object, Array], default: () => new Set() },
+  allSelected: { type: Boolean, default: false },
+  indeterminate: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['click', 'rename', 'delete'])
+const emit = defineEmits(['click', 'rename', 'delete', 'select', 'select-all'])
+
+function isSelected(agent) {
+  const key = String(agent?.id ?? '')
+  if (props.selectedKeys instanceof Set) return props.selectedKeys.has(key)
+  if (Array.isArray(props.selectedKeys)) return props.selectedKeys.includes(key)
+  return false
+}
 
 function handleRowClick(agent) {
+  if (props.selectable) {
+    emit('select', agent)
+    return
+  }
   if (props.clickable) {
     emit('click', agent)
   }
@@ -156,6 +207,19 @@ function handleRowClick(agent) {
 }
 .agent-table__row {
   transition: background-color var(--duration-fast) var(--ease-default);
+}
+.agent-table__col-select {
+  width: 2.5rem;
+}
+.agent-table__checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+.agent-table__row--selected,
+.agent-cards__item--selected {
+  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
 }
 .agent-table__row--clickable {
   cursor: pointer;

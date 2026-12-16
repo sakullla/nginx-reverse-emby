@@ -2,9 +2,21 @@
   <BaseListCard
     :status="statusTone"
     :disabled="!listener.enabled"
-    @click="$emit('edit', listener)"
+    :class="{ 'relay-card--selectable': selectable, 'relay-card--selected': selectable && selected }"
+    :aria-selected="selectable ? (selected ? 'true' : 'false') : null"
+    @click="onCardClick"
   >
     <template #header-left>
+      <input
+        v-if="selectable"
+        type="checkbox"
+        class="relay-card__select"
+        :checked="selected"
+        :aria-label="`选择监听器 #${listener.id}`"
+        @click.stop="$emit('select', listener)"
+        @keydown.enter.stop
+        @keydown.space.stop
+      />
       <BaseBadge tone="neutral" subtone="secondary" mono>#{{ listener.id }}</BaseBadge>
       <span
         v-if="listener.name"
@@ -30,6 +42,7 @@
       <BaseIconButton
         tone="warning"
         :title="listener.enabled ? '停用' : '启用'"
+        :disabled="selectable"
         @click="$emit('toggle', listener)"
       >
         <svg v-if="listener.enabled" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
@@ -40,13 +53,13 @@
           <polygon points="5 3 19 12 5 21 5 3"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton title="编辑" @click="$emit('edit', listener)">
+      <BaseIconButton title="编辑" :disabled="selectable" @click="$emit('edit', listener)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton tone="danger" title="删除" @click="$emit('delete', listener)">
+      <BaseIconButton tone="danger" title="删除" :disabled="selectable" @click="$emit('delete', listener)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="3 6 5 6 21 6"/>
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -114,9 +127,19 @@ const props = defineProps({
   agent: { type: Object, default: null },
   traffic: { type: Object, default: null },
   agentNodeTotal: { type: Number, default: 0 },
+  selectable: { type: Boolean, default: false },
+  selected: { type: Boolean, default: false },
 })
 
-defineEmits(['edit', 'delete', 'toggle', 'traffic-click'])
+const emit = defineEmits(['edit', 'delete', 'toggle', 'traffic-click', 'select'])
+
+function onCardClick() {
+  if (props.selectable) {
+    emit('select', props.listener)
+    return
+  }
+  emit('edit', props.listener)
+}
 
 const statusTone = computed(() => enabledStatusTone(!!props.listener.enabled))
 const statusLabel = computed(() => enabledStatusLabel(!!props.listener.enabled))
@@ -305,6 +328,20 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
 </script>
 
 <style scoped>
+.relay-card--selected {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 35%, transparent);
+}
+
+.relay-card__select {
+  width: 16px;
+  height: 16px;
+  margin: 0 0.15rem 0 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .relay-card__name {
   min-width: 0;
   max-width: min(18rem, 100%);

@@ -1,5 +1,5 @@
 <template>
-  <div class='relay-page'>
+  <div class='relay-page' :class="{ 'relay-page--bulk-active': bulkBarVisible }">
     <div class='relay-page__header'>
       <div class='relay-page__header-left'>
         <h1 class='relay-page__title'>Relay 监听器</h1>
@@ -20,6 +20,24 @@
           </svg>
           <span class='btn-text'>查看文档</span>
         </a>
+        <button
+          v-if='canBulk'
+          type='button'
+          class='btn btn-secondary relay-page__bulk-toggle'
+          :class="{ 'is-active': bulkMode }"
+          :aria-pressed="bulkMode ? 'true' : 'false'"
+          title='批量操作'
+          data-testid='relay-bulk-toggle'
+          @click='toggleBulkMode'
+        >
+          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
+            <rect x='3' y='3' width='7' height='7' rx='1.5'/><path d='m5 6.5 1.2 1.2L8.5 5'/>
+            <line x1='13' y1='6.5' x2='21' y2='6.5'/>
+            <rect x='3' y='14' width='7' height='7' rx='1.5'/>
+            <line x1='13' y1='17.5' x2='21' y2='17.5'/>
+          </svg>
+          <span class='btn-text'>{{ bulkMode ? '退出批量' : '批量' }}</span>
+        </button>
         <button v-if='canCreate' class='btn btn-primary' title='新建监听器' aria-label='新建监听器' @click="startCreate">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
@@ -112,11 +130,14 @@
     <div v-show='hasAgentFilter && displayListeners.length && view === "card"' class='relay-grid'>
       <RelayCard
         v-for='listener in displayListeners'
-        :key='`${listener.agent_id || ""}:${listener.id}`'
+        :key='listenerKey(listener)'
         :listener='listener'
         :agent='selectedAgent'
         :traffic='trafficForListener(listener)'
         :agent-node-total='nodeTotalFor(listener)'
+        :selectable='bulkMode'
+        :selected='bulk.isSelected(listenerKey(listener))'
+        @select='onSelectListener'
         @edit='startEdit'
         @toggle='toggleListener'
         @delete='startDelete'
@@ -129,6 +150,12 @@
       v-show='hasAgentFilter && displayListeners.length && view === "list"'
       :listeners='displayListeners'
       :agent='selectedAgent'
+      :selectable='bulkMode'
+      :selected-keys='bulk.selectedIds.value'
+      :all-selected='bulk.isAllSelected.value'
+      :indeterminate='bulk.isIndeterminate.value'
+      @select='onSelectListener'
+      @select-all='bulk.toggleAll()'
       @edit='startEdit'
       @toggle='toggleListener'
       @delete='startDelete'
@@ -140,6 +167,20 @@
       :page-size="pageSize"
       :total="listTotal"
       @update:page="page = $event"
+    />
+
+    <BulkActionBar
+      v-if="bulkBarVisible"
+      :count="bulk.selectedCount.value"
+      :busy="bulkBusy"
+      :progress="bulkProgress"
+      :show-select-all="true"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      :actions="bulkActions"
+      @action="onBulkAction"
+      @toggle-all="bulk.toggleAll()"
+      @cancel="exitBulkMode"
     />
 
     <BaseModal
@@ -184,6 +225,17 @@
       @cancel="deletingListener = null"
     />
 
+    <DeleteConfirmDialog
+      :show="bulkDeleteOpen"
+      title="批量删除 Relay 监听器"
+      :message="`确认删除已选的 ${bulk.selectedCount.value} 个监听器？若被规则引用，该项删除会被拒绝。`"
+      confirm-text="确认删除"
+      :loading="bulkBusy"
+      :error="bulkDeleteError"
+      @confirm="confirmBulkDelete"
+      @cancel="closeBulkDelete"
+    />
+
     <TrafficTrendModal
       v-model:visible="trendModal.visible"
       :agent-id="trendModal.agentId"
@@ -212,11 +264,19 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useAgents } from '../hooks/useAgents'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
-import { fetchRelayListeners, fetchAllAgentsRelayListeners, fetchCertificates, fetchAllAgentsCertificates } from '../api'
+import { invalidateResourceList } from '../hooks/useResourceListQuery'
+import {
+  fetchRelayListeners,
+  fetchAllAgentsRelayListeners,
+  fetchCertificates,
+  fetchAllAgentsCertificates,
+  updateRelayListener as apiUpdateRelayListener,
+  deleteRelayListener as apiDeleteRelayListener
+} from '../api'
 import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAgentIdSearch } from '../hooks/useIdSearch'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
 import IdCandidateModal from '../components/IdCandidateModal.vue'
@@ -225,7 +285,10 @@ import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
+import BulkActionBar from '../components/common/BulkActionBar.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useBulkSelection } from '../composables/useBulkSelection'
+import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import ViewToggle from '../components/common/ViewToggle.vue'
@@ -692,6 +755,133 @@ async function confirmDelete() {
     deleteError.value = err?.message || '删除失败'
   }
 }
+
+const queryClient = useQueryClient()
+const bulkMode = ref(false)
+const bulkBusy = ref(false)
+const bulkProgress = ref(null)
+const bulkDeleteOpen = ref(false)
+const bulkDeleteError = ref('')
+const bulkActions = [
+  { id: 'enable', label: '启用', variant: 'secondary' },
+  { id: 'disable', label: '禁用', variant: 'secondary' },
+  { id: 'delete', label: '删除', variant: 'danger-soft' }
+]
+
+function listenerKey(listener) {
+  return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
+}
+
+const pageListenerKeys = computed(() => displayListeners.value.map(listenerKey))
+const bulk = useBulkSelection(pageListenerKeys)
+const canBulk = computed(() => hasAgentFilter.value && displayListeners.value.length > 0)
+const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
+
+function toggleBulkMode() {
+  if (bulkMode.value) exitBulkMode()
+  else bulkMode.value = true
+}
+
+function exitBulkMode() {
+  if (bulkBusy.value) return
+  bulkMode.value = false
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+  bulk.clear()
+}
+
+function onSelectListener(listener) {
+  if (!bulkMode.value) return
+  bulk.toggle(listenerKey(listener))
+}
+
+watch([agentFilter, searchQuery, enabledStatusValue, syncValue, tagsValue, certificateIdValue, page], () => {
+  bulk.clear()
+  bulkDeleteError.value = ''
+})
+
+watch(pageListenerKeys, (keys) => {
+  if (bulkBusy.value || !bulk.hasSelection.value) return
+  const visible = new Set(keys)
+  const kept = bulk.selectedList.value.filter((key) => visible.has(key))
+  if (kept.length !== bulk.selectedCount.value) bulk.setSelection(kept)
+})
+
+watch(canBulk, (available) => {
+  if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
+})
+
+function selectedListeners() {
+  const byKey = new Map(displayListeners.value.map((listener) => [listenerKey(listener), listener]))
+  return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
+}
+
+function bulkTarget(listener) {
+  const resolved = resolveMutationAgentId(listener, agentFilter.value, { fallbackAgentId: agentId.value })
+  if (!resolved.agentId) throw new Error(resolved.error || '缺少节点归属')
+  return resolved.agentId
+}
+
+async function executeBulk(items, task) {
+  const byKey = new Map(items.map((listener) => [listenerKey(listener), listener]))
+  bulkBusy.value = true
+  bulkProgress.value = { done: 0, total: byKey.size }
+  try {
+    return await runBulk([...byKey.keys()], (key) => task(byKey.get(key)), {
+      onProgress: (progress) => { bulkProgress.value = progress },
+      onSettled: () => {
+        invalidateResourceList(queryClient, 'relayListeners')
+        queryClient.invalidateQueries({ queryKey: ['agents'] })
+      }
+    })
+  } finally {
+    bulkBusy.value = false
+    bulkProgress.value = null
+  }
+}
+
+function onBulkAction(actionId) {
+  if (actionId === 'enable') runBulkToggle(true)
+  else if (actionId === 'disable') runBulkToggle(false)
+  else if (actionId === 'delete') openBulkDelete()
+}
+
+async function runBulkToggle(enabled) {
+  const targets = selectedListeners()
+  if (!targets.length || bulkBusy.value) return
+  const result = await executeBulk(targets, (listener) => apiUpdateRelayListener(bulkTarget(listener), listener.id, { enabled }))
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, enabled ? '启用' : '禁用')
+  if (result.failed.length) messageStore.error(summary, `批量${enabled ? '启用' : '禁用'}未全部成功`)
+  else messageStore.success(summary)
+}
+
+function openBulkDelete() {
+  if (!bulk.selectedCount.value) return
+  bulkDeleteError.value = ''
+  bulkDeleteOpen.value = true
+}
+
+function closeBulkDelete() {
+  if (bulkBusy.value) return
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+}
+
+async function confirmBulkDelete() {
+  const targets = selectedListeners()
+  if (!targets.length || bulkBusy.value) return
+  bulkDeleteError.value = ''
+  const result = await executeBulk(targets, (listener) => apiDeleteRelayListener(bulkTarget(listener), listener.id))
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '删除')
+  if (result.failed.length) {
+    bulkDeleteError.value = summary
+    return
+  }
+  bulkDeleteOpen.value = false
+  messageStore.success(summary)
+}
 </script>
 
 <style scoped>
@@ -699,6 +889,10 @@ async function confirmDelete() {
   max-width: none;
   margin: 0 auto;
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
+}
+
+.relay-page--bulk-active {
+  padding-bottom: 4.5rem;
 }
 
 .relay-page__header {

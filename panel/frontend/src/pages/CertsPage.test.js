@@ -12,6 +12,8 @@ let selectedAgentId
 let agentsData
 let certsPageData
 let deleteMutateAsync
+let apiDeleteCertificate
+let apiIssueCertificate
 let listState
 const mountedWrappers = []
 const queryClients = []
@@ -51,7 +53,9 @@ vi.mock('../hooks/useCertificates', () => ({
 
 vi.mock('../api', () => ({
   fetchCertificates: vi.fn().mockResolvedValue([]),
-  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([])
+  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([]),
+  deleteCertificate: (...args) => apiDeleteCertificate(...args),
+  issueCertificate: (...args) => apiIssueCertificate(...args)
 }))
 
 vi.mock('../stores/messages', () => ({
@@ -93,14 +97,14 @@ function mountPage() {
         CertificateForm: true,
         CertCard: {
           name: 'CertCard',
-          props: ['cert', 'agent'],
-          emits: ['delete'],
-          template: '<div class="cert-card-stub">{{ cert.domain }}</div>'
+          props: ['cert', 'agent', 'selectable', 'selected'],
+          emits: ['delete', 'select'],
+          template: '<div class="cert-card-stub" :data-selected="selected ? \'true\' : \'false\'" @click="selectable && $emit(\'select\', cert)">{{ cert.domain }}</div>'
         },
         CertTable: {
           name: 'CertTable',
-          props: ['certificates', 'agent'],
-          emits: ['delete'],
+          props: ['certificates', 'agent', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
+          emits: ['delete', 'select', 'select-all'],
           template: '<div class="cert-table-stub" />'
         },
         DeleteConfirmDialog: {
@@ -450,5 +454,70 @@ describe('CertCard domain copy', () => {
     mountedWrappers.push(wrapper)
 
     expect(wrapper.find('[data-testid="cert-copy-domain"]').exists()).toBe(false)
+  })
+})
+
+describe('CertsPage bulk actions', () => {
+  beforeEach(() => {
+    apiDeleteCertificate = vi.fn().mockResolvedValue({ ok: true })
+    apiIssueCertificate = vi.fn().mockResolvedValue({ ok: true })
+    selectedAgentId = 'edge-1'
+    route.query = { agentId: 'edge-1' }
+    agentsData = [{ id: 'edge-1', name: 'Edge 1' }]
+    certsPageData = {
+      items: [
+        { id: 101, agent_id: 'edge-1', domain: 'a.example.com', enabled: true, status: 'active' },
+        { id: 102, agent_id: 'edge-1', domain: 'b.example.com', enabled: true, status: 'error' }
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20
+    }
+  })
+
+  it('supports bulk issue/renew and reports partial failure while keeping failed items selected', async () => {
+    apiIssueCertificate
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new Error('ACME DNS 未就绪'))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="certs-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
+
+    await wrapper.get('[data-bulk-action="issue"]').trigger('click')
+    await flushPromises()
+
+    expect(apiIssueCertificate).toHaveBeenCalledTimes(2)
+    expect(apiIssueCertificate).toHaveBeenCalledWith('edge-1', 101)
+    expect(apiIssueCertificate).toHaveBeenCalledWith('edge-1', 102)
+    expect(messageStore.error).toHaveBeenCalledWith(
+      expect.stringContaining('已提交签发 1 项，失败 1 项：ACME DNS 未就绪'),
+      '批量签发/续期未全部成功'
+    )
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+  })
+
+  it('confirms bulk delete and retains failed items with summary inside the dialog', async () => {
+    apiDeleteCertificate
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new Error('证书正在被规则引用'))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="certs-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+
+    const dialog = wrapper.get('.delete-stub')
+    await dialog.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+
+    expect(apiDeleteCertificate).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：证书正在被规则引用')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
   })
 })

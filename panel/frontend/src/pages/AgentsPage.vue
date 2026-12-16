@@ -1,5 +1,5 @@
 <template>
-  <div class="agents-page">
+  <div class="agents-page" :class="{ 'agents-page--bulk-active': bulkBarVisible }">
     <div class="agents-page__header">
       <div class="agents-page__header-left">
         <h1 class="agents-page__title">节点管理</h1>
@@ -29,6 +29,24 @@
           </svg>
           <span class="btn-text">查看文档</span>
         </a>
+        <button
+          v-if="canBulk"
+          type="button"
+          class="btn btn-secondary agents-page__bulk-toggle"
+          :class="{ 'is-active': bulkMode }"
+          :aria-pressed="bulkMode ? 'true' : 'false'"
+          title="批量操作"
+          data-testid="agents-bulk-toggle"
+          @click="toggleBulkMode"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
+            <line x1="13" y1="6.5" x2="21" y2="6.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <line x1="13" y1="17.5" x2="21" y2="17.5"/>
+          </svg>
+          <span class="btn-text">{{ bulkMode ? '退出批量' : '批量' }}</span>
+        </button>
         <button v-if="selectedAgentId" class="btn btn-secondary" :disabled="applying" @click="handleApply">
           <svg v-if="!applying" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
@@ -94,12 +112,27 @@
       tag="div"
       class="agent-grid"
     >
-      <AgentMonitorCard
+      <div
         v-for="agent in pagedAgents"
         :key="agent.id"
-        :agent="agent"
-        @details="agent => router.push(`/agents/${agent.id}`)"
-      />
+        class="agent-grid__item"
+        :class="{ 'agent-grid__item--selected': bulkMode && bulk.isSelected(String(agent.id)) }"
+      >
+        <label v-if="bulkMode" class="agent-grid__select" @click.stop>
+          <input
+            type="checkbox"
+            class="agent-grid__checkbox"
+            :aria-label="`选择节点 ${agent.name}`"
+            :checked="bulk.isSelected(String(agent.id))"
+            @change="onSelectAgent(agent)"
+          />
+          <span>选择</span>
+        </label>
+        <AgentMonitorCard
+          :agent="agent"
+          @details="agent => (bulkMode ? onSelectAgent(agent) : router.push(`/agents/${agent.id}`))"
+        />
+      </div>
     </transition-group>
 
     <!-- List View -->
@@ -107,6 +140,12 @@
       v-else-if="view === 'list' && filteredAgents.length"
       :agents="pagedAgents"
       :clickable="true"
+      :selectable="bulkMode"
+      :selected-keys="bulk.selectedIds.value"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      @select="onSelectAgent"
+      @select-all="bulk.toggleAll()"
       @click="agent => router.push(`/agents/${agent.id}`)"
       @rename="startEdit"
       @delete="startDelete"
@@ -117,6 +156,20 @@
       v-model:page="page"
       :page-size="AGENT_PAGE_SIZE"
       :total="filteredAgents.length"
+    />
+
+    <BulkActionBar
+      v-if="bulkBarVisible"
+      :count="bulk.selectedCount.value"
+      :busy="bulkBusy"
+      :progress="bulkProgress"
+      :show-select-all="true"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      :actions="bulkActions"
+      @action="onBulkAction"
+      @toggle-all="bulk.toggleAll()"
+      @cancel="exitBulkMode"
     />
 
     <EmptyState v-if="!agents.length && !isLoading && !isError" title="暂无节点" description="加入第一台 Agent 节点，开始管理流量规则。">
@@ -375,6 +428,17 @@
       @confirm="confirmDelete"
       @cancel="deletingAgent = null"
     />
+
+    <DeleteConfirmDialog
+      :show="bulkDeleteOpen"
+      title="批量删除节点"
+      :message="`确认删除已选的 ${bulk.selectedCount.value} 个节点？本地主控节点不会被删除，其余节点删除后将立即下线。`"
+      confirm-text="确认删除"
+      :loading="bulkBusy"
+      :error="bulkDeleteError"
+      @confirm="confirmBulkDelete"
+      @cancel="closeBulkDelete"
+    />
   </div>
 </template>
 
@@ -390,6 +454,7 @@ import AgentFilterBar from '../components/AgentFilterBar.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
 import ListPagination from '../components/common/ListPagination.vue'
+import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -400,7 +465,9 @@ import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
-import { fetchSystemInfo, applyConfig } from '../api'
+import { useBulkSelection } from '../composables/useBulkSelection'
+import { runBulk, summarizeBulk } from '../utils/runBulk.js'
+import { fetchSystemInfo, applyConfig, deleteAgent as apiDeleteAgent } from '../api'
 import { createPkiEnrollmentToken } from '../api/pki'
 import { useAgent } from '../context/AgentContext'
 import { messageStore } from '../stores/messages'
@@ -459,6 +526,123 @@ watch(() => Math.ceil(filteredAgents.value.length / AGENT_PAGE_SIZE), (totalPage
 
 function refreshAgents() {
   return refetch?.()
+}
+
+const bulkMode = ref(false)
+const bulkBusy = ref(false)
+const bulkProgress = ref(null)
+const bulkDeleteOpen = ref(false)
+const bulkDeleteError = ref('')
+const bulkActions = [
+  { id: 'apply', label: '推送配置', variant: 'secondary' },
+  { id: 'delete', label: '删除', variant: 'danger-soft' }
+]
+const pageAgentIds = computed(() => pagedAgents.value.map((agent) => String(agent.id)))
+const bulk = useBulkSelection(pageAgentIds)
+const canBulk = computed(() => filteredAgents.value.length > 0)
+const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
+
+function toggleBulkMode() {
+  if (bulkMode.value) exitBulkMode()
+  else bulkMode.value = true
+}
+
+function exitBulkMode() {
+  if (bulkBusy.value) return
+  bulkMode.value = false
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+  bulk.clear()
+}
+
+function onSelectAgent(agent) {
+  if (!bulkMode.value || !agent?.id) return
+  bulk.toggle(String(agent.id))
+}
+
+watch([searchQuery, statusFilter, modeFilter, tagFilter, sortField, sortOrder, view, page], () => {
+  bulk.clear()
+  bulkDeleteError.value = ''
+})
+
+watch(pageAgentIds, (ids) => {
+  if (bulkBusy.value || !bulk.hasSelection.value) return
+  const visible = new Set(ids)
+  const kept = bulk.selectedList.value.filter((id) => visible.has(id))
+  if (kept.length !== bulk.selectedCount.value) bulk.setSelection(kept)
+})
+
+watch(canBulk, (available) => {
+  if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
+})
+
+function selectedAgentsList() {
+  const byId = new Map(pagedAgents.value.map((agent) => [String(agent.id), agent]))
+  return bulk.selectedList.value.map((id) => byId.get(id)).filter(Boolean)
+}
+
+async function executeBulk(items, task) {
+  const byId = new Map(items.map((agent) => [String(agent.id), agent]))
+  bulkBusy.value = true
+  bulkProgress.value = { done: 0, total: byId.size }
+  try {
+    return await runBulk([...byId.keys()], (id) => task(byId.get(id)), {
+      onProgress: (progress) => { bulkProgress.value = progress },
+      onSettled: () => {
+        refreshAgents()
+      }
+    })
+  } finally {
+    bulkBusy.value = false
+    bulkProgress.value = null
+  }
+}
+
+function onBulkAction(actionId) {
+  if (actionId === 'apply') runBulkApply()
+  else if (actionId === 'delete') openBulkDelete()
+}
+
+async function runBulkApply() {
+  const targets = selectedAgentsList()
+  if (!targets.length || bulkBusy.value) return
+  const result = await executeBulk(targets, (agent) => applyConfig(agent.id))
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '推送配置')
+  if (result.failed.length) messageStore.error(summary, '批量推送配置未全部成功')
+  else messageStore.success(summary)
+}
+
+function openBulkDelete() {
+  if (!bulk.selectedCount.value) return
+  bulkDeleteError.value = ''
+  bulkDeleteOpen.value = true
+}
+
+function closeBulkDelete() {
+  if (bulkBusy.value) return
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+}
+
+async function confirmBulkDelete() {
+  const targets = selectedAgentsList()
+  if (!targets.length || bulkBusy.value) return
+  bulkDeleteError.value = ''
+  const result = await executeBulk(targets, (agent) => {
+    if (agent.is_local) {
+      throw new Error('本地主控节点不能删除')
+    }
+    return apiDeleteAgent(agent.id)
+  })
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '删除')
+  if (result.failed.length) {
+    bulkDeleteError.value = summary
+    return
+  }
+  bulkDeleteOpen.value = false
+  messageStore.success(summary)
 }
 
 const subtitleText = computed(() => {
@@ -1427,6 +1611,41 @@ function confirmDelete() {
     gap: 0.75rem;
   }
 }
+.agents-page--bulk-active {
+  padding-bottom: 4.5rem;
+}
+
+.agent-grid__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.agent-grid__item--selected {
+  outline: 2px solid var(--color-primary);
+  border-radius: var(--radius-xl);
+}
+
+.agent-grid__select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.15rem 0.25rem;
+}
+
+.agent-grid__checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
 /* Wide-screen (2K/4K) width steps */
 @media (min-width: 1920px) {
   .agents-page { max-width: 1600px; }

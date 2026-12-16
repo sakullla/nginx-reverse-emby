@@ -261,6 +261,12 @@ type Dependencies struct {
 	SecretVault                  *secrets.Vault
 	MonitorStreamRefreshInterval time.Duration
 	MonitorStreamMaxAge          time.Duration
+	SetupCode                    string
+	SetupLogger                  *log.Logger
+	SetupNow                     func() time.Time
+	SetupMaxAttempts             int
+	SetupAttemptWindow           time.Duration
+	SetupOnComplete              func(context.Context, config.Config) (http.Handler, error)
 	cleanup                      func() error
 }
 
@@ -436,6 +442,9 @@ func (a agentRuleServiceAdapter) Delete(context.Context, string, int) (service.H
 }
 
 func NewRouter(deps Dependencies) (http.Handler, error) {
+	if deps.Config.SetupMode {
+		return newSetupModeHandler(deps)
+	}
 	resolved, err := deps.withDefaults()
 	if err != nil {
 		return nil, err
@@ -450,9 +459,12 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/healthz", http.HandlerFunc(resolved.handleHealth))
 	agentControl := resolved.registerAgentControlRoutes(mux)
 	for _, prefix := range []string{"/panel-api", "/api"} {
 		mux.Handle(prefix+"/health", http.HandlerFunc(resolved.handleHealth))
+		mux.Handle(prefix+"/setup/status", http.HandlerFunc(handleSetupCompletedStatus))
+		mux.Handle(prefix+"/setup/complete", http.HandlerFunc(handleSetupAlreadyCompleted))
 		mux.Handle(prefix+"/auth/login", http.HandlerFunc(resolved.handleLogin))
 		mux.Handle(prefix+"/auth/verify", http.HandlerFunc(resolved.handleVerify))
 		mux.Handle(prefix+"/auth/me", resolved.requirePanelToken(http.HandlerFunc(resolved.handleMe)))
@@ -721,7 +733,7 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		d.AuditStore = store
 	}
 	if d.SecretVault == nil && store.SecurityStoreAvailable() {
-		if keyring, keyErr := secrets.KeyringFromEnvironment(); keyErr == nil {
+		if keyring, keyErr := secrets.KeyringFromConfig(d.Config.VaultMasterKey, d.Config.PanelToken); keyErr == nil {
 			vault, vaultErr := secrets.NewVault(store, keyring)
 			if vaultErr != nil {
 				return Dependencies{}, fmt.Errorf("initialize secret vault: %w", vaultErr)

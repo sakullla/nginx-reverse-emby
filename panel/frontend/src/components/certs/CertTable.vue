@@ -1,8 +1,20 @@
 <template>
   <div class="rule-table">
-    <table class="rules-table">
+    <table class="rules-table" :class="{ 'rules-table--selectable': selectable }">
       <thead>
         <tr>
+          <th v-if="selectable" class="rules-table__col-select">
+            <input
+              type="checkbox"
+              class="rules-table__checkbox"
+              aria-label="全选本页"
+              :checked="allSelected"
+              :indeterminate.prop="indeterminate"
+              :disabled="!certificates.length"
+              data-testid="cert-table-select-all"
+              @change="$emit('select-all')"
+            />
+          </th>
           <th class="rules-table__col-status">状态</th>
           <th>域名</th>
           <th>用途</th>
@@ -17,10 +29,23 @@
       <tbody>
         <tr
           v-for="cert in certificates"
-          :key="cert.id"
+          :key="itemKey(cert)"
           class="rules-table__row"
-          :class="{ 'rules-table__row--disabled': !cert.enabled }"
+          :class="{
+            'rules-table__row--disabled': !cert.enabled,
+            'rules-table__row--selected': selectable && isSelected(cert)
+          }"
+          @click="onRowClick(cert)"
         >
+          <td v-if="selectable" class="rules-table__cell-select" @click.stop>
+            <input
+              type="checkbox"
+              class="rules-table__checkbox"
+              :aria-label="`选择证书 #${cert.id}`"
+              :checked="isSelected(cert)"
+              @change="$emit('select', cert)"
+            />
+          </td>
           <td>
             <div class="rules-table__status-cell">
               <BaseBadge :tone="certStatusBadge(cert).tone" dot>
@@ -63,15 +88,15 @@
               <span v-if="!(cert.tags || []).length" class="rules-table__empty-cell">—</span>
             </div>
           </td>
-          <td>
+          <td @click.stop>
             <div class="rules-table__actions">
-              <button type="button" class="btn-icon" title="编辑" @click="$emit('edit', cert)">
+              <button type="button" class="btn-icon" title="编辑" :disabled="selectable" @click="$emit('edit', cert)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
               </button>
-              <button type="button" class="btn-icon btn-icon--danger" title="删除" @click="$emit('delete', cert)">
+              <button type="button" class="btn-icon btn-icon--danger" title="删除" :disabled="selectable" @click="$emit('delete', cert)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"/>
                   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -81,7 +106,7 @@
           </td>
         </tr>
         <tr v-if="!certificates.length" class="empty-state-row">
-          <td :colspan="showAgentColumn ? 9 : 8" class="empty-state">暂无数据</td>
+          <td :colspan="emptyColspan" class="empty-state">暂无数据</td>
         </tr>
       </tbody>
     </table>
@@ -108,11 +133,33 @@ const CERT_STATUS = {
 const props = defineProps({
   certificates: { type: Array, default: () => [] },
   agent: { type: Object, default: null },
+  selectable: { type: Boolean, default: false },
+  selectedKeys: { type: [Object, Array], default: () => new Set() },
+  allSelected: { type: Boolean, default: false },
+  indeterminate: { type: Boolean, default: false },
 })
-defineEmits(['edit', 'delete'])
+const emit = defineEmits(['edit', 'delete', 'select', 'select-all'])
 
 // Page-selected agent means every row would repeat the same node badge.
 const showAgentColumn = computed(() => !props.agent)
+const emptyColspan = computed(() => (showAgentColumn.value ? 9 : 8) + (props.selectable ? 1 : 0))
+
+function itemKey(cert) {
+  return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
+}
+
+function isSelected(cert) {
+  const key = itemKey(cert)
+  if (props.selectedKeys instanceof Set) return props.selectedKeys.has(key)
+  if (Array.isArray(props.selectedKeys)) return props.selectedKeys.includes(key)
+  return false
+}
+
+function onRowClick(cert) {
+  if (props.selectable) {
+    emit('select', cert)
+  }
+}
 
 function certStatusBadge(cert) {
   if (!cert.enabled) return { label: '已禁用', tone: 'neutral' }
@@ -174,8 +221,20 @@ function nextRetryLabel(cert) {
   white-space: nowrap;
 }
 
+.rules-table__col-select { width: 2.5rem; }
 .rules-table__col-status { width: 7.5rem; }
 .rules-table__col-actions { width: 5.25rem; }
+
+.rules-table__checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.rules-table__row--selected {
+  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+}
 
 .rules-table__row {
   border-bottom: 1px solid var(--color-border-subtle);

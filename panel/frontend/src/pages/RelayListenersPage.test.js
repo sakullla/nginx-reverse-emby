@@ -11,6 +11,8 @@ let routerReplace
 let selectedAgentId
 let agentsData
 let listenersPageData
+let apiUpdateRelayListener
+let apiDeleteRelayListener
 let listState
 const mountedWrappers = []
 const queryClients = []
@@ -56,7 +58,9 @@ vi.mock('../api', () => ({
   fetchRelayListeners: vi.fn().mockResolvedValue([]),
   fetchAllAgentsRelayListeners: vi.fn().mockResolvedValue([]),
   fetchCertificates: vi.fn().mockResolvedValue([]),
-  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([])
+  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([]),
+  updateRelayListener: (...args) => apiUpdateRelayListener(...args),
+  deleteRelayListener: (...args) => apiDeleteRelayListener(...args)
 }))
 
 vi.mock('../stores/messages', () => ({
@@ -96,15 +100,25 @@ function mountPage() {
         CreateAgentPicker: true,
         BaseModal: true,
         RelayListenerForm: true,
-        DeleteConfirmDialog: true,
+        DeleteConfirmDialog: {
+          name: 'DeleteConfirmDialog',
+          props: ['show', 'title', 'message', 'name', 'confirmText', 'loading', 'error'],
+          emits: ['confirm', 'cancel'],
+          template: `<div v-if="show" class="delete-stub">
+            <span class="delete-stub__error">{{ error }}</span>
+            <button class="delete-stub__confirm" @click="$emit('confirm')">confirm</button>
+          </div>`
+        },
         RelayCard: {
           name: 'RelayCard',
-          props: ['listener', 'agent', 'traffic', 'agentNodeTotal'],
-          template: '<div class="relay-card-stub">{{ listener.name }}</div>'
+          props: ['listener', 'agent', 'traffic', 'agentNodeTotal', 'selectable', 'selected'],
+          emits: ['select'],
+          template: '<div class="relay-card-stub" @click="selectable && $emit(\'select\', listener)">{{ listener.name }}</div>'
         },
         RelayTable: {
           name: 'RelayTable',
-          props: ['listeners', 'agent'],
+          props: ['listeners', 'agent', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
+          emits: ['select', 'select-all'],
           template: '<div class="relay-table-stub" />'
         }
       }
@@ -359,5 +373,75 @@ describe('RelayListenersPage single root and dirty guard', () => {
     document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
     await flushPromises()
     expect(document.body.querySelector('.relay-form-stub')).toBeNull()
+  })
+})
+
+describe('RelayListenersPage bulk actions', () => {
+  beforeEach(() => {
+    apiUpdateRelayListener = vi.fn().mockResolvedValue({ ok: true })
+    apiDeleteRelayListener = vi.fn().mockResolvedValue({ ok: true })
+    selectedAgentId = 'edge-1'
+    route.query = { agentId: 'edge-1' }
+    agentsData = [{ id: 'edge-1', name: 'Edge 1' }]
+    listenersPageData = {
+      items: [
+        { id: 11, agent_id: 'edge-1', name: 'Relay A', enabled: true, listen_port: 8443 },
+        { id: 12, agent_id: 'edge-1', name: 'Relay B', enabled: false, listen_port: 9443 }
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20
+    }
+  })
+
+  it('supports bulk disable and reports partial failure while keeping failed listeners selected', async () => {
+    apiUpdateRelayListener
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new Error('端口冲突'))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="relay-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 2 项')
+
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await flushPromises()
+
+    expect(apiUpdateRelayListener).toHaveBeenCalledTimes(2)
+    expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 11, { enabled: false })
+    expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 12, { enabled: false })
+    expect(messageStore.error).toHaveBeenCalledWith(
+      expect.stringContaining('已禁用 1 项，失败 1 项：端口冲突'),
+      '批量禁用未全部成功'
+    )
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+  })
+
+  it('supports bulk enable and bulk delete with confirmation and partial failure', async () => {
+    apiDeleteRelayListener
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new Error('监听器已被引用'))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="relay-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    await wrapper.get('[data-bulk-action="enable"]').trigger('click')
+    await flushPromises()
+    expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 11, { enabled: true })
+    expect(apiUpdateRelayListener).toHaveBeenCalledWith('edge-1', 12, { enabled: true })
+    expect(messageStore.success).toHaveBeenCalledWith('已启用 2 项')
+
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+
+    expect(apiDeleteRelayListener).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：监听器已被引用')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
   })
 })

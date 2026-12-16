@@ -59,6 +59,14 @@ api.interceptors.request.use((config) => {
   return config
 })
 
+const setupRequiredListeners = new Set()
+
+export function onSetupRequired(listener) {
+  if (typeof listener !== 'function') return () => {}
+  setupRequiredListeners.add(listener)
+  return () => setupRequiredListeners.delete(listener)
+}
+
 api.interceptors.response.use(
   (response) => {
     if (credentialIdentityChanged(response.config)) {
@@ -81,6 +89,15 @@ api.interceptors.response.use(
     err.status = status
     err.code = error.response?.data?.code
     err.context = error.response?.data?.permission_context || error.response?.data?.quota_context
+    if (status === 503 && err.code === 'setup_required' && !error.config?.skipSetupRedirect) {
+      for (const listener of setupRequiredListeners) {
+        try {
+          listener(err)
+        } catch {
+          // Ignore listener errors so the original API rejection is preserved.
+        }
+      }
+    }
     return Promise.reject(err)
   }
 )

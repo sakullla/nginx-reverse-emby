@@ -168,7 +168,16 @@ func (v *Vault) revokePluginCapabilityTarget(target pluginsdk.HostTarget) {
 // it is absent, the panel token is deterministically converted to a 32-byte
 // key so existing single-token deployments do not need a separate migration.
 func KeyringFromEnvironment() (Keyring, error) {
+	return KeyringFromConfig("", "")
+}
+
+// KeyringFromConfig resolves the vault keyring from environment variables first,
+// falling back to persisted bootstrap configuration (vaultMasterKey or panelToken).
+func KeyringFromConfig(vaultMasterKey, fallbackPanelToken string) (Keyring, error) {
 	encoded := strings.TrimSpace(os.Getenv("PANEL_VAULT_MASTER_KEY"))
+	if encoded == "" {
+		encoded = strings.TrimSpace(vaultMasterKey)
+	}
 	var key []byte
 	if encoded != "" {
 		decoded, err := decodeKey(encoded)
@@ -180,6 +189,9 @@ func KeyringFromEnvironment() (Keyring, error) {
 		panelToken := strings.TrimSpace(os.Getenv("API_TOKEN"))
 		if panelToken == "" {
 			panelToken = strings.TrimSpace(os.Getenv("NRE_PANEL_TOKEN"))
+		}
+		if panelToken == "" {
+			panelToken = strings.TrimSpace(fallbackPanelToken)
 		}
 		if panelToken == "" {
 			return Keyring{}, ErrKeyNotConfigured
@@ -218,6 +230,16 @@ func KeyringFromEnvironment() (Keyring, error) {
 		keys[previousKeyID] = previousKey
 	}
 	return Keyring{CurrentKeyID: keyID, Keys: keys}, nil
+}
+
+// GenerateMasterKey creates a cryptographically random 32-byte key encoded in
+// RawStdEncoding base64 suitable for bootstrap.json or PANEL_VAULT_MASTER_KEY.
+func GenerateMasterKey() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate vault master key: %w", err)
+	}
+	return base64.RawStdEncoding.EncodeToString(raw), nil
 }
 
 func derivePanelTokenKey(token string) []byte {

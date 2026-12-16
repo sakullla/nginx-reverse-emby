@@ -6,6 +6,8 @@ import { DOC_LINKS } from '../constants/docLinks'
 
 const createPkiEnrollmentToken = vi.fn()
 const updateAgentMutateAsync = vi.fn()
+const apiApplyConfig = vi.fn()
+const apiDeleteAgent = vi.fn()
 let agentsData
 let agentsError
 let monitorData
@@ -45,7 +47,8 @@ vi.mock('../hooks/useAgentFilters', async (importOriginal) => {
 
 vi.mock('../api', () => ({
   fetchSystemInfo: vi.fn().mockResolvedValue({ master_register_token: 'fixed-token' }),
-  applyConfig: vi.fn()
+  applyConfig: (...args) => apiApplyConfig(...args),
+  deleteAgent: (...args) => apiDeleteAgent(...args)
 }))
 
 vi.mock('../api/pki', () => ({
@@ -614,5 +617,94 @@ describe('AgentsPage edit modal validation and dirty guard', () => {
     editModal.vm.$emit('update:modelValue', false)
     await nextTick()
     expect(wrapper.find('[data-testid="agents-edit-modal-body"]').exists()).toBe(false)
+  })
+})
+
+describe('AgentsPage bulk actions', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    routeQuery = { view: 'list' }
+    refetchAgents.mockClear()
+    apiApplyConfig.mockReset().mockResolvedValue({ ok: true })
+    apiDeleteAgent.mockReset().mockResolvedValue({ ok: true })
+    agentsError = ref(false)
+    monitorData = ref([])
+    monitorActive = ref(false)
+    agentsData = ref([
+      {
+        id: 'local',
+        name: 'Local Master',
+        is_local: true,
+        status: 'online',
+        mode: 'master',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-1',
+        name: 'Edge 1',
+        is_local: false,
+        status: 'online',
+        mode: 'agent',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-2',
+        name: 'Edge 2',
+        is_local: false,
+        status: 'offline',
+        mode: 'agent',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+  })
+
+  it('supports bulk config push and bulk delete with local-node guard and partial failure summary', async () => {
+    apiApplyConfig
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce(new Error('节点离线'))
+    apiDeleteAgent.mockResolvedValue({ ok: true })
+
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          BaseModal: BaseModalStub,
+          ConfirmDialog: true,
+          DeleteConfirmDialog: {
+            name: 'DeleteConfirmDialog',
+            props: ['show', 'title', 'message', 'name', 'confirmText', 'loading', 'error'],
+            emits: ['confirm', 'cancel'],
+            template: `<div v-if="show" class="delete-stub">
+              <span class="delete-stub__error">{{ error }}</span>
+              <button class="delete-stub__confirm" @click="$emit('confirm')">confirm</button>
+            </div>`
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="agents-bulk-toggle"]').trigger('click')
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 3 项')
+
+    // Bulk apply: 2 succeed, 1 fails
+    await wrapper.get('[data-bulk-action="apply"]').trigger('click')
+    await flushPromises()
+    expect(apiApplyConfig).toHaveBeenCalledTimes(3)
+    expect(refetchAgents).toHaveBeenCalled()
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+
+    // Select all again and run bulk delete: local node is guarded and reported as failure
+    await wrapper.get('[data-bulk-action="select-all"]').trigger('click')
+    await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+
+    expect(apiDeleteAgent).toHaveBeenCalledTimes(2)
+    expect(apiDeleteAgent).not.toHaveBeenCalledWith('local')
+    expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 2 项，失败 1 项：本地主控节点不能删除')
+    expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
   })
 })

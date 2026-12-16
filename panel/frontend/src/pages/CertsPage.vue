@@ -1,5 +1,5 @@
 <template>
-  <div class='certs-page'>
+  <div class='certs-page' :class="{ 'certs-page--bulk-active': bulkBarVisible }">
     <CertificateCenterChrome
       domain="public"
       title="公网证书"
@@ -19,6 +19,24 @@
           </svg>
           <span class='btn-text'>查看文档</span>
         </a>
+        <button
+          v-if='canBulk'
+          type='button'
+          class='btn btn-secondary certs-page__bulk-toggle'
+          :class="{ 'is-active': bulkMode }"
+          :aria-pressed="bulkMode ? 'true' : 'false'"
+          title='批量操作'
+          data-testid='certs-bulk-toggle'
+          @click='toggleBulkMode'
+        >
+          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
+            <rect x='3' y='3' width='7' height='7' rx='1.5'/><path d='m5 6.5 1.2 1.2L8.5 5'/>
+            <line x1='13' y1='6.5' x2='21' y2='6.5'/>
+            <rect x='3' y='14' width='7' height='7' rx='1.5'/>
+            <line x1='13' y1='17.5' x2='21' y2='17.5'/>
+          </svg>
+          <span class='btn-text'>{{ bulkMode ? '退出批量' : '批量' }}</span>
+        </button>
         <button v-if='canCreate' class='btn btn-primary' title='新建证书' aria-label='新建证书' @click="startCreate">
           <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' aria-hidden='true'>
             <line x1='12' y1='5' x2='12' y2='19' />
@@ -109,9 +127,12 @@
     <div v-show='hasAgentFilter && filteredCerts.length && view === "card"' class='cert-grid'>
       <CertCard
         v-for='cert in filteredCerts'
-        :key='`${cert.agent_id || ""}:${cert.id}`'
+        :key='certKey(cert)'
         :cert='cert'
         :agent='selectedAgent'
+        :selectable='bulkMode'
+        :selected='bulk.isSelected(certKey(cert))'
+        @select='onSelectCert'
         @edit='startEdit'
         @delete='startDelete'
         @issue='issueCert'
@@ -122,6 +143,12 @@
       v-show='hasAgentFilter && filteredCerts.length && view === "list"'
       :certificates='filteredCerts'
       :agent='selectedAgent'
+      :selectable='bulkMode'
+      :selected-keys='bulk.selectedIds.value'
+      :all-selected='bulk.isAllSelected.value'
+      :indeterminate='bulk.isIndeterminate.value'
+      @select='onSelectCert'
+      @select-all='bulk.toggleAll()'
       @edit='startEdit'
       @delete='startDelete'
     />
@@ -132,6 +159,20 @@
       :page-size="pageSize"
       :total="listTotal"
       @update:page="page = $event"
+    />
+
+    <BulkActionBar
+      v-if="bulkBarVisible"
+      :count="bulk.selectedCount.value"
+      :busy="bulkBusy"
+      :progress="bulkProgress"
+      :show-select-all="true"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      :actions="bulkActions"
+      @action="onBulkAction"
+      @toggle-all="bulk.toggleAll()"
+      @cancel="exitBulkMode"
     />
 
     <BaseModal
@@ -176,6 +217,17 @@
       @cancel='deletingCert = null'
     />
 
+    <DeleteConfirmDialog
+      :show='bulkDeleteOpen'
+      title='批量删除证书'
+      :message='`确认删除已选的 ${bulk.selectedCount.value} 个证书？删除后相关配置将无法恢复。`'
+      confirm-text='确认删除'
+      :loading='bulkBusy'
+      :error='bulkDeleteError'
+      @confirm='confirmBulkDelete'
+      @cancel='closeBulkDelete'
+    />
+
     <IdCandidateModal
       v-model:visible="candidateModalVisible"
       :id="candidateModalId"
@@ -195,16 +247,20 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useAgents } from '../hooks/useAgents'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
+import { invalidateResourceList } from '../hooks/useResourceListQuery'
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
+import BulkActionBar from '../components/common/BulkActionBar.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useBulkSelection } from '../composables/useBulkSelection'
+import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { certExpiryInfo } from '../utils/certExpiry.js'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import CertCard from '../components/certs/CertCard.vue'
@@ -224,7 +280,12 @@ import { resolveCreateAgentId, resolveMutationAgentId, resolveCopyTargetAgentId 
 import {
   isSystemRelayCA
 } from '../utils/certificateTemplates'
-import { fetchCertificates, fetchAllAgentsCertificates } from '../api'
+import {
+  fetchCertificates,
+  fetchAllAgentsCertificates,
+  deleteCertificate as apiDeleteCertificate,
+  issueCertificate as apiIssueCertificate
+} from '../api'
 import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAgentIdSearch } from '../hooks/useIdSearch'
 import IdCandidateModal from '../components/IdCandidateModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
@@ -694,6 +755,135 @@ async function confirmDelete() {
   }
 }
 
+const queryClient = useQueryClient()
+const bulkMode = ref(false)
+const bulkBusy = ref(false)
+const bulkProgress = ref(null)
+const bulkDeleteOpen = ref(false)
+const bulkDeleteError = ref('')
+const bulkActions = [
+  { id: 'issue', label: '签发 / 续期', variant: 'secondary' },
+  { id: 'delete', label: '删除', variant: 'danger-soft' }
+]
+
+function certKey(cert) {
+  return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
+}
+
+const pageCertKeys = computed(() => filteredCerts.value.map(certKey))
+const bulk = useBulkSelection(pageCertKeys)
+const canBulk = computed(() => hasAgentFilter.value && filteredCerts.value.length > 0)
+const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
+
+function toggleBulkMode() {
+  if (bulkMode.value) exitBulkMode()
+  else bulkMode.value = true
+}
+
+function exitBulkMode() {
+  if (bulkBusy.value) return
+  bulkMode.value = false
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+  bulk.clear()
+}
+
+function onSelectCert(cert) {
+  if (!bulkMode.value) return
+  bulk.toggle(certKey(cert))
+}
+
+watch([agentFilter, searchQuery, enabledStatusValue, certStatusValue, tagsValue, referencedValue, expiringValue, page], () => {
+  bulk.clear()
+  bulkDeleteError.value = ''
+})
+
+watch(pageCertKeys, (keys) => {
+  if (bulkBusy.value || !bulk.hasSelection.value) return
+  const visible = new Set(keys)
+  const kept = bulk.selectedList.value.filter((key) => visible.has(key))
+  if (kept.length !== bulk.selectedCount.value) bulk.setSelection(kept)
+})
+
+watch(canBulk, (available) => {
+  if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
+})
+
+function selectedCerts() {
+  const byKey = new Map(filteredCerts.value.map((cert) => [certKey(cert), cert]))
+  return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
+}
+
+function bulkTarget(cert) {
+  const resolved = resolveMutationAgentId(cert, agentFilter.value, { fallbackAgentId: agentId.value })
+  if (!resolved.agentId) throw new Error(resolved.error || '缺少节点归属')
+  return resolved.agentId
+}
+
+async function executeBulk(certs, task) {
+  const byKey = new Map(certs.map((cert) => [certKey(cert), cert]))
+  bulkBusy.value = true
+  bulkProgress.value = { done: 0, total: byKey.size }
+  try {
+    return await runBulk([...byKey.keys()], (key) => task(byKey.get(key)), {
+      onProgress: (progress) => { bulkProgress.value = progress },
+      onSettled: () => {
+        invalidateResourceList(queryClient, 'certificates')
+      }
+    })
+  } finally {
+    bulkBusy.value = false
+    bulkProgress.value = null
+  }
+}
+
+function onBulkAction(actionId) {
+  if (actionId === 'issue') runBulkIssue()
+  else if (actionId === 'delete') openBulkDelete()
+}
+
+async function runBulkIssue() {
+  const targets = selectedCerts()
+  if (!targets.length || bulkBusy.value) return
+  const result = await executeBulk(targets, (cert) => apiIssueCertificate(bulkTarget(cert), cert.id))
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '提交签发')
+  if (result.failed.length) messageStore.error(summary, '批量签发/续期未全部成功')
+  else messageStore.success(summary)
+}
+
+function openBulkDelete() {
+  if (!bulk.selectedCount.value) return
+  bulkDeleteError.value = ''
+  bulkDeleteOpen.value = true
+}
+
+function closeBulkDelete() {
+  if (bulkBusy.value) return
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+}
+
+async function confirmBulkDelete() {
+  const targets = selectedCerts()
+  if (!targets.length || bulkBusy.value) return
+  bulkDeleteError.value = ''
+  const result = await executeBulk(targets, (cert) => {
+    if (isSystemRelayCA(cert)) {
+      throw new Error('系统 Relay CA 证书由面板自动管理，不能手动删除')
+    }
+    return apiDeleteCertificate(bulkTarget(cert), cert.id)
+  })
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '删除')
+  if (result.failed.length) {
+    bulkDeleteError.value = summary
+    return
+  }
+  bulkDeleteOpen.value = false
+  messageStore.success(summary)
+}
+
 </script>
 
 <style scoped>
@@ -701,6 +891,10 @@ async function confirmDelete() {
   max-width: none;
   margin: 0 auto;
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
+}
+
+.certs-page--bulk-active {
+  padding-bottom: 4.5rem;
 }
 
 .cert-grid {

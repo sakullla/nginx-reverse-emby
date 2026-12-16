@@ -1,5 +1,5 @@
 <template>
-  <div class="services-page">
+  <div class="services-page" :class="{ 'services-page--bulk-active': bulkBarVisible }">
     <header class="page-header">
       <div class="page-header__left">
         <h1 class="page-title">服务</h1>
@@ -36,6 +36,24 @@
             <polyline points="21 3 21 9 15 9" />
           </svg>
           <span>{{ retryingLoad ? '刷新中...' : '刷新' }}</span>
+        </button>
+        <button
+          v-if="canBulk"
+          type="button"
+          class="btn btn-secondary services-page__bulk-toggle"
+          :class="{ 'is-active': bulkMode }"
+          :aria-pressed="bulkMode ? 'true' : 'false'"
+          title="批量操作"
+          data-testid="services-bulk-toggle"
+          @click="toggleBulkMode"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
+            <line x1="13" y1="6.5" x2="21" y2="6.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <line x1="13" y1="17.5" x2="21" y2="17.5"/>
+          </svg>
+          <span>{{ bulkMode ? '退出批量' : '批量' }}</span>
         </button>
         <button
           type="button"
@@ -208,12 +226,29 @@
           :service="service"
           :entry-agent-label="agentLabel(service.entry_agent_id)"
           :service-agent-label="agentLabel(service.service_agent_id)"
+          :selectable="bulkMode"
+          :selected="bulk.isSelected(service.id)"
+          @select="onSelectService"
           @copy="copyEntry"
           @detail="openDetail"
           @edit="startEdit"
           @delete="startDelete"
         />
       </div>
+
+      <BulkActionBar
+        v-if="bulkBarVisible"
+        :count="bulk.selectedCount.value"
+        :busy="bulkBusy"
+        :progress="bulkProgress"
+        :show-select-all="true"
+        :all-selected="bulk.isAllSelected.value"
+        :indeterminate="bulk.isIndeterminate.value"
+        :actions="bulkActions"
+        @action="onBulkAction"
+        @toggle-all="bulk.toggleAll()"
+        @cancel="exitBulkMode"
+      />
     </template>
 
     <ServiceFormModal
@@ -234,6 +269,17 @@
       :error="deleting ? actionError : ''"
       @cancel="closeDeleteModal"
       @confirm="confirmDelete"
+    />
+
+    <DeleteConfirmDialog
+      :show="bulkDeleteOpen"
+      title="批量删除服务"
+      :message="`确认删除已选的 ${bulk.selectedCount.value} 个服务？删除后相关规则与接入配置将被清理。`"
+      confirm-text="确认删除"
+      :loading="bulkBusy"
+      :error="bulkDeleteError"
+      @confirm="confirmBulkDelete"
+      @cancel="closeBulkDelete"
     />
   </div>
 </template>
@@ -260,9 +306,13 @@ import ServiceFormModal from '../components/services/ServiceFormModal.vue'
 import ServiceDeleteModal from '../components/services/ServiceDeleteModal.vue'
 import ServiceDetailPanel from '../components/services/ServiceDetailPanel.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
+import BulkActionBar from '../components/common/BulkActionBar.vue'
+import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
+import { useBulkSelection } from '../composables/useBulkSelection'
+import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import { copyText } from '../utils/clipboard.js'
 import { messageStore } from '../stores/messages.js'
 import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
@@ -654,11 +704,142 @@ async function abandonSelected() {
   const saved = await runMutation(() => abandonAccessService(selected.value.id, key))
   if (saved) dropKey(operation)
 }
+
+const bulkMode = ref(false)
+const bulkBusy = ref(false)
+const bulkProgress = ref(null)
+const bulkDeleteOpen = ref(false)
+const bulkDeleteError = ref('')
+const bulkActions = [
+  { id: 'retry', label: '重试', variant: 'secondary' },
+  { id: 'delete', label: '删除', variant: 'danger-soft' }
+]
+const visibleServiceIds = computed(() => filteredServices.value.map((item) => item.id))
+const bulk = useBulkSelection(visibleServiceIds)
+const canBulk = computed(() => !selectedId.value && filteredServices.value.length > 0)
+const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
+
+function toggleBulkMode() {
+  if (bulkMode.value) exitBulkMode()
+  else bulkMode.value = true
+}
+
+function exitBulkMode() {
+  if (bulkBusy.value) return
+  bulkMode.value = false
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+  bulk.clear()
+}
+
+function onSelectService(service) {
+  if (!bulkMode.value || !service?.id) return
+  bulk.toggle(service.id)
+}
+
+watch([agentFilter, searchQuery, statusFilter, selectedId], () => {
+  bulk.clear()
+  bulkDeleteError.value = ''
+})
+
+watch(visibleServiceIds, (ids) => {
+  if (bulkBusy.value || !bulk.hasSelection.value) return
+  const visible = new Set(ids)
+  const kept = bulk.selectedList.value.filter((id) => visible.has(id))
+  if (kept.length !== bulk.selectedCount.value) bulk.setSelection(kept)
+})
+
+watch(canBulk, (available) => {
+  if (!available && bulkMode.value && !bulkBusy.value) exitBulkMode()
+})
+
+function selectedServicesList() {
+  const byId = new Map(filteredServices.value.map((item) => [item.id, item]))
+  return bulk.selectedList.value.map((id) => byId.get(id)).filter(Boolean)
+}
+
+async function executeBulk(items, task) {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  bulkBusy.value = true
+  bulkProgress.value = { done: 0, total: byId.size }
+  try {
+    return await runBulk([...byId.keys()], (id) => task(byId.get(id)), {
+      onProgress: (progress) => { bulkProgress.value = progress },
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: ['access-services'] })
+      }
+    })
+  } finally {
+    bulkBusy.value = false
+    bulkProgress.value = null
+  }
+}
+
+function onBulkAction(actionId) {
+  if (actionId === 'retry') runBulkRetry()
+  else if (actionId === 'delete') openBulkDelete()
+}
+
+async function runBulkRetry() {
+  const targets = selectedServicesList()
+  if (!targets.length || bulkBusy.value) return
+  const result = await executeBulk(targets, async (service) => {
+    const operation = `bulk-retry:${service.id}`
+    const key = keyFor(operation, {})
+    const saved = await retryAccessService(service.id, key)
+    dropKey(operation)
+    if (saved?.id) rememberService(saved)
+    return saved
+  })
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '重试')
+  if (result.failed.length) messageStore.error(summary, '批量重试未全部成功')
+  else messageStore.success(summary)
+}
+
+function openBulkDelete() {
+  if (!bulk.selectedCount.value) return
+  bulkDeleteError.value = ''
+  bulkDeleteOpen.value = true
+}
+
+function closeBulkDelete() {
+  if (bulkBusy.value) return
+  bulkDeleteOpen.value = false
+  bulkDeleteError.value = ''
+}
+
+async function confirmBulkDelete() {
+  const targets = selectedServicesList()
+  if (!targets.length || bulkBusy.value) return
+  bulkDeleteError.value = ''
+  const result = await executeBulk(targets, async (service) => {
+    const operation = `bulk-delete:${service.id}`
+    const key = keyFor(operation, {})
+    const saved = await deleteAccessService(service.id, key)
+    dropKey(operation)
+    if (saved?.id) rememberService(saved)
+    else forgetService(service.id)
+    return saved
+  })
+  bulk.setSelection(result.failed)
+  const summary = summarizeBulk(result, '删除')
+  if (result.failed.length) {
+    bulkDeleteError.value = summary
+    return
+  }
+  bulkDeleteOpen.value = false
+  messageStore.success(summary)
+}
 </script>
 
 <style scoped>
 .services-page {
   min-width: 0;
+}
+
+.services-page--bulk-active {
+  padding-bottom: 4.5rem;
 }
 
 .services-page__spin {
