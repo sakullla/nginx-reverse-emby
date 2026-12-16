@@ -20,14 +20,14 @@
 
 全局默认值：
 
-```env
+```ini
 NRE_REVISION_APPLY_TIMEOUT=1m
 NRE_REVISION_DRAIN_TIMEOUT=10m
 ```
 
 按 Agent 覆盖使用单行 JSON；每个缺失字段回落到全局值：
 
-```env
+```ini
 NRE_REVISION_AGENT_TIMEOUT_OVERRIDES={"edge-a":{"apply_timeout":"45s"},"edge-b":{"drain_timeout":"15m"},"local":{"apply_timeout":"2m","drain_timeout":"8m"}}
 ```
 

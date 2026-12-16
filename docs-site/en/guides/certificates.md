@@ -1,0 +1,55 @@
+---
+description: Issue, renew, and manage HTTPS TLS certificates via ACME HTTP-01, Multi-DNS DNS-01, or manual PEM upload, plus HTTP/3 and Internal PKI domain separation.
+---
+
+# Certificates & ACME HTTPS
+
+Nginx-Reverse-Emby automates Let's Encrypt ACME issuance and renewal for HTTPS frontends while also supporting manual PEM uploads.
+
+## Certificate Center Security Domains
+
+Navigate to **Infrastructure → Certificate Center**. The page cleanly separates two security domains:
+
+- **Public Certificates**: HTTPS / ACME certificates and manually uploaded PEM certificates for public web rules. Supports multi-select bulk actions.
+- **Internal PKI**: Tunnel identities, internal CA rotation, revocation, one-time enrollment tokens, and protected PKI backups used by Relay mTLS and authenticated Agent control channels.
+
+## Three Public Certificate Sources
+
+| Source | Best For |
+| --- | --- |
+| **ACME HTTP-01 (Automatic)** | Standard public domains where TCP `80` and `443` are reachable |
+| **ACME DNS-01 (Multi-DNS / Cloudflare)** | Wildcard certificates (`*.example.com`), closed port `80`, or private domains |
+| **Manual PEM Upload** | Commercial, corporate-CA, or self-signed certificates |
+
+## ACME HTTP-01 (Zero-Config Default)
+
+Creating an HTTP rule with an `https://` frontend URL automatically requests a Let's Encrypt certificate (Go issuance defaults to RSA 3072 keys). Requirements:
+
+1. Domain DNS points to the Agent node.
+2. External traffic can reach TCP `80` (for HTTP-01 challenge) and TCP `443` (for HTTPS).
+
+## ACME DNS-01 (Multi-DNS & Cloudflare)
+
+Use DNS-01 for wildcard domains (`*.example.com`) or environments without port `80`:
+
+1. **Recommended — Multi-DNS Credential Center (`cloudflare-dns` plugin)**: Bind any domain suffix to one of 10 supported DNS providers (Cloudflare, AliDNS, DNSPod CN/Com, Tencent Cloud DNS, AWS Route 53, DigitalOcean, Hetzner, Porkbun, or SSRF-guarded HTTPS Webhook). All credentials live encrypted in Secret Vault. See [Multi-DNS & DDNS](./multi-dns-ddns.md).
+2. **Environment fallback (Cloudflare only)**: When no plugin suffix mapping matches a domain, the control plane falls back to environment variables:
+   ```ini
+   ACME_DNS_PROVIDER=cf
+   CF_TOKEN=your-cloudflare-api-token
+   ```
+   Supported Cloudflare env aliases (highest priority first): `CLOUDFLARE_DNS_API_TOKEN` > `CF_DNS_API_TOKEN` > `CF_TOKEN` > `CF_Token`. Use a scoped API Token (`Zone:Read`, `DNS:Read`, `DNS:Edit` limited to your zone), never a Global API Key.
+
+## Manual PEM Upload
+
+1. Select **Manual Upload** when creating a certificate.
+2. Paste the certificate PEM, private key PEM, and optional CA chain PEM.
+3. Check **Self-signed certificate** if applicable.
+
+::: tip Renewal Reminder
+Manually uploaded certificates are not auto-renewed. Let's Encrypt ACME certificates are scanned every 24 hours (`NRE_MANAGED_CERT_RENEW_INTERVAL`) with a per-certificate ACME timeout of 60 minutes (`NRE_MANAGED_CERT_ACME_TIMEOUT`). Configure [Alert Notifications](./alerts.md) to receive `cert.expiring` and `cert.renewal_failed` alerts.
+:::
+
+## HTTP/3 (QUIC)
+
+Enable HTTP/3 either **per HTTPS rule** (`http3_enabled` in [HTTP Rules](./http-rules.md)) or as a node-wide default via `NRE_HTTP3_ENABLED=true`. Active rules advertise `Alt-Svc` and accept QUIC on UDP `443` alongside HTTP/1.1 and HTTP/2.

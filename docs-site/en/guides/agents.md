@@ -1,0 +1,109 @@
+---
+description: Join and manage remote Linux, macOS, and Windows Agent nodes — including one-line PowerShell installation (/join-agent.ps1), NAT support, PKI pinning, and uninstallation.
+---
+
+# Agent Nodes (Linux / macOS / Windows)
+
+Agents execute HTTP/HTTPS rules, L4 rules, Relay listeners, and Agent-scoped plugins. Each control-plane container includes an embedded `local` Agent; to scale across additional servers, join remote Agents from **Agents → Join Agent**.
+
+Agents always initiate outbound connections to the control plane, so servers behind NAT or strict inbound firewalls require zero open management ports.
+
+## Linux (`amd64` / `arm64`)
+
+Copy the command with a one-time enrollment token from **Agents → Join Agent → Linux**:
+
+```bash
+curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
+  --register-token '<one-time-enrollment-token>' \
+  --install-systemd
+```
+
+For NAT / edge servers, add a descriptive name and tags:
+
+```bash
+curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
+  --register-token '<one-time-enrollment-token>' \
+  --agent-name nat-edge-01 \
+  --tags nat,edge \
+  --install-systemd
+```
+
+The systemd installer automatically prepares the cgroup v2 subtree used by the built-in Linux plugin sandbox — no bubblewrap, Docker, or external sidecars are required for Agent plugins.
+
+## macOS (`amd64` / `arm64`)
+
+```bash
+curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
+  --register-token '<one-time-enrollment-token>' \
+  --install-launchd
+```
+
+## Windows (`amd64` / `arm64`) — PowerShell One-Liner
+
+The Docker image prebuilds `nre-agent.exe` (`windows/amd64` and `windows/arm64`) along with `.manifest.json` integrity manifests into `panel/public/agent-assets/`, and the control plane serves `/join-agent.ps1` (also reachable at `/panel-api/public/join-agent.ps1` and `/api/public/join-agent.ps1`).
+
+Open **Agents → Join Agent → Windows** to copy the ready-to-run PowerShell command (compatible with Windows PowerShell 5.1 and PowerShell 7+):
+
+```powershell
+& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
+```
+
+When authenticated PKI enrollment with a pinned CA fingerprint is active, the panel automatically includes `-MasterUrl` and `-ControlCaSha256`:
+
+```powershell
+& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -MasterUrl 'https://panel.example.com' -ControlCaSha256 '<ca_sha256>' -RegisterToken '<one-time-enrollment-token>' -InstallService
+```
+
+### What `join-agent.ps1` Does
+
+- Detects `amd64` or `arm64` automatically, downloads `nre-agent.exe` and its `.manifest.json`, and verifies exact file size and SHA-256 digest before installing.
+- Supports one-time PKI enrollment tokens (generating a local ECDSA P-256 private key and PKCS#10 CSR in pure .NET) as well as `-FixedRegisterToken` for legacy reusable master tokens.
+- Applies restricted Windows ACLs to configuration and PKI directories (default install dir: `%ProgramData%\nre-agent` when elevated, `%LOCALAPPDATA%\nre-agent` otherwise).
+- `-InstallService` installs and starts a background service (using NSSM if present, otherwise a native Windows Scheduled Task named `NRE-Agent`); pass `-InstallTask` to explicitly use the Scheduled Task.
+
+### Key `join-agent.ps1` Parameters
+
+| Parameter | Description |
+| --- | --- |
+| `-RegisterToken` | Required. One-time PKI enrollment token or legacy master register token |
+| `-MasterUrl` | Control-plane URL (auto-populated when served by the panel) |
+| `-ControlUrl` / `-ControlCaSha256` | Dedicated Agent HTTPS control origin and trusted CA SHA-256 fingerprint |
+| `-ControlTransportMode` | Control transport policy (`compat` or `strict`) |
+| `-AgentName` / `-Tags` / `-DataDir` | Display name (defaults to hostname), comma-separated tags, install directory |
+| `-FixedRegisterToken` | Use legacy reusable `MASTER_REGISTER_TOKEN` (without Relay mTLS) |
+| `-ForcePkiReenroll` | Re-enroll tunnel certificate using a bound recovery token |
+| `-InstallService` / `-InstallTask` | Install and start background service / Scheduled Task |
+| `-Uninstall` | Stop and remove the local Windows Agent runtime |
+
+## Authenticated PKI Control Channel & Re-Enrollment
+
+For deployments using a dedicated Agent TLS control listener (`NRE_AGENT_CONTROL_LISTEN`) or Internal PKI auto-migration:
+
+```bash
+curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- \
+  --master-url https://panel.example.com \
+  --register-token '<one-time-enrollment-token>' \
+  --control-url https://agent-control.example.com:8444 \
+  --control-ca-sha256 '<ca_sha256>' \
+  --control-transport-mode strict \
+  --install-systemd
+```
+
+To recover an existing Agent's PKI identity, mint a bound re-enrollment token in **Certificate Center → Internal PKI** and run the join script against the original data directory with `--force-pki-reenroll` (Linux/macOS) or `-ForcePkiReenroll` (Windows).
+
+## Bulk Actions & Uninstallation
+
+The **Agents** page supports multi-select bulk actions (with per-node partial-failure reporting).
+
+- **Linux / macOS uninstall**:
+  ```bash
+  /usr/local/bin/nginx-reverse-emby-agent-uninstall.sh
+  # or remotely:
+  curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- uninstall-agent
+  ```
+- **Windows uninstall**:
+  ```powershell
+  .\join-agent.ps1 -Uninstall
+  ```
+
+Uninstalling cleans up host files and services; delete the node entry from the panel afterward if it is permanently retired.

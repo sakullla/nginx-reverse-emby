@@ -31,7 +31,46 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 完整选项：`--dir`、`--image`、`--timezone`、`--public-url`、`--cf-token`、`--non-interactive`（关闭所有提问，用于 CI/cron）、`--yes`（跳过部署前确认）。等价环境变量：`API_TOKEN`、`MASTER_REGISTER_TOKEN`、`CF_TOKEN`、`ACME_DNS_PROVIDER`、`NRE_NONINTERACTIVE=1`。交互提问优先从 `/dev/tty` 读取，所以 `curl ... | sh` 仍能在 SSH 终端里正常弹出提问。
 
-## 创建目录和下载配置
+## Bridge 端口映射部署与 Web 初始化向导
+
+如果宿主机（如 Docker Desktop、云容器平台或需要严格端口隔离的服务器）不适合 `network_mode: host`，请使用仓库内置的 `docker-compose.bridge.yaml`：
+
+```bash
+mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
+curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
+mkdir -p data
+docker compose -f docker-compose.bridge.yaml up -d
+```
+
+Bridge 模板的关键特性：
+
+- 默认映射面板端口 `${PANEL_PORT:-8080}:8080`、HTTP `${HTTP_PORT:-80}:80`、HTTPS `${HTTPS_PORT:-443}:443/tcp` 以及 HTTP/3 QUIC `${HTTPS_PORT:-443}:443/udp`（如需额外的 L4 / Relay 端口，可在 `ports` 中按需补充，例如 `"10000-10010:10000-10010/tcp"`）。
+- 容器内设置 `PANEL_BACKEND_HOST: 0.0.0.0`，使端口映射生效；生产暴露时建议将宿主映射改为 `127.0.0.1:8080:8080` 或经 HTTPS 反代访问。
+- 内置 `extra_hosts: ["host.docker.internal:host-gateway"]`，规则后端可直接填写 `http://host.docker.internal:<端口>` 访问宿主机服务。
+
+### 首次启动 Web 初始化向导（Setup Mode）
+
+当以下两个条件同时满足时，控制面会自动进入受保护的 **Setup Mode**：
+
+1. 未通过环境变量设置 `API_TOKEN`（`NRE_PANEL_TOKEN`）和 `MASTER_REGISTER_TOKEN`（`NRE_REGISTER_TOKEN`）；
+2. 数据目录 `./data` 为空（既无 `bootstrap.json`，也不存在既有控制面数据库/状态）。
+
+启动后控制面会在日志中打印一次性 32 位十六进制 `setup_code`：
+
+```bash
+docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
+```
+
+在浏览器打开面板，向导会调用 `/api/setup/status` 并在提交时向 `POST /api/setup/complete` 发送：
+
+- `setup_code`：从日志获取的一次性安装码（每客户端每分钟最多 5 次失败尝试，全局每分钟最多 20 次，超出返回 `429`）；
+- `panel_token` / `register_token`：留空自动生成强随机令牌，或自定义 16 位以上非占位值。
+
+向导完成后会原子写入 `<dataDir>/bootstrap.json`（权限 `0600`），自动初始化并持久化 Secret Vault 主密钥（若未设置 `PANEL_VAULT_MASTER_KEY`），并热切换至正常控制面路由，Setup Mode 永久锁定。已存在数据目录的实例若漏设环境变量令牌，控制面会直接拒绝进入 Setup Mode 并报错退出，防止误重置。
+
+## Host 网络手动部署
+
+### 创建目录和下载配置
 
 ```bash
 mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
@@ -150,12 +189,13 @@ environment:
 
 创建 HTTPS 规则时会优先使用 DNS-01 申请证书，不要求 80 端口先能完成 HTTP-01 校验。Token 建议只授予 `区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`，并限制到当前域名。
 
-## 为什么用 host 网络？
+## 为什么默认推荐 host 网络？何时选 bridge？
 
-默认 Compose 文件用 `network_mode: host`。原因是：你在面板里创建规则后，Agent 需要动态监听对应的端口。Docker bridge 网络在容器启动后无法再动态映射新端口。host 模式让容器直接共享宿主机网络栈，端口管理完全灵活。
+- **`docker-compose.yaml`（`network_mode: host`）**：你在面板里随时新增任意端口的 L4 规则或 Relay 监听器时，Agent 可直接监听宿主机端口，无需重启容器改端口映射。
+- **`docker-compose.bridge.yaml`（bridge 端口映射）**：适合 Docker Desktop（macOS/Windows）、无法使用 host 网络或只开放固定端口（80/443/指定端口段）的环境。
 
 ::: warning
-规则里填的端口会直接占用宿主机端口。确认这些端口没被其他程序占用，并在防火墙中放行。
+Host 模式下规则里填的端口会直接占用宿主机端口；Bridge 模式下所有对外监听端口都必须在 `ports:` 中显式映射，并在宿主机/云防火墙放行。
 :::
 
 ## 数据目录

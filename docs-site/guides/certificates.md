@@ -38,21 +38,24 @@ Go 签发流程新建证书私钥时默认使用 RSA 3072 位。使用旧版 `de
 
 如果申请失败，去证书页面点击重试。
 
-## DNS-01 验证（Cloudflare）
+## DNS-01 验证（Cloudflare 与多 DNS 凭证中心）
 
 以下情况需要用 DNS-01：
 - 节点无法开放 80 端口（内网、端口被占用）
 - 需要通配符证书（`*.example.com`）
 - 给内网域名签发证书
 
-在控制面设置 `ACME_DNS_PROVIDER=cf`。签发和续期会按证书域名向统一解析入口取 Token：已为该域配置的 `cloudflare-dns` 映射优先；未命中时才使用环境变量全局 Token。
+控制面支持两种 DNS-01 凭据模式：
+
+1. **多 DNS 凭证中心插件（推荐，`cloudflare-dns`）**：安装官方 `cloudflare-dns` 插件后，可按域名后缀绑定多种 DNS 服务商（Cloudflare、阿里云、DNSPod 国内/国际、腾讯云 DNS、AWS Route 53、DigitalOcean、Hetzner、Porkbun、HTTPS Webhook）。ACME DNS-01 与 Agent DDNS 会按最长后缀匹配自动路由：Cloudflare 映射走 Token 解析，其他所有服务商统一走插件记录接口 `/.nre/providers/dns/records/{ensure,delete}`。详情见 [多 DNS 与 DDNS](./multi-dns-ddns.md)。
+2. **环境变量全局 Cloudflare Token 兜底**：未命中任何插件域名映射时，若控制面配置了 `ACME_DNS_PROVIDER=cf` 及 Cloudflare Token，则会回退使用该全局 Token：
 
 ```ini
 ACME_DNS_PROVIDER=cf
 CF_TOKEN=your-cloudflare-api-token
 ```
 
-`ACME_DNS_PROVIDER=cf` 且存在环境变量 Token **或** 已安装并可提供映射的 `cloudflare-dns` 插件时，DNS-01 才会启用。某个域名既无映射又无环境变量 Token 时，该次签发或续期失败。
+当已安装 `cloudflare-dns` 插件并存在对应域名映射，**或** 配置了 `ACME_DNS_PROVIDER=cf` 与环境变量 Token 时，DNS-01 均可生效。某个域名既无插件映射又无环境变量 Token 时，该次签发或续期失败。
 
 ### 获取 Cloudflare API Token
 
@@ -101,8 +104,13 @@ DNS-01 续期需要该域名解析到的 Token（映射或环境变量兜底）�
 
 ## HTTP/3
 
+HTTP/3 支持两种控制粒度：
+
+- **单规则开关（推荐）**：在 [HTTP 反向代理](./http-rules.md) 规则表单中按需开启 `http3_enabled`，生效后自动在响应中下发 `Alt-Svc` 并开启 QUIC 服务；
+- **节点全局默认**：通过环境变量为节点设置默认状态：
+
 ```ini
 NRE_HTTP3_ENABLED=true
 ```
 
-开启后 HTTPS 入口同时支持 HTTP/3（QUIC），不影响 HTTP/1.1 和 HTTP/2。需要客户端和浏览器支持。
+开启后 HTTPS 入口同时支持 HTTP/3（QUIC，使用 UDP 443），不影响 HTTP/1.1 和 HTTP/2。若采用 Bridge Compose，请确保映射 `443/udp` 并在防火墙放行 UDP 443。

@@ -28,6 +28,8 @@ curl -I --connect-timeout 5 --max-time 10 https://origin.example.net
 
 ## 第一步：部署并登录
 
+### 方式 A：Linux VPS 一键脚本（推荐，Host 网络）
+
 在 VPS 上执行：
 
 ```bash
@@ -41,11 +43,30 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 保存脚本输出的 **访问地址** 和 **Panel token**。打开该地址，用 Panel token 登录；全新部署不需要用户名和密码。临时 HTTP 不加密令牌，公网长期使用前请启用 HTTPS。
 
+### 方式 B：Bridge 端口映射 + Web 初始化向导
+
+如果在 Docker Desktop（macOS/Windows）或不希望使用 `network_mode: host` 的环境部署，可直接使用 [`docker-compose.bridge.yaml`](https://github.com/sakullla/nginx-reverse-emby/blob/main/docker-compose.bridge.yaml)（默认映射 `8080`、`80`、`443/tcp`、`443/udp` 并提供 `host.docker.internal`）：
+
+```bash
+mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
+curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
+mkdir -p data
+docker compose -f docker-compose.bridge.yaml up -d
+```
+
+当 `data/` 为空且未设置 `API_TOKEN` / `MASTER_REGISTER_TOKEN` 时，控制面会自动进入 **Web 初始化向导** 并在容器日志输出一次性安装码：
+
+```bash
+docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
+```
+
+访问 `http://<宿主机 IP>:8080`，输入该 `setup_code` 即可完成令牌生成与 Secret Vault 初始化（写入 `data/bootstrap.json`，权限 `0600`），完成后向导永久关闭。详细说明见 [部署指南](./deploy.md)。
+
 ![登录面板](/screenshots/panel-login.png)
 
 ![仪表盘首页](/screenshots/panel-dashboard.png)
 
-需要自行维护 Compose 或已有外部反代？使用 [部署指南](./deploy.md)。手动部署默认只监听 `127.0.0.1:8080`，需要通过 SSH 隧道首次访问。
+需要自行维护 Host Compose 或已有外部反代？使用 [部署指南](./deploy.md)。Host 手动部署默认只监听 `127.0.0.1:8080`，需要通过 SSH 隧道首次访问。
 
 ## 第二步：创建第一条规则
 
@@ -97,4 +118,4 @@ sh check-proxy.sh \
 
 - [为面板自身启用 HTTPS](../guides/http-rules.md#给面板自身代理-https)，与业务入口分开管理。
 - [备份数据](../operations/backup-restore.md)，保存配置与密钥。
-- 按需增加 [L4 端口转发](../guides/l4-rules.md)、[远程节点](../guides/agents.md) 或 [Relay](../guides/relay.md)。
+- 按需探索 [统一服务（Services）](../guides/services.md)、[L4 端口转发与 SNI](../guides/l4-rules.md)、[Linux / macOS / Windows 节点接入](../guides/agents.md)、[官方插件生态](../guides/plugins.md)、[告警通知中心](../guides/alerts.md) 与 [日志及 Prometheus 监控](../guides/observability.md)。

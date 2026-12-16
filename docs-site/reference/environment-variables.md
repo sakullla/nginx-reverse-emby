@@ -6,7 +6,9 @@
 
 | 你想做的事 | 对应变量 |
 |---|---|
-| 设置面板密码 | `API_TOKEN`（必填） |
+| 设置面板密码 | `API_TOKEN`（首次空目录留空可进 Web 初始化向导） |
+| 只读 Prometheus 指标令牌 | `NRE_METRICS_TOKEN` |
+| 控制节点访问日志默认开关 | `NRE_ACCESS_LOG_ENABLED` |
 | 设置时区 | `NRE_TIMEZONE`（国内填 `Asia/Shanghai`） |
 | 设置公网访问地址 | `NRE_PUBLIC_URL` |
 | 设置 HTTP 临时随机面板入口 | `NRE_PANEL_PUBLIC_PATH` |
@@ -22,8 +24,9 @@
 
 | 变量 | 默认值 | 作用 |
 |------|--------|------|
-| `NRE_PANEL_TOKEN`（别名 `API_TOKEN`） | **必填** | 网页界面和 API 认证的登录令牌。示例占位值会被拒绝启动。 |
-| `NRE_REGISTER_TOKEN`（别名 `MASTER_REGISTER_TOKEN`、`PANEL_REGISTER_TOKEN`、`API_TOKEN`） | 未设置时依次尝试 `MASTER_REGISTER_TOKEN`、`PANEL_REGISTER_TOKEN`、`API_TOKEN` | Agent 向控制面注册时使用的令牌。示例占位值会被拒绝启动。 |
+| `NRE_PANEL_TOKEN`（别名 `API_TOKEN`） | 条件必填 | 网页界面和 API 认证的登录令牌。当数据目录为空且同时省略 `NRE_REGISTER_TOKEN` 时进入首次启动 Web 初始化向导（Setup Mode），完成后写入 `<DataDir>/bootstrap.json`（`0600`）；若已存在既有数据但未提供令牌，控制面拒绝启动。示例占位值会被拒绝。 |
+| `NRE_REGISTER_TOKEN`（别名 `MASTER_REGISTER_TOKEN`、`PANEL_REGISTER_TOKEN`、`API_TOKEN`） | 条件必填 | Agent 向控制面注册时使用的令牌。未设置时依次回退上述别名或 `bootstrap.json`。示例占位值会被拒绝启动。 |
+| `NRE_METRICS_TOKEN` | 空 | 专用于 `GET`/`HEAD` `/api/metrics` 与 `/panel-api/metrics` 的只读 Prometheus 抓取令牌（通过 `Authorization: Bearer <token>` 或 `X-Metrics-Token` 传递）；也可存放在 Secret Vault 中（名称 `system.metrics_token` / `metrics_token` 或 purpose `metrics_scrape`）。在所有其他管理端点上严格拒绝。 |
 | `NRE_CONTROL_PLANE_ADDR`（别名 `PANEL_BACKEND_HOST` + `PANEL_BACKEND_PORT`） | `0.0.0.0:8080` | 控制面监听的地址。 |
 | `NRE_PUBLIC_URL` | 空 | 控制面公网 URL，例如 `https://panel.example.com`。设置后 join script 和 Agent 更新包 URL 会优先使用该值。 |
 | `NRE_PANEL_PUBLIC_PATH` | 空 | 无域名 HTTP 临时部署时的面板入口路径，例如 `/panel-a1b2c3d4`。设置后根路径不再直接服务面板；它不能替代 token 和 HTTPS。 |
@@ -91,6 +94,11 @@ NRE_DATABASE_DSN=nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4
 | `NRE_ACME_EMAIL` | 空 | ACME 账户注册用的电子邮件地址。 |
 | `NRE_ACME_DIRECTORY_URL` | Let's Encrypt 生产环境 | ACME 目录 URL。 |
 | `NRE_MANAGED_CERT_RENEW_INTERVAL` | `24h` | 检查证书续期的频率。 |
+| `NRE_MANAGED_CERT_ACME_TIMEOUT` | `60m` | 单张托管证书 ACME 签发/续签的最长超时时间；超时会记录失败并继续调度其他证书。 |
+| `NRE_DDNS_API_BASE`（别名 `DDNS_API_BASE`） | `https://api.cloudflare.com/client/v4` | Cloudflare DDNS 客户端默认 API 基址。 |
+| `NRE_DDNS_TTL`（别名 `DDNS_TTL`） | `120` | DDNS 更新记录默认 TTL（秒）。 |
+| `NRE_DDNS_TIMEOUT_MS`（别名 `DDNS_TIMEOUT_MS`） | `15000` | 单次 DDNS API 请求超时（毫秒）。 |
+| `NRE_DDNS_INTERVAL_MS`（别名 `DDNS_INTERVAL_MS`） | `300000` | 控制面后台 DDNS 兜底对账扫描间隔（毫秒，默认 5 分钟）。 |
 
 `ACME_DNS_PROVIDER=cf` 且存在环境变量令牌 **或** 已安装的 `cloudflare-dns` 映射时，DNS-01 才会启用。全局令牌只在解析未命中时作为兜底；某个域名既无映射又无环境变量令牌时该次操作失败。新手建议使用 Cloudflare API Token，不要使用 Global API Key；权限给 `区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`，Zone Resources 只选择你的域名。详情请参阅 [证书与 HTTPS](../guides/certificates.md)。
 
@@ -152,6 +160,7 @@ NRE_DATABASE_DSN=nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4
 | `NRE_DATA_DIR` | `/var/lib/nre-agent` | Agent 存储本地数据的目录。 |
 | `NRE_HEARTBEAT_INTERVAL` | `10s` | Agent 向控制面发送心跳/同步请求的频率。 |
 | `NRE_DDNS_IP_PROBE_INTERVAL` | `5m` | 探测 DDNS 公网 IP 的最小间隔；实际探测在心跳同步时触发。 |
-| `NRE_HTTP3_ENABLED` | `false` | 启用 HTTP/3（QUIC）作为入站协议。 |
+| `NRE_HTTP3_ENABLED` | `false` | 启用 HTTP/3（QUIC）作为节点默认入站协议（可在单条 HTTP 规则上覆盖）。 |
+| `NRE_ACCESS_LOG_ENABLED` | `true` | 控制节点本地 HTTP/L4 访问日志的全局默认开关（可在单条 HTTP/L4 规则上通过 `access_log_enabled` 单独覆盖）。 |
 | `NRE_TRAFFIC_STATS_ENABLED` | `true` | 在 Agent 端启用流量采集。 |
 | `NRE_PPROF_ADDR` | 空 | pprof 调试端点的地址。需要调试构建。 |

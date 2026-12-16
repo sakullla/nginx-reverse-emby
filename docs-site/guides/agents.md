@@ -99,9 +99,45 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 | `--install-systemd` | 注册为 systemd 服务（Linux） |
 | `--install-launchd` | 注册为 launchd 服务（macOS） |
 
-## Windows 节点
+## Windows 节点（PowerShell 一键加入）
 
-兼容模式下可通过 GitHub Releases 获取 Windows 客户端，在客户端填写面板 URL 和注册令牌。
+镜像内置编译了 `windows/amd64` 与 `windows/arm64` 的 `nre-agent.exe` 及 `.manifest.json` 校验清单，控制面直接托管 `/join-agent.ps1`（同时兼容 `/panel-api/public/join-agent.ps1` 与 `/api/public/join-agent.ps1`）。
+
+在 **节点管理 → 加入节点** 切换到 **Windows** 标签页，可直接复制附带一次性登记令牌的 PowerShell 一键命令（支持 Windows PowerShell 5.1 与 PowerShell 7+）：
+
+```powershell
+& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
+```
+
+若启用了自动迁移 / 内部 PKI 受信登记（附带 CA 指纹），面板会自动补齐 `-MasterUrl` 与 `-ControlCaSha256` 参数：
+
+```powershell
+& ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -MasterUrl 'https://panel.example.com' -ControlCaSha256 '<ca_sha256>' -RegisterToken '<one-time-enrollment-token>' -InstallService
+```
+
+脚本执行流程与安全特性：
+- 自动识别架构（`amd64` / `arm64`），下载二进制与 `.manifest.json` 并严格校验文件大小与 SHA-256；
+- 支持一次性 PKI 登记令牌（本地生成 ECDSA P-256 密钥与 PKCS#10 CSR）以及 `-FixedRegisterToken` 传统复用令牌模式；
+- 使用受限 Windows ACL 保护配置与私钥目录（管理员权限默认 `%ProgramData%\nre-agent`，普通用户默认 `%LOCALAPPDATA%\nre-agent`）；
+- `-InstallService` 会注册并启动后台服务（可用时使用 NSSM Windows Service，否则注册原生 Windows Scheduled Task `NRE-Agent`）；也可显式指定 `-InstallTask`。
+
+常用 PowerShell 参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `-RegisterToken` | 必填，一次性 PKI 登记令牌或传统复用令牌 |
+| `-MasterUrl` | 控制面地址（通过面板托管脚本运行时会自动填充默认值） |
+| `-ControlUrl` / `-ControlCaSha256` | 专用 Agent TLS 控制入口与受信任登记 CA 指纹 |
+| `-AgentName` / `-Tags` / `-DataDir` | 节点名称（默认主机名）、标签、安装目录 |
+| `-FixedRegisterToken` | 使用可复用的传统 `MASTER_REGISTER_TOKEN`（不启用 Relay mTLS） |
+| `-InstallService` / `-InstallTask` | 注册并启动后台服务或原生计划任务 |
+| `-Uninstall` | 停止并卸载本机 Windows Agent 运行时与任务 |
+
+卸载 Windows Agent：
+
+```powershell
+.\join-agent.ps1 -Uninstall
+```
 
 ## 从旧版 Agent 迁移
 
