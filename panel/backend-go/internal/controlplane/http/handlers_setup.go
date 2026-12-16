@@ -292,6 +292,13 @@ func (h *setupModeHandler) handleSetupComplete(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	if existingReason, stateErr := config.DetectExistingInstanceState(h.baseDeps.Config); stateErr != nil {
+		writeJSON(w, http.StatusInternalServerError, errorPayload("failed to inspect existing instance state"))
+		return
+	} else if existingReason != "" {
+		writeJSON(w, http.StatusConflict, errorPayloadCode("setup_already_completed", "Existing control plane state detected; setup is disabled"))
+		return
+	}
 
 	bootstrap := config.BootstrapConfig{
 		PanelToken:     panelToken,

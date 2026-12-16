@@ -458,3 +458,120 @@ func TestSetupCompleteAcceptsCustomTokens(t *testing.T) {
 		t.Fatalf("unexpected custom tokens response: %+v", resp)
 	}
 }
+
+func TestLoadFromEnvRefusesSetupModeWhenExistingInstanceStateDetected(t *testing.T) {
+	t.Run("pre-existing panel.db in DataDir", func(t *testing.T) {
+		clearSetupTokenEnv(t)
+		dataDir := t.TempDir()
+		t.Setenv("NRE_CONTROL_PLANE_DATA_DIR", dataDir)
+		t.Setenv("NRE_DATABASE_DRIVER", "")
+		t.Setenv("NRE_DATABASE_DSN", "")
+
+		if err := os.WriteFile(filepath.Join(dataDir, "panel.db"), []byte("sqlite"), 0o600); err != nil {
+			t.Fatalf("write panel.db: %v", err)
+		}
+
+		cfg, err := config.LoadFromEnv()
+		if err == nil {
+			t.Fatalf("expected error for pre-existing panel.db with unset tokens, got cfg.SetupMode=%v", cfg.SetupMode)
+		}
+		if !strings.Contains(err.Error(), "NRE_PANEL_TOKEN is required") || !strings.Contains(err.Error(), "panel.db") {
+			t.Fatalf("unexpected error = %v", err)
+		}
+	})
+
+	t.Run("pre-existing custom SQLite NRE_DATABASE_DSN file", func(t *testing.T) {
+		clearSetupTokenEnv(t)
+		dataDir := t.TempDir()
+		dbDir := t.TempDir()
+		customDB := filepath.Join(dbDir, "custom.sqlite")
+		if err := os.WriteFile(customDB, []byte("sqlite"), 0o600); err != nil {
+			t.Fatalf("write custom.sqlite: %v", err)
+		}
+
+		t.Setenv("NRE_CONTROL_PLANE_DATA_DIR", dataDir)
+		t.Setenv("NRE_DATABASE_DRIVER", "sqlite")
+		t.Setenv("NRE_DATABASE_DSN", "file:"+customDB+"?_busy_timeout=5000")
+
+		cfg, err := config.LoadFromEnv()
+		if err == nil {
+			t.Fatalf("expected error for existing custom SQLite DSN with unset tokens, got cfg.SetupMode=%v", cfg.SetupMode)
+		}
+		if !strings.Contains(err.Error(), "NRE_PANEL_TOKEN is required") || !strings.Contains(err.Error(), customDB) {
+			t.Fatalf("unexpected error = %v", err)
+		}
+	})
+
+	t.Run("legacy state.json in DataDir", func(t *testing.T) {
+		clearSetupTokenEnv(t)
+		dataDir := t.TempDir()
+		t.Setenv("NRE_CONTROL_PLANE_DATA_DIR", dataDir)
+		t.Setenv("NRE_DATABASE_DRIVER", "")
+		t.Setenv("NRE_DATABASE_DSN", "")
+
+		if err := os.WriteFile(filepath.Join(dataDir, "state.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatalf("write state.json: %v", err)
+		}
+
+		if _, err := config.LoadFromEnv(); err == nil || !strings.Contains(err.Error(), "state.json") {
+			t.Fatalf("expected error mentioning state.json, got %v", err)
+		}
+	})
+
+	t.Run("external postgres database driver with unset tokens", func(t *testing.T) {
+		clearSetupTokenEnv(t)
+		dataDir := t.TempDir()
+		t.Setenv("NRE_CONTROL_PLANE_DATA_DIR", dataDir)
+		t.Setenv("NRE_DATABASE_DRIVER", "postgres")
+		t.Setenv("NRE_DATABASE_DSN", "postgres://user:pass@127.0.0.1:5432/nre?sslmode=disable")
+
+		cfg, err := config.LoadFromEnv()
+		if err == nil {
+			t.Fatalf("expected error for external postgres driver with unset tokens, got cfg.SetupMode=%v", cfg.SetupMode)
+		}
+		if !strings.Contains(err.Error(), "NRE_PANEL_TOKEN is required") || !strings.Contains(err.Error(), "postgres") {
+			t.Fatalf("unexpected error = %v", err)
+		}
+	})
+
+	t.Run("POST /api/setup/complete refuses when panel.db appears before completion", func(t *testing.T) {
+		clearSetupTokenEnv(t)
+		dataDir := t.TempDir()
+		cfg := config.Default()
+		cfg.DataDir = dataDir
+		cfg.SetupMode = true
+		cfg.EnableLocalAgent = false
+		cfg.TrafficStatsEnabled = false
+
+		var logBuf bytes.Buffer
+		handler, err := NewRouter(Dependencies{
+			Config:      cfg,
+			SetupCode:   "0123456789abcdef0123456789abcdef",
+			SetupLogger: log.New(&logBuf, "", 0),
+		})
+		if err != nil {
+			t.Fatalf("NewRouter() error = %v", err)
+		}
+		if closer, ok := handler.(interface{ Close() error }); ok {
+			defer func() { _ = closer.Close() }()
+		}
+
+		if err := os.WriteFile(filepath.Join(dataDir, "panel.db"), []byte("sqlite"), 0o600); err != nil {
+			t.Fatalf("write panel.db: %v", err)
+		}
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/api/setup/complete",
+			strings.NewReader(`{"setup_code":"0123456789abcdef0123456789abcdef"}`),
+		)
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("POST /api/setup/complete with pre-existing panel.db status = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+		}
+		if _, statErr := os.Stat(config.BootstrapFilePath(dataDir)); !os.IsNotExist(statErr) {
+			t.Fatalf("bootstrap.json must not be written when existing state is detected")
+		}
+	})
+}

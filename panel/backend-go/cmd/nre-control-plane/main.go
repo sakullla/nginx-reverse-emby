@@ -262,9 +262,6 @@ func runControlPlaneInSetupMode(ctx context.Context, cfg config.Config, logger *
 			if err := initializeControlPlane(runCtx, completedCfg); err != nil {
 				return nil, err
 			}
-			service.ManagedCertificateDispatcher().SetBaseContext(runCtx)
-			startTrafficCleanupLoop(runCtx, completedCfg, logger)
-			startRevisionRetentionLoop(runCtx, completedCfg, logger)
 
 			var dnsTokenResolver *service.PluginDNSTokenResolver
 			rt, err := newControlPlaneRuntime(completedCfg, logger, func(resolver *service.PluginDNSTokenResolver) {
@@ -273,13 +270,16 @@ func runControlPlaneInSetupMode(ctx context.Context, cfg config.Config, logger *
 			if err != nil {
 				return nil, err
 			}
-			startManagedCertificateAutoRenewLoop(runCtx, completedCfg, logger, dnsTokenResolver)
+
+			bgCtx, bgCancel := context.WithCancel(runCtx)
+			service.ManagedCertificateDispatcher().SetBaseContext(bgCtx)
+			startTrafficCleanupLoop(bgCtx, completedCfg, logger)
+			startRevisionRetentionLoop(bgCtx, completedCfg, logger)
+			startManagedCertificateAutoRenewLoop(bgCtx, completedCfg, logger, dnsTokenResolver)
 			service.ManagedCertificateDispatcher().SetSignFunc(service.ManagedCertificateBackgroundSignerWithDNSProvider(completedCfg, func() (storage.Store, error) {
 				return openRuntimeStore(completedCfg)
 			}, nil, dnsTokenResolver))
-			startManagedCertificateIssuanceRecovery(runCtx, completedCfg, logger, dnsTokenResolver != nil)
-
-			bgCtx, bgCancel := context.WithCancel(runCtx)
+			startManagedCertificateIssuanceRecovery(bgCtx, completedCfg, logger, dnsTokenResolver != nil)
 			serverContext := func(net.Listener) context.Context { return bgCtx }
 			var startedServers []*http.Server
 

@@ -264,6 +264,13 @@ func LoadFromEnv() (Config, error) {
 			cfg.VaultMasterKey = bootstrap.VaultMasterKey
 			cfg.SetupMode = false
 		} else {
+			existingReason, stateErr := DetectExistingInstanceState(cfg)
+			if stateErr != nil {
+				return Config{}, fmt.Errorf("NRE_PANEL_TOKEN is required: failed to inspect existing instance state: %w", stateErr)
+			}
+			if existingReason != "" {
+				return Config{}, fmt.Errorf("NRE_PANEL_TOKEN is required: existing control plane state detected (%s); refusing to enter first-run setup mode", existingReason)
+			}
 			cfg.SetupMode = true
 		}
 	} else {
@@ -805,6 +812,95 @@ func WriteBootstrapConfig(dataDir string, cfg BootstrapConfig) error {
 
 func IsPlaceholderToken(value string) bool {
 	return isPlaceholderToken(value)
+}
+
+// DetectExistingInstanceState returns a non-empty reason when the configured
+// database or DataDir already appears to belong to an initialized instance.
+// Callers must fail closed instead of entering first-run SetupMode when this
+// returns a reason or an inspection error.
+func DetectExistingInstanceState(cfg Config) (string, error) {
+	driver := strings.ToLower(strings.TrimSpace(cfg.DatabaseDriver))
+	if driver == "" {
+		driver = defaultDatabaseDriver
+	}
+	if driver != "sqlite" {
+		return fmt.Sprintf("external database driver %q", driver), nil
+	}
+
+	if dsn := strings.TrimSpace(cfg.DatabaseDSN); dsn != "" {
+		if dbPath, ok := sqliteFilePathFromDSN(dsn); ok {
+			if _, err := os.Stat(dbPath); err == nil {
+				return fmt.Sprintf("database file %s", dbPath), nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
+	}
+
+	dataDir := strings.TrimSpace(cfg.DataDir)
+	if dataDir == "" {
+		return "", nil
+	}
+
+	markers := []string{
+		filepath.Join(dataDir, "panel.db"),
+		filepath.Join(dataDir, "panel.db-wal"),
+		filepath.Join(dataDir, "panel.db-shm"),
+		filepath.Join(dataDir, "panel.db-journal"),
+		filepath.Join(dataDir, "state.json"),
+		filepath.Join(dataDir, "agents.json"),
+		filepath.Join(dataDir, "prisma", "schema.prisma"),
+	}
+	for _, marker := range markers {
+		if _, err := os.Stat(marker); err == nil {
+			return fmt.Sprintf("existing state file %s", marker), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(entry.Name())
+		if strings.HasSuffix(lower, ".db") || strings.HasSuffix(lower, ".sqlite") || strings.HasSuffix(lower, ".sqlite3") {
+			return fmt.Sprintf("existing database file %s", filepath.Join(dataDir, entry.Name())), nil
+		}
+	}
+
+	return "", nil
+}
+
+func sqliteFilePathFromDSN(dsn string) (string, bool) {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return "", false
+	}
+	lowerFull := strings.ToLower(trimmed)
+	if lowerFull == ":memory:" || strings.Contains(lowerFull, "mode=memory") {
+		return "", false
+	}
+	pathPart := trimmed
+	if idx := strings.IndexAny(pathPart, "?#"); idx >= 0 {
+		pathPart = pathPart[:idx]
+	}
+	pathPart = strings.TrimPrefix(pathPart, "file:")
+	if decoded, err := url.PathUnescape(pathPart); err == nil {
+		pathPart = decoded
+	}
+	pathPart = strings.TrimSpace(pathPart)
+	if pathPart == "" || strings.EqualFold(pathPart, ":memory:") {
+		return "", false
+	}
+	return pathPart, true
 }
 
 func isPlaceholderToken(value string) bool {

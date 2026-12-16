@@ -28,6 +28,7 @@ export async function fetchSetupStatus() {
 
 export async function completeSetup(payload) {
   const response = await api.post('/setup/complete', payload, {
+    timeout: 60000,
     skipSetupRedirect: true
   })
   return response?.data || {}
