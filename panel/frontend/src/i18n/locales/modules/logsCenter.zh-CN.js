@@ -12,6 +12,8 @@ export default {
     colLevel: '级别',
     colSource: '来源 / 模块',
     colMessage: '日志内容',
+    colTimeClient: '时间 / 客户端',
+    colProtoRule: '协议 / 规则',
     emptyRuntime: '暂无匹配的节点运行日志',
     emptyAccessFiltered: '当前筛选条件下无匹配的代理访问日志',
     emptyRuntimeFiltered: '当前筛选条件下无匹配的节点运行日志',

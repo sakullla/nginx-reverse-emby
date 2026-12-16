@@ -839,4 +839,75 @@ describe('LogsPage', () => {
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
     expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('http_rule.clamped_ok')
   })
+
+  it('uses a compact 6-column access table preserving all key fields and upstream in cards', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    const accessTable = wrapper.get('[data-testid="access-logs-table"]')
+    expect(accessTable.findAll('thead th')).toHaveLength(6)
+    expect(accessTable.findAll('colgroup col')).toHaveLength(6)
+
+    const firstRowText = wrapper.findAll('[data-testid="access-log-row"]')[0].text()
+    expect(firstRowText).toContain('203.0.113.10')
+    expect(firstRowText).toContain('HTTPS')
+    expect(firstRowText).toContain('#12')
+    expect(firstRowText).toContain('media.example.com')
+    expect(firstRowText).toContain('GET')
+    expect(firstRowText).toContain('media.example.com/play?token=[REDACTED]')
+    expect(firstRowText).toContain('http://127.0.0.1:8096')
+    expect(firstRowText).toContain('200')
+    expect(firstRowText).toContain('14 ms')
+    expect(firstRowText).toContain('128 B')
+    expect(firstRowText).toContain('4.0 KB')
+
+    const firstCardText = wrapper.findAll('[data-testid="access-log-card"]')[0].text()
+    expect(firstCardText).toContain('http://127.0.0.1:8096')
+    expect(firstCardText).toContain('203.0.113.10')
+  })
+
+  it('clears custom since/until when switching back to All time range and resets auditPage to 1 when total drops to 0', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Enter custom time range, set timestamps, then switch back to All -> Reset Filters must disappear
+    await wrapper.get('[data-testid="access-time-pill-custom"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
+    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
+    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: [],
+      total: 0,
+      truncated: false
+    })
+    await wrapper.get('[data-testid="access-time-pill-all"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('暂无匹配的代理访问日志')
+
+    // Switch to Audit tab (total=80, page 1 of 2), go to page 2 while total drops to 0 -> page resets to 1 / 1
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+
+    fetchAuditEventsPageMock.mockResolvedValueOnce({
+      audit_events: [],
+      has_more: false,
+      total: 0,
+      page: 2,
+      limit: 50,
+      total_pages: 0
+    })
+
+    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
+    await flushPromises()
+
+    const metricsText = wrapper.get('[data-testid="logs-metrics-strip"]').text()
+    expect(metricsText).toContain('1 / 1')
+    expect(metricsText).not.toContain('2 / 1')
+  })
 })

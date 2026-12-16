@@ -12,6 +12,8 @@ export default {
     colLevel: 'Level',
     colSource: 'Source / Module',
     colMessage: 'Message',
+    colTimeClient: 'Time / Client',
+    colProtoRule: 'Protocol / Rule',
     emptyRuntime: 'No matching node runtime logs found',
     emptyAccessFiltered: 'No proxy access logs match the current filters',
     emptyRuntimeFiltered: 'No node runtime logs match the current filters',
