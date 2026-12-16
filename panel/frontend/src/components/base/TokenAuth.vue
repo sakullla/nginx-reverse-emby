@@ -8,14 +8,14 @@
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
             </svg>
           </div>
-          <h1 class="auth-logo__title">Nginx Proxy</h1>
-          <p class="auth-logo__subtitle">集群控制台</p>
+          <h1 class="auth-logo__title">{{ BRAND_NAME }}</h1>
+          <p class="auth-logo__subtitle">{{ t('login.legacySubtitle') }}</p>
         </div>
       </div>
 
       <form class="auth-form" @submit.prevent="handleLogin">
         <div class="form-group">
-          <label class="form-label">访问令牌</label>
+          <label class="form-label">{{ t('login.tokenLabel') }}</label>
           <div class="input-wrapper">
             <span class="input-wrapper__icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -28,7 +28,7 @@
               type="password"
               class="input"
               :class="{ 'input--error': error }"
-              placeholder="请输入访问令牌"
+              :placeholder="t('login.legacyPlaceholder')"
               autofocus
               :aria-invalid="error ? 'true' : undefined"
               :aria-describedby="error ? 'token-auth-error' : undefined"
@@ -44,7 +44,7 @@
           :disabled="loading"
         >
           <span v-if="loading" class="spinner spinner--sm"></span>
-          <span v-else>登录</span>
+          <span v-else>{{ t('login.legacySubmit') }}</span>
         </button>
       </form>
 
@@ -55,7 +55,7 @@
             <line x1="12" y1="16" x2="12" y2="12"/>
             <line x1="12" y1="8" x2="12.01" y2="8"/>
           </svg>
-          令牌由管理员配置，请联系管理员获取
+          {{ t('login.legacyHint') }}
         </p>
       </div>
     </div>
@@ -65,9 +65,12 @@
 <script setup>
 import { ref } from 'vue'
 import { useRuleStore } from '../../stores/rules'
+import { BRAND_NAME } from '../../constants/brand'
+import { useI18n } from '../../i18n'
 import FieldError from './FieldError.vue'
 
 const ruleStore = useRuleStore()
+const { t } = useI18n()
 
 const token = ref('')
 const error = ref('')
@@ -75,7 +78,7 @@ const loading = ref(false)
 
 const handleLogin = async () => {
   if (!token.value.trim()) {
-    error.value = '请输入访问令牌'
+    error.value = t('login.errorEmpty')
     return
   }
 
@@ -85,10 +88,10 @@ const handleLogin = async () => {
   try {
     const success = await ruleStore.login(token.value.trim())
     if (!success) {
-      error.value = '令牌无效，请检查后重试'
+      error.value = t('login.legacyErrorInvalid')
     }
   } catch (err) {
-    error.value = '登录失败，请稍后重试'
+    error.value = t('login.legacyErrorFailed')
   } finally {
     loading.value = false
   }

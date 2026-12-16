@@ -2,15 +2,44 @@
   <div class="settings-general">
     <header class="task-header">
       <div>
-        <h2 class="task-header__title">偏好</h2>
-        <p class="task-header__desc">本地外观与面板行为，修改后即时生效</p>
+        <h2 class="task-header__title">{{ t('settings.general.title') }}</h2>
+        <p class="task-header__desc">{{ t('settings.general.desc') }}</p>
       </div>
     </header>
 
+    <section class="settings-section" data-testid="pref-language">
+      <div class="settings-section__header">
+        <h3 class="settings-section__title">{{ t('language.sectionTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('language.sectionDesc') }}</p>
+      </div>
+      <div class="settings-section__body settings-prefs">
+        <div class="settings-pref">
+          <div class="settings-pref__text">
+            <h4 class="settings-pref__label">{{ t('language.label') }}</h4>
+          </div>
+          <div class="settings-pref__control" role="group" :aria-label="t('language.switchAria')" data-testid="settings-language-control">
+            <button
+              v-for="option in localeOptions"
+              :key="option.value"
+              type="button"
+              class="settings-pref__option"
+              :class="{ 'settings-pref__option--active': locale === option.value }"
+              :aria-pressed="locale === option.value"
+              :data-locale="option.value"
+              :data-testid="`settings-lang-${option.value}`"
+              @click="setLocale(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">外观主题</h3>
-        <p class="settings-section__desc">选择面板配色；“跟随系统”会按系统明暗在昼樱与夜樱之间自动切换</p>
+        <h3 class="settings-section__title">{{ t('settings.general.themeTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('settings.general.themeDesc') }}</p>
       </div>
       <div class="settings-section__body">
         <div class="theme-grid" data-testid="pref-theme">
@@ -40,7 +69,7 @@
             </span>
             <span class="theme-card__label">
               <span class="theme-card__radio" aria-hidden="true"></span>
-              {{ theme.label }}
+              {{ themeLabel(theme.id) }}
             </span>
           </button>
         </div>
@@ -49,8 +78,8 @@
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">面板行为</h3>
-        <p class="settings-section__desc">调整首页默认视图等本地界面偏好，仅保存在当前浏览器</p>
+        <h3 class="settings-section__title">{{ t('settings.general.behaviorTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('settings.general.behaviorDesc') }}</p>
       </div>
       <div class="settings-section__body settings-prefs">
         <div
@@ -60,10 +89,10 @@
           :data-testid="`pref-${pref.key}`"
         >
           <div class="settings-pref__text">
-            <h4 class="settings-pref__label">{{ pref.label }}</h4>
-            <p v-if="pref.description" class="settings-pref__desc">{{ pref.description }}</p>
+            <h4 class="settings-pref__label">{{ prefLabel(pref) }}</h4>
+            <p v-if="pref.description" class="settings-pref__desc">{{ prefDescription(pref) }}</p>
           </div>
-          <div v-if="pref.type === 'enum'" class="settings-pref__control" role="group" :aria-label="pref.label">
+          <div v-if="pref.type === 'enum'" class="settings-pref__control" role="group" :aria-label="prefLabel(pref)">
             <button
               v-for="option in pref.options"
               :key="option.value"
@@ -73,7 +102,7 @@
               :aria-pressed="preferenceValues[pref.key] === option.value"
               @click="preferenceValues[pref.key] = option.value"
             >
-              {{ option.label }}
+              {{ prefOptionLabel(pref, option) }}
             </button>
           </div>
         </div>
@@ -87,8 +116,32 @@ import { reactive } from 'vue'
 import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, useTheme } from '../../context/ThemeContext'
 import { usePreference } from '../../hooks/usePreference'
 import { PREFERENCE_DEFINITIONS, normalizeTrafficView } from '../../preferences/definitions'
+import { useI18n } from '../../i18n'
 
 const { currentThemeId: currentTheme, setTheme, themes } = useTheme()
+const { locale, localeOptions, setLocale, t } = useI18n()
+
+function themeLabel(id) {
+  return t(`themes.${id}`)
+}
+
+function prefLabel(pref) {
+  if (pref.key === 'dashboard.trafficView') return t('settings.general.trafficViewLabel')
+  return pref.label
+}
+
+function prefDescription(pref) {
+  if (pref.key === 'dashboard.trafficView') return t('settings.general.trafficViewDesc')
+  return pref.description
+}
+
+function prefOptionLabel(pref, option) {
+  if (pref.key === 'dashboard.trafficView') {
+    if (option.value === 'nodes') return t('settings.general.trafficViewNodes')
+    if (option.value === 'rules') return t('settings.general.trafficViewRules')
+  }
+  return option.label
+}
 
 function previewThemes(id) {
   return id === 'system' ? [SYSTEM_LIGHT_THEME, SYSTEM_DARK_THEME] : [id]

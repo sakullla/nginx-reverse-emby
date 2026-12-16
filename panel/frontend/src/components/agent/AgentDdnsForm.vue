@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-ddns-form">
+  <div ref="rootRef" class="agent-ddns-form">
     <!-- 当前状态:打开弹窗即可对照解析结果;未配置时收起为一行空态 -->
     <div
       class="agent-ddns-form__status"
@@ -155,9 +155,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ddnsStatusBadge } from '../../constants/agentDetailLabels'
+import { useAutoI18n } from '../../i18n/domTranslator'
 import BaseSelect from '../base/BaseSelect.vue'
+
+const rootRef = ref(null)
+useAutoI18n(rootRef)
 import InlinePluginCapabilityCard from '../plugins/InlinePluginCapabilityCard.vue'
 
 const DDNS_PLUGIN_IDS = ['cloudflare-dns']

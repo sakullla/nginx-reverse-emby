@@ -1,18 +1,18 @@
 <template>
   <aside class="sidebar" :class="{ 'sidebar--collapsed': collapsed }">
     <div class="sidebar__header">
-      <RouterLink to="/" class="sidebar__brand-link" aria-label="Nginx Proxy 首页" title="Nginx Proxy">
+      <RouterLink to="/" class="sidebar__brand-link" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })" :title="BRAND_NAME">
         <span class="sidebar__logo"><BrandMark /></span>
         <span v-show="!collapsed" class="sidebar__brand-text">
-          <span class="sidebar__brand">Nginx Proxy</span>
-          <span class="sidebar__brand-sub">反向代理控制台</span>
+          <span class="sidebar__brand">{{ BRAND_NAME }}</span>
+          <span class="sidebar__brand-sub">{{ t('brand.subtitle') }}</span>
         </span>
       </RouterLink>
     </div>
 
     <!-- Expanded navigation -->
     <nav class="sidebar__nav" v-show="!collapsed">
-      <template v-for="item in navItems" :key="item.label">
+      <template v-for="item in navItems" :key="item.key || item.to">
         <!-- Single item -->
         <RouterLink v-if="item.type === 'item'" :to="item.to" class="sidebar__nav-item" :class="getItemActiveClass(item)" :aria-current="isItemActive(item) ? 'page' : undefined">
           <component :is="item.icon" />
@@ -21,15 +21,15 @@
 
         <!-- Group item -->
         <div v-else class="nav-group">
-          <button class="nav-group__header" :class="{ 'nav-group__header--active': isGroupActive(item) }" :aria-expanded="isGroupOpen(item.label) ? 'true' : 'false'" @click="toggleGroup(item.label)">
+          <button class="nav-group__header" :class="{ 'nav-group__header--active': isGroupActive(item) }" :aria-expanded="isGroupOpen(item.key) ? 'true' : 'false'" @click="toggleGroup(item.key)">
             <component :is="item.icon" />
             <span>{{ item.label }}</span>
-            <svg class="nav-group__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" :class="{ 'nav-group__chevron--open': isGroupOpen(item.label) }">
+            <svg class="nav-group__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" :class="{ 'nav-group__chevron--open': isGroupOpen(item.key) }">
               <polyline points="6 9 12 15 18 9"/>
             </svg>
           </button>
           <Transition name="nav-group">
-            <div v-show="isGroupOpen(item.label)" class="nav-group__children">
+            <div v-show="isGroupOpen(item.key)" class="nav-group__children">
               <template v-for="child in item.children" :key="child.href || child.to">
                 <a
                   v-if="child.href"
@@ -55,7 +55,7 @@
                 >
                   <component :is="child.icon" />
                   <span>{{ child.label }}</span>
-                  <span v-if="child.advanced" class="sidebar__nav-badge">高级</span>
+                  <span v-if="child.advanced" class="sidebar__nav-badge">{{ t('common.advanced') }}</span>
                 </RouterLink>
               </template>
             </div>
@@ -66,7 +66,7 @@
 
     <!-- Collapsed navigation with hover popup -->
     <nav class="sidebar__nav sidebar__nav--collapsed" v-show="collapsed">
-      <template v-for="item in navItems" :key="item.to || item.label">
+      <template v-for="item in navItems" :key="item.key || item.to">
         <RouterLink
           v-if="item.type === 'item'"
           :to="item.to"
@@ -78,15 +78,15 @@
           <component :is="item.icon" />
         </RouterLink>
 
-        <div v-else class="sidebar__nav-icon-wrap" :class="{ 'sidebar__nav-icon-wrap--pinned': pinnedGroup === item.label }" @keydown.escape="pinnedGroup = null">
+        <div v-else class="sidebar__nav-icon-wrap" :class="{ 'sidebar__nav-icon-wrap--pinned': pinnedGroup === item.key }" @keydown.escape="pinnedGroup = null">
           <button
             type="button"
             class="sidebar__nav-icon"
             :class="{ 'sidebar__nav-icon--active': isGroupActive(item) }"
             :title="item.label"
             :aria-label="item.label"
-            :aria-expanded="pinnedGroup === item.label"
-            @click="togglePinnedGroup(item.label)"
+            :aria-expanded="pinnedGroup === item.key"
+            @click="togglePinnedGroup(item.key)"
           >
             <component :is="item.icon" />
           </button>
@@ -116,7 +116,7 @@
               >
                 <component :is="child.icon" />
                 <span>{{ child.label }}</span>
-                <span v-if="child.advanced" class="sidebar__nav-badge">高级</span>
+                <span v-if="child.advanced" class="sidebar__nav-badge">{{ t('common.advanced') }}</span>
               </RouterLink>
             </template>
           </div>
@@ -125,14 +125,14 @@
     </nav>
 
     <div class="sidebar__footer">
-      <button class="sidebar__collapse-btn" type="button" @click="toggleCollapse" :aria-label="collapsed ? '展开侧栏' : '折叠侧栏'" :title="collapsed ? '展开侧栏' : '折叠侧栏'">
+      <button class="sidebar__collapse-btn" type="button" @click="toggleCollapse" :aria-label="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')" :title="collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="16" rx="2.5"/>
           <path d="M9 4v16"/>
           <path v-if="collapsed" d="m13 10 2 2-2 2"/>
           <path v-else d="m15 10-2 2 2 2"/>
         </svg>
-        <span v-show="!collapsed">收起侧栏</span>
+        <span v-show="!collapsed">{{ t('nav.collapseSidebarLabel') }}</span>
       </button>
     </div>
   </aside>
@@ -144,6 +144,8 @@ import { RouterLink, useRoute } from 'vue-router'
 import { useAccessControl } from '../../context/useAccessControl'
 import BrandMark from '../base/BrandMark.vue'
 import { pluginChildrenForGroup, usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
+import { BRAND_NAME } from '../../constants/brand'
+import { useI18n } from '../../i18n'
 
 // --- Icon components ---
 const ICON_ATTRS = { width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }
@@ -178,7 +180,46 @@ const icons = {
 }
 
 const { refreshActor } = useAccessControl()
+const { t } = useI18n()
 const route = useRoute()
+
+const DEFAULT_OPEN_GROUPS = ['traffic', 'infra', 'plugins']
+const LEGACY_GROUP_KEY_MAP = {
+  '流量管理': 'traffic',
+  '基础设施': 'infra',
+  '插件': 'plugins',
+  traffic: 'traffic',
+  infra: 'infra',
+  plugins: 'plugins'
+}
+
+function loadOpenGroups() {
+  const storedGroups = localStorage.getItem('sidebar_open_groups')
+  if (storedGroups == null) {
+    return new Set(DEFAULT_OPEN_GROUPS)
+  }
+  try {
+    const parsed = JSON.parse(storedGroups)
+    if (!Array.isArray(parsed)) {
+      return new Set(DEFAULT_OPEN_GROUPS)
+    }
+    let migrated = false
+    const normalized = []
+    for (const entry of parsed) {
+      const mapped = LEGACY_GROUP_KEY_MAP[entry] || entry
+      if (mapped !== entry) migrated = true
+      if (typeof mapped === 'string' && mapped && !normalized.includes(mapped)) {
+        normalized.push(mapped)
+      }
+    }
+    if (migrated) {
+      localStorage.setItem('sidebar_open_groups', JSON.stringify(normalized))
+    }
+    return new Set(normalized)
+  } catch {
+    return new Set(DEFAULT_OPEN_GROUPS)
+  }
+}
 
 function isPathActive(to) {
   return Boolean(to) && (route.path === to || route.path.startsWith(`${to}/`))
@@ -189,31 +230,31 @@ const { routes: pluginUIRoutes } = usePluginUIRoutes()
 
 const navItems = computed(() => {
   const items = [
-    { type: 'item', label: '首页', to: '/', icon: icons.home, activeMatch: (name) => name === 'dashboard' },
-    { type: 'item', label: '服务', to: '/services', icon: icons.service, activeMatch: (name) => name === 'services' },
+    { type: 'item', key: 'home', label: t('nav.home'), to: '/', icon: icons.home, activeMatch: (name) => name === 'dashboard' },
+    { type: 'item', key: 'services', label: t('nav.services'), to: '/services', icon: icons.service, activeMatch: (name) => name === 'services' },
     {
-      type: 'group', label: '流量管理', icon: icons.traffic,
+      type: 'group', key: 'traffic', label: t('nav.trafficGroup'), icon: icons.traffic,
       children: [
-        { label: 'HTTP 规则', to: '/rules', icon: icons.globe },
-        { label: 'L4 规则', to: '/l4', icon: icons.layers },
+        { label: t('nav.httpRules'), to: '/rules', icon: icons.globe },
+        { label: t('nav.l4Rules'), to: '/l4', icon: icons.layers },
       ],
     },
     {
-      type: 'group', label: '基础设施', icon: icons.infra,
+      type: 'group', key: 'infra', label: t('nav.infraGroup'), icon: icons.infra,
       children: [
-        { label: '证书中心', to: '/certs', icon: icons.shield, activeMatch: (name) => name === 'certs' || name === 'pki' },
+        { label: t('nav.certCenter'), to: '/certs', icon: icons.shield, activeMatch: (name) => name === 'certs' || name === 'pki' },
         ...pluginChildrenForGroup(pluginUIRoutes.value, '基础设施').map((child) => ({ ...child, icon: icons.key })),
-        { label: 'Relay 监听器', to: '/relay-listeners', icon: icons.relay },
-        { label: '节点管理', to: '/agents', icon: icons.monitor, activeMatch: (name) => name === 'agents' || name === 'agent-detail' },
-        { label: '日志中心', to: '/logs', icon: icons.logs, activeMatch: (name) => name === 'logs' },
+        { label: t('nav.relayListeners'), to: '/relay-listeners', icon: icons.relay },
+        { label: t('nav.agents'), to: '/agents', icon: icons.monitor, activeMatch: (name) => name === 'agents' || name === 'agent-detail' },
+        { label: t('nav.logs'), to: '/logs', icon: icons.logs, activeMatch: (name) => name === 'logs' },
       ],
     },
     {
-      type: 'group', label: '插件', icon: icons.plugin,
+      type: 'group', key: 'plugins', label: t('nav.pluginsGroup'), icon: icons.plugin,
       children: [
         {
-          label: '插件市场',
-          title: '浏览并安装插件，安装后继续部署或发布',
+          label: t('nav.marketplace'),
+          title: t('nav.marketplaceTitle'),
           to: '/plugins/marketplace',
           icon: icons.store,
           activeMatch: (name) =>
@@ -222,8 +263,8 @@ const navItems = computed(() => {
             || name === 'plugin-repositories',
         },
         {
-          label: '已安装插件',
-          title: '查看尚未部署、待发布、已可用或异常',
+          label: t('nav.installedPlugins'),
+          title: t('nav.installedPluginsTitle'),
           to: '/plugins',
           icon: icons.package,
           activeMatch: (name) => name === 'plugins' || name === 'plugin-detail',
@@ -231,35 +272,32 @@ const navItems = computed(() => {
       ],
     },
   ]
-  items.push({ type: 'item', label: '设置', to: '/settings', icon: icons.settings })
+  items.push({ type: 'item', key: 'settings', label: t('nav.settings'), to: '/settings', icon: icons.settings })
   return items
 })
 
 const collapsed = ref(localStorage.getItem('sidebar_collapsed') === 'true')
 const pinnedGroup = ref(null)
 
-function togglePinnedGroup(label) {
-  pinnedGroup.value = pinnedGroup.value === label ? null : label
+function togglePinnedGroup(key) {
+  pinnedGroup.value = pinnedGroup.value === key ? null : key
 }
 
-const storedGroups = localStorage.getItem('sidebar_open_groups')
-const openGroups = ref(new Set(storedGroups == null
-  ? ['流量管理', '基础设施', '插件']
-  : JSON.parse(storedGroups)))
+const openGroups = ref(loadOpenGroups())
 
 function isItemActive(item) { return item.activeMatch ? item.activeMatch(route.name) : isPathActive(item.to) }
 function isChildActive(child) { return child.activeMatch ? child.activeMatch(route.name) : isPathActive(child.to) }
 function navItemAriaLabel(item) {
   return item.title && item.title !== item.label ? `${item.label}，${item.title}` : item.label
 }
-function isGroupOpen(label) { return openGroups.value.has(label) }
+function isGroupOpen(key) { return openGroups.value.has(key) }
 function isGroupActive(group) {
   if (group.children.some((child) => isChildActive(child))) return true
   return Boolean(group.activePathPrefix && route.path.startsWith(group.activePathPrefix))
 }
 
-function toggleGroup(label) {
-  if (openGroups.value.has(label)) { openGroups.value.delete(label) } else { openGroups.value.add(label) }
+function toggleGroup(key) {
+  if (openGroups.value.has(key)) { openGroups.value.delete(key) } else { openGroups.value.add(key) }
   saveGroups()
 }
 
@@ -276,8 +314,8 @@ function toggleCollapse() {
 
 function openActiveGroups() {
   for (const item of navItems.value) {
-    if (item.type === 'group' && isGroupActive(item) && !isGroupOpen(item.label)) {
-      openGroups.value.add(item.label)
+    if (item.type === 'group' && isGroupActive(item) && !isGroupOpen(item.key)) {
+      openGroups.value.add(item.key)
     }
   }
 }
@@ -288,7 +326,7 @@ onMounted(() => {
 })
 watch(() => route.path, openActiveGroups)
 watch(() => route.path, () => { pinnedGroup.value = null })
-watch(() => navItems.value.map((item) => item.label).join(), openActiveGroups)
+watch(() => navItems.value.map((item) => item.key).join(), openActiveGroups)
 </script>
 
 <style scoped>

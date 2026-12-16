@@ -75,7 +75,7 @@
             @mousemove="!option.disabled && (activeIndex = index)"
             @click="choose(option)"
           >
-            <span class="base-select__option-label">{{ option.label }}</span>
+            <span class="base-select__option-label">{{ formatLabel(option.label) }}</span>
             <svg
               v-if="isSelected(option)"
               class="base-select__check"
@@ -98,6 +98,12 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
+import { locale } from '../../i18n'
+import { translateZhText } from '../../i18n/domTranslator'
+
+function formatLabel(raw) {
+  return locale.value === 'en-US' ? translateZhText(String(raw ?? '')) : String(raw ?? '')
+}
 
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean], default: '' },
@@ -145,7 +151,7 @@ const selectedIndex = computed(() => props.options.findIndex(isSelected))
 
 const selectedLabel = computed(() => {
   const hit = props.options[selectedIndex.value]
-  return hit ? hit.label : props.placeholder
+  return formatLabel(hit ? hit.label : props.placeholder)
 })
 
 function findFirstEnabledIndex() {

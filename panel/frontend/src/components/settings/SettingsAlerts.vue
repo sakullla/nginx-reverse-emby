@@ -2,23 +2,23 @@
   <div class="settings-alerts">
     <header class="task-header">
       <div class="task-header__text">
-        <h2 class="task-header__title">告警通知</h2>
-        <p class="task-header__desc">配置主动告警渠道（Webhook / Telegram / SMTP / Bark），密钥由 Secret Vault 加密托管</p>
+        <h2 class="task-header__title">{{ t('settings.alerts.title') }}</h2>
+        <p class="task-header__desc">{{ t('settings.alerts.desc') }}</p>
       </div>
       <div class="task-header__actions">
-        <div v-if="!loadingChannels && !channelsError" class="task-header__stats" aria-label="渠道统计">
+        <div v-if="!loadingChannels && !channelsError" class="task-header__stats" :aria-label="t('settings.alerts.statsAria')">
           <div class="task-header__stat">
             <span class="task-header__stat-value">{{ channels.length }}</span>
-            <span class="task-header__stat-label">渠道</span>
+            <span class="task-header__stat-label">{{ t('settings.alerts.statChannels') }}</span>
           </div>
           <div class="task-header__stat-divider" aria-hidden="true"></div>
           <div class="task-header__stat">
             <span class="task-header__stat-value">{{ enabledCount }}</span>
-            <span class="task-header__stat-label">启用</span>
+            <span class="task-header__stat-label">{{ t('settings.alerts.statEnabled') }}</span>
           </div>
         </div>
         <button type="button" class="btn btn--primary" data-testid="alert-create-btn" @click="openCreate">
-          新建渠道
+          {{ t('settings.alerts.createBtn') }}
         </button>
       </div>
     </header>
@@ -31,27 +31,27 @@
       data-testid="alert-feedback"
     >
       <span>{{ feedbackBanner.message }}</span>
-      <button type="button" class="alerts-banner__close" aria-label="关闭提示" @click="feedbackBanner = null">×</button>
+      <button type="button" class="alerts-banner__close" :aria-label="t('settings.alerts.closeNoticeAria')" @click="feedbackBanner = null">×</button>
     </div>
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">通知渠道</h3>
-        <p class="settings-section__desc">触发节点离线、流量预警/阻断、证书续签失败或 PKI 异常时异步投递，按冷却窗口防风暴</p>
+        <h3 class="settings-section__title">{{ t('settings.alerts.channelsTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('settings.alerts.channelsDesc') }}</p>
       </div>
       <div class="settings-section__body">
         <SkeletonList
           v-if="loadingChannels"
           variant="rows"
           :count="2"
-          label="正在加载告警渠道"
+          :label="t('settings.alerts.loadingChannels')"
           data-testid="alerts-loading"
         />
 
         <ErrorState
           v-else-if="channelsError"
           compact
-          title="告警渠道加载失败"
+          :title="t('settings.alerts.loadErrorTitle')"
           :message="channelsError"
           :retrying="loadingChannels"
           data-testid="alerts-error"
@@ -59,9 +59,9 @@
         />
 
         <div v-else-if="!channels.length" class="alerts-empty" data-testid="alerts-empty">
-          <p class="alerts-empty__title">尚未配置告警渠道</p>
-          <p class="alerts-empty__desc">添加 Webhook、Telegram、SMTP 或 Bark 渠道以接收主动异常通知</p>
-          <button type="button" class="btn btn--primary" @click="openCreate">创建第一个告警渠道</button>
+          <p class="alerts-empty__title">{{ t('settings.alerts.emptyTitle') }}</p>
+          <p class="alerts-empty__desc">{{ t('settings.alerts.emptyDesc') }}</p>
+          <button type="button" class="btn btn--primary" @click="openCreate">{{ t('settings.alerts.emptyCreateBtn') }}</button>
         </div>
 
         <div v-else class="alerts-channel-list">
@@ -80,17 +80,17 @@
                     class="alert-badge"
                     :class="channel.enabled ? 'alert-badge--on' : 'alert-badge--off'"
                   >
-                    {{ channel.enabled ? '启用' : '停用' }}
+                    {{ channel.enabled ? t('common.enabled') : t('common.disabled') }}
                   </span>
                   <span class="alert-badge alert-badge--type">{{ channelTypeLabel(channel.type) }}</span>
                   <span v-if="channel.has_secret" class="alert-badge alert-badge--vault" data-testid="alert-vault-badge">
-                    密钥已加密存 Vault
+                    {{ t('settings.alerts.vaultBadge') }}
                   </span>
                 </div>
                 <p class="alert-channel-card__meta">
                   <span>{{ channelTargetSummary(channel) }}</span>
                   <span aria-hidden="true">·</span>
-                  <span>冷却 {{ channel.cooldown_seconds }}s</span>
+                  <span>{{ t('settings.alerts.cooldownLabel', { seconds: channel.cooldown_seconds }) }}</span>
                 </p>
               </div>
               <div class="alert-channel-card__actions">
@@ -101,7 +101,7 @@
                   data-testid="alert-test-btn"
                   @click="handleTest(channel)"
                 >
-                  {{ testingChannelId === channel.id ? '发送中...' : '测试发送' }}
+                  {{ testingChannelId === channel.id ? t('settings.alerts.sending') : t('settings.alerts.testSend') }}
                 </button>
                 <button
                   type="button"
@@ -109,7 +109,7 @@
                   data-testid="alert-edit-btn"
                   @click="openEdit(channel)"
                 >
-                  编辑
+                  {{ t('common.edit') }}
                 </button>
                 <button
                   type="button"
@@ -117,12 +117,12 @@
                   data-testid="alert-delete-btn"
                   @click="confirmDelete(channel)"
                 >
-                  删除
+                  {{ t('common.delete') }}
                 </button>
               </div>
             </div>
             <div class="alert-channel-card__events">
-              <span v-if="!channel.events || !channel.events.length" class="alert-event-chip">全部告警事件</span>
+              <span v-if="!channel.events || !channel.events.length" class="alert-event-chip">{{ t('settings.alerts.allEvents') }}</span>
               <span
                 v-for="ev in channel.events || []"
                 :key="ev"
@@ -139,20 +139,20 @@
     <section class="settings-section">
       <div class="settings-section__header alerts-history-header">
         <div>
-          <h3 class="settings-section__title">投递历史</h3>
-          <p class="settings-section__desc">保留最近投递记录，错误信息中的敏感凭据已自动脱敏</p>
+          <h3 class="settings-section__title">{{ t('settings.alerts.historyTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('settings.alerts.historyDesc') }}</p>
         </div>
         <div class="alerts-history-controls">
           <select
             v-model="deliveryStatusFilter"
             class="alerts-select"
-            aria-label="筛选投递状态"
+            :aria-label="t('settings.alerts.filterStatusAria')"
             data-testid="delivery-status-filter"
             @change="loadDeliveries"
           >
-            <option value="">全部状态</option>
-            <option value="sent">成功</option>
-            <option value="failed">失败</option>
+            <option value="">{{ t('common.allStatus') }}</option>
+            <option value="sent">{{ t('common.succeeded') }}</option>
+            <option value="failed">{{ t('common.failed') }}</option>
           </select>
           <button
             type="button"
@@ -161,14 +161,14 @@
             data-testid="delivery-refresh-btn"
             @click="loadDeliveries"
           >
-            刷新
+            {{ t('common.refresh') }}
           </button>
         </div>
       </div>
       <div class="settings-section__body">
-        <div v-if="loadingDeliveries && !deliveries.length" class="alerts-muted">正在加载投递记录...</div>
+        <div v-if="loadingDeliveries && !deliveries.length" class="alerts-muted">{{ t('settings.alerts.loadingDeliveries') }}</div>
         <div v-else-if="deliveriesError" class="alerts-error-inline">{{ deliveriesError }}</div>
-        <div v-else-if="!deliveries.length" class="alerts-muted" data-testid="deliveries-empty">暂无投递记录</div>
+        <div v-else-if="!deliveries.length" class="alerts-muted" data-testid="deliveries-empty">{{ t('settings.alerts.emptyDeliveries') }}</div>
         <div v-else class="alerts-delivery-list">
           <div
             v-for="item in deliveries"
@@ -182,7 +182,7 @@
                   class="alert-badge"
                   :class="item.status === 'sent' ? 'alert-badge--on' : 'alert-badge--fail'"
                 >
-                  {{ item.status === 'sent' ? '成功' : '失败' }}
+                  {{ item.status === 'sent' ? t('common.succeeded') : t('common.failed') }}
                 </span>
                 <strong class="alert-delivery-row__title">{{ item.title || eventLabel(item.event_type) }}</strong>
                 <span class="alert-delivery-row__channel">{{ item.channel_name }} ({{ channelTypeLabel(item.channel_type) }})</span>
@@ -192,7 +192,7 @@
             </div>
             <div class="alert-delivery-row__meta">
               <span>{{ eventLabel(item.event_type) }}</span>
-              <span>尝试 {{ item.attempts }} 次</span>
+              <span>{{ t('settings.alerts.attemptsLabel', { count: item.attempts }) }}</span>
               <span>{{ formatTime(item.created_at) }}</span>
             </div>
           </div>
@@ -202,7 +202,7 @@
 
     <BaseModal
       v-model="showModal"
-      :title="editingChannel ? '编辑告警渠道' : '新建告警渠道'"
+      :title="editingChannel ? t('settings.alerts.modalEditTitle') : t('settings.alerts.modalCreateTitle')"
       size="lg"
       :close-on-click-modal="false"
     >
@@ -211,53 +211,53 @@
 
         <div class="alert-form__grid">
           <label class="alert-field">
-            <span class="alert-field__label">渠道名称 *</span>
-            <input v-model.trim="form.name" type="text" class="alert-input" required placeholder="例如：运维 Telegram 群" />
+            <span class="alert-field__label">{{ t('settings.alerts.channelNameLabel') }}</span>
+            <input v-model.trim="form.name" type="text" class="alert-input" required :placeholder="t('settings.alerts.channelNamePlaceholder')" />
           </label>
 
           <label class="alert-field">
-            <span class="alert-field__label">渠道类型 *</span>
+            <span class="alert-field__label">{{ t('settings.alerts.channelTypeLabel') }}</span>
             <select v-model="form.type" class="alert-input" :disabled="!!editingChannel">
-              <option v-for="t in channelTypes" :key="t.id" :value="t.id">{{ t.label }}</option>
+              <option v-for="ct in channelTypes" :key="ct.id" :value="ct.id">{{ channelTypeLabel(ct.id) }}</option>
             </select>
           </label>
 
           <label class="alert-field">
-            <span class="alert-field__label">冷却时间（秒）</span>
+            <span class="alert-field__label">{{ t('settings.alerts.cooldownSecondsLabel') }}</span>
             <input v-model.number="form.cooldown_seconds" type="number" min="0" max="86400" class="alert-input" />
           </label>
 
           <label class="alert-field alert-field--checkbox">
             <input v-model="form.enabled" type="checkbox" />
-            <span>启用此告警渠道</span>
+            <span>{{ t('settings.alerts.enableChannelLabel') }}</span>
           </label>
         </div>
 
         <!-- Webhook -->
         <div v-if="form.type === 'webhook'" class="alert-form__section">
           <label class="alert-field">
-            <span class="alert-field__label">Webhook URL *</span>
+            <span class="alert-field__label">{{ t('settings.alerts.webhookUrlLabel') }}</span>
             <input v-model.trim="form.webhook.url" type="url" class="alert-input" required placeholder="https://hooks.example.com/alerts" />
           </label>
           <div class="alert-form__grid">
             <label class="alert-field">
-              <span class="alert-field__label">HMAC 签名密钥（可选，存 Vault）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.hmacSecretLabel') }}</span>
               <input
                 v-model="form.secrets.secret"
                 type="password"
                 autocomplete="new-password"
                 class="alert-input"
-                :placeholder="hasSecretField('secret') ? '已存 Vault，留空保持不变' : '留空不启用签名'"
+                :placeholder="hasSecretField('secret') ? t('settings.alerts.vaultPlaceholderKeep') : t('settings.alerts.hmacPlaceholderEmpty')"
               />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">Bearer Token（可选，存 Vault）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.bearerTokenLabel') }}</span>
               <input
                 v-model="form.secrets.bearer_token"
                 type="password"
                 autocomplete="new-password"
                 class="alert-input"
-                :placeholder="hasSecretField('bearer_token') ? '已存 Vault，留空保持不变' : '留空不附带 Authorization'"
+                :placeholder="hasSecretField('bearer_token') ? t('settings.alerts.vaultPlaceholderKeep') : t('settings.alerts.bearerPlaceholderEmpty')"
               />
             </label>
           </div>
@@ -267,23 +267,23 @@
         <div v-else-if="form.type === 'telegram'" class="alert-form__section">
           <div class="alert-form__grid">
             <label class="alert-field">
-              <span class="alert-field__label">Chat ID *</span>
+              <span class="alert-field__label">{{ t('settings.alerts.chatIdLabel') }}</span>
               <input v-model.trim="form.telegram.chat_id" type="text" class="alert-input" required placeholder="-1001234567890" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">Bot Token {{ editingChannel ? '（存 Vault）' : '*（存 Vault）' }}</span>
+              <span class="alert-field__label">{{ editingChannel ? t('settings.alerts.botTokenLabelEdit') : t('settings.alerts.botTokenLabelCreate') }}</span>
               <input
                 v-model="form.secrets.bot_token"
                 type="password"
                 autocomplete="new-password"
                 class="alert-input"
                 :required="!editingChannel"
-                :placeholder="hasSecretField('bot_token') ? '已存 Vault，留空保持不变' : '123456:ABC-DEF...'"
+                :placeholder="hasSecretField('bot_token') ? t('settings.alerts.vaultPlaceholderKeep') : '123456:ABC-DEF...'"
               />
             </label>
           </div>
           <label class="alert-field">
-            <span class="alert-field__label">API Base URL（可选）</span>
+            <span class="alert-field__label">{{ t('settings.alerts.apiBaseUrlLabel') }}</span>
             <input v-model.trim="form.telegram.api_base_url" type="url" class="alert-input" placeholder="https://api.telegram.org" />
           </label>
         </div>
@@ -292,44 +292,44 @@
         <div v-else-if="form.type === 'smtp'" class="alert-form__section">
           <div class="alert-form__grid">
             <label class="alert-field">
-              <span class="alert-field__label">SMTP 主机 *</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpHostLabel') }}</span>
               <input v-model.trim="form.smtp.host" type="text" class="alert-input" required placeholder="smtp.example.com" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">端口 *</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpPortLabel') }}</span>
               <input v-model.number="form.smtp.port" type="number" min="1" max="65535" class="alert-input" required />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">用户名（可选）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpUserLabel') }}</span>
               <input v-model.trim="form.smtp.username" type="text" class="alert-input" placeholder="alerts@example.com" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">密码（可选，存 Vault）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpPasswordLabel') }}</span>
               <input
                 v-model="form.secrets.password"
                 type="password"
                 autocomplete="new-password"
                 class="alert-input"
-                :placeholder="hasSecretField('password') ? '已存 Vault，留空保持不变' : '留空不修改'"
+                :placeholder="hasSecretField('password') ? t('settings.alerts.vaultPlaceholderKeep') : t('settings.alerts.smtpPasswordPlaceholderEmpty')"
               />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">发件人 From *</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpFromLabel') }}</span>
               <input v-model.trim="form.smtp.from" type="email" class="alert-input" required placeholder="alerts@example.com" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">收件人 To（逗号分隔）*</span>
+              <span class="alert-field__label">{{ t('settings.alerts.smtpToLabel') }}</span>
               <input v-model.trim="form.smtp.to" type="text" class="alert-input" required placeholder="ops@example.com, admin@example.com" />
             </label>
           </div>
           <div class="alert-form__flags">
             <label class="alert-field alert-field--checkbox">
               <input v-model="form.smtp.use_tls" type="checkbox" />
-              <span>隐式 TLS（如 465 端口）</span>
+              <span>{{ t('settings.alerts.smtpUseTlsLabel') }}</span>
             </label>
             <label class="alert-field alert-field--checkbox">
               <input v-model="form.smtp.starttls" type="checkbox" />
-              <span>STARTTLS（如 587 端口）</span>
+              <span>{{ t('settings.alerts.smtpStartTlsLabel') }}</span>
             </label>
           </div>
         </div>
@@ -338,45 +338,45 @@
         <div v-else-if="form.type === 'bark'" class="alert-form__section">
           <div class="alert-form__grid">
             <label class="alert-field">
-              <span class="alert-field__label">Device Key {{ editingChannel ? '（存 Vault）' : '*（存 Vault）' }}</span>
+              <span class="alert-field__label">{{ editingChannel ? t('settings.alerts.deviceKeyLabelEdit') : t('settings.alerts.deviceKeyLabelCreate') }}</span>
               <input
                 v-model="form.secrets.device_key"
                 type="password"
                 autocomplete="new-password"
                 class="alert-input"
                 :required="!editingChannel"
-                :placeholder="hasSecretField('device_key') ? '已存 Vault，留空保持不变' : 'Bark Device Key'"
+                :placeholder="hasSecretField('device_key') ? t('settings.alerts.vaultPlaceholderKeep') : 'Bark Device Key'"
               />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">服务地址（可选）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.barkServerUrlLabel') }}</span>
               <input v-model.trim="form.bark.server_url" type="url" class="alert-input" placeholder="https://api.day.app" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">通知分组</span>
+              <span class="alert-field__label">{{ t('settings.alerts.barkGroupLabel') }}</span>
               <input v-model.trim="form.bark.group" type="text" class="alert-input" placeholder="NRE" />
             </label>
             <label class="alert-field">
-              <span class="alert-field__label">提示音（可选）</span>
+              <span class="alert-field__label">{{ t('settings.alerts.barkSoundLabel') }}</span>
               <input v-model.trim="form.bark.sound" type="text" class="alert-input" placeholder="alarm" />
             </label>
           </div>
         </div>
 
         <div class="alert-form__section">
-          <span class="alert-field__label">订阅事件（全部不勾选则订阅所有告警事件）</span>
+          <span class="alert-field__label">{{ t('settings.alerts.subscribeEventsLabel') }}</span>
           <div class="alert-events-grid">
             <label v-for="ev in eventTypes" :key="ev.id" class="alert-event-option">
               <input v-model="form.events" type="checkbox" :value="ev.id" />
-              <span>{{ ev.label }}</span>
+              <span>{{ eventLabel(ev.id) }}</span>
             </label>
           </div>
         </div>
 
         <div class="alert-form__footer">
-          <button type="button" class="btn btn--secondary" @click="showModal = false">取消</button>
+          <button type="button" class="btn btn--secondary" @click="showModal = false">{{ t('common.cancel') }}</button>
           <button type="submit" class="btn btn--primary" :disabled="saving" data-testid="alert-submit-btn">
-            {{ saving ? '保存中...' : '保存渠道' }}
+            {{ saving ? t('settings.alerts.savingBtn') : t('settings.alerts.saveBtn') }}
           </button>
         </div>
       </form>
@@ -384,10 +384,10 @@
 
     <DeleteConfirmDialog
       :show="!!deletingChannel"
-      title="确认删除告警渠道"
-      message="删除后该渠道将立即停止接收后续告警通知。"
+      :title="t('settings.alerts.deleteTitle')"
+      :message="t('settings.alerts.deleteMessage')"
       :name="deletingChannel?.name"
-      confirm-text="确认删除"
+      :confirm-text="t('settings.alerts.deleteConfirm')"
       :loading="deleting"
       :error="deleteError"
       @confirm="executeDelete"
@@ -412,7 +412,9 @@ import BaseModal from '../base/BaseModal.vue'
 import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
+import { useI18n } from '../../i18n'
 
+const { t } = useI18n()
 const channelTypes = ALERT_CHANNEL_TYPES
 const eventTypes = ALERT_EVENT_TYPES
 
@@ -459,12 +461,16 @@ const form = reactive({
 const enabledCount = computed(() => channels.value.filter((ch) => ch.enabled).length)
 
 function channelTypeLabel(type) {
-  return channelTypes.find((t) => t.id === type)?.label || type
+  const key = `settings.alerts.types.${type}`
+  const localized = t(key)
+  return localized !== key ? localized : (channelTypes.find((item) => item.id === type)?.label || type)
 }
 
 function eventLabel(eventType) {
-  if (eventType === 'alert.test') return '手动测试'
-  return eventTypes.find((e) => e.id === eventType)?.label || eventType
+  if (eventType === 'alert.test') return t('settings.alerts.manualTest')
+  const key = `settings.alerts.events.${eventType}`
+  const localized = t(key)
+  return localized !== key ? localized : (eventTypes.find((e) => e.id === eventType)?.label || eventType)
 }
 
 function channelTargetSummary(channel) {
@@ -607,15 +613,15 @@ async function submitForm() {
     const payload = buildPayload()
     if (editingChannel.value) {
       await updateAlertChannel(editingChannel.value.id, payload)
-      feedbackBanner.value = { ok: true, message: `告警渠道「${payload.name}」已更新` }
+      feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackUpdated', { name: payload.name }) }
     } else {
       await createAlertChannel(payload)
-      feedbackBanner.value = { ok: true, message: `告警渠道「${payload.name}」已创建` }
+      feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackCreated', { name: payload.name }) }
     }
     showModal.value = false
     await loadChannels()
   } catch (err) {
-    formError.value = err?.message || '保存告警渠道失败'
+    formError.value = err?.message || t('settings.alerts.feedbackSaveFailed')
   } finally {
     saving.value = false
   }
@@ -627,16 +633,19 @@ async function handleTest(channel) {
   try {
     const delivery = await testAlertChannel(channel.id)
     if (delivery?.status === 'sent') {
-      feedbackBanner.value = { ok: true, message: `测试通知已成功发送至「${channel.name}」` }
+      feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackTestSent', { name: channel.name }) }
     } else {
       feedbackBanner.value = {
         ok: false,
-        message: `测试通知发送失败（${channel.name}）：${delivery?.error_message || '请检查渠道配置'}`
+        message: t('settings.alerts.feedbackTestFailed', {
+          name: channel.name,
+          error: delivery?.error_message || t('settings.alerts.feedbackTestCheckConfig')
+        })
       }
     }
     await loadDeliveries()
   } catch (err) {
-    feedbackBanner.value = { ok: false, message: err?.message || '测试发送失败' }
+    feedbackBanner.value = { ok: false, message: err?.message || t('settings.alerts.feedbackTestError') }
   } finally {
     testingChannelId.value = ''
   }
@@ -660,10 +669,10 @@ async function executeDelete() {
     const name = deletingChannel.value.name
     await deleteAlertChannel(deletingChannel.value.id)
     deletingChannel.value = null
-    feedbackBanner.value = { ok: true, message: `已删除告警渠道「${name}」` }
+    feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackDeleted', { name }) }
     await loadChannels()
   } catch (err) {
-    deleteError.value = err?.message || '删除失败'
+    deleteError.value = err?.message || t('settings.alerts.feedbackDeleteFailed')
   } finally {
     deleting.value = false
   }
@@ -675,7 +684,7 @@ async function loadChannels() {
   try {
     channels.value = await fetchAlertChannels()
   } catch (err) {
-    channelsError.value = err?.message || '加载告警渠道失败'
+    channelsError.value = err?.message || t('settings.alerts.errorLoadChannels')
   } finally {
     loadingChannels.value = false
   }
@@ -690,7 +699,7 @@ async function loadDeliveries() {
       limit: 50
     })
   } catch (err) {
-    deliveriesError.value = err?.message || '加载投递历史失败'
+    deliveriesError.value = err?.message || t('settings.alerts.errorLoadDeliveries')
   } finally {
     loadingDeliveries.value = false
   }

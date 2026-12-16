@@ -1,11 +1,11 @@
 <template>
   <header class="topbar" :class="{ 'topbar--compact': compact }">
     <div class="topbar__left">
-      <RouterLink v-if="compact" to="/" class="topbar__brand" aria-label="Nginx Proxy 首页">
+      <RouterLink v-if="compact" to="/" class="topbar__brand" :aria-label="t('brand.homeAria', { brand: BRAND_NAME })">
         <span class="topbar__logo"><BrandMark /></span>
-        <span class="topbar__name">Nginx Proxy</span>
+        <span class="topbar__name">{{ BRAND_NAME }}</span>
       </RouterLink>
-      <nav v-else-if="crumbs.title" class="topbar__crumbs" aria-label="当前位置">
+      <nav v-else-if="crumbs.title" class="topbar__crumbs" :aria-label="t('nav.breadcrumbAria')">
         <template v-if="crumbs.section">
           <component
             :is="crumbs.sectionTo ? 'RouterLink' : 'span'"
@@ -21,18 +21,20 @@
     <div class="topbar__actions">
       <button
         class="topbar__search"
-        aria-label="全局搜索"
+        :aria-label="t('topbar.globalSearch')"
         aria-keyshortcuts="Control+K"
-        title="全局搜索 (Ctrl+K 或 /)"
+        :title="t('topbar.globalSearchTitle')"
         @click="$emit('open-search')"
       >
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7"/>
           <path d="m20 20-3.5-3.5"/>
         </svg>
-        <span class="topbar__search-label">搜索规则、节点、证书…</span>
+        <span class="topbar__search-label">{{ t('topbar.searchPlaceholder') }}</span>
         <kbd class="topbar__search-kbd">Ctrl K</kbd>
       </button>
+
+      <LanguageSwitcher :compact="compact" />
 
       <ThemeSelector />
 
@@ -42,8 +44,8 @@
           type="button"
           class="topbar__avatar"
           :class="{ 'topbar__avatar--open': accountMenuOpen }"
-          title="账号"
-          aria-label="账号"
+          :title="t('topbar.account')"
+          :aria-label="t('topbar.account')"
           aria-haspopup="menu"
           :aria-expanded="accountMenuOpen ? 'true' : 'false'"
           aria-controls="topbar-account-menu"
@@ -64,14 +66,14 @@
             id="topbar-account-menu"
             class="topbar__menu"
             role="menu"
-            aria-label="账号"
+            :aria-label="t('topbar.account')"
             @keydown="onMenuKeydown"
           >
             <div v-if="accountLabel" class="topbar__menu-identity" role="none">
               <span class="topbar__menu-avatar" aria-hidden="true">{{ accountInitial }}</span>
               <span class="topbar__menu-identity-text">
                 <strong class="topbar__menu-identity-name">{{ accountLabel }}</strong>
-                <span class="topbar__menu-identity-label">当前账号</span>
+                <span class="topbar__menu-identity-label">{{ t('topbar.currentAccount') }}</span>
               </span>
             </div>
             <div v-if="accountLabel" class="topbar__menu-sep" role="separator"></div>
@@ -85,7 +87,7 @@
                 <circle cx="12" cy="12" r="3"/>
                 <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>
               </svg>
-              设置
+              {{ t('topbar.settings') }}
             </RouterLink>
             <button
               type="button"
@@ -98,7 +100,7 @@
                 <polyline points="16 17 21 12 16 7"/>
                 <line x1="21" y1="12" x2="9" y2="12"/>
               </svg>
-              退出
+              {{ t('topbar.logout') }}
             </button>
           </div>
         </Transition>
@@ -114,6 +116,10 @@ import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
 import ThemeSelector from '../base/ThemeSelector.vue'
 import BrandMark from '../base/BrandMark.vue'
+import LanguageSwitcher from '../base/LanguageSwitcher.vue'
+import { BRAND_NAME } from '../../constants/brand'
+import { useI18n } from '../../i18n'
+import { translateZhText } from '../../i18n/domTranslator'
 
 defineProps({
   compact: { type: Boolean, default: false }
@@ -123,26 +129,56 @@ defineEmits(['open-search'])
 const router = useRouter()
 const route = useRoute()
 const { actor } = useAccessControl()
+const { locale, t } = useI18n()
 
-const SECTIONS = {
-  rules: '流量管理',
-  l4: '流量管理',
-  certs: '基础设施',
-  pki: '基础设施',
-  'relay-listeners': '基础设施',
-  agents: '基础设施',
-  'agent-detail': { label: '节点管理', to: '/agents' },
-  plugins: '插件',
-  'plugin-marketplace': '插件',
-  'plugin-marketplace-detail': { label: '插件市场', to: '/plugins/marketplace' },
-  'plugin-repositories': '插件',
-  'plugin-detail': { label: '已安装插件', to: '/plugins' }
+const ROUTE_TITLE_KEYS = {
+  setup: 'routes.setup',
+  login: 'routes.login',
+  dashboard: 'routes.dashboard',
+  agents: 'routes.agents',
+  'agent-detail': 'routes.agentDetail',
+  logs: 'routes.logs',
+  services: 'routes.services',
+  rules: 'routes.rules',
+  l4: 'routes.l4',
+  certs: 'routes.certs',
+  pki: 'routes.pki',
+  'relay-listeners': 'routes.relayListeners',
+  plugins: 'routes.plugins',
+  'plugin-marketplace': 'routes.pluginMarketplace',
+  'plugin-marketplace-detail': 'routes.pluginMarketplaceDetail',
+  'plugin-repositories': 'routes.pluginRepositories',
+  'plugin-detail': 'routes.pluginDetail',
+  settings: 'routes.settings'
 }
 
+const SECTIONS = computed(() => ({
+  rules: t('nav.trafficGroup'),
+  l4: t('nav.trafficGroup'),
+  certs: t('nav.infraGroup'),
+  pki: t('nav.infraGroup'),
+  'relay-listeners': t('nav.infraGroup'),
+  agents: t('nav.infraGroup'),
+  logs: t('nav.infraGroup'),
+  'agent-detail': { label: t('nav.agents'), to: '/agents' },
+  plugins: t('nav.pluginsGroup'),
+  'plugin-marketplace': t('nav.pluginsGroup'),
+  'plugin-marketplace-detail': { label: t('nav.marketplace'), to: '/plugins/marketplace' },
+  'plugin-repositories': t('nav.pluginsGroup'),
+  'plugin-detail': { label: t('nav.installedPlugins'), to: '/plugins' }
+}))
+
 const crumbs = computed(() => {
-  const section = SECTIONS[route.name]
+  const section = SECTIONS.value[route.name]
   // 桌面端品牌只在 Sidebar 显示；缺少路由标题时不回落为品牌名。
-  const title = String(route.meta?.title || '').split(' · ')[0]
+  let rawTitle = ''
+  if (route.meta?.titleKey) {
+    rawTitle = t(route.meta.titleKey)
+  } else if (route.meta?.title) {
+    const routeKey = ROUTE_TITLE_KEYS[route.name]
+    rawTitle = routeKey ? t(routeKey) : (locale.value === 'en-US' ? translateZhText(String(route.meta.title)) : String(route.meta.title))
+  }
+  const title = String(rawTitle || '').split(' · ')[0]
   if (!section) return { section: '', sectionTo: null, title }
   if (typeof section === 'string') return { section, sectionTo: null, title }
   return { section: section.label, sectionTo: section.to, title }

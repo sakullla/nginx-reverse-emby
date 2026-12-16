@@ -24,11 +24,11 @@
           </div>
 
           <!-- 标题 -->
-          <h3 :id="titleId" class="delete-dialog__title">{{ title }}</h3>
+          <h3 :id="titleId" class="delete-dialog__title">{{ resolvedTitle }}</h3>
 
           <!-- 内容 -->
           <p :id="descId" class="delete-dialog__message">
-            <slot>{{ message }}</slot>
+            <slot>{{ resolvedMessage }}</slot>
           </p>
 
           <!-- 高亮显示的名称 -->
@@ -57,7 +57,7 @@
               <line x1="12" y1="8" x2="12" y2="12"/>
               <line x1="12" y1="16" x2="12.01" y2="16"/>
             </svg>
-            <span>此操作不可撤销，请谨慎操作</span>
+            <span>{{ t('common.irreversibleWarning') }}</span>
           </div>
 
           <!-- 按钮区域 -->
@@ -69,7 +69,7 @@
               :disabled="loading"
               @click="handleCancel"
             >
-              取消
+              {{ t('common.cancel') }}
             </button>
             <button
               type="button"
@@ -83,7 +83,7 @@
                 <polyline points="3 6 5 6 21 6"/>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
               </svg>
-              {{ confirmText }}
+              {{ resolvedConfirmText }}
             </button>
           </div>
         </div>
@@ -95,15 +95,32 @@
 <script setup>
 import { computed, ref, watch, onUnmounted, useId } from 'vue'
 import { useModalStack } from '../composables/useModalStack'
+import { useI18n } from '../i18n'
+import { translateZhText } from '../i18n/domTranslator'
+
+const { locale, t } = useI18n()
 
 const props = defineProps({
   show: { type: Boolean, required: true },
-  title: { type: String, default: '确认删除' },
-  message: { type: String, default: '确定要删除以下项目吗？' },
+  title: { type: String, default: '' },
+  message: { type: String, default: '' },
   name: { type: String, default: '' },
-  confirmText: { type: String, default: '确认删除' },
+  confirmText: { type: String, default: '' },
   loading: { type: Boolean, default: false },
   error: { type: String, default: '' }
+})
+
+const resolvedTitle = computed(() => {
+  if (!props.title) return t('common.confirmDelete')
+  return locale.value === 'en-US' ? translateZhText(props.title) : props.title
+})
+const resolvedMessage = computed(() => {
+  if (!props.message) return t('common.confirmDeleteMessage')
+  return locale.value === 'en-US' ? translateZhText(props.message) : props.message
+})
+const resolvedConfirmText = computed(() => {
+  if (!props.confirmText) return t('common.confirmDelete')
+  return locale.value === 'en-US' ? translateZhText(props.confirmText) : props.confirmText
 })
 
 const emit = defineEmits(['confirm', 'cancel'])

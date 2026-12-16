@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
 import TopBar from './TopBar.vue'
+import { BRAND_NAME } from '../../constants/brand'
 
 const route = reactive({ name: 'dashboard', path: '/', meta: { title: '首页' } })
 
@@ -46,6 +47,7 @@ describe('TopBar', () => {
 
     expect(wrapper.find('.topbar__brand').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Nginx Proxy')
+    expect(wrapper.text()).not.toContain(BRAND_NAME)
     const current = wrapper.find('[aria-current="page"]')
     expect(current.text()).toBe('首页')
   })
@@ -65,13 +67,14 @@ describe('TopBar', () => {
 
     expect(wrapper.find('.topbar__crumbs').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Nginx Proxy')
+    expect(wrapper.text()).not.toContain(BRAND_NAME)
   })
 
   it('shows the brand only in compact (mobile) mode', () => {
     const wrapper = mountTopBar({ compact: true })
 
     expect(wrapper.find('.topbar__brand').exists()).toBe(true)
-    expect(wrapper.find('.topbar__name').text()).toBe('Nginx Proxy')
+    expect(wrapper.find('.topbar__name').text()).toBe(BRAND_NAME)
     expect(wrapper.find('.topbar__crumbs').exists()).toBe(false)
   })
 

@@ -1,7 +1,7 @@
 <template>
   <BaseModal
     :model-value="modelValue"
-    :title="title"
+    :title="resolvedTitle"
     size="sm"
     role="alertdialog"
     :show-footer="true"
@@ -13,7 +13,7 @@
   >
     <div class="confirm-dialog">
       <p v-if="hasDescription" :id="descId" class="confirm-dialog__message">
-        <slot>{{ message }}</slot>
+        <slot>{{ resolvedMessage }}</slot>
       </p>
       <div v-if="detail" class="confirm-dialog__detail">
         {{ detail }}
@@ -31,7 +31,7 @@
         data-test="confirm-dialog-cancel"
         @click="handleCancel"
       >
-        {{ cancelText }}
+        {{ resolvedCancelText }}
       </BaseButton>
       <BaseButton
         :variant="confirmVariant"
@@ -40,7 +40,7 @@
         data-test="confirm-dialog-confirm"
         @click="handleConfirm"
       >
-        {{ confirmText }}
+        {{ resolvedConfirmText }}
       </BaseButton>
     </template>
   </BaseModal>
@@ -50,14 +50,18 @@
 import { computed, nextTick, ref, useId, useSlots, watch } from 'vue'
 import BaseButton from './BaseButton.vue'
 import BaseModal from './BaseModal.vue'
+import { useI18n } from '../../i18n'
+import { translateZhText } from '../../i18n/domTranslator'
+
+const { locale, t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
-  title: { type: String, default: '确认操作' },
+  title: { type: String, default: '' },
   message: { type: String, default: '' },
   detail: { type: String, default: '' },
-  confirmText: { type: String, default: '确认' },
-  cancelText: { type: String, default: '取消' },
+  confirmText: { type: String, default: '' },
+  cancelText: { type: String, default: '' },
   tone: {
     type: String,
     default: 'primary',
@@ -74,6 +78,22 @@ const emit = defineEmits(['update:modelValue', 'confirm', 'cancel'])
 const slots = useSlots()
 const cancelBtnRef = ref(null)
 const descId = `confirm-dialog-desc-${useId()}`
+
+const resolvedTitle = computed(() => {
+  if (!props.title) return t('common.confirmAction')
+  return locale.value === 'en-US' ? translateZhText(props.title) : props.title
+})
+const resolvedMessage = computed(() => (
+  locale.value === 'en-US' ? translateZhText(props.message) : props.message
+))
+const resolvedConfirmText = computed(() => {
+  if (!props.confirmText) return t('common.confirm')
+  return locale.value === 'en-US' ? translateZhText(props.confirmText) : props.confirmText
+})
+const resolvedCancelText = computed(() => {
+  if (!props.cancelText) return t('common.cancel')
+  return locale.value === 'en-US' ? translateZhText(props.cancelText) : props.cancelText
+})
 
 const hasDescription = computed(() => Boolean(props.message || slots.default))
 const confirmVariant = computed(() => (props.tone === 'danger' ? 'danger' : 'primary'))

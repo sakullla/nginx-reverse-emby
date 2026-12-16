@@ -11,8 +11,8 @@
       type="button"
       class="theme-trigger"
       :class="{ 'theme-trigger--open': isOpen }"
-      :title="`外观：${currentTheme.label}`"
-      :aria-label="`选择主题，当前${currentTheme.label}`"
+      :title="t('themes.triggerTitle', { label: themeLabel(currentTheme.id) })"
+      :aria-label="t('themes.triggerAria', { label: themeLabel(currentTheme.id) })"
       aria-haspopup="menu"
       :aria-expanded="isOpen ? 'true' : 'false'"
       :aria-controls="isOpen ? menuId : undefined"
@@ -28,7 +28,7 @@
         ref="menuRef"
         class="theme-menu"
         role="menu"
-        aria-label="外观"
+        :aria-label="t('themes.label')"
       >
         <template v-for="(theme, index) in themes" :key="theme.id">
           <div v-if="index === 1" class="theme-menu__sep" role="separator"></div>
@@ -46,7 +46,7 @@
               <span :data-theme="SYSTEM_LIGHT_THEME"></span><span :data-theme="SYSTEM_DARK_THEME"></span>
             </span>
             <span v-else class="theme-menu__swatch" :data-theme="theme.id" aria-hidden="true"></span>
-            <span class="theme-menu__label">{{ theme.label }}</span>
+            <span class="theme-menu__label">{{ themeLabel(theme.id) }}</span>
             <svg v-if="currentThemeId === theme.id" class="theme-menu__check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
               <polyline points="20 6 9 17 4 12" />
             </svg>
@@ -60,6 +60,12 @@
 <script setup>
 import { computed, h, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
 import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, themes, useOptionalTheme } from '../../context/ThemeContext'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
+function themeLabel(id) {
+  return t(`themes.${id}`)
+}
 
 const ICONS = {
   sun: [h('circle', { cx: 12, cy: 12, r: 4 }), h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41' })],

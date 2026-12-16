@@ -793,7 +793,7 @@ create_panel_self_proxy() {
 }
 
 is_panel_html() {
-    grep -q '<div id="app"\|Nginx Reverse Emby Panel\|window.__NRE_PANEL_BASE__'
+    grep -q '<div id="app"\|Nginx Reverse Emby Panel\|<title>NRE\|window.__NRE_PANEL_BASE__'
 }
 
 wait_public_panel_ready() {

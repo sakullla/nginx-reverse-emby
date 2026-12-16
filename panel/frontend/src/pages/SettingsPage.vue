@@ -1,8 +1,8 @@
 <template>
   <div class="settings-page">
     <div class="settings-page__header">
-      <h1 class="settings-page__title">系统设置</h1>
-      <p class="settings-page__desc">按任务管理偏好、备份恢复、网络出口、告警通知与系统信息</p>
+      <h1 class="settings-page__title">{{ t('settings.pageTitle') }}</h1>
+      <p class="settings-page__desc">{{ t('settings.pageDesc') }}</p>
     </div>
     <div class="settings-layout">
       <SettingsNav :active-tab="activeTab" :tabs="tabs" @update:active-tab="selectTab">
@@ -43,7 +43,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
@@ -51,19 +51,20 @@ import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
 import SettingsNetworkEgress from '../components/settings/SettingsNetworkEgress.vue'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import SettingsAbout from '../components/settings/SettingsAbout.vue'
+import { useI18n } from '../i18n'
 import '../components/settings/design-language.css'
 
+const { t } = useI18n()
+
 // 任务五区：偏好 / 备份恢复 / 网络出口 / 告警通知 / 系统关于（图标由 tab-icon 插槽渲染内联 SVG）
-const tabs = [
-  { id: 'preferences', label: '偏好' },
-  { id: 'backup', label: '备份恢复' },
-  { id: 'egress', label: '网络出口' },
-  { id: 'alerts', label: '告警通知' },
-  { id: 'about', label: '系统关于' }
-]
+const TAB_IDS = ['preferences', 'backup', 'egress', 'alerts', 'about']
+const tabs = computed(() => TAB_IDS.map((id) => ({
+  id,
+  label: t(`settings.tabs.${id}`)
+})))
 
 const DEFAULT_TAB = 'preferences'
-const VALID_TABS = new Set(tabs.map((tab) => tab.id))
+const VALID_TABS = new Set(TAB_IDS)
 
 function normalizeTab(raw) {
   const value = Array.isArray(raw) ? raw[0] : raw

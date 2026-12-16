@@ -585,6 +585,7 @@ import { useCreateL4Rule, useUpdateL4Rule } from '../hooks/useL4Rules'
 import { useAllRelayListeners } from '../hooks/useRelayListeners'
 import { useEgressProfiles } from '../hooks/useEgressProfiles'
 import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useAutoI18n } from '../i18n/domTranslator'
 import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import ConfirmDialog from './base/ConfirmDialog.vue'
@@ -757,6 +758,7 @@ const fieldErrors = ref({ listen_port: '', listen_port_end: '', listen_mode: '',
 const backendErrors = ref([])
 const dragState = ref({ from: -1, to: -1 })
 const formRef = ref(null)
+useAutoI18n(formRef)
 const submitting = ref(false)
 const isSubmitting = computed(() => (
   submitting.value

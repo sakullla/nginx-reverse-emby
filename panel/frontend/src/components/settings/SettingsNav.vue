@@ -1,6 +1,6 @@
 <template>
-  <nav class="settings-nav" :aria-label="label">
-    <div class="settings-nav__label">{{ label }}</div>
+  <nav class="settings-nav" :aria-label="resolvedLabel">
+    <div class="settings-nav__label">{{ resolvedLabel }}</div>
     <button
       v-for="tab in tabs"
       :key="tab.id"
@@ -19,13 +19,19 @@
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { useI18n } from '../../i18n'
+
+const props = defineProps({
   activeTab: { type: String, required: true },
   tabs: { type: Array, required: true },
-  label: { type: String, default: '设置' }
+  label: { type: String, default: '' }
 })
 
 defineEmits(['update:activeTab'])
+
+const { t } = useI18n()
+const resolvedLabel = computed(() => props.label || t('settings.navLabel'))
 </script>
 
 <style scoped>

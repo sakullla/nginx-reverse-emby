@@ -1148,6 +1148,7 @@ import { useEgressProfiles } from '../hooks/useEgressProfiles'
 import { useAgent } from '../context/AgentContext'
 import { fetchHTTPBackendProviders } from '../api'
 import { useDirtySnapshot, useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useAutoI18n } from '../i18n/domTranslator'
 import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import ConfirmDialog from './base/ConfirmDialog.vue'
@@ -1366,6 +1367,7 @@ const r1Errors = ref({
 const dragState = ref({ from: -1, to: -1 })
 const frontendProtocol = ref('https://')
 const formRef = ref(null)
+useAutoI18n(formRef)
 
 const tabErrors = computed(() => ({
   basic: Boolean(errors.value.frontend_url || errors.value.backend),

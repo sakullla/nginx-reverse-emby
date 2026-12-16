@@ -10,6 +10,9 @@ const outDir = process.env.NRE_CAPTURE_OUT
 const baseURL = (process.env.NRE_CAPTURE_URL ?? 'http://localhost:5173').replace(/\/$/, '')
 const themes = (process.env.NRE_CAPTURE_THEMES ?? 'sakura-day,sakura-night').split(',').map((item) => item.trim()).filter(Boolean)
 const widths = (process.env.NRE_CAPTURE_WIDTHS ?? '1360,900,390').split(',').map((item) => Number(item.trim())).filter((item) => item > 0)
+const captureLocale = (process.env.NRE_CAPTURE_LOCALE ?? 'zh-CN').trim() || 'zh-CN'
+const isEnglishLocale = captureLocale.toLowerCase().startsWith('en')
+const L = (zh, en) => (isEnglishLocale ? en : zh)
 const onlySteps = new Set(
   (process.env.NRE_CAPTURE_STEPS ?? '').split(',').map((item) => item.trim()).filter(Boolean)
 )
@@ -330,15 +333,16 @@ const browser = await launchBrowser()
 
 for (const width of widths) {
   for (const theme of themes) {
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1, hasTouch: width < 1024 })
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1, hasTouch: width < 1024, locale: captureLocale })
     const fixture = { migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 } }
     await context.route('**/panel-api/**', (route) => fulfillPanelApi(route, fixture))
-    await context.addInitScript((initialTheme) => {
+    await context.addInitScript(({ initialTheme, initialLocale }) => {
       localStorage.setItem('panel_token', 'admin')
       localStorage.setItem('theme', initialTheme)
+      localStorage.setItem('nre_locale', initialLocale)
       localStorage.setItem('sidebar_collapsed', 'false')
-      localStorage.setItem('sidebar_open_groups', JSON.stringify(['流量管理', '基础设施', '插件']))
-    }, theme)
+      localStorage.setItem('sidebar_open_groups', JSON.stringify(['traffic', 'infra', 'plugins']))
+    }, { initialTheme: theme, initialLocale: captureLocale })
     const page = await context.newPage()
     page.on('pageerror', (error) => failures.push({ theme, width, message: error.message }))
 
@@ -365,19 +369,20 @@ for (const width of widths) {
     }
 
     async function chooseLocalAgent() {
-      const all = page.getByRole('button', { name: '全部节点' })
+      const all = page.getByRole('button', { name: L('全部节点', 'All Nodes') })
       if (!(await all.count())) return
       await all.first().click()
-      await page.getByRole('option', { name: /本机 Agent/ }).click()
+      await page.getByRole('option', { name: isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/ }).click()
     }
 
     async function chooseAllAgents() {
       const trigger = page.locator('.agent-search-select__trigger').first()
       if (!(await trigger.count())) return
-      if ((await trigger.textContent()).includes('全部节点')) return
+      const allLabel = L('全部节点', 'All Nodes')
+      if ((await trigger.textContent()).includes(allLabel)) return
       await trigger.click()
-      await page.getByRole('option', { name: '全部节点' }).click()
-      await trigger.filter({ hasText: '全部节点' }).waitFor({ timeout: 4000 })
+      await page.getByRole('option', { name: allLabel }).click()
+      await trigger.filter({ hasText: allLabel }).waitFor({ timeout: 4000 })
     }
 
     async function capture(name) {
@@ -418,7 +423,7 @@ for (const width of widths) {
     const visibleMenu = () => page.locator('[data-testid="base-action-menu-panel"]:visible')
 
     async function openFirstMoreMenu(scope) {
-      await scope.getByTitle('更多操作').first().click()
+      await scope.getByTitle(L('更多操作', 'More actions')).first().click()
       await visibleMenu().first().waitFor({ timeout: 4000 })
     }
 
@@ -434,9 +439,9 @@ for (const width of widths) {
       await boxes.first().waitFor({ timeout: 4000 })
       await boxes.nth(0).check()
       await boxes.nth(1).check()
-      await page.getByRole('toolbar', { name: '批量操作' }).waitFor({ timeout: 4000 })
+      await page.getByRole('toolbar', { name: L('批量操作', 'Bulk actions') }).waitFor({ timeout: 4000 })
       await capture(name)
-      await page.getByRole('toolbar', { name: '批量操作' }).locator('[data-bulk-action="cancel"]').click()
+      await page.getByRole('toolbar', { name: L('批量操作', 'Bulk actions') }).locator('[data-bulk-action="cancel"]').click()
       await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
     }
 
@@ -450,7 +455,7 @@ for (const width of widths) {
       } catch {
         // Modals with closeOnClickModal=false and no beforeClose intentionally ignore Escape.
       }
-      const closeBtn = dialog.getByRole('button', { name: '关闭' }).first()
+      const closeBtn = dialog.getByRole('button', { name: L('关闭', 'Close') }).first()
       if (await closeBtn.isVisible().catch(() => false)) {
         await closeBtn.click()
       }
@@ -473,38 +478,39 @@ for (const width of widths) {
       await page.goto(`${baseURL}/login`, { waitUntil: 'domcontentloaded' })
       await page.evaluate(() => localStorage.removeItem('panel_token'))
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.getByRole('heading', { name: 'Nginx Proxy' }).waitFor()
+      await page.getByRole('heading', { name: /NRE/ }).waitFor()
       await capture('login')
-      await page.getByRole('button', { name: '连接' }).click()
+      await page.getByRole('button', { name: L('连接', 'Connect') }).click()
       await page.getByRole('alert').waitFor()
       await capture('login-error')
-      await page.evaluate((activeTheme) => {
+      await page.evaluate(({ activeTheme, activeLocale }) => {
         localStorage.setItem('panel_token', 'admin')
         localStorage.setItem('theme', activeTheme)
-        localStorage.setItem('sidebar_open_groups', JSON.stringify(['流量管理', '基础设施', '插件']))
-      }, theme)
+        localStorage.setItem('nre_locale', activeLocale)
+        localStorage.setItem('sidebar_open_groups', JSON.stringify(['traffic', 'infra', 'plugins']))
+      }, { activeTheme: theme, activeLocale: captureLocale })
     })
 
     await step('dashboard', async () => {
-      await open('/', '集群概览')
+      await open('/', L('集群概览', 'Cluster Overview'))
       await capture('dashboard')
       if (desktop) {
-        await page.getByRole('button', { name: '全局搜索' }).click()
-        await page.getByRole('dialog', { name: '全局搜索' }).waitFor()
+        await page.getByRole('button', { name: L('全局搜索', 'Global Search') }).click()
+        await page.getByRole('dialog', { name: L('全局搜索', 'Global Search') }).waitFor()
         await page.getByRole('combobox').fill('emby')
         await page.waitForTimeout(700)
         await capture('search')
         await closeDialog()
-        await page.getByRole('button', { name: '账号' }).click()
-        await page.getByRole('menu', { name: '账号' }).waitFor()
+        await page.getByRole('button', { name: L('账号', 'Account') }).click()
+        await page.getByRole('menu', { name: L('账号', 'Account') }).waitFor()
         await capture('account-menu')
         await page.keyboard.press('Escape')
         await page.locator('.theme-trigger').click()
-        await page.getByRole('menu', { name: '外观' }).waitFor()
+        await page.getByRole('menu', { name: L('外观', 'Appearance') }).waitFor()
         await capture('theme-menu')
         await page.keyboard.press('Escape')
       } else {
-        await page.getByRole('button', { name: '更多' }).click()
+        await page.getByRole('button', { name: L('更多', 'More') }).click()
         await page.getByRole('menu').waitFor()
         await capture('mobile-more')
         await page.keyboard.press('Escape')
@@ -512,42 +518,42 @@ for (const width of widths) {
     })
 
     await step('agents', async () => {
-      await open('/agents', '节点管理')
+      await open('/agents', L('节点管理', 'Nodes'))
       await capture('agents')
-      await page.getByRole('button', { name: '筛选' }).click()
-      await page.getByRole('button', { name: '离线', exact: true }).waitFor({ timeout: 4000 })
+      await page.getByRole('button', { name: L('筛选', 'Filter') }).click()
+      await page.getByRole('button', { name: L('离线', 'Offline'), exact: true }).waitFor({ timeout: 4000 })
       await capture('agents-filter')
-      await page.getByRole('button', { name: '离线', exact: true }).click()
+      await page.getByRole('button', { name: L('离线', 'Offline'), exact: true }).click()
       await page.keyboard.press('Escape')
       await page.waitForTimeout(200)
       await capture('agents-offline')
-      await open('/agents', '节点管理')
+      await open('/agents', L('节点管理', 'Nodes'))
       if (!desktop) return
-      await page.getByTitle('列表视图').click()
+      await page.getByTitle(L('列表视图', 'List View')).click()
       await page.waitForTimeout(200)
       await capture('agents-list')
-      await page.getByTitle('监控视图').click()
-      await page.getByRole('button', { name: '加入节点' }).click()
+      await page.getByTitle(L('监控视图', 'Monitor View')).click()
+      await page.getByRole('button', { name: L('加入节点', 'Add Node') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('agents-join')
       await closeDialog()
     })
 
     await step('agent-detail', async () => {
-      await open('/agents/local', '本机 Agent')
+      await open('/agents/local', L('本机 Agent', 'Local Agent'))
       await capture('agent-detail')
-      await page.locator('[data-testid="detail-action-more"]').getByTitle('更多操作').click()
+      await page.locator('[data-testid="detail-action-more"]').getByTitle(L('更多操作', 'More actions')).click()
       await visibleMenu().first().waitFor({ timeout: 4000 })
       await capture('agent-detail-more')
       await closeMenu()
     })
 
     await step('services', async () => {
-      await open('/services', '服务')
+      await open('/services', L('服务', 'Services'))
       await page.locator('[data-testid="service-card"]').first().waitFor({ timeout: 8000 })
       await capture('services')
 
-      const searchInput = page.getByPlaceholder('搜索名称 / 入口地址 / 后端 URL...')
+      const searchInput = page.getByPlaceholder(L('搜索名称 / 入口地址 / 后端 URL...', 'Search name / entry URL / backend URL...'))
       await searchInput.fill('no-such-service-match')
       await page.locator('[data-testid="services-filter-empty"]').waitFor({ timeout: 4000 })
       await capture('services-filter-empty')
@@ -562,20 +568,20 @@ for (const width of widths) {
       const agentDropdown = page.locator('.agent-search-select__dropdown:visible')
       await agentDropdown.waitFor({ timeout: 4000 })
       await capture('services-form-modal')
-      await agentDropdown.getByRole('option', { name: /本机 Agent/ }).first().click()
+      await agentDropdown.getByRole('option', { name: isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/ }).first().click()
       await agentDropdown.waitFor({ state: 'hidden', timeout: 4000 })
       await page.locator('[data-testid="sync-entry-agent"]').click()
-      await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: L('取消', 'Cancel') }).click()
       await page.locator('[data-testid="service-form"]').waitFor({ state: 'hidden', timeout: 4000 })
 
       await page.locator('[data-testid="service-card"]').filter({ hasText: 'Jellyfin 客厅端' }).click()
       await page.locator('[data-testid="service-detail"]').waitFor({ timeout: 8000 })
       await capture('services-detail')
 
-      await page.locator('[data-testid="service-detail"]').getByRole('button', { name: '删除' }).click()
+      await page.locator('[data-testid="service-detail"]').getByRole('button', { name: L('删除', 'Delete') }).click()
       await page.locator('[data-testid="service-delete"]').waitFor({ timeout: 4000 })
       await capture('services-delete-modal')
-      await page.getByRole('alertdialog').getByRole('button', { name: '返回' }).click()
+      await page.getByRole('alertdialog').getByRole('button', { name: L('返回', 'Back') }).click()
       await page.locator('[data-testid="service-delete"]').waitFor({ state: 'hidden', timeout: 4000 })
       await page.locator('[data-testid="detail-back"]').click()
       await page.locator('[data-testid="service-card"]').first().waitFor({ timeout: 4000 })
@@ -585,7 +591,7 @@ for (const width of widths) {
         localStorage.setItem('panel_dev_mock_flags', JSON.stringify({ emptyAccessServices: true }))
       })
       try {
-        await open('/services', '还没有服务')
+        await open('/services', L('还没有服务', 'No services yet'))
         await capture('services-empty')
       } finally {
         await page.evaluate(() => {
@@ -596,10 +602,10 @@ for (const width of widths) {
     })
 
     await step('rules', async () => {
-      await open('/rules', 'HTTP 规则')
+      await open('/rules', L('HTTP 规则', 'HTTP Rules'))
       await capture('rules')
       await chooseLocalAgent()
-      await page.getByRole('button', { name: '添加规则' }).waitFor()
+      await page.getByRole('button', { name: L('添加规则', 'Add Rule') }).waitFor()
       await capture('rules-agent')
       await openFirstMoreMenu(page.locator('.rules-page'))
       await capture('rules-card-more')
@@ -612,23 +618,23 @@ for (const width of widths) {
       await closeDialog()
       await captureBulk('rules-bulk', 'rules-bulk-toggle', 'input.rule-card__select')
       if (desktop) {
-        await page.getByTitle('列表视图').click()
+        await page.getByTitle(L('列表视图', 'List View')).click()
         await capture('rules-list')
         await captureBulk('rules-list-bulk', 'rules-bulk-toggle', 'tbody input.rules-table__checkbox')
       }
-      await page.getByRole('button', { name: '添加规则' }).click()
+      await page.getByRole('button', { name: L('添加规则', 'Add Rule') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('rules-create')
       await page.locator('[data-tab="headers"]').click()
       await capture('rules-proxy-behavior')
       await closeDialog()
-      await page.getByRole('button', { name: '筛选' }).click()
+      await page.getByRole('button', { name: L('筛选', 'Filter') }).click()
       await capture('rules-filter')
       await page.keyboard.press('Escape')
     })
 
     await step('l4', async () => {
-      await open('/l4', 'L4 规则')
+      await open('/l4', L('L4 规则', 'L4 Rules'))
       await capture('l4')
       await chooseLocalAgent()
       await openFirstMoreMenu(page.locator('.rules-page'))
@@ -636,12 +642,12 @@ for (const width of widths) {
       await closeMenu()
       await captureBulk('l4-bulk', 'l4-bulk-toggle', 'input.l4-card__checkbox')
       if (desktop) {
-        await page.getByTitle('列表视图').click()
+        await page.getByTitle(L('列表视图', 'List View')).click()
         await capture('l4-list')
         await captureBulk('l4-list-bulk', 'l4-bulk-toggle', 'tbody input.rules-table__checkbox')
-        await page.getByTitle('卡片视图').click()
+        await page.getByTitle(L('卡片视图', 'Card View')).click()
       }
-      await page.getByRole('button', { name: '添加 L4 规则' }).click()
+      await page.getByRole('button', { name: L('添加 L4 规则', 'Add L4 Rule') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('l4-create')
       await closeDialog()
@@ -650,57 +656,57 @@ for (const width of widths) {
     // 全部节点 table variants: list view without an agent filter.
     if (desktop) {
       await step('rules-list-all', async () => {
-        await open('/rules', 'HTTP 规则')
+        await open('/rules', L('HTTP 规则', 'HTTP Rules'))
         await chooseAllAgents()
-        await page.getByTitle('列表视图').click()
+        await page.getByTitle(L('列表视图', 'List View')).click()
         await page.locator('table.rules-table tbody tr').first().waitFor({ timeout: 8000 })
         await capture('rules-list-all')
-        await page.getByTitle('卡片视图').click()
+        await page.getByTitle(L('卡片视图', 'Card View')).click()
       })
       await step('l4-list-all', async () => {
-        await open('/l4', 'L4 规则')
+        await open('/l4', L('L4 规则', 'L4 Rules'))
         await chooseAllAgents()
-        await page.getByTitle('列表视图').click()
+        await page.getByTitle(L('列表视图', 'List View')).click()
         await page.locator('table.rules-table tbody tr').first().waitFor({ timeout: 8000 })
         await capture('l4-list-all')
-        await page.getByTitle('卡片视图').click()
+        await page.getByTitle(L('卡片视图', 'Card View')).click()
       })
     }
 
     await step('certs', async () => {
-      await open('/certs', '公网证书')
+      await open('/certs', L('公网证书', 'Public Certificates'))
       await capture('certs')
       await chooseLocalAgent()
-      await page.getByRole('button', { name: '新建证书' }).click()
+      await page.getByRole('button', { name: L('新建证书', 'New Certificate') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('certs-create')
       await closeDialog()
     })
 
     await step('pki', async () => {
-      await open('/pki', '内部 PKI')
-      const enableMigration = page.getByRole('button', { name: '启用自动迁移' })
+      await open('/pki', L('内部 PKI', 'Internal PKI'))
+      const enableMigration = page.getByRole('button', { name: L('启用自动迁移', 'Enable Auto Migration') })
       await enableMigration.waitFor()
       await capture('pki')
       await enableMigration.click()
-      await page.getByText('正在验证链路', { exact: true }).waitFor()
+      await page.getByText(L('正在验证链路', 'Verifying Links'), { exact: true }).waitFor()
       await capture('pki-automatic-migration')
     })
 
     await step('relays', async () => {
-      await open('/relay-listeners', 'Relay 监听器')
+      await open('/relay-listeners', L('Relay 监听器', 'Relay Listeners'))
       await capture('relays')
       await chooseLocalAgent()
-      await page.getByRole('button', { name: '新建监听器' }).click()
+      await page.getByRole('button', { name: L('新建监听器', 'New Listener') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
-      await page.getByText('监听证书来源', { exact: true }).scrollIntoViewIfNeeded()
+      await page.getByText(L('监听证书来源', 'Listener Certificate Source'), { exact: true }).scrollIntoViewIfNeeded()
       await capture('relays-transport')
       await closeDialog()
     })
 
     await step('plugins', async () => {
-      await open('/plugins', '已安装插件')
+      await open('/plugins', L('已安装插件', 'Installed Plugins'))
       await capture('plugins')
       await open('/plugins/official.emby-helper', 'Emby 助手')
       await capture('plugin-detail')
@@ -714,11 +720,11 @@ for (const width of widths) {
       await page.locator('[data-test="plugin-tab-maintenance"]').click()
       await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
       await capture('plugin-detail-maintenance')
-      await open('/plugins/marketplace', '插件市场')
+      await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
       await capture('marketplace')
-      await page.getByRole('button', { name: '列表视图' }).click()
+      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
       await capture('marketplace-list')
-      await page.getByRole('button', { name: '卡片视图' }).click()
+      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
       await page.locator('[data-test="marketplace-package-community.ddns"]').click()
       await capture('marketplace-inspect')
       await page.locator('[data-test="marketplace-inspect-action"]').click()
@@ -754,7 +760,7 @@ for (const width of widths) {
       await page.locator('[data-test="marketplace-pending-detail"]').click()
       await page.locator('[data-test="plugin-pending-progress"]').waitFor()
       await capture('plugin-operation-progress')
-      await open('/plugins/marketplace', '插件市场')
+      await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
       await page.locator('[data-test="marketplace-card-action-community.ddns"]').click()
       await page.locator('[data-test="marketplace-pending-status"]').waitFor()
       pendingInstall = false
@@ -769,16 +775,21 @@ for (const width of widths) {
       await page.unroute('**/panel-api/plugins/community.ddns/operations')
       await open('/plugins/marketplace/official.waf?source=official', '网站防火墙')
       await capture('marketplace-detail')
-      await open('/plugins/repositories', '插件仓库')
+      await open('/plugins/repositories', L('插件仓库', 'Plugin Repositories'))
       await capture('repositories')
     })
 
     await step('settings', async () => {
-      await open('/settings', '系统设置')
+      await open('/settings', L('系统设置', 'System Settings'))
       await capture('settings')
-      for (const tab of ['备份恢复', '网络出口', '系统关于']) {
-        await page.getByRole('button', { name: tab }).click()
-        await capture(`settings-${tab}`)
+      for (const tab of [
+        { slug: '备份恢复', label: L('备份恢复', 'Backup & Restore') },
+        { slug: '网络出口', label: L('网络出口', 'Network Egress') },
+        { slug: '告警通知', label: L('告警通知', 'Alert Notifications') },
+        { slug: '系统关于', label: L('系统关于', 'About') }
+      ]) {
+        await page.getByRole('button', { name: tab.label }).click()
+        await capture(`settings-${tab.slug}`)
       }
     })
 
@@ -787,6 +798,6 @@ for (const width of widths) {
 }
 
 await browser.close()
-fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ baseURL, themes, widths, failures }, null, 2))
+fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ baseURL, locale: captureLocale, themes, widths, failures }, null, 2))
 console.log(JSON.stringify({ failures }, null, 2))
 if (failures.length) process.exitCode = 1

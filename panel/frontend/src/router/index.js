@@ -1,8 +1,11 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { verifyToken } from '../api'
 import { clearCredentials, clearSessionToken, getStoredAuthToken } from '../api/authState'
 import { onSetupRequired } from '../api/client'
 import { fetchSetupStatus } from '../api/setup'
+import { buildDocumentTitle } from '../constants/brand'
+import { locale, t } from '../i18n'
 
 const AppShell = () => import('../components/layout/AppShell.vue')
 const DashboardPage = () => import('../pages/DashboardPage.vue')
@@ -12,13 +15,13 @@ const routes = [
     path: '/setup',
     name: 'setup',
     component: () => import('../pages/SetupWizardPage.vue'),
-    meta: { title: '首次初始化' }
+    meta: { title: '首次初始化', titleKey: 'routes.setup' }
   },
   {
     path: '/login',
     name: 'login',
     component: () => import('../pages/LoginPage.vue'),
-    meta: { title: '登录' }
+    meta: { title: '登录', titleKey: 'routes.login' }
   },
   {
     path: '/',
@@ -28,91 +31,91 @@ const routes = [
         path: '',
         name: 'dashboard',
         component: DashboardPage,
-        meta: { title: '首页' }
+        meta: { title: '首页', titleKey: 'routes.dashboard' }
       },
       {
         path: 'agents',
         name: 'agents',
         component: () => import('../pages/AgentsPage.vue'),
-        meta: { title: '节点管理' }
+        meta: { title: '节点管理', titleKey: 'routes.agents' }
       },
       {
         path: 'agents/:id',
         name: 'agent-detail',
         component: () => import('../pages/AgentDetailPage.vue'),
-        meta: { title: '节点详情' }
+        meta: { title: '节点详情', titleKey: 'routes.agentDetail' }
       },
       {
         path: 'logs',
         name: 'logs',
         component: () => import('../pages/LogsPage.vue'),
-        meta: { title: '日志中心' }
+        meta: { title: '日志中心', titleKey: 'routes.logs' }
       },
       {
         path: 'services',
         name: 'services',
         component: () => import('../pages/ServicesPage.vue'),
-        meta: { title: '服务' }
+        meta: { title: '服务', titleKey: 'routes.services' }
       },
       {
         path: 'rules',
         name: 'rules',
         component: () => import('../pages/RulesPage.vue'),
-        meta: { title: 'HTTP 规则' }
+        meta: { title: 'HTTP 规则', titleKey: 'routes.rules' }
       },
       {
         path: 'l4',
         name: 'l4',
         component: () => import('../pages/L4RulesPage.vue'),
-        meta: { title: 'L4 规则' }
+        meta: { title: 'L4 规则', titleKey: 'routes.l4' }
       },
       {
         path: 'certs',
         name: 'certs',
         component: () => import('../pages/CertsPage.vue'),
-        meta: { title: '证书中心 · 公网证书' }
+        meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' }
       },
       {
         path: 'pki',
         name: 'pki',
         component: () => import('../pages/PkiPage.vue'),
-        meta: { title: '证书中心 · 内部 PKI' }
+        meta: { title: '证书中心 · 内部 PKI', titleKey: 'routes.pki' }
       },
       {
         path: 'relay-listeners',
         name: 'relay-listeners',
         component: () => import('../pages/RelayListenersPage.vue'),
-        meta: { title: 'Relay 监听器' }
+        meta: { title: 'Relay 监听器', titleKey: 'routes.relayListeners' }
       },
       {
         path: 'plugins',
         name: 'plugins',
         component: () => import('../pages/plugins/PluginsPage.vue'),
-        meta: { title: '已安装插件' }
+        meta: { title: '已安装插件', titleKey: 'routes.plugins' }
       },
       {
         path: 'plugins/marketplace',
         name: 'plugin-marketplace',
         component: () => import('../pages/plugins/PluginMarketplacePage.vue'),
-        meta: { title: '插件市场' }
+        meta: { title: '插件市场', titleKey: 'routes.pluginMarketplace' }
       },
       {
         path: 'plugins/marketplace/:pluginId',
         name: 'plugin-marketplace-detail',
         component: () => import('../pages/plugins/PluginMarketplaceDetailPage.vue'),
-        meta: { title: '插件市场详情' }
+        meta: { title: '插件市场详情', titleKey: 'routes.pluginMarketplaceDetail' }
       },
       {
         path: 'plugins/repositories',
         name: 'plugin-repositories',
         component: () => import('../pages/plugins/PluginRepositoriesPage.vue'),
-        meta: { title: '插件仓库' }
+        meta: { title: '插件仓库', titleKey: 'routes.pluginRepositories' }
       },
       {
         path: 'plugins/:id',
         name: 'plugin-detail',
         component: () => import('../pages/plugins/PluginDetailPage.vue'),
-        meta: { title: '插件详情' }
+        meta: { title: '插件详情', titleKey: 'routes.pluginDetail' }
       },
       {
         path: 'resource-groups',
@@ -122,7 +125,7 @@ const routes = [
         path: 'settings',
         name: 'settings',
         component: () => import('../pages/SettingsPage.vue'),
-        meta: { title: '设置' }
+        meta: { title: '设置', titleKey: 'routes.settings' }
       },
       {
         path: 'access',
@@ -257,9 +260,18 @@ router.beforeEach((to, from) => {
 
 router.beforeEach(authGuard)
 
+function syncDocumentTitle(to) {
+  const titleKey = to?.meta?.titleKey
+  const title = titleKey ? t(titleKey) : to?.meta?.title
+  document.title = buildDocumentTitle(title)
+}
+
 router.afterEach((to) => {
-  const title = to.meta?.title
-  document.title = title ? `${title} · Nginx Proxy` : 'Nginx Proxy'
+  syncDocumentTitle(to)
+})
+
+watch(locale, () => {
+  syncDocumentTitle(router.currentRoute.value)
 })
 
 export default router

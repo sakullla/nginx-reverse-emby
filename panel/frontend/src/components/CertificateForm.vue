@@ -245,6 +245,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertificates'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
+import { useAutoI18n } from '../i18n/domTranslator'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
@@ -291,6 +292,7 @@ const isLoading = computed(() => (
 ))
 
 const formRef = ref(null)
+useAutoI18n(formRef)
 const selectedTemplate = ref(inferCertificateTemplate(props.initialData))
 const showAdvanced = ref(!!props.initialData)
 const form = ref(createInitialForm(props.initialData))

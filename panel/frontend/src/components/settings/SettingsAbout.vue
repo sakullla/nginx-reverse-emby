@@ -2,18 +2,18 @@
   <div class="settings-about">
     <header class="task-header">
       <div>
-        <h2 class="task-header__title">系统关于</h2>
-        <p class="task-header__desc">版本、运行状态与项目信息</p>
+        <h2 class="task-header__title">{{ t('settings.about.title') }}</h2>
+        <p class="task-header__desc">{{ t('settings.about.desc') }}</p>
       </div>
     </header>
 
     <section class="settings-section about-identity-card">
       <div class="about-identity">
-        <h3 class="about-identity__name">Nginx Reverse Emby</h3>
+        <h3 class="about-identity__name">{{ BRAND_NAME }}</h3>
         <div class="about-identity__divider"></div>
-        <p class="about-identity__tagline">通用 HTTP/HTTPS 反代 + L4 TCP/UDP 转发控制面板</p>
+        <p class="about-identity__tagline">{{ t('brand.tagline') }}</p>
         <p class="about-identity__version">
-          版本
+          {{ t('settings.about.versionPrefix') }}
           <strong>{{ info?.app_version || 'dev' }}</strong>
         </p>
       </div>
@@ -22,7 +22,7 @@
     <section v-if="isError" class="settings-section" data-testid="about-error">
       <ErrorState
         compact
-        title="系统信息加载失败"
+        :title="t('settings.about.errorTitle')"
         :message="systemErrorMessage"
         :retrying="isFetching"
         @retry="refetch"
@@ -32,24 +32,24 @@
     <div v-else class="about-grid">
       <section class="settings-section">
         <div class="settings-section__header">
-          <h3 class="settings-section__title">版本信息</h3>
-          <p class="settings-section__desc">构建与运行时</p>
+          <h3 class="settings-section__title">{{ t('settings.about.versionSectionTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('settings.about.versionSectionDesc') }}</p>
         </div>
         <div class="settings-section__body">
           <div class="info-row">
-            <span class="info-label">当前版本</span>
+            <span class="info-label">{{ t('settings.about.currentVersion') }}</span>
             <span class="info-value info-value--highlight">{{ info?.app_version || 'dev' }}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">构建时间</span>
+            <span class="info-label">{{ t('settings.about.buildTime') }}</span>
             <span class="info-value">{{ info?.build_time || '—' }}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">架构</span>
+            <span class="info-label">{{ t('settings.about.architecture') }}</span>
             <span class="info-value">{{ info?.local_apply_runtime || '—' }}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Go 版本</span>
+            <span class="info-label">{{ t('settings.about.goVersion') }}</span>
             <span class="info-value info-value--highlight">{{ info?.go_version || '—' }}</span>
           </div>
         </div>
@@ -57,34 +57,34 @@
 
       <section class="settings-section">
         <div class="settings-section__header">
-          <h3 class="settings-section__title">运行状态</h3>
-          <p class="settings-section__desc">角色、节点与运行时长</p>
+          <h3 class="settings-section__title">{{ t('settings.about.runtimeSectionTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('settings.about.runtimeSectionDesc') }}</p>
         </div>
         <div class="settings-section__body">
-          <div v-if="isLoading" class="settings-placeholder">加载中…</div>
-          <div v-else-if="!info" class="settings-placeholder">系统信息暂不可用。</div>
+          <div v-if="isLoading" class="settings-placeholder">{{ t('common.loading') }}</div>
+          <div v-else-if="!info" class="settings-placeholder">{{ t('settings.about.unavailable') }}</div>
           <template v-else>
             <div class="info-row">
-              <span class="info-label">角色</span>
+              <span class="info-label">{{ t('settings.about.role') }}</span>
               <span class="info-value">{{ info.role || '—' }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">本地 Agent</span>
+              <span class="info-label">{{ t('settings.about.localAgent') }}</span>
               <span class="info-value" :class="info.local_agent_enabled ? 'status-ok' : ''">
                 <span v-if="info.local_agent_enabled" class="status-dot"></span>
-                {{ info.local_agent_enabled ? '已启用' : '未启用' }}
+                {{ info.local_agent_enabled ? t('common.active') : t('common.inactive') }}
               </span>
             </div>
             <div class="info-row">
-              <span class="info-label">在线节点</span>
+              <span class="info-label">{{ t('settings.about.onlineAgents') }}</span>
               <span class="info-value">{{ info.online_agents ?? '—' }} / {{ info.total_agents ?? '—' }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">运行时长</span>
+              <span class="info-label">{{ t('settings.about.uptime') }}</span>
               <span class="info-value">{{ formatUptime(info.started_at) }}</span>
             </div>
             <div class="info-row">
-              <span class="info-label">数据目录</span>
+              <span class="info-label">{{ t('settings.about.dataDir') }}</span>
               <span class="info-value info-value--mono">{{ info.data_dir || '—' }}</span>
             </div>
           </template>
@@ -94,8 +94,8 @@
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">上手引导</h3>
-        <p class="settings-section__desc">重新显示首页的三步清单</p>
+        <h3 class="settings-section__title">{{ t('settings.about.onboardingTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('settings.about.onboardingDesc') }}</p>
       </div>
       <div class="settings-section__body">
         <button
@@ -104,37 +104,37 @@
           data-testid="reopen-onboarding"
           @click="reopenOnboarding"
         >
-          重新打开上手引导
+          {{ t('settings.about.reopenOnboarding') }}
         </button>
       </div>
     </section>
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">项目地址</h3>
-        <p class="settings-section__desc">文档、源码与反馈入口</p>
+        <h3 class="settings-section__title">{{ t('settings.about.projectLinksTitle') }}</h3>
+        <p class="settings-section__desc">{{ t('settings.about.projectLinksDesc') }}</p>
       </div>
       <div class="settings-section__body">
         <div class="project-links">
-          <a :href="DOCS_SITE_URL" target="_blank" rel="noopener" class="project-link" data-testid="about-docs-link">
+          <a :href="docsSiteUrl" target="_blank" rel="noopener" class="project-link" data-testid="about-docs-link">
             <span class="project-link__icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             </span>
-            <span class="project-link__text">使用文档</span>
+            <span class="project-link__text">{{ t('settings.about.docsLink') }}</span>
             <span class="project-link__arrow">↗</span>
           </a>
-          <a href="https://github.com/sakullla/nginx-reverse-emby" target="_blank" rel="noopener" class="project-link">
+          <a :href="BRAND_URLS.repo" target="_blank" rel="noopener" class="project-link">
             <span class="project-link__icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
             </span>
-            <span class="project-link__text">GitHub</span>
+            <span class="project-link__text">{{ t('settings.about.githubLink') }}</span>
             <span class="project-link__arrow">↗</span>
           </a>
-          <a href="https://github.com/sakullla/nginx-reverse-emby/issues" target="_blank" rel="noopener" class="project-link">
+          <a :href="BRAND_URLS.issues" target="_blank" rel="noopener" class="project-link">
             <span class="project-link__icon">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 2l1.5 2.5"/><path d="M16 2l-1.5 2.5"/><rect x="6" y="6" width="12" height="6" rx="3"/><path d="M18 10v1a6 6 0 0 1-12 0v-1"/><path d="M12 17v3"/><circle cx="9" cy="9" r="0.5" fill="currentColor"/><circle cx="15" cy="9" r="0.5" fill="currentColor"/><path d="M9 13.5c.9.7 2.1.7 3 0"/></svg>
             </span>
-            <span class="project-link__text">问题反馈</span>
+            <span class="project-link__text">{{ t('settings.about.issuesLink') }}</span>
             <span class="project-link__arrow">↗</span>
           </a>
         </div>
@@ -149,9 +149,11 @@ import { useRouter } from 'vue-router'
 import ErrorState from '../base/ErrorState.vue'
 import { useSystemInfo } from '../../hooks/useSystemInfo'
 import { usePreference } from '../../hooks/usePreference'
+import { BRAND_NAME, BRAND_URLS, getBrandDocsUrl } from '../../constants/brand'
+import { useI18n } from '../../i18n'
 
-// 文档站基址,与 docs-site 发布地址保持一致
-const DOCS_SITE_URL = 'https://sakullla.github.io/nginx-reverse-emby/'
+const { locale, t } = useI18n()
+const docsSiteUrl = computed(() => getBrandDocsUrl(locale.value))
 
 const router = useRouter()
 const {
@@ -164,7 +166,7 @@ const {
 } = useSystemInfo()
 
 const systemErrorMessage = computed(
-  () => infoError.value?.response?.data?.message || infoError.value?.message || '无法获取系统信息，请稍后重试'
+  () => infoError.value?.response?.data?.message || infoError.value?.message || t('settings.about.errorFallback')
 )
 
 // Keep the key and shape in sync with OnboardingChecklist.vue
@@ -197,9 +199,9 @@ function formatUptime(startedAt) {
   const days = Math.floor(seconds / 86400)
   const hours = Math.floor((seconds % 86400) / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`
-  return `${minutes} 分钟`
+  if (days > 0) return t('settings.about.uptimeDaysHours', { days, hours })
+  if (hours > 0) return t('settings.about.uptimeHoursMinutes', { hours, minutes })
+  return t('settings.about.uptimeMinutes', { minutes })
 }
 </script>
 

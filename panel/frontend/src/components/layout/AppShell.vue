@@ -1,6 +1,6 @@
 <template>
   <div class="app-shell">
-    <a class="skip-link" href="#main-content">跳到主内容</a>
+    <a class="skip-link" href="#main-content">{{ t('nav.skipToContent') }}</a>
     <OperationTracker />
     <GlobalSearch
       :open="searchOpen"
@@ -30,6 +30,9 @@ import BottomNav from './BottomNav.vue'
 import GlobalSearch from '../GlobalSearch.vue'
 import OperationTracker from '../operations/OperationTracker.vue'
 import OperationStatusList from '../operations/OperationStatusList.vue'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const ROUTES_WITH_LOCAL_OPERATION_LIST = new Set([
   'agents',

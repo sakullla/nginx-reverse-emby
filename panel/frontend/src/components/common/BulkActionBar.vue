@@ -3,12 +3,12 @@
     class="bulk-action-bar"
     :class="{ 'bulk-action-bar--busy': busy }"
     role="toolbar"
-    aria-label="批量操作"
+    :aria-label="t('common.bulkActions')"
     @keydown.esc="!busy && $emit('cancel')"
   >
     <div class="bulk-action-bar__summary">
       <div class="bulk-action-bar__meta" aria-live="polite">
-        <span class="bulk-action-bar__count">已选 {{ count }} 项</span>
+        <span class="bulk-action-bar__count">{{ t('common.selectedCount', { count }) }}</span>
         <span v-if="busy && progressText" class="bulk-action-bar__progress">{{ progressText }}</span>
       </div>
       <BaseButton
@@ -20,7 +20,7 @@
         :aria-pressed="selectAllAriaPressed"
         data-bulk-action="select-all"
         @click="$emit('toggle-all')"
-      >{{ allSelected ? '取消全选' : '全选本页' }}</BaseButton>
+      >{{ allSelected ? t('common.deselectAll') : t('common.selectAllPage') }}</BaseButton>
     </div>
     <div class="bulk-action-bar__actions">
       <template v-if="hasDeclarativeActions">
@@ -32,7 +32,7 @@
           :disabled="actionsDisabled || Boolean(item.disabled)"
           :data-bulk-action="item.id"
           @click="$emit('action', item.id)"
-        >{{ item.label }}</BaseButton>
+        >{{ locale === 'en-US' ? translateZhText(item.label) : item.label }}</BaseButton>
       </template>
       <template v-else>
         <BaseButton
@@ -42,7 +42,7 @@
           :disabled="actionsDisabled"
           data-bulk-action="enable"
           @click="$emit('enable')"
-        >启用</BaseButton>
+        >{{ t('common.enable') }}</BaseButton>
         <BaseButton
           v-if="showDisable"
           variant="secondary"
@@ -50,7 +50,7 @@
           :disabled="actionsDisabled"
           data-bulk-action="disable"
           @click="$emit('disable')"
-        >禁用</BaseButton>
+        >{{ t('common.disable') }}</BaseButton>
         <BaseButton
           v-if="showDelete"
           variant="danger-soft"
@@ -58,7 +58,7 @@
           :disabled="actionsDisabled"
           data-bulk-action="delete"
           @click="$emit('delete')"
-        >删除</BaseButton>
+        >{{ t('common.delete') }}</BaseButton>
       </template>
       <BaseButton
         variant="ghost"
@@ -66,7 +66,7 @@
         :disabled="busy"
         data-bulk-action="cancel"
         @click="$emit('cancel')"
-      >取消</BaseButton>
+      >{{ t('common.cancel') }}</BaseButton>
     </div>
   </div>
 </template>
@@ -74,6 +74,10 @@
 <script setup>
 import { computed } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
+import { useI18n } from '../../i18n'
+import { translateZhText } from '../../i18n/domTranslator'
+
+const { locale, t } = useI18n()
 
 const props = defineProps({
   count: { type: Number, default: 0 },
@@ -103,8 +107,8 @@ const selectAllAriaPressed = computed(() => {
 
 const progressText = computed(() => {
   const total = props.progress?.total ?? 0
-  if (!total) return '处理中…'
-  return `处理中 ${props.progress?.done ?? 0}/${total}`
+  if (!total) return t('common.processing')
+  return t('common.processingProgress', { done: props.progress?.done ?? 0, total })
 })
 </script>
 

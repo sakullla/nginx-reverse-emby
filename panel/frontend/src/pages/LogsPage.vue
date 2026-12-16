@@ -2,12 +2,12 @@
   <div class="logs-page">
     <div class="logs-page__header">
       <div>
-        <h1 class="logs-page__title">日志中心</h1>
-        <p class="logs-page__desc">按需查询节点代理访问日志与控制面全局操作审计记录</p>
+        <h1 class="logs-page__title">{{ t('logs.title') }}</h1>
+        <p class="logs-page__desc">{{ t('logs.desc') }}</p>
       </div>
     </div>
 
-    <div class="logs-tabs" role="tablist" aria-label="日志分类">
+    <div class="logs-tabs" role="tablist" :aria-label="t('logs.tabsAria')">
       <button
         type="button"
         role="tab"
@@ -17,7 +17,7 @@
         data-testid="logs-tab-access"
         @click="selectTab('access')"
       >
-        代理访问日志
+        {{ t('logs.tabAccess') }}
       </button>
       <button
         type="button"
@@ -28,7 +28,7 @@
         data-testid="logs-tab-audit"
         @click="selectTab('audit')"
       >
-        全局操作审计
+        {{ t('logs.tabAudit') }}
       </button>
     </div>
 
@@ -36,28 +36,28 @@
     <section v-if="activeTab === 'access'" class="logs-panel" data-testid="logs-panel-access">
       <form class="logs-toolbar" @submit.prevent="loadAccessLogs">
         <label class="logs-field">
-          <span class="logs-field__label">节点</span>
+          <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
           <select v-model="accessFilter.agentId" class="logs-input" data-testid="access-filter-agent" @change="loadAccessLogs">
-            <option v-if="!agents.length" value="">暂无节点</option>
+            <option v-if="!agents.length" value="">{{ t('logs.noAgents') }}</option>
             <option v-for="item in agents" :key="item.id" :value="item.id">
-              {{ item.name || item.id }} ({{ isAgentOnline(item) ? '在线' : '离线' }})
+              {{ item.name || item.id }} ({{ isAgentOnline(item) ? t('common.online') : t('common.offline') }})
             </option>
           </select>
         </label>
 
         <label class="logs-field">
-          <span class="logs-field__label">协议</span>
+          <span class="logs-field__label">{{ t('logs.protocolLabel') }}</span>
           <select v-model="accessFilter.protocol" class="logs-input" data-testid="access-filter-protocol" @change="loadAccessLogs">
-            <option value="">全部协议</option>
-            <option value="http">HTTP / HTTPS</option>
-            <option value="l4">L4 (TCP / UDP / SNI)</option>
+            <option value="">{{ t('logs.allProtocols') }}</option>
+            <option value="http">{{ t('logs.httpProtocol') }}</option>
+            <option value="l4">{{ t('logs.l4Protocol') }}</option>
           </select>
         </label>
 
         <label class="logs-field">
-          <span class="logs-field__label">状态</span>
+          <span class="logs-field__label">{{ t('logs.statusLabel') }}</span>
           <select v-model="accessFilter.statusClass" class="logs-input" data-testid="access-filter-status" @change="loadAccessLogs">
-            <option value="">全部状态</option>
+            <option value="">{{ t('common.allStatus') }}</option>
             <option value="2xx">2xx</option>
             <option value="3xx">3xx</option>
             <option value="4xx">4xx</option>
@@ -66,20 +66,20 @@
         </label>
 
         <label class="logs-field">
-          <span class="logs-field__label">时间范围</span>
+          <span class="logs-field__label">{{ t('logs.timeRangeLabel') }}</span>
           <select v-model="accessFilter.timeRange" class="logs-input" data-testid="access-filter-time-range" @change="loadAccessLogs">
-            <option value="">全部时间</option>
-            <option value="15m">最近 15 分钟</option>
-            <option value="1h">最近 1 小时</option>
-            <option value="6h">最近 6 小时</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="custom">自定义时间</option>
+            <option value="">{{ t('logs.allTime') }}</option>
+            <option value="15m">{{ t('logs.last15m') }}</option>
+            <option value="1h">{{ t('logs.last1h') }}</option>
+            <option value="6h">{{ t('logs.last6h') }}</option>
+            <option value="24h">{{ t('logs.last24h') }}</option>
+            <option value="custom">{{ t('logs.customTime') }}</option>
           </select>
         </label>
 
         <template v-if="accessFilter.timeRange === 'custom'">
           <label class="logs-field">
-            <span class="logs-field__label">开始时间</span>
+            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
             <input
               v-model="accessFilter.since"
               type="datetime-local"
@@ -88,7 +88,7 @@
             />
           </label>
           <label class="logs-field">
-            <span class="logs-field__label">结束时间</span>
+            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
             <input
               v-model="accessFilter.until"
               type="datetime-local"
@@ -99,63 +99,63 @@
         </template>
 
         <label class="logs-field logs-field--narrow">
-          <span class="logs-field__label">规则 ID</span>
+          <span class="logs-field__label">{{ t('logs.ruleIdLabel') }}</span>
           <input
             v-model.trim="accessFilter.ruleId"
             type="text"
             inputmode="numeric"
             class="logs-input"
-            placeholder="例如 12"
+            :placeholder="t('logs.ruleIdPlaceholder')"
             data-testid="access-filter-rule"
           />
         </label>
 
         <label class="logs-field logs-field--grow">
-          <span class="logs-field__label">关键词</span>
+          <span class="logs-field__label">{{ t('logs.keywordLabel') }}</span>
           <input
             v-model.trim="accessFilter.q"
             type="search"
             class="logs-input"
-            placeholder="搜索域名、路径、上游、客户端 IP、错误..."
+            :placeholder="t('logs.accessKeywordPlaceholder')"
             data-testid="access-filter-q"
           />
         </label>
 
         <div class="logs-toolbar__actions">
           <button type="submit" class="logs-btn logs-btn--primary" :disabled="accessLoading" data-testid="access-refresh-btn">
-            {{ accessLoading ? '查询中…' : '刷新' }}
+            {{ accessLoading ? t('common.querying') : t('common.refresh') }}
           </button>
         </div>
       </form>
 
       <div v-if="accessOfflineNotice" class="logs-banner logs-banner--warn" role="status" data-testid="logs-agent-offline">
-        <strong>节点离线：</strong>{{ accessOfflineNotice }}
+        <strong>{{ t('logs.offlinePrefix') }}</strong>{{ accessOfflineNotice }}
       </div>
       <div v-else-if="accessError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-access-error">
         {{ accessError }}
       </div>
       <div v-else-if="accessLogEnabled === false" class="logs-banner logs-banner--warn" role="status" data-testid="logs-access-disabled">
-        <strong>访问日志已关闭：</strong>该节点全局已禁用代理访问日志（NRE_ACCESS_LOG_ENABLED=false），仅显式开启访问日志的规则会记录条目。
+        <strong>{{ t('logs.accessDisabledTitle') }}</strong>{{ t('logs.accessDisabledDesc') }}
       </div>
 
       <div class="logs-table-wrap">
         <table class="logs-table" data-testid="access-logs-table">
           <thead>
             <tr>
-              <th>时间</th>
-              <th>协议</th>
-              <th>规则</th>
-              <th>客户端 IP</th>
-              <th>请求 / 目标</th>
-              <th>上游</th>
-              <th>状态 / 结果</th>
-              <th>耗时</th>
-              <th>流量</th>
+              <th>{{ t('logs.colTime') }}</th>
+              <th>{{ t('logs.colProtocol') }}</th>
+              <th>{{ t('logs.colRule') }}</th>
+              <th>{{ t('logs.colClientIp') }}</th>
+              <th>{{ t('logs.colRequestTarget') }}</th>
+              <th>{{ t('logs.colUpstream') }}</th>
+              <th>{{ t('logs.colStatusResult') }}</th>
+              <th>{{ t('logs.colDuration') }}</th>
+              <th>{{ t('logs.colTraffic') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!accessLoading && !accessEntries.length">
-              <td colspan="9" class="logs-empty">暂无匹配的代理访问日志</td>
+              <td colspan="9" class="logs-empty">{{ t('logs.emptyAccess') }}</td>
             </tr>
             <tr v-for="(entry, idx) in accessEntries" :key="`${entry.timestamp}-${idx}`">
               <td class="logs-mono logs-nowrap">{{ formatTime(entry.timestamp) }}</td>
@@ -187,48 +187,48 @@
     <section v-else class="logs-panel" data-testid="logs-panel-audit">
       <form class="logs-toolbar" @submit.prevent="loadAuditLogs(false)">
         <label class="logs-field">
-          <span class="logs-field__label">资源类型</span>
+          <span class="logs-field__label">{{ t('logs.resourceKindLabel') }}</span>
           <select v-model="auditFilter.targetKind" class="logs-input" data-testid="audit-filter-kind" @change="loadAuditLogs(false)">
-            <option value="">全部资源</option>
-            <option value="http_rule">HTTP 规则</option>
-            <option value="l4_rule">L4 规则</option>
-            <option value="service">服务</option>
-            <option value="certificate">公网证书</option>
-            <option value="relay_listener">Relay 监听器</option>
-            <option value="egress_profile">出口 Profile</option>
-            <option value="agent">节点</option>
-            <option value="alert_channel">告警渠道</option>
-            <option value="plugin">插件</option>
-            <option value="system">系统</option>
-            <option value="pki">内部 PKI</option>
+            <option value="">{{ t('logs.allResources') }}</option>
+            <option value="http_rule">{{ t('logs.kindHttpRule') }}</option>
+            <option value="l4_rule">{{ t('logs.kindL4Rule') }}</option>
+            <option value="service">{{ t('logs.kindService') }}</option>
+            <option value="certificate">{{ t('logs.kindCert') }}</option>
+            <option value="relay_listener">{{ t('logs.kindRelay') }}</option>
+            <option value="egress_profile">{{ t('logs.kindEgress') }}</option>
+            <option value="agent">{{ t('logs.kindAgent') }}</option>
+            <option value="alert_channel">{{ t('logs.kindAlertChannel') }}</option>
+            <option value="plugin">{{ t('logs.kindPlugin') }}</option>
+            <option value="system">{{ t('logs.kindSystem') }}</option>
+            <option value="pki">{{ t('logs.kindPki') }}</option>
           </select>
         </label>
 
         <label class="logs-field">
-          <span class="logs-field__label">执行结果</span>
+          <span class="logs-field__label">{{ t('logs.resultLabel') }}</span>
           <select v-model="auditFilter.result" class="logs-input" data-testid="audit-filter-result" @change="loadAuditLogs(false)">
-            <option value="">全部结果</option>
-            <option value="succeeded">成功</option>
-            <option value="failed">失败</option>
-            <option value="denied">拒绝</option>
+            <option value="">{{ t('common.allResults') }}</option>
+            <option value="succeeded">{{ t('common.succeeded') }}</option>
+            <option value="failed">{{ t('common.failed') }}</option>
+            <option value="denied">{{ t('common.denied') }}</option>
           </select>
         </label>
 
         <label class="logs-field">
-          <span class="logs-field__label">时间范围</span>
+          <span class="logs-field__label">{{ t('logs.timeRangeLabel') }}</span>
           <select v-model="auditFilter.timeRange" class="logs-input" data-testid="audit-filter-time-range" @change="loadAuditLogs(false)">
-            <option value="">全部时间</option>
-            <option value="15m">最近 15 分钟</option>
-            <option value="1h">最近 1 小时</option>
-            <option value="6h">最近 6 小时</option>
-            <option value="24h">最近 24 小时</option>
-            <option value="custom">自定义时间</option>
+            <option value="">{{ t('logs.allTime') }}</option>
+            <option value="15m">{{ t('logs.last15m') }}</option>
+            <option value="1h">{{ t('logs.last1h') }}</option>
+            <option value="6h">{{ t('logs.last6h') }}</option>
+            <option value="24h">{{ t('logs.last24h') }}</option>
+            <option value="custom">{{ t('logs.customTime') }}</option>
           </select>
         </label>
 
         <template v-if="auditFilter.timeRange === 'custom'">
           <label class="logs-field">
-            <span class="logs-field__label">开始时间</span>
+            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
             <input
               v-model="auditFilter.since"
               type="datetime-local"
@@ -237,7 +237,7 @@
             />
           </label>
           <label class="logs-field">
-            <span class="logs-field__label">结束时间</span>
+            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
             <input
               v-model="auditFilter.until"
               type="datetime-local"
@@ -248,19 +248,19 @@
         </template>
 
         <label class="logs-field logs-field--grow">
-          <span class="logs-field__label">关键词 / 动作</span>
+          <span class="logs-field__label">{{ t('logs.auditKeywordLabel') }}</span>
           <input
             v-model.trim="auditFilter.q"
             type="search"
             class="logs-input"
-            placeholder="搜索动作、目标 ID、操作者、详情..."
+            :placeholder="t('logs.auditKeywordPlaceholder')"
             data-testid="audit-filter-q"
           />
         </label>
 
         <div class="logs-toolbar__actions">
           <button type="submit" class="logs-btn logs-btn--primary" :disabled="auditLoading" data-testid="audit-refresh-btn">
-            {{ auditLoading ? '查询中…' : '刷新' }}
+            {{ auditLoading ? t('common.querying') : t('common.refresh') }}
           </button>
         </div>
       </form>
@@ -273,17 +273,17 @@
         <table class="logs-table" data-testid="audit-logs-table">
           <thead>
             <tr>
-              <th>时间</th>
-              <th>操作者</th>
-              <th>动作</th>
-              <th>目标</th>
-              <th>结果</th>
-              <th>详情（已脱敏）</th>
+              <th>{{ t('logs.colTime') }}</th>
+              <th>{{ t('logs.colActor') }}</th>
+              <th>{{ t('logs.colAction') }}</th>
+              <th>{{ t('logs.colTarget') }}</th>
+              <th>{{ t('logs.colResult') }}</th>
+              <th>{{ t('logs.colMetadata') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!auditLoading && !auditEvents.length">
-              <td colspan="6" class="logs-empty">暂无匹配的全局操作审计记录</td>
+              <td colspan="6" class="logs-empty">{{ t('logs.emptyAudit') }}</td>
             </tr>
             <tr v-for="ev in auditEvents" :key="ev.id">
               <td class="logs-mono logs-nowrap">{{ formatTime(ev.created_at) }}</td>
@@ -309,7 +309,7 @@
           data-testid="audit-load-more-btn"
           @click="loadAuditLogs(true)"
         >
-          {{ auditLoading ? '加载中…' : `加载更多（已显示 ${auditEvents.length} / ${auditTotal}）` }}
+          {{ auditLoading ? t('common.loading') : t('logs.loadMore', { shown: auditEvents.length, total: auditTotal }) }}
         </button>
       </div>
     </section>
@@ -324,7 +324,9 @@ import { fetchAgents } from '../api'
 import { fetchAgentAccessLogs } from '../api/logs'
 import { fetchAuditEventsPage } from '../api/access'
 import { getAgentStatus } from '../utils/agentHelpers.js'
+import { useI18n } from '../i18n'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -438,7 +440,7 @@ async function loadAgents() {
       accessFilter.agentId = preferred?.id || ''
     }
   } catch (err) {
-    accessError.value = err?.message || '加载节点列表失败'
+    accessError.value = err?.message || t('logs.errorLoadAgents')
   }
 }
 
@@ -455,7 +457,7 @@ async function loadAccessLogs() {
   const selected = agents.value.find((a) => a.id === accessFilter.agentId)
   if (selected && !selected.is_local && !isAgentOnline(selected)) {
     accessEntries.value = []
-    accessOfflineNotice.value = `节点 ${selected.name || selected.id} 当前离线，无法实时拉取访问日志。`
+    accessOfflineNotice.value = t('logs.errorAgentOfflineDetail', { name: selected.name || selected.id })
     accessLoading.value = false
     return
   }
@@ -476,9 +478,9 @@ async function loadAccessLogs() {
   } catch (err) {
     accessEntries.value = []
     if (err?.agent_offline || err?.code === 'agent_offline' || err?.response?.status === 503) {
-      accessOfflineNotice.value = err?.serverMessage || '节点当前离线或任务通道未连接，无法拉取实时访问日志。'
+      accessOfflineNotice.value = err?.serverMessage || t('logs.errorAgentOfflineFallback')
     } else {
-      accessError.value = err?.serverMessage || err?.message || '查询代理访问日志失败'
+      accessError.value = err?.serverMessage || err?.message || t('logs.errorQueryAccess')
     }
   } finally {
     accessLoading.value = false
@@ -508,7 +510,7 @@ async function loadAuditLogs(append = false) {
     auditHasMore.value = Boolean(page.has_more)
     auditTotal.value = Number(page.total || auditEvents.value.length)
   } catch (err) {
-    auditError.value = err?.response?.data?.message || err?.message || '查询全局操作审计日志失败'
+    auditError.value = err?.response?.data?.message || err?.message || t('logs.errorQueryAudit')
   } finally {
     auditLoading.value = false
   }

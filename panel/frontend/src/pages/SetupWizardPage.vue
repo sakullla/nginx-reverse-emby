@@ -6,44 +6,45 @@
       <div class="setup-hero__inner">
         <div class="setup-hero__brand">
           <span class="setup-hero__logo"><BrandMark /></span>
-          <span class="setup-hero__name">NRE</span>
+          <span class="setup-hero__name">{{ BRAND_NAME }}</span>
         </div>
         <div class="setup-hero__copy">
-          <p class="setup-hero__headline">首次运行，<br>三步完成初始化。</p>
-          <p class="setup-hero__lede">无需提前手写环境变量文件。核验启动日志中的一次性初始化码后，控制面将自动持久化安全凭证并启用 Secret Vault。</p>
+          <p class="setup-hero__headline">{{ t('setup.heroHeadlineLine1') }}<br>{{ t('setup.heroHeadlineLine2') }}</p>
+          <p class="setup-hero__lede">{{ t('setup.heroLede') }}</p>
         </div>
         <ol class="setup-hero__steps">
           <li>
             <span class="setup-hero__step-num">1</span>
-            <span>从容器或进程启动日志获取一次性初始化码</span>
+            <span>{{ t('setup.step1') }}</span>
           </li>
           <li>
             <span class="setup-hero__step-num">2</span>
-            <span>自动生成或自定义面板访问令牌与节点注册令牌</span>
+            <span>{{ t('setup.step2') }}</span>
           </li>
           <li>
             <span class="setup-hero__step-num">3</span>
-            <span>保存凭证并进入控制台，初始化向导将永久关闭</span>
+            <span>{{ t('setup.step3') }}</span>
           </li>
         </ol>
       </div>
     </aside>
 
     <main class="setup-main">
-      <div v-if="themeContext" class="setup-toolbar">
-        <ThemeSelector />
+      <div class="setup-toolbar">
+        <LanguageSwitcher compact />
+        <ThemeSelector v-if="themeContext" />
       </div>
 
       <div v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
         <div class="setup-card__header">
           <div class="setup-card__mark"><BrandMark /></div>
-          <h1 class="setup-card__title">首次初始化向导</h1>
-          <p class="setup-card__subtitle">输入启动日志中输出的一次性初始化码以激活控制面</p>
+          <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
+          <p class="setup-card__subtitle">{{ t('setup.subtitle') }}</p>
         </div>
 
         <form class="setup-form" @submit.prevent="handleSubmit">
           <div class="form-group">
-            <label for="setup-code-input" class="setup-label">一次性初始化码</label>
+            <label for="setup-code-input" class="setup-label">{{ t('setup.codeLabel') }}</label>
             <input
               id="setup-code-input"
               v-model="setupCode"
@@ -51,7 +52,7 @@
               class="input input--mono"
               :class="{ 'input--error': error }"
               data-testid="setup-code-input"
-              placeholder="粘贴启动日志中的 32 位十六进制初始化码"
+              :placeholder="t('setup.codePlaceholder')"
               :disabled="submitting"
               autocomplete="off"
               spellcheck="false"
@@ -60,7 +61,7 @@
               :aria-describedby="error ? 'setup-error' : 'setup-code-hint'"
             />
             <p id="setup-code-hint" class="setup-hint">
-              查看方式：执行 <code>docker logs nginx-reverse-emby</code> 或查看服务启动标准输出中的 <code>One-time Setup Code</code>。
+              {{ t('setup.codeHintPrefix') }}<code>docker logs nginx-reverse-emby</code>{{ t('setup.codeHintMid') }}<code>One-time Setup Code</code>{{ t('setup.codeHintSuffix') }}
             </p>
           </div>
 
@@ -68,22 +69,22 @@
             <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'auto' }">
               <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto" />
               <span>
-                <strong>自动生成随机令牌</strong>
-                <small>推荐：为面板登录与节点注册分别生成 256 位随机密钥</small>
+                <strong>{{ t('setup.modeAutoTitle') }}</strong>
+                <small>{{ t('setup.modeAutoDesc') }}</small>
               </span>
             </label>
             <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'custom' }">
               <input v-model="tokenMode" type="radio" value="custom" :disabled="submitting" data-testid="setup-mode-custom" />
               <span>
-                <strong>自定义令牌</strong>
-                <small>可自定义面板访问令牌或节点注册令牌（至少 16 位，留空则自动生成）</small>
+                <strong>{{ t('setup.modeCustomTitle') }}</strong>
+                <small>{{ t('setup.modeCustomDesc') }}</small>
               </span>
             </label>
           </div>
 
           <div v-if="tokenMode === 'custom'" class="setup-custom-fields" data-testid="setup-custom-fields">
             <div class="form-group">
-              <label for="setup-panel-token" class="setup-label">面板访问令牌（可选）</label>
+              <label for="setup-panel-token" class="setup-label">{{ t('setup.customPanelTokenLabel') }}</label>
               <div class="input-wrap">
                 <input
                   id="setup-panel-token"
@@ -91,7 +92,7 @@
                   :type="revealCustom ? 'text' : 'password'"
                   class="input input--with-action"
                   data-testid="setup-panel-token-input"
-                  placeholder="留空自动生成，至少 16 位字符"
+                  :placeholder="t('setup.customTokenPlaceholder')"
                   :disabled="submitting"
                   autocomplete="new-password"
                 />
@@ -100,19 +101,19 @@
                   class="reveal-btn"
                   @click="revealCustom = !revealCustom"
                 >
-                  {{ revealCustom ? '隐藏' : '显示' }}
+                  {{ revealCustom ? t('common.hide') : t('common.show') }}
                 </button>
               </div>
             </div>
             <div class="form-group">
-              <label for="setup-register-token" class="setup-label">节点注册令牌（可选）</label>
+              <label for="setup-register-token" class="setup-label">{{ t('setup.customRegisterTokenLabel') }}</label>
               <input
                 id="setup-register-token"
                 v-model="customRegisterToken"
                 :type="revealCustom ? 'text' : 'password'"
                 class="input"
                 data-testid="setup-register-token-input"
-                placeholder="留空自动生成，至少 16 位字符"
+                :placeholder="t('setup.customTokenPlaceholder')"
                 :disabled="submitting"
                 autocomplete="new-password"
               />
@@ -123,7 +124,7 @@
 
           <button type="submit" class="btn btn--primary btn--lg btn--full" data-testid="setup-submit" :disabled="submitting">
             <span v-if="submitting" class="spinner spinner--sm"></span>
-            <span v-else>完成初始化</span>
+            <span v-else>{{ t('setup.submit') }}</span>
           </button>
         </form>
       </div>
@@ -135,25 +136,25 @@
               <polyline points="20 6 9 17 4 12" />
             </svg>
           </div>
-          <h1 class="setup-card__title">初始化已完成</h1>
-          <p class="setup-card__subtitle">凭证已安全写入数据目录的 <code>bootstrap.json</code>（权限 0600），并已自动为你登录。</p>
+          <h1 class="setup-card__title">{{ t('setup.doneTitle') }}</h1>
+          <p class="setup-card__subtitle">{{ t('setup.doneSubtitlePrefix') }}<code>bootstrap.json</code>{{ t('setup.doneSubtitleSuffix') }}</p>
         </div>
 
         <div class="setup-warning" role="alert">
-          以下令牌仅在此处展示一次，关闭页面后将无法再次直接查看，请立即复制保存。
+          {{ t('setup.doneWarning') }}
         </div>
 
         <div class="token-cards">
           <div class="token-card">
             <div class="token-card__head">
-              <span class="token-card__label">面板访问令牌（Panel Token）</span>
+              <span class="token-card__label">{{ t('setup.panelTokenLabel') }}</span>
               <button
                 type="button"
                 class="btn btn--secondary btn--sm"
                 data-testid="copy-panel-token"
                 @click="copyTokenValue('panel', completedTokens.panel_token)"
               >
-                {{ copiedKey === 'panel' ? '已复制' : '复制' }}
+                {{ copiedKey === 'panel' ? t('common.copied') : t('common.copy') }}
               </button>
             </div>
             <code class="token-card__value" data-testid="generated-panel-token">{{ completedTokens.panel_token }}</code>
@@ -161,14 +162,14 @@
 
           <div class="token-card">
             <div class="token-card__head">
-              <span class="token-card__label">节点注册令牌（Register Token）</span>
+              <span class="token-card__label">{{ t('setup.registerTokenLabel') }}</span>
               <button
                 type="button"
                 class="btn btn--secondary btn--sm"
                 data-testid="copy-register-token"
                 @click="copyTokenValue('register', completedTokens.register_token)"
               >
-                {{ copiedKey === 'register' ? '已复制' : '复制' }}
+                {{ copiedKey === 'register' ? t('common.copied') : t('common.copy') }}
               </button>
             </div>
             <code class="token-card__value" data-testid="generated-register-token">{{ completedTokens.register_token }}</code>
@@ -181,7 +182,7 @@
           data-testid="enter-panel-btn"
           @click="enterPanel"
         >
-          进入控制台
+          {{ t('setup.enterPanel') }}
         </button>
       </div>
     </main>
@@ -200,10 +201,14 @@ import { messageStore } from '../stores/messages'
 import BrandMark from '../components/base/BrandMark.vue'
 import FieldError from '../components/base/FieldError.vue'
 import ThemeSelector from '../components/base/ThemeSelector.vue'
+import LanguageSwitcher from '../components/base/LanguageSwitcher.vue'
+import { BRAND_NAME } from '../constants/brand'
+import { useI18n } from '../i18n'
 
 const router = useRouter()
 const themeContext = useOptionalTheme()
 const { clearCredentials, setToken } = useAuthState()
+const { t } = useI18n()
 
 const setupCode = ref('')
 const tokenMode = ref('auto')
@@ -233,10 +238,10 @@ onMounted(async () => {
 
 function formatSetupError(err) {
   const code = err?.code || err?.response?.data?.code
-  if (code === 'invalid_setup_code') return '初始化码无效，请核对启动日志后重试'
-  if (code === 'too_many_attempts') return '尝试次数过多，请稍后再试'
-  if (code === 'setup_already_completed') return '初始化已完成，请前往登录页'
-  return err?.response?.data?.message || err?.message || '初始化失败，请重试'
+  if (code === 'invalid_setup_code') return t('setup.errorInvalidCode')
+  if (code === 'too_many_attempts') return t('setup.errorTooManyAttempts')
+  if (code === 'setup_already_completed') return t('setup.errorAlreadyCompleted')
+  return err?.response?.data?.message || err?.message || t('setup.errorFailed')
 }
 
 async function handleSubmit() {
@@ -245,7 +250,7 @@ async function handleSubmit() {
 
   const code = setupCode.value.trim()
   if (!code) {
-    error.value = '请输入一次性初始化码'
+    error.value = t('setup.errorEmptyCode')
     return
   }
 
@@ -254,11 +259,11 @@ async function handleSubmit() {
     const panelToken = customPanelToken.value.trim()
     const registerToken = customRegisterToken.value.trim()
     if (panelToken && panelToken.length < 16) {
-      error.value = '自定义面板访问令牌长度至少需要 16 位字符'
+      error.value = t('setup.errorPanelTokenLength')
       return
     }
     if (registerToken && registerToken.length < 16) {
-      error.value = '自定义节点注册令牌长度至少需要 16 位字符'
+      error.value = t('setup.errorRegisterTokenLength')
       return
     }
     if (panelToken) payload.panel_token = panelToken
@@ -289,7 +294,7 @@ async function copyTokenValue(key, value) {
   const result = await copyText(value)
   if (result.ok) {
     copiedKey.value = key
-    messageStore.success('已复制到剪贴板')
+    messageStore.success(t('common.copiedToClipboard'))
     if (copyResetTimer) clearTimeout(copyResetTimer)
     copyResetTimer = setTimeout(() => {
       copiedKey.value = ''
@@ -297,7 +302,7 @@ async function copyTokenValue(key, value) {
     }, 1800)
     return
   }
-  messageStore.error(result.error || '复制失败，请手动复制')
+  messageStore.error(result.error || t('common.copyFailed'))
 }
 
 async function enterPanel() {
@@ -443,6 +448,9 @@ async function enterPanel() {
   top: var(--space-4);
   right: var(--space-4);
   z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .setup-card {

@@ -6,42 +6,43 @@
       <div class="login-hero__inner">
         <div class="login-hero__brand">
           <span class="login-hero__logo"><BrandMark /></span>
-          <span class="login-hero__name">Nginx Proxy</span>
+          <span class="login-hero__name">{{ BRAND_NAME }}</span>
         </div>
         <div class="login-hero__copy">
-          <p class="login-hero__headline">一个面板，<br>管理全部反向代理。</p>
-          <p class="login-hero__lede">HTTP 与 L4 转发、自动证书、多节点下发与流量统计，集中在一处完成。</p>
+          <p class="login-hero__headline">{{ t('login.heroHeadlineLine1') }}<br>{{ t('login.heroHeadlineLine2') }}</p>
+          <p class="login-hero__lede">{{ t('login.heroLede') }}</p>
         </div>
         <ul class="login-hero__features">
           <li>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-            HTTP / L4 规则即时生效
+            {{ t('login.featureRules') }}
           </li>
           <li>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z"/><path d="m9 12 2 2 4-4"/></svg>
-            证书自动签发与续期
+            {{ t('login.featureCerts') }}
           </li>
           <li>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-            多节点统一下发与监控
+            {{ t('login.featureAgents') }}
           </li>
         </ul>
       </div>
     </aside>
 
     <main class="login-main">
-      <div v-if="themeContext" class="login-toolbar">
-        <ThemeSelector />
+      <div class="login-toolbar">
+        <LanguageSwitcher compact />
+        <ThemeSelector v-if="themeContext" />
       </div>
       <div class="login-card">
         <div class="login-card__header">
           <div class="login-card__mark"><BrandMark /></div>
-          <h1 class="login-card__title">登录 Nginx Proxy</h1>
-          <p class="login-card__subtitle">输入访问令牌以进入控制台</p>
+          <h1 class="login-card__title">{{ t('login.title', { brand: BRAND_NAME }) }}</h1>
+          <p class="login-card__subtitle">{{ t('login.subtitle') }}</p>
         </div>
         <form class="login-form" @submit.prevent="handleLogin">
           <div class="form-group">
-            <label for="token-input" class="login-label">访问令牌</label>
+            <label for="token-input" class="login-label">{{ t('login.tokenLabel') }}</label>
             <div class="input-wrap">
               <svg class="input-wrap__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2"/>
@@ -52,7 +53,7 @@
                 :type="revealToken ? 'text' : 'password'"
                 class="input"
                 :class="{ 'input--error': error }"
-                placeholder="粘贴 API_TOKEN"
+                :placeholder="t('login.tokenPlaceholder')"
                 :disabled="loading"
                 autocomplete="current-password"
                 autofocus
@@ -63,17 +64,17 @@
                 type="button"
                 class="reveal-btn"
                 :aria-pressed="revealToken"
-                :aria-label="revealToken ? '隐藏访问令牌' : '显示访问令牌'"
+                :aria-label="revealToken ? t('login.hideAria') : t('login.revealAria')"
                 @click="revealToken = !revealToken"
               >
-                {{ revealToken ? '隐藏' : '显示' }}
+                {{ revealToken ? t('common.hide') : t('common.show') }}
               </button>
             </div>
           </div>
           <FieldError v-if="error" id="login-error" class="login-error">{{ error }}</FieldError>
           <button type="submit" class="btn btn--primary btn--lg btn--full" :disabled="loading">
             <span v-if="loading" class="spinner spinner--sm"></span>
-            <span v-else>连接</span>
+            <span v-else>{{ t('login.submit') }}</span>
           </button>
         </form>
         <div class="token-help">
@@ -87,14 +88,14 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>
             </svg>
-            <span>访问令牌从哪里获取？</span>
+            <span>{{ t('login.helpToggle') }}</span>
           </button>
           <div v-if="showTokenHelp" id="token-help-panel" class="token-help__panel">
             <ul>
-              <li>一键部署脚本执行完成后，会在终端输出访问令牌。</li>
-              <li>也可以在安装目录的 <code>.env</code> 文件中查看 <code>API_TOKEN</code> 的值。</li>
+              <li>{{ t('login.helpItem1') }}</li>
+              <li>{{ t('login.helpItem2Prefix') }}<code>.env</code>{{ t('login.helpItem2Mid') }}<code>API_TOKEN</code>{{ t('login.helpItem2Suffix') }}</li>
             </ul>
-            <a class="token-help__docs" :href="DOC_LINKS.deploy" target="_blank" rel="noopener">查看部署指南 →</a>
+            <a class="token-help__docs" :href="DOC_LINKS.deploy" target="_blank" rel="noopener">{{ t('login.helpDocs') }}</a>
           </div>
         </div>
       </div>
@@ -110,13 +111,17 @@ import { useAuthState } from '../context/useAuthState'
 import BrandMark from '../components/base/BrandMark.vue'
 import FieldError from '../components/base/FieldError.vue'
 import ThemeSelector from '../components/base/ThemeSelector.vue'
+import LanguageSwitcher from '../components/base/LanguageSwitcher.vue'
 import { useOptionalTheme } from '../context/ThemeContext'
 import { DOC_LINKS } from '../constants/docLinks'
+import { BRAND_NAME } from '../constants/brand'
+import { useI18n } from '../i18n'
 
 const router = useRouter()
 const route = useRoute()
 const themeContext = useOptionalTheme()
 const { clearCredentials, setToken } = useAuthState()
+const { t } = useI18n()
 const tokenInput = ref('')
 const revealToken = ref(false)
 const showTokenHelp = ref(false)
@@ -136,7 +141,7 @@ async function handleLogin() {
   const token = tokenInput.value.trim()
   error.value = ''
   if (!token) {
-    error.value = '请输入访问令牌'
+    error.value = t('login.errorEmpty')
     return
   }
 
@@ -146,7 +151,7 @@ async function handleLogin() {
     clearCredentials()
     const valid = await verifyToken(token)
     if (!valid) {
-      error.value = '令牌无效'
+      error.value = t('login.errorInvalid')
       return
     }
     setToken(token)
@@ -157,7 +162,7 @@ async function handleLogin() {
     }
     await router.push(next || { name: 'dashboard' })
   } catch (e) {
-    error.value = e?.response?.data?.message || e.message || '登录失败'
+    error.value = e?.response?.data?.message || e.message || t('login.errorFailed')
   } finally {
     loading.value = false
   }
@@ -298,6 +303,9 @@ async function handleLogin() {
   top: var(--space-4);
   right: var(--space-4);
   z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .login-card {

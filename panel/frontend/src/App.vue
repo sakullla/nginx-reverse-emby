@@ -9,16 +9,26 @@
 </template>
 
 <script setup>
-import { watch } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { AgentProvider } from './context/AgentContext.js'
 import { ThemeProvider } from './context/ThemeContext.js'
 import { useAuthState } from './context/useAuthState.js'
+import { installDocumentI18n } from './i18n/domTranslator.js'
 import StatusMessage from './components/StatusMessage.vue'
 
 const router = useRouter()
 const route = useRoute()
 const { hasToken } = useAuthState()
+
+let stopDomI18n = null
+onMounted(() => {
+  stopDomI18n = installDocumentI18n(document.body)
+})
+onBeforeUnmount(() => {
+  stopDomI18n?.()
+  stopDomI18n = null
+})
 
 // If token is cleared (401, logout), redirect to login immediately
 watch(hasToken, (authenticated) => {

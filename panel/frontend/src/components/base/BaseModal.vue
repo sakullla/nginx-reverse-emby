@@ -27,7 +27,7 @@
             <button
               type="button"
               class="modal__close"
-              aria-label="关闭"
+              :aria-label="t('common.close')"
               :disabled="preventClose"
               @click="requestClose('close')"
             >
@@ -42,8 +42,8 @@
           </div>
           <div v-if="showFooter" class="modal__footer">
             <slot name="footer">
-              <button type="button" class="btn btn--secondary" :disabled="preventClose" @click="requestClose('cancel')">取消</button>
-              <button type="button" class="btn btn--primary" @click="confirm">确认</button>
+              <button type="button" class="btn btn--secondary" :disabled="preventClose" @click="requestClose('cancel')">{{ t('common.cancel') }}</button>
+              <button type="button" class="btn btn--primary" @click="confirm">{{ t('common.confirm') }}</button>
             </slot>
           </div>
         </div>
@@ -55,6 +55,10 @@
 <script setup>
 import { ref, watch, onUnmounted, computed, useId } from 'vue'
 import { useModalStack } from '../../composables/useModalStack'
+import { useI18n } from '../../i18n'
+import { useAutoI18n } from '../../i18n/domTranslator'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -82,6 +86,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'confirm'])
 const modalRef = ref(null)
+useAutoI18n(modalRef)
 const titleId = `modal-title-${useId()}`
 const { depth, register, unregister, isTopModal } = useModalStack('base-modal')
 let previousActiveElement = null

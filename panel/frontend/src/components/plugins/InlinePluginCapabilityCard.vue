@@ -6,8 +6,8 @@
   >
     <div class="capability-card__head">
       <div class="capability-card__heading">
-        <h3 class="capability-card__title">{{ title }}</h3>
-        <p v-if="description" class="capability-card__desc">{{ description }}</p>
+        <h3 class="capability-card__title">{{ resolvedTitle }}</h3>
+        <p v-if="resolvedDescription" class="capability-card__desc">{{ resolvedDescription }}</p>
       </div>
       <button
         type="button"
@@ -16,7 +16,7 @@
         :disabled="loading || Boolean(busyPluginId)"
         @click="loadCapabilities"
       >
-        {{ loading ? '检测中…' : '刷新状态' }}
+        {{ loading ? t('pluginCapability.checking') : t('pluginCapability.refreshStatus') }}
       </button>
     </div>
 
@@ -27,8 +27,8 @@
       data-test="plugin-capability-load-error"
     >
       <div class="capability-card__notice-copy">
-        <strong>暂时无法读取官方插件状态，不影响保存当前配置。</strong>
-        <span>可继续保存表单，或稍后在插件市场刷新来源后安装与配置。</span>
+        <strong>{{ t('pluginCapability.loadErrorTitle') }}</strong>
+        <span>{{ t('pluginCapability.loadErrorDesc') }}</span>
       </div>
       <div class="capability-card__notice-actions">
         <button
@@ -38,7 +38,7 @@
           :disabled="loading"
           @click="loadCapabilities"
         >
-          重试
+          {{ t('common.retry') }}
         </button>
         <a
           :href="resolveAppHref('/plugins/marketplace')"
@@ -46,7 +46,7 @@
           data-test="plugin-capability-marketplace-fallback"
           @click="handleAppNavigate($event, '/plugins/marketplace')"
         >
-          前往插件市场
+          {{ t('pluginCapability.goMarketplace') }}
         </a>
       </div>
     </div>
@@ -62,7 +62,7 @@
     </div>
 
     <div v-if="loading && capabilities.length === 0" class="capability-card__loading" data-test="plugin-capability-loading">
-      正在检查官方插件状态…
+      {{ t('pluginCapability.loading') }}
     </div>
 
     <div v-else-if="capabilities.length > 0" class="capability-card__list">
@@ -108,7 +108,7 @@
             class="capability-item__subhint"
             data-test="plugin-capability-fallback-note"
           >
-            已检测到环境变量 CF_TOKEN 兜底凭证，未安装插件也可继续使用 Cloudflare DNS。
+            {{ t('pluginCapability.fallbackNote') }}
           </p>
 
           <p
@@ -116,14 +116,14 @@
             class="capability-item__subhint"
             :data-test="`plugin-capability-diagnostic-${item.plugin_id}`"
           >
-            状态详情：{{ item.status_message }}
+            {{ t('pluginCapability.statusDetailPrefix') }}{{ item.status_message }}
           </p>
 
           <p
             v-if="item.state === 'marketplace_unavailable' && item.marketplace_error"
             class="capability-item__subhint"
           >
-            市场来源提示：{{ item.marketplace_error }}
+            {{ t('pluginCapability.marketplaceErrorPrefix') }}{{ item.marketplace_error }}
           </p>
         </div>
 
@@ -136,7 +136,7 @@
               :disabled="Boolean(busyPluginId)"
               @click="handleOneClickInstall(item)"
             >
-              {{ busyPluginId === item.plugin_id ? '安装中…' : '一键安装' }}
+              {{ busyPluginId === item.plugin_id ? t('pluginCapability.installing') : t('pluginCapability.oneClickInstall') }}
             </button>
             <a
               :href="resolveAppHref(item.marketplace_route)"
@@ -144,7 +144,7 @@
               :data-test="`plugin-capability-marketplace-${item.plugin_id}`"
               @click="handleAppNavigate($event, item.marketplace_route)"
             >
-              查看市场
+              {{ t('pluginCapability.viewMarketplace') }}
             </a>
           </template>
 
@@ -156,7 +156,7 @@
               :disabled="Boolean(busyPluginId)"
               @click="handleOneClickEnable(item)"
             >
-              {{ busyPluginId === item.plugin_id ? '启用中…' : '一键启用' }}
+              {{ busyPluginId === item.plugin_id ? t('pluginCapability.enabling') : t('pluginCapability.oneClickEnable') }}
             </button>
             <a
               :href="resolveAppHref(item.detail_route)"
@@ -164,7 +164,7 @@
               :data-test="`plugin-capability-detail-${item.plugin_id}`"
               @click="handleAppNavigate($event, item.detail_route)"
             >
-              插件详情
+              {{ t('pluginCapability.pluginDetail') }}
             </a>
           </template>
 
@@ -175,7 +175,7 @@
               :data-test="`plugin-capability-recover-${item.plugin_id}`"
               @click="handleAppNavigate($event, item.detail_route)"
             >
-              查看详情与恢复
+              {{ t('pluginCapability.viewDetailRecover') }}
             </a>
             <a
               v-if="item.ui_href"
@@ -196,7 +196,7 @@
               :data-test="`plugin-capability-progress-${item.plugin_id}`"
               @click="handleAppNavigate($event, item.detail_route)"
             >
-              查看进度
+              {{ t('pluginCapability.viewProgress') }}
             </a>
           </template>
 
@@ -209,7 +209,7 @@
               :data-test="`plugin-capability-bind-${item.plugin_id}`"
               @click="toggleQuickBind(item)"
             >
-              {{ isItemBound(item) ? '已绑定（取消）' : '直接绑定' }}
+              {{ isItemBound(item) ? t('pluginCapability.boundUnbind') : t('pluginCapability.quickBind') }}
             </button>
             <a
               v-if="item.ui_href"
@@ -228,7 +228,7 @@
               :data-test="`plugin-capability-open-detail-${item.plugin_id}`"
               @click="handleAppNavigate($event, item.detail_route)"
             >
-              打开配置
+              {{ t('pluginCapability.openConfig') }}
             </a>
           </template>
 
@@ -239,7 +239,7 @@
               :data-test="`plugin-capability-unavailable-link-${item.plugin_id}`"
               @click="handleAppNavigate($event, '/plugins/marketplace')"
             >
-              插件市场
+              {{ t('pluginCapability.marketplace') }}
             </a>
           </template>
         </div>
@@ -252,7 +252,7 @@
       data-test="inline-policy-binding"
     >
       <div class="capability-card__binding-head">
-        <label class="capability-card__binding-label">策略绑定 (policy_ref)</label>
+        <label class="capability-card__binding-label">{{ t('pluginCapability.policyBindingLabel') }}</label>
         <button
           v-if="selectedPolicyId"
           type="button"
@@ -260,20 +260,20 @@
           data-test="inline-policy-binding-clear"
           @click="handlePolicySelect('')"
         >
-          清除绑定
+          {{ t('pluginCapability.clearBinding') }}
         </button>
       </div>
       <BaseSelect
         :model-value="selectedPolicyId"
         name="inline-policy-ref"
-        aria-label="绑定安全策略"
+        :aria-label="t('pluginCapability.policySelectAria')"
         class="capability-card__select"
         data-test="inline-policy-ref-select"
         :options="policySelectOptions"
         @update:model-value="handlePolicySelect"
       />
       <p class="capability-card__binding-hint">
-        留空时保持规则默认策略行为；选中可用策略后将在保存规则时随规则一并下发。
+        {{ t('pluginCapability.policyBindingHint') }}
       </p>
     </div>
   </section>
@@ -289,21 +289,12 @@ import {
   installPlugin
 } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
+import { useI18n } from '../../i18n'
+import { translateZhText } from '../../i18n/domTranslator'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 
-const PROVIDER_LABELS = {
-  cloudflare: 'Cloudflare',
-  aliyun: '阿里云 DNS',
-  'dnspod-cn': 'DNSPod 国内版',
-  'dnspod-com': 'DNSPod 国际版',
-  'tencent-dns': '腾讯云 DNS',
-  route53: 'AWS Route 53',
-  digitalocean: 'DigitalOcean',
-  hetzner: 'Hetzner',
-  porkbun: 'Porkbun',
-  webhook: 'Webhook'
-}
+const { locale, t } = useI18n()
 
 const props = defineProps({
   pluginIds: {
@@ -312,7 +303,7 @@ const props = defineProps({
   },
   title: {
     type: String,
-    default: '官方插件能力'
+    default: ''
   },
   description: {
     type: String,
@@ -400,8 +391,18 @@ const showPolicyBindingPicker = computed(() => (
   allBindablePolicies.value.length > 0 || Boolean(selectedPolicyId.value)
 ))
 
+const resolvedTitle = computed(() => {
+  if (!props.title) return t('pluginCapability.defaultTitle')
+  return locale.value === 'en-US' ? translateZhText(props.title) : props.title
+})
+
+const resolvedDescription = computed(() => {
+  if (!props.description) return ''
+  return locale.value === 'en-US' ? translateZhText(props.description) : props.description
+})
+
 const policySelectOptions = computed(() => {
-  const options = [{ value: '', label: '未绑定（跟随默认策略）' }]
+  const options = [{ value: '', label: t('pluginCapability.unboundDefault') }]
   const seen = new Set()
   for (const policy of allBindablePolicies.value) {
     seen.add(policy.policyId)
@@ -413,7 +414,7 @@ const policySelectOptions = computed(() => {
   if (selectedPolicyId.value && !seen.has(selectedPolicyId.value)) {
     options.push({
       value: selectedPolicyId.value,
-      label: `当前已绑定 · ${selectedPolicyId.value}`
+      label: t('pluginCapability.currentBound', { id: selectedPolicyId.value })
     })
   }
   return options
@@ -422,19 +423,14 @@ const policySelectOptions = computed(() => {
 function stateLabel(state) {
   switch (state) {
     case 'enabled':
-      return '已启用'
     case 'installed_disabled':
-      return '已安装未启用'
     case 'degraded':
-      return '运行异常'
     case 'applying':
-      return '变更应用中'
     case 'not_installed':
-      return '未安装'
     case 'marketplace_unavailable':
-      return '市场暂不可用'
+      return t(`pluginCapability.states.${state}`)
     default:
-      return '状态未知'
+      return t('pluginCapability.states.unknown')
   }
 }
 
@@ -466,12 +462,14 @@ function isOfficialInstallable(item) {
 
 function formatProviderLabel(provider) {
   const key = String(provider || '').trim().toLowerCase()
-  return PROVIDER_LABELS[key] || provider
+  const path = `pluginCapability.providers.${key}`
+  const localized = t(path)
+  return localized !== path ? localized : provider
 }
 
 function openUILabel(item) {
-  if (item?.plugin_id === 'cloudflare-dns') return '打开多 DNS 凭证中心'
-  return '打开插件页'
+  if (item?.plugin_id === 'cloudflare-dns') return t('pluginCapability.openMultiDnsCenter')
+  return t('pluginCapability.openPluginPage')
 }
 
 function primaryBindablePolicy(item) {
@@ -489,33 +487,33 @@ function itemGuidance(item) {
     if (item.plugin_id === 'cloudflare-dns') {
       const count = Array.isArray(item.providers) ? item.providers.length : 0
       return count > 0
-        ? `多 DNS 凭证中心已就绪，支持 ${count} 种 DNS 服务商凭证映射。`
-        : '多 DNS 凭证中心已启用，可点击右侧按钮管理域名与 DNS 凭证映射。'
+        ? t('pluginCapability.guidance.dnsReadyCount', { count })
+        : t('pluginCapability.guidance.dnsReady')
     }
     const policyCount = Array.isArray(item.policies) ? item.policies.length : 0
     if (policyCount > 0) {
       if (isItemBound(item)) {
-        return `已绑定策略 ${selectedPolicyId.value}（当前节点可用 ${policyCount} 个策略）。`
+        return t('pluginCapability.guidance.policyBound', { id: selectedPolicyId.value, count: policyCount })
       }
-      return `当前节点已有 ${policyCount} 个可用策略，可直接绑定或打开插件微调规则。`
+      return t('pluginCapability.guidance.policyAvailable', { count: policyCount })
     }
-    return '插件已启用，当前节点尚无已配置的策略实例，可打开插件页快速配置（不影响保存规则）。'
+    return t('pluginCapability.guidance.enabledNoPolicy')
   }
   if (item.state === 'degraded') {
-    return '插件当前运行异常或节点应用失败，不影响保存当前配置；请前往插件详情排查诊断信息并恢复。'
+    return t('pluginCapability.guidance.degraded')
   }
   if (item.state === 'applying') {
-    return '插件正在应用变更，请稍后刷新状态或前往插件详情查看进度；不影响保存当前配置。'
+    return t('pluginCapability.guidance.applying')
   }
   if (item.state === 'installed_disabled') {
-    return '插件已安装但尚未启用，点击一键启用后即可生效；也可直接保存当前表单。'
+    return t('pluginCapability.guidance.installedDisabled')
   }
   if (item.state === 'not_installed') {
     return isOfficialInstallable(item)
-      ? '可从官方插件市场一键安装并启用，或直接保存当前配置稍后再装。'
-      : '官方市场暂未提供该插件的可安装版本，不影响保存当前配置；可前往插件市场查看。'
+      ? t('pluginCapability.guidance.notInstalledInstallable')
+      : t('pluginCapability.guidance.notInstalledUnavailable')
   }
-  return '官方插件市场暂不可用，不影响保存当前配置；可稍后在插件市场刷新来源后再安装。'
+  return t('pluginCapability.guidance.marketplaceUnavailable')
 }
 
 function resolveAppHref(path) {
@@ -597,7 +595,7 @@ async function loadCapabilities() {
   } catch (cause) {
     if (currentSeq !== loadSequence) return
     capabilities.value = []
-    loadError.value = describePluginActionError(cause, '无法读取插件状态')
+    loadError.value = describePluginActionError(cause, t('pluginCapability.errorReadStatus'))
   } finally {
     if (currentSeq === loadSequence) {
       loading.value = false
@@ -636,14 +634,17 @@ async function handleOneClickInstall(item) {
     actionFeedback.value = {
       tone: 'info',
       message: enabledAfterInstall
-        ? `${item.display_name || item.plugin_id} 已安装并启用。`
-        : `${item.display_name || item.plugin_id} 已提交安装，可在插件详情查看进度或启用。`
+        ? t('pluginCapability.feedbackInstalledEnabled', { name: item.display_name || item.plugin_id })
+        : t('pluginCapability.feedbackInstalledSubmitted', { name: item.display_name || item.plugin_id })
     }
     await loadCapabilities()
   } catch (cause) {
     actionFeedback.value = {
       tone: 'error',
-      message: `${item.display_name || item.plugin_id} 安装失败：${describePluginActionError(cause, '请稍后前往插件市场重试')}（不影响保存当前配置）`
+      message: t('pluginCapability.feedbackInstallFailed', {
+        name: item.display_name || item.plugin_id,
+        error: describePluginActionError(cause, t('pluginCapability.feedbackInstallRetryHint'))
+      })
     }
   } finally {
     busyPluginId.value = ''
@@ -658,13 +659,16 @@ async function handleOneClickEnable(item) {
     await enablePlugin(item.plugin_id)
     actionFeedback.value = {
       tone: 'info',
-      message: `${item.display_name || item.plugin_id} 已启用。`
+      message: t('pluginCapability.feedbackEnabled', { name: item.display_name || item.plugin_id })
     }
     await loadCapabilities()
   } catch (cause) {
     actionFeedback.value = {
       tone: 'error',
-      message: `${item.display_name || item.plugin_id} 启用失败：${describePluginActionError(cause, '请前往插件详情检查')}（不影响保存当前配置）`
+      message: t('pluginCapability.feedbackEnableFailed', {
+        name: item.display_name || item.plugin_id,
+        error: describePluginActionError(cause, t('pluginCapability.feedbackEnableDetailHint'))
+      })
     }
   } finally {
     busyPluginId.value = ''

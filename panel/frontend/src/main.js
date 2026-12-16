@@ -4,10 +4,13 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import App from './App.vue'
 import router from './router'
 import { bindCredentialIdentityBoundary } from './api/identityBoundary'
+import { initLocale } from './i18n'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
 import './styles/index.css'
 import 'virtual:uno.css'
+
+initLocale()
 
 const app = createApp(App)
 const queryClient = new QueryClient({
