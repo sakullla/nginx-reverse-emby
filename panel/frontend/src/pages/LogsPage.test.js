@@ -1,13 +1,20 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { nextTick, reactive } from 'vue'
 import LogsPage from './LogsPage.vue'
+import { setLocale } from '../i18n'
+import { resetModalStack } from '../composables/useModalStack'
+
+const CJK_RE = /[\u4e00-\u9fff]/
 
 const mockRoute = reactive({ query: {} })
 const mockRouter = { replace: vi.fn(() => Promise.resolve()) }
 
 const fetchAgentsMock = vi.fn()
+const fetchRulesMock = vi.fn()
+const fetchL4RulesMock = vi.fn()
 const fetchAgentAccessLogsMock = vi.fn()
+const fetchAgentRuntimeLogsMock = vi.fn()
 const fetchAuditEventsPageMock = vi.fn()
 const clearAuditEventsMock = vi.fn()
 
@@ -17,11 +24,14 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchAgents: (...args) => fetchAgentsMock(...args)
+  fetchAgents: (...args) => fetchAgentsMock(...args),
+  fetchRules: (...args) => fetchRulesMock(...args),
+  fetchL4Rules: (...args) => fetchL4RulesMock(...args)
 }))
 
 vi.mock('../api/logs', () => ({
-  fetchAgentAccessLogs: (...args) => fetchAgentAccessLogsMock(...args)
+  fetchAgentAccessLogs: (...args) => fetchAgentAccessLogsMock(...args),
+  fetchAgentRuntimeLogs: (...args) => fetchAgentRuntimeLogsMock(...args)
 }))
 
 vi.mock('../api/access', () => ({
@@ -29,13 +39,45 @@ vi.mock('../api/access', () => ({
   clearAuditEvents: (...args) => clearAuditEventsMock(...args)
 }))
 
+const mountedWrappers = []
+
+function trackMount(options = {}) {
+  const wrapper = mount(LogsPage, {
+    attachTo: document.body,
+    ...options
+  })
+  mountedWrappers.push(wrapper)
+  return wrapper
+}
+
+async function selectBaseOption(wrapper, testId, value) {
+  const selectRoot = wrapper.get(`[data-testid="${testId}"]`)
+  await selectRoot.get('.base-select__trigger').trigger('click')
+  await nextTick()
+  const listId = selectRoot.get('.base-select__trigger').attributes('aria-controls')
+  const listEl = listId ? document.getElementById(listId) : document.querySelector('.base-select__list')
+  if (!listEl) throw new Error(`BaseSelect list not found for ${testId}`)
+  const option = listEl.querySelector(`.base-select__option[data-value="${value}"]`)
+  if (!option) throw new Error(`BaseSelect option "${value}" not found for ${testId}`)
+  option.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await nextTick()
+  await flushPromises()
+}
+
 describe('LogsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    setLocale('zh-CN', { persist: false })
     mockRoute.query = {}
     fetchAgentsMock.mockResolvedValue([
       { id: 'local', name: 'Local Node', is_local: true, status: 'online' },
       { id: 'edge-offline', name: 'Edge Offline', is_local: false, status: 'offline' }
+    ])
+    fetchRulesMock.mockResolvedValue([
+      { id: 12, frontend_url: 'https://media.example.com' }
+    ])
+    fetchL4RulesMock.mockResolvedValue([
+      { id: 5, protocol: 'tcp', listen_port: 8443 }
     ])
     fetchAgentAccessLogsMock.mockResolvedValue({
       agent_id: 'local',
@@ -54,10 +96,47 @@ describe('LogsPage', () => {
           outcome: 'ok',
           duration_ms: 14,
           bytes_in: 128,
-          bytes_out: 4096
+          bytes_out: 4096,
+          headers: { 'x-forwarded-for': '203.0.113.10' }
+        },
+        {
+          timestamp: '2026-12-15T12:00:05Z',
+          protocol: 'https',
+          rule_id: 99,
+          client_ip: '203.0.113.11',
+          method: 'POST',
+          host: 'api.example.com',
+          path: '/v1/fail',
+          upstream: 'http://127.0.0.1:9000',
+          status: 502,
+          outcome: 'error',
+          duration_ms: 620,
+          bytes_in: 256,
+          bytes_out: 512,
+          error: 'dial tcp 127.0.0.1:9000: connect: connection refused'
         }
       ],
-      total: 1,
+      total: 2,
+      truncated: false
+    })
+    fetchAgentRuntimeLogsMock.mockResolvedValue({
+      agent_id: 'local',
+      enabled: true,
+      entries: [
+        {
+          timestamp: '2026-12-15T12:02:00Z',
+          level: 'error',
+          source: 'http.proxy',
+          message: 'upstream TLS handshake failed for backend 10.0.0.8:443: x509 certificate expired'
+        },
+        {
+          timestamp: '2026-12-15T12:01:30Z',
+          level: 'warn',
+          source: 'sync.client',
+          message: 'heartbeat latency exceeded 1500ms'
+        }
+      ],
+      total: 2,
       truncated: false
     })
     fetchAuditEventsPageMock.mockResolvedValue({
@@ -69,7 +148,13 @@ describe('LogsPage', () => {
           target_kind: 'http_rule',
           target_id: 'local:12',
           result: 'succeeded',
-          metadata: { method: 'POST', request: { basic_auth: '[REDACTED]' } },
+          metadata: {
+            method: 'POST',
+            request: {
+              basic_auth: '[REDACTED]',
+              long_note: 'A'.repeat(240) + '__END_MARKER__'
+            }
+          },
           created_at: '2026-12-15T12:01:00Z'
         }
       ],
@@ -83,16 +168,72 @@ describe('LogsPage', () => {
     clearAuditEventsMock.mockResolvedValue({ ok: true, deleted: 80 })
   })
 
-  it('loads and renders redacted access logs including upstream for the selected node', async () => {
-    const wrapper = mount(LogsPage)
+  afterEach(() => {
+    while (mountedWrappers.length) {
+      mountedWrappers.pop().unmount()
+    }
+    resetModalStack()
+    document.body.innerHTML = ''
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('uses Nova BaseSelect controls (no raw selects), loads access logs, resolves rule labels with #id fallback, and shows metrics', async () => {
+    const wrapper = trackMount()
     await flushPromises()
 
+    expect(wrapper.findAll('select')).toHaveLength(0)
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200 }))
-    const tableText = wrapper.find('[data-testid="access-logs-table"]').text()
+
+    const tableText = wrapper.get('[data-testid="access-logs-table"]').text()
     expect(tableText).toContain('media.example.com/play?token=[REDACTED]')
     expect(tableText).toContain('http://127.0.0.1:8096')
     expect(tableText).toContain('200')
-    wrapper.unmount()
+    // Resolved rule label for #12 and #99 fallback
+    expect(tableText).toContain('media.example.com')
+    expect(tableText).toContain('#12')
+    expect(tableText).toContain('#99')
+
+    const metricsText = wrapper.get('[data-testid="logs-metrics-strip"]').text()
+    expect(metricsText).toContain('2')
+    expect(metricsText).toContain('1')
+    expect(metricsText).toContain('317 ms')
+  })
+
+  it('keeps access logs working with #id fallback when rule lookup fails', async () => {
+    fetchRulesMock.mockRejectedValueOnce(new Error('rules unavailable'))
+    fetchL4RulesMock.mockRejectedValueOnce(new Error('l4 unavailable'))
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="logs-access-error"]').exists()).toBe(false)
+    const tableText = wrapper.get('[data-testid="access-logs-table"]').text()
+    expect(tableText).toContain('#12')
+    expect(tableText).toContain('#99')
+  })
+
+  it('supports access status filter pills including client-side errors-only filtering', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ status_class: '4xx' })
+    )
+
+    await wrapper.get('[data-testid="access-status-pill-errors"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ status_class: '' })
+    )
+    const rows = wrapper.findAll('[data-testid="access-log-row"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('502')
+    expect(rows[0].text()).not.toContain('200')
   })
 
   it('renders disabled banner when agent reports access logging disabled', async () => {
@@ -103,61 +244,98 @@ describe('LogsPage', () => {
       total: 0,
       truncated: false
     })
-    const wrapper = mount(LogsPage)
+    const wrapper = trackMount()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="logs-access-disabled"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-access-disabled"]').text()).toContain('访问日志已关闭')
-    wrapper.unmount()
   })
 
-  it('shows offline banner when switching to an offline remote agent', async () => {
-    const wrapper = mount(LogsPage)
+  it('shows offline banner when switching to an offline remote agent on access and runtime tabs', async () => {
+    const wrapper = trackMount()
     await flushPromises()
 
-    await wrapper.find('[data-testid="access-filter-agent"]').setValue('edge-offline')
-    await flushPromises()
+    await selectBaseOption(wrapper, 'access-filter-agent', 'edge-offline')
 
     expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-agent-offline"]').text()).toContain('离线')
-    wrapper.unmount()
-  })
 
-  it('passes RFC3339 since/until from time-range preset and custom inputs on access logs', async () => {
-    const wrapper = mount(LogsPage)
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
     await flushPromises()
 
-    await wrapper.find('[data-testid="access-filter-time-range"]').setValue('1h')
+    expect(fetchAgentRuntimeLogsMock).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="logs-agent-offline"]').text()).toContain('Edge Offline')
+  })
+
+  it('passes RFC3339 since/until from quick time-range pills and custom inputs on access logs', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="access-time-pill-1h"]').trigger('click')
     await flushPromises()
     const presetCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
     expect(presetCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
     expect(presetCall.until).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
 
-    await wrapper.find('[data-testid="access-filter-time-range"]').setValue('custom')
-    await flushPromises()
-    await wrapper.find('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
-    await wrapper.find('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
-    await wrapper.find('form').trigger('submit')
+    await wrapper.get('[data-testid="access-time-pill-custom"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
+    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
+    await wrapper.get('form').trigger('submit')
     await flushPromises()
 
     const customCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
     expect(customCall.since).toBe(new Date('2026-12-15T10:00').toISOString())
     expect(customCall.until).toBe(new Date('2026-12-15T12:00').toISOString())
-    wrapper.unmount()
   })
 
-  it('switches to global audit log tab, filters by time range, paginates by page, and supports clearing audit logs', async () => {
-    const wrapper = mount(LogsPage)
+  it('loads Node Runtime Logs tab, syncs ?tab=runtime, and supports level and time pills', async () => {
+    const wrapper = trackMount()
     await flushPromises()
 
-    await wrapper.find('[data-testid="logs-tab-audit"]').trigger('click')
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+
+    expect(mockRouter.replace).toHaveBeenCalledWith({ query: { tab: 'runtime' } })
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200 }))
+    const runtimeTable = wrapper.get('[data-testid="runtime-logs-table"]').text()
+    expect(runtimeTable).toContain('http.proxy')
+    expect(runtimeTable).toContain('upstream TLS handshake failed')
+    expect(runtimeTable).toContain('ERROR')
+
+    await wrapper.get('[data-testid="runtime-level-pill-error"]').trigger('click')
+    await flushPromises()
+    expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ level: 'error', limit: 200 })
+    )
+
+    await wrapper.get('[data-testid="runtime-time-pill-6h"]').trigger('click')
+    await flushPromises()
+    const runtimeTimeCall = fetchAgentRuntimeLogsMock.mock.calls.at(-1)[1]
+    expect(runtimeTimeCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
+    expect(runtimeTimeCall.until).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
+  })
+
+  it('switches to global audit log tab, filters by result and time range, paginates, and supports clearing audit logs', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
 
     expect(fetchAuditEventsPageMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, page: 1 }))
-    expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('http_rule.create')
-    expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('[REDACTED]')
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('http_rule.create')
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('[REDACTED]')
 
-    await wrapper.find('[data-testid="audit-filter-time-range"]').setValue('24h')
+    await wrapper.get('[data-testid="audit-result-pill-failed"]').trigger('click')
+    await flushPromises()
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ result: 'failed', page: 1 })
+    )
+
+    await wrapper.get('[data-testid="audit-time-pill-24h"]').trigger('click')
     await flushPromises()
     const auditTimeCall = fetchAuditEventsPageMock.mock.calls.at(-1)[0]
     expect(auditTimeCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
@@ -184,11 +362,16 @@ describe('LogsPage', () => {
       total_pages: 2
     })
 
-    await wrapper.find('[data-testid="audit-next-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-next-btn"]').trigger('click')
     await flushPromises()
 
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50, page: 2 }))
-    expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('alert_channel.create')
+    expect(wrapper.get('[data-testid="audit-logs-table"]').text()).toContain('alert_channel.create')
+
+    await wrapper.get('[data-testid="audit-clear-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="audit-clear-cancel-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(false)
 
     fetchAuditEventsPageMock.mockResolvedValueOnce({
       audit_events: [],
@@ -200,13 +383,182 @@ describe('LogsPage', () => {
       total_pages: 0
     })
 
-    await wrapper.find('[data-testid="audit-clear-btn"]').trigger('click')
-    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(true)
-    await wrapper.find('[data-testid="audit-clear-confirm-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-clear-btn"]').trigger('click')
+    await wrapper.get('[data-testid="audit-clear-confirm-btn"]').trigger('click')
     await flushPromises()
 
     expect(clearAuditEventsMock).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-testid="logs-audit-notice"]').text()).toContain('80')
+    expect(wrapper.get('[data-testid="logs-audit-notice"]').text()).toContain('80')
+  })
+
+  it('opens LogDetailDrawer with full untruncated metadata, error text, and working copy JSON/summary actions', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: writeTextMock },
+      configurable: true
+    })
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Click the second access row (with 502 error)
+    const accessRows = wrapper.findAll('[data-testid="access-log-row"]')
+    await accessRows[1].trigger('click')
+    await nextTick()
+
+    const drawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer.querySelector('[data-testid="log-detail-error"]').textContent).toContain(
+      'dial tcp 127.0.0.1:9000: connect: connection refused'
+    )
+    expect(drawer.querySelector('[data-testid="log-detail-raw-json"]').textContent).toContain('"status": 502')
+
+    drawer.querySelector('[data-testid="log-detail-copy-json"]').click()
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('"status": 502'))
+
+    drawer.querySelector('[data-testid="log-detail-copy-summary"]').click()
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenLastCalledWith(expect.stringContaining('api.example.com/v1/fail'))
+
+    drawer.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    // Switch to Audit tab and verify untruncated pretty JSON metadata (>180 chars)
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="audit-log-row"]').trigger('click')
+    await nextTick()
+
+    const auditDrawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    expect(auditDrawer).not.toBeNull()
+    const metadataText = auditDrawer.querySelector('[data-testid="log-detail-metadata"]').textContent
+    expect(metadataText).toContain('__END_MARKER__')
+    expect(metadataText).toContain('\n')
+
+    // Close and inspect Runtime row
+    auditDrawer.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    await wrapper.findAll('[data-testid="runtime-log-row"]')[0].trigger('click')
+    await nextTick()
+
+    const runtimeDrawer = document.querySelector('[data-testid="log-detail-drawer"]')
+    expect(runtimeDrawer).not.toBeNull()
+    expect(runtimeDrawer.querySelector('[data-testid="log-detail-message"]').textContent).toContain(
+      'x509 certificate expired'
+    )
+  })
+
+  it('paginates client-side access logs when entries exceed page size', async () => {
+    const manyEntries = Array.from({ length: 25 }, (_, i) => ({
+      timestamp: `2026-12-15T12:${String(i).padStart(2, '0')}:00Z`,
+      protocol: 'https',
+      rule_id: 12,
+      client_ip: '203.0.113.10',
+      method: 'GET',
+      host: 'media.example.com',
+      path: `/item-${i + 1}`,
+      upstream: 'http://127.0.0.1:8096',
+      status: 200,
+      outcome: 'ok',
+      duration_ms: 10
+    }))
+    fetchAgentAccessLogsMock.mockResolvedValueOnce({
+      agent_id: 'local',
+      enabled: true,
+      entries: manyEntries,
+      total: 25,
+      truncated: false
+    })
+
+    const wrapper = trackMount()
+    await flushPromises()
+
+    await selectBaseOption(wrapper, 'access-page-size', '20')
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(20)
+
+    await wrapper.get('[data-testid="access-next-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="access-log-row"]')).toHaveLength(5)
+    expect(wrapper.get('[data-testid="access-logs-table"]').text()).toContain('/item-25')
+  })
+
+  it('supports controllable auto-refresh polling, pauses on offline/error, and clears timer on unmount', async () => {
+    vi.useFakeTimers()
+    const wrapper = trackMount()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+
+    const toggle = wrapper.get('[data-testid="logs-auto-refresh-toggle"]')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(3)
+
+    // Simulate offline error during next poll -> should automatically pause polling
+    const offlineErr = new Error('offline')
+    offlineErr.agent_offline = true
+    fetchAgentAccessLogsMock.mockRejectedValueOnce(offlineErr)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(4)
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(toggle.text()).toContain('暂停')
+
+    // Advancing further should not poll while paused
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(4)
+
+    // Re-enable and verify unmount clears interval
+    await toggle.trigger('click')
+    await flushPromises()
+    const callsBeforeUnmount = fetchAgentAccessLogsMock.mock.calls.length
     wrapper.unmount()
+
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(callsBeforeUnmount)
+  })
+
+  it('renders all 3 tabs and LogDetailDrawer in en-US with zero Chinese leaks', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = trackMount()
+    await flushPromises()
+
+    expect(CJK_RE.test(wrapper.text())).toBe(false)
+
+    await wrapper.findAll('[data-testid="access-log-row"]')[0].trigger('click')
+    await nextTick()
+    expect(CJK_RE.test(document.querySelector('[data-testid="log-detail-drawer"]').textContent)).toBe(false)
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    await wrapper.get('[data-testid="logs-tab-runtime"]').trigger('click')
+    await flushPromises()
+    expect(CJK_RE.test(wrapper.text())).toBe(false)
+    await wrapper.findAll('[data-testid="runtime-log-row"]')[0].trigger('click')
+    await nextTick()
+    expect(CJK_RE.test(document.querySelector('[data-testid="log-detail-drawer"]').textContent)).toBe(false)
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+    expect(CJK_RE.test(wrapper.text())).toBe(false)
+    await wrapper.get('[data-testid="audit-log-row"]').trigger('click')
+    await nextTick()
+    expect(CJK_RE.test(document.querySelector('[data-testid="log-detail-drawer"]').textContent)).toBe(false)
   })
 })
