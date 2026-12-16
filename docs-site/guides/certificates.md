@@ -45,9 +45,11 @@ Go 签发流程新建证书私钥时默认使用 RSA 3072 位。使用旧版 `de
 - 需要通配符证书（`*.example.com`）
 - 给内网域名签发证书
 
-控制面支持两种 DNS-01 凭据模式：
+控制面支持两类 DNS-01 凭据与路由模式：
 
-1. **多 DNS 凭证中心插件（推荐，`cloudflare-dns`）**：安装官方 `cloudflare-dns` 插件后，可按域名后缀绑定多种 DNS 服务商（Cloudflare、阿里云、DNSPod 国内/国际、腾讯云 DNS、AWS Route 53、DigitalOcean、Hetzner、Porkbun、HTTPS Webhook）。ACME DNS-01 与 Agent DDNS 会按最长后缀匹配自动路由：Cloudflare 映射走 Token 解析，其他所有服务商统一走插件记录接口 `/.nre/providers/dns/records/{ensure,delete}`。详情见 [多 DNS 与 DDNS](./multi-dns-ddns.md)。
+1. **多 DNS 凭证中心插件（推荐，`cloudflare-dns`）**：安装官方 `cloudflare-dns` 插件后，可按域名后缀绑定 10 种 DNS 服务商（Cloudflare、阿里云、DNSPod 国内/国际、腾讯云 DNS、AWS Route 53、DigitalOcean、Hetzner、Porkbun、HTTPS Webhook）。ACME DNS-01 与 Agent DDNS 会按最长后缀匹配自动路由：
+   - **非 Cloudflare 服务商**（`aliyun`、`dnspod-cn`、`dnspod-com`、`tencent-dns`、`route53`、`digitalocean`、`hetzner`、`porkbun`、`webhook`）：统一通过插件记录接口 `/.nre/providers/dns/records/{ensure,delete}` 完成 DNS-01，**无需**设置 `ACME_DNS_PROVIDER` 环境变量；
+   - **Cloudflare 映射**（`cloudflare`）：控制面仍需设置 `ACME_DNS_PROVIDER=cf` 以启用 Cloudflare ACME DNS-01 签发/续期流程，签发时优先使用 `cloudflare-dns` 插件中按域名后缀绑定的 Token。
 2. **环境变量全局 Cloudflare Token 兜底**：未命中任何插件域名映射时，若控制面配置了 `ACME_DNS_PROVIDER=cf` 及 Cloudflare Token，则会回退使用该全局 Token：
 
 ```ini
@@ -55,7 +57,7 @@ ACME_DNS_PROVIDER=cf
 CF_TOKEN=your-cloudflare-api-token
 ```
 
-当已安装 `cloudflare-dns` 插件并存在对应域名映射，**或** 配置了 `ACME_DNS_PROVIDER=cf` 与环境变量 Token 时，DNS-01 均可生效。某个域名既无插件映射又无环境变量 Token 时，该次签发或续期失败。
+总结：非 Cloudflare 插件服务商配置好域名映射后即可直接用于 ACME DNS-01；而 Cloudflare DNS-01（无论通过 `cloudflare-dns` 插件的 `cloudflare` 映射还是 `CF_TOKEN` 环境变量兜底）都需要在控制面设置 `ACME_DNS_PROVIDER=cf`。某个域名既无有效插件映射又无环境变量 Token 时，该次签发或续期失败。详情见 [多 DNS 与 DDNS](./multi-dns-ddns.md)。
 
 ### 获取 Cloudflare API Token
 

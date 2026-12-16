@@ -51,4 +51,4 @@ description: 使用统一服务（Services）以业务为中心编排入口域�
 | 跨节点发布 Web 服务，自动决定直连或 Relay 并跟踪迁移退役 | **统一服务（Services）** |
 | 精细配置单条 HTTP 规则（Basic Auth、CORS、自定义响应头、HTTP/3、WASM 策略） | [HTTP / HTTPS 反向代理](./http-rules.md) |
 | 非 Web 端口转发、端口段映射或 TCP TLS SNI 透传 | [L4 端口转发与 SNI](./l4-rules.md) |
-| 内网无公网 IP 的 TCP/UDP 反向穿透 | [`reverse-l4` 插件](./plugins.md#6-reverse-l4四层反向穿透) |
+| 内网无公网 IP 的 TCP/UDP 反向穿透 | [`reverse-l4` 插件](./plugins.md#reverse-l4) |

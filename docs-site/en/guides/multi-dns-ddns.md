@@ -33,8 +33,8 @@ All provider credentials are written once into the host **Secret Vault** on crea
 
 ### How Control-Plane DNS Routing Works
 
-- **Cloudflare mappings & env fallback**: Resolved via `POST /.nre/providers/dns/token` or fallback env vars (`CLOUDFLARE_DNS_API_TOKEN`, `CF_DNS_API_TOKEN`, `CF_TOKEN`, `CF_Token`).
-- **All non-Cloudflare providers**: The control plane accepts any plugin-managed DNS provider ID and routes ACME DNS-01 (`TXT`) and DDNS (`A`/`AAAA`) mutations through `POST /.nre/providers/dns/records/ensure` and `POST /.nre/providers/dns/records/delete`.
+- **Cloudflare mappings & env fallback**: Resolved via `POST /.nre/providers/dns/token` or fallback env vars (`CLOUDFLARE_DNS_API_TOKEN`, `CF_DNS_API_TOKEN`, `CF_TOKEN`, `CF_Token`). Note: Cloudflare **ACME DNS-01** still requires setting `ACME_DNS_PROVIDER=cf` on the control plane whether credentials come from a `cloudflare` plugin mapping or the `CF_TOKEN` env fallback.
+- **All non-Cloudflare providers**: The control plane accepts any plugin-managed DNS provider ID and routes ACME DNS-01 (`TXT`) and DDNS (`A`/`AAAA`) mutations through `POST /.nre/providers/dns/records/ensure` and `POST /.nre/providers/dns/records/delete` **without** requiring `ACME_DNS_PROVIDER`.
 
 ## Agent DDNS (Dynamic DNS)
 
@@ -56,7 +56,7 @@ For residential ISPs or nodes with dynamic public IPv4/IPv6 addresses, enable DD
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ACME_DNS_PROVIDER` | *(empty)* | Set to `cf` to enable env-based Cloudflare DNS-01 fallback |
+| `ACME_DNS_PROVIDER` | *(empty)* | Set to `cf` to enable Cloudflare ACME DNS-01 (required for both `cloudflare` mappings in the `cloudflare-dns` plugin and `CF_TOKEN` env fallback; not required for non-Cloudflare plugin providers) |
 | `CLOUDFLARE_DNS_API_TOKEN` (aliases: `CF_DNS_API_TOKEN`, `CF_TOKEN`, `CF_Token`) | *(empty)* | Global Cloudflare fallback token used only when no plugin suffix mapping matches |
 | `NRE_DDNS_IP_PROBE_INTERVAL` | `5m` | Minimum interval between Agent public IP probes |
 | `NRE_DDNS_TTL` (alias `DDNS_TTL`) | `120` | DNS record TTL in seconds |

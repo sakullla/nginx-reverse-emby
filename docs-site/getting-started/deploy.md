@@ -68,6 +68,10 @@ docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 
 向导完成后会原子写入 `<dataDir>/bootstrap.json`（权限 `0600`），自动初始化并持久化 Secret Vault 主密钥（若未设置 `PANEL_VAULT_MASTER_KEY`），并热切换至正常控制面路由，Setup Mode 永久锁定。已存在数据目录的实例若漏设环境变量令牌，控制面会直接拒绝进入 Setup Mode 并报错退出，防止误重置。
 
+::: tip `docker-compose.yaml` 与零环境变量启动
+仓库自带的 `docker-compose.yaml`（Host 模式）默认对 `API_TOKEN` 与 `MASTER_REGISTER_TOKEN` 使用 `${VAR:?...}` 必填插值，直接留空会被 Docker Compose 拒绝启动。希望零环境变量进入 Web 初始化向导的用户请直接使用 `docker-compose.bridge.yaml`（使用 `${VAR:-}`），或在自行维护的 Host Compose 中将 `:?` 改为 `:-`。
+:::
+
 ## Host 网络手动部署
 
 ### 创建目录和下载配置

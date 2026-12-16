@@ -48,7 +48,7 @@ Durations use Go duration syntax (e.g., `500ms`, `5s`, `2m`, `24h`). Most `NRE_*
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ACME_DNS_PROVIDER` | *(empty)* | Set to `cf` for env-based Cloudflare DNS-01 fallback. Multi-DNS providers are configured via the `cloudflare-dns` plugin. |
+| `ACME_DNS_PROVIDER` | *(empty)* | Set to `cf` to enable Cloudflare ACME DNS-01 (required for both `cloudflare` domain mappings in the `cloudflare-dns` plugin and `CF_TOKEN` env fallback). Non-Cloudflare plugin providers work for ACME DNS-01 without setting `ACME_DNS_PROVIDER`. |
 | `CLOUDFLARE_DNS_API_TOKEN` (aliases `CF_DNS_API_TOKEN`, `CF_TOKEN`, `CF_Token`) | *(empty)* | Global Cloudflare fallback API token when no plugin suffix mapping matches. |
 | `NRE_MANAGED_CERT_RENEW_INTERVAL` | `24h` | Managed certificate renewal scan interval. |
 | `NRE_MANAGED_CERT_ACME_TIMEOUT` | `60m` | Per-certificate ACME issuance/renewal timeout. |

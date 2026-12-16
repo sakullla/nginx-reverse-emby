@@ -20,22 +20,22 @@ HTTP Rule, L4 Rule, Certificate, and Agent DDNS forms surface inline capability 
 
 | Plugin ID | Name | Runtime & Extension Points | Summary |
 | --- | --- | --- | --- |
-| [`waf`](#1-waf-web-application-firewall) | Web Application Firewall | Control-plane RPC + Agent WASM (`ui.route`, `http.request`) | Observe/deny HTTP inspection, compiled managed rules, literal custom rules, exclusions, and events with timestamp & path |
-| [`ip-policy`](#2-ip-policy-ip-geoip-policy) | IP Policy | Control-plane RPC + Agent WASM (`ui.route`, `http.request`, `l4.accept`) | Single IP, CIDR, GeoIP country, and China 31-province whitelist/allow/deny across HTTP, TCP, UDP, and managed plugins |
-| [`rate-limit`](#3-rate-limit-gcra-rate-limiter) | Rate Limit | Agent WASM (`http.request`, `l4.accept`) | Fixed-capacity GCRA per-source and rule-global HTTP (429) & L4 new-connection rate limiter |
-| [`cloudflare-dns`](#4-cloudflare-dns-multi-dns-credential-center) | Multi-DNS Credential Center | Control-plane RPC (`dns.provider`, `ui.route`) | Per-domain-suffix Vault-backed credentials for 10 DNS providers feeding ACME DNS-01 & DDNS |
-| [`docker-app`](#5-docker-app-docker-compose-management) | Docker App | Control-plane + Agent RPC (`ui.route`, `resource.group`) | Compose YAML & `.env` authoring, `docker run` converter, multi-node fleet view, workspace files, logs, and S3 Backup Center |
-| [`reverse-l4`](#6-reverse-l4-reverse-l4-tunnel) | Reverse L4 Tunnel | Control-plane RPC (`ui.route`, `resource.group`) | Publish NAT/private TCP & UDP services to public entry Agents over host-PKI reverse channels |
-| [`shadowsocks-server`](#7-shadowsocks-server) | Shadowsocks Server | Control-plane + Agent RPC (`ui.route`, `resource.group`) | Host-managed TCP/UDP Shadowsocks & SS2022 accounts, SIP002/QR sharing, and GeoSite/GeoIP/CIDR dataset routing |
-| [`webdav`](#8-webdav-file-sharing) | File Sharing (WebDAV) | Agent RPC (`http.backend-provider`) | Web file manager and `/dav/` WebDAV endpoint with per-user Basic Auth isolation or Bearer shared access |
-| [`doh`](#9-doh-dns-over-https) | DNS over HTTPS | Agent RPC (`http.backend-provider`) | Zero-config RFC 8484 DoH (`/dns-query`) with optional custom upstreams |
-| [`accelerator-sources`](#10-accelerator-sources-resource-accelerator) | Resource Accelerator | Agent RPC (`http.backend-provider`) | Zero-config Docker Registry, GitHub, Hugging Face, and npm proxy with offline Docker image pack export |
+| [`waf`](#waf) | Web Application Firewall | Control-plane RPC + Agent WASM (`ui.route`, `http.request`) | Observe/deny HTTP inspection, compiled managed rules, literal custom rules, exclusions, and events with timestamp & path |
+| [`ip-policy`](#ip-policy) | IP Policy | Control-plane RPC + Agent WASM (`ui.route`, `http.request`, `l4.accept`) | Single IP, CIDR, GeoIP country, and China 31-province whitelist/allow/deny across HTTP, TCP, UDP, and managed plugins |
+| [`rate-limit`](#rate-limit) | Rate Limit | Agent WASM (`http.request`, `l4.accept`) | Fixed-capacity GCRA per-source and rule-global HTTP (429) & L4 new-connection rate limiter |
+| [`cloudflare-dns`](#cloudflare-dns) | Multi-DNS Credential Center | Control-plane RPC (`dns.provider`, `ui.route`) | Per-domain-suffix Vault-backed credentials for 10 DNS providers feeding ACME DNS-01 & DDNS |
+| [`docker-app`](#docker-app) | Docker App | Control-plane + Agent RPC (`ui.route`, `resource.group`) | Compose YAML & `.env` authoring, `docker run` converter, multi-node fleet view, workspace files, logs, and S3 Backup Center |
+| [`reverse-l4`](#reverse-l4) | Reverse L4 Tunnel | Control-plane RPC (`ui.route`, `resource.group`) | Publish NAT/private TCP & UDP services to public entry Agents over host-PKI reverse channels |
+| [`shadowsocks-server`](#shadowsocks-server) | Shadowsocks Server | Control-plane + Agent RPC (`ui.route`, `resource.group`) | Host-managed TCP/UDP Shadowsocks & SS2022 accounts, SIP002/QR sharing, and GeoSite/GeoIP/CIDR dataset routing |
+| [`webdav`](#webdav) | File Sharing (WebDAV) | Agent RPC (`http.backend-provider`) | Web file manager and `/dav/` WebDAV endpoint with per-user Basic Auth isolation or Bearer shared access |
+| [`doh`](#doh) | DNS over HTTPS | Agent RPC (`http.backend-provider`) | Zero-config RFC 8484 DoH (`/dns-query`) with optional custom upstreams |
+| [`accelerator-sources`](#accelerator-sources) | Resource Accelerator | Agent RPC (`http.backend-provider`) | Zero-config Docker Registry, GitHub, Hugging Face, and npm proxy with offline Docker image pack export |
 
 ---
 
 ## Security Policy Plugins
 
-### 1. `waf` (Web Application Firewall)
+### 1. `waf` (Web Application Firewall) {#waf}
 
 Dual-face package combining a control-plane RPC management page (**Security → Web Firewall**) with an Agent `nre:policy/v1` WASM guest (`http.request`):
 
@@ -43,7 +43,7 @@ Dual-face package combining a control-plane RPC management page (**Security → 
 - **Bounded Rule Engine**: Build-time compiled managed rules covering path traversal, injection, XSS, and dangerous request traits, plus literal ASCII custom rules and path-prefix exclusions.
 - **Security Events**: Heartbeat-ingested bounded events display **timestamp (`created_at`)**, **request path (`path`)**, node, rule ID, and disposition with filtering; clicking exclude from a false positive prefills both `rule_id` and `path_prefix`.
 
-### 2. `ip-policy` (IP & GeoIP Policy)
+### 2. `ip-policy` (IP & GeoIP Policy) {#ip-policy}
 
 Dual-face package (**Security → IP Policy** + Agent WASM `http.request` & `l4.accept`) enforcing uniform immutable access policies across HTTP, TCP, UDP, and managed plugin entrypoints without touching host firewalls:
 
@@ -51,7 +51,7 @@ Dual-face package (**Security → IP Policy** + Agent WASM `http.request` & `l4.
 - **Layered Evaluation**: Up to 256 global rules plus up to 64 per-entry overlay rules; deny rules always take precedence over allow rules, and configured province whitelists act as a hard gate before allow rules.
 - **Diagnostics**: Event views show timestamp, request path, matched rule, and reason with filtering.
 
-### 3. `rate-limit` (GCRA Rate Limiter)
+### 3. `rate-limit` (GCRA Rate Limiter) {#rate-limit}
 
 Pure Agent `nre:policy/v1` WASM guest powered by the host's public `nre_host_monotonic_now` (`policy.monotonic-clock`) and `nre_host_state_cas` (`policy.atomic-state`) capabilities:
 
@@ -63,11 +63,11 @@ Pure Agent `nre:policy/v1` WASM guest powered by the host's public `nre_host_mon
 
 ## Infrastructure & Networking Plugins
 
-### 4. `cloudflare-dns` (Multi-DNS Credential Center)
+### 4. `cloudflare-dns` (Multi-DNS Credential Center) {#cloudflare-dns}
 
 Control-plane RPC plugin (**Infrastructure → Multi-DNS Credentials**) keeping its canonical ID (`cloudflare-dns`) and Vault schema while supporting **10 DNS providers**: `cloudflare`, `aliyun`, `dnspod-cn`, `dnspod-com`, `tencent-dns`, `route53`, `digitalocean`, `hetzner`, `porkbun`, and SSRF-guarded HTTPS `webhook`. See [Multi-DNS & DDNS](./multi-dns-ddns.md) for full details.
 
-### 5. `docker-app` (Docker Compose Management)
+### 5. `docker-app` (Docker Compose Management) {#docker-app}
 
 Control-plane + Agent RPC plugin (**Infrastructure → Docker App**) managing Docker Compose stacks via the Agent's allowlisted local Compose proxy (no remote Docker socket exposure required):
 
@@ -76,7 +76,7 @@ Control-plane + Agent RPC plugin (**Infrastructure → Docker App**) managing Do
 - **Workspace Files & Logs**: Multi-language file editor (up to 1 MiB text), chunked binary upload/download (up to 32 MiB with SHA-256 verification), and an all-services merged log console with regex/level filtering.
 - **S3 Backup Center**: Up to 16 named S3 repositories with scoped-secret credentials, zero-plaintext connection testing, remote `.meta.json` sync, and cross-node restore (including restoring deleted applications onto fresh nodes).
 
-### 6. `reverse-l4` (Reverse L4 Tunnel)
+### 6. `reverse-l4` (Reverse L4 Tunnel) {#reverse-l4}
 
 Control-plane RPC plugin (**Network → Reverse L4**) publishing internal TCP or UDP services behind NAT onto public entry nodes:
 
@@ -84,7 +84,7 @@ Control-plane RPC plugin (**Network → Reverse L4**) publishing internal TCP or
 - Optionally routes the reverse channel through user-managed Relay listeners.
 - Management UI displays live channel health (`online`, `offline`, `unknown`) and handles idempotent create, toggle, update, and delete.
 
-### 7. `shadowsocks-server`
+### 7. `shadowsocks-server` {#shadowsocks-server}
 
 Control-plane + Agent RPC plugin (**Network → Shadowsocks Accounts**) running on the host's managed network runtime:
 
@@ -97,17 +97,17 @@ Control-plane + Agent RPC plugin (**Network → Shadowsocks Accounts**) running 
 
 Deploy any of the three plugins below to an Agent, then pick **Plugin Provider** as the backend inside an [HTTP Rule](./http-rules.md) to publish it on your HTTPS domain with zero local port exposure:
 
-### 8. `webdav` (File Sharing)
+### 8. `webdav` (File Sharing) {#webdav}
 
 Provides a modern web file browser and `/dav/` WebDAV server on your domain:
 - Supports HTTP Basic Auth (each valid username gets its own isolated directory automatically) or `Authorization: Bearer <password>` (shared root access).
 - Defaults to an instance-owned `share/` directory, or mounts an explicit absolute `root_path` into the Agent sandbox; stopping or closing never deletes user files.
 
-### 9. `doh` (DNS over HTTPS)
+### 9. `doh` (DNS over HTTPS) {#doh}
 
 Zero-configuration RFC 8484 DNS over HTTPS endpoint at `/dns-query`, with a built-in setup page at `/` and optional custom `upstreams`.
 
-### 10. `accelerator-sources` (Resource Accelerator)
+### 10. `accelerator-sources` (Resource Accelerator) {#accelerator-sources}
 
 Zero-configuration mirror and proxy for developer ecosystems (self-contained web UI at `/`):
 - **Docker Registry Proxy** + **Docker Hub search & offline image pack export** (up to 16 images per pack with headless `curl` download command).

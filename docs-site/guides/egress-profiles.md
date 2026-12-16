@@ -15,8 +15,8 @@ description: 使用出口 Profile（Direct / SOCKS / HTTP）与多层加密 Rela
 | 类型 (`type`) | `proxy_url` 格式示例 | 说明 |
 | --- | --- | --- |
 | `direct` | （留空） | 直接从目标节点网卡出站，不经过上游代理 |
-| `socks` | `socks5://user:pass@127.0.0.1:1080` | 通过 SOCKS 代理出站（支持带账号密码认证） |
-| `http` | `http://user:pass@127.0.0.1:8080` 或 `https://...` | 通过 HTTP/HTTPS 代理（含 `CONNECT` 隧道）出站 |
+| `socks` | `socks5://user:pass@127.0.0.1:1080` | 通过 SOCKS 代理出站（支持 `socks://`、`socks5://`、`socks5h://` 及可选账号密码认证） |
+| `http` | `http://user:pass@127.0.0.1:8080` | 通过 HTTP 代理（`http://` scheme，支持 `CONNECT` 隧道及可选账号密码认证）出站 |
 
 ::: tip 凭据脱敏与修订同步
 - 在 API 与面板读取出口 Profile 时，`proxy_url` 中的密码会自动脱敏显示为 `xxxxx`；仅修改描述或名称时会自动保留原有密码。

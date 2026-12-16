@@ -163,7 +163,7 @@ curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docke
 mkdir -p data
 ```
 
-编辑 `docker-compose.yaml`（或写入 `.env`，参考 [`.env.example`](.env.example)），至少设置以下两个令牌——用 32 位以上随机字符串，且**互不相同**（也可以留空后通过 Web 初始化向导完成）：
+编辑 `docker-compose.yaml`（或写入 `.env`，参考 [`.env.example`](.env.example)），必须设置以下两个令牌——用 32 位以上随机字符串，且**互不相同**（`docker-compose.yaml` 默认使用 `${API_TOKEN:?...}` 与 `${MASTER_REGISTER_TOKEN:?...}` 必填插值；如需零环境变量直接进入 Web 初始化向导，请使用上面的 [`docker-compose.bridge.yaml`](docker-compose.bridge.yaml)，或在自建 `docker-compose.yaml` 中将 `:?` 改为 `:-`）：
 
 ```yaml
 environment:

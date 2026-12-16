@@ -88,7 +88,7 @@ NRE_DATABASE_DSN=nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4
 
 | 变量 | 默认值 | 作用 |
 |------|--------|------|
-| `ACME_DNS_PROVIDER` | 空 | DNS 验证提供商。目前支持 `cf`（Cloudflare）。设置为 `cf`，并提供环境变量令牌或 `cloudflare-dns` 域名映射以启用 DNS-01。 |
+| `ACME_DNS_PROVIDER` | 空 | DNS 验证提供商。使用 Cloudflare 进行 ACME DNS-01 时（无论是 `cloudflare-dns` 插件的 `cloudflare` 映射还是 `CF_TOKEN` 环境变量兜底）需设为 `cf`；非 Cloudflare 插件服务商无需设置此项即可直接用于 ACME DNS-01。 |
 | `CLOUDFLARE_DNS_API_TOKEN`（别名 `CF_DNS_API_TOKEN`、`CF_TOKEN`、`CF_Token`） | 空 | 全局 Cloudflare API 令牌，只在按域名解析未命中映射时作为 DNS-01 / DDNS 兜底。 |
 | `CLOUDFLARE_ZONE_API_TOKEN`（别名 `CF_ZONE_API_TOKEN`） | 空 | 可选的 Cloudflare 区域令牌。 |
 | `NRE_ACME_EMAIL` | 空 | ACME 账户注册用的电子邮件地址。 |

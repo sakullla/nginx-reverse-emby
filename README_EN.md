@@ -136,7 +136,7 @@ curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docke
 mkdir -p data
 ```
 
-Configure `.env` (see [`.env.example`](.env.example), `chmod 600 .env`) with distinct 32+ character random tokens (or leave both blank on a fresh `./data` directory to use the Web Setup Wizard):
+Configure `.env` (see [`.env.example`](.env.example), `chmod 600 .env`) with distinct 32+ character random tokens — `docker-compose.yaml` enforces required `${API_TOKEN:?...}` and `${MASTER_REGISTER_TOKEN:?...}` interpolation. If you want zero-env startup into the First-Run Web Setup Wizard, use [`docker-compose.bridge.yaml`](docker-compose.bridge.yaml) (or change `:?` to `:-` in your copy of `docker-compose.yaml`):
 
 ```yaml
 environment:

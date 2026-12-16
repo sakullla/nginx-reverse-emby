@@ -50,4 +50,4 @@ The Services page supports both single-item and multi-select bulk actions:
 | Publish or migrate a web service across nodes with automatic direct/Relay selection and safe retirement | **Unified Services** |
 | Fine-tune per-rule HTTP/3, Basic Auth, CORS, custom response headers, upstream TLS/SNI, or WASM policies | [HTTP / HTTPS Reverse Proxy](./http-rules.md) |
 | Forward TCP/UDP ports, port ranges, or TCP TLS SNI streams | [L4 Forwarding & TLS SNI](./l4-rules.md) |
-| Expose internal/NAT TCP or UDP ports over a reverse channel | [`reverse-l4` Plugin](./plugins.md#6-reverse-l4-reverse-l4-tunnel) |
+| Expose internal/NAT TCP or UDP ports over a reverse channel | [`reverse-l4` Plugin](./plugins.md#reverse-l4) |

@@ -15,8 +15,8 @@ Egress Profiles are control-plane-managed outbound proxy definitions (`/api/egre
 | Type (`type`) | `proxy_url` Example | Behavior |
 | --- | --- | --- |
 | `direct` | *(empty)* | Connects directly from the Agent's host network interface |
-| `socks` | `socks5://user:pass@127.0.0.1:1080` | Dials upstreams through a SOCKS proxy (optional credentials) |
-| `http` | `http://user:pass@127.0.0.1:8080` or `https://...` | Dials upstreams through an HTTP/HTTPS proxy (`CONNECT` tunnel) |
+| `socks` | `socks5://user:pass@127.0.0.1:1080` | Dials upstreams through a SOCKS proxy (`socks://`, `socks5://`, or `socks5h://`, with optional credentials) |
+| `http` | `http://user:pass@127.0.0.1:8080` | Dials upstreams through an HTTP proxy (`http://` scheme only, using `CONNECT` tunneling with optional credentials) |
 
 ::: tip Credential Redaction & Dependency Sync
 - Passwords embedded in `proxy_url` are redacted as `xxxxx` in API responses and UI reads; editing non-URL fields preserves the existing password automatically.

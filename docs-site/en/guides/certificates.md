@@ -32,13 +32,15 @@ Creating an HTTP rule with an `https://` frontend URL automatically requests a L
 
 Use DNS-01 for wildcard domains (`*.example.com`) or environments without port `80`:
 
-1. **Recommended — Multi-DNS Credential Center (`cloudflare-dns` plugin)**: Bind any domain suffix to one of 10 supported DNS providers (Cloudflare, AliDNS, DNSPod CN/Com, Tencent Cloud DNS, AWS Route 53, DigitalOcean, Hetzner, Porkbun, or SSRF-guarded HTTPS Webhook). All credentials live encrypted in Secret Vault. See [Multi-DNS & DDNS](./multi-dns-ddns.md).
-2. **Environment fallback (Cloudflare only)**: When no plugin suffix mapping matches a domain, the control plane falls back to environment variables:
+1. **Recommended — Multi-DNS Credential Center (`cloudflare-dns` plugin)**: Bind any domain suffix to one of 10 supported DNS providers (Cloudflare, AliDNS, DNSPod CN/Com, Tencent Cloud DNS, AWS Route 53, DigitalOcean, Hetzner, Porkbun, or SSRF-guarded HTTPS Webhook). All credentials live encrypted in Secret Vault.
+   - **Non-Cloudflare providers** (`aliyun`, `dnspod-cn`, `dnspod-com`, `tencent-dns`, `route53`, `digitalocean`, `hetzner`, `porkbun`, `webhook`) work for ACME DNS-01 directly via the plugin record API (`/.nre/providers/dns/records/{ensure,delete}`) **without** setting `ACME_DNS_PROVIDER`.
+   - **Cloudflare mappings** (`cloudflare`) still require `ACME_DNS_PROVIDER=cf` on the control plane to enable the Cloudflare ACME DNS-01 lifecycle; issuance resolves the matched domain's Vault-backed Token from `cloudflare-dns` first.
+2. **Environment fallback (Cloudflare only)**: When no plugin suffix mapping matches a domain, setting `ACME_DNS_PROVIDER=cf` alongside a Cloudflare API token falls back to the environment variable:
    ```ini
    ACME_DNS_PROVIDER=cf
    CF_TOKEN=your-cloudflare-api-token
    ```
-   Supported Cloudflare env aliases (highest priority first): `CLOUDFLARE_DNS_API_TOKEN` > `CF_DNS_API_TOKEN` > `CF_TOKEN` > `CF_Token`. Use a scoped API Token (`Zone:Read`, `DNS:Read`, `DNS:Edit` limited to your zone), never a Global API Key.
+   Supported Cloudflare env aliases (highest priority first): `CLOUDFLARE_DNS_API_TOKEN` > `CF_DNS_API_TOKEN` > `CF_TOKEN` > `CF_Token`. Use a scoped API Token (`Zone:Read`, `DNS:Read`, `DNS:Edit` limited to your zone), never a Global API Key. See [Multi-DNS & DDNS](./multi-dns-ddns.md) for full details.
 
 ## Manual PEM Upload
 

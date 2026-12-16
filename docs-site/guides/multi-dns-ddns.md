@@ -33,8 +33,8 @@ description: 通过多 DNS 凭证中心（cloudflare-dns 插件）与内置 DDNS
 
 ### 统一路由机制
 
-- **Cloudflare 映射**与 **环境变量兜底（`CF_TOKEN` 等）**：通过 `POST /.nre/providers/dns/token` 解析 Token 或回退使用控制面环境变量 `CLOUDFLARE_DNS_API_TOKEN` / `CF_DNS_API_TOKEN` / `CF_TOKEN` / `CF_Token`。
-- **所有非 Cloudflare 服务商**（`aliyun`、`dnspod-cn`、`dnspod-com`、`tencent-dns`、`route53`、`digitalocean`、`hetzner`、`porkbun`、`webhook`）：控制面不再限制于旧白名单，ACME DNS-01（`TXT` 记录）与 DDNS（`A`/`AAAA` 记录）统一通过插件托管记录接口 `POST /.nre/providers/dns/records/ensure` 与 `POST /.nre/providers/dns/records/delete` 执行增删改。
+- **Cloudflare 映射**与 **环境变量兜底（`CF_TOKEN` 等）**：通过 `POST /.nre/providers/dns/token` 解析 Token 或回退使用控制面环境变量 `CLOUDFLARE_DNS_API_TOKEN` / `CF_DNS_API_TOKEN` / `CF_TOKEN` / `CF_Token`。注意：使用 Cloudflare 进行 **ACME DNS-01** 时（无论是插件中的 `cloudflare` 映射还是 `CF_TOKEN` 环境变量兜底），控制面都仍需设置 `ACME_DNS_PROVIDER=cf`。
+- **所有非 Cloudflare 服务商**（`aliyun`、`dnspod-cn`、`dnspod-com`、`tencent-dns`、`route53`、`digitalocean`、`hetzner`、`porkbun`、`webhook`）：控制面不再限制于旧白名单，ACME DNS-01（`TXT` 记录）与 DDNS（`A`/`AAAA` 记录）统一通过插件托管记录接口 `POST /.nre/providers/dns/records/ensure` 与 `POST /.nre/providers/dns/records/delete` 执行增删改，**无需**设置 `ACME_DNS_PROVIDER`。
 
 ## 节点 DDNS（动态域名更新）
 
@@ -58,7 +58,7 @@ description: 通过多 DNS 凭证中心（cloudflare-dns 插件）与内置 DDNS
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `ACME_DNS_PROVIDER` | 空 | 设为 `cf` 时启用环境变量 Cloudflare DNS-01 兜底生命周期 |
+| `ACME_DNS_PROVIDER` | 空 | 设为 `cf` 时启用 Cloudflare ACME DNS-01 生命周期（无论是 `cloudflare-dns` 插件的 `cloudflare` 映射还是 `CF_TOKEN` 环境变量兜底均需要设置；非 Cloudflare 插件服务商不需要设置此项） |
 | `CLOUDFLARE_DNS_API_TOKEN`（别名 `CF_DNS_API_TOKEN`、`CF_TOKEN`、`CF_Token`） | 空 | 仅作为未命中插件映射时的 Cloudflare 全局兜底 Token |
 | `NRE_DDNS_IP_PROBE_INTERVAL` | `5m` | Agent 探测公网 IP 的最小间隔 |
 | `NRE_DDNS_TTL`（别名 `DDNS_TTL`） | `120` | DDNS 记录 TTL（秒） |
