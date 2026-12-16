@@ -443,11 +443,25 @@ describe('L4RulesPage boundary states', () => {
     await flushPromises()
     expect(document.body.querySelector('.l4-form-stub')).toBeNull()
 
-    // Dirty form prompts ConfirmDialog on Escape and Cancel
+    // Clean form also closes on backdrop click
+    await wrapper.get('button[aria-label="添加 L4 规则"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-test="l4-rule-drawer"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).toBeNull()
+
+    // Dirty form prompts ConfirmDialog on backdrop click, Escape, and Cancel
     await wrapper.get('button[aria-label="添加 L4 规则"]').trigger('click')
     await flushPromises()
     wrapper.findComponent({ name: 'L4RuleForm' }).vm.$emit('dirty-change', true)
     await flushPromises()
+
+    document.body.querySelector('[data-test="l4-rule-drawer"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="l4-rules-unsaved-confirm"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.l4-form-stub')).not.toBeNull()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await flushPromises()

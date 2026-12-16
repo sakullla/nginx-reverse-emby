@@ -1,5 +1,5 @@
 <template>
-  <form ref="formRef" class="rule-form" @submit.prevent="handleSubmit">
+  <form ref="formRef" class="rule-form" novalidate @submit.prevent="handleSubmit">
     <div class="rule-form__body">
       <!-- Live Forwarding Path Preview -->
       <L4FlowPreview
@@ -1121,17 +1121,40 @@ function resetBackendErrors() {
   backendErrors.value = form.value.backends.map(() => '')
 }
 
-function selectProtocol(nextProto) {
+function convergeIncompatibleEgressProfile() {
+  if (String(form.value.protocol).toLowerCase() !== 'udp') return
+  const currentId = Number(form.value.egress_profile_id)
+  if (!Number.isInteger(currentId) || currentId <= 0) return
+  const matched = egressProfiles.value.find((profile) => Number(profile.id) === currentId)
+  if (matched && String(matched.type || '').toLowerCase() === 'http') {
+    form.value.egress_profile_id = 0
+  }
+}
+
+function applyProtocolChange(nextProto) {
   if (form.value.protocol === nextProto) return
   form.value.protocol = nextProto
+  form.value.tuning = resetTuningForProtocol(form.value.tuning, nextProto)
   fieldErrors.value.listen_mode = ''
   fieldErrors.value.trusted_peers = ''
+  if (nextProto === 'udp') {
+    form.value.trusted_peers_text = ''
+    form.value.relay_obfs = false
+    if (form.value.listen_mode === 'tls_sni') {
+      form.value.listen_mode = 'tcp'
+    }
+    convergeIncompatibleEgressProfile()
+  }
   if (!isEdit.value) updateAutoTags()
+}
+
+function selectProtocol(nextProto) {
+  applyProtocolChange(nextProto)
 }
 
 function selectListenMode(nextMode) {
   if (nextMode === 'tls_sni' && form.value.protocol !== 'tcp') {
-    form.value.protocol = 'tcp'
+    applyProtocolChange('tcp')
   }
   form.value.listen_mode = nextMode
   fieldErrors.value.listen_mode = ''
@@ -1334,6 +1357,7 @@ const routingConfiguredCount = computed(() => {
 
 watch(() => props.initialData, (value) => {
   form.value = createFormState(value)
+  convergeIncompatibleEgressProfile()
   portRangeEnabled.value = Boolean(form.value.listen_port_end && Number(form.value.listen_port_end) > 0)
   sectionsOpen.value = { proxy_protocol: false, security: false, routing: false }
   tagInput.value = ''
@@ -1351,17 +1375,9 @@ watch(() => props.initialData, (value) => {
   markClean()
 }, { immediate: true })
 
-watch(() => form.value.protocol, (newProto) => {
-  form.value.tuning = resetTuningForProtocol(form.value.tuning, newProto)
-  if (newProto === 'udp') {
-    form.value.trusted_peers_text = ''
-    fieldErrors.value.trusted_peers = ''
-    form.value.relay_obfs = false
-    if (form.value.listen_mode === 'tls_sni') {
-      form.value.listen_mode = 'tcp'
-    }
-  }
-})
+watch(egressProfiles, () => {
+  convergeIncompatibleEgressProfile()
+}, { immediate: true })
 
 watch(() => form.value.listen_mode, () => {
   if (!isEdit.value) updateAutoTags()

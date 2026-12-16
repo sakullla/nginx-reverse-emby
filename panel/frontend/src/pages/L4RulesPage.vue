@@ -197,7 +197,6 @@
       :subtitle="formModalSubtitle"
       size="xl"
       flush
-      :close-on-click-modal="false"
       :before-close="formGuard.guardBeforeClose"
       data-test="l4-rule-drawer"
       @update:model-value="handleFormModalUpdate"
@@ -220,7 +219,6 @@
       :subtitle="formModalSubtitle"
       size="xl"
       flush
-      :close-on-click-modal="false"
       :before-close="copyFormGuard.guardBeforeClose"
       data-test="l4-rule-copy-drawer"
       @update:model-value="handleCopyModalUpdate"

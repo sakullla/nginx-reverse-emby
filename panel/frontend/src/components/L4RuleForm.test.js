@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import { routerKey } from 'vue-router'
 import L4RuleForm from './L4RuleForm.vue'
 import { setLocale } from '../i18n'
@@ -11,6 +11,7 @@ const mountedWrappers = []
 afterEach(() => {
   while (mountedWrappers.length) mountedWrappers.pop().unmount()
   document.body.innerHTML = ''
+  egressProfilesRef.value = [...DEFAULT_EGRESS_PROFILES]
   setLocale('zh-CN', { persist: false })
 })
 
@@ -53,15 +54,17 @@ vi.mock('../hooks/useRelayListeners', () => ({
   })
 }))
 
+const DEFAULT_EGRESS_PROFILES = [
+  { id: 31, name: 'tcp http proxy', type: 'http', enabled: true },
+  { id: 32, name: 'udp socks proxy', type: 'socks', enabled: true },
+  { id: 33, name: 'disabled socks', type: 'socks', enabled: false }
+]
+
+const egressProfilesRef = ref([...DEFAULT_EGRESS_PROFILES])
+
 vi.mock('../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({
-    data: {
-      value: [
-        { id: 31, name: 'tcp http proxy', type: 'http', enabled: true },
-        { id: 32, name: 'udp socks proxy', type: 'socks', enabled: true },
-        { id: 33, name: 'disabled socks', type: 'socks', enabled: false }
-      ]
-    }
+    data: egressProfilesRef
   })
 }))
 
@@ -970,6 +973,109 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
       enabled: true,
       username: 'bob',
       password: 'new-secret'
+    })
+  })
+
+  it('resets incompatible HTTP egress profile to 0 when editing a TCP rule and switching to UDP', async () => {
+    const wrapper = mountEditForm({
+      id: 61,
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 8443,
+      listen_mode: 'tcp',
+      egress_profile_id: 31,
+      backends: [{ host: '10.0.0.1', port: 443 }]
+    })
+    await flushPromises()
+
+    await selectProtocol(wrapper, 'udp')
+    await openSection(wrapper, 'section-routing')
+    expect(getSelectValue(wrapper, EGRESS_SELECT)).toBe('0')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
+      id: 61,
+      protocol: 'udp',
+      egress_profile_id: 0
+    })
+  })
+
+  it('converges incompatible HTTP egress profile when egressProfiles load asynchronously while protocol is udp', async () => {
+    egressProfilesRef.value = []
+    const wrapper = mountEditForm({
+      id: 62,
+      protocol: 'udp',
+      listen_host: '0.0.0.0',
+      listen_port: 5353,
+      listen_mode: 'tcp',
+      egress_profile_id: 31,
+      backends: [{ host: '10.0.0.1', port: 5353 }]
+    })
+    await flushPromises()
+
+    egressProfilesRef.value = [...DEFAULT_EGRESS_PROFILES]
+    await flushPromises()
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
+      id: 62,
+      protocol: 'udp',
+      egress_profile_id: 0
+    })
+  })
+
+  it('preserves tuning when initialData switches from UDP to TCP without remounting and sets novalidate on form', async () => {
+    const wrapper = mountEditForm({
+      id: 70,
+      protocol: 'udp',
+      listen_host: '0.0.0.0',
+      listen_port: 5353,
+      listen_mode: 'tcp',
+      backends: [{ host: '10.0.0.2', port: 5353 }]
+    })
+    await flushPromises()
+
+    expect(wrapper.get('form').attributes('novalidate')).toBeDefined()
+
+    await wrapper.setProps({
+      initialData: {
+        id: 71,
+        protocol: 'tcp',
+        listen_host: '0.0.0.0',
+        listen_port: 9000,
+        listen_mode: 'tcp',
+        backends: [{ host: '10.0.0.2', port: 9001 }],
+        tuning: {
+          proxy_protocol: {
+            decode: true,
+            send: true,
+            trusted_peers: ['10.0.0.0/8']
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0]).toMatchObject({
+      id: 71,
+      protocol: 'tcp',
+      tuning: {
+        proxy_protocol: {
+          decode: true,
+          send: true,
+          trusted_peers: ['10.0.0.0/8']
+        }
+      }
     })
   })
 })
