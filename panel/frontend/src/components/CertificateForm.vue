@@ -52,12 +52,21 @@
         Relay 监听证书默认由控制面使用全局 Relay CA 自动签发并分发。
       </div>
       <div v-else-if='form.issuer_mode === "master_cf_dns"' class='cert-banner cert-banner--info'>
-        Master 统一签发需要已配置 Cloudflare DNS Token。
+        Master 统一签发支持通过多 DNS 凭证中心或 Cloudflare DNS Token 完成 DNS-01 验证。
       </div>
       <div v-else-if='form.certificate_type === "uploaded"' class='cert-banner cert-banner--info'>
         手动上传会直接写入 PEM 材料，并立即同步到目标节点。
       </div>
     </section>
+
+    <InlinePluginCapabilityCard
+      v-if='showDnsCapabilityCard'
+      data-test='cert-dns-plugin-capabilities'
+      title='多 DNS 凭证中心'
+      description='支持 Cloudflare、阿里云、DNSPod、腾讯云、Route 53、DigitalOcean、Hetzner、Porkbun 与 Webhook 自动完成 DNS-01 验证（未安装插件或市场不可用不影响保存证书）'
+      :plugin-ids='CERT_DNS_PLUGIN_IDS'
+      compact
+    />
 
     <section v-if='form.certificate_type === "uploaded"' class='form-section'>
       <div class='section-heading'>
@@ -238,6 +247,7 @@ import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertific
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
+import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
 import {
   CERTIFICATE_TEMPLATES,
   applyCertificateTemplate,
@@ -245,6 +255,8 @@ import {
   isSystemManagedRelayListenerCertificate,
   isSystemRelayCA
 } from '../utils/certificateTemplates'
+
+const CERT_DNS_PLUGIN_IDS = ['cloudflare-dns']
 
 const SCOPE_OPTIONS = [
   { value: 'domain', label: '域名证书' },
@@ -315,6 +327,13 @@ const isRelayListenerAutoIssueSelection = computed(() =>
 const showRelayListenerAutoIssueBanner = computed(() =>
   isSystemManagedRelayListener.value || isRelayListenerAutoIssueSelection.value
 )
+const showDnsCapabilityCard = computed(() => (
+  form.value.scope !== 'ip'
+  && !isProtectedSystemRelayCA.value
+  && !showRelayListenerAutoIssueBanner.value
+  && form.value.certificate_type !== 'uploaded'
+  && form.value.issuer_mode === 'master_cf_dns'
+))
 
 const { isDirty, markClean } = useDirtySnapshot(() => ({
   domain: form.value.domain,

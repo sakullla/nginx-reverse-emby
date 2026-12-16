@@ -9,7 +9,11 @@ const mocks = vi.hoisted(() => ({
   updateMutateAsync: vi.fn(),
   query: null,
   queryOptions: null,
-  relayListeners: null
+  relayListeners: null,
+  fetchPluginCapabilitiesStatus: vi.fn(),
+  fetchPluginPackageDetail: vi.fn(),
+  installPlugin: vi.fn(),
+  enablePlugin: vi.fn()
 }))
 
 vi.mock('@tanstack/vue-query', async () => {
@@ -32,6 +36,12 @@ vi.mock('@tanstack/vue-query', async () => {
 })
 
 vi.mock('../api', () => ({ fetchHTTPBackendProviders: vi.fn() }))
+vi.mock('../api/plugins', () => ({
+  fetchPluginCapabilitiesStatus: mocks.fetchPluginCapabilitiesStatus,
+  fetchPluginPackageDetail: mocks.fetchPluginPackageDetail,
+  installPlugin: mocks.installPlugin,
+  enablePlugin: mocks.enablePlugin
+}))
 
 vi.mock('../hooks/useRules', () => ({
   formatRuleMutationError: (error) => error,
@@ -907,6 +917,117 @@ describe('RuleForm R1 HTTP proxy features', () => {
     await flushPromises()
     expect(mocks.updateMutateAsync).not.toHaveBeenCalled()
     expect(editWrapper.text()).toContain('用户 bob 需要设置密码')
+  })
+})
+
+describe('RuleForm inline plugin capability shortcuts', () => {
+  beforeEach(() => {
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.updateMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockReset()
+    mocks.fetchPluginPackageDetail.mockReset()
+    mocks.installPlugin.mockReset()
+    mocks.enablePlugin.mockReset()
+    mocks.query.data.value = { agentId: 'edge-a', providers: [] }
+    mocks.query.isLoading.value = false
+    mocks.query.isFetching.value = false
+    mocks.query.isError.value = false
+    mocks.query.isSuccess.value = true
+    mocks.query.error.value = null
+    mocks.relayListeners.value = []
+  })
+
+  it('surfaces WAF/IP-policy/rate-limit status and submits bound policy_ref on create and clear on edit', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'waf',
+          display_name: 'Web 防火墙',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          ui_href: '/panel-api/plugins/waf/',
+          detail_route: '/plugins/waf',
+          marketplace_route: '/plugins/marketplace/waf',
+          policies: [{ policy_id: 'waf-default', label: 'waf-default' }]
+        },
+        {
+          plugin_id: 'ip-policy',
+          display_name: 'IP 策略',
+          state: 'installed_disabled',
+          installed: true,
+          enabled: false,
+          detail_route: '/plugins/ip-policy',
+          marketplace_route: '/plugins/marketplace/ip-policy'
+        },
+        {
+          plugin_id: 'rate-limit',
+          display_name: '速率限制',
+          state: 'not_installed',
+          installed: false,
+          enabled: false,
+          marketplace_available: true,
+          marketplace_installable: true,
+          install_candidate: { source_id: 'official', source_kind: 'official', plugin_id: 'rate-limit', version: '0.1.1', digest: 'a'.repeat(64) },
+          detail_route: '/plugins/rate-limit',
+          marketplace_route: '/plugins/marketplace/rate-limit'
+        }
+      ]
+    })
+
+    const wrapper = mountForm()
+    await fillFrontend(wrapper, 'secure.example.com')
+    await wrapper.get('#backend-url').setValue('10.0.0.2:8080')
+    await wrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchPluginCapabilitiesStatus).toHaveBeenCalledWith({
+      ids: ['waf', 'ip-policy', 'rate-limit'],
+      agentId: 'edge-a',
+      extensionPoint: 'http.request'
+    })
+    expect(wrapper.get('[data-test="rule-plugin-capabilities"]').exists()).toBe(true)
+    await wrapper.get('[data-test="plugin-capability-bind-waf"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'waf-default' })
+
+    // Clearing an existing policy_ref during edit sends { id: '' }
+    const editWrapper = mountForm({
+      id: 41,
+      frontend_url: 'https://secure.example.com',
+      backends: [{ url: 'http://10.0.0.2:8080' }],
+      policy_ref: { id: 'waf-default' }
+    })
+    await editWrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
+    await flushPromises()
+    await editWrapper.get('[data-test="inline-policy-binding-clear"]').trigger('click')
+    await editWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: '' })
+  })
+
+  it('shows non-blocking guidance when plugin status fails and still saves HTTP rules', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockRejectedValue(new Error('marketplace offline'))
+
+    const wrapper = mountForm()
+    await fillFrontend(wrapper, 'offline-ok.example.com')
+    await wrapper.get('#backend-url').setValue('10.0.0.3:8080')
+    await wrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="plugin-capability-load-error"]').text()).toContain('不影响保存当前配置')
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0]).not.toHaveProperty('policy_ref')
   })
 })
 

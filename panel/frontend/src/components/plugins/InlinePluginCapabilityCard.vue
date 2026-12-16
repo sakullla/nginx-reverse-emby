@@ -1,0 +1,841 @@
+<template>
+  <section
+    class="capability-card"
+    :class="{ 'capability-card--compact': compact }"
+    data-test="inline-plugin-capability-card"
+  >
+    <div class="capability-card__head">
+      <div class="capability-card__heading">
+        <h3 class="capability-card__title">{{ title }}</h3>
+        <p v-if="description" class="capability-card__desc">{{ description }}</p>
+      </div>
+      <button
+        type="button"
+        class="btn btn--ghost btn--sm capability-card__refresh"
+        data-test="plugin-capability-refresh"
+        :disabled="loading || Boolean(busyPluginId)"
+        @click="loadCapabilities"
+      >
+        {{ loading ? '检测中…' : '刷新状态' }}
+      </button>
+    </div>
+
+    <div
+      v-if="loadError"
+      class="capability-card__notice capability-card__notice--warn"
+      role="status"
+      data-test="plugin-capability-load-error"
+    >
+      <div class="capability-card__notice-copy">
+        <strong>暂时无法读取官方插件状态，不影响保存当前配置。</strong>
+        <span>可继续保存表单，或稍后在插件市场刷新来源后安装与配置。</span>
+      </div>
+      <div class="capability-card__notice-actions">
+        <button
+          type="button"
+          class="btn btn--secondary btn--sm"
+          data-test="plugin-capability-retry"
+          :disabled="loading"
+          @click="loadCapabilities"
+        >
+          重试
+        </button>
+        <a
+          :href="resolveAppHref('/plugins/marketplace')"
+          class="btn btn--ghost btn--sm"
+          data-test="plugin-capability-marketplace-fallback"
+          @click="handleAppNavigate($event, '/plugins/marketplace')"
+        >
+          前往插件市场
+        </a>
+      </div>
+    </div>
+
+    <div
+      v-if="actionFeedback"
+      class="capability-card__notice"
+      :class="actionFeedback.tone === 'error' ? 'capability-card__notice--warn' : 'capability-card__notice--info'"
+      role="status"
+      data-test="plugin-capability-feedback"
+    >
+      <span>{{ actionFeedback.message }}</span>
+    </div>
+
+    <div v-if="loading && capabilities.length === 0" class="capability-card__loading" data-test="plugin-capability-loading">
+      正在检查官方插件状态…
+    </div>
+
+    <div v-else-if="capabilities.length > 0" class="capability-card__list">
+      <div
+        v-for="item in capabilities"
+        :key="item.plugin_id"
+        class="capability-item"
+        :data-test="`plugin-capability-item-${item.plugin_id}`"
+        :data-state="item.state"
+      >
+        <div class="capability-item__main">
+          <div class="capability-item__title-row">
+            <span class="capability-item__name" :data-test="`plugin-capability-name-${item.plugin_id}`">{{ item.display_name || item.plugin_id }}</span>
+            <BaseBadge
+              :tone="stateTone(item.state)"
+              size="sm"
+              dot
+              :data-test="`plugin-capability-state-${item.plugin_id}`"
+            >
+              {{ stateLabel(item.state) }}
+            </BaseBadge>
+            <span v-if="item.active_version" class="capability-item__version">v{{ item.active_version }}</span>
+          </div>
+
+          <p class="capability-item__hint">{{ itemGuidance(item) }}</p>
+
+          <div
+            v-if="item.state === 'enabled' && Array.isArray(item.providers) && item.providers.length > 0"
+            class="capability-item__providers"
+            :data-test="`plugin-capability-providers-${item.plugin_id}`"
+          >
+            <span
+              v-for="provider in item.providers"
+              :key="provider"
+              class="capability-item__provider-chip"
+            >
+              {{ formatProviderLabel(provider) }}
+            </span>
+          </div>
+
+          <p
+            v-if="item.fallback_configured && item.plugin_id === 'cloudflare-dns'"
+            class="capability-item__subhint"
+            data-test="plugin-capability-fallback-note"
+          >
+            已检测到环境变量 CF_TOKEN 兜底凭证，未安装插件也可继续使用 Cloudflare DNS。
+          </p>
+
+          <p
+            v-if="item.state === 'marketplace_unavailable' && item.marketplace_error"
+            class="capability-item__subhint"
+          >
+            市场来源提示：{{ item.marketplace_error }}
+          </p>
+        </div>
+
+        <div class="capability-item__actions">
+          <template v-if="item.state === 'not_installed' && item.marketplace_installable && item.install_candidate">
+            <button
+              type="button"
+              class="btn btn--primary btn--sm"
+              :data-test="`plugin-capability-install-${item.plugin_id}`"
+              :disabled="Boolean(busyPluginId)"
+              @click="handleOneClickInstall(item)"
+            >
+              {{ busyPluginId === item.plugin_id ? '安装中…' : '一键安装' }}
+            </button>
+            <a
+              :href="resolveAppHref(item.marketplace_route)"
+              class="btn btn--ghost btn--sm"
+              :data-test="`plugin-capability-marketplace-${item.plugin_id}`"
+              @click="handleAppNavigate($event, item.marketplace_route)"
+            >
+              查看市场
+            </a>
+          </template>
+
+          <template v-else-if="item.state === 'installed_disabled'">
+            <button
+              type="button"
+              class="btn btn--primary btn--sm"
+              :data-test="`plugin-capability-enable-${item.plugin_id}`"
+              :disabled="Boolean(busyPluginId)"
+              @click="handleOneClickEnable(item)"
+            >
+              {{ busyPluginId === item.plugin_id ? '启用中…' : '一键启用' }}
+            </button>
+            <a
+              :href="resolveAppHref(item.detail_route)"
+              class="btn btn--ghost btn--sm"
+              :data-test="`plugin-capability-detail-${item.plugin_id}`"
+              @click="handleAppNavigate($event, item.detail_route)"
+            >
+              插件详情
+            </a>
+          </template>
+
+          <template v-else-if="item.state === 'enabled'">
+            <button
+              v-if="bindable && primaryBindablePolicy(item)"
+              type="button"
+              class="btn btn--sm"
+              :class="isItemBound(item) ? 'btn--secondary' : 'btn--primary'"
+              :data-test="`plugin-capability-bind-${item.plugin_id}`"
+              @click="toggleQuickBind(item)"
+            >
+              {{ isItemBound(item) ? '已绑定（取消）' : '直接绑定' }}
+            </button>
+            <a
+              v-if="item.ui_href"
+              :href="item.ui_href"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn--secondary btn--sm"
+              :data-test="`plugin-capability-open-ui-${item.plugin_id}`"
+            >
+              {{ openUILabel(item) }}
+            </a>
+            <a
+              v-else
+              :href="resolveAppHref(item.detail_route)"
+              class="btn btn--secondary btn--sm"
+              :data-test="`plugin-capability-open-detail-${item.plugin_id}`"
+              @click="handleAppNavigate($event, item.detail_route)"
+            >
+              打开配置
+            </a>
+          </template>
+
+          <template v-else>
+            <a
+              :href="resolveAppHref('/plugins/marketplace')"
+              class="btn btn--secondary btn--sm"
+              :data-test="`plugin-capability-unavailable-link-${item.plugin_id}`"
+              @click="handleAppNavigate($event, '/plugins/marketplace')"
+            >
+              插件市场
+            </a>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="bindable && showPolicyBindingPicker"
+      class="capability-card__binding"
+      data-test="inline-policy-binding"
+    >
+      <div class="capability-card__binding-head">
+        <label class="capability-card__binding-label">策略绑定 (policy_ref)</label>
+        <button
+          v-if="selectedPolicyId"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          data-test="inline-policy-binding-clear"
+          @click="handlePolicySelect('')"
+        >
+          清除绑定
+        </button>
+      </div>
+      <BaseSelect
+        :model-value="selectedPolicyId"
+        name="inline-policy-ref"
+        aria-label="绑定安全策略"
+        class="capability-card__select"
+        data-test="inline-policy-ref-select"
+        :options="policySelectOptions"
+        @update:model-value="handlePolicySelect"
+      />
+      <p class="capability-card__binding-hint">
+        留空时保持规则默认策略行为；选中可用策略后将在保存规则时随规则一并下发。
+      </p>
+    </div>
+  </section>
+</template>
+
+<script setup>
+import { computed, getCurrentInstance, inject, onMounted, ref, watch } from 'vue'
+import * as VueRouter from 'vue-router'
+import {
+  enablePlugin,
+  fetchPluginCapabilitiesStatus,
+  fetchPluginPackageDetail,
+  installPlugin
+} from '../../api/plugins'
+import { sanitizePluginText } from '../../api/pluginSecurity'
+import BaseBadge from '../base/BaseBadge.vue'
+import BaseSelect from '../base/BaseSelect.vue'
+
+const PROVIDER_LABELS = {
+  cloudflare: 'Cloudflare',
+  aliyun: '阿里云 DNS',
+  'dnspod-cn': 'DNSPod 国内版',
+  'dnspod-com': 'DNSPod 国际版',
+  'tencent-dns': '腾讯云 DNS',
+  route53: 'AWS Route 53',
+  digitalocean: 'DigitalOcean',
+  hetzner: 'Hetzner',
+  porkbun: 'Porkbun',
+  webhook: 'Webhook'
+}
+
+const props = defineProps({
+  pluginIds: {
+    type: Array,
+    required: true
+  },
+  title: {
+    type: String,
+    default: '官方插件能力'
+  },
+  description: {
+    type: String,
+    default: ''
+  },
+  agentId: {
+    type: String,
+    default: ''
+  },
+  extensionPoint: {
+    type: String,
+    default: ''
+  },
+  bindable: {
+    type: Boolean,
+    default: false
+  },
+  modelValue: {
+    type: Object,
+    default: null
+  },
+  compact: {
+    type: Boolean,
+    default: false
+  }
+})
+
+const emit = defineEmits(['update:modelValue', 'navigate'])
+
+function resolveOptionalRouter() {
+  try {
+    if (VueRouter && Object.prototype.hasOwnProperty.call(VueRouter, 'routerKey') && VueRouter.routerKey) {
+      const injected = inject(VueRouter.routerKey, null)
+      if (injected) return injected
+      return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
+    }
+    if (typeof VueRouter?.useRouter === 'function') {
+      const resolved = VueRouter.useRouter()
+      if (resolved) return resolved
+    }
+  } catch {
+    // Ignore when rendered outside Vue Router or inside partial vue-router mocks.
+  }
+  return getCurrentInstance()?.appContext?.config?.globalProperties?.$router || null
+}
+
+const router = resolveOptionalRouter()
+
+const loading = ref(false)
+const loadError = ref('')
+const busyPluginId = ref('')
+const actionFeedback = ref(null)
+const capabilities = ref([])
+let loadSequence = 0
+
+const normalizedPluginIds = computed(() => (
+  Array.isArray(props.pluginIds)
+    ? props.pluginIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : []
+))
+
+const selectedPolicyId = computed(() => String(props.modelValue?.id || '').trim())
+
+const allBindablePolicies = computed(() => {
+  const list = []
+  const seen = new Set()
+  for (const item of capabilities.value) {
+    if (!item?.enabled || !Array.isArray(item.policies)) continue
+    for (const policy of item.policies) {
+      const policyId = String(policy?.policy_id || '').trim()
+      if (!policyId || seen.has(policyId)) continue
+      seen.add(policyId)
+      list.push({
+        policyId,
+        pluginId: item.plugin_id,
+        pluginName: item.display_name || item.plugin_id,
+        label: String(policy?.label || policyId).trim()
+      })
+    }
+  }
+  return list
+})
+
+const showPolicyBindingPicker = computed(() => (
+  allBindablePolicies.value.length > 0 || Boolean(selectedPolicyId.value)
+))
+
+const policySelectOptions = computed(() => {
+  const options = [{ value: '', label: '未绑定（跟随默认策略）' }]
+  const seen = new Set()
+  for (const policy of allBindablePolicies.value) {
+    seen.add(policy.policyId)
+    options.push({
+      value: policy.policyId,
+      label: `${policy.pluginName} · ${policy.label}`
+    })
+  }
+  if (selectedPolicyId.value && !seen.has(selectedPolicyId.value)) {
+    options.push({
+      value: selectedPolicyId.value,
+      label: `当前已绑定 · ${selectedPolicyId.value}`
+    })
+  }
+  return options
+})
+
+function stateLabel(state) {
+  switch (state) {
+    case 'enabled':
+      return '已启用'
+    case 'installed_disabled':
+      return '已安装未启用'
+    case 'not_installed':
+      return '未安装'
+    case 'marketplace_unavailable':
+      return '市场暂不可用'
+    default:
+      return '状态未知'
+  }
+}
+
+function stateTone(state) {
+  switch (state) {
+    case 'enabled':
+      return 'success'
+    case 'installed_disabled':
+      return 'warning'
+    case 'marketplace_unavailable':
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+function formatProviderLabel(provider) {
+  const key = String(provider || '').trim().toLowerCase()
+  return PROVIDER_LABELS[key] || provider
+}
+
+function openUILabel(item) {
+  if (item?.plugin_id === 'cloudflare-dns') return '打开多 DNS 凭证中心'
+  return '打开插件页'
+}
+
+function primaryBindablePolicy(item) {
+  if (!item?.enabled || !Array.isArray(item.policies) || item.policies.length === 0) return null
+  return item.policies[0]
+}
+
+function isItemBound(item) {
+  if (!selectedPolicyId.value || !Array.isArray(item?.policies)) return false
+  return item.policies.some((policy) => String(policy?.policy_id || '').trim() === selectedPolicyId.value)
+}
+
+function itemGuidance(item) {
+  if (item.state === 'enabled') {
+    if (item.plugin_id === 'cloudflare-dns') {
+      const count = Array.isArray(item.providers) ? item.providers.length : 0
+      return count > 0
+        ? `多 DNS 凭证中心已就绪，支持 ${count} 种 DNS 服务商凭证映射。`
+        : '多 DNS 凭证中心已启用，可点击右侧按钮管理域名与 DNS 凭证映射。'
+    }
+    const policyCount = Array.isArray(item.policies) ? item.policies.length : 0
+    if (policyCount > 0) {
+      if (isItemBound(item)) {
+        return `已绑定策略 ${selectedPolicyId.value}（当前节点可用 ${policyCount} 个策略）。`
+      }
+      return `当前节点已有 ${policyCount} 个可用策略，可直接绑定或打开插件微调规则。`
+    }
+    return '插件已启用，当前节点尚无已配置的策略实例，可打开插件页快速配置（不影响保存规则）。'
+  }
+  if (item.state === 'installed_disabled') {
+    return '插件已安装但尚未启用，点击一键启用后即可生效；也可直接保存当前表单。'
+  }
+  if (item.state === 'not_installed') {
+    return '可从官方插件市场一键安装并启用，或直接保存当前配置稍后再装。'
+  }
+  return '官方插件市场暂不可用，不影响保存当前配置；可稍后在插件市场刷新来源后再安装。'
+}
+
+function resolveAppHref(path) {
+  const target = String(path || '/plugins').trim() || '/plugins'
+  try {
+    return router?.resolve?.(target)?.href || target
+  } catch {
+    return target
+  }
+}
+
+function handleAppNavigate(event, path) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+    return
+  }
+  if (!router?.push) return
+  event.preventDefault()
+  emit('navigate', path)
+  router.push(path).catch(() => {})
+}
+
+function handlePolicySelect(value) {
+  const nextId = String(value || '').trim()
+  if (!nextId) {
+    emit('update:modelValue', null)
+    return
+  }
+  if (nextId === selectedPolicyId.value && props.modelValue?.overlay !== undefined) {
+    emit('update:modelValue', { id: nextId, overlay: props.modelValue.overlay })
+    return
+  }
+  emit('update:modelValue', { id: nextId })
+}
+
+function toggleQuickBind(item) {
+  const policy = primaryBindablePolicy(item)
+  if (!policy) return
+  if (isItemBound(item)) {
+    handlePolicySelect('')
+    return
+  }
+  handlePolicySelect(policy.policy_id)
+}
+
+function extractRequiredPermissions(pkgDetail) {
+  const raw = Array.isArray(pkgDetail?.permissions)
+    ? pkgDetail.permissions
+    : (Array.isArray(pkgDetail?.manifest?.permissions) ? pkgDetail.manifest.permissions : [])
+  const names = raw
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.name))
+    .map((name) => String(name || '').trim())
+    .filter(Boolean)
+  return [...new Set(names)].sort()
+}
+
+function describePluginActionError(cause, fallback) {
+  const message = cause?.response?.data?.message || cause?.message || ''
+  const clean = sanitizePluginText(message).trim()
+  return clean || fallback
+}
+
+async function loadCapabilities() {
+  const ids = normalizedPluginIds.value
+  if (ids.length === 0) {
+    capabilities.value = []
+    return
+  }
+  const currentSeq = ++loadSequence
+  loading.value = true
+  loadError.value = ''
+  try {
+    const response = await fetchPluginCapabilitiesStatus({
+      ids,
+      agentId: props.agentId,
+      extensionPoint: props.extensionPoint
+    })
+    if (currentSeq !== loadSequence) return
+    capabilities.value = Array.isArray(response?.capabilities) ? response.capabilities : []
+  } catch (cause) {
+    if (currentSeq !== loadSequence) return
+    capabilities.value = []
+    loadError.value = describePluginActionError(cause, '无法读取插件状态')
+  } finally {
+    if (currentSeq === loadSequence) {
+      loading.value = false
+    }
+  }
+}
+
+async function handleOneClickInstall(item) {
+  const candidate = item?.install_candidate
+  if (!candidate || busyPluginId.value) return
+  busyPluginId.value = item.plugin_id
+  actionFeedback.value = null
+  try {
+    const selection = {
+      source_id: candidate.source_id,
+      plugin_id: candidate.plugin_id || item.plugin_id,
+      version: candidate.version,
+      digest: candidate.digest
+    }
+    const detail = await fetchPluginPackageDetail(selection)
+    const confirmedPermissions = extractRequiredPermissions(detail)
+    const installed = await installPlugin({
+      ...selection,
+      confirmed_permissions: confirmedPermissions,
+      risk_accepted: candidate.source_kind !== 'official'
+    })
+    let enabledAfterInstall = false
+    if (!installed?.pending_operation_id) {
+      try {
+        await enablePlugin(item.plugin_id)
+        enabledAfterInstall = true
+      } catch {
+        // Installing succeeded; leave enabling to the user if manual setup or async drain is required.
+      }
+    }
+    actionFeedback.value = {
+      tone: 'info',
+      message: enabledAfterInstall
+        ? `${item.display_name || item.plugin_id} 已安装并启用。`
+        : `${item.display_name || item.plugin_id} 已提交安装，可在插件详情查看进度或启用。`
+    }
+    await loadCapabilities()
+  } catch (cause) {
+    actionFeedback.value = {
+      tone: 'error',
+      message: `${item.display_name || item.plugin_id} 安装失败：${describePluginActionError(cause, '请稍后前往插件市场重试')}（不影响保存当前配置）`
+    }
+  } finally {
+    busyPluginId.value = ''
+  }
+}
+
+async function handleOneClickEnable(item) {
+  if (!item?.plugin_id || busyPluginId.value) return
+  busyPluginId.value = item.plugin_id
+  actionFeedback.value = null
+  try {
+    await enablePlugin(item.plugin_id)
+    actionFeedback.value = {
+      tone: 'info',
+      message: `${item.display_name || item.plugin_id} 已启用。`
+    }
+    await loadCapabilities()
+  } catch (cause) {
+    actionFeedback.value = {
+      tone: 'error',
+      message: `${item.display_name || item.plugin_id} 启用失败：${describePluginActionError(cause, '请前往插件详情检查')}（不影响保存当前配置）`
+    }
+  } finally {
+    busyPluginId.value = ''
+  }
+}
+
+onMounted(() => {
+  loadCapabilities()
+})
+
+watch(
+  () => [normalizedPluginIds.value.join(','), String(props.agentId || ''), String(props.extensionPoint || '')],
+  (next, prev) => {
+    if (prev && next.every((val, idx) => val === prev[idx])) return
+    if (prev) loadCapabilities()
+  }
+)
+
+defineExpose({
+  loadCapabilities
+})
+</script>
+
+<style scoped>
+.capability-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--color-border-default) 92%, var(--color-primary) 8%);
+  border-radius: var(--radius-xl);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-bg-surface) 94%, var(--color-primary-subtle)) 0%,
+      var(--color-bg-surface) 50%
+    );
+}
+
+.capability-card--compact {
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-lg);
+}
+
+.capability-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.capability-card__heading {
+  min-width: 0;
+}
+
+.capability-card__title {
+  margin: 0;
+  font-size: var(--text-base, 0.9375rem);
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+
+.capability-card--compact .capability-card__title {
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.capability-card__desc {
+  margin: 0.2rem 0 0;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-tertiary);
+  line-height: 1.45;
+}
+
+.capability-card__refresh {
+  flex-shrink: 0;
+}
+
+.capability-card__loading {
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-muted);
+  padding: 0.25rem 0;
+}
+
+.capability-card__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 1.45;
+}
+
+.capability-card__notice--warn {
+  background: var(--color-warning-50, rgba(217, 119, 6, 0.1));
+  color: var(--color-warning, #b45309);
+  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 24%, transparent);
+}
+
+.capability-card__notice--info {
+  background: var(--color-primary-subtle, rgba(59, 130, 246, 0.08));
+  color: var(--color-primary, #2563eb);
+  border: 1px solid color-mix(in srgb, var(--color-primary, #3b82f6) 22%, transparent);
+}
+
+.capability-card__notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.capability-card__notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.capability-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.capability-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.75rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.capability-item__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.capability-item__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.capability-item__name {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.capability-item__version {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+}
+
+.capability-item__hint {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+}
+
+.capability-item__subhint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+
+.capability-item__providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.15rem;
+}
+
+.capability-item__provider-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+}
+
+.capability-item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.capability-card__binding {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.capability-card__binding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.capability-card__binding-label {
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.capability-card__select {
+  width: 100%;
+}
+
+.capability-card__binding-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+  line-height: 1.4;
+}
+</style>

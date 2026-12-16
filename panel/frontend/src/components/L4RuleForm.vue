@@ -456,6 +456,17 @@
           </div>
         </div>
       </div>
+
+      <InlinePluginCapabilityCard
+        v-model="form.policy_ref"
+        data-test="l4-plugin-capabilities"
+        title="安全防护插件 (IP 策略 / 限流)"
+        description="查看官方 L4 防护插件状态，支持一键安装/启用、直接绑定策略或打开插件页（插件未安装或市场不可用不影响保存规则）"
+        :plugin-ids="L4_SECURITY_PLUGIN_IDS"
+        :agent-id="resolvedAgentId"
+        extension-point="l4.accept"
+        bindable
+      />
     </div>
 
     <!-- Tab 3: Relay 配置 -->
@@ -578,8 +589,11 @@ import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import ConfirmDialog from './base/ConfirmDialog.vue'
 import FieldError from './base/FieldError.vue'
+import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
 import { buildProxyEntryAuthPayload } from './l4/proxyEntryAuth'
 import { getDefaultTuning, mergeTuning, normalizeTrustedPeersList, resetTuningForProtocol } from './l4/tuningState'
+
+const L4_SECURITY_PLUGIN_IDS = ['ip-policy', 'rate-limit']
 
 const L4_PROTOCOL_OPTIONS = [
   { value: 'tcp', label: 'TCP' },
@@ -622,6 +636,7 @@ const relayListenersHref = computed(() => {
   }
 })
 
+const resolvedAgentId = computed(() => String(props.agentId?.value ?? props.agentId ?? '').trim())
 const createL4Rule = useCreateL4Rule(props.agentId)
 const updateL4Rule = useUpdateL4Rule(props.agentId)
 const { data: relayListenersData } = useAllRelayListeners()
@@ -677,6 +692,13 @@ function normalizeInitialBackends(initialData) {
   return [createBackend()]
 }
 
+function normalizePolicyRef(value) {
+  if (!value || typeof value !== 'object') return null
+  const id = String(value.id || '').trim()
+  if (!id) return null
+  return value.overlay !== undefined ? { id, overlay: value.overlay } : { id }
+}
+
 function createFormState(initialData) {
   const protocol = initialData?.protocol || 'tcp'
   const rawMode = String(initialData?.listen_mode || 'tcp').toLowerCase()
@@ -714,6 +736,7 @@ function createFormState(initialData) {
       username: initialData?.proxy_entry_auth?.username || '',
       password: initialData?.proxy_entry_auth?.password || '',
     },
+    policy_ref: normalizePolicyRef(initialData?.policy_ref),
     relay_layers: getRelayLayers(initialData),
     relay_obfs: initialData?.relay_obfs === true,
   }
@@ -788,6 +811,7 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
     username: form.value.proxy_entry_auth?.username || '',
     password: form.value.proxy_entry_auth?.password || ''
   },
+  policy_ref: form.value.policy_ref?.id || '',
   relay_layers: form.value.relay_layers,
   relay_obfs: form.value.relay_obfs
 }))
@@ -957,7 +981,8 @@ const hasProtocolTuning = computed(() => {
     hasTuningChanges.value ||
     isProxyEntry.value ||
     isTLSSNIMode.value ||
-    selectedEgressProfileID.value != null
+    selectedEgressProfileID.value != null ||
+    Boolean(form.value.policy_ref?.id)
   )
 })
 
@@ -1212,6 +1237,11 @@ function buildPayload() {
         trusted_peers: isUdp ? [] : parsedTrustedPeers.value,
       },
     }
+  }
+  const initialPolicyId = String(props.initialData?.policy_ref?.id || '').trim()
+  const nextPolicyId = String(form.value.policy_ref?.id || '').trim()
+  if (nextPolicyId !== initialPolicyId) {
+    payload.policy_ref = nextPolicyId ? { id: nextPolicyId } : { id: '' }
   }
 
   return payload

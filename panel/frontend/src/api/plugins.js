@@ -43,6 +43,24 @@ export async function fetchPlugins() {
   return Array.isArray(data?.plugins) ? data.plugins.map((item) => redactPluginProjection(item)) : []
 }
 
+export async function fetchPluginCapabilitiesStatus({ ids = [], agentId = '', extensionPoint = '', signal } = {}) {
+  const normalizedIds = Array.isArray(ids)
+    ? ids.map((id) => String(id || '').trim()).filter(Boolean)
+    : String(ids || '').split(',').map((id) => id.trim()).filter(Boolean)
+  const params = {}
+  if (normalizedIds.length > 0) params.ids = normalizedIds.join(',')
+  if (String(agentId || '').trim()) params.agent_id = String(agentId).trim()
+  if (String(extensionPoint || '').trim()) params.extension_point = String(extensionPoint).trim()
+  const { data } = await api.get(`${pluginRoot}/capabilities/status`, { params, signal })
+  const capabilities = Array.isArray(data?.capabilities)
+    ? data.capabilities.map((item) => redactPluginProjection(item))
+    : []
+  return {
+    capabilities,
+    marketplace_available: data?.marketplace_available === true
+  }
+}
+
 export async function fetchPluginDetail(pluginID) {
   const { data } = await api.get(pluginPath(pluginID), longRunningRequest)
   return projectPluginPublishedEntries(redactPluginProjection(data))

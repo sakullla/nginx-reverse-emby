@@ -13,7 +13,18 @@ afterEach(() => {
 
 const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
-  updateMutateAsync: vi.fn()
+  updateMutateAsync: vi.fn(),
+  fetchPluginCapabilitiesStatus: vi.fn(),
+  fetchPluginPackageDetail: vi.fn(),
+  installPlugin: vi.fn(),
+  enablePlugin: vi.fn()
+}))
+
+vi.mock('../api/plugins', () => ({
+  fetchPluginCapabilitiesStatus: mocks.fetchPluginCapabilitiesStatus,
+  fetchPluginPackageDetail: mocks.fetchPluginPackageDetail,
+  installPlugin: mocks.installPlugin,
+  enablePlugin: mocks.enablePlugin
 }))
 
 vi.mock('../hooks/useL4Rules', () => ({
@@ -697,5 +708,69 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
 
     expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.updateMutateAsync.mock.calls[0][0].access_log_enabled).toBeNull()
+  })
+
+  it('surfaces IP-policy and rate-limit shortcuts, binds policy_ref, and never blocks saves when unavailable', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'ip-policy',
+          display_name: 'IP 策略',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          ui_href: '/panel-api/plugins/ip-policy/',
+          detail_route: '/plugins/ip-policy',
+          marketplace_route: '/plugins/marketplace/ip-policy',
+          policies: [{ policy_id: 'ip-allow-cn', label: 'ip-allow-cn' }]
+        },
+        {
+          plugin_id: 'rate-limit',
+          display_name: '速率限制',
+          state: 'marketplace_unavailable',
+          installed: false,
+          enabled: false,
+          marketplace_available: false,
+          marketplace_installable: false,
+          detail_route: '/plugins/rate-limit',
+          marketplace_route: '/plugins/marketplace/rate-limit'
+        }
+      ]
+    })
+
+    const wrapper = mountForm()
+    await flushPromises()
+    await listenPortInput(wrapper).setValue('25565')
+    await wrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.8:25565')
+    await switchTab(wrapper, '转发设置')
+
+    expect(mocks.fetchPluginCapabilitiesStatus).toHaveBeenCalledWith({
+      ids: ['ip-policy', 'rate-limit'],
+      agentId: 'local',
+      extensionPoint: 'l4.accept'
+    })
+    expect(wrapper.get('[data-test="l4-plugin-capabilities"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="plugin-capability-state-rate-limit"]').text()).toContain('市场暂不可用')
+
+    await wrapper.get('[data-test="plugin-capability-bind-ip-policy"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'ip-allow-cn' })
+
+    // API failure never blocks saving
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    mocks.fetchPluginCapabilitiesStatus.mockRejectedValueOnce(new Error('offline'))
+    const offlineWrapper = mountForm()
+    await flushPromises()
+    await listenPortInput(offlineWrapper).setValue('25566')
+    await offlineWrapper.get('input[placeholder="IP:端口 或 域名:端口"]').setValue('10.0.0.8:25566')
+    await offlineWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0]).not.toHaveProperty('policy_ref')
   })
 })

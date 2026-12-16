@@ -127,6 +127,14 @@
       </fieldset>
     </section>
 
+    <InlinePluginCapabilityCard
+      data-test="ddns-plugin-capabilities"
+      title="多 DNS 凭证中心"
+      description="DDNS 记录更新由多 DNS 凭证中心按域名后缀自动匹配服务商（或使用环境变量 CF_TOKEN 兜底），未安装插件不影响保存配置"
+      :plugin-ids="DDNS_PLUGIN_IDS"
+      compact
+    />
+
     <div class="agent-ddns-form__footer">
       <button
         class="btn btn--secondary agent-ddns-form__cancel"
@@ -150,6 +158,9 @@
 import { computed } from 'vue'
 import { ddnsStatusBadge } from '../../constants/agentDetailLabels'
 import BaseSelect from '../base/BaseSelect.vue'
+import InlinePluginCapabilityCard from '../plugins/InlinePluginCapabilityCard.vue'
+
+const DDNS_PLUGIN_IDS = ['cloudflare-dns']
 
 const SOURCE_OPTIONS = [
   { value: 'public_api', label: '公网探测' },

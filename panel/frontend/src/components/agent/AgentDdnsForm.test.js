@@ -1,7 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import AgentDdnsForm from './AgentDdnsForm.vue'
 import { selectOption } from '../../test/selectHelpers'
+
+const pluginMocks = vi.hoisted(() => ({
+  fetchPluginCapabilitiesStatus: vi.fn(),
+  fetchPluginPackageDetail: vi.fn(),
+  installPlugin: vi.fn(),
+  enablePlugin: vi.fn()
+}))
+
+vi.mock('../../api/plugins', () => ({
+  fetchPluginCapabilitiesStatus: pluginMocks.fetchPluginCapabilitiesStatus,
+  fetchPluginPackageDetail: pluginMocks.fetchPluginPackageDetail,
+  installPlugin: pluginMocks.installPlugin,
+  enablePlugin: pluginMocks.enablePlugin
+}))
 
 const mountedWrappers = []
 
@@ -44,6 +58,25 @@ function controlTestIds(wrapper) {
 }
 
 describe('AgentDdnsForm', () => {
+  beforeEach(() => {
+    pluginMocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'cloudflare-dns',
+          display_name: '多 DNS 凭证中心',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          ui_href: '/panel-api/plugins/cloudflare-dns/',
+          detail_route: '/plugins/cloudflare-dns',
+          marketplace_route: '/plugins/marketplace/cloudflare-dns',
+          providers: ['cloudflare', 'aliyun', 'route53', 'digitalocean', 'hetzner', 'porkbun', 'webhook']
+        }
+      ]
+    })
+  })
+
   it('renders domain input and IPv4/IPv6 families with no credential control', () => {
     const wrapper = mountForm({ modelValue: defaultModel({ ipv4: { enabled: true, source: 'interface', interface: 'eth0' } }) })
     expect(wrapper.find('[data-testid="agent-ddns-form-domain"]').exists()).toBe(true)
@@ -266,5 +299,34 @@ describe('AgentDdnsForm', () => {
       })
     })
     expect(disabled.get('[data-testid="agent-ddns-form-save"]').element.disabled).toBe(false)
+  })
+
+  it('shows Multi-DNS credential center shortcut and never blocks saving when unavailable', async () => {
+    const wrapper = mountForm({
+      modelValue: defaultModel({
+        domain: 'edge.example.com',
+        ipv4: { enabled: true, source: 'public_api', interface: '' }
+      })
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="ddns-plugin-capabilities"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="plugin-capability-name-cloudflare-dns"]').text()).toBe('多 DNS 凭证中心')
+    expect(wrapper.get('[data-test="plugin-capability-open-ui-cloudflare-dns"]').attributes('href')).toBe('/panel-api/plugins/cloudflare-dns/')
+    expect(controlTestIds(wrapper)).not.toMatch(/token|secret|api[_-]?key|password|credential/i)
+
+    pluginMocks.fetchPluginCapabilitiesStatus.mockRejectedValueOnce(new Error('marketplace offline'))
+    const offlineWrapper = mountForm({
+      modelValue: defaultModel({
+        domain: 'edge.example.com',
+        ipv4: { enabled: true, source: 'public_api', interface: '' }
+      })
+    })
+    await flushPromises()
+
+    expect(offlineWrapper.get('[data-test="plugin-capability-load-error"]').text()).toContain('不影响保存当前配置')
+    expect(offlineWrapper.get('[data-testid="agent-ddns-form-save"]').element.disabled).toBe(false)
+    await offlineWrapper.get('[data-testid="agent-ddns-form-save"]').trigger('click')
+    expect(offlineWrapper.emitted('save')).toHaveLength(1)
   })
 })

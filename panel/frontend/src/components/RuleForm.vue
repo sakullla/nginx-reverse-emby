@@ -436,6 +436,18 @@
         </div>
       </div>
 
+      <!-- 安全防护插件 (WAF / IP 策略 / 限流) -->
+      <InlinePluginCapabilityCard
+        v-model="form.policy_ref"
+        data-test="rule-plugin-capabilities"
+        title="安全防护插件 (WAF / IP 策略 / 限流)"
+        description="查看官方安全插件状态，支持一键安装/启用、直接绑定策略或打开插件页（插件未安装或市场不可用不影响保存规则）"
+        :plugin-ids="RULE_SECURITY_PLUGIN_IDS"
+        :agent-id="resolvedAgentId"
+        extension-point="http.request"
+        bindable
+      />
+
       <!-- 站点访问认证 (HTTP Basic Auth) -->
       <div class="settings-card settings-card--compact" data-test="basic-auth-card">
         <div class="section-header">
@@ -1140,6 +1152,9 @@ import RelayChainInput from './RelayChainInput.vue'
 import BaseSelect from './base/BaseSelect.vue'
 import ConfirmDialog from './base/ConfirmDialog.vue'
 import FieldError from './base/FieldError.vue'
+import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
+
+const RULE_SECURITY_PLUGIN_IDS = ['waf', 'ip-policy', 'rate-limit']
 
 const URL_PROTOCOL_OPTIONS = [
   { value: 'https://', label: 'https://' },
@@ -1400,6 +1415,7 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
   cors: form.value.cors,
   upstream_tls: form.value.upstream_tls,
   timeouts: form.value.timeouts,
+  policy_ref: form.value.policy_ref?.id || '',
   relay_layers: form.value.relay_layers,
   relay_obfs: form.value.relay_obfs
 }))
@@ -1489,6 +1505,7 @@ const hasRequestHeaderConfig = computed(() => {
     || Number(form.value.timeouts.dial_ms) > 0
     || Number(form.value.timeouts.tls_handshake_ms) > 0
     || Number(form.value.timeouts.response_header_ms) > 0
+    || Boolean(form.value.policy_ref?.id)
   )
 })
 
@@ -1658,6 +1675,7 @@ function createDefaultForm() {
       tls_handshake_ms: '',
       response_header_ms: ''
     },
+    policy_ref: null,
     relay_layers: [],
     relay_obfs: false
   }
@@ -1714,6 +1732,13 @@ function normalizeCanonicalHTTPBackends(initialData) {
     const url = String(backend?.url || '').trim()
     return url ? { url } : null
   }).filter(Boolean)
+}
+
+function normalizePolicyRef(value) {
+  if (!value || typeof value !== 'object') return null
+  const id = String(value.id || '').trim()
+  if (!id) return null
+  return value.overlay !== undefined ? { id, overlay: value.overlay } : { id }
 }
 
 function createFormState(initialData) {
@@ -1798,6 +1823,7 @@ function createFormState(initialData) {
       tls_handshake_ms: initialData.timeouts?.tls_handshake_ms > 0 ? String(initialData.timeouts.tls_handshake_ms) : '',
       response_header_ms: initialData.timeouts?.response_header_ms > 0 ? String(initialData.timeouts.response_header_ms) : ''
     },
+    policy_ref: normalizePolicyRef(initialData.policy_ref),
     relay_layers: getRelayLayers(initialData),
     relay_obfs: initialData.relay_obfs === true
   }
@@ -2418,6 +2444,12 @@ async function handleSubmit() {
       }
     } else if (isEdit.value && props.initialData?.timeouts) {
       payload.timeouts = { dial_ms: 0, tls_handshake_ms: 0, response_header_ms: 0 }
+    }
+
+    const initialPolicyId = String(props.initialData?.policy_ref?.id || '').trim()
+    const nextPolicyId = String(form.value.policy_ref?.id || '').trim()
+    if (nextPolicyId !== initialPolicyId) {
+      payload.policy_ref = nextPolicyId ? { id: nextPolicyId } : { id: '' }
     }
 
     if (isEdit.value) {

@@ -598,6 +598,7 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		}
 		if resolved.PluginService != nil && resolved.MarketplaceService != nil {
 			mux.Handle(prefix+"/plugins", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePlugins)))
+			mux.Handle(prefix+"/plugins/capabilities/status", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePluginCapabilitiesStatus)))
 			mux.Handle(prefix+"/plugins/package-detail", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePluginPackageDetail)))
 			mux.Handle(prefix+"/plugins/install", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePluginInstall)))
 			mux.Handle(prefix+"/plugins/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePlugin)))

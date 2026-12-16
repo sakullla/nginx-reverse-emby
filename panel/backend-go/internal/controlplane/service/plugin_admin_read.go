@@ -23,10 +23,12 @@ type pluginMarketplaceSnapshotStore interface {
 }
 
 type marketplaceUpdateCandidate struct {
-	Version    string
-	SourceID   string
-	SourceKind string
-	Digest     string
+	Version     string
+	SourceID    string
+	SourceKind  string
+	Digest      string
+	Name        string
+	Description string
 }
 
 type cachedMarketplaceCatalog struct {
@@ -35,9 +37,11 @@ type cachedMarketplaceCatalog struct {
 }
 
 type cachedMarketplaceState struct {
-	knownSourceIDs map[string]struct{}
-	hasOfficial    bool
-	catalogs       []cachedMarketplaceCatalog
+	knownSourceIDs       map[string]struct{}
+	hasOfficial          bool
+	officialCatalogReady bool
+	officialLastError    string
+	catalogs             []cachedMarketplaceCatalog
 }
 
 func (s *PluginService) scopedRead(ctx context.Context, read func(*PluginService) error) error {
@@ -259,6 +263,9 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cache
 		state.knownSourceIDs[source.ID] = struct{}{}
 		if source.Kind == marketplace.SourceKindOfficial || source.ID == marketplace.OfficialSourceID {
 			state.hasOfficial = true
+			if lastErr := strings.TrimSpace(source.LastError); lastErr != "" {
+				state.officialLastError = lastErr
+			}
 		}
 		if strings.TrimSpace(source.CurrentSnapshot) == "" {
 			continue
@@ -267,6 +274,9 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cache
 		if err != nil || !found || currentSource.Deleting {
 			continue
 		}
+		if currentSource.Kind == marketplace.SourceKindOfficial || currentSource.ID == marketplace.OfficialSourceID {
+			state.officialCatalogReady = true
+		}
 		entriesByPlugin := make(map[string][]marketplaceUpdateCandidate)
 		for _, entry := range snapshot.Entries {
 			pluginID := strings.TrimSpace(entry.ID)
@@ -274,20 +284,24 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cache
 				continue
 			}
 			entriesByPlugin[pluginID] = append(entriesByPlugin[pluginID], marketplaceUpdateCandidate{
-				Version:    strings.TrimSpace(entry.Version),
-				SourceID:   currentSource.ID,
-				SourceKind: currentSource.Kind,
-				Digest:     strings.ToLower(strings.TrimSpace(entry.PackageSHA256)),
+				Version:     strings.TrimSpace(entry.Version),
+				SourceID:    currentSource.ID,
+				SourceKind:  currentSource.Kind,
+				Digest:      strings.ToLower(strings.TrimSpace(entry.PackageSHA256)),
+				Name:        strings.TrimSpace(entry.Name),
+				Description: strings.TrimSpace(entry.Description),
 			})
 		}
 		if snapshot.DirectPlugin != nil {
 			pluginID := strings.TrimSpace(snapshot.DirectPlugin.ID)
 			if pluginID != "" {
 				entriesByPlugin[pluginID] = append(entriesByPlugin[pluginID], marketplaceUpdateCandidate{
-					Version:    strings.TrimSpace(snapshot.DirectPlugin.Version),
-					SourceID:   currentSource.ID,
-					SourceKind: currentSource.Kind,
-					Digest:     strings.ToLower(strings.TrimSpace(snapshot.DirectPlugin.PackageSHA256)),
+					Version:     strings.TrimSpace(snapshot.DirectPlugin.Version),
+					SourceID:    currentSource.ID,
+					SourceKind:  currentSource.Kind,
+					Digest:      strings.ToLower(strings.TrimSpace(snapshot.DirectPlugin.PackageSHA256)),
+					Name:        strings.TrimSpace(snapshot.DirectPlugin.Name),
+					Description: strings.TrimSpace(snapshot.DirectPlugin.Description),
 				})
 			}
 		}
@@ -691,4 +705,422 @@ func pluginOperationAgentResultIdentity(identity string) (string, string, bool) 
 		return "", "", false
 	}
 	return parts[0], parts[1], true
+}
+
+const (
+	PluginCapabilityStateNotInstalled           = "not_installed"
+	PluginCapabilityStateInstalledDisabled      = "installed_disabled"
+	PluginCapabilityStateEnabled                = "enabled"
+	PluginCapabilityStateMarketplaceUnavailable = "marketplace_unavailable"
+)
+
+type PluginCapabilityStatusQuery struct {
+	PluginIDs      []string
+	AgentID        string
+	ExtensionPoint string
+}
+
+type PluginCapabilityInstallCandidate struct {
+	SourceID   string `json:"source_id"`
+	SourceKind string `json:"source_kind"`
+	PluginID   string `json:"plugin_id"`
+	Version    string `json:"version"`
+	Digest     string `json:"digest"`
+}
+
+type PluginCapabilityPolicyOption struct {
+	PolicyID        string   `json:"policy_id"`
+	InstanceID      string   `json:"instance_id,omitempty"`
+	Kind            string   `json:"kind,omitempty"`
+	Label           string   `json:"label"`
+	ExtensionPoints []string `json:"extension_points,omitempty"`
+	Automatic       bool     `json:"automatic,omitempty"`
+}
+
+type PluginCapabilityInstanceOption struct {
+	ID             string   `json:"id"`
+	DesiredEnabled bool     `json:"desired_enabled"`
+	CurrentState   string   `json:"current_state,omitempty"`
+	PolicyChains   []string `json:"policy_chains,omitempty"`
+	Targets        []string `json:"targets,omitempty"`
+}
+
+type PluginCapabilityStatus struct {
+	PluginID               string                            `json:"plugin_id"`
+	DisplayName            string                            `json:"display_name"`
+	Description            string                            `json:"description,omitempty"`
+	State                  string                            `json:"state"`
+	Installed              bool                              `json:"installed"`
+	Enabled                bool                              `json:"enabled"`
+	ActiveVersion          string                            `json:"active_version,omitempty"`
+	CurrentLifecycle       string                            `json:"current_lifecycle,omitempty"`
+	DesiredLifecycle       string                            `json:"desired_lifecycle,omitempty"`
+	PendingOperationID     string                            `json:"pending_operation_id,omitempty"`
+	MarketplaceAvailable   bool                              `json:"marketplace_available"`
+	MarketplaceInstallable bool                              `json:"marketplace_installable"`
+	MarketplaceError       string                            `json:"marketplace_error,omitempty"`
+	InstallCandidate       *PluginCapabilityInstallCandidate `json:"install_candidate,omitempty"`
+	UIRouteID              string                            `json:"ui_route_id,omitempty"`
+	UIHref                 string                            `json:"ui_href,omitempty"`
+	DetailRoute            string                            `json:"detail_route"`
+	MarketplaceRoute       string                            `json:"marketplace_route"`
+	ExtensionPoints        []string                          `json:"extension_points,omitempty"`
+	InstanceCount          int                               `json:"instance_count"`
+	Instances              []PluginCapabilityInstanceOption  `json:"instances,omitempty"`
+	Policies               []PluginCapabilityPolicyOption    `json:"policies,omitempty"`
+	Providers              []string                          `json:"providers,omitempty"`
+	FallbackConfigured     bool                              `json:"fallback_configured,omitempty"`
+}
+
+type PluginCapabilityStatusResponse struct {
+	Capabilities         []PluginCapabilityStatus `json:"capabilities"`
+	MarketplaceAvailable bool                     `json:"marketplace_available"`
+}
+
+type officialCapabilityDescriptor struct {
+	PluginID        string
+	DisplayName     string
+	Description     string
+	ExtensionPoints []string
+	Providers       []string
+}
+
+var officialCapabilityOrder = []string{"waf", "ip-policy", "rate-limit", "cloudflare-dns"}
+
+var officialMultiDNSProviders = []string{
+	"cloudflare",
+	"aliyun",
+	"dnspod-cn",
+	"dnspod-com",
+	"tencent-dns",
+	"route53",
+	"digitalocean",
+	"hetzner",
+	"porkbun",
+	"webhook",
+}
+
+var officialCapabilityDescriptors = map[string]officialCapabilityDescriptor{
+	"waf": {
+		PluginID:        "waf",
+		DisplayName:     "Web 防火墙",
+		Description:     "为 HTTP 规则提供托管安全规则、观察/拦截模式与误报放行",
+		ExtensionPoints: []string{"http.request", "ui.route"},
+	},
+	"ip-policy": {
+		PluginID:        "ip-policy",
+		DisplayName:     "IP 策略",
+		Description:     "使用 CIDR、GeoIP 国家/省份与可信来源控制 HTTP 与 L4 访问",
+		ExtensionPoints: []string{"http.request", "l4.accept", "ui.route"},
+	},
+	"rate-limit": {
+		PluginID:        "rate-limit",
+		DisplayName:     "速率限制",
+		Description:     "限制节点 HTTP 请求与新建 L4 连接速率，抵御突发与滥用",
+		ExtensionPoints: []string{"http.request", "l4.accept"},
+	},
+	"cloudflare-dns": {
+		PluginID:        "cloudflare-dns",
+		DisplayName:     "多 DNS 凭证中心",
+		Description:     "统一管理 Cloudflare、阿里云、DNSPod、腾讯云、Route 53、DigitalOcean、Hetzner、Porkbun 与 Webhook 凭证",
+		ExtensionPoints: []string{"dns.provider", "ui.route"},
+		Providers:       officialMultiDNSProviders,
+	},
+}
+
+func NormalizeOfficialCapabilityPluginIDs(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return append([]string(nil), officialCapabilityOrder...), nil
+	}
+	result := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			id := strings.TrimSpace(part)
+			if id == "" {
+				continue
+			}
+			if _, ok := officialCapabilityDescriptors[id]; !ok {
+				return nil, ErrInvalidArgument
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			result = append(result, id)
+		}
+	}
+	if len(result) == 0 {
+		return append([]string(nil), officialCapabilityOrder...), nil
+	}
+	return result, nil
+}
+
+func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor authz.Actor, query PluginCapabilityStatusQuery) (PluginCapabilityStatusResponse, error) {
+	if !actor.Has(authz.PermissionResourceRead) && !actor.Has(authz.PermissionSystemAdmin) {
+		return PluginCapabilityStatusResponse{}, authz.ErrForbidden
+	}
+	pluginIDs, err := NormalizeOfficialCapabilityPluginIDs(query.PluginIDs)
+	if err != nil {
+		return PluginCapabilityStatusResponse{}, err
+	}
+	extensionPoint := strings.TrimSpace(query.ExtensionPoint)
+	if extensionPoint != "" && extensionPoint != policyExtensionHTTP && extensionPoint != policyExtensionL4 {
+		return PluginCapabilityStatusResponse{}, ErrInvalidArgument
+	}
+	agentID := strings.TrimSpace(query.AgentID)
+
+	var response PluginCapabilityStatusResponse
+	err = s.scopedRead(ctx, func(scoped *PluginService) error {
+		isAdmin := actor.Has(authz.PermissionSystemAdmin) || actor.Bootstrap
+		installedRows, err := scoped.store.ListInstalledPlugins(ctx)
+		if err != nil {
+			return err
+		}
+		installedByID := make(map[string]storage.InstalledPluginRow, len(installedRows))
+		for _, row := range installedRows {
+			installedByID[strings.TrimSpace(row.PluginID)] = row
+		}
+		marketState := scoped.loadCachedMarketplaceCatalogs(ctx)
+		marketplaceAvailable := marketState.officialCatalogReady || (!marketState.hasOfficial && len(marketState.catalogs) > 0)
+
+		var agentPolicies []storage.PluginPolicy
+		if catalogStore, ok := scoped.store.(rulePolicyCatalogStore); ok {
+			if loaded, loadErr := catalogStore.LoadAgentPluginPolicies(ctx, agentID); loadErr == nil {
+				agentPolicies = loaded
+			}
+		}
+
+		items := make([]PluginCapabilityStatus, 0, len(pluginIDs))
+		for _, pluginID := range pluginIDs {
+			descriptor := officialCapabilityDescriptors[pluginID]
+			candidate, hasCandidate := selectCapabilityInstallCandidate(pluginID, marketState)
+
+			item := PluginCapabilityStatus{
+				PluginID:             pluginID,
+				DisplayName:          resolveCapabilityDisplayName(pluginID, "", candidate.Name, descriptor.DisplayName),
+				Description:          firstNonEmptyCapabilityText(candidate.Description, descriptor.Description),
+				MarketplaceAvailable: marketplaceAvailable,
+				DetailRoute:          "/plugins/" + pluginID,
+				MarketplaceRoute:     "/plugins/marketplace/" + pluginID,
+				ExtensionPoints:      append([]string(nil), descriptor.ExtensionPoints...),
+			}
+			if !marketplaceAvailable && marketState.officialLastError != "" {
+				item.MarketplaceError = marketState.officialLastError
+			}
+			if hasCandidate {
+				item.MarketplaceInstallable = true
+				item.InstallCandidate = &PluginCapabilityInstallCandidate{
+					SourceID:   candidate.SourceID,
+					SourceKind: candidate.SourceKind,
+					PluginID:   pluginID,
+					Version:    candidate.Version,
+					Digest:     candidate.Digest,
+				}
+			}
+
+			row, installed := installedByID[pluginID]
+			if !installed {
+				if hasCandidate {
+					item.State = PluginCapabilityStateNotInstalled
+				} else {
+					item.State = PluginCapabilityStateMarketplaceUnavailable
+					item.MarketplaceInstallable = false
+				}
+				items = append(items, item)
+				continue
+			}
+
+			item.Installed = true
+			item.CurrentLifecycle = strings.TrimSpace(row.CurrentLifecycle)
+			item.DesiredLifecycle = strings.TrimSpace(row.DesiredLifecycle)
+			item.PendingOperationID = strings.TrimSpace(row.PendingOperationID)
+
+			var manifest plugins.Manifest
+			var hasManifest bool
+			if packageRow, found, pkgErr := scoped.storedPackage(ctx, row.ActivePackageIdentity, row.ActivePackageDigest); pkgErr == nil && found {
+				item.ActiveVersion = strings.TrimSpace(packageRow.Version)
+				if json.Unmarshal([]byte(packageRow.ManifestJSON), &manifest) == nil {
+					hasManifest = true
+					item.DisplayName = resolveCapabilityDisplayName(pluginID, manifest.Name, candidate.Name, descriptor.DisplayName)
+					item.Description = firstNonEmptyCapabilityText(manifest.Description, candidate.Description, descriptor.Description)
+					if len(manifest.ExtensionPoints) > 0 {
+						item.ExtensionPoints = append([]string(nil), manifest.ExtensionPoints...)
+					}
+					item.UIRouteID = pluginManifestUIRouteID(pluginID, manifest)
+				}
+			}
+
+			disabled := strings.EqualFold(item.DesiredLifecycle, "disabled") ||
+				(strings.EqualFold(item.CurrentLifecycle, "disabled") && !strings.EqualFold(item.DesiredLifecycle, "enabled"))
+			if disabled {
+				item.State = PluginCapabilityStateInstalledDisabled
+				item.Enabled = false
+			} else {
+				item.State = PluginCapabilityStateEnabled
+				item.Enabled = true
+				if item.UIRouteID != "" {
+					item.UIHref = pluginhost.UIHref(item.UIRouteID)
+				}
+			}
+
+			instanceRows, instErr := scoped.store.ListPluginInstances(ctx, pluginID)
+			if instErr != nil {
+				return instErr
+			}
+			visibleInstances := make([]PluginCapabilityInstanceOption, 0, len(instanceRows))
+			globalScope := hasManifest && (pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) ||
+				strings.EqualFold(strings.TrimSpace(manifest.Runtime.HostScope), pluginsdk.HostScopeControlPlane))
+			for _, inst := range instanceRows {
+				if !isAdmin && !actor.CanAccessGroup(inst.ResourceGroupID) {
+					continue
+				}
+				targets, _ := pluginExplicitTargetIDs(json.RawMessage(inst.TargetJSON))
+				chains, _ := storage.CanonicalPluginPolicyChains(inst.PolicyChainsJSON)
+				if agentID != "" && !globalScope && len(targets) > 0 && !containsCapabilityTarget(targets, agentID) {
+					continue
+				}
+				visibleInstances = append(visibleInstances, PluginCapabilityInstanceOption{
+					ID:             strings.TrimSpace(inst.ID),
+					DesiredEnabled: inst.DesiredEnabled,
+					CurrentState:   strings.TrimSpace(inst.CurrentState),
+					PolicyChains:   chains,
+					Targets:        targets,
+				})
+			}
+			item.InstanceCount = len(visibleInstances)
+			item.Instances = visibleInstances
+
+			if item.Enabled {
+				var allowedInstanceIDs map[string]struct{}
+				if !isAdmin {
+					allowedInstanceIDs = make(map[string]struct{}, len(visibleInstances))
+					for _, inst := range visibleInstances {
+						allowedInstanceIDs[inst.ID] = struct{}{}
+					}
+				}
+				item.Policies = filterCapabilityPolicies(pluginID, extensionPoint, agentPolicies, allowedInstanceIDs)
+				if len(descriptor.Providers) > 0 {
+					item.Providers = append([]string(nil), descriptor.Providers...)
+				}
+			}
+
+			items = append(items, item)
+		}
+
+		response = PluginCapabilityStatusResponse{
+			Capabilities:         items,
+			MarketplaceAvailable: marketplaceAvailable,
+		}
+		return nil
+	})
+	return response, err
+}
+
+func selectCapabilityInstallCandidate(pluginID string, state cachedMarketplaceState) (marketplaceUpdateCandidate, bool) {
+	var matched []marketplaceUpdateCandidate
+	for _, catalog := range state.catalogs {
+		if catalog.source.Kind == marketplace.SourceKindOfficial || catalog.source.ID == marketplace.OfficialSourceID {
+			if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
+				matched = append(matched, candidates...)
+			}
+		}
+	}
+	if len(matched) == 0 && !state.hasOfficial {
+		for _, catalog := range state.catalogs {
+			if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
+				matched = append(matched, candidates...)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return marketplaceUpdateCandidate{}, false
+	}
+	best := selectBestMarketplaceCandidate(PluginSummary{PluginID: pluginID}, matched)
+	if strings.TrimSpace(best.Version) == "" || strings.TrimSpace(best.Digest) == "" {
+		return marketplaceUpdateCandidate{}, false
+	}
+	return best, true
+}
+
+func resolveCapabilityDisplayName(pluginID, manifestName, catalogName, fallback string) string {
+	name := firstNonEmptyCapabilityText(manifestName, catalogName, fallback)
+	if pluginID == "cloudflare-dns" {
+		lower := strings.ToLower(strings.TrimSpace(name))
+		if lower == "" || lower == "cloudflare-dns" || lower == "cloudflare dns" {
+			return fallback
+		}
+	}
+	return name
+}
+
+func firstNonEmptyCapabilityText(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func containsCapabilityTarget(targets []string, agentID string) bool {
+	for _, target := range targets {
+		if strings.TrimSpace(target) == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+func filterCapabilityPolicies(pluginID, extensionPoint string, policies []storage.PluginPolicy, allowedInstanceIDs map[string]struct{}) []PluginCapabilityPolicyOption {
+	if len(policies) == 0 {
+		return nil
+	}
+	result := make([]PluginCapabilityPolicyOption, 0)
+	seen := make(map[string]struct{})
+	for _, policy := range policies {
+		policyID := strings.TrimSpace(policy.ID)
+		if policyID == "" {
+			continue
+		}
+		if _, dup := seen[policyID]; dup {
+			continue
+		}
+		matchedStageIndex := -1
+		allSupportExt := true
+		for idx, stage := range policy.Stages {
+			if strings.TrimSpace(stage.PluginID) == pluginID {
+				if allowedInstanceIDs != nil {
+					if _, allowed := allowedInstanceIDs[strings.TrimSpace(stage.InstanceID)]; !allowed {
+						continue
+					}
+				}
+				if matchedStageIndex < 0 {
+					matchedStageIndex = idx
+				}
+			}
+			if extensionPoint != "" && !containsCapabilityTarget(stage.ExtensionPoints, extensionPoint) {
+				allSupportExt = false
+			}
+		}
+		if matchedStageIndex < 0 || !allSupportExt {
+			continue
+		}
+		seen[policyID] = struct{}{}
+		stage := policy.Stages[matchedStageIndex]
+		extPoints := append([]string(nil), stage.ExtensionPoints...)
+		sort.Strings(extPoints)
+		result = append(result, PluginCapabilityPolicyOption{
+			PolicyID:        policyID,
+			InstanceID:      strings.TrimSpace(stage.InstanceID),
+			Kind:            strings.TrimSpace(stage.Kind),
+			Label:           policyID,
+			ExtensionPoints: extPoints,
+			Automatic:       stage.Automatic,
+		})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].PolicyID < result[j].PolicyID
+	})
+	return result
 }

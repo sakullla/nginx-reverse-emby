@@ -374,6 +374,43 @@ func (d Dependencies) handlePlugins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": installed})
 }
 
+func (d Dependencies) handlePluginCapabilitiesStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	actor, ok := actorFromRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, errorPayload("plugin actor is unavailable"))
+		return
+	}
+	scoped, supported := d.PluginService.(interface {
+		CapabilityStatusesForActor(context.Context, authz.Actor, service.PluginCapabilityStatusQuery) (service.PluginCapabilityStatusResponse, error)
+	})
+	if !supported {
+		writePluginError(w, errors.New("plugin capability status is unavailable"))
+		return
+	}
+	query := service.PluginCapabilityStatusQuery{
+		PluginIDs:      r.URL.Query()["ids"],
+		AgentID:        strings.TrimSpace(r.URL.Query().Get("agent_id")),
+		ExtensionPoint: strings.TrimSpace(r.URL.Query().Get("extension_point")),
+	}
+	result, err := scoped.CapabilityStatusesForActor(r.Context(), actor, query)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	if strings.TrimSpace(d.Config.DDNS.Token) != "" {
+		for index := range result.Capabilities {
+			if result.Capabilities[index].PluginID == "cloudflare-dns" {
+				result.Capabilities[index].FallbackConfigured = true
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (d Dependencies) handlePluginPackageDetail(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
