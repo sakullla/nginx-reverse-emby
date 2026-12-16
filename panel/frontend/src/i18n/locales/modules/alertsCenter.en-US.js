@@ -5,6 +5,10 @@ export default {
   nav: {
     notifications: 'Notifications'
   },
+  quickNav: {
+    notificationsDesc: 'Manage proactive alert channels and delivery history',
+    logsDesc: 'Inspect proxy access, node runtime, and audit logs'
+  },
   settings: {
     alerts: {
       pageTitle: 'Notification Center',

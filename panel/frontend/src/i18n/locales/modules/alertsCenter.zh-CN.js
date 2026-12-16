@@ -5,6 +5,10 @@ export default {
   nav: {
     notifications: '通知中心'
   },
+  quickNav: {
+    notificationsDesc: '管理主动告警渠道与投递历史',
+    logsDesc: '查看代理访问、节点运行与操作审计日志'
+  },
   settings: {
     alerts: {
       pageTitle: '通知中心',

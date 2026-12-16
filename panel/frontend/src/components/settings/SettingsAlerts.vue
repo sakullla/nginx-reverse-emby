@@ -1266,6 +1266,7 @@ function handleDrawerSave() {
 }
 
 async function submitForm() {
+  if (saving.value) return
   saving.value = true
   formError.value = ''
   try {
@@ -1381,11 +1382,16 @@ async function executeDelete() {
     const deletedId = deletingChannel.value.id
     await deleteAlertChannel(deletedId)
     deletingChannel.value = null
-    if (deliveryChannelFilter.value === deletedId) {
+    const filterCleared = deliveryChannelFilter.value === deletedId
+    if (filterCleared) {
       deliveryChannelFilter.value = ''
     }
     feedbackBanner.value = { ok: true, message: t('settings.alerts.feedbackDeleted', { name }) }
-    await loadChannels()
+    if (filterCleared) {
+      await Promise.all([loadChannels(), loadDeliveries()])
+    } else {
+      await loadChannels()
+    }
   } catch (err) {
     deleteError.value = err?.message || t('settings.alerts.feedbackDeleteFailed')
   } finally {

@@ -54,7 +54,7 @@
             <div class="result-group">
               <div class="result-group__title">快捷导航</div>
               <div
-                v-for="(nav, idx) in QUICK_NAV_ITEMS"
+                v-for="(nav, idx) in quickNavItems"
                 :key="nav.id"
                 :id="`gs-item-${idx}`"
                 class="result-item result-item--quick-nav"
@@ -136,11 +136,12 @@ import { useModalStack, hasOpenModal } from '../composables/useModalStack'
 import { getAgentEndpointLabel } from '../utils/agentHelpers.js'
 import * as api from '../api'
 import { fetchPlugins } from '../api/plugins'
+import { useI18n } from '../i18n'
 
 const CACHE_TTL_MS = 30_000
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-const QUICK_NAV_ITEMS = [
+const STATIC_QUICK_NAV_ITEMS = [
   { id: 'dashboard', label: '首页', description: '集群概览与流量趋势', to: '/' },
   { id: 'services', label: '服务', description: '管理统一接入服务', to: '/services' },
   { id: 'rules', label: 'HTTP 规则', description: 'HTTP/HTTPS 反向代理规则', to: '/rules' },
@@ -151,9 +152,7 @@ const QUICK_NAV_ITEMS = [
   { id: 'agents', label: '节点管理', description: '查看、编辑和接入 Agent 节点', to: '/agents' },
   { id: 'plugins', label: '已安装插件', description: '管理已安装插件及运行状态', to: '/plugins' },
   { id: 'plugin-marketplace', label: '插件市场', description: '浏览与安装扩展插件', to: '/plugins/marketplace' },
-  { id: 'settings', label: '系统设置', description: '偏好、备份、出网配置与关于', to: '/settings' },
-  { id: 'notifications', label: '通知中心', description: '管理主动告警渠道与投递历史', to: '/notifications' },
-  { id: 'logs', label: '日志中心', description: '查看代理访问、节点运行与操作审计日志', to: '/logs' }
+  { id: 'settings', label: '系统设置', description: '偏好、备份、出网配置与关于', to: '/settings' }
 ]
 
 function makeResult(type, key, agentId, agentName, online, items) {
@@ -167,8 +166,15 @@ const props = defineProps({
 const emit = defineEmits(['update:open', 'select'])
 
 const router = useRouter()
+const { t } = useI18n()
 const { data: agentsData } = useAgents()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
+
+const quickNavItems = computed(() => [
+  ...STATIC_QUICK_NAV_ITEMS,
+  { id: 'notifications', label: t('routes.notifications'), description: t('quickNav.notificationsDesc'), to: '/notifications' },
+  { id: 'logs', label: t('routes.logs'), description: t('quickNav.logsDesc'), to: '/logs' }
+])
 
 const query = ref('')
 const inputRef = ref(null)
@@ -203,7 +209,7 @@ const indexedResults = computed(() => {
 // either empty-state quick-nav links or search results.
 const flatEntries = computed(() => {
   if (!hasQuery.value) {
-    return QUICK_NAV_ITEMS.map((nav) => ({ kind: 'quick-nav', item: nav }))
+    return quickNavItems.value.map((nav) => ({ kind: 'quick-nav', item: nav }))
   }
   return results.value.flatMap((group) =>
     group.items.map((item) => ({ kind: 'result', agentId: group.agentId, item }))

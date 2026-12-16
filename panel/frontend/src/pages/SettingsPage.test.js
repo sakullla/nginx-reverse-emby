@@ -36,7 +36,11 @@ const alertsStubs = {
     emits: ['update:modelValue', 'confirm', 'cancel'],
     template: '<div v-if="modelValue" :data-test="dataTest"><p>{{ message }}</p><p v-if="error" data-testid="confirm-error">{{ error }}</p><button type="button" data-test="confirm-dialog-confirm" @click="$emit(\'confirm\')">{{ confirmText }}</button><button type="button" data-test="confirm-dialog-cancel" @click="$emit(\'cancel\')">Cancel</button></div>'
   },
-  DeleteConfirmDialog: { template: '<div />' }
+  DeleteConfirmDialog: {
+    props: ['show', 'name', 'loading', 'error'],
+    emits: ['confirm', 'cancel'],
+    template: '<div v-if="show" data-testid="delete-confirm-dialog"><button type="button" data-testid="delete-confirm-btn" @click="$emit(\'confirm\')">Delete</button></div>'
+  }
 }
 
 function createTestRouter() {
@@ -448,5 +452,81 @@ describe('SettingsPage', () => {
 
     expect(alertsApi.clearAlertDeliveries).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="alert-feedback"]').text()).toContain('已清空 1 条投递历史记录')
+  })
+
+  it('guards against duplicate form submissions while saving is in flight', async () => {
+    let resolveCreate
+    alertsApi.fetchAlertChannels.mockResolvedValue([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.createAlertChannel.mockImplementation(
+      () => new Promise((resolve) => { resolveCreate = resolve })
+    )
+
+    const wrapper = mount(SettingsAlerts, {
+      global: { stubs: alertsStubs }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="alert-create-btn"]').trigger('click')
+    await flushPromises()
+
+    const inputs = wrapper.findAll('input.alert-input')
+    await inputs[0].setValue('Primary Webhook')
+    await inputs[1].setValue('https://hooks.example.com/alerts')
+
+    // Trigger two rapid form submissions (e.g. repeated Enter key presses)
+    await wrapper.get('form').trigger('submit.prevent')
+    await wrapper.get('form').trigger('submit.prevent')
+
+    expect(alertsApi.createAlertChannel).toHaveBeenCalledTimes(1)
+
+    resolveCreate({ id: 'alch_dup', name: 'Primary Webhook', type: 'webhook', enabled: true })
+    await flushPromises()
+  })
+
+  it('reloads deliveries alongside channels when deleting the currently filtered channel', async () => {
+    alertsApi.fetchAlertChannels
+      .mockResolvedValueOnce([
+        {
+          id: 'alch_del',
+          name: 'Temp Webhook',
+          type: 'webhook',
+          enabled: true,
+          events: [],
+          config: { url: 'https://hooks.example.com/temp', method: 'POST' },
+          cooldown_seconds: 300
+        }
+      ])
+      .mockResolvedValueOnce([])
+    alertsApi.fetchAlertDeliveries.mockResolvedValue([])
+    alertsApi.deleteAlertChannel.mockResolvedValue(undefined)
+
+    const wrapper = mount(SettingsAlerts, {
+      global: { stubs: alertsStubs }
+    })
+    await flushPromises()
+
+    // Select channel in delivery filter
+    const channelSelect = wrapper.findComponent('[data-testid="delivery-channel-filter"]')
+    channelSelect.vm.$emit('update:modelValue', 'alch_del')
+    await flushPromises()
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channel_id: 'alch_del', limit: 50 })
+    )
+
+    const deliveryCallsBeforeDelete = alertsApi.fetchAlertDeliveries.mock.calls.length
+
+    // Delete that channel
+    await wrapper.get('[data-testid="alert-delete-btn"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="delete-confirm-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(alertsApi.deleteAlertChannel).toHaveBeenCalledWith('alch_del')
+    expect(alertsApi.fetchAlertChannels).toHaveBeenCalledTimes(2)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenCalledTimes(deliveryCallsBeforeDelete + 1)
+    expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channel_id: '', limit: 50 })
+    )
   })
 })

@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import GlobalSearch from './GlobalSearch.vue'
 import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
+import { setLocale } from '../i18n'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -69,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   activeWrapper?.unmount()
   activeWrapper = null
+  setLocale('zh-CN')
   resetModalStack()
   vi.clearAllTimers()
   vi.useRealTimers()
@@ -196,6 +198,26 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     expect(notifNav).toBeTruthy()
     await notifNav.trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/notifications')
+  })
+
+  it('localizes notifications and logs quick-nav entries reactively in en-US with zero Chinese leaks', async () => {
+    setLocale('en-US')
+    const wrapper = mountSearch()
+    await flushPromises()
+
+    const navItems = wrapper.findAll('.result-item--quick-nav')
+    expect(navItems.length).toBe(13)
+
+    const notifItem = navItems[11]
+    const logsItem = navItems[12]
+
+    expect(notifItem.get('.result-item__url').text()).toBe('Notifications')
+    expect(notifItem.get('.result-item__backend').text()).toBe('Manage proactive alert channels and delivery history')
+    expect(logsItem.get('.result-item__url').text()).toBe('Log Center')
+    expect(logsItem.get('.result-item__backend').text()).toBe('Inspect proxy access, node runtime, and audit logs')
+
+    expect(notifItem.get('.result-item__info').text()).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(logsItem.get('.result-item__info').text()).not.toMatch(/[\u4e00-\u9fff]/)
   })
 
   it('updates combobox aria-expanded/aria-controls dynamically when no results match', async () => {
