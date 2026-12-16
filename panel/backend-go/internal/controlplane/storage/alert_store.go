@@ -11,13 +11,13 @@ import (
 )
 
 const (
-	alertDeliveryDefaultLimit   = 50
-	alertDeliveryMaxLimit       = 200
-	alertDeliveryRetentionRows  = 2000
-	alertDeliveryRetentionAge   = 30 * 24 * time.Hour
-	alertDeliveryMaxSummaryLen  = 2048
-	alertDeliveryMaxErrorLen    = 1024
-	alertDeliveryMaxTitleLen    = 255
+	alertDeliveryDefaultLimit  = 50
+	alertDeliveryMaxLimit      = 200
+	alertDeliveryRetentionRows = 2000
+	alertDeliveryRetentionAge  = 30 * 24 * time.Hour
+	alertDeliveryMaxSummaryLen = 2048
+	alertDeliveryMaxErrorLen   = 1024
+	alertDeliveryMaxTitleLen   = 255
 )
 
 // ListAlertChannels returns all alert notification channels ordered by creation
@@ -219,7 +219,7 @@ func (s *SQLiteStore) GetTrafficWarningThreshold(ctx context.Context, agentID st
 	if agentID == "" {
 		return 0, false, nil
 	}
-	if !s.db.Migrator().HasTable(&AlertTrafficThresholdRow{}) {
+	if !s.hasCachedTable(&AlertTrafficThresholdRow{}, (AlertTrafficThresholdRow{}).TableName()) {
 		return 0, false, nil
 	}
 	var row AlertTrafficThresholdRow
@@ -258,7 +258,7 @@ func (s *SQLiteStore) SaveTrafficWarningThreshold(ctx context.Context, agentID s
 
 // ListAlertNodeStates returns all persisted node online/offline states.
 func (s *SQLiteStore) ListAlertNodeStates(ctx context.Context) ([]AlertNodeStateRow, error) {
-	if !s.db.Migrator().HasTable(&AlertNodeStateRow{}) {
+	if !s.hasCachedTable(&AlertNodeStateRow{}, (AlertNodeStateRow{}).TableName()) {
 		return []AlertNodeStateRow{}, nil
 	}
 	var rows []AlertNodeStateRow

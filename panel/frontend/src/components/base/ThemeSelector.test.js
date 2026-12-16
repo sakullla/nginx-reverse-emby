@@ -33,7 +33,7 @@ afterEach(() => {
 
 describe('ThemeSelector', () => {
   it('supports ArrowDown/ArrowUp/Home/End roving focus, active item focus on open, and Escape restore', async () => {
-    localStorage.setItem('theme', 'sakura-day')
+    localStorage.setItem('theme', 'business-dark')
     const w = mountSelector()
     const trigger = w.get('.theme-trigger')
 

@@ -1200,7 +1200,11 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 		case errors.Is(err, ErrTaskNotFound):
 			reason = "task_not_found"
 		}
-		log.Printf("[plugin.call] task failed plugin=%q agent=%q name=%q task=%q reason=%q", candidate.Identity.PluginID, input.AgentID, input.Name, record.ID, reason)
+		detail := strings.TrimSpace(record.Error)
+		if len(detail) > 200 {
+			detail = detail[:200]
+		}
+		log.Printf("[plugin.call] task failed plugin=%q agent=%q name=%q task=%q reason=%q detail=%q", candidate.Identity.PluginID, input.AgentID, input.Name, record.ID, reason, detail)
 		return nil, errors.Join(err, errPluginHostUnavailable)
 	}
 	if record.Result == nil {
@@ -1262,25 +1266,40 @@ func (manager *PluginCapabilityManager) resolvePluginCallTarget(ctx context.Cont
 		if !pluginHostInstanceTargetsAgent(runtimeFace, instance.TargetJSON, agentID, localAgentID) {
 			continue
 		}
-		operationID := strings.TrimSpace(instance.PendingOperationID)
-		if operationID == "" {
-			operationID = strings.TrimSpace(installed.LastOperationID)
+		candidateOpIDs := make([]string, 0, 3)
+		for _, opID := range []string{
+			strings.TrimSpace(instance.PendingOperationID),
+			strings.TrimSpace(installed.PendingOperationID),
+			strings.TrimSpace(installed.LastOperationID),
+		} {
+			if opID == "" {
+				continue
+			}
+			duplicate := false
+			for _, existing := range candidateOpIDs {
+				if existing == opID {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				candidateOpIDs = append(candidateOpIDs, opID)
+			}
 		}
-		if operationID == "" {
-			continue
+		for _, operationID := range candidateOpIDs {
+			status, ok, err := store.GetPluginAgentRuntimeStatusFence(ctx, operationID, agentID, instance.ID)
+			if err != nil {
+				return pluginCallTarget{}, err
+			}
+			if !ok || status.PluginID != pluginID || (status.State != "active" && status.State != "prepared") {
+				continue
+			}
+			generation := strings.TrimSpace(status.GenerationID)
+			if generation == "" {
+				generation = candidatePluginCallGeneration(instance)
+			}
+			return pluginCallTarget{InstanceID: instance.ID, Generation: generation, PluginID: pluginID}, nil
 		}
-		status, ok, err := store.GetPluginAgentRuntimeStatusFence(ctx, operationID, agentID, instance.ID)
-		if err != nil {
-			return pluginCallTarget{}, err
-		}
-		if !ok || status.PluginID != pluginID || (status.State != "active" && status.State != "prepared") {
-			continue
-		}
-		generation := strings.TrimSpace(status.GenerationID)
-		if generation == "" {
-			generation = candidatePluginCallGeneration(instance)
-		}
-		return pluginCallTarget{InstanceID: instance.ID, Generation: generation, PluginID: pluginID}, nil
 	}
 	return pluginCallTarget{}, errPluginHostUnavailable
 }

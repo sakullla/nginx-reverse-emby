@@ -657,6 +657,33 @@ func (d Dependencies) handleQuotaPolicies(w http.ResponseWriter, r *http.Request
 }
 
 func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete {
+		if d.AccessManager != nil {
+			if _, ok := d.requireAccessPermission(w, r, authz.PermissionSystemAdmin); !ok {
+				return
+			}
+		} else if d.AuditStore == nil {
+			writeAccessError(w, authz.ErrUnauthorized)
+			return
+		}
+		clearer, ok := d.AuditStore.(interface {
+			ClearAuditEvents(context.Context) (int64, error)
+		})
+		if !ok {
+			writeJSON(w, http.StatusNotImplemented, errorPayload("audit log clearing is unavailable"))
+			return
+		}
+		deleted, err := clearer.ClearAuditEvents(r.Context())
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"deleted": deleted,
+		})
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, errorPayloadCode("method_not_allowed", "method not allowed"))
 		return
@@ -687,6 +714,14 @@ func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		filter.Limit = limit
+	}
+	if rawPage := strings.TrimSpace(q.Get("page")); rawPage != "" {
+		page, err := strconv.Atoi(rawPage)
+		if err != nil || page <= 0 {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid page"))
+			return
+		}
+		filter.Page = page
 	}
 	if rawSince := strings.TrimSpace(q.Get("since")); rawSince != "" {
 		parsed, err := parseAuditQueryTime(rawSince)
@@ -740,6 +775,9 @@ func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) 
 			"next_cursor":  page.NextCursor,
 			"has_more":     page.HasMore,
 			"total":        page.Total,
+			"page":         page.Page,
+			"limit":        page.Limit,
+			"total_pages":  page.TotalPages,
 		})
 		return
 	}

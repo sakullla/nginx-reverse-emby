@@ -5,33 +5,59 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
+func newStoreGormConfig() *gorm.Config {
+	return &gorm.Config{
+		TranslateError: true,
+		Logger: logger.New(
+			log.New(os.Stdout, "\r\n", log.LstdFlags),
+			logger.Config{
+				SlowThreshold:             200 * time.Millisecond,
+				LogLevel:                  logger.Warn,
+				IgnoreRecordNotFoundError: true,
+				Colorful:                  false,
+			},
+		),
+	}
+}
+
 type GormStore struct {
-	db                   *gorm.DB
-	writeDB              *gorm.DB
-	writeDSN             string
-	dataRoot             string
-	localAgentID         string
-	localAgentPresent    atomic.Bool
-	driver               string
-	transactionScoped    bool
-	certificateGCDomains map[string]struct{}
-	sqliteWrite          sync.Mutex
-	databaseLifecycle    *databaseLifecycle
-	storeConfig          StoreConfig
+	db                       *gorm.DB
+	writeDB                  *gorm.DB
+	writeDSN                 string
+	dataRoot                 string
+	localAgentID             string
+	localAgentPresent        atomic.Bool
+	driver                   string
+	transactionScoped        bool
+	rootStore                *GormStore
+	certificateGCDomains     map[string]struct{}
+	sqliteWrite              sync.Mutex
+	databaseLifecycle        *databaseLifecycle
+	storeConfig              StoreConfig
+	pluginRuntimeSchemaReady atomic.Bool
+	knownTables              sync.Map
+	auditPruneRunning        atomic.Bool
+	auditPruneMu             sync.Mutex
+	auditPruneCancel         context.CancelFunc
+	auditPruneWG             sync.WaitGroup
+	auditPruneClosed         bool
 }
 
 type StoreConfig struct {
@@ -100,14 +126,36 @@ func (s *GormStore) writeTransactionWithOptions(ctx context.Context, options *sq
 // or atomic values from the owning store. Configuration used by storage
 // helpers remains available, while every database operation is bound to tx.
 func (s *GormStore) transactionView(tx *gorm.DB) *GormStore {
+	root := s
+	if s.rootStore != nil {
+		root = s.rootStore
+	}
 	view := &GormStore{
 		db: tx, writeDB: tx, writeDSN: s.writeDSN,
 		dataRoot: s.dataRoot, localAgentID: s.localAgentID, driver: s.driver,
-		transactionScoped: true, certificateGCDomains: s.certificateGCDomains,
+		transactionScoped: true, rootStore: root, certificateGCDomains: s.certificateGCDomains,
 		databaseLifecycle: s.databaseLifecycle, storeConfig: s.storeConfig,
 	}
 	view.localAgentPresent.Store(s.localAgentPresent.Load())
 	return view
+}
+
+func (s *GormStore) hasCachedTable(model any, tableName string) bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	cacheOwner := s
+	if s.rootStore != nil {
+		cacheOwner = s.rootStore
+	}
+	if _, ok := cacheOwner.knownTables.Load(tableName); ok {
+		return true
+	}
+	if s.db.Migrator().HasTable(model) {
+		cacheOwner.knownTables.Store(tableName, struct{}{})
+		return true
+	}
+	return false
 }
 
 func (s *GormStore) readSnapshotTransaction(ctx context.Context, read func(*GormStore) error) error {
@@ -132,7 +180,7 @@ func (s *GormStore) ensureSQLiteWriteDB() error {
 	if s.writeDB != nil || strings.TrimSpace(s.writeDSN) == "" {
 		return nil
 	}
-	writeDB, err := gorm.Open(sqlite.Open(s.writeDSN), &gorm.Config{TranslateError: true})
+	writeDB, err := gorm.Open(sqlite.Open(s.writeDSN), newStoreGormConfig())
 	if err != nil {
 		return err
 	}
@@ -197,7 +245,7 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := gorm.Open(dialector, &gorm.Config{TranslateError: true})
+	db, err := gorm.Open(dialector, newStoreGormConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -251,6 +299,7 @@ func NewStore(cfg StoreConfig) (*GormStore, error) {
 			_ = store.Close()
 			return nil, bootstrapErr
 		}
+		store.pluginRuntimeSchemaReady.Store(true)
 		if err := store.BootstrapRevisionLedger(context.Background()); err != nil {
 			_ = store.Close()
 			return nil, err
@@ -442,6 +491,14 @@ func (s *GormStore) Close() error {
 	if s == nil || s.db == nil || s.transactionScoped {
 		return nil
 	}
+	s.auditPruneMu.Lock()
+	s.auditPruneClosed = true
+	if s.auditPruneCancel != nil {
+		s.auditPruneCancel()
+	}
+	s.auditPruneMu.Unlock()
+	s.auditPruneWG.Wait()
+
 	if s.databaseLifecycle == nil || s.databaseLifecycle.group == nil {
 		return gorm.ErrInvalidDB
 	}

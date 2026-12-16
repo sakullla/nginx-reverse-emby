@@ -52,23 +52,24 @@ describe('ThemeContext', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps all five palettes and adds a follow-system option', () => {
+  it('keeps all palettes and adds a follow-system option', () => {
     expect(themes.map((theme) => theme.id)).toEqual([
-      'system', 'fresh-green', 'sakura-day', 'sakura-night', 'business', 'neko-dark'
+      'system', 'business', 'business-dark', 'fresh-green', 'sakura-day', 'sakura-night', 'neko-dark'
     ])
     expect(themes.find((theme) => theme.id === 'fresh-green')).toMatchObject({ emoji: '🌿', label: '清新绿' })
+    expect(themes.find((theme) => theme.id === 'business-dark')).toMatchObject({ emoji: '🌃', label: '晴空深色', scheme: 'dark' })
   })
 
-  it('follows the OS scheme with the sakura pair by default without persisting', () => {
+  it('follows the OS scheme with the Clear Sky light/dark pair by default without persisting', () => {
     const scheme = stubScheme(true)
     const wrapper = mountProvider()
 
     expect(wrapper.get('#theme-button').attributes('data-current-theme')).toBe('system')
-    expect(document.documentElement.getAttribute('data-theme')).toBe('sakura-night')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('business-dark')
     expect(localStorage.getItem('theme')).toBeNull()
 
     scheme.flip(false)
-    expect(document.documentElement.getAttribute('data-theme')).toBe('sakura-day')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('business')
   })
 
   it('keeps an existing palette preference', () => {

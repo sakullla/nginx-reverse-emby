@@ -1508,7 +1508,7 @@ func (s *GormStore) pruneAuditEventsBefore(ctx context.Context, cutoff time.Time
 			}
 			if diagnosticsOnly {
 				query = query.Where("result IN ?", []string{"accepted", "allowed", "success"}).
-					Where("action IN ? OR action LIKE ? OR action LIKE ? OR action LIKE ?", []string{"authorization.check", "quota.consume", "plugin.host_capability"}, "plugin.audit.%", "plugin.event.%", "plugin.ui.%")
+					Where("action IN ? OR action LIKE ? OR action LIKE ? OR action LIKE ?", []string{"authorization.check", "quota.consume", "plugin.host_capability", "secret.use"}, "plugin.audit.%", "plugin.event.%", "plugin.ui.%")
 			}
 			if err := query.Order("created_at, id").Limit(batchSize).Scan(&rows).Error; err != nil || len(rows) == 0 {
 				return err

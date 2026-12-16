@@ -9,6 +9,7 @@ const mockRouter = { replace: vi.fn(() => Promise.resolve()) }
 const fetchAgentsMock = vi.fn()
 const fetchAgentAccessLogsMock = vi.fn()
 const fetchAuditEventsPageMock = vi.fn()
+const clearAuditEventsMock = vi.fn()
 
 vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
@@ -24,7 +25,8 @@ vi.mock('../api/logs', () => ({
 }))
 
 vi.mock('../api/access', () => ({
-  fetchAuditEventsPage: (...args) => fetchAuditEventsPageMock(...args)
+  fetchAuditEventsPage: (...args) => fetchAuditEventsPageMock(...args),
+  clearAuditEvents: (...args) => clearAuditEventsMock(...args)
 }))
 
 describe('LogsPage', () => {
@@ -73,8 +75,12 @@ describe('LogsPage', () => {
       ],
       next_cursor: 'cursor_2',
       has_more: true,
-      total: 2
+      total: 80,
+      page: 1,
+      limit: 50,
+      total_pages: 2
     })
+    clearAuditEventsMock.mockResolvedValue({ ok: true, deleted: 80 })
   })
 
   it('loads and renders redacted access logs including upstream for the selected node', async () => {
@@ -140,14 +146,14 @@ describe('LogsPage', () => {
     wrapper.unmount()
   })
 
-  it('switches to global audit log tab, filters by time range, and paginates with cursor', async () => {
+  it('switches to global audit log tab, filters by time range, paginates by page, and supports clearing audit logs', async () => {
     const wrapper = mount(LogsPage)
     await flushPromises()
 
     await wrapper.find('[data-testid="logs-tab-audit"]').trigger('click')
     await flushPromises()
 
-    expect(fetchAuditEventsPageMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, cursor: '' }))
+    expect(fetchAuditEventsPageMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 50, page: 1 }))
     expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('http_rule.create')
     expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('[REDACTED]')
 
@@ -172,14 +178,35 @@ describe('LogsPage', () => {
       ],
       next_cursor: '',
       has_more: false,
-      total: 2
+      total: 80,
+      page: 2,
+      limit: 50,
+      total_pages: 2
     })
 
-    await wrapper.find('[data-testid="audit-load-more-btn"]').trigger('click')
+    await wrapper.find('[data-testid="audit-next-btn"]').trigger('click')
     await flushPromises()
 
-    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cursor_2' }))
+    expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50, page: 2 }))
     expect(wrapper.find('[data-testid="audit-logs-table"]').text()).toContain('alert_channel.create')
+
+    fetchAuditEventsPageMock.mockResolvedValueOnce({
+      audit_events: [],
+      next_cursor: '',
+      has_more: false,
+      total: 0,
+      page: 1,
+      limit: 50,
+      total_pages: 0
+    })
+
+    await wrapper.find('[data-testid="audit-clear-btn"]').trigger('click')
+    expect(wrapper.find('[data-testid="audit-clear-confirm-banner"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="audit-clear-confirm-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(clearAuditEventsMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="logs-audit-notice"]').text()).toContain('80')
     wrapper.unmount()
   })
 })

@@ -96,3 +96,70 @@ func TestQueryAuditEventsFilteringPaginationAndPruning(t *testing.T) {
 		t.Fatalf("expected 4 remaining rows, got total=%d err=%v", remaining.Total, err)
 	}
 }
+
+func TestAuditPruningBatchedAndIndexed(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatalf("NewSQLiteStore: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// plugin.ui.token-resolve noise must be discarded.
+	if err := store.AppendAuditEvent(ctx, AuditEventRow{
+		ID: "noise-ui-token", Action: "plugin.ui.token-resolve", Result: "success", MetadataJSON: "{}", CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("AppendAuditEvent noise: %v", err)
+	}
+	if page, err := store.QueryAuditEvents(ctx, AuditEventFilter{Limit: 10}); err != nil || page.Total != 0 {
+		t.Fatalf("expected plugin.ui.token-resolve to be discarded, got total=%d err=%v", page.Total, err)
+	}
+
+	// Seed 1150 rows (> 2 batches of 500) and prune down to 100.
+	batch := make([]AuditEventRow, 0, 1150)
+	for i := range 1150 {
+		batch = append(batch, AuditEventRow{
+			ID:           fmt.Sprintf("bulk_%04d", i),
+			ActorID:      "admin",
+			Action:       "secret.use",
+			TargetKind:   "secret",
+			TargetID:     "sec_1",
+			Result:       "success",
+			MetadataJSON: "{}",
+			CreatedAt:    now.Add(time.Duration(i) * time.Second),
+		})
+	}
+	if err := store.db.CreateInBatches(&batch, 200).Error; err != nil {
+		t.Fatalf("seed bulk audits: %v", err)
+	}
+
+	pruned, err := store.PruneAuditEvents(ctx, 100, 0)
+	if err != nil {
+		t.Fatalf("PruneAuditEvents: %v", err)
+	}
+	if pruned != 1050 {
+		t.Fatalf("pruned = %d, want 1050", pruned)
+	}
+	page, err := store.QueryAuditEvents(ctx, AuditEventFilter{Action: "secret.use", Limit: 5})
+	if err != nil || page.Total != 100 || len(page.Events) != 5 || page.Events[0].ID != "bulk_1149" {
+		t.Fatalf("unexpected page after prune: total=%d len=%d first=%+v err=%v", page.Total, len(page.Events), page.Events, err)
+	}
+
+	// Page-based pagination.
+	page2, err := store.QueryAuditEvents(ctx, AuditEventFilter{Action: "secret.use", Limit: 5, Page: 2})
+	if err != nil || page2.Page != 2 || page2.TotalPages != 20 || len(page2.Events) != 5 || page2.Events[0].ID != "bulk_1144" {
+		t.Fatalf("unexpected page 2: %+v err=%v", page2, err)
+	}
+
+	// Clear all audit events in batches.
+	cleared, err := store.ClearAuditEvents(ctx)
+	if err != nil || cleared != 100 {
+		t.Fatalf("ClearAuditEvents = %d, %v; want 100, nil", cleared, err)
+	}
+	afterClear, err := store.QueryAuditEvents(ctx, AuditEventFilter{Limit: 10})
+	if err != nil || afterClear.Total != 0 || len(afterClear.Events) != 0 {
+		t.Fatalf("after ClearAuditEvents: total=%d len=%d err=%v", afterClear.Total, len(afterClear.Events), err)
+	}
+}

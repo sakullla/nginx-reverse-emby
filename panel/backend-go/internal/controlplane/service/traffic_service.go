@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	trafficAggregateTopRulesLimit      = 10
-	defaultTrafficWarningThresholdPct  = 80
+	trafficAggregateTopRulesLimit     = 10
+	defaultTrafficWarningThresholdPct = 80
 )
 
 type TrafficServiceConfig struct {
@@ -1346,6 +1346,40 @@ func (s *trafficService) CleanupAll(ctx context.Context) (TrafficCleanupAllResul
 
 func (s *trafficService) Overview(ctx context.Context, agentFilter string, granularity string, agentNames map[string]string) (TrafficOverviewResult, error) {
 	return s.overview(ctx, agentFilter, granularity, agentNames, true, true)
+}
+
+func (s *trafficService) BlockedAgentIDs(ctx context.Context) ([]string, error) {
+	if err := s.requireEnabled(); err != nil {
+		return nil, err
+	}
+	agentIDStore, ok := s.store.(trafficAgentIDStore)
+	if !ok {
+		return []string{}, nil
+	}
+	agentIDs, err := agentIDStore.ListTrafficAgentIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if visibleAgentIDs, restricted := visibleTrafficAgentIDs(ctx); restricted {
+		visibleIDs := make([]string, 0, len(agentIDs))
+		for _, id := range agentIDs {
+			if _, visible := visibleAgentIDs[id]; visible {
+				visibleIDs = append(visibleIDs, id)
+			}
+		}
+		agentIDs = visibleIDs
+	}
+	blocked := make([]string, 0)
+	for _, id := range agentIDs {
+		summary, err := s.overviewSummary(ctx, id, false)
+		if err != nil {
+			continue
+		}
+		if summary.Blocked {
+			blocked = append(blocked, id)
+		}
+	}
+	return blocked, nil
 }
 
 func (s *trafficService) overview(ctx context.Context, agentFilter string, granularity string, agentNames map[string]string, includeBreakdowns bool, includeHostTrend bool) (TrafficOverviewResult, error) {

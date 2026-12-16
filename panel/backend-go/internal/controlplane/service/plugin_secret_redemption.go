@@ -158,7 +158,10 @@ func (s *PluginService) redeemAgentPluginSecretsCurrent(ctx context.Context, age
 	}
 	handlesJSON, targetsJSON, groupID, version, packageDigest := instance.SecretHandlesJSON, instance.TargetJSON, instance.ResourceGroupID, instance.ConfigVersion, installed.ActivePackageDigest
 	if pendingAuthority && instance.PendingOperationID == request.OperationID && instance.PendingVersion > 0 {
-		handlesJSON, targetsJSON, version = instance.PendingSecretHandlesJSON, instance.PendingTargetJSON, instance.PendingVersion
+		handlesJSON, version = instance.PendingSecretHandlesJSON, instance.PendingVersion
+		if strings.TrimSpace(instance.PendingTargetJSON) != "" {
+			targetsJSON = instance.PendingTargetJSON
+		}
 		if instance.PendingResourceGroupID != "" {
 			groupID = instance.PendingResourceGroupID
 		}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
@@ -186,44 +188,44 @@ type PluginAgentStatus struct {
 }
 
 type PluginSummary struct {
-	PluginID                  string    `json:"plugin_id"`
-	ActivePackageDigest       string    `json:"active_package_digest"`
-	ActiveVersion             string    `json:"active_version"`
-	RuntimeKind               string    `json:"runtime_kind"`
-	RuntimeABI                string    `json:"runtime_abi"`
-	HostScope                 string    `json:"host_scope"`
-	ActiveSourceID            string    `json:"active_source_id,omitempty"`
-	ActiveSourceKind          string    `json:"active_source_kind,omitempty"`
-	ActiveSourceRiskLabel     string    `json:"active_source_risk_label,omitempty"`
-	ActiveSourceRevision      uint64    `json:"active_source_revision,omitempty"`
-	ActiveSourceRefKind       string    `json:"active_source_ref_kind,omitempty"`
-	ActiveSourceRefName       string    `json:"active_source_ref_name,omitempty"`
-	ActiveSourceResolvedOID   string    `json:"active_source_resolved_oid,omitempty"`
-	StagedPackageDigest       string    `json:"staged_package_digest,omitempty"`
-	StagedSourceID            string    `json:"staged_source_id,omitempty"`
-	StagedSourceKind          string    `json:"staged_source_kind,omitempty"`
-	StagedSourceRiskLabel     string    `json:"staged_source_risk_label,omitempty"`
-	StagedSourceRevision      uint64    `json:"staged_source_revision,omitempty"`
-	StagedSourceRefKind       string    `json:"staged_source_ref_kind,omitempty"`
-	StagedSourceRefName       string    `json:"staged_source_ref_name,omitempty"`
-	StagedSourceResolvedOID   string    `json:"staged_source_resolved_oid,omitempty"`
-	RollbackPackageDigest     string    `json:"rollback_package_digest,omitempty"`
-	RollbackSourceID          string    `json:"rollback_source_id,omitempty"`
-	RollbackSourceKind        string    `json:"rollback_source_kind,omitempty"`
-	RollbackSourceRiskLabel   string    `json:"rollback_source_risk_label,omitempty"`
-	RollbackSourceRevision    uint64    `json:"rollback_source_revision,omitempty"`
-	RollbackSourceRefKind     string    `json:"rollback_source_ref_kind,omitempty"`
-	RollbackSourceRefName     string    `json:"rollback_source_ref_name,omitempty"`
-	RollbackSourceResolvedOID string    `json:"rollback_source_resolved_oid,omitempty"`
-	RollbackPermissions       []string  `json:"rollback_permissions,omitempty"`
-	DesiredLifecycle          string    `json:"desired_lifecycle"`
-	CurrentLifecycle          string    `json:"current_lifecycle"`
-	LastOperationID           string    `json:"last_operation_id"`
-	StateVersion              uint64    `json:"state_version"`
-	PendingOperationID        string    `json:"pending_operation_id,omitempty"`
-	PendingKind               string    `json:"pending_kind,omitempty"`
-	PendingTargetDigest       string    `json:"pending_target_digest,omitempty"`
-	PendingRevision           int64     `json:"pending_revision,omitempty"`
+	PluginID                  string             `json:"plugin_id"`
+	ActivePackageDigest       string             `json:"active_package_digest"`
+	ActiveVersion             string             `json:"active_version"`
+	RuntimeKind               string             `json:"runtime_kind"`
+	RuntimeABI                string             `json:"runtime_abi"`
+	HostScope                 string             `json:"host_scope"`
+	ActiveSourceID            string             `json:"active_source_id,omitempty"`
+	ActiveSourceKind          string             `json:"active_source_kind,omitempty"`
+	ActiveSourceRiskLabel     string             `json:"active_source_risk_label,omitempty"`
+	ActiveSourceRevision      uint64             `json:"active_source_revision,omitempty"`
+	ActiveSourceRefKind       string             `json:"active_source_ref_kind,omitempty"`
+	ActiveSourceRefName       string             `json:"active_source_ref_name,omitempty"`
+	ActiveSourceResolvedOID   string             `json:"active_source_resolved_oid,omitempty"`
+	StagedPackageDigest       string             `json:"staged_package_digest,omitempty"`
+	StagedSourceID            string             `json:"staged_source_id,omitempty"`
+	StagedSourceKind          string             `json:"staged_source_kind,omitempty"`
+	StagedSourceRiskLabel     string             `json:"staged_source_risk_label,omitempty"`
+	StagedSourceRevision      uint64             `json:"staged_source_revision,omitempty"`
+	StagedSourceRefKind       string             `json:"staged_source_ref_kind,omitempty"`
+	StagedSourceRefName       string             `json:"staged_source_ref_name,omitempty"`
+	StagedSourceResolvedOID   string             `json:"staged_source_resolved_oid,omitempty"`
+	RollbackPackageDigest     string             `json:"rollback_package_digest,omitempty"`
+	RollbackSourceID          string             `json:"rollback_source_id,omitempty"`
+	RollbackSourceKind        string             `json:"rollback_source_kind,omitempty"`
+	RollbackSourceRiskLabel   string             `json:"rollback_source_risk_label,omitempty"`
+	RollbackSourceRevision    uint64             `json:"rollback_source_revision,omitempty"`
+	RollbackSourceRefKind     string             `json:"rollback_source_ref_kind,omitempty"`
+	RollbackSourceRefName     string             `json:"rollback_source_ref_name,omitempty"`
+	RollbackSourceResolvedOID string             `json:"rollback_source_resolved_oid,omitempty"`
+	RollbackPermissions       []string           `json:"rollback_permissions,omitempty"`
+	DesiredLifecycle          string             `json:"desired_lifecycle"`
+	CurrentLifecycle          string             `json:"current_lifecycle"`
+	LastOperationID           string             `json:"last_operation_id"`
+	StateVersion              uint64             `json:"state_version"`
+	PendingOperationID        string             `json:"pending_operation_id,omitempty"`
+	PendingKind               string             `json:"pending_kind,omitempty"`
+	PendingTargetDigest       string             `json:"pending_target_digest,omitempty"`
+	PendingRevision           int64              `json:"pending_revision,omitempty"`
 	InstalledAt               time.Time          `json:"installed_at"`
 	UpdatedAt                 time.Time          `json:"updated_at"`
 	Summary                   *PluginListSummary `json:"summary,omitempty"`
@@ -414,6 +416,67 @@ type PluginService struct {
 	postCommitActions   *[]func()
 	controlPlaneRuntime PluginControlPlaneRuntime
 	scopedSecretManager *PluginCapabilityManager
+	integrityCache      *pluginIntegrityCache
+}
+
+type pluginIntegrityCacheKey struct {
+	cachePath       string
+	pluginID        string
+	version         string
+	sha256          string
+	signatureKeyID  string
+	verifierKey     string
+	treeFingerprint string
+}
+
+type pluginIntegrityCache struct {
+	mu      sync.RWMutex
+	entries map[pluginIntegrityCacheKey]plugins.ValidatedPackage
+}
+
+func newPluginIntegrityCache() *pluginIntegrityCache {
+	return &pluginIntegrityCache{
+		entries: make(map[pluginIntegrityCacheKey]plugins.ValidatedPackage),
+	}
+}
+
+func (c *pluginIntegrityCache) get(key pluginIntegrityCacheKey) (plugins.ValidatedPackage, bool) {
+	c.mu.RLock()
+	v, ok := c.entries[key]
+	c.mu.RUnlock()
+	return v, ok
+}
+
+func (c *pluginIntegrityCache) put(key pluginIntegrityCacheKey, val plugins.ValidatedPackage) {
+	c.mu.Lock()
+	if len(c.entries) >= 128 {
+		clear(c.entries)
+	}
+	c.entries[key] = val
+	c.mu.Unlock()
+}
+
+func pluginPackageTreeFingerprint(root string) (string, error) {
+	hasher := sha256.New()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(hasher, "%s|%d|%d|%d\n", filepath.ToSlash(rel), uint32(info.Mode()), info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func (s *PluginService) SetSecretVault(vault *secrets.Vault) {
@@ -434,7 +497,13 @@ func NewPluginService(store pluginLifecycleStore, cacheRoot string) *PluginServi
 }
 
 func NewPluginServiceWithValidator(store pluginLifecycleStore, validator *plugins.Validator, cacheRoot string) *PluginService {
-	return &PluginService{store: store, validator: validator, cacheRoot: cacheRoot, now: func() time.Time { return time.Now().UTC() }}
+	return &PluginService{
+		store:          store,
+		validator:      validator,
+		cacheRoot:      cacheRoot,
+		now:            func() time.Time { return time.Now().UTC() },
+		integrityCache: newPluginIntegrityCache(),
+	}
 }
 
 func (s *PluginService) ConfigureRevisionMutations(cfg config.Config, store revision.Store) {
@@ -4425,22 +4494,55 @@ func (s *PluginService) loadStoredPackageIntegrity(ctx context.Context, row stor
 		return plugins.ValidatedPackage{}, fmt.Errorf("validate installed package cache path: %w", err)
 	}
 	expectation := plugins.PackageExpectation{ID: row.PluginID, Version: row.Version, SHA256: row.Digest, SignatureKeyID: row.SignatureKeyID}
-	var validated plugins.ValidatedPackage
-	var err error
+	var validator *plugins.Validator
+	var verifierKey string
 	if historicalTrust != nil {
 		if s.validator == nil {
 			return plugins.ValidatedPackage{}, errors.New("plugin compatibility validator is unavailable")
 		}
-		validated, err = s.validator.VerifyHistoricalOfficialPackageIntegrity(row.CachePath, expectation, historicalTrust.PublicKey)
+		verifierKey = "historical:" + historicalTrust.PublicKey
 	} else {
-		validator, bindErr := s.packageBoundValidator(ctx, row)
+		var bindErr error
+		validator, bindErr = s.packageBoundValidator(ctx, row)
 		if bindErr != nil {
 			return plugins.ValidatedPackage{}, bindErr
 		}
-		validated, err = validator.ValidatePackageIntegrity(row.CachePath, expectation)
+		verifierKey = "bound:" + row.SourceKind + ":" + row.SourceID + ":" + row.SignatureKeyID + ":" + row.SignaturePublicKey + ":" + row.SignatureFingerprint
 	}
-	if err != nil {
-		return plugins.ValidatedPackage{}, fmt.Errorf("revalidate installed package integrity: %w", err)
+
+	var validated plugins.ValidatedPackage
+	var cacheKey pluginIntegrityCacheKey
+	cacheHit := false
+	if s.integrityCache != nil {
+		if fp, fpErr := pluginPackageTreeFingerprint(row.CachePath); fpErr == nil {
+			cacheKey = pluginIntegrityCacheKey{
+				cachePath:       row.CachePath,
+				pluginID:        expectation.ID,
+				version:         expectation.Version,
+				sha256:          expectation.SHA256,
+				signatureKeyID:  expectation.SignatureKeyID,
+				verifierKey:     verifierKey,
+				treeFingerprint: fp,
+			}
+			if cached, ok := s.integrityCache.get(cacheKey); ok {
+				validated = cached
+				cacheHit = true
+			}
+		}
+	}
+	if !cacheHit {
+		var err error
+		if historicalTrust != nil {
+			validated, err = s.validator.VerifyHistoricalOfficialPackageIntegrity(row.CachePath, expectation, historicalTrust.PublicKey)
+		} else {
+			validated, err = validator.ValidatePackageIntegrity(row.CachePath, expectation)
+		}
+		if err != nil {
+			return plugins.ValidatedPackage{}, fmt.Errorf("revalidate installed package integrity: %w", err)
+		}
+		if s.integrityCache != nil && cacheKey.treeFingerprint != "" {
+			s.integrityCache.put(cacheKey, validated)
+		}
 	}
 	artifacts, err := s.storedArtifacts(ctx, row.Identity, row.Digest)
 	if err != nil {

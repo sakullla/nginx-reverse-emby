@@ -102,13 +102,14 @@ func (s *GormStore) SaveAgentTrafficState(ctx context.Context, agentID string, b
 	if agentID == "" || agentID == s.localAgentID {
 		return nil
 	}
-	return s.db.WithContext(ctx).
-		Model(&AgentRow{}).
-		Where("id = ?", agentID).
-		Updates(map[string]any{
-			"traffic_blocked":      blocked,
-			"traffic_block_reason": defaultString(reason, ""),
-		}).Error
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Model(&AgentRow{}).
+			Where("id = ?", agentID).
+			Updates(map[string]any{
+				"traffic_blocked":      blocked,
+				"traffic_block_reason": defaultString(reason, ""),
+			}).Error
+	})
 }
 
 func (s *GormStore) loadAgentRevisionState(ctx context.Context, agentID string) (LocalAgentStateRow, error) {
@@ -139,7 +140,9 @@ func (s *GormStore) SetLocalAgentBuild(ctx context.Context, version string, pres
 		s.localAgentPresent.Store(false)
 		return nil
 	}
-	if err := s.db.WithContext(ctx).Model(&LocalAgentStateRow{}).Where("id = ?", 1).Update("version", strings.TrimSpace(version)).Error; err != nil {
+	if err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Model(&LocalAgentStateRow{}).Where("id = ?", 1).Update("version", strings.TrimSpace(version)).Error
+	}); err != nil {
 		return err
 	}
 	s.localAgentPresent.Store(true)
@@ -1065,10 +1068,11 @@ func (s *GormStore) UpdateDdnsStatusColumn(ctx context.Context, agentID, statusJ
 	if strings.TrimSpace(agentID) == "" {
 		return nil
 	}
-	return s.db.WithContext(ctx).
-		Model(&AgentRow{}).
-		Where("id = ?", agentID).
-		Update("ddns_status", statusJSON).Error
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Model(&AgentRow{}).
+			Where("id = ?", agentID).
+			Update("ddns_status", statusJSON).Error
+	})
 }
 
 func (s *GormStore) SaveAgentHeartbeat(ctx context.Context, row AgentRow) error {
@@ -1151,10 +1155,11 @@ func (s *GormStore) SaveAgentHeartbeat(ctx context.Context, row AgentRow) error 
 		updates["last_seen_ipv6"] = row.LastSeenIPv6
 	}
 
-	return s.db.WithContext(ctx).
-		Model(&AgentRow{}).
-		Where("id = ?", row.ID).
-		Updates(updates).Error
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Model(&AgentRow{}).
+			Where("id = ?", row.ID).
+			Updates(updates).Error
+	})
 }
 
 func (s *GormStore) DeleteAgent(ctx context.Context, agentID string) error {

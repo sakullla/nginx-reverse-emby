@@ -28,6 +28,13 @@ type ddnsStore interface {
 	UpdateDdnsStatusColumn(ctx context.Context, agentID, statusJSON string) error
 }
 
+type ddnsLastSuccess struct {
+	domainsKey string
+	ipv4       string
+	ipv6       string
+	at         time.Time
+}
+
 // DDNSService is the master-side dynamic DNS reconciler. It implements
 // service.DDNSReconciler (ReconcileAfterHeartbeat) for the heartbeat trigger and
 // runs a background sweep loop as a fallback for retries and agents whose
@@ -43,6 +50,9 @@ type DDNSService struct {
 	records       managedDNSRecordProvider
 
 	dispatcher *ddnsDispatcher
+
+	recentMu    sync.Mutex
+	lastSuccess map[string]ddnsLastSuccess
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -85,11 +95,12 @@ func NewDDNSService(cfg config.Config, store ddnsStore, cf cloudflareDNSClient, 
 		now = time.Now
 	}
 	return &DDNSService{
-		cfg:        cfg,
-		store:      store,
-		cf:         cf,
-		now:        now,
-		dispatcher: newDDNSDispatcher(64),
+		cfg:         cfg,
+		store:       store,
+		cf:          cf,
+		now:         now,
+		dispatcher:  newDDNSDispatcher(64),
+		lastSuccess: make(map[string]ddnsLastSuccess),
 	}
 }
 
@@ -278,7 +289,22 @@ func (s *DDNSService) reconcileAgent(ctx context.Context, agentID string) {
 		return
 	}
 
+	desiredV4 := resolvedContent(desired, "A")
+	desiredV6 := resolvedContent(desired, "AAAA")
+	domainsKey := strings.Join(domains, ",")
+	reconcileInterval := s.cfg.DDNS.Interval
+	if reconcileInterval <= 0 {
+		reconcileInterval = 5 * time.Minute
+	}
+	now := s.now()
+	if prior.Status == "ok" && prior.RetryCount == 0 && prior.LastResolvedIPv4 == desiredV4 && prior.LastResolvedIPv6 == desiredV6 {
+		if s.hasFreshDDNSSuccess(agentID, domainsKey, desiredV4, desiredV6, now, reconcileInterval) {
+			return
+		}
+	}
+
 	if err := s.upsertRecords(ctx, domains, desired); err != nil {
+		s.clearDDNSSuccess(agentID)
 		retryCount := prior.RetryCount + 1
 		class := ddnsBackoffClass(err)
 		delay := ddnsBackoffDelay(class, extractDDNSRetryAfter(err), retryCount)
@@ -296,13 +322,52 @@ func (s *DDNSService) reconcileAgent(ctx context.Context, agentID string) {
 		return
 	}
 
+	completedAt := s.now()
 	status := storage.DdnsStatus{
 		Status:            "ok",
-		LastSuccessAtUnix: s.now().Unix(),
-		LastResolvedIPv4:  resolvedContent(desired, "A"),
-		LastResolvedIPv6:  resolvedContent(desired, "AAAA"),
+		LastSuccessAtUnix: completedAt.Unix(),
+		LastResolvedIPv4:  desiredV4,
+		LastResolvedIPv6:  desiredV6,
 	}
+	s.recordDDNSSuccess(agentID, ddnsLastSuccess{
+		domainsKey: domainsKey,
+		ipv4:       desiredV4,
+		ipv6:       desiredV6,
+		at:         completedAt,
+	})
 	s.persistStatus(ctx, agentID, status)
+}
+
+func (s *DDNSService) hasFreshDDNSSuccess(agentID, domainsKey, ipv4, ipv6 string, now time.Time, interval time.Duration) bool {
+	s.recentMu.Lock()
+	defer s.recentMu.Unlock()
+	if s.lastSuccess == nil {
+		return false
+	}
+	entry, ok := s.lastSuccess[agentID]
+	if !ok {
+		return false
+	}
+	if entry.domainsKey != domainsKey || entry.ipv4 != ipv4 || entry.ipv6 != ipv6 {
+		return false
+	}
+	elapsed := now.Sub(entry.at)
+	return elapsed >= 0 && elapsed < interval
+}
+
+func (s *DDNSService) recordDDNSSuccess(agentID string, entry ddnsLastSuccess) {
+	s.recentMu.Lock()
+	defer s.recentMu.Unlock()
+	if s.lastSuccess == nil {
+		s.lastSuccess = make(map[string]ddnsLastSuccess)
+	}
+	s.lastSuccess[agentID] = entry
+}
+
+func (s *DDNSService) clearDDNSSuccess(agentID string) {
+	s.recentMu.Lock()
+	defer s.recentMu.Unlock()
+	delete(s.lastSuccess, agentID)
 }
 
 // desiredRecord pairs a Cloudflare record type with the address to publish.

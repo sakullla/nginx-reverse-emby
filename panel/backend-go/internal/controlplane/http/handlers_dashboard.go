@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -70,19 +71,31 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 
 	blocked := attentionAgentGroup{AgentIDs: []string{}}
 	if d.Config.TrafficStatsEnabled {
-		agentNames := make(map[string]string, len(agents))
-		for _, a := range agents {
-			agentNames[a.ID] = a.Name
-		}
-		overview, err := d.TrafficService.Overview(r.Context(), "", "day", agentNames)
-		if err != nil {
-			status, payload := mapServiceError(err)
-			writeJSON(w, status, payload)
-			return
-		}
-		for _, agent := range overview.Agents {
-			if agent.Blocked {
-				blocked.AgentIDs = append(blocked.AgentIDs, agent.AgentID)
+		if fastBlocked, ok := d.TrafficService.(interface {
+			BlockedAgentIDs(context.Context) ([]string, error)
+		}); ok {
+			blockedIDs, err := fastBlocked.BlockedAgentIDs(r.Context())
+			if err != nil {
+				status, payload := mapServiceError(err)
+				writeJSON(w, status, payload)
+				return
+			}
+			blocked.AgentIDs = append(blocked.AgentIDs, blockedIDs...)
+		} else {
+			agentNames := make(map[string]string, len(agents))
+			for _, a := range agents {
+				agentNames[a.ID] = a.Name
+			}
+			overview, err := d.TrafficService.Overview(r.Context(), "", "day", agentNames)
+			if err != nil {
+				status, payload := mapServiceError(err)
+				writeJSON(w, status, payload)
+				return
+			}
+			for _, agent := range overview.Agents {
+				if agent.Blocked {
+					blocked.AgentIDs = append(blocked.AgentIDs, agent.AgentID)
+				}
 			}
 		}
 	}

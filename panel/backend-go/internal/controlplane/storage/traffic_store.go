@@ -133,7 +133,7 @@ func (s *GormStore) SaveTrafficPolicyAndRebuildMonthlySummaries(ctx context.Cont
 }
 
 func (s *GormStore) ListTrafficPolicies(ctx context.Context) ([]AgentTrafficPolicyRow, error) {
-	if !s.db.Migrator().HasTable(&AgentTrafficPolicyRow{}) {
+	if !s.hasCachedTable(&AgentTrafficPolicyRow{}, (AgentTrafficPolicyRow{}).TableName()) {
 		return []AgentTrafficPolicyRow{}, nil
 	}
 	var rows []AgentTrafficPolicyRow
@@ -185,8 +185,8 @@ func (s *GormStore) SaveTrafficBaseline(ctx context.Context, row AgentTrafficBas
 		row.CreatedAt = nowTrafficTimestamp()
 	}
 	row.UpdatedAt = nowTrafficTimestamp()
-	return s.db.WithContext(ctx).
-		Clauses(clause.OnConflict{
+	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		return tx.Clauses(clause.OnConflict{
 			Columns: []clause.Column{
 				{Name: "agent_id"},
 				{Name: "cycle_start"},
@@ -198,12 +198,12 @@ func (s *GormStore) SaveTrafficBaseline(ctx context.Context, row AgentTrafficBas
 				"adjust_used_bytes",
 				"updated_at",
 			}),
-		}).
-		Create(&row).Error
+		}).Create(&row).Error
+	})
 }
 
 func (s *GormStore) ListTrafficBaselines(ctx context.Context) ([]AgentTrafficBaselineRow, error) {
-	if !s.db.Migrator().HasTable(&AgentTrafficBaselineRow{}) {
+	if !s.hasCachedTable(&AgentTrafficBaselineRow{}, (AgentTrafficBaselineRow{}).TableName()) {
 		return []AgentTrafficBaselineRow{}, nil
 	}
 	var rows []AgentTrafficBaselineRow
@@ -222,14 +222,14 @@ func (s *GormStore) ListTrafficAgentIDs(ctx context.Context) ([]string, error) {
 			}
 		}
 	}
-	if s.db.Migrator().HasTable(&AgentRow{}) {
+	if s.hasCachedTable(&AgentRow{}, (AgentRow{}).TableName()) {
 		var rows []string
 		if err := s.db.WithContext(ctx).Model(&AgentRow{}).Pluck("id", &rows).Error; err != nil {
 			return nil, err
 		}
 		collect(rows)
 	}
-	if s.db.Migrator().HasTable(&AgentTrafficAgentRow{}) {
+	if s.hasCachedTable(&AgentTrafficAgentRow{}, (AgentTrafficAgentRow{}).TableName()) {
 		var rows []string
 		if err := s.db.WithContext(ctx).Model(&AgentTrafficAgentRow{}).Pluck("agent_id", &rows).Error; err != nil {
 			return nil, err

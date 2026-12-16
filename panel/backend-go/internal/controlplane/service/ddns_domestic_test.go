@@ -112,6 +112,53 @@ func TestDDNSCloudflareMappingStillUsesCloudflareClient(t *testing.T) {
 	}
 }
 
+func TestDDNSSkipsUnchangedSteadyStateWithinIntervalAndReconcilesOnChange(t *testing.T) {
+	raw, _ := json.Marshal(storage.DDNSConfig{
+		Enabled: true, Domain: "www.example.com",
+		IPv4: storage.DDNSFamily{Enabled: true, Source: "public_api"},
+	})
+	cf := &domesticCFClient{}
+	records := &scriptedDNSRecords{byDomain: map[string]DNSCredential{
+		"www.example.com": {Provider: pluginhost.DNSProviderCloudflare, Token: "mapped-token", Mapped: true},
+	}}
+	store := &domesticDDNSStore{rows: map[string]storage.AgentRow{
+		"a1": {ID: "a1", DdnsConfigJSON: string(raw), LastSeenIPv4: "203.0.113.10"},
+	}}
+	now := time.Unix(1_700_000_000, 0)
+	svc := NewDDNSService(config.Config{DDNS: config.DDNSRuntimeConfig{TTL: 120, Interval: 5 * time.Minute}}, store, cf, func() time.Time { return now })
+	svc.SetRecordProvider(records)
+
+	// First reconcile writes Cloudflare.
+	svc.reconcileAgent(context.Background(), "a1")
+	if cf.calls != 1 {
+		t.Fatalf("initial cf.calls = %d, want 1", cf.calls)
+	}
+
+	// Repeated heartbeats within interval with unchanged IP/domain must skip Cloudflare/plugin calls.
+	now = now.Add(30 * time.Second)
+	svc.reconcileAgent(context.Background(), "a1")
+	if cf.calls != 1 {
+		t.Fatalf("steady-state cf.calls = %d, want 1", cf.calls)
+	}
+
+	// IP change triggers immediate reconciliation even within interval.
+	row := store.rows["a1"]
+	row.LastSeenIPv4 = "203.0.113.20"
+	store.rows["a1"] = row
+	now = now.Add(10 * time.Second)
+	svc.reconcileAgent(context.Background(), "a1")
+	if cf.calls != 2 || store.status("a1").LastResolvedIPv4 != "203.0.113.20" {
+		t.Fatalf("after IP change: cf.calls=%d status=%+v", cf.calls, store.status("a1"))
+	}
+
+	// Elapsed interval triggers periodic drift reconciliation.
+	now = now.Add(5 * time.Minute)
+	svc.reconcileAgent(context.Background(), "a1")
+	if cf.calls != 3 {
+		t.Fatalf("after interval elapsed: cf.calls = %d, want 3", cf.calls)
+	}
+}
+
 type domesticDDNSStore struct {
 	rows map[string]storage.AgentRow
 }

@@ -15,14 +15,14 @@
   <script>
   // Prevent theme flash: resolve the stored preference before first paint.
   (function() {
-    var legacy = { 'sakura': 'sakura-day', 'cyberpunk': 'sakura-day', 'midnight': 'sakura-night', 'light': 'sakura-day', 'dark': 'sakura-night' };
-    var valid = ['fresh-green', 'sakura-day', 'sakura-night', 'business', 'neko-dark'];
+    var legacy = { 'sakura': 'sakura-day', 'cyberpunk': 'sakura-day', 'midnight': 'sakura-night', 'light': 'business', 'dark': 'business-dark' };
+    var valid = ['fresh-green', 'sakura-day', 'sakura-night', 'business', 'business-dark', 'neko-dark'];
     var saved = null;
     try { saved = localStorage.getItem('theme'); } catch (e) {}
     var pref = legacy[saved] || saved;
     if (valid.indexOf(pref) === -1) {
-      // "system" or no preference: follow the OS scheme with the sakura pair.
-      pref = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'sakura-night' : 'sakura-day';
+      // "system" or no preference: follow the OS scheme with the Clear Sky light/dark pair.
+      pref = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'business-dark' : 'business';
     }
     document.documentElement.setAttribute('data-theme', pref);
   })();

@@ -241,7 +241,16 @@ export const fetchAuditEventsPage = (query = {}) =>
     audit_events: Array.isArray(data?.audit_events) ? data.audit_events : [],
     next_cursor: data?.next_cursor || '',
     has_more: Boolean(data?.has_more),
-    total: Number(data?.total ?? 0)
+    total: Number(data?.total ?? 0),
+    page: Number(data?.page ?? (query?.page || 1)),
+    limit: Number(data?.limit ?? (query?.limit || 50)),
+    total_pages: Number(data?.total_pages ?? 0)
+  }))
+
+export const clearAuditEvents = () =>
+  withAccessError(api.delete('/access/audit-events')).then(body).then((data) => ({
+    ok: Boolean(data?.ok ?? true),
+    deleted: Number(data?.deleted ?? 0)
   }))
 export const fetchSecrets = () => api.get('/access/secrets').then(body).then((data) => data.secrets)
 export const createSecret = (input) => api.post('/access/secrets', input).then(body)

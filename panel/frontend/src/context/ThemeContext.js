@@ -1,27 +1,28 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Theme preferences. Five palettes plus "system", which follows the OS
-// colour scheme using the sakura pair. The document always receives a
-// concrete palette id in data-theme.
+// Theme preferences. Six palettes plus "system", which follows the OS
+// colour scheme using the Clear Sky light/dark pair. The document always
+// receives a concrete palette id in data-theme.
 export const themes = [
   { id: 'system', emoji: '🖥️', label: '跟随系统', scheme: 'auto' },
+  { id: 'business', emoji: '☀️', label: '晴空浅色', scheme: 'light' },
+  { id: 'business-dark', emoji: '🌃', label: '晴空深色', scheme: 'dark' },
   { id: 'fresh-green', emoji: '🌿', label: '清新绿', scheme: 'light' },
   { id: 'sakura-day', emoji: '🌸', label: '昼樱', scheme: 'light' },
   { id: 'sakura-night', emoji: '🌙', label: '夜樱', scheme: 'dark' },
-  { id: 'business', emoji: '☀️', label: '晴空', scheme: 'light' },
   { id: 'neko-dark', emoji: '🐱', label: '夜猫', scheme: 'dark' },
 ]
 
-export const SYSTEM_LIGHT_THEME = 'sakura-day'
-export const SYSTEM_DARK_THEME = 'sakura-night'
+export const SYSTEM_LIGHT_THEME = 'business'
+export const SYSTEM_DARK_THEME = 'business-dark'
 
 const VALID_THEME_IDS = themes.map((t) => t.id)
 const LEGACY_THEME_MAP = {
   sakura: 'sakura-day',
   cyberpunk: 'sakura-day',
   midnight: 'sakura-night',
-  light: 'sakura-day',
-  dark: 'sakura-night',
+  light: 'business',
+  dark: 'business-dark',
 }
 const ThemeContextKey = Symbol('ThemeContext')
 

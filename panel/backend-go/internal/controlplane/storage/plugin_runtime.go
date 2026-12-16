@@ -61,7 +61,18 @@ func (s *GormStore) ensurePluginRuntimeSchema(ctx context.Context) error {
 	if s == nil || s.db == nil {
 		return gorm.ErrInvalidDB
 	}
-	return s.db.WithContext(ctx).AutoMigrate(&PluginRuntimeInstanceRow{}, &PluginControlPlaneLogOutboxRow{}, &PluginRuntimeLogRow{}, &PluginScopedSecretOperationRow{}, &PluginScopedSecretDeliveryRow{})
+	owner := s
+	if s.rootStore != nil {
+		owner = s.rootStore
+	}
+	if owner.pluginRuntimeSchemaReady.Load() {
+		return nil
+	}
+	if err := s.db.WithContext(ctx).AutoMigrate(&PluginRuntimeInstanceRow{}, &PluginControlPlaneLogOutboxRow{}, &PluginRuntimeLogRow{}, &PluginScopedSecretOperationRow{}, &PluginScopedSecretDeliveryRow{}); err != nil {
+		return err
+	}
+	owner.pluginRuntimeSchemaReady.Store(true)
+	return nil
 }
 
 func (s *GormStore) StagePluginRuntime(ctx context.Context, row PluginRuntimeInstanceRow) error {
@@ -310,13 +321,17 @@ func (s *GormStore) UpdatePluginRuntimeHealth(ctx context.Context, instanceID, g
 	if len(lastError) > 512 {
 		lastError = lastError[:512]
 	}
-	result := s.db.WithContext(ctx).Model(&PluginRuntimeInstanceRow{}).
-		Where("instance_id = ? AND active_generation = ?", instanceID, generation).
-		Updates(map[string]any{"state": state, "pid": pid, "restart_count": restartCount, "circuit_open": circuitOpen, "last_error": lastError, "updated_at": time.Now().UTC()})
-	if result.Error != nil {
+	var rowsAffected int64
+	if err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		result := tx.Model(&PluginRuntimeInstanceRow{}).
+			Where("instance_id = ? AND active_generation = ?", instanceID, generation).
+			Updates(map[string]any{"state": state, "pid": pid, "restart_count": restartCount, "circuit_open": circuitOpen, "last_error": lastError, "updated_at": time.Now().UTC()})
+		rowsAffected = result.RowsAffected
 		return result.Error
+	}); err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
+	if rowsAffected != 1 {
 		return errors.New("plugin runtime active generation changed before health update")
 	}
 	instance, exists, err := s.GetPluginInstance(ctx, instanceID)

@@ -129,7 +129,7 @@ type QuotaAllocationRow struct {
 }
 
 type AuditEventRow struct {
-	ID              string    `gorm:"primaryKey;size:64"`
+	ID              string    `gorm:"primaryKey;size:64;index:idx_audit_event_rows_created_at_id,priority:2"`
 	ActorID         string    `gorm:"index;size:64"`
 	SessionID       string    `gorm:"index;size:64"`
 	Action          string    `gorm:"index;size:190;not null"`
@@ -140,7 +140,7 @@ type AuditEventRow struct {
 	Result          string    `gorm:"index;size:32;not null"`
 	ErrorClass      string    `gorm:"size:128"`
 	MetadataJSON    string    `gorm:"type:text;not null"`
-	CreatedAt       time.Time `gorm:"index;not null"`
+	CreatedAt       time.Time `gorm:"index;index:idx_audit_event_rows_created_at_id,priority:1;not null"`
 }
 
 type SecretRow struct {

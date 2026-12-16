@@ -154,10 +154,10 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-if="!accessLoading && !accessEntries.length">
+            <tr v-if="!accessLoading && !pagedAccessEntries.length">
               <td colspan="9" class="logs-empty">{{ t('logs.emptyAccess') }}</td>
             </tr>
-            <tr v-for="(entry, idx) in accessEntries" :key="`${entry.timestamp}-${idx}`">
+            <tr v-for="(entry, idx) in pagedAccessEntries" :key="`${entry.timestamp}-${idx}`">
               <td class="logs-mono logs-nowrap">{{ formatTime(entry.timestamp) }}</td>
               <td><BaseBadge tone="neutral" size="sm">{{ (entry.protocol || 'http').toUpperCase() }}</BaseBadge></td>
               <td class="logs-mono">{{ entry.rule_id ? `#${entry.rule_id}` : '—' }}</td>
@@ -181,14 +181,42 @@
           </tbody>
         </table>
       </div>
+
+      <div v-if="accessEntries.length > 0" class="logs-pagination" data-testid="access-pagination">
+        <span class="logs-pagination__info">
+          {{ t('logs.paginationSummary', { total: accessEntries.length, page: accessPage, totalPages: accessTotalPages }) }}
+        </span>
+        <div class="logs-pagination__controls">
+          <label class="logs-pagination__size">
+            <span>{{ t('logs.pageSizeLabel') }}</span>
+            <select v-model.number="accessPageSize" class="logs-input logs-input--sm" data-testid="access-page-size" @change="accessPage = 1">
+              <option :value="20">20</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+            </select>
+          </label>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="accessPage <= 1" data-testid="access-first-btn" @click="accessPage = 1">
+            {{ t('logs.firstPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="accessPage <= 1" data-testid="access-prev-btn" @click="accessPage = Math.max(1, accessPage - 1)">
+            {{ t('logs.prevPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="accessPage >= accessTotalPages" data-testid="access-next-btn" @click="accessPage = Math.min(accessTotalPages, accessPage + 1)">
+            {{ t('logs.nextPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="accessPage >= accessTotalPages" data-testid="access-last-btn" @click="accessPage = accessTotalPages">
+            {{ t('logs.lastPage') }}
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- Audit Logs Panel -->
     <section v-else class="logs-panel" data-testid="logs-panel-audit">
-      <form class="logs-toolbar" @submit.prevent="loadAuditLogs(false)">
+      <form class="logs-toolbar" @submit.prevent="loadAuditLogs(1)">
         <label class="logs-field">
           <span class="logs-field__label">{{ t('logs.resourceKindLabel') }}</span>
-          <select v-model="auditFilter.targetKind" class="logs-input" data-testid="audit-filter-kind" @change="loadAuditLogs(false)">
+          <select v-model="auditFilter.targetKind" class="logs-input" data-testid="audit-filter-kind" @change="loadAuditLogs(1)">
             <option value="">{{ t('logs.allResources') }}</option>
             <option value="http_rule">{{ t('logs.kindHttpRule') }}</option>
             <option value="l4_rule">{{ t('logs.kindL4Rule') }}</option>
@@ -206,7 +234,7 @@
 
         <label class="logs-field">
           <span class="logs-field__label">{{ t('logs.resultLabel') }}</span>
-          <select v-model="auditFilter.result" class="logs-input" data-testid="audit-filter-result" @change="loadAuditLogs(false)">
+          <select v-model="auditFilter.result" class="logs-input" data-testid="audit-filter-result" @change="loadAuditLogs(1)">
             <option value="">{{ t('common.allResults') }}</option>
             <option value="succeeded">{{ t('common.succeeded') }}</option>
             <option value="failed">{{ t('common.failed') }}</option>
@@ -216,7 +244,7 @@
 
         <label class="logs-field">
           <span class="logs-field__label">{{ t('logs.timeRangeLabel') }}</span>
-          <select v-model="auditFilter.timeRange" class="logs-input" data-testid="audit-filter-time-range" @change="loadAuditLogs(false)">
+          <select v-model="auditFilter.timeRange" class="logs-input" data-testid="audit-filter-time-range" @change="loadAuditLogs(1)">
             <option value="">{{ t('logs.allTime') }}</option>
             <option value="15m">{{ t('logs.last15m') }}</option>
             <option value="1h">{{ t('logs.last1h') }}</option>
@@ -262,9 +290,45 @@
           <button type="submit" class="logs-btn logs-btn--primary" :disabled="auditLoading" data-testid="audit-refresh-btn">
             {{ auditLoading ? t('common.querying') : t('common.refresh') }}
           </button>
+          <button
+            type="button"
+            class="logs-btn logs-btn--danger"
+            :disabled="auditLoading || auditClearing || auditTotal === 0"
+            data-testid="audit-clear-btn"
+            @click="confirmClearAudit = true"
+          >
+            {{ auditClearing ? t('logs.clearingAudit') : t('logs.clearAuditBtn') }}
+          </button>
         </div>
       </form>
 
+      <div v-if="confirmClearAudit" class="logs-banner logs-banner--warn logs-confirm-bar" role="alertdialog" data-testid="audit-clear-confirm-banner">
+        <span>{{ t('logs.clearAuditConfirm', { total: auditTotal }) }}</span>
+        <div class="logs-confirm-bar__actions">
+          <button
+            type="button"
+            class="logs-btn logs-btn--danger logs-btn--sm"
+            :disabled="auditClearing"
+            data-testid="audit-clear-confirm-btn"
+            @click="handleClearAuditLogs"
+          >
+            {{ auditClearing ? t('logs.clearingAudit') : t('logs.clearAuditConfirmBtn') }}
+          </button>
+          <button
+            type="button"
+            class="logs-btn logs-btn--sm"
+            :disabled="auditClearing"
+            data-testid="audit-clear-cancel-btn"
+            @click="confirmClearAudit = false"
+          >
+            {{ t('logs.clearAuditCancelBtn') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="auditNotice" class="logs-banner logs-banner--info" role="status" data-testid="logs-audit-notice">
+        {{ auditNotice }}
+      </div>
       <div v-if="auditError" class="logs-banner logs-banner--error" role="alert" data-testid="logs-audit-error">
         {{ auditError }}
       </div>
@@ -301,28 +365,45 @@
         </table>
       </div>
 
-      <div v-if="auditHasMore" class="logs-pagination">
-        <button
-          type="button"
-          class="logs-btn"
-          :disabled="auditLoading"
-          data-testid="audit-load-more-btn"
-          @click="loadAuditLogs(true)"
-        >
-          {{ auditLoading ? t('common.loading') : t('logs.loadMore', { shown: auditEvents.length, total: auditTotal }) }}
-        </button>
+      <div v-if="auditTotal > 0" class="logs-pagination" data-testid="audit-pagination">
+        <span class="logs-pagination__info">
+          {{ t('logs.paginationSummary', { total: auditTotal, page: auditPage, totalPages: auditTotalPages }) }}
+        </span>
+        <div class="logs-pagination__controls">
+          <label class="logs-pagination__size">
+            <span>{{ t('logs.pageSizeLabel') }}</span>
+            <select v-model.number="auditPageSize" class="logs-input logs-input--sm" data-testid="audit-page-size" @change="loadAuditLogs(1)">
+              <option :value="20">20</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+              <option :value="200">200</option>
+            </select>
+          </label>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="auditLoading || auditPage <= 1" data-testid="audit-first-btn" @click="loadAuditLogs(1)">
+            {{ t('logs.firstPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="auditLoading || auditPage <= 1" data-testid="audit-prev-btn" @click="loadAuditLogs(Math.max(1, auditPage - 1))">
+            {{ t('logs.prevPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="auditLoading || !auditHasMore && auditPage >= auditTotalPages" data-testid="audit-next-btn" @click="loadAuditLogs(auditPage + 1)">
+            {{ t('logs.nextPage') }}
+          </button>
+          <button type="button" class="logs-btn logs-btn--sm" :disabled="auditLoading || auditPage >= auditTotalPages" data-testid="audit-last-btn" @click="loadAuditLogs(auditTotalPages)">
+            {{ t('logs.lastPage') }}
+          </button>
+        </div>
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, watch } from 'vue'
+import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '../components/base/BaseBadge.vue'
 import { fetchAgents } from '../api'
 import { fetchAgentAccessLogs } from '../api/logs'
-import { fetchAuditEventsPage } from '../api/access'
+import { clearAuditEvents, fetchAuditEventsPage } from '../api/access'
 import { getAgentStatus } from '../utils/agentHelpers.js'
 import { useI18n } from '../i18n'
 
@@ -383,10 +464,18 @@ const accessFilter = reactive({
   q: ''
 })
 const accessEntries = ref([])
+const accessPage = ref(1)
+const accessPageSize = ref(50)
 const accessLogEnabled = ref(true)
 const accessLoading = ref(false)
 const accessError = ref('')
 const accessOfflineNotice = ref('')
+
+const accessTotalPages = computed(() => Math.max(1, Math.ceil(accessEntries.value.length / accessPageSize.value)))
+const pagedAccessEntries = computed(() => {
+  const start = (accessPage.value - 1) * accessPageSize.value
+  return accessEntries.value.slice(start, start + accessPageSize.value)
+})
 
 const auditFilter = reactive({
   targetKind: '',
@@ -397,11 +486,17 @@ const auditFilter = reactive({
   q: ''
 })
 const auditEvents = ref([])
-const auditNextCursor = ref('')
+const auditPage = ref(1)
+const auditPageSize = ref(50)
 const auditHasMore = ref(false)
 const auditTotal = ref(0)
 const auditLoading = ref(false)
+const auditClearing = ref(false)
+const confirmClearAudit = ref(false)
+const auditNotice = ref('')
 const auditError = ref('')
+
+const auditTotalPages = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize.value)))
 
 function isAgentOnline(agent) {
   return getAgentStatus(agent) === 'online'
@@ -412,7 +507,7 @@ function selectTab(tab) {
   activeTab.value = next
   router?.replace?.({ query: { ...route.query, tab: next } }).catch?.(() => {})
   if (next === 'audit' && auditEvents.value.length === 0) {
-    loadAuditLogs(false)
+    loadAuditLogs(1)
   } else if (next === 'access' && accessFilter.agentId && accessEntries.value.length === 0) {
     loadAccessLogs()
   }
@@ -474,6 +569,7 @@ async function loadAccessLogs() {
       limit: 200
     })
     accessEntries.value = res.entries || []
+    accessPage.value = 1
     accessLogEnabled.value = res.enabled !== false
   } catch (err) {
     accessEntries.value = []
@@ -487,7 +583,8 @@ async function loadAccessLogs() {
   }
 }
 
-async function loadAuditLogs(append = false) {
+async function loadAuditLogs(targetPage = 1) {
+  const nextPage = Number.isFinite(Number(targetPage)) && Number(targetPage) >= 1 ? Math.floor(Number(targetPage)) : 1
   auditLoading.value = true
   auditError.value = ''
   try {
@@ -498,21 +595,33 @@ async function loadAuditLogs(append = false) {
       q: auditFilter.q,
       since,
       until,
-      limit: 50,
-      cursor: append ? auditNextCursor.value : ''
+      limit: auditPageSize.value,
+      page: nextPage
     })
-    if (append) {
-      auditEvents.value = [...auditEvents.value, ...(page.audit_events || [])]
-    } else {
-      auditEvents.value = page.audit_events || []
-    }
-    auditNextCursor.value = page.next_cursor || ''
+    auditEvents.value = page.audit_events || []
+    auditPage.value = nextPage
     auditHasMore.value = Boolean(page.has_more)
-    auditTotal.value = Number(page.total || auditEvents.value.length)
+    auditTotal.value = Number(page.total ?? auditEvents.value.length)
   } catch (err) {
     auditError.value = err?.response?.data?.message || err?.message || t('logs.errorQueryAudit')
   } finally {
     auditLoading.value = false
+  }
+}
+
+async function handleClearAuditLogs() {
+  auditClearing.value = true
+  auditError.value = ''
+  auditNotice.value = ''
+  try {
+    const res = await clearAuditEvents()
+    confirmClearAudit.value = false
+    auditNotice.value = t('logs.clearAuditSuccess', { deleted: res.deleted })
+    await loadAuditLogs(1)
+  } catch (err) {
+    auditError.value = err?.response?.data?.message || err?.message || t('logs.errorClearAudit')
+  } finally {
+    auditClearing.value = false
   }
 }
 
@@ -573,7 +682,7 @@ function formatMetadata(meta) {
 onMounted(async () => {
   await loadAgents()
   if (activeTab.value === 'audit') {
-    await loadAuditLogs(false)
+    await loadAuditLogs(1)
   } else {
     await loadAccessLogs()
   }
@@ -708,6 +817,24 @@ onMounted(async () => {
   color: var(--color-text-on-primary, #fff);
 }
 
+.logs-btn--danger {
+  background: color-mix(in srgb, var(--color-danger, #dc2626) 10%, var(--color-bg-surface));
+  border-color: color-mix(in srgb, var(--color-danger, #dc2626) 40%, transparent);
+  color: var(--color-danger, #dc2626);
+}
+
+.logs-btn--sm {
+  height: 1.875rem;
+  padding: 0 var(--space-2-5);
+  font-size: var(--text-xs);
+}
+
+.logs-input--sm {
+  height: 1.875rem;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
 .logs-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -717,6 +844,25 @@ onMounted(async () => {
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
+}
+
+.logs-banner--info {
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, transparent);
+  color: var(--color-text-primary);
+}
+
+.logs-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.logs-confirm-bar__actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 .logs-banner--warn {
@@ -806,7 +952,32 @@ onMounted(async () => {
 
 .logs-pagination {
   display: flex;
-  justify-content: center;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
   padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.logs-pagination__info {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.logs-pagination__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.logs-pagination__size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 </style>

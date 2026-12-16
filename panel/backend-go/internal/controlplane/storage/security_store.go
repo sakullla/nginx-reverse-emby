@@ -2112,6 +2112,7 @@ const (
 	defaultAuditRetentionMaxRows = 20000
 	defaultAuditRetentionMaxAge  = 90 * 24 * time.Hour
 	auditPruneEveryNWrites       = 256
+	auditPruneBatchSize          = 500
 )
 
 var auditAppendCounter atomic.Uint64
@@ -2126,6 +2127,7 @@ type AuditEventFilter struct {
 	Since      *time.Time
 	Until      *time.Time
 	Limit      int
+	Page       int
 	Cursor     string
 }
 
@@ -2134,6 +2136,9 @@ type AuditEventPage struct {
 	NextCursor string
 	HasMore    bool
 	Total      int64
+	Page       int
+	Limit      int
+	TotalPages int
 }
 
 func (s *GormStore) AppendAuditEvent(ctx context.Context, row AuditEventRow) error {
@@ -2143,6 +2148,9 @@ func (s *GormStore) AppendAuditEvent(ctx context.Context, row AuditEventRow) err
 	if row.ID == "" {
 		row.ID = securityID("audit")
 	}
+	row.Action = strings.ToLower(strings.TrimSpace(row.Action))
+	row.TargetKind = strings.ToLower(strings.TrimSpace(row.TargetKind))
+	row.Result = strings.ToLower(strings.TrimSpace(row.Result))
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = time.Now().UTC()
 	} else {
@@ -2155,14 +2163,47 @@ func (s *GormStore) AppendAuditEvent(ctx context.Context, row AuditEventRow) err
 		return err
 	}
 	if auditAppendCounter.Add(1)%auditPruneEveryNWrites == 0 {
-		_, _ = s.PruneAuditEvents(ctx, ResolveLogMaxRows(defaultAuditRetentionMaxRows), ResolveLogRetentionAge())
+		s.scheduleBackgroundAuditPrune()
 	}
 	return nil
 }
 
+func (s *GormStore) scheduleBackgroundAuditPrune() {
+	target := s
+	if target == nil {
+		return
+	}
+	if target.transactionScoped {
+		target = target.rootStore
+	}
+	if target == nil || target.transactionScoped || target.db == nil {
+		return
+	}
+	if !target.auditPruneRunning.CompareAndSwap(false, true) {
+		return
+	}
+	target.auditPruneMu.Lock()
+	if target.auditPruneClosed {
+		target.auditPruneMu.Unlock()
+		target.auditPruneRunning.Store(false)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	target.auditPruneCancel = cancel
+	target.auditPruneWG.Add(1)
+	target.auditPruneMu.Unlock()
+
+	go func() {
+		defer target.auditPruneWG.Done()
+		defer cancel()
+		defer target.auditPruneRunning.Store(false)
+		_, _ = target.PruneAuditEvents(ctx, ResolveLogMaxRows(defaultAuditRetentionMaxRows), ResolveLogRetentionAge())
+	}()
+}
+
 func discardAuditAction(action string) bool {
 	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "auth.bootstrap", "plugin.audit.token-resolve", "plugin.event.token-resolve":
+	case "auth.bootstrap", "plugin.audit.token-resolve", "plugin.event.token-resolve", "plugin.ui.token-resolve":
 		return true
 	default:
 		return false
@@ -2222,13 +2263,16 @@ func (s *GormStore) QueryAuditEvents(ctx context.Context, filter AuditEventFilte
 	base := s.db.WithContext(ctx).Model(&AuditEventRow{})
 	if action := strings.TrimSpace(filter.Action); action != "" {
 		if strings.HasSuffix(action, "*") {
-			base = base.Where("LOWER(action) LIKE ?", strings.ToLower(strings.TrimSuffix(action, "*"))+"%")
+			prefix := strings.ToLower(strings.TrimSuffix(action, "*"))
+			if prefix != "" {
+				base = base.Where("action >= ? AND action < ?", prefix, prefix+"\uffff")
+			}
 		} else {
-			base = base.Where("LOWER(action) = ?", strings.ToLower(action))
+			base = base.Where("action = ?", strings.ToLower(action))
 		}
 	}
 	if targetKind := strings.TrimSpace(filter.TargetKind); targetKind != "" {
-		base = base.Where("LOWER(target_kind) = ?", strings.ToLower(targetKind))
+		base = base.Where("target_kind = ?", strings.ToLower(targetKind))
 	}
 	if targetID := strings.TrimSpace(filter.TargetID); targetID != "" {
 		base = base.Where("target_id = ?", targetID)
@@ -2237,7 +2281,7 @@ func (s *GormStore) QueryAuditEvents(ctx context.Context, filter AuditEventFilte
 		base = base.Where("actor_id = ?", actorID)
 	}
 	if result := strings.TrimSpace(filter.Result); result != "" {
-		base = base.Where("LOWER(result) = ?", strings.ToLower(result))
+		base = base.Where("result = ?", strings.ToLower(result))
 	}
 	if filter.Since != nil && !filter.Since.IsZero() {
 		base = base.Where("created_at >= ?", filter.Since.UTC())
@@ -2259,15 +2303,19 @@ func (s *GormStore) QueryAuditEvents(ctx context.Context, filter AuditEventFilte
 	}
 
 	query := base.Session(&gorm.Session{})
+	pageNum := 1
 	if strings.TrimSpace(filter.Cursor) != "" {
 		cursor, err := decodeAuditEventCursor(filter.Cursor)
 		if err != nil {
 			return AuditEventPage{}, err
 		}
 		query = query.Where(
-			"created_at < ? OR (created_at = ? AND id < ?)",
-			cursor.CreatedAt.UTC(), cursor.CreatedAt.UTC(), cursor.ID,
+			"(created_at, id) < (?, ?)",
+			cursor.CreatedAt.UTC(), cursor.ID,
 		)
+	} else if filter.Page > 1 {
+		pageNum = filter.Page
+		query = query.Offset((pageNum - 1) * limit)
 	}
 
 	var rows []AuditEventRow
@@ -2282,12 +2330,25 @@ func (s *GormStore) QueryAuditEvents(ctx context.Context, filter AuditEventFilte
 		rows = rows[:limit]
 		nextCursor = encodeAuditEventCursor(rows[len(rows)-1])
 	}
+	totalPages := 0
+	if total > 0 {
+		totalPages = int((total + int64(limit) - 1) / int64(limit))
+	}
 	return AuditEventPage{
 		Events:     rows,
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 		Total:      total,
+		Page:       pageNum,
+		Limit:      limit,
+		TotalPages: totalPages,
 	}, nil
+}
+
+func (s *GormStore) ClearAuditEvents(ctx context.Context) (int64, error) {
+	return s.pruneAuditEventsInBatches(ctx, func(q *gorm.DB) *gorm.DB {
+		return q
+	})
 }
 
 func (s *GormStore) PruneAuditEvents(ctx context.Context, maxRows int, maxAge time.Duration) (int64, error) {
@@ -2295,36 +2356,70 @@ func (s *GormStore) PruneAuditEvents(ctx context.Context, maxRows int, maxAge ti
 		return 0, nil
 	}
 	var deleted int64
-	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
-		if maxAge > 0 {
-			cutoff := time.Now().UTC().Add(-maxAge)
-			res := tx.Where("created_at < ?", cutoff).Delete(&AuditEventRow{})
-			if res.Error != nil {
-				return res.Error
-			}
-			deleted += res.RowsAffected
+	if maxAge > 0 {
+		cutoff := time.Now().UTC().Add(-maxAge)
+		n, err := s.pruneAuditEventsInBatches(ctx, func(q *gorm.DB) *gorm.DB {
+			return q.Where("created_at < ?", cutoff)
+		})
+		deleted += n
+		if err != nil {
+			return deleted, err
 		}
-		if maxRows > 0 {
-			var boundary AuditEventRow
-			err := tx.Order("created_at DESC, id DESC").Offset(maxRows).Limit(1).First(&boundary).Error
-			if err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return nil
-				}
+	}
+	if maxRows > 0 {
+		type auditBoundary struct {
+			ID        string
+			CreatedAt time.Time
+		}
+		var boundaries []auditBoundary
+		if err := s.db.WithContext(ctx).Model(&AuditEventRow{}).
+			Select("id", "created_at").
+			Order("created_at DESC, id DESC").
+			Offset(maxRows).
+			Limit(1).
+			Find(&boundaries).Error; err != nil {
+			return deleted, err
+		}
+		if len(boundaries) == 0 {
+			return deleted, nil
+		}
+		boundary := boundaries[0]
+		n, err := s.pruneAuditEventsInBatches(ctx, func(q *gorm.DB) *gorm.DB {
+			return q.Where("(created_at, id) <= (?, ?)", boundary.CreatedAt.UTC(), boundary.ID)
+		})
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
+func (s *GormStore) pruneAuditEventsInBatches(ctx context.Context, applyFilter func(*gorm.DB) *gorm.DB) (int64, error) {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		var ids []string
+		var batchDeleted int64
+		err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+			query := applyFilter(tx.Model(&AuditEventRow{}).Select("id"))
+			if err := query.Order("created_at ASC, id ASC").Limit(auditPruneBatchSize).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 				return err
 			}
-			res := tx.Where(
-				"created_at < ? OR (created_at = ? AND id <= ?)",
-				boundary.CreatedAt.UTC(), boundary.CreatedAt.UTC(), boundary.ID,
-			).Delete(&AuditEventRow{})
-			if res.Error != nil {
-				return res.Error
-			}
-			deleted += res.RowsAffected
+			res := tx.Where("id IN ?", ids).Delete(&AuditEventRow{})
+			batchDeleted = res.RowsAffected
+			return res.Error
+		})
+		total += batchDeleted
+		if err != nil {
+			return total, err
 		}
-		return nil
-	})
-	return deleted, err
+		if len(ids) < auditPruneBatchSize {
+			return total, nil
+		}
+	}
 }
 
 func (s *GormStore) CreateSecret(ctx context.Context, secret SecretRow, version SecretVersionRow) error {
