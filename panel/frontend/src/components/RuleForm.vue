@@ -2448,7 +2448,13 @@ async function handleSubmit() {
 
     const initialPolicyId = String(props.initialData?.policy_ref?.id || '').trim()
     const nextPolicyId = String(form.value.policy_ref?.id || '').trim()
-    if (nextPolicyId !== initialPolicyId) {
+    if (!isEdit.value) {
+      if (nextPolicyId) {
+        payload.policy_ref = nextPolicyId === initialPolicyId && form.value.policy_ref?.overlay !== undefined
+          ? { id: nextPolicyId, overlay: form.value.policy_ref.overlay }
+          : { id: nextPolicyId }
+      }
+    } else if (nextPolicyId !== initialPolicyId) {
       payload.policy_ref = nextPolicyId ? { id: nextPolicyId } : { id: '' }
     }
 

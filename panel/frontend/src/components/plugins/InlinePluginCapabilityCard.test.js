@@ -309,4 +309,79 @@ describe('InlinePluginCapabilityCard', () => {
 
     expect(wrapper.get('[data-test="plugin-capability-load-error"]').text()).toContain('不影响保存当前配置')
   })
+
+  it('refuses one-click install for non-official custom source candidates', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: false,
+      capabilities: [
+        {
+          plugin_id: 'waf',
+          display_name: 'Web 防火墙',
+          state: 'not_installed',
+          installed: false,
+          enabled: false,
+          marketplace_available: false,
+          marketplace_installable: true,
+          install_candidate: {
+            source_id: 'untrusted-custom',
+            source_kind: 'custom',
+            plugin_id: 'waf',
+            version: '9.9.9',
+            digest: 'c'.repeat(64)
+          },
+          detail_route: '/plugins/waf',
+          marketplace_route: '/plugins/marketplace/waf'
+        }
+      ]
+    })
+
+    const wrapper = mountCard({ pluginIds: ['waf'] })
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="plugin-capability-install-waf"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="plugin-capability-unavailable-link-waf"]').exists()).toBe(true)
+    expect(mocks.installPlugin).not.toHaveBeenCalled()
+  })
+
+  it('renders explicit degraded and applying states with diagnostic messages and plugin-detail recovery links', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'waf',
+          display_name: 'Web 防火墙',
+          state: 'degraded',
+          installed: true,
+          enabled: false,
+          status_message: 'plugin lifecycle is degraded',
+          detail_route: '/plugins/waf',
+          marketplace_route: '/plugins/marketplace/waf'
+        },
+        {
+          plugin_id: 'ip-policy',
+          display_name: 'IP 策略',
+          state: 'applying',
+          installed: true,
+          enabled: false,
+          status_message: 'plugin lifecycle is applying',
+          detail_route: '/plugins/ip-policy',
+          marketplace_route: '/plugins/marketplace/ip-policy'
+        }
+      ]
+    })
+
+    const wrapper = mountCard({ pluginIds: ['waf', 'ip-policy'] })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').text()).toContain('运行异常')
+    expect(wrapper.get('[data-test="plugin-capability-state-waf"]').classes()).toContain('base-badge--danger')
+    expect(wrapper.get('[data-test="plugin-capability-diagnostic-waf"]').text()).toContain('plugin lifecycle is degraded')
+    expect(wrapper.get('[data-test="plugin-capability-recover-waf"]').attributes('href')).toBe('/plugins/waf')
+    expect(wrapper.find('[data-test="plugin-capability-open-ui-waf"]').exists()).toBe(false)
+
+    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').text()).toContain('变更应用中')
+    expect(wrapper.get('[data-test="plugin-capability-state-ip-policy"]').classes()).toContain('base-badge--warning')
+    expect(wrapper.get('[data-test="plugin-capability-diagnostic-ip-policy"]').text()).toContain('plugin lifecycle is applying')
+    expect(wrapper.get('[data-test="plugin-capability-progress-ip-policy"]').attributes('href')).toBe('/plugins/ip-policy')
+  })
 })

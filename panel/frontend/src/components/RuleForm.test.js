@@ -1029,6 +1029,53 @@ describe('RuleForm inline plugin capability shortcuts', () => {
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.createMutateAsync.mock.calls[0][0]).not.toHaveProperty('policy_ref')
   })
+
+  it('preserves bound policy_ref and overlay when copying an HTTP rule without an id', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'waf',
+          display_name: 'Web 防火墙',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          detail_route: '/plugins/waf',
+          marketplace_route: '/plugins/marketplace/waf',
+          policies: [
+            { policy_id: 'waf-default', label: 'waf-default' },
+            { policy_id: 'waf-strict', label: 'waf-strict' }
+          ]
+        }
+      ]
+    })
+
+    const copyWrapper = mountForm({
+      frontend_url: 'https://copy-policy.example.com',
+      backends: [{ url: 'http://10.0.0.5:8080' }],
+      policy_ref: { id: 'waf-default', overlay: { mode: 'deny' } }
+    })
+    await flushPromises()
+    await copyWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({
+      id: 'waf-default',
+      overlay: { mode: 'deny' }
+    })
+
+    // Switching policy_ref on a copied rule submits the newly selected policy without stale overlay
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    await copyWrapper.get('.form-tabs__btn[data-tab="headers"]').trigger('click')
+    await flushPromises()
+    await selectOption(copyWrapper, '[data-name="inline-policy-ref"]', 'waf-strict')
+    await copyWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'waf-strict' })
+  })
 })
 
 function publishedPortFixture(agentId, extra = {}) {

@@ -773,4 +773,52 @@ describe('L4RuleForm R1 port ranges, TLS SNI, and tuning cleanup', () => {
     expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
     expect(mocks.createMutateAsync.mock.calls[0][0]).not.toHaveProperty('policy_ref')
   })
+
+  it('preserves bound policy_ref and overlay when copying an L4 rule without an id', async () => {
+    mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'ip-policy',
+          display_name: 'IP 策略',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          detail_route: '/plugins/ip-policy',
+          marketplace_route: '/plugins/marketplace/ip-policy',
+          policies: [
+            { policy_id: 'ip-allow-cn', label: 'ip-allow-cn' },
+            { policy_id: 'ip-strict', label: 'ip-strict' }
+          ]
+        }
+      ]
+    })
+
+    const copyWrapper = mountEditForm({
+      protocol: 'tcp',
+      listen_host: '0.0.0.0',
+      listen_port: 25570,
+      backends: [{ host: '10.0.0.8', port: 25570 }],
+      policy_ref: { id: 'ip-allow-cn', overlay: { mode: 'observe' } },
+      enabled: true
+    })
+    await flushPromises()
+    await copyWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({
+      id: 'ip-allow-cn',
+      overlay: { mode: 'observe' }
+    })
+
+    mocks.createMutateAsync.mockReset().mockResolvedValue({})
+    await switchTab(copyWrapper, '转发设置')
+    await selectOption(copyWrapper, '[data-name="inline-policy-ref"]', 'ip-strict')
+    await copyWrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.createMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createMutateAsync.mock.calls[0][0].policy_ref).toEqual({ id: 'ip-strict' })
+  })
 })

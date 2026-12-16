@@ -803,3 +803,176 @@ func TestHandlePluginCapabilitiesStatusExtensionPointAndRBAC(t *testing.T) {
 		t.Fatalf("expected 0 waf policies for l4.accept, got %+v", l4Resp.Capabilities[0].Policies)
 	}
 }
+
+func TestHandlePluginCapabilitiesStatusRejectsCustomSourceFallback(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store, err := storage.NewSQLiteStore(root, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	cacheRoot := filepath.Join(root, "plugins", "packages")
+	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
+
+	// Only a custom untrusted marketplace source is present — no official source.
+	seedProjectionMarketplaceUpdate(t, root, store, "untrusted-custom", "waf", "9.9.9", strings.Repeat("e", 64))
+
+	deps := Dependencies{
+		Config:        config.Default(),
+		PluginService: service.NewPluginService(store, cacheRoot),
+	}
+	adminActor := authz.Actor{ID: "admin", Permissions: []string{authz.PermissionSystemAdmin}, Bootstrap: true}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/plugins/capabilities/status?ids=waf", nil)
+	req = req.WithContext(context.WithValue(req.Context(), actorContextKey{}, adminActor))
+	rec := httptest.NewRecorder()
+	deps.handlePluginCapabilitiesStatus(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var resp service.PluginCapabilityStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.MarketplaceAvailable {
+		t.Fatalf("expected marketplace_available=false when only custom source exists")
+	}
+	if len(resp.Capabilities) != 1 {
+		t.Fatalf("capabilities len = %d, want 1", len(resp.Capabilities))
+	}
+	waf := resp.Capabilities[0]
+	if waf.State != service.PluginCapabilityStateMarketplaceUnavailable {
+		t.Fatalf("waf state = %q, want %q", waf.State, service.PluginCapabilityStateMarketplaceUnavailable)
+	}
+	if waf.MarketplaceInstallable || waf.InstallCandidate != nil {
+		t.Fatalf("custom source candidate must never be offered as official one-click install: %+v", waf)
+	}
+}
+
+func TestHandlePluginCapabilitiesStatusDegradedAndApplyingStates(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	store, err := storage.NewSQLiteStore(root, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "Edge A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-b", Name: "Edge B"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheRoot := filepath.Join(root, "plugins", "packages")
+	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
+
+	// 1. cloudflare-dns with CurrentLifecycle="degraded" must report degraded, enabled=false, empty ui_href.
+	_ = seedCapabilityPlugin(t, cacheRoot, store, capabilityPluginSeed{
+		pluginID:         "cloudflare-dns",
+		name:             "多 DNS 凭证中心",
+		version:          "0.1.23",
+		desiredLifecycle: "enabled",
+		currentLifecycle: "degraded",
+		extensionPoints:  []string{"dns.provider", "ui.route"},
+		uiRouteID:        "cloudflare-dns",
+	})
+
+	// 2. ip-policy with CurrentLifecycle="applying" must report applying, enabled=false, empty ui_href.
+	_ = seedCapabilityPlugin(t, cacheRoot, store, capabilityPluginSeed{
+		pluginID:         "ip-policy",
+		name:             "IP 策略",
+		version:          "0.2.5",
+		desiredLifecycle: "enabled",
+		currentLifecycle: "applying",
+		extensionPoints:  []string{"ui.route", "http.request", "l4.accept"},
+		uiRouteID:        "ip-policy",
+	})
+
+	// 3. rate-limit enabled globally, failed instance on edge-a, active instance on edge-b.
+	rateLimit := seedCapabilityPlugin(t, cacheRoot, store, capabilityPluginSeed{
+		pluginID:         "rate-limit",
+		name:             "速率限制",
+		version:          "0.1.1",
+		desiredLifecycle: "enabled",
+		currentLifecycle: "active",
+		extensionPoints:  []string{"http.request", "l4.accept"},
+		wasmPolicy:       true,
+	})
+	seedInstanceWithState := func(installed *storage.InstalledPluginRow, instanceID, currentState string, targets, chains []string) {
+		now := time.Now().UTC().Truncate(time.Second)
+		targetJSON, _ := json.Marshal(targets)
+		chainsJSON, _ := json.Marshal(chains)
+		inst := storage.PluginInstanceRow{
+			ID: instanceID, PluginID: installed.PluginID, ResourceGroupID: "default",
+			TargetJSON: string(targetJSON), ConfigJSON: `{}`, ConfigVersion: 1,
+			SecretHandlesJSON: `[]`, PolicyChainsJSON: string(chainsJSON), BindingsJSON: `[]`,
+			DesiredEnabled: true, CurrentState: currentState, StatusSummaryJSON: `{}`, StateVersion: 0, UpdatedAt: now,
+		}
+		opID := "op-state-" + instanceID
+		next := *installed
+		next.StateVersion++
+		next.LastOperationID = opID
+		next.UpdatedAt = now
+		if err := store.ApplyPluginMutation(t.Context(), storage.PluginMutation{
+			PluginID: installed.PluginID, ExpectedActive: installed.ActivePackageDigest, ExpectedStateVersion: installed.StateVersion,
+			Installed: &next, ReplaceInstance: &inst,
+			Operation: storage.PluginOperationRow{ID: opID, PluginID: installed.PluginID, InstanceID: instanceID, ResourceGroupID: "default", Kind: "configure", Status: "succeeded", ActorID: "admin", AgentResultsJSON: `{}`, CreatedAt: now, CompletedAt: &now},
+			Audit:     storage.AuditEventRow{ID: "audit-state-" + instanceID, ActorID: "admin", Action: "plugin.configure", TargetKind: "plugin", TargetID: installed.PluginID, Result: "success", MetadataJSON: `{}`, CreatedAt: now},
+		}); err != nil {
+			t.Fatalf("ApplyPluginMutation(%s) error = %v", instanceID, err)
+		}
+		*installed = next
+	}
+	seedInstanceWithState(&rateLimit, "rl-failed-a", "failed", []string{"edge-a"}, []string{"rl-chain-a"})
+	seedInstanceWithState(&rateLimit, "rl-active-b", "active", []string{"edge-b"}, []string{"rl-chain-b"})
+
+	deps := Dependencies{
+		Config:        config.Default(),
+		PluginService: service.NewPluginService(store, cacheRoot),
+	}
+	adminActor := authz.Actor{ID: "admin", Permissions: []string{authz.PermissionSystemAdmin}, Bootstrap: true}
+
+	callStatus := func(rawURL string) service.PluginCapabilityStatusResponse {
+		req := httptest.NewRequest(http.MethodGet, rawURL, nil)
+		req = req.WithContext(context.WithValue(req.Context(), actorContextKey{}, adminActor))
+		rec := httptest.NewRecorder()
+		deps.handlePluginCapabilitiesStatus(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d body = %s", rawURL, rec.Code, rec.Body.String())
+		}
+		var resp service.PluginCapabilityStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	edgeA := callStatus("/api/plugins/capabilities/status?ids=cloudflare-dns,ip-policy,rate-limit&agent_id=edge-a")
+	byID := make(map[string]service.PluginCapabilityStatus, len(edgeA.Capabilities))
+	for _, item := range edgeA.Capabilities {
+		byID[item.PluginID] = item
+	}
+
+	dns := byID["cloudflare-dns"]
+	if dns.State != service.PluginCapabilityStateDegraded || dns.Enabled || dns.UIHref != "" || dns.StatusMessage == "" {
+		t.Fatalf("cloudflare-dns degraded projection = %+v", dns)
+	}
+	ipPol := byID["ip-policy"]
+	if ipPol.State != service.PluginCapabilityStateApplying || ipPol.Enabled || ipPol.UIHref != "" || ipPol.StatusMessage == "" {
+		t.Fatalf("ip-policy applying projection = %+v", ipPol)
+	}
+	rlA := byID["rate-limit"]
+	if rlA.State != service.PluginCapabilityStateDegraded || rlA.Enabled || len(rlA.Policies) != 0 || rlA.StatusMessage == "" {
+		t.Fatalf("rate-limit degraded on edge-a projection = %+v", rlA)
+	}
+
+	// Same rate-limit plugin is healthy on edge-b.
+	edgeB := callStatus("/api/plugins/capabilities/status?ids=rate-limit&agent_id=edge-b")
+	if len(edgeB.Capabilities) != 1 || edgeB.Capabilities[0].State != service.PluginCapabilityStateEnabled || !edgeB.Capabilities[0].Enabled || len(edgeB.Capabilities[0].Policies) != 1 {
+		t.Fatalf("rate-limit healthy on edge-b projection = %+v", edgeB.Capabilities)
+	}
+}

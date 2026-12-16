@@ -112,6 +112,14 @@
           </p>
 
           <p
+            v-if="(item.state === 'degraded' || item.state === 'applying') && item.status_message"
+            class="capability-item__subhint"
+            :data-test="`plugin-capability-diagnostic-${item.plugin_id}`"
+          >
+            状态详情：{{ item.status_message }}
+          </p>
+
+          <p
             v-if="item.state === 'marketplace_unavailable' && item.marketplace_error"
             class="capability-item__subhint"
           >
@@ -120,7 +128,7 @@
         </div>
 
         <div class="capability-item__actions">
-          <template v-if="item.state === 'not_installed' && item.marketplace_installable && item.install_candidate">
+          <template v-if="isOfficialInstallable(item)">
             <button
               type="button"
               class="btn btn--primary btn--sm"
@@ -157,6 +165,38 @@
               @click="handleAppNavigate($event, item.detail_route)"
             >
               插件详情
+            </a>
+          </template>
+
+          <template v-else-if="item.state === 'degraded'">
+            <a
+              :href="resolveAppHref(item.detail_route)"
+              class="btn btn--secondary btn--sm"
+              :data-test="`plugin-capability-recover-${item.plugin_id}`"
+              @click="handleAppNavigate($event, item.detail_route)"
+            >
+              查看详情与恢复
+            </a>
+            <a
+              v-if="item.ui_href"
+              :href="item.ui_href"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="btn btn--ghost btn--sm"
+              :data-test="`plugin-capability-open-ui-${item.plugin_id}`"
+            >
+              {{ openUILabel(item) }}
+            </a>
+          </template>
+
+          <template v-else-if="item.state === 'applying'">
+            <a
+              :href="resolveAppHref(item.detail_route)"
+              class="btn btn--secondary btn--sm"
+              :data-test="`plugin-capability-progress-${item.plugin_id}`"
+              @click="handleAppNavigate($event, item.detail_route)"
+            >
+              查看进度
             </a>
           </template>
 
@@ -385,6 +425,10 @@ function stateLabel(state) {
       return '已启用'
     case 'installed_disabled':
       return '已安装未启用'
+    case 'degraded':
+      return '运行异常'
+    case 'applying':
+      return '变更应用中'
     case 'not_installed':
       return '未安装'
     case 'marketplace_unavailable':
@@ -398,13 +442,26 @@ function stateTone(state) {
   switch (state) {
     case 'enabled':
       return 'success'
+    case 'degraded':
+      return 'danger'
     case 'installed_disabled':
-      return 'warning'
+    case 'applying':
     case 'marketplace_unavailable':
       return 'warning'
     default:
       return 'neutral'
   }
+}
+
+function isOfficialInstallable(item) {
+  const candidate = item?.install_candidate
+  return Boolean(
+    item?.state === 'not_installed'
+    && item?.marketplace_installable
+    && candidate
+    && candidate.source_kind === 'official'
+    && candidate.source_id === 'official'
+  )
 }
 
 function formatProviderLabel(provider) {
@@ -444,11 +501,19 @@ function itemGuidance(item) {
     }
     return '插件已启用，当前节点尚无已配置的策略实例，可打开插件页快速配置（不影响保存规则）。'
   }
+  if (item.state === 'degraded') {
+    return '插件当前运行异常或节点应用失败，不影响保存当前配置；请前往插件详情排查诊断信息并恢复。'
+  }
+  if (item.state === 'applying') {
+    return '插件正在应用变更，请稍后刷新状态或前往插件详情查看进度；不影响保存当前配置。'
+  }
   if (item.state === 'installed_disabled') {
     return '插件已安装但尚未启用，点击一键启用后即可生效；也可直接保存当前表单。'
   }
   if (item.state === 'not_installed') {
-    return '可从官方插件市场一键安装并启用，或直接保存当前配置稍后再装。'
+    return isOfficialInstallable(item)
+      ? '可从官方插件市场一键安装并启用，或直接保存当前配置稍后再装。'
+      : '官方市场暂未提供该插件的可安装版本，不影响保存当前配置；可前往插件市场查看。'
   }
   return '官方插件市场暂不可用，不影响保存当前配置；可稍后在插件市场刷新来源后再安装。'
 }
@@ -541,8 +606,8 @@ async function loadCapabilities() {
 }
 
 async function handleOneClickInstall(item) {
-  const candidate = item?.install_candidate
-  if (!candidate || busyPluginId.value) return
+  if (!isOfficialInstallable(item) || busyPluginId.value) return
+  const candidate = item.install_candidate
   busyPluginId.value = item.plugin_id
   actionFeedback.value = null
   try {
@@ -557,7 +622,7 @@ async function handleOneClickInstall(item) {
     const installed = await installPlugin({
       ...selection,
       confirmed_permissions: confirmedPermissions,
-      risk_accepted: candidate.source_kind !== 'official'
+      risk_accepted: false
     })
     let enabledAfterInstall = false
     if (!installed?.pending_operation_id) {

@@ -261,7 +261,7 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cache
 			continue
 		}
 		state.knownSourceIDs[source.ID] = struct{}{}
-		if source.Kind == marketplace.SourceKindOfficial || source.ID == marketplace.OfficialSourceID {
+		if source.Kind == marketplace.SourceKindOfficial && source.ID == marketplace.OfficialSourceID {
 			state.hasOfficial = true
 			if lastErr := strings.TrimSpace(source.LastError); lastErr != "" {
 				state.officialLastError = lastErr
@@ -274,7 +274,7 @@ func (s *PluginService) loadCachedMarketplaceCatalogs(ctx context.Context) cache
 		if err != nil || !found || currentSource.Deleting {
 			continue
 		}
-		if currentSource.Kind == marketplace.SourceKindOfficial || currentSource.ID == marketplace.OfficialSourceID {
+		if currentSource.Kind == marketplace.SourceKindOfficial && currentSource.ID == marketplace.OfficialSourceID {
 			state.officialCatalogReady = true
 		}
 		entriesByPlugin := make(map[string][]marketplaceUpdateCandidate)
@@ -711,6 +711,8 @@ const (
 	PluginCapabilityStateNotInstalled           = "not_installed"
 	PluginCapabilityStateInstalledDisabled      = "installed_disabled"
 	PluginCapabilityStateEnabled                = "enabled"
+	PluginCapabilityStateDegraded               = "degraded"
+	PluginCapabilityStateApplying               = "applying"
 	PluginCapabilityStateMarketplaceUnavailable = "marketplace_unavailable"
 )
 
@@ -756,6 +758,7 @@ type PluginCapabilityStatus struct {
 	CurrentLifecycle       string                            `json:"current_lifecycle,omitempty"`
 	DesiredLifecycle       string                            `json:"desired_lifecycle,omitempty"`
 	PendingOperationID     string                            `json:"pending_operation_id,omitempty"`
+	StatusMessage          string                            `json:"status_message,omitempty"`
 	MarketplaceAvailable   bool                              `json:"marketplace_available"`
 	MarketplaceInstallable bool                              `json:"marketplace_installable"`
 	MarketplaceError       string                            `json:"marketplace_error,omitempty"`
@@ -882,7 +885,7 @@ func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor au
 			installedByID[strings.TrimSpace(row.PluginID)] = row
 		}
 		marketState := scoped.loadCachedMarketplaceCatalogs(ctx)
-		marketplaceAvailable := marketState.officialCatalogReady || (!marketState.hasOfficial && len(marketState.catalogs) > 0)
+		marketplaceAvailable := marketState.officialCatalogReady
 
 		var agentPolicies []storage.PluginPolicy
 		if catalogStore, ok := scoped.store.(rulePolicyCatalogStore); ok {
@@ -951,25 +954,13 @@ func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor au
 				}
 			}
 
-			disabled := strings.EqualFold(item.DesiredLifecycle, "disabled") ||
-				(strings.EqualFold(item.CurrentLifecycle, "disabled") && !strings.EqualFold(item.DesiredLifecycle, "enabled"))
-			if disabled {
-				item.State = PluginCapabilityStateInstalledDisabled
-				item.Enabled = false
-			} else {
-				item.State = PluginCapabilityStateEnabled
-				item.Enabled = true
-				if item.UIRouteID != "" {
-					item.UIHref = pluginhost.UIHref(item.UIRouteID)
-				}
-			}
-
 			instanceRows, instErr := scoped.store.ListPluginInstances(ctx, pluginID)
 			if instErr != nil {
 				return instErr
 			}
 			visibleInstances := make([]PluginCapabilityInstanceOption, 0, len(instanceRows))
-			globalScope := hasManifest && (pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) ||
+			visibleInstanceRows := make([]storage.PluginInstanceRow, 0, len(instanceRows))
+			isControlPlaneScoped := hasManifest && (pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) ||
 				strings.EqualFold(strings.TrimSpace(manifest.Runtime.HostScope), pluginsdk.HostScopeControlPlane))
 			for _, inst := range instanceRows {
 				if !isAdmin && !actor.CanAccessGroup(inst.ResourceGroupID) {
@@ -977,9 +968,10 @@ func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor au
 				}
 				targets, _ := pluginExplicitTargetIDs(json.RawMessage(inst.TargetJSON))
 				chains, _ := storage.CanonicalPluginPolicyChains(inst.PolicyChainsJSON)
-				if agentID != "" && !globalScope && len(targets) > 0 && !containsCapabilityTarget(targets, agentID) {
+				if agentID != "" && !isControlPlaneScoped && len(targets) > 0 && !containsCapabilityTarget(targets, agentID) {
 					continue
 				}
+				visibleInstanceRows = append(visibleInstanceRows, inst)
 				visibleInstances = append(visibleInstances, PluginCapabilityInstanceOption{
 					ID:             strings.TrimSpace(inst.ID),
 					DesiredEnabled: inst.DesiredEnabled,
@@ -990,6 +982,34 @@ func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor au
 			}
 			item.InstanceCount = len(visibleInstances)
 			item.Instances = visibleInstances
+
+			disabled := strings.EqualFold(item.DesiredLifecycle, "disabled") ||
+				(strings.EqualFold(item.CurrentLifecycle, "disabled") && !strings.EqualFold(item.DesiredLifecycle, "enabled"))
+			if disabled {
+				item.State = PluginCapabilityStateInstalledDisabled
+				item.Enabled = false
+			} else {
+				health := scoped.evaluateInstalledCapabilityHealth(ctx, row, manifest, hasManifest, isControlPlaneScoped, visibleInstanceRows, agentID)
+				switch {
+				case health.degraded:
+					item.State = PluginCapabilityStateDegraded
+					item.Enabled = false
+					item.StatusMessage = health.message
+					if !health.controlPlaneDegraded && item.UIRouteID != "" {
+						item.UIHref = pluginhost.UIHref(item.UIRouteID)
+					}
+				case health.applying:
+					item.State = PluginCapabilityStateApplying
+					item.Enabled = false
+					item.StatusMessage = health.message
+				default:
+					item.State = PluginCapabilityStateEnabled
+					item.Enabled = true
+					if item.UIRouteID != "" {
+						item.UIHref = pluginhost.UIHref(item.UIRouteID)
+					}
+				}
+			}
 
 			if item.Enabled {
 				var allowedInstanceIDs map[string]struct{}
@@ -1017,17 +1037,112 @@ func (s *PluginService) CapabilityStatusesForActor(ctx context.Context, actor au
 	return response, err
 }
 
-func selectCapabilityInstallCandidate(pluginID string, state cachedMarketplaceState) (marketplaceUpdateCandidate, bool) {
-	var matched []marketplaceUpdateCandidate
-	for _, catalog := range state.catalogs {
-		if catalog.source.Kind == marketplace.SourceKindOfficial || catalog.source.ID == marketplace.OfficialSourceID {
-			if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
-				matched = append(matched, candidates...)
+type installedCapabilityHealth struct {
+	degraded             bool
+	applying             bool
+	controlPlaneDegraded bool
+	message              string
+}
+
+type pluginControlPlaneRuntimeReader interface {
+	GetPluginRuntime(context.Context, string) (storage.PluginRuntimeInstanceRow, bool, error)
+}
+
+func isApplyingPluginState(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "applying", "pending", "upgrading", "rolling_back":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *PluginService) evaluateInstalledCapabilityHealth(
+	ctx context.Context,
+	row storage.InstalledPluginRow,
+	manifest plugins.Manifest,
+	hasManifest bool,
+	isControlPlaneScoped bool,
+	visibleInstances []storage.PluginInstanceRow,
+	agentID string,
+) installedCapabilityHealth {
+	var health installedCapabilityHealth
+	lifecycle := strings.ToLower(strings.TrimSpace(row.CurrentLifecycle))
+	if isAbnormalPluginAgentState(lifecycle) {
+		health.degraded = true
+		health.controlPlaneDegraded = true
+		health.message = "plugin lifecycle is " + lifecycle
+	} else if isApplyingPluginState(lifecycle) {
+		health.applying = true
+		health.message = "plugin lifecycle is " + lifecycle
+	}
+
+	rtReader, hasRTReader := s.store.(pluginControlPlaneRuntimeReader)
+	for _, inst := range visibleInstances {
+		if !inst.DesiredEnabled {
+			continue
+		}
+		instState := strings.ToLower(strings.TrimSpace(inst.CurrentState))
+		if isAbnormalPluginAgentState(instState) {
+			health.degraded = true
+			if isControlPlaneScoped {
+				health.controlPlaneDegraded = true
+			}
+			if health.message == "" {
+				health.message = "instance " + strings.TrimSpace(inst.ID) + " is " + instState
+			}
+		} else if isApplyingPluginState(instState) {
+			health.applying = true
+			if health.message == "" {
+				health.message = "instance " + strings.TrimSpace(inst.ID) + " is " + instState
+			}
+		}
+		if hasRTReader && isControlPlaneScoped {
+			if rtRow, found, err := rtReader.GetPluginRuntime(ctx, inst.ID); err == nil && found {
+				if rtRow.CircuitOpen || isAbnormalPluginAgentState(rtRow.State) {
+					health.degraded = true
+					health.controlPlaneDegraded = true
+					if lastErr := strings.TrimSpace(rtRow.LastError); lastErr != "" {
+						health.message = lastErr
+					} else if health.message == "" {
+						health.message = "control-plane runtime is " + firstNonEmptyCapabilityText(rtRow.State, "degraded")
+					}
+				}
 			}
 		}
 	}
-	if len(matched) == 0 && !state.hasOfficial {
-		for _, catalog := range state.catalogs {
+
+	if hasManifest && pluginHasAgentExecutionFace(manifest.Runtime) && len(visibleInstances) > 0 {
+		if operations, err := s.store.ListPluginOperations(ctx, row.PluginID); err == nil {
+			if agentStatuses, statusErr := s.pluginAgentStatuses(ctx, row, visibleInstances, operations); statusErr == nil {
+				for _, status := range agentStatuses {
+					if agentID != "" && strings.TrimSpace(status.AgentID) != agentID {
+						continue
+					}
+					if pluginAgentStatusAbnormal(status) {
+						health.degraded = true
+						if health.message == "" {
+							health.message = firstNonEmptyCapabilityText(
+								status.RuntimeErrorCode,
+								status.LastApplyMessage,
+								"agent "+strings.TrimSpace(status.AgentID)+" plugin runtime is degraded",
+							)
+						}
+					} else if isApplyingPluginState(status.RuntimeState) || isApplyingPluginState(status.CurrentState) {
+						health.applying = true
+					}
+				}
+			}
+		}
+	}
+
+	return health
+}
+
+func selectCapabilityInstallCandidate(pluginID string, state cachedMarketplaceState) (marketplaceUpdateCandidate, bool) {
+	var matched []marketplaceUpdateCandidate
+	for _, catalog := range state.catalogs {
+		if catalog.source.Kind == marketplace.SourceKindOfficial && catalog.source.ID == marketplace.OfficialSourceID {
 			if candidates := catalog.entriesByPlugin[pluginID]; len(candidates) > 0 {
 				matched = append(matched, candidates...)
 			}
@@ -1037,6 +1152,9 @@ func selectCapabilityInstallCandidate(pluginID string, state cachedMarketplaceSt
 		return marketplaceUpdateCandidate{}, false
 	}
 	best := selectBestMarketplaceCandidate(PluginSummary{PluginID: pluginID}, matched)
+	if best.SourceKind != marketplace.SourceKindOfficial || best.SourceID != marketplace.OfficialSourceID {
+		return marketplaceUpdateCandidate{}, false
+	}
 	if strings.TrimSpace(best.Version) == "" || strings.TrimSpace(best.Digest) == "" {
 		return marketplaceUpdateCandidate{}, false
 	}
