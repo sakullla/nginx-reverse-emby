@@ -15,7 +15,7 @@ description: Nginx-Reverse-Emby 控制面与服务中心 REST API 参考：/api/
 - **校验与冲突错误**：
   - 字段校验失败返回 `400 Bad Request`，响应包含 `code: "validation_failed"` 和 `fields: [{field, code, message}]`。
   - 入口域名/端口/SNI 冲突返回 `409 Conflict`，响应包含 `code: "service_conflict"` 及冲突 `fields`。
-- **审计与授权**：`requestResource` 使用资源类型 `service`（数字 ID），审计动作统一记录为 `service.create`、`service.update`、`service.delete`、`service.diagnose`、`service.cutover`、`service.batch`。
+- **审计与授权**：`requestResource` 使用资源类型 `service`（数字 ID），审计动作统一记录为 `service.create`、`service.update`、`service.delete`、`service.retry`、`service.diagnose`、`service.cutover`、`service.batch`。
 
 ::: tip 旧版规则 API 已删除
 旧版规则类与旧服务动作端点均已移除并返回 `404`。如果你正在迁移外部脚本，请查阅 [服务中心升级与迁移指南 — 已删除接口与映射表](../operations/upgrade-service-center.md#已删除的旧-api-与新旧映射表)。
@@ -50,7 +50,7 @@ description: Nginx-Reverse-Emby 控制面与服务中心 REST API 参考：/api/
 | `tag` | 按标签精确筛选 |
 | `q` | 关键字搜索（服务名、域名、端口、后端或 ID） |
 | `page` / `page_size` | 分页页码与每页条数 |
-| `sort` | 排序字段（如 `updated_desc`、`id_asc`、`id_desc`、`name_asc`、`status_asc`） |
+| `sort` | 排序字段（可选 `-` 前缀表示降序：`id`、`-id`、`name`、`-name`、`updated_at`、`-updated_at`、`status`、`-status`；默认按 `id` 升序） |
 
 ### 2. 干跑预览（`POST /api/services/preview`）
 
@@ -162,10 +162,10 @@ curl -sS -X POST http://127.0.0.1:8080/api/services/batch \
 | **节点（Agents）** | `GET /api/agents`、`GET/PUT/DELETE /api/agents/{id}`、`POST /api/agents/{id}/apply` | 摘要字段改为 `services_count: {web, port}`；未上报 `service_snapshot_v2` 的远程节点带有 `config_blocked: "needs_upgrade"` |
 | **访问与运行日志** | `GET /api/agents/{id}/access-logs?service_id=...`、`GET /api/agents/{id}/logs`、`GET /api/audit-logs` | 访问日志筛选参数与输出字段均为 `service_id` |
 | **流量与配额** | `GET /api/traffic-overview`、`GET /api/traffic-aggregate`、`GET /api/agents/{id}/traffic-trend` | 流量作用域改为 `service`（服务删除自动级联清理） |
-| **Relay 监听器（高级）** | `GET /api/relay-listeners`、`POST/PUT/DELETE /api/agents/{id}/relay-listeners/{listenerId}` | 监听器携带 `managed_by_service_id`；禁用或删除仍被服务引用的监听器会拒绝并列出服务名 |
+| **Relay 监听器（高级）** | `GET /api/relay-listeners`、`POST /api/agents/{id}/relay-listeners`、`PUT/DELETE /api/agents/{id}/relay-listeners/{listenerId}` | 监听器携带 `managed_by_service_id`；禁用或删除仍被服务引用的监听器会拒绝并列出服务名 |
 | **出口 Profile（高级）** | `GET/POST /api/egress-profiles`、`GET/PUT/DELETE /api/egress-profiles/{id}` | 被网站/端口服务通过 `egress_profile_id` 引用 |
 | **证书与内部 PKI** | `GET/POST /api/certificates`、`POST /api/certificates/{id}/issue`、`/api/pki/*` | 证书使用关系列出引用该证书的服务 |
-| **插件发布与策略** | `POST /api/plugins/{id}/publish`、`POST /api/plugins/{id}/unpublish` | 策略发布与解绑参数使用 `service_id`（写入 `service.policy_ref`） |
-| **备份与导入（v2）** | `POST /api/system/backup/export`、`POST /api/system/backup/import/preview`、`POST /api/system/backup/import`、`GET /api/system/backup/counts` | 导出为 v2（`services.json`）；预览与导入同时兼容 v1 和 v2 并输出转换报告 |
+| **插件发布与策略** | `POST /api/plugins/{id}/publish`、`POST /api/plugins/{id}/unpublish`、`POST /api/plugins/{id}/configure` | `publish` / `unpublish` 将 `http.backend-provider` 插件实例发布为网站服务（`frontend_url`、`targets`、`policy_chains`、可选 `service_id`）或取消发布（`service_id`）；策略插件通过 `configure`（`bindings`）或服务 `policy_ref` 绑定到 `service_id` |
+| **备份与导入（v2）** | `GET /api/system/backup/export`、`POST /api/system/backup/import/preview`、`POST /api/system/backup/import`、`GET /api/system/backup/counts` | 导出为 v2（`services.json`，支持可选 `?include=...`）；预览与导入同时兼容 v1 和 v2 并输出转换报告 |
 | **操作与 Revision** | `GET /api/operations/{id}`、`GET /api/agents/{id}/revisions/{rev}`、`GET /api/revision-events` | 详见 [Agent 同步协议与 Revision](./agent-revisions.md) |
 | **Prometheus 指标** | `GET /api/metrics`（支持只读 `NRE_METRICS_TOKEN`） | 业务指标标签统一为 `service_id`，详见 [日志与 Prometheus 监控](../guides/observability.md) |

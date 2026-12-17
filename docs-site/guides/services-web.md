@@ -95,4 +95,4 @@ environment:
 
 ## 流式恢复
 
-网站服务内置中断恢复机制：大文件下载或视频播放中途断流时自动向后端续传。后端需支持 `Accept-Ranges: bytes` 并返回稳定的 `ETag` 或 `Last-Modified`。相关环境变量见 [环境变量速查](../reference/environment-variables.md#http-传输控制面和-agent-共享)。
+网站服务内置中断恢复机制：大文件下载或视频播放中途断流时自动向后端续传。后端需支持 `Accept-Ranges: bytes` 并返回稳定的 `ETag` 或 `Last-Modified`。相关环境变量见 [环境变量速查](../reference/environment-variables.md#http-传输-控制面和-agent-共享)。

@@ -55,7 +55,7 @@ description: 从旧版 HTTP/L4 规则体系升级到统一服务中心的完整�
 | `POST /api/services/{id}/retire` | `POST /api/services/{id}/cutover/complete` | 仅 `parallel` 平滑切换需要手动完成；默认 `replace` 自动完成 |
 | `POST /api/services/{id}/abandon` | `POST /api/services/{id}/cutover/cancel` | 撤销 `parallel` 平滑切换 |
 | `GET /api/agents/{id}/access-logs?rule_id=...` | `GET /api/agents/{id}/access-logs?service_id=...` | 参数名由 `rule_id` 改为 `service_id` |
-| `POST /api/plugins/{id}/publish`（体字段 `rule_id`） | `POST /api/plugins/{id}/publish`（体字段 `service_id`） | 插件策略绑定改为引用服务 ID |
+| `POST /api/plugins/{id}/publish` / `unpublish`（体字段 `rule_id`） | `POST /api/plugins/{id}/publish` / `unpublish`（体字段 `service_id`） | 将 `http.backend-provider` 插件实例发布/取消发布为网站服务时改用 `service_id`（`rule_id` 仅保留作弃用别名） |
 
 完整新接口文档见 [服务与控制面 API 参考](../reference/api.md)。
 

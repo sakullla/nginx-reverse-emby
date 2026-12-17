@@ -55,7 +55,7 @@ The following legacy routes (under both `/api` and `/panel-api`) have been remov
 | `POST /api/services/{id}/retire` | `POST /api/services/{id}/cutover/complete` | Needed only for `parallel` cutovers (`replace` auto-retires) |
 | `POST /api/services/{id}/abandon` | `POST /api/services/{id}/cutover/cancel` | Cancels a `parallel` cutover |
 | `GET /api/agents/{id}/access-logs?rule_id=...` | `GET /api/agents/{id}/access-logs?service_id=...` | Query parameter renamed to `service_id` |
-| `POST /api/plugins/{id}/publish` (body `rule_id`) | `POST /api/plugins/{id}/publish` (body `service_id`) | Plugin policy attachment targets `service_id` |
+| `POST /api/plugins/{id}/publish` / `unpublish` (body `rule_id`) | `POST /api/plugins/{id}/publish` / `unpublish` (body `service_id`) | Publishing/unpublishing an `http.backend-provider` plugin instance as a Web Service now uses `service_id` (`rule_id` kept only as a deprecated alias) |
 
 See the [Service & Control Plane API Reference](../reference/api.md) for complete schemas.
 

@@ -26,7 +26,7 @@ All constraints below are enforced uniformly by `servicespec` on both create/upd
 | Field | JSON Path | Default | Notes & Constraints |
 | --- | --- | --- | --- |
 | Frontend URL | `entry.frontend_url` | Required | Valid `http://` or `https://` URL; unique per node/host/port |
-| HTTP → HTTPS Redirect | `entry.redirect_http_to_https` | `true` on HTTPS create | **HTTPS non-80 entries only**; checked for `:80` conflicts |
+| HTTP → HTTPS Redirect | `entry.redirect_http_to_https` | `true` in HTTPS wizard (`false` when omitted in direct API) | **HTTPS non-80 entries only**; checked for `:80` conflicts |
 | Redirect Status | `entry.redirect_http_status` | `301` | `301` or `308` |
 | HTTP/3 (QUIC) | `entry.http3_enabled` | Inherit node default | **HTTPS entries only**; emits `Alt-Svc` and serves QUIC on UDP 443 |
 
@@ -62,7 +62,7 @@ All constraints below are enforced uniformly by `servicespec` on both create/upd
 | Field | JSON Path | Default | Notes & Constraints |
 | --- | --- | --- | --- |
 | Custom Request Headers | `options.custom_headers` | `[]` | `[{name, value}]` attached/overwritten toward upstream |
-| Custom Response Headers | `options.response_headers` | `[]` | `[{op: "set"\|"add"\|"delete", name, value}]`; `delete` takes no value |
+| Custom Response Headers | `options.response_headers` | `[]` | `[{operation: "set"\|"add"\|"delete", name, value}]`; omitted `operation` defaults to `set`, and `delete` takes no value |
 | CORS | `options.cors` | Disabled | `enabled`, `allow_origins`, `allow_methods`, `allow_headers`, `expose_headers`, `allow_credentials`, `max_age`; **`allow_credentials: true` forbids `*` in `allow_origins`** |
 
 ## 6. Performance, Protocol & Upstream (Web) / Tuning (Port)
@@ -71,7 +71,7 @@ All constraints below are enforced uniformly by `servicespec` on both create/upd
 
 | Field | JSON Path | Default | Notes & Constraints |
 | --- | --- | --- | --- |
-| Pass Proxy Headers | `options.pass_proxy_headers` | `false` | Forward `X-Forwarded-*` / `X-Real-IP` to upstream |
+| Pass Proxy Headers | `options.pass_proxy_headers` | `false` in panel wizard (inherits `PROXY_PASS_PROXY_HEADERS`, default `true`, when omitted in direct API) | Forward `X-Forwarded-*` / `X-Real-IP` to upstream |
 | Proxy Redirect | `options.proxy_redirect` | `true` | Rewrite upstream `302`/`307` `Location` headers to the entry domain |
 | Rillight Acceleration | `options.rillight_acceleration` | `false` | Long-haul streaming optimization for Emby / Jellyfin (HTTPS only) |
 | Custom User-Agent | `options.user_agent` | Empty (pass through) | Leave blank to preserve client `User-Agent` |
@@ -98,6 +98,6 @@ All constraints below are enforced uniformly by `servicespec` on both create/upd
 
 | Field | JSON Path | Default | Notes & Constraints |
 | --- | --- | --- | --- |
-| WASM / Plugin Policy | `policy_ref` | Empty | `{policy_id, overlay}`; serialized `overlay` JSON **must not exceed 128 KiB** |
+| WASM / Plugin Policy | `policy_ref` | Empty | `{id, overlay}`; serialized `overlay` JSON **must not exceed 128 KiB** |
 | Access Log Toggle | `access_log_enabled` | `null` (inherit node default) | `true`, `false`, or `null` (inherits `NRE_ACCESS_LOG_ENABLED`) |
 | Legacy Unmapped Fields | `options.legacy_unmapped` | Read-only (migration only) | Preserves any rule-era field that cannot map cleanly during migration or v1 backup import so nothing is ever silently dropped |

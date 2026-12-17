@@ -15,7 +15,7 @@ The control plane exposes identical management routes under `/api` and `/panel-a
 - **Validation & Conflict Errors**:
   - Field validation errors return `400 Bad Request` with `code: "validation_failed"` and `fields: [{field, code, message}]`.
   - Entry domain/port/SNI conflicts return `409 Conflict` with `code: "service_conflict"` and conflicting `fields`.
-- **Audit & Authorization**: `requestResource` uses resource kind `service` (numeric ID); audit actions are recorded as `service.create`, `service.update`, `service.delete`, `service.diagnose`, `service.cutover`, and `service.batch`.
+- **Audit & Authorization**: `requestResource` uses resource kind `service` (numeric ID); audit actions are recorded as `service.create`, `service.update`, `service.delete`, `service.retry`, `service.diagnose`, `service.cutover`, and `service.batch`.
 
 ::: tip Legacy Rule Endpoints Removed
 All rule-era and legacy service action endpoints have been removed and now return `404`. See the [Service Center Upgrade & Migration Guide — Removed APIs & Mapping](../operations/upgrade-service-center.md#removed-legacy-apis-and-migration-mapping) when updating automation scripts.
@@ -50,7 +50,7 @@ Query parameters:
 | `tag` | Exact tag match |
 | `q` | Free-text search across name, domain, port, backend, or ID |
 | `page` / `page_size` | Pagination controls |
-| `sort` | Sort order (e.g. `updated_desc`, `id_asc`, `id_desc`, `name_asc`, `status_asc`) |
+| `sort` | Sort order (prefix `-` for descending: `id`, `-id`, `name`, `-name`, `updated_at`, `-updated_at`, `status`, `-status`; defaults to ascending `id`) |
 
 ### 2. Dry-Run Preview (`POST /api/services/preview`)
 
@@ -162,10 +162,10 @@ curl -sS -X POST http://127.0.0.1:8080/api/services/batch \
 | **Agents** | `GET /api/agents`, `GET/PUT/DELETE /api/agents/{id}`, `POST /api/agents/{id}/apply` | Summary exposes `services_count: {web, port}`; legacy remote nodes expose `config_blocked: "needs_upgrade"` |
 | **Access & Runtime Logs** | `GET /api/agents/{id}/access-logs?service_id=...`, `GET /api/agents/{id}/logs`, `GET /api/audit-logs` | Access log filter parameter and output field renamed to `service_id` |
 | **Traffic & Quotas** | `GET /api/traffic-overview`, `GET /api/traffic-aggregate`, `GET /api/agents/{id}/traffic-trend` | Traffic scope type rewritten to `service` with cascade cleanup on service deletion |
-| **Relay Listeners (Advanced)** | `GET /api/relay-listeners`, `POST/PUT/DELETE /api/agents/{id}/relay-listeners/{listenerId}` | Includes `managed_by_service_id`; disabling/deleting referenced listeners fails listing referencing service names |
+| **Relay Listeners (Advanced)** | `GET /api/relay-listeners`, `POST /api/agents/{id}/relay-listeners`, `PUT/DELETE /api/agents/{id}/relay-listeners/{listenerId}` | Includes `managed_by_service_id`; disabling/deleting referenced listeners fails listing referencing service names |
 | **Egress Profiles (Advanced)** | `GET/POST /api/egress-profiles`, `GET/PUT/DELETE /api/egress-profiles/{id}` | Referenced by services via `egress_profile_id` |
 | **Certificates & PKI** | `GET/POST /api/certificates`, `POST /api/certificates/{id}/issue`, `/api/pki/*` | Certificate usage reports referencing services |
-| **Plugin Publish & Policy** | `POST /api/plugins/{id}/publish`, `POST /api/plugins/{id}/unpublish` | Policy publish/unpublish targets `service_id` (updates `service.policy_ref`) |
-| **Backup & Import (v2)** | `POST /api/system/backup/export`, `POST /api/system/backup/import/preview`, `POST /api/system/backup/import`, `GET /api/system/backup/counts` | Exports v2 (`services.json`); preview & import accept both v1 and v2 with conversion reports |
+| **Plugin Publish & Policy** | `POST /api/plugins/{id}/publish`, `POST /api/plugins/{id}/unpublish`, `POST /api/plugins/{id}/configure` | `publish` / `unpublish` exposes or unpublishes an `http.backend-provider` instance as a Web Service (`frontend_url`, `targets`, `policy_chains`, optional `service_id`; `unpublish` takes `service_id`); policy plugins attach to services via `configure` (`bindings`) or `service.policy_ref` |
+| **Backup & Import (v2)** | `GET /api/system/backup/export`, `POST /api/system/backup/import/preview`, `POST /api/system/backup/import`, `GET /api/system/backup/counts` | Exports v2 (`services.json`, optional `?include=...`); preview & import accept both v1 and v2 with conversion reports |
 | **Operations & Revisions** | `GET /api/operations/{id}`, `GET /api/agents/{id}/revisions/{rev}`, `GET /api/revision-events` | See [Agent Sync Protocol & Revisions](./agent-revisions.md) |
 | **Prometheus Metrics** | `GET /api/metrics` (supports read-only `NRE_METRICS_TOKEN`) | Business metric label renamed to `service_id`; see [Observability](../guides/observability.md) |

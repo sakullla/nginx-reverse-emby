@@ -35,7 +35,7 @@ volumes:
 1. **先升级控制面。** 保持原有 panel/control URL 和 8080 listener，配置 PKI master key，启动后确认内部 PKI overview 为 healthy，并记录 PKI domain、epoch 和活动 CA generation。
 2. **确认 embedded identity。** 内嵌 `local` Agent 由控制面进程内登记，使用独立 tunnel identity 和本地凭据目录；不要为 `local` 创建或传递 enrollment token。
 3. **逐个登记远程 Agent。** 在 **高级 → 内部 PKI** 为现有 Agent ID 创建“绑定现有节点”的一次性 token。必须绑定原有稳定 Agent ID，不能用“新节点” token 生成替代身份。
-4. **在原数据目录执行 re-enrollment。** 以下命令使用兼容模式的面板入口。使用专用 TLS 的节点按 [Agent 专用 TLS 入网与恢复](../guides/agents.md#通过-agent-专用-tls-入口接入) 增加接入参数。
+4. **在原数据目录执行 re-enrollment。** 以下命令使用兼容模式的面板入口。使用专用 TLS 的节点按 [自动迁移与受信登记](../guides/agents.md#自动迁移与受信登记) 增加接入参数。
 
    ```bash
    curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- \
