@@ -34,6 +34,7 @@ const (
 	MaxPolicyMemoryBytes = pluginsdk.PolicyV1MaxMemoryBytes
 	MaxPolicyConcurrency = pluginsdk.PolicyV1MaxConcurrency
 	MaxPolicyInputBytes  = pluginsdk.PolicyV1MaxInputFrameBytes
+	MaxPolicyInitBytes   = pluginsdk.PolicyV1MaxInitFrameBytes
 	MaxPolicyOutputBytes = pluginsdk.PolicyV1MaxOutputFrameBytes
 	// BytesResponse encodes a non-empty value with a one-byte field tag, a
 	// two-byte length at this size, and the two-byte found=true field. Keeping
@@ -48,6 +49,7 @@ const (
 	MaxWAFHTTPBodyWindowBytes    = 64 << 10
 	MaxWAFHTTPFieldValueBytes    = MaxPolicyReadFieldValueBytes
 	MaxWAFHTTPHeadersBytes       = 32 << 10
+	MaxWAFHTTPMethodBytes        = 32
 	MaxWAFHTTPTrustedSourceBytes = len("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
 )
 
@@ -78,13 +80,16 @@ func (action Action) valid() bool {
 }
 
 type Decision struct {
-	Action     Action
-	StatusCode int
-	Stage      model.PolicyKind
-	PolicyID   string
-	Reason     string
-	Degraded   bool
-	Observed   bool
+	Action          Action
+	StatusCode      int
+	Stage           model.PolicyKind
+	PolicyID        string
+	Reason          string
+	EventID         string
+	RetryAfterSec   int
+	ResponseMessage string
+	Degraded        bool
+	Observed        bool
 }
 
 type Evaluator interface {
@@ -236,6 +241,13 @@ func PolicyResourceBudgetContract(budget model.PolicyResourceBudget) pluginsdk.P
 
 func ValidatePolicyResourceBudget(budget model.PolicyResourceBudget) error {
 	return PolicyResourceBudgetContract(budget).Validate()
+}
+
+func AdmitPolicyInitFrame(frameBytes int) error {
+	if frameBytes <= 0 || int64(frameBytes) > MaxPolicyInitBytes {
+		return BudgetErrorFor(pluginsdk.BudgetDimensionInput, "input-budget", errors.New("policy init protobuf frame exceeds its budget"))
+	}
+	return nil
 }
 
 func AdmitPolicyInputFrame(budget model.PolicyResourceBudget, frameBytes int) error {

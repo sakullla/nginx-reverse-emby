@@ -29,6 +29,7 @@ func PolicyWAFEvaluateRequestFrameBytes(extensionPoint, requestID string, payloa
 	normalized.Set(normalized.Descriptor().Fields().ByName("trusted_source_authenticated"), protoreflect.ValueOfBool(true))
 	normalized.Set(normalized.Descriptor().Fields().ByName("body_window_complete"), protoreflect.ValueOfBool(true))
 	normalized.Set(normalized.Descriptor().Fields().ByName("body_window_length"), protoreflect.ValueOfUint32(MaxWAFHTTPBodyWindowBytes))
+	setPolicyWireBytes(normalized, "method", make([]byte, MaxWAFHTTPMethodBytes))
 	normalizedFrame, err := (proto.MarshalOptions{Deterministic: true}).Marshal(normalized)
 	if err != nil {
 		return 0, fmt.Errorf("marshal deterministic normalized HTTP projection: %w", err)

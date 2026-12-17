@@ -1326,15 +1326,37 @@ register_agent() {
     }
 
     echo "[JOIN] Registering Go agent to: $MASTER_URL/panel-api/agents/register"
-    REGISTER_RESPONSE=$(curl -fsS \
+    # Keep the status separate from the private response body. Never follow
+    # redirects with registration credentials or print the response.
+    REGISTER_RESPONSE=$(curl -fsS -w ':%{http_code}' \
       -H "Content-Type: application/json" \
       -H "X-Register-Token: $REGISTER_TOKEN" \
       -H "X-Agent-Token: $registration_agent_token" \
       -d "$PAYLOAD" \
-      "$MASTER_URL/panel-api/agents/register")
+      "$MASTER_URL/panel-api/agents/register") || exit $?
+    register_status="${REGISTER_RESPONSE##*:}"
+    REGISTER_RESPONSE="${REGISTER_RESPONSE%:*}"
+    case "$register_status" in
+        2??) ;;
+        3??)
+            echo "Registration returned HTTP $register_status (redirect). Set --master-url to the final panel URL and check NRE_PUBLIC_URL." >&2
+            exit 1 ;;
+        *)
+            echo "Registration failed (HTTP $register_status)." >&2
+            exit 1 ;;
+    esac
+    REGISTER_RESPONSE="${REGISTER_RESPONSE#"${REGISTER_RESPONSE%%[![:space:]]*}"}"
+    case "$REGISTER_RESPONSE" in
+        '')
+            echo "Registration returned HTTP $register_status with an empty response. Check --master-url and proxy routing." >&2
+            exit 1 ;;
+        '<'*)
+            echo "Registration returned HTTP $register_status with HTML instead of JSON. Check --master-url and proxy routing for /panel-api/agents/register." >&2
+            exit 1 ;;
+    esac
     REGISTERED_AGENT_ID="$(extract_registered_agent_id "$REGISTER_RESPONSE")"
     [ -n "$REGISTERED_AGENT_ID" ] || {
-        echo "Registered agent id missing from register response" >&2
+        echo "Registration returned HTTP $register_status without a readable agent.id. Check the panel URL and join script version." >&2
         exit 1
     }
     if [ "${FIXED_REGISTER_TOKEN:-0}" = "1" ]; then
@@ -1543,7 +1565,14 @@ load_existing_agent_env_if_present() {
         AGENT_CONTROL_TOKEN_PERSISTED="1"
     fi
 
-    MASTER_URL="${MASTER_URL:-$NRE_MASTER_URL}"
+    # A failed first join can leave a token and URL but no assigned ID.
+    # Allow a freshly downloaded script to correct that URL on retry.
+    if [ "$COMMAND" = "join" ] && [ "$FIXED_REGISTER_TOKEN" = "1" ] &&
+       [ -z "$NRE_AGENT_ID" ] && [ -n "$DEFAULT_MASTER_URL" ]; then
+        MASTER_URL="${MASTER_URL:-$DEFAULT_MASTER_URL}"
+    else
+        MASTER_URL="${MASTER_URL:-$NRE_MASTER_URL}"
+    fi
     AGENT_NAME="${AGENT_NAME:-$NRE_AGENT_NAME}"
     if [ -n "$NRE_AGENT_TOKEN" ]; then
         # Once an active token exists, explicit input is only a proposed
@@ -1940,7 +1969,10 @@ run_join() {
     mkdir -p "$BIN_DIR"
     echo "[JOIN] Installing nre-agent to: $BIN_PATH"
     prepare_agent_registration
-    write_agent_env "$ENV_FILE"
+    # Keep a working node's URL intact if a fixed-token rejoin fails.
+    if [ "$FIXED_REGISTER_TOKEN" != "1" ] || [ -z "$AGENT_ID" ]; then
+        write_agent_env "$ENV_FILE"
+    fi
     register_agent
     write_agent_env "$ENV_FILE"
 

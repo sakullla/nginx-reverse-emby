@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -76,30 +75,10 @@ func defaultOfficialWAFPolicyRef(policies []storage.PluginPolicy, current *stora
 }
 
 func validateWAFPolicyOverlay(overlay json.RawMessage) error {
-	overlay = bytes.TrimSpace(overlay)
-	if len(overlay) == 0 || string(overlay) == "null" {
-		return nil
+	if err := pluginsdk.ValidateWAFPolicyOverlay(overlay); err != nil {
+		return fmt.Errorf("%w: policy_ref overlay is invalid: %v", ErrInvalidArgument, err)
 	}
-	if !json.Valid(overlay) {
-		return fmt.Errorf("%w: policy_ref overlay is invalid", ErrInvalidArgument)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(overlay))
-	decoder.DisallowUnknownFields()
-	var parsed struct {
-		Mode string `json:"mode"`
-	}
-	if err := decoder.Decode(&parsed); err != nil {
-		return fmt.Errorf("%w: policy_ref overlay is invalid", ErrInvalidArgument)
-	}
-	if decoder.More() {
-		return fmt.Errorf("%w: policy_ref overlay is invalid", ErrInvalidArgument)
-	}
-	switch strings.TrimSpace(parsed.Mode) {
-	case officialWAFOverlayModeObserve, officialWAFOverlayModeDeny:
-		return nil
-	default:
-		return fmt.Errorf("%w: policy_ref overlay is invalid", ErrInvalidArgument)
-	}
+	return nil
 }
 
 func applyDefaultOfficialWAFPolicyRef(ctx context.Context, store any, agentID string, current *storage.PolicyRef) (*storage.PolicyRef, error) {

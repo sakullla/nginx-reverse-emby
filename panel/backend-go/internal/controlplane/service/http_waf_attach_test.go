@@ -75,20 +75,57 @@ func TestDetachOfficialWAFPolicyRefJSONClearsMatchingIDs(t *testing.T) {
 
 func TestValidateWAFPolicyOverlay(t *testing.T) {
 	t.Parallel()
-	for _, overlay := range []json.RawMessage{nil, json.RawMessage(""), json.RawMessage("null"), json.RawMessage(`{"mode":"observe"}`), json.RawMessage(`{"mode":"deny"}`)} {
+	structured := json.RawMessage(`{
+		"mode":"deny",
+		"profile":"strict",
+		"anomaly_threshold":12,
+		"truncated_body_action":"observe_skip",
+		"disabled_groups":["scanner-ua"],
+		"rule_overrides":{"sqli-001":"observe"},
+		"exclusions":[{"rule_id":"xss-002","path_prefix":"/api/rich"}],
+		"rate_rules":[{"id":"rl-login","path_prefix":"/api/login","qps":5}],
+		"block_response":{"status_code":403,"message":"blocked by waf"}
+	}`)
+	// Build a structured overlay just under the 32 KiB limit (PolicyStageOverlayMaxBytes).
+	nearLimit := json.RawMessage(`{"mode":"deny","profile":"balanced","exclusions":[{"note":"` + strings.Repeat("a", 30*1024) + `"}]}`)
+	if len(nearLimit) <= 16<<10 || len(nearLimit) > pluginsdk.PolicyStageOverlayMaxBytes {
+		t.Fatalf("unexpected nearLimit size %d", len(nearLimit))
+	}
+	overLimit := json.RawMessage(`{"mode":"deny","exclusions":[{"note":"` + strings.Repeat("a", pluginsdk.PolicyStageOverlayMaxBytes) + `"}]}`)
+
+	for _, overlay := range []json.RawMessage{
+		nil,
+		json.RawMessage(""),
+		json.RawMessage("null"),
+		json.RawMessage(`{"mode":"observe"}`),
+		json.RawMessage(`{"mode":"deny"}`),
+		json.RawMessage(`{"profile":"relaxed","anomaly_threshold":20}`),
+		structured,
+		nearLimit,
+	} {
 		if err := validateWAFPolicyOverlay(overlay); err != nil {
-			t.Fatalf("valid overlay %s error = %v", overlay, err)
+			t.Fatalf("valid overlay (len=%d) error = %v", len(overlay), err)
 		}
 	}
 	for _, overlay := range []json.RawMessage{
 		json.RawMessage(`{}`),
 		json.RawMessage(`{"mode":"block"}`),
 		json.RawMessage(`{"mode":"deny","extra":true}`),
+		json.RawMessage(`{"profile":"paranoid"}`),
+		json.RawMessage(`{"anomaly_threshold":0}`),
+		json.RawMessage(`{"anomaly_threshold":100001}`),
+		json.RawMessage(`{"truncated_body_action":"drop"}`),
+		json.RawMessage(`{"disabled_groups":"sqli"}`),
+		json.RawMessage(`{"exclusions":["not-an-object"]}`),
+		json.RawMessage(`{"rate_rules":["not-an-object"]}`),
+		json.RawMessage(`{"block_response":"not-an-object"}`),
+		json.RawMessage(`{"mode":"deny","mode":"observe"}`),
 		json.RawMessage(`[]`),
 		json.RawMessage(`not-json`),
+		overLimit,
 	} {
 		if err := validateWAFPolicyOverlay(overlay); err == nil || !errors.Is(err, ErrInvalidArgument) {
-			t.Fatalf("invalid overlay %s error = %v", overlay, err)
+			t.Fatalf("invalid overlay (len=%d) error = %v", len(overlay), err)
 		}
 	}
 }
@@ -129,6 +166,18 @@ func TestValidateRulePolicyReferenceRejectsInvalidWAFOverlay(t *testing.T) {
 		ID: "official.waf-default", Overlay: json.RawMessage(`{"mode":"observe"}`),
 	}, policyExtensionHTTP); err != nil {
 		t.Fatalf("observe overlay error = %v", err)
+	}
+	structured := json.RawMessage(`{"mode":"deny","profile":"strict","anomaly_threshold":10,"exclusions":[{"note":"` + strings.Repeat("b", 28*1024) + `"}]}`)
+	if err := validateRulePolicyReference(t.Context(), store, "local", &storage.PolicyRef{
+		ID: "official.waf-default", Overlay: structured,
+	}, policyExtensionHTTP); err != nil {
+		t.Fatalf("structured 28 KiB overlay error = %v", err)
+	}
+	overLimit := json.RawMessage(`{"mode":"deny","exclusions":[{"note":"` + strings.Repeat("b", pluginsdk.PolicyStageOverlayMaxBytes) + `"}]}`)
+	if err := validateRulePolicyReference(t.Context(), store, "local", &storage.PolicyRef{
+		ID: "official.waf-default", Overlay: overLimit,
+	}, policyExtensionHTTP); err == nil || !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("over-limit waf overlay error = %v, want ErrInvalidArgument", err)
 	}
 }
 

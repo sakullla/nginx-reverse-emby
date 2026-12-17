@@ -6,6 +6,8 @@ const (
 	TaskTypePKISecurityUpdate        = "pki_security_update"
 	TaskTypePKIForceRotation         = "pki_force_rotation"
 	TaskTypePluginCall               = "plugin.call"
+	TaskTypePolicyStateList          = "policy.state.list"
+	TaskTypePolicyStateDelete        = "policy.state.delete"
 	TaskTypeProbeBackendReachability = "probe_backend_reachability"
 	TaskTypeQueryAccessLogs          = "query_access_logs"
 	TaskTypeQueryAgentLogs           = "query_agent_logs"

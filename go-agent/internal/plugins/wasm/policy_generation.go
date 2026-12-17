@@ -104,7 +104,7 @@ func preparePolicyStage(ctx context.Context, runtime *Runtime, generationID stri
 	if err != nil {
 		return preparedPolicyStage{}, fmt.Errorf("marshal init request: %w", err)
 	}
-	if err := policy.AdmitPolicyInputFrame(stage.ResourceBudget, len(initRequest)); err != nil {
+	if err := policy.AdmitPolicyInitFrame(len(initRequest)); err != nil {
 		return preparedPolicyStage{}, fmt.Errorf("admit init request frame: %w", err)
 	}
 	var provider *policy.DatasetGeneration
@@ -288,6 +288,7 @@ func validatePolicyStageEvidence(stage model.PolicyStage) error {
 func stageBudget(budget model.PolicyResourceBudget) Budget {
 	memoryPages := (uint64(budget.MemoryBytes) + pluginsdk.WASMPageSizeBytes - 1) / pluginsdk.WASMPageSizeBytes
 	return Budget{
+		MaxInitBytes:   uint32(pluginsdk.PolicyV1MaxInitFrameBytes),
 		MaxInputBytes:  uint32(budget.InputBytes),
 		MaxOutputBytes: uint32(budget.OutputBytes),
 		MemoryBytes:    budget.MemoryBytes,

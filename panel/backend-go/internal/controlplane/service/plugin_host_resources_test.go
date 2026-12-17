@@ -99,6 +99,16 @@ func TestPluginHostMutationsRequireDurableOperationID(t *testing.T) {
 	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimeEventList, Payload: eventListPayload}) {
 		t.Fatal("event.list unexpectedly required a mutation operation id")
 	}
+	policyStatePayload, err := json.Marshal(pluginsdk.PolicyStateManageRequest{Action: pluginsdk.PolicyStateManageActionList, AgentID: "edge-a", Prefix: pluginsdk.PolicyStateManageAllowedKeyPrefix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimePolicyStateManage, Payload: policyStatePayload}) {
+		t.Fatal("policy.state.manage unexpectedly required a mutation operation id")
+	}
+	if pluginHostOperationPermission(pluginsdk.HostRuntimePolicyStateManage) != pluginsdk.PermissionStorageWrite {
+		t.Fatal("policy.state.manage permission mapping changed")
+	}
 	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimePublicCertificate, Payload: []byte(`{"agent_id":"edge-a"}`)}) {
 		t.Fatal("certificate.public unexpectedly required a mutation operation id")
 	}

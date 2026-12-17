@@ -608,6 +608,126 @@ func TestPolicyModeDecisionsAndExplicitLegacyBridge(t *testing.T) {
 	}
 }
 
+func TestPolicyOverlayForModeLegacyWAFPreservesStructuredFields(t *testing.T) {
+	projection := PolicyStageModeProjection{
+		Stage: PolicyStageIdentity{Kind: PolicyOverlayStageWAF, PolicyID: "waf"},
+		Settings: PolicyModeSettings{
+			Handling:    PolicyModeHandlingLegacyWAF,
+			DefaultMode: policyModePointer(PolicyModeObserve),
+		},
+	}
+
+	// Absent stage defaults to {"mode":"deny"}.
+	emptyEnvelope := PolicyOverlayEnvelope{Schema: PolicyOverlaySchemaV1, Stages: []PolicyStageOverlay{}}
+	gotEmpty, err := PolicyOverlayForMode(emptyEnvelope, projection)
+	if err != nil || string(gotEmpty) != `{"mode":"deny"}` {
+		t.Fatalf("empty stage under legacy-waf-v1 = %s, %v", gotEmpty, err)
+	}
+
+	// Full structured WAF overlay with mode=observe preserves all 8 structured fields and rewrites only mode to deny.
+	structuredRaw := `{"mode":"observe","profile":"strict","anomaly_threshold":10,"truncated_body_action":"allow_silent","disabled_groups":["xss","sqli"],"rule_overrides":{"sqli-001":"observe"},"exclusions":[{"rule_id":"xss-001","path_prefix":"/api/articles"}],"rate_rules":[{"id":"login","path_prefix":"/api/login","qps":2,"burst":2}],"block_response":{"status_code":403,"message":"Blocked <WAF> & logged"}}`
+	structuredEnvelope, err := DecodePolicyOverlay(json.RawMessage(structuredRaw), PolicyOverlayDecodeContext{
+		Format:         PolicyOverlayFormatLegacyWAF,
+		LegacyPolicyID: "waf",
+	})
+	if err != nil {
+		t.Fatalf("DecodePolicyOverlay structured: %v", err)
+	}
+	for _, defaultMode := range []PolicyMode{PolicyModeObserve, PolicyModeEnforce} {
+		projection.Settings.DefaultMode = policyModePointer(defaultMode)
+		rewritten, err := PolicyOverlayForMode(structuredEnvelope, projection)
+		if err != nil {
+			t.Fatalf("PolicyOverlayForMode(%s) error: %v", defaultMode, err)
+		}
+		if err := ValidateWAFPolicyOverlay(rewritten); err != nil {
+			t.Fatalf("rewritten overlay failed ValidateWAFPolicyOverlay: %v", err)
+		}
+		if string(structuredEnvelope.Stages[0].Payload) != structuredRaw {
+			t.Fatal("PolicyOverlayForMode mutated stored envelope payload")
+		}
+		var originalFields, rewrittenFields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(structuredRaw), &originalFields); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(rewritten, &rewrittenFields); err != nil {
+			t.Fatal(err)
+		}
+		if len(rewrittenFields) != len(originalFields) {
+			t.Fatalf("field count = %d, want %d (%s)", len(rewrittenFields), len(originalFields), rewritten)
+		}
+		if string(rewrittenFields["mode"]) != `"deny"` {
+			t.Fatalf("rewritten mode = %s, want \"deny\"", rewrittenFields["mode"])
+		}
+		for _, field := range []string{
+			"profile",
+			"anomaly_threshold",
+			"truncated_body_action",
+			"disabled_groups",
+			"rule_overrides",
+			"exclusions",
+			"rate_rules",
+			"block_response",
+		} {
+			if !bytes.Equal(rewrittenFields[field], originalFields[field]) {
+				t.Fatalf("structured field %q changed: got %s, want %s", field, rewrittenFields[field], originalFields[field])
+			}
+		}
+	}
+
+	// Structured WAF overlay omitting "mode" injects "mode":"deny" while preserving structured fields.
+	noModeRaw := `{"profile":"balanced","anomaly_threshold":5,"exclusions":[{"rule_id":"sqli-001","path_prefix":"/search"}]}`
+	noModeEnvelope, err := DecodePolicyOverlay(json.RawMessage(noModeRaw), PolicyOverlayDecodeContext{
+		Format:         PolicyOverlayFormatLegacyWAF,
+		LegacyPolicyID: "waf",
+	})
+	if err != nil {
+		t.Fatalf("DecodePolicyOverlay no-mode: %v", err)
+	}
+	rewrittenNoMode, err := PolicyOverlayForMode(noModeEnvelope, projection)
+	if err != nil {
+		t.Fatalf("PolicyOverlayForMode no-mode error: %v", err)
+	}
+	var noModeFields map[string]json.RawMessage
+	if err := json.Unmarshal(rewrittenNoMode, &noModeFields); err != nil {
+		t.Fatal(err)
+	}
+	if string(noModeFields["mode"]) != `"deny"` ||
+		string(noModeFields["profile"]) != `"balanced"` ||
+		string(noModeFields["anomaly_threshold"]) != `5` ||
+		string(noModeFields["exclusions"]) != `[{"rule_id":"sqli-001","path_prefix":"/search"}]` {
+		t.Fatalf("rewritten no-mode overlay = %s", rewrittenNoMode)
+	}
+
+	// Invalid WAF payloads inside an envelope must fail closed under PolicyModeHandlingLegacyWAF.
+	for _, invalid := range []string{
+		`{}`,
+		`{"mode":"observe","extra":1}`,
+		`{"profile":"ultra"}`,
+		`{"anomaly_threshold":0}`,
+	} {
+		badEnvelope := PolicyOverlayEnvelope{
+			Schema: PolicyOverlaySchemaV1,
+			Stages: []PolicyStageOverlay{{Kind: PolicyOverlayStageWAF, PolicyID: "waf", Payload: json.RawMessage(invalid)}},
+		}
+		if _, err := PolicyOverlayForMode(badEnvelope, projection); err == nil {
+			t.Fatalf("PolicyOverlayForMode accepted invalid WAF payload %s", invalid)
+		}
+	}
+
+	// Structured overlay without mode at exact 32 KiB limit fails closed if injecting "mode":"deny" exceeds PolicyStageOverlayMaxBytes.
+	maxNoMode := json.RawMessage(`{"block_response":{"message":"` + strings.Repeat("a", PolicyStageOverlayMaxBytes-len(`{"block_response":{"message":""}}`)) + `"}}`)
+	if len(maxNoMode) != PolicyStageOverlayMaxBytes {
+		t.Fatalf("maxNoMode len = %d, want %d", len(maxNoMode), PolicyStageOverlayMaxBytes)
+	}
+	maxEnvelope := PolicyOverlayEnvelope{
+		Schema: PolicyOverlaySchemaV1,
+		Stages: []PolicyStageOverlay{{Kind: PolicyOverlayStageWAF, PolicyID: "waf", Payload: maxNoMode}},
+	}
+	if _, err := PolicyOverlayForMode(maxEnvelope, projection); err == nil {
+		t.Fatal("PolicyOverlayForMode accepted rewritten overlay exceeding PolicyStageOverlayMaxBytes")
+	}
+}
+
 func TestPolicyDefaultBundleGateAndManifestModeHandling(t *testing.T) {
 	update := PolicyDefaultSettingsUpdate{Stage: PolicyStageIdentity{Kind: "ip"}, Mode: PolicyModeObserve, ExpectedRevision: 0}
 	stage := PolicyStageIdentity{Kind: "ip", PolicyID: "owned"}

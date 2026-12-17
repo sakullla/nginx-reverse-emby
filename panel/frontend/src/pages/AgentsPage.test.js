@@ -199,7 +199,7 @@ describe('AgentsPage join modal', () => {
     }
   })
 
-  it('renders a one-line PowerShell join command for fixed register token on the Windows tab', async () => {
+  it('registers with the script download origin when using a fixed token', async () => {
     const wrapper = shallowMount(AgentsPage, {
       global: { stubs: { BaseModal: BaseModalStub } }
     })
@@ -207,14 +207,20 @@ describe('AgentsPage join modal', () => {
     try {
       await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
       await flushPromises()
-      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
-      await windowsTab.trigger('click')
       const checkbox = wrapper.get('.join-token-card__checkbox')
       await checkbox.setValue(false)
       await nextTick()
 
+      const linuxCommand = wrapper.get('.join-command-line').text()
+      expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)
+      expect(linuxCommand).toContain(`--master-url '${window.location.origin}'`)
+      expect(linuxCommand).toContain("--register-token 'fixed-token' --fixed-register-token")
+
+      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
+      await windowsTab.trigger('click')
       const command = wrapper.get('.join-command-line').text()
       expect(command).toContain("/join-agent.ps1')))")
+      expect(command).toContain(`-MasterUrl '${window.location.origin}'`)
       expect(command).toContain("-RegisterToken 'fixed-token'")
       expect(command).toContain('-FixedRegisterToken')
       expect(command).toContain('-InstallService')

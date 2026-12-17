@@ -15,7 +15,7 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
-
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"github.com/sakullla/nginx-reverse-emby/plugin-sdk/go/compatfixture"
 )
 
@@ -175,6 +175,69 @@ func TestPolicyGenerationRejectsOverflowAndConcurrencyBudgets(t *testing.T) {
 	overConcurrency.ResourceBudget.Concurrency = policy.MaxPolicyConcurrency + 1
 	if err := validatePolicyStageEvidence(overConcurrency); err == nil {
 		t.Fatal("accepted concurrency above the policy ceiling")
+	}
+}
+
+func TestPolicyGenerationSeparatesInitFrame1MiBFromEvaluateFrame128KiB(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx, RuntimeOptions{MaxMemoryPages: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+
+	// 1. stageBudget sets MaxInitBytes=1MiB while keeping MaxInputBytes=budget.InputBytes (<=128KiB).
+	b := stageBudget(model.PolicyResourceBudget{
+		TimeoutMS:   20,
+		MemoryBytes: pluginsdk.PolicyV1MaxMemoryBytes,
+		Concurrency: 4,
+		InputBytes:  pluginsdk.PolicyV1MaxInputFrameBytes,
+		OutputBytes: pluginsdk.PolicyV1MaxOutputFrameBytes,
+	})
+	if b.MaxInitBytes != uint32(pluginsdk.PolicyV1MaxInitFrameBytes) || b.MaxInputBytes != uint32(pluginsdk.PolicyV1MaxInputFrameBytes) {
+		t.Fatalf("stageBudget = %+v", b)
+	}
+
+	// 2. CompileGeneration accepts an InitRequest > 128 KiB (up to 1 MiB) when MaxInitBytes is 1 MiB,
+	// while Evaluate still enforces MaxInputBytes (<= 128 KiB).
+	largeInit := make([]byte, 256<<10)
+	copy(largeInit, compatfixture.CanonicalPolicyV1InitRequest())
+	generation, err := runtime.CompileGeneration(ctx, verifiedFixture(t), GenerationConfig{
+		ID:          "large-init-generation",
+		InitRequest: largeInit,
+		Budget: Budget{
+			MaxInitBytes:   uint32(pluginsdk.PolicyV1MaxInitFrameBytes),
+			MaxInputBytes:  uint32(pluginsdk.PolicyV1MaxInputFrameBytes),
+			MaxOutputBytes: uint32(pluginsdk.PolicyV1MaxOutputFrameBytes),
+			MaxMemoryPages: 16,
+			MaxConcurrency: 1,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CompileGeneration rejected 256KiB init frame under 1MiB MaxInitBytes: %v", err)
+	}
+	t.Cleanup(func() { _ = generation.Drain(context.Background()) })
+
+	// Evaluate frame exceeding 128 KiB must still be rejected with ErrorInputBudget.
+	oversizedEval := make([]byte, pluginsdk.PolicyV1MaxInputFrameBytes+1)
+	if _, err := generation.Evaluate(ctx, &testPolicyHost{}, oversizedEval); !IsCode(err, ErrorInputBudget) {
+		t.Fatalf("oversized evaluate frame error = %v, want ErrorInputBudget", err)
+	}
+
+	// InitRequest exceeding 1 MiB must be rejected.
+	oversizedInit := make([]byte, pluginsdk.PolicyV1MaxInitFrameBytes+1)
+	if _, err := runtime.CompileGeneration(ctx, verifiedFixture(t), GenerationConfig{
+		ID:          "oversized-init-generation",
+		InitRequest: oversizedInit,
+		Budget: Budget{
+			MaxInitBytes:   uint32(pluginsdk.PolicyV1MaxInitFrameBytes),
+			MaxInputBytes:  uint32(pluginsdk.PolicyV1MaxInputFrameBytes),
+			MaxOutputBytes: uint32(pluginsdk.PolicyV1MaxOutputFrameBytes),
+			MaxMemoryPages: 16,
+			MaxConcurrency: 1,
+		},
+	}); !IsCode(err, ErrorInputBudget) {
+		t.Fatalf("oversized >1MiB init frame error = %v, want ErrorInputBudget", err)
 	}
 }
 

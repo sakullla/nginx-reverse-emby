@@ -21,6 +21,16 @@ func TestRuntimeABIConstantsAndErrorsAreStable(t *testing.T) {
 	if PolicyABIV1 != "nre:policy/v1" || PolicyABIMajorVersion != 1 || RPCABIV1 != "nre:rpc/v1" {
 		t.Fatal("runtime ABI identifiers changed")
 	}
+	if PolicyV1MaxMemoryBytes != 32<<20 || PolicyV1MaxInitFrameBytes != 1<<20 || PolicyV1MaxInputFrameBytes != 128<<10 {
+		t.Fatalf("unexpected policy budgets: memory=%d init=%d input=%d", PolicyV1MaxMemoryBytes, PolicyV1MaxInitFrameBytes, PolicyV1MaxInputFrameBytes)
+	}
+	normalized := PolicyNormalizedHTTP{
+		Path:   []byte("/api/items"),
+		Method: []byte("POST"),
+	}
+	if string(normalized.Method) != "POST" || string(normalized.Path) != "/api/items" {
+		t.Fatalf("unexpected normalized HTTP snapshot: %+v", normalized)
+	}
 	if (&RuntimeError{Code: ErrorIncompatibleABI, Message: "mismatch"}).Error() != "incompatible_abi: mismatch" {
 		t.Fatal("runtime error wire semantics changed")
 	}

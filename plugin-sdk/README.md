@@ -36,7 +36,7 @@ artifacts belong only in `sakullla/sakullla-plugins`.
   from both v1 IDLs. From `plugin-sdk`,
   `go run ./go/protoschema/cmd/generate` reproduces it without a
   platform `protoc` installation. Its SHA-256 is
-  `2abec011209434be336af2a245d10268c891914aa6f12b60c8eea2d71a8d5170`.
+  `a061bbbb691d0b9f378194afd06a6e5666a875a1a4056d765a8c041a78a4543f`.
   Fast tests recompile both checked-in sources, require byte-for-byte descriptor
   and generator equality, and lock every policy message plus the RPC message,
   service, method, and streaming surface. The golden guest round trip creates
@@ -253,8 +253,8 @@ domain matching remains in the RPC dataset lookup contract. `PolicyDatasetHost`
 and `PolicyTrustedSourceHost` are optional interfaces, so existing implementations
 continue compiling. Host implementations must resolve actual authorization and
 cooperate with cancellation, using the enclosing admission context so query time
-cannot reset the 20 ms deadline. The 16 MiB memory and complete input/output frame
-limits remain unchanged.
+cannot reset the 20 ms deadline. The 32 MiB memory ceiling, 1 MiB init frame
+ceiling, and 128 KiB evaluate / 4 KiB output complete frame limits apply.
 
 The SDK policy codecs validate raw frames before protobuf decoding, rejecting
 duplicate scalars, conflicting results, unknown fields, invalid enums and bounds.
@@ -363,8 +363,8 @@ replacement. `node_id`, `kind` and `id` remain display identity; they do not
 authorize an overlay mutation. `list-entries` returns at most 64 current entries
 for the selected owned instance/stage as `PolicyEntrySnapshot` values, including
 each exact target/token, typed desired settings, optional stage overlay and any
-available node applied status. Every overlay is a JSON object within the existing
-16 KiB stage bound, and the complete response remains within the 1 MiB HostRuntime
+available node applied status. Every overlay is a JSON object within the
+32 KiB stage bound, and the complete response remains within the 1 MiB HostRuntime
 payload bound; there is no cursor or global entry registry.
 
 `replace-entry` with a token atomically replaces both its typed mode and complete
