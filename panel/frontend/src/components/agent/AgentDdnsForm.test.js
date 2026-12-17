@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import AgentDdnsForm from './AgentDdnsForm.vue'
 import { selectOption } from '../../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const pluginMocks = vi.hoisted(() => ({
   fetchPluginCapabilitiesStatus: vi.fn(),
@@ -328,5 +329,41 @@ describe('AgentDdnsForm', () => {
     expect(offlineWrapper.get('[data-testid="agent-ddns-form-save"]').element.disabled).toBe(false)
     await offlineWrapper.get('[data-testid="agent-ddns-form-save"]').trigger('click')
     expect(offlineWrapper.emitted('save')).toHaveLength(1)
+  })
+})
+
+describe('AgentDdnsForm en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders DDNS status and configuration controls without leaking Chinese', async () => {
+    pluginMocks.fetchPluginCapabilitiesStatus.mockReset().mockResolvedValue({
+      marketplace_available: true,
+      capabilities: [
+        {
+          plugin_id: 'cloudflare-dns',
+          display_name: 'Multi-DNS Credential Center',
+          state: 'enabled',
+          installed: true,
+          enabled: true,
+          providers: ['cloudflare']
+        }
+      ]
+    })
+    const wrapper = mountForm({
+      activeDomain: 'edge.example.com',
+      status: {
+        status: 'ok',
+        last_resolved_ipv4: '203.0.113.10',
+        last_success_at_unix: 1700
+      },
+      modelValue: defaultModel({
+        enabled: true,
+        domain: '',
+        ipv4: { enabled: true, source: 'interface', interface: '' },
+        ipv6: { enabled: false, source: 'public_api', interface: '' }
+      })
+    })
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

@@ -7,14 +7,21 @@
 <script setup>
 import { computed } from 'vue'
 import BaseBadge from './base/BaseBadge.vue'
-import { getAgentStatus, getAgentStatusLabel } from '../utils/agentHelpers.js'
+import { useI18n } from '../i18n/index.js'
+import { getAgentStatus } from '../utils/agentHelpers.js'
 
 const props = defineProps({
   agent: { type: Object, required: true },
 })
 
+const { t } = useI18n()
+
 const status = computed(() => getAgentStatus(props.agent))
-const label = computed(() => getAgentStatusLabel(status.value))
+const label = computed(() => {
+  const key = `agents.status.${status.value}`
+  const translated = t(key)
+  return translated !== key ? translated : '—'
+})
 
 const TONE_MAP = {
   online: 'success',
@@ -30,12 +37,10 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
 .agent-status-badge {
   position: relative;
   padding: 4px 10px;
-  font-weight: var(--font-bold);
-  letter-spacing: 0.02em;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
 }
 
-/* Subtle tone-aware inner border to make the badge feel refined
-   in dashboard card headers without changing its semantic color. */
 .agent-status-badge::after {
   content: '';
   position: absolute;
@@ -47,7 +52,7 @@ const tone = computed(() => TONE_MAP[status.value] || 'neutral')
 }
 
 .agent-status-badge:deep(.base-badge__dot) {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 </style>

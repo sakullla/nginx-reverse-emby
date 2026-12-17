@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AgentFilterBar from './AgentFilterBar.vue'
+import AgentPicker from './AgentPicker.vue'
+import QuickAgentSelect from './QuickAgentSelect.vue'
 import { selectOption } from '../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
+
+vi.mock('../context/AgentContext.js', () => ({
+  useAgent: () => ({ recordAgentUsage: vi.fn() })
+}))
 
 const baseProps = {
   view: 'monitor',
@@ -100,5 +107,60 @@ describe('AgentFilterBar', () => {
 
     await w.get('button[aria-label="列表视图"]').trigger('click')
     expect(w.emitted('update:view')?.at(-1)).toEqual(['list'])
+  })
+
+  it('offers service-count sort options instead of legacy rule counts', async () => {
+    const w = mountBar()
+
+    await selectOption(w, 'button[aria-label="排序字段"]', '服务总数')
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['services_count'])
+
+    await selectOption(w, 'button[aria-label="排序字段"]', '网站服务')
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['web_services_count'])
+
+    await selectOption(w, 'button[aria-label="排序字段"]', '端口服务')
+    expect(w.emitted('update:sortField')?.at(-1)).toEqual(['port_services_count'])
+  })
+})
+
+describe('AgentFilterBar en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders sort and view controls without leaking Chinese', async () => {
+    const w = mountBar({ statusFilter: 'online', modeFilter: 'pull', tagFilter: 'hk' })
+    const sortControl = w.get('.sort-control')
+    const viewToggle = w.get('.view-toggle')
+    expect(collectLeakedChinese(sortControl.element)).toEqual([])
+    expect(collectLeakedChinese(viewToggle.element)).toEqual([])
+    expect(w.get('input[type="search"]').attributes('placeholder')).toContain('Search node')
+  })
+
+  it('renders AgentPicker and QuickAgentSelect without leaking Chinese', async () => {
+    const sampleAgents = Array.from({ length: 7 }, (_, i) => ({
+      id: `node-${i + 1}`,
+      name: `Node ${i + 1}`,
+      status: i === 0 ? 'online' : 'offline',
+      config_blocked: i === 1 ? 'needs_upgrade' : '',
+      last_seen_at: new Date().toISOString()
+    }))
+
+    const picker = mount(AgentPicker, {
+      attachTo: document.body,
+      props: { agents: sampleAgents, showAllOption: true }
+    })
+    await picker.get('.agent-picker__trigger').trigger('click')
+    await nextTick()
+    expect(collectLeakedChinese(picker.element)).toEqual([])
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    picker.unmount()
+
+    const quick = mount(QuickAgentSelect, {
+      attachTo: document.body,
+      props: { agents: sampleAgents, agentId: '__all__' }
+    })
+    await quick.get('.quick-agent-select__chip--more').trigger('click')
+    await nextTick()
+    expect(collectLeakedChinese(quick.element)).toEqual([])
+    quick.unmount()
   })
 })

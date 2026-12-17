@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import AgentMonitorCard from './AgentMonitorCard.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 describe('AgentMonitorCard', () => {
   it('does not display DDNS status in the agent list', () => {
@@ -223,5 +224,74 @@ describe('AgentMonitorCard', () => {
     expect(wrapper.find('[data-testid="monitor-card-offline"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="monitor-card-offline-last-seen"]').text()).toBe('最后在线 5 分钟前')
     expect(wrapper.find('[data-testid="monitor-card-cpu"]').exists()).toBe(false)
+  })
+
+  it('shows needs_upgrade badge, hint, and services_count summary', () => {
+    const wrapper = mount(AgentMonitorCard, {
+      props: {
+        agent: {
+          id: 'edge-hk',
+          name: 'HK Edge',
+          status: 'online',
+          config_blocked: 'needs_upgrade',
+          services_count: { web: 4, port: 2 },
+          last_seen_ip: '203.0.113.8',
+          last_seen_at: new Date().toISOString(),
+          tags: ['hk']
+        }
+      }
+    })
+
+    expect(wrapper.get('[data-testid="monitor-card-needs-upgrade"]').text()).toContain('需升级')
+    expect(wrapper.get('[data-testid="monitor-card-upgrade-hint"]').text()).toContain('需升级')
+    expect(wrapper.get('[data-testid="monitor-card-services-count"]').text()).toContain('4 网站 · 2 端口')
+  })
+})
+
+describe('AgentMonitorCard en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders online, offline, and needs_upgrade states without leaking Chinese', () => {
+    const online = mount(AgentMonitorCard, {
+      props: {
+        agent: {
+          id: 'edge-1',
+          name: 'Edge 01',
+          status: 'online',
+          config_blocked: 'needs_upgrade',
+          services_count: { web: 3, port: 1 },
+          last_seen_ip: '203.0.113.10',
+          last_seen_at: new Date().toISOString(),
+          tags: ['edge'],
+          metrics: {
+            cpu_used_cores: 1.5,
+            cpu_total_cores: 4,
+            cpu_usage_percent: 37,
+            memory_used_bytes: 2 * 1024 ** 3,
+            memory_total_bytes: 8 * 1024 ** 3,
+            memory_usage_percent: 25,
+            disk_used_bytes: 20 * 1024 ** 3,
+            disk_total_bytes: 100 * 1024 ** 3,
+            disk_usage_percent: 20,
+            network: { rx_bytes_per_second: 1024, tx_bytes_per_second: 512 }
+          }
+        }
+      }
+    })
+    expect(collectLeakedChinese(online.element)).toEqual([])
+
+    const offline = mount(AgentMonitorCard, {
+      props: {
+        agent: {
+          id: 'edge-2',
+          name: 'Edge 02',
+          status: 'offline',
+          services_count: { web: 1, port: 0 },
+          last_seen_ip: '203.0.113.11',
+          last_seen_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString()
+        }
+      }
+    })
+    expect(collectLeakedChinese(offline.element)).toEqual([])
   })
 })

@@ -1,22 +1,24 @@
 <template>
   <div class="quick-agent-select">
     <div v-if="!agents.length" class="quick-agent-select__empty">
-      暂无可用节点
+      {{ t('agents.picker.empty') }}
     </div>
     <div v-else class="quick-agent-select__chips">
       <button
+        type="button"
         class="quick-agent-select__chip"
         :class="{ 'quick-agent-select__chip--active': isAllSelected }"
-        title="全部节点"
+        :title="t('agents.picker.allNodes')"
         :aria-pressed="isAllSelected"
         @click="selectAll"
       >
-        <span class="quick-agent-select__chip-name">全部节点</span>
+        <span class="quick-agent-select__chip-name">{{ t('agents.picker.allNodes') }}</span>
       </button>
 
       <button
         v-for="agent in visibleAgents"
         :key="agent.id"
+        type="button"
         class="quick-agent-select__chip"
         :class="{ 'quick-agent-select__chip--active': !isAllSelected && agent.id === agentId }"
         :title="agent.name"
@@ -37,13 +39,14 @@
       >
         <button
           ref="moreButtonRef"
+          type="button"
           class="quick-agent-select__chip quick-agent-select__chip--more"
           aria-haspopup="listbox"
           :aria-expanded="moreOpen"
           @click="moreOpen = !moreOpen"
         >
-          +{{ hiddenAgents.length }} 更多
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          {{ t('agents.picker.moreCount', { count: hiddenAgents.length }) }}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <polyline points="6 9 12 15 18 9"/>
           </svg>
         </button>
@@ -57,19 +60,20 @@
               ref="searchInputRef"
               v-model="moreSearch"
               class="quick-agent-select__dropdown-input"
-              placeholder="搜索节点..."
+              :placeholder="t('agents.picker.searchPlaceholder')"
             />
           </div>
           <div
             class="quick-agent-select__dropdown-list"
             role="listbox"
-            aria-label="更多节点"
+            :aria-label="t('agents.picker.moreListAria')"
             :aria-activedescendant="activeDescendantId || undefined"
           >
             <button
               v-for="(agent, i) in filteredHiddenAgents"
               :id="`quick-agent-option-${i}`"
               :key="agent.id"
+              type="button"
               class="quick-agent-select__dropdown-item"
               :class="{ active: !isAllSelected && agent.id === agentId, 'quick-agent-select__dropdown-item--highlight': activeIndex === i }"
               role="option"
@@ -81,9 +85,10 @@
                 :class="`quick-agent-select__status-dot--${getAgentStatus(agent)}`"
               />
               <span class="quick-agent-select__dropdown-name">{{ agent.name }}</span>
+              <span v-if="isAgentNeedsUpgrade(agent)" class="quick-agent-select__upgrade-tag">{{ t('agents.picker.needsUpgradeShort') }}</span>
             </button>
             <div v-if="!filteredHiddenAgents.length" class="quick-agent-select__dropdown-empty" role="status">
-              没有匹配的节点
+              {{ t('agents.picker.noMatch') }}
             </div>
           </div>
         </div>
@@ -94,7 +99,9 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useI18n } from '../i18n/index.js'
 import { getAgentStatus } from '../utils/agentHelpers.js'
+import { isAgentNeedsUpgrade } from './agent/agentUpgrade.js'
 import { useAgent } from '../context/AgentContext.js'
 import { ALL_AGENTS_FILTER, isAllAgentsFilter } from '../utils/agentFilter.js'
 
@@ -105,6 +112,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:agentId'])
 
+const { t } = useI18n()
 const { recordAgentUsage } = useAgent()
 
 const MAX_VISIBLE = 5
@@ -116,7 +124,6 @@ const moreRef = ref(null)
 const moreButtonRef = ref(null)
 const searchInputRef = ref(null)
 
-// Roving arrow-key highlight over the hidden-agent options.
 const activeIndex = ref(-1)
 watch([moreOpen, moreSearch], () => {
   activeIndex.value = -1
@@ -177,7 +184,6 @@ const sortedAgents = computed(() => {
   const recent = getRecentList()
   const list = [...props.agents].sort((a, b) => a.name.localeCompare(b.name))
 
-  // Build priority set: selected concrete agent first, then recent (deduplicated)
   const priorityIds = []
   const seen = new Set()
 
@@ -192,7 +198,6 @@ const sortedAgents = computed(() => {
     }
   }
 
-  // Partition: priority agents that exist, then the rest
   const priorityAgents = []
   const remainingAgents = []
   for (const agent of list) {
@@ -203,7 +208,6 @@ const sortedAgents = computed(() => {
     }
   }
 
-  // Sort priority agents by priorityIds order
   const priorityMap = new Map(priorityIds.map((id, idx) => [id, idx]))
   priorityAgents.sort((a, b) => priorityMap.get(a.id) - priorityMap.get(b.id))
 
@@ -269,7 +273,7 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-3);
   border-radius: var(--radius-md);
-  border: var(--border-width-thin) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -320,21 +324,10 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   flex-shrink: 0;
 }
 
-.quick-agent-select__status-dot--online {
-  background: var(--color-success);
-}
-
-.quick-agent-select__status-dot--offline {
-  background: var(--color-text-muted);
-}
-
-.quick-agent-select__status-dot--failed {
-  background: var(--color-danger);
-}
-
-.quick-agent-select__status-dot--pending {
-  background: var(--color-warning);
-}
+.quick-agent-select__status-dot--online { background: var(--color-success); }
+.quick-agent-select__status-dot--offline { background: var(--color-text-muted); }
+.quick-agent-select__status-dot--failed { background: var(--color-danger); }
+.quick-agent-select__status-dot--pending { background: var(--color-warning); }
 
 .quick-agent-select__more {
   position: relative;
@@ -344,25 +337,24 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   position: absolute;
   top: calc(100% + var(--space-1-5));
   left: 0;
-  width: 220px;
+  width: 240px;
   background: var(--color-bg-surface-raised);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-xl);
   z-index: var(--z-dropdown);
-  animation: scaleIn var(--duration-fast) var(--ease-bounce) both;
   overflow: hidden;
 }
 
 .quick-agent-select__dropdown-search {
   padding: var(--space-2);
-  border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .quick-agent-select__dropdown-input {
   width: 100%;
   padding: var(--space-1-5) var(--space-2-5);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   font-size: var(--text-xs);
@@ -370,8 +362,6 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast) var(--ease-default),
-              box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .quick-agent-select__dropdown-input:focus {
@@ -385,10 +375,6 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   padding: var(--space-1);
   scrollbar-width: thin;
 }
-
-.quick-agent-select__dropdown-list::-webkit-scrollbar { width: 6px; }
-.quick-agent-select__dropdown-list::-webkit-scrollbar-track { background: transparent; }
-.quick-agent-select__dropdown-list::-webkit-scrollbar-thumb { background: var(--color-border-default); border-radius: var(--radius-full); }
 
 .quick-agent-select__dropdown-item {
   display: flex;
@@ -422,6 +408,16 @@ onUnmounted(() => document.removeEventListener('mousedown', handleClickOutside))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.quick-agent-select__upgrade-tag {
+  font-size: var(--text-2xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-warning);
+  background: var(--color-warning-50);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
 }
 
 .quick-agent-select__dropdown-empty {

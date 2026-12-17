@@ -1,67 +1,99 @@
 <template>
   <div class="agents-page" :class="{ 'agents-page--bulk-active': bulkBarVisible }">
-    <div class="agents-page__header">
+    <header class="agents-page__header">
       <div class="agents-page__header-left">
-        <h1 class="agents-page__title">节点管理</h1>
+        <h1 class="agents-page__title">{{ t('agents.page.title') }}</h1>
         <p class="agents-page__subtitle" data-testid="agents-subtitle">{{ subtitleText }}</p>
       </div>
       <div class="agents-page__header-right">
-        <button
-          class="btn btn-secondary agents-page__refresh"
+        <BaseButton
+          variant="secondary"
+          class="agents-page__refresh"
           data-testid="agents-refresh"
           :disabled="isFetching"
-          :title="isFetching ? '刷新中…' : '刷新节点列表'"
+          :title="isFetching ? t('agents.page.refreshing') : t('agents.page.refreshTitle')"
           @click="refreshAgents"
         >
-          <svg v-if="!isFetching" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-          <span class="btn-text">{{ isFetching ? '刷新中...' : '刷新' }}</span>
-        </button>
+          <svg v-if="!isFetching" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          <span class="btn-text">{{ isFetching ? t('agents.page.refreshing') : t('agents.page.refresh') }}</span>
+        </BaseButton>
         <a
-          title="查看文档"
+          :title="t('agents.page.docs')"
           class="btn btn-secondary docs-link agents-page__docs-link"
           :href="DOC_LINKS.agents"
           target="_blank"
           rel="noopener"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
           </svg>
-          <span class="btn-text">查看文档</span>
+          <span class="btn-text">{{ t('agents.page.docs') }}</span>
         </a>
-        <button
+        <BaseButton
           v-if="canBulk"
-          type="button"
-          class="btn btn-secondary agents-page__bulk-toggle"
+          variant="secondary"
+          class="agents-page__bulk-toggle"
           :class="{ 'is-active': bulkMode }"
           :aria-pressed="bulkMode ? 'true' : 'false'"
-          title="批量操作"
+          :title="t('agents.page.bulkTitle')"
           data-testid="agents-bulk-toggle"
           @click="toggleBulkMode"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
             <line x1="13" y1="6.5" x2="21" y2="6.5"/>
             <rect x="3" y="14" width="7" height="7" rx="1.5"/>
             <line x1="13" y1="17.5" x2="21" y2="17.5"/>
           </svg>
-          <span class="btn-text">{{ bulkMode ? '退出批量' : '批量' }}</span>
-        </button>
-        <button v-if="selectedAgentId" class="btn btn-secondary" :disabled="applying" @click="handleApply">
-          <svg v-if="!applying" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-          {{ applying ? '推送中...' : '推送配置' }}
-        </button>
-        <button class="btn btn-primary" @click="openJoinModal">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <span class="btn-text">{{ bulkMode ? t('agents.page.exitBulk') : t('agents.page.bulk') }}</span>
+        </BaseButton>
+        <BaseButton v-if="selectedAgentId" variant="secondary" :disabled="applying" @click="handleApply">
+          <svg v-if="!applying" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+          {{ applying ? t('agents.page.pushing') : t('agents.page.pushConfig') }}
+        </BaseButton>
+        <BaseButton variant="primary" data-testid="agents-join-btn" @click="openJoinModal">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
           </svg>
-          加入节点
-        </button>
+          {{ t('agents.page.addNode') }}
+        </BaseButton>
       </div>
-    </div>
+    </header>
 
     <OperationStatusList />
+
+    <!-- Needs-upgrade gate banner -->
+    <BaseCallout
+      v-if="needsUpgradeAgents.length"
+      tone="warning"
+      class="agents-page__upgrade-banner"
+      data-testid="agents-upgrade-banner"
+      :title="t('agents.upgrade.bannerTitle', { count: needsUpgradeAgents.length })"
+    >
+      <p>{{ t('agents.upgrade.bannerBody') }}</p>
+      <p class="agents-page__upgrade-nodes" data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</p>
+      <template #actions>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          data-testid="agents-upgrade-guide-btn"
+          @click="upgradeGuideOpen = true"
+        >
+          {{ t('agents.upgrade.openGuide') }}
+        </BaseButton>
+        <BaseButton
+          v-if="needsUpgradeAgents.length === 1"
+          variant="ghost"
+          size="sm"
+          data-testid="agents-upgrade-view-node"
+          @click="router.push(`/agents/${needsUpgradeAgents[0].id}`)"
+        >
+          {{ t('agents.upgrade.viewNode') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
 
     <!-- Filter Bar -->
     <AgentFilterBar
@@ -83,8 +115,8 @@
       v-if="isError && !agents.length && !isLoading"
       class="agents-page__error"
       data-testid="agents-error"
-      title="节点列表加载失败"
-      message="请检查控制面连接后重试"
+      :title="t('agents.page.loadErrorTitle')"
+      :message="t('agents.page.loadErrorMessage')"
       :retrying="isFetching"
       @retry="refreshAgents"
     />
@@ -92,16 +124,16 @@
     <!-- Empty with filters -->
     <EmptyState
       v-if="agents.length && !filteredAgents.length"
-      title="没有符合筛选条件的节点"
+      :title="t('agents.page.filterEmptyTitle')"
       description=""
     >
       <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
       </template>
       <template #action>
-        <button class="btn btn-secondary" @click="clearFilters">清除筛选</button>
+        <BaseButton variant="secondary" @click="clearFilters">{{ t('agents.page.clearFilters') }}</BaseButton>
       </template>
     </EmptyState>
 
@@ -111,6 +143,7 @@
       name="agent-list"
       tag="div"
       class="agent-grid"
+      data-testid="agent-monitor-grid"
     >
       <div
         v-for="agent in pagedAgents"
@@ -122,11 +155,11 @@
           <input
             type="checkbox"
             class="agent-grid__checkbox"
-            :aria-label="`选择节点 ${agent.name}`"
+            :aria-label="t('agents.page.selectNodeAria', { name: agent.name })"
             :checked="bulk.isSelected(String(agent.id))"
             @change="onSelectAgent(agent)"
           />
-          <span>选择</span>
+          <span>{{ t('agents.page.selectShort') }}</span>
         </label>
         <AgentMonitorCard
           :agent="agent"
@@ -172,32 +205,43 @@
       @cancel="exitBulkMode"
     />
 
-    <EmptyState v-if="!agents.length && !isLoading && !isError" title="暂无节点" description="加入第一台 Agent 节点，开始管理流量规则。">
+    <EmptyState
+      v-if="!agents.length && !isLoading && !isError"
+      :title="t('agents.page.emptyTitle')"
+      :description="t('agents.page.emptyDescription')"
+    >
       <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>
           <line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>
         </svg>
       </template>
       <template #action>
-        <button class="btn btn-primary" data-testid="agents-empty-join" @click="openJoinModal">去加入节点</button>
+        <BaseButton variant="primary" data-testid="agents-empty-join" @click="openJoinModal">{{ t('agents.page.emptyAddCta') }}</BaseButton>
       </template>
     </EmptyState>
 
     <SkeletonList v-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
+    <AgentUpgradeGuideModal
+      v-model="upgradeGuideOpen"
+      :agents="needsUpgradeAgents"
+      :show-node-links="true"
+      @view-node="item => router.push(`/agents/${item.id}`)"
+    />
+
     <BaseModal
       :model-value="showJoinModal"
-      title="加入 Agent 节点"
-      subtitle="复制命令到目标主机执行，节点上线后会出现在列表中"
+      :title="t('agents.join.title')"
+      :subtitle="t('agents.join.subtitle')"
       size="lg"
       :close-on-click-modal="true"
       @update:model-value="onJoinModalChange"
     >
       <div class="join-modal">
         <section class="join-section">
-          <div class="join-section__label">目标平台</div>
-          <div class="join-platforms" role="tablist" aria-label="目标平台">
+          <div class="join-section__label">{{ t('agents.join.platformLabel') }}</div>
+          <div class="join-platforms" role="tablist" :aria-label="t('agents.join.platformLabel')">
             <button
               v-for="p in platforms"
               :key="p.id"
@@ -220,10 +264,10 @@
 
         <section class="join-section">
           <div class="join-section__head">
-            <div class="join-section__label">加入命令</div>
-            <button
-              type="button"
-              class="btn btn--primary btn--sm"
+            <div class="join-section__label">{{ t('agents.join.commandLabel') }}</div>
+            <BaseButton
+              variant="primary"
+              size="sm"
               :disabled="!canCopyJoinCommand"
               :class="{ 'btn--copied': copied }"
               @click="copyCommand"
@@ -235,8 +279,8 @@
               <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <polyline points="20 6 9 17 4 12"/>
               </svg>
-              {{ copied ? '已复制' : '复制命令' }}
-            </button>
+              {{ copied ? t('agents.join.copied') : t('agents.join.copyCommand') }}
+            </BaseButton>
           </div>
           <div
             class="join-command-card"
@@ -248,7 +292,7 @@
             <code class="join-command-line">{{ displayJoinCommand }}</code>
           </div>
           <p v-if="joinLocalBootstrap" class="join-status__text">
-            通过受信管理通道获取令牌、CA 指纹和安装文件。将脚本、Agent 二进制与清单放到同一目录后运行。
+            {{ t('agents.join.localBootstrapHint') }}
           </p>
         </section>
 
@@ -262,11 +306,11 @@
             >
             <span class="join-token-card__body">
               <span class="join-token-card__title-row">
-                <strong>一次性令牌</strong>
-                <span class="join-token-card__badge">默认</span>
+                <strong>{{ t('agents.join.oneTimeTitle') }}</strong>
+                <span class="join-token-card__badge">{{ t('agents.join.oneTimeDefaultBadge') }}</span>
               </span>
               <span class="join-token-card__desc">
-                勾选后签发 10 分钟有效的一次性登记令牌；取消后改用固定令牌（兼容旧式注册，不签发 Relay mTLS）
+                {{ t('agents.join.oneTimeDesc') }}
               </span>
             </span>
           </label>
@@ -283,17 +327,17 @@
               <span class="join-status__dot" aria-hidden="true"></span>
               <span class="join-status__text">{{ joinStatusText }}</span>
             </div>
-            <button
+            <BaseButton
               v-if="useOneTimeToken && !joinTokenBusy"
-              type="button"
-              class="btn btn--secondary btn--sm"
+              variant="secondary"
+              size="sm"
               @click="createJoinEnrollmentToken"
-            >{{ joinTokenError ? '重试生成' : '重新生成' }}</button>
+            >{{ joinTokenError ? t('agents.join.retryGenerate') : t('agents.join.regenerate') }}</BaseButton>
           </div>
         </section>
 
         <section class="join-section">
-          <div class="join-section__label">执行步骤</div>
+          <div class="join-section__label">{{ t('agents.join.stepsLabel') }}</div>
           <ol class="join-steps">
             <li v-for="(step, index) in getCurrentSteps()" :key="step">
               <span class="join-steps__index">{{ index + 1 }}</span>
@@ -307,7 +351,7 @@
     <!-- Edit Modal -->
     <BaseModal
       :model-value="!!editingAgent"
-      title="编辑节点"
+      :title="t('agents.edit.title')"
       :subtitle="editingAgent?.name || editingAgent?.id"
       size="md"
       :show-footer="true"
@@ -319,7 +363,7 @@
     >
       <div class="edit-modal" data-testid="agents-edit-modal-body">
         <div class="form-group">
-          <label for="agents-edit-name">节点名称</label>
+          <label for="agents-edit-name">{{ t('agents.edit.nameLabel') }}</label>
           <input
             id="agents-edit-name"
             ref="editNameInputRef"
@@ -327,7 +371,7 @@
             class="input-base"
             :class="{ 'input-error': Boolean(editErrors.name) }"
             data-testid="agents-edit-name"
-            placeholder="输入节点名称"
+            :placeholder="t('agents.edit.namePlaceholder')"
             :aria-invalid="editErrors.name ? 'true' : undefined"
             :aria-describedby="editErrors.name ? 'agents-edit-name-error' : undefined"
             @input="editErrors.name = ''"
@@ -338,7 +382,7 @@
           </FieldError>
         </div>
         <div v-if="!editingAgent?.is_local" class="form-group">
-          <label for="agents-edit-outbound">出网代理</label>
+          <label for="agents-edit-outbound">{{ t('agents.edit.outboundLabel') }}</label>
           <input
             id="agents-edit-outbound"
             ref="editOutboundInputRef"
@@ -346,7 +390,7 @@
             class="input-base"
             :class="{ 'input-error': Boolean(editErrors.outbound_proxy_url) }"
             data-testid="agents-edit-outbound"
-            placeholder="socks://user:pass@127.0.0.1:1080"
+            :placeholder="t('agents.edit.outboundPlaceholder')"
             :aria-invalid="editErrors.outbound_proxy_url ? 'true' : undefined"
             :aria-describedby="editErrors.outbound_proxy_url ? 'agents-edit-outbound-error' : 'agents-edit-outbound-hint'"
             @input="editErrors.outbound_proxy_url = ''"
@@ -355,20 +399,20 @@
           <FieldError v-if="editErrors.outbound_proxy_url" id="agents-edit-outbound-error" data-testid="agents-edit-outbound-error">
             {{ editErrors.outbound_proxy_url }}
           </FieldError>
-          <span id="agents-edit-outbound-hint" class="edit-modal__hint">可选；节点访问外网时经由该代理</span>
+          <span id="agents-edit-outbound-hint" class="edit-modal__hint">{{ t('agents.edit.outboundHint') }}</span>
         </div>
         <div v-if="!editingAgent?.is_local" class="form-group">
-          <label for="agents-edit-tags">标签</label>
+          <label for="agents-edit-tags">{{ t('agents.edit.tagsLabel') }}</label>
           <div class="edit-modal__tag-editor">
             <span v-for="(tag, index) in editTags" :key="tag" class="tag">
               {{ tag }}
               <button
                 type="button"
                 class="edit-modal__tag-remove"
-                :aria-label="`移除标签 ${tag}`"
+                :aria-label="t('agents.edit.removeTagAria', { tag })"
                 @click="removeEditTag(index)"
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <line x1="18" y1="6" x2="6" y2="18"/>
                   <line x1="6" y1="6" x2="18" y2="18"/>
                 </svg>
@@ -379,7 +423,7 @@
               v-model="editTagInput"
               class="edit-modal__tag-input"
               data-testid="agents-edit-tag-input"
-              placeholder="回车添加，如 edge / hk"
+              :placeholder="t('agents.edit.tagsPlaceholder')"
               @keydown.enter.prevent="addEditTag"
             />
           </div>
@@ -392,7 +436,7 @@
           :disabled="updateAgent.isPending.value"
           @click="requestCloseEdit"
         >
-          取消
+          {{ t('agents.edit.cancel') }}
         </BaseButton>
         <BaseButton
           variant="primary"
@@ -401,7 +445,7 @@
           :disabled="updateAgent.isPending.value"
           @click="confirmEdit"
         >
-          {{ updateAgent.isPending.value ? '保存中...' : '保存' }}
+          {{ updateAgent.isPending.value ? t('agents.edit.saving') : t('agents.edit.save') }}
         </BaseButton>
       </template>
     </BaseModal>
@@ -420,10 +464,10 @@
 
     <DeleteConfirmDialog
       :show="!!deletingAgent"
-      title="确认删除节点"
-      message="删除后该节点将立即下线，相关的规则和配置将无法恢复。"
+      :title="t('agents.page.deleteTitle')"
+      :message="t('agents.page.deleteMessage')"
       :name="deletingAgent?.name"
-      confirm-text="确认删除"
+      :confirm-text="t('agents.page.deleteConfirm')"
       :loading="deleteAgent.isPending?.value"
       @confirm="confirmDelete"
       @cancel="deletingAgent = null"
@@ -431,9 +475,9 @@
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
-      title="批量删除节点"
-      :message="`确认删除已选的 ${bulk.selectedCount.value} 个节点？本地主控节点不会被删除，其余节点删除后将立即下线。`"
-      confirm-text="确认删除"
+      :title="t('agents.page.bulkDeleteTitle')"
+      :message="t('agents.page.bulkDeleteMessage', { count: bulk.selectedCount.value })"
+      :confirm-text="t('agents.page.deleteConfirm')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
@@ -445,7 +489,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onScopeDispose } from 'vue'
 import { useRouter } from 'vue-router'
-import { locale } from '../i18n/index.js'
+import { useI18n } from '../i18n/index.js'
 import { useAgents, useUpdateAgent, useDeleteAgent } from '../hooks/useAgents'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
@@ -454,9 +498,16 @@ import { useAgentFilters } from '../hooks/useAgentFilters'
 import AgentFilterBar from '../components/AgentFilterBar.vue'
 import AgentMonitorCard from '../components/AgentMonitorCard.vue'
 import AgentTable from '../components/AgentTable.vue'
+import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
+import {
+  getAgentPortServiceCount,
+  getAgentWebServiceCount,
+  isAgentNeedsUpgrade
+} from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
+import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import FieldError from '../components/base/FieldError.vue'
@@ -475,6 +526,7 @@ import { messageStore } from '../stores/messages'
 import { DOC_LINKS } from '../constants/docLinks'
 
 const router = useRouter()
+const { t, locale } = useI18n()
 const { selectedAgentId } = useAgent()
 
 const { data, isLoading, isError, isFetching, refetch } = useAgents()
@@ -487,6 +539,21 @@ const { data: monitorAgents, active: monitorStreamActive } = useAgentMonitorStre
 const agents = computed(() => mergeAgentsWithMonitor(data.value, monitorAgents.value, {
   active: monitorStreamActive.value
 }))
+
+const needsUpgradeAgents = computed(() => agents.value.filter(isAgentNeedsUpgrade))
+const upgradeGuideOpen = ref(false)
+
+const upgradeBannerNodesText = computed(() => {
+  const list = needsUpgradeAgents.value
+  if (!list.length) return ''
+  const preview = list.slice(0, 3).map((item) => item.name || item.id).join(', ')
+  if (list.length <= 3) {
+    return t('agents.upgrade.bannerNodes', { names: preview })
+  }
+  return t('agents.upgrade.bannerNodes', {
+    names: t('agents.upgrade.bannerMoreNodes', { names: preview, count: list.length })
+  })
+})
 
 // Filter/sort state
 const {
@@ -509,8 +576,7 @@ watch(view, () => {
 }, { immediate: true })
 
 // Pagination over the filtered list. Reset to page 1 only on user-side input
-// changes (search/filter/sort/view) — never on background data refreshes, whose
-// new array identities from the 10s poll / SSE merge must not yank the page.
+// changes (search/filter/sort/view) — never on background data refreshes.
 const AGENT_PAGE_SIZE = 20
 const page = ref(1)
 const pagedAgents = computed(() => {
@@ -520,7 +586,6 @@ const pagedAgents = computed(() => {
 watch([searchQuery, statusFilter, modeFilter, tagFilter, sortField, sortOrder, view], () => {
   page.value = 1
 })
-// If the list shrinks below the current page (e.g. deletions), clamp into range.
 watch(() => Math.ceil(filteredAgents.value.length / AGENT_PAGE_SIZE), (totalPages) => {
   if (page.value > totalPages) page.value = Math.max(1, totalPages)
 })
@@ -534,10 +599,10 @@ const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
-const bulkActions = [
-  { id: 'apply', label: '推送配置', variant: 'secondary' },
-  { id: 'delete', label: '删除', variant: 'danger-soft' }
-]
+const bulkActions = computed(() => [
+  { id: 'apply', label: t('agents.page.bulkApplyAction'), variant: 'secondary' },
+  { id: 'delete', label: t('agents.page.bulkDeleteAction'), variant: 'danger-soft' }
+])
 const pageAgentIds = computed(() => pagedAgents.value.map((agent) => String(agent.id)))
 const bulk = useBulkSelection(pageAgentIds)
 const canBulk = computed(() => filteredAgents.value.length > 0)
@@ -609,8 +674,8 @@ async function runBulkApply() {
   if (!targets.length || bulkBusy.value) return
   const result = await executeBulk(targets, (agent) => applyConfig(agent.id))
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, '推送配置')
-  if (result.failed.length) messageStore.error(summary, '批量推送配置未全部成功')
+  const summary = summarizeBulk(result, t('agents.page.bulkApplyAction'))
+  if (result.failed.length) messageStore.error(summary, t('agents.page.bulkApplyPartialError'))
   else messageStore.success(summary)
 }
 
@@ -632,12 +697,12 @@ async function confirmBulkDelete() {
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (agent) => {
     if (agent.is_local) {
-      throw new Error('本地主控节点不能删除')
+      throw new Error(t('agents.page.localNodeCannotDelete'))
     }
     return apiDeleteAgent(agent.id)
   })
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, '删除')
+  const summary = summarizeBulk(result, t('agents.page.bulkDeleteAction'))
   if (result.failed.length) {
     bulkDeleteError.value = summary
     return
@@ -646,15 +711,27 @@ async function confirmBulkDelete() {
   messageStore.success(summary)
 }
 
+const onlineCount = computed(() => agents.value.filter(a => a.status === 'online').length)
+const totalWebServices = computed(() => (agents.value || []).reduce((sum, a) => sum + getAgentWebServiceCount(a), 0))
+const totalPortServices = computed(() => (agents.value || []).reduce((sum, a) => sum + getAgentPortServiceCount(a), 0))
+
 const subtitleText = computed(() => {
   const total = agents.value.length
   const shown = filteredAgents.value.length
-  if (locale.value === 'en-US') {
-    const countLabel = shown === total ? `${total} nodes` : `${shown} / ${total} nodes`
-    return `${countLabel} · ${onlineCount.value} online · ${totalHttpRules.value} HTTP / ${totalL4Rules.value} L4 rules`
+  const params = {
+    total,
+    shown,
+    online: onlineCount.value,
+    web: totalWebServices.value,
+    port: totalPortServices.value
   }
-  const countLabel = shown === total ? `${total} 个节点` : `${shown} / ${total} 个节点`
-  return `${countLabel} · ${onlineCount.value} 在线 · ${totalHttpRules.value} HTTP / ${totalL4Rules.value} L4 规则`
+  const base = shown === total
+    ? t('agents.page.subtitleTotal', params)
+    : t('agents.page.subtitleFiltered', params)
+  if (needsUpgradeAgents.value.length > 0) {
+    return `${base}${t('agents.page.subtitleUpgradeSuffix', { count: needsUpgradeAgents.value.length })}`
+  }
+  return base
 })
 
 const showJoinModal = ref(false)
@@ -698,7 +775,6 @@ const {
   isDirty: () => Boolean(editingAgent.value) && isEditDirty.value,
 })
 
-// Scope disposal guard for async callbacks and timers
 let disposed = false
 let copyTimeout = null
 
@@ -781,8 +857,8 @@ const joinCommandState = computed(() => {
 })
 
 const displayJoinCommand = computed(() => {
-  if (joinCommandState.value === 'loading') return '正在创建令牌...'
-  if (!activeJoinToken.value) return '令牌尚未就绪。生成成功后，这里会显示可复制的完整命令。'
+  if (joinCommandState.value === 'loading') return t('agents.join.creatingToken')
+  if (!activeJoinToken.value) return t('agents.join.tokenNotReady')
   if (selectedPlatform.value === 'windows') {
     const modeFlag = useOneTimeToken.value ? '' : ' -FixedRegisterToken'
     const flags = `-RegisterToken ${powershellArgument(activeJoinToken.value)}${modeFlag} -InstallService`
@@ -825,27 +901,23 @@ const joinStatusTone = computed(() => {
 
 const joinStatusText = computed(() => {
   if (useOneTimeToken.value) {
-    const en = locale.value === 'en-US'
-    if (joinTokenBusy.value) return en ? 'Creating one-time enrollment token…' : '正在创建一次性登记令牌…'
+    if (joinTokenBusy.value) return t('agents.join.statusCreating')
     if (joinTokenError.value) return joinTokenError.value
     if (joinEnrollmentToken.value) {
       const expiresText = new Date(joinEnrollmentToken.value.expires_at).toLocaleString(locale.value)
-      return en
-        ? `One-time token ready · Valid for 10 min · Expires ${expiresText}`
-        : `一次性令牌可用 · 默认 10 分钟有效 · 有效期至 ${expiresText}`
+      return t('agents.join.statusReady', { expires: expiresText })
     }
-    return en
-      ? 'No one-time token acquired yet. Please regenerate before copying the command.'
-      : '尚未取得一次性令牌，请重新生成后再复制命令。'
+    return t('agents.join.statusMissing')
   }
-  if (activeJoinToken.value) return '已使用固定令牌；可重复加入，但不会签发 Relay mTLS 凭据。'
-  return '固定令牌不可用：请检查控制面 master register token 配置后重试。'
+  if (activeJoinToken.value) return t('agents.join.statusFixedReady')
+  return t('agents.join.statusFixedMissing')
 })
 
 function readableJoinTokenError(error) {
   const message = String(error?.message || '').trim()
-  if (message && /[\u4e00-\u9fff]/.test(message)) return message
-  return '一次性登记令牌创建失败，请检查内部 PKI 是否可用后重试'
+  if (locale.value !== 'en-US' && message && /[\u4e00-\u9fff]/.test(message)) return message
+  if (locale.value === 'en-US' && message && !/[\u4e00-\u9fff]/.test(message)) return message
+  return t('agents.join.tokenErrorFallback')
 }
 
 async function createJoinEnrollmentToken() {
@@ -908,42 +980,19 @@ const platforms = computed(() => [
   {
     id: 'linux',
     label: 'Linux',
-    steps: [
-      '在目标主机上执行命令',
-      '脚本会下载 Go nre-agent 二进制',
-      '自动注册并安装 systemd 服务',
-      '节点上线后会出现在列表中',
-    ],
+    steps: [0, 1, 2, 3].map((i) => t(`agents.join.steps.linux.${i}`))
   },
   {
     id: 'macos',
     label: 'macOS',
-    steps: [
-      '在目标主机上执行命令',
-      '脚本会下载 Go nre-agent 二进制',
-      '自动注册并安装 launchd 服务',
-    ],
+    steps: [0, 1, 2].map((i) => t(`agents.join.steps.macos.${i}`))
   },
   {
     id: 'windows',
     label: 'Windows',
-    steps: [
-      '在目标主机以管理员身份打开 PowerShell 并执行命令',
-      '脚本会自动下载对应架构的 nre-agent.exe 并校验 SHA256',
-      '自动完成节点注册、写入配置并注册开机自启任务/服务',
-      '节点上线后会出现在列表中',
-    ],
-  },
+    steps: [0, 1, 2, 3].map((i) => t(`agents.join.steps.windows.${i}`))
+  }
 ])
-
-const onlineCount = computed(() => agents.value.filter(a => a.status === 'online').length)
-
-const totalHttpRules = computed(() => {
-  return (agents.value || []).reduce((sum, a) => sum + (a.http_rules_count || 0), 0)
-})
-const totalL4Rules = computed(() => {
-  return (agents.value || []).reduce((sum, a) => sum + (a.l4_rules_count || 0), 0)
-})
 
 function getCurrentSteps() {
   return platforms.value.find(p => p.id === selectedPlatform.value)?.steps || []
@@ -951,7 +1000,7 @@ function getCurrentSteps() {
 
 async function copyCommand() {
   if (!activeJoinToken.value) {
-    messageStore.error('命令尚未就绪')
+    messageStore.error(t('agents.join.commandNotReadyToast'))
     return
   }
   const text = displayJoinCommand.value
@@ -969,7 +1018,7 @@ async function copyCommand() {
       document.body.removeChild(textarea)
       if (!success) throw new Error('execCommand failed')
     }
-    messageStore.success('已复制到剪贴板')
+    messageStore.success(t('agents.join.copiedToast'))
     copied.value = true
     clearCopyTimeout()
     copyTimeout = setTimeout(() => {
@@ -980,7 +1029,7 @@ async function copyCommand() {
     }, 1500)
   } catch (err) {
     console.error('Copy failed:', err)
-    messageStore.error('复制失败，请手动选择复制')
+    messageStore.error(t('agents.join.copyFailedToast'))
   }
 }
 
@@ -993,23 +1042,23 @@ function validateOutboundProxyInput(raw) {
   try {
     parsed = new URL(trimmed)
   } catch {
-    return '出网代理地址格式不正确，请输入如 socks://127.0.0.1:1080 或 http://127.0.0.1:8080'
+    return t('agents.edit.outboundInvalidUrl')
   }
   if (!SUPPORTED_OUTBOUND_PROXY_SCHEMES.has(parsed.protocol.toLowerCase())) {
-    return '出网代理仅支持 socks/socks4/socks4a/socks5/socks5h/http 协议'
+    return t('agents.edit.outboundInvalidScheme')
   }
   if (!parsed.hostname) {
-    return '出网代理地址缺少主机名'
+    return t('agents.edit.outboundMissingHost')
   }
   const authority = trimmed.slice(trimmed.indexOf('://') + 3).split(/[/?#]/)[0]
   const hostPort = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority
   const portMatch = hostPort.match(/:(\d+)$/)
   if (!portMatch) {
-    return '出网代理地址必须包含有效端口（1-65535）'
+    return t('agents.edit.outboundMissingPort')
   }
   const portNum = Number(portMatch[1])
   if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-    return '出网代理端口必须在 1 到 65535 之间'
+    return t('agents.edit.outboundInvalidPort')
   }
   return ''
 }
@@ -1062,7 +1111,7 @@ async function confirmEdit() {
   const nextErrors = { name: '', outbound_proxy_url: '' }
   const name = editName.value.trim()
   if (!name) {
-    nextErrors.name = '节点名称不能为空'
+    nextErrors.name = t('agents.edit.nameRequired')
   }
 
   let proxyPayload = null
@@ -1077,7 +1126,7 @@ async function confirmEdit() {
           editOutboundProxy.value
         )
       } catch {
-        nextErrors.outbound_proxy_url = '出网代理密码已隐藏，修改代理地址前请重新输入完整密码'
+        nextErrors.outbound_proxy_url = t('agents.edit.outboundRedacted')
       }
     }
   }
@@ -1112,8 +1161,6 @@ async function confirmEdit() {
         payload
       })
     } catch {
-      // Keep the modal open so the user can retry. The mutation hook's onError
-      // already surfaced the failure toast; do not double-report here.
       return
     }
   }
@@ -1141,10 +1188,10 @@ function confirmDelete() {
 
 .agents-page__header {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  margin-bottom: 1.5rem;
-  gap: 1rem;
+  margin-bottom: var(--space-5);
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 
@@ -1153,47 +1200,92 @@ function confirmDelete() {
 .agents-page__header-right {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-2);
   flex-shrink: 0;
   flex-wrap: wrap;
-  /* Never let the action cluster overhang the content box; wrap inside instead. */
   max-width: 100%;
 }
 
 .agents-page__title {
   font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
+  font-weight: var(--font-semibold);
   margin: 0 0 0.25rem;
   color: var(--color-text-primary);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.025em;
+  line-height: var(--leading-tight);
 }
 
 .agents-page__subtitle {
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   margin: 0;
-  /* Header actions claim most of the row; keep stats wrapping tidy when tight. */
+  font-variant-numeric: tabular-nums;
   text-wrap: balance;
+}
+
+.agents-page__upgrade-banner {
+  margin-bottom: var(--space-4);
+}
+
+.agents-page__upgrade-nodes {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
 }
 
 .agent-list-move {
   transition: transform 0.3s ease;
 }
 
-/* Card grid */
+/* Uniform card grid: every card fills 100% of its grid track width across all viewports. */
 .agent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 1rem;
-  /* Avoid equal-height stretch: shorter cards otherwise show empty footer gaps. */
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: var(--space-4);
   align-items: start;
 }
 
 @media (min-width: 1280px) {
-  .agent-grid { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  .agent-grid {
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  }
 }
 
-/* Join modal redesign */
+.agent-grid__item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.agent-grid__item--selected {
+  outline: 2px solid var(--color-primary);
+  border-radius: var(--radius-xl);
+}
+
+.agent-grid__select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.15rem 0.25rem;
+}
+
+.agent-grid__checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+/* Join modal */
 .join-modal {
   display: flex;
   flex-direction: column;
@@ -1235,7 +1327,7 @@ function confirmDelete() {
   min-height: 2.5rem;
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--color-border-default);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font: inherit;
@@ -1269,12 +1361,7 @@ function confirmDelete() {
   padding: 0.85rem 1rem;
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-bg-subtle) 70%, var(--color-bg-surface)) 0%,
-      var(--color-bg-surface) 100%
-    );
+  background: var(--color-bg-subtle);
   overflow-x: auto;
 }
 
@@ -1396,9 +1483,9 @@ function confirmDelete() {
 }
 
 .join-status--ok {
-  background: color-mix(in srgb, var(--color-success) 8%, var(--color-bg-surface));
+  background: var(--color-success-50);
   border-color: color-mix(in srgb, var(--color-success) 22%, var(--color-border-default));
-  color: color-mix(in srgb, var(--color-success) 70%, var(--color-text-primary));
+  color: var(--color-text-primary);
 }
 
 .join-status--ok .join-status__dot {
@@ -1406,7 +1493,7 @@ function confirmDelete() {
 }
 
 .join-status--loading {
-  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-bg-surface));
+  background: var(--color-primary-50);
   border-color: color-mix(in srgb, var(--color-primary) 20%, var(--color-border-default));
 }
 
@@ -1416,7 +1503,7 @@ function confirmDelete() {
 }
 
 .join-status--error {
-  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-surface));
+  background: var(--color-danger-50);
   border-color: color-mix(in srgb, var(--color-danger) 22%, var(--color-border-default));
   color: var(--color-danger);
 }
@@ -1440,7 +1527,7 @@ function confirmDelete() {
   gap: 0.6rem;
   padding: 0.55rem 0.65rem;
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-bg-subtle) 70%, var(--color-bg-surface));
+  background: var(--color-bg-subtle);
 }
 
 .join-steps__index {
@@ -1473,25 +1560,15 @@ function confirmDelete() {
     align-items: stretch;
   }
 
-  .join-section__head .btn {
-    width: 100%;
-    justify-content: center;
-  }
-
   .join-status {
     flex-direction: column;
     align-items: stretch;
   }
-
-  .join-status .btn {
-    width: 100%;
-    justify-content: center;
-  }
 }
+
 .form-group { display: flex; flex-direction: column; gap: 0.375rem; }
 .form-group label { font-size: 0.875rem; font-weight: 500; color: var(--color-text-secondary); }
 
-/* Edit-node modal body */
 .edit-modal {
   display: flex;
   flex-direction: column;
@@ -1507,7 +1584,7 @@ function confirmDelete() {
   align-items: center;
   gap: 0.375rem;
   padding: 0.375rem 0.625rem;
-  border: 1.5px solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
   transition: border-color var(--duration-fast) var(--ease-default),
@@ -1544,7 +1621,7 @@ function confirmDelete() {
   width: 100%;
   padding: 0.5rem 0.75rem;
   border-radius: var(--radius-lg);
-  border: 1.5px solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   font-size: 0.875rem;
   color: var(--color-text-primary);
@@ -1566,8 +1643,6 @@ function confirmDelete() {
   box-shadow: var(--shadow-focus-danger);
 }
 
-/* Tablet: the action cluster (four buttons) can claim the whole row,
-   so stack the header instead of crushing the title and stats into a sliver. */
 @media (min-width: 641px) and (max-width: 1023px) {
   .agents-page__header {
     flex-direction: column;
@@ -1590,7 +1665,6 @@ function confirmDelete() {
     margin-bottom: 0.85rem;
     gap: 0.65rem;
   }
-  /* Column layout: the row-layout flex basis must not become a min height. */
   .agents-page__header-left {
     flex: none;
   }
@@ -1598,20 +1672,12 @@ function confirmDelete() {
     width: 100%;
     gap: 0.5rem;
   }
-  .agents-page__header-right .btn,
-  .agents-page__header-right .btn-primary,
-  .agents-page__header-right .btn-secondary {
-    flex: 1 1 auto;
-    min-width: 0;
-    justify-content: center;
-  }
   .agents-page__title {
     font-size: 1.25rem;
   }
   .agents-page__subtitle {
     font-size: 0.75rem;
     line-height: 1.35;
-    /* One visual line with ellipsis keeps header compact on narrow phones */
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -1622,42 +1688,11 @@ function confirmDelete() {
     gap: 0.75rem;
   }
 }
+
 .agents-page--bulk-active {
   padding-bottom: 4.5rem;
 }
 
-.agent-grid__item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.agent-grid__item--selected {
-  outline: 2px solid var(--color-primary);
-  border-radius: var(--radius-xl);
-}
-
-.agent-grid__select {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  user-select: none;
-  padding: 0.15rem 0.25rem;
-}
-
-.agent-grid__checkbox {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--color-primary);
-  cursor: pointer;
-}
-
-/* Wide-screen (2K/4K) width steps */
 @media (min-width: 1920px) {
   .agents-page { max-width: 1600px; }
 }

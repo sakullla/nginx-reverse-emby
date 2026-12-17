@@ -2,13 +2,14 @@
   <div class="agent-picker" ref="pickerRef">
     <button
       ref="triggerRef"
+      type="button"
       class="agent-picker__trigger"
       aria-haspopup="listbox"
       :aria-expanded="open"
       @click="open = !open"
     >
       <span class="agent-picker__trigger-text">{{ selectedLabel }}</span>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <polyline points="6 9 12 15 18 9"/>
       </svg>
     </button>
@@ -28,7 +29,7 @@
             v-model="searchQuery"
             name="agent-picker-search"
             class="agent-picker__search-input"
-            placeholder="搜索节点..."
+            :placeholder="t('agents.picker.searchPlaceholder')"
             @click.stop
           />
         </div>
@@ -38,6 +39,7 @@
           <button
             v-for="opt in statusOptions"
             :key="opt.value"
+            type="button"
             class="agent-picker__filter-btn"
             :class="{ active: statusFilter === opt.value }"
             :aria-pressed="statusFilter === opt.value"
@@ -51,24 +53,26 @@
         <div
           class="agent-picker__list"
           role="listbox"
-          aria-label="节点列表"
+          :aria-label="t('agents.picker.listAria')"
           :aria-activedescendant="activeDescendantId || undefined"
         >
           <button
             v-if="showAllOption"
             id="agent-picker-option-all"
+            type="button"
             class="agent-picker__item agent-picker__item--all"
             :class="{ 'agent-picker__item--active': activeIndex === 0 }"
             role="option"
             :aria-selected="isAllOptionSelected"
             @click="selectAll()"
           >
-            <span class="agent-picker__item-name">{{ allLabel }}</span>
+            <span class="agent-picker__item-name">{{ resolvedAllLabel }}</span>
           </button>
           <button
             v-for="(agent, i) in displayedAgents"
             :id="`agent-picker-option-${i}`"
             :key="agent.id || agent.agent_id"
+            type="button"
             class="agent-picker__item"
             :class="{ 'agent-picker__item--active': activeIndex === optionIndex(i) }"
             role="option"
@@ -77,29 +81,32 @@
           >
             <span v-if="agent.status != null || agent.desired_revision != null" class="agent-picker__dot" :class="`agent-picker__dot--${getAgentStatus(agent)}`"></span>
             <span class="agent-picker__item-name">{{ agent.name }}</span>
+            <span v-if="isAgentNeedsUpgrade(agent)" class="agent-picker__upgrade-tag">{{ t('agents.picker.needsUpgradeShort') }}</span>
             <span v-if="agent.last_seen_at" class="agent-picker__item-time">{{ timeAgo(agent.last_seen_at) }}</span>
           </button>
-          <div v-if="!displayedAgents.length" class="agent-picker__empty" role="status">没有匹配的节点</div>
+          <div v-if="!displayedAgents.length" class="agent-picker__empty" role="status">{{ t('agents.picker.noMatch') }}</div>
         </div>
 
         <!-- Sort -->
         <div class="agent-picker__sort">
-          <span>排序:</span>
+          <span>{{ t('agents.picker.sortLabel') }}</span>
           <button
+            type="button"
             class="agent-picker__sort-btn"
             :class="{ active: sortBy === 'last_seen' }"
             :aria-pressed="sortBy === 'last_seen'"
             @click="sortBy = 'last_seen'"
           >
-            最近活跃
+            {{ t('agents.picker.sortLastSeen') }}
           </button>
           <button
+            type="button"
             class="agent-picker__sort-btn"
             :class="{ active: sortBy === 'name' }"
             :aria-pressed="sortBy === 'name'"
             @click="sortBy = 'name'"
           >
-            名称
+            {{ t('agents.picker.sortName') }}
           </button>
         </div>
       </div>
@@ -109,18 +116,22 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { useI18n } from '../i18n/index.js'
 import { getAgentStatus, timeAgo } from '../utils/agentHelpers.js'
+import { isAgentNeedsUpgrade } from './agent/agentUpgrade.js'
 
 const props = defineProps({
   agents: { type: Array, default: () => [] },
   modelValue: { type: Object, default: null },
   modelId: { type: String, default: null },
   showAllOption: { type: Boolean, default: false },
-  allLabel: { type: String, default: '全部节点' },
+  allLabel: { type: String, default: '' },
   allValue: { type: String, default: '' }
 })
 
 const emit = defineEmits(['select', 'update:modelValue', 'update:modelId'])
+
+const { t } = useI18n()
 
 const open = ref(false)
 const searchQuery = ref('')
@@ -132,8 +143,8 @@ const searchInputRef = ref(null)
 const dropdownRef = ref(null)
 const dropdownStyle = ref({})
 
-// Arrow-key highlight over the option list. Index 0 is the "all" option when
-// enabled; displayed agents follow with a +1 offset.
+const resolvedAllLabel = computed(() => props.allLabel || t('agents.picker.allNodes'))
+
 const activeIndex = ref(-1)
 watch([open, searchQuery, statusFilter], () => {
   activeIndex.value = -1
@@ -174,8 +185,6 @@ function closeMenu() {
   nextTick(() => triggerRef.value?.focus())
 }
 
-// Roving highlight: arrows move, Enter/Space (from the search box) commit the
-// highlighted option, Escape closes and returns focus to the trigger.
 function handleDropdownKeydown(e) {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
@@ -203,33 +212,31 @@ function handleDropdownKeydown(e) {
   }
 }
 
-const statusOptions = [
-  { value: '', label: '全部' },
-  { value: 'online', label: '在线' },
-  { value: 'offline', label: '离线' }
-]
+const statusOptions = computed(() => [
+  { value: '', label: t('agents.filter.all') },
+  { value: 'online', label: t('agents.status.online') },
+  { value: 'offline', label: t('agents.status.offline') }
+])
 
 const selectedLabel = computed(() => {
   if (props.showAllOption && (props.modelId === props.allValue || props.modelId == null)) {
-    return props.allLabel
+    return resolvedAllLabel.value
   }
   if (props.modelId != null) {
     const found = props.agents.find(a => a.agent_id === props.modelId || a.id === props.modelId)
     if (found) return found.name
     return props.modelId
   }
-  return props.modelValue ? props.modelValue.name : '选择节点...'
+  return props.modelValue ? props.modelValue.name : t('agents.picker.selectNode')
 })
 
 const displayedAgents = computed(() => {
   let result = [...(props.agents || [])]
 
-  // Filter by status
   if (statusFilter.value) {
     result = result.filter(a => getAgentStatus(a) === statusFilter.value)
   }
 
-  // Filter by search
   const q = searchQuery.value.trim().toLowerCase()
   if (q) {
     result = result.filter(a =>
@@ -240,12 +247,10 @@ const displayedAgents = computed(() => {
     )
   }
 
-  // Sort
   result.sort((a, b) => {
     if (sortBy.value === 'name') {
       return String(a.name || '').localeCompare(String(b.name || ''))
     }
-    // Default: last_seen desc
     return new Date(b.last_seen_at || 0) - new Date(a.last_seen_at || 0)
   })
 
@@ -280,7 +285,7 @@ function updateDropdownPosition() {
     return
   }
 
-  const dropdownWidth = Math.max(rect.width, 220)
+  const dropdownWidth = Math.max(rect.width, 240)
 
   let left = rect.left
   let top = rect.bottom + 6
@@ -363,10 +368,11 @@ onUnmounted(() => {
 .agent-picker__trigger {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: var(--color-bg-subtle);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -379,19 +385,19 @@ onUnmounted(() => {
 }
 .agent-picker__dropdown {
   background: var(--color-bg-surface-raised);
-  border: var(--border-width-thick) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-xl);
   overflow: hidden;
 }
 .agent-picker__search {
   padding: var(--space-2);
-  border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 .agent-picker__search-input {
   width: 100%;
   padding: var(--space-1-5) var(--space-2-5);
-  border: var(--border-width-thin) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   font-size: var(--text-xs);
@@ -404,7 +410,7 @@ onUnmounted(() => {
   display: flex;
   gap: var(--space-1);
   padding: var(--space-2);
-  border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
   overflow-x: auto;
 }
 .agent-picker__filter-btn {
@@ -428,10 +434,6 @@ onUnmounted(() => {
   padding: var(--space-1);
   scrollbar-width: thin;
 }
-.agent-picker__list::-webkit-scrollbar { width: 6px; }
-.agent-picker__list::-webkit-scrollbar-track { background: transparent; }
-.agent-picker__list::-webkit-scrollbar-thumb { background: var(--color-border-default); border-radius: var(--radius-full); }
-.agent-picker__list::-webkit-scrollbar-thumb:hover { background: var(--color-text-muted); }
 .agent-picker__item {
   display: flex;
   align-items: center;
@@ -452,15 +454,11 @@ onUnmounted(() => {
 }
 .agent-picker__item--all {
   font-weight: var(--font-medium);
-  border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
   border-radius: 0;
   margin: 0 var(--space-1);
   padding-left: var(--space-1-5);
   width: calc(100% - var(--space-2));
-}
-.agent-picker__item--all:hover {
-  border-radius: var(--radius-md);
-  margin: 0 var(--space-1);
 }
 .agent-picker__dot {
   width: 7px;
@@ -480,6 +478,15 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.agent-picker__upgrade-tag {
+  font-size: var(--text-2xs);
+  font-weight: var(--font-semibold);
+  color: var(--color-warning);
+  background: var(--color-warning-50);
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
 .agent-picker__item-time {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
@@ -495,7 +502,7 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2);
-  border-top: var(--border-width-thin) solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }

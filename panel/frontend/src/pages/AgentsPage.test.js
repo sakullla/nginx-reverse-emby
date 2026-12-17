@@ -3,6 +3,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import AgentsPage from './AgentsPage.vue'
 import { DOC_LINKS } from '../constants/docLinks'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const createPkiEnrollmentToken = vi.fn()
 const updateAgentMutateAsync = vi.fn()
@@ -70,6 +71,11 @@ const BaseModalStub = {
   template: '<div><slot /></div>'
 }
 
+const BaseButtonStub = {
+  name: 'BaseButton',
+  template: '<button v-bind="$attrs"><slot /></button>'
+}
+
 const EmptyStateStub = {
   name: 'EmptyState',
   props: ['title', 'description'],
@@ -109,10 +115,10 @@ describe('AgentsPage join modal', () => {
 
   it('can close while an enrollment-token request is still pending', async () => {
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
     })
 
-    const joinButton = wrapper.findAll('button').find((button) => button.text().includes('加入节点'))
+    const joinButton = wrapper.get('[data-testid="agents-join-btn"]')
     await joinButton.trigger('click')
 
     const modal = wrapper.findComponent(BaseModalStub)
@@ -137,11 +143,11 @@ describe('AgentsPage join modal', () => {
       expires_at: '2030-01-01T00:00:00Z'
     })
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
     })
 
     try {
-      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
       await flushPromises()
       const command = wrapper.get('.join-command-line').text()
       expect(command).toContain("--master-url '" + master + "'")
@@ -169,11 +175,11 @@ describe('AgentsPage join modal', () => {
       expires_at: '2030-01-01T00:00:00Z'
     })
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
     })
 
     try {
-      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
       await flushPromises()
       const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
       expect(windowsTab).toBeTruthy()
@@ -201,11 +207,11 @@ describe('AgentsPage join modal', () => {
 
   it('renders a one-line PowerShell join command for fixed register token on the Windows tab', async () => {
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
     })
 
     try {
-      await wrapper.findAll('button').find((button) => button.text() === '加入节点').trigger('click')
+      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
       await flushPromises()
       const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
       await windowsTab.trigger('click')
@@ -706,5 +712,150 @@ describe('AgentsPage bulk actions', () => {
     expect(apiDeleteAgent).not.toHaveBeenCalledWith('local')
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 2 项，失败 1 项：本地主控节点不能删除')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+  })
+})
+
+describe('AgentsPage service counts and needs_upgrade gate', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    routeQuery = {}
+    routerReplace.mockClear()
+    refetchAgents.mockClear()
+    agentsError = ref(false)
+    monitorData = ref([])
+    monitorActive = ref(false)
+    agentsData = ref([
+      {
+        id: 'local',
+        name: 'Local Master',
+        is_local: true,
+        status: 'online',
+        mode: 'local',
+        services_count: { web: 5, port: 2 },
+        config_blocked: '',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-old',
+        name: 'HK Legacy',
+        is_local: false,
+        status: 'online',
+        mode: 'pull',
+        version: '0.9.4',
+        services_count: { web: 3, port: 1 },
+        config_blocked: 'needs_upgrade',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+  })
+
+  it('displays services_count in subtitle and table, and shows needs_upgrade banner with upgrade guide', async () => {
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          BaseModal: {
+            name: 'BaseModal',
+            props: ['modelValue', 'title', 'subtitle', 'showFooter'],
+            emits: ['update:modelValue'],
+            template: '<div v-if="modelValue" class="modal-stub"><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
+    expect(subtitle).toContain('8 网站 / 3 端口服务')
+    expect(subtitle).toContain('1 需升级')
+
+    const banner = wrapper.get('[data-testid="agents-upgrade-banner"]')
+    expect(banner.text()).toContain('1 个节点需要升级')
+    expect(banner.text()).toContain('HK Legacy')
+
+    expect(wrapper.find('[data-testid="monitor-card-needs-upgrade"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="agents-upgrade-guide-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('HK Legacy')
+    expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('0.9.4')
+  })
+
+  it('shows services_count and needs_upgrade badge in AgentTable list view', async () => {
+    routeQuery = { view: 'list' }
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          BaseModal: true
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-table-needs-upgrade"]').exists()).toBe(true)
+    const servicesCells = wrapper.findAll('[data-testid="agent-table-services"]').map((cell) => cell.text())
+    expect(servicesCells.some((text) => text.includes('5 网站') && text.includes('2 端口'))).toBe(true)
+    expect(servicesCells.some((text) => text.includes('3 网站') && text.includes('1 端口'))).toBe(true)
+  })
+})
+
+describe('AgentsPage en-US zero-leak', () => {
+  useEnglishLocale()
+
+  beforeEach(() => {
+    localStorage.clear()
+    routeQuery = {}
+    agentsError = ref(false)
+    monitorData = ref([])
+    monitorActive = ref(false)
+    agentsData = ref([
+      {
+        id: 'local',
+        name: 'Local Node',
+        is_local: true,
+        status: 'online',
+        mode: 'local',
+        services_count: { web: 2, port: 1 },
+        config_blocked: '',
+        last_seen_at: new Date().toISOString()
+      },
+      {
+        id: 'edge-hk',
+        name: 'HK Edge',
+        is_local: false,
+        status: 'online',
+        mode: 'pull',
+        version: '0.9.4',
+        services_count: { web: 1, port: 0 },
+        config_blocked: 'needs_upgrade',
+        last_seen_at: new Date().toISOString()
+      }
+    ])
+  })
+
+  it('renders header, upgrade banner, monitor grid, list view, and upgrade guide modal without Chinese', async () => {
+    const wrapper = mount(AgentsPage, {
+      global: {
+        stubs: {
+          OperationStatusList: true,
+          AgentFilterBar: true,
+          BaseModal: {
+            name: 'BaseModal',
+            props: ['modelValue', 'title', 'subtitle', 'showFooter'],
+            emits: ['update:modelValue'],
+            template: '<div v-if="modelValue"><div class="modal-title">{{ title }}</div><div class="modal-sub">{{ subtitle }}</div><slot /><slot name="footer" /></div>'
+          }
+        }
+      }
+    })
+    await flushPromises()
+
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="agents-upgrade-guide-btn"]').trigger('click')
+    await nextTick()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

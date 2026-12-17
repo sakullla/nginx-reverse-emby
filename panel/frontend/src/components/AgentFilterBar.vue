@@ -3,7 +3,7 @@
     class="agent-filter-bar"
     :show-agent-select="false"
     :q="searchQuery"
-    search-placeholder="搜索节点名称 / IP / 标签 / #id=..."
+    :search-placeholder="t('agents.filter.searchPlaceholder')"
     :filter-fields="filterFields"
     :filter-values="filterValues"
     @update:q="value => emit('update:searchQuery', value)"
@@ -15,22 +15,23 @@
         <BaseSelect
           v-model="sortField"
           class="sort-select"
-          :options="SORT_OPTIONS"
-          aria-label="排序字段"
+          :options="sortOptions"
+          :aria-label="t('agents.filter.sortFieldAria')"
           align="end"
         />
         <button
+          type="button"
           class="sort-order-btn"
-          :title="sortOrder === 'asc' ? '切换为降序' : '切换为升序'"
-          :aria-label="sortOrder === 'asc' ? '当前升序，切换为降序' : '当前降序，切换为升序'"
+          :title="sortOrder === 'asc' ? t('agents.filter.sortAscTitle') : t('agents.filter.sortDescTitle')"
+          :aria-label="sortOrder === 'asc' ? t('agents.filter.sortAscAria') : t('agents.filter.sortDescAria')"
           :aria-pressed="sortOrder === 'asc'"
           @click="toggleSortOrder"
         >
-          <svg v-if="sortOrder === 'asc'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg v-if="sortOrder === 'asc'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <line x1="12" y1="19" x2="12" y2="5"/>
             <polyline points="5 12 12 5 19 12"/>
           </svg>
-          <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19"/>
             <polyline points="19 12 12 19 5 12"/>
           </svg>
@@ -40,14 +41,15 @@
       <!-- View Toggle -->
       <div class="view-toggle">
         <button
+          type="button"
           class="view-toggle__btn"
           :class="{ active: view === 'monitor' }"
-          title="监控视图"
-          aria-label="监控视图"
+          :title="t('agents.filter.viewMonitor')"
+          :aria-label="t('agents.filter.viewMonitor')"
           :aria-pressed="view === 'monitor'"
           @click="view = 'monitor'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7" rx="1"/>
             <rect x="14" y="3" width="7" height="7" rx="1"/>
             <rect x="3" y="14" width="7" height="7" rx="1"/>
@@ -55,14 +57,15 @@
           </svg>
         </button>
         <button
+          type="button"
           class="view-toggle__btn"
           :class="{ active: view === 'list' }"
-          title="列表视图"
-          aria-label="列表视图"
+          :title="t('agents.filter.viewList')"
+          :aria-label="t('agents.filter.viewList')"
           :aria-pressed="view === 'list'"
           @click="view = 'list'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <line x1="8" y1="6" x2="21" y2="6"/>
             <line x1="8" y1="12" x2="21" y2="12"/>
             <line x1="8" y1="18" x2="21" y2="18"/>
@@ -78,6 +81,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from '../i18n/index.js'
 import ResourceListFilterBar from './common/ResourceListFilterBar.vue'
 import BaseSelect from './base/BaseSelect.vue'
 
@@ -98,32 +102,35 @@ const emit = defineEmits([
   'update:sortField', 'update:sortOrder', 'clear-filters', 'toggle-sort-order'
 ])
 
-const SORT_OPTIONS = [
-  { value: 'last_seen_at', label: '最后活跃' },
-  { value: 'name', label: '名称' },
-  { value: 'http_rules_count', label: 'HTTP 规则' },
-  { value: 'l4_rules_count', label: 'L4 规则' }
-]
+const { t } = useI18n()
 
-const STATUS_OPTIONS = [
-  { value: '', label: '全部' },
-  { value: 'online', label: '在线' },
-  { value: 'offline', label: '离线' },
-  { value: 'failed', label: '失败' },
-  { value: 'pending', label: '同步中' }
-]
+const sortOptions = computed(() => [
+  { value: 'last_seen_at', label: t('agents.filter.sortLastSeen') },
+  { value: 'name', label: t('agents.filter.sortName') },
+  { value: 'services_count', label: t('agents.filter.sortServicesTotal') },
+  { value: 'web_services_count', label: t('agents.filter.sortWebServices') },
+  { value: 'port_services_count', label: t('agents.filter.sortPortServices') }
+])
 
-const MODE_OPTIONS = [
-  { value: '', label: '全部' },
-  { value: 'local', label: '本机' },
-  { value: 'master', label: '主控' },
-  { value: 'pull', label: '拉取' }
-]
+const statusOptions = computed(() => [
+  { value: '', label: t('agents.filter.all') },
+  { value: 'online', label: t('agents.status.online') },
+  { value: 'offline', label: t('agents.status.offline') },
+  { value: 'failed', label: t('agents.status.failed') },
+  { value: 'pending', label: t('agents.status.pending') }
+])
+
+const modeOptions = computed(() => [
+  { value: '', label: t('agents.filter.all') },
+  { value: 'local', label: t('agents.mode.local') },
+  { value: 'master', label: t('agents.mode.master') },
+  { value: 'pull', label: t('agents.mode.pull') }
+])
 
 const filterFields = computed(() => {
   const fields = [
-    { key: 'status', label: '状态', type: 'chip', defaultValue: '', options: STATUS_OPTIONS },
-    { key: 'mode', label: '模式', type: 'chip', defaultValue: '', options: MODE_OPTIONS }
+    { key: 'status', label: t('agents.filter.statusLabel'), type: 'chip', defaultValue: '', options: statusOptions.value },
+    { key: 'mode', label: t('agents.filter.modeLabel'), type: 'chip', defaultValue: '', options: modeOptions.value }
   ]
   // Keep a stale tag filter removable even when no agent carries it anymore.
   const tags = [...props.availableTags]
@@ -131,10 +138,10 @@ const filterFields = computed(() => {
   if (tags.length) {
     fields.push({
       key: 'tag',
-      label: '标签',
+      label: t('agents.filter.tagLabel'),
       type: 'chip',
       defaultValue: '',
-      options: [{ value: '', label: '全部' }, ...tags.map((tag) => ({ value: tag, label: tag }))]
+      options: [{ value: '', label: t('agents.filter.all') }, ...tags.map((tag) => ({ value: tag, label: tag }))]
     })
   }
   return fields
@@ -216,7 +223,7 @@ function toggleSortOrder() {
   box-shadow: var(--shadow-sm);
 }
 .sort-select {
-  min-width: 8.5rem;
+  min-width: 9rem;
 }
 .sort-control {
   display: flex;
@@ -231,7 +238,7 @@ function toggleSortOrder() {
   width: 34px;
   height: 34px;
   border-radius: var(--radius-lg);
-  border: var(--border-width-thick, 1px) solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   cursor: pointer;

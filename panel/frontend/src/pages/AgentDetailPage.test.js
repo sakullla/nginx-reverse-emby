@@ -7,6 +7,7 @@ import AgentStatusBadge from '../components/AgentStatusBadge.vue'
 import { fetchAgentStats } from '../api'
 import { recordAcceptedOperation, resetOperations } from '../stores/operations'
 import { messageStore } from '../stores/messages'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 let routeParams
 let systemInfo
@@ -15,8 +16,7 @@ let agentsListOverride = null
 let agentsLoadingState = false
 let agentsErrorState = false
 let currentAgentStats
-let mockHttpRules = []
-let mockL4Rules = []
+let mockServices = []
 let mockCertificates = []
 let mockRelayListeners = []
 const routerPush = vi.fn()
@@ -95,17 +95,10 @@ vi.mock('../hooks/useAgents', async () => {
   }
 })
 
-vi.mock('../hooks/useRules', async () => {
+vi.mock('../hooks/useServices', async () => {
   const { ref } = await import('vue')
   return {
-    useRules: () => ({ data: ref(mockHttpRules) })
-  }
-})
-
-vi.mock('../hooks/useL4Rules', async () => {
-  const { ref } = await import('vue')
-  return {
-    useL4Rules: () => ({ data: ref(mockL4Rules) })
+    useAllServices: () => ({ data: ref(mockServices) })
   }
 })
 
@@ -133,17 +126,16 @@ function createQueryClient() {
 }
 
 async function selectHeaderMenu(wrapper, id) {
-  await wrapper.get('[data-testid="detail-action-more"] .base-action-menu__trigger').trigger('click')
+  await wrapper.get('[data-testid="detail-action-more"] .base-menu__trigger').trigger('click')
   await nextTick()
-  const item = document.body.querySelector(`[data-testid="base-action-menu-item-${id}"]`)
-  expect(item).not.toBeNull()
-  item.click()
+  const item = wrapper.get(`[data-menu-item="${id}"]`)
+  await item.trigger('click')
   await nextTick()
-  return item
+  return item.element
 }
 
 function headerMenuIds(wrapper) {
-  return wrapper.getComponent({ name: 'BaseActionMenu' }).props('items').map((item) => item.id)
+  return wrapper.getComponent({ name: 'BaseMenu' }).props('items').map((item) => item.id)
 }
 
 async function mountPage() {
@@ -201,8 +193,7 @@ beforeEach(() => {
   agentsLoadingState = false
   agentsErrorState = false
   refetchAgentsMock.mockReset()
-  mockHttpRules = []
-  mockL4Rules = []
+  mockServices = []
   mockCertificates = []
   mockRelayListeners = []
   agentRecord = {
@@ -221,8 +212,6 @@ beforeEach(() => {
       total: { rx_bytes: 100, tx_bytes: 200 }
     }
   }
-  mockHttpRules = []
-  mockL4Rules = []
   routerPush.mockClear()
   vi.restoreAllMocks()
   vi.clearAllMocks()
@@ -400,12 +389,12 @@ describe('AgentDetailPage', () => {
   it('protects local agents from edit and delete actions', async () => {
     agentRecord.is_local = true
     const wrapper = await mountPage()
-    const deleteItem = wrapper.getComponent({ name: 'BaseActionMenu' }).props('items').find((item) => item.id === 'delete')
+    const deleteItem = wrapper.getComponent({ name: 'BaseMenu' }).props('items').find((item) => item.id === 'delete')
     expect(deleteItem.disabled).toBe(true)
     expect(wrapper.find('[data-testid="detail-action-edit"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="detail-action-more"] .base-action-menu__trigger').trigger('click')
+    await wrapper.get('[data-testid="detail-action-more"] .base-menu__trigger').trigger('click')
     await nextTick()
-    expect(document.body.querySelector('[data-testid="base-action-menu-item-delete"]').disabled).toBe(true)
+    expect(wrapper.get('[data-menu-item="delete"]').element.disabled).toBe(true)
   })
 
   it('adds tags in the edit modal and submits them in the update payload', async () => {
@@ -432,50 +421,105 @@ describe('AgentDetailPage', () => {
     }))
   })
 
-  it('renders the rules section collapsed by default and lists HTTP/L4 rules when expanded', async () => {
-    mockHttpRules = [
-      { id: 1, frontend_url: 'https://a.example.com', backends: [{ url: 'http://10.0.0.1:8080' }], enabled: true, tags: ['web', 'prod'] },
-      { id: 2, frontend_url: 'https://b.example.com', backends: [{ url: 'http://10.0.0.2:8080' }], enabled: false, tags: [] }
-    ]
-    mockL4Rules = [
-      { id: 101, protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, backends: [{ host: '192.168.1.20', port: 25565 }], enabled: true, tags: ['game'] }
+  it('renders services on this node (entry and service-side) expanded by default', async () => {
+    mockServices = [
+      {
+        id: 1,
+        kind: 'web',
+        name: 'Media Web',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://a.example.com' },
+        backends: [{ url: 'http://10.0.0.1:8080' }],
+        enabled: true,
+        status: 'active',
+        tags: ['web', 'prod']
+      },
+      {
+        id: 2,
+        kind: 'web',
+        name: 'Relayed Origin',
+        entry_agent_id: 'edge-2',
+        service_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://b.example.com' },
+        backends: [{ url: 'http://10.0.0.2:8080' }],
+        enabled: false,
+        status: 'disabled',
+        tags: []
+      },
+      {
+        id: 101,
+        kind: 'port',
+        name: 'Minecraft',
+        entry_agent_id: 'edge-1',
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565 },
+        backends: [{ host: '192.168.1.20', port: 25565 }],
+        enabled: true,
+        status: 'active',
+        tags: ['game']
+      }
     ]
 
     const wrapper = await mountPage()
 
-    expect(wrapper.text()).toContain('规则列表')
-    // 默认折叠:行不可见,展开后可见。
-    expect(wrapper.find('[data-testid="detail-rules-list"] .simple-list__row').exists()).toBe(false)
-
-    await expandSection(wrapper, '规则列表')
-    const rows = wrapper.findAll('[data-testid="detail-rules-list"] .simple-list__row')
+    expect(wrapper.text()).toContain('该节点上的服务')
+    const rows = wrapper.findAll('[data-testid="detail-services-list"] .simple-list__row')
     expect(rows.length).toBe(3)
 
-    expect(rows[0].text()).toContain('HTTP')
+    expect(rows[0].text()).toContain('Media Web')
     expect(rows[0].text()).toContain('https://a.example.com')
     expect(rows[0].text()).toContain('http://10.0.0.1:8080')
+    expect(rows[0].text()).toContain('入口')
+    expect(rows[0].text()).toContain('网站')
     expect(rows[0].text()).toContain('web')
 
-    expect(rows[1].text()).toContain('禁用')
+    expect(rows[1].text()).toContain('Relayed Origin')
+    expect(rows[1].text()).toContain('服务侧')
+    expect(rows[1].text()).toContain('已停用')
 
-    expect(rows[2].text()).toContain('L4')
+    expect(rows[2].text()).toContain('Minecraft')
     expect(rows[2].text()).toContain('tcp://0.0.0.0:25565')
     expect(rows[2].text()).toContain('192.168.1.20:25565')
+    expect(rows[2].text()).toContain('端口')
   })
 
-  it('navigates to rule edit page when a rule row is clicked', async () => {
-    mockHttpRules = [{ id: 1, frontend_url: 'https://a.example.com', backends: [{ url: 'http://10.0.0.1:8080' }], enabled: true, tags: [] }]
+  it('navigates to service detail page when a service row is clicked', async () => {
+    mockServices = [
+      {
+        id: 42,
+        kind: 'web',
+        name: 'Emby',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://a.example.com' },
+        backends: [{ url: 'http://10.0.0.1:8080' }],
+        enabled: true,
+        status: 'active',
+        tags: []
+      }
+    ]
 
     const wrapper = await mountPage()
-    await expandSection(wrapper, '规则列表')
-    const row = wrapper.find('[data-testid="detail-rules-list"] .simple-list__row')
+    const row = wrapper.get('[data-testid="detail-services-list"] .simple-list__row')
     await row.trigger('click')
     await nextTick()
 
-    expect(routerPush).toHaveBeenCalledWith(expect.objectContaining({
-      path: '/rules',
-      query: expect.objectContaining({ agentId: 'edge-1', search: '#id=1' })
-    }))
+    expect(routerPush).toHaveBeenCalledWith('/services/42')
+  })
+
+  it('displays needs_upgrade badge and banner and opens the upgrade guide modal', async () => {
+    agentRecord.version = '0.9.4'
+    agentRecord.config_blocked = 'needs_upgrade'
+
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('[data-testid="detail-needs-upgrade-badge"]').exists()).toBe(true)
+    const banner = wrapper.get('[data-testid="detail-needs-upgrade-banner"]')
+    expect(banner.text()).toContain('需要升级')
+    expect(banner.text()).toContain('0.9.4')
+
+    await wrapper.get('[data-testid="detail-upgrade-guide-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="agent-upgrade-guide-body"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agent-upgrade-guide-body"]').text()).toContain('边缘节点-01')
   })
 
   it('navigates to certificate and listener pages when detail rows are clicked', async () => {
@@ -577,31 +621,34 @@ describe('AgentDetailPage', () => {
     expect(rows[1].text()).toContain('禁用')
   })
 
-  it('limits long rule lists to 10 rows with an expand-all / collapse entry', async () => {
-    mockHttpRules = Array.from({ length: 12 }, (_, i) => ({
+  it('limits long service lists to 10 rows with an expand-all / collapse entry', async () => {
+    mockServices = Array.from({ length: 12 }, (_, i) => ({
       id: i + 1,
-      frontend_url: `https://r${i + 1}.example.com`,
+      kind: 'web',
+      name: `Service ${i + 1}`,
+      entry_agent_id: 'edge-1',
+      entry: { frontend_url: `https://r${i + 1}.example.com` },
       backends: [{ url: 'http://10.0.0.1:8080' }],
       enabled: true,
+      status: 'active',
       tags: []
     }))
 
     const wrapper = await mountPage()
-    await expandSection(wrapper, '规则列表')
 
-    expect(wrapper.findAll('[data-testid="detail-rules-list"] .simple-list__row').length).toBe(10)
-    const more = wrapper.find('[data-testid="detail-rules-more"]')
+    expect(wrapper.findAll('[data-testid="detail-services-list"] .simple-list__row').length).toBe(10)
+    const more = wrapper.find('[data-testid="detail-services-more"]')
     expect(more.exists()).toBe(true)
     expect(more.text()).toContain('查看全部 12 条')
 
     await more.trigger('click')
     await nextTick()
-    expect(wrapper.findAll('[data-testid="detail-rules-list"] .simple-list__row').length).toBe(12)
-    expect(wrapper.find('[data-testid="detail-rules-more"]').text()).toContain('收起')
+    expect(wrapper.findAll('[data-testid="detail-services-list"] .simple-list__row').length).toBe(12)
+    expect(wrapper.find('[data-testid="detail-services-more"]').text()).toContain('收起')
 
-    await wrapper.find('[data-testid="detail-rules-more"]').trigger('click')
+    await wrapper.find('[data-testid="detail-services-more"]').trigger('click')
     await nextTick()
-    expect(wrapper.findAll('[data-testid="detail-rules-list"] .simple-list__row').length).toBe(10)
+    expect(wrapper.findAll('[data-testid="detail-services-list"] .simple-list__row').length).toBe(10)
   })
 
   it('expands sync events section by default when last apply failed', async () => {
@@ -736,7 +783,36 @@ describe('AgentDetailPage', () => {
     expect(context.text()).not.toContain('360')
   })
 
-  it('opens total-traffic analysis modal with breakdown composition', async () => {
+  it('opens total-traffic analysis modal with service breakdown composition', async () => {
+    mockServices = [
+      {
+        id: 7,
+        kind: 'web',
+        name: 'Emby Media',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://media.example.com' },
+        backends: [{ url: 'http://10.0.0.1:8096' }],
+        enabled: true,
+        status: 'active',
+        tags: []
+      }
+    ]
+    apiCalls.fetchTrafficSummary.mockResolvedValueOnce({
+      used_bytes: 300,
+      policy: { direction: 'both' },
+      services: [
+        { scope_type: 'service', scope_id: '7', rx_bytes: 4096, tx_bytes: 8192, accounted_bytes: 12288 }
+      ],
+      relay_listeners: [
+        { scope_type: 'relay_listener', scope_id: '11', rx_bytes: 65536, tx_bytes: 131072, accounted_bytes: 196608 }
+      ],
+      monthly_quota_bytes: 1099511627776,
+      remaining_bytes: 1099511627476,
+      cycle_start: '2026-05-01T00:00:00Z',
+      cycle_end: '2026-06-01T00:00:00Z',
+      blocked: false
+    })
+
     const wrapper = await mountPage()
     await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
     await nextTick()
@@ -752,14 +828,13 @@ describe('AgentDetailPage', () => {
     expect(wrapper.find('.traffic-breakdown__th--usage').exists()).toBe(true)
     expect(wrapper.find('.traffic-breakdown__share-bar').exists()).toBe(true)
     expect(wrapper.find('.traffic-breakdown__th--io').text()).toContain('收发')
-    expect(wrapper.text()).toContain('HTTP 规则 #7')
+    expect(wrapper.text()).toContain('Emby Media (#7)')
     expect(wrapper.text()).toContain('12.0 KiB')
 
-    const l4Tab = wrapper.findAll('.traffic-breakdown__tab').find((b) => b.text().includes('L4'))
-    await l4Tab?.trigger('click')
+    const relayTab = wrapper.findAll('.traffic-breakdown__tab').find((b) => b.text().includes('Relay'))
+    await relayTab?.trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain('L4 规则 #9')
-    expect(wrapper.text()).toContain('48.0 KiB')
+    expect(wrapper.text()).toContain('192.0 KiB')
     expect(wrapper.find('.traffic-breakdown__share-bar').exists()).toBe(true)
   })
 
@@ -1125,22 +1200,30 @@ describe('AgentDetailPage', () => {
     expect(notFoundWrapper.text()).toContain('节点不存在或已删除')
   })
 
-  it('makes associated rule, certificate, and listener rows keyboard-accessible via Enter and Space', async () => {
-    mockHttpRules = [{ id: 1, frontend_url: 'https://a.example.com', backends: [{ url: 'http://10.0.0.1:8080' }], enabled: true, tags: [] }]
+  it('makes associated service, certificate, and listener rows keyboard-accessible via Enter and Space', async () => {
+    mockServices = [
+      {
+        id: 1,
+        kind: 'web',
+        name: 'App Web',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://a.example.com' },
+        backends: [{ url: 'http://10.0.0.1:8080' }],
+        enabled: true,
+        status: 'active',
+        tags: []
+      }
+    ]
     mockCertificates = [{ id: 11, domain: 'cdn.example.com', name: 'edge-cert', status: 'active', enabled: true, tags: [] }]
     mockRelayListeners = [{ id: 21, name: 'public-relay', listen_host: '0.0.0.0', listen_port: 8443, enabled: true, tags: [] }]
 
     const wrapper = await mountPage()
 
-    await expandSection(wrapper, '规则列表')
-    const ruleRow = wrapper.get('[data-testid="detail-rules-list"] .simple-list__row')
-    expect(ruleRow.attributes('role')).toBe('button')
-    expect(ruleRow.attributes('tabindex')).toBe('0')
-    await ruleRow.trigger('keydown.enter')
-    expect(routerPush).toHaveBeenLastCalledWith({
-      path: '/rules',
-      query: { agentId: 'edge-1', search: '#id=1' }
-    })
+    const serviceRow = wrapper.get('[data-testid="detail-services-list"] .simple-list__row')
+    expect(serviceRow.attributes('role')).toBe('button')
+    expect(serviceRow.attributes('tabindex')).toBe('0')
+    await serviceRow.trigger('keydown.enter')
+    expect(routerPush).toHaveBeenLastCalledWith('/services/1')
 
     await expandSection(wrapper, '证书列表')
     const certRow = wrapper.get('[data-testid="detail-certificates-list"] .simple-list__row')
@@ -1280,5 +1363,55 @@ describe('AgentDetailPage', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(false)
   })
+})
 
+describe('AgentDetailPage en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders identity, upgrade banner, services, system info, sync events, runtime logs, and modals without Chinese', async () => {
+    systemInfo = { traffic_stats_enabled: false, master_register_token: 'test-token' }
+    agentRecord = {
+      id: 'edge-1',
+      name: 'Edge Node 01',
+      agent_url: 'http://edge-1.example.com',
+      version: '0.9.4',
+      config_blocked: 'needs_upgrade',
+      last_seen_at: new Date().toISOString(),
+      last_seen_ipv4: '203.0.113.10',
+      ddns_domain: 'edge.example.com',
+      ddns_status: { status: 'ok' },
+      desired_revision: 3,
+      current_revision: 2,
+      last_apply_status: 'success',
+      is_local: false
+    }
+    mockServices = [
+      {
+        id: 5,
+        kind: 'web',
+        name: 'Media Portal',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://media.example.com' },
+        backends: [{ url: 'http://10.0.0.5:8096' }],
+        enabled: true,
+        status: 'blocked',
+        tags: ['media']
+      }
+    ]
+    mockCertificates = [{ id: 11, domain: 'media.example.com', status: 'active', enabled: true, tags: [] }]
+    mockRelayListeners = [{ id: 21, name: 'relay-1', listen_host: '0.0.0.0', listen_port: 8443, transport_mode: 'quic', enabled: true, tags: [] }]
+
+    const wrapper = await mountPage()
+    await expandSection(wrapper, 'Certificates')
+    await expandSection(wrapper, 'Relay Listeners')
+    await expandSection(wrapper, 'System Info')
+    await expandSection(wrapper, 'Sync Events')
+    await expandSection(wrapper, 'Runtime Logs')
+
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="detail-upgrade-guide-btn"]').trigger('click')
+    await nextTick()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
 })

@@ -7,15 +7,22 @@
     <template #header-left>
       <AgentStatusBadge :agent="agent" class="agent-monitor-card__status" />
       <span class="agent-monitor-card__name" data-testid="monitor-card-name" :title="displayName">{{ displayName }}</span>
+      <StatusPill
+        v-if="needsUpgrade"
+        status="blocked"
+        size="sm"
+        class="agent-monitor-card__upgrade-pill"
+        data-testid="monitor-card-needs-upgrade"
+      />
     </template>
     <template #header-right>
       <BaseIconButton
-        title="查看详情"
+        :title="t('agents.card.viewDetails')"
         tone="primary"
         class="agent-monitor-card__detail-btn"
         @click="$emit('details', agent)"
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/>
           <circle cx="12" cy="12" r="3"/>
         </svg>
@@ -24,7 +31,7 @@
 
     <div class="agent-monitor-card__meta">
       <div class="agent-monitor-card__meta-item">
-        <span class="agent-monitor-card__meta-label">地址</span>
+        <span class="agent-monitor-card__meta-label">{{ t('agents.card.address') }}</span>
         <span class="agent-monitor-card__meta-value" data-testid="monitor-card-endpoint" :title="endpoint.full">{{ endpoint.primary }}</span>
         <span
           v-if="endpoint.extraCount > 0"
@@ -34,9 +41,21 @@
         >+{{ endpoint.extraCount }}</span>
       </div>
       <div class="agent-monitor-card__meta-item">
-        <span class="agent-monitor-card__meta-label">最后活跃</span>
+        <span class="agent-monitor-card__meta-label">{{ t('agents.card.lastSeen') }}</span>
         <span data-testid="monitor-card-last-seen">{{ lastSeenText }}</span>
       </div>
+    </div>
+
+    <div
+      v-if="needsUpgrade"
+      class="agent-monitor-card__upgrade-hint"
+      data-testid="monitor-card-upgrade-hint"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 3 2.5 20h19L12 3z" />
+        <path d="M12 10v4M12 17h.01" />
+      </svg>
+      <span>{{ t('agents.card.upgradeHint') }}</span>
     </div>
 
     <div
@@ -63,7 +82,7 @@
       <AgentMetricTile
         data-testid="monitor-card-cpu"
         icon="i-mdi-cpu-64-bit"
-        label="CPU"
+        :label="t('agents.card.cpu')"
         variant="compact"
         display-mode="ring"
         :value="cpuUsage(metrics, { compact: true })"
@@ -73,7 +92,7 @@
       <AgentMetricTile
         data-testid="monitor-card-memory"
         icon="i-mdi-memory"
-        label="内存"
+        :label="t('agents.card.memory')"
         variant="compact"
         display-mode="ring"
         :value="bytesPair(metrics.memory_used_bytes, metrics.memory_total_bytes, { compact: true })"
@@ -83,7 +102,7 @@
       <AgentMetricTile
         data-testid="monitor-card-disk"
         icon="i-mdi-harddisk"
-        label="磁盘"
+        :label="t('agents.card.disk')"
         variant="compact"
         display-mode="ring"
         :value="bytesPair(metrics.disk_used_bytes, metrics.disk_total_bytes, { compact: true })"
@@ -93,15 +112,26 @@
       <AgentMetricTile
         data-testid="monitor-card-network"
         icon="i-mdi-network"
-        label="网络"
+        :label="t('agents.card.network')"
         variant="compact"
         :network-down="rate(network?.rx_bytes_per_second)"
         :network-up="rate(network?.tx_bytes_per_second)"
       />
     </div>
 
-    <template v-if="hasTags" #footer>
-      <BaseBadge v-for="tag in agent.tags" :key="tag" tone="neutral" class="agent-monitor-card__tag">{{ tag }}</BaseBadge>
+    <template v-if="hasFooter" #footer>
+      <div class="agent-monitor-card__footer-row">
+        <span
+          v-if="showServicesSummary"
+          class="agent-monitor-card__services"
+          data-testid="monitor-card-services-count"
+        >
+          {{ t('agents.card.servicesSummary', { web: webServicesCount, port: portServicesCount }) }}
+        </span>
+        <div v-if="hasTags" class="agent-monitor-card__tags">
+          <BaseBadge v-for="tag in agent.tags" :key="tag" tone="neutral" class="agent-monitor-card__tag">{{ tag }}</BaseBadge>
+        </div>
+      </div>
     </template>
   </BaseListCard>
 </template>
@@ -113,15 +143,23 @@ import AgentStatusBadge from './AgentStatusBadge.vue'
 import BaseBadge from './base/BaseBadge.vue'
 import BaseIconButton from './base/BaseIconButton.vue'
 import BaseListCard from './base/BaseListCard.vue'
+import StatusPill from './base/StatusPill.vue'
 import { getAgentStatus, getAgentEndpointDisplay, timeAgoLong } from '../utils/agentHelpers.js'
 import { barTone, bytesPair, cpuUsage, rate } from '../utils/agentMetrics.js'
-import { locale } from '../i18n/index.js'
+import {
+  getAgentPortServiceCount,
+  getAgentWebServiceCount,
+  isAgentNeedsUpgrade
+} from './agent/agentUpgrade.js'
+import { useI18n } from '../i18n/index.js'
 
 const props = defineProps({
   agent: { type: Object, required: true }
 })
 
 defineEmits(['details'])
+
+const { t } = useI18n()
 
 const STATUS_TONE = {
   online: 'success',
@@ -130,8 +168,12 @@ const STATUS_TONE = {
   pending: 'warning',
 }
 
-const displayName = computed(() => props.agent.name || props.agent.id || '未命名节点')
-const statusTone = computed(() => STATUS_TONE[getAgentStatus(props.agent)] || 'neutral')
+const needsUpgrade = computed(() => isAgentNeedsUpgrade(props.agent))
+const displayName = computed(() => props.agent.name || props.agent.id || t('agents.page.unnamed'))
+const statusTone = computed(() => {
+  if (needsUpgrade.value && getAgentStatus(props.agent) === 'online') return 'warning'
+  return STATUS_TONE[getAgentStatus(props.agent)] || 'neutral'
+})
 const endpoint = computed(() => getAgentEndpointDisplay(props.agent))
 const metrics = computed(() => props.agent.monitor?.metrics || props.agent.metrics || {})
 const network = computed(() => metrics.value.network || null)
@@ -155,25 +197,30 @@ const metricsEmpty = computed(() => {
 })
 
 const showOfflinePanel = computed(() => isOffline.value || metricsEmpty.value)
-const lastSeenText = computed(() => (props.agent.last_seen_at ? timeAgoLong(props.agent.last_seen_at) : (locale.value === 'en-US' ? 'Never reported' : '从未上报')))
-const offlineTitle = computed(() => (isOffline.value ? '节点离线' : '暂无监控数据'))
-const offlineSubtitle = computed(() => {
-  const en = locale.value === 'en-US'
-  return props.agent.last_seen_at
-    ? (en ? `Last online ${timeAgoLong(props.agent.last_seen_at)}` : `最后在线 ${timeAgoLong(props.agent.last_seen_at)}`)
-    : (en ? 'Never reported' : '从未上报')
-})
+const lastSeenText = computed(() => (props.agent.last_seen_at ? timeAgoLong(props.agent.last_seen_at) : t('agents.card.neverReported')))
+const offlineTitle = computed(() => (isOffline.value ? t('agents.card.offlineTitle') : t('agents.card.noMetricsTitle')))
+const offlineSubtitle = computed(() => (
+  props.agent.last_seen_at
+    ? t('agents.card.lastOnline', { time: timeAgoLong(props.agent.last_seen_at) })
+    : t('agents.card.neverReported')
+))
+
+const webServicesCount = computed(() => getAgentWebServiceCount(props.agent))
+const portServicesCount = computed(() => getAgentPortServiceCount(props.agent))
+const showServicesSummary = computed(() => (
+  props.agent.services_count != null || webServicesCount.value > 0 || portServicesCount.value > 0
+))
 const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.tags.length > 0)
+const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
 </script>
 
 <style scoped>
-/* Status strip lives on BaseListCard via data-status; do not re-draw here. */
-
-/* Height follows content only — never stretch to match taller siblings in the grid.
-   Card chrome (radius/border/shadow/hover) comes from BaseListCard. */
+/* Always fill 100% of the grid column track (parent .agent-grid__item is a column flex container). */
 .agent-monitor-card {
+  width: 100%;
+  box-sizing: border-box;
   height: auto;
-  align-self: start;
+  align-self: stretch;
   gap: var(--space-2);
 }
 
@@ -187,7 +234,8 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   flex: 1;
 }
 
-.agent-monitor-card__status {
+.agent-monitor-card__status,
+.agent-monitor-card__upgrade-pill {
   flex-shrink: 0;
 }
 
@@ -205,8 +253,7 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
 .agent-monitor-card__meta {
   display: flex;
   flex-direction: row;
-  /* Never wrap to a second row — a wrapped meta line makes the card taller
-     than its grid siblings; the address value truncates with ellipsis instead. */
+  justify-content: space-between;
   flex-wrap: nowrap;
   column-gap: var(--space-3);
   color: var(--color-text-tertiary);
@@ -221,7 +268,6 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   min-width: 0;
 }
 
-/* The address item yields overflow space; 最后活跃 keeps its content width. */
 .agent-monitor-card__meta-item:last-child {
   flex-shrink: 0;
 }
@@ -239,8 +285,6 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   white-space: nowrap;
 }
 
-/* "+N" overflow marker for multi-domain DDNS configs — never shrinks so the
-   domain text is what truncates, keeping the meta row on a single line. */
 .agent-monitor-card__meta-more {
   flex-shrink: 0;
   padding: 0 var(--space-1-5);
@@ -249,6 +293,31 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   color: var(--color-text-secondary);
   font-size: var(--text-2xs);
   line-height: 1.5;
+}
+
+.agent-monitor-card__upgrade-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 26%, transparent);
+  background: var(--color-warning-50);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.35;
+}
+
+.agent-monitor-card__upgrade-hint svg {
+  flex-shrink: 0;
+}
+
+.agent-monitor-card__upgrade-hint span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-monitor-card__metrics {
@@ -263,7 +332,7 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-lg);
   border: var(--border-width-thin, 1px) dashed var(--color-border-default);
   background: var(--color-bg-subtle);
@@ -293,11 +362,34 @@ const hasTags = computed(() => Array.isArray(props.agent.tags) && props.agent.ta
   color: var(--color-text-tertiary);
 }
 
+.agent-monitor-card__footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-width: 0;
+}
+
+.agent-monitor-card__services {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agent-monitor-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .agent-monitor-card__tag {
   font-size: var(--text-xs);
 }
 
-/* Keep 2×2 on phones — single-column metrics waste vertical space and leave empty tile sides. */
 @media (max-width: 640px) {
   .agent-monitor-card__name {
     font-size: var(--text-sm);

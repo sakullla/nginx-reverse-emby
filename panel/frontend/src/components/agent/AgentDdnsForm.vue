@@ -1,6 +1,6 @@
 <template>
-  <div ref="rootRef" class="agent-ddns-form">
-    <!-- 当前状态:打开弹窗即可对照解析结果;未配置时收起为一行空态 -->
+  <div class="agent-ddns-form">
+    <!-- Current DDNS status summary -->
     <div
       class="agent-ddns-form__status"
       :class="{ 'agent-ddns-form__status--empty': !hasStatusInfo }"
@@ -14,7 +14,9 @@
               <span class="agent-ddns-form__status-badge" data-testid="agent-ddns-form-status-badge">{{ statusBadge.label }}</span>
               <span class="agent-ddns-form__status-domain" data-testid="agent-ddns-form-status-domain">{{ activeDomain || '—' }}</span>
             </div>
-            <span v-if="lastSuccessText !== '—'" class="agent-ddns-form__status-updated" data-testid="agent-ddns-form-status-updated">最近更新 {{ lastSuccessText }}</span>
+            <span v-if="lastSuccessText !== '—'" class="agent-ddns-form__status-updated" data-testid="agent-ddns-form-status-updated">
+              {{ t('agents.ddns.statusUpdated', { time: lastSuccessText }) }}
+            </span>
           </div>
         </div>
         <div v-if="status?.last_resolved_ipv4 || status?.last_resolved_ipv6" class="agent-ddns-form__status-ips">
@@ -29,15 +31,17 @@
         </div>
         <p v-if="status?.last_error" class="agent-ddns-form__status-error" data-testid="agent-ddns-form-status-error">{{ status.last_error }}</p>
       </template>
-      <p v-else class="agent-ddns-form__status-empty" data-testid="agent-ddns-form-status-empty">尚未配置 DDNS，开启下方开关并填写域名后开始解析</p>
+      <p v-else class="agent-ddns-form__status-empty" data-testid="agent-ddns-form-status-empty">
+        {{ t('agents.ddns.statusEmpty') }}
+      </p>
     </div>
 
     <section class="agent-ddns-form__panel">
-      <!-- 总开关:关闭即停止解析更新,子配置保留、重开即恢复 -->
+      <!-- Master switch -->
       <label class="agent-ddns-form__switch">
         <span class="agent-ddns-form__switch-copy">
-          <span class="agent-ddns-form__switch-label">启用 DDNS</span>
-          <span class="agent-ddns-form__switch-hint">关闭后停止解析更新，子配置保留</span>
+          <span class="agent-ddns-form__switch-label">{{ t('agents.ddns.enableLabel') }}</span>
+          <span class="agent-ddns-form__switch-hint">{{ t('agents.ddns.enableHint') }}</span>
         </span>
         <input
           :checked="modelValue.enabled"
@@ -50,20 +54,20 @@
 
       <fieldset class="agent-ddns-form__config" :disabled="!modelValue.enabled" data-testid="agent-ddns-form-config">
         <label class="agent-ddns-form__field agent-ddns-form__field--domain">
-          <span class="agent-ddns-form__label">域名</span>
+          <span class="agent-ddns-form__label">{{ t('agents.ddns.domainLabel') }}</span>
           <textarea
             :value="modelValue.domain"
             class="agent-ddns-form__input agent-ddns-form__input--domains"
             rows="2"
-            placeholder="例如 edge.example.com, media.example.com"
+            :placeholder="t('agents.ddns.domainPlaceholder')"
             data-testid="agent-ddns-form-domain"
             @input="updateField('domain', $event.target.value)"
           ></textarea>
           <span class="agent-ddns-form__help" data-testid="agent-ddns-form-domain-multiple">
-            多个域名可用逗号或换行分隔
+            {{ t('agents.ddns.domainMultipleHelp') }}
           </span>
           <span v-if="domainMissing" class="agent-ddns-form__hint" data-testid="agent-ddns-form-domain-required">
-            启用 IPv4 或 IPv6 时需填写域名
+            {{ t('agents.ddns.domainRequired') }}
           </span>
         </label>
 
@@ -84,32 +88,32 @@
                   :data-testid="`agent-ddns-form-${family.key}-enabled`"
                   @change="updateFamily(family.key, 'enabled', $event.target.checked)"
                 >
-                <span class="agent-ddns-form__check-label">{{ family.label }} 提取</span>
+                <span class="agent-ddns-form__check-label">{{ t('agents.ddns.familyExtract', { label: family.label }) }}</span>
               </label>
               <span class="agent-ddns-form__family-tag">{{ family.short }}</span>
             </div>
             <div v-if="modelValue[family.key].enabled" class="agent-ddns-form__family-body">
               <div class="agent-ddns-form__field">
-                <label :for="`agent-ddns-source-${family.key}`" class="agent-ddns-form__label">来源</label>
+                <label :for="`agent-ddns-source-${family.key}`" class="agent-ddns-form__label">{{ t('agents.ddns.sourceLabel') }}</label>
                 <BaseSelect
                   :id="`agent-ddns-source-${family.key}`"
                   :model-value="modelValue[family.key].source"
                   :name="`ddns-${family.key}-source`"
-                  :aria-label="`${family.label} 来源`"
+                  :aria-label="t('agents.ddns.sourceAria', { label: family.label })"
                   :disabled="!modelValue.enabled"
-                  :options="SOURCE_OPTIONS"
+                  :options="sourceOptions"
                   class="agent-ddns-form__select"
                   :data-testid="`agent-ddns-form-${family.key}-source`"
                   @update:model-value="updateFamily(family.key, 'source', $event)"
                 />
               </div>
               <label v-if="modelValue[family.key].source === 'interface'" class="agent-ddns-form__field">
-                <span class="agent-ddns-form__label">网卡名</span>
+                <span class="agent-ddns-form__label">{{ t('agents.ddns.interfaceLabel') }}</span>
                 <input
                   :value="modelValue[family.key].interface"
                   class="agent-ddns-form__input"
                   type="text"
-                  placeholder="例如 eth0"
+                  :placeholder="t('agents.ddns.interfacePlaceholder')"
                   :aria-invalid="familyInterfaceMissing(family.key)"
                   :data-testid="`agent-ddns-form-${family.key}-interface`"
                   @input="updateFamily(family.key, 'interface', $event.target.value)"
@@ -118,10 +122,10 @@
                   v-if="familyInterfaceMissing(family.key)"
                   class="agent-ddns-form__hint"
                   :data-testid="`agent-ddns-form-${family.key}-interface-required`"
-                >选择本机网卡时需填写网卡名</span>
+                >{{ t('agents.ddns.interfaceRequired') }}</span>
               </label>
             </div>
-            <p v-else class="agent-ddns-form__family-idle">未启用</p>
+            <p v-else class="agent-ddns-form__family-idle">{{ t('agents.ddns.familyIdle') }}</p>
           </div>
         </div>
       </fieldset>
@@ -129,55 +133,52 @@
 
     <InlinePluginCapabilityCard
       data-test="ddns-plugin-capabilities"
-      title="多 DNS 凭证中心"
-      description="DDNS 记录更新由多 DNS 凭证中心按域名后缀自动匹配服务商（或使用环境变量 CF_TOKEN 兜底），未安装插件不影响保存配置"
+      :title="t('agents.ddns.pluginTitle')"
+      :description="t('agents.ddns.pluginDesc')"
       :plugin-ids="DDNS_PLUGIN_IDS"
       compact
     />
 
     <div class="agent-ddns-form__footer">
-      <button
-        class="btn btn--secondary agent-ddns-form__cancel"
-        type="button"
+      <BaseButton
+        variant="secondary"
+        class="agent-ddns-form__cancel"
         :disabled="saving"
         data-testid="agent-ddns-form-cancel"
         @click="$emit('cancel')"
-      >取消</button>
-      <button
-        class="btn btn-primary agent-ddns-form__save"
-        type="button"
+      >{{ t('agents.ddns.cancel') }}</BaseButton>
+      <BaseButton
+        variant="primary"
+        class="agent-ddns-form__save"
+        :loading="saving"
         :disabled="saving || !canSave"
         data-testid="agent-ddns-form-save"
         @click="$emit('save')"
-      >{{ saving ? '保存中…' : '保存' }}</button>
+      >{{ saving ? t('agents.ddns.saving') : t('agents.ddns.save') }}</BaseButton>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { ddnsStatusBadge } from '../../constants/agentDetailLabels'
-import { useAutoI18n } from '../../i18n/domTranslator'
+import { computed } from 'vue'
+import { useI18n } from '../../i18n/index.js'
+import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
-
-const rootRef = ref(null)
-useAutoI18n(rootRef)
 import InlinePluginCapabilityCard from '../plugins/InlinePluginCapabilityCard.vue'
+import { localizedDdnsStatusBadge } from './agentUpgrade.js'
+
+const { t, locale } = useI18n()
 
 const DDNS_PLUGIN_IDS = ['cloudflare-dns']
 
-const SOURCE_OPTIONS = [
-  { value: 'public_api', label: '公网探测' },
-  { value: 'interface', label: '本机网卡' }
-]
+const sourceOptions = computed(() => [
+  { value: 'public_api', label: t('agents.ddns.sourcePublicApi') },
+  { value: 'interface', label: t('agents.ddns.sourceInterface') }
+])
 
 const props = defineProps({
   modelValue: { type: Object, required: true },
   saving: { type: Boolean, default: false },
-  // status is the agent's ddns_status runtime payload (ok | error | disabled |
-  // idle + last resolved IPs / last success / last error). activeDomain is the
-  // currently dispatched ddns_domain — the form's editable domain may diverge
-  // while the user is editing.
   status: { type: Object, default: null },
   activeDomain: { type: String, default: '' }
 })
@@ -190,18 +191,16 @@ const families = [
 ]
 
 const anyEnabled = computed(() => !!(props.modelValue.ipv4?.enabled || props.modelValue.ipv6?.enabled))
-// The domain requirement applies only while the master switch is on; a
-// switched-off config saves verbatim so the sub-config survives for re-enable.
 const domainMissing = computed(() => !!props.modelValue.enabled && anyEnabled.value && !String(props.modelValue.domain || '').trim())
 const interfaceMissing = computed(() => families.some(({ key }) => familyInterfaceMissing(key)))
 const canSave = computed(() => !domainMissing.value && !interfaceMissing.value)
 
-const statusBadge = computed(() => ddnsStatusBadge(props.status?.status))
+const statusBadge = computed(() => localizedDdnsStatusBadge(props.status?.status, t))
 const hasStatusInfo = computed(() => !!(String(props.activeDomain || '').trim() || String(props.status?.status || '').trim()))
 const lastSuccessText = computed(() => {
   const unix = Number(props.status?.last_success_at_unix)
   if (!unix) return '—'
-  return new Date(unix * 1000).toLocaleString()
+  return new Date(unix * 1000).toLocaleString(locale.value)
 })
 
 function updateField(key, value) {
