@@ -96,9 +96,10 @@ func TestTaskSessionCloseAfterHTTP2HandlerReturnDoesNotPanic(t *testing.T) {
 	for _, kind := range []string{"ndjson", "sse"} {
 		t.Run(kind, func(t *testing.T) {
 			var (
-				mu          sync.Mutex
-				captured    service.TaskSession
-				handlerDone = make(chan struct{})
+				mu            sync.Mutex
+				captured      service.TaskSession
+				clientGotResp = make(chan struct{})
+				handlerDone   = make(chan struct{})
 			)
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(handlerDone)
@@ -118,6 +119,7 @@ func TestTaskSessionCloseAfterHTTP2HandlerReturnDoesNotPanic(t *testing.T) {
 				mu.Lock()
 				captured = session
 				mu.Unlock()
+				<-clientGotResp
 				if err := session.Close(); err != nil {
 					t.Errorf("initial close error = %v", err)
 				}
@@ -128,8 +130,10 @@ func TestTaskSessionCloseAfterHTTP2HandlerReturnDoesNotPanic(t *testing.T) {
 
 			resp, err := server.Client().Post(server.URL, "application/x-ndjson", http.NoBody)
 			if err != nil {
+				close(clientGotResp)
 				t.Fatalf("HTTP/2 request failed: %v", err)
 			}
+			close(clientGotResp)
 			if resp.ProtoMajor != 2 {
 				t.Fatalf("expected HTTP/2 response, got HTTP/%d.%d", resp.ProtoMajor, resp.ProtoMinor)
 			}
