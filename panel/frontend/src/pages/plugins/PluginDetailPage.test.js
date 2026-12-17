@@ -7,8 +7,8 @@ import { getSelectOptions, getSelectValue, selectOption } from '../../test/selec
 const mocks = vi.hoisted(() => ({
   fetchPluginDetail: vi.fn(), fetchPluginOperations: vi.fn(), configurePlugin: vi.fn(), publishPlugin: vi.fn(), unpublishPlugin: vi.fn(),
   enablePlugin: vi.fn(), disablePlugin: vi.fn(), rollbackPlugin: vi.fn(), uninstallPlugin: vi.fn(), deletePluginInstance: vi.fn(),
-  invokePluginDynamicAction: vi.fn(), fetchPluginLogs: vi.fn(), fetchAgents: vi.fn(), fetchHttpRulesPage: vi.fn(),
-  fetchAllAgentsRules: vi.fn(), fetchPluginUIRoutes: vi.fn(), fetchResourceGroups: vi.fn(), retryRevision: vi.fn(), push: vi.fn(), replace: vi.fn(), refreshActor: vi.fn(),
+  invokePluginDynamicAction: vi.fn(), fetchPluginLogs: vi.fn(), fetchAgents: vi.fn(), fetchAllServices: vi.fn(),
+  fetchServicesPage: vi.fn(), fetchPluginUIRoutes: vi.fn(), fetchResourceGroups: vi.fn(), retryRevision: vi.fn(), push: vi.fn(), replace: vi.fn(), refreshActor: vi.fn(),
   waitForPluginOperation: vi.fn(), copyText: vi.fn(),
   routeQuery: {},
   actor: { permissions: ['*'], visible_resource_groups: [] }
@@ -20,8 +20,8 @@ vi.mock('vue-router', () => ({
 vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
 vi.mock('../../api', () => ({
   fetchAgents: mocks.fetchAgents,
-  fetchHttpRulesPage: mocks.fetchHttpRulesPage,
-  fetchAllAgentsRules: mocks.fetchAllAgentsRules,
+  fetchAllServices: mocks.fetchAllServices,
+  fetchServicesPage: mocks.fetchServicesPage,
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 vi.mock('../../api/access', () => ({ fetchResourceGroups: mocks.fetchResourceGroups }))
@@ -302,9 +302,9 @@ beforeEach(() => {
     { id: 'default', name: '默认组' },
     { id: 'team', name: '团队组' }
   ])
-  mocks.fetchHttpRulesPage.mockReset().mockResolvedValue({ items: [], total: 0 })
+  mocks.fetchAllServices.mockReset().mockResolvedValue([])
+  mocks.fetchServicesPage.mockReset().mockResolvedValue({ items: [], total: 0 })
   mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
-  mocks.fetchAllAgentsRules.mockReset().mockResolvedValue([])
   mocks.retryRevision.mockReset().mockResolvedValue({})
   mocks.push.mockReset()
   mocks.replace.mockReset()
@@ -366,7 +366,7 @@ describe('PluginDetailPage', () => {
         pending_kind: 'upgrade'
       }
     }))
-    expect(wrapper.get('.page-subtitle').text()).toContain('升级中')
+    expect(wrapper.get('.page-header').text()).toContain('升级中')
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('正在升级')
     expect(wrapper.get('.plugin-task__hint').text()).toContain('新版本正在应用到节点')
     expect(wrapper.find('[data-test="plugin-task-primary"]').exists()).toBe(false)
@@ -639,7 +639,7 @@ describe('PluginDetailPage', () => {
     await guideSubmit(guide).trigger('click')
     await flushPromises()
     expect(mocks.publishPlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
-      rule_id: 12,
+      service_id: 12,
       targets: ['edge-a'],
       frontend_url: 'https://media-v2.example.com'
     }))
@@ -674,7 +674,7 @@ describe('PluginDetailPage', () => {
     await wrapper.find('.delete-dialog-confirm').trigger('click')
     await flushPromises()
     expect(mocks.unpublishPlugin).toHaveBeenCalledWith('official.waf', {
-      rule_id: 12,
+      service_id: 12,
       targets: ['edge-a']
     })
     expect(mocks.publishPlugin).not.toHaveBeenCalled()
@@ -1249,11 +1249,11 @@ describe('PluginDetailPage', () => {
         note: { type: 'string', title: '备注' }
       }
     }
-    const visibleRules = [
-      { id: 12, frontend_url: 'https://media.example.com', name: 'media', agent_id: 'edge-a', agent_name: 'Edge A' },
-      { id: 13, frontend_url: 'https://tv.example.com', name: 'tv', agent_id: 'edge-b', agent_name: 'Edge B' }
+    const visibleServices = [
+      { id: 12, kind: 'web', name: 'media', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
+      { id: 13, kind: 'web', name: 'tv', entry_agent_id: 'edge-b', entry: { frontend_url: 'https://tv.example.com' } }
     ]
-    mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleRules, total: 2 })
+    mocks.fetchAllServices.mockResolvedValue(visibleServices)
 
     const undeployed = await mountPage(undeployedDetail({
       package: { ...makeDetail().package, config_schema: schema }
@@ -1275,16 +1275,16 @@ describe('PluginDetailPage', () => {
       package: { ...makeDetail().package, config_schema: schema },
       instances: [makeInstance({ config: {} })]
     }))
-    mocks.fetchHttpRulesPage.mockResolvedValue({ items: [], total: 0 })
+    mocks.fetchAllServices.mockResolvedValue([])
     const emptyModal = await openConfigModal(empty)
     await flushPromises()
-    expect(emptyModal.text()).toMatch(/当前没有可见的 HTTP 规则/)
+    expect(emptyModal.text()).toMatch(/当前没有可见的服务/)
     await modalButton(emptyModal, '保存配置').trigger('click')
     await flushPromises()
     expect(mocks.configurePlugin).not.toHaveBeenCalled()
     empty.unmount()
 
-    mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleRules, total: 2 })
+    mocks.fetchAllServices.mockResolvedValue(visibleServices)
     const wrapper = await mountPage(makeDetail({
       package: { ...makeDetail().package, config_schema: schema },
       instances: [makeInstance({ config: {} })]

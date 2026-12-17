@@ -5,6 +5,9 @@ import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import { assignOwnJSON, collectHiddenPointers, prunePointer, resolvePointer, setPointer } from '../../api/pluginCondition.js'
 import { collectDeclarativeConstraintErrors, sanitizePluginText } from '../../api/pluginSecurity.js'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   document: { type: Object, required: true },
@@ -181,11 +184,11 @@ defineExpose({ submit: submitForm })
         </BaseButton>
       </template>
     </div>
-    <p class="declarative-boundary">此界面仅使用宿主内置组件渲染经过验证的声明式数据，不加载插件 HTML、JavaScript 或远程组件。</p>
+    <p class="declarative-boundary">{{ t('plugins.declarative.boundaryNotice') }}</p>
 
     <BaseModal
       :model-value="!!pendingConfirm"
-      title="确认执行操作"
+      :title="t('plugins.declarative.confirmTitle')"
       size="sm"
       show-footer
       :close-on-click-modal="false"
@@ -194,8 +197,8 @@ defineExpose({ submit: submitForm })
     >
       <p class="declarative-confirm__message">{{ pendingConfirm?.confirmText }}</p>
       <template #footer>
-        <BaseButton variant="secondary" data-test="declarative-confirm-cancel" @click="cancelPendingAction">取消</BaseButton>
-        <BaseButton variant="primary" data-test="declarative-confirm-accept" @click="confirmPendingAction">{{ pendingConfirm?.action?.label || '确认' }}</BaseButton>
+        <BaseButton variant="secondary" data-test="declarative-confirm-cancel" @click="cancelPendingAction">{{ t('plugins.common.cancel') }}</BaseButton>
+        <BaseButton variant="primary" data-test="declarative-confirm-accept" @click="confirmPendingAction">{{ pendingConfirm?.action?.label || t('plugins.common.confirm') }}</BaseButton>
       </template>
     </BaseModal>
   </section>

@@ -1,8 +1,8 @@
 <template>
   <BaseModal
     :model-value="modelValue"
-    :title="isEditing ? '编辑仓库源' : '新增仓库源'"
-    subtitle="仓库源固定到可复现的分支或标签；刷新后会记录实际解析的提交 OID。"
+    :title="isEditing ? t('plugins.repositories.form.titleEdit') : t('plugins.repositories.form.titleCreate')"
+    :subtitle="t('plugins.repositories.form.subtitle')"
     size="md"
     :close-on-click-modal="false"
     :prevent-close="saving"
@@ -13,7 +13,7 @@
   >
     <form class="repository-form__body" novalidate @submit.prevent="submit">
       <div v-if="!isEditing" class="repository-form__field">
-        <label for="repository-id">标识</label>
+        <label for="repository-id">{{ t('plugins.repositories.form.idLabel') }}</label>
         <input
           id="repository-id"
           :ref="(el) => setFieldRef('id', el)"
@@ -31,7 +31,7 @@
       </div>
 
       <fieldset class="repository-form__field">
-        <legend>用途</legend>
+        <legend>{{ t('plugins.repositories.form.purposeLabel') }}</legend>
         <div class="repository-form__segments" data-field="purpose">
           <button
             v-for="option in purposeOptions"
@@ -49,7 +49,7 @@
       </fieldset>
 
       <div class="repository-form__field">
-        <label for="repository-name">名称</label>
+        <label for="repository-name">{{ t('plugins.repositories.form.nameLabel') }}</label>
         <input
           id="repository-name"
           :ref="(el) => setFieldRef('name', el)"
@@ -57,7 +57,7 @@
           class="repository-form__input"
           :class="{ 'repository-form__input--invalid': Boolean(errors.name) }"
           autocomplete="off"
-          placeholder="团队插件仓库"
+          :placeholder="t('plugins.repositories.form.namePlaceholder')"
           :disabled="saving"
           :aria-invalid="errors.name ? 'true' : undefined"
           :aria-describedby="errors.name ? errorIds.name : undefined"
@@ -67,7 +67,7 @@
       </div>
 
       <div class="repository-form__field">
-        <label for="repository-url">Git URL</label>
+        <label for="repository-url">{{ t('plugins.repositories.form.urlLabel') }}</label>
         <input
           id="repository-url"
           :ref="(el) => setFieldRef('url', el)"
@@ -86,7 +86,7 @@
 
       <div class="repository-form__ref-row">
         <fieldset class="repository-form__field">
-          <legend>引用类型</legend>
+          <legend>{{ t('plugins.repositories.form.refKindLabel') }}</legend>
           <div class="repository-form__segments repository-form__segments--compact" data-field="ref-kind">
             <button
               v-for="option in refKindOptions"
@@ -100,7 +100,7 @@
           </div>
         </fieldset>
         <div class="repository-form__field">
-          <label for="repository-ref">{{ form.ref_kind === 'tag' ? '标签' : '分支' }}</label>
+          <label for="repository-ref">{{ form.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch') }}</label>
           <input
             id="repository-ref"
             :ref="(el) => setFieldRef('ref_name', el)"
@@ -119,7 +119,7 @@
       </div>
 
       <div class="repository-form__field">
-        <label for="repository-credential">Git 凭据引用（可选）</label>
+        <label for="repository-credential">{{ t('plugins.repositories.form.credentialLabel') }}</label>
         <input
           id="repository-credential"
           v-model="form.credential_ref"
@@ -128,16 +128,16 @@
           placeholder="secret://git/team"
           :disabled="saving"
         >
-        <p v-if="isEditing && source?.credential_configured" class="repository-form__hint">已配置凭据。留空会保留现有值。</p>
+        <p v-if="isEditing && source?.credential_configured" class="repository-form__hint">{{ t('plugins.repositories.form.credentialHint') }}</p>
         <label v-if="isEditing && source?.credential_configured" class="repository-form__check">
           <input v-model="form.clear_credential" type="checkbox" :disabled="saving">
-          清除现有 Git 凭据
+          {{ t('plugins.repositories.form.clearCredential') }}
         </label>
       </div>
 
       <div class="repository-form__signer-row">
         <div class="repository-form__field">
-          <label for="repository-signer-key">签名密钥 ID</label>
+          <label for="repository-signer-key">{{ t('plugins.repositories.form.signerKeyLabel') }}</label>
           <input
             id="repository-signer-key"
             :ref="(el) => setFieldRef('signer_key_id', el)"
@@ -157,7 +157,7 @@
           >{{ errors.signer_key_id }}</FieldError>
         </div>
         <div class="repository-form__field">
-          <label for="repository-signer-secret">签名密钥引用</label>
+          <label for="repository-signer-secret">{{ t('plugins.repositories.form.signerSecretLabel') }}</label>
           <input
             id="repository-signer-secret"
             :ref="(el) => setFieldRef('signer_secret_ref', el)"
@@ -176,12 +176,12 @@
             :id="errorIds.signer_secret_ref"
             data-test="repository-error-signer-secret"
           >{{ errors.signer_secret_ref }}</FieldError>
-          <p v-if="isEditing && source?.signer_fingerprint" class="repository-form__hint">已配置签名材料。留空会保留现有值。</p>
+          <p v-if="isEditing && source?.signer_fingerprint" class="repository-form__hint">{{ t('plugins.repositories.form.signerHint') }}</p>
         </div>
       </div>
 
       <div class="repository-form__field">
-        <label for="repository-refresh">自动刷新间隔（可选）</label>
+        <label for="repository-refresh">{{ t('plugins.repositories.form.refreshIntervalLabel') }}</label>
         <input
           id="repository-refresh"
           v-model="form.refresh_interval"
@@ -190,11 +190,11 @@
           placeholder="30m"
           :disabled="saving"
         >
-        <p class="repository-form__hint">使用持续时间，例如 15m、2h；留空表示不自动刷新。</p>
+        <p class="repository-form__hint">{{ t('plugins.repositories.form.refreshIntervalHint') }}</p>
       </div>
 
       <FieldError v-if="errors.submit" block data-test="repository-error-submit">{{ errors.submit }}</FieldError>
-      <button type="submit" class="repository-form__sr-submit" tabindex="-1" aria-hidden="true">保存</button>
+      <button type="submit" class="repository-form__sr-submit" tabindex="-1" aria-hidden="true">{{ t('plugins.common.save') }}</button>
     </form>
 
     <template #footer>
@@ -204,7 +204,7 @@
         data-test="repository-form-cancel"
         @click="requestCancel"
       >
-        取消
+        {{ t('plugins.common.cancel') }}
       </BaseButton>
       <BaseButton
         variant="primary"
@@ -213,17 +213,17 @@
         data-test="repository-form-submit"
         @click="submit"
       >
-        {{ saving ? '保存中…' : '保存' }}
+        {{ saving ? t('plugins.common.saving') : t('plugins.common.save') }}
       </BaseButton>
     </template>
   </BaseModal>
 
   <ConfirmDialog
     v-model="confirmOpen"
-    :title="confirmTitle"
-    :message="confirmMessage"
-    :confirm-text="confirmText"
-    :cancel-text="cancelText"
+    :title="t('plugins.unsaved.title')"
+    :message="t('plugins.unsaved.message')"
+    :confirm-text="t('plugins.unsaved.confirm')"
+    :cancel-text="t('plugins.unsaved.cancel')"
     tone="danger"
     data-test="repository-form-unsaved-confirm"
     @confirm="confirmLeave"
@@ -238,6 +238,9 @@ import BaseModal from '../base/BaseModal.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: true },
@@ -248,14 +251,14 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'save', 'cancel'])
 
-const purposeOptions = [
-  { value: 'market', label: '市场索引', hint: '读取市场目录，不编辑市场条目' },
-  { value: 'plugin', label: '插件包', hint: '仓库根目录是一份插件包' }
-]
-const refKindOptions = [
-  { value: 'branch', label: '分支' },
-  { value: 'tag', label: '标签' }
-]
+const purposeOptions = computed(() => [
+  { value: 'market', label: t('plugins.repositories.purposeMarket'), hint: t('plugins.repositories.form.purposeMarketHint') },
+  { value: 'plugin', label: t('plugins.repositories.purposePlugin'), hint: t('plugins.repositories.form.purposePluginHint') }
+])
+const refKindOptions = computed(() => [
+  { value: 'branch', label: t('plugins.repositories.refBranch') },
+  { value: 'tag', label: t('plugins.repositories.refTag') }
+])
 const FIELD_ORDER = ['id', 'name', 'url', 'ref_name', 'signer_key_id', 'signer_secret_ref']
 
 const idPrefix = useId()
@@ -303,10 +306,6 @@ const { isDirty, markClean } = useDirtySnapshot(() => ({
 
 const {
   confirmOpen,
-  confirmTitle,
-  confirmMessage,
-  confirmText,
-  cancelText,
   requestLeave,
   confirmLeave,
   cancelLeave,
@@ -433,24 +432,28 @@ async function focusFirstError() {
 async function submit() {
   if (props.saving) return
   clearAllErrors()
-  if (!isEditing.value && !form.id.trim()) errors.id = '请输入仓库源标识'
-  if (!form.name.trim()) errors.name = '请输入仓库源名称'
-  if (!form.url.trim()) errors.url = '请输入 Git URL'
-  if (!form.ref_name.trim()) errors.ref_name = `请输入${form.ref_kind === 'tag' ? '标签' : '分支'}名称`
+  if (!isEditing.value && !form.id.trim()) errors.id = t('plugins.repositories.form.errors.idRequired')
+  if (!form.name.trim()) errors.name = t('plugins.repositories.form.errors.nameRequired')
+  if (!form.url.trim()) errors.url = t('plugins.repositories.form.errors.urlRequired')
+  if (!form.ref_name.trim()) {
+    errors.ref_name = t('plugins.repositories.form.errors.refRequired', {
+      kind: form.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch')
+    })
+  }
 
   if (!isEditing.value) {
-    if (!form.signer_key_id.trim()) errors.signer_key_id = '请输入签名密钥 ID'
-    if (!form.signer_secret_ref.trim()) errors.signer_secret_ref = '请输入签名密钥引用'
+    if (!form.signer_key_id.trim()) errors.signer_key_id = t('plugins.repositories.form.errors.signerKeyRequired')
+    if (!form.signer_secret_ref.trim()) errors.signer_secret_ref = t('plugins.repositories.form.errors.signerSecretRequired')
   }
 
   const configRevision = Number(props.source?.config_revision)
   if (isEditing.value && (!Number.isSafeInteger(configRevision) || configRevision <= 0)) {
-    errors.submit = '仓库源版本信息无效，请重新打开编辑表单'
+    errors.submit = t('plugins.repositories.form.errors.invalidRevision')
   }
 
   const signerKeyChanged = isEditing.value && form.signer_key_id.trim() !== (props.source?.signer_key_id || '')
   if (signerKeyChanged && !form.signer_secret_ref.trim()) {
-    errors.signer_secret_ref = '更换签名密钥 ID 时必须同时提供签名密钥引用'
+    errors.signer_secret_ref = t('plugins.repositories.form.errors.signerSecretOnKeyChange')
   }
 
   if (FIELD_ORDER.some((field) => Boolean(errors[field]))) {

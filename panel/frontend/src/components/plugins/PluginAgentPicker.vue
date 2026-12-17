@@ -2,16 +2,19 @@
 import { computed, ref, useId } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import { getAgentStatus, getAgentStatusLabel } from '../../utils/agentHelpers'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   agents: { type: Array, default: () => [] },
   multiple: { type: Boolean, default: true },
   disabled: { type: Boolean, default: false },
-  listAriaLabel: { type: String, default: '选择节点' },
-  searchPlaceholder: { type: String, default: '搜索节点' },
-  emptyText: { type: String, default: '当前没有可选择的节点。' },
-  noMatchText: { type: String, default: '没有匹配的节点。' },
+  listAriaLabel: { type: String, default: '' },
+  searchPlaceholder: { type: String, default: '' },
+  emptyText: { type: String, default: '' },
+  noMatchText: { type: String, default: '' },
   inputName: { type: String, default: '' },
   itemTestId: { type: String, default: 'plugin-agent-picker-item' },
   searchTestId: { type: String, default: 'plugin-agent-picker-search' },
@@ -27,12 +30,17 @@ const fallbackName = `plugin-agent-picker-${useId()}`
 const query = ref('')
 const statusFilter = ref('')
 
-const statusOptions = [
-  { value: '', label: '全部' },
-  { value: 'online', label: '在线' },
-  { value: 'offline', label: '离线' },
-  { value: 'failed', label: '失败' },
-]
+const resolvedListAriaLabel = computed(() => props.listAriaLabel || t('plugins.agentPicker.defaultListAria'))
+const resolvedSearchPlaceholder = computed(() => props.searchPlaceholder || t('plugins.agentPicker.defaultSearchPlaceholder'))
+const resolvedEmptyText = computed(() => props.emptyText || t('plugins.agentPicker.defaultEmptyText'))
+const resolvedNoMatchText = computed(() => props.noMatchText || t('plugins.agentPicker.defaultNoMatchText'))
+
+const statusOptions = computed(() => [
+  { value: '', label: t('plugins.agentPicker.statuses.all') },
+  { value: 'online', label: t('plugins.agentPicker.statuses.online') },
+  { value: 'offline', label: t('plugins.agentPicker.statuses.offline') },
+  { value: 'failed', label: t('plugins.agentPicker.statuses.failed') },
+])
 
 const resolvedInputName = computed(() => props.inputName || fallbackName)
 
@@ -74,15 +82,16 @@ const summaryText = computed(() => {
   const total = sortedAgents.value.length
   if (!props.multiple) {
     if (selectedAgent.value) {
-      return `已选 1 个节点 · ${selectedAgent.value.name || selectedAgent.value.id}`
+      return t('plugins.agentPicker.summarySingleSelected', { name: selectedAgent.value.name || selectedAgent.value.id })
     }
     if (selectedIds.value.length) {
-      return `已选 1 个节点 · ${selectedIds.value[0]}`
+      return t('plugins.agentPicker.summarySingleSelected', { name: selectedIds.value[0] })
     }
-    return `未选择节点（共 ${total} 个）`
+    return t('plugins.agentPicker.summarySingleNone', { total })
   }
-  const base = `已选 ${selectedIds.value.length} / ${total} 个节点`
-  return hasActiveFilters.value ? `${base} · 匹配 ${visibleAgents.value.length} 个` : base
+  return hasActiveFilters.value
+    ? t('plugins.agentPicker.summaryMultiMatched', { selected: selectedIds.value.length, total, matched: visibleAgents.value.length })
+    : t('plugins.agentPicker.summaryMulti', { selected: selectedIds.value.length, total })
 })
 
 function emitSelection(next) {
@@ -146,13 +155,13 @@ defineExpose({ resetFilters })
         <input
           v-model="query"
           type="search"
-          :placeholder="searchPlaceholder"
-          :aria-label="searchPlaceholder"
+          :placeholder="resolvedSearchPlaceholder"
+          :aria-label="resolvedSearchPlaceholder"
           :data-test="searchTestId"
           :disabled="disabled"
         >
       </label>
-      <div class="plugin-agent-picker__filters" role="group" aria-label="节点状态">
+      <div class="plugin-agent-picker__filters" role="group" :aria-label="t('plugins.agentPicker.statusGroupAria')">
         <button
           v-for="option in statusOptions"
           :key="option.value || 'all'"
@@ -176,7 +185,7 @@ defineExpose({ resetFilters })
         :disabled="disabled || !visibleAgents.length"
         @click="toggleVisibleAgents"
       >
-        {{ allVisibleSelected ? '取消全选' : '全选' }}
+        {{ allVisibleSelected ? t('plugins.common.deselectAll') : t('plugins.common.selectAll') }}
       </button>
     </div>
 
@@ -189,7 +198,7 @@ defineExpose({ resetFilters })
         :disabled="disabled"
         @click="resetFilters"
       >
-        清除筛选
+        {{ t('plugins.common.clearFilters') }}
       </button>
     </div>
 
@@ -197,7 +206,7 @@ defineExpose({ resetFilters })
       v-if="visibleAgents.length"
       class="plugin-agent-picker__list"
       role="group"
-      :aria-label="listAriaLabel"
+      :aria-label="resolvedListAriaLabel"
       :aria-multiselectable="multiple ? 'true' : 'false'"
     >
       <label
@@ -240,7 +249,7 @@ defineExpose({ resetFilters })
     </div>
 
     <div v-else class="plugin-agent-picker__no-match" data-test="plugin-agent-picker-no-match">
-      <p>{{ noMatchText }}</p>
+      <p>{{ resolvedNoMatchText }}</p>
       <BaseButton
         v-if="hasActiveFilters"
         variant="secondary"
@@ -249,11 +258,11 @@ defineExpose({ resetFilters })
         :disabled="disabled"
         @click="resetFilters"
       >
-        清除筛选
+        {{ t('plugins.common.clearFilters') }}
       </BaseButton>
     </div>
   </div>
-  <p v-else class="plugin-agent-picker__empty" data-test="plugin-agent-picker-empty">{{ emptyText }}</p>
+  <p v-else class="plugin-agent-picker__empty" data-test="plugin-agent-picker-empty">{{ resolvedEmptyText }}</p>
 </template>
 
 <style scoped>
@@ -261,7 +270,7 @@ defineExpose({ resetFilters })
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
 }
 
@@ -270,7 +279,7 @@ defineExpose({ resetFilters })
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.65rem;
-  padding: 0.45rem 0.6rem;
+  padding: 0.5rem 0.65rem;
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
 }
@@ -391,7 +400,7 @@ defineExpose({ resetFilters })
   align-items: center;
   gap: 0.55rem;
   margin: 0;
-  min-height: 2.25rem;
+  min-height: 2.35rem;
   padding: 0 0.7rem;
   border: 0;
   border-bottom: 1px solid var(--color-border-subtle);
@@ -476,7 +485,7 @@ defineExpose({ resetFilters })
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 0.75rem 0.75rem;
+  padding: 0.75rem;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }

@@ -1,12 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { fetchAllAgentsRules, fetchHttpRulesPage } from '../../api'
 import { configurePlugin, invokePluginDynamicAction, publishPlugin } from '../../api/plugins'
-import { resolvePointer } from '../../api/pluginCondition'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
 import { messageStore } from '../../stores/messages'
 import { useDirtySnapshot, useUnsavedGuard } from '../../composables/useUnsavedGuard'
+import { useI18n } from '../../i18n'
+import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseTabs from '../base/BaseTabs.vue'
@@ -14,6 +14,19 @@ import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
 import PluginAgentPicker from './PluginAgentPicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
+import {
+  bindServiceOptionsToDocument,
+  documentNeedsServiceOptions,
+  fetchVisibleServices,
+  hasMissingRequiredService,
+  packageExtensionPoints,
+  packageSupportedBindingKinds,
+  serviceEntrySummary,
+  serviceSelectOptions,
+  serviceToBinding
+} from './pluginServiceSelection.js'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -32,6 +45,7 @@ const props = defineProps({
   faces: { type: Array, default: () => [] },
   initialFace: { type: String, default: '' },
   targetEligibility: { type: Object, default: null },
+  services: { type: Array, default: null },
   httpRules: { type: Array, default: null },
   intent: { type: String, default: 'configure' }
 })
@@ -43,8 +57,10 @@ const publishBusy = ref(false)
 const publishHost = ref('')
 const publishHTTPS = ref(true)
 const publishTarget = ref('')
-const editingRuleID = ref(0)
-const loadedHttpRules = ref([])
+const editingServiceID = ref(0)
+const loadedServices = ref([])
+const boundServiceIds = ref([])
+const boundServicesTouched = ref(false)
 const activeFace = ref('')
 const activeSection = ref('config')
 const publishHostTouched = ref(false)
@@ -75,7 +91,7 @@ const sortedAgents = computed(() => props.agents
   .filter((agent) => !dualFaceRuntime.value || String(agent?.id || '') !== canonicalLocalTargetID.value)
   .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id))))
 const targetAuthorityBlocker = computed(() => {
-  if (usesCanonicalLocalTarget.value && !canonicalLocalTargetID.value) return '本地管理面部署目标不可用，请刷新详情后重试。'
+  if (usesCanonicalLocalTarget.value && !canonicalLocalTargetID.value) return t('plugins.deploy.blockers.localTargetMissing')
   return ''
 })
 const instanceTargets = computed(() => {
@@ -84,14 +100,12 @@ const instanceTargets = computed(() => {
 })
 const instanceEntries = computed(() => (Array.isArray(props.publishedEntries) ? props.publishedEntries : []).filter((entry) => {
   if (!entry || typeof entry !== 'object') return false
-  const ruleID = Number(entry.rule_id)
+  const serviceID = Number(entry.service_id ?? entry.rule_id)
   const agentID = String(entry.agent_id || '').trim()
   const frontendURL = String(entry.frontend_url || '').trim()
-  if (!Number.isInteger(ruleID) || ruleID <= 0 || !frontendURL) return false
+  if (!Number.isInteger(serviceID) || serviceID <= 0 || !frontendURL) return false
   const entryInstanceID = String(entry.instance_id || '').trim()
   if (entryInstanceID) return entryInstanceID === String(props.instance?.id || '').trim()
-  // Older control planes did not project instance_id. Keep their Agent-based
-  // fallback, while modern responses use the authoritative instance identity.
   if (!instanceTargets.value.length) return true
   return !agentID || instanceTargets.value.includes(agentID)
 }))
@@ -102,13 +116,13 @@ const showSectionTabs = computed(() => httpBackendDeclared.value && hasConfigSec
 const sectionTabs = computed(() => [
   {
     id: 'config',
-    label: '插件配置',
+    label: t('plugins.instanceConfig.tabConfig'),
     dataTest: 'plugin-config-section-tab-config'
   },
   {
     id: 'publish',
-    label: 'HTTP 入口发布',
-    badge: needsPublish.value ? '待发布' : (instanceEntries.value.length ? instanceEntries.value.length : undefined),
+    label: t('plugins.instanceConfig.tabPublish'),
+    badge: needsPublish.value ? t('plugins.instanceConfig.tabPublishPending') : (instanceEntries.value.length ? instanceEntries.value.length : undefined),
     badgeTone: needsPublish.value ? 'warning' : 'neutral',
     dataTest: 'plugin-config-section-tab-publish'
   }
@@ -117,37 +131,39 @@ const isPublishSectionActive = computed(() => (
   httpBackendDeclared.value && (!showSectionTabs.value || activeSection.value === 'publish')
 ))
 const modalTitle = computed(() => {
-  if (isPublishSectionActive.value) return '发布到域名'
-  return `编辑配置 · ${props.instance?.id || ''}`
+  if (isPublishSectionActive.value) return t('plugins.common.publish')
+  return t('plugins.instanceConfig.titleEdit', { id: props.instance?.id || '' })
 })
 const modalSubtitle = computed(() => {
   if (isPublishSectionActive.value) {
-    return '只选一个节点，填写一条入口域名，并选择是否使用 HTTPS。'
+    return t('plugins.instanceConfig.subtitlePublish')
   }
-  return props.instance ? `资源组 ${props.instance.resource_group_id} · 版本 ${props.instance.config_version}` : ''
+  return props.instance
+    ? t('plugins.instanceConfig.subtitleMeta', { group: props.instance.resource_group_id, version: props.instance.config_version })
+    : ''
 })
 const publishSubmitLabel = computed(() => {
-  if (publishBusy.value) return editingRuleID.value > 0 ? '保存入口中…' : '发布中…'
-  return editingRuleID.value > 0 ? '保存入口' : '发布到域名'
+  if (publishBusy.value) return editingServiceID.value > 0 ? t('plugins.instanceConfig.savingEntry') : t('plugins.common.publishing')
+  return editingServiceID.value > 0 ? t('plugins.instanceConfig.saveEntry') : t('plugins.common.publish')
 })
 const publishBlocked = computed(() => {
   if (!httpBackendDeclared.value) return ''
   if (targetAuthorityBlocker.value) return targetAuthorityBlocker.value
-  if (!instanceTargets.value.length) return '当前实例没有可发布的节点。'
-  if (!String(publishTarget.value || '').trim()) return '请选择一个节点后再发布。'
-  if (!buildFrontendURL(publishHost.value, publishHTTPS.value)) return '请填写一条入口地址。'
+  if (!instanceTargets.value.length) return t('plugins.instanceConfig.noPublishTargets')
+  if (!String(publishTarget.value || '').trim()) return t('plugins.instanceConfig.choosePublishTarget')
+  if (!buildFrontendURL(publishHost.value, publishHTTPS.value)) return t('plugins.deploy.blockers.enterEntryUrl')
   return ''
 })
 const publishHostError = computed(() => {
   if (!httpBackendDeclared.value) return ''
   if (publishHostTouched.value && !buildFrontendURL(publishHost.value, publishHTTPS.value)) {
-    return '请填写一条有效的入口地址。'
+    return t('plugins.deploy.blockers.enterValidEntryUrl')
   }
   return ''
 })
 const configSubmitLabel = computed(() => {
   const submitAction = (props.document?.actions || []).find((item) => item?.type === 'submit')
-  return String(submitAction?.label || '').trim() || '保存配置'
+  return String(submitAction?.label || '').trim() || t('plugins.detail.saveConfig')
 })
 const hasNonSubmitDeclarativeActions = computed(() => (
   (props.document?.actions || []).some((item) => item?.type && item.type !== 'submit')
@@ -157,7 +173,7 @@ const footerPrimaryAction = computed(() => {
     if (!props.canWrite) return null
     return {
       kind: 'agent-face',
-      label: busy.value ? '保存中…' : '保存 Agent 执行面',
+      label: busy.value ? t('plugins.common.saving') : t('plugins.instanceConfig.saveAgentFace'),
       testId: 'plugin-save-agent-face',
       loading: busy.value,
       disabled: busy.value || actionBusy.value || !!targetAuthorityBlocker.value,
@@ -180,7 +196,7 @@ const footerPrimaryAction = computed(() => {
   if (!props.instance || !props.canWrite) return null
   return {
     kind: 'config',
-    label: busy.value ? '保存中…' : configSubmitLabel.value,
+    label: busy.value ? t('plugins.common.saving') : configSubmitLabel.value,
     testId: 'plugin-config-submit',
     loading: busy.value,
     disabled: busy.value || actionBusy.value || !!targetAuthorityBlocker.value,
@@ -193,16 +209,40 @@ const hasFooterConfigSubmit = computed(() => (
   && props.canWrite
   && (!dualFaceRuntime.value || activeFace.value === 'local-management')
 ))
-const needsHttpRuleOptions = computed(() => documentNeedsHttpRuleOptions(props.document))
-const visibleHttpRuleOptions = computed(() => mergeRuleOptions(
-  httpRuleSelectOptions(Array.isArray(props.httpRules) ? props.httpRules : loadedHttpRules.value),
-  collectBoundHttpRuleValues(props.document?.components, props.config).map((value) => ({ value, label: value }))
+const needsServiceOptions = computed(() => documentNeedsServiceOptions(props.document))
+const supportedBindingKinds = computed(() => packageSupportedBindingKinds(props.packageDetail))
+const supportsPolicyServiceBindings = computed(() => (
+  !httpBackendDeclared.value
+  && supportedBindingKinds.value.size > 0
+  && !needsServiceOptions.value
 ))
-const boundDocument = computed(() => bindHttpRuleOptions(props.document || {}, visibleHttpRuleOptions.value))
-const httpRuleBlocker = computed(() => {
-  if (!needsHttpRuleOptions.value) return ''
-  if (httpRuleSelectOptions(Array.isArray(props.httpRules) ? props.httpRules : loadedHttpRules.value).length) return ''
-  return '当前没有可见的 HTTP 规则。'
+const rawServicesSource = computed(() => {
+  if (Array.isArray(props.services)) return props.services
+  if (Array.isArray(props.httpRules)) return props.httpRules
+  return loadedServices.value
+})
+const boundDocument = computed(() => bindServiceOptionsToDocument(props.document || {}, rawServicesSource.value, {
+  config: props.config,
+  emptyDescription: t('plugins.detail.noVisibleServices')
+}))
+const serviceOptionsBlocker = computed(() => {
+  if (!needsServiceOptions.value) return ''
+  if (serviceSelectOptions(rawServicesSource.value, { mode: 'service_id' }).length) return ''
+  return t('plugins.instanceConfig.noVisibleServices')
+})
+const bindableServices = computed(() => {
+  if (!supportsPolicyServiceBindings.value) return []
+  const targetSet = new Set(instanceTargets.value)
+  const kinds = supportedBindingKinds.value
+  return (Array.isArray(rawServicesSource.value) ? rawServicesSource.value : []).filter((service) => {
+    const id = Number(service?.id ?? service?.service_id)
+    if (!Number.isInteger(id) || id <= 0) return false
+    const kind = String(service?.kind || 'web').trim().toLowerCase()
+    if (kinds.size && !kinds.has(kind)) return false
+    const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
+    if (targetSet.size && agentID && !targetSet.has(agentID)) return false
+    return true
+  })
 })
 
 const { isDirty: localDirty, markClean } = useDirtySnapshot(() => ({
@@ -210,15 +250,12 @@ const { isDirty: localDirty, markClean } = useDirtySnapshot(() => ({
   publishHost: publishHost.value,
   publishHTTPS: publishHTTPS.value,
   publishTarget: publishTarget.value,
-  editingRuleID: editingRuleID.value
+  editingServiceID: editingServiceID.value,
+  boundServiceIds: [...(boundServiceIds.value || [])].map(Number).filter((id) => id > 0).sort((a, b) => a - b)
 }))
 const isDirty = computed(() => localDirty.value || declarativeDirty.value)
 const {
   confirmOpen,
-  confirmTitle,
-  confirmMessage,
-  confirmText,
-  cancelText,
   requestLeave,
   confirmLeave,
   cancelLeave,
@@ -264,7 +301,7 @@ function resolveInitialSection() {
 
 watch(() => props.modelValue, (open) => {
   if (!open) {
-    loadedHttpRules.value = []
+    loadedServices.value = []
     resetUnsavedGuard()
     return
   }
@@ -277,13 +314,19 @@ watch(() => props.modelValue, (open) => {
   saveError.value = ''
   publishError.value = ''
   declarativeDirty.value = false
+  boundServicesTouched.value = false
   editableTargets.value = [...new Set((props.instance?.targets || [])
     .map((target) => String(target || '').trim())
     .filter((target) => target && (!dualFaceRuntime.value || target !== canonicalLocalTargetID.value)))]
+  boundServiceIds.value = [...new Set(
+    (Array.isArray(props.instance?.bindings) ? props.instance.bindings : [])
+      .map((binding) => Number(binding?.consumer?.id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  )]
   resetPublishForm()
   resetUnsavedGuard()
   markClean()
-  void loadVisibleHttpRules()
+  void loadVisibleServices()
 }, { immediate: true })
 
 watch(publishHost, (value) => {
@@ -306,9 +349,13 @@ function agentLabel(agentID) {
   return agent?.name || id
 }
 
+function entryServiceID(entry) {
+  return Number(entry?.service_id ?? entry?.rule_id) || 0
+}
+
 function entryStatus(entry) {
-  if (!entry?.enabled) return '未启用'
-  return entry.accessible ? '可访问' : '已发布但还不能访问'
+  if (!entry?.enabled) return t('plugins.common.disabled')
+  return entry.accessible ? t('plugins.common.accessible') : t('plugins.instanceConfig.publishNotAccessible')
 }
 
 function packageDeclaresHTTPBackend(pkg) {
@@ -318,169 +365,13 @@ function packageDeclaresHTTPBackend(pkg) {
   return Array.isArray(providers) && providers.some((provider) => String(provider?.id || provider || '').trim())
 }
 
-function packageExtensionPoints(pkg) {
-  if (!pkg || typeof pkg !== 'object') return []
-  const manifest = pkg.manifest && typeof pkg.manifest === 'object' ? pkg.manifest : {}
-  const raw = manifest.extension_points || pkg.extension_points
-  if (!Array.isArray(raw)) return []
-  return raw.map((point) => String(point || '').trim()).filter(Boolean)
-}
-
-function walkUIComponents(components, visit) {
-  for (const component of components || []) {
-    if (!component || typeof component !== 'object' || Array.isArray(component)) continue
-    visit(component)
-    if (Array.isArray(component.children)) walkUIComponents(component.children, visit)
-  }
-}
-
-function documentNeedsHttpRuleOptions(document) {
-  let needed = false
-  walkUIComponents(document?.components, (component) => {
-    if (component.options_source === 'http_rule') needed = true
-  })
-  return needed
-}
-
-function hasMissingRequiredHttpRule(components, model, base = '') {
-  for (const component of components || []) {
-    if (!component || typeof component !== 'object') continue
-    const pointer = base + (component.binding || '')
-    if (component.options_source === 'http_rule' && component.required) {
-      const current = resolvePointer(model, pointer)
-      if (typeof current !== 'string' || !current.trim()) return true
-    }
-    if (component.type === 'array') {
-      const items = resolvePointer(model, pointer)
-      if (Array.isArray(items) && Array.isArray(component.children)) {
-        for (const index of items.keys()) {
-          if (hasMissingRequiredHttpRule(component.children, model, `${pointer}/${index}`)) return true
-        }
-      }
-    } else if (Array.isArray(component.children) && hasMissingRequiredHttpRule(component.children, model, base)) {
-      return true
-    }
-  }
-  return false
-}
-
-function collectBoundHttpRuleValues(components, model, base = '', acc = []) {
-  for (const component of components || []) {
-    if (!component || typeof component !== 'object') continue
-    const pointer = base + (component.binding || '')
-    if (component.options_source === 'http_rule') {
-      const current = resolvePointer(model, pointer)
-      if (typeof current === 'string' && current.trim()) acc.push(current.trim())
-    }
-    if (component.type === 'array') {
-      const items = resolvePointer(model, pointer)
-      if (Array.isArray(items) && Array.isArray(component.children)) {
-        items.forEach((_, index) => collectBoundHttpRuleValues(component.children, model, `${pointer}/${index}`, acc))
-      }
-    } else if (Array.isArray(component.children)) {
-      collectBoundHttpRuleValues(component.children, model, base, acc)
-    }
-  }
-  return acc
-}
-
-function httpRuleOptionValue(rule) {
-  if (rule.value != null) return String(rule.value).trim()
-  const frontend = String(rule.frontend_url || '').trim()
-  if (frontend && frontend.length <= 128) return frontend
-  const id = String(rule.id ?? '').trim()
-  const agentID = String(rule.agent_id || rule.agentId || '').trim()
-  const compact = agentID && id ? `${agentID}:${id}` : id
-  return compact.length <= 128 ? compact : ''
-}
-
-function httpRuleOptionLabel(rule, value) {
-  if (rule.label != null && String(rule.label).trim()) return String(rule.label).trim()
-  const named = String(rule.name || '').trim()
-  if (named) return named
-  const tag = Array.isArray(rule.tags) ? String(rule.tags[0] || '').trim() : ''
-  if (tag) return tag
-  const frontend = String(rule.frontend_url || '').trim()
-  if (frontend) {
-    try { return new URL(frontend).host || frontend } catch { return frontend.replace(/^https?:\/\//i, '') }
-  }
-  const agentName = String(rule.agent_name || rule.agentName || '').trim()
-  if (agentName) return `${agentName} · ${value}`
-  return value
-}
-
-function httpRuleSelectOptions(rules) {
-  const seen = new Set()
-  const options = []
-  for (const rule of Array.isArray(rules) ? rules : []) {
-    if (!rule || typeof rule !== 'object') continue
-    const value = httpRuleOptionValue(rule)
-    if (!value || seen.has(value)) continue
-    seen.add(value)
-    options.push({ value, label: httpRuleOptionLabel(rule, value) })
-  }
-  return options
-}
-
-function mergeRuleOptions(primary, extras) {
-  const seen = new Set()
-  const options = []
-  for (const option of [...primary, ...extras]) {
-    const value = String(option?.value || '').trim()
-    if (!value || seen.has(value)) continue
-    seen.add(value)
-    options.push({ value, label: String(option.label || value) })
-  }
-  return options
-}
-
-function bindHttpRuleOptions(document, options) {
-  const next = JSON.parse(JSON.stringify(document || {}))
-  walkUIComponents(next.components, (component) => {
-    if (component.options_source !== 'http_rule') return
-    component.type = 'select'
-    component.options = options
-  })
-  return next
-}
-
-async function fetchVisibleHttpRules(agentIds) {
-  if (typeof fetchHttpRulesPage === 'function') {
-    const collected = []
-    let page = 1
-    const pageSize = 100
-    while (page <= 5) {
-      const result = await fetchHttpRulesPage({ agentFilter: '__all__', page, pageSize })
-      const items = Array.isArray(result?.items)
-        ? result.items
-        : (Array.isArray(result?.rules) ? result.rules : (Array.isArray(result) ? result : []))
-      collected.push(...items)
-      const total = Number(result?.total)
-      if (!Number.isFinite(total) || collected.length >= total || items.length < pageSize) break
-      page += 1
-    }
-    return collected
-  }
-  if (typeof fetchAllAgentsRules === 'function' && agentIds.length) {
-    const groups = await fetchAllAgentsRules(agentIds)
-    return (Array.isArray(groups) ? groups : []).flatMap((group) => {
-      const agentID = group?.agentId || group?.agent_id || ''
-      return (Array.isArray(group?.rules) ? group.rules : []).map((rule) => ({
-        ...rule,
-        agent_id: rule?.agent_id || agentID
-      }))
-    })
-  }
-  return []
-}
-
-async function loadVisibleHttpRules() {
-  loadedHttpRules.value = []
-  if (!documentNeedsHttpRuleOptions(props.document) || Array.isArray(props.httpRules)) return
+async function loadVisibleServices() {
+  loadedServices.value = []
+  if ((!needsServiceOptions.value && !supportsPolicyServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   try {
-    loadedHttpRules.value = await fetchVisibleHttpRules((props.agents || []).map((agent) => agent.id).filter(Boolean))
+    loadedServices.value = await fetchVisibleServices()
   } catch {
-    loadedHttpRules.value = []
+    loadedServices.value = []
   }
 }
 
@@ -540,14 +431,36 @@ function handleFooterPrimaryAction() {
   triggerDeclarativeSubmit()
 }
 
-// Configure can only persist bindings the package owns. Publish overlays
-// plugin_provider HTTP rules as http_rule projections that http.backend-provider cannot store.
 function persistableConfigureBindings(instance, pkg, httpBackendHint) {
-  const bindings = Array.isArray(instance?.bindings) ? instance.bindings : []
+  const baseBindings = Array.isArray(instance?.bindings) ? instance.bindings : []
+  if (supportsPolicyServiceBindings.value && boundServicesTouched.value) {
+    const selectedIdSet = new Set(boundServiceIds.value.map(Number).filter((id) => Number.isInteger(id) && id > 0))
+    const nextBindings = []
+    const handled = new Set()
+    for (const service of bindableServices.value) {
+      const id = Number(service?.id ?? service?.service_id)
+      if (!selectedIdSet.has(id)) continue
+      const binding = serviceToBinding(service, instanceTargets.value[0])
+      if (binding) {
+        nextBindings.push(binding)
+        handled.add(id)
+      }
+    }
+    for (const binding of baseBindings) {
+      const id = Number(binding?.consumer?.id)
+      if (Number.isInteger(id) && selectedIdSet.has(id) && !handled.has(id) && binding?.consumer) {
+        nextBindings.push({
+          consumer: { kind: binding.consumer.kind, id: binding.consumer.id },
+          target_agent_id: binding.target_agent_id
+        })
+      }
+    }
+    return nextBindings
+  }
   const points = packageExtensionPoints(pkg)
   const canOwnHTTPRule = points.includes('http.request') || points.includes('http.response')
   const dropProjectedHTTPRule = (httpBackendHint || packageDeclaresHTTPBackend(pkg)) && !canOwnHTTPRule
-  return bindings
+  return baseBindings
     .filter((binding) => {
       if (!binding?.consumer) return false
       const kind = String(binding.consumer.kind || '').trim()
@@ -574,14 +487,14 @@ function applyEntry(entry) {
   const parsed = parseFrontendURL(entry?.frontend_url)
   publishHost.value = parsed.href || parsed.host || ''
   publishHTTPS.value = parsed.host ? parsed.https : true
-  editingRuleID.value = Number(entry?.rule_id) || 0
+  editingServiceID.value = entryServiceID(entry)
   publishTarget.value = String(entry?.agent_id || instanceTargets.value[0] || '').trim()
 }
 
 function startNewPublish() {
   publishHost.value = ''
   publishHTTPS.value = true
-  editingRuleID.value = 0
+  editingServiceID.value = 0
   publishTarget.value = instanceTargets.value.length === 1 ? instanceTargets.value[0] : ''
 }
 
@@ -593,9 +506,9 @@ async function save(payload) {
     messageStore.error(targetAuthorityBlocker.value)
     return
   }
-  if (httpRuleBlocker.value && hasMissingRequiredHttpRule(props.document?.components, payload?.config)) {
-    saveError.value = httpRuleBlocker.value
-    messageStore.error(httpRuleBlocker.value)
+  if (serviceOptionsBlocker.value && hasMissingRequiredService(props.document?.components, payload?.config)) {
+    saveError.value = serviceOptionsBlocker.value
+    messageStore.error(serviceOptionsBlocker.value)
     return
   }
   busy.value = true
@@ -614,14 +527,14 @@ async function save(payload) {
       config: stripReadOnlyConfigValues(props.configSchema, payload.config),
       secret_replacements: payload.secret_replacements || {}
     })
-    messageStore.success('插件配置已保存')
+    messageStore.success(t('plugins.instanceConfig.toast.configSaved'))
     declarativeDirty.value = false
     markClean()
     resetUnsavedGuard()
     emit('saved')
     emit('update:modelValue', false)
   } catch (cause) {
-    const message = sanitizePluginText(cause?.message || '保存插件配置失败')
+    const message = sanitizePluginText(cause?.message || t('plugins.instanceConfig.toast.configSaveFailed'))
     saveError.value = message
     messageStore.error(message)
   } finally {
@@ -656,16 +569,19 @@ async function publish() {
       config: stripReadOnlyConfigValues(props.configSchema, props.config),
       secret_replacements: {}
     }
-    if (editingRuleID.value > 0) payload.rule_id = editingRuleID.value
+    if (editingServiceID.value > 0) payload.service_id = editingServiceID.value
     await publishPlugin(props.pluginId, payload)
-    messageStore.success(editingRuleID.value > 0 ? '入口已保存' : '入口已发布')
+    messageStore.success(editingServiceID.value > 0 ? t('plugins.instanceConfig.toast.entrySaved') : t('plugins.instanceConfig.toast.entryPublished'))
     declarativeDirty.value = false
     markClean()
     resetUnsavedGuard()
     emit('saved')
     emit('update:modelValue', false)
   } catch (cause) {
-    const message = sanitizePluginText(cause?.message || (editingRuleID.value > 0 ? '保存入口失败' : '发布到域名失败'))
+    const fallback = editingServiceID.value > 0
+      ? t('plugins.instanceConfig.toast.entrySaveFailed')
+      : t('plugins.instanceConfig.toast.publishFailed')
+    const message = sanitizePluginText(cause?.message || fallback)
     publishError.value = message
     messageStore.error(message)
   } finally {
@@ -678,10 +594,10 @@ async function runDynamicAction({ action, target_id, confirmed }) {
   actionBusy.value = true
   try {
     await invokePluginDynamicAction(props.pluginId, props.instance.id, action.id, target_id, confirmed)
-    messageStore.success(`${action.label} 已完成`)
+    messageStore.success(t('plugins.instanceConfig.toast.dynamicActionDone', { label: action.label }))
     emit('refreshed')
   } catch (cause) {
-    messageStore.error(sanitizePluginText(cause?.message || `动态操作 ${action.label} 失败`))
+    messageStore.error(sanitizePluginText(cause?.message || t('plugins.instanceConfig.toast.dynamicActionFailed', { label: action.label })))
   } finally {
     actionBusy.value = false
   }
@@ -701,15 +617,15 @@ async function runDynamicAction({ action, target_id, confirmed }) {
     data-test="plugin-instance-config-modal"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <section class="plugin-instance-config" :aria-label="isPublishSectionActive ? '发布到域名' : '编辑实例配置'">
+    <section class="plugin-instance-config" :aria-label="isPublishSectionActive ? t('plugins.common.publish') : t('plugins.instanceConfig.ariaEditConfig')">
       <BaseTabs
         v-if="showSectionTabs"
         v-model="activeSection"
         :tabs="sectionTabs"
-        aria-label="实例编辑分区"
+        :aria-label="t('plugins.instanceConfig.sectionTabsAria')"
         data-test="plugin-config-section-tabs"
       />
-      <div v-if="dualFaceRuntime && !httpBackendDeclared" class="plugin-face-switch" role="tablist" aria-label="选择插件运行面" data-test="plugin-config-face-switch">
+      <div v-if="dualFaceRuntime && !httpBackendDeclared" class="plugin-face-switch" role="tablist" :aria-label="t('plugins.deploy.faceSwitchAria')" data-test="plugin-config-face-switch">
         <button
           type="button"
           role="tab"
@@ -718,7 +634,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           :class="{ 'plugin-face-switch__button--active': activeFace === 'local-management' }"
           :disabled="busy"
           @click="activeFace = 'local-management'"
-        >本地管理面</button>
+        >{{ t('plugins.detail.localManagementFace') }}</button>
         <button
           type="button"
           role="tab"
@@ -727,34 +643,34 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           :class="{ 'plugin-face-switch__button--active': activeFace === 'agent-execution' }"
           :disabled="busy"
           @click="activeFace = 'agent-execution'"
-        >Agent 执行面</button>
+        >{{ t('plugins.detail.agentExecutionFace') }}</button>
       </div>
       <p
         v-if="usesCanonicalLocalTarget"
         class="plugin-target-authority"
         data-test="plugin-config-local-target"
       >
-        本地管理面 · 目标固定为 {{ canonicalLocalTargetID || '不可用' }}，不会提交远端 Agent。
+        {{ t('plugins.instanceConfig.localTargetNotice', { id: canonicalLocalTargetID || t('plugins.deploy.unavailable') }) }}
       </p>
       <fieldset
         v-else-if="canEditExecutionTargets && showingAgentExecutionFace"
         class="plugin-execution-targets"
         data-test="plugin-config-agent-targets"
       >
-        <legend>Agent 执行面目标</legend>
+        <legend>{{ t('plugins.instanceConfig.executionTargetsLegend') }}</legend>
         <p v-if="dualFaceRuntime" class="plugin-execution-targets__hint" data-test="plugin-config-dual-face-note">
-          本地管理面自动固定在当前控制面；这里只选择承载执行面的 Agent。
+          {{ t('plugins.deploy.dualFaceNote') }}
         </p>
-        <p v-else class="plugin-execution-targets__hint">选择承载插件执行面的 Agent。</p>
+        <p v-else class="plugin-execution-targets__hint">{{ t('plugins.instanceConfig.executionTargetsHint') }}</p>
         <PluginAgentPicker
           ref="agentPickerRef"
           v-model="editableTargets"
           :agents="sortedAgents"
           :multiple="true"
           :disabled="!canWrite || busy"
-          list-aria-label="Agent 执行面目标"
-          search-placeholder="搜索节点"
-          empty-text="当前没有可选择的 Agent。"
+          :list-aria-label="t('plugins.instanceConfig.executionTargetsLegend')"
+          :search-placeholder="t('plugins.deploy.searchNodePlaceholder')"
+          :empty-text="t('plugins.instanceConfig.noExecutionAgents')"
           item-test-id="plugin-config-agent-target"
           search-test-id="plugin-config-agent-search"
           filter-test-id-prefix="plugin-config-agent-filter"
@@ -762,6 +678,38 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           clear-filter-test-id="plugin-config-agent-clear-filters"
           summary-test-id="plugin-config-agent-summary"
         />
+      </fieldset>
+      <fieldset
+        v-if="supportsPolicyServiceBindings && bindableServices.length && (!dualFaceRuntime || activeFace === 'local-management')"
+        class="plugin-execution-targets"
+        data-test="plugin-config-bound-services"
+      >
+        <legend>{{ t('plugins.deploy.boundServicesLegend') }}</legend>
+        <p class="plugin-execution-targets__hint">{{ t('plugins.deploy.boundServicesHint') }}</p>
+        <div class="plugin-service-picker">
+          <label
+            v-for="service in bindableServices"
+            :key="service.id"
+            class="plugin-service-picker__item"
+            :class="{ 'plugin-service-picker__item--selected': boundServiceIds.includes(Number(service.id)) }"
+          >
+            <input
+              v-model="boundServiceIds"
+              type="checkbox"
+              :value="Number(service.id)"
+              data-test="plugin-config-service"
+              :disabled="!canWrite || busy"
+              @change="boundServicesTouched = true"
+            >
+            <div class="plugin-service-picker__copy">
+              <strong>{{ service.name || t('plugins.common.servicePrefix', { id: service.id }) }}</strong>
+              <small v-if="serviceEntrySummary(service)">{{ serviceEntrySummary(service) }}</small>
+            </div>
+            <BaseBadge tone="neutral" size="sm">
+              {{ service.kind === 'port' ? t('plugins.deploy.boundServicesKindPort') : t('plugins.deploy.boundServicesKindWeb') }}
+            </BaseBadge>
+          </label>
+        </div>
       </fieldset>
       <FieldError v-if="targetAuthorityBlocker" block data-test="plugin-target-authority-error">{{ targetAuthorityBlocker }}</FieldError>
       <FieldError v-if="!isPublishSectionActive && saveError && saveError !== targetAuthorityBlocker" block data-test="plugin-config-save-error">{{ saveError }}</FieldError>
@@ -772,16 +720,16 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         :id="showSectionTabs ? 'tab-panel-publish' : undefined"
         :role="showSectionTabs ? 'tabpanel' : undefined"
         class="plugin-publish"
-        aria-label="入口域名"
+        :aria-label="t('plugins.instanceConfig.entryAria')"
         data-test="plugin-publish-section"
       >
         <p v-if="needsPublish" class="plugin-next-step" data-test="plugin-publish-needed">
-          还差发布：填写一条入口域名后，就能用这个地址访问。
+          {{ t('plugins.instanceConfig.publishNeeded') }}
         </p>
-        <p v-else-if="!canPublish" class="plugin-next-step">当前身份只能查看下一步，不能提交发布或改入口。</p>
+        <p v-else-if="!canPublish" class="plugin-next-step">{{ t('plugins.instanceConfig.readonlyPublish') }}</p>
 
         <ul v-if="instanceEntries.length" class="plugin-published-entries" data-test="plugin-published-entries">
-          <li v-for="entry in instanceEntries" :key="`${entry.agent_id}:${entry.rule_id}`" class="plugin-published-entry" data-test="plugin-published-entry">
+          <li v-for="entry in instanceEntries" :key="`${entry.agent_id}:${entryServiceID(entry)}`" class="plugin-published-entry" data-test="plugin-published-entry">
             <div>
               <strong>{{ entry.frontend_url }}</strong>
               <small>{{ agentLabel(entry.agent_id) }} · {{ entry.frontend_url.startsWith('https:') ? 'HTTPS' : 'HTTP' }} · {{ entryStatus(entry) }}</small>
@@ -794,7 +742,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
                 :disabled="publishBusy"
                 @click="applyEntry(entry)"
               >
-                修改入口
+                {{ t('plugins.detail.editEntry') }}
               </BaseButton>
               <BaseButton
                 v-if="canPublish"
@@ -804,30 +752,30 @@ async function runDynamicAction({ action, target_id, confirmed }) {
                 :disabled="publishBusy"
                 @click="emit('delete-entry', entry)"
               >
-                删除入口
+                {{ t('plugins.detail.deleteEntry') }}
               </BaseButton>
             </div>
           </li>
         </ul>
 
         <div v-if="showPublishForm" class="plugin-publish__form">
-          <fieldset v-if="instanceTargets.length > 1 && editingRuleID <= 0" class="plugin-publish__targets">
-            <legend>发布节点</legend>
+          <fieldset v-if="instanceTargets.length > 1 && editingServiceID <= 0" class="plugin-publish__targets">
+            <legend>{{ t('plugins.instanceConfig.publishTargetLegend') }}</legend>
             <label v-for="target in instanceTargets" :key="target" class="plugin-publish__target" :class="{ 'plugin-publish__target--selected': publishTarget === target }">
               <input v-model="publishTarget" type="radio" name="plugin-publish-target" :value="target" :disabled="!canPublish || publishBusy">
               <span>{{ agentLabel(target) }}</span>
             </label>
           </fieldset>
-          <p v-else-if="publishTarget" class="plugin-publish__node">节点：{{ agentLabel(publishTarget) }}</p>
+          <p v-else-if="publishTarget" class="plugin-publish__node">{{ t('plugins.common.nodePrefix', { name: agentLabel(publishTarget) }) }}</p>
 
           <label :for="publishHostInputId" class="plugin-publish__host">
-            <span>入口地址</span>
+            <span>{{ t('plugins.deploy.entryLegend') }}</span>
             <input
               :id="publishHostInputId"
               v-model="publishHost"
               type="text"
               autocomplete="off"
-              placeholder="例如 media.example.com 或 https://doh.example.com:9998/token"
+              :placeholder="t('plugins.deploy.hostPlaceholder')"
               data-test="plugin-publish-domain"
               :aria-invalid="publishHostError ? 'true' : undefined"
               :aria-describedby="publishHostError ? publishHostErrorId : undefined"
@@ -838,7 +786,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           <FieldError v-if="publishHostError" :id="publishHostErrorId" data-test="plugin-publish-host-error">{{ publishHostError }}</FieldError>
           <label class="plugin-publish__https">
             <input v-model="publishHTTPS" type="checkbox" data-test="plugin-publish-https" :disabled="!canPublish || publishBusy">
-            <span>使用 HTTPS</span>
+            <span>{{ t('plugins.deploy.useHttps') }}</span>
           </label>
           <FieldError v-if="publishError" block data-test="plugin-publish-error">{{ publishError }}</FieldError>
 
@@ -850,7 +798,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
               :disabled="publishBusy"
               @click="startNewPublish"
             >
-              再发布一条域名
+              {{ t('plugins.detail.addEntry') }}
             </BaseButton>
           </div>
         </div>
@@ -864,7 +812,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         class="plugin-config-section"
         data-test="plugin-config-section"
       >
-        <p v-if="httpRuleBlocker" class="plugin-next-step" role="status" data-test="plugin-http-rule-empty">{{ httpRuleBlocker }}</p>
+        <p v-if="serviceOptionsBlocker" class="plugin-next-step" role="status" data-test="plugin-service-empty">{{ serviceOptionsBlocker }}</p>
         <div
           ref="declarativeWrapRef"
           class="plugin-instance-config__declarative"
@@ -908,7 +856,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
             :disabled="anyBusy"
             @click="closeWithoutSaving"
           >
-            取消
+            {{ t('plugins.common.cancel') }}
           </BaseButton>
           <BaseButton
             v-if="footerPrimaryAction"
@@ -927,10 +875,10 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 
   <ConfirmDialog
     v-model="confirmOpen"
-    :title="confirmTitle"
-    :message="confirmMessage"
-    :confirm-text="confirmText"
-    :cancel-text="cancelText"
+    :title="t('plugins.unsaved.title')"
+    :message="t('plugins.unsaved.message')"
+    :confirm-text="t('plugins.unsaved.confirm')"
+    :cancel-text="t('plugins.unsaved.cancel')"
     tone="danger"
     data-test="plugin-unsaved-confirm"
     @confirm="confirmLeave"
@@ -955,6 +903,29 @@ async function runDynamicAction({ action, target_id, confirmed }) {
 .plugin-execution-targets { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .plugin-execution-targets legend { color: var(--color-text-primary); font-weight: 600; font-size: var(--text-sm); }
 .plugin-execution-targets__hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
+.plugin-service-picker {
+  display: grid;
+  max-height: 11.5rem;
+  overflow: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+}
+.plugin-service-picker__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+  cursor: pointer;
+}
+.plugin-service-picker__item:last-child { border-bottom: 0; }
+.plugin-service-picker__item:hover { background: var(--color-bg-hover); }
+.plugin-service-picker__item--selected { background: color-mix(in srgb, var(--color-primary) 8%, transparent); }
+.plugin-service-picker__item input { flex-shrink: 0; accent-color: var(--color-primary); }
+.plugin-service-picker__copy { display: grid; gap: 0.1rem; min-width: 0; flex: 1; }
+.plugin-service-picker__copy strong { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-service-picker__copy small { color: var(--color-text-tertiary); font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-config-section { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-publish { display: grid; gap: var(--space-4); min-width: 0; }
 .plugin-next-step { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }

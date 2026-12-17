@@ -3,6 +3,9 @@ import { computed, ref, watch } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import PluginRepositoriesBrowser from './PluginRepositoriesBrowser.vue'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true }
@@ -21,12 +24,14 @@ const browserState = ref({
 const selectedSource = computed(() => browserState.value.selectedSource)
 const inspecting = computed(() => browserState.value.inspectVisible && Boolean(selectedSource.value))
 const modalTitle = computed(() => (
-  inspecting.value ? (selectedSource.value.name || selectedSource.value.id || '仓库源') : '插件仓库'
+  inspecting.value
+    ? (selectedSource.value.name || selectedSource.value.id || t('plugins.repositories.fallbackSourceTitle'))
+    : t('plugins.repositories.title')
 ))
 const modalSubtitle = computed(() => (
   inspecting.value
     ? selectedSource.value.url
-    : '这里只管理市场和插件包从哪里来。安装请使用市场目录。'
+    : t('plugins.repositories.modalSubtitle')
 ))
 
 watch(() => props.modelValue, (open) => {
@@ -79,7 +84,7 @@ function onStateChange(next) {
     </div>
     <template #footer>
       <template v-if="inspecting">
-        <BaseButton variant="ghost" size="sm" @click="browserRef?.closeInspect()">返回</BaseButton>
+        <BaseButton variant="ghost" size="sm" @click="browserRef?.closeInspect()">{{ t('plugins.common.back') }}</BaseButton>
         <BaseButton
           variant="primary"
           size="sm"
@@ -87,7 +92,7 @@ function onStateChange(next) {
           :disabled="browserState.refreshingSelected || browserState.refreshingAll"
           @click="browserRef?.refreshSelected()"
         >
-          {{ browserState.refreshingSelected ? '刷新中…' : '立即刷新' }}
+          {{ browserState.refreshingSelected ? t('plugins.common.refreshing') : t('plugins.repositories.refreshNow') }}
         </BaseButton>
         <BaseButton
           v-if="!isOfficial(selectedSource)"
@@ -95,7 +100,7 @@ function onStateChange(next) {
           size="sm"
           @click="browserRef?.openEdit()"
         >
-          编辑
+          {{ t('plugins.common.edit') }}
         </BaseButton>
         <BaseButton
           v-if="!isOfficial(selectedSource)"
@@ -103,12 +108,12 @@ function onStateChange(next) {
           size="sm"
           @click="browserRef?.openDeleteConfirm()"
         >
-          删除源
+          {{ t('plugins.repositories.deleteSource') }}
         </BaseButton>
       </template>
       <template v-else>
-        <BaseButton variant="ghost" size="sm" @click="close">关闭</BaseButton>
-        <BaseButton variant="primary" size="sm" @click="browserRef?.openCreate()">新增仓库源</BaseButton>
+        <BaseButton variant="ghost" size="sm" @click="close">{{ t('plugins.common.close') }}</BaseButton>
+        <BaseButton variant="primary" size="sm" @click="browserRef?.openCreate()">{{ t('plugins.repositories.addSource') }}</BaseButton>
       </template>
     </template>
   </BaseModal>

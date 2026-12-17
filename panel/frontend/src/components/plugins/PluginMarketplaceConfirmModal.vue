@@ -3,7 +3,9 @@ import { computed, proxyRefs } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
 import { describePluginPermission } from '../../utils/pluginPermissions'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({ catalog: { type: Object, required: true } })
 const state = proxyRefs(props.catalog)
@@ -34,20 +36,29 @@ const sizeMetaLabel = computed(() => state.packageSizeLabel(state.selected))
 const addedPermissions = computed(() => state.permissionDiff?.added || [])
 const removedPermissions = computed(() => state.permissionDiff?.removed || [])
 
+const modalTitle = computed(() => {
+  if (state.hasPendingDetailLink) return t('plugins.marketplace.confirm.titlePending')
+  if (state.alreadyInstalled) return t('plugins.marketplace.confirm.titleInstalled')
+  return state.isUpgrade ? t('plugins.marketplace.confirm.titleUpgrade') : t('plugins.marketplace.confirm.titleInstall')
+})
+
 const submitLabel = computed(() => {
-  if (state.actionBusy) return '提交中…'
-  if (state.detailLoading) return '下载中…'
-  if (state.statusRefreshing) return '刷新中…'
-  if (state.alreadyInstalled) return '打开插件'
-  if (!state.detailPrepared) return '重试下载'
-  return `${state.actionError ? '重试' : '确认'}${state.isUpgrade ? '升级' : '安装'}`
+  if (state.actionBusy) return t('plugins.common.submitting')
+  if (state.detailLoading) return t('plugins.common.downloading')
+  if (state.statusRefreshing) return t('plugins.common.refreshing')
+  if (state.alreadyInstalled) return t('plugins.marketplace.confirm.openPlugin')
+  if (!state.detailPrepared) return t('plugins.marketplace.confirm.retryDownload')
+  if (state.actionError) {
+    return state.isUpgrade ? t('plugins.marketplace.confirm.retryUpgrade') : t('plugins.marketplace.confirm.retryInstall')
+  }
+  return state.isUpgrade ? t('plugins.marketplace.confirm.confirmUpgrade') : t('plugins.marketplace.confirm.confirmInstall')
 })
 </script>
 
 <template>
   <BaseModal
     :model-value="state.confirmVisible"
-    :title="state.hasPendingDetailLink ? '操作进行中' : state.alreadyInstalled ? '插件已安装' : state.isUpgrade ? '确认升级插件' : '确认安装插件'"
+    :title="modalTitle"
     :subtitle="state.pluginTitle(state.selected)"
     size="sm"
     fit-content-on-mobile
@@ -58,9 +69,9 @@ const submitLabel = computed(() => {
   >
     <div class="confirmation">
       <section v-if="state.hasPendingDetailLink" class="confirmation__status" role="status" data-test="marketplace-pending-status">
-        <span class="confirmation__eyebrow">已提交 · 等待完成</span>
-        <h4>{{ locale === 'en-US' ? `${state.pendingOperationLabel} in progress` : `${state.pendingOperationLabel}正在处理` }}</h4>
-        <p>该插件有未完成的操作。查看进度可了解节点执行结果；结束后刷新状态再继续。</p>
+        <span class="confirmation__eyebrow">{{ t('plugins.marketplace.confirm.pendingEyebrow') }}</span>
+        <h4>{{ t('plugins.marketplace.confirm.pendingHeading', { label: state.pendingOperationLabel }) }}</h4>
+        <p>{{ t('plugins.marketplace.confirm.pendingDesc') }}</p>
         <BaseButton
           variant="secondary"
           data-test="marketplace-pending-refresh"
@@ -68,7 +79,7 @@ const submitLabel = computed(() => {
           :disabled="state.statusRefreshing || state.actionBusy"
           @click="state.refreshOperationStatus"
         >
-          {{ state.statusRefreshing ? '刷新中…' : '刷新状态' }}
+          {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
         </BaseButton>
       </section>
       <div v-if="state.actionError" class="confirmation__error" role="alert" data-test="marketplace-action-error">
@@ -82,7 +93,7 @@ const submitLabel = computed(() => {
           :disabled="state.statusRefreshing || state.actionBusy || state.detailLoading"
           @click="state.refreshOperationStatus"
         >
-          {{ state.statusRefreshing ? '刷新中…' : '刷新状态' }}
+          {{ state.statusRefreshing ? t('plugins.common.refreshing') : t('plugins.common.refreshStatus') }}
         </BaseButton>
       </div>
       <div v-if="state.detailLoading" class="package-download-progress" data-test="marketplace-detail-loading" role="status">
@@ -104,7 +115,7 @@ const submitLabel = computed(() => {
             {{ step.label }}
           </li>
         </ol>
-        <small>{{ locale === 'en-US' ? `Waited ${state.downloadElapsedSec}s` : `已等待 ${state.downloadElapsedSec} 秒` }}</small>
+        <small>{{ t('plugins.marketplace.confirm.waitedSec', { sec: state.downloadElapsedSec }) }}</small>
       </div>
       <template v-else-if="!state.hasPendingDetailLink">
         <div class="confirmation__identity">
@@ -123,9 +134,9 @@ const submitLabel = computed(() => {
           class="confirmation__diff"
           data-test="marketplace-confirm-permission-diff"
         >
-          <h4>权限变更</h4>
+          <h4>{{ t('plugins.marketplace.confirm.permissionDiffTitle') }}</h4>
           <p v-if="!addedPermissions.length && !removedPermissions.length" class="confirmation__diff-unchanged">
-            相对当前已安装版本无权限变更。
+            {{ t('plugins.marketplace.confirm.permissionDiffUnchanged') }}
           </p>
           <ul v-else class="permission-diff-list">
             <li
@@ -134,7 +145,7 @@ const submitLabel = computed(() => {
               class="permission-diff__item permission-diff__item--added"
               data-test="marketplace-permission-added"
             >
-              <span class="permission-diff__tag">新增</span>
+              <span class="permission-diff__tag">{{ t('plugins.marketplace.confirm.permissionAddedTag') }}</span>
               <div class="permission-diff__body">
                 <strong>{{ describePluginPermission(permission) }}</strong>
                 <code>{{ permission }}</code>
@@ -146,7 +157,7 @@ const submitLabel = computed(() => {
               class="permission-diff__item permission-diff__item--removed"
               data-test="marketplace-permission-removed"
             >
-              <span class="permission-diff__tag">移除</span>
+              <span class="permission-diff__tag">{{ t('plugins.marketplace.confirm.permissionRemovedTag') }}</span>
               <div class="permission-diff__body">
                 <strong>{{ describePluginPermission(permission) }}</strong>
                 <code>{{ permission }}</code>
@@ -155,7 +166,7 @@ const submitLabel = computed(() => {
           </ul>
         </section>
         <section v-if="state.detailPrepared" class="confirmation__permissions">
-          <h4>{{ state.requiredPermissions.length ? '需要授予的能力' : '无需额外宿主能力' }}</h4>
+          <h4>{{ state.requiredPermissions.length ? t('plugins.marketplace.confirm.requiredPermissionsTitle') : t('plugins.marketplace.confirm.noExtraPermissionsTitle') }}</h4>
           <ul v-if="state.requiredPermissions.length" class="permission-list">
             <li v-for="permission in state.requiredPermissions" :key="permission">
               <strong>{{ describePluginPermission(permission) }}</strong>
@@ -164,7 +175,7 @@ const submitLabel = computed(() => {
           </ul>
         </section>
         <p v-if="!state.actionError" data-test="marketplace-confirm-next">{{ state.nextStepHint }}</p>
-        <p v-if="state.source.kind !== 'official'" class="confirmation__risk">此插件来自非官方仓库。确认即同意授予上列能力，请先复核来源与签名信息。</p>
+        <p v-if="state.source.kind !== 'official'" class="confirmation__risk">{{ t('plugins.marketplace.confirm.unofficialRisk') }}</p>
       </template>
     </div>
     <template #footer>
@@ -174,7 +185,7 @@ const submitLabel = computed(() => {
           :disabled="state.actionBusy"
           @click="state.cancelConfirm"
         >
-          {{ state.hasPendingDetailLink ? '关闭' : '取消' }}
+          {{ state.hasPendingDetailLink ? t('plugins.common.close') : t('plugins.common.cancel') }}
         </BaseButton>
         <RouterLink
           v-if="state.hasPendingDetailLink"
@@ -182,7 +193,7 @@ const submitLabel = computed(() => {
           :to="state.selectedDetailPath"
           data-test="marketplace-pending-detail"
         >
-          查看进度
+          {{ t('plugins.marketplace.confirm.viewProgress') }}
         </RouterLink>
         <BaseButton
           v-else
@@ -344,6 +355,7 @@ const submitLabel = computed(() => {
   padding: 0.8rem 1rem;
   color: var(--color-danger);
   background: var(--color-danger-subtle);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
   border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
 }
@@ -371,6 +383,7 @@ const submitLabel = computed(() => {
   gap: 0.1rem;
   padding: 0.65rem 0.8rem;
   background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
 }
 

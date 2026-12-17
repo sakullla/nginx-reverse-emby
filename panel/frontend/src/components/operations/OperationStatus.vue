@@ -15,10 +15,10 @@
       </div>
       <div v-if="showHeaderActions || canDismiss" class="operation-status__actions">
         <template v-if="showHeaderActions">
-          <button type="button" class="operation-status__btn operation-status__btn--solid" :disabled="busy" @click="emitRecovery('retry')">重试</button>
-          <button type="button" class="operation-status__btn" :disabled="busy" @click="emitRecovery('rollback')">回滚到上次可用版本</button>
+          <button type="button" class="operation-status__btn operation-status__btn--solid" :disabled="busy" @click="emitRecovery('retry')">{{ t('plugins.common.retry') }}</button>
+          <button type="button" class="operation-status__btn" :disabled="busy" @click="emitRecovery('rollback')">{{ t('plugins.operations.rollbackPrev') }}</button>
         </template>
-        <button type="button" class="operation-status__btn" data-action="dismiss" :disabled="busy" @click="emitDismiss">隐藏提示</button>
+        <button type="button" class="operation-status__btn" data-action="dismiss" :disabled="busy" @click="emitDismiss">{{ t('plugins.operations.dismissHint') }}</button>
       </div>
     </div>
 
@@ -26,19 +26,19 @@
       {{ headerErrorText }}
     </p>
 
-    <ul v-if="showAgentList" class="operation-status__agents" aria-label="失败节点">
+    <ul v-if="showAgentList" class="operation-status__agents" :aria-label="t('plugins.operations.failedAgentsAria')">
       <li v-for="agent in failedAgents" :key="agent.agent_id" class="operation-status__agent">
         <div class="operation-status__agent-info">
           <strong>{{ agentLabel(agent.agent_id, agent.agent_name) }}</strong>
           <span v-if="agent.desired_revision" class="operation-status__meta--mono">revision {{ agent.desired_revision }}</span>
-          <span v-if="agent.attempt_count">第 {{ agent.attempt_count }} 次尝试</span>
+          <span v-if="agent.attempt_count">{{ t('plugins.operations.attemptCount', { count: agent.attempt_count }) }}</span>
           <span v-if="formatError(agent)" class="operation-status__error">
             {{ formatError(agent) }}
           </span>
         </div>
         <div class="operation-status__actions">
-          <button type="button" class="operation-status__btn operation-status__btn--solid" :disabled="busy" @click="emitRecovery('retry', agent)">重试</button>
-          <button type="button" class="operation-status__btn" :disabled="busy" @click="emitRecovery('rollback', agent)">回滚到上次可用版本</button>
+          <button type="button" class="operation-status__btn operation-status__btn--solid" :disabled="busy" @click="emitRecovery('retry', agent)">{{ t('plugins.common.retry') }}</button>
+          <button type="button" class="operation-status__btn" :disabled="busy" @click="emitRecovery('rollback', agent)">{{ t('plugins.operations.rollbackPrev') }}</button>
         </div>
       </li>
     </ul>
@@ -47,6 +47,9 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   operation: { type: Object, required: true },
@@ -56,17 +59,9 @@ const props = defineProps({
 
 const emit = defineEmits(['retry', 'rollback', 'dismiss'])
 
-const labels = {
-  pending: '已保存，等待生效',
-  applying: '正在生效',
-  applied: '已生效',
-  draining: '已生效，旧连接排空中',
-  drained: '已生效，旧连接已排空',
-  forced: '已生效，旧连接被强制关闭',
-  failed: '生效失败',
-  degraded: '部分节点生效失败',
-  superseded: '已被更新版本替代'
-}
+const KNOWN_STATUSES = new Set([
+  'pending', 'applying', 'applied', 'draining', 'drained', 'forced', 'failed', 'degraded', 'superseded'
+])
 
 const tones = {
   pending: 'progress',
@@ -88,12 +83,14 @@ const icons = {
   neutral: 'i-mdi-history'
 }
 
-const statusLabel = computed(() => labels[props.operation.ui_status] || labels.pending)
+const statusLabel = computed(() => {
+  const key = KNOWN_STATUSES.has(props.operation.ui_status) ? props.operation.ui_status : 'pending'
+  return t(`plugins.operations.statuses.${key}`)
+})
 const tone = computed(() => tones[props.operation.ui_status] || 'progress')
 const iconClass = computed(() => icons[tone.value])
 const canRecover = computed(() => ['failed', 'degraded'].includes(props.operation.ui_status))
 const failedAgents = computed(() => props.operation.agents?.filter((agent) => agent.apply_status === 'failed') || [])
-// Single-node failures collapse into one block; multi-node keeps a per-agent list.
 const showAgentList = computed(() => failedAgents.value.length > 1)
 const primaryFailure = computed(() => (failedAgents.value.length === 1 ? failedAgents.value[0] : null))
 const showHeaderActions = computed(() => canRecover.value && !showAgentList.value)
@@ -112,7 +109,7 @@ const headerMetaItems = computed(() => {
   if (revision) items.push({ text: `revision ${revision}`, mono: true })
 
   const attempts = Number(source.attempt_count) || maxAttemptCount()
-  if (attempts > 0) items.push({ text: `第 ${attempts} 次尝试` })
+  if (attempts > 0) items.push({ text: t('plugins.operations.attemptCount', { count: attempts }) })
   return items
 })
 
@@ -154,17 +151,17 @@ function emitDismiss() {
 
 <style scoped>
 .operation-status {
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-2-5) var(--space-3-5, 0.875rem);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
   overflow-wrap: anywhere;
 }
 
-.operation-status[data-tone='success'] { background: var(--color-success-subtle); border-color: var(--color-success-glow); }
-.operation-status[data-tone='progress'] { background: var(--color-primary-subtle); border-color: var(--color-primary-200); }
-.operation-status[data-tone='warning'] { background: var(--color-warning-subtle); border-color: var(--color-warning-glow); }
-.operation-status[data-tone='danger'] { background: var(--color-danger-subtle); border-color: var(--color-danger-glow); }
+.operation-status[data-tone='success'] { background: var(--color-success-subtle); border-color: color-mix(in srgb, var(--color-success) 32%, transparent); }
+.operation-status[data-tone='progress'] { background: var(--color-primary-subtle); border-color: color-mix(in srgb, var(--color-primary) 28%, transparent); }
+.operation-status[data-tone='warning'] { background: var(--color-warning-subtle); border-color: color-mix(in srgb, var(--color-warning) 32%, transparent); }
+.operation-status[data-tone='danger'] { background: var(--color-danger-subtle); border-color: color-mix(in srgb, var(--color-danger) 32%, transparent); }
 .operation-status[data-tone='neutral'] { background: var(--color-bg-subtle); }
 
 .operation-status__main { display: flex; align-items: center; gap: var(--space-2-5); }

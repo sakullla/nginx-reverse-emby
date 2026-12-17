@@ -1,6 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { pluginRiskNotices } from '../../api/pluginSecurity'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   packageDetail: { type: Object, default: () => ({}) },
@@ -10,7 +13,7 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 </script>
 
 <template>
-  <aside class="plugin-risks" aria-label="插件风险提示">
+  <aside class="plugin-risks" :aria-label="t('plugins.riskNotices.aria')">
     <header class="plugin-risks__head">
       <span class="plugin-risks__icon" aria-hidden="true">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -20,8 +23,8 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
         </svg>
       </span>
       <div>
-        <strong>安装与运行边界</strong>
-        <p>安装、升级或回滚前先看这些限制。</p>
+        <strong>{{ t('plugins.riskNotices.title') }}</strong>
+        <p>{{ t('plugins.riskNotices.subtitle') }}</p>
       </div>
     </header>
     <ul>
@@ -33,11 +36,10 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 <style scoped>
 .plugin-risks {
   min-width: 0;
-  padding: 0.9rem 1rem;
-  border: 1px solid color-mix(in srgb, var(--color-warning) 34%, var(--color-border-subtle));
-  border-radius: var(--radius-xl);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-surface)), var(--color-bg-surface));
+  padding: var(--space-3-5, 0.875rem) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 32%, var(--color-border-default));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-warning) 7%, var(--color-bg-surface));
 }
 
 .plugin-risks__head {
@@ -60,19 +62,20 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 .plugin-risks strong {
   display: block;
   color: var(--color-text-primary);
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
 }
 
 .plugin-risks p {
   margin: 0.15rem 0 0;
   color: var(--color-text-tertiary);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .plugin-risks ul {
   display: grid;
-  gap: 0.45rem;
-  margin: 0.8rem 0 0;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -80,11 +83,12 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 .plugin-risks li {
   position: relative;
   padding: 0.45rem 0.65rem 0.45rem 1.35rem;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-bg-canvas) 70%, transparent);
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.45;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -92,7 +96,7 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
   content: '';
   position: absolute;
   left: 0.55rem;
-  top: 0.8rem;
+  top: 0.85rem;
   width: 0.35rem;
   height: 0.35rem;
   border-radius: var(--radius-full);

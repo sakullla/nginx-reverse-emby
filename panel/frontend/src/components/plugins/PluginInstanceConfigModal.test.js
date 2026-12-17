@@ -7,13 +7,15 @@ const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
   invokePluginDynamicAction: vi.fn(),
   publishPlugin: vi.fn(),
+  fetchAllServices: vi.fn(),
+  fetchServicesPage: vi.fn(),
   error: vi.fn(),
   success: vi.fn()
 }))
 
 vi.mock('../../api', () => ({
-  fetchAllAgentsRules: vi.fn(),
-  fetchHttpRulesPage: vi.fn()
+  fetchAllServices: mocks.fetchAllServices,
+  fetchServicesPage: mocks.fetchServicesPage
 }))
 
 vi.mock('../../api/plugins', () => ({
@@ -501,6 +503,148 @@ describe('PluginInstanceConfigModal target authority', () => {
     await wrapper.get('[data-test="plugin-config-face-local"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="plugin-config-save-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('selects services via fetchAllServices for policy config service_id and updates policy service bindings', async () => {
+    mocks.fetchAllServices.mockReset().mockResolvedValue([
+      { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
+      { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-a', entry: { protocol: 'tcp', listen_port: 2222 } }
+    ])
+
+    // 1. Declarative config field with options_source: 'service' submits integer service_id.
+    const configWrapper = mount(PluginInstanceConfigModal, {
+      props: {
+        modelValue: true,
+        pluginId: 'official.waf',
+        instance: {
+          id: 'official.waf-default',
+          resource_group_id: 'default',
+          targets: ['edge-a'],
+          policy_chains: [],
+          bindings: []
+        },
+        document: {
+          schema_version: 1,
+          title: '策略配置',
+          components: [
+            {
+              type: 'select',
+              id: 'service_id',
+              label: '目标服务',
+              binding: '/service_id',
+              options_source: 'service',
+              required: true
+            }
+          ],
+          actions: [{ type: 'submit', id: 'save', label: '保存配置' }]
+        },
+        config: { service_id: 12 },
+        configSchema: {
+          type: 'object',
+          required: ['service_id'],
+          properties: { service_id: { type: 'integer', title: '目标服务' } }
+        },
+        packageDetail: { manifest: { id: 'official.waf', extension_points: [] } },
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        canWrite: true,
+        targetEligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: true }
+      },
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    await flushPromises()
+
+    expect(mocks.fetchAllServices).toHaveBeenCalled()
+    await selectOption(configWrapper, '[data-test="declarative-select"]', '18')
+    await configWrapper.get('[data-test="plugin-config-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
+      config: expect.objectContaining({ service_id: 18 })
+    }))
+    configWrapper.unmount()
+
+    // 2. Policy extension-point plugin without service_id field uses bound services checkboxes.
+    mocks.configurePlugin.mockClear()
+    const bindWrapper = mount(PluginInstanceConfigModal, {
+      props: {
+        modelValue: true,
+        pluginId: 'official.waf',
+        instance: {
+          id: 'official.waf-default',
+          resource_group_id: 'default',
+          targets: ['edge-a'],
+          policy_chains: [],
+          bindings: [{ consumer: { kind: 'http_rule', id: '12' }, target_agent_id: 'edge-a' }]
+        },
+        document: {
+          schema_version: 1,
+          title: '策略配置',
+          components: [{ type: 'input', id: 'mode', label: '模式', binding: '/mode' }],
+          actions: [{ type: 'submit', id: 'save', label: '保存配置' }]
+        },
+        config: { mode: 'observe' },
+        configSchema: {
+          type: 'object',
+          properties: { mode: { type: 'string', title: '模式' } }
+        },
+        packageDetail: {
+          manifest: { id: 'official.waf', extension_points: ['http.request', 'l4.accept'] }
+        },
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        canWrite: true,
+        targetEligibility: { canonical_local_target_id: 'local-control', agent_targets_allowed: true }
+      },
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    await flushPromises()
+
+    const boundCheckboxes = bindWrapper.findAll('[data-test="plugin-config-service"]')
+    expect(boundCheckboxes).toHaveLength(2)
+    expect(boundCheckboxes[0].element.checked).toBe(true)
+    expect(boundCheckboxes[1].element.checked).toBe(false)
+    await boundCheckboxes[1].setValue(true)
+
+    await bindWrapper.get('[data-test="plugin-config-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
+      bindings: [
+        { consumer: { kind: 'http_rule', id: '12' }, target_agent_id: 'edge-a' },
+        { consumer: { kind: 'l4_rule', id: '18' }, target_agent_id: 'edge-a' }
+      ]
+    }))
+    bindWrapper.unmount()
+  })
+
+  it('submits service_id instead of rule_id when updating a published entry from config modal', async () => {
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        hasHTTPBackend: true,
+        canWrite: true,
+        canPublish: true,
+        intent: 'publish',
+        packageDetail: { manifest: { extension_points: [], http_backend_providers: [{ id: 'default' }] } },
+        publishedEntries: [
+          { service_id: 12, agent_id: 'edge-a', frontend_url: 'https://media.example.com', enabled: true, accessible: true }
+        ]
+      }
+    )
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('button').find((button) => button.text().trim() === '修改入口')
+    await editBtn.trigger('click')
+    await wrapper.get('[data-test="plugin-publish-domain"]').setValue('media-v3.example.com')
+    await wrapper.get('[data-test="plugin-publish-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.publishPlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
+      service_id: 12,
+      targets: ['edge-a'],
+      frontend_url: 'https://media-v3.example.com'
+    }))
+    expect(mocks.publishPlugin.mock.calls[0][1]).not.toHaveProperty('rule_id')
     wrapper.unmount()
   })
 })

@@ -2,11 +2,15 @@
 import { computed } from 'vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseModal from '../base/BaseModal.vue'
 import PluginPackageSummary from './PluginPackageSummary.vue'
 import PluginRiskNotices from './PluginRiskNotices.vue'
 import { formatVersionTag, marketplaceDetailHref, packageSizeLabel, sourceName } from '../../composables/useMarketplaceCatalog'
 import { describePluginPermission } from '../../utils/pluginPermissions'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -28,7 +32,7 @@ const props = defineProps({
   requiredPermissions: { type: Array, default: () => [] },
   actionBusy: { type: Boolean, default: false },
   detailLoading: { type: Boolean, default: false },
-  actionLabel: { type: String, default: '安装' }
+  actionLabel: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:modelValue', 'action'])
@@ -36,6 +40,7 @@ const emit = defineEmits(['update:modelValue', 'action'])
 const resolvedDetailHref = computed(() => props.detailHref || marketplaceDetailHref(props.item))
 const resolvedSourceName = computed(() => sourceName(props.source))
 const resolvedPackageSize = computed(() => props.packageSize || packageSizeLabel(props.item))
+const resolvedActionLabel = computed(() => props.actionLabel || t('plugins.common.install'))
 const hasVersionDiff = computed(() => (
   props.isUpgrade && Boolean(props.installedVersion) && Boolean(props.version) && props.installedVersion !== props.version
 ))
@@ -58,7 +63,7 @@ function onAction(event) {
 <template>
   <BaseModal
     :model-value="modelValue && !!item"
-    :title="title || '插件详情'"
+    :title="title || t('plugins.marketplace.inspect.fallbackTitle')"
     :subtitle="[displayedVersion, status].filter(Boolean).join(' · ')"
     size="lg"
     fit-content-on-mobile
@@ -75,19 +80,29 @@ function onAction(event) {
           <span v-if="resolvedSourceName" class="marketplace-primary__source-name" data-test="marketplace-inspect-source-name">{{ resolvedSourceName }}</span>
           <BaseBadge :tone="statusTone" dot>{{ status }}</BaseBadge>
           <span
+            class="marketplace-primary__version"
             data-test="marketplace-inspect-version"
             :class="{ 'marketplace-primary__version--upgrade': hasVersionDiff }"
           >{{ displayedVersion }}</span>
           <span v-if="resolvedPackageSize" class="marketplace-primary__size" data-test="marketplace-inspect-size">{{ resolvedPackageSize }}</span>
         </p>
         <p class="marketplace-primary__purpose">{{ purpose }}</p>
-        <p class="marketplace-primary__next" data-test="marketplace-inspect-next">{{ nextStep }}</p>
-        <p v-if="isUpgrade" class="upgrade-notice">升级将先验证候选版本；失败时保留当前已安装版本。</p>
+        <BaseCallout tone="info" compact class="marketplace-primary__next-callout">
+          <span class="marketplace-primary__next" data-test="marketplace-inspect-next">{{ nextStep }}</span>
+        </BaseCallout>
+        <BaseCallout v-if="isUpgrade" tone="warning" compact>
+          <span class="upgrade-notice">{{ t('plugins.marketplace.detail.upgradeNotice') }}</span>
+        </BaseCallout>
       </section>
       <section class="permission-review">
-        <h3>安装权限</h3>
-        <p v-if="!detailPrepared">确认安装前会下载并校验插件包，再逐项展示需要授予的能力。</p>
-        <p v-else-if="!requiredPermissions.length">此包未请求宿主能力。</p>
+        <div class="permission-review__head">
+          <h3>{{ t('plugins.marketplace.detail.permissionsTitle') }}</h3>
+          <BaseBadge v-if="detailPrepared && requiredPermissions.length" tone="neutral" size="sm">
+            {{ t('plugins.marketplace.detail.permissionsCount', { count: requiredPermissions.length }) }}
+          </BaseBadge>
+        </div>
+        <p v-if="!detailPrepared">{{ t('plugins.marketplace.detail.permissionsUnprepared') }}</p>
+        <p v-else-if="!requiredPermissions.length">{{ t('plugins.marketplace.detail.permissionsNone') }}</p>
         <ul v-else class="permission-list">
           <li v-for="permission in requiredPermissions" :key="permission" class="permission-list__item">
             <strong>{{ describePluginPermission(permission) }}</strong>
@@ -96,9 +111,11 @@ function onAction(event) {
         </ul>
       </section>
       <details class="marketplace-technical">
-        <summary>来源、签名与运行限制</summary>
-        <PluginRiskNotices :package-detail="detail" :source="source" />
-        <PluginPackageSummary :detail="detail" :source="source" :show-identity="false" :collapsible="false" />
+        <summary>{{ t('plugins.marketplace.detail.technicalSummary') }}</summary>
+        <div class="marketplace-technical__body">
+          <PluginRiskNotices :package-detail="detail" :source="source" />
+          <PluginPackageSummary :detail="detail" :source="source" :show-identity="false" :collapsible="false" />
+        </div>
       </details>
     </div>
     <template #footer>
@@ -110,7 +127,7 @@ function onAction(event) {
           data-test="marketplace-inspect-detail-link"
           @click.stop="onVisible(false)"
         >
-          独立详情页
+          {{ t('plugins.marketplace.inspect.standalonePage') }}
         </RouterLink>
         <div class="marketplace-inspect__footer-actions">
           <BaseButton
@@ -119,7 +136,7 @@ function onAction(event) {
             :disabled="actionBusy"
             @click.stop="onVisible(false)"
           >
-            关闭
+            {{ t('plugins.common.close') }}
           </BaseButton>
           <BaseButton
             variant="primary"
@@ -128,7 +145,7 @@ function onAction(event) {
             :disabled="actionBusy || detailLoading"
             @click.stop="onAction"
           >
-            {{ detailLoading ? '下载中…' : actionLabel }}
+            {{ detailLoading ? t('plugins.common.downloading') : resolvedActionLabel }}
           </BaseButton>
         </div>
       </div>
@@ -141,97 +158,95 @@ function onAction(event) {
   min-width: 0;
   display: grid;
   align-content: start;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 
 .marketplace-primary {
   display: grid;
-  gap: 0.35rem;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
 }
 
 .marketplace-primary p {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  line-height: 1.6;
 }
 
 .marketplace-primary__source {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
 }
 
-.marketplace-primary__source [data-test='marketplace-inspect-version'] {
+.marketplace-primary__version {
   font-family: var(--font-mono);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
 }
 
 .marketplace-primary__version--upgrade {
   color: var(--color-warning) !important;
+  border-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
   font-weight: 600;
 }
 
 .marketplace-primary__source-name {
   color: var(--color-text-secondary);
-  font-weight: 500;
+  font-weight: var(--font-medium);
 }
 
 .marketplace-primary__size {
-  color: var(--color-text-muted);
+  color: var(--color-text-tertiary);
   font-family: var(--font-mono);
 }
 
 .marketplace-primary__purpose {
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .marketplace-primary__next {
   color: var(--color-text-primary);
 }
 
-.marketplace-technical {
-  border-top: 1px solid var(--color-border-subtle);
-  padding-top: 0.5rem;
-}
-
-.marketplace-technical summary {
-  padding: 0.6rem 0;
-}
-
-.marketplace-technical :deep(.plugin-risks) {
-  margin: 0.6rem 0 1rem;
-}
-
-
-.marketplace-technical summary {
-  cursor: pointer;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-}
-
 .permission-review {
   display: grid;
-  gap: 0.4rem;
+  gap: var(--space-2-5);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+}
+
+.permission-review__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .permission-review h3 {
+  margin: 0;
   font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
 .permission-review p {
+  margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.65;
-}
-
-
-.permission-review h3,
-.permission-review p {
-  margin: 0;
+  line-height: 1.6;
 }
 
 .permission-list {
@@ -245,13 +260,14 @@ function onAction(event) {
 .permission-list__item {
   display: grid;
   gap: 0.1rem;
-  padding: 0.55rem 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
 }
 
 .permission-list__item strong {
-  font-weight: 500;
+  font-weight: var(--font-medium);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
 }
@@ -260,6 +276,32 @@ function onAction(event) {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   overflow-wrap: anywhere;
+}
+
+.marketplace-technical {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  overflow: hidden;
+}
+
+.marketplace-technical summary {
+  padding: var(--space-3-5, 0.875rem) var(--space-4);
+  cursor: pointer;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+}
+
+.marketplace-technical[open] summary {
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+
+.marketplace-technical__body {
+  display: grid;
+  gap: var(--space-3-5, 0.875rem);
+  padding: var(--space-4);
 }
 
 .upgrade-notice {

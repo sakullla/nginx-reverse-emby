@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
+import BaseCallout from '../../components/base/BaseCallout.vue'
 import BaseListCard from '../../components/base/BaseListCard.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
@@ -15,10 +16,11 @@ import ViewToggle from '../../components/common/ViewToggle.vue'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
 import { useViewToggle } from '../../composables/useViewToggle'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
 
 const PAGE_SIZE = 20
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { view } = useViewToggle('plugin-marketplace')
@@ -185,7 +187,6 @@ const sourceAndQueryFilteredPackages = computed(() => (
 
 const statusFilterOptions = computed(() => {
   const list = sourceAndQueryFilteredPackages.value
-  const en = locale.value === 'en-US'
   let installedCount = 0
   let updatesCount = 0
   for (const item of list) {
@@ -194,9 +195,9 @@ const statusFilterOptions = computed(() => {
     if (code === 'upgrade') updatesCount += 1
   }
   return [
-    { value: 'all', label: en ? 'All' : '全部', count: list.length },
-    { value: 'installed', label: en ? 'Installed' : '已安装', count: installedCount },
-    { value: 'updates', label: en ? 'Updates' : '可升级', count: updatesCount },
+    { value: 'all', label: t('plugins.marketplace.statusAll'), count: list.length },
+    { value: 'installed', label: t('plugins.marketplace.statusInstalled'), count: installedCount },
+    { value: 'updates', label: t('plugins.marketplace.statusUpdates'), count: updatesCount },
   ]
 })
 
@@ -260,38 +261,40 @@ function onRepositoriesUpdated() {
 
 <template>
   <div class="plugin-marketplace-page">
-    <header class="page-header">
+    <nav class="marketplace-nav">
+      <RouterLink to="/plugins" class="back-link">{{ t('plugins.marketplace.backToInstalled') }}</RouterLink>
+    </nav>
+
+    <header class="page-header marketplace-header">
       <div class="page-header__left">
-        <RouterLink to="/plugins" class="back-link">← 已安装插件</RouterLink>
-        <h1 class="page-title">插件市场</h1>
-        <p class="page-subtitle">为你的服务添加新能力。安装后，下一步是部署与配置；需要访问入口时再发布域名。</p>
+        <h1 class="page-title">{{ t('plugins.marketplace.title') }}</h1>
+        <p class="page-subtitle">{{ t('plugins.marketplace.subtitle') }}</p>
       </div>
       <div class="page-header__right">
         <div class="catalog-sync">
-          <button
-            class="btn btn--secondary"
-            type="button"
+          <BaseButton
+            variant="secondary"
             data-test="marketplace-catalog-refresh"
+            :loading="catalogRefreshing"
             :disabled="catalogRefreshing || loading"
             @click="refreshCatalog"
           >
-            {{ catalogRefreshing ? '更新中…' : '更新' }}
-          </button>
+            {{ catalogRefreshing ? t('plugins.marketplace.updatingCatalog') : t('plugins.marketplace.updateCatalog') }}
+          </BaseButton>
           <span class="catalog-sync__time" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
         </div>
-        <button
-          class="btn btn--secondary"
-          type="button"
+        <BaseButton
+          variant="secondary"
           data-test="marketplace-repositories"
           @click="openRepositories"
         >
-          插件仓库
-        </button>
+          {{ t('plugins.marketplace.repositoriesBtn') }}
+        </BaseButton>
       </div>
     </header>
 
-    <section v-if="packages.length" class="marketplace-toolbar" aria-label="搜索和筛选插件">
-      <div v-if="packages.length" class="search-field" @click="focusSearch">
+    <section v-if="packages.length" class="marketplace-toolbar" :aria-label="t('plugins.marketplace.toolbarAria')">
+      <div class="search-field" @click="focusSearch">
         <svg class="search-field__icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-3.5-3.5" />
@@ -301,15 +304,15 @@ function onRepositoriesUpdated() {
           v-model="query"
           class="search-field__input"
           type="search"
-          placeholder="搜索插件名称 / 来源"
-          aria-label="搜索插件"
+          :placeholder="t('plugins.marketplace.searchPlaceholder')"
+          :aria-label="t('plugins.marketplace.searchAria')"
           @keydown.esc.prevent="query = ''"
         >
         <button
           v-if="query.trim()"
           type="button"
           class="search-field__clear"
-          aria-label="清空搜索"
+          :aria-label="t('plugins.common.clearSearch')"
           @click.stop="query = ''"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
@@ -318,7 +321,7 @@ function onRepositoriesUpdated() {
           </svg>
         </button>
       </div>
-      <div class="marketplace-filters" aria-label="安装状态">
+      <div class="marketplace-filters" :aria-label="t('plugins.marketplace.statusFilterAria')">
         <button
           v-for="filter in statusFilterOptions"
           :key="filter.value"
@@ -338,25 +341,25 @@ function onRepositoriesUpdated() {
         <select
           v-model="sourceSelectValue"
           class="marketplace-source-select"
-          aria-label="按来源筛选"
+          :aria-label="t('plugins.marketplace.sourceFilterAria')"
           data-test="marketplace-source-filter"
         >
-          <option value="all">{{ locale === 'en-US' ? `All Sources (${sourceCounts.all})` : `全部来源（${sourceCounts.all}）` }}</option>
-          <option value="official">{{ locale === 'en-US' ? `Official (${sourceCounts.official})` : `官方来源（${sourceCounts.official}）` }}</option>
-          <option value="custom">{{ locale === 'en-US' ? `Custom (${sourceCounts.custom})` : `自定义来源（${sourceCounts.custom}）` }}</option>
-          <optgroup v-if="specificSourceOptions.length" :label="locale === 'en-US' ? 'Specific Repository' : '指定仓库源'">
+          <option value="all">{{ t('plugins.marketplace.sourceAll', { count: sourceCounts.all }) }}</option>
+          <option value="official">{{ t('plugins.marketplace.sourceOfficial', { count: sourceCounts.official }) }}</option>
+          <option value="custom">{{ t('plugins.marketplace.sourceCustom', { count: sourceCounts.custom }) }}</option>
+          <optgroup v-if="specificSourceOptions.length" :label="t('plugins.marketplace.sourceGroupSpecific')">
             <option
               v-for="src in specificSourceOptions"
               :key="src.value"
               :value="src.value"
             >
-              {{ locale === 'en-US' ? `${src.label} (${src.count})` : `${src.label}（${src.count}）` }}
+              {{ t('plugins.marketplace.sourceOption', { label: src.label, count: src.count }) }}
             </option>
           </optgroup>
         </select>
       </div>
       <div class="marketplace-toolbar__trailing">
-        <span class="marketplace-count" role="status">{{ locale === 'en-US' ? `${filteredPackages.length} plugins` : `${filteredPackages.length} 个插件` }}</span>
+        <span class="marketplace-count" role="status">{{ t('plugins.marketplace.pluginsCount', { count: filteredPackages.length }) }}</span>
         <ViewToggle v-if="packages.length" v-model:view="view" />
       </div>
     </section>
@@ -365,44 +368,62 @@ function onRepositoriesUpdated() {
       v-if="loading"
       :variant="view === 'card' ? 'cards' : 'rows'"
       :count="6"
-      label="正在读取已验证市场快照…"
+      :label="t('plugins.marketplace.loadingCatalog')"
     />
 
     <ErrorState
       v-else-if="!packages.length && error"
-      title="读取失败"
+      :title="t('plugins.common.loadFailed')"
       :message="error"
       @retry="load"
     />
 
-    <EmptyState v-else-if="!packages.length" title="暂无插件" description="当前市场没有可安装的插件。下一步：到仓库检查来源是否刷新成功。">
+    <EmptyState
+      v-else-if="!packages.length"
+      :title="t('plugins.marketplace.emptyTitle')"
+      :description="t('plugins.marketplace.emptyDesc')"
+    >
       <template #icon>
         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <path d="M10 3.5a1.5 1.5 0 0 1 3 0V5h1.6A2.4 2.4 0 0 1 17 7.4V9h1.5a1.5 1.5 0 0 1 0 3H17v3.6a2.4 2.4 0 0 1-2.4 2.4H13v1.5a1.5 1.5 0 0 1-3 0V18H8.4A2.4 2.4 0 0 1 6 15.6V13H4.5a1.5 1.5 0 0 1 0-3H6V7.4A2.4 2.4 0 0 1 8.4 5H10V3.5z" />
         </svg>
       </template>
       <template #action>
-        <button class="btn btn--secondary" type="button" data-test="marketplace-repositories-empty" @click="openRepositories">插件仓库</button>
+        <BaseButton variant="secondary" data-test="marketplace-repositories-empty" @click="openRepositories">
+          {{ t('plugins.marketplace.repositoriesBtn') }}
+        </BaseButton>
       </template>
     </EmptyState>
 
     <template v-else>
-      <p v-if="error" class="marketplace-load-error" role="alert">{{ error }} <button class="btn btn--secondary btn--sm" type="button" @click="load({ silent: true })">重试</button></p>
+      <BaseCallout
+        v-if="error"
+        tone="danger"
+        compact
+        live
+        class="marketplace-load-error"
+      >
+        {{ error }}
+        <template #actions>
+          <BaseButton variant="secondary" size="sm" @click="load({ silent: true })">{{ t('plugins.common.retry') }}</BaseButton>
+        </template>
+      </BaseCallout>
+
       <EmptyState
         v-if="!filteredPackages.length"
-        title="没有匹配的插件"
-        description="试试切换安装状态或调整搜索关键词。"
+        :title="t('plugins.marketplace.filterEmptyTitle')"
+        :description="t('plugins.marketplace.filterEmptyDesc')"
         data-test="marketplace-filter-empty"
       >
         <template #action>
           <BaseButton variant="secondary" size="sm" data-test="marketplace-clear-filters" @click="clearFilters">
-            清除筛选
+            {{ t('plugins.common.clearFilters') }}
           </BaseButton>
         </template>
       </EmptyState>
 
       <template v-else>
-        <section v-if="view === 'card'" class="plugin-marketplace-catalog" aria-label="可安装插件">
+        <section v-if="view === 'card'" class="plugin-marketplace-catalog" :aria-label="t('plugins.marketplace.catalogAria')">
           <BaseListCard
             v-for="item in pagedPackages"
             :key="packageKey(item)"
@@ -413,7 +434,12 @@ function onRepositoriesUpdated() {
             @click="openMarketplaceInspect(item)"
           >
             <template #header-left>
-              <span class="marketplace-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="5" /><path d="M9 8v8M15 8v8M8 12h8" /></svg></span>
+              <span class="marketplace-card__icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="4" y="4" width="16" height="16" rx="5" />
+                  <path d="M9 8v8M15 8v8M8 12h8" />
+                </svg>
+              </span>
               <span class="marketplace-card__heading">
                 <span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span>
                 <span class="marketplace-card__meta">
@@ -447,30 +473,37 @@ function onRepositoriesUpdated() {
                 >{{ sourceName(item.source) }}</span>
               </div>
               <div class="marketplace-card__actions">
-              <button type="button" class="btn btn--ghost btn--sm" :aria-label="`查看 ${pluginTitle(item)} 的详情`" @click.stop="openMarketplaceInspect(item)">详情</button>
-              <button
-                type="button"
-                :class="tableActionClass(item)"
-                :data-test="`marketplace-card-action-${item.plugin.id}`"
-                :disabled="actionBusy || detailLoading"
-                @click.stop.prevent="startCardAction(item)"
-              >
-                {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
-              </button>
+                <button
+                  type="button"
+                  class="btn btn--ghost btn--sm"
+                  :aria-label="t('plugins.marketplace.viewDetailsAria', { name: pluginTitle(item) })"
+                  @click.stop="openMarketplaceInspect(item)"
+                >
+                  {{ t('plugins.marketplace.detailsBtn') }}
+                </button>
+                <button
+                  type="button"
+                  :class="tableActionClass(item)"
+                  :data-test="`marketplace-card-action-${item.plugin.id}`"
+                  :disabled="actionBusy || detailLoading"
+                  @click.stop.prevent="startCardAction(item)"
+                >
+                  {{ detailLoading && isSelected(item) ? t('plugins.common.downloading') : cardActionLabel(item) }}
+                </button>
               </div>
             </template>
           </BaseListCard>
         </section>
 
         <div v-else class="plugin-catalog-table-wrap" data-test="marketplace-table">
-          <table class="plugin-catalog-table" aria-label="可安装插件">
+          <table class="plugin-catalog-table" :aria-label="t('plugins.marketplace.catalogAria')">
             <thead>
               <tr>
-                <th>插件</th>
-                <th class="plugin-catalog-table__col-status">状态</th>
-                <th class="plugin-catalog-table__col-version">版本</th>
-                <th class="plugin-catalog-table__col-source">来源</th>
-                <th class="plugin-catalog-table__col-actions">操作</th>
+                <th>{{ t('plugins.marketplace.columns.plugin') }}</th>
+                <th class="plugin-catalog-table__col-status">{{ t('plugins.marketplace.columns.status') }}</th>
+                <th class="plugin-catalog-table__col-version">{{ t('plugins.marketplace.columns.version') }}</th>
+                <th class="plugin-catalog-table__col-source">{{ t('plugins.marketplace.columns.source') }}</th>
+                <th class="plugin-catalog-table__col-actions">{{ t('plugins.marketplace.columns.actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -496,10 +529,10 @@ function onRepositoriesUpdated() {
                     <small v-if="pluginBlurb(item)">{{ pluginBlurb(item) }}</small>
                   </div>
                 </td>
-                <td data-label="状态">
+                <td class="plugin-catalog-table__cell--status" :data-label="t('plugins.marketplace.columns.status')">
                   <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
                 </td>
-                <td data-label="版本">
+                <td class="plugin-catalog-table__cell--version" :data-label="t('plugins.marketplace.columns.version')">
                   <div class="plugin-catalog-table__version-cell">
                     <span
                       class="plugin-catalog-table__version"
@@ -513,7 +546,7 @@ function onRepositoriesUpdated() {
                     >{{ packageSizeLabel(item) }}</small>
                   </div>
                 </td>
-                <td data-label="来源">
+                <td class="plugin-catalog-table__cell--source" :data-label="t('plugins.marketplace.columns.source')">
                   <div class="plugin-catalog-table__source">
                     <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
                       {{ sourceKindLabel(item.source.kind) }}
@@ -539,7 +572,7 @@ function onRepositoriesUpdated() {
                       :disabled="actionBusy || detailLoading"
                       @click.stop="startCardAction(item)"
                     >
-                      {{ detailLoading && isSelected(item) ? '下载中…' : cardActionLabel(item) }}
+                      {{ detailLoading && isSelected(item) ? t('plugins.common.downloading') : cardActionLabel(item) }}
                     </button>
                   </div>
                 </td>
@@ -576,7 +609,7 @@ function onRepositoriesUpdated() {
       :required-permissions="requiredPermissions"
       :action-busy="actionBusy"
       :detail-loading="detailLoading"
-      :action-label="selected ? cardActionLabel(selected) : '安装'"
+      :action-label="selected ? cardActionLabel(selected) : t('plugins.common.install')"
       @update:model-value="onInspectVisible"
       @action="onInspectAction"
     />
@@ -596,24 +629,41 @@ function onRepositoriesUpdated() {
   margin: 0 auto;
 }
 
+.marketplace-nav {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.marketplace-header {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.page-header__left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.page-subtitle {
+  max-width: 38rem;
+  line-height: 1.65;
+}
+
 .page-header__right {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 0.5rem;
   min-width: 0;
-}
-
-.page-header__right .search-field {
-  flex: 1 1 12rem;
-  min-width: 0;
-  max-width: 22rem;
 }
 
 .catalog-sync {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 0.5rem;
   min-width: 0;
 }
@@ -622,12 +672,15 @@ function onRepositoriesUpdated() {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
+  text-align: left;
 }
 
 .back-link {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-default);
 }
 
 .back-link:hover {
@@ -637,24 +690,32 @@ function onRepositoriesUpdated() {
 .plugin-marketplace-catalog {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
-  gap: 0.85rem;
+  gap: var(--space-4);
   padding: var(--space-1) var(--space-1) var(--space-3);
   margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1));
   align-items: stretch;
 }
 
-.plugin-marketplace-empty {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 2rem 1rem;
-  color: var(--color-text-muted);
-  text-align: center;
+.marketplace-card {
+  padding: 1.2rem;
+  gap: 0.9rem;
+}
+
+.marketplace-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .marketplace-card :deep(.base-list-card__header-left) {
   flex-wrap: nowrap;
   min-width: 0;
   flex: 1;
+  gap: 0.65rem;
+}
+
+.marketplace-card :deep(.base-list-card__header-right) {
+  margin-left: 0;
 }
 
 .marketplace-card--active {
@@ -662,12 +723,23 @@ function onRepositoriesUpdated() {
   box-shadow: var(--shadow-md);
 }
 
+.marketplace-card__icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
 .marketplace-card__heading {
   display: grid;
   gap: 0.2rem;
   min-width: 0;
 }
-
 
 .marketplace-card__name {
   min-width: 0;
@@ -769,37 +841,8 @@ function onRepositoriesUpdated() {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding-top: 0.45rem;
+  padding-top: 0.55rem;
   border-top: 1px solid var(--color-border-subtle);
-}
-
-
-.page-header {
-  flex-wrap: nowrap;
-  align-items: center;
-}
-
-.page-header__left {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.page-subtitle {
-  max-width: 38rem;
-  line-height: 1.65;
-}
-
-.page-header__right {
-  flex-shrink: 0;
-}
-
-.catalog-sync {
-  flex-wrap: nowrap;
-}
-
-.catalog-sync__time {
-  font-size: var(--text-xs);
-  text-align: left;
 }
 
 .marketplace-toolbar {
@@ -807,14 +850,19 @@ function onRepositoriesUpdated() {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  margin-bottom: var(--space-5);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .marketplace-toolbar .search-field {
-  flex: 1 1 16rem;
-  max-width: 28rem;
+  flex: 1 1 15rem;
+  max-width: 26rem;
   min-width: 0;
-  height: 44px;
+  height: 40px;
 }
 
 .marketplace-filters {
@@ -831,13 +879,19 @@ function onRepositoriesUpdated() {
   align-items: center;
   gap: 0.35rem;
   border: 0;
-  padding: 0.45rem 0.8rem;
+  padding: 0.4rem 0.75rem;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
   white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.marketplace-filters button:hover {
+  color: var(--color-text-primary);
 }
 
 .marketplace-filters__count {
@@ -858,6 +912,7 @@ function onRepositoriesUpdated() {
 .marketplace-filters button[aria-pressed="true"] {
   background: var(--color-bg-surface);
   color: var(--color-primary);
+  font-weight: var(--font-medium);
   box-shadow: var(--shadow-xs);
 }
 
@@ -900,30 +955,6 @@ function onRepositoriesUpdated() {
   white-space: nowrap;
 }
 
-.marketplace-card {
-  padding: 1.2rem;
-  gap: 0.9rem;
-}
-
-.marketplace-card__icon {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  flex-shrink: 0;
-  border-radius: var(--radius-lg);
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-}
-
-.marketplace-card :deep(.base-list-card__header-left) {
-  gap: 0.65rem;
-}
-
-.marketplace-card :deep(.base-list-card__header-right) {
-  margin-left: 0;
-}
-
 .marketplace-card__actions {
   display: flex;
   align-items: center;
@@ -931,8 +962,8 @@ function onRepositoriesUpdated() {
 }
 
 .marketplace-card__actions .btn {
-  min-height: 40px;
-  min-width: 56px;
+  min-height: 36px;
+  min-width: 54px;
 }
 
 .marketplace-name-button {
@@ -952,12 +983,11 @@ function onRepositoriesUpdated() {
 }
 
 .marketplace-load-error {
-  color: var(--color-danger);
-  font-size: var(--text-sm);
+  margin-bottom: var(--space-4);
 }
 
 @media (max-width: 800px) {
-  .page-header {
+  .marketplace-header {
     flex-direction: column;
     align-items: stretch;
     gap: 1rem;
@@ -1015,9 +1045,13 @@ function onRepositoriesUpdated() {
     width: 100%;
     min-height: 40px;
   }
-
 }
+
 @media (max-width: 640px) {
+  .marketplace-toolbar {
+    padding: var(--space-2-5);
+  }
+
   .plugin-marketplace-catalog {
     grid-template-columns: 1fr;
   }
@@ -1069,24 +1103,31 @@ function onRepositoriesUpdated() {
     border: 0;
   }
 
+  .plugin-catalog-table td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+  }
+
   .plugin-catalog-table td:first-child {
     grid-column: 1 / -1;
     width: auto;
     padding: 0 0 0.5rem;
   }
 
-  .plugin-catalog-table td[data-label="状态"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--status {
     grid-column: 2;
     grid-row: 2;
     justify-content: flex-end;
   }
 
-  .plugin-catalog-table td[data-label="版本"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--version {
     grid-column: 1;
     grid-row: 2;
   }
 
-  .plugin-catalog-table td[data-label="来源"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--source {
     grid-column: 1;
     grid-row: 3;
   }
@@ -1105,7 +1146,5 @@ function onRepositoriesUpdated() {
   .plugin-catalog-table__actions .btn {
     min-height: 44px;
   }
-
 }
-
 </style>

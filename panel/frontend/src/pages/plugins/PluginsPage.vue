@@ -3,12 +3,13 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchPluginUIRoutes } from '../../api'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { filterPluginDetailForActor, useAccessControl } from '../../context/useAccessControl'
 import BaseListCard from '../../components/base/BaseListCard.vue'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
+import BaseCallout from '../../components/base/BaseCallout.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
@@ -19,6 +20,7 @@ import { useViewToggle } from '../../composables/useViewToggle'
 
 const PAGE_SIZE = 20
 
+const { t } = useI18n()
 const rawRoute = useRoute()
 const route = rawRoute && rawRoute.query ? rawRoute : reactive({ query: {} })
 const router = useRouter()
@@ -33,14 +35,14 @@ const urlRouter = {
   }
 }
 
-const taskStatusOptions = [
-  { value: '', label: '全部' },
-  { value: 'undeployed', label: '尚未部署' },
-  { value: 'unpublished', label: '待发布' },
-  { value: 'available', label: '已可用' },
-  { value: 'disabled', label: '已停用' },
-  { value: 'abnormal', label: '异常' }
-]
+const taskStatusOptions = computed(() => [
+  { value: '', label: t('plugins.list.statuses.all') },
+  { value: 'undeployed', label: t('plugins.list.statuses.undeployed') },
+  { value: 'unpublished', label: t('plugins.list.statuses.unpublished') },
+  { value: 'available', label: t('plugins.list.statuses.available') },
+  { value: 'disabled', label: t('plugins.list.statuses.disabled') },
+  { value: 'abnormal', label: t('plugins.list.statuses.abnormal') }
+])
 
 const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   route,
@@ -258,8 +260,8 @@ function pluginTaskStatus(item) {
 }
 
 function taskStatusLabel(status) {
-  const hit = taskStatusOptions.find((option) => option.value === status)
-  return hit ? hit.label : (status || '未知')
+  const hit = taskStatusOptions.value.find((option) => option.value === status)
+  return hit ? hit.label : (status || t('plugins.common.unknown'))
 }
 
 function taskStatusTone(status) {
@@ -270,7 +272,9 @@ function taskStatusTone(status) {
 }
 
 function sourceLabel(item) {
-  return item.active_source_kind === 'official' ? '官方来源' : '非官方来源'
+  return item.active_source_kind === 'official'
+    ? t('plugins.common.officialSource')
+    : t('plugins.common.unofficialSource')
 }
 
 function publishedEntryHref(rawURL) {
@@ -307,15 +311,14 @@ function availableUpdateHref(item) {
 
 function opsSummary(item) {
   if (item.detail_load_error || item.instance_count <= 0) return null
-  const en = locale.value === 'en-US'
   const parts = []
   if (item.target_agent_count > 0) {
-    parts.push(en ? `${item.target_agent_count} node${item.target_agent_count === 1 ? '' : 's'}` : `${item.target_agent_count} 个节点`)
+    parts.push(t('plugins.list.opsNodes', { count: item.target_agent_count }))
   } else {
-    parts.push(en ? `${item.instance_count} instance${item.instance_count === 1 ? '' : 's'}` : `${item.instance_count} 个实例`)
+    parts.push(t('plugins.list.opsInstances', { count: item.instance_count }))
   }
   if (item.abnormal_agent_count > 0) {
-    parts.push(en ? `${item.abnormal_agent_count} abnormal` : `${item.abnormal_agent_count} 个异常`)
+    parts.push(t('plugins.list.opsAbnormal', { count: item.abnormal_agent_count }))
   }
   return {
     text: parts.join(' · '),
@@ -324,20 +327,20 @@ function opsSummary(item) {
 }
 
 function nextStepLabel(item) {
-  if (item.detail_load_error) return '详情读取失败，请打开详情重试'
+  if (item.detail_load_error) return t('plugins.list.nextStep.detailError')
   const entry = item.first_published_url
   switch (pluginTaskStatus(item)) {
     case 'undeployed':
-      return '下一步：打开详情开始部署'
+      return t('plugins.list.nextStep.undeployed')
     case 'unpublished':
-      return '下一步：打开详情填写入口域名'
+      return t('plugins.list.nextStep.unpublished')
     case 'disabled':
-      return '已停用，打开详情可重新启用'
+      return t('plugins.list.nextStep.disabled')
     case 'abnormal':
-      return entry ? '入口已发布，但现在还不能正常访问' : '下一步：打开详情查看原因'
+      return entry ? t('plugins.list.nextStep.abnormalPublished') : t('plugins.list.nextStep.abnormalOther')
     default:
-      if (entry) return '已可访问'
-      return item.has_http_backend ? '已可使用，打开详情查看入口' : '已部署到节点，打开详情查看状态'
+      if (entry) return t('plugins.list.nextStep.accessible')
+      return item.has_http_backend ? t('plugins.list.nextStep.availableHttp') : t('plugins.list.nextStep.availableOther')
   }
 }
 
@@ -365,7 +368,7 @@ const taskStatusOptionsWithCounts = computed(() => {
     const status = pluginTaskStatus(item)
     if (Object.hasOwn(counts, status)) counts[status] += 1
   }
-  return taskStatusOptions.map((option) => ({
+  return taskStatusOptions.value.map((option) => ({
     ...option,
     count: option.value ? (counts[option.value] || 0) : list.length
   }))
@@ -444,7 +447,8 @@ async function load({ silent = false } = {}) {
       })
   } catch (cause) {
     if (seq !== loadSequence) return
-    error.value = sanitizePluginText(cause?.message || '读取已安装插件失败').trim() || '读取已安装插件失败'
+    const fallback = t('plugins.list.loadErrorDefault')
+    error.value = sanitizePluginText(cause?.message || fallback).trim() || fallback
   } finally {
     if (seq === loadSequence) {
       loading.value = false
@@ -494,8 +498,8 @@ function openDetail(item) {
   <div class="plugins-page">
     <header class="page-header">
       <div class="page-header__left">
-        <h1 class="page-title">已安装插件</h1>
-        <p class="page-subtitle">看每个插件还差部署、发布还是已经能用。点卡片或列表进入详情做下一步；尚未部署的也会列在这里。</p>
+        <h1 class="page-title">{{ t('plugins.list.title') }}</h1>
+        <p class="page-subtitle">{{ t('plugins.list.subtitle') }}</p>
       </div>
       <div class="page-header__right">
         <BaseButton
@@ -505,9 +509,9 @@ function openDetail(item) {
           :disabled="loading || refreshing"
           @click="refresh"
         >
-          刷新
+          {{ t('plugins.common.refresh') }}
         </BaseButton>
-        <RouterLink class="btn btn--primary" to="/plugins/marketplace">打开插件市场</RouterLink>
+        <RouterLink class="btn btn--primary" to="/plugins/marketplace">{{ t('plugins.list.openMarketplace') }}</RouterLink>
       </div>
     </header>
 
@@ -521,18 +525,24 @@ function openDetail(item) {
           v-model="searchQuery"
           class="search-field__input"
           type="search"
-          placeholder="搜索插件名称"
-          aria-label="搜索插件名称"
+          :placeholder="t('plugins.list.searchPlaceholder')"
+          :aria-label="t('plugins.list.searchAria')"
           @keydown.esc.prevent="clearSearch"
         >
-        <button v-if="searchQuery.trim()" type="button" class="search-field__clear" aria-label="清空搜索" @click="clearSearch">
+        <button
+          v-if="searchQuery.trim()"
+          type="button"
+          class="search-field__clear"
+          :aria-label="t('plugins.common.clearSearch')"
+          @click="clearSearch"
+        >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" />
             <line x1="6" y1="6" x2="18" y2="18" />
           </svg>
         </button>
       </div>
-      <div class="plugins-filters" aria-label="任务状态">
+      <div class="plugins-filters" :aria-label="t('plugins.list.taskStatusAria')">
         <button
           v-for="option in taskStatusOptionsWithCounts"
           :key="option.value || 'all'"
@@ -554,58 +564,62 @@ function openDetail(item) {
       </div>
     </div>
 
-    <p v-if="!loading && detailFailureCount" class="plugins-page__warning" role="status">
-      {{ locale === 'en-US'
-        ? `Failed to load details for ${detailFailureCount} plugin(s). They remain listed; open details to retry.`
-        : `${detailFailureCount} 个插件的详情读取失败，已保留在列表中；请打开详情重试。` }}
-    </p>
+    <BaseCallout
+      v-if="!loading && detailFailureCount"
+      tone="warning"
+      compact
+      live
+      class="plugins-page__warning"
+    >
+      {{ t('plugins.list.detailFailureWarning', { count: detailFailureCount }) }}
+    </BaseCallout>
 
     <SkeletonList
       v-if="loading"
       :variant="view === 'card' ? 'cards' : 'rows'"
       :count="6"
-      label="正在读取插件状态…"
+      :label="t('plugins.list.loading')"
     />
 
     <ErrorState
       v-else-if="error"
-      title="读取失败"
-      :message="`${error} 下一步：重试读取已安装列表，或先去插件市场安装。`"
+      :title="t('plugins.common.loadFailed')"
+      :message="t('plugins.list.loadErrorHint', { error })"
       @retry="load()"
     >
       <template #action>
         <div class="plugins-empty-actions">
-          <BaseButton variant="secondary" size="sm" @click="load()">重试</BaseButton>
-          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">去插件市场</RouterLink>
+          <BaseButton variant="secondary" size="sm" @click="load()">{{ t('plugins.common.retry') }}</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">{{ t('plugins.list.goMarketplace') }}</RouterLink>
         </div>
       </template>
     </ErrorState>
 
     <EmptyState
       v-else-if="!plugins.length"
-      title="还没有已安装的插件"
-      description="下一步：到插件市场安装一个插件，装好后回到这里继续部署。"
+      :title="t('plugins.list.emptyTitle')"
+      :description="t('plugins.list.emptyDesc')"
     >
       <template #action>
-        <RouterLink class="btn btn--primary" to="/plugins/marketplace">去插件市场安装</RouterLink>
+        <RouterLink class="btn btn--primary" to="/plugins/marketplace">{{ t('plugins.list.goMarketplaceInstall') }}</RouterLink>
       </template>
     </EmptyState>
 
     <EmptyState
       v-else-if="!filteredPlugins.length"
-      title="没有匹配的插件"
-      description="下一步：试试全部任务状态，或换一个搜索词。"
+      :title="t('plugins.list.filterEmptyTitle')"
+      :description="t('plugins.list.filterEmptyDesc')"
       data-test="plugins-filter-empty"
     >
       <template #action>
         <BaseButton variant="secondary" size="sm" data-test="plugins-clear-filters" @click="clearFilters">
-          清除筛选
+          {{ t('plugins.common.clearFilters') }}
         </BaseButton>
       </template>
     </EmptyState>
 
     <template v-else>
-      <section v-if="view === 'card'" class="plugin-grid" aria-label="已安装插件">
+      <section v-if="view === 'card'" class="plugin-grid" :aria-label="t('plugins.list.tableAria')">
         <BaseListCard
           v-for="item in pagedPlugins"
           :key="item.plugin_id"
@@ -655,7 +669,7 @@ function openDetail(item) {
               @keydown.enter.stop
               @keydown.space.stop
             >
-              {{ locale === 'en-US' ? `Update to ${formatVersionTag(item.available_update.version)}` : `可升级至 ${formatVersionTag(item.available_update.version)}` }}
+              {{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}
             </RouterLink>
           </div>
           <template #footer>
@@ -685,20 +699,20 @@ function openDetail(item) {
               :href="manageHref(item)"
               data-test="plugin-open-manage"
               @click.stop
-            >打开管理页</a>
+            >{{ t('plugins.common.openManagePage') }}</a>
           </template>
         </BaseListCard>
       </section>
 
       <div v-else class="plugin-catalog-table-wrap" data-test="installed-plugins-table">
-        <table class="plugin-catalog-table" aria-label="已安装插件">
+        <table class="plugin-catalog-table" :aria-label="t('plugins.list.tableAria')">
           <thead>
             <tr>
-              <th>插件</th>
-              <th class="plugin-catalog-table__col-status">状态</th>
-              <th class="plugin-catalog-table__col-version">版本</th>
-              <th class="plugin-catalog-table__col-source">来源</th>
-              <th class="plugin-catalog-table__col-actions">操作</th>
+              <th>{{ t('plugins.list.columns.plugin') }}</th>
+              <th class="plugin-catalog-table__col-status">{{ t('plugins.list.columns.status') }}</th>
+              <th class="plugin-catalog-table__col-version">{{ t('plugins.list.columns.version') }}</th>
+              <th class="plugin-catalog-table__col-source">{{ t('plugins.list.columns.source') }}</th>
+              <th class="plugin-catalog-table__col-actions">{{ t('plugins.list.columns.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -724,7 +738,7 @@ function openDetail(item) {
                   </small>
                 </div>
               </td>
-              <td data-label="状态">
+              <td class="plugin-catalog-table__cell--status" :data-label="t('plugins.list.columns.status')">
                 <BaseBadge
                   :tone="taskStatusTone(pluginTaskStatus(item))"
                   :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
@@ -733,7 +747,7 @@ function openDetail(item) {
                   {{ taskStatusLabel(pluginTaskStatus(item)) }}
                 </BaseBadge>
               </td>
-              <td data-label="版本">
+              <td class="plugin-catalog-table__cell--version" :data-label="t('plugins.list.columns.version')">
                 <div class="plugin-catalog-table__version-cell">
                   <span class="plugin-catalog-table__version">{{ item.version }}</span>
                   <RouterLink
@@ -745,11 +759,11 @@ function openDetail(item) {
                     @keydown.enter.stop
                     @keydown.space.stop
                   >
-                    {{ locale === 'en-US' ? `Update to ${formatVersionTag(item.available_update.version)}` : `可升级至 ${formatVersionTag(item.available_update.version)}` }}
+                    {{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}
                   </RouterLink>
                 </div>
               </td>
-              <td data-label="来源">
+              <td class="plugin-catalog-table__cell--source" :data-label="t('plugins.list.columns.source')">
                 <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'">
                   {{ sourceLabel(item) }}
                 </BaseBadge>
@@ -784,7 +798,7 @@ function openDetail(item) {
                     class="btn btn--ghost btn--sm"
                     :href="manageHref(item)"
                     data-test="plugin-open-manage"
-                  >打开管理页</a>
+                  >{{ t('plugins.common.openManagePage') }}</a>
                 </div>
               </td>
             </tr>
@@ -820,12 +834,6 @@ function openDetail(item) {
 
 .plugins-page__warning {
   margin: 0 0 var(--space-4);
-  padding: 0.65rem 0.8rem;
-  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, var(--color-border-default));
-  border-radius: var(--radius-lg);
-  background: var(--color-warning-subtle);
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
 }
 
 .plugin-grid {
@@ -841,8 +849,8 @@ function openDetail(item) {
 
 .plugin-card:hover {
   border-color: var(--color-primary);
-  box-shadow: var(--shadow-lg);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .plugin-card__name {
@@ -870,8 +878,11 @@ function openDetail(item) {
 
 .plugin-card__version {
   flex-shrink: 0;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--color-text-muted);
 }
 
@@ -881,11 +892,16 @@ function openDetail(item) {
   align-items: center;
   gap: 0.65rem 0.85rem;
   margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .plugins-toolbar .search-field {
-  flex: 0 1 20rem;
-  width: min(20rem, 100%);
+  flex: 0 1 19rem;
+  width: min(19rem, 100%);
   min-width: 0;
 }
 
@@ -905,7 +921,7 @@ function openDetail(item) {
   align-items: center;
   gap: 0.35rem;
   border: 0;
-  padding: 0.45rem 0.75rem;
+  padding: 0.4rem 0.7rem;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
@@ -1085,6 +1101,10 @@ function openDetail(item) {
 }
 
 @media (max-width: 640px) {
+  .plugins-toolbar {
+    padding: var(--space-2-5);
+  }
+
   .plugins-toolbar .search-field {
     flex: 1 1 100%;
     width: 100%;
@@ -1146,18 +1166,18 @@ function openDetail(item) {
     padding: 0 0 0.5rem;
   }
 
-  .plugin-catalog-table td[data-label="状态"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--status {
     grid-column: 2;
     grid-row: 2;
     justify-content: flex-end;
   }
 
-  .plugin-catalog-table td[data-label="版本"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--version {
     grid-column: 1;
     grid-row: 2;
   }
 
-  .plugin-catalog-table td[data-label="来源"] {
+  .plugin-catalog-table td.plugin-catalog-table__cell--source {
     grid-column: 1;
     grid-row: 3;
   }

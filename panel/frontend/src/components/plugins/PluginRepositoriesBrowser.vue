@@ -4,20 +4,20 @@
       v-if="loading"
       variant="cards"
       :count="4"
-      label="正在读取仓库源…"
+      :label="t('plugins.repositories.loading')"
     />
 
     <ErrorState
       v-else-if="loadError && !sources.length"
-      title="读取失败"
+      :title="t('plugins.common.loadFailed')"
       :message="loadError"
       :compact="mode === 'modal'"
       @retry="loadSources()"
     >
       <template v-if="mode === 'page'" #action>
         <div class="repository-empty-actions">
-          <BaseButton variant="secondary" size="sm" @click="loadSources()">重试</BaseButton>
-          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">去市场安装</RouterLink>
+          <BaseButton variant="secondary" size="sm" @click="loadSources()">{{ t('plugins.common.retry') }}</BaseButton>
+          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</RouterLink>
         </div>
       </template>
     </ErrorState>
@@ -26,20 +26,20 @@
       <div class="repository-detail" data-test="repository-source-inspect">
         <div class="repository-detail__header">
           <div class="repository-detail__eyebrow">
-            <span>{{ purposeLabel(selectedSource.purpose) }}</span>
+            <BaseBadge tone="neutral" size="sm">{{ purposeLabel(selectedSource.purpose) }}</BaseBadge>
             <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-              {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}
+              {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || t('plugins.common.riskUnlabeled') }}
             </span>
           </div>
         </div>
 
         <p v-if="selectedSource.last_error" class="repository-alert repository-alert--error">
-          {{ locale === 'en-US' ? `Last refresh failed: ${selectedSource.last_error}` : `最近刷新失败：${selectedSource.last_error}` }}
+          {{ t('plugins.repositories.lastRefreshFailedPrefix', { error: selectedSource.last_error }) }}
         </p>
 
         <dl class="repository-detail__facts">
           <div>
-            <dt>当前状态</dt>
+            <dt>{{ t('plugins.repositories.currentState') }}</dt>
             <dd>
               <span :class="['repository-state', `repository-state--${statusOf(selectedSource).tone}`]">
                 {{ statusOf(selectedSource).label }}
@@ -53,7 +53,7 @@
         </dl>
 
         <details class="repository-technical">
-          <summary>技术详情</summary>
+          <summary>{{ t('plugins.repositories.technicalDetails') }}</summary>
           <dl class="repository-detail__facts">
             <div
               v-for="fact in selectedTechnicalFacts"
@@ -70,8 +70,7 @@
         </details>
 
         <p class="repository-detail__notice">
-          删除仓库源只会停止从该 Git 来源继续发现或刷新内容，不会卸载已经安装的插件。
-          安装入口仍是市场目录。
+          {{ t('plugins.repositories.deleteNoticeModal') }}
         </p>
       </div>
     </template>
@@ -79,13 +78,13 @@
     <template v-else>
       <EmptyState
         v-if="!sources.length"
-        title="还没有仓库源"
-        description="下一步：新增一个市场索引或插件包来源。安装官方插件不必从这里开始，请先去市场。"
+        :title="t('plugins.repositories.emptyTitle')"
+        :description="t('plugins.repositories.emptyDesc')"
       >
         <template v-if="mode === 'page'" #action>
           <div class="repository-empty-actions">
-            <BaseButton variant="primary" @click="openCreate">新增仓库源</BaseButton>
-            <RouterLink class="btn btn--secondary" to="/plugins/marketplace">去市场安装</RouterLink>
+            <BaseButton variant="primary" @click="openCreate">{{ t('plugins.repositories.addSource') }}</BaseButton>
+            <RouterLink class="btn btn--secondary" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</RouterLink>
           </div>
         </template>
       </EmptyState>
@@ -93,9 +92,9 @@
       <template v-else>
         <div class="repository-catalog-bar" data-test="repository-catalog-bar">
           <p class="repository-catalog-bar__summary">
-            {{ locale === 'en-US' ? `${sources.length} repositories` : `共 ${sources.length} 个仓库源` }}
+            <span>{{ t('plugins.repositories.summaryCount', { count: sources.length }) }}</span>
             <span v-if="failedCount > 0" class="repository-catalog-bar__failed">
-              {{ locale === 'en-US' ? ` · ${failedCount} refresh failed` : ` · ${failedCount} 个刷新异常` }}
+              {{ t('plugins.repositories.summaryFailed', { count: failedCount }) }}
             </span>
           </p>
           <BaseButton
@@ -106,15 +105,16 @@
             data-test="repository-refresh-all"
             @click="refreshAll"
           >
-            {{ refreshingAll ? '全部刷新中…' : '全部刷新' }}
+            {{ refreshingAll ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll') }}
           </BaseButton>
         </div>
 
-        <section class="repository-catalog" aria-label="插件仓库源">
+        <section class="repository-catalog" :aria-label="t('plugins.repositories.catalogAria')">
           <BaseListCard
             v-for="source in sources"
             :key="source.id"
             class="repository-card"
+            :status="statusBadgeTone(source)"
             clickable
             @click="openSource(source)"
           >
@@ -122,7 +122,12 @@
               <span class="repository-card__name" :title="sourceDisplayName(source)">{{ sourceDisplayName(source) }}</span>
               <BaseBadge :tone="statusBadgeTone(source)" dot>{{ statusOf(source).label }}</BaseBadge>
             </template>
-            <p class="repository-card__meta">{{ purposeLabel(source.purpose) }}</p>
+            <div class="repository-card__meta-row">
+              <BaseBadge tone="neutral" size="sm">{{ purposeLabel(source.purpose) }}</BaseBadge>
+              <span v-if="source.ref_name" class="repository-card__ref">
+                {{ source.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch') }} · {{ source.ref_name }}
+              </span>
+            </div>
             <p class="repository-card__url" :title="source.url">{{ source.url }}</p>
             <p
               v-if="source.last_error"
@@ -130,21 +135,26 @@
               :title="source.last_error"
               data-test="repository-card-error"
             >
-              {{ locale === 'en-US' ? `Refresh failed: ${source.last_error}` : `刷新失败：${source.last_error}` }}
+              {{ t('plugins.repositories.refreshFailedPrefix', { error: source.last_error }) }}
             </p>
             <template #footer>
-              <span class="repository-card__risk">{{ sourceKindLabel(source) }} · {{ source.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}</span>
+              <span class="repository-card__risk">
+                <BaseBadge :tone="isOfficial(source) ? 'success' : 'warning'" size="sm">
+                  {{ sourceKindLabel(source) }}
+                </BaseBadge>
+                <span class="repository-card__risk-label">{{ source.risk_label || t('plugins.common.riskUnlabeled') }}</span>
+              </span>
               <BaseButton
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 class="repository-card__refresh"
                 :loading="isRefreshing(source.id)"
                 :disabled="isRefreshing(source.id) || refreshingAll"
                 :data-test="`repository-card-refresh-${source.id}`"
-                :aria-label="locale === 'en-US' ? `Refresh ${sourceDisplayName(source)}` : `刷新 ${sourceDisplayName(source)}`"
+                :aria-label="t('plugins.repositories.refreshCardAria', { name: sourceDisplayName(source) })"
                 @click.stop="refreshOne(source)"
               >
-                {{ isRefreshing(source.id) ? '刷新中…' : '刷新' }}
+                {{ isRefreshing(source.id) ? t('plugins.common.refreshing') : t('plugins.common.refresh') }}
               </BaseButton>
             </template>
           </BaseListCard>
@@ -154,7 +164,7 @@
       <BaseModal
         v-if="mode === 'page'"
         :model-value="inspectVisible && !!selectedSource"
-        :title="selectedSource ? sourceDisplayName(selectedSource) : '仓库源'"
+        :title="selectedSource ? sourceDisplayName(selectedSource) : t('plugins.repositories.fallbackSourceTitle')"
         :subtitle="selectedSource ? selectedSource.url : ''"
         size="md"
         show-footer
@@ -163,20 +173,20 @@
         <div v-if="selectedSource" class="repository-detail" data-test="repository-source-inspect">
           <div class="repository-detail__header">
             <div class="repository-detail__eyebrow">
-              <span>{{ purposeLabel(selectedSource.purpose) }}</span>
+              <BaseBadge tone="neutral" size="sm">{{ purposeLabel(selectedSource.purpose) }}</BaseBadge>
               <span :class="['repository-risk', { 'repository-risk--official': isOfficial(selectedSource) }]">
-                {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || (locale === 'en-US' ? 'Risk Unlabeled' : '风险未标注') }}
+                {{ sourceKindLabel(selectedSource) }} · {{ selectedSource.risk_label || t('plugins.common.riskUnlabeled') }}
               </span>
             </div>
           </div>
 
           <p v-if="selectedSource.last_error" class="repository-alert repository-alert--error">
-            {{ locale === 'en-US' ? `Last refresh failed: ${selectedSource.last_error}` : `最近刷新失败：${selectedSource.last_error}` }}
+            {{ t('plugins.repositories.lastRefreshFailedPrefix', { error: selectedSource.last_error }) }}
           </p>
 
           <dl class="repository-detail__facts">
             <div>
-              <dt>当前状态</dt>
+              <dt>{{ t('plugins.repositories.currentState') }}</dt>
               <dd>
                 <span :class="['repository-state', `repository-state--${statusOf(selectedSource).tone}`]">
                   {{ statusOf(selectedSource).label }}
@@ -190,7 +200,7 @@
           </dl>
 
           <details class="repository-technical">
-            <summary>技术详情</summary>
+            <summary>{{ t('plugins.repositories.technicalDetails') }}</summary>
             <dl class="repository-detail__facts">
               <div
                 v-for="fact in selectedTechnicalFacts"
@@ -207,12 +217,12 @@
           </details>
 
           <p class="repository-detail__notice">
-            删除仓库源只会停止从该 Git 来源继续发现或刷新内容，不会卸载已经安装的插件。
-            <RouterLink to="/plugins">到已安装列表继续部署或发布</RouterLink>
+            {{ t('plugins.repositories.deleteNoticePage') }}
+            <RouterLink to="/plugins">{{ t('plugins.repositories.goInstalledLink') }}</RouterLink>
           </p>
         </div>
         <template #footer>
-          <BaseButton variant="ghost" size="sm" @click="closeInspect">关闭</BaseButton>
+          <BaseButton variant="ghost" size="sm" @click="closeInspect">{{ t('plugins.common.close') }}</BaseButton>
           <BaseButton
             variant="primary"
             size="sm"
@@ -220,7 +230,7 @@
             :disabled="refreshingSelected || refreshingAll"
             @click="refreshSelected"
           >
-            {{ refreshingSelected ? '刷新中…' : '立即刷新' }}
+            {{ refreshingSelected ? t('plugins.common.refreshing') : t('plugins.repositories.refreshNow') }}
           </BaseButton>
           <BaseButton
             v-if="selectedSource && !isOfficial(selectedSource)"
@@ -228,7 +238,7 @@
             size="sm"
             @click="openEdit"
           >
-            编辑
+            {{ t('plugins.common.edit') }}
           </BaseButton>
           <BaseButton
             v-if="selectedSource && !isOfficial(selectedSource)"
@@ -236,7 +246,7 @@
             size="sm"
             @click="openDeleteConfirm"
           >
-            删除源
+            {{ t('plugins.repositories.deleteSource') }}
           </BaseButton>
         </template>
       </BaseModal>
@@ -253,10 +263,10 @@
 
     <DeleteConfirmDialog
       :show="confirmingDelete"
-      title="删除仓库源？"
-      message="将停止从该仓库源继续发现和刷新内容。此操作不会卸载已经安装的插件。"
+      :title="t('plugins.repositories.deleteDialogTitle')"
+      :message="t('plugins.repositories.deleteDialogMessage')"
       :name="selectedSource ? sourceDisplayName(selectedSource) : ''"
-      confirm-text="确认删除源"
+      :confirm-text="t('plugins.repositories.deleteDialogConfirm')"
       :loading="saving"
       @confirm="removeSelected"
       @cancel="confirmingDelete = false"
@@ -267,7 +277,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue'
 import { sanitizePluginText } from '../../api/pluginSecurity'
-import { locale } from '../../i18n'
+import { useI18n } from '../../i18n'
 import {
   createRepositorySource,
   deleteRepositorySource,
@@ -286,6 +296,8 @@ import BaseListCard from '../base/BaseListCard.vue'
 import BaseModal from '../base/BaseModal.vue'
 import { repositorySourceStatus, repositoryStatusBadgeTone } from '../../utils/pluginSourceStatus'
 import { messageStore } from '../../stores/messages'
+
+const { t, locale } = useI18n()
 
 const props = defineProps({
   mode: {
@@ -328,9 +340,9 @@ const selectedSummaryFacts = computed(() => {
   const source = selectedSource.value
   if (!source) return []
   return [
-    { label: '最近完成', value: formatDate(source.last_completed_at) },
-    { label: '用途', value: purposeLabel(source.purpose) },
-    { label: 'Git 凭据', value: source.credential_configured ? '已配置' : '未配置' }
+    { label: t('plugins.repositories.lastCompleted'), value: formatDate(source.last_completed_at) },
+    { label: t('plugins.repositories.purpose'), value: purposeLabel(source.purpose) },
+    { label: t('plugins.repositories.gitCredential'), value: source.credential_configured ? t('plugins.repositories.configured') : t('plugins.repositories.notConfigured') }
   ]
 })
 
@@ -338,13 +350,13 @@ const selectedTechnicalFacts = computed(() => {
   const source = selectedSource.value
   if (!source) return []
   return [
-    { label: '配置引用', value: `${source.ref_kind === 'tag' ? '标签' : '分支'} / ${source.ref_name}` },
-    { label: '配置修订', value: source.config_revision || 0 },
-    { label: '解析提交 OID', value: source.current_resolved_oid || '尚未解析', wide: true, code: true },
-    { label: '当前快照', value: source.current_snapshot || '—' },
-    { label: '签名身份', value: source.signer_key_id || '未配置' },
-    { label: '签名指纹', value: source.signer_fingerprint || '—', wide: true, code: true },
-    { label: '刷新间隔', value: formatInterval(source.refresh_interval_ns) }
+    { label: t('plugins.repositories.configRef'), value: `${source.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch')} / ${source.ref_name}` },
+    { label: t('plugins.repositories.configRevision'), value: source.config_revision || 0 },
+    { label: t('plugins.repositories.resolvedOid'), value: source.current_resolved_oid || t('plugins.repositories.notResolved'), wide: true, code: true },
+    { label: t('plugins.repositories.currentSnapshot'), value: source.current_snapshot || '—' },
+    { label: t('plugins.repositories.signerIdentity'), value: source.signer_key_id || t('plugins.repositories.notConfigured') },
+    { label: t('plugins.repositories.signerFingerprint'), value: source.signer_fingerprint || '—', wide: true, code: true },
+    { label: t('plugins.repositories.refreshInterval'), value: formatInterval(source.refresh_interval_ns) }
   ]
 })
 
@@ -398,12 +410,11 @@ async function loadSources(preferredId = selectedId.value, { silent = false } = 
   } catch (cause) {
     if (token !== loadToken) return
     if (props.allowPreview) {
-      // Explicit preview entry (?preview=1) on the standalone page only.
       applyPreviewSources()
       loadError.value = ''
     } else if (!silent || !sources.value.length) {
       sources.value = []
-      loadError.value = sanitizePluginText(cause?.message || '读取仓库源失败，请稍后重试')
+      loadError.value = sanitizePluginText(cause?.message || t('plugins.repositories.loadFailed'))
     }
   } finally {
     if (token === loadToken && !silent) {
@@ -418,7 +429,7 @@ function applyPreviewSources() {
       id: 'official-market',
       kind: 'official',
       purpose: 'market',
-      name: '官方市场',
+      name: locale.value === 'en-US' ? 'Official Marketplace' : '官方市场',
       url: 'https://git.example.com/official/market.git',
       ref_kind: 'tag',
       ref_name: 'v1.0.0',
@@ -433,11 +444,11 @@ function applyPreviewSources() {
       id: 'team-plugins',
       kind: 'custom',
       purpose: 'plugin',
-      name: '团队插件仓库',
+      name: locale.value === 'en-US' ? 'Team Plugin Repository' : '团队插件仓库',
       url: 'https://git.example.com/team/plugins.git',
       ref_kind: 'branch',
       ref_name: 'main',
-      risk_label: '需复核',
+      risk_label: locale.value === 'en-US' ? 'review' : '需复核',
       last_result: 'succeeded',
       last_error: '',
       current_resolved_oid: 'preview-team-oid',
@@ -502,10 +513,10 @@ async function saveSource(payload) {
       selectedId.value = source.id
       inspectVisible.value = true
     }
-    messageStore.success(updating ? '仓库源已更新' : '仓库源已创建')
+    messageStore.success(updating ? t('plugins.repositories.toast.updated') : t('plugins.repositories.toast.created'))
     emit('updated')
   } catch (cause) {
-    messageStore.error(sanitizePluginText(cause?.message || '保存仓库源失败'))
+    messageStore.error(sanitizePluginText(cause?.message || t('plugins.repositories.toast.saveFailed')))
   } finally {
     saving.value = false
   }
@@ -518,10 +529,10 @@ async function refreshOne(source) {
   try {
     await refreshRepositorySource(id)
     await loadSources(selectedId.value, { silent: true })
-    messageStore.success('仓库源已刷新')
+    messageStore.success(t('plugins.repositories.toast.refreshed'))
     emit('updated')
   } catch (cause) {
-    messageStore.error(sanitizePluginText(cause?.message || '刷新仓库源失败'))
+    messageStore.error(sanitizePluginText(cause?.message || t('plugins.repositories.toast.refreshFailed')))
   } finally {
     delete refreshingMap[id]
   }
@@ -547,11 +558,11 @@ async function refreshAll() {
     const succeededCount = results.length - failed.length
     await loadSources(selectedId.value, { silent: true })
     if (failed.length === 0) {
-      messageStore.success('全部仓库源已刷新')
+      messageStore.success(t('plugins.repositories.toast.refreshedAll'))
     } else if (succeededCount > 0) {
-      messageStore.warning(`已刷新 ${succeededCount} 个仓库源，${failed.length} 个失败`)
+      messageStore.warning(t('plugins.repositories.toast.refreshedPartial', { succeeded: succeededCount, failed: failed.length }))
     } else {
-      const firstError = sanitizePluginText(failed[0]?.reason?.message || '刷新仓库源失败')
+      const firstError = sanitizePluginText(failed[0]?.reason?.message || t('plugins.repositories.toast.refreshFailed'))
       messageStore.error(firstError)
     }
     emit('updated')
@@ -573,11 +584,11 @@ async function removeSelected() {
     selectedId.value = ''
     inspectVisible.value = false
     await loadSources('', { silent: false })
-    messageStore.success('仓库源已删除')
+    messageStore.success(t('plugins.repositories.toast.deleted'))
     emit('updated')
   } catch (cause) {
     confirmingDelete.value = false
-    messageStore.error(sanitizePluginText(cause?.message || '删除仓库源失败'))
+    messageStore.error(sanitizePluginText(cause?.message || t('plugins.repositories.toast.deleteFailed')))
   } finally {
     saving.value = false
   }
@@ -588,17 +599,15 @@ function isOfficial(source) {
 }
 
 function purposeLabel(purpose) {
-  if (locale.value === 'en-US') return purpose === 'plugin' ? 'Plugin Package' : 'Marketplace Index'
-  return purpose === 'plugin' ? '插件包' : '市场索引'
+  return purpose === 'plugin' ? t('plugins.repositories.purposePlugin') : t('plugins.repositories.purposeMarket')
 }
 
 function sourceKindLabel(source) {
-  if (locale.value === 'en-US') return isOfficial(source) ? 'Official' : 'Custom'
-  return isOfficial(source) ? '官方来源' : '自定义来源'
+  return isOfficial(source) ? t('plugins.common.officialSource') : t('plugins.common.customSource')
 }
 
 function sourceDisplayName(source) {
-  return String(source?.name || source?.id || (locale.value === 'en-US' ? 'Unnamed Source' : '未命名来源')).trim()
+  return String(source?.name || source?.id || t('plugins.repositories.unnamedSource')).trim()
 }
 
 function statusOf(source) {
@@ -611,13 +620,13 @@ function statusBadgeTone(source) {
 
 function formatInterval(value) {
   const nanoseconds = Number(value) || 0
-  if (nanoseconds <= 0) return locale.value === 'en-US' ? 'Manual only' : '不自动刷新'
+  if (nanoseconds <= 0) return t('plugins.repositories.manualOnly')
   const minutes = nanoseconds / 60_000_000_000
   if (minutes >= 60 && Number.isInteger(minutes / 60)) {
-    return locale.value === 'en-US' ? `${minutes / 60}h` : `${minutes / 60} 小时`
+    return t('plugins.repositories.hoursUnit', { count: minutes / 60 })
   }
   if (Number.isInteger(minutes)) {
-    return locale.value === 'en-US' ? `${minutes}m` : `${minutes} 分钟`
+    return t('plugins.repositories.minutesUnit', { count: minutes })
   }
   return `${nanoseconds} ns`
 }
@@ -642,6 +651,8 @@ defineExpose({
 <style scoped>
 .plugin-repositories-browser {
   min-width: 0;
+  display: grid;
+  gap: var(--space-4);
 }
 
 .repository-empty-actions {
@@ -656,27 +667,29 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-surface);
 }
 
 .repository-catalog-bar__summary {
   margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 
 .repository-catalog-bar__failed {
   color: var(--color-danger);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
 }
 
 .repository-catalog {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-  gap: 0.75rem;
-  padding: var(--space-1) var(--space-1) var(--space-3);
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-4);
 }
 
 .repository-card :deep(.base-list-card__header-left) {
@@ -690,36 +703,48 @@ defineExpose({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.9375rem;
-  font-weight: 700;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
-.repository-card__meta,
-.repository-card__url,
-.repository-card__risk {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
+.repository-card__meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.repository-card__ref {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
 }
 
 .repository-card__url {
+  margin: 0;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .repository-card__error {
   margin: 0;
-  padding: var(--space-1-5, 0.375rem) var(--space-2);
-  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
+  border-radius: var(--radius-md);
   background: var(--color-danger-subtle);
   color: var(--color-danger);
   font-size: var(--text-xs);
-  line-height: 1.4;
+  line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -728,7 +753,20 @@ defineExpose({
 }
 
 .repository-card__risk {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
   flex: 1;
+}
+
+.repository-card__risk-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
 }
 
 .repository-card__refresh {
@@ -740,20 +778,20 @@ defineExpose({
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: var(--space-2);
-  padding-top: 0.45rem;
+  padding-top: var(--space-2-5);
   border-top: 1px solid var(--color-border-subtle);
 }
 
 .repository-detail { min-width: 0; }
 .repository-detail__header { padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border-subtle); }
-.repository-detail__eyebrow { display: flex; flex-wrap: wrap; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); }
-.repository-risk { padding: 1px 7px; border-radius: var(--radius-full); background: var(--color-warning-subtle); color: var(--color-warning); }
+.repository-detail__eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); }
+.repository-risk { padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-warning-subtle); color: var(--color-warning); font-weight: var(--font-medium); }
 .repository-risk--official { background: var(--color-success-subtle); color: var(--color-success); }
 
 .repository-detail__facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--space-3) 0 0; }
-.repository-detail__facts > div { min-width: 0; padding: 0.4rem 0; border-bottom: 1px solid var(--color-border-subtle); }
+.repository-detail__facts > div { min-width: 0; padding: 0.45rem 0; border-bottom: 1px solid var(--color-border-subtle); }
 .repository-detail__facts > div:nth-child(odd):not(.repository-detail__fact-wide) { padding-right: var(--space-5); }
-.repository-detail__facts dt { color: var(--color-text-muted); font-size: var(--text-xs); }
+.repository-detail__facts dt { color: var(--color-text-tertiary); font-size: var(--text-xs); }
 .repository-detail__facts dd { margin: 2px 0 0; color: var(--color-text-primary); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .repository-detail__facts code { font-size: var(--text-xs); }
 .repository-detail__fact-wide { grid-column: 1 / -1; }
@@ -768,7 +806,7 @@ defineExpose({
 .repository-detail__notice a:hover { text-decoration: underline; }
 
 .repository-alert { display: flex; gap: var(--space-2); margin: var(--space-3) 0 0; padding: var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); }
-.repository-alert--error { background: var(--color-danger-subtle); color: var(--color-danger); }
+.repository-alert--error { background: var(--color-danger-subtle); color: var(--color-danger); border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent); }
 
 @media (max-width: 760px) {
   .repository-detail__facts { grid-template-columns: 1fr; }

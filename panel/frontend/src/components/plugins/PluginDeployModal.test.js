@@ -8,8 +8,15 @@ const mocks = vi.hoisted(() => ({
   enablePlugin: vi.fn(),
   waitForPluginOperation: vi.fn(),
   publishPlugin: vi.fn(),
+  fetchAllServices: vi.fn(),
+  fetchServicesPage: vi.fn(),
   success: vi.fn(),
   error: vi.fn()
+}))
+
+vi.mock('../../api', () => ({
+  fetchAllServices: mocks.fetchAllServices,
+  fetchServicesPage: mocks.fetchServicesPage
 }))
 
 vi.mock('../../api/plugins', () => ({
@@ -441,5 +448,115 @@ describe('PluginDeployModal target authority', () => {
     expect(wrapper.find('[data-test="plugin-unsaved-confirm"]').exists()).toBe(false)
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
     wrapper.unmount()
+  })
+
+  it('fetches unified services and submits integer service_id when deploying a policy plugin with service_id field', async () => {
+    mocks.fetchAllServices.mockReset().mockResolvedValue([
+      { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
+      { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-b', entry: { protocol: 'tcp', listen_port: 2222 } }
+    ])
+    const wrapper = mount(PluginDeployModal, {
+      props: {
+        modelValue: false,
+        pluginId: 'official.waf',
+        document: {
+          schema_version: 1,
+          title: '策略配置',
+          components: [
+            {
+              type: 'select',
+              id: 'service_id',
+              label: '目标服务',
+              binding: '/service_id',
+              options_source: 'service',
+              required: true
+            }
+          ]
+        },
+        configSchema: {
+          type: 'object',
+          required: ['service_id'],
+          properties: { service_id: { type: 'integer', title: '目标服务' } }
+        },
+        formEmpty: false,
+        resourceGroups: [{ id: 'default', name: '默认组' }],
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        currentLifecycle: 'active'
+      },
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    await openModal(wrapper)
+
+    expect(mocks.fetchAllServices).toHaveBeenCalled()
+    await wrapper.get('[data-test="deployment-agent"]').setValue(true)
+    await selectOption(wrapper, '[data-test="declarative-select"]', '12')
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
+      targets: ['edge-a'],
+      config: expect.objectContaining({ service_id: 12 })
+    }))
+    wrapper.unmount()
+  })
+
+  it('lets a policy plugin bind selected services by service_id during deployment and updates published entries with service_id', async () => {
+    const visibleServices = [
+      { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
+      { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-a', entry: { protocol: 'tcp', listen_port: 2222 } }
+    ]
+    const wrapper = mountModal({
+      pluginId: 'official.waf',
+      services: visibleServices,
+      packageDetail: {
+        manifest: {
+          id: 'official.waf',
+          extension_points: ['http.request']
+        }
+      }
+    })
+    await openModal(wrapper)
+
+    await wrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
+    await flushPromises()
+
+    const serviceCheckboxes = wrapper.findAll('[data-test="deployment-service"]')
+    expect(serviceCheckboxes).toHaveLength(1)
+    expect(serviceCheckboxes[0].element.value).toBe('12')
+    await serviceCheckboxes[0].setValue(true)
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.waf', expect.objectContaining({
+      targets: ['edge-a'],
+      bindings: [
+        {
+          consumer: { kind: 'http_rule', id: '12' },
+          target_agent_id: 'edge-a'
+        }
+      ]
+    }))
+    wrapper.unmount()
+
+    // Updating a published HTTP entry submits service_id (never rule_id).
+    const updateWrapper = mountModal({
+      pluginId: 'official.emby',
+      intent: 'update',
+      declaresHTTPBackend: true,
+      instance: { id: 'emby-a', resource_group_id: 'default', targets: ['edge-a'], config: {} },
+      publishedEntry: { service_id: 12, agent_id: 'edge-a', frontend_url: 'https://media.example.com' }
+    })
+    await openModal(updateWrapper)
+    await updateWrapper.get('[data-test="deployment-domain"]').setValue('media-new.example.com')
+    await submitButton(updateWrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.publishPlugin).toHaveBeenCalledWith('official.emby', expect.objectContaining({
+      service_id: 12,
+      targets: ['edge-a'],
+      frontend_url: 'https://media-new.example.com'
+    }))
+    expect(mocks.publishPlugin.mock.calls[0][1]).not.toHaveProperty('rule_id')
+    updateWrapper.unmount()
   })
 })

@@ -3,9 +3,11 @@ import { computed, ref, watch } from 'vue'
 import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
+
+const { t, locale } = useI18n()
 
 const COLLAPSED_OPERATION_COUNT = 5
 const IN_PROGRESS_STATUSES = new Set([
@@ -127,10 +129,10 @@ const filterCounts = computed(() => {
 })
 
 const filterOptions = computed(() => [
-  { value: 'all', label: '全部', count: filterCounts.value.all },
-  { value: 'failed', label: '失败', count: filterCounts.value.failed },
-  { value: 'in_progress', label: '进行中', count: filterCounts.value.in_progress },
-  { value: 'succeeded', label: '已完成', count: filterCounts.value.succeeded }
+  { value: 'all', label: t('plugins.operations.timeline.filterAll'), count: filterCounts.value.all },
+  { value: 'failed', label: t('plugins.operations.timeline.filterFailed'), count: filterCounts.value.failed },
+  { value: 'in_progress', label: t('plugins.operations.timeline.filterInProgress'), count: filterCounts.value.in_progress },
+  { value: 'succeeded', label: t('plugins.operations.timeline.filterSucceeded'), count: filterCounts.value.succeeded }
 ])
 
 const filteredOperations = computed(() => {
@@ -153,19 +155,19 @@ function statusTone(status) {
 
 function actorLabel(actorID) {
   const value = String(actorID || '').trim()
-  if (!value || value.toLowerCase() === 'system') return locale.value === 'en-US' ? 'System' : '系统'
+  if (!value || value.toLowerCase() === 'system') return t('plugins.operations.timeline.systemActor')
   return sanitizePluginText(value)
 }
 
 function agentDisplayName(rawKey) {
   const en = locale.value === 'en-US'
   const key = String(rawKey || '').trim()
-  if (!key) return en ? 'Unknown Node' : '未知节点'
+  if (!key) return t('plugins.operations.timeline.unknownNode')
   const slashIndex = key.indexOf('/')
   const agentID = slashIndex > 0 ? key.slice(0, slashIndex).trim() : key
   const instanceSuffix = slashIndex > 0 ? key.slice(slashIndex + 1).trim() : ''
   const baseName = agentID === 'control-plane'
-    ? (en ? 'Control Plane' : '控制面')
+    ? t('plugins.logs.controlPlane')
     : (String((props.agents || []).find((item) => String(item?.id || '').trim() === agentID)?.name || '').trim() || agentID)
   return instanceSuffix ? (en ? `${baseName} (${instanceSuffix})` : `${baseName}（${instanceSuffix}）`) : baseName
 }
@@ -173,7 +175,7 @@ function agentDisplayName(rawKey) {
 function agentResultStateLabel(state) {
   const en = locale.value === 'en-US'
   const value = String(state || '').trim().toLowerCase()
-  if (!value) return en ? 'Unknown' : '未知状态'
+  if (!value) return t('plugins.common.unknown')
   const labels = en ? AGENT_RESULT_STATE_LABELS_EN : AGENT_RESULT_STATE_LABELS
   if (Object.hasOwn(labels, value)) return labels[value]
   if (/(?:fail|error)/.test(value)) return en ? 'Failed' : '执行失败'
@@ -223,7 +225,7 @@ function formatStamp(value) {
       v-if="sortedOperations.length"
       class="plugin-operation-timeline__filters"
       role="group"
-      aria-label="按操作状态筛选"
+      :aria-label="t('plugins.operations.timeline.filterAria')"
       data-test="plugin-operation-filter"
     >
       <button
@@ -241,10 +243,10 @@ function formatStamp(value) {
       </button>
     </div>
 
-    <p v-if="!sortedOperations.length" class="plugin-operation-timeline__empty">暂无生命周期操作记录。</p>
+    <p v-if="!sortedOperations.length" class="plugin-operation-timeline__empty">{{ t('plugins.operations.timeline.emptyAll') }}</p>
     <div v-else-if="!visibleOperations.length" class="plugin-operation-timeline__empty-filtered">
-      <p class="plugin-operation-timeline__empty">当前筛选条件下暂无操作记录。</p>
-      <BaseButton variant="secondary" size="sm" data-test="plugin-operation-filter-reset" @click="statusFilter = 'all'">查看全部</BaseButton>
+      <p class="plugin-operation-timeline__empty">{{ t('plugins.operations.timeline.emptyFiltered') }}</p>
+      <BaseButton variant="secondary" size="sm" data-test="plugin-operation-filter-reset" @click="statusFilter = 'all'">{{ t('plugins.operations.timeline.viewAll') }}</BaseButton>
     </div>
     <ol v-else class="plugin-operation-timeline">
       <li v-for="operation in visibleOperations" :key="operation.id">
@@ -253,20 +255,12 @@ function formatStamp(value) {
           <BaseBadge :tone="statusTone(operation.status)" :title="operation.status">{{ pluginOperationStatusLabel(operation.status) }}</BaseBadge>
           <time :datetime="operation.completed_at || operation.created_at" :title="operation.completed_at || operation.created_at" :data-timezone="panelTimeZone">{{ formatStamp(operation.completed_at || operation.created_at) }}</time>
         </div>
-        <p class="plugin-operation-timeline__meta">{{ locale === 'en-US' ? `Actor ${actorLabel(operation.actor_id)} · Config Rev ${operation.target_revision || '—'}` : `操作人 ${actorLabel(operation.actor_id)} · 配置修订 ${operation.target_revision || '—'}` }}</p>
+        <p class="plugin-operation-timeline__meta">{{ t('plugins.operations.timeline.metaLine', { actor: actorLabel(operation.actor_id), rev: operation.target_revision || '—' }) }}</p>
         <p v-if="operation.error" class="plugin-operation-timeline__error">{{ sanitizePluginText(operation.error) }}</p>
         <template v-if="summarizeAgentResults(operation.agent_results)">
           <div class="plugin-operation-timeline__agent-summary" data-test="plugin-operation-agent-summary">
             <span class="plugin-operation-timeline__agent-totals">
-              <template v-if="locale === 'en-US'">
-                Node results: {{ summarizeAgentResults(operation.agent_results).total }} total<template v-if="summarizeAgentResults(operation.agent_results).succeeded"> · {{ summarizeAgentResults(operation.agent_results).succeeded }} succeeded</template><template v-if="summarizeAgentResults(operation.agent_results).failed"> · {{ summarizeAgentResults(operation.agent_results).failed }} failed</template><template v-if="summarizeAgentResults(operation.agent_results).inProgress"> · {{ summarizeAgentResults(operation.agent_results).inProgress }} running</template>
-              </template>
-              <template v-else>
-                节点结果：共 {{ summarizeAgentResults(operation.agent_results).total }} 个
-                <template v-if="summarizeAgentResults(operation.agent_results).succeeded"> · 成功 {{ summarizeAgentResults(operation.agent_results).succeeded }}</template>
-                <template v-if="summarizeAgentResults(operation.agent_results).failed"> · 失败 {{ summarizeAgentResults(operation.agent_results).failed }}</template>
-                <template v-if="summarizeAgentResults(operation.agent_results).inProgress"> · 进行中 {{ summarizeAgentResults(operation.agent_results).inProgress }}</template>
-              </template>
+              {{ t('plugins.operations.timeline.nodeResultsSummary', { total: summarizeAgentResults(operation.agent_results).total }) }}<template v-if="summarizeAgentResults(operation.agent_results).succeeded">{{ t('plugins.operations.timeline.nodeResultsSucceeded', { count: summarizeAgentResults(operation.agent_results).succeeded }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).failed">{{ t('plugins.operations.timeline.nodeResultsFailed', { count: summarizeAgentResults(operation.agent_results).failed }) }}</template><template v-if="summarizeAgentResults(operation.agent_results).inProgress">{{ t('plugins.operations.timeline.nodeResultsInProgress', { count: summarizeAgentResults(operation.agent_results).inProgress }) }}</template>
             </span>
             <div class="plugin-operation-timeline__agent-badges">
               <BaseBadge
@@ -280,7 +274,7 @@ function formatStamp(value) {
             </div>
           </div>
           <details class="plugin-operation-timeline__details">
-            <summary>{{ locale === 'en-US' ? `View sanitized node details (${summarizeAgentResults(operation.agent_results).total})` : `查看脱敏节点详情（${summarizeAgentResults(operation.agent_results).total} 个）` }}</summary>
+            <summary>{{ t('plugins.operations.timeline.viewNodeDetails', { count: summarizeAgentResults(operation.agent_results).total }) }}</summary>
             <pre>{{ safePluginJSON(operation.agent_results) }}</pre>
           </details>
         </template>
@@ -295,8 +289,8 @@ function formatStamp(value) {
       @click="expanded = !expanded"
     >
       {{ expanded
-        ? (locale === 'en-US' ? 'Collapse history' : '收起操作记录')
-        : (locale === 'en-US' ? `Show more history (${hiddenCount} more)` : `查看更多操作记录（还有 ${hiddenCount} 条）`) }}
+        ? t('plugins.operations.timeline.collapseHistory')
+        : t('plugins.operations.timeline.showMoreHistory', { count: hiddenCount }) }}
     </button>
   </div>
 </template>
@@ -340,7 +334,7 @@ function formatStamp(value) {
 
 .plugin-operation-timeline__filter-btn.is-active {
   border-color: var(--color-primary);
-  background: var(--color-primary-50);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
@@ -500,6 +494,7 @@ pre {
   overflow: auto;
   margin: 0.45rem 0 0;
   padding: 0.65rem 0.75rem;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   white-space: pre-wrap;

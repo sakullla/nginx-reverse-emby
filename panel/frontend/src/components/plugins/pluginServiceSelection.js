@@ -1,0 +1,281 @@
+// Shared service-selection helpers for plugin deployment and instance
+// configuration. Reads exclusively from the unified /services API
+// (fetchAllServices / fetchServicesPage) and supports both:
+//   - service_id fields (options_source: 'service'|'web_service'|'port_service' or id/binding 'service_id')
+//   - legacy rule_ref fields (options_source: 'http_rule' synthesized by pluginSecurity)
+import * as hostApi from '../../api'
+import { resolvePointer } from '../../api/pluginCondition'
+
+const SERVICE_OPTION_SOURCES = new Set(['service', 'web_service', 'port_service', 'http_rule', 'l4_rule'])
+
+export function walkUIComponents(components, visit) {
+  for (const component of components || []) {
+    if (!component || typeof component !== 'object' || Array.isArray(component)) continue
+    visit(component)
+    if (Array.isArray(component.children)) walkUIComponents(component.children, visit)
+  }
+}
+
+export function isServiceIdComponent(component) {
+  if (!component || typeof component !== 'object') return false
+  if (['service', 'web_service', 'port_service', 'l4_rule'].includes(component.options_source)) return true
+  if (component.id === 'service_id' || component.binding === '/service_id') {
+    return !Array.isArray(component.options) || component.options.length === 0 || Boolean(component.options_source)
+  }
+  return false
+}
+
+export function isServiceSelectComponent(component) {
+  if (!component || typeof component !== 'object') return false
+  return SERVICE_OPTION_SOURCES.has(component.options_source) || isServiceIdComponent(component)
+}
+
+export function documentNeedsServiceOptions(document) {
+  let needed = false
+  walkUIComponents(document?.components, (component) => {
+    if (isServiceSelectComponent(component)) needed = true
+  })
+  return needed
+}
+
+export function serviceFrontendURL(service) {
+  return String(
+    service?.entry?.frontend_url
+    || service?.frontend_url
+    || service?.frontend
+    || ''
+  ).trim()
+}
+
+export function serviceEntrySummary(service) {
+  const url = serviceFrontendURL(service)
+  if (url) return url
+  const entry = service?.entry || {}
+  const protocol = String(entry.protocol || '').trim().toLowerCase()
+  const port = Number(entry.listen_port)
+  const portEnd = Number(entry.listen_port_end)
+  if (Number.isInteger(port) && port > 0) {
+    const range = Number.isInteger(portEnd) && portEnd > port ? `${port}-${portEnd}` : `${port}`
+    return protocol ? `${protocol}/${range}` : `:${range}`
+  }
+  return ''
+}
+
+export function serviceOptionLabel(service, fallbackValue) {
+  if (service?.label != null && String(service.label).trim()) return String(service.label).trim()
+  const named = String(service?.name || '').trim()
+  const summary = serviceEntrySummary(service)
+  if (named && summary && named !== summary) {
+    const shortSummary = summary.replace(/^https?:\/\//i, '')
+    return named === shortSummary ? named : `${named} · ${shortSummary}`
+  }
+  if (named) return named
+  const tag = Array.isArray(service?.tags) ? String(service.tags[0] || '').trim() : ''
+  if (tag) return tag
+  if (summary) {
+    try {
+      return new URL(summary).host || summary
+    } catch {
+      return summary.replace(/^https?:\/\//i, '')
+    }
+  }
+  const agentName = String(service?.agent_name || service?.agentName || service?.entry_agent_id || '').trim()
+  if (agentName) return `${agentName} · ${fallbackValue}`
+  return String(fallbackValue)
+}
+
+function serviceFilterKindForComponent(component) {
+  const source = component?.options_source
+  if (source === 'http_rule' || source === 'web_service') return 'web'
+  if (source === 'l4_rule' || source === 'port_service') return 'port'
+  return ''
+}
+
+export function serviceSelectOptions(services, { mode = 'service_id', kind = '' } = {}) {
+  const seen = new Set()
+  const options = []
+  for (const service of Array.isArray(services) ? services : []) {
+    if (!service || typeof service !== 'object') continue
+    const serviceKind = String(service.kind || '').trim().toLowerCase()
+    if (kind && serviceKind && serviceKind !== kind) continue
+
+    let value
+    if (mode === 'http_rule') {
+      if (service.value != null) {
+        value = String(service.value).trim()
+      } else {
+        const frontend = serviceFrontendURL(service)
+        if (frontend && frontend.length <= 128) {
+          value = frontend
+        } else {
+          const id = String(service.id ?? service.service_id ?? '').trim()
+          const agentID = String(service.entry_agent_id || service.agent_id || service.agentId || '').trim()
+          const compact = agentID && id ? `${agentID}:${id}` : id
+          value = compact.length <= 128 ? compact : ''
+        }
+      }
+    } else {
+      const rawID = service.value ?? service.id ?? service.service_id
+      const numID = Number(rawID)
+      if (Number.isInteger(numID) && numID > 0) {
+        value = numID
+      } else {
+        const textID = String(rawID ?? '').trim()
+        value = textID || ''
+      }
+    }
+
+    const dedupeKey = String(value)
+    if (value === '' || value == null || seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    options.push({
+      value,
+      label: serviceOptionLabel(service, value)
+    })
+  }
+  return options
+}
+
+export function mergeServiceOptions(primary, extras) {
+  const seen = new Set()
+  const options = []
+  for (const option of [...(primary || []), ...(extras || [])]) {
+    const raw = option?.value
+    const key = raw == null ? '' : String(raw).trim()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    options.push({ value: raw, label: String(option.label || key) })
+  }
+  return options
+}
+
+export function collectBoundServiceValues(components, model, base = '', acc = []) {
+  for (const component of components || []) {
+    if (!component || typeof component !== 'object') continue
+    const pointer = base + (component.binding || '')
+    if (isServiceSelectComponent(component)) {
+      const current = resolvePointer(model, pointer)
+      if (typeof current === 'string' && current.trim()) acc.push(current.trim())
+      else if (typeof current === 'number' && Number.isInteger(current) && current > 0) acc.push(current)
+    }
+    if (component.type === 'array') {
+      const items = resolvePointer(model, pointer)
+      if (Array.isArray(items) && Array.isArray(component.children)) {
+        items.forEach((_, index) => collectBoundServiceValues(component.children, model, `${pointer}/${index}`, acc))
+      }
+    } else if (Array.isArray(component.children)) {
+      collectBoundServiceValues(component.children, model, base, acc)
+    }
+  }
+  return acc
+}
+
+export function hasMissingRequiredService(components, model, base = '') {
+  for (const component of components || []) {
+    if (!component || typeof component !== 'object') continue
+    const pointer = base + (component.binding || '')
+    if (isServiceSelectComponent(component) && component.required) {
+      const current = resolvePointer(model, pointer)
+      const present = typeof current === 'number'
+        ? Number.isFinite(current) && current > 0
+        : (typeof current === 'string' && Boolean(current.trim()))
+      if (!present) return true
+    }
+    if (component.type === 'array') {
+      const items = resolvePointer(model, pointer)
+      if (Array.isArray(items) && Array.isArray(component.children)) {
+        for (const index of items.keys()) {
+          if (hasMissingRequiredService(component.children, model, `${pointer}/${index}`)) return true
+        }
+      }
+    } else if (Array.isArray(component.children) && hasMissingRequiredService(component.children, model, base)) {
+      return true
+    }
+  }
+  return false
+}
+
+export function bindServiceOptionsToDocument(document, services, { config = null, emptyDescription = '' } = {}) {
+  const next = JSON.parse(JSON.stringify(document || {}))
+  const boundExtras = config
+    ? collectBoundServiceValues(next.components, config).map((value) => ({ value, label: String(value) }))
+    : []
+
+  walkUIComponents(next.components, (component) => {
+    if (!isServiceSelectComponent(component)) return
+    const mode = component.options_source === 'http_rule' ? 'http_rule' : 'service_id'
+    const kind = serviceFilterKindForComponent(component)
+    const primary = serviceSelectOptions(services, { mode, kind })
+    const options = mergeServiceOptions(primary, boundExtras)
+    component.type = 'select'
+    component.options = options
+    if (!options.length && emptyDescription && !component.description) {
+      component.description = emptyDescription
+    }
+  })
+  return next
+}
+
+export function packageExtensionPoints(pkg) {
+  if (!pkg || typeof pkg !== 'object') return []
+  const manifest = pkg.manifest && typeof pkg.manifest === 'object' ? pkg.manifest : {}
+  const raw = manifest.extension_points || pkg.extension_points
+  if (!Array.isArray(raw)) return []
+  return raw.map((point) => String(point || '').trim()).filter(Boolean)
+}
+
+export function packageSupportedBindingKinds(pkg) {
+  const points = packageExtensionPoints(pkg)
+  const kinds = new Set()
+  if (points.includes('http.request') || points.includes('http.response')) kinds.add('web')
+  if (points.includes('l4.accept')) kinds.add('port')
+  return kinds
+}
+
+export function serviceToBinding(service, fallbackAgentID = '') {
+  const id = Number(service?.id ?? service?.service_id)
+  if (!Number.isInteger(id) || id <= 0) return null
+  const targetAgentID = String(service?.entry_agent_id || service?.agent_id || fallbackAgentID || '').trim()
+  if (!targetAgentID) return null
+  const kind = String(service?.kind || '').trim().toLowerCase() === 'port' ? 'l4_rule' : 'http_rule'
+  return {
+    consumer: { kind, id: String(id) },
+    target_agent_id: targetAgentID
+  }
+}
+
+function hostApiFn(name) {
+  try {
+    const fn = hostApi[name]
+    return typeof fn === 'function' ? fn : null
+  } catch {
+    return null
+  }
+}
+
+export async function fetchVisibleServices(options = {}) {
+  const kind = String(options.kind || '').trim().toLowerCase()
+  const fetchAll = hostApiFn('fetchAllServices')
+  if (fetchAll) {
+    const items = await fetchAll(kind ? { kind } : {})
+    return Array.isArray(items) ? items : []
+  }
+  const fetchPage = hostApiFn('fetchServicesPage')
+  if (fetchPage) {
+    const collected = []
+    let page = 1
+    const pageSize = 100
+    while (page <= 5) {
+      const result = await fetchPage({ ...(kind ? { kind } : {}), page, pageSize })
+      const items = Array.isArray(result?.items)
+        ? result.items
+        : (Array.isArray(result?.services) ? result.services : (Array.isArray(result) ? result : []))
+      collected.push(...items)
+      const total = Number(result?.total)
+      if (!Number.isFinite(total) || collected.length >= total || items.length < pageSize) break
+      page += 1
+    }
+    return collected
+  }
+  return []
+}

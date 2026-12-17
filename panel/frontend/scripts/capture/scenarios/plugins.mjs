@@ -52,13 +52,72 @@ const sources = [
 
 const catalog = {
   official: [
-    { id: 'official.emby-helper', name: 'Emby 助手', version: '1.4.2', sha256: 'preview-emby-helper', description: '媒体访问入口' },
-    { id: 'official.waf', name: '网站防火墙', version: '2.1.0', sha256: 'preview-waf', description: '入口请求检查' }
+    {
+      id: 'official.emby-helper',
+      name: 'Emby 助手',
+      version: '1.4.2',
+      sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      description: '提供 Emby 媒体访问入口与常用回源优化能力。',
+      blob_size: 4613734,
+      runtime: { kind: 'rpc-service', abi: 'nre:http/v1', host_scope: 'agent' },
+      compatibility: { host: '>=1.0.0', agent: '>=1.0.0' },
+      capabilities: ['http.backend-provider'],
+      artifacts: [{ os: 'linux', arch: 'amd64', sha256: '4a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d', size: 4613734 }],
+      signature_key_id: 'official-release-2026'
+    },
+    {
+      id: 'official.waf',
+      name: '网站防火墙',
+      version: '2.1.0',
+      sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+      description: '检查进入站点的 HTTP 请求，拦截常见注入、扫描与异常并发流量。',
+      blob_size: 2411724,
+      runtime: { kind: 'wasm-policy', abi: 'nre:policy/v1', host_scope: 'agent' },
+      compatibility: { host: '>=1.0.0', agent: '>=1.0.0' },
+      capabilities: ['http.request', 'http.waf'],
+      artifacts: [{ os: 'any', arch: 'wasm32', sha256: '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918', size: 2411724 }],
+      signature_key_id: 'official-release-2026'
+    }
   ],
   community: [
-    { id: 'community.ddns', name: '动态域名', version: '0.9.1', sha256: 'preview-ddns', description: '公网地址自动更新' }
+    {
+      id: 'community.ddns',
+      name: '动态域名',
+      version: '0.9.1',
+      sha256: '6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b',
+      description: '公网地址变化时自动更新 DNS 记录。',
+      blob_size: 1363148,
+      runtime: { kind: 'rpc-service', abi: 'nre:control/v1', host_scope: 'control-plane' },
+      compatibility: { host: '>=1.0.0' },
+      capabilities: ['dns.manage'],
+      artifacts: [{ os: 'linux', arch: 'amd64', sha256: 'd4735e3a265e16eee03f59718b9b5d03', size: 1363148 }],
+      signature_key_id: 'community-release'
+    }
   ]
 }
+
+const servicesFixture = [
+  {
+    id: 12,
+    kind: 'web',
+    name: 'Emby 主站',
+    entry_agent_id: 'local',
+    service_agent_id: 'local',
+    enabled: true,
+    status: 'active',
+    entry: { frontend_url: 'https://media.example.com' }
+  },
+  {
+    id: 18,
+    kind: 'port',
+    name: 'SSH 跳板',
+    entry_agent_id: 'local',
+    service_agent_id: 'local',
+    enabled: true,
+    status: 'active',
+    entry: { protocol: 'tcp', listen_port: 2222 }
+  }
+]
 
 export function pluginDetail(id) {
   const summary = plugins.find((item) => item.plugin_id === id) ?? {
@@ -108,7 +167,7 @@ export function pluginDetail(id) {
       runtime_details: { crash_count: 0, restart_count: 1 }
     }] : [],
     published_entries: deployed ? [{
-      rule_id: 12,
+      service_id: 12,
       agent_id: 'local',
       instance_id: 'inst-emby',
       frontend_url: 'https://media.example.com',
@@ -190,6 +249,9 @@ const pluginFixtureOperations = [
 ]
 
 export function handleApi({ route, request, url, pathname, method, json }) {
+  if (pathname === '/services' && method === 'GET') {
+    return json(route, { items: servicesFixture, total: servicesFixture.length, page: 1, page_size: 100 })
+  }
   if (pathname === '/plugins' && method === 'GET') return json(route, { plugins })
   if (pathname === '/plugins/package-detail') {
     const selection = request.postDataJSON() || {}

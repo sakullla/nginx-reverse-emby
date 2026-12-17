@@ -3,15 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { fetchPluginLogs } from '../../api/plugins'
 import { sanitizePluginText } from '../../api/pluginSecurity'
 import { copyText } from '../../utils/clipboard.js'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 
+const { t } = useI18n()
+
 const CONTROL_PLANE_AGENT_ID = 'control-plane'
-const CONTROL_PLANE_LABEL = '控制面'
 const DEFAULT_LOG_LIMIT = 50
 const AUTO_REFRESH_INTERVAL_MS = 10000
 const AUTO_REFRESH_FAILURE_LIMIT = 3
@@ -58,19 +59,19 @@ let autoRefreshTimer = 0
 let copiedTimer = 0
 let consecutiveLoadFailures = 0
 
-const levelOptions = [
-  { value: '', label: '全部级别' },
-  { value: 'error', label: '错误' },
-  { value: 'warning', label: '警告' },
-  { value: 'info', label: '信息' },
-  { value: 'debug', label: '调试' }
-]
+const levelOptions = computed(() => [
+  { value: '', label: t('plugins.logs.levels.all') },
+  { value: 'error', label: t('plugins.logs.levels.error') },
+  { value: 'warning', label: t('plugins.logs.levels.warning') },
+  { value: 'info', label: t('plugins.logs.levels.info') },
+  { value: 'debug', label: t('plugins.logs.levels.debug') }
+])
 
 const agentFilterId = `plugin-log-agent-${useId()}`
 const levelFilterId = `plugin-log-level-${useId()}`
 
 const agentSelectOptions = computed(() => [
-  { value: '', label: '全部可见 Agent' },
+  { value: '', label: t('plugins.logs.allVisibleAgents') },
   ...agentOptions.value.map((agent) => ({
     value: agent.id,
     label: agentLabel(agent.id)
@@ -113,7 +114,6 @@ watch(agentID, () => load({ force: true, resetCursor: true }))
 watch(autoRefresh, (enabled) => {
   stopAutoRefresh()
   if (enabled) {
-    // Only failures observed while polling count toward stopping auto refresh.
     consecutiveLoadFailures = 0
     autoRefreshTimer = window.setInterval(() => load(), AUTO_REFRESH_INTERVAL_MS)
   }
@@ -166,10 +166,8 @@ async function load({ force = false, resetCursor = false } = {}) {
     nextCursor.value = String(page?.next_cursor || '').trim()
   } catch (cause) {
     if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
-      error.value = sanitizePluginText(cause?.message || '读取运行日志失败')
+      error.value = sanitizePluginText(cause?.message || t('plugins.logs.loadFailed'))
       consecutiveLoadFailures += 1
-      // Stop polling a log backend that keeps failing so auto refresh never
-      // retries forever; the manual agent filter or remount restarts it.
       if (autoRefresh.value && consecutiveLoadFailures >= AUTO_REFRESH_FAILURE_LIMIT) autoRefresh.value = false
     }
   } finally {
@@ -207,7 +205,7 @@ async function loadMore() {
     nextCursor.value = String(page?.next_cursor || '').trim()
   } catch (cause) {
     if (requestGeneration === generation && cause?.name !== 'AbortError' && cause?.code !== 'ERR_CANCELED') {
-      error.value = sanitizePluginText(cause?.message || '加载更早日志失败')
+      error.value = sanitizePluginText(cause?.message || t('plugins.logs.loadMoreFailed'))
     }
   } finally {
     if (moreController === localController) {
@@ -234,9 +232,9 @@ async function copyVisibleLogs() {
     copied.value = true
     if (copiedTimer) window.clearTimeout(copiedTimer)
     copiedTimer = window.setTimeout(() => { copied.value = false }, 2000)
-    messageStore.success(`已复制 ${filteredEntries.value.length} 条日志`)
+    messageStore.success(t('plugins.logs.copiedCount', { count: filteredEntries.value.length }))
   } else {
-    messageStore.error(result.error || '复制日志失败')
+    messageStore.error(result.error || t('plugins.logs.copyFailed'))
   }
 }
 
@@ -257,7 +255,7 @@ function agentRecord(value) {
 
 function agentLabel(agentID) {
   const id = String(agentID || '').trim()
-  if (id === CONTROL_PLANE_AGENT_ID) return CONTROL_PLANE_LABEL
+  if (id === CONTROL_PLANE_AGENT_ID) return t('plugins.logs.controlPlane')
   const match = agentOptions.value.find((item) => item.id === id)
   const name = String(match?.name || '').trim()
   return name || id
@@ -269,7 +267,7 @@ function formatStamp(value) {
 
 function displayMessage(value) {
   const text = String(value || '').replace(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s+/, '').trim()
-  return text || '无日志正文'
+  return text || t('plugins.logs.noBody')
 }
 </script>
 
@@ -277,32 +275,32 @@ function displayMessage(value) {
   <div class="plugin-log-viewer">
     <div class="plugin-log-viewer__toolbar">
       <div class="plugin-log-viewer__filter">
-        <label :for="agentFilterId">Agent 过滤</label>
+        <label :for="agentFilterId">{{ t('plugins.logs.agentFilter') }}</label>
         <BaseSelect
           :id="agentFilterId"
           v-model="agentID"
           :options="agentSelectOptions"
-          aria-label="Agent 过滤"
+          :aria-label="t('plugins.logs.agentFilter')"
           data-test="plugin-log-agent-filter"
         />
       </div>
       <div class="plugin-log-viewer__filter">
-        <label :for="levelFilterId">级别过滤</label>
+        <label :for="levelFilterId">{{ t('plugins.logs.levelFilter') }}</label>
         <BaseSelect
           :id="levelFilterId"
           v-model="levelFilter"
           :options="levelOptions"
-          aria-label="级别过滤"
+          :aria-label="t('plugins.logs.levelFilter')"
           data-test="plugin-log-level-filter"
         />
       </div>
       <label class="plugin-log-viewer__filter">
-        <span>文本过滤</span>
+        <span>{{ t('plugins.logs.textFilter') }}</span>
         <input
           v-model="textFilter"
           type="search"
-          placeholder="搜索日志正文 / Agent"
-          aria-label="搜索日志正文或 Agent"
+          :placeholder="t('plugins.logs.textPlaceholder')"
+          :aria-label="t('plugins.logs.textAria')"
           data-test="plugin-log-text-filter"
           @keydown.esc.prevent="textFilter = ''"
         >
@@ -310,7 +308,7 @@ function displayMessage(value) {
       <div class="plugin-log-viewer__controls">
         <label class="plugin-log-viewer__auto">
           <input v-model="autoRefresh" type="checkbox" data-test="plugin-log-auto-refresh">
-          <span>自动刷新</span>
+          <span>{{ t('plugins.logs.autoRefresh') }}</span>
         </label>
         <BaseButton
           variant="secondary"
@@ -320,7 +318,7 @@ function displayMessage(value) {
           data-test="plugin-log-refresh"
           @click="load({ force: true })"
         >
-          刷新
+          {{ t('plugins.common.refresh') }}
         </BaseButton>
         <BaseButton
           v-if="hasActiveFilters"
@@ -329,7 +327,7 @@ function displayMessage(value) {
           data-test="plugin-log-clear-filters"
           @click="clearFilters"
         >
-          清空筛选
+          {{ t('plugins.logs.clearFilters') }}
         </BaseButton>
         <BaseButton
           variant="secondary"
@@ -338,30 +336,24 @@ function displayMessage(value) {
           data-test="plugin-log-copy"
           @click="copyVisibleLogs"
         >
-          {{ copied ? '已复制' : '复制日志' }}
+          {{ copied ? t('plugins.common.copied') : t('plugins.logs.copyLogs') }}
         </BaseButton>
       </div>
     </div>
 
     <div v-if="entries.length" class="plugin-log-viewer__meta" data-test="plugin-log-meta">
       <span>
-        <template v-if="locale === 'en-US'">
-          Loaded {{ entries.length }}<template v-if="hasLocalFilters"> · {{ filteredEntries.length }} matched</template>
-        </template>
-        <template v-else>
-          已加载 {{ entries.length }} 条
-          <template v-if="hasLocalFilters"> · 匹配 {{ filteredEntries.length }} 条</template>
-        </template>
+        {{ t('plugins.logs.loadedCount', { count: entries.length }) }}<template v-if="hasLocalFilters">{{ t('plugins.logs.matchedCount', { count: filteredEntries.length }) }}</template>
       </span>
-      <span>{{ nextCursor ? '可继续加载更早日志' : '已加载当前范围全部日志' }}</span>
+      <span>{{ nextCursor ? t('plugins.logs.hasMore') : t('plugins.logs.allLoaded') }}</span>
     </div>
 
     <div v-if="error" class="plugin-log-viewer__error" role="alert" data-test="plugin-log-error">
       <span>{{ error }}</span>
-      <BaseButton variant="secondary" size="sm" :disabled="loading" data-test="plugin-log-retry" @click="load({ force: true })">重试</BaseButton>
+      <BaseButton variant="secondary" size="sm" :disabled="loading" data-test="plugin-log-retry" @click="load({ force: true })">{{ t('plugins.common.retry') }}</BaseButton>
     </div>
 
-    <p v-if="loading && !entries.length" class="plugin-log-viewer__empty">正在读取运行日志…</p>
+    <p v-if="loading && !entries.length" class="plugin-log-viewer__empty">{{ t('plugins.logs.loading') }}</p>
     <template v-else-if="filteredEntries.length">
       <ol class="plugin-log-list">
         <li
@@ -375,16 +367,16 @@ function displayMessage(value) {
             <strong>{{ agentLabel(entry.agent_id) }}</strong>
             <time :datetime="entry.created_at" :title="entry.created_at" :data-timezone="panelTimeZone">{{ formatStamp(entry.created_at) }}</time>
           </header>
-          <span>{{ displayMessage(entry.message) }}</span>
-          <em v-if="entry.truncated">已截断</em>
+          <span data-i18n-ignore>{{ displayMessage(entry.message) }}</span>
+          <em v-if="entry.truncated">{{ t('plugins.logs.truncated') }}</em>
         </li>
       </ol>
     </template>
     <div v-else-if="!loading && entries.length && hasLocalFilters" class="plugin-log-viewer__empty-box">
-      <p class="plugin-log-viewer__empty">没有匹配的日志条目。</p>
-      <BaseButton variant="secondary" size="sm" @click="clearFilters">清空筛选</BaseButton>
+      <p class="plugin-log-viewer__empty">{{ t('plugins.logs.emptyFiltered') }}</p>
+      <BaseButton variant="secondary" size="sm" @click="clearFilters">{{ t('plugins.logs.clearFilters') }}</BaseButton>
     </div>
-    <p v-else-if="!loading && !entries.length && !error" class="plugin-log-viewer__empty">暂无宿主持久化运行日志。</p>
+    <p v-else-if="!loading && !entries.length && !error" class="plugin-log-viewer__empty">{{ t('plugins.logs.emptyAll') }}</p>
 
     <div v-if="nextCursor && entries.length" class="plugin-log-viewer__footer">
       <BaseButton
@@ -395,7 +387,7 @@ function displayMessage(value) {
         data-test="plugin-log-load-more"
         @click="loadMore"
       >
-        {{ loadingMore ? '加载中…' : '加载更早日志' }}
+        {{ loadingMore ? t('plugins.logs.loadingMore') : t('plugins.logs.loadMore') }}
       </BaseButton>
     </div>
   </div>
@@ -421,7 +413,8 @@ function displayMessage(value) {
   flex: 0 1 12rem;
   min-width: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .plugin-log-viewer__filter :deep(.base-select) {
@@ -431,12 +424,13 @@ function displayMessage(value) {
 .plugin-log-viewer__filter input {
   min-width: 0;
   width: 100%;
-  padding: 0.55rem 0.7rem;
+  padding: 0.5rem 0.7rem;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  background: var(--color-bg-canvas);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font: inherit;
+  font-size: var(--text-sm);
 }
 
 .plugin-log-viewer__controls {
@@ -485,7 +479,7 @@ function displayMessage(value) {
   padding: 0.65rem 0.8rem;
   border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
   border-radius: var(--radius-lg);
-  background: var(--color-danger-50);
+  background: var(--color-danger-subtle);
   color: var(--color-danger);
   font-size: var(--text-sm);
 }
@@ -526,11 +520,11 @@ function displayMessage(value) {
   display: grid;
   gap: 0.35rem;
   min-width: 0;
-  padding: 0.7rem 0.8rem;
+  padding: 0.7rem 0.85rem;
   border: 1px solid var(--color-border-subtle);
   border-left: 3px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-bg-subtle) 45%, var(--color-bg-surface));
+  background: var(--color-bg-subtle);
 }
 
 .plugin-log-list li[data-level-group='error'] {
@@ -577,6 +571,7 @@ function displayMessage(value) {
 .plugin-log-list span {
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 

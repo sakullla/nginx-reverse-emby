@@ -1,15 +1,18 @@
 <template>
   <div class="plugin-repositories-page">
-    <header class="page-header">
+    <nav class="repositories-nav">
+      <RouterLink to="/plugins/marketplace" class="back-link">{{ t('plugins.marketplace.backToMarketplace') }}</RouterLink>
+    </nav>
+
+    <header class="page-header repositories-header">
       <div class="page-header__left">
-        <RouterLink to="/plugins/marketplace" class="back-link">← 插件市场</RouterLink>
-        <p class="repository-advanced-label">高级入口 · 来源管理</p>
-        <h1 class="page-title">插件仓库</h1>
-        <p class="page-subtitle">这里只管理市场和插件包从哪里来，不是安装或发布的起点。下一步：查看最近刷新是否成功，或新增仓库源；安装官方插件请先去市场。</p>
+        <p class="repository-advanced-label">{{ t('plugins.repositories.advancedLabel') }}</p>
+        <h1 class="page-title">{{ t('plugins.repositories.title') }}</h1>
+        <p class="page-subtitle">{{ t('plugins.repositories.subtitle') }}</p>
       </div>
       <div class="page-header__right">
-        <RouterLink class="btn btn--secondary" to="/plugins/marketplace">去市场安装</RouterLink>
-        <BaseButton variant="primary" @click="openCreate">新增仓库源</BaseButton>
+        <RouterLink class="btn btn--secondary" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</RouterLink>
+        <BaseButton variant="primary" @click="openCreate">{{ t('plugins.repositories.addSource') }}</BaseButton>
       </div>
     </header>
 
@@ -26,7 +29,9 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseButton from '../../components/base/BaseButton.vue'
 import PluginRepositoriesBrowser from '../../components/plugins/PluginRepositoriesBrowser.vue'
+import { useI18n } from '../../i18n/index.js'
 
+const { t } = useI18n()
 const route = useRoute()
 const browserRef = ref(null)
 // Preview demo sources are only populated through the explicit ?preview=1 entry;
@@ -42,20 +47,50 @@ function openCreate() {
 .plugin-repositories-page {
   max-width: var(--page-max-width);
   margin: 0 auto;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.repositories-nav {
+  display: flex;
+  align-items: center;
+}
+
+.repositories-header {
+  margin-bottom: 0;
 }
 
 .back-link {
+  display: inline-flex;
+  align-items: center;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-default);
 }
-.back-link:hover { color: var(--color-primary); }
+
+.back-link:hover {
+  color: var(--color-primary);
+}
 
 .repository-advanced-label {
-  margin: var(--space-2) 0 0;
-  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin: 0 0 var(--space-1-5);
+  padding: 0.16rem 0.55rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
-@media (min-width: 1920px) { .plugin-repositories-page { max-width: 1600px; } }
+@media (min-width: 1920px) {
+  .plugin-repositories-page {
+    max-width: 1600px;
+  }
+}
 </style>

@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   fetchAgents: vi.fn(),
-  fetchRules: vi.fn(),
-  fetchHttpRulesPage: vi.fn(),
+  fetchAllServices: vi.fn(),
+  fetchServicesPage: vi.fn(),
   fetchPluginUIRoutes: vi.fn(),
   refreshActor: vi.fn(),
   replace: vi.fn(),
@@ -27,8 +27,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api/client', () => ({ api: { get: mocks.get, post: mocks.post }, longRunningRequest: { timeout: 0 } }))
 vi.mock('../../api', () => ({
   fetchAgents: mocks.fetchAgents,
-  fetchRules: mocks.fetchRules,
-  fetchHttpRulesPage: mocks.fetchHttpRulesPage,
+  fetchAllServices: mocks.fetchAllServices,
+  fetchServicesPage: mocks.fetchServicesPage,
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 vi.mock('vue-router', () => ({
@@ -119,10 +119,10 @@ function mainPathConfigFields(wrapper) {
   return wrapper.findAll('.declarative-field, .declarative-ui').filter((node) => !isOverlay(node.element) && !isInSecondaryTab(node.element))
 }
 
-function visibleHttpRules() {
+function visibleServices() {
   return [
-    { id: 21, name: 'media', frontend: 'https://media.example.com', frontend_url: 'https://media.example.com', agent_id: 'edge-a', enabled: true },
-    { id: 22, name: 'tv', frontend: 'https://tv.example.com', frontend_url: 'https://tv.example.com', agent_id: 'edge-b', enabled: true }
+    { id: 21, kind: 'web', name: 'media', entry_agent_id: 'edge-a', enabled: true, entry: { frontend_url: 'https://media.example.com' } },
+    { id: 22, kind: 'web', name: 'tv', entry_agent_id: 'edge-b', enabled: true, entry: { frontend_url: 'https://tv.example.com' } }
   ]
 }
 
@@ -256,8 +256,8 @@ function stubReads(detail) {
     if (path.includes('/access/resource-groups')) {
       return { data: { resource_groups: [{ id: 'default', name: '默认组' }, { id: 'group-a', name: '组 A' }] } }
     }
-    if (path.includes('/http-rules') || /\/agents\/[^/]+\/rules$/.test(String(path))) {
-      return { data: { items: visibleHttpRules(), rules: visibleHttpRules() } }
+    if (path.includes('/services')) {
+      return { data: { items: visibleServices(), total: visibleServices().length } }
     }
     if (path.includes('/logs')) return { data: { entries: [{ created_at: '2026-08-17T00:00:00Z', agent_id: 'edge-a', message: 'ready' }], next_cursor: '' } }
     return { data: detail }
@@ -270,8 +270,8 @@ async function mountDetail(detail) {
     { id: 'edge-a', name: 'Edge A', status: 'online' },
     { id: 'edge-b', name: 'Edge B', status: 'online' }
   ])
-  mocks.fetchRules.mockResolvedValue(visibleHttpRules())
-  mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
+  mocks.fetchAllServices.mockResolvedValue(visibleServices())
+  mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   mocks.fetchPluginUIRoutes.mockResolvedValue([])
   const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
   mountedWrappers.push(wrapper)
@@ -294,15 +294,15 @@ describe('PluginDetailPage production API projection', () => {
     mocks.get.mockReset()
     mocks.post.mockReset()
     mocks.fetchAgents.mockReset()
-    mocks.fetchRules.mockReset()
-    mocks.fetchHttpRulesPage.mockReset()
+    mocks.fetchAllServices.mockReset()
+    mocks.fetchServicesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
     mocks.replace.mockReset()
     mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
-    mocks.fetchRules.mockResolvedValue(visibleHttpRules())
-    mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
+    mocks.fetchAllServices.mockResolvedValue(visibleServices())
+    mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   })
 
   it('keeps schema and handle metadata through the real API adapter', async () => {
@@ -494,15 +494,15 @@ describe('PluginDetailPage task-center production API projection', () => {
     mocks.get.mockReset()
     mocks.post.mockReset()
     mocks.fetchAgents.mockReset()
-    mocks.fetchRules.mockReset()
-    mocks.fetchHttpRulesPage.mockReset()
+    mocks.fetchAllServices.mockReset()
+    mocks.fetchServicesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
     mocks.replace.mockReset()
     mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
-    mocks.fetchRules.mockResolvedValue(visibleHttpRules())
-    mocks.fetchHttpRulesPage.mockResolvedValue({ items: visibleHttpRules(), total: 2 })
+    mocks.fetchAllServices.mockResolvedValue(visibleServices())
+    mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   })
 
   it('keeps 开始部署 as the first-screen primary action before anything is deployed', async () => {

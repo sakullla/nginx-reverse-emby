@@ -3,19 +3,23 @@ import { computed } from 'vue'
 import { safePluginJSON, sanitizePluginText } from '../../api/pluginSecurity'
 import { formatPanelDateTime, panelTimeZone } from '../../utils/panelDateTime.js'
 import { pluginOperationKindLabel, pluginOperationStatusLabel } from '../../utils/pluginOperationLabels.js'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseListCard from '../base/BaseListCard.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
   statuses: { type: Array, default: () => [] },
   agents: { type: Array, default: () => [] },
   actionable: { type: Boolean, default: false },
   busyAgent: { type: String, default: '' },
-  emptyText: { type: String, default: '尚无 Agent 执行面运行状态。' }
+  emptyText: { type: String, default: '' }
 })
 defineEmits(['retry', 'uninstall'])
+
+const resolvedEmptyText = computed(() => props.emptyText || t('plugins.agentStatus.emptyDefault'))
 
 const visibleStatuses = computed(() => {
   const keys = []
@@ -34,10 +38,9 @@ function targetScopePriority(status) {
 }
 
 function targetScopeLabel(scope) {
-  const en = locale.value === 'en-US'
   const value = String(scope || '').trim().toLowerCase()
-  if (value === 'active') return en ? 'Active' : '当前生效'
-  if (value === 'pending') return en ? 'Pending' : '待生效'
+  if (value === 'active') return t('plugins.agentStatus.scopeActive')
+  if (value === 'pending') return t('plugins.agentStatus.scopePending')
   return sanitizePluginText(scope) || '—'
 }
 
@@ -86,31 +89,24 @@ function canRetry(status) {
   return isFailureState(value) && desiredRevision(status)
 }
 
+const KNOWN_STATES = new Set([
+  'offline', 'failed', 'degraded', 'crashed', 'activation_failed', 'prepare_failed',
+  'unsynced', 'applying', 'pending', 'active', 'ready', 'applied'
+])
+
 function statusLabel(status) {
   const value = statusValue(status)
-  return {
-    offline: 'Agent 离线',
-    failed: '执行失败',
-    degraded: '执行降级',
-    crashed: '执行崩溃',
-    activation_failed: '激活失败',
-    prepare_failed: '准备失败',
-    unsynced: '运行时世代未同步',
-    applying: '同步应用中',
-    pending: '等待同步',
-    active: '执行面就绪',
-    ready: '执行面就绪',
-    applied: '执行面就绪'
-  }[value] || status.runtime_state || status.current_state || '等待执行状态'
+  if (KNOWN_STATES.has(value)) return t(`plugins.agentStatus.states.${value}`)
+  return status.runtime_state || status.current_state || t('plugins.agentStatus.states.waiting')
 }
 
 function syncLabel(status) {
   const value = statusValue(status)
-  if (value === 'offline') return 'Agent 离线'
-  if (isFailureState(value)) return '同步或启动失败'
-  if (desiredRevision(status) > (Number(status.current_revision) || 0)) return '运行时世代未同步'
-  if (!String(status.generation_id || '').trim()) return '等待运行时世代'
-  return '运行时世代已同步'
+  if (value === 'offline') return t('plugins.agentStatus.sync.offline')
+  if (isFailureState(value)) return t('plugins.agentStatus.sync.failed')
+  if (desiredRevision(status) > (Number(status.current_revision) || 0)) return t('plugins.agentStatus.sync.unsynced')
+  if (!String(status.generation_id || '').trim()) return t('plugins.agentStatus.sync.waitingGen')
+  return t('plugins.agentStatus.sync.synced')
 }
 
 function operationSummary(status) {
@@ -133,44 +129,43 @@ function runtimeHighlights(status) {
   const budget = status?.runtime_budget && typeof status.runtime_budget === 'object' ? status.runtime_budget : null
   const runtime = status?.runtime_details && typeof status.runtime_details === 'object' ? status.runtime_details : null
 
-  const en = locale.value === 'en-US'
   if (budget) {
     const mem = budget.memory_bytes ?? budget.max_memory_bytes
     if (Number.isFinite(Number(mem)) && Number(mem) > 0) {
-      items.push({ key: 'budget-mem', label: en ? 'Memory Budget' : '内存预算', value: formatBytes(mem), tone: 'neutral' })
+      items.push({ key: 'budget-mem', label: t('plugins.agentStatus.highlights.memoryBudget'), value: formatBytes(mem), tone: 'neutral' })
     }
     const cpu = budget.cpu_millis ?? budget.max_cpu_millis
     if (Number.isFinite(Number(cpu)) && Number(cpu) > 0) {
-      items.push({ key: 'budget-cpu', label: en ? 'CPU Budget' : 'CPU 预算', value: `${Number(cpu)}m`, tone: 'neutral' })
+      items.push({ key: 'budget-cpu', label: t('plugins.agentStatus.highlights.cpuBudget'), value: `${Number(cpu)}m`, tone: 'neutral' })
     }
     if (Number.isFinite(Number(budget.timeout_ms)) && Number(budget.timeout_ms) > 0) {
-      items.push({ key: 'budget-timeout', label: en ? 'Timeout Budget' : '超时预算', value: `${Number(budget.timeout_ms)} ms`, tone: 'neutral' })
+      items.push({ key: 'budget-timeout', label: t('plugins.agentStatus.highlights.timeoutBudget'), value: `${Number(budget.timeout_ms)} ms`, tone: 'neutral' })
     }
     if (Number.isFinite(Number(budget.concurrency)) && Number(budget.concurrency) > 0) {
-      items.push({ key: 'budget-concurrency', label: en ? 'Concurrency Budget' : '并发预算', value: `${Number(budget.concurrency)}`, tone: 'neutral' })
+      items.push({ key: 'budget-concurrency', label: t('plugins.agentStatus.highlights.concurrencyBudget'), value: `${Number(budget.concurrency)}`, tone: 'neutral' })
     }
   }
 
   if (runtime) {
     if (Number.isFinite(Number(runtime.crash_count))) {
       const crashes = Number(runtime.crash_count)
-      items.push({ key: 'runtime-crash', label: en ? 'Crashes' : '崩溃次数', value: en ? `${crashes}` : `${crashes} 次`, tone: crashes > 0 ? 'danger' : 'neutral' })
+      items.push({ key: 'runtime-crash', label: t('plugins.agentStatus.highlights.crashes'), value: t('plugins.agentStatus.highlights.timesUnit', { count: crashes }), tone: crashes > 0 ? 'danger' : 'neutral' })
     }
     if (Number.isFinite(Number(runtime.restart_count))) {
       const restarts = Number(runtime.restart_count)
-      items.push({ key: 'runtime-restart', label: en ? 'Restarts' : '重启次数', value: en ? `${restarts}` : `${restarts} 次`, tone: restarts > 0 ? 'warning' : 'neutral' })
+      items.push({ key: 'runtime-restart', label: t('plugins.agentStatus.highlights.restarts'), value: t('plugins.agentStatus.highlights.timesUnit', { count: restarts }), tone: restarts > 0 ? 'warning' : 'neutral' })
     }
     const rss = runtime.memory_bytes ?? runtime.rss_bytes
     if (Number.isFinite(Number(rss)) && Number(rss) > 0) {
-      items.push({ key: 'runtime-mem', label: en ? 'Memory Usage' : '内存占用', value: formatBytes(rss), tone: 'neutral' })
+      items.push({ key: 'runtime-mem', label: t('plugins.agentStatus.highlights.memoryUsage'), value: formatBytes(rss), tone: 'neutral' })
     }
     const exitCode = runtime.last_exit_code ?? runtime.exit_code
     if (exitCode !== undefined && exitCode !== null && Number.isFinite(Number(exitCode))) {
       const code = Number(exitCode)
-      items.push({ key: 'runtime-exit', label: en ? 'Exit Code' : '退出码', value: String(code), tone: code !== 0 ? 'danger' : 'neutral' })
+      items.push({ key: 'runtime-exit', label: t('plugins.agentStatus.highlights.exitCode'), value: String(code), tone: code !== 0 ? 'danger' : 'neutral' })
     }
     if (Number.isFinite(Number(runtime.pid)) && Number(runtime.pid) > 0) {
-      items.push({ key: 'runtime-pid', label: en ? 'PID' : '进程号', value: String(Number(runtime.pid)), tone: 'neutral' })
+      items.push({ key: 'runtime-pid', label: t('plugins.agentStatus.highlights.pid'), value: String(Number(runtime.pid)), tone: 'neutral' })
     }
   }
 
@@ -180,7 +175,7 @@ function runtimeHighlights(status) {
 
 <template>
   <div class="agent-status-table">
-    <p v-if="!visibleStatuses.length" class="agent-status-table__empty">{{ emptyText }}</p>
+    <p v-if="!visibleStatuses.length" class="agent-status-table__empty">{{ resolvedEmptyText }}</p>
     <BaseListCard
       v-for="status in visibleStatuses"
       v-else
@@ -192,7 +187,7 @@ function runtimeHighlights(status) {
     >
       <template #header-left>
         <strong class="agent-status-card__name">{{ agentLabel(status.agent_id) }}</strong>
-        <BaseBadge tone="primary">Agent 执行面</BaseBadge>
+        <BaseBadge tone="primary">{{ t('plugins.agentStatus.faceBadge') }}</BaseBadge>
         <BaseBadge :tone="statusTone(status)" :title="status.runtime_state || undefined" dot>{{ statusLabel(status) }}</BaseBadge>
       </template>
       <template #header-right>
@@ -203,27 +198,27 @@ function runtimeHighlights(status) {
 
       <dl>
         <div>
-          <dt>运行时世代</dt>
-          <dd>{{ status.generation_id || '尚未生成' }}</dd>
+          <dt>{{ t('plugins.agentStatus.generation') }}</dt>
+          <dd>{{ status.generation_id || t('plugins.agentStatus.generationEmpty') }}</dd>
         </div>
         <div>
-          <dt>同步状态</dt>
+          <dt>{{ t('plugins.agentStatus.syncStatus') }}</dt>
           <dd>{{ syncLabel(status) }}</dd>
         </div>
         <div>
-          <dt>配置修订</dt>
+          <dt>{{ t('plugins.agentStatus.configRevision') }}</dt>
           <dd>{{ status.current_revision || 0 }} / {{ desiredRevision(status) }}</dd>
         </div>
         <div>
-          <dt>最近操作</dt>
+          <dt>{{ t('plugins.agentStatus.recentOperation') }}</dt>
           <dd>{{ operationSummary(status) }}</dd>
         </div>
         <div>
-          <dt>最近回报</dt>
+          <dt>{{ t('plugins.agentStatus.lastReported') }}</dt>
           <dd :data-timezone="panelTimeZone">{{ formatPanelDateTime(status.reported_at) }}</dd>
         </div>
         <div>
-          <dt>执行面错误码</dt>
+          <dt>{{ t('plugins.agentStatus.errorCode') }}</dt>
           <dd>{{ status.runtime_error_code || '—' }}</dd>
         </div>
       </dl>
@@ -239,7 +234,7 @@ function runtimeHighlights(status) {
           :tone="item.tone"
           size="sm"
         >
-          {{ locale === 'en-US' ? `${item.label}: ${item.value}` : `${item.label}：${item.value}` }}
+          {{ t('plugins.agentStatus.highlights.pair', { label: item.label, value: item.value }) }}
         </BaseBadge>
       </div>
 
@@ -248,7 +243,7 @@ function runtimeHighlights(status) {
         class="agent-status-card__message"
         :role="statusTone(status) === 'danger' ? 'alert' : 'status'"
       >
-        <strong>Agent 执行面：</strong>{{ sanitizePluginText(status.last_apply_message) }}
+        <strong>{{ t('plugins.agentStatus.messagePrefix') }}</strong>{{ sanitizePluginText(status.last_apply_message) }}
       </p>
 
       <template #footer>
@@ -262,7 +257,7 @@ function runtimeHighlights(status) {
             :disabled="busyAgent === status.agent_id"
             @click="$emit('retry', status)"
           >
-            {{ busyAgent === status.agent_id ? '重试中…' : '重试节点同步' }}
+            {{ busyAgent === status.agent_id ? t('plugins.agentStatus.retrying') : t('plugins.agentStatus.retrySync') }}
           </BaseButton>
           <BaseButton
             variant="danger-soft"
@@ -271,11 +266,11 @@ function runtimeHighlights(status) {
             :disabled="busyAgent === status.agent_id"
             @click="$emit('uninstall', status)"
           >
-            卸载执行面
+            {{ t('plugins.agentStatus.uninstallFace') }}
           </BaseButton>
         </div>
         <details v-if="status.runtime_budget || status.runtime_details" class="agent-status-card__details">
-          <summary>查看脱敏原始详情（预算、崩溃与重试）</summary>
+          <summary>{{ t('plugins.agentStatus.rawDetailsSummary') }}</summary>
           <pre>{{ safePluginJSON({ budget: status.runtime_budget, runtime: status.runtime_details }) }}</pre>
         </details>
       </template>
@@ -327,6 +322,7 @@ function runtimeHighlights(status) {
   white-space: nowrap;
   color: var(--color-text-muted);
   font-size: 0.75rem;
+  font-family: var(--font-mono);
 }
 
 dl {
@@ -337,7 +333,7 @@ dl {
 }
 
 dt {
-  color: var(--color-text-muted);
+  color: var(--color-text-tertiary);
   font-size: 0.7rem;
 }
 
@@ -383,6 +379,7 @@ pre {
   overflow: auto;
   margin: 0.55rem 0 0;
   padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   white-space: pre-wrap;

@@ -1,5 +1,5 @@
 <template>
-  <aside v-if="visibleOperations.length" class="operation-list" aria-label="配置生效状态">
+  <aside v-if="visibleOperations.length" class="operation-list" :aria-label="t('plugins.operations.listAria')">
     <OperationStatus
       v-for="operation in visibleOperations"
       :key="operation.operation_id"
@@ -18,7 +18,7 @@
     :message="confirmCopy.message"
     :detail="confirmCopy.detail"
     :confirm-text="confirmCopy.confirmText"
-    cancel-text="取消"
+    :cancel-text="t('plugins.common.cancel')"
     :tone="confirmCopy.tone"
     :loading="Boolean(busyID)"
     :error="confirmError"
@@ -33,8 +33,11 @@ import { computed, ref, watch } from 'vue'
 import { useAgents } from '../../hooks/useAgents'
 import { useOperationsStore } from '../../stores/operations'
 import { messageStore } from '../../stores/messages'
+import { useI18n } from '../../i18n'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import OperationStatus from './OperationStatus.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
   agentId: { type: String, default: '' }
@@ -83,27 +86,27 @@ function resolveTargetLabel(target) {
 const confirmCopy = computed(() => {
   const action = pendingAction.value
   if (!action) {
-    return { title: '确认操作', message: '', detail: '', confirmText: '确认', tone: 'primary' }
+    return { title: t('plugins.operations.confirm.defaultTitle'), message: '', detail: '', confirmText: t('plugins.common.confirm'), tone: 'primary' }
   }
   const targetLabel = action.targetLabel
   if (action.type === 'retry') {
     return {
-      title: '确认重试配置下发',
+      title: t('plugins.operations.confirm.retryTitle'),
       message: targetLabel
-        ? `将重新向节点「${targetLabel}」下发最新配置，确认继续？`
-        : '将重新下发本次配置变更，确认继续？',
-      detail: targetLabel ? `目标节点：${targetLabel}` : '',
-      confirmText: '确认重试',
+        ? t('plugins.operations.confirm.retryMessageNode', { node: targetLabel })
+        : t('plugins.operations.confirm.retryMessageAll'),
+      detail: targetLabel ? t('plugins.operations.confirm.targetNodeDetail', { node: targetLabel }) : '',
+      confirmText: t('plugins.operations.confirm.retryConfirm'),
       tone: 'primary'
     }
   }
   return {
-    title: '确认回滚到上次可用配置',
+    title: t('plugins.operations.confirm.rollbackTitle'),
     message: targetLabel
-      ? `将把节点「${targetLabel}」恢复到上次可用配置，确认继续？`
-      : '将恢复到上次可用配置，确认继续？',
-    detail: targetLabel ? `目标节点：${targetLabel}` : '',
-    confirmText: '确认回滚',
+      ? t('plugins.operations.confirm.rollbackMessageNode', { node: targetLabel })
+      : t('plugins.operations.confirm.rollbackMessageAll'),
+    detail: targetLabel ? t('plugins.operations.confirm.targetNodeDetail', { node: targetLabel }) : '',
+    confirmText: t('plugins.operations.confirm.rollbackConfirm'),
     tone: 'danger'
   }
 })
@@ -155,7 +158,9 @@ async function confirmPendingAction() {
     }
     pendingAction.value = null
   } catch (error) {
-    const fallbackMessage = type === 'retry' ? '重试失败' : '回滚失败'
+    const fallbackMessage = type === 'retry'
+      ? t('plugins.operations.confirm.retryFailed')
+      : t('plugins.operations.confirm.rollbackFailed')
     const message = error?.message || fallbackMessage
     confirmError.value = message
     messageStore.error(message)
@@ -169,7 +174,7 @@ async function dismiss(operationID) {
   try {
     await store.dismiss(operationID)
   } catch (error) {
-    messageStore.error(error.message || '隐藏提示失败')
+    messageStore.error(error.message || t('plugins.operations.confirm.dismissFailed'))
   } finally {
     busyID.value = ''
   }
