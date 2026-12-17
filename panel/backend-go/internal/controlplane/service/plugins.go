@@ -642,10 +642,13 @@ func (s *PluginService) pluginDeploymentProjection(ctx context.Context, manifest
 	return faces, PluginTargetEligibility{CanonicalLocalTargetID: localTargetID, AgentTargetsAllowed: agentTargetsAllowed}, nil
 }
 
-// Execution targets may receive either RPC generations or a nested WASM policy.
-// Keep this separate from RPC host scopes so policy guests never launch as RPC.
+// Execution targets are selectable only when the plugin declares an agent host
+// scope (Agent RPC workers or standalone wasm-policy plugins). Plugins that
+// only declare control-plane host scope and project a nested agent policy face
+// apply their policy catalog to all agents automatically without per-node
+// target selection.
 func pluginHasAgentExecutionFace(runtime pluginsdk.Runtime) bool {
-	return pluginsdk.RuntimeDeclaresHostScope(runtime, pluginsdk.HostScopeAgent) || pluginsdk.RuntimeProjectsAgentPolicy(runtime)
+	return pluginsdk.RuntimeDeclaresHostScope(runtime, pluginsdk.HostScopeAgent)
 }
 
 func (s *PluginService) PackageDetail(ctx context.Context, candidate PluginPackageCandidate, pluginID string) (PluginPackageDetail, error) {
