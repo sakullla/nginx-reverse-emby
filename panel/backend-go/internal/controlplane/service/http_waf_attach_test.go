@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -415,6 +417,261 @@ func TestDisableMutationDetachesOfficialWAFHTTPPolicyRefsBeforeLifecycleMutation
 	}
 }
 
+func writeOfficialWAFSignedPackage(t *testing.T, pluginID, version string, key ed25519.PrivateKey) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile := func(rel, content string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(plugins.ConfigSchemaFile, `{"type":"object","properties":{},"additionalProperties":false}`)
+	exePath, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcArtifact, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcPath := fmt.Sprintf("artifacts/%s-%s/plugin", runtime.GOOS, runtime.GOARCH)
+	writeFile(rpcPath, string(rpcArtifact))
+	rpcSum := sha256.Sum256(rpcArtifact)
+	encodedWasm, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "plugin-sdk", "policy", "v1", "testdata", "compatible_guest.wasm.hex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasm, err := hex.DecodeString(strings.TrimSpace(string(encodedWasm)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile("artifacts/policy.wasm", string(wasm))
+	wasmSum := sha256.Sum256(wasm)
+	manifest := fmt.Sprintf(`schema_version: 1
+id: %s
+version: %s
+name: Official WAF
+compatibility:
+  host: "*"
+  agent: "*"
+runtime:
+  kind: rpc-service
+  abi: nre:rpc/v1
+  host_scope: control-plane
+  entry: plugin
+  policy_kind: waf
+  policy:
+    kind: wasm-policy
+    abi: nre:policy/v1
+    host_scope: agent
+    entry: artifacts/policy.wasm
+    resource_budget:
+      timeout_ms: 2
+      memory_bytes: 1048576
+      concurrency: 8
+      input_bytes: 65536
+      output_bytes: 4096
+    failure_policy:
+      on_error: fail-closed
+      on_budget: fail-closed
+      restart: never
+      core_fallback: preserve
+artifacts:
+  - path: %s
+    sha256: %s
+    size: %d
+    mode: executable
+    goos: %s
+    goarch: %s
+  - path: artifacts/policy.wasm
+    sha256: %s
+    size: %d
+    mode: wasm
+extension_points:
+  - ui.route
+  - http.request
+ui_route_id: waf
+permissions:
+  - name: http.inspect
+config_schema: config.schema.json
+resource_budget:
+  timeout_ms: 2000
+  memory_bytes: 1048576
+  concurrency: 8
+  input_bytes: 65536
+  output_bytes: 4096
+  cpu_millis: 100
+  restarts: 1
+failure_policy:
+  on_error: fail-closed
+  on_budget: fail-closed
+  restart: on-failure
+  core_fallback: preserve
+signature:
+  algorithm: ed25519
+  key_id: test-fixture
+  file: package.sig
+cleanup:
+  instances: delete
+  config: delete
+  owned_data: delete
+  grants: delete
+  shared_refs: retain
+  audit_events: retain
+`, pluginID, version, rpcPath, hex.EncodeToString(rpcSum[:]), len(rpcArtifact), runtime.GOOS, runtime.GOARCH, hex.EncodeToString(wasmSum[:]), len(wasm))
+	writeFile(plugins.PackageManifestFile, manifest)
+	packageDigest, err := plugins.ComputePackageDigest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(plugins.PackageDigestFile, packageDigest+"\n")
+	writeFile(plugins.PackageSignatureFile, base64.StdEncoding.EncodeToString(ed25519.Sign(key, []byte(packageDigest)))+"\n")
+	return root
+}
+
+func importOfficialWAFPackageCandidate(t *testing.T, cacheRoot, pkgRoot string, validator *plugins.Validator, trust marketplace.SignatureTrust) PluginPackageCandidate {
+	t.Helper()
+	validated, err := validator.ValidatePackage(pkgRoot, plugins.PackageExpectation{SignatureKeyID: trust.KeyID})
+	if err != nil {
+		t.Fatalf("ValidatePackage() error = %v", err)
+	}
+	cachePath, err := marketplace.ImportVerifiedPackage(cacheRoot, validated, validator, trust)
+	if err != nil {
+		t.Fatalf("ImportVerifiedPackage() error = %v", err)
+	}
+	return PluginPackageCandidate{
+		Package: validated, Runtime: validated.Manifest.Runtime, Artifacts: append([]plugins.Artifact(nil), validated.Manifest.Artifacts...),
+		SignatureTrust: trust, CachePath: cachePath, validator: validator,
+		sourceID: trust.SourceID, sourceKind: trust.SourceKind, sourceRiskLabel: marketplace.UntrustedRiskLabel,
+	}
+}
+
+func TestCompleteUpgradeAttachesOfficialWAFHTTPPolicyRefs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed WAF attach scenarios run in the full test tier")
+	}
+	root := t.TempDir()
+	store, err := newServiceSQLiteStore(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := WithSystemMutationPrincipal(t.Context(), "system:test")
+	now := time.Now().UTC()
+	if err := store.UpsertBuiltinResourceGroup(ctx, storage.ResourceGroupRow{ID: "default", Name: "default", Builtin: true, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	unattached := testHTTPWAFRuleRow(1, "local", "")
+	unattached.FrontendURL = "http://app-a.example"
+	if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{unattached}); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheRoot := filepath.Join(root, "plugins", "packages")
+	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := base64.StdEncoding.EncodeToString(pub)
+	fingerprint, err := marketplace.SourceSignerFingerprint(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := marketplace.SignatureTrust{
+		SourceID: "waf-upgrade-fixture", SourceKind: marketplace.SourceKindCustom,
+		KeyID: "test-fixture", PublicKey: publicKey, Fingerprint: fingerprint,
+	}
+	validator := plugins.NewValidator(plugins.ValidatorOptions{
+		TrustedSigners:      map[string]ed25519.PublicKey{"test-fixture": pub},
+		TrustedSignerPolicy: plugins.TrustedSignerPolicyExact,
+	})
+	svc := NewPluginService(store, cacheRoot)
+	svc.validator = validator
+	svc.ConfigureRevisionMutations(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+
+	pluginID := "official.waf"
+	v1 := importOfficialWAFPackageCandidate(t, cacheRoot, writeOfficialWAFSignedPackage(t, pluginID, "0.2.1", key), validator, trust)
+	if _, err := svc.Install(ctx, PluginInstallRequest{Package: v1, ActorID: "admin", RiskAccepted: true, ConfirmedPermissions: []string{"http.inspect"}}); err != nil {
+		t.Fatalf("Install() error = %v", err)
+	}
+	configured, err := svc.Configure(ctx, PluginConfigureRequest{
+		PluginID: pluginID, InstanceID: "waf-default", ResourceGroupID: "default", Config: json.RawMessage(`{}`), ActorID: "admin",
+	})
+	if err != nil {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	installedAfterCfg := mustInstalledPlugin(t, store, pluginID)
+	if _, err := svc.CompleteConfigure(ctx, PluginApplyResult{
+		PluginID:       pluginID,
+		InstanceID:     configured.ID,
+		OperationID:    installedAfterCfg.PendingOperationID,
+		TargetRevision: installedAfterCfg.PendingRevision,
+		TargetDigest:   v1.Package.Digest,
+		ConfigVersion:  configured.PendingVersion,
+		ActorID:        "admin",
+		Applied:        true,
+		AgentResults:   map[string]any{"local": map[string]any{"state": "applied"}},
+	}); err != nil {
+		t.Fatalf("CompleteConfigure() error = %v", err)
+	}
+	// Simulate an enabled plugin whose prior Enable failed (degraded), leaving
+	// HTTP rules unattached before a subsequent Upgrade succeeds.
+	enabledStaged, err := svc.Enable(ctx, pluginID, "admin")
+	if err != nil {
+		t.Fatalf("Enable() error = %v", err)
+	}
+	if _, err := svc.CompleteLifecycleApply(ctx, PluginApplyResult{
+		PluginID:       pluginID,
+		InstanceID:     "waf-default",
+		OperationID:    enabledStaged.PendingOperationID,
+		TargetRevision: enabledStaged.PendingRevision,
+		TargetDigest:   v1.Package.Digest,
+		ActorID:        "admin",
+		Applied:        false,
+		AgentResults:   map[string]any{"control-plane-runtime": map[string]any{"state": "failed"}},
+	}); err != nil {
+		t.Fatalf("CompleteLifecycleApply(failed) error = %v", err)
+	}
+
+	v2 := importOfficialWAFPackageCandidate(t, cacheRoot, writeOfficialWAFSignedPackage(t, pluginID, "0.2.2", key), validator, trust)
+	staged, err := svc.Upgrade(ctx, PluginUpgradeRequest{PluginID: pluginID, Package: v2, ActorID: "admin", RiskAccepted: true, ConfirmedPermissions: []string{"http.inspect"}})
+	if err != nil {
+		t.Fatalf("Upgrade() error = %v", err)
+	}
+	completed, err := svc.CompleteUpgrade(ctx, PluginApplyResult{
+		PluginID:       pluginID,
+		InstanceID:     "waf-default",
+		OperationID:    staged.PendingOperationID,
+		TargetRevision: staged.PendingRevision,
+		TargetDigest:   v2.Package.Digest,
+		ActorID:        "admin",
+		Applied:        true,
+		AgentResults:   map[string]any{"local": map[string]any{"state": "applied"}},
+	})
+	if err != nil {
+		t.Fatalf("CompleteUpgrade() error = %v", err)
+	}
+	if completed.CurrentLifecycle != "active" {
+		t.Fatalf("CompleteUpgrade lifecycle = %q, want active", completed.CurrentLifecycle)
+	}
+	local, err := store.ListHTTPRules(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := parseRulePolicyRef(httpWAFRuleByID(t, local, 1).PolicyRefJSON)
+	if ref == nil || ref.ID != "waf-default" || string(ref.Overlay) != `{"mode":"observe"}` {
+		t.Fatalf("expected CompleteUpgrade to attach official WAF policy_ref, got %+v", local)
+	}
+}
+
 func latestWAFCoordinatorSnapshot(t *testing.T, store *storage.GormStore, agentID string) storage.Snapshot {
 	t.Helper()
 	pointer, found, err := store.GetAgentRevisionPointer(t.Context(), agentID)
@@ -518,6 +775,7 @@ func newOfficialWAFDisableLifecycleFixture(t *testing.T) officialWAFDisableLifec
 	sourceID := "waf-attach-fixture"
 	identity := storage.PluginPackageIdentity(digest, sourceID, fingerprint)
 	cacheRoot := filepath.Join(root, "plugins", "packages")
+	t.Cleanup(func() { _ = marketplace.DiscardVerifiedCacheRoot(cacheRoot) })
 	wasm := []byte("waf-policy-wasm-" + pluginID)
 	wasmDigest := sha256.Sum256(wasm)
 	rpcDigest := sha256.Sum256([]byte("rpc-" + pluginID))
