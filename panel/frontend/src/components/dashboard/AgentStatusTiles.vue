@@ -3,7 +3,7 @@
     <RouterLink
       v-for="agent in agents"
       :key="agent.id"
-      :to="`/agents/${agent.id}`"
+      :to="`/agents/${encodeURIComponent(agent.id)}`"
       class="agent-tile"
       :class="tileClass(agent)"
       :title="tileTitle(agent)"
@@ -12,52 +12,59 @@
     >
       <span class="agent-tile__dot" aria-hidden="true"></span>
       <span class="agent-tile__body">
-        <span class="agent-tile__name">{{ agent.name || agent.id }}</span>
+        <span class="agent-tile__name-row">
+          <span class="agent-tile__name">{{ agent.name || agent.id }}</span>
+          <span v-if="isNeedsUpgrade(agent)" class="agent-tile__upgrade" data-testid="agent-tile-upgrade">
+            {{ t('overview.tiles.needsUpgrade') }}
+          </span>
+        </span>
         <span class="agent-tile__meta">
           <span class="agent-tile__status">{{ statusLabel(agent) }}</span>
           <span v-if="endpointLabel(agent)" class="agent-tile__endpoint">{{ endpointLabel(agent) }}</span>
         </span>
       </span>
       <span v-if="detailed" class="agent-tile__counts">
-        <span>HTTP {{ agent.http_rules_count || 0 }}</span>
-        <span>L4 {{ agent.l4_rules_count || 0 }}</span>
+        <span>{{ t('overview.tiles.webCount', { count: serviceCount(agent, 'web') }) }}</span>
+        <span>{{ t('overview.tiles.portCount', { count: serviceCount(agent, 'port') }) }}</span>
       </span>
     </RouterLink>
   </div>
 </template>
 
 <script setup>
+import { RouterLink } from 'vue-router'
 import { getAgentSyncStatus } from '../../utils/syncStatus'
 import { getAgentEndpointLabel } from '../../utils/agentHelpers'
-import { locale } from '../../i18n/index.js'
+import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
+import { useI18n } from '../../i18n'
 
 defineProps({
   agents: { type: Array, default: () => [] },
-  // 少量节点时切整行详细模式,避免宽卡里只有几个小磁贴
   detailed: { type: Boolean, default: false }
 })
 
-const STATUS_LABELS_ZH = {
-  online: '已同步',
-  pending: '待同步',
-  failed: '同步失败',
-  offline: '离线'
+const { locale, t } = useI18n()
+
+function isNeedsUpgrade(agent) {
+  return agent?.needs_upgrade === true || agent?.config_blocked === AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE
 }
 
-const STATUS_LABELS_EN = {
-  online: 'Synced',
-  pending: 'Pending Sync',
-  failed: 'Sync Failed',
-  offline: 'Offline'
+function serviceCount(agent, kind) {
+  if (agent?.services_count && typeof agent.services_count === 'object') {
+    return Number(agent.services_count[kind]) || 0
+  }
+  return kind === 'web' ? (Number(agent?.http_rules_count) || 0) : (Number(agent?.l4_rules_count) || 0)
 }
 
 function statusLabel(agent) {
-  const en = locale.value === 'en-US'
-  const map = en ? STATUS_LABELS_EN : STATUS_LABELS_ZH
-  return map[getAgentSyncStatus(agent)] || (en ? 'Unknown' : '未知')
+  const status = getAgentSyncStatus(agent)
+  if (status === 'online') return t('overview.tiles.synced')
+  if (status === 'pending') return t('overview.tiles.pending')
+  if (status === 'failed') return t('overview.tiles.failed')
+  if (status === 'offline') return t('overview.tiles.offline')
+  return t('overview.tiles.unknown')
 }
 
-// 磁贴副信息展示节点入口地址:优先 DDNS 域名,其次 agent_url 主机名 / last_seen IP
 function endpointLabel(agent) {
   const label = getAgentEndpointLabel(agent)
   return label === '—' ? '' : label
@@ -65,7 +72,7 @@ function endpointLabel(agent) {
 
 function tileTitle(agent) {
   const name = agent.name || agent.id
-  const status = statusLabel(agent)
+  const status = isNeedsUpgrade(agent) ? `${statusLabel(agent)} (${t('overview.tiles.needsUpgrade')})` : statusLabel(agent)
   const endpoint = endpointLabel(agent)
   const sep = locale.value === 'en-US' ? ', ' : '，'
   return endpoint ? `${name}${sep}${status}${sep}${endpoint}` : `${name}${sep}${status}`
@@ -76,7 +83,8 @@ function tileClass(agent) {
   return {
     'agent-tile--offline': status === 'offline',
     'agent-tile--failed': status === 'failed',
-    'agent-tile--pending': status === 'pending'
+    'agent-tile--pending': status === 'pending',
+    'agent-tile--upgrade': isNeedsUpgrade(agent)
   }
 }
 </script>
@@ -121,7 +129,7 @@ function tileClass(agent) {
   min-width: 0;
   transition: background var(--duration-fast) var(--ease-default),
     border-color var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .agent-tile:hover {
@@ -138,7 +146,8 @@ function tileClass(agent) {
   flex-shrink: 0;
 }
 
-.agent-tile--pending .agent-tile__dot {
+.agent-tile--pending .agent-tile__dot,
+.agent-tile--upgrade .agent-tile__dot {
   background: var(--color-warning, #fbbf24);
   box-shadow: 0 0 0 3px var(--color-warning-subtle);
 }
@@ -158,15 +167,38 @@ function tileClass(agent) {
   flex-direction: column;
   gap: 0.15rem;
   min-width: 0;
+  flex: 1;
+}
+
+.agent-tile__name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 
 .agent-tile__name {
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-tile__upgrade {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1-5);
+  height: 1.125rem;
+  border-radius: var(--radius-full);
+  background: var(--color-warning-50);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 22%, transparent);
+  color: var(--color-warning);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .agent-tile__meta {
@@ -188,16 +220,17 @@ function tileClass(agent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .agent-tile--offline .agent-tile__status,
 .agent-tile--failed .agent-tile__status {
   color: var(--color-danger, #ef4444);
-  font-weight: 600;
+  font-weight: var(--font-semibold);
 }
 
 .agent-tile--pending .agent-tile__status {
-  color: var(--color-warning, #fbbf24);
+  color: var(--color-warning, #d97706);
 }
 </style>

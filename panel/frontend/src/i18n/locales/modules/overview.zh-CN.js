@@ -1,0 +1,311 @@
+// Overview dashboard, onboarding checklist, global search, help drawer,
+// troubleshooting guidance, and service-centric traffic modules.
+export default {
+  overview: {
+    title: '集群概览',
+    subtitle: '查看服务运行状况、节点健康与流量趋势',
+    publishService: '发布服务',
+    loadingLabel: '概览加载中',
+    agentsErrorTitle: '节点列表加载失败',
+    agentsErrorFallback: '请检查控制面连接后重试',
+    emptyNodesTitle: '还没有节点',
+    emptyNodesDesc: '先加入一台 Agent 节点，这里会显示服务、节点在线状态与流量趋势。',
+    emptyNodesAction: '去加入节点',
+    emptyServicesTitle: '还没有发布任何服务',
+    emptyServicesDesc: '选择一个类型开始，向导会自动处理转发路径与 HTTPS 证书。',
+    emptyServicesWeb: '发布网站服务',
+    emptyServicesPort: '转发端口服务',
+    nodesTitle: '节点状态',
+    viewAllNodes: '查看全部',
+    attention: {
+      label: '需关注',
+      allClear: '一切正常，没有需要关注的异常',
+      error: '集群状态获取失败',
+      retry: '重试',
+      loading: '检查集群状态…',
+      servicesAttention: '个服务需关注',
+      nodesNeedUpgrade: '个节点需升级',
+      nodesOffline: '个节点离线',
+      nodesBlocked: '个节点流量阻断',
+      certsExpiring: '个证书即将过期',
+      nodesSyncFailed: '个节点同步失败',
+      affectedServicesHint: '影响 {count} 个服务'
+    },
+    metrics: {
+      title: '服务与集群指标',
+      nodesOnline: '节点在线',
+      allOnline: '全部在线',
+      offlineCount: '{count} 个离线',
+      upgradeCount: '{count} 个需升级',
+      webServices: '网站服务',
+      portServices: '端口服务',
+      certs: '证书',
+      certsExpiring: '{count} 个即将过期',
+      certsHealthy: '证书正常',
+      otherNodes: '其他',
+      statusActive: '{count} 运行中',
+      statusPending: '{count} 待生效',
+      statusIssue: '{count} 异常'
+    },
+    tiles: {
+      synced: '已同步',
+      pending: '待同步',
+      failed: '同步失败',
+      offline: '离线',
+      needsUpgrade: '需升级',
+      unknown: '未知',
+      webCount: '网站 {count}',
+      portCount: '端口 {count}'
+    },
+    onboarding: {
+      ariaLabel: '新手上手清单',
+      title: '三步发布你的第一个服务',
+      desc: '清单进度根据当前真实数据自动更新，可随时跳过或从帮助入口重新打开。',
+      progress: '{done} / {total}',
+      skip: '跳过引导',
+      close: '收起清单',
+      completedBanner: '全部步骤已完成，随时可以从右上角“帮助”重新打开此清单。',
+      done: '已完成',
+      stepNodeTitle: '确认在线节点',
+      stepNodeHint: '至少有 1 台节点在线即可接收服务配置',
+      stepNodeReady: '{count} 个节点在线',
+      stepNodeAction: '管理节点',
+      stepServiceTitle: '发布第一个服务',
+      stepServiceHint: '选择网站服务（HTTP/HTTPS）或端口转发服务（TCP/UDP）',
+      stepServiceWeb: '发布网站',
+      stepServicePort: '转发端口',
+      stepServiceReady: '已发布 {count} 个服务',
+      stepVerifyTitle: '打开或确认访问',
+      stepVerifyHint: '通过访问地址实际验证连通性，确认客户端可达',
+      stepVerifyWaiting: '请先完成第二步发布服务',
+      stepVerifyOpen: '打开访问地址',
+      stepVerifyInspect: '查看服务详情',
+      stepVerifyConfirm: '我已确认可访问',
+      stepVerifyConfirmed: '已确认客户端访问'
+    },
+    traffic: {
+      loading: '流量统计加载中',
+      errorTitle: '流量数据加载失败',
+      errorFallback: '无法获取流量统计数据，请稍后重试。',
+      trendTitle: '流量趋势',
+      viewAria: '趋势视角',
+      granularityAria: '趋势粒度',
+      byNode: '按节点',
+      byService: '按服务',
+      granularityHour: '小时',
+      granularityDay: '日',
+      granularityMonth: '月',
+      allNodes: '全部节点',
+      healthBadge: '概览',
+      nodesCount: '{count} 个节点',
+      used: '已用',
+      remaining: '剩余',
+      usage: '占比',
+      unlimited: '无限制',
+      noQuota: '未设置额度',
+      availableQuota: '可用额度',
+      ofQuota: '占额度 {pct}%',
+      usedOverQuota: '已用 / 额度',
+      emptyTrendTitle: '暂无流量数据',
+      emptyTrendDesc: '节点上报流量后将在此显示趋势',
+      topTitle: '流量 TOP',
+      modeNode: '节点',
+      modeService: '服务',
+      categoryService: '服务',
+      categoryRelay: 'Relay',
+      categoryFallback: '系列',
+      emptyServicesTitle: '暂无服务流量数据',
+      emptyServicesDesc: '服务产生流量后将在此显示排行',
+      emptyNodesTitle: '暂无节点数据',
+      emptyNodesDesc: '节点上报流量后将在此显示排行',
+      breakdown: {
+        all: '全部',
+        name: '名称',
+        usage: '用量',
+        share: '占比',
+        io: '收发',
+        empty: '暂无分项流量',
+        perPageAria: '每页条数',
+        perPage: '{count} 条/页',
+        serviceLabel: '服务 #{id}',
+        httpRuleLabel: '网站服务 #{id}',
+        l4RuleLabel: '端口服务 #{id}',
+        relayLabel: 'Relay 监听 #{id}',
+        hostTotal: '主机总计',
+        hostInterface: '接口 {id}'
+      },
+      modal: {
+        title: '流量趋势 — {label}',
+        comparePrev: '对比上期',
+        empty: '暂无趋势数据',
+        currentTotal: '当前合计',
+        previousTotal: '上期合计',
+        change: '环比',
+        average: '均值'
+      },
+      summary: {
+        loading: '加载中…',
+        totalTraffic: '总流量',
+        analyze: '分析',
+        remaining: '剩余',
+        manage: '管理',
+        upDown: '上行 / 下行',
+        currentRate: '当前速率',
+        unlimited: '无限制',
+        noMonthlyQuota: '未设置月额度',
+        quotaSub: '占额度 {pct}% · 额度 {quota}'
+      },
+      bar: {
+        usage: '用量 {value}',
+        rx: '入 {value}',
+        tx: '出 {value}',
+        ofNode: '占节点 {pct}%'
+      }
+    }
+  },
+  globalSearch: {
+    dialogAria: '全局搜索',
+    placeholder: '搜索服务名 / 域名 / 端口 / ID / 节点 / 证书 / 插件…',
+    clearAria: '清除搜索',
+    partialWarning: '部分资源请求失败，结果可能不完整',
+    retry: '重试',
+    searching: '搜索中…',
+    quickNavAria: '快捷导航',
+    quickNavTitle: '快捷导航',
+    navBadge: '导航',
+    empty: '未找到匹配结果',
+    resultsAria: '搜索结果',
+    countSuffix: '{count} 条',
+    hintSelect: '选择',
+    hintOpen: '打开',
+    hintClose: '关闭',
+    groups: {
+      services: '服务',
+      agents: '节点',
+      plugins: '已安装插件'
+    },
+    types: {
+      webService: '网站',
+      portService: '端口',
+      service: '服务',
+      agent: '节点',
+      cert: '证书',
+      relay: 'Relay',
+      plugin: '插件'
+    },
+    certStatus: {
+      active: '生效中',
+      pending: '待签发',
+      inactive: '未激活'
+    },
+    quickNav: {
+      overview: '概览',
+      overviewDesc: '服务统计、节点健康与流量趋势',
+      services: '服务中心',
+      servicesDesc: '统一管理网站与端口转发服务',
+      serviceCreate: '发布新服务',
+      serviceCreateDesc: '通过向导创建网站或端口转发服务',
+      agents: '节点管理',
+      agentsDesc: '查看、接入与升级 Agent 节点',
+      certs: '公网证书',
+      certsDesc: '管理与自动签发 HTTPS 证书',
+      logs: '日志中心',
+      logsDesc: '查看代理访问、节点运行与操作审计日志',
+      notifications: '通知中心',
+      notificationsDesc: '管理主动告警渠道与投递历史',
+      plugins: '已安装插件',
+      pluginsDesc: '管理已安装插件及运行状态',
+      marketplace: '插件市场',
+      marketplaceDesc: '浏览与安装扩展插件',
+      relayListeners: 'Relay 监听器',
+      relayListenersDesc: '查看服务托管与自定义中继监听器',
+      egressProfiles: '出口 Profile',
+      egressProfilesDesc: '配置上游访问出网代理',
+      pki: '内部 PKI',
+      pkiDesc: '控制面与节点内部身份证书',
+      settings: '系统设置',
+      settingsDesc: '偏好、备份导入导出与关于'
+    }
+  },
+  help: {
+    buttonLabel: '帮助',
+    drawerTitle: '帮助与新手引导',
+    drawerSubtitle: '快速上手、常见故障排查与文档入口',
+    onboardingTitle: '新手上手清单',
+    onboardingDesc: '按在线节点、发布第一个服务和确认访问三步完成初次接入。',
+    onboardingProgress: '已完成 {done}/{total}',
+    reopenOnboarding: '重新打开上手引导',
+    publishService: '发布服务',
+    troubleshootingTitle: '常见故障排查',
+    troubleshootingDesc: '遇到端口不通、域名未解析、证书失败或节点版本受限时按步骤排查。',
+    quickLinksTitle: '快速入口',
+    linkWebTitle: '发布网站服务（HTTP/HTTPS）',
+    linkWebDesc: '把内网 Web 应用通过域名安全发布到公网',
+    linkPortTitle: '转发端口服务（TCP/UDP）',
+    linkPortDesc: '开放 SSH、游戏服务器、数据库或 TLS SNI 分流端口',
+    linkDocsTitle: '在线文档站',
+    linkDocsDesc: '查看完整指南、服务配置参考与升级迁移说明'
+  },
+  troubleshooting: {
+    actions: {
+      openNodes: '前往节点管理',
+      openCerts: '前往证书中心',
+      openServices: '前往服务中心'
+    },
+    guides: {
+      port: {
+        title: '端口未放行或连接被拒绝',
+        summary: '入口端口或后端端口无法建立连接，常见于防火墙拦截、端口被占用或后端未监听。',
+        steps: {
+          0: '检查入口节点宿主机防火墙与云厂商安全组是否已放行对应 TCP/UDP 端口。',
+          1: '确认后端服务正在运行且监听在正确地址（例如 127.0.0.1 或内网 IP），排除端口占用冲突。',
+          2: '在服务详情页运行“诊断”验证入口节点与服务侧节点的真实连通性。'
+        }
+      },
+      dns: {
+        title: 'DNS 尚未正确解析',
+        summary: '访问域名无法解析到入口节点公网 IP，或 DNS-01 校验记录尚未生效。',
+        steps: {
+          0: '确认域名的 A / AAAA 或 CNAME 记录已指向入口节点的公网地址，且未开启冲突代理。',
+          1: '使用 dig 或 nslookup 检查公网 DNS 是否已生效（修改记录后通常需等待数分钟传播）。',
+          2: '若使用 DNS-01 自动签发证书，检查对应 DNS 提供商 API 凭证和权限是否有效。'
+        }
+      },
+      certificate: {
+        title: 'HTTPS 证书签发或续签失败',
+        summary: 'ACME 校验未通过或证书即将过期，服务不会静默降级为 HTTP。',
+        steps: {
+          0: 'HTTP-01 方式需确保域名已解析到入口节点且公网 80 端口可访问；DNS-01 方式需检查 DNS 凭证。',
+          1: '在证书中心查看具体 ACME 报错信息，修正网络或域名配置后点击重试签发。',
+          2: '若证书已在服务详情报错，可在确认环境就绪后点击服务的“重试”重新收敛。'
+        }
+      },
+      needs_upgrade: {
+        title: '节点版本过旧，需要升级',
+        summary: '该 Agent 尚未支持服务中心同步协议（service_snapshot_v2），控制面已暂停向其下发新配置。',
+        steps: {
+          0: '节点当前会继续运行最后一次已应用的配置，不会立即中断既有转发。',
+          1: '前往“节点管理”查看升级指引，通过版本策略热升级或手动更新该节点二进制。',
+          2: '节点升级并重新上报能力后，版本门控会自动解除并立即同步最新服务配置。'
+        }
+      },
+      offline: {
+        title: '节点离线或心跳超时',
+        summary: '控制面暂时无法与节点通信，配置变更将在节点恢复在线后生效。',
+        steps: {
+          0: '检查目标节点的 go-agent 进程是否运行正常以及宿主机网络是否可达控制面。',
+          1: '查看节点侧运行日志，确认控制面地址、认证 Token 或 TLS 证书未过期。',
+          2: '节点重新上线后会自动拉取最新配置，也可在服务详情页手动重试。'
+        }
+      },
+      conflict: {
+        title: '入口地址或端口存在冲突',
+        summary: '同一入口节点上已有其他服务占用了相同的域名或协议/端口区间。',
+        steps: {
+          0: '在服务中心按该入口节点筛选，定位占用同一域名或端口的现有服务。',
+          1: '更换新的域名/端口，或调整原有服务配置后再重新提交。'
+        }
+      }
+    }
+  }
+}

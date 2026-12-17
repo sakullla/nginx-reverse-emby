@@ -73,6 +73,9 @@ function createAlertFixtureDeliveries() {
       attempts: 1,
       title: L('节点恢复在线: edge-hk-01', 'Node Recovered: edge-hk-01'),
       summary: L('边缘节点 edge-hk-01 已重新建立心跳连接，延迟 24ms', 'Edge node edge-hk-01 reconnected with 24ms heartbeat latency'),
+      affected_services: [
+        { id: 2, name: L('Jellyfin 平滑切换', 'Jellyfin Cutover'), kind: 'web', entry_agent_id: 'edge-hk-01' }
+      ],
       created_at: '2026-12-16T09:42:10Z'
     },
     {
@@ -85,6 +88,9 @@ function createAlertFixtureDeliveries() {
       attempts: 3,
       title: L('证书续签失败: media.example.com', 'Certificate Renewal Failed: media.example.com'),
       summary: L('ACME DNS-01 校验超时，当前证书将于 9 天后到期', 'ACME DNS-01 challenge timed out; current certificate expires in 9 days'),
+      affected_services: [
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'local' }
+      ],
       error_message: 'POST https://hooks.ops.example.com/nre-alerts -> HTTP 502 Bad Gateway: upstream gateway timeout after 10000ms (attempt 3/3)',
       created_at: '2026-12-16T09:15:44Z'
     },
@@ -98,6 +104,10 @@ function createAlertFixtureDeliveries() {
       attempts: 1,
       title: L('流量配额预警: edge-1', 'Traffic Quota Warning: edge-1'),
       summary: L('节点 edge-1 本周期流量已达月度配额 85.4% (1.71 TiB / 2.00 TiB)', 'Node edge-1 reached 85.4% of monthly quota (1.71 TiB / 2.00 TiB)'),
+      affected_services: [
+        { id: 1, name: L('Emby 家庭影院', 'Emby Media'), kind: 'web', entry_agent_id: 'edge-1' },
+        { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'edge-1' }
+      ],
       created_at: '2026-12-16T08:05:19Z'
     },
     {
@@ -110,6 +120,9 @@ function createAlertFixtureDeliveries() {
       attempts: 1,
       title: L('节点离线告警: us-west-02', 'Node Offline Alert: us-west-02'),
       summary: L('节点 us-west-02 连续 3 次心跳超时，当前标记为离线', 'Node us-west-02 missed 3 consecutive heartbeats and is marked offline'),
+      affected_services: [
+        { id: 5, name: L('Minecraft 服务器', 'Minecraft Server'), kind: 'port', entry_agent_id: 'us-west-02' }
+      ],
       created_at: '2026-12-16T07:30:02Z'
     }
   ]

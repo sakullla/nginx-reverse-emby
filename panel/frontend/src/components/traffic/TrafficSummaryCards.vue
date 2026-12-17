@@ -7,7 +7,7 @@
       role="status"
       aria-live="polite"
     >
-      加载中…
+      {{ t('overview.traffic.summary.loading') }}
     </div>
     <div v-else class="traffic-summary-cards__grid">
       <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
@@ -16,7 +16,7 @@
             <circle cx="12" cy="12" r="10"/>
             <path d="M12 2a10 10 0 0 1 10 10H12V2z"/>
           </svg>
-          <span class="traffic-summary-card__label">总流量</span>
+          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.totalTraffic') }}</span>
           <button
             type="button"
             class="traffic-summary-card__action"
@@ -24,7 +24,7 @@
             :disabled="showLoading"
             @click.stop="$emit('open-analysis')"
           >
-            分析
+            {{ t('overview.traffic.summary.analyze') }}
           </button>
         </div>
         <span class="traffic-summary-card__value" data-testid="traffic-summary-used">{{ formatBytes(displayedUsedBytes) }}</span>
@@ -42,7 +42,7 @@
             <path d="M4.93 19.07l2.83-2.83"/>
             <path d="M16.24 7.76l2.83-2.83"/>
           </svg>
-          <span class="traffic-summary-card__label">剩余</span>
+          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.remaining') }}</span>
           <button
             type="button"
             class="traffic-summary-card__action"
@@ -50,7 +50,7 @@
             :disabled="showLoading"
             @click.stop="$emit('open-management')"
           >
-            管理
+            {{ t('overview.traffic.summary.manage') }}
           </button>
         </div>
         <span class="traffic-summary-card__value" data-testid="traffic-summary-remaining">{{ remainingDisplay }}</span>
@@ -64,7 +64,7 @@
             <polyline points="7 21 3 17 7 13"/>
             <line x1="15" y1="17" x2="3" y2="17"/>
           </svg>
-          <span class="traffic-summary-card__label">上行 / 下行</span>
+          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.upDown') }}</span>
         </div>
         <span class="traffic-summary-card__value traffic-summary-card__value--rates">
           <span class="traffic-summary-card__rate-row" data-testid="traffic-summary-up">↑ {{ formatBytes(summary.tx_bytes) }}</span>
@@ -76,7 +76,7 @@
           <svg class="traffic-summary-card__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
           </svg>
-          <span class="traffic-summary-card__label">当前速率</span>
+          <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.currentRate') }}</span>
         </div>
         <span v-if="rateRows.length" class="traffic-summary-card__value traffic-summary-card__value--rates">
           <span
@@ -99,7 +99,9 @@
 import { computed } from 'vue'
 import { agentTrafficBytes, formatBytes, formatQuota, usagePercent } from '../../utils/trafficStats.js'
 import { rate } from '../../utils/agentMetrics.js'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
+
+const { t } = useI18n()
 
 const props = defineProps({
   summary: { type: Object, default: () => ({}) },
@@ -123,15 +125,15 @@ const usedSub = computed(() => {
   if (showLoading.value) return null
   if (!hasQuota.value) return null
   if (percent.value == null) return null
-  if (locale.value === 'en-US') {
-    return `${percent.value}% of quota · Quota ${formatQuota(props.summary.monthly_quota_bytes, 'Unlimited')}`
-  }
-  return `占额度 ${percent.value}% · 额度 ${formatQuota(props.summary.monthly_quota_bytes, '无限制')}`
+  return t('overview.traffic.summary.quotaSub', {
+    pct: percent.value,
+    quota: formatQuota(props.summary.monthly_quota_bytes, t('overview.traffic.summary.unlimited'))
+  })
 })
 
 const remainingDisplay = computed(() => {
   if (showLoading.value) return '—'
-  if (!hasQuota.value) return locale.value === 'en-US' ? 'Unlimited' : '无限制'
+  if (!hasQuota.value) return t('overview.traffic.summary.unlimited')
   if (props.summary.remaining_bytes != null && props.summary.remaining_bytes !== '') {
     return formatBytes(props.summary.remaining_bytes)
   }
@@ -142,7 +144,7 @@ const remainingDisplay = computed(() => {
 
 const remainingSub = computed(() => {
   if (showLoading.value) return null
-  if (!hasQuota.value) return locale.value === 'en-US' ? 'No monthly quota set' : '未设置月额度'
+  if (!hasQuota.value) return t('overview.traffic.summary.noMonthlyQuota')
   return null
 })
 

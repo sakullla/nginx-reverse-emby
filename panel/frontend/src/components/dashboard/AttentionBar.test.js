@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import AttentionBar from './AttentionBar.vue'
+import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 function mountBar(props) {
   return mount(AttentionBar, {
@@ -12,53 +14,88 @@ function mountBar(props) {
 }
 
 const emptyAttention = {
-  offline: { count: 0, agent_ids: [] },
-  blocked: { count: 0, agent_ids: [] },
+  offline: { count: 0, agent_ids: [], affected_services: [] },
+  blocked: { count: 0, agent_ids: [], affected_services: [] },
   expiring_certs: { count: 0, items: [] },
-  sync_failed: { count: 0, agent_ids: [] }
+  sync_failed: { count: 0, agent_ids: [], affected_services: [] },
+  services: { total: 2, web: 1, port: 1, by_status: { active: 2 }, attention: [] }
 }
 
+afterEach(() => {
+  setLocale('zh-CN', { persist: false })
+})
+
 describe('AttentionBar', () => {
-  it('renders clickable chips for each active signal with jump targets', () => {
+  it('renders clickable chips for service, upgrade, node, and certificate signals with jump targets', () => {
     const wrapper = mountBar({
+      agents: [
+        { id: 'edge-hk', status: 'online', config_blocked: 'needs_upgrade', needs_upgrade: true }
+      ],
       attention: {
-        offline: { count: 2, agent_ids: ['edge-1', 'edge-2'] },
-        blocked: { count: 1, agent_ids: ['edge-b'] },
-        expiring_certs: { count: 3, items: [] },
-        sync_failed: { count: 2, agent_ids: ['edge-1', 'edge-3'] }
+        offline: { count: 2, agent_ids: ['edge-1', 'edge-2'], affected_services: [{ id: 10, name: 'Emby', kind: 'web' }] },
+        blocked: { count: 1, agent_ids: ['edge-b'], affected_services: [] },
+        expiring_certs: { count: 3, items: [{ id: 1, domain: 'media.example.com', affected_services: [{ id: 10, name: 'Emby', kind: 'web' }] }] },
+        sync_failed: { count: 2, agent_ids: ['edge-1', 'edge-3'], affected_services: [] },
+        services: {
+          total: 4,
+          web: 3,
+          port: 1,
+          by_status: { active: 2, failed: 1, blocked: 1 },
+          attention: [{ id: 10, name: 'Emby', kind: 'web' }, { id: 11, name: 'MC', kind: 'port' }]
+        }
       }
     })
 
     const links = wrapper.findAllComponents(RouterLinkStub)
-    expect(links).toHaveLength(4)
+    expect(links).toHaveLength(6)
 
-    const offline = wrapper.find('[data-testid="attention-offline"]')
+    const services = wrapper.get('[data-testid="attention-services"]')
+    expect(services.text()).toContain('2')
+    expect(wrapper.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services?status=failed')
+
+    const upgrade = wrapper.get('[data-testid="attention-upgrade"]')
+    expect(upgrade.text()).toContain('1')
+    expect(upgrade.text()).toContain('需升级')
+    expect(wrapper.findComponent('[data-testid="attention-upgrade"]').props('to')).toBe('/agents/edge-hk')
+
+    const offline = wrapper.get('[data-testid="attention-offline"]')
     expect(offline.text()).toContain('2')
     expect(offline.text()).toContain('离线')
+    expect(offline.text()).toContain('影响 1 个服务')
     expect(wrapper.findComponent('[data-testid="attention-offline"]').props('to')).toBe('/agents?status=offline')
 
-    const blocked = wrapper.find('[data-testid="attention-blocked"]')
+    const blocked = wrapper.get('[data-testid="attention-blocked"]')
     expect(blocked.text()).toContain('1')
     expect(blocked.text()).toContain('阻断')
     expect(wrapper.findComponent('[data-testid="attention-blocked"]').props('to')).toBe('/agents/edge-b')
 
-    const certs = wrapper.find('[data-testid="attention-certs"]')
+    const certs = wrapper.get('[data-testid="attention-certs"]')
     expect(certs.text()).toContain('3')
     expect(certs.text()).toContain('证书')
     expect(wrapper.findComponent('[data-testid="attention-certs"]').props('to')).toBe('/certs?expiring=true')
 
-    const sync = wrapper.find('[data-testid="attention-sync"]')
+    const sync = wrapper.get('[data-testid="attention-sync"]')
     expect(sync.text()).toContain('2')
     expect(sync.text()).toContain('同步失败')
     expect(wrapper.findComponent('[data-testid="attention-sync"]').props('to')).toBe('/agents?status=failed')
     expect(wrapper.get('.attention-bar__label svg').attributes('aria-hidden')).toBe('true')
   })
 
+  it('links a single-service attention signal directly to its service detail page', () => {
+    const wrapper = mountBar({
+      attention: {
+        ...emptyAttention,
+        services: { total: 1, web: 1, port: 0, by_status: { failed: 1 }, attention: [{ id: 42, name: 'Media', kind: 'web' }] }
+      }
+    })
+    expect(wrapper.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services/42')
+  })
+
   it('links a single-agent signal directly to the agent detail page', () => {
     const wrapper = mountBar({
       attention: {
         ...emptyAttention,
-        sync_failed: { count: 1, agent_ids: ['edge-9'] }
+        sync_failed: { count: 1, agent_ids: ['edge-9'], affected_services: [] }
       }
     })
     expect(wrapper.findComponent('[data-testid="attention-sync"]').props('to')).toBe('/agents/edge-9')
@@ -94,5 +131,17 @@ describe('AttentionBar', () => {
     const wrapper = mountBar({ attention: emptyAttention, error: true })
     expect(wrapper.find('[data-testid="attention-ok"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="attention-error"]').exists()).toBe(false)
+  })
+
+  it('renders cleanly in en-US with zero leaked Chinese', () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountBar({
+      agents: [{ id: 'edge-hk', status: 'online', config_blocked: 'needs_upgrade' }],
+      attention: {
+        ...emptyAttention,
+        offline: { count: 1, agent_ids: ['edge-2'], affected_services: [{ id: 1, name: 'App', kind: 'web' }] }
+      }
+    })
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

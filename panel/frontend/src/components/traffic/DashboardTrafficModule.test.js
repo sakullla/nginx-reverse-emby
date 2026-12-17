@@ -5,6 +5,8 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import DashboardTrafficModule from './DashboardTrafficModule.vue'
 import { fetchSystemInfo, fetchTrafficAggregate } from '../../api'
 import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
+import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const routerPush = vi.fn()
 
@@ -93,12 +95,8 @@ function buildAggregate(agentId = null, granularity = 'day') {
     trend,
     category_trend: [
       {
-        category: 'http_rule',
-        points: trend.map((p) => ({ ...p, accounted_bytes: Math.round(p.accounted_bytes * 0.5), rx_bytes: Math.round(p.rx_bytes * 0.5), tx_bytes: Math.round(p.tx_bytes * 0.5) }))
-      },
-      {
-        category: 'l4_rule',
-        points: trend.map((p) => ({ ...p, accounted_bytes: Math.round(p.accounted_bytes * 0.3), rx_bytes: Math.round(p.rx_bytes * 0.3), tx_bytes: Math.round(p.tx_bytes * 0.3) }))
+        category: 'service',
+        points: trend.map((p) => ({ ...p, accounted_bytes: Math.round(p.accounted_bytes * 0.8), rx_bytes: Math.round(p.rx_bytes * 0.8), tx_bytes: Math.round(p.tx_bytes * 0.8) }))
       },
       {
         category: 'relay_listener',
@@ -128,6 +126,7 @@ describe('DashboardTrafficModule', () => {
   beforeEach(() => {
     localStorage.clear()
     __resetPreferenceCacheForTests()
+    setLocale('zh-CN', { persist: false })
     trafficStatsEnabled = true
     agents = [
       {
@@ -164,6 +163,7 @@ describe('DashboardTrafficModule', () => {
     lastQueryClient?.clear()
     lastQueryClient = null
     document.body.innerHTML = ''
+    setLocale('zh-CN', { persist: false })
     vi.restoreAllMocks()
   })
 
@@ -194,57 +194,48 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.find('[data-testid="health-badge"]').text()).toBe('概览')
   })
 
-  it('switches between node and rules views while keeping agent filter and driving TOP', async () => {
+  it('switches between node and service views while keeping agent filter and driving TOP', async () => {
     aggregateByRequest.all = {
       ...buildAggregate(),
       category_trend: [
         {
-          category: 'http_rule',
+          category: 'service',
           points: [{ bucket_start: '2026-05-01T00:00:00Z', rx_bytes: 50, tx_bytes: 10, accounted_bytes: 60 }]
         },
         {
-          category: 'l4_rule',
-          points: [{ bucket_start: '2026-05-01T00:00:00Z', rx_bytes: 0, tx_bytes: 0, accounted_bytes: 0 }]
-        },
-        {
           category: 'relay_listener',
-          points: [{ bucket_start: '2026-05-01T00:00:00Z', rx_bytes: 5, tx_bytes: 5, accounted_bytes: 10 }]
+          points: [{ bucket_start: '2026-05-01T00:00:00Z', rx_bytes: 0, tx_bytes: 0, accounted_bytes: 0 }]
         }
       ],
       top_rules: [
-        { agent_id: 'edge-1', key: 'edge-1:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-1 / HTTP #1', accounted_bytes: 1024 }
+        { agent_id: 'edge-1', key: 'edge-1:service:1', scope_type: 'service', scope_id: '1', label: 'edge-1 / Emby (#1)', accounted_bytes: 1024 }
       ]
     }
     const wrapper = await mountModule()
 
     await vi.waitFor(() => expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true))
     expect(wrapper.find('.dashboard-traffic__agent-picker').exists()).toBe(true)
-    // 默认按节点：TOP 展示节点
     expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('节点')
     expect(wrapper.find('.dt-top-item').exists()).toBe(true)
     expect(wrapper.find('.dt-top-rule').exists()).toBe(false)
 
-    const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
-    expect(rulesBtn).toBeTruthy()
-    await rulesBtn.trigger('click')
+    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
+    expect(servicesBtn).toBeTruthy()
+    await servicesBtn.trigger('click')
     await nextTick()
 
-    // 规则视角也保留节点筛选
     expect(wrapper.find('.dashboard-traffic__agent-picker').exists()).toBe(true)
     const chart = wrapper.findComponent({ name: 'TrafficTrendChart' })
     const seriesPoints = chart.props('seriesPoints')
     expect(Array.isArray(seriesPoints)).toBe(true)
-    // 无数据的 L4 曲线应被忽略
-    expect(seriesPoints.map((s) => s.name)).toEqual(['HTTP', 'Relay'])
-    // TOP 跟随视角切到规则
-    expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('规则')
+    expect(seriesPoints.map((s) => s.name)).toEqual(['服务'])
+    expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('服务')
     expect(wrapper.find('.dt-top-rule').exists()).toBe(true)
     expect(wrapper.find('.dt-top-item').exists()).toBe(false)
 
     const nodesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按节点')
     await nodesBtn.trigger('click')
     await nextTick()
-    expect(wrapper.find('.dashboard-traffic__agent-picker').exists()).toBe(true)
     expect(wrapper.find('[data-testid="top-mode-label"]').text()).toBe('节点')
   })
 
@@ -261,54 +252,39 @@ describe('DashboardTrafficModule', () => {
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'hour')
   })
 
-  it('renders overlapping top rules from different agents without duplicate Vue keys', async () => {
+  it('renders overlapping top services from different agents without duplicate Vue keys', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     aggregateByRequest.all = {
       ...buildAggregate(),
       top_rules: [
-        { agent_id: 'edge-1', key: 'edge-1:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-1 / HTTP #1', accounted_bytes: 1024 },
-        { agent_id: 'edge-2', key: 'edge-2:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-2 / HTTP #1', accounted_bytes: 2048 }
+        { agent_id: 'edge-1', key: 'edge-1:service:1', scope_type: 'service', scope_id: '1', label: 'edge-1 / Emby (#1)', accounted_bytes: 1024 },
+        { agent_id: 'edge-2', key: 'edge-2:service:1', scope_type: 'service', scope_id: '1', label: 'edge-2 / Emby (#1)', accounted_bytes: 2048 }
       ]
     }
 
     const wrapper = await mountModule()
     await vi.waitFor(() => expect(wrapper.find('[data-testid="trend-view-btn"]').exists()).toBe(true))
-    const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
-    await rulesBtn.trigger('click')
+    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
+    await servicesBtn.trigger('click')
     await vi.waitFor(() => expect(wrapper.findAll('.dt-top-rule')).toHaveLength(2))
 
     const duplicateKeyWarning = warnSpy.mock.calls.some((args) =>
       args.some((arg) => String(arg).includes('Duplicate keys'))
     )
     expect(duplicateKeyWarning).toBe(false)
-    expect(wrapper.text()).toContain('edge-1 / HTTP #1')
-    expect(wrapper.text()).toContain('edge-2 / HTTP #1')
+    expect(wrapper.text()).toContain('edge-1 / Emby (#1)')
+    expect(wrapper.text()).toContain('edge-2 / Emby (#1)')
 
     warnSpy.mockRestore()
   })
 
   it('navigates top nodes using keyboard-accessible button and route params for reserved agent ids', async () => {
     agents = [
-      {
-        agent_id: 'edge/1',
-        name: 'edge/1',
-        used_bytes: 2048,
-        quota_bytes: null,
-        remaining_bytes: null,
-        direction: 'both'
-      },
-      {
-        agent_id: 'edge-2',
-        name: 'edge-2',
-        used_bytes: 1024,
-        quota_bytes: null,
-        remaining_bytes: null,
-        direction: 'both'
-      }
+      { agent_id: 'edge/1', name: 'edge/1', used_bytes: 2048, quota_bytes: null, remaining_bytes: null, direction: 'both' },
+      { agent_id: 'edge-2', name: 'edge-2', used_bytes: 1024, quota_bytes: null, remaining_bytes: null, direction: 'both' }
     ]
 
     const wrapper = await mountModule()
-    // 默认按节点视角，TOP 直接显示节点
     await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-item')).toHaveLength(2))
 
     await wrapper.find('button.dt-top-item').trigger('click')
@@ -319,12 +295,12 @@ describe('DashboardTrafficModule', () => {
     })
   })
 
-  it('navigates top rules to their corresponding rule page with #id= filter and falls back to agent detail', async () => {
+  it('navigates top services directly to /services/:id, relay listeners to /relay-listeners, and falls back to agent detail', async () => {
     aggregateByRequest.all = {
       ...buildAggregate(),
       top_rules: [
-        { agent_id: 'edge/2', key: 'edge/2:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-2 / HTTP #1', accounted_bytes: 4096 },
-        { agent_id: 'edge-1', key: 'edge-1:l4_rule:9', scope_type: 'l4_rule', scope_id: '9', label: 'edge-1 / L4 #9', accounted_bytes: 2048 },
+        { agent_id: 'edge/2', key: 'edge/2:service:1', scope_type: 'service', scope_id: '1', label: 'edge-2 / Emby (#1)', accounted_bytes: 4096 },
+        { agent_id: 'edge-1', key: 'edge-1:l4_rule:9', scope_type: 'l4_rule', scope_id: '9', label: 'edge-1 / MC (#9)', accounted_bytes: 2048 },
         { agent_id: 'edge-1', key: 'edge-1:relay_listener:7', scope_type: 'relay_listener', scope_id: '7', label: 'edge-1 / Relay #7', accounted_bytes: 1024 },
         { agent_id: 'edge-3', key: 'edge-3:unknown', scope_type: '', scope_id: '', label: 'edge-3 / unknown', accounted_bytes: 512 }
       ]
@@ -332,22 +308,16 @@ describe('DashboardTrafficModule', () => {
 
     const wrapper = await mountModule()
     await vi.waitFor(() => expect(wrapper.find('[data-testid="trend-view-btn"]').exists()).toBe(true))
-    const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
-    await rulesBtn.trigger('click')
+    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
+    await servicesBtn.trigger('click')
     await vi.waitFor(() => expect(wrapper.findAll('button.dt-top-rule')).toHaveLength(4))
 
     const rows = wrapper.findAll('button.dt-top-rule')
     await rows[0].trigger('click')
-    expect(routerPush).toHaveBeenLastCalledWith({
-      path: '/rules',
-      query: { agentId: 'edge/2', search: '#id=1' }
-    })
+    expect(routerPush).toHaveBeenLastCalledWith('/services/1')
 
     await rows[1].trigger('click')
-    expect(routerPush).toHaveBeenLastCalledWith({
-      path: '/l4',
-      query: { agentId: 'edge-1', search: '#id=9' }
-    })
+    expect(routerPush).toHaveBeenLastCalledWith('/services/9')
 
     await rows[2].trigger('click')
     expect(routerPush).toHaveBeenLastCalledWith({
@@ -369,14 +339,14 @@ describe('DashboardTrafficModule', () => {
 
     const viewBtns = wrapper.findAll('[data-testid="trend-view-btn"]')
     const nodesBtn = viewBtns.find((b) => b.text() === '按节点')
-    const rulesBtn = viewBtns.find((b) => b.text() === '按规则')
+    const servicesBtn = viewBtns.find((b) => b.text() === '按服务')
     expect(nodesBtn.attributes('aria-pressed')).toBe('true')
-    expect(rulesBtn.attributes('aria-pressed')).toBe('false')
+    expect(servicesBtn.attributes('aria-pressed')).toBe('false')
 
-    await rulesBtn.trigger('click')
+    await servicesBtn.trigger('click')
     await nextTick()
     expect(nodesBtn.attributes('aria-pressed')).toBe('false')
-    expect(rulesBtn.attributes('aria-pressed')).toBe('true')
+    expect(servicesBtn.attributes('aria-pressed')).toBe('true')
 
     const granBtns = wrapper.findAll('.dashboard-traffic__granularity-btn')
     const hourBtn = granBtns.find((b) => b.text() === '小时')
@@ -411,7 +381,6 @@ describe('DashboardTrafficModule', () => {
     await settleAsyncWork()
     expect(wrapper.find('.skeleton-list').exists()).toBe(false)
 
-    // Trigger error on refetch/granularity switch
     fetchTrafficAggregate.mockRejectedValueOnce(new Error('aggregate unavailable'))
     const hourBtn = wrapper.findAll('.dashboard-traffic__granularity-btn').find((b) => b.text() === '小时')
     await hourBtn.trigger('click')
@@ -421,7 +390,6 @@ describe('DashboardTrafficModule', () => {
     expect(errorEl.text()).toContain('流量数据加载失败')
     expect(errorEl.text()).toContain('aggregate unavailable')
 
-    // Click retry -> recovers
     await errorEl.get('button').trigger('click')
     await settleAsyncWork()
     expect(wrapper.find('[data-testid="traffic-error"]').exists()).toBe(false)
@@ -468,40 +436,19 @@ describe('DashboardTrafficModule', () => {
     expect(labels.some((l) => l.includes('edge-2'))).toBe(true)
   })
 
-  it('drives the traffic TOP card from the shared view switch', async () => {
-    aggregateByRequest.all = {
-      ...buildAggregate(),
-      top_rules: [
-        { agent_id: 'edge-1', key: 'edge-1:http_rule:1', scope_type: 'http_rule', scope_id: '1', label: 'edge-1 / HTTP #1', accounted_bytes: 1024 }
-      ]
-    }
-    const wrapper = await mountModule()
-
-    await vi.waitFor(() => expect(wrapper.find('.dt-top-item').exists()).toBe(true))
-    expect(wrapper.find('.dt-top-rule').exists()).toBe(false)
-    expect(wrapper.find('.dt-top-tab').exists()).toBe(false)
-
-    const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
-    await rulesBtn.trigger('click')
-    await nextTick()
-
-    expect(wrapper.find('.dt-top-rule').exists()).toBe(true)
-    expect(wrapper.find('.dt-top-item').exists()).toBe(false)
-  })
-
-  it('shows a compact EmptyState with guidance when the TOP list is empty', async () => {
+  it('shows a compact EmptyState with guidance when the TOP services list is empty', async () => {
     aggregateByRequest.all = { ...buildAggregate(), top_rules: [] }
     const wrapper = await mountModule()
 
-    const rulesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按规则')
-    await rulesBtn.trigger('click')
+    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === '按服务')
+    await servicesBtn.trigger('click')
     await nextTick()
 
     const empty = wrapper.find('[data-testid="top-empty"]')
     expect(empty.exists()).toBe(true)
     expect(empty.classes()).toContain('empty-state-container--compact')
-    expect(empty.text()).toContain('暂无规则数据')
-    expect(empty.text()).toContain('规则产生流量后将在此显示排行')
+    expect(empty.text()).toContain('暂无服务流量数据')
+    expect(empty.text()).toContain('服务产生流量后将在此显示排行')
   })
 
   it('passes traffic-specific empty copy to the trend chart', async () => {
@@ -510,5 +457,24 @@ describe('DashboardTrafficModule', () => {
     const chart = wrapper.findComponent({ name: 'TrafficTrendChart' })
     expect(chart.props('emptyTitle')).toBe('暂无流量数据')
     expect(chart.props('emptyDescription')).toBe('节点上报流量后将在此显示趋势')
+  })
+
+  it('renders cleanly in en-US with zero leaked Chinese across both node and service views', async () => {
+    setLocale('en-US', { persist: false })
+    aggregateByRequest.all = {
+      ...buildAggregate(),
+      top_rules: [
+        { agent_id: 'edge-1', key: 'edge-1:service:1', scope_type: 'service', scope_id: '1', label: 'edge-1 / Emby (#1)', accounted_bytes: 1024 }
+      ]
+    }
+    const wrapper = await mountModule()
+    expect(wrapper.text()).toContain('Traffic Trend')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    const servicesBtn = wrapper.findAll('[data-testid="trend-view-btn"]').find((btn) => btn.text() === 'By Service')
+    expect(servicesBtn).toBeTruthy()
+    await servicesBtn.trigger('click')
+    await nextTick()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

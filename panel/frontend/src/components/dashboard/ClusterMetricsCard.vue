@@ -1,6 +1,18 @@
 <template>
   <section class="cluster-metrics">
-    <h2 class="cluster-metrics__title">集群指标</h2>
+    <div class="cluster-metrics__head">
+      <h2 class="cluster-metrics__title">{{ t('overview.metrics.title') }}</h2>
+      <div v-if="serviceStatusBadges.length" class="cluster-metrics__status-pills" data-testid="metric-service-statuses">
+        <RouterLink
+          v-for="item in serviceStatusBadges"
+          :key="item.key"
+          :to="item.to"
+          class="cluster-metrics__status-link"
+        >
+          <StatusPill :status="item.status" :label="item.label" size="sm" />
+        </RouterLink>
+      </div>
+    </div>
 
     <RouterLink to="/agents" class="cluster-metrics__nodes" data-testid="metric-nodes">
       <svg class="cluster-metrics__ring" data-testid="metric-ring" viewBox="0 0 96 96" width="84" height="84" aria-hidden="true">
@@ -8,7 +20,9 @@
         <circle
           class="cluster-metrics__ring-value"
           :class="ringToneClass"
-          cx="48" cy="48" r="40"
+          cx="48"
+          cy="48"
+          r="40"
           :stroke-dasharray="ringCircumference"
           :stroke-dashoffset="ringOffset"
         />
@@ -17,21 +31,26 @@
         <span class="cluster-metrics__nodes-value">
           <strong>{{ onlineCount }}</strong><span class="cluster-metrics__nodes-total">/ {{ agents.length }}</span>
         </span>
-        <span class="cluster-metrics__nodes-label">节点在线</span>
-        <span v-if="offlineCount > 0" class="cluster-metrics__nodes-sub cluster-metrics__nodes-sub--danger">{{ locale === 'en-US' ? `${offlineCount} offline` : `${offlineCount} 个离线` }}</span>
-        <span v-else class="cluster-metrics__nodes-sub">全部在线</span>
+        <span class="cluster-metrics__nodes-label">{{ t('overview.metrics.nodesOnline') }}</span>
+        <span v-if="offlineCount > 0" class="cluster-metrics__nodes-sub cluster-metrics__nodes-sub--danger">
+          {{ t('overview.metrics.offlineCount', { count: offlineCount }) }}
+        </span>
+        <span v-else-if="needsUpgradeCount > 0" class="cluster-metrics__nodes-sub cluster-metrics__nodes-sub--warning">
+          {{ t('overview.metrics.upgradeCount', { count: needsUpgradeCount }) }}
+        </span>
+        <span v-else class="cluster-metrics__nodes-sub">{{ t('overview.metrics.allOnline') }}</span>
       </span>
     </RouterLink>
 
     <div class="cluster-metrics__rows">
-      <RouterLink to="/rules" class="cluster-metrics__row" data-testid="metric-http">
+      <RouterLink :to="{ path: '/services', query: { kind: 'web' } }" class="cluster-metrics__row" data-testid="metric-web">
         <span class="cluster-metrics__row-head">
-          <span class="cluster-metrics__row-label">HTTP 规则</span>
-          <span class="cluster-metrics__row-value">{{ httpTotal }}</span>
+          <span class="cluster-metrics__row-label">{{ t('overview.metrics.webServices') }}</span>
+          <span class="cluster-metrics__row-value">{{ webTotal }}</span>
         </span>
         <span class="cluster-metrics__bar">
           <span
-            v-for="seg in httpSegments"
+            v-for="seg in webSegments"
             :key="seg.id"
             class="cluster-metrics__bar-seg"
             :style="{ width: seg.percent + '%', background: seg.color }"
@@ -40,14 +59,14 @@
         </span>
       </RouterLink>
 
-      <RouterLink to="/l4" class="cluster-metrics__row" data-testid="metric-l4">
+      <RouterLink :to="{ path: '/services', query: { kind: 'port' } }" class="cluster-metrics__row" data-testid="metric-port">
         <span class="cluster-metrics__row-head">
-          <span class="cluster-metrics__row-label">L4 规则</span>
-          <span class="cluster-metrics__row-value">{{ l4Total }}</span>
+          <span class="cluster-metrics__row-label">{{ t('overview.metrics.portServices') }}</span>
+          <span class="cluster-metrics__row-value">{{ portTotal }}</span>
         </span>
         <span class="cluster-metrics__bar">
           <span
-            v-for="seg in l4Segments"
+            v-for="seg in portSegments"
             :key="seg.id"
             class="cluster-metrics__bar-seg"
             :style="{ width: seg.percent + '%', background: seg.color }"
@@ -63,13 +82,13 @@
         data-testid="metric-certs"
       >
         <span class="cluster-metrics__row-head">
-          <span class="cluster-metrics__row-label">证书</span>
+          <span class="cluster-metrics__row-label">{{ t('overview.metrics.certs') }}</span>
           <span class="cluster-metrics__row-value">{{ certsTotal }}</span>
         </span>
         <span class="cluster-metrics__row-sub">
           {{ certsExpiring > 0
-            ? (locale === 'en-US' ? `${certsExpiring} expiring soon` : `${certsExpiring} 个即将过期`)
-            : (locale === 'en-US' ? 'All Healthy' : '证书正常') }}
+            ? t('overview.metrics.certsExpiring', { count: certsExpiring })
+            : t('overview.metrics.certsHealthy') }}
         </span>
       </RouterLink>
     </div>
@@ -78,14 +97,20 @@
 
 <script setup>
 import { computed } from 'vue'
-import { locale } from '../../i18n/index.js'
+import { RouterLink } from 'vue-router'
+import { useI18n } from '../../i18n'
+import StatusPill from '../base/StatusPill.vue'
+import { AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE } from '../../api/serviceReferences'
 
 const props = defineProps({
   agents: { type: Array, default: () => [] },
+  serviceSummary: { type: Object, default: null },
   certsTotal: { type: Number, default: 0 },
   certsExpiring: { type: Number, default: 0 },
   defaultAgentId: { type: String, default: '' }
 })
+
+const { t } = useI18n()
 
 const DISTRIBUTION_COLORS = [
   'var(--color-chart-1, #5b57e8)',
@@ -97,37 +122,45 @@ const DISTRIBUTION_COLORS = [
   'var(--color-chart-7, #2563eb)'
 ]
 
-const onlineCount = computed(() => props.agents.filter(a => a.status === 'online').length)
+const onlineCount = computed(() => props.agents.filter((a) => a.status === 'online').length)
 const offlineCount = computed(() => props.agents.length - onlineCount.value)
+const needsUpgradeCount = computed(() =>
+  props.agents.filter((a) => a?.needs_upgrade === true || a?.config_blocked === AGENT_CONFIG_BLOCKED_NEEDS_UPGRADE).length
+)
 
 const ringCircumference = 2 * Math.PI * 40
 const ringOffset = computed(() => {
   const total = props.agents.length
   if (total === 0) return ringCircumference
-  // 全部离线时渲染完整 danger 警戒环，避免 0% 弧长看不见红环
   if (onlineCount.value === 0) return 0
   const ratio = onlineCount.value / total
   return ringCircumference * (1 - ratio)
 })
-// 在线节点画 success 占比弧，全部离线时画完整 danger 警戒环
+
 const ringToneClass = computed(() => {
   if (!props.agents.length) return 'cluster-metrics__ring-value--muted'
   if (onlineCount.value === 0) return 'cluster-metrics__ring-value--danger'
   return 'cluster-metrics__ring-value--success'
 })
 
-function segmentsBy(countKey) {
+function agentKindCount(agent, kind) {
+  if (agent?.services_count && typeof agent.services_count === 'object') {
+    return Number(agent.services_count[kind]) || 0
+  }
+  return kind === 'web' ? (Number(agent?.http_rules_count) || 0) : (Number(agent?.l4_rules_count) || 0)
+}
+
+function segmentsBy(kind) {
   const contributors = props.agents
     .map((agent, i) => ({
       id: agent.id || String(i),
       name: agent.name || agent.id,
-      count: agent[countKey] || 0
+      count: agentKindCount(agent, kind)
     }))
-    .filter(item => item.count > 0)
+    .filter((item) => item.count > 0)
     .sort((a, b) => b.count - a.count)
   const total = contributors.reduce((sum, item) => sum + item.count, 0)
   if (!total) return []
-  // 只展示前 5 个节点,其余合并为「其他」,避免多节点时分布条碎成彩虹
   const top = contributors.slice(0, 5)
   const restCount = contributors.slice(5).reduce((sum, item) => sum + item.count, 0)
   const segments = top.map((item, i) => ({
@@ -138,7 +171,7 @@ function segmentsBy(countKey) {
   if (restCount > 0) {
     segments.push({
       id: '__rest',
-      name: locale.value === 'en-US' ? 'Other' : '其他',
+      name: t('overview.metrics.otherNodes'),
       count: restCount,
       percent: Math.max(2, Math.round((restCount / total) * 100)),
       color: 'var(--color-border-strong, #cbd5e1)'
@@ -147,12 +180,42 @@ function segmentsBy(countKey) {
   return segments
 }
 
-const httpTotal = computed(() => props.agents.reduce((sum, a) => sum + (a.http_rules_count || 0), 0))
-const l4Total = computed(() => props.agents.reduce((sum, a) => sum + (a.l4_rules_count || 0), 0))
-const httpSegments = computed(() => segmentsBy('http_rules_count'))
-const l4Segments = computed(() => segmentsBy('l4_rules_count'))
+const agentWebSum = computed(() => props.agents.reduce((sum, a) => sum + agentKindCount(a, 'web'), 0))
+const agentPortSum = computed(() => props.agents.reduce((sum, a) => sum + agentKindCount(a, 'port'), 0))
 
-const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.defaultAgentId}` : '/certs')
+const webTotal = computed(() => {
+  const fromSummary = props.serviceSummary?.web
+  return typeof fromSummary === 'number' ? fromSummary : agentWebSum.value
+})
+
+const portTotal = computed(() => {
+  const fromSummary = props.serviceSummary?.port
+  return typeof fromSummary === 'number' ? fromSummary : agentPortSum.value
+})
+
+const webSegments = computed(() => segmentsBy('web'))
+const portSegments = computed(() => segmentsBy('port'))
+
+const serviceStatusBadges = computed(() => {
+  const byStatus = props.serviceSummary?.by_status
+  if (!byStatus || typeof byStatus !== 'object') return []
+  const badges = []
+  const active = Number(byStatus.active) || 0
+  const pending = (Number(byStatus.pending) || 0) + (Number(byStatus.deleting) || 0)
+  const issue = (Number(byStatus.failed) || 0) + (Number(byStatus.degraded) || 0) + (Number(byStatus.blocked) || 0)
+  if (active > 0) {
+    badges.push({ key: 'active', status: 'active', label: t('overview.metrics.statusActive', { count: active }), to: '/services?status=active' })
+  }
+  if (pending > 0) {
+    badges.push({ key: 'pending', status: 'pending', label: t('overview.metrics.statusPending', { count: pending }), to: '/services?status=pending' })
+  }
+  if (issue > 0) {
+    badges.push({ key: 'issue', status: 'failed', label: t('overview.metrics.statusIssue', { count: issue }), to: '/services?status=failed' })
+  }
+  return badges
+})
+
+const certsLink = computed(() => (props.defaultAgentId ? `/certs?agentId=${props.defaultAgentId}` : '/certs'))
 </script>
 
 <style scoped>
@@ -162,11 +225,30 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
   min-width: 0;
 }
 
+.cluster-metrics__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
 .cluster-metrics__title {
   font-size: var(--text-base);
-  font-weight: 600;
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  margin: 0 0 var(--space-3);
+  margin: 0;
+}
+
+.cluster-metrics__status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.cluster-metrics__status-link {
+  text-decoration: none;
 }
 
 .cluster-metrics__nodes {
@@ -226,7 +308,7 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
 
 .cluster-metrics__nodes-value strong {
   font-size: var(--text-2xl);
-  font-weight: 700;
+  font-weight: var(--font-bold);
 }
 
 .cluster-metrics__nodes-total {
@@ -247,7 +329,12 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
 
 .cluster-metrics__nodes-sub--danger {
   color: var(--color-danger, #ef4444);
-  font-weight: 600;
+  font-weight: var(--font-semibold);
+}
+
+.cluster-metrics__nodes-sub--warning {
+  color: var(--color-warning, #d97706);
+  font-weight: var(--font-semibold);
 }
 
 .cluster-metrics__rows {
@@ -263,7 +350,6 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
   padding: var(--space-3) var(--space-2);
   margin: 0 calc(-1 * var(--space-2));
   border-radius: var(--radius-md);
-  /* Hairline divider inset from the rounded hover surface */
   background-image: linear-gradient(var(--color-border-subtle), var(--color-border-subtle));
   background-size: calc(100% - 2 * var(--space-2)) 1px;
   background-position: center top;
@@ -285,13 +371,13 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
 
 .cluster-metrics__row-label {
   font-size: var(--text-xs);
-  font-weight: 500;
+  font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
 }
 
 .cluster-metrics__row-value {
   font-size: var(--text-lg);
-  font-weight: 700;
+  font-weight: var(--font-bold);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
 }
@@ -329,7 +415,7 @@ const certsLink = computed(() => props.defaultAgentId ? `/certs?agentId=${props.
 
 .cluster-metrics__row--danger .cluster-metrics__row-sub {
   color: var(--color-danger, #ef4444);
-  font-weight: 600;
+  font-weight: var(--font-semibold);
 }
 
 @media (max-width: 640px) {

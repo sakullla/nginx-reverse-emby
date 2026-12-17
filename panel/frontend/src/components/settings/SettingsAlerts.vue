@@ -287,6 +287,15 @@
 
         <div class="alerts-filter-selects">
           <BaseSelect
+            v-if="serviceFilterOptions.length > 1"
+            v-model="deliveryServiceFilter"
+            class="alerts-filter-select"
+            size="sm"
+            :options="serviceFilterOptions"
+            :aria-label="t('settings.alerts.filterServiceAria')"
+            data-testid="delivery-service-filter"
+          />
+          <BaseSelect
             v-model="deliveryChannelFilter"
             class="alerts-filter-select"
             size="sm"
@@ -315,7 +324,7 @@
           :label="t('settings.alerts.loadingDeliveries')"
         />
         <div v-else-if="deliveriesError" class="alerts-error-inline">{{ deliveriesError }}</div>
-        <div v-else-if="!deliveries.length" class="alerts-history-empty" data-testid="deliveries-empty">
+        <div v-else-if="!filteredDeliveries.length" class="alerts-history-empty" data-testid="deliveries-empty">
           <p class="alerts-muted">
             {{ hasActiveDeliveryFilter ? t('settings.alerts.filteredEmptyDeliveries') : t('settings.alerts.emptyDeliveries') }}
           </p>
@@ -331,7 +340,7 @@
         </div>
         <div v-else class="alerts-delivery-list">
           <div
-            v-for="item in deliveries"
+            v-for="item in filteredDeliveries"
             :key="item.id"
             role="button"
             tabindex="0"
@@ -354,6 +363,29 @@
                 </span>
               </div>
               <p v-if="item.summary" class="alert-delivery-row__summary">{{ item.summary }}</p>
+              <div
+                v-if="item.affected_services?.length"
+                class="alert-delivery-row__services"
+                data-testid="delivery-row-services"
+              >
+                <span class="alert-delivery-row__services-label">
+                  {{ t('settings.alerts.affectedServicesLabel') }}:
+                </span>
+                <RouterLink
+                  v-for="svc in item.affected_services.slice(0, 3)"
+                  :key="svc.id"
+                  :to="`/services/${encodeURIComponent(svc.id)}`"
+                  class="alert-service-chip"
+                  data-testid="delivery-service-chip"
+                  @click.stop
+                >
+                  <span class="alert-service-chip__kind">{{ serviceKindLabel(svc.kind) }}</span>
+                  <span class="alert-service-chip__name">{{ svc.name || `#${svc.id}` }}</span>
+                </RouterLink>
+                <span v-if="item.affected_services.length > 3" class="alert-service-chip alert-service-chip--more">
+                  {{ t('settings.alerts.affectedServicesMore', { count: item.affected_services.length - 3 }) }}
+                </span>
+              </div>
               <p v-if="item.error_message" class="alert-delivery-row__error">{{ item.error_message }}</p>
             </div>
             <div class="alert-delivery-row__side">
@@ -850,6 +882,26 @@
           <p class="delivery-detail__block-text">{{ inspectingDelivery.summary }}</p>
         </div>
 
+        <div class="delivery-detail__block" data-testid="delivery-affected-services">
+          <span class="delivery-detail__block-label">{{ t('settings.alerts.affectedServicesLabel') }}</span>
+          <div v-if="inspectingDelivery.affected_services?.length" class="delivery-detail__services">
+            <RouterLink
+              v-for="svc in inspectingDelivery.affected_services"
+              :key="svc.id"
+              :to="`/services/${encodeURIComponent(svc.id)}`"
+              class="delivery-detail__service-card"
+              data-testid="delivery-detail-service-link"
+              @click="closeDeliveryDetail"
+            >
+              <span class="alert-service-chip__kind">{{ serviceKindLabel(svc.kind) }}</span>
+              <span class="delivery-detail__service-name">{{ svc.name || `#${svc.id}` }}</span>
+              <span v-if="svc.entry_agent_id" class="delivery-detail__service-node">{{ svc.entry_agent_id }}</span>
+              <span class="delivery-detail__service-arrow" aria-hidden="true">→</span>
+            </RouterLink>
+          </div>
+          <p v-else class="delivery-detail__muted">{{ t('settings.alerts.affectedServicesEmpty') }}</p>
+        </div>
+
         <div v-if="inspectingDelivery.error_message" class="delivery-detail__error-box">
           <div class="delivery-detail__error-head">
             <span class="delivery-detail__error-label">{{ t('settings.alerts.detailError') }}</span>
@@ -864,6 +916,36 @@
           </div>
           <pre class="delivery-detail__error-pre">{{ inspectingDelivery.error_message }}</pre>
         </div>
+
+        <BaseCallout
+          v-if="inspectingTroubleshooting"
+          :tone="inspectingTroubleshooting.severity === 'danger' ? 'danger' : 'warning'"
+          :title="`${t('settings.alerts.troubleshootingTitle')}: ${inspectingTroubleshooting.title}`"
+          data-testid="delivery-troubleshooting"
+        >
+          <p>{{ inspectingTroubleshooting.summary }}</p>
+          <ol class="delivery-detail__troubleshoot-steps">
+            <li v-for="(step, idx) in inspectingTroubleshooting.steps" :key="idx">{{ step }}</li>
+          </ol>
+          <template #actions>
+            <RouterLink
+              v-if="inspectingTroubleshooting.action"
+              :to="inspectingTroubleshooting.action.to"
+              class="btn btn--secondary btn--sm"
+              @click="closeDeliveryDetail"
+            >
+              {{ inspectingTroubleshooting.action.label }}
+            </RouterLink>
+            <a
+              :href="inspectingTroubleshooting.docUrl"
+              target="_blank"
+              rel="noopener"
+              class="btn btn--ghost btn--sm"
+            >
+              {{ t('ui.field.learnMore') }} ↗
+            </a>
+          </template>
+        </BaseCallout>
       </div>
 
       <template #footer>
@@ -913,6 +995,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   ALERT_CHANNEL_TYPES,
   ALERT_EVENT_TYPES,
@@ -925,12 +1008,14 @@ import {
   updateAlertChannel
 } from '../../api/alerts'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseCallout from '../base/BaseCallout.vue'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
+import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import { useI18n } from '../../i18n'
 
 defineProps({
@@ -954,6 +1039,7 @@ const deliveriesError = ref('')
 const deliveryStatusFilter = ref('')
 const deliveryChannelFilter = ref('')
 const deliveryEventFilter = ref('')
+const deliveryServiceFilter = ref('')
 
 const overviewSentCount = ref(0)
 const overviewFailedCount = ref(0)
@@ -1005,8 +1091,40 @@ const recentSentCount = computed(() => overviewSentCount.value)
 const recentFailedCount = computed(() => overviewFailedCount.value)
 
 const hasActiveDeliveryFilter = computed(() =>
-  Boolean(deliveryStatusFilter.value || deliveryChannelFilter.value || deliveryEventFilter.value)
+  Boolean(deliveryStatusFilter.value || deliveryChannelFilter.value || deliveryEventFilter.value || deliveryServiceFilter.value)
 )
+
+const serviceFilterOptions = computed(() => {
+  const seen = new Map()
+  for (const item of deliveries.value) {
+    for (const svc of item.affected_services || []) {
+      if (svc?.id != null && !seen.has(String(svc.id))) {
+        seen.set(String(svc.id), svc.name || `#${svc.id}`)
+      }
+    }
+  }
+  return [
+    { value: '', label: t('settings.alerts.allServicesFilter') },
+    ...[...seen.entries()].map(([value, label]) => ({ value, label }))
+  ]
+})
+
+const filteredDeliveries = computed(() => {
+  const svcId = String(deliveryServiceFilter.value || '').trim()
+  if (!svcId) return deliveries.value
+  return deliveries.value.filter((item) =>
+    (item.affected_services || []).some((svc) => String(svc?.id) === svcId)
+  )
+})
+
+const inspectingTroubleshooting = computed(() => {
+  if (!inspectingDelivery.value) return null
+  return getTroubleshootingGuide(inspectingDelivery.value, { t, locale: locale.value })
+})
+
+function serviceKindLabel(kind) {
+  return kind === 'port' ? t('settings.alerts.serviceKindPort') : t('settings.alerts.serviceKindWeb')
+}
 
 const webhookHeadersCount = computed(() => {
   const headers = form.webhook.headers
@@ -1409,6 +1527,7 @@ function resetDeliveryFilters() {
   deliveryStatusFilter.value = ''
   deliveryChannelFilter.value = ''
   deliveryEventFilter.value = ''
+  deliveryServiceFilter.value = ''
   loadDeliveries()
 }
 
@@ -1497,6 +1616,7 @@ function copyDeliveryDetails(item) {
     summary: item.summary || '',
     attempts: item.attempts,
     created_at: item.created_at,
+    ...(item.affected_services?.length ? { affected_services: item.affected_services } : {}),
     ...(item.error_message ? { error_message: item.error_message } : {})
   }
   return copyText(JSON.stringify(detailPayload, null, 2), 'detail')
@@ -1621,8 +1741,9 @@ onUnmounted(() => {
   gap: var(--space-1);
   padding: var(--space-3-5, 0.875rem) var(--space-4);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-xs);
   min-width: 0;
 }
 
@@ -1695,8 +1816,9 @@ onUnmounted(() => {
 /* Section Card (self-contained fallback if design-language.css is not loaded) */
 .alerts-panel {
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
 }
 
@@ -2182,6 +2304,63 @@ onUnmounted(() => {
   word-break: break-word;
 }
 
+.alert-delivery-row__services {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+
+.alert-delivery-row__services-label {
+  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-medium);
+}
+
+.alert-service-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.125rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+  max-width: 100%;
+  transition: border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.alert-service-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.alert-service-chip__kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.25rem;
+  border-radius: var(--radius-xs);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 0.625rem;
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+}
+
+.alert-service-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-service-chip--more {
+  color: var(--color-text-tertiary);
+}
+
 .alert-delivery-row__side {
   display: flex;
   align-items: center;
@@ -2621,6 +2800,65 @@ onUnmounted(() => {
   color: var(--color-text-primary);
   line-height: 1.5;
   word-break: break-word;
+}
+
+.delivery-detail__services {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+}
+
+.delivery-detail__service-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  font-size: var(--text-xs);
+  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default);
+}
+
+.delivery-detail__service-card:hover {
+  border-color: var(--color-primary);
+  background: var(--color-bg-surface);
+}
+
+.delivery-detail__service-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--font-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delivery-detail__service-node {
+  font-family: var(--font-mono);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-2xs);
+}
+
+.delivery-detail__service-arrow {
+  color: var(--color-text-muted);
+}
+
+.delivery-detail__muted {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.delivery-detail__troubleshoot-steps {
+  margin: var(--space-1-5) 0 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
 }
 
 .delivery-detail__error-box {

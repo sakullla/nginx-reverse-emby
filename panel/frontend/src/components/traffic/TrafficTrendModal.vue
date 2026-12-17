@@ -1,5 +1,5 @@
 <template>
-  <BaseModal v-model="visible" :title="`流量趋势 — ${scopeLabel}`" size="lg">
+  <BaseModal v-model="visible" :title="t('overview.traffic.modal.title', { label: scopeLabel })" size="lg">
     <div class="traffic-trend-modal">
       <div class="traffic-trend-modal__toolbar">
         <div class="traffic-trend-modal__range">
@@ -9,7 +9,7 @@
         </div>
         <label class="traffic-trend-modal__compare">
           <input v-model="compareEnabled" type="checkbox">
-          <span>对比上期</span>
+          <span>{{ t('overview.traffic.modal.comparePrev') }}</span>
         </label>
         <div class="traffic-trend-modal__granularity">
           <button
@@ -36,7 +36,7 @@
           :budget-bytes="budgetBytes"
         />
       </div>
-      <div v-else class="traffic-trend-modal__empty">暂无趋势数据</div>
+      <div v-else class="traffic-trend-modal__empty">{{ t('overview.traffic.modal.empty') }}</div>
       <div v-if="stats.length" class="traffic-trend-modal__stats">
         <div v-for="s in stats" :key="s.label" class="traffic-trend-modal__stat">
           <span class="traffic-trend-modal__stat-label">{{ s.label }}</span>
@@ -54,6 +54,9 @@ import TrafficTrendChart from './TrafficTrendChart.vue'
 import { useTrafficTrend } from '../../hooks/useTraffic.js'
 import { normalizeTrafficTrendPoints, formatBytes, dailyBudget } from '../../utils/trafficStats.js'
 import { dateInputToRFC3339, previousPeriodRange } from './trafficTrendHelpers.mjs'
+import { useI18n } from '../../i18n/index.js'
+
+const { t } = useI18n()
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -72,11 +75,11 @@ const visible = computed({
   set: (val) => emit('update:visible', val)
 })
 
-const granularityOptions = [
-  { value: 'hour', label: '小时' },
-  { value: 'day', label: '日' },
-  { value: 'month', label: '月' }
-]
+const granularityOptions = computed(() => [
+  { value: 'hour', label: t('overview.traffic.granularityHour') },
+  { value: 'day', label: t('overview.traffic.granularityDay') },
+  { value: 'month', label: t('overview.traffic.granularityMonth') }
+])
 const granularity = ref('day')
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -141,15 +144,15 @@ const budgetBytes = computed(() => {
 const stats = computed(() => {
   const items = []
   if (trendPoints.value.length) {
-    items.push({ label: '当前合计', value: formatBytes(totalAccounted.value) })
+    items.push({ label: t('overview.traffic.modal.currentTotal'), value: formatBytes(totalAccounted.value) })
     if (compareEnabled.value && prevTrendPoints.value?.length) {
-      items.push({ label: '上期合计', value: formatBytes(prevTotalAccounted.value) })
+      items.push({ label: t('overview.traffic.modal.previousTotal'), value: formatBytes(prevTotalAccounted.value) })
       const mom = momChange.value
       const cls = mom != null && mom > 0 ? 'traffic-trend-modal__stat-value--up' : mom != null && mom < 0 ? 'traffic-trend-modal__stat-value--down' : ''
-      items.push({ label: '环比', value: mom != null ? `${mom > 0 ? '+' : ''}${mom}%` : '—', class: cls })
+      items.push({ label: t('overview.traffic.modal.change'), value: mom != null ? `${mom > 0 ? '+' : ''}${mom}%` : '—', class: cls })
     }
     if (bucketCount.value > 1) {
-      items.push({ label: '日均', value: formatBytes(dailyAvg.value) })
+      items.push({ label: t('overview.traffic.modal.average'), value: formatBytes(dailyAvg.value) })
     }
   }
   return items

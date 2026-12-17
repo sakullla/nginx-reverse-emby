@@ -37,8 +37,10 @@
 
 <script setup>
 import { computed } from 'vue'
-import { formatBytes, usagePercent, quotaColorThreshold } from '../../utils/trafficStats.js'
-import { locale } from '../../i18n/index.js'
+import { formatBytes, quotaColorThreshold } from '../../utils/trafficStats.js'
+import { useI18n } from '../../i18n/index.js'
+
+const { t } = useI18n()
 
 const props = defineProps({
   accounted: { type: Number, default: 0 },
@@ -58,21 +60,13 @@ const percent = computed(() => {
 
 const color = computed(() => quotaColorThreshold(percent.value))
 
-const usageLabel = computed(() => (
-  locale.value === 'en-US' ? `Usage ${formatBytes(props.accounted)}` : `用量 ${formatBytes(props.accounted)}`
-))
-
-const rxLabel = computed(() => (
-  locale.value === 'en-US' ? `RX ${formatBytes(props.rx)}` : `入 ${formatBytes(props.rx)}`
-))
-
-const txLabel = computed(() => (
-  locale.value === 'en-US' ? `TX ${formatBytes(props.tx)}` : `出 ${formatBytes(props.tx)}`
-))
+const usageLabel = computed(() => t('overview.traffic.bar.usage', { value: formatBytes(props.accounted) }))
+const rxLabel = computed(() => t('overview.traffic.bar.rx', { value: formatBytes(props.rx) }))
+const txLabel = computed(() => t('overview.traffic.bar.tx', { value: formatBytes(props.tx) }))
 
 const percentLabel = computed(() => {
   if (!props.nodeTotal || props.nodeTotal <= 0) return ''
-  return locale.value === 'en-US' ? `${percent.value}% of node` : `占节点 ${percent.value}%`
+  return t('overview.traffic.bar.ofNode', { pct: percent.value })
 })
 
 const compactTitle = computed(() => {

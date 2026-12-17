@@ -1,15 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import ClusterMetricsCard from './ClusterMetricsCard.vue'
 import clusterMetricsSource from './ClusterMetricsCard.vue?raw'
+import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 function mountCard(props = {}) {
   return mount(ClusterMetricsCard, {
     props: {
       agents: [
-        { id: 'a', status: 'online', http_rules_count: 10, l4_rules_count: 2 },
-        { id: 'b', status: 'online', http_rules_count: 6, l4_rules_count: 3 },
-        { id: 'c', status: 'offline', http_rules_count: 0, l4_rules_count: 0 }
+        { id: 'a', status: 'online', services_count: { web: 10, port: 2 } },
+        { id: 'b', status: 'online', services_count: { web: 6, port: 3 } },
+        { id: 'c', status: 'offline', services_count: { web: 0, port: 0 } }
       ],
       certsTotal: 3,
       certsExpiring: 1,
@@ -22,10 +24,14 @@ function mountCard(props = {}) {
   })
 }
 
+afterEach(() => {
+  setLocale('zh-CN', { persist: false })
+})
+
 describe('ClusterMetricsCard', () => {
   it('shows node health ring with online ratio and marks SVG aria-hidden', () => {
     const wrapper = mountCard()
-    const ring = wrapper.find('[data-testid="metric-nodes"]')
+    const ring = wrapper.get('[data-testid="metric-nodes"]')
     expect(ring.text()).toContain('2')
     expect(ring.text()).toContain('3')
     const svg = wrapper.get('[data-testid="metric-ring"]')
@@ -35,8 +41,8 @@ describe('ClusterMetricsCard', () => {
   it('draws a full visible danger ring when all agents are offline', () => {
     const wrapper = mountCard({
       agents: [
-        { id: 'a', status: 'offline', http_rules_count: 0, l4_rules_count: 0 },
-        { id: 'b', status: 'offline', http_rules_count: 0, l4_rules_count: 0 }
+        { id: 'a', status: 'offline', services_count: { web: 0, port: 0 } },
+        { id: 'b', status: 'offline', services_count: { web: 0, port: 0 } }
       ]
     })
     const valueCircle = wrapper.get('.cluster-metrics__ring-value')
@@ -44,18 +50,37 @@ describe('ClusterMetricsCard', () => {
     expect(Number(valueCircle.attributes('stroke-dashoffset'))).toBe(0)
   })
 
-  it('shows http/l4/cert metric rows with totals and links', () => {
-    const wrapper = mountCard()
+  it('shows web services, port services, status pills, and cert metric rows with links', () => {
+    const wrapper = mountCard({
+      serviceSummary: {
+        total: 21,
+        web: 16,
+        port: 5,
+        by_status: { active: 18, pending: 2, failed: 1 },
+        attention: []
+      }
+    })
 
-    const http = wrapper.find('[data-testid="metric-http"]')
-    expect(http.text()).toContain('16')
-    expect(wrapper.findComponent('[data-testid="metric-http"]').props('to')).toBe('/rules')
+    const web = wrapper.get('[data-testid="metric-web"]')
+    expect(web.text()).toContain('16')
+    expect(wrapper.findComponent('[data-testid="metric-web"]').props('to')).toEqual({
+      path: '/services',
+      query: { kind: 'web' }
+    })
 
-    const l4 = wrapper.find('[data-testid="metric-l4"]')
-    expect(l4.text()).toContain('5')
-    expect(wrapper.findComponent('[data-testid="metric-l4"]').props('to')).toBe('/l4')
+    const port = wrapper.get('[data-testid="metric-port"]')
+    expect(port.text()).toContain('5')
+    expect(wrapper.findComponent('[data-testid="metric-port"]').props('to')).toEqual({
+      path: '/services',
+      query: { kind: 'port' }
+    })
 
-    const certs = wrapper.find('[data-testid="metric-certs"]')
+    const statuses = wrapper.get('[data-testid="metric-service-statuses"]')
+    expect(statuses.text()).toContain('18 运行中')
+    expect(statuses.text()).toContain('2 待生效')
+    expect(statuses.text()).toContain('1 异常')
+
+    const certs = wrapper.get('[data-testid="metric-certs"]')
     expect(certs.text()).toContain('3')
     expect(certs.text()).toContain('1 个即将过期')
     expect(wrapper.findComponent('[data-testid="metric-certs"]').props('to')).toBe('/certs?agentId=a')
@@ -63,16 +88,25 @@ describe('ClusterMetricsCard', () => {
 
   it('marks cert row healthy when nothing expires', () => {
     const wrapper = mountCard({ certsExpiring: 0 })
-    const certs = wrapper.find('[data-testid="metric-certs"]')
+    const certs = wrapper.get('[data-testid="metric-certs"]')
     expect(certs.text()).toContain('证书正常')
     expect(certs.classes()).not.toContain('cluster-metrics__row--danger')
   })
 
-  it('renders themed per-agent distribution bars and preserves top divider on row hover', () => {
+  it('renders themed per-agent distribution bars and preserves top divider on row hover regardless of line endings', () => {
     const wrapper = mountCard()
-    const segs = wrapper.findAll('[data-testid="metric-http"] .cluster-metrics__bar-seg')
+    const segs = wrapper.findAll('[data-testid="metric-web"] .cluster-metrics__bar-seg')
     expect(segs.length).toBe(2)
     expect(segs[0].attributes('style')).toContain('var(--color-chart-1')
-    expect(clusterMetricsSource).toContain('.cluster-metrics__row:hover {\n  background-color: var(--color-bg-hover);\n}')
+    const normalizedSource = clusterMetricsSource.replace(/\r\n/g, '\n')
+    expect(normalizedSource).toContain('.cluster-metrics__row:hover {\n  background-color: var(--color-bg-hover);\n}')
+  })
+
+  it('renders cleanly in en-US with zero leaked Chinese', () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountCard({
+      serviceSummary: { total: 5, web: 3, port: 2, by_status: { active: 4, pending: 1 } }
+    })
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

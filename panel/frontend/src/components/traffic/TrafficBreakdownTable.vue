@@ -14,12 +14,12 @@
       </button>
     </div>
     <div class="traffic-breakdown__table-header">
-      <span class="traffic-breakdown__th traffic-breakdown__th--name">名称</span>
+      <span class="traffic-breakdown__th traffic-breakdown__th--name">{{ t('overview.traffic.breakdown.name') }}</span>
       <span class="traffic-breakdown__th traffic-breakdown__th--usage traffic-breakdown__th--sortable" @click="setSort('accounted_bytes')">
-        用量 {{ sortIcon('accounted_bytes') }}
+        {{ t('overview.traffic.breakdown.usage') }} {{ sortIcon('accounted_bytes') }}
       </span>
-      <span class="traffic-breakdown__th traffic-breakdown__th--share">占比</span>
-      <span class="traffic-breakdown__th traffic-breakdown__th--io">收发</span>
+      <span class="traffic-breakdown__th traffic-breakdown__th--share">{{ t('overview.traffic.breakdown.share') }}</span>
+      <span class="traffic-breakdown__th traffic-breakdown__th--io">{{ t('overview.traffic.breakdown.io') }}</span>
     </div>
     <div
       v-for="row in paginatedRows"
@@ -50,7 +50,7 @@
         </span>
       </span>
     </div>
-    <p v-if="sortedRows.length === 0" class="traffic-breakdown__empty">暂无分项流量</p>
+    <p v-if="sortedRows.length === 0" class="traffic-breakdown__empty">{{ t('overview.traffic.breakdown.empty') }}</p>
     <div v-if="totalPages > 1" class="traffic-breakdown__pagination">
       <button
         type="button"
@@ -74,7 +74,7 @@
         :options="pageSizeOptions"
         size="sm"
         align="end"
-        aria-label="每页条数"
+        :aria-label="t('overview.traffic.breakdown.perPageAria')"
         class="traffic-breakdown__page-size"
       />
     </div>
@@ -85,21 +85,15 @@
 import { ref, computed, watch } from 'vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
 
-const pageSizeOptions = computed(() => (
-  locale.value === 'en-US'
-    ? [
-        { value: 10, label: '10 / page' },
-        { value: 20, label: '20 / page' },
-        { value: 50, label: '50 / page' }
-      ]
-    : [
-        { value: 10, label: '10 条/页' },
-        { value: 20, label: '20 条/页' },
-        { value: 50, label: '50 条/页' }
-      ]
-))
+const { t } = useI18n()
+
+const pageSizeOptions = computed(() => [
+  { value: 10, label: t('overview.traffic.breakdown.perPage', { count: 10 }) },
+  { value: 20, label: t('overview.traffic.breakdown.perPage', { count: 20 }) },
+  { value: 50, label: t('overview.traffic.breakdown.perPage', { count: 50 }) }
+])
 
 const props = defineProps({
   rows: { type: Array, default: () => [] },
@@ -119,7 +113,7 @@ const computedTabs = computed(() => {
   if (Array.isArray(props.tabs) && props.tabs.length > 0) {
     return props.tabs
   }
-  return [{ id: 'all', label: '全部', rows: props.rows || [] }]
+  return [{ id: 'all', label: t('overview.traffic.breakdown.all'), rows: props.rows || [] }]
 })
 
 const currentTab = computed(() => {
@@ -176,16 +170,18 @@ function rowKey(row) {
 }
 
 function rowLabel(row) {
-  const en = locale.value === 'en-US'
+  if (row.label) return row.label
+  if (row.name) return row.name
   switch (row.scope_type) {
     case 'http': return 'HTTP'
     case 'l4': return 'L4'
     case 'relay': return 'Relay'
-    case 'http_rule': return en ? `HTTP Rule #${row.scope_id}` : `HTTP 规则 #${row.scope_id}`
-    case 'l4_rule': return en ? `L4 Rule #${row.scope_id}` : `L4 规则 #${row.scope_id}`
-    case 'relay_listener': return en ? `Relay Listener #${row.scope_id}` : `Relay 监听 #${row.scope_id}`
-    case 'host_total': return en ? 'Host Total' : '主机总计'
-    case 'host_interface': return en ? `Interface ${row.scope_id}` : `接口 ${row.scope_id}`
+    case 'service': return t('overview.traffic.breakdown.serviceLabel', { id: row.scope_id })
+    case 'http_rule': return t('overview.traffic.breakdown.httpRuleLabel', { id: row.scope_id })
+    case 'l4_rule': return t('overview.traffic.breakdown.l4RuleLabel', { id: row.scope_id })
+    case 'relay_listener': return t('overview.traffic.breakdown.relayLabel', { id: row.scope_id })
+    case 'host_total': return t('overview.traffic.breakdown.hostTotal')
+    case 'host_interface': return t('overview.traffic.breakdown.hostInterface', { id: row.scope_id })
     default: return row.scope_id ? `${row.scope_type} #${row.scope_id}` : row.scope_type || '-'
   }
 }

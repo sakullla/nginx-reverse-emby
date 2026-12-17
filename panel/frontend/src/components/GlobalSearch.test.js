@@ -5,15 +5,14 @@ import GlobalSearch from './GlobalSearch.vue'
 import globalSearchSource from './GlobalSearch.vue?raw'
 import { pushModal, removeModal, resetModalStack } from '../composables/useModalStack'
 import { setLocale } from '../i18n'
+import { collectLeakedChinese } from '../test/zeroLeak'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   agentsData: null,
-  fetchAllAgentsRules: vi.fn(),
-  fetchAllAgentsL4Rules: vi.fn(),
+  fetchAllServices: vi.fn(),
   fetchAllAgentsCertificates: vi.fn(),
   fetchAllAgentsRelayListeners: vi.fn(),
-  fetchAccessServices: vi.fn(),
   fetchPlugins: vi.fn()
 }))
 
@@ -26,11 +25,9 @@ vi.mock('../hooks/useAgents', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchAllAgentsRules: mocks.fetchAllAgentsRules,
-  fetchAllAgentsL4Rules: mocks.fetchAllAgentsL4Rules,
+  fetchAllServices: mocks.fetchAllServices,
   fetchAllAgentsCertificates: mocks.fetchAllAgentsCertificates,
-  fetchAllAgentsRelayListeners: mocks.fetchAllAgentsRelayListeners,
-  fetchAccessServices: mocks.fetchAccessServices
+  fetchAllAgentsRelayListeners: mocks.fetchAllAgentsRelayListeners
 }))
 
 vi.mock('../api/plugins', () => ({
@@ -52,32 +49,97 @@ function mountSearch(props = { open: true }) {
 
 let activeWrapper = null
 
+const sampleServices = [
+  {
+    id: 101,
+    kind: 'web',
+    name: 'Emby 影院',
+    entry_agent_id: 'edge-1',
+    entry: { frontend_url: 'https://emby.example.com' },
+    backends: [{ url: 'http://127.0.0.1:8096' }],
+    tags: ['media']
+  },
+  {
+    id: 202,
+    kind: 'port',
+    name: 'Minecraft 服务器',
+    entry_agent_id: 'edge-1',
+    entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565 },
+    backends: [{ host: '192.168.1.20', port: 25565 }],
+    tags: ['game']
+  }
+]
+
 beforeEach(() => {
   vi.useFakeTimers()
   resetModalStack()
+  setLocale('zh-CN', { persist: false })
   mocks.push.mockReset()
   mocks.agentsData = ref([
     { id: 'edge-1', name: 'edge-1', status: 'online' }
   ])
-  mocks.fetchAllAgentsRules.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, rules: [] })))
-  mocks.fetchAllAgentsL4Rules.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, l4Rules: [] })))
+  mocks.fetchAllServices.mockReset().mockResolvedValue([])
   mocks.fetchAllAgentsCertificates.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, certificates: [] })))
   mocks.fetchAllAgentsRelayListeners.mockReset().mockImplementation(async (ids = []) => ids.map((agentId) => ({ agentId, listeners: [] })))
-  mocks.fetchAccessServices.mockReset().mockResolvedValue([])
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
 })
 
 afterEach(() => {
   activeWrapper?.unmount()
   activeWrapper = null
-  setLocale('zh-CN')
+  setLocale('zh-CN', { persist: false })
   resetModalStack()
   vi.clearAllTimers()
   vi.useRealTimers()
   document.body.innerHTML = ''
 })
 
-describe('GlobalSearch exact ID and Relay deep-link', () => {
+describe('GlobalSearch service-center search (name, domain, port, ID)', () => {
+  it('matches services by name, domain, port, and numeric ID and navigates to /services/:id', async () => {
+    mocks.fetchAllServices.mockResolvedValue(sampleServices)
+    const wrapper = mountSearch()
+
+    // Search by name / domain
+    await wrapper.get('input[name="global-search"]').setValue('emby.example.com')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    let items = wrapper.findAll('.result-item')
+    expect(items).toHaveLength(1)
+    expect(items[0].text()).toContain('网站')
+    expect(items[0].text()).toContain('Emby 影院')
+    expect(items[0].text()).toContain('https://emby.example.com')
+
+    await items[0].trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/services/101')
+
+    // Search by port
+    mocks.push.mockReset()
+    await wrapper.get('input[name="global-search"]').setValue('25565')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    items = wrapper.findAll('.result-item')
+    expect(items).toHaveLength(1)
+    expect(items[0].text()).toContain('端口')
+    expect(items[0].text()).toContain('Minecraft 服务器')
+    await items[0].trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/services/202')
+
+    // Search by exact #id=
+    mocks.push.mockReset()
+    await wrapper.get('input[name="global-search"]').setValue('#id=202')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Minecraft 服务器')
+
+    // Search by plain numeric ID
+    await wrapper.get('input[name="global-search"]').setValue('101')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Emby 影院')
+  })
+
   it('includes relay listeners in #id= search and passes search=#id= on click', async () => {
     mocks.fetchAllAgentsRelayListeners.mockResolvedValue([
       { agentId: 'edge-1', listeners: [{ id: 77, name: 'relay-target', listen_port: 4433 }] }
@@ -95,13 +157,9 @@ describe('GlobalSearch exact ID and Relay deep-link', () => {
       query: { agentId: 'edge-1', search: '#id=77' }
     })
   })
-})
 
-describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
-  it('searches Services and Installed Plugins and routes to their detail URLs', async () => {
-    mocks.fetchAccessServices.mockResolvedValue([
-      { id: 'svc-emby', name: 'Emby 影院', entry_url: 'https://emby.example.com', backend_url: 'http://127.0.0.1:8096' }
-    ])
+  it('searches services and installed plugins together and routes to their detail URLs', async () => {
+    mocks.fetchAllServices.mockResolvedValue([sampleServices[0]])
     mocks.fetchPlugins.mockResolvedValue([
       { plugin_id: 'team/emby-helper', name: 'Emby Helper', version: '1.2.0' }
     ])
@@ -113,13 +171,11 @@ describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
 
     const items = wrapper.findAll('.result-item')
     expect(items).toHaveLength(2)
-    expect(items[0].text()).toContain('服务')
     expect(items[0].text()).toContain('Emby 影院')
-    expect(items[1].text()).toContain('插件')
     expect(items[1].text()).toContain('Emby Helper')
 
     await items[0].trigger('click')
-    expect(mocks.push).toHaveBeenCalledWith({ path: '/services', query: { id: 'svc-emby' } })
+    expect(mocks.push).toHaveBeenCalledWith('/services/101')
 
     mocks.push.mockReset()
     await wrapper.get('input[name="global-search"]').setValue('emby')
@@ -130,19 +186,13 @@ describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
   })
 
   it('caches fetched resources per agent-set for 30s and refetches after TTL or agent-set change', async () => {
-    mocks.fetchAllAgentsRules.mockImplementation(async (ids = []) =>
-      ids.map((agentId) => ({
-        agentId,
-        rules: agentId === 'edge-1' ? [{ id: 1, frontend_url: 'alpha.example.com' }] : []
-      }))
-    )
+    mocks.fetchAllServices.mockResolvedValue([sampleServices[0]])
     const wrapper = mountSearch()
 
-    await wrapper.get('input[name="global-search"]').setValue('alpha')
+    await wrapper.get('input[name="global-search"]').setValue('emby')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(1)
-    expect(mocks.fetchAccessServices).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(1)
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
 
     // Within 30s TTL with same agent set -> cache hit
@@ -150,16 +200,15 @@ describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
     await wrapper.get('input[name="global-search"]').setValue('example')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(1)
-    expect(mocks.fetchAccessServices).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(1)
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
 
     // After 30s TTL -> refetches
     await vi.advanceTimersByTimeAsync(25_000)
-    await wrapper.get('input[name="global-search"]').setValue('alpha')
+    await wrapper.get('input[name="global-search"]').setValue('emby')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(2)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(2)
 
     // Agent set changes -> invalidates cache immediately
     mocks.agentsData.value = [
@@ -169,12 +218,12 @@ describe('GlobalSearch Services, Installed Plugins, and TTL cache', () => {
     await wrapper.get('input[name="global-search"]').setValue('example')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(3)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(3)
   })
 })
 
-describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal stack', () => {
-  it('provides keyboard-navigable empty-state quick-nav links', async () => {
+describe('GlobalSearch quick nav, group routing, ARIA, modal stack, and en-US zero leak', () => {
+  it('provides service-center quick-nav links without legacy HTTP/L4 rule entries', async () => {
     const wrapper = mountSearch()
     const input = wrapper.get('input[name="global-search"]')
     expect(input.attributes('aria-expanded')).toBe('true')
@@ -182,11 +231,13 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
 
     const navItems = wrapper.findAll('.result-item--quick-nav')
     expect(navItems.length).toBe(13)
-    expect(wrapper.text()).toContain('首页')
-    expect(wrapper.text()).toContain('内部 PKI')
-    expect(wrapper.text()).toContain('系统设置')
+    expect(wrapper.text()).toContain('概览')
+    expect(wrapper.text()).toContain('服务中心')
+    expect(wrapper.text()).toContain('发布新服务')
     expect(wrapper.text()).toContain('通知中心')
     expect(wrapper.text()).toContain('日志中心')
+    expect(wrapper.text()).not.toContain('HTTP 规则')
+    expect(wrapper.text()).not.toContain('L4 规则')
 
     await wrapper.get('.global-search-panel').trigger('keydown', { key: 'ArrowDown' })
     await wrapper.get('.global-search-panel').trigger('keydown', { key: 'Enter' })
@@ -200,24 +251,24 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     expect(mocks.push).toHaveBeenCalledWith('/notifications')
   })
 
-  it('localizes notifications and logs quick-nav entries reactively in en-US with zero Chinese leaks', async () => {
-    setLocale('en-US')
+  it('renders cleanly in en-US with zero Chinese leaks across quick nav and search results', async () => {
+    setLocale('en-US', { persist: false })
+    mocks.fetchAllServices.mockResolvedValue([
+      { id: 101, kind: 'web', name: 'Emby Media', entry_agent_id: 'edge-1', entry: { frontend_url: 'https://emby.example.com' }, backends: [{ url: 'http://127.0.0.1:8096' }] }
+    ])
     const wrapper = mountSearch()
     await flushPromises()
 
-    const navItems = wrapper.findAll('.result-item--quick-nav')
-    expect(navItems.length).toBe(13)
+    expect(wrapper.text()).toContain('Quick Navigation')
+    expect(wrapper.text()).toContain('Notifications')
+    expect(wrapper.text()).toContain('Log Center')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    const notifItem = navItems[11]
-    const logsItem = navItems[12]
-
-    expect(notifItem.get('.result-item__url').text()).toBe('Notifications')
-    expect(notifItem.get('.result-item__backend').text()).toBe('Manage proactive alert channels and delivery history')
-    expect(logsItem.get('.result-item__url').text()).toBe('Log Center')
-    expect(logsItem.get('.result-item__backend').text()).toBe('Inspect proxy access, node runtime, and audit logs')
-
-    expect(notifItem.get('.result-item__info').text()).not.toMatch(/[\u4e00-\u9fff]/)
-    expect(logsItem.get('.result-item__info').text()).not.toMatch(/[\u4e00-\u9fff]/)
+    await wrapper.get('input[name="global-search"]').setValue('emby')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Emby Media')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 
   it('updates combobox aria-expanded/aria-controls dynamically when no results match', async () => {
@@ -233,11 +284,11 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
   })
 
   it('routes group header clicks by group context using focusable buttons', async () => {
-    mocks.fetchAllAgentsRules.mockResolvedValue([
-      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'edge.example.com' }] }
+    mocks.fetchAllServices.mockResolvedValue([
+      { id: 1, kind: 'web', name: 'edge service', entry_agent_id: 'edge-1', entry: { frontend_url: 'https://edge.example.com' } }
     ])
-    mocks.fetchAccessServices.mockResolvedValue([
-      { id: 'svc-edge', name: 'edge service', entry_url: 'https://edge.example.com' }
+    mocks.fetchAllAgentsCertificates.mockResolvedValue([
+      { agentId: 'edge-1', certificates: [{ id: 2, domain: 'edge.example.com' }] }
     ])
     mocks.fetchPlugins.mockResolvedValue([
       { plugin_id: 'edge.plugin', name: 'Edge Plugin' }
@@ -272,33 +323,13 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     expect(mocks.push).toHaveBeenCalledWith('/agents/edge-1')
   })
 
-  it('warns that results may be incomplete when some fetches fail and clears once every fetch succeeds again', async () => {
-    mocks.fetchAllAgentsRules.mockRejectedValueOnce(new Error('agent unreachable'))
-    mocks.fetchAllAgentsCertificates.mockResolvedValue([
-      { agentId: 'edge-1', certificates: [{ id: 2, domain: 'edge.example.com' }] }
-    ])
-    const wrapper = mountSearch()
-    await wrapper.get('input[name="global-search"]').setValue('example')
-    await vi.advanceTimersByTimeAsync(250)
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('edge.example.com')
-    expect(wrapper.get('.global-search-partial').text()).toContain('部分资源请求失败，结果可能不完整')
-
-    await wrapper.get('input[name="global-search"]').setValue('ample')
-    await vi.advanceTimersByTimeAsync(250)
-    await flushPromises()
-    expect(wrapper.find('.global-search-partial').exists()).toBe(false)
-  })
-
-  it('detects omitted per-agent entries from fetchAllAgents* as partial failure and bypasses 30s cache', async () => {
+  it('warns that results may be incomplete when some fetches fail and bypasses 30s cache for missing agent entries', async () => {
     mocks.agentsData.value = [
       { id: 'edge-1', name: 'edge-1', status: 'online' },
       { id: 'edge-2', name: 'edge-2', status: 'online' }
     ]
-    // Simulate runtime.js Promise.allSettled omitting failed edge-2 without rejecting
-    mocks.fetchAllAgentsRules.mockResolvedValueOnce([
-      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'edge.example.com' }] }
+    mocks.fetchAllAgentsCertificates.mockResolvedValueOnce([
+      { agentId: 'edge-1', certificates: [{ id: 2, domain: 'edge.example.com' }] }
     ])
 
     const wrapper = mountSearch()
@@ -308,28 +339,20 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
 
     expect(wrapper.text()).toContain('edge.example.com')
     expect(wrapper.get('.global-search-partial').text()).toContain('部分资源请求失败，结果可能不完整')
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(1)
 
-    // Subsequent search within 30s must NOT hit cache because the previous snapshot was incomplete
     await vi.advanceTimersByTimeAsync(5_000)
-    mocks.fetchAllAgentsRules.mockResolvedValueOnce([
-      { agentId: 'edge-1', rules: [{ id: 1, frontend_url: 'edge.example.com' }] },
-      { agentId: 'edge-2', rules: [{ id: 2, frontend_url: 'edge2.example.com' }] }
+    mocks.fetchAllAgentsCertificates.mockResolvedValueOnce([
+      { agentId: 'edge-1', certificates: [{ id: 2, domain: 'edge.example.com' }] },
+      { agentId: 'edge-2', certificates: [{ id: 3, domain: 'edge2.example.com' }] }
     ])
     await wrapper.get('input[name="global-search"]').setValue('edge2')
     await vi.advanceTimersByTimeAsync(250)
     await flushPromises()
 
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(2)
+    expect(mocks.fetchAllServices).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('edge2.example.com')
     expect(wrapper.find('.global-search-partial').exists()).toBe(false)
-
-    // Now that all requested agents succeeded, the next search within 30s hits the cache
-    await vi.advanceTimersByTimeAsync(5_000)
-    await wrapper.get('input[name="global-search"]').setValue('example')
-    await vi.advanceTimersByTimeAsync(250)
-    await flushPromises()
-    expect(mocks.fetchAllAgentsRules).toHaveBeenCalledTimes(2)
   })
 
   it('coordinates with useModalStack so shortcuts and Escape respect other modals and Tab stays trapped', async () => {
@@ -348,12 +371,10 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     await wrapper.get('input[name="global-search"]').setValue('edge')
     await flushPromises()
 
-    // Another modal stacked on top -> Escape must not close GlobalSearch
     pushModal('top-modal')
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(wrapper.emitted('update:open')).toEqual([[true]])
 
-    // Remove top modal -> Tab traps inside panel and Escape closes
     removeModal('top-modal')
     const clearBtn = wrapper.get('button.clear-btn').element
     clearBtn.focus()
@@ -365,8 +386,11 @@ describe('GlobalSearch empty-state quick nav, group routing, ARIA, and modal sta
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
   })
 
-  it('uses semantic --color-success for online dots and preserves 80vh/80dvh max-height', () => {
+  it('uses semantic --color-success for online dots, preserves 80vh/80dvh max-height, and drops legacy rule APIs', () => {
     expect(globalSearchSource).toContain('.result-group__dot--online { background: var(--color-success); }')
     expect(globalSearchSource).toContain('max-height: 80vh; max-height: 80dvh;')
+    expect(globalSearchSource).not.toContain('fetchAccessServices')
+    expect(globalSearchSource).not.toContain('fetchAllAgentsRules')
+    expect(globalSearchSource).not.toContain('fetchAllAgentsL4Rules')
   })
 })

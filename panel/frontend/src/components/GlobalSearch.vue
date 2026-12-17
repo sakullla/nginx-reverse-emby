@@ -6,14 +6,14 @@
       :style="overlayStyle"
       role="dialog"
       aria-modal="true"
-      aria-label="全局搜索"
+      :aria-label="t('globalSearch.dialogAria')"
       @click.self="close"
     >
       <div ref="panelRef" class="global-search-panel" @keydown="handlePanelKeydown">
         <div class="global-search-input-wrap">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"/>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
           <input
             ref="inputRef"
@@ -21,38 +21,47 @@
             name="global-search"
             type="text"
             class="global-search-input"
-            placeholder="跨节点搜索规则 / 服务 / 插件 / 监听器 / 证书 / 节点..."
+            :placeholder="t('globalSearch.placeholder')"
             role="combobox"
             :aria-expanded="hasListbox ? 'true' : 'false'"
             :aria-controls="hasListbox ? 'global-search-results' : undefined"
             aria-autocomplete="list"
             :aria-activedescendant="hasListbox && activeIndex >= 0 ? `gs-item-${activeIndex}` : undefined"
           >
-          <button v-if="query" type="button" class="clear-btn" aria-label="清除搜索" @click="clearQuery">
+          <button
+            v-if="query"
+            type="button"
+            class="clear-btn"
+            :aria-label="t('globalSearch.clearAria')"
+            @click="clearQuery"
+          >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
             </svg>
           </button>
         </div>
 
         <div class="global-search-body">
           <div v-if="hasFetchFailures" class="global-search-partial" role="status">
-            <span class="global-search-partial__text">部分资源请求失败，结果可能不完整</span>
-            <button type="button" class="global-search-partial__retry" @click="refreshSearch">重试</button>
+            <span class="global-search-partial__text">{{ t('globalSearch.partialWarning') }}</span>
+            <button type="button" class="global-search-partial__retry" @click="refreshSearch">
+              {{ t('globalSearch.retry') }}
+            </button>
           </div>
           <div v-if="isLoading" class="global-search-state" role="status">
             <div class="spinner" aria-hidden="true"></div>
-            <span>搜索中...</span>
+            <span>{{ t('globalSearch.searching') }}</span>
           </div>
           <div
             v-else-if="!hasQuery"
             id="global-search-results"
             class="global-search-results"
             role="listbox"
-            aria-label="快捷导航"
+            :aria-label="t('globalSearch.quickNavAria')"
           >
             <div class="result-group">
-              <div class="result-group__title">快捷导航</div>
+              <div class="result-group__title">{{ t('globalSearch.quickNavTitle') }}</div>
               <div
                 v-for="(nav, idx) in quickNavItems"
                 :key="nav.id"
@@ -64,7 +73,7 @@
                 @click="navigateToQuickNav(nav)"
                 @mousemove="activeIndex = idx"
               >
-                <div class="result-item__type-badge result-item__type-badge--nav">导航</div>
+                <div class="result-item__type-badge result-item__type-badge--nav">{{ t('globalSearch.navBadge') }}</div>
                 <div class="result-item__info">
                   <div class="result-item__url">{{ nav.label }}</div>
                   <div class="result-item__backend">{{ nav.description }}</div>
@@ -74,11 +83,12 @@
           </div>
           <div v-else-if="!indexedResults.length" class="global-search-state">
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
-            <p>未找到匹配结果</p>
+            <p>{{ t('globalSearch.empty') }}</p>
           </div>
-          <div v-else id="global-search-results" class="global-search-results" role="listbox" aria-label="搜索结果">
+          <div v-else id="global-search-results" class="global-search-results" role="listbox" :aria-label="t('globalSearch.resultsAria')">
             <div v-for="group in indexedResults" :key="group.key" class="result-group">
               <button
                 type="button"
@@ -92,7 +102,7 @@
                   aria-hidden="true"
                 ></span>
                 <span class="result-group__name">{{ group.agentName }}</span>
-                <span class="result-group__count">{{ group.items.length }} 条</span>
+                <span class="result-group__count">{{ t('globalSearch.countSuffix', { count: group.items.length }) }}</span>
               </button>
               <div
                 v-for="entry in group.items"
@@ -105,8 +115,8 @@
                 @click="navigateToItem(group.agentId, entry.item)"
                 @mousemove="activeIndex = entry.flatIndex"
               >
-                <div class="result-item__type-badge" :class="`result-item__type-badge--${entry.item._type}`">
-                  {{ typeLabel(entry.item._type) }}
+                <div class="result-item__type-badge" :class="badgeClass(entry.item)">
+                  {{ typeLabel(entry.item) }}
                 </div>
                 <div class="result-item__info">
                   <div class="result-item__url">{{ itemPrimaryText(entry.item) }}</div>
@@ -118,9 +128,9 @@
         </div>
 
         <div class="global-search-footer">
-          <span class="gs-hint"><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-          <span class="gs-hint"><kbd>Enter</kbd> 打开</span>
-          <span class="gs-hint"><kbd>Esc</kbd> 关闭</span>
+          <span class="gs-hint"><kbd>↑</kbd><kbd>↓</kbd> {{ t('globalSearch.hintSelect') }}</span>
+          <span class="gs-hint"><kbd>Enter</kbd> {{ t('globalSearch.hintOpen') }}</span>
+          <span class="gs-hint"><kbd>Esc</kbd> {{ t('globalSearch.hintClose') }}</span>
         </div>
       </div>
     </div>
@@ -131,29 +141,17 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAgents } from '../hooks/useAgents'
+import { serviceMatchesSearch } from '../hooks/useGlobalSearch'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useModalStack, hasOpenModal } from '../composables/useModalStack'
 import { getAgentEndpointLabel } from '../utils/agentHelpers.js'
+import { serviceEntryLabel } from '../api/serviceModel'
 import * as api from '../api'
 import { fetchPlugins } from '../api/plugins'
 import { useI18n } from '../i18n'
 
 const CACHE_TTL_MS = 30_000
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-
-const STATIC_QUICK_NAV_ITEMS = [
-  { id: 'dashboard', label: '首页', description: '集群概览与流量趋势', to: '/' },
-  { id: 'services', label: '服务', description: '管理统一接入服务', to: '/services' },
-  { id: 'rules', label: 'HTTP 规则', description: 'HTTP/HTTPS 反向代理规则', to: '/rules' },
-  { id: 'l4', label: 'L4 规则', description: 'TCP/UDP 四层转发规则', to: '/l4' },
-  { id: 'certs', label: '公网证书', description: '管理与签发 TLS 证书', to: '/certs' },
-  { id: 'pki', label: '内部 PKI', description: '控制面与节点内部身份证书', to: '/pki' },
-  { id: 'relay-listeners', label: 'Relay 监听器', description: '中继监听与链路入口', to: '/relay-listeners' },
-  { id: 'agents', label: '节点管理', description: '查看、编辑和接入 Agent 节点', to: '/agents' },
-  { id: 'plugins', label: '已安装插件', description: '管理已安装插件及运行状态', to: '/plugins' },
-  { id: 'plugin-marketplace', label: '插件市场', description: '浏览与安装扩展插件', to: '/plugins/marketplace' },
-  { id: 'settings', label: '系统设置', description: '偏好、备份、出网配置与关于', to: '/settings' }
-]
 
 function makeResult(type, key, agentId, agentName, online, items) {
   return { type, key, agentId, agentName, online, items }
@@ -171,9 +169,19 @@ const { data: agentsData } = useAgents()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
 
 const quickNavItems = computed(() => [
-  ...STATIC_QUICK_NAV_ITEMS,
-  { id: 'notifications', label: t('routes.notifications'), description: t('quickNav.notificationsDesc'), to: '/notifications' },
-  { id: 'logs', label: t('routes.logs'), description: t('quickNav.logsDesc'), to: '/logs' }
+  { id: 'overview', label: t('globalSearch.quickNav.overview'), description: t('globalSearch.quickNav.overviewDesc'), to: '/' },
+  { id: 'services', label: t('globalSearch.quickNav.services'), description: t('globalSearch.quickNav.servicesDesc'), to: '/services' },
+  { id: 'service-create', label: t('globalSearch.quickNav.serviceCreate'), description: t('globalSearch.quickNav.serviceCreateDesc'), to: '/services/new' },
+  { id: 'agents', label: t('globalSearch.quickNav.agents'), description: t('globalSearch.quickNav.agentsDesc'), to: '/agents' },
+  { id: 'certs', label: t('globalSearch.quickNav.certs'), description: t('globalSearch.quickNav.certsDesc'), to: '/certs' },
+  { id: 'logs', label: t('globalSearch.quickNav.logs'), description: t('globalSearch.quickNav.logsDesc'), to: '/logs' },
+  { id: 'notifications', label: t('globalSearch.quickNav.notifications'), description: t('globalSearch.quickNav.notificationsDesc'), to: '/notifications' },
+  { id: 'plugins', label: t('globalSearch.quickNav.plugins'), description: t('globalSearch.quickNav.pluginsDesc'), to: '/plugins' },
+  { id: 'marketplace', label: t('globalSearch.quickNav.marketplace'), description: t('globalSearch.quickNav.marketplaceDesc'), to: '/plugins/marketplace' },
+  { id: 'relay-listeners', label: t('globalSearch.quickNav.relayListeners'), description: t('globalSearch.quickNav.relayListenersDesc'), to: '/relay-listeners' },
+  { id: 'egress-profiles', label: t('globalSearch.quickNav.egressProfiles'), description: t('globalSearch.quickNav.egressProfilesDesc'), to: '/egress-profiles' },
+  { id: 'pki', label: t('globalSearch.quickNav.pki'), description: t('globalSearch.quickNav.pkiDesc'), to: '/pki' },
+  { id: 'settings', label: t('globalSearch.quickNav.settings'), description: t('globalSearch.quickNav.settingsDesc'), to: '/settings' }
 ])
 
 const query = ref('')
@@ -205,8 +213,6 @@ const indexedResults = computed(() => {
   }))
 })
 
-// Flattened navigable entries in display order — keyboard cursor moves through
-// either empty-state quick-nav links or search results.
 const flatEntries = computed(() => {
   if (!hasQuery.value) {
     return quickNavItems.value.map((nav) => ({ kind: 'quick-nav', item: nav }))
@@ -298,55 +304,36 @@ function handlePanelKeydown(e) {
   }
 }
 
-function httpBackendUrls(rule) {
-  if (Array.isArray(rule?.backends) && rule.backends.length > 0) {
-    return rule.backends
-      .map((backend) => String(backend?.url || '').trim())
-      .filter(Boolean)
-  }
-  return []
-}
-
-function formatHttpBackend(rule) {
-  const backends = httpBackendUrls(rule)
-  if (backends.length === 0) return '-'
-  if (backends.length === 1) return backends[0]
-  return `${backends[0]} +${backends.length - 1}`
-}
-
-function l4BackendAddresses(rule) {
-  if (Array.isArray(rule?.backends) && rule.backends.length > 0) {
-    return rule.backends
-      .map((backend) => {
-        const host = String(backend?.host || '').trim()
-        const port = Number(backend?.port)
-        return host && Number.isInteger(port) && port > 0 ? `${host}:${port}` : ''
-      })
-      .filter(Boolean)
-  }
-
-  return []
-}
-
-function formatL4Backend(rule) {
-  const backends = l4BackendAddresses(rule)
-  if (backends.length === 0) return '-'
-  if (backends.length === 1) return backends[0]
-  return `${backends[0]} +${backends.length - 1}`
+function formatServiceBackend(service) {
+  const list = (Array.isArray(service?.backends) ? service.backends : [])
+    .map((backend) => {
+      const url = String(backend?.url || '').trim()
+      if (url) return url
+      const host = String(backend?.host || '').trim()
+      const port = Number(backend?.port)
+      return host && Number.isInteger(port) && port > 0 ? `${host}:${port}` : host
+    })
+    .filter(Boolean)
+  if (list.length === 0) return ''
+  if (list.length === 1) return list[0]
+  return `${list[0]} +${list.length - 1}`
 }
 
 function itemPrimaryText(item) {
   if (item._type === 'agent') return item.name || item.id
-  if (item._type === 'service') return item.name || item.entry_url || item.id
+  if (item._type === 'service') return item.name || serviceEntryLabel(item) || `#${item.id}`
   if (item._type === 'plugin') return item.name || item.manifest?.name || item.plugin_id || item.id
-  return item.frontend_url || item.domain || item.name || `${item.listen_host || ''}:${item.listen_port}` || `#${item.id}`
+  return item.domain || item.name || `#${item.id}`
 }
 
 function itemSecondaryText(item) {
   if (item._type === 'agent') return getAgentEndpointLabel(item)
   if (item._type === 'service') {
-    if (item.entry_url && item.backend_url) return `${item.entry_url} → ${item.backend_url}`
-    return item.entry_url || item.backend_url || item.summary || item.id || ''
+    const entry = serviceEntryLabel(item)
+    const backend = formatServiceBackend(item)
+    const node = item.entry_agent_id ? `[${item.entry_agent_id}]` : ''
+    const routeText = entry && backend ? `${entry} → ${backend}` : (entry || backend || `#${item.id}`)
+    return node ? `${node} ${routeText}` : routeText
   }
   if (item._type === 'plugin') {
     const pluginId = String(item.plugin_id || item.id || '').trim()
@@ -354,8 +341,6 @@ function itemSecondaryText(item) {
     const parts = [pluginId, version ? `v${version}` : ''].filter(Boolean)
     return parts.join(' · ') || item.description || ''
   }
-  if (item._type === 'rule') return `→ ${formatHttpBackend(item)}`
-  if (item._type === 'l4') return `${item.protocol?.toUpperCase() || ''} ${item.listen_host || '*'}:${item.listen_port} → ${formatL4Backend(item)}`
   if (item._type === 'cert') return getCertStatus(item)
   if (item._type === 'relay') return `${item.public_host || item.bind_hosts?.[0] || ''}:${item.public_port || item.listen_port || ''}`
   return ''
@@ -419,39 +404,30 @@ async function loadResources(agents, { force = false } = {}) {
   }
 
   const settled = await Promise.allSettled([
-    agentIds.length ? api.fetchAllAgentsRules(agentIds) : Promise.resolve([]),
-    agentIds.length ? api.fetchAllAgentsL4Rules(agentIds) : Promise.resolve([]),
-    agentIds.length ? api.fetchAllAgentsCertificates(agentIds) : Promise.resolve([]),
-    agentIds.length ? api.fetchAllAgentsRelayListeners(agentIds) : Promise.resolve([]),
-    typeof api.fetchAccessServices === 'function' ? api.fetchAccessServices() : Promise.resolve([]),
+    typeof api.fetchAllServices === 'function' ? api.fetchAllServices() : Promise.resolve([]),
+    agentIds.length && typeof api.fetchAllAgentsCertificates === 'function' ? api.fetchAllAgentsCertificates(agentIds) : Promise.resolve([]),
+    agentIds.length && typeof api.fetchAllAgentsRelayListeners === 'function' ? api.fetchAllAgentsRelayListeners(agentIds) : Promise.resolve([]),
     typeof fetchPlugins === 'function' ? fetchPlugins() : Promise.resolve([])
   ])
 
-  const [rulesResults, l4Results, certsResults, relayResults, servicesResults, pluginsResults] = settled.map((entry) =>
+  const [servicesResults, certsResults, relayResults, pluginsResults] = settled.map((entry) =>
     entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
   )
 
-  const rulesByAgent = Object.fromEntries(rulesResults.map((r) => [String(r.agentId), r.rules || []]))
-  const l4ByAgent = Object.fromEntries(l4Results.map((r) => [String(r.agentId), r.l4Rules || []]))
   const certsByAgent = Object.fromEntries(certsResults.map((r) => [String(r.agentId), r.certificates || []]))
   const relayByAgent = Object.fromEntries(relayResults.map((r) => [String(r.agentId), r.listeners || []]))
 
-  // fetchAllAgents* wrap per-agent requests in Promise.allSettled and omit
-  // failed agentId entries instead of rejecting, so verify every requested
-  // agent is present across all four per-agent resource maps.
   const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
   const hasMissingAgent = agentIds.length > 0 && agentIds.some((id) => {
     const key = String(id)
-    return !hasOwn(rulesByAgent, key) || !hasOwn(l4ByAgent, key) || !hasOwn(certsByAgent, key) || !hasOwn(relayByAgent, key)
+    return !hasOwn(certsByAgent, key) || !hasOwn(relayByAgent, key)
   })
   const failed = settled.some((entry) => entry.status === 'rejected') || hasMissingAgent
 
   const data = {
-    rulesByAgent,
-    l4ByAgent,
+    services: servicesResults,
     certsByAgent,
     relayByAgent,
-    services: servicesResults,
     plugins: pluginsResults
   }
 
@@ -462,6 +438,17 @@ async function loadResources(agents, { force = false } = {}) {
   }
 
   return { data, failed, fromCache: false }
+}
+
+function matchesService(service, term, q) {
+  if (serviceMatchesSearch(service, term)) return true
+  const extra = [
+    service.entry_agent_id,
+    service.service_agent_id,
+    service.entry?.protocol,
+    service.entry?.listen_host
+  ]
+  return extra.some((val) => String(val || '').toLowerCase().includes(q))
 }
 
 async function doSearch(val, { force = false } = {}) {
@@ -489,11 +476,11 @@ async function doSearch(val, { force = false } = {}) {
     if (currentSearchId !== searchId.value) return
     hasFetchFailures.value = failed
 
-    const { rulesByAgent, l4ByAgent, certsByAgent, relayByAgent, services, plugins } = data
+    const { services, certsByAgent, relayByAgent, plugins } = data
     const q = trimmed.toLowerCase()
     const groupResults = []
 
-    // #id= exact match branch: search across services, plugins, and all agents (including Relay)
+    // Exact #id= query branch across services, plugins, certs, and relay listeners
     const idQuery = parseIdQuery(trimmed)
     if (idQuery) {
       const targetId = idQuery.id
@@ -501,62 +488,50 @@ async function doSearch(val, { force = false } = {}) {
         .filter((s) => String(s.id) === targetId)
         .map((s) => ({ ...s, _type: 'service' }))
       if (matchedServices.length) {
-        groupResults.push(makeResult('service', '__services', null, '服务', null, matchedServices))
+        groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null, matchedServices))
       }
 
       const matchedPlugins = plugins
         .filter((p) => String(p.plugin_id || p.id) === targetId)
         .map((p) => ({ ...p, id: p.plugin_id || p.id, _type: 'plugin' }))
       if (matchedPlugins.length) {
-        groupResults.push(makeResult('plugin', '__plugins', null, '已安装插件', null, matchedPlugins))
+        groupResults.push(makeResult('plugin', '__plugins', null, t('globalSearch.groups.plugins'), null, matchedPlugins))
       }
 
       for (const agent of agents) {
         const agentKey = String(agent.id)
-        const rules = rulesByAgent[agentKey] || []
-        const l4Rules = l4ByAgent[agentKey] || []
         const certs = certsByAgent[agentKey] || []
         const relays = relayByAgent[agentKey] || []
-        const matchedRules = rules.filter((r) => String(r.id) === targetId)
-          .map((r) => ({ ...r, _type: 'rule' }))
-        const matchedL4 = l4Rules.filter((r) => String(r.id) === targetId)
-          .map((r) => ({ ...r, _type: 'l4' }))
-        const matchedCerts = certs.filter((c) => String(c.id) === targetId)
-          .map((c) => ({ ...c, _type: 'cert' }))
-        const matchedRelays = relays.filter((r) => String(r.id) === targetId)
-          .map((r) => ({ ...r, _type: 'relay' }))
-
-        const items = [...matchedRules, ...matchedL4, ...matchedCerts, ...matchedRelays]
+        const matchedCerts = certs.filter((c) => String(c.id) === targetId).map((c) => ({ ...c, _type: 'cert' }))
+        const matchedRelays = relays.filter((r) => String(r.id) === targetId).map((r) => ({ ...r, _type: 'relay' }))
+        const items = [...matchedCerts, ...matchedRelays]
         if (items.length) {
-          groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name, agent.status === 'online', items))
+          groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name || agent.id, agent.status === 'online', items))
         }
       }
       if (currentSearchId === searchId.value) results.value = groupResults
       return
     }
 
+    // Services results (primary business object: name, domain, port, ID, backend, tags)
+    const matchedServices = services
+      .filter((s) => matchesService(s, trimmed, q))
+      .map((s) => ({ ...s, _type: 'service' }))
+    if (matchedServices.length) {
+      groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null, matchedServices))
+    }
+
     // Agent results
     const matchedAgents = agents.filter((a) =>
       String(a.name || '').toLowerCase().includes(q) ||
+      String(a.id || '').toLowerCase().includes(q) ||
       String(a.agent_url || '').toLowerCase().includes(q) ||
       String(a.ddns_domain || '').toLowerCase().includes(q) ||
       String(a.last_seen_ip || '').toLowerCase().includes(q) ||
       (a.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
     )
     if (matchedAgents.length) {
-      groupResults.push(makeResult('agent', '__agents', null, '节点', null, matchedAgents.map((a) => ({ ...a, _type: 'agent' }))))
-    }
-
-    // Services results
-    const matchedServices = services.filter((s) =>
-      String(s.name || '').toLowerCase().includes(q) ||
-      String(s.id || '').toLowerCase().includes(q) ||
-      String(s.entry_url || '').toLowerCase().includes(q) ||
-      String(s.backend_url || '').toLowerCase().includes(q) ||
-      String(s.summary || '').toLowerCase().includes(q)
-    )
-    if (matchedServices.length) {
-      groupResults.push(makeResult('service', '__services', null, '服务', null, matchedServices.map((s) => ({ ...s, _type: 'service' }))))
+      groupResults.push(makeResult('agent', '__agents', null, t('globalSearch.groups.agents'), null, matchedAgents.map((a) => ({ ...a, _type: 'agent' }))))
     }
 
     // Installed Plugins results
@@ -571,51 +546,36 @@ async function doSearch(val, { force = false } = {}) {
           'plugin',
           '__plugins',
           null,
-          '已安装插件',
+          t('globalSearch.groups.plugins'),
           null,
           matchedPlugins.map((p) => ({ ...p, id: p.plugin_id || p.id, _type: 'plugin' }))
         )
       )
     }
 
+    // Per-agent infrastructure resources (Certificates & Relay listeners)
     for (const agent of agents) {
       const agentKey = String(agent.id)
-      const rules = rulesByAgent[agentKey] || []
-      const l4Rules = l4ByAgent[agentKey] || []
       const certs = certsByAgent[agentKey] || []
       const relays = relayByAgent[agentKey] || []
 
-      const matchedRules = rules.filter((r) =>
-        r.frontend_url?.toLowerCase().includes(q) ||
-        httpBackendUrls(r).some((backend) => backend.toLowerCase().includes(q)) ||
-        (r.tags || []).some((tag) => tag.toLowerCase().includes(q))
-      )
-      const matchedL4 = l4Rules.filter((r) =>
-        String(r.protocol || '').toLowerCase().includes(q) ||
-        String(r.listen_host || '').toLowerCase().includes(q) ||
-        l4BackendAddresses(r).some((backend) => backend.toLowerCase().includes(q)) ||
-        String(r.listen_port || '').includes(q) ||
-        (r.tags || []).some((tag) => tag.toLowerCase().includes(q))
-      )
       const matchedCerts = certs.filter((c) =>
         c.domain?.toLowerCase().includes(q) ||
-        (c.tags || []).some((tag) => tag.toLowerCase().includes(q))
+        (c.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
       )
       const matchedRelays = relays.filter((r) =>
         String(r.name || '').toLowerCase().includes(q) ||
         String(r.public_host || '').toLowerCase().includes(q) ||
         (r.bind_hosts || []).some((h) => String(h).toLowerCase().includes(q)) ||
         String(r.listen_port || '').includes(q) ||
-        (r.tags || []).some((tag) => tag.toLowerCase().includes(q))
+        (r.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
       )
       const items = [
-        ...matchedRules.map((r) => ({ ...r, _type: 'rule' })),
-        ...matchedL4.map((r) => ({ ...r, _type: 'l4' })),
         ...matchedCerts.map((c) => ({ ...c, _type: 'cert' })),
         ...matchedRelays.map((r) => ({ ...r, _type: 'relay' }))
       ]
       if (items.length) {
-        groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name, agent.status === 'online', items))
+        groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name || agent.id, agent.status === 'online', items))
       }
     }
     if (currentSearchId === searchId.value) results.value = groupResults
@@ -652,14 +612,10 @@ function navigateToItem(agentId, item) {
   if (item._type === 'agent') {
     router.push(`/agents/${encodeURIComponent(item.id)}`)
   } else if (item._type === 'service') {
-    router.push({ path: '/services', query: { id: item.id } })
+    router.push(`/services/${encodeURIComponent(item.id)}`)
   } else if (item._type === 'plugin') {
     const pluginId = String(item.plugin_id || item.id || '').trim()
     if (pluginId) router.push(`/plugins/${encodeURIComponent(pluginId)}`)
-  } else if (item._type === 'rule') {
-    router.push({ path: '/rules', query: { agentId, search: `#id=${item.id}` } })
-  } else if (item._type === 'l4') {
-    router.push({ path: '/l4', query: { agentId, search: `#id=${item.id}` } })
   } else if (item._type === 'cert') {
     router.push({ path: '/certs', query: { agentId, search: `#id=${item.id}` } })
   } else if (item._type === 'relay') {
@@ -667,18 +623,30 @@ function navigateToItem(agentId, item) {
   }
 }
 
-function typeLabel(type) {
-  if (type === 'rule') return 'HTTP'
-  if (type === 'l4') return 'L4'
-  if (type === 'cert') return '证书'
-  if (type === 'relay') return 'Relay'
-  if (type === 'service') return '服务'
-  if (type === 'plugin') return '插件'
-  return '节点'
+function badgeClass(item) {
+  if (item._type === 'service') {
+    if (item.kind === 'port') return 'result-item__type-badge--service-port'
+    return 'result-item__type-badge--service-web'
+  }
+  return `result-item__type-badge--${item._type}`
+}
+
+function typeLabel(item) {
+  if (item._type === 'service') {
+    if (item.kind === 'web') return t('globalSearch.types.webService')
+    if (item.kind === 'port') return t('globalSearch.types.portService')
+    return t('globalSearch.types.service')
+  }
+  if (item._type === 'cert') return t('globalSearch.types.cert')
+  if (item._type === 'relay') return t('globalSearch.types.relay')
+  if (item._type === 'plugin') return t('globalSearch.types.plugin')
+  return t('globalSearch.types.agent')
 }
 
 function getCertStatus(cert) {
-  return cert.status === 'active' ? '生效中' : cert.status === 'pending' ? '待签发' : '未激活'
+  if (cert.status === 'active') return t('globalSearch.certStatus.active')
+  if (cert.status === 'pending') return t('globalSearch.certStatus.pending')
+  return t('globalSearch.certStatus.inactive')
 }
 
 function isEditableTarget(el) {
@@ -752,22 +720,18 @@ onUnmounted(() => {
 .result-item { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-2-5); background: transparent; border: 0; border-radius: var(--radius-md); cursor: pointer; transition: background var(--duration-fast) var(--ease-default); }
 .result-item:hover,
 .result-item--active { background: var(--color-bg-hover); box-shadow: inset 2px 0 0 var(--color-primary); }
-.result-item:hover { background: var(--color-bg-hover); }
-.result-item__status { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.result-item__status.on { background: var(--color-success); }
-.result-item__status.off { background: var(--color-text-muted); }
 .result-item__type-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; height: 1.375rem; font-size: var(--text-2xs); font-weight: var(--font-semibold); padding: 0 var(--space-1-5); border-radius: var(--radius-xs); flex-shrink: 0; text-transform: uppercase; letter-spacing: 0.03em; }
-.result-item__type-badge--rule { background: var(--color-primary-subtle); color: var(--color-primary); }
-.result-item__type-badge--l4 { background: var(--color-accent-subtle); color: var(--color-accent); }
+.result-item__type-badge--service-web { background: var(--color-primary-subtle); color: var(--color-primary); }
+.result-item__type-badge--service-port { background: var(--color-accent-subtle); color: var(--color-accent); }
 .result-item__type-badge--cert { background: var(--color-success-subtle); color: var(--color-success); }
 .result-item__type-badge--agent { background: var(--color-badge-agent-bg); color: var(--color-badge-agent-ink); }
 .result-item__type-badge--relay { background: var(--color-warning-subtle); color: var(--color-warning); }
-.result-item__type-badge--service { background: color-mix(in srgb, var(--color-chart-2) 14%, transparent); color: var(--color-chart-2); }
 .result-item__type-badge--plugin { background: color-mix(in srgb, var(--color-chart-6) 14%, transparent); color: var(--color-chart-6); }
 .result-item__type-badge--nav { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
 .result-item__info { flex: 1; min-width: 0; }
 .result-item__url { font-size: var(--text-sm); font-weight: var(--font-medium); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.result-item__backend { font-size: var(--text-xs); color: var(--color-text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-item__backend { font-size: var(--text-xs); color: var(--color-text-tertiary); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-item--quick-nav .result-item__backend { font-family: var(--font-sans); }
 .global-search-footer { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-5); border-top: var(--border-width-thin) solid var(--color-border-subtle); color: var(--color-text-secondary); font-size: var(--text-xs); }
 .gs-hint { display: inline-flex; align-items: center; gap: var(--space-1); }
 .gs-hint kbd { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-5); padding: var(--space-0-5) var(--space-1-5); border: var(--border-width-thin) solid var(--color-border-default); border-bottom-width: var(--focus-outline-width); border-radius: var(--radius-sm); background: var(--color-bg-subtle); font-family: inherit; font-size: var(--text-xs); color: var(--color-text-secondary); }
