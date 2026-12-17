@@ -1,18 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SetupWizardPage from './SetupWizardPage.vue'
+import LoginPage from './LoginPage.vue'
+import { setLocale } from '../i18n'
+import { collectLeakedChinese } from '../test/zeroLeak'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn()
+const routeState = { query: {} }
 const setToken = vi.fn()
 const clearCredentials = vi.fn()
 const fetchSetupStatus = vi.fn()
 const completeSetup = vi.fn()
+const verifyToken = vi.fn()
 const copyText = vi.fn()
 const markSetupCompleted = vi.fn()
 
 vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
   useRouter: () => ({ push: routerPush, replace: routerReplace })
+}))
+
+vi.mock('../api', () => ({
+  verifyToken: (...args) => verifyToken(...args)
 }))
 
 vi.mock('../api/setup', () => ({
@@ -42,14 +52,21 @@ vi.mock('../stores/messages', () => ({
 
 describe('SetupWizardPage', () => {
   beforeEach(() => {
+    setLocale('zh-CN', { persist: false })
+    routeState.query = {}
     routerPush.mockReset().mockResolvedValue()
     routerReplace.mockReset().mockResolvedValue()
     setToken.mockReset()
     clearCredentials.mockReset()
     fetchSetupStatus.mockReset().mockResolvedValue({ ok: true, setup_required: true, completed: false })
     completeSetup.mockReset()
+    verifyToken.mockReset().mockResolvedValue(true)
     copyText.mockReset().mockResolvedValue({ ok: true })
     markSetupCompleted.mockReset()
+  })
+
+  afterEach(() => {
+    setLocale('zh-CN', { persist: false })
   })
 
   it('requires setup_code before submitting', async () => {
@@ -154,5 +171,78 @@ describe('SetupWizardPage', () => {
     await flushPromises()
     expect(markSetupCompleted).toHaveBeenCalled()
     expect(routerReplace).toHaveBeenCalledWith({ name: 'login' })
+  })
+
+  it('renders both form and completed states in en-US with zero leaked Chinese', async () => {
+    setLocale('en-US', { persist: false })
+    completeSetup.mockResolvedValue({
+      ok: true,
+      setup_required: false,
+      completed: true,
+      panel_token: 'tok-en-panel-1234567890',
+      register_token: 'tok-en-register-1234567890'
+    })
+
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.get('[data-testid="setup-mode-auto"]').setValue('auto')
+    await wrapper.get('[data-testid="setup-code-input"]').setValue('0123456789abcdef0123456789abcdef')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="setup-complete-card"]').exists()).toBe(true)
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+})
+
+describe('LoginPage', () => {
+  beforeEach(() => {
+    setLocale('zh-CN', { persist: false })
+    routeState.query = {}
+    routerPush.mockReset().mockResolvedValue()
+    setToken.mockReset()
+    clearCredentials.mockReset()
+    verifyToken.mockReset()
+  })
+
+  afterEach(() => {
+    setLocale('zh-CN', { persist: false })
+  })
+
+  it('preserves login flow: validates empty token, handles invalid token, and signs in to return path', async () => {
+    const wrapper = mount(LoginPage)
+
+    await wrapper.get('form').trigger('submit')
+    expect(verifyToken).not.toHaveBeenCalled()
+    expect(wrapper.get('#login-error').text()).toContain('请输入访问令牌')
+
+    verifyToken.mockResolvedValueOnce(false)
+    await wrapper.get('#token-input').setValue('wrong-token')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(clearCredentials).toHaveBeenCalledTimes(1)
+    expect(setToken).not.toHaveBeenCalled()
+    expect(wrapper.get('#login-error').text()).toContain('令牌无效')
+
+    routeState.query = { return: '/services' }
+    verifyToken.mockResolvedValueOnce(true)
+    await wrapper.get('#token-input').setValue('valid-token')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(setToken).toHaveBeenCalledWith('valid-token')
+    expect(routerPush).toHaveBeenCalledWith('/services')
+  })
+
+  it('renders LoginPage in en-US with zero leaked Chinese', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mount(LoginPage)
+    await wrapper.get('.token-help__toggle').trigger('click')
+    await wrapper.get('form').trigger('submit')
+
+    expect(wrapper.text()).toContain('Sign in to NRE')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

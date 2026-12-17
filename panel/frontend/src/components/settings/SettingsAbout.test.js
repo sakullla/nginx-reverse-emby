@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import SettingsAbout from './SettingsAbout.vue'
 import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
+import { setLocale } from '../../i18n'
+import { collectLeakedChinese } from '../../test/zeroLeak'
 
 const routerPush = vi.fn()
 const systemInfoState = vi.hoisted(() => ({
@@ -37,6 +39,7 @@ function mountAbout() {
 
 beforeEach(() => {
   localStorage.clear()
+  setLocale('zh-CN', { persist: false })
   __resetPreferenceCacheForTests()
   routerPush.mockClear()
   systemInfoState.refetch.mockReset()
@@ -56,6 +59,10 @@ beforeEach(() => {
   systemInfoState.isError = ref(false)
   systemInfoState.error = ref(null)
   systemInfoState.isFetching = ref(false)
+})
+
+afterEach(() => {
+  setLocale('zh-CN', { persist: false })
 })
 
 describe('SettingsAbout 定位与入口', () => {
@@ -81,12 +88,13 @@ describe('SettingsAbout 定位与入口', () => {
     }
   })
 
-  it('重新打开上手引导会重置偏好并跳转首页', async () => {
+  it('重新打开上手引导通过 reopenOnboardingChecklist 持久化 reopened=true 并跳转首页', async () => {
     localStorage.setItem(PREF_KEY, JSON.stringify({
       started: true,
       dismissed: true,
       verifyDone: true,
-      httpsDone: true
+      httpsDone: true,
+      reopened: false
     }))
     __resetPreferenceCacheForTests()
 
@@ -98,7 +106,8 @@ describe('SettingsAbout 定位与入口', () => {
       started: true,
       dismissed: false,
       verifyDone: false,
-      httpsDone: false
+      httpsDone: false,
+      reopened: true
     })
   })
 
@@ -116,5 +125,14 @@ describe('SettingsAbout 定位与入口', () => {
 
     await errorSection.get('button').trigger('click')
     expect(systemInfoState.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders in en-US with zero leaked Chinese', () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mountAbout()
+
+    expect(wrapper.text()).toContain('About')
+    expect(wrapper.text()).toContain('Reopen Onboarding Guide')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

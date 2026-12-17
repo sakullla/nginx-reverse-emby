@@ -1,24 +1,31 @@
 <template>
-  <div>
-    <h2>🔑 API Token 配置</h2>
-    <div class="input-group">
-      <input
-        v-model="apiToken"
-        type="password"
-        placeholder="输入 API Token (可选)"
-        @blur="saveToken"
-      />
+  <BaseCard :title="t('settings.tokenConfig.title')" class="token-config">
+    <BaseField :label="t('login.tokenLabel')">
+      <template #default="{ id }">
+        <input
+          :id="id"
+          v-model="apiToken"
+          type="password"
+          class="token-config__input"
+          :placeholder="t('settings.tokenConfig.placeholder')"
+          @blur="saveToken"
+        >
+      </template>
+    </BaseField>
+    <div v-if="apiToken" class="token-config__status">
+      <StatusPill status="success" :label="t('settings.tokenConfig.configured')" size="sm" />
     </div>
-    <p v-if="apiToken" class="token-badge">Token 已配置并保存</p>
-  </div>
+  </BaseCard>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRuleStore } from '../stores/rules'
+import { onMounted, ref } from 'vue'
+import { BaseCard, BaseField, StatusPill } from './base'
+import { messageStore } from '../stores/messages'
 import { setAuthToken } from '../api/authState'
+import { useI18n } from '../i18n'
 
-const ruleStore = useRuleStore()
+const { t } = useI18n()
 const apiToken = ref('')
 
 onMounted(() => {
@@ -31,10 +38,35 @@ function saveToken() {
   const token = apiToken.value.trim()
   if (token) {
     setAuthToken(token)
-    ruleStore.showInfo('✨ Token 已保存')
+    messageStore.success(t('settings.tokenConfig.saved'))
   } else {
     setAuthToken('')
-    ruleStore.showInfo('Token 已清除')
+    messageStore.info(t('settings.tokenConfig.cleared'))
   }
 }
 </script>
+
+<style scoped>
+.token-config__input {
+  width: 100%;
+  height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.token-config__input:focus {
+  outline: none;
+  border-color: var(--color-border-focus);
+  box-shadow: var(--shadow-focus);
+}
+
+.token-config__status {
+  margin-top: var(--space-3);
+}
+</style>

@@ -9,8 +9,10 @@
 
     <section class="settings-section" data-testid="pref-language">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">{{ t('language.sectionTitle') }}</h3>
-        <p class="settings-section__desc">{{ t('language.sectionDesc') }}</p>
+        <div class="settings-section__header-text">
+          <h3 class="settings-section__title">{{ t('language.sectionTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('language.sectionDesc') }}</p>
+        </div>
       </div>
       <div class="settings-section__body settings-prefs">
         <div class="settings-pref">
@@ -38,8 +40,10 @@
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">{{ t('settings.general.themeTitle') }}</h3>
-        <p class="settings-section__desc">{{ t('settings.general.themeDesc') }}</p>
+        <div class="settings-section__header-text">
+          <h3 class="settings-section__title">{{ t('settings.general.themeTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('settings.general.themeDesc') }}</p>
+        </div>
       </div>
       <div class="settings-section__body">
         <div class="theme-grid" data-testid="pref-theme">
@@ -50,6 +54,7 @@
             class="theme-card"
             :class="{ active: currentTheme === theme.id }"
             :aria-pressed="currentTheme === theme.id"
+            :data-testid="`theme-mode-${theme.id}`"
             @click="setTheme(theme.id)"
           >
             <span class="theme-card__preview" aria-hidden="true">
@@ -58,11 +63,19 @@
                 :key="paneTheme"
                 class="theme-card__pane"
                 :data-theme="paneTheme"
+                :data-accent="currentAccent"
               >
-                <span class="theme-card__side"><span class="theme-card__logo"></span><span class="theme-card__nav"></span><span class="theme-card__nav"></span></span>
+                <span class="theme-card__side">
+                  <span class="theme-card__logo"></span>
+                  <span class="theme-card__nav"></span>
+                  <span class="theme-card__nav"></span>
+                </span>
                 <span class="theme-card__main">
                   <span class="theme-card__line theme-card__line--title"></span>
-                  <span class="theme-card__panel"><span class="theme-card__line"></span><span class="theme-card__line theme-card__line--short"></span></span>
+                  <span class="theme-card__panel">
+                    <span class="theme-card__line"></span>
+                    <span class="theme-card__line theme-card__line--short"></span>
+                  </span>
                   <span class="theme-card__btn"></span>
                 </span>
               </span>
@@ -73,13 +86,38 @@
             </span>
           </button>
         </div>
+
+        <div class="accent-row" data-testid="pref-accent">
+          <div class="settings-pref__text">
+            <h4 class="settings-pref__label">{{ t('settings.general.accentTitle') }}</h4>
+            <p class="settings-pref__desc">{{ t('settings.general.accentDesc') }}</p>
+          </div>
+          <div class="accent-swatches" role="group" :aria-label="t('themes.accentGroup')">
+            <button
+              v-for="accent in accents"
+              :key="accent.id"
+              type="button"
+              class="accent-pill"
+              :class="{ 'accent-pill--active': currentAccent === accent.id }"
+              :aria-pressed="currentAccent === accent.id"
+              :data-accent-option="accent.id"
+              :data-testid="`accent-option-${accent.id}`"
+              @click="setAccent(accent.id)"
+            >
+              <span class="accent-pill__dot" :style="{ background: accentSwatchColor(accent.id) }" aria-hidden="true"></span>
+              <span>{{ accentLabel(accent.id) }}</span>
+            </button>
+          </div>
+        </div>
       </div>
     </section>
 
     <section class="settings-section">
       <div class="settings-section__header">
-        <h3 class="settings-section__title">{{ t('settings.general.behaviorTitle') }}</h3>
-        <p class="settings-section__desc">{{ t('settings.general.behaviorDesc') }}</p>
+        <div class="settings-section__header-text">
+          <h3 class="settings-section__title">{{ t('settings.general.behaviorTitle') }}</h3>
+          <p class="settings-section__desc">{{ t('settings.general.behaviorDesc') }}</p>
+        </div>
       </div>
       <div class="settings-section__body settings-prefs">
         <div
@@ -118,11 +156,33 @@ import { usePreference } from '../../hooks/usePreference'
 import { PREFERENCE_DEFINITIONS, normalizeTrafficView } from '../../preferences/definitions'
 import { useI18n } from '../../i18n'
 
-const { currentThemeId: currentTheme, setTheme, themes } = useTheme()
+const {
+  currentThemeId: currentTheme,
+  currentAccent,
+  setTheme,
+  setAccent,
+  themes,
+  accents
+} = useTheme()
 const { locale, localeOptions, setLocale, t } = useI18n()
+
+const ACCENT_SWATCHES = Object.freeze({
+  indigo: '#5e6ad2',
+  sakura: '#d95b8b',
+  green: '#16a34a',
+  ocean: '#0284c7'
+})
+
+function accentSwatchColor(id) {
+  return ACCENT_SWATCHES[id] || ACCENT_SWATCHES.indigo
+}
 
 function themeLabel(id) {
   return t(`themes.${id}`)
+}
+
+function accentLabel(id) {
+  return t(`themes.accents.${id}`)
 }
 
 function prefLabel(pref) {
@@ -169,9 +229,10 @@ const preferenceValues = reactive(
 }
 
 .task-header__title {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-size: var(--text-lg);
-  font-weight: 700;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.015em;
   color: var(--color-text-primary);
 }
 
@@ -195,7 +256,7 @@ const preferenceValues = reactive(
   flex-wrap: wrap;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
 
@@ -205,9 +266,9 @@ const preferenceValues = reactive(
 }
 
 .settings-pref__label {
-  margin: 0 0 0.25rem;
+  margin: 0 0 2px;
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: var(--font-medium);
   color: var(--color-text-primary);
 }
 
@@ -215,29 +276,28 @@ const preferenceValues = reactive(
   margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .settings-pref__control {
   display: inline-flex;
-  gap: var(--space-1);
-  padding: var(--space-1);
+  gap: 2px;
+  padding: 2px;
   background: var(--color-bg-canvas);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-inner);
   flex-shrink: 0;
 }
 
 .settings-pref__option {
   min-width: 4.5rem;
-  padding: 0.35rem 0.75rem;
+  padding: 0.375rem 0.75rem;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-md) - 2px);
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   cursor: pointer;
   font-family: inherit;
   transition: background-color var(--duration-fast) var(--ease-default),
@@ -251,18 +311,24 @@ const preferenceValues = reactive(
   background: var(--color-bg-hover);
 }
 
+.settings-pref__option:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .settings-pref__option--active {
-  background: color-mix(in srgb, var(--color-primary-subtle) 65%, var(--color-bg-surface));
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
-  color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-bg-surface);
+  border-color: var(--color-border-default);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: var(--shadow-xs);
 }
 
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
-  max-width: 760px;
+  max-width: 640px;
 }
 
 .theme-card {
@@ -276,11 +342,17 @@ const preferenceValues = reactive(
   cursor: pointer;
   font-family: inherit;
   text-align: left;
-  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .theme-card:hover {
   border-color: var(--color-border-strong);
+}
+
+.theme-card:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .theme-card.active {
@@ -296,12 +368,11 @@ const preferenceValues = reactive(
   border: 1px solid var(--color-border-subtle);
 }
 
-/* Each pane carries data-theme, so it paints with that theme's tokens. */
 .theme-card__pane {
   flex: 1;
   display: flex;
   min-width: 0;
-  background: var(--color-bg-atmosphere);
+  background: var(--color-bg-canvas);
 }
 
 .theme-card__side {
@@ -311,6 +382,7 @@ const preferenceValues = reactive(
   width: 26%;
   padding: 7px 5px;
   border-right: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
   box-sizing: border-box;
 }
 
@@ -373,7 +445,7 @@ const preferenceValues = reactive(
   width: 22px;
   height: 7px;
   border-radius: 3px;
-  background: var(--color-button-bg);
+  background: var(--color-primary);
 }
 
 .theme-card__label {
@@ -399,7 +471,69 @@ const preferenceValues = reactive(
   border: 4px solid var(--color-primary);
 }
 
-@media (max-width: 520px) {
+.accent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.accent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.accent-pill:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.accent-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.accent-pill--active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-weight: var(--font-semibold);
+}
+
+.accent-pill__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+}
+
+@media (max-width: 560px) {
   .theme-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-2);

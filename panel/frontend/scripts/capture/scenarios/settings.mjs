@@ -1,7 +1,137 @@
-// Capture scenario: sign-in and settings tabs.
+// Capture scenario: initial setup wizard, sign-in, and settings tabs.
 import { baseURL, captureLocale } from '../config.mjs'
 
+const sampleMigrationRecord = {
+  version: 1,
+  migrated_at: '2026-12-17T06:30:00Z',
+  backups: {
+    archive: '/data/backups/pre-service-center-20261217.tar.gz',
+    database: '/data/backups/pre-service-center-20261217.db'
+  },
+  traffic_scopes_rewritten: 42,
+  traffic_scopes_merged: 3,
+  report: {
+    version: 1,
+    http_rules: 3,
+    l4_rules: 2,
+    access_services: 1,
+    services: 4,
+    web_services: 2,
+    port_services: 2,
+    converted: [
+      {
+        service_id: 11,
+        kind: 'web',
+        name: 'Emby Media',
+        entry_agent_id: 'edge-hk',
+        source_kind: 'http_rule',
+        source_agent_id: 'edge-hk',
+        source_id: 11,
+        access_service_id: 'as-1',
+        path_mode: 'relay'
+      },
+      {
+        service_id: 12,
+        kind: 'port',
+        name: 'Minecraft',
+        entry_agent_id: 'local',
+        source_kind: 'l4_rule',
+        source_agent_id: 'local',
+        source_id: 12,
+        path_mode: 'direct'
+      }
+    ],
+    merged: [
+      {
+        access_service_id: 'as-1',
+        name: 'Emby Media',
+        service_id: 11,
+        rule_ids: [11, 13],
+        cutover: false,
+        managed_listener_id: 7
+      }
+    ],
+    managed_listeners: [{ listener_id: 7, service_id: 11 }],
+    reassigned: [],
+    unmapped: [
+      {
+        service_id: 12,
+        source: 'l4_rule:local:12',
+        field: 'proxy_egress_mode',
+        value: '"socks"',
+        reason: 'kept in options.legacy_unmapped'
+      }
+    ],
+    skipped: [],
+    warnings: []
+  }
+}
+
+export function createFixtureState() {
+  return {
+    setupRequired: false
+  }
+}
+
+export function handleApi({ route, pathname, method, json, state }) {
+  if (pathname === '/setup/status' && method === 'GET') {
+    const required = Boolean(state?.setupRequired)
+    return json(route, { ok: true, setup_required: required, completed: !required })
+  }
+  if (pathname === '/setup/complete' && method === 'POST') {
+    if (state) state.setupRequired = false
+    return json(route, {
+      ok: true,
+      setup_required: false,
+      completed: true,
+      panel_token: 'nre_panel_demo_9f8e7d6c5b4a3210fedcba9876543210',
+      register_token: 'nre_reg_demo_0123456789abcdef0123456789abcdef'
+    })
+  }
+  if (pathname === '/info' && method === 'GET') {
+    return json(route, {
+      ok: true,
+      role: 'master',
+      local_apply_runtime: 'go-agent',
+      default_agent_id: 'local',
+      local_agent_enabled: true,
+      app_version: '2.0.0',
+      build_time: '2026-12-17T00:00:00Z',
+      go_version: 'go1.25.0',
+      online_agents: 2,
+      total_agents: 2,
+      started_at: '2026-12-16T08:00:00Z',
+      data_dir: '/data',
+      traffic_stats_enabled: true,
+      timezone: 'Asia/Shanghai',
+      service_center_migration: sampleMigrationRecord
+    })
+  }
+  return undefined
+}
+
 export const steps = [
+  {
+    name: 'setup',
+    order: 5,
+    async run({ page, theme, state, capture }) {
+      state.settings.setupRequired = true
+      await page.goto(`${baseURL}/setup`, { waitUntil: 'domcontentloaded' })
+      await page.locator('[data-testid="setup-form-card"]').waitFor({ timeout: 20000 })
+      await capture('setup')
+      await page.locator('[data-testid="setup-code-input"]').fill('0123456789abcdef0123456789abcdef')
+      await page.locator('[data-testid="setup-submit"]').click()
+      await page.locator('[data-testid="setup-complete-card"]').waitFor({ timeout: 10000 })
+      await capture('setup-done')
+      state.settings.setupRequired = false
+      await page.evaluate(({ mode, accent, activeLocale }) => {
+        localStorage.setItem('panel_token', 'admin')
+        localStorage.setItem('theme', mode)
+        localStorage.setItem('theme_accent', accent)
+        localStorage.setItem('nre_locale', activeLocale)
+      }, { mode: theme.mode, accent: theme.accent, activeLocale: captureLocale })
+    }
+  },
   {
     name: 'login',
     order: 10,
@@ -27,6 +157,9 @@ export const steps = [
     order: 900,
     async run({ page, L, capture, open }) {
       await open('/settings', L('系统设置', 'System Settings'))
+      await page.evaluate((record) => {
+        window.__NRE_CAPTURE_MIGRATION_RECORD__ = record
+      }, sampleMigrationRecord)
       await capture('settings')
       for (const tab of [
         { slug: '备份恢复', label: L('备份恢复', 'Backup & Restore') },
@@ -36,6 +169,25 @@ export const steps = [
       ]) {
         await page.getByRole('button', { name: tab.label }).click()
         await capture(`settings-${tab.slug}`)
+        if (tab.slug === '备份恢复') {
+          const toggle = page.locator('[data-testid="migration-report-toggle"]')
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click()
+            await capture('settings-迁移报告详情')
+          }
+          await page.locator('[aria-controls="panel-import"]').click()
+          await page.locator('[data-testid="backup-file-input"]').setInputFiles({
+            name: 'legacy-v1-backup.tar.gz',
+            mimeType: 'application/gzip',
+            buffer: Buffer.from('mock-v1-archive')
+          })
+          await page.locator('[data-testid="backup-preview-btn"]').click()
+          await page.locator('[data-testid="import-preview"]').waitFor({ timeout: 10000 })
+          await capture('settings-导入预览v1')
+          await page.locator('[data-testid="backup-confirm-btn"]').click()
+          await page.locator('[data-testid="backup-conversion-report"]').waitFor({ timeout: 10000 })
+          await capture('settings-导入转换报告')
+        }
       }
     }
   }

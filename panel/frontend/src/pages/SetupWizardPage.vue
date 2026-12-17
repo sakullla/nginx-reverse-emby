@@ -59,7 +59,7 @@
               autofocus
               :aria-invalid="error ? 'true' : undefined"
               :aria-describedby="error ? 'setup-error' : 'setup-code-hint'"
-            />
+            >
             <p id="setup-code-hint" class="setup-hint">
               {{ t('setup.codeHintPrefix') }}<code>docker logs nginx-reverse-emby</code>{{ t('setup.codeHintMid') }}<code>One-time Setup Code</code>{{ t('setup.codeHintSuffix') }}
             </p>
@@ -67,14 +67,14 @@
 
           <div class="setup-mode">
             <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'auto' }">
-              <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto" />
+              <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto">
               <span>
                 <strong>{{ t('setup.modeAutoTitle') }}</strong>
                 <small>{{ t('setup.modeAutoDesc') }}</small>
               </span>
             </label>
             <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'custom' }">
-              <input v-model="tokenMode" type="radio" value="custom" :disabled="submitting" data-testid="setup-mode-custom" />
+              <input v-model="tokenMode" type="radio" value="custom" :disabled="submitting" data-testid="setup-mode-custom">
               <span>
                 <strong>{{ t('setup.modeCustomTitle') }}</strong>
                 <small>{{ t('setup.modeCustomDesc') }}</small>
@@ -95,7 +95,7 @@
                   :placeholder="t('setup.customTokenPlaceholder')"
                   :disabled="submitting"
                   autocomplete="new-password"
-                />
+                >
                 <button
                   type="button"
                   class="reveal-btn"
@@ -116,16 +116,22 @@
                 :placeholder="t('setup.customTokenPlaceholder')"
                 :disabled="submitting"
                 autocomplete="new-password"
-              />
+              >
             </div>
           </div>
 
           <FieldError v-if="error" id="setup-error" class="setup-error" data-testid="setup-error">{{ error }}</FieldError>
 
-          <button type="submit" class="btn btn--primary btn--lg btn--full" data-testid="setup-submit" :disabled="submitting">
-            <span v-if="submitting" class="spinner spinner--sm"></span>
-            <span v-else>{{ t('setup.submit') }}</span>
-          </button>
+          <BaseButton
+            type="submit"
+            variant="primary"
+            size="lg"
+            :loading="submitting"
+            class="btn--full"
+            data-testid="setup-submit"
+          >
+            {{ t('setup.submit') }}
+          </BaseButton>
         </form>
       </div>
 
@@ -140,22 +146,22 @@
           <p class="setup-card__subtitle">{{ t('setup.doneSubtitlePrefix') }}<code>bootstrap.json</code>{{ t('setup.doneSubtitleSuffix') }}</p>
         </div>
 
-        <div class="setup-warning" role="alert">
+        <BaseCallout tone="warning" compact role="alert" class="setup-warning">
           {{ t('setup.doneWarning') }}
-        </div>
+        </BaseCallout>
 
         <div class="token-cards">
           <div class="token-card">
             <div class="token-card__head">
               <span class="token-card__label">{{ t('setup.panelTokenLabel') }}</span>
-              <button
-                type="button"
-                class="btn btn--secondary btn--sm"
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 data-testid="copy-panel-token"
                 @click="copyTokenValue('panel', completedTokens.panel_token)"
               >
                 {{ copiedKey === 'panel' ? t('common.copied') : t('common.copy') }}
-              </button>
+              </BaseButton>
             </div>
             <code class="token-card__value" data-testid="generated-panel-token">{{ completedTokens.panel_token }}</code>
           </div>
@@ -163,27 +169,28 @@
           <div class="token-card">
             <div class="token-card__head">
               <span class="token-card__label">{{ t('setup.registerTokenLabel') }}</span>
-              <button
-                type="button"
-                class="btn btn--secondary btn--sm"
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 data-testid="copy-register-token"
                 @click="copyTokenValue('register', completedTokens.register_token)"
               >
                 {{ copiedKey === 'register' ? t('common.copied') : t('common.copy') }}
-              </button>
+              </BaseButton>
             </div>
             <code class="token-card__value" data-testid="generated-register-token">{{ completedTokens.register_token }}</code>
           </div>
         </div>
 
-        <button
-          type="button"
-          class="btn btn--primary btn--lg btn--full"
+        <BaseButton
+          variant="primary"
+          size="lg"
+          class="btn--full"
           data-testid="enter-panel-btn"
           @click="enterPanel"
         >
           {{ t('setup.enterPanel') }}
-        </button>
+        </BaseButton>
       </div>
     </main>
   </div>
@@ -198,8 +205,8 @@ import { useAuthState } from '../context/useAuthState'
 import { useOptionalTheme } from '../context/ThemeContext'
 import { copyText } from '../utils/clipboard'
 import { messageStore } from '../stores/messages'
+import { BaseButton, BaseCallout, FieldError } from '../components/base'
 import BrandMark from '../components/base/BrandMark.vue'
-import FieldError from '../components/base/FieldError.vue'
 import ThemeSelector from '../components/base/ThemeSelector.vue'
 import LanguageSwitcher from '../components/base/LanguageSwitcher.vue'
 import { BRAND_NAME } from '../constants/brand'
@@ -323,8 +330,9 @@ async function enterPanel() {
   overflow: hidden;
   margin: var(--space-3);
   border-radius: var(--radius-3xl);
-  background: #0b0b14;
-  color: #f4f4f8;
+  background: #0b0d14;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  color: #f4f5f8;
   isolation: isolate;
 }
 
@@ -332,9 +340,9 @@ async function enterPanel() {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
-  background-size: 44px 44px;
+    linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
   -webkit-mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   z-index: -1;
@@ -342,13 +350,13 @@ async function enterPanel() {
 
 .setup-hero__glow {
   position: absolute;
-  inset: -20% -10% auto auto;
-  width: 80%;
-  height: 90%;
+  inset: -18% -10% auto auto;
+  width: 78%;
+  height: 86%;
   background:
-    radial-gradient(closest-side, rgb(109 106 245 / 0.55), transparent),
-    radial-gradient(closest-side at 70% 70%, rgb(34 184 207 / 0.35), transparent);
-  filter: blur(40px);
+    radial-gradient(closest-side, color-mix(in srgb, var(--color-primary) 52%, transparent), transparent),
+    radial-gradient(closest-side at 72% 72%, rgb(34 184 207 / 0.28), transparent);
+  filter: blur(44px);
   z-index: -1;
 }
 
@@ -375,7 +383,7 @@ async function enterPanel() {
   border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 8px 24px -6px rgb(109 106 245 / 0.6);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 8px 24px -6px color-mix(in srgb, var(--color-primary) 65%, transparent);
 }
 
 .setup-hero__name {
@@ -390,7 +398,7 @@ async function enterPanel() {
   font-weight: var(--font-bold);
   line-height: 1.15;
   letter-spacing: -0.035em;
-  background: linear-gradient(180deg, #ffffff 30%, rgb(255 255 255 / 0.6));
+  background: linear-gradient(180deg, #ffffff 35%, rgb(255 255 255 / 0.64));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -399,7 +407,7 @@ async function enterPanel() {
 .setup-hero__lede {
   max-width: 28rem;
   margin: var(--space-4) 0 0;
-  color: rgb(244 244 248 / 0.66);
+  color: rgb(244 245 248 / 0.68);
   font-size: var(--text-base);
   line-height: 1.65;
 }
@@ -410,7 +418,7 @@ async function enterPanel() {
   margin: 0;
   padding: 0;
   list-style: none;
-  color: rgb(244 244 248 / 0.85);
+  color: rgb(244 245 248 / 0.85);
   font-size: var(--text-sm);
 }
 
@@ -432,7 +440,7 @@ async function enterPanel() {
   border: 1px solid rgb(255 255 255 / 0.14);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  color: #b9b7ff;
+  color: #c7d2fe;
 }
 
 .setup-main {
@@ -455,25 +463,31 @@ async function enterPanel() {
 
 .setup-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 460px;
+  padding: var(--space-8);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
+  box-sizing: border-box;
 }
 
 .setup-card__header {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   margin-bottom: var(--space-6);
 }
 
 .setup-card__mark {
   display: none;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   margin-bottom: var(--space-2);
   border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
-  color: var(--color-brand-ink);
+  color: #fff;
 }
 
 .setup-done-badge {
@@ -510,6 +524,7 @@ async function enterPanel() {
   padding: 0 0.3em;
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
 }
 
@@ -528,7 +543,7 @@ async function enterPanel() {
 .setup-label {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .setup-hint {
@@ -548,7 +563,7 @@ async function enterPanel() {
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-canvas);
   box-shadow: var(--shadow-xs);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
@@ -563,7 +578,7 @@ async function enterPanel() {
 }
 
 .input--with-action {
-  padding-right: 4rem;
+  padding-right: 4.25rem;
 }
 
 .input:focus {
@@ -609,18 +624,19 @@ async function enterPanel() {
   padding: var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-canvas);
   cursor: pointer;
   transition: border-color var(--duration-fast), background-color var(--duration-fast);
 }
 
 .setup-mode__option--active {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-bg-surface));
+  background: var(--color-primary-50);
 }
 
 .setup-mode__option input {
   margin-top: 3px;
+  accent-color: var(--color-primary);
 }
 
 .setup-mode__option strong {
@@ -641,7 +657,7 @@ async function enterPanel() {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3);
+  padding: var(--space-3-5);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
@@ -660,14 +676,6 @@ async function enterPanel() {
 
 .setup-warning {
   margin-bottom: var(--space-4);
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
-  background: var(--color-warning-50);
-  color: var(--color-warning);
-  font-size: var(--text-xs);
-  line-height: 1.55;
-  font-weight: var(--font-medium);
 }
 
 .token-cards {
@@ -681,7 +689,7 @@ async function enterPanel() {
   padding: var(--space-3);
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -704,7 +712,8 @@ async function enterPanel() {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-primary);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
   word-break: break-all;
@@ -715,23 +724,10 @@ async function enterPanel() {
   width: 100%;
 }
 
-.spinner {
-  width: var(--space-4);
-  height: var(--space-4);
-  border: 2px solid color-mix(in srgb, var(--color-text-inverse) 30%, transparent);
-  border-top-color: var(--color-text-inverse);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
 @media (max-width: 900px) {
   .setup-page {
     grid-template-columns: 1fr;
-    background: var(--color-bg-atmosphere);
+    background: var(--color-bg-canvas);
   }
 
   .setup-hero {
@@ -740,6 +736,10 @@ async function enterPanel() {
 
   .setup-main {
     padding-top: var(--space-16);
+  }
+
+  .setup-card {
+    padding: var(--space-5);
   }
 
   .setup-card__mark {

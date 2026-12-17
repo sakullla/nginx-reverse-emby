@@ -14,16 +14,22 @@
         </div>
         <ul class="login-hero__features">
           <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-            {{ t('login.featureRules') }}
+            <span class="login-hero__feature-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
+            </span>
+            <span>{{ t('login.featureRules') }}</span>
           </li>
           <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z"/><path d="m9 12 2 2 4-4"/></svg>
-            {{ t('login.featureCerts') }}
+            <span class="login-hero__feature-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z" /><path d="m9 12 2 2 4-4" /></svg>
+            </span>
+            <span>{{ t('login.featureCerts') }}</span>
           </li>
           <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-            {{ t('login.featureAgents') }}
+            <span class="login-hero__feature-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
+            </span>
+            <span>{{ t('login.featureAgents') }}</span>
           </li>
         </ul>
       </div>
@@ -45,7 +51,7 @@
             <label for="token-input" class="login-label">{{ t('login.tokenLabel') }}</label>
             <div class="input-wrap">
               <svg class="input-wrap__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2"/>
+                <circle cx="7.5" cy="15.5" r="4.5" /><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2" />
               </svg>
               <input
                 id="token-input"
@@ -72,10 +78,15 @@
             </div>
           </div>
           <FieldError v-if="error" id="login-error" class="login-error">{{ error }}</FieldError>
-          <button type="submit" class="btn btn--primary btn--lg btn--full" :disabled="loading">
-            <span v-if="loading" class="spinner spinner--sm"></span>
-            <span v-else>{{ t('login.submit') }}</span>
-          </button>
+          <BaseButton
+            type="submit"
+            variant="primary"
+            size="lg"
+            :loading="loading"
+            class="btn--full"
+          >
+            {{ t('login.submit') }}
+          </BaseButton>
         </form>
         <div class="token-help">
           <button
@@ -86,7 +97,7 @@
             @click="showTokenHelp = !showTokenHelp"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+              <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
             </svg>
             <span>{{ t('login.helpToggle') }}</span>
           </button>
@@ -108,8 +119,8 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { verifyToken } from '../api'
 import { useAuthState } from '../context/useAuthState'
+import { BaseButton, FieldError } from '../components/base'
 import BrandMark from '../components/base/BrandMark.vue'
-import FieldError from '../components/base/FieldError.vue'
 import ThemeSelector from '../components/base/ThemeSelector.vue'
 import LanguageSwitcher from '../components/base/LanguageSwitcher.vue'
 import { useOptionalTheme } from '../context/ThemeContext'
@@ -177,14 +188,14 @@ async function handleLogin() {
   background: var(--color-bg-canvas);
 }
 
-/* ---------- Hero ---------- */
 .login-hero {
   position: relative;
   overflow: hidden;
   margin: var(--space-3);
   border-radius: var(--radius-3xl);
-  background: #0b0b14;
-  color: #f4f4f8;
+  background: #0b0d14;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  color: #f4f5f8;
   isolation: isolate;
 }
 
@@ -192,9 +203,9 @@ async function handleLogin() {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgb(255 255 255 / 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.05) 1px, transparent 1px);
-  background-size: 44px 44px;
+    linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
   -webkit-mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   z-index: -1;
@@ -202,13 +213,13 @@ async function handleLogin() {
 
 .login-hero__glow {
   position: absolute;
-  inset: -20% -10% auto auto;
-  width: 80%;
-  height: 90%;
+  inset: -18% -10% auto auto;
+  width: 78%;
+  height: 86%;
   background:
-    radial-gradient(closest-side, rgb(109 106 245 / 0.55), transparent),
-    radial-gradient(closest-side at 70% 70%, rgb(34 184 207 / 0.35), transparent);
-  filter: blur(40px);
+    radial-gradient(closest-side, color-mix(in srgb, var(--color-primary) 52%, transparent), transparent),
+    radial-gradient(closest-side at 72% 72%, rgb(34 184 207 / 0.28), transparent);
+  filter: blur(44px);
   z-index: -1;
 }
 
@@ -235,7 +246,7 @@ async function handleLogin() {
   border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 8px 24px -6px rgb(109 106 245 / 0.6);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 8px 24px -6px color-mix(in srgb, var(--color-primary) 65%, transparent);
 }
 
 .login-hero__name {
@@ -250,7 +261,7 @@ async function handleLogin() {
   font-weight: var(--font-bold);
   line-height: 1.15;
   letter-spacing: -0.035em;
-  background: linear-gradient(180deg, #ffffff 30%, rgb(255 255 255 / 0.6));
+  background: linear-gradient(180deg, #ffffff 35%, rgb(255 255 255 / 0.64));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -259,7 +270,7 @@ async function handleLogin() {
 .login-hero__lede {
   max-width: 28rem;
   margin: var(--space-4) 0 0;
-  color: rgb(244 244 248 / 0.66);
+  color: rgb(244 245 248 / 0.68);
   font-size: var(--text-base);
   line-height: 1.65;
 }
@@ -270,7 +281,7 @@ async function handleLogin() {
   margin: 0;
   padding: 0;
   list-style: none;
-  color: rgb(244 244 248 / 0.82);
+  color: rgb(244 245 248 / 0.85);
   font-size: var(--text-sm);
 }
 
@@ -280,16 +291,19 @@ async function handleLogin() {
   gap: var(--space-3);
 }
 
-.login-hero__features svg {
-  padding: 7px;
-  box-sizing: content-box;
+.login-hero__feature-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-md);
   background: rgb(255 255 255 / 0.06);
-  border: 1px solid rgb(255 255 255 / 0.08);
-  color: #b9b7ff;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  color: #c7d2fe;
+  flex-shrink: 0;
 }
 
-/* ---------- Form side ---------- */
 .login-main {
   position: relative;
   display: flex;
@@ -310,26 +324,32 @@ async function handleLogin() {
 
 .login-card {
   width: 100%;
-  max-width: 360px;
+  max-width: 400px;
+  padding: var(--space-8);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-2xl);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
+  box-sizing: border-box;
 }
 
 .login-card__header {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-2);
-  margin-bottom: var(--space-8);
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-6);
 }
 
 .login-card__mark {
   display: none;
-  width: 44px;
-  height: 44px;
-  margin-bottom: var(--space-3);
+  width: 42px;
+  height: 42px;
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-lg);
   background: var(--color-brand-bg);
-  color: var(--color-brand-ink);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-md);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-sm);
 }
 
 .login-card__title {
@@ -344,6 +364,7 @@ async function handleLogin() {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
+  line-height: 1.5;
 }
 
 .login-form {
@@ -355,13 +376,13 @@ async function handleLogin() {
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
 }
 
 .login-label {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .input-wrap {
@@ -380,10 +401,10 @@ async function handleLogin() {
 .input {
   width: 100%;
   height: var(--control-height-lg);
-  padding: 0 4rem 0 2.5rem;
+  padding: 0 4.25rem 0 2.5rem;
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-canvas);
   box-shadow: var(--shadow-xs);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
@@ -447,7 +468,6 @@ async function handleLogin() {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   margin: 0;
-  animation: errorShake var(--duration-slow) var(--ease-default);
 }
 
 .btn--full {
@@ -455,7 +475,9 @@ async function handleLogin() {
 }
 
 .token-help {
-  margin-top: var(--space-6);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .token-help__toggle {
@@ -482,10 +504,10 @@ async function handleLogin() {
 
 .token-help__panel {
   margin-top: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.7;
@@ -504,7 +526,8 @@ async function handleLogin() {
   font-size: 0.95em;
   padding: 0 0.3em;
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
 }
 
@@ -520,40 +543,10 @@ async function handleLogin() {
   text-decoration: underline;
 }
 
-.spinner {
-  width: var(--space-5);
-  height: var(--space-5);
-  border: 2px solid color-mix(in srgb, var(--color-text-inverse) 30%, transparent);
-  border-top-color: var(--color-text-inverse);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-.spinner--sm {
-  width: var(--space-4);
-  height: var(--space-4);
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 @media (max-width: 900px) {
   .login-page {
     grid-template-columns: 1fr;
-    background: var(--color-bg-atmosphere);
+    background: var(--color-bg-canvas);
   }
 
   .login-hero {
@@ -562,6 +555,10 @@ async function handleLogin() {
 
   .login-main {
     padding-top: var(--space-16);
+  }
+
+  .login-card {
+    padding: var(--space-6);
   }
 
   .login-card__header {

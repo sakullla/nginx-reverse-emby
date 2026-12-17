@@ -1,9 +1,6 @@
 <template>
   <div class="settings-page">
-    <div class="settings-page__header">
-      <h1 class="settings-page__title">{{ t('settings.pageTitle') }}</h1>
-      <p class="settings-page__desc">{{ t('settings.pageDesc') }}</p>
-    </div>
+    <PageHeader :title="t('settings.pageTitle')" :description="t('settings.pageDesc')" />
     <div class="settings-layout">
       <SettingsNav :active-tab="activeTab" :tabs="tabs" @update:active-tab="selectTab">
         <template #tab-icon="{ tab }">
@@ -45,6 +42,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { PageHeader } from '../components/base'
 import SettingsNav from '../components/settings/SettingsNav.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsDataMgmt from '../components/settings/SettingsDataMgmt.vue'
@@ -56,7 +54,6 @@ import '../components/settings/design-language.css'
 
 const { t } = useI18n()
 
-// 任务五区：偏好 / 备份恢复 / 网络出口 / 告警通知 / 系统关于（图标由 tab-icon 插槽渲染内联 SVG）
 const TAB_IDS = ['preferences', 'backup', 'egress', 'alerts', 'about']
 const tabs = computed(() => TAB_IDS.map((id) => ({
   id,
@@ -99,35 +96,20 @@ function selectTab(tabId) {
 
 <style scoped>
 .settings-page {
-  max-width: min(var(--page-max-width), 1160px);
+  max-width: min(var(--page-max-width), 1180px);
   margin: 0 auto;
-}
-.settings-page__header {
-  margin-bottom: var(--space-6);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
-}
-.settings-page__title {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  margin: 0 0 var(--space-1);
-  color: var(--color-text-primary);
-  letter-spacing: -0.03em;
-}
-.settings-page__desc {
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-  margin: 0;
 }
 
 .settings-layout {
   display: flex;
+  align-items: stretch;
   gap: 0;
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
-  min-height: 28rem;
+  min-height: 30rem;
 }
 
 .settings-content {
@@ -135,14 +117,23 @@ function selectTab(tabId) {
   min-width: 0;
   padding: var(--space-6) var(--space-8) var(--space-8);
   background: var(--color-bg-canvas);
+  border-left: 1px solid var(--color-border-subtle);
 }
 
 @media (max-width: 767px) {
-  .settings-page { max-width: 100%; }
+  .settings-page {
+    max-width: 100%;
+  }
+
   .settings-layout {
     flex-direction: column;
     min-height: 0;
+    border-radius: var(--radius-xl);
   }
-  .settings-content { padding: var(--space-5); }
+
+  .settings-content {
+    padding: var(--space-4);
+    border-left: none;
+  }
 }
 </style>

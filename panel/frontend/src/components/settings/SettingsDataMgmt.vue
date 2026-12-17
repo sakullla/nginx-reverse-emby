@@ -2,22 +2,24 @@
   <div class="settings-backup">
     <header class="task-header">
       <div>
-        <h2 class="task-header__title">备份恢复</h2>
-        <p class="task-header__desc">导出当前配置做备份，或导入备份完成恢复；内部 PKI 必须使用独立的加密受保护备份</p>
+        <h2 class="task-header__title">{{ t('settings.backup.title') }}</h2>
+        <p class="task-header__desc">{{ t('settings.backup.desc') }}</p>
       </div>
-      <div class="task-header__meta" v-if="totalResources > 0">
-        <span class="task-header__meta-label">当前资源</span>
+      <div v-if="totalResources > 0" class="task-header__meta">
+        <span class="task-header__meta-label">{{ t('settings.backup.totalResources') }}</span>
         <strong class="task-header__meta-value">{{ totalResources }}</strong>
       </div>
     </header>
 
-    <div class="pki-backup-boundary" role="note">
-      普通配置备份不替代内部 PKI 的可恢复备份，也不会保存备份口令。
-      <a :href="pkiHref" @click="goToPki">前往内部 PKI 受保护备份</a>
-    </div>
+    <BaseCallout tone="neutral" compact class="pki-backup-boundary">
+      <span>{{ t('settings.backup.pkiBoundaryPrefix') }}</span>
+      <a :href="pkiHref" class="pki-backup-boundary__link" @click="goToPki">
+        {{ t('settings.backup.pkiBoundaryLink') }}
+      </a>
+    </BaseCallout>
 
     <section class="settings-section config-io-card">
-      <div class="config-io-tabs" role="tablist" aria-label="备份恢复操作">
+      <div class="config-io-tabs" role="tablist" :aria-label="t('settings.backup.tabsAria')">
         <button
           id="tab-export"
           type="button"
@@ -28,8 +30,12 @@
           aria-controls="panel-export"
           @click="activeTab = 'export'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          导出备份
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          {{ t('settings.backup.tabExport') }}
         </button>
         <button
           id="tab-import"
@@ -41,8 +47,12 @@
           aria-controls="panel-import"
           @click="activeTab = 'import'"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          导入恢复
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          {{ t('settings.backup.tabImport') }}
         </button>
       </div>
 
@@ -53,7 +63,7 @@
         aria-labelledby="tab-export"
         :hidden="activeTab !== 'export'"
       >
-        <p class="config-io-hint">下载包含节点、规则、证书等配置的备份文件，用于迁移或灾备。</p>
+        <p class="config-io-hint">{{ t('settings.backup.exportHint') }}</p>
         <ExportPanel :counts="counts" />
       </div>
       <div
@@ -63,23 +73,43 @@
         aria-labelledby="tab-import"
         :hidden="activeTab !== 'import'"
       >
-        <p class="config-io-hint">上传备份文件后先预览变更，确认再写入，避免覆盖关键配置。</p>
-        <ImportWizard />
+        <p class="config-io-hint">{{ t('settings.backup.importHint') }}</p>
+        <ImportWizard @imported="refreshCounts" />
       </div>
     </section>
+
+    <MigrationReportSection :record="resolvedMigrationRecord" />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, inject, onMounted } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import { routerKey } from 'vue-router'
+import { BaseCallout } from '../base'
 import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
-import { fetchBackupResourceCounts } from '../../api'
+import MigrationReportSection from './data-mgmt/MigrationReportSection.vue'
+import { fetchBackupResourceCounts, fetchSystemInfo } from '../../api'
+import { useI18n } from '../../i18n'
 
+const props = defineProps({
+  migrationRecord: { type: Object, default: null }
+})
+
+const { t } = useI18n()
 const router = inject(routerKey, null)
-const counts = ref({ agents: 0, http_rules: 0, l4_rules: 0, relay_listeners: 0, certificates: 0, version_policies: 0 })
+const counts = ref({
+  agents: 0,
+  services: 0,
+  egress_profiles: 0,
+  relay_listeners: 0,
+  certificates: 0,
+  version_policies: 0
+})
+const loadedMigrationRecord = ref(null)
 const activeTab = ref('export')
+
+const resolvedMigrationRecord = computed(() => props.migrationRecord || loadedMigrationRecord.value)
 
 const pkiHref = computed(() => {
   const configuredBase = typeof window !== 'undefined' ? window.__NRE_PANEL_BASE__ : ''
@@ -110,10 +140,31 @@ const totalResources = computed(() => {
   return Object.values(c).reduce((sum, n) => sum + (Number(n) || 0), 0)
 })
 
-onMounted(() => {
+function refreshCounts() {
+  if (typeof fetchBackupResourceCounts !== 'function') return
   fetchBackupResourceCounts()
-    .then(d => { counts.value = d.counts })
+    .then((d) => {
+      if (d?.counts) counts.value = d.counts
+    })
     .catch(() => {})
+}
+
+function loadMigrationRecord() {
+  if (props.migrationRecord || typeof fetchSystemInfo !== 'function') return
+  fetchSystemInfo()
+    .then((info) => {
+      if (info?.service_center_migration && typeof info.service_center_migration === 'object') {
+        loadedMigrationRecord.value = info.service_center_migration
+      } else if (import.meta.env.DEV && typeof window !== 'undefined' && window.__NRE_CAPTURE_MIGRATION_RECORD__) {
+        loadedMigrationRecord.value = window.__NRE_CAPTURE_MIGRATION_RECORD__
+      }
+    })
+    .catch(() => {})
+}
+
+onMounted(() => {
+  refreshCounts()
+  loadMigrationRecord()
 })
 </script>
 
@@ -133,9 +184,10 @@ onMounted(() => {
 }
 
 .task-header__title {
-  margin: 0 0 0.25rem;
+  margin: 0 0 var(--space-1);
   font-size: var(--text-lg);
-  font-weight: 700;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.015em;
   color: var(--color-text-primary);
 }
 
@@ -149,11 +201,11 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 0.15rem;
-  padding: var(--space-2) var(--space-3);
+  gap: 2px;
+  padding: var(--space-2) var(--space-3-5);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
 }
 
 .task-header__meta-label {
@@ -163,9 +215,20 @@ onMounted(() => {
 
 .task-header__meta-value {
   font-size: var(--text-lg);
-  font-weight: 700;
+  font-weight: var(--font-bold);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-primary);
+}
+
+.pki-backup-boundary__link {
+  margin-left: var(--space-2);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
+
+.pki-backup-boundary__link:hover {
+  text-decoration: underline;
 }
 
 .config-io-card {
@@ -175,25 +238,10 @@ onMounted(() => {
   overflow: hidden;
 }
 
-.pki-backup-boundary {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-}
-
-.pki-backup-boundary a {
-  margin-left: var(--space-2);
-  color: var(--color-primary);
-  font-weight: var(--font-medium);
-}
-
 .config-io-tabs {
   display: flex;
   gap: var(--space-1);
-  padding: var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
 }
@@ -202,9 +250,9 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3-5);
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
@@ -215,15 +263,21 @@ onMounted(() => {
 }
 
 .config-io-tab:hover {
-  background: var(--color-bg-surface);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+.config-io-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .config-io-tab.active {
   background: var(--color-bg-surface);
   border-color: var(--color-border-default);
   color: var(--color-text-primary);
-  box-shadow: var(--shadow-sm);
+  font-weight: var(--font-semibold);
+  box-shadow: var(--shadow-xs);
 }
 
 .config-io-panel {
@@ -238,13 +292,14 @@ onMounted(() => {
   margin: 0 0 var(--space-4);
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 @media (max-width: 640px) {
   .config-io-tabs {
     flex-direction: column;
   }
+
   .task-header__meta {
     align-items: flex-start;
   }

@@ -1,40 +1,52 @@
 /* =============================================
-   设置页设计语言范式（新设计语言先行页）
-   复用 themes.css token（以 --color-、--radius-、--space-、--text-、--font-、--duration-、--ease- 开头的 CSS 变量）。
-   本文件为设置页专属样式，由 SettingsPage.vue 引入；设置页各分区复用 .btn--* 与 .settings-section 范式。
-   不引入第三方 UI 库；token 驱动以兼容 5 主题（fresh-green/sakura-day/sakura-night/neko-dark/business）。
+   Settings v2 surface & section styles
+   Driven by design system v2 tokens (--color-*, --radius-*, --space-*,
+   --text-*, --font-*, --shadow-*, --duration-*, --ease-*) so light/dark
+   modes and every accent palette stay consistent.
    ============================================= */
 
-/* === Button 范式 ===
-   全站按钮 token 已提升到 styles/utilities.css（兼容 btn-* / btn--*）。
-   设置页不再维护平行按钮皮肤，避免双源漂移。 */
-
-/* === Section 范式 === */
 .settings-section {
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
   overflow: hidden;
-  transition: box-shadow var(--duration-normal) var(--ease-default);
+  box-shadow: var(--shadow-xs);
+  transition: border-color var(--duration-normal) var(--ease-default),
+              box-shadow var(--duration-normal) var(--ease-default);
 }
+
 .settings-section:hover {
-  box-shadow: var(--shadow-sm);
+  border-color: var(--color-border-strong);
 }
+
 .settings-section__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--color-border-subtle);
 }
+
+.settings-section__header-text {
+  min-width: 0;
+}
+
 .settings-section__title {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
+  letter-spacing: -0.01em;
   margin: 0 0 var(--space-1);
   color: var(--color-text-primary);
 }
+
 .settings-section__desc {
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
+  line-height: 1.5;
   margin: 0;
 }
+
 .settings-section__body {
   padding: var(--space-5);
   display: flex;

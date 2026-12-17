@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { defineComponent, h } from 'vue'
@@ -8,8 +8,11 @@ import SettingsPage from './SettingsPage.vue'
 import NotificationsPage from './NotificationsPage.vue'
 import SettingsGeneral from '../components/settings/SettingsGeneral.vue'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
+import TokenConfig from '../components/TokenConfig.vue'
 import { ThemeProvider } from '../context/ThemeContext'
 import * as alertsApi from '../api/alerts'
+import { setLocale } from '../i18n'
+import { collectLeakedChinese } from '../test/zeroLeak'
 
 vi.mock('../api/alerts', async (importOriginal) => {
   const actual = await importOriginal()
@@ -76,6 +79,11 @@ async function mountSettingsPage(initialPath = '/settings') {
 describe('SettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    setLocale('zh-CN', { persist: false })
+  })
+
+  afterEach(() => {
+    setLocale('zh-CN', { persist: false })
   })
 
   it('defaults to preferences tab and renders all nav buttons with type="button"', async () => {
@@ -528,5 +536,44 @@ describe('SettingsPage', () => {
     expect(alertsApi.fetchAlertDeliveries).toHaveBeenLastCalledWith(
       expect.objectContaining({ channel_id: '', limit: 50 })
     )
+  })
+
+  it('supports v2 accent palette switching in SettingsGeneral and renders en-US with zero leaked Chinese', async () => {
+    localStorage.clear()
+    setLocale('en-US', { persist: false })
+    const Host = defineComponent({
+      setup() {
+        return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
+      }
+    })
+    const wrapper = mount(Host)
+
+    const sakuraBtn = wrapper.get('[data-testid="accent-option-sakura"]')
+    await sakuraBtn.trigger('click')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('sakura')
+    expect(wrapper.text()).toContain('Accent Colour')
+    expect(wrapper.text()).toContain('By Service')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('renders SettingsPage navigation shell in en-US with zero leaked Chinese', async () => {
+    setLocale('en-US', { persist: false })
+    const { wrapper } = await mountSettingsPage('/settings')
+
+    expect(wrapper.text()).toContain('System Settings')
+    expect(wrapper.text()).toContain('Backup & Restore')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('renders TokenConfig in en-US with zero leaked Chinese and saves token on blur', async () => {
+    setLocale('en-US', { persist: false })
+    const wrapper = mount(TokenConfig)
+    const input = wrapper.get('input[type="password"]')
+    await input.setValue('demo-panel-token')
+    await input.trigger('blur')
+
+    expect(wrapper.text()).toContain('API Token Configuration')
+    expect(wrapper.text()).toContain('Token is configured and saved')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })
