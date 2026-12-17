@@ -1,0 +1,286 @@
+[
+  {
+    "agent_id": "local",
+    "backends": [
+      {
+        "host": "10.0.0.4",
+        "port": 22
+      }
+    ],
+    "enabled": true,
+    "id": 21,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tcp",
+    "listen_port": 2222,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "SSH",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "local",
+    "backends": [
+      {
+        "host": "10.0.0.4",
+        "port": 23
+      }
+    ],
+    "enabled": false,
+    "id": 29,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tcp",
+    "listen_port": 2223,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "edge-a",
+    "backend_port_mode": "offset",
+    "backends": [
+      {
+        "host": "10.0.0.5",
+        "port": 40000
+      },
+      {
+        "host": "10.0.0.6",
+        "port": 40000
+      }
+    ],
+    "enabled": true,
+    "id": 22,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tcp",
+    "listen_port": 30000,
+    "listen_port_end": 30010,
+    "load_balancing": {
+      "strategy": "random"
+    },
+    "name": "",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "host": "10.0.0.53",
+        "port": 53
+      }
+    ],
+    "enabled": true,
+    "id": 23,
+    "listen_host": "127.0.0.1",
+    "listen_mode": "tcp",
+    "listen_port": 5353,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "udp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "edge-a",
+    "enabled": true,
+    "id": 26,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "proxy",
+    "listen_port": 1080,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": true,
+      "password": "proxy-pass",
+      "username": "proxy"
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "edge-a",
+    "enabled": true,
+    "id": 27,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "proxy",
+    "listen_port": 1080,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "udp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "access_log_enabled": true,
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "host": "db.internal",
+        "port": 3306
+      }
+    ],
+    "egress_profile_id": 1,
+    "enabled": true,
+    "id": 28,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tcp",
+    "listen_port": 3306,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "policy_ref": {
+      "id": "nre.official.waf"
+    },
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "relay_layers": [
+      [
+        10
+      ]
+    ],
+    "relay_obfs": true,
+    "revision": 5,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": true,
+        "send": true,
+        "trusted_peers": [
+          "10.0.0.0/8"
+        ]
+      }
+    }
+  },
+  {
+    "agent_id": "edge-b",
+    "backends": [
+      {
+        "host": "10.0.1.1",
+        "port": 443
+      }
+    ],
+    "enabled": true,
+    "id": 24,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tls_sni",
+    "listen_port": 8443,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "sni_hosts": [
+      "a.example.com",
+      "*.b.example.com"
+    ],
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  },
+  {
+    "agent_id": "edge-b",
+    "backends": [
+      {
+        "host": "10.0.1.2",
+        "port": 443
+      }
+    ],
+    "enabled": true,
+    "id": 25,
+    "listen_host": "0.0.0.0",
+    "listen_mode": "tls_sni",
+    "listen_port": 8443,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "name": "",
+    "protocol": "tcp",
+    "proxy_entry_auth": {
+      "enabled": false,
+      "username": ""
+    },
+    "revision": 5,
+    "sni_default": true,
+    "tuning": {
+      "proxy_protocol": {
+        "decode": false,
+        "send": false
+      }
+    }
+  }
+]

@@ -14,17 +14,22 @@ import (
 	"path"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/legacy"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 const (
 	backupManifestFile         = "manifest.json"
 	backupAgentsFile           = "agents.json"
+	backupServicesFile         = "services.json"
 	backupHTTPRulesFile        = "http_rules.json"
 	backupL4RulesFile          = "l4_rules.json"
 	backupEgressProfilesFile   = "egress_profiles.json"
@@ -50,7 +55,13 @@ type modifiedAgentRevisions map[string]int
 type backupStore interface {
 	storage.Store
 	DeleteAgent(context.Context, string) error
+	// SaveHTTPRules is only required by the rule-era validators reused for v1
+	// imports (ruleStore); the backup never writes rule tables.
 	SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error
+	ListServices(context.Context) ([]storage.Service, error)
+	SaveServices(context.Context, []storage.Service) error
+	DeleteService(context.Context, int) error
+	SetRelayListenerManagedBy(context.Context, int, int) error
 	ListTrafficPolicies(context.Context) ([]storage.AgentTrafficPolicyRow, error)
 	ListTrafficBaselines(context.Context) ([]storage.AgentTrafficBaselineRow, error)
 	SaveTrafficPolicy(context.Context, storage.AgentTrafficPolicyRow) error
@@ -60,7 +71,10 @@ type backupStore interface {
 }
 
 type BackupExportOptions struct {
-	Agents           bool `json:"agents"`
+	Agents   bool `json:"agents"`
+	Services bool `json:"services"`
+	// HTTPRules and L4Rules are the rule-era include flags; either one selects
+	// services so old clients keep exporting their proxy configuration.
 	HTTPRules        bool `json:"http_rules"`
 	L4Rules          bool `json:"l4_rules"`
 	EgressProfiles   bool `json:"egress_profiles"`
@@ -74,6 +88,7 @@ type BackupExportOptions struct {
 func AllExportOptions() BackupExportOptions {
 	return BackupExportOptions{
 		Agents:           true,
+		Services:         true,
 		HTTPRules:        true,
 		L4Rules:          true,
 		EgressProfiles:   true,
@@ -118,11 +133,12 @@ func (s *backupService) ExportSelective(ctx context.Context, opts BackupExportOp
 	if !opts.Agents {
 		bundle.Agents = nil
 	}
-	if !opts.HTTPRules {
-		bundle.HTTPRules = nil
-	}
-	if !opts.L4Rules {
-		bundle.L4Rules = nil
+	if !opts.Services && !opts.HTTPRules && !opts.L4Rules {
+		bundle.Services = nil
+		// Without their services, managed listeners are ordinary listeners.
+		for index := range bundle.RelayListeners {
+			bundle.RelayListeners[index].ManagedByServiceID = nil
+		}
 	}
 	if !opts.EgressProfiles {
 		bundle.EgressProfiles = nil
@@ -143,17 +159,7 @@ func (s *backupService) ExportSelective(ctx context.Context, opts BackupExportOp
 	if !opts.TrafficBaselines {
 		bundle.TrafficBaselines = nil
 	}
-	bundle.Manifest.Counts = BackupCounts{
-		Agents:           len(bundle.Agents),
-		HTTPRules:        len(bundle.HTTPRules),
-		L4Rules:          len(bundle.L4Rules),
-		EgressProfiles:   len(bundle.EgressProfiles),
-		RelayListeners:   len(bundle.RelayListeners),
-		Certificates:     len(bundle.Certificates),
-		VersionPolicies:  len(bundle.VersionPolicies),
-		TrafficPolicies:  len(bundle.TrafficPolicies),
-		TrafficBaselines: len(bundle.TrafficBaselines),
-	}
+	bundle.Manifest.Counts = backupBundleCounts(bundle)
 	bundle.Manifest.IncludesCertificates = len(bundle.Materials) > 0
 	archive, err := encodeBackupBundle(bundle)
 	if err != nil {
@@ -176,10 +182,10 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 	if err != nil {
 		return BackupImportResult{}, err
 	}
-	bundle = normalizeLegacyBackupEgressProfiles(bundle)
-	if bundle.Manifest.PackageVersion != BackupPackageVersion {
-		return BackupImportResult{}, fmt.Errorf("%w: unsupported backup package version %d", ErrInvalidArgument, bundle.Manifest.PackageVersion)
+	if err := validateBackupBundleVersion(bundle); err != nil {
+		return BackupImportResult{}, err
 	}
+	bundle = normalizeLegacyBackupEgressProfiles(bundle)
 	result := newBackupImportResult(bundle.Manifest)
 	existingAgents, err := s.store.ListAgents(ctx)
 	if err != nil {
@@ -363,103 +369,42 @@ func (s *backupService) Preview(ctx context.Context, archive []byte) (BackupImpo
 		return BackupImportResult{}, err
 	}
 	knownAgentIDs = appendKnownAgentIDs(knownAgentIDs, agentIDMap)
-	existingHTTPRules, err := s.listAllHTTPRules(ctx, knownAgentIDs)
+	existingServices, err := s.store.ListServices(ctx)
 	if err != nil {
 		return BackupImportResult{}, err
 	}
-	existingHTTPKeys := map[string]struct{}{}
-	for _, row := range existingHTTPRules {
-		existingHTTPKeys[httpRuleConflictKey(row.AgentID, row.FrontendURL)] = struct{}{}
-	}
-	for _, item := range bundle.HTTPRules {
-		key := strings.TrimSpace(item.FrontendURL)
-		resolvedAgentID, ok := resolveAgentID(item.AgentID, agentIDMap, s.cfg)
-		if !ok {
-			result.addSkippedInvalid("http_rule", key, "http rule references unknown agent")
-			continue
-		}
-		conflictKey := httpRuleConflictKey(resolvedAgentID, item.FrontendURL)
-		if _, exists := existingHTTPKeys[conflictKey]; exists {
-			result.addSkippedConflict("http_rule", key, "frontend_url already exists")
-			continue
-		}
-		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, egressProfileIDMap)
-		if !egressOK {
-			result.addSkippedInvalid("http_rule", key, "egress profile was not imported")
-			continue
-		}
-		input := httpRuleInputFromBackup(item, listenerIDMap, egressProfileID)
-		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
-			result.addSkippedInvalid("http_rule", key, "relay listener reference not available")
-			continue
-		}
-		if err := validateRelayChainReferencesFromRows(knownAgentIDs, previewRelayListeners, flattenRelayLayers(pointerRelayLayers(input.RelayLayers)), relayChainValidationOptions{RuleAgentID: resolvedAgentID}); err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		normalized, err := previewRuleSvc.normalizeHTTPRuleInput(ctx, input, HTTPRule{AgentID: resolvedAgentID}, 0)
-		if err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		normalized.AgentID = resolvedAgentID
-		if err := previewRuleSvc.validateHTTPBackendProviders(ctx, resolvedAgentID, normalized.Backends); err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		result.addImported("http_rule", key)
-		existingHTTPKeys[conflictKey] = struct{}{}
-	}
-	existingL4Rules, err := s.listAllL4Rules(ctx, knownAgentIDs)
+	serviceAllocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, s.store)
 	if err != nil {
 		return BackupImportResult{}, err
 	}
-	existingL4RulesByAgent := map[string][]storage.L4RuleRow{}
-	for _, row := range existingL4Rules {
-		existingL4RulesByAgent[row.AgentID] = append(existingL4RulesByAgent[row.AgentID], row)
+	existingRelayIDs := make(map[int]struct{}, len(existingRelayRows))
+	for _, row := range existingRelayRows {
+		existingRelayIDs[row.ID] = struct{}{}
 	}
-	for _, item := range bundle.L4Rules {
-		resolvedAgentID, ok := resolveAgentID(item.AgentID, agentIDMap, s.cfg)
-		key := l4BackupConflictKey(item.AgentID, item.Protocol, item.ListenHost, item.ListenPort)
-		if !ok {
-			result.addSkippedInvalid("l4_rule", key, "l4 rule references unknown agent")
-			continue
+	previewImportedListeners := map[int]struct{}{}
+	for _, mappedID := range listenerIDMap {
+		if _, existing := existingRelayIDs[mappedID]; !existing && mappedID > 0 {
+			previewImportedListeners[mappedID] = struct{}{}
 		}
-		key = l4BackupConflictKey(resolvedAgentID, item.Protocol, item.ListenHost, item.ListenPort)
-		if !backupL4ListenModeSupported(item.ListenMode) {
-			result.addSkippedInvalid("l4_rule", key, "listen mode is not supported")
-			continue
-		}
-		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, egressProfileIDMap)
-		if !egressOK {
-			result.addSkippedInvalid("l4_rule", key, "egress profile was not imported")
-			continue
-		}
-		input := l4RuleInputFromBackup(item, listenerIDMap, egressProfileID)
-		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
-			result.addSkippedInvalid("l4_rule", key, "relay listener reference not available")
-			continue
-		}
-		normalized, err := normalizeL4RuleInput(input, L4Rule{AgentID: resolvedAgentID}, 0)
-		if err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		key = l4RuleConflictKey(normalized)
-		if err := ensureUniqueL4Listen(l4RulesFromRows(existingL4RulesByAgent[resolvedAgentID]), normalized, -1); err != nil {
-			result.addSkippedConflict("l4_rule", key, err.Error())
-			continue
-		}
-		if err := validateL4EgressProfileReferenceForStore(ctx, s.cfg, previewRuleSvc.store, normalized); err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		if err := validateRelayChainReferencesFromRows(knownAgentIDs, previewRelayListeners, flattenRelayLayers(pointerRelayLayers(input.RelayLayers)), relayChainValidationOptions{RuleAgentID: resolvedAgentID}); err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		result.addImported("l4_rule", key)
-		existingL4RulesByAgent[resolvedAgentID] = append(existingL4RulesByAgent[resolvedAgentID], l4RuleToRow(normalized))
+	}
+	previewListenerRows := make([]storage.RelayListenerRow, 0, len(previewRelayListeners))
+	for _, row := range previewRelayListeners {
+		previewListenerRows = append(previewListenerRows, row)
+	}
+	slices.SortFunc(previewListenerRows, func(a, b storage.RelayListenerRow) int { return a.ID - b.ID })
+	if _, err := s.planBackupServices(ctx, bundle, backupServicePlanInput{
+		agentIDMap:         agentIDMap,
+		listenerIDMap:      listenerIDMap,
+		importedListeners:  previewImportedListeners,
+		egressProfileIDMap: egressProfileIDMap,
+		knownAgentIDs:      knownAgentIDs,
+		relayListeners:     previewListenerRows,
+		egressProfiles:     previewEgressRows,
+		existingServices:   existingServices,
+		ruleSvc:            previewRuleSvc,
+		allocator:          serviceAllocator,
+	}, &result); err != nil {
+		return BackupImportResult{}, err
 	}
 	existingPolicyRows, err := s.store.ListVersionPolicies(ctx)
 	if err != nil {
@@ -677,6 +622,8 @@ func previewAgentCapabilities(agents []BackupAgent, agentIDMap map[string]string
 
 func previewListenerIDMap(listeners []BackupRelayListener, existing []storage.RelayListenerRow, agentIDMap map[string]string, certIDMap map[int]int, allocator *configIdentityAllocator, cfg config.Config) map[int]int {
 	listenerIDMap := map[int]int{}
+	mappedIncoming := map[int]struct{}{}
+	defer unmapBackupListenersNotImported(listenerIDMap, listeners, mappedIncoming)
 	conflictIndex := map[string]int{}
 	grouped := map[string][]storage.RelayListenerRow{}
 	for _, row := range existing {
@@ -700,6 +647,7 @@ func previewListenerIDMap(listeners []BackupRelayListener, existing []storage.Re
 		if mappedID, ok := conflictIndex[conflictKey]; ok {
 			if item.ID > 0 {
 				listenerIDMap[item.ID] = mappedID
+				mappedIncoming[item.ID] = struct{}{}
 			}
 			continue
 		}
@@ -723,6 +671,7 @@ func previewListenerIDMap(listeners []BackupRelayListener, existing []storage.Re
 			continue
 		}
 		listenerIDMap[item.ID] = assignedID
+		mappedIncoming[item.ID] = struct{}{}
 		conflictIndex[conflictKey] = assignedID
 		grouped[resolvedAgentID] = append(grouped[resolvedAgentID], relayListenerToRow(normalized))
 	}
@@ -841,10 +790,10 @@ func (s *backupService) Import(ctx context.Context, archive []byte) (BackupImpor
 	if err != nil {
 		return BackupImportResult{}, err
 	}
-	bundle = normalizeLegacyBackupEgressProfiles(bundle)
-	if bundle.Manifest.PackageVersion != BackupPackageVersion {
-		return BackupImportResult{}, fmt.Errorf("%w: unsupported backup package version %d", ErrInvalidArgument, bundle.Manifest.PackageVersion)
+	if err := validateBackupBundleVersion(bundle); err != nil {
+		return BackupImportResult{}, err
 	}
+	bundle = normalizeLegacyBackupEgressProfiles(bundle)
 	snapshot, err := s.captureState(ctx)
 	if err != nil {
 		return BackupImportResult{}, err
@@ -1131,8 +1080,78 @@ func (s *backupService) restoreBackupCertificateMaterials(ctx context.Context, s
 	return nil
 }
 
+// exportBundle builds the v2 package: services.json plus every non-rule
+// resource. It never reads the rule-era tables.
 func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) {
-	agentRows, err := s.store.ListAgents(ctx)
+	bundle, excludedRelayIDs, excludedEgressIDs, err := s.exportSharedResources(ctx)
+	if err != nil {
+		return BackupBundle{}, err
+	}
+	services, err := s.store.ListServices(ctx)
+	if err != nil {
+		return BackupBundle{}, err
+	}
+	bundle.Services = []BackupService{}
+	exportedServiceIDs := map[int]struct{}{}
+	for _, service := range services {
+		if service.State.Deletion != nil && service.State.Deletion.Pending {
+			continue
+		}
+		if backupRuleReferencesExcludedResource(storage.ServiceRelayLayers(service), service.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
+			continue
+		}
+		service.EntryToken = ""
+		if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil {
+			// Entry tokens identify runtime entries of this control plane;
+			// they are never exported.
+			scrubbed := *cutover
+			previous := *cutover.Previous
+			previous.EntryToken = ""
+			previous.Config.EntryToken = ""
+			scrubbed.Previous = &previous
+			service.State.Cutover = &scrubbed
+		}
+		bundle.Services = append(bundle.Services, service)
+		exportedServiceIDs[service.ID] = struct{}{}
+	}
+	for index := range bundle.RelayListeners {
+		owner := bundle.RelayListeners[index].ManagedByServiceID
+		if owner == nil {
+			continue
+		}
+		if _, exported := exportedServiceIDs[*owner]; !exported {
+			bundle.RelayListeners[index].ManagedByServiceID = nil
+		}
+	}
+	bundle.Manifest = s.backupManifest(BackupPackageVersion, bundle)
+	return bundle, nil
+}
+
+// ExportLegacyV1Backup writes a rule-era (package_version 1) backup from the
+// rules/l4_rules tables, in exactly the format v1 Import/Preview accept. The
+// one-time service center migration uses it for its pre-migration logical
+// backup, while the rule-era tables still exist; it needs neither the services
+// table nor a revision mutation.
+func ExportLegacyV1Backup(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, string, error) {
+	return NewBackupService(cfg, store).ExportLegacyV1(ctx)
+}
+
+// ExportLegacyV1 is ExportLegacyV1Backup on an existing backup service.
+func (s *backupService) ExportLegacyV1(ctx context.Context) ([]byte, string, error) {
+	bundle, err := s.exportLegacyV1Bundle(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	archive, err := encodeBackupBundle(bundle)
+	if err != nil {
+		return nil, "", err
+	}
+	filename := fmt.Sprintf("nre-backup-v1-%s.tar.gz", bundle.Manifest.ExportedAt.UTC().Format("20060102T150405Z"))
+	return archive, filename, nil
+}
+
+func (s *backupService) exportLegacyV1Bundle(ctx context.Context) (BackupBundle, error) {
+	bundle, excludedRelayIDs, excludedEgressIDs, err := s.exportSharedResources(ctx)
 	if err != nil {
 		return BackupBundle{}, err
 	}
@@ -1140,44 +1159,8 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 	if err != nil {
 		return BackupBundle{}, err
 	}
-	egressRows, err := s.store.ListEgressProfiles(ctx)
-	if err != nil {
-		return BackupBundle{}, err
-	}
-	listenerRows, err := s.store.ListRelayListeners(ctx, "")
-	if err != nil {
-		return BackupBundle{}, err
-	}
-	excludedEgressIDs := make(map[int]struct{})
-	for _, row := range egressRows {
-		if !egressProfileTypeNameSupported(row.Type) {
-			excludedEgressIDs[row.ID] = struct{}{}
-		}
-	}
-	excludedRelayIDs := make(map[int]struct{})
-	for _, row := range listenerRows {
-		if !relayListenerRowSupported(row) {
-			excludedRelayIDs[row.ID] = struct{}{}
-		}
-	}
-
-	bundle := BackupBundle{
-		Agents:           make([]BackupAgent, 0, len(agentRows)),
-		HTTPRules:        []BackupHTTPRule{},
-		L4Rules:          []BackupL4Rule{},
-		EgressProfiles:   []BackupEgressProfile{},
-		RelayListeners:   []BackupRelayListener{},
-		Certificates:     []BackupCertificate{},
-		VersionPolicies:  []BackupVersionPolicy{},
-		TrafficPolicies:  []BackupTrafficPolicy{},
-		TrafficBaselines: []BackupTrafficBaseline{},
-		Materials:        []BackupCertificateFile{},
-	}
-
-	for _, row := range agentRows {
-		bundle.Agents = append(bundle.Agents, backupAgentFromRow(row))
-	}
-
+	bundle.HTTPRules = []BackupHTTPRule{}
+	bundle.L4Rules = []BackupL4Rule{}
 	for _, agentID := range knownAgentIDs {
 		ruleRows, err := s.store.ListHTTPRules(ctx, agentID)
 		if err != nil {
@@ -1203,6 +1186,84 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 			bundle.L4Rules = append(bundle.L4Rules, backupL4RuleFromRule(rule))
 		}
 	}
+	// v1 listeners never carry service ownership.
+	for index := range bundle.RelayListeners {
+		bundle.RelayListeners[index].ManagedByServiceID = nil
+	}
+	bundle.Manifest = s.backupManifest(BackupPackageVersionV1, bundle)
+	return bundle, nil
+}
+
+func (s *backupService) backupManifest(version int, bundle BackupBundle) BackupManifest {
+	return BackupManifest{
+		PackageVersion:       version,
+		SourceArchitecture:   BackupSourceArchitectureGo,
+		SourceAppVersion:     backupAppVersion(),
+		SourceLocalAgentID:   s.cfg.LocalAgentID,
+		ExportedAt:           s.now().UTC(),
+		IncludesCertificates: len(bundle.Materials) > 0,
+		Counts:               backupBundleCounts(bundle),
+	}
+}
+
+func backupBundleCounts(bundle BackupBundle) BackupCounts {
+	return BackupCounts{
+		Agents:           len(bundle.Agents),
+		Services:         len(bundle.Services),
+		HTTPRules:        len(bundle.HTTPRules),
+		L4Rules:          len(bundle.L4Rules),
+		EgressProfiles:   len(bundle.EgressProfiles),
+		RelayListeners:   len(bundle.RelayListeners),
+		Certificates:     len(bundle.Certificates),
+		VersionPolicies:  len(bundle.VersionPolicies),
+		TrafficPolicies:  len(bundle.TrafficPolicies),
+		TrafficBaselines: len(bundle.TrafficBaselines),
+	}
+}
+
+// exportSharedResources exports everything except services and rules, and
+// returns the IDs of relay listeners and egress profiles that are not
+// exported (unsupported types) so referencing services/rules can be skipped.
+func (s *backupService) exportSharedResources(ctx context.Context) (BackupBundle, map[int]struct{}, map[int]struct{}, error) {
+	agentRows, err := s.store.ListAgents(ctx)
+	if err != nil {
+		return BackupBundle{}, nil, nil, err
+	}
+	egressRows, err := s.store.ListEgressProfiles(ctx)
+	if err != nil {
+		return BackupBundle{}, nil, nil, err
+	}
+	listenerRows, err := s.store.ListRelayListeners(ctx, "")
+	if err != nil {
+		return BackupBundle{}, nil, nil, err
+	}
+	excludedEgressIDs := make(map[int]struct{})
+	for _, row := range egressRows {
+		if !egressProfileTypeNameSupported(row.Type) {
+			excludedEgressIDs[row.ID] = struct{}{}
+		}
+	}
+	excludedRelayIDs := make(map[int]struct{})
+	for _, row := range listenerRows {
+		if !relayListenerRowSupported(row) {
+			excludedRelayIDs[row.ID] = struct{}{}
+		}
+	}
+
+	bundle := BackupBundle{
+		Agents:           make([]BackupAgent, 0, len(agentRows)),
+		EgressProfiles:   []BackupEgressProfile{},
+		RelayListeners:   []BackupRelayListener{},
+		Certificates:     []BackupCertificate{},
+		VersionPolicies:  []BackupVersionPolicy{},
+		TrafficPolicies:  []BackupTrafficPolicy{},
+		TrafficBaselines: []BackupTrafficBaseline{},
+		Materials:        []BackupCertificateFile{},
+	}
+
+	for _, row := range agentRows {
+		bundle.Agents = append(bundle.Agents, backupAgentFromRow(row))
+	}
 
 	for _, row := range egressRows {
 		if !egressProfileTypeNameSupported(row.Type) {
@@ -1210,7 +1271,7 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 		}
 		profile, err := backupEgressProfileFromRow(row)
 		if err != nil {
-			return BackupBundle{}, err
+			return BackupBundle{}, nil, nil, err
 		}
 		bundle.EgressProfiles = append(bundle.EgressProfiles, profile)
 	}
@@ -1224,14 +1285,14 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 
 	certRows, err := s.store.ListManagedCertificates(ctx)
 	if err != nil {
-		return BackupBundle{}, err
+		return BackupBundle{}, nil, nil, err
 	}
 	for _, row := range certRows {
 		cert := managedCertificateFromRow(row)
 		bundle.Certificates = append(bundle.Certificates, cert)
 		material, ok, loadErr := s.store.LoadManagedCertificateMaterial(ctx, cert.Domain)
 		if loadErr != nil {
-			return BackupBundle{}, loadErr
+			return BackupBundle{}, nil, nil, loadErr
 		}
 		if ok && strings.TrimSpace(material.CertPEM) != "" && strings.TrimSpace(material.KeyPEM) != "" {
 			bundle.Materials = append(bundle.Materials, BackupCertificateFile{
@@ -1244,7 +1305,7 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 
 	policyRows, err := s.store.ListVersionPolicies(ctx)
 	if err != nil {
-		return BackupBundle{}, err
+		return BackupBundle{}, nil, nil, err
 	}
 	for _, row := range policyRows {
 		bundle.VersionPolicies = append(bundle.VersionPolicies, versionPolicyFromRow(row))
@@ -1252,7 +1313,7 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 
 	trafficPolicies, err := s.store.ListTrafficPolicies(ctx)
 	if err != nil {
-		return BackupBundle{}, err
+		return BackupBundle{}, nil, nil, err
 	}
 	for _, row := range trafficPolicies {
 		bundle.TrafficPolicies = append(bundle.TrafficPolicies, backupTrafficPolicyFromRow(row))
@@ -1260,32 +1321,12 @@ func (s *backupService) exportBundle(ctx context.Context) (BackupBundle, error) 
 
 	trafficBaselines, err := s.store.ListTrafficBaselines(ctx)
 	if err != nil {
-		return BackupBundle{}, err
+		return BackupBundle{}, nil, nil, err
 	}
 	for _, row := range trafficBaselines {
 		bundle.TrafficBaselines = append(bundle.TrafficBaselines, backupTrafficBaselineFromRow(row))
 	}
-
-	bundle.Manifest = BackupManifest{
-		PackageVersion:       BackupPackageVersion,
-		SourceArchitecture:   BackupSourceArchitectureGo,
-		SourceAppVersion:     backupAppVersion(),
-		SourceLocalAgentID:   s.cfg.LocalAgentID,
-		ExportedAt:           s.now().UTC(),
-		IncludesCertificates: len(bundle.Materials) > 0,
-		Counts: BackupCounts{
-			Agents:           len(bundle.Agents),
-			HTTPRules:        len(bundle.HTTPRules),
-			L4Rules:          len(bundle.L4Rules),
-			EgressProfiles:   len(bundle.EgressProfiles),
-			RelayListeners:   len(bundle.RelayListeners),
-			Certificates:     len(bundle.Certificates),
-			VersionPolicies:  len(bundle.VersionPolicies),
-			TrafficPolicies:  len(bundle.TrafficPolicies),
-			TrafficBaselines: len(bundle.TrafficBaselines),
-		},
-	}
-	return bundle, nil
+	return bundle, excludedRelayIDs, excludedEgressIDs, nil
 }
 
 func (s *backupService) importBundle(ctx context.Context, bundle BackupBundle) (BackupImportResult, error) {
@@ -1336,7 +1377,7 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 	if err != nil {
 		return BackupImportResult{}, nil, err
 	}
-	listenerIDMap, err := s.importRelayListeners(ctx, listenerRows, bundle.RelayListeners, agentIDMap, certIDMap, &result, modifiedAgents, allocator)
+	listenerIDMap, importedListeners, err := s.importRelayListeners(ctx, listenerRows, bundle.RelayListeners, agentIDMap, certIDMap, &result, modifiedAgents, allocator)
 	if err != nil {
 		return BackupImportResult{}, nil, err
 	}
@@ -1356,10 +1397,7 @@ func (s *backupService) importBundleTracked(ctx context.Context, bundle BackupBu
 		return BackupImportResult{}, nil, err
 	}
 
-	if err := s.importHTTPRules(ctx, bundle.HTTPRules, agentIDMap, listenerIDMap, egressProfileIDMap, &result, modifiedAgents, allocator); err != nil {
-		return BackupImportResult{}, nil, err
-	}
-	if err := s.importL4Rules(ctx, bundle.L4Rules, agentIDMap, listenerIDMap, egressProfileIDMap, &result, modifiedAgents, allocator); err != nil {
+	if err := s.importServices(ctx, bundle, agentIDMap, listenerIDMap, importedListeners, egressProfileIDMap, &result, modifiedAgents, allocator); err != nil {
 		return BackupImportResult{}, nil, err
 	}
 	if bumpLegacyDesired {
@@ -1709,8 +1747,13 @@ func (s *backupService) systemRelayCAReplacementBlocked(ctx context.Context, exi
 	return false, nil
 }
 
-func (s *backupService) importRelayListeners(ctx context.Context, existing []storage.RelayListenerRow, incoming []BackupRelayListener, agentIDMap map[string]string, certIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) (map[int]int, error) {
+// importRelayListeners imports relay listeners and returns the backup → target
+// listener ID map (conflicts map to the existing listener) and the set of
+// target listener IDs created by this import.
+func (s *backupService) importRelayListeners(ctx context.Context, existing []storage.RelayListenerRow, incoming []BackupRelayListener, agentIDMap map[string]string, certIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) (map[int]int, map[int]struct{}, error) {
 	listenerIDMap := map[int]int{}
+	importedListeners := map[int]struct{}{}
+	mappedIncoming := map[int]struct{}{}
 	maxRevisionByAgent := map[string]int{}
 	grouped := map[string][]storage.RelayListenerRow{}
 	preservedUnsupported := map[string][]storage.RelayListenerRow{}
@@ -1744,6 +1787,7 @@ func (s *backupService) importRelayListeners(ctx context.Context, existing []sto
 		conflictKey := relayConflictKey(resolvedAgentID, item.Name)
 		if existingListener, ok := conflictIndex[conflictKey]; ok {
 			listenerIDMap[item.ID] = existingListener.ID
+			mappedIncoming[item.ID] = struct{}{}
 			result.addSkippedConflict("relay_listener", conflictKey, "relay listener already exists")
 			continue
 		}
@@ -1770,6 +1814,8 @@ func (s *backupService) importRelayListeners(ctx context.Context, existing []sto
 			continue
 		}
 		listenerIDMap[item.ID] = assignedID
+		mappedIncoming[item.ID] = struct{}{}
+		importedListeners[assignedID] = struct{}{}
 		normalized.ID = assignedID
 		normalized.Revision = allocator.AllocateRevisionForAgent(resolvedAgentID, maxRevisionByAgent[resolvedAgentID])
 		if normalized.Revision > maxRevisionByAgent[resolvedAgentID] {
@@ -1780,21 +1826,22 @@ func (s *backupService) importRelayListeners(ctx context.Context, existing []sto
 		recordModifiedAgentRevision(modifiedAgents, resolvedAgentID, normalized.Revision)
 		result.addImported("relay_listener", conflictKey)
 	}
+	unmapBackupListenersNotImported(listenerIDMap, incoming, mappedIncoming)
 
 	for agentID, rows := range grouped {
 		rows = append(rows, preservedUnsupported[agentID]...)
 		existingRows, err := s.store.ListRelayListeners(ctx, agentID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if relayListenerRowsEqual(existingRows, rows) {
 			continue
 		}
 		if err := s.store.SaveRelayListeners(ctx, agentID, rows); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return listenerIDMap, nil
+	return listenerIDMap, importedListeners, nil
 }
 
 func (s *backupService) importVersionPolicies(ctx context.Context, existing []storage.VersionPolicyRow, incoming []BackupVersionPolicy, result *BackupImportResult) error {
@@ -1966,201 +2013,6 @@ func egressProfileRowsEqual(a []storage.EgressProfileRow, b []storage.EgressProf
 	})
 }
 
-func (s *backupService) importHTTPRules(ctx context.Context, incoming []BackupHTTPRule, agentIDMap map[string]string, listenerIDMap map[int]int, egressProfileIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) error {
-	ruleSvc := &ruleService{cfg: s.cfg, store: s.store}
-	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
-	if err != nil {
-		return err
-	}
-	existingRules, err := s.listAllHTTPRules(ctx, knownAgentIDs)
-	if err != nil {
-		return err
-	}
-	conflictSet := map[string]struct{}{}
-	grouped := map[string][]storage.HTTPRuleRow{}
-	maxRevisionByAgent := map[string]int{}
-
-	for _, row := range existingRules {
-		key := httpRuleConflictKey(row.AgentID, row.FrontendURL)
-		conflictSet[key] = struct{}{}
-		grouped[row.AgentID] = append(grouped[row.AgentID], row)
-		if row.Revision > maxRevisionByAgent[row.AgentID] {
-			maxRevisionByAgent[row.AgentID] = row.Revision
-		}
-	}
-
-	for _, item := range incoming {
-		resolvedAgentID, ok := resolveAgentID(item.AgentID, agentIDMap, s.cfg)
-		key := strings.TrimSpace(item.FrontendURL)
-		if !ok {
-			result.addSkippedInvalid("http_rule", key, "http rule references unknown agent")
-			continue
-		}
-		conflictKey := httpRuleConflictKey(resolvedAgentID, item.FrontendURL)
-		if _, exists := conflictSet[conflictKey]; exists {
-			result.addSkippedConflict("http_rule", key, "frontend_url already exists")
-			continue
-		}
-		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, egressProfileIDMap)
-		if !egressOK {
-			result.addSkippedInvalid("http_rule", key, "egress profile was not imported")
-			continue
-		}
-		importedBasicAuth, err := normalizeBackupHTTPBasicAuth(item.BasicAuth)
-		if err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		input := httpRuleInputFromBackup(item, listenerIDMap, egressProfileID)
-		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
-			result.addSkippedInvalid("http_rule", key, "relay listener reference not available")
-			continue
-		}
-
-		normalized, err := ruleSvc.normalizeHTTPRuleInput(ctx, input, HTTPRule{AgentID: resolvedAgentID, BasicAuth: importedBasicAuth}, 0)
-		if err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		normalized.AgentID = resolvedAgentID
-		if err := ruleSvc.validateHTTPBackendProviders(ctx, resolvedAgentID, normalized.Backends); err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		assignedID := allocator.AllocateRuleID(item.ID)
-		normalized.ID = assignedID
-		normalized.Revision = allocator.AllocateRevisionForAgent(resolvedAgentID, maxRevisionByAgent[resolvedAgentID])
-		if normalized.Revision > maxRevisionByAgent[resolvedAgentID] {
-			maxRevisionByAgent[resolvedAgentID] = normalized.Revision
-		}
-		executorAgentIDs, executorRevision, err := egressProfileScheduleTargets(ctx, s.store, resolvedAgentID, normalized.RelayLayers, normalized.EgressProfileID, normalized.Revision)
-		if err != nil {
-			result.addSkippedInvalid("http_rule", key, err.Error())
-			continue
-		}
-		grouped[resolvedAgentID] = append(grouped[resolvedAgentID], httpRuleToRow(normalized))
-		conflictSet[conflictKey] = struct{}{}
-		recordModifiedAgentRevision(modifiedAgents, resolvedAgentID, normalized.Revision)
-		for _, executorAgentID := range executorAgentIDs {
-			recordModifiedAgentRevision(modifiedAgents, executorAgentID, executorRevision)
-		}
-		result.addImported("http_rule", key)
-	}
-
-	for agentID, rows := range grouped {
-		existingRows, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return err
-		}
-		if httpRuleRowsEqual(existingRows, rows) {
-			continue
-		}
-		if err := s.store.SaveHTTPRules(ctx, agentID, rows); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *backupService) importL4Rules(ctx context.Context, incoming []BackupL4Rule, agentIDMap map[string]string, listenerIDMap map[int]int, egressProfileIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) error {
-	l4Svc := &l4Service{cfg: s.cfg, store: s.store}
-	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
-	if err != nil {
-		return err
-	}
-	existingRules, err := s.listAllL4Rules(ctx, knownAgentIDs)
-	if err != nil {
-		return err
-	}
-	grouped := map[string][]storage.L4RuleRow{}
-	maxRevisionByAgent := map[string]int{}
-
-	for _, row := range existingRules {
-		grouped[row.AgentID] = append(grouped[row.AgentID], row)
-		if row.Revision > maxRevisionByAgent[row.AgentID] {
-			maxRevisionByAgent[row.AgentID] = row.Revision
-		}
-	}
-
-	for _, item := range incoming {
-		resolvedAgentID, ok := resolveAgentID(item.AgentID, agentIDMap, s.cfg)
-		key := l4BackupConflictKey(resolvedAgentID, item.Protocol, item.ListenHost, item.ListenPort)
-		if !ok {
-			result.addSkippedInvalid("l4_rule", key, "l4 rule references unknown agent")
-			continue
-		}
-		if !backupL4ListenModeSupported(item.ListenMode) {
-			result.addSkippedInvalid("l4_rule", key, "listen mode is not supported")
-			continue
-		}
-		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, egressProfileIDMap)
-		if !egressOK {
-			result.addSkippedInvalid("l4_rule", key, "egress profile was not imported")
-			continue
-		}
-		input := l4RuleInputFromBackup(item, listenerIDMap, egressProfileID)
-		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
-			result.addSkippedInvalid("l4_rule", key, "relay listener reference not available")
-			continue
-		}
-
-		normalized, err := normalizeL4RuleInput(input, L4Rule{AgentID: resolvedAgentID}, 0)
-		if err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		if err := l4Svc.validateL4EgressProfileReference(ctx, normalized); err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		key = l4RuleConflictKey(normalized)
-		if err := ensureUniqueL4Listen(l4RulesFromRows(grouped[resolvedAgentID]), normalized, -1); err != nil {
-			result.addSkippedConflict("l4_rule", key, err.Error())
-			continue
-		}
-		if err := l4Svc.validateRelayChain(ctx, resolvedAgentID, normalized.RelayChain); err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		if err := l4Svc.validateRelayChain(ctx, resolvedAgentID, flattenRelayLayers(normalized.RelayLayers)); err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		normalized.AgentID = resolvedAgentID
-		assignedID := allocator.AllocateRuleID(item.ID)
-		normalized.ID = assignedID
-		normalized.Revision = allocator.AllocateRevisionForAgent(resolvedAgentID, maxRevisionByAgent[resolvedAgentID])
-		if normalized.Revision > maxRevisionByAgent[resolvedAgentID] {
-			maxRevisionByAgent[resolvedAgentID] = normalized.Revision
-		}
-		executorAgentIDs, executorRevision, err := egressProfileScheduleTargets(ctx, s.store, resolvedAgentID, normalized.RelayLayers, normalized.EgressProfileID, normalized.Revision)
-		if err != nil {
-			result.addSkippedInvalid("l4_rule", key, err.Error())
-			continue
-		}
-		grouped[resolvedAgentID] = append(grouped[resolvedAgentID], l4RuleToRow(normalized))
-		recordModifiedAgentRevision(modifiedAgents, resolvedAgentID, normalized.Revision)
-		for _, executorAgentID := range executorAgentIDs {
-			recordModifiedAgentRevision(modifiedAgents, executorAgentID, executorRevision)
-		}
-		result.addImported("l4_rule", key)
-	}
-
-	for agentID, rows := range grouped {
-		existingRows, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return err
-		}
-		if l4RuleRowsEqual(existingRows, rows) {
-			continue
-		}
-		if err := s.store.SaveL4Rules(ctx, agentID, rows); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func recordModifiedAgentRevision(modifiedAgents modifiedAgentRevisions, agentID string, revision int) {
 	if revision <= 0 {
 		return
@@ -2320,11 +2172,17 @@ func encodeBackupBundle(bundle BackupBundle) ([]byte, error) {
 	if err := writeBackupJSONFile(tw, backupAgentsFile, bundle.Agents); err != nil {
 		return nil, err
 	}
-	if err := writeBackupJSONFile(tw, backupHTTPRulesFile, bundle.HTTPRules); err != nil {
-		return nil, err
-	}
-	if err := writeBackupJSONFile(tw, backupL4RulesFile, bundle.L4Rules); err != nil {
-		return nil, err
+	if bundle.Manifest.PackageVersion == BackupPackageVersionV1 {
+		if err := writeBackupJSONFile(tw, backupHTTPRulesFile, nonNilBackupSlice(bundle.HTTPRules)); err != nil {
+			return nil, err
+		}
+		if err := writeBackupJSONFile(tw, backupL4RulesFile, nonNilBackupSlice(bundle.L4Rules)); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := writeBackupJSONFile(tw, backupServicesFile, nonNilBackupSlice(bundle.Services)); err != nil {
+			return nil, err
+		}
 	}
 	if err := writeBackupJSONFile(tw, backupEgressProfilesFile, bundle.EgressProfiles); err != nil {
 		return nil, err
@@ -2396,6 +2254,10 @@ func decodeBackupBundle(archive []byte) (BackupBundle, error) {
 		case backupAgentsFile:
 			if err := json.Unmarshal(content, &bundle.Agents); err != nil {
 				return BackupBundle{}, fmt.Errorf("%w: invalid agents.json", ErrInvalidArgument)
+			}
+		case backupServicesFile:
+			if err := json.Unmarshal(content, &bundle.Services); err != nil {
+				return BackupBundle{}, fmt.Errorf("%w: invalid services.json", ErrInvalidArgument)
 			}
 		case backupHTTPRulesFile:
 			if err := json.Unmarshal(content, &bundle.HTTPRules); err != nil {
@@ -2652,32 +2514,32 @@ func backupL4RuleFromRule(rule L4Rule) BackupL4Rule {
 		tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...)
 	}
 	return BackupL4Rule{
-		ID:              rule.ID,
-		AgentID:         rule.AgentID,
-		Name:            rule.Name,
-		Protocol:        rule.Protocol,
-		ListenHost:      rule.ListenHost,
-		ListenPort:      rule.ListenPort,
-		ListenPortEnd:   rule.ListenPortEnd,
-		BackendPortMode: rule.BackendPortMode,
-		UpstreamHost:    rule.UpstreamHost,
-		UpstreamPort:    rule.UpstreamPort,
-		Backends:        append([]L4Backend(nil), rule.Backends...),
-		LoadBalancing:   rule.LoadBalancing,
-		Tuning:          tuning,
-		RelayChain:      append([]int(nil), rule.RelayChain...),
-		RelayLayers:     cloneIntLayers(rule.RelayLayers),
-		RelayObfs:       rule.RelayObfs,
-		ListenMode:      rule.ListenMode,
-		SNIHosts:        append([]string(nil), rule.SNIHosts...),
-		SNIDefault:      rule.SNIDefault,
-		EgressProfileID: copyOptionalInt(rule.EgressProfileID),
+		ID:               rule.ID,
+		AgentID:          rule.AgentID,
+		Name:             rule.Name,
+		Protocol:         rule.Protocol,
+		ListenHost:       rule.ListenHost,
+		ListenPort:       rule.ListenPort,
+		ListenPortEnd:    rule.ListenPortEnd,
+		BackendPortMode:  rule.BackendPortMode,
+		UpstreamHost:     rule.UpstreamHost,
+		UpstreamPort:     rule.UpstreamPort,
+		Backends:         append([]L4Backend(nil), rule.Backends...),
+		LoadBalancing:    rule.LoadBalancing,
+		Tuning:           tuning,
+		RelayChain:       append([]int(nil), rule.RelayChain...),
+		RelayLayers:      cloneIntLayers(rule.RelayLayers),
+		RelayObfs:        rule.RelayObfs,
+		ListenMode:       rule.ListenMode,
+		SNIHosts:         append([]string(nil), rule.SNIHosts...),
+		SNIDefault:       rule.SNIDefault,
+		EgressProfileID:  copyOptionalInt(rule.EgressProfileID),
 		ProxyEntryAuth:   rule.ProxyEntryAuth,
 		PolicyRef:        cloneRulePolicyRef(rule.PolicyRef),
 		AccessLogEnabled: copyOptionalBoolValue(rule.AccessLogEnabled),
 		Enabled:          rule.Enabled,
-		Tags:            append([]string(nil), rule.Tags...),
-		Revision:        rule.Revision,
+		Tags:             append([]string(nil), rule.Tags...),
+		Revision:         rule.Revision,
 	}
 }
 
@@ -2861,7 +2723,7 @@ func l4RuleInputFromBackup(rule BackupL4Rule, listenerIDMap map[int]int, egressP
 		PolicyRef:        cloneRulePolicyRef(rule.PolicyRef),
 		AccessLogEnabled: OptionalBool{Set: true, Value: copyOptionalBoolValue(rule.AccessLogEnabled)},
 		Enabled:          backupBoolPtr(rule.Enabled),
-		Tags:      &rule.Tags,
+		Tags:             &rule.Tags,
 	}
 }
 
@@ -2942,6 +2804,7 @@ func backupRelayListenerFromRow(row storage.RelayListenerRow) BackupRelayListene
 		AllowSelfSigned:         listener.AllowSelfSigned,
 		Tags:                    append([]string(nil), listener.Tags...),
 		Revision:                listener.Revision,
+		ManagedByServiceID:      copyOptionalInt(row.ManagedByServiceID),
 	}
 }
 
@@ -3123,8 +2986,7 @@ func backupIntPtr(value int) *int {
 
 type backupStateSnapshot struct {
 	agents               []storage.AgentRow
-	httpRulesByAgentID   map[string][]storage.HTTPRuleRow
-	l4RulesByAgentID     map[string][]storage.L4RuleRow
+	services             []storage.Service
 	egressProfiles       []storage.EgressProfileRow
 	relayByAgentID       map[string][]storage.RelayListenerRow
 	certificates         []storage.ManagedCertificateRow
@@ -3139,23 +3001,9 @@ func (s *backupService) captureState(ctx context.Context) (backupStateSnapshot, 
 	if err != nil {
 		return backupStateSnapshot{}, err
 	}
-	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
+	services, err := s.store.ListServices(ctx)
 	if err != nil {
 		return backupStateSnapshot{}, err
-	}
-	httpRulesByAgentID := map[string][]storage.HTTPRuleRow{}
-	l4RulesByAgentID := map[string][]storage.L4RuleRow{}
-	for _, agentID := range knownAgentIDs {
-		rules, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return backupStateSnapshot{}, err
-		}
-		httpRulesByAgentID[agentID] = append([]storage.HTTPRuleRow(nil), rules...)
-		l4Rules, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return backupStateSnapshot{}, err
-		}
-		l4RulesByAgentID[agentID] = append([]storage.L4RuleRow(nil), l4Rules...)
 	}
 
 	egressProfiles, err := s.store.ListEgressProfiles(ctx)
@@ -3202,8 +3050,7 @@ func (s *backupService) captureState(ctx context.Context) (backupStateSnapshot, 
 
 	return backupStateSnapshot{
 		agents:               append([]storage.AgentRow(nil), agents...),
-		httpRulesByAgentID:   httpRulesByAgentID,
-		l4RulesByAgentID:     l4RulesByAgentID,
+		services:             append([]storage.Service(nil), services...),
 		egressProfiles:       append([]storage.EgressProfileRow(nil), egressProfiles...),
 		relayByAgentID:       relayByAgentID,
 		certificates:         append([]storage.ManagedCertificateRow(nil), certs...),
@@ -3227,22 +3074,29 @@ func (s *backupService) restoreState(ctx context.Context, snapshot backupStateSn
 	for _, agentID := range currentKnownAgentIDs {
 		agentIDs[agentID] = struct{}{}
 	}
-	for agentID := range snapshot.httpRulesByAgentID {
-		agentIDs[agentID] = struct{}{}
-	}
-	for agentID := range snapshot.l4RulesByAgentID {
-		agentIDs[agentID] = struct{}{}
-	}
 	for agentID := range snapshot.relayByAgentID {
 		agentIDs[agentID] = struct{}{}
 	}
+	currentServices, err := s.store.ListServices(ctx)
+	if err != nil {
+		return err
+	}
+	keptServiceIDs := make(map[int]struct{}, len(snapshot.services))
+	for _, service := range snapshot.services {
+		keptServiceIDs[service.ID] = struct{}{}
+	}
+	for _, service := range currentServices {
+		if _, kept := keptServiceIDs[service.ID]; kept {
+			continue
+		}
+		if err := s.store.DeleteService(ctx, service.ID); err != nil {
+			return err
+		}
+	}
+	if err := s.store.SaveServices(ctx, snapshot.services); err != nil {
+		return err
+	}
 	for agentID := range agentIDs {
-		if err := s.store.SaveHTTPRules(ctx, agentID, snapshot.httpRulesByAgentID[agentID]); err != nil {
-			return err
-		}
-		if err := s.store.SaveL4Rules(ctx, agentID, snapshot.l4RulesByAgentID[agentID]); err != nil {
-			return err
-		}
 		if err := s.store.SaveRelayListeners(ctx, agentID, snapshot.relayByAgentID[agentID]); err != nil {
 			return err
 		}
@@ -3295,4 +3149,645 @@ func (s *backupService) restoreState(ctx context.Context, snapshot backupStateSn
 		}
 	}
 	return nil
+}
+
+// validateBackupBundleVersion accepts v1 (rule-era) and v2 (services)
+// packages and rejects unknown versions and packages whose content does not
+// match their version, before anything is written.
+func validateBackupBundleVersion(bundle BackupBundle) error {
+	switch bundle.Manifest.PackageVersion {
+	case BackupPackageVersionV1:
+		if len(bundle.Services) > 0 {
+			return fmt.Errorf("%w: backup package version 1 must not contain %s", ErrInvalidArgument, backupServicesFile)
+		}
+	case BackupPackageVersion:
+		if len(bundle.HTTPRules) > 0 || len(bundle.L4Rules) > 0 {
+			return fmt.Errorf("%w: backup package version 2 must not contain %s or %s", ErrInvalidArgument, backupHTTPRulesFile, backupL4RulesFile)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported backup package version %d", ErrInvalidArgument, bundle.Manifest.PackageVersion)
+	}
+	return nil
+}
+
+func nonNilBackupSlice[T any](values []T) []T {
+	if values == nil {
+		return []T{}
+	}
+	return values
+}
+
+// backupServicePlanInput is the target state services are planned against.
+// Preview passes the projected state of the import; Import passes the state
+// inside the import transaction.
+type backupServicePlanInput struct {
+	agentIDMap map[string]string
+	// listenerIDMap maps backup listener IDs to target IDs; conflicting
+	// listeners map to the existing listener.
+	listenerIDMap map[int]int
+	// importedListeners holds the target listener IDs created by this import;
+	// only those can become service-managed.
+	importedListeners  map[int]struct{}
+	egressProfileIDMap map[int]int
+	knownAgentIDs      []string
+	relayListeners     []storage.RelayListenerRow
+	egressProfiles     []storage.EgressProfileRow
+	existingServices   []storage.Service
+	// ruleSvc validates rule-era input (v1) and plugin provider backends.
+	ruleSvc   *ruleService
+	allocator *configIdentityAllocator
+}
+
+type backupServicePlan struct {
+	services []storage.Service
+	// listenerOwnership maps target listener IDs to the owning service ID.
+	listenerOwnership map[int]int
+}
+
+type backupServiceCandidate struct {
+	service    storage.Service
+	sourceKind string
+	key        string
+	// backupID is the service ID (v2) or rule ID (v1) in the backup.
+	backupID      int
+	converted     *BackupConvertedItem
+	unconvertible []BackupUnconvertibleItem
+}
+
+// planBackupServices validates the services (v2) or converts and validates the
+// rules (v1) of a backup against the target state, records the report, and
+// returns the accepted services with their target IDs and revisions. It never
+// writes.
+func (s *backupService) planBackupServices(ctx context.Context, bundle BackupBundle, in backupServicePlanInput, result *BackupImportResult) (backupServicePlan, error) {
+	var candidates []backupServiceCandidate
+	var err error
+	switch bundle.Manifest.PackageVersion {
+	case BackupPackageVersionV1:
+		candidates, err = s.planLegacyRuleServices(ctx, bundle, in, result)
+	default:
+		candidates, err = s.planBackupV2Services(ctx, bundle, in, result)
+	}
+	if err != nil {
+		return backupServicePlan{}, err
+	}
+
+	// A UDP proxy entry needs its TCP partner, so check UDP port services
+	// after every TCP service.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return !backupServiceIsUDP(candidates[i].service) && backupServiceIsUDP(candidates[j].service)
+	})
+	maxRevisionByAgent := map[string]int{}
+	existingRows := compileBackupServiceRows(in.existingServices)
+	for _, row := range existingRows.HTTPRules {
+		maxRevisionByAgent[row.AgentID] = max(maxRevisionByAgent[row.AgentID], row.Revision)
+	}
+	for _, row := range existingRows.L4Rules {
+		maxRevisionByAgent[row.AgentID] = max(maxRevisionByAgent[row.AgentID], row.Revision)
+	}
+
+	plan := backupServicePlan{listenerOwnership: map[int]int{}}
+	others := append([]storage.Service(nil), in.existingServices...)
+	serviceIDMap := map[int]int{}
+	for _, candidate := range candidates {
+		service := candidate.service
+		if err := servicespec.CheckConflicts(service, others, in.relayListeners); err != nil {
+			result.addSkippedConflict(candidate.sourceKind, candidate.key, err.Error())
+			continue
+		}
+		agentID := service.EntryAgentID
+		service.Revision = in.allocator.AllocateRevisionForAgent(agentID, maxRevisionByAgent[agentID])
+		maxRevisionByAgent[agentID] = max(maxRevisionByAgent[agentID], service.Revision)
+		others = append(others, service)
+		plan.services = append(plan.services, service)
+		if candidate.sourceKind == "service" && candidate.backupID > 0 {
+			serviceIDMap[candidate.backupID] = service.ID
+		}
+		result.addImported("service", candidate.key)
+		if candidate.converted != nil {
+			item := *candidate.converted
+			item.ServiceID = service.ID
+			item.ServiceKind = service.Kind
+			item.Name = service.Name
+			item.EntryAgentID = service.EntryAgentID
+			item.PathMode = service.Routing.PathMode
+			result.addConverted(item)
+		}
+		for _, item := range candidate.unconvertible {
+			item.ServiceID = service.ID
+			result.addUnconvertible(item)
+		}
+	}
+
+	// Service ownership of listeners created by this import: the service's
+	// managed listener wins; listeners naming an owner that was not imported
+	// stay ordinary listeners.
+	for _, listener := range bundle.RelayListeners {
+		if listener.ManagedByServiceID == nil {
+			continue
+		}
+		targetListenerID, ok := in.listenerIDMap[listener.ID]
+		if !ok {
+			continue
+		}
+		if _, imported := in.importedListeners[targetListenerID]; !imported {
+			continue
+		}
+		if owner, ok := serviceIDMap[*listener.ManagedByServiceID]; ok {
+			plan.listenerOwnership[targetListenerID] = owner
+		}
+	}
+	for index := range plan.services {
+		if listenerID := plan.services[index].Routing.ManagedListenerID; listenerID > 0 {
+			plan.listenerOwnership[listenerID] = plan.services[index].ID
+		}
+	}
+	for listenerID, owner := range plan.listenerOwnership {
+		for index := range plan.services {
+			if plan.services[index].ID == owner && plan.services[index].Routing.ManagedListenerID == 0 {
+				plan.services[index].Routing.ManagedListenerID = listenerID
+			}
+		}
+	}
+	return plan, nil
+}
+
+// planLegacyRuleServices validates v1 rules exactly as rule-era imports did
+// (agent remap, frontend/listen conflict skip, egress and relay remap, rule
+// normalization, ID remap) and converts the accepted rules with the same
+// legacy.ConvertToServices used by the startup migration.
+func (s *backupService) planLegacyRuleServices(ctx context.Context, bundle BackupBundle, in backupServicePlanInput, result *BackupImportResult) ([]backupServiceCandidate, error) {
+	existingRows := compileBackupServiceRows(in.existingServices)
+	listenersByID := make(map[int]storage.RelayListenerRow, len(in.relayListeners))
+	for _, row := range in.relayListeners {
+		listenersByID[row.ID] = row
+	}
+	type ruleSource struct {
+		kind    string
+		key     string
+		agentID string
+		id      int
+	}
+	sources := map[string]ruleSource{}
+	sourceKey := func(kind, agentID string, id int) string {
+		return kind + "\x00" + strings.TrimSpace(agentID) + "\x00" + fmt.Sprint(id)
+	}
+	// A rule that fails validation cannot become a service: it is skipped as
+	// invalid and listed as unconvertible.
+	rejectRule := func(kind, key, reason string) {
+		result.addSkippedInvalid(kind, key, reason)
+		result.addUnconvertible(BackupUnconvertibleItem{SourceKind: kind, SourceKey: key, Reason: reason})
+	}
+
+	httpKeys := map[string]struct{}{}
+	for _, row := range existingRows.HTTPRules {
+		httpKeys[httpRuleConflictKey(row.AgentID, row.FrontendURL)] = struct{}{}
+	}
+	httpRows := []storage.HTTPRuleRow{}
+	for _, item := range bundle.HTTPRules {
+		key := strings.TrimSpace(item.FrontendURL)
+		resolvedAgentID, ok := resolveAgentID(item.AgentID, in.agentIDMap, s.cfg)
+		if !ok {
+			rejectRule("http_rule", key, "http rule references unknown agent")
+			continue
+		}
+		conflictKey := httpRuleConflictKey(resolvedAgentID, item.FrontendURL)
+		if _, exists := httpKeys[conflictKey]; exists {
+			result.addSkippedConflict("http_rule", key, "frontend_url already exists")
+			continue
+		}
+		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, in.egressProfileIDMap)
+		if !egressOK {
+			rejectRule("http_rule", key, "egress profile was not imported")
+			continue
+		}
+		importedBasicAuth, err := normalizeBackupHTTPBasicAuth(item.BasicAuth)
+		if err != nil {
+			rejectRule("http_rule", key, err.Error())
+			continue
+		}
+		input := httpRuleInputFromBackup(item, in.listenerIDMap, egressProfileID)
+		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
+			rejectRule("http_rule", key, "relay listener reference not available")
+			continue
+		}
+		if err := validateRelayChainReferencesFromRows(in.knownAgentIDs, listenersByID, flattenRelayLayers(pointerRelayLayers(input.RelayLayers)), relayChainValidationOptions{RuleAgentID: resolvedAgentID}); err != nil {
+			rejectRule("http_rule", key, err.Error())
+			continue
+		}
+		fallback := HTTPRule{AgentID: resolvedAgentID, BasicAuth: importedBasicAuth}
+		if hostRef := backupHostPolicyRef(item.PolicyRef); hostRef != nil {
+			input.PolicyRef = nil
+			fallback.PolicyRef = hostRef
+		}
+		normalized, err := in.ruleSvc.normalizeHTTPRuleInput(ctx, input, fallback, 0)
+		if err != nil {
+			rejectRule("http_rule", key, err.Error())
+			continue
+		}
+		normalized.AgentID = resolvedAgentID
+		if err := in.ruleSvc.validateHTTPBackendProviders(ctx, resolvedAgentID, normalized.Backends); err != nil {
+			rejectRule("http_rule", key, err.Error())
+			continue
+		}
+		normalized.ID = in.allocator.AllocateRuleID(item.ID)
+		httpRows = append(httpRows, httpRuleToRow(normalized))
+		httpKeys[conflictKey] = struct{}{}
+		sources[sourceKey("http_rule", resolvedAgentID, normalized.ID)] = ruleSource{kind: "http_rule", key: key, agentID: item.AgentID, id: item.ID}
+	}
+
+	l4ByAgent := map[string][]storage.L4RuleRow{}
+	for _, row := range existingRows.L4Rules {
+		l4ByAgent[row.AgentID] = append(l4ByAgent[row.AgentID], row)
+	}
+	l4Rows := []storage.L4RuleRow{}
+	for _, item := range bundle.L4Rules {
+		resolvedAgentID, ok := resolveAgentID(item.AgentID, in.agentIDMap, s.cfg)
+		key := l4BackupConflictKey(item.AgentID, item.Protocol, item.ListenHost, item.ListenPort)
+		if !ok {
+			rejectRule("l4_rule", key, "l4 rule references unknown agent")
+			continue
+		}
+		key = l4BackupConflictKey(resolvedAgentID, item.Protocol, item.ListenHost, item.ListenPort)
+		if !backupL4ListenModeSupported(item.ListenMode) {
+			rejectRule("l4_rule", key, "listen mode is not supported")
+			continue
+		}
+		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, in.egressProfileIDMap)
+		if !egressOK {
+			rejectRule("l4_rule", key, "egress profile was not imported")
+			continue
+		}
+		input := l4RuleInputFromBackup(item, in.listenerIDMap, egressProfileID)
+		if !remappedBackupRelayLayersComplete(item.RelayChain, item.RelayLayers, input.RelayLayers) {
+			rejectRule("l4_rule", key, "relay listener reference not available")
+			continue
+		}
+		l4Fallback := L4Rule{AgentID: resolvedAgentID}
+		if hostRef := backupHostPolicyRef(item.PolicyRef); hostRef != nil {
+			input.PolicyRef = nil
+			l4Fallback.PolicyRef = hostRef
+		}
+		normalized, err := normalizeL4RuleInput(input, l4Fallback, 0)
+		if err != nil {
+			rejectRule("l4_rule", key, err.Error())
+			continue
+		}
+		normalized.AgentID = resolvedAgentID
+		if strings.TrimSpace(item.Name) == "" {
+			// Keep the persisted (empty) name like the startup migration does
+			// instead of the default name rule creation would assign.
+			normalized.Name = ""
+		}
+		if err := validateL4EgressProfileReferenceForStore(ctx, s.cfg, in.ruleSvc.store, normalized); err != nil {
+			rejectRule("l4_rule", key, err.Error())
+			continue
+		}
+		key = l4RuleConflictKey(normalized)
+		if err := ensureUniqueL4Listen(l4RulesFromRows(l4ByAgent[resolvedAgentID]), normalized, -1); err != nil {
+			result.addSkippedConflict("l4_rule", key, err.Error())
+			continue
+		}
+		if err := validateRelayChainReferencesFromRows(in.knownAgentIDs, listenersByID, flattenRelayLayers(normalized.RelayLayers), relayChainValidationOptions{RuleAgentID: resolvedAgentID}); err != nil {
+			rejectRule("l4_rule", key, err.Error())
+			continue
+		}
+		normalized.ID = in.allocator.AllocateRuleID(item.ID)
+		row := l4RuleToRow(normalized)
+		l4Rows = append(l4Rows, row)
+		l4ByAgent[resolvedAgentID] = append(l4ByAgent[resolvedAgentID], row)
+		sources[sourceKey("l4_rule", resolvedAgentID, normalized.ID)] = ruleSource{kind: "l4_rule", key: key, agentID: item.AgentID, id: item.ID}
+	}
+
+	services, _, report := legacy.ConvertToServices(httpRows, l4Rows, nil, in.relayListeners)
+	itemsByService := make(map[int]storage.ServiceMigrationItem, len(report.Converted))
+	for _, item := range report.Converted {
+		itemsByService[item.ServiceID] = item
+	}
+	issuesByService := map[int][]BackupUnconvertibleItem{}
+	collect := func(issues []storage.ServiceMigrationIssue, preserved bool) {
+		for _, issue := range issues {
+			issuesByService[issue.ServiceID] = append(issuesByService[issue.ServiceID], BackupUnconvertibleItem{
+				Field:     issue.Field,
+				Value:     issue.Value,
+				Reason:    issue.Reason,
+				Preserved: preserved,
+			})
+		}
+	}
+	collect(report.Unmapped, true)
+	collect(report.Warnings, false)
+
+	candidates := make([]backupServiceCandidate, 0, len(services))
+	for _, service := range services {
+		item := itemsByService[service.ID]
+		source, ok := sources[sourceKey(item.SourceKind, item.SourceAgentID, item.SourceID)]
+		if !ok {
+			return nil, fmt.Errorf("backup conversion lost the source of service %d", service.ID)
+		}
+		candidate := backupServiceCandidate{
+			service:    service,
+			sourceKind: source.kind,
+			key:        source.key,
+			backupID:   source.id,
+			converted: &BackupConvertedItem{
+				SourceKind:    source.kind,
+				SourceKey:     source.key,
+				SourceAgentID: source.agentID,
+				SourceID:      source.id,
+			},
+		}
+		for _, issue := range issuesByService[service.ID] {
+			issue.SourceKind = source.kind
+			issue.SourceKey = source.key
+			candidate.unconvertible = append(candidate.unconvertible, issue)
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, nil
+}
+
+// planBackupV2Services remaps and validates exported services: agents,
+// listeners and egress profiles follow the import maps, every field passes
+// servicespec normalization and reference checks, and the service keeps its
+// backup ID when it is free in the shared rule/service ID pool.
+func (s *backupService) planBackupV2Services(ctx context.Context, bundle BackupBundle, in backupServicePlanInput, result *BackupImportResult) ([]backupServiceCandidate, error) {
+	catalog := servicespec.Catalog{
+		AgentIDs:       in.knownAgentIDs,
+		RelayListeners: in.relayListeners,
+		EgressProfiles: in.egressProfiles,
+	}
+	candidates := make([]backupServiceCandidate, 0, len(bundle.Services))
+	for _, item := range bundle.Services {
+		key := backupServiceKey(item)
+		if item.State.Deletion != nil && item.State.Deletion.Pending {
+			result.addSkippedInvalid("service", key, "service was being deleted when the backup was taken")
+			continue
+		}
+		service := item
+		entryAgentID, ok := resolveAgentID(item.EntryAgentID, in.agentIDMap, s.cfg)
+		if !ok {
+			result.addSkippedInvalid("service", key, "service references unknown entry agent")
+			continue
+		}
+		service.EntryAgentID = entryAgentID
+		if strings.TrimSpace(item.ServiceAgentID) != "" {
+			serviceAgentID, ok := resolveAgentID(item.ServiceAgentID, in.agentIDMap, s.cfg)
+			if !ok {
+				result.addSkippedInvalid("service", key, "service references unknown service agent")
+				continue
+			}
+			service.ServiceAgentID = serviceAgentID
+		}
+		egressProfileID, egressOK := remapBackupEgressProfileID(item.EgressProfileID, in.egressProfileIDMap)
+		if !egressOK {
+			result.addSkippedInvalid("service", key, "egress profile was not imported")
+			continue
+		}
+		service.EgressProfileID = egressProfileID
+		layers := remapIntLayers(item.Routing.RelayLayers, in.listenerIDMap)
+		if !remappedIntLayersComplete(item.Routing.RelayLayers, layers) {
+			result.addSkippedInvalid("service", key, "relay listener reference not available")
+			continue
+		}
+		service.Routing.RelayLayers = pointerRelayLayers(layers)
+		service.Routing.ManagedListenerID = 0
+		if managedID := item.Routing.ManagedListenerID; managedID > 0 {
+			if targetID, mapped := in.listenerIDMap[managedID]; mapped {
+				if _, imported := in.importedListeners[targetID]; imported {
+					service.Routing.ManagedListenerID = targetID
+				}
+			}
+		}
+		service.EntryToken = ""
+		service.ID = 0
+		var notes []BackupUnconvertibleItem
+		service.State, notes = backupRestorableServiceState(item.State)
+
+		var previous *storage.Service
+		if hostRef := backupHostPolicyRef(item.PolicyRef); hostRef != nil {
+			previous = &storage.Service{PolicyRef: hostRef}
+		}
+		normalized, err := servicespec.Normalize(service, previous)
+		if err != nil {
+			result.addSkippedInvalid("service", key, err.Error())
+			continue
+		}
+		if strings.TrimSpace(item.Name) == "" {
+			// Migrated port services may have no name; restore them as-is.
+			normalized.Name = ""
+		}
+		if err := servicespec.ValidateReferences(normalized, catalog); err != nil {
+			result.addSkippedInvalid("service", key, err.Error())
+			continue
+		}
+		if normalized.Kind == storage.ServiceKindWeb {
+			if err := in.ruleSvc.validateHTTPBackendProviders(ctx, normalized.EntryAgentID, backupServiceHTTPBackends(normalized.Backends)); err != nil {
+				result.addSkippedInvalid("service", key, err.Error())
+				continue
+			}
+		}
+		normalized.ID = in.allocator.AllocateServiceID(item.ID)
+		if normalized.Kind == storage.ServiceKindPort && normalized.EgressProfileID != nil {
+			rows, err := storage.CompileServiceRows(normalized)
+			if err != nil {
+				result.addSkippedInvalid("service", key, err.Error())
+				continue
+			}
+			invalid := ""
+			for _, row := range rows.L4Rules {
+				if err := validateL4EgressProfileReferenceForStore(ctx, s.cfg, in.ruleSvc.store, l4RuleFromRow(row)); err != nil {
+					invalid = err.Error()
+					break
+				}
+			}
+			if invalid != "" {
+				result.addSkippedInvalid("service", key, invalid)
+				continue
+			}
+		}
+		for index := range notes {
+			notes[index].SourceKind = "service"
+			notes[index].SourceKey = key
+		}
+		candidates = append(candidates, backupServiceCandidate{
+			service:       normalized,
+			sourceKind:    "service",
+			key:           key,
+			backupID:      item.ID,
+			unconvertible: notes,
+		})
+	}
+	return candidates, nil
+}
+
+// backupRestorableServiceState keeps the user-owned parts of the state (path
+// summary, client confirmation, migration origin). Observed state is
+// recomputed after import; an in-flight cutover or pending deletion is not
+// restored and is reported.
+func backupRestorableServiceState(state storage.ServiceState) (storage.ServiceState, []BackupUnconvertibleItem) {
+	restored := storage.ServiceState{
+		PathSummary: state.PathSummary,
+		ClientCheck: state.ClientCheck,
+		Legacy:      state.Legacy,
+	}
+	var notes []BackupUnconvertibleItem
+	if state.Cutover != nil {
+		value, _ := json.Marshal(state.Cutover)
+		notes = append(notes, BackupUnconvertibleItem{
+			Field:  "state.cutover",
+			Value:  value,
+			Reason: "the entry cutover in progress was not restored; the service is imported with its target entry only",
+		})
+	}
+	return restored, notes
+}
+
+func backupServiceKey(service storage.Service) string {
+	if service.Kind == storage.ServiceKindWeb {
+		if url := strings.TrimSpace(service.Entry.FrontendURL); url != "" {
+			return url
+		}
+	}
+	if service.Kind == storage.ServiceKindPort && service.Entry.ListenPort > 0 {
+		protocol := strings.ToLower(strings.TrimSpace(defaultString(service.Entry.Protocol, "tcp")))
+		host := strings.TrimSpace(defaultString(service.Entry.ListenHost, "0.0.0.0"))
+		key := fmt.Sprintf("%s://%s:%d", protocol, host, service.Entry.ListenPort)
+		if service.Entry.ListenPortEnd > service.Entry.ListenPort {
+			key += fmt.Sprintf("-%d", service.Entry.ListenPortEnd)
+		}
+		return key
+	}
+	if name := strings.TrimSpace(service.Name); name != "" {
+		return name
+	}
+	return fmt.Sprintf("#%d", service.ID)
+}
+
+func backupServiceIsUDP(service storage.Service) bool {
+	return service.Kind == storage.ServiceKindPort && strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), "udp")
+}
+
+func backupServiceHTTPBackends(backends []storage.ServiceBackend) []HTTPRuleBackend {
+	out := make([]HTTPRuleBackend, 0, len(backends))
+	for _, backend := range backends {
+		out = append(out, HTTPRuleBackend{Kind: backend.Kind, URL: backend.URL, PluginProvider: backend.PluginProvider})
+	}
+	return out
+}
+
+// compileBackupServiceRows compiles the runtime entries of stored services
+// for conflict checks; a service that no longer compiles is skipped.
+func compileBackupServiceRows(services []storage.Service) storage.ServiceRuntimeRows {
+	var rows storage.ServiceRuntimeRows
+	for _, service := range services {
+		compiled, err := storage.CompileServiceRows(service)
+		if err != nil {
+			continue
+		}
+		rows.HTTPRules = append(rows.HTTPRules, compiled.HTTPRules...)
+		rows.L4Rules = append(rows.L4Rules, compiled.L4Rules...)
+	}
+	return rows
+}
+
+// importServices writes the services planned from the backup, marks the
+// listeners they own and records the agents whose configuration changed.
+func (s *backupService) importServices(ctx context.Context, bundle BackupBundle, agentIDMap map[string]string, listenerIDMap map[int]int, importedListeners map[int]struct{}, egressProfileIDMap map[int]int, result *BackupImportResult, modifiedAgents modifiedAgentRevisions, allocator *configIdentityAllocator) error {
+	existingServices, err := s.store.ListServices(ctx)
+	if err != nil {
+		return err
+	}
+	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
+	if err != nil {
+		return err
+	}
+	listeners, err := s.store.ListRelayListeners(ctx, "")
+	if err != nil {
+		return err
+	}
+	egressProfiles, err := s.store.ListEgressProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	plan, err := s.planBackupServices(ctx, bundle, backupServicePlanInput{
+		agentIDMap:         agentIDMap,
+		listenerIDMap:      listenerIDMap,
+		importedListeners:  importedListeners,
+		egressProfileIDMap: egressProfileIDMap,
+		knownAgentIDs:      knownAgentIDs,
+		relayListeners:     listeners,
+		egressProfiles:     egressProfiles,
+		existingServices:   existingServices,
+		ruleSvc:            &ruleService{cfg: s.cfg, store: s.store},
+		allocator:          allocator,
+	}, result)
+	if err != nil {
+		return err
+	}
+	if len(plan.services) == 0 {
+		return nil
+	}
+	now := s.now().UTC().Format(time.RFC3339)
+	for index := range plan.services {
+		if plan.services[index].CreatedAt == "" {
+			plan.services[index].CreatedAt = now
+		}
+		plan.services[index].UpdatedAt = now
+	}
+	if err := s.store.SaveServices(ctx, plan.services); err != nil {
+		return err
+	}
+	listenerIDs := make([]int, 0, len(plan.listenerOwnership))
+	for listenerID := range plan.listenerOwnership {
+		listenerIDs = append(listenerIDs, listenerID)
+	}
+	slices.Sort(listenerIDs)
+	for _, listenerID := range listenerIDs {
+		if err := s.store.SetRelayListenerManagedBy(ctx, listenerID, plan.listenerOwnership[listenerID]); err != nil {
+			return err
+		}
+	}
+	for _, service := range plan.services {
+		for _, agentID := range storage.ServiceEntryAgentIDs(service) {
+			recordModifiedAgentRevision(modifiedAgents, agentID, service.Revision)
+			executorAgentIDs, executorRevision, err := egressProfileScheduleTargets(ctx, s.store, agentID, storage.ServiceRelayLayers(service), service.EgressProfileID, service.Revision)
+			if err != nil {
+				return err
+			}
+			for _, executorAgentID := range executorAgentIDs {
+				recordModifiedAgentRevision(modifiedAgents, executorAgentID, executorRevision)
+			}
+		}
+	}
+	return nil
+}
+
+// backupHostPolicyRef returns a copy of ref when it carries Host-owned policy
+// metadata (overlay format, legacy policy ID, stage modes) and is otherwise
+// valid. User input may not set that metadata, but a Host-written backup
+// restores it unchanged, exactly like the startup migration keeps it.
+func backupHostPolicyRef(ref *storage.PolicyRef) *storage.PolicyRef {
+	if ref == nil || (ref.OverlayFormat == "" && ref.LegacyPolicyID == "" && len(ref.StageModes) == 0) {
+		return nil
+	}
+	if pluginsdk.ValidatePolicyIdentity(ref.ID) != nil {
+		return nil
+	}
+	if len(ref.Overlay) != 0 && (len(ref.Overlay) > servicespec.MaxPolicyOverlayBytes || !json.Valid(ref.Overlay)) {
+		return nil
+	}
+	return storage.ClonePolicyRef(ref)
+}
+
+// unmapBackupListenersNotImported drops the identity mapping of target
+// listeners whose ID collides with a backup listener that was not imported,
+// so references to that backup listener are not bound to an unrelated target
+// listener. Listener IDs absent from the backup keep mapping to the target's
+// own listeners (selective exports without listeners).
+func unmapBackupListenersNotImported(listenerIDMap map[int]int, incoming []BackupRelayListener, mapped map[int]struct{}) {
+	for _, item := range incoming {
+		if _, ok := mapped[item.ID]; !ok {
+			delete(listenerIDMap, item.ID)
+		}
+	}
 }

@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "agents": 2,
+    "certificates": 1,
+    "egress_profiles": 1,
+    "http_rules": 10,
+    "l4_rules": 9,
+    "relay_listeners": 4,
+    "services": 0,
+    "version_policies": 0
+  },
+  "includes_certificates": true,
+  "package_version": 1,
+  "source_architecture": "pure-go",
+  "source_local_agent_id": "local"
+}

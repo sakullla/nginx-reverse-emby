@@ -7,7 +7,13 @@ import (
 )
 
 const (
-	BackupPackageVersion         = 1
+	// BackupPackageVersion is the version written by Export: services.json
+	// replaces the rule-era http_rules.json/l4_rules.json.
+	BackupPackageVersion = 2
+	// BackupPackageVersionV1 is the rule-era package (http_rules.json and
+	// l4_rules.json). Preview and Import still accept it and convert its rules
+	// to services with legacy.ConvertToServices.
+	BackupPackageVersionV1       = 1
 	BackupSourceArchitectureGo   = "pure-go"
 	BackupSourceArchitectureMain = "main-legacy"
 )
@@ -23,9 +29,12 @@ type BackupManifest struct {
 }
 
 type BackupCounts struct {
-	Agents           int `json:"agents"`
-	HTTPRules        int `json:"http_rules"`
-	L4Rules          int `json:"l4_rules"`
+	Agents   int `json:"agents"`
+	Services int `json:"services"`
+	// HTTPRules and L4Rules count rule-era items: v1 manifests and skipped v1
+	// rules that never became services.
+	HTTPRules        int `json:"http_rules,omitempty"`
+	L4Rules          int `json:"l4_rules,omitempty"`
 	RelayListeners   int `json:"relay_listeners"`
 	EgressProfiles   int `json:"egress_profiles,omitempty"`
 	Certificates     int `json:"certificates"`
@@ -35,10 +44,13 @@ type BackupCounts struct {
 }
 
 type BackupBundle struct {
-	Manifest         BackupManifest          `json:"manifest"`
-	Agents           []BackupAgent           `json:"agents"`
-	HTTPRules        []BackupHTTPRule        `json:"http_rules"`
-	L4Rules          []BackupL4Rule          `json:"l4_rules"`
+	Manifest BackupManifest `json:"manifest"`
+	Agents   []BackupAgent  `json:"agents"`
+	// Services is the v2 content (services.json).
+	Services []BackupService `json:"services,omitempty"`
+	// HTTPRules and L4Rules are the v1 content (http_rules.json, l4_rules.json).
+	HTTPRules        []BackupHTTPRule        `json:"http_rules,omitempty"`
+	L4Rules          []BackupL4Rule          `json:"l4_rules,omitempty"`
 	EgressProfiles   []BackupEgressProfile   `json:"egress_profiles,omitempty"`
 	RelayListeners   []BackupRelayListener   `json:"relay_listeners"`
 	Certificates     []BackupCertificate     `json:"certificates"`
@@ -69,23 +81,29 @@ type BackupAgent struct {
 	DdnsConfig             *storage.DDNSConfig `json:"ddns_config,omitempty"`
 }
 
+// BackupService is one exported service (services.json). The entry token is
+// never exported; the importer assigns a fresh one. Observed state (probes,
+// certificate, last error), in-flight cutovers and pending deletions are not
+// restored.
+type BackupService = storage.Service
+
 type BackupHTTPRule struct {
-	ID                   int                `json:"id"`
-	AgentID              string             `json:"agent_id"`
-	FrontendURL          string             `json:"frontend_url"`
-	BackendURL           string             `json:"backend_url,omitempty"`
-	Backends             []HTTPRuleBackend  `json:"backends,omitempty"`
-	LoadBalancing        HTTPLoadBalancing  `json:"load_balancing,omitempty"`
-	Enabled              bool               `json:"enabled"`
-	Tags                 []string           `json:"tags,omitempty"`
-	ProxyRedirect        bool               `json:"proxy_redirect"`
-	RillightAcceleration bool               `json:"rillight_acceleration"`
-	RelayChain           []int              `json:"relay_chain,omitempty"`
-	RelayLayers          [][]int            `json:"relay_layers,omitempty"`
-	RelayObfs            bool               `json:"relay_obfs,omitempty"`
-	PassProxyHeaders     bool               `json:"pass_proxy_headers"`
-	UserAgent            string             `json:"user_agent,omitempty"`
-	CustomHeaders        []HTTPCustomHeader `json:"custom_headers,omitempty"`
+	ID                   int                    `json:"id"`
+	AgentID              string                 `json:"agent_id"`
+	FrontendURL          string                 `json:"frontend_url"`
+	BackendURL           string                 `json:"backend_url,omitempty"`
+	Backends             []HTTPRuleBackend      `json:"backends,omitempty"`
+	LoadBalancing        HTTPLoadBalancing      `json:"load_balancing,omitempty"`
+	Enabled              bool                   `json:"enabled"`
+	Tags                 []string               `json:"tags,omitempty"`
+	ProxyRedirect        bool                   `json:"proxy_redirect"`
+	RillightAcceleration bool                   `json:"rillight_acceleration"`
+	RelayChain           []int                  `json:"relay_chain,omitempty"`
+	RelayLayers          [][]int                `json:"relay_layers,omitempty"`
+	RelayObfs            bool                   `json:"relay_obfs,omitempty"`
+	PassProxyHeaders     bool                   `json:"pass_proxy_headers"`
+	UserAgent            string                 `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPCustomHeader     `json:"custom_headers,omitempty"`
 	EgressProfileID      *int                   `json:"egress_profile_id,omitempty"`
 	TrustedProxyRanges   []string               `json:"trusted_proxy_ranges,omitempty"`
 	PolicyRef            *storage.PolicyRef     `json:"policy_ref,omitempty"`
@@ -103,34 +121,34 @@ type BackupHTTPRule struct {
 }
 
 type BackupL4Rule struct {
-	ID              int                `json:"id"`
-	AgentID         string             `json:"agent_id"`
-	Name            string             `json:"name"`
-	Protocol        string             `json:"protocol"`
-	ListenHost      string             `json:"listen_host"`
-	ListenPort      int                `json:"listen_port"`
-	ListenPortEnd   int                `json:"listen_port_end,omitempty"`
-	BackendPortMode string             `json:"backend_port_mode,omitempty"`
-	UpstreamHost    string             `json:"upstream_host,omitempty"`
-	UpstreamPort    int                `json:"upstream_port,omitempty"`
-	Backends        []L4Backend        `json:"backends,omitempty"`
-	LoadBalancing   L4LoadBalancing    `json:"load_balancing,omitempty"`
-	Tuning          L4Tuning           `json:"tuning,omitempty"`
-	RelayChain      []int              `json:"relay_chain,omitempty"`
-	RelayLayers     [][]int            `json:"relay_layers,omitempty"`
-	RelayObfs       bool               `json:"relay_obfs,omitempty"`
-	ListenMode      string             `json:"listen_mode,omitempty"`
-	SNIHosts        []string           `json:"sni_hosts,omitempty"`
-	SNIDefault      bool               `json:"sni_default,omitempty"`
-	EgressProfileID *int               `json:"egress_profile_id,omitempty"`
-	ProxyEgressMode string             `json:"proxy_egress_mode,omitempty"`
-	ProxyEgressURL  string             `json:"proxy_egress_url,omitempty"`
+	ID               int                `json:"id"`
+	AgentID          string             `json:"agent_id"`
+	Name             string             `json:"name"`
+	Protocol         string             `json:"protocol"`
+	ListenHost       string             `json:"listen_host"`
+	ListenPort       int                `json:"listen_port"`
+	ListenPortEnd    int                `json:"listen_port_end,omitempty"`
+	BackendPortMode  string             `json:"backend_port_mode,omitempty"`
+	UpstreamHost     string             `json:"upstream_host,omitempty"`
+	UpstreamPort     int                `json:"upstream_port,omitempty"`
+	Backends         []L4Backend        `json:"backends,omitempty"`
+	LoadBalancing    L4LoadBalancing    `json:"load_balancing,omitempty"`
+	Tuning           L4Tuning           `json:"tuning,omitempty"`
+	RelayChain       []int              `json:"relay_chain,omitempty"`
+	RelayLayers      [][]int            `json:"relay_layers,omitempty"`
+	RelayObfs        bool               `json:"relay_obfs,omitempty"`
+	ListenMode       string             `json:"listen_mode,omitempty"`
+	SNIHosts         []string           `json:"sni_hosts,omitempty"`
+	SNIDefault       bool               `json:"sni_default,omitempty"`
+	EgressProfileID  *int               `json:"egress_profile_id,omitempty"`
+	ProxyEgressMode  string             `json:"proxy_egress_mode,omitempty"`
+	ProxyEgressURL   string             `json:"proxy_egress_url,omitempty"`
 	ProxyEntryAuth   L4ProxyEntryAuth   `json:"proxy_entry_auth,omitempty"`
 	PolicyRef        *storage.PolicyRef `json:"policy_ref,omitempty"`
 	AccessLogEnabled *bool              `json:"access_log_enabled,omitempty"`
 	Enabled          bool               `json:"enabled"`
-	Tags            []string           `json:"tags,omitempty"`
-	Revision        int                `json:"revision,omitempty"`
+	Tags             []string           `json:"tags,omitempty"`
+	Revision         int                `json:"revision,omitempty"`
 }
 
 type BackupRelayListener struct {
@@ -155,6 +173,9 @@ type BackupRelayListener struct {
 	AllowSelfSigned         bool       `json:"allow_self_signed"`
 	Tags                    []string   `json:"tags"`
 	Revision                int        `json:"revision"`
+	// ManagedByServiceID is the backup service ID that owns this listener
+	// (relay_listeners.managed_by_service_id); v2 only.
+	ManagedByServiceID *int `json:"managed_by_service_id,omitempty"`
 }
 
 type BackupCertificate = ManagedCertificate

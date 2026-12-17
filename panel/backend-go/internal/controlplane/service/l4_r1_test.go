@@ -518,9 +518,10 @@ func TestL4RuleR1BackupExportPreviewImportRoundTrip(t *testing.T) {
 		t.Fatalf("SaveL4Rules() error = %v", err)
 	}
 
-	archive, _, err := NewBackupService(srcCfg, srcStore).Export(ctx)
+	// A rule-era (v1) backup of the rules imports as services.
+	archive, _, err := ExportLegacyV1Backup(ctx, srcCfg, srcStore)
 	if err != nil {
-		t.Fatalf("Export() error = %v", err)
+		t.Fatalf("ExportLegacyV1Backup() error = %v", err)
 	}
 
 	dstCfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true, DataDir: t.TempDir()}
@@ -529,6 +530,9 @@ func TestL4RuleR1BackupExportPreviewImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = dstStore.Close() })
+	if err := dstStore.EnsureServicesSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
 	dstBackup := NewBackupService(dstCfg, dstStore)
 
 	// Preview must report all 3 L4 rules as importable (including 2 coexisting tls_sni rules on port 443).
@@ -536,8 +540,8 @@ func TestL4RuleR1BackupExportPreviewImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preview() error = %v", err)
 	}
-	if preview.Summary.Imported.L4Rules != 3 {
-		t.Fatalf("expected preview to import 3 L4 rules, got summary=%+v report=%+v", preview.Summary, preview.Report)
+	if preview.Summary.Imported.Services != 3 {
+		t.Fatalf("expected preview to import 3 port services, got summary=%+v report=%+v", preview.Summary, preview.Report)
 	}
 
 	// Import must persist all new R1 L4 fields faithfully.
@@ -545,16 +549,20 @@ func TestL4RuleR1BackupExportPreviewImportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Import() error = %v", err)
 	}
-	if res.Summary.Imported.L4Rules != 3 {
-		t.Fatalf("expected import to import 3 L4 rules, got summary=%+v report=%+v", res.Summary, res.Report)
+	if res.Summary.Imported.Services != 3 {
+		t.Fatalf("expected import to import 3 port services, got summary=%+v report=%+v", res.Summary, res.Report)
 	}
 
-	rows, err := dstStore.ListL4Rules(ctx, "local")
-	if err != nil || len(rows) != 3 {
-		t.Fatalf("dst ListL4Rules() len=%d err=%v", len(rows), err)
+	services, err := dstStore.ListServices(ctx)
+	if err != nil || len(services) != 3 {
+		t.Fatalf("dst ListServices() len=%d err=%v", len(services), err)
 	}
-	byName := make(map[string]L4Rule, len(rows))
-	for _, row := range rows {
+	compiled, err := storage.CompileServicesRows(services)
+	if err != nil || len(compiled.L4Rules) != 3 {
+		t.Fatalf("CompileServicesRows() rows=%+v err=%v", compiled, err)
+	}
+	byName := make(map[string]L4Rule, len(compiled.L4Rules))
+	for _, row := range compiled.L4Rules {
 		rule := l4RuleFromRow(row)
 		byName[rule.Name] = rule
 	}

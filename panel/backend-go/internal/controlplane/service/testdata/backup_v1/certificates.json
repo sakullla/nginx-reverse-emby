@@ -1,0 +1,36 @@
+[
+  {
+    "acme_info": {
+      "CA": "",
+      "Created": "",
+      "KeyLength": "",
+      "Main_Domain": "",
+      "Profile": "",
+      "Renew": "",
+      "SAN_Domains": ""
+    },
+    "agent_reports": {},
+    "backoff_class": "",
+    "certificate_type": "uploaded",
+    "domain": "relay.example.net",
+    "enabled": true,
+    "id": 40,
+    "issuer_mode": "local_http01",
+    "last_error": "",
+    "last_issue_at": "2026-11-01T00:00:00Z",
+    "material_hash": "relay-hash",
+    "next_retry_at_unix": 0,
+    "not_after": "",
+    "retry_count": 0,
+    "revision": 2,
+    "scope": "domain",
+    "self_signed": false,
+    "status": "active",
+    "tags": [],
+    "target_agent_ids": [
+      "edge-b",
+      "local"
+    ],
+    "usage": "https"
+  }
+]

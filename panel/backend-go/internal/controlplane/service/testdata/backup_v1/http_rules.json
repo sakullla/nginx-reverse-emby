@@ -1,0 +1,309 @@
+[
+  {
+    "agent_id": "local",
+    "backends": [
+      {
+        "url": "http://10.0.0.2:8096"
+      },
+      {
+        "url": "http://10.0.0.3:8096"
+      }
+    ],
+    "custom_headers": [
+      {
+        "name": "X-Forwarded-Proto",
+        "value": "http"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "http://media.example.com",
+    "id": 1,
+    "load_balancing": {
+      "strategy": "round_robin"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "revision": 7,
+    "rillight_acceleration": false,
+    "tags": [
+      "media",
+      "emby"
+    ]
+  },
+  {
+    "agent_id": "local",
+    "backends": [
+      {
+        "url": "http://127.0.0.1:8096"
+      }
+    ],
+    "enabled": false,
+    "frontend_url": "http://disabled.example.com",
+    "id": 5,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "revision": 7,
+    "rillight_acceleration": false
+  },
+  {
+    "agent_id": "local",
+    "backends": [
+      {
+        "url": "http://127.0.0.1:8096"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "http://damaged.example.com",
+    "id": 13,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "policy_ref": {
+      "id": "\u0000invalid-policy-ref"
+    },
+    "proxy_redirect": true,
+    "relay_layers": [
+      [
+        12
+      ],
+      [
+        99
+      ]
+    ],
+    "revision": 7,
+    "rillight_acceleration": false
+  },
+  {
+    "access_log_enabled": false,
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "url": "http://127.0.0.1:8096"
+      }
+    ],
+    "basic_auth": {
+      "enabled": true,
+      "realm": "Members",
+      "users": [
+        {
+          "password_hash": "$2a$04$pO//NJR66fOJzZhXGYVPhOde8p8rg1trygsShBHr0ifCwt01aaegW",
+          "username": "alice"
+        }
+      ]
+    },
+    "cors": {
+      "allow_methods": [
+        "GET",
+        "POST"
+      ],
+      "allow_origins": [
+        "https://app.example.com"
+      ],
+      "enabled": true,
+      "max_age": 600
+    },
+    "egress_profile_id": 1,
+    "enabled": true,
+    "frontend_url": "https://secure.example.com",
+    "http3_enabled": true,
+    "id": 2,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": false,
+    "policy_ref": {
+      "id": "nre.official.waf",
+      "legacy_policy_id": "waf",
+      "overlay": {
+        "mode": "block"
+      },
+      "overlay_format": "legacy_waf"
+    },
+    "proxy_redirect": false,
+    "redirect_http_status": 308,
+    "redirect_http_to_https": true,
+    "response_headers": [
+      {
+        "name": "X-Frame",
+        "operation": "set",
+        "value": "x"
+      },
+      {
+        "name": "Server",
+        "operation": "delete"
+      }
+    ],
+    "revision": 7,
+    "rillight_acceleration": true,
+    "security_headers": {
+      "hsts": true,
+      "hsts_max_age": 31536000,
+      "referrer_policy": "no-referrer",
+      "x_frame_options": "DENY"
+    },
+    "timeouts": {
+      "dial_ms": 5000,
+      "response_header_ms": 30000,
+      "tls_handshake_ms": 4000
+    },
+    "trusted_proxy_ranges": [
+      "10.0.0.0/8",
+      "192.168.1.1/32"
+    ],
+    "upstream_tls": {
+      "insecure_skip_verify": true,
+      "server_name": "origin.internal"
+    },
+    "user_agent": "NRE/1"
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "url": "http://127.0.0.1:8096"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://relay.example.com",
+    "id": 3,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "relay_layers": [
+      [
+        10
+      ]
+    ],
+    "relay_obfs": true,
+    "revision": 7,
+    "rillight_acceleration": false
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "url": "http://127.0.0.1:8096"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://multi.example.com/app",
+    "id": 4,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "relay_layers": [
+      [
+        10,
+        11
+      ],
+      [
+        12
+      ]
+    ],
+    "revision": 7,
+    "rillight_acceleration": false
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "kind": "plugin_provider",
+        "plugin_provider": {
+          "instance_id": "provider-instance",
+          "provider_id": "files"
+        }
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://plugin.example.com",
+    "id": 6,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "revision": 7,
+    "rillight_acceleration": false,
+    "tags": [
+      "plugin",
+      "plugin:files"
+    ]
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "url": "http://192.168.10.5:8096"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://jf.example.com",
+    "id": 7,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "relay_layers": [
+      [
+        20
+      ]
+    ],
+    "revision": 7,
+    "rillight_acceleration": false,
+    "tags": [
+      "nre-access-service:as-relay",
+      "family"
+    ]
+  },
+  {
+    "agent_id": "edge-a",
+    "backends": [
+      {
+        "url": "https://origin.example.net"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://move.example.com",
+    "id": 8,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "revision": 7,
+    "rillight_acceleration": false,
+    "tags": [
+      "nre-access-service:as-cutover"
+    ]
+  },
+  {
+    "agent_id": "edge-b",
+    "backends": [
+      {
+        "url": "https://origin.example.net"
+      }
+    ],
+    "enabled": true,
+    "frontend_url": "https://move.example.com",
+    "id": 9,
+    "load_balancing": {
+      "strategy": "adaptive"
+    },
+    "pass_proxy_headers": true,
+    "proxy_redirect": true,
+    "revision": 14,
+    "rillight_acceleration": false,
+    "tags": [
+      "nre-access-service:as-cutover"
+    ]
+  }
+]

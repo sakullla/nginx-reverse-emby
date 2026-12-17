@@ -1,0 +1,118 @@
+[
+  {
+    "agent_id": "edge-b",
+    "allow_self_signed": false,
+    "allow_transport_fallback": false,
+    "bind_hosts": [
+      "0.0.0.0"
+    ],
+    "certificate_id": 40,
+    "enabled": true,
+    "id": 10,
+    "listen_host": "0.0.0.0",
+    "listen_port": 7443,
+    "name": "edge-b-main",
+    "obfs_mode": "off",
+    "pin_set": [
+      {
+        "type": "spki",
+        "value": "pin-edge-b-main"
+      }
+    ],
+    "public_host": "edge-b.example.net",
+    "public_port": 7443,
+    "relay_acceleration": false,
+    "revision": 3,
+    "tags": null,
+    "tls_mode": "pin_only",
+    "transport_mode": "tls_tcp",
+    "trusted_ca_certificate_ids": null
+  },
+  {
+    "agent_id": "edge-b",
+    "allow_self_signed": false,
+    "allow_transport_fallback": false,
+    "bind_hosts": [
+      "0.0.0.0"
+    ],
+    "certificate_id": 40,
+    "enabled": true,
+    "id": 11,
+    "listen_host": "0.0.0.0",
+    "listen_port": 7444,
+    "name": "edge-b-alt",
+    "obfs_mode": "off",
+    "pin_set": [
+      {
+        "type": "spki",
+        "value": "pin-edge-b-alt"
+      }
+    ],
+    "public_host": "edge-b.example.net",
+    "public_port": 7444,
+    "relay_acceleration": false,
+    "revision": 3,
+    "tags": null,
+    "tls_mode": "pin_only",
+    "transport_mode": "tls_tcp",
+    "trusted_ca_certificate_ids": null
+  },
+  {
+    "agent_id": "local",
+    "allow_self_signed": false,
+    "allow_transport_fallback": false,
+    "bind_hosts": [
+      "0.0.0.0"
+    ],
+    "certificate_id": 40,
+    "enabled": true,
+    "id": 12,
+    "listen_host": "0.0.0.0",
+    "listen_port": 7445,
+    "name": "local-hop",
+    "obfs_mode": "off",
+    "pin_set": [
+      {
+        "type": "spki",
+        "value": "pin-local-hop"
+      }
+    ],
+    "public_host": "local.example.net",
+    "public_port": 7445,
+    "relay_acceleration": false,
+    "revision": 3,
+    "tags": null,
+    "tls_mode": "pin_only",
+    "transport_mode": "tls_tcp",
+    "trusted_ca_certificate_ids": null
+  },
+  {
+    "agent_id": "edge-b",
+    "allow_self_signed": false,
+    "allow_transport_fallback": false,
+    "bind_hosts": [
+      "0.0.0.0"
+    ],
+    "certificate_id": 40,
+    "enabled": true,
+    "id": 20,
+    "listen_host": "0.0.0.0",
+    "listen_port": 7446,
+    "name": "service-as-relay",
+    "obfs_mode": "off",
+    "pin_set": [
+      {
+        "type": "spki",
+        "value": "pin-service-as-relay"
+      }
+    ],
+    "public_host": "edge-b.example.net",
+    "public_port": 7446,
+    "relay_acceleration": false,
+    "revision": 3,
+    "tags": null,
+    "tls_mode": "pin_only",
+    "transport_mode": "tls_tcp",
+    "trusted_ca_certificate_ids": null
+  }
+]

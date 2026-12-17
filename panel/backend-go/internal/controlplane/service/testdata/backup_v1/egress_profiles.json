@@ -1,0 +1,9 @@
+[
+  {
+    "enabled": true,
+    "id": 1,
+    "name": "socks-out",
+    "proxy_url": "socks5://10.0.0.9:1080",
+    "type": "socks"
+  }
+]

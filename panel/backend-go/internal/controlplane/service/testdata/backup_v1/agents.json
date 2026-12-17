@@ -1,0 +1,40 @@
+[
+  {
+    "agent_token": "token-edge-a",
+    "capabilities": [
+      "http_rules",
+      "local_acme",
+      "cert_install",
+      "managed_certificate_reports_v1",
+      "l4",
+      "relay_quic",
+      "egress_profiles",
+      "package_manifest_v1",
+      "plugin_generation_v1"
+    ],
+    "id": "edge-a",
+    "mode": "pull",
+    "name": "edge-a",
+    "platform": "linux-amd64",
+    "version": "2.0.0"
+  },
+  {
+    "agent_token": "token-edge-b",
+    "capabilities": [
+      "http_rules",
+      "local_acme",
+      "cert_install",
+      "managed_certificate_reports_v1",
+      "l4",
+      "relay_quic",
+      "egress_profiles",
+      "package_manifest_v1",
+      "plugin_generation_v1"
+    ],
+    "id": "edge-b",
+    "mode": "pull",
+    "name": "edge-b",
+    "platform": "linux-amd64",
+    "version": "2.0.0"
+  }
+]

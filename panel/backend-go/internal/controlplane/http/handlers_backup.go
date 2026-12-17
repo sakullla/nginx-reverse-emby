@@ -45,6 +45,7 @@ func parseExportOptions(include string) service.BackupExportOptions {
 	}
 	return service.BackupExportOptions{
 		Agents:           parts["agents"],
+		Services:         parts["services"],
 		HTTPRules:        parts["http_rules"],
 		L4Rules:          parts["l4_rules"],
 		EgressProfiles:   parts["egress_profiles"],

@@ -446,9 +446,10 @@ func TestHTTPRuleR1BackupExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("SaveHTTPRules() error = %v", err)
 	}
 
-	archive, _, err := NewBackupService(srcCfg, srcStore).Export(ctx)
+	// A rule-era (v1) backup of the rule imports as a service.
+	archive, _, err := ExportLegacyV1Backup(ctx, srcCfg, srcStore)
 	if err != nil {
-		t.Fatalf("Export() error = %v", err)
+		t.Fatalf("ExportLegacyV1Backup() error = %v", err)
 	}
 
 	dstCfg := config.Config{LocalAgentID: "local", EnableLocalAgent: true, DataDir: t.TempDir()}
@@ -457,20 +458,27 @@ func TestHTTPRuleR1BackupExportImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = dstStore.Close() })
+	if err := dstStore.EnsureServicesSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := NewBackupService(dstCfg, dstStore).Import(ctx, archive)
 	if err != nil {
 		t.Fatalf("Import() error = %v", err)
 	}
-	if res.Summary.Imported.HTTPRules != 1 {
-		t.Fatalf("expected 1 imported HTTP rule, got summary=%+v report=%+v", res.Summary, res.Report)
+	if res.Summary.Imported.Services != 1 || res.Summary.Converted != 1 {
+		t.Fatalf("expected 1 imported service, got summary=%+v report=%+v", res.Summary, res.Report)
 	}
 
-	rows, err := dstStore.ListHTTPRules(ctx, "local")
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("dst ListHTTPRules() rows=%d err=%v", len(rows), err)
+	services, err := dstStore.ListServices(ctx)
+	if err != nil || len(services) != 1 {
+		t.Fatalf("dst ListServices() services=%d err=%v", len(services), err)
 	}
-	restored := httpRuleFromRow(rows[0])
+	compiled, err := storage.CompileServiceRows(services[0])
+	if err != nil || len(compiled.HTTPRules) != 1 {
+		t.Fatalf("CompileServiceRows() rows=%+v err=%v", compiled, err)
+	}
+	restored := httpRuleFromRow(compiled.HTTPRules[0])
 	if !restored.RedirectHTTPToHTTPS || restored.RedirectHTTPStatus != 308 {
 		t.Fatalf("restored redirect mismatch: %+v", restored)
 	}
