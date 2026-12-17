@@ -386,3 +386,62 @@ func TestAtomicStateLargeTTLSaturatesWithoutSignedOverflow(t *testing.T) {
 		t.Fatalf("max-TTL key prematurely expired: found=%v val=%q", found, got)
 	}
 }
+
+func TestAtomicStateListByPrefixAndDeleteRespectsNamespacePrefixTTLAndLimit(t *testing.T) {
+	state, err := NewAtomicState(AtomicStateLimits{
+		TotalEntries: 16, NamespaceEntries: 8, TotalBytes: 1024, NamespaceBytes: 512, KeyBytes: 64, ValueBytes: 64,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.CompareAndSwapValue("inst-a", "waf:ban:e1:198.51.100.2", false, nil, []byte("lvl2"), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.CompareAndSwapValue("inst-a", "waf:ban:e1:198.51.100.1", false, nil, []byte("lvl1"), 60*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.CompareAndSwapValue("inst-a", "waf:ban:e1:expired", false, nil, []byte("old"), 10*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.CompareAndSwapValue("inst-a", "waf:q:s:1:198.51.100.1", false, nil, []byte("qps"), 60*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := state.CompareAndSwapValue("inst-b", "waf:ban:e1:203.0.113.9", false, nil, []byte("other"), 60*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(25 * time.Millisecond)
+
+	entries, truncated := state.ListByPrefix("inst-a", "waf:ban:", 10)
+	if truncated || len(entries) != 2 {
+		t.Fatalf("ListByPrefix = %+v (truncated=%v), want 2 live entries", entries, truncated)
+	}
+	if entries[0].Key != "waf:ban:e1:198.51.100.1" || string(entries[0].Value) != "lvl1" || entries[0].TTLMs == 0 {
+		t.Fatalf("entries[0] = %+v", entries[0])
+	}
+	if entries[1].Key != "waf:ban:e1:198.51.100.2" || string(entries[1].Value) != "lvl2" || entries[1].TTLMs == 0 {
+		t.Fatalf("entries[1] = %+v", entries[1])
+	}
+
+	// Limit truncation.
+	limited, truncated := state.ListByPrefix("inst-a", "waf:ban:", 1)
+	if !truncated || len(limited) != 1 || limited[0].Key != "waf:ban:e1:198.51.100.1" {
+		t.Fatalf("limited ListByPrefix = %+v truncated=%v", limited, truncated)
+	}
+
+	// Delete isolates namespaces and returns false for missing keys.
+	if state.Delete("inst-a", "waf:ban:e1:203.0.113.9") {
+		t.Fatal("Delete removed key from foreign namespace")
+	}
+	if !state.Delete("inst-a", "waf:ban:e1:198.51.100.1") {
+		t.Fatal("Delete returned false for existing live key")
+	}
+	if state.Delete("inst-a", "waf:ban:e1:198.51.100.1") {
+		t.Fatal("second Delete returned true for already-deleted key")
+	}
+	if _, found := state.Get("inst-a", "waf:ban:e1:198.51.100.1"); found {
+		t.Fatal("deleted key still visible in Get")
+	}
+	if _, found := state.Get("inst-b", "waf:ban:e1:203.0.113.9"); !found {
+		t.Fatal("foreign namespace key was affected")
+	}
+}

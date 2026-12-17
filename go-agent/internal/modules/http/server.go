@@ -406,7 +406,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		control, req := takeMediaHeaders(req)
 		if decision, allowed := s.allowPolicyRequest(req, entry.rule); !allowed {
 			outcome = "denied"
-			writeHTTPPolicyDecision(rw, decision)
+			writeHTTPPolicyDecision(rw, req, decision)
 			return
 		}
 		if isCORSPreflight(entry.rule, req) {

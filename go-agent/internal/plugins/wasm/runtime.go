@@ -33,6 +33,7 @@ type RuntimeOptions struct {
 }
 
 type Budget struct {
+	MaxInitBytes   uint32
 	MaxInputBytes  uint32
 	MaxOutputBytes uint32
 	// MemoryBytes preserves the exact manifest budget for independent ABI
@@ -50,6 +51,12 @@ func (budget Budget) normalized(runtimeMemoryPages uint32) (Budget, error) {
 	}
 	if budget.MaxInputBytes == 0 {
 		budget.MaxInputBytes = defaultInputBytes
+	}
+	if budget.MaxInitBytes == 0 {
+		budget.MaxInitBytes = budget.MaxInputBytes
+	}
+	if uint64(budget.MaxInitBytes) > uint64(pluginsdk.PolicyV1MaxInitFrameBytes) {
+		return Budget{}, fmt.Errorf("generation init frame budget %d bytes exceeds policy ceiling %d", budget.MaxInitBytes, pluginsdk.PolicyV1MaxInitFrameBytes)
 	}
 	if budget.MaxOutputBytes == 0 {
 		budget.MaxOutputBytes = defaultOutputBytes
@@ -188,7 +195,7 @@ func (runtime *Runtime) CompileGeneration(ctx context.Context, artifact Verified
 	if err != nil {
 		return nil, runtime.failure(configuration.ID, "compile", ErrorMemoryBudget, err)
 	}
-	if uint64(len(configuration.InitRequest)) > uint64(budget.MaxInputBytes) {
+	if uint64(len(configuration.InitRequest)) > uint64(budget.MaxInitBytes) {
 		return nil, runtime.failure(configuration.ID, "compile", ErrorInputBudget, nil)
 	}
 	if err := pluginsdk.ValidatePolicyV1WASM(artifact.wasm, budget.MemoryBytes); err != nil {
