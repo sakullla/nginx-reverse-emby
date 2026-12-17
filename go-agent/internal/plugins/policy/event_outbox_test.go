@@ -404,6 +404,60 @@ func TestSanitizePolicyEventMatchedSampleEdgeCases(t *testing.T) {
 			mustNotContain: []string{"tok_a", "tok_b", "cval_c", "scval_d", "sid_e", "sess_f", "ak_g", "xat_h", "up_i"},
 			mustContain:    []string{"authorization=[REDACTED]", "proxy-authorization=[REDACTED]", "cookie=[REDACTED]", "set-cookie=[REDACTED]", "sid=[REDACTED]", "session_id=[REDACTED]", "api-key=[REDACTED]", "x_auth_token=[REDACTED]", "user_password=[REDACTED]", "q=keep"},
 		},
+		{
+			name:           "url-encoded-basic-kv-with-percent-escapes",
+			input:          `authorization=Basic%20dXNlc%2FpYXNz123&q=select`,
+			mustNotContain: []string{"dXNlc", "%2FpYXNz123", "pYXNz123"},
+			mustContain:    []string{"authorization=[REDACTED]", "q=select"},
+		},
+		{
+			name:           "url-encoded-bearer-kv-with-percent-and-colon",
+			input:          `token=Bearer%20abc%2Bsecret_val_999&q=1`,
+			mustNotContain: []string{"abc", "%2Bsecret_val_999", "secret_val_999"},
+			mustContain:    []string{"token=[REDACTED]", "q=1"},
+		},
+		{
+			name:           "url-encoded-bearer-kv-with-colon-tail",
+			input:          `token=Bearer%20tok:super_secret_part&q=1`,
+			mustNotContain: []string{"tok:", "super_secret_part"},
+			mustContain:    []string{"token=[REDACTED]", "q=1"},
+		},
+		{
+			name:           "form-encoded-bearer-plus-separator",
+			input:          `token=Bearer+mySecretToken123&q=1`,
+			mustNotContain: []string{"mySecretToken123"},
+			mustContain:    []string{"token=[REDACTED]", "q=1"},
+		},
+		{
+			name:           "standalone-encoded-bearer-and-basic-non-secret-key",
+			input:          `hdr=Bearer%20abc%2Bsecret_val_999&b=Basic%20dXNlc%2FpYXNz123&c=Bearer+mySecretToken123&d=Bearer%20tok:super_secret_part&q=keep`,
+			mustNotContain: []string{"secret_val_999", "pYXNz123", "mySecretToken123", "super_secret_part"},
+			mustContain:    []string{"Bearer [REDACTED]", "Basic [REDACTED]", "q=keep"},
+		},
+		{
+			name:           "truncated-two-segment-jwt",
+			input:          `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwiZW1haWwiOiJhZG1pbkBleGFtcGxlLmNvbSJ9`,
+			mustNotContain: []string{"eyJhbGci", "eyJzdWIi", "LmNvbSJ9"},
+			mustContain:    []string{"[REDACTED]"},
+		},
+		{
+			name:           "short-signature-and-mid-payload-truncated-jwt",
+			input:          `a=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12 b=eyJhbGciOiJIUzI1NiJ9.eyJzdW`,
+			mustNotContain: []string{"eyJhbGci", "eyJzdWIi", "sig12", "eyJzdW"},
+			mustContain:    []string{"a=[REDACTED]", "b=[REDACTED]"},
+		},
+		{
+			name:           "sensitive-headers-session-token-private-key-credential-passwd",
+			input:          "X-Session-Id: sess_secret_999\nX-Token-Value: tok_secret_999\nX-Private-Key: priv_secret_999\nX-Credential: cred_secret_999\nX-Passwd: pass_secret_999",
+			mustNotContain: []string{"sess_secret_999", "tok_secret_999", "priv_secret_999", "cred_secret_999", "pass_secret_999"},
+			mustContain:    []string{"X-Session-Id: [REDACTED]", "X-Token-Value: [REDACTED]", "X-Private-Key: [REDACTED]", "X-Credential: [REDACTED]", "X-Passwd: [REDACTED]"},
+		},
+		{
+			name:           "dot-separated-cookie-and-kv-keys",
+			input:          `connect.sid=express_session_secret_999&auth.token=dot_tok_secret_999&q=ok`,
+			mustNotContain: []string{"express_session_secret_999", "dot_tok_secret_999"},
+			mustContain:    []string{"connect.sid=[REDACTED]", "auth.token=[REDACTED]", "q=ok"},
+		},
 	}
 
 	for _, tc := range cases {

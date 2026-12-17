@@ -30,17 +30,17 @@ const (
 	maxPolicyEventBlockMessageBytes  = 256
 )
 
-const policySecretKeyPattern = `(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|session[_-]?id|sessid|authorization|cookie|credential)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_-])?(?:pwd|sid)(?:[_-][a-z0-9_.-]*)?)`
+const policySecretKeyPattern = `(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|session[_-]?id|sessid|authorization|cookie|credential)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:pwd|sid)(?:[_.-][a-z0-9_.-]*)?)`
 
 var (
 	policyJSONSecretPattern             = regexp.MustCompile(`(?i)("(?:` + policySecretKeyPattern + `)"\s*:\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
 	policyJSONSingleQuotedSecretPattern = regexp.MustCompile(`(?i)("(?:` + policySecretKeyPattern + `)"\s*:\s*)'(?:\\.|[^'\\\r\n])*\\?'?`)
-	policySensitiveHeaderPattern        = regexp.MustCompile(`(?i)((?:^|[\r\n\s;])(?:authorization|proxy[_-]authorization|cookie|set[_-]cookie|(?:x[_-])?[a-z0-9_-]*(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret[_-]?key|secret|token|password))[ \t]*:[ \t]*)[^\r\n]+`)
-	policyAuthSchemePattern             = regexp.MustCompile(`(?i)\b(bearer|basic)(?:\s+|%20)[A-Za-z0-9._~+/=-]{3,}`)
+	policySensitiveHeaderPattern        = regexp.MustCompile(`(?i)((?:^|[\r\n\s;])` + policySecretKeyPattern + `[ \t]*:[ \t]*)[^\r\n]+`)
+	policyAuthSchemePattern             = regexp.MustCompile(`(?i)\b(bearer|basic)(?:\s+|%20|\+)[^\s&;"',}\]]{3,}`)
 	policyKVDoubleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
 	policyKVSingleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)'(?:\\.|[^'\\\r\n])*\\?'?`)
 	policyKVSecretPattern               = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)[^&\s;"',}\]]+`)
-	policyJWTPattern                    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	policyJWTPattern                    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}(?:\.eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?|\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)`)
 )
 
 type policyEventPayloadDetail struct {
@@ -373,10 +373,10 @@ func sanitizePolicyEventMatchedSample(raw string, maxBytes int) string {
 	value = policyJSONSecretPattern.ReplaceAllString(value, `${1}"[REDACTED]"`)
 	value = policyJSONSingleQuotedSecretPattern.ReplaceAllString(value, `${1}'[REDACTED]'`)
 	value = policySensitiveHeaderPattern.ReplaceAllString(value, `${1}[REDACTED]`)
-	value = policyAuthSchemePattern.ReplaceAllString(value, `${1} [REDACTED]`)
 	value = policyKVDoubleQuotedSecretPattern.ReplaceAllString(value, `${1}"[REDACTED]"`)
 	value = policyKVSingleQuotedSecretPattern.ReplaceAllString(value, `${1}'[REDACTED]'`)
 	value = policyKVSecretPattern.ReplaceAllString(value, `${1}[REDACTED]`)
+	value = policyAuthSchemePattern.ReplaceAllString(value, `${1} [REDACTED]`)
 	value = policyJWTPattern.ReplaceAllString(value, `[REDACTED]`)
 	value = strings.Map(func(r rune) rune {
 		if r == '\r' || r == '\n' || r == '\t' {
