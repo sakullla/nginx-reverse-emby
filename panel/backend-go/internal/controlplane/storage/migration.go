@@ -2467,6 +2467,10 @@ func copySharedMigrationRows(ctx context.Context, source, target *GormStore) err
 		}
 	}
 
+	if err := copyServiceMigrationRows(ctx, source, target, excludedRelayIDs, excludedEgressIDs); err != nil {
+		return err
+	}
+
 	if !target.db.Migrator().HasTable(&EgressProfileRow{}) || len(supportedEgressRows) == 0 {
 		return nil
 	}
@@ -2482,6 +2486,78 @@ func copySharedMigrationRows(ctx context.Context, source, target *GormStore) err
 		Model(&EgressProfileRow{}).
 		Clauses(conflict).
 		Create(&payload).Error
+}
+
+// copyServiceMigrationRows copies the services table (the business source of
+// truth after the service center migration) and, for a source that has not
+// been migrated yet, its access services so the target's startup migration
+// can still fold them into services. Relay listener ownership
+// (managed_by_service_id) travels with the relay listener rows. Services
+// whose runtime entries reference unsupported relay listeners or egress
+// profiles are skipped exactly like rule rows.
+func copyServiceMigrationRows(ctx context.Context, source, target *GormStore, excludedRelayIDs, excludedEgressIDs map[int]struct{}) error {
+	if source.db.Migrator().HasTable(&ServiceRow{}) && target.db.Migrator().HasTable(&ServiceRow{}) {
+		var rows []ServiceRow
+		if err := source.db.WithContext(ctx).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		kept := make([]ServiceRow, 0, len(rows))
+		for _, row := range rows {
+			service, err := DecodeServiceRow(row)
+			if err != nil {
+				return fmt.Errorf("migrate services: %w", err)
+			}
+			if serviceReferencesExcludedResource(service, excludedRelayIDs, excludedEgressIDs) {
+				continue
+			}
+			kept = append(kept, row)
+		}
+		if len(kept) > 0 {
+			conflict, err := migrationUpsertClause(ctx, target, &ServiceRow{})
+			if err != nil {
+				return err
+			}
+			if err := target.db.WithContext(ctx).Clauses(conflict).CreateInBatches(&kept, 100).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if source.db.Migrator().HasTable(&AccessServiceRow{}) && target.db.Migrator().HasTable(&AccessServiceRow{}) {
+		var rows []AccessServiceRow
+		if err := source.db.WithContext(ctx).Order("created_at, id").Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			conflict, err := migrationUpsertClause(ctx, target, &AccessServiceRow{})
+			if err != nil {
+				return err
+			}
+			if err := target.db.WithContext(ctx).Clauses(conflict).Create(&rows).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func serviceReferencesExcludedResource(service Service, excludedRelayIDs, excludedEgressIDs map[int]struct{}) bool {
+	compiled, err := CompileServiceRows(service)
+	if err != nil {
+		// Keep services the compiler cannot project; they are not deployable
+		// either way and must not be lost by a storage move.
+		return false
+	}
+	for _, row := range compiled.HTTPRules {
+		if snapshotRuleReferencesExcludedResource(row.RelayLayersJSON, row.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
+			return true
+		}
+	}
+	for _, row := range compiled.L4Rules {
+		if snapshotRuleReferencesExcludedResource(row.RelayLayersJSON, row.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
+			return true
+		}
+	}
+	return false
 }
 
 func filterL4RuleRowsForMigration(rows []L4RuleRow, excludedRelayIDs, excludedEgressIDs map[int]struct{}) []L4RuleRow {

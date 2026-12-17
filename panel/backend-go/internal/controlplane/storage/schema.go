@@ -91,6 +91,7 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		&AccessServiceRow{},
 		&AccessServiceOperationRow{},
 		&L4RuleRow{},
+		&ServiceRow{},
 		&RelayListenerRow{},
 		&EgressProfileRow{},
 		&ManagedCertificateRow{},

@@ -529,11 +529,54 @@ var initializeControlPlane = func(ctx context.Context, cfg config.Config) error 
 	defer func() {
 		_ = store.Close()
 	}()
+	if err := migrateServiceCenter(ctx, cfg, store); err != nil {
+		return err
+	}
 	// PKI bootstrap is intentionally owned by newControlPlaneApp. A damaged or
 	// unavailable internal vault must not prevent the existing token-authenticated
 	// control listener from starting; the app installs PKI dependencies only when
 	// bootstrap succeeds and otherwise exposes PKI routes as unavailable.
 	return nil
+}
+
+// exportPreServiceCenterBackup produces the v1 logical panel backup taken
+// before the service center migration. It must read the rule-era tables and
+// emit package_version 1. While it is nil the migration refuses to convert
+// existing rules (no backup, no migration); databases without legacy rows
+// migrate without a backup.
+var exportPreServiceCenterBackup func(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error)
+
+// migrateServiceCenter runs the one-time services migration on the
+// bootstrapped store before any runtime worker starts. A failure aborts
+// startup with the backup paths in the error.
+var migrateServiceCenter = func(ctx context.Context, cfg config.Config, store *storage.GormStore) error {
+	opts := storage.ServiceCenterMigrationOptions{BackupDir: serviceCenterBackupDir(cfg)}
+	if exporter := exportPreServiceCenterBackup; exporter != nil {
+		opts.LogicalBackup = func(ctx context.Context) ([]byte, error) {
+			return exporter(ctx, cfg, store)
+		}
+	}
+	result, err := store.MigrateServiceCenter(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if result.Migrated {
+		report := result.Record.Report
+		log.Printf("[migration] service center: converted %d HTTP and %d L4 rules into %d services (%d merged access services, %d unmapped values); backups: %s %s",
+			report.HTTPRules, report.L4Rules, report.Services, len(report.Merged), len(report.Unmapped),
+			result.Record.Backups.Archive, result.Record.Backups.Database)
+	}
+	if len(result.DroppedTables) > 0 {
+		log.Printf("[migration] service center: dropped legacy tables %s", strings.Join(result.DroppedTables, ", "))
+	}
+	return nil
+}
+
+func serviceCenterBackupDir(cfg config.Config) string {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return ""
+	}
+	return filepath.Join(cfg.DataDir, "backups")
 }
 
 func databaseDriverUsesSQLite(driver string) bool {
