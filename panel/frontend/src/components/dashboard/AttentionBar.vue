@@ -36,7 +36,10 @@
         {{ t('overview.attention.allClear') }}
       </span>
     </template>
-    <template v-else-if="error">
+    <template v-else-if="!showAttentionError">
+      <span class="attention-bar__loading">{{ t('overview.attention.loading') }}</span>
+    </template>
+    <div v-if="showAttentionError" class="attention-bar__error-group">
       <span class="attention-bar__error" data-testid="attention-error" role="alert">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="12" cy="12" r="10" />
@@ -48,10 +51,7 @@
       <button type="button" class="btn btn--secondary btn--sm attention-bar__retry" data-testid="attention-retry" @click="emit('retry')">
         {{ t('overview.attention.retry') }}
       </button>
-    </template>
-    <template v-else>
-      <span class="attention-bar__loading">{{ t('overview.attention.loading') }}</span>
-    </template>
+    </div>
   </div>
 </template>
 
@@ -69,6 +69,16 @@ const props = defineProps({
 
 const emit = defineEmits(['retry'])
 const { t } = useI18n()
+
+const ATTENTION_SERVICE_STATUS_KEYS = ['failed', 'degraded', 'blocked']
+
+const showAttentionError = computed(() => Boolean(props.error && !props.attention))
+
+function groupedServiceTarget(byStatus, keys) {
+  if (!byStatus || typeof byStatus !== 'object') return '/services'
+  const nonZero = keys.filter((key) => Number(byStatus[key]) > 0)
+  return nonZero.length === 1 ? `/services?status=${encodeURIComponent(nonZero[0])}` : '/services'
+}
 
 function agentTarget(group, fallback = '/agents') {
   const ids = group?.agent_ids || []
@@ -98,7 +108,7 @@ const signals = computed(() => {
   if (attentionServices.length > 0) {
     const to = attentionServices.length === 1 && attentionServices[0]?.id != null
       ? `/services/${encodeURIComponent(attentionServices[0].id)}`
-      : '/services?status=failed'
+      : groupedServiceTarget(a?.services?.by_status, ATTENTION_SERVICE_STATUS_KEYS)
     list.push({
       key: 'services',
       count: attentionServices.length,
@@ -291,6 +301,13 @@ const signals = computed(() => {
 .attention-bar__loading {
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
+}
+
+.attention-bar__error-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
 .attention-bar__error {

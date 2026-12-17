@@ -51,7 +51,7 @@ describe('AttentionBar', () => {
 
     const services = wrapper.get('[data-testid="attention-services"]')
     expect(services.text()).toContain('2')
-    expect(wrapper.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services?status=failed')
+    expect(wrapper.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services')
 
     const upgrade = wrapper.get('[data-testid="attention-upgrade"]')
     expect(upgrade.text()).toContain('1')
@@ -91,6 +91,42 @@ describe('AttentionBar', () => {
     expect(wrapper.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services/42')
   })
 
+  it('derives multi-service attention link from non-zero status keys in by_status', () => {
+    const twoItems = [{ id: 10, name: 'A', kind: 'web' }, { id: 11, name: 'B', kind: 'port' }]
+
+    const blockedOnly = mountBar({
+      attention: {
+        ...emptyAttention,
+        services: { total: 4, web: 2, port: 2, by_status: { active: 2, blocked: 2 }, attention: twoItems }
+      }
+    })
+    expect(blockedOnly.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services?status=blocked')
+
+    const degradedOnly = mountBar({
+      attention: {
+        ...emptyAttention,
+        services: { total: 4, web: 2, port: 2, by_status: { active: 2, degraded: 2 }, attention: twoItems }
+      }
+    })
+    expect(degradedOnly.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services?status=degraded')
+
+    const failedOnly = mountBar({
+      attention: {
+        ...emptyAttention,
+        services: { total: 4, web: 2, port: 2, by_status: { active: 2, failed: 2 }, attention: twoItems }
+      }
+    })
+    expect(failedOnly.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services?status=failed')
+
+    const mixedDegradedBlocked = mountBar({
+      attention: {
+        ...emptyAttention,
+        services: { total: 4, web: 2, port: 2, by_status: { active: 2, degraded: 1, blocked: 1 }, attention: twoItems }
+      }
+    })
+    expect(mixedDegradedBlocked.findComponent('[data-testid="attention-services"]').props('to')).toBe('/services')
+  })
+
   it('links a single-agent signal directly to the agent detail page', () => {
     const wrapper = mountBar({
       attention: {
@@ -123,6 +159,19 @@ describe('AttentionBar', () => {
 
     const retryBtn = wrapper.get('[data-testid="attention-retry"]')
     expect(retryBtn.classes()).toEqual(expect.arrayContaining(['btn', 'btn--secondary', 'btn--sm']))
+    await retryBtn.trigger('click')
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+
+  it('keeps the load error notice and retry button visible even when agent-derived needs_upgrade signals exist', async () => {
+    const wrapper = mountBar({
+      agents: [{ id: 'edge-hk', status: 'online', config_blocked: 'needs_upgrade', needs_upgrade: true }],
+      attention: null,
+      error: true
+    })
+    expect(wrapper.find('[data-testid="attention-upgrade"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="attention-error"]').exists()).toBe(true)
+    const retryBtn = wrapper.get('[data-testid="attention-retry"]')
     await retryBtn.trigger('click')
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })

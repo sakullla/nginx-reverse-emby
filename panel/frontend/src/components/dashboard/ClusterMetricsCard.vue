@@ -8,6 +8,7 @@
           :key="item.key"
           :to="item.to"
           class="cluster-metrics__status-link"
+          :data-testid="`metric-status-${item.key}`"
         >
           <StatusPill :status="item.status" :label="item.label" size="sm" />
         </RouterLink>
@@ -196,21 +197,41 @@ const portTotal = computed(() => {
 const webSegments = computed(() => segmentsBy('web'))
 const portSegments = computed(() => segmentsBy('port'))
 
+const PENDING_SERVICE_STATUS_KEYS = ['pending', 'deleting']
+const ISSUE_SERVICE_STATUS_KEYS = ['failed', 'degraded', 'blocked']
+
+function groupedServiceTarget(byStatus, keys) {
+  const nonZero = keys.filter((key) => Number(byStatus?.[key]) > 0)
+  return nonZero.length === 1 ? `/services?status=${encodeURIComponent(nonZero[0])}` : '/services'
+}
+
 const serviceStatusBadges = computed(() => {
   const byStatus = props.serviceSummary?.by_status
   if (!byStatus || typeof byStatus !== 'object') return []
   const badges = []
   const active = Number(byStatus.active) || 0
-  const pending = (Number(byStatus.pending) || 0) + (Number(byStatus.deleting) || 0)
-  const issue = (Number(byStatus.failed) || 0) + (Number(byStatus.degraded) || 0) + (Number(byStatus.blocked) || 0)
+  const pending = PENDING_SERVICE_STATUS_KEYS.reduce((sum, key) => sum + (Number(byStatus[key]) || 0), 0)
+  const issue = ISSUE_SERVICE_STATUS_KEYS.reduce((sum, key) => sum + (Number(byStatus[key]) || 0), 0)
   if (active > 0) {
     badges.push({ key: 'active', status: 'active', label: t('overview.metrics.statusActive', { count: active }), to: '/services?status=active' })
   }
   if (pending > 0) {
-    badges.push({ key: 'pending', status: 'pending', label: t('overview.metrics.statusPending', { count: pending }), to: '/services?status=pending' })
+    const nonZeroPending = PENDING_SERVICE_STATUS_KEYS.filter((key) => Number(byStatus[key]) > 0)
+    badges.push({
+      key: 'pending',
+      status: nonZeroPending.length === 1 ? nonZeroPending[0] : 'pending',
+      label: t('overview.metrics.statusPending', { count: pending }),
+      to: groupedServiceTarget(byStatus, PENDING_SERVICE_STATUS_KEYS)
+    })
   }
   if (issue > 0) {
-    badges.push({ key: 'issue', status: 'failed', label: t('overview.metrics.statusIssue', { count: issue }), to: '/services?status=failed' })
+    const nonZeroIssue = ISSUE_SERVICE_STATUS_KEYS.filter((key) => Number(byStatus[key]) > 0)
+    badges.push({
+      key: 'issue',
+      status: Number(byStatus.failed) > 0 ? 'failed' : (nonZeroIssue[0] || 'failed'),
+      label: t('overview.metrics.statusIssue', { count: issue }),
+      to: groupedServiceTarget(byStatus, ISSUE_SERVICE_STATUS_KEYS)
+    })
   }
   return badges
 })

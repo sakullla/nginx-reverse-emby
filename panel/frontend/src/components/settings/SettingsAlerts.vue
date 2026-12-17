@@ -287,7 +287,7 @@
 
         <div class="alerts-filter-selects">
           <BaseSelect
-            v-if="serviceFilterOptions.length > 1"
+            v-if="serviceFilterOptions.length > 1 || Boolean(deliveryServiceFilter)"
             v-model="deliveryServiceFilter"
             class="alerts-filter-select"
             size="sm"
@@ -371,17 +371,18 @@
                 <span class="alert-delivery-row__services-label">
                   {{ t('settings.alerts.affectedServicesLabel') }}:
                 </span>
-                <RouterLink
+                <component
+                  :is="hasRouter ? RouterLink : 'a'"
                   v-for="svc in item.affected_services.slice(0, 3)"
                   :key="svc.id"
-                  :to="`/services/${encodeURIComponent(svc.id)}`"
+                  v-bind="hasRouter ? { to: `/services/${encodeURIComponent(svc.id)}` } : { href: `/services/${encodeURIComponent(svc.id)}` }"
                   class="alert-service-chip"
                   data-testid="delivery-service-chip"
                   @click.stop
                 >
                   <span class="alert-service-chip__kind">{{ serviceKindLabel(svc.kind) }}</span>
                   <span class="alert-service-chip__name">{{ svc.name || `#${svc.id}` }}</span>
-                </RouterLink>
+                </component>
                 <span v-if="item.affected_services.length > 3" class="alert-service-chip alert-service-chip--more">
                   {{ t('settings.alerts.affectedServicesMore', { count: item.affected_services.length - 3 }) }}
                 </span>
@@ -885,10 +886,11 @@
         <div class="delivery-detail__block" data-testid="delivery-affected-services">
           <span class="delivery-detail__block-label">{{ t('settings.alerts.affectedServicesLabel') }}</span>
           <div v-if="inspectingDelivery.affected_services?.length" class="delivery-detail__services">
-            <RouterLink
+            <component
+              :is="hasRouter ? RouterLink : 'a'"
               v-for="svc in inspectingDelivery.affected_services"
               :key="svc.id"
-              :to="`/services/${encodeURIComponent(svc.id)}`"
+              v-bind="hasRouter ? { to: `/services/${encodeURIComponent(svc.id)}` } : { href: `/services/${encodeURIComponent(svc.id)}` }"
               class="delivery-detail__service-card"
               data-testid="delivery-detail-service-link"
               @click="closeDeliveryDetail"
@@ -897,7 +899,7 @@
               <span class="delivery-detail__service-name">{{ svc.name || `#${svc.id}` }}</span>
               <span v-if="svc.entry_agent_id" class="delivery-detail__service-node">{{ svc.entry_agent_id }}</span>
               <span class="delivery-detail__service-arrow" aria-hidden="true">→</span>
-            </RouterLink>
+            </component>
           </div>
           <p v-else class="delivery-detail__muted">{{ t('settings.alerts.affectedServicesEmpty') }}</p>
         </div>
@@ -928,14 +930,15 @@
             <li v-for="(step, idx) in inspectingTroubleshooting.steps" :key="idx">{{ step }}</li>
           </ol>
           <template #actions>
-            <RouterLink
+            <component
+              :is="hasRouter ? RouterLink : 'a'"
               v-if="inspectingTroubleshooting.action"
-              :to="inspectingTroubleshooting.action.to"
+              v-bind="hasRouter ? { to: inspectingTroubleshooting.action.to } : { href: inspectingTroubleshooting.action.to }"
               class="btn btn--secondary btn--sm"
               @click="closeDeliveryDetail"
             >
               {{ inspectingTroubleshooting.action.label }}
-            </RouterLink>
+            </component>
             <a
               :href="inspectingTroubleshooting.docUrl"
               target="_blank"
@@ -994,8 +997,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, inject, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { RouterLink, routerKey } from 'vue-router'
 import {
   ALERT_CHANNEL_TYPES,
   ALERT_EVENT_TYPES,
@@ -1018,11 +1021,20 @@ import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
 import { useI18n } from '../../i18n'
 
-defineProps({
-  embedded: { type: Boolean, default: true }
+const props = defineProps({
+  embedded: { type: Boolean, default: true },
+  initialServiceId: { type: [String, Number], default: '' }
 })
 
+const emit = defineEmits(['update:serviceFilter'])
+
+function normalizeServiceId(raw) {
+  return String(raw ?? '').trim()
+}
+
 const { locale, t } = useI18n()
+const injectedRouter = inject(routerKey, null)
+const hasRouter = Boolean(injectedRouter && typeof injectedRouter.resolve === 'function')
 const channelTypes = ALERT_CHANNEL_TYPES
 const eventTypes = ALERT_EVENT_TYPES
 
@@ -1039,7 +1051,22 @@ const deliveriesError = ref('')
 const deliveryStatusFilter = ref('')
 const deliveryChannelFilter = ref('')
 const deliveryEventFilter = ref('')
-const deliveryServiceFilter = ref('')
+const deliveryServiceFilter = ref(normalizeServiceId(props.initialServiceId))
+const knownServiceNames = reactive({})
+
+watch(
+  () => props.initialServiceId,
+  (next) => {
+    const normalized = normalizeServiceId(next)
+    if (deliveryServiceFilter.value !== normalized) {
+      deliveryServiceFilter.value = normalized
+    }
+  }
+)
+
+watch(deliveryServiceFilter, (next) => {
+  emit('update:serviceFilter', normalizeServiceId(next))
+})
 
 const overviewSentCount = ref(0)
 const overviewFailedCount = ref(0)
@@ -1094,14 +1121,31 @@ const hasActiveDeliveryFilter = computed(() =>
   Boolean(deliveryStatusFilter.value || deliveryChannelFilter.value || deliveryEventFilter.value || deliveryServiceFilter.value)
 )
 
+function recordKnownServiceNames(list) {
+  for (const item of list || []) {
+    for (const svc of item?.affected_services || []) {
+      const id = normalizeServiceId(svc?.id)
+      const name = String(svc?.name || '').trim()
+      if (id && name) {
+        knownServiceNames[id] = name
+      }
+    }
+  }
+}
+
 const serviceFilterOptions = computed(() => {
   const seen = new Map()
   for (const item of deliveries.value) {
     for (const svc of item.affected_services || []) {
-      if (svc?.id != null && !seen.has(String(svc.id))) {
-        seen.set(String(svc.id), svc.name || `#${svc.id}`)
+      const id = normalizeServiceId(svc?.id)
+      if (id && !seen.has(id)) {
+        seen.set(id, String(svc?.name || '').trim() || knownServiceNames[id] || `#${id}`)
       }
     }
+  }
+  const activeId = normalizeServiceId(deliveryServiceFilter.value)
+  if (activeId && !seen.has(activeId)) {
+    seen.set(activeId, knownServiceNames[activeId] || `#${activeId}`)
   }
   return [
     { value: '', label: t('settings.alerts.allServicesFilter') },
@@ -1645,8 +1689,9 @@ async function loadDeliveries() {
       limit: 50
     }
     const list = await fetchAlertDeliveries(query)
+    recordKnownServiceNames(list)
     deliveries.value = list
-    if (!hasActiveDeliveryFilter.value) {
+    if (!deliveryStatusFilter.value && !deliveryChannelFilter.value && !deliveryEventFilter.value) {
       overviewSentCount.value = list.filter((item) => item.status === 'sent').length
       overviewFailedCount.value = list.filter((item) => item.status !== 'sent').length
     }

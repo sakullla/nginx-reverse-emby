@@ -1,9 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { nextTick } from 'vue'
 import NotificationsPage from '../../pages/NotificationsPage.vue'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
+
+async function mountNotificationsAt(path = '/notifications') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/notifications', name: 'notifications', component: NotificationsPage },
+      { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } },
+      { path: '/certs', name: 'certs', component: { template: '<div />' } },
+      { path: '/agents', name: 'agents', component: { template: '<div />' } }
+    ]
+  })
+  await router.push(path)
+  await router.isReady()
+  const wrapper = mount(NotificationsPage, {
+    attachTo: document.body,
+    global: { plugins: [router] }
+  })
+  await flushPromises()
+  await nextTick()
+  return { wrapper, router }
+}
 
 const mocks = vi.hoisted(() => ({
   fetchAlertChannels: vi.fn(),
@@ -84,19 +106,15 @@ afterEach(() => {
 
 describe('NotificationsPage affected services & troubleshooting', () => {
   it('displays affected service chips on delivery rows, supports service detail drawer + troubleshooting callout', async () => {
-    activeWrapper = mount(NotificationsPage, {
-      attachTo: document.body,
-      global: { stubs: { RouterLink: RouterLinkStub } }
-    })
-    await flushPromises()
-    await nextTick()
+    const { wrapper } = await mountNotificationsAt('/notifications')
+    activeWrapper = wrapper
 
     const rows = activeWrapper.findAll('[data-testid="alert-delivery-row"]')
     expect(rows).toHaveLength(2)
 
-    const firstChips = rows[0].findAllComponents(RouterLinkStub)
+    const firstChips = rows[0].findAll('[data-testid="delivery-service-chip"]')
     expect(firstChips).toHaveLength(1)
-    expect(firstChips[0].props('to')).toBe('/services/101')
+    expect(firstChips[0].attributes('href')).toBe('/services/101')
     expect(firstChips[0].text()).toContain('Emby 家庭影院')
 
     // Service filter dropdown appears when deliveries carry affected_services
@@ -135,12 +153,8 @@ describe('NotificationsPage affected services & troubleshooting', () => {
       }
     ])
 
-    activeWrapper = mount(NotificationsPage, {
-      attachTo: document.body,
-      global: { stubs: { RouterLink: RouterLinkStub } }
-    })
-    await flushPromises()
-    await nextTick()
+    const { wrapper } = await mountNotificationsAt('/notifications')
+    activeWrapper = wrapper
 
     expect(collectLeakedChinese(activeWrapper.element)).toEqual([])
 
@@ -152,5 +166,113 @@ describe('NotificationsPage affected services & troubleshooting', () => {
     expect(drawer.textContent).toContain('Emby Media')
     expect(drawer.textContent).toContain('Troubleshooting Suggestions')
     expect(collectLeakedChinese(document.body)).toEqual([])
+  })
+
+  it('applies ?service_id= URL query filtering, reacts to route changes, and supports unknown service fallback', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/notifications', name: 'notifications', component: NotificationsPage },
+        { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/notifications?service_id=101')
+    await router.isReady()
+
+    activeWrapper = mount(NotificationsPage, {
+      attachTo: document.body,
+      global: { plugins: [router] }
+    })
+    await flushPromises()
+    await nextTick()
+
+    // Only deliveries affecting service 101 are rendered
+    let rows = activeWrapper.findAll('[data-testid="alert-delivery-row"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Emby 家庭影院')
+    expect(rows[0].text()).not.toContain('Minecraft 服务器')
+
+    // Service filter dropdown displays resolved service name
+    const serviceFilter = activeWrapper.get('[data-testid="delivery-service-filter"]')
+    expect(serviceFilter.text()).toContain('Emby 家庭影院')
+
+    // Top overview stats still count all fetched deliveries (1 sent + 1 failed)
+    const statsText = activeWrapper.get('[data-testid="alerts-stats-grid"]').text()
+    expect(statsText).toContain('近期成功1')
+    expect(statsText).toContain('近期失败1')
+
+    // Route query changes reactively to service 202
+    await router.push('/notifications?service_id=202')
+    await flushPromises()
+    await nextTick()
+    rows = activeWrapper.findAll('[data-testid="alert-delivery-row"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Minecraft 服务器')
+
+    // Route query changes to a service without recent deliveries -> dropdown stays visible with #<id> fallback
+    await router.push('/notifications?service_id=999')
+    await flushPromises()
+    await nextTick()
+    expect(activeWrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(0)
+    expect(activeWrapper.find('[data-testid="deliveries-empty"]').exists()).toBe(true)
+    const fallbackFilter = activeWrapper.get('[data-testid="delivery-service-filter"]')
+    expect(fallbackFilter.text()).toContain('#999')
+
+    // Resetting filters clears both UI filter and ?service_id= query param
+    await activeWrapper.get('[data-testid="delivery-reset-filters-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(router.currentRoute.value.query.service_id).toBeUndefined()
+    expect(activeWrapper.findAll('[data-testid="alert-delivery-row"]')).toHaveLength(2)
+  })
+
+  it('preserves the active service option and cached label when deliveries reload under another filter', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/notifications', name: 'notifications', component: NotificationsPage },
+        { path: '/services/:id', name: 'service-detail', component: { template: '<div />' } }
+      ]
+    })
+    await router.push('/notifications?service_id=101')
+    await router.isReady()
+
+    // Second fetch (status=sent) returns no deliveries for service 101 (empty list)
+    mocks.fetchAlertDeliveries.mockResolvedValueOnce([
+      {
+        id: 'del-1',
+        channel_id: 'ch-webhook',
+        channel_name: 'Ops Webhook',
+        channel_type: 'webhook',
+        event_type: 'cert.renewal_failed',
+        status: 'failed',
+        attempts: 3,
+        title: '证书续签失败: media.example.com',
+        summary: 'ACME DNS-01 校验超时',
+        created_at: '2026-12-16T09:15:44Z',
+        affected_services: [
+          { id: 101, name: 'Emby 家庭影院', kind: 'web', entry_agent_id: 'local' }
+        ]
+      }
+    ]).mockResolvedValueOnce([])
+
+    activeWrapper = mount(NotificationsPage, {
+      attachTo: document.body,
+      global: { plugins: [router] }
+    })
+    await flushPromises()
+    await nextTick()
+
+    expect(activeWrapper.get('[data-testid="delivery-service-filter"]').text()).toContain('Emby 家庭影院')
+
+    // Switch status filter to "sent" -> deliveries reload empty, yet service dropdown stays visible with cached name
+    await activeWrapper.get('[data-testid="delivery-status-filter"] button[data-status="sent"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    const serviceFilter = activeWrapper.find('[data-testid="delivery-service-filter"]')
+    expect(serviceFilter.exists()).toBe(true)
+    expect(serviceFilter.text()).toContain('Emby 家庭影院')
+    expect(activeWrapper.find('[data-testid="deliveries-empty"]').exists()).toBe(true)
   })
 })

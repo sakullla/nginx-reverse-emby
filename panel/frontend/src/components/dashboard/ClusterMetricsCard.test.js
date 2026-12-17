@@ -79,11 +79,51 @@ describe('ClusterMetricsCard', () => {
     expect(statuses.text()).toContain('18 运行中')
     expect(statuses.text()).toContain('2 待生效')
     expect(statuses.text()).toContain('1 异常')
+    expect(wrapper.findComponent('[data-testid="metric-status-active"]').props('to')).toBe('/services?status=active')
+    expect(wrapper.findComponent('[data-testid="metric-status-pending"]').props('to')).toBe('/services?status=pending')
+    expect(wrapper.findComponent('[data-testid="metric-status-issue"]').props('to')).toBe('/services?status=failed')
 
     const certs = wrapper.get('[data-testid="metric-certs"]')
     expect(certs.text()).toContain('3')
     expect(certs.text()).toContain('1 个即将过期')
     expect(wrapper.findComponent('[data-testid="metric-certs"]').props('to')).toBe('/certs?agentId=a')
+  })
+
+  it('derives status pill jump links from single vs multiple non-zero status keys in by_status', () => {
+    const singleBlockedAndDeleting = mountCard({
+      serviceSummary: {
+        total: 6,
+        web: 4,
+        port: 2,
+        by_status: { active: 2, deleting: 2, blocked: 2 },
+        attention: []
+      }
+    })
+    expect(singleBlockedAndDeleting.findComponent('[data-testid="metric-status-pending"]').props('to')).toBe('/services?status=deleting')
+    expect(singleBlockedAndDeleting.findComponent('[data-testid="metric-status-issue"]').props('to')).toBe('/services?status=blocked')
+
+    const singleDegraded = mountCard({
+      serviceSummary: {
+        total: 4,
+        web: 4,
+        port: 0,
+        by_status: { active: 2, degraded: 2 },
+        attention: []
+      }
+    })
+    expect(singleDegraded.findComponent('[data-testid="metric-status-issue"]').props('to')).toBe('/services?status=degraded')
+
+    const mixedGroups = mountCard({
+      serviceSummary: {
+        total: 8,
+        web: 6,
+        port: 2,
+        by_status: { active: 2, pending: 1, deleting: 1, failed: 1, degraded: 2, blocked: 1 },
+        attention: []
+      }
+    })
+    expect(mixedGroups.findComponent('[data-testid="metric-status-pending"]').props('to')).toBe('/services')
+    expect(mixedGroups.findComponent('[data-testid="metric-status-issue"]').props('to')).toBe('/services')
   })
 
   it('marks cert row healthy when nothing expires', () => {
