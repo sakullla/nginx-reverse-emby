@@ -16,13 +16,15 @@ import PluginAgentPicker from './PluginAgentPicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import {
   bindServiceOptionsToDocument,
+  documentHasEmptyServiceSelect,
   documentNeedsServiceOptions,
   fetchVisibleServices,
+  filterAndNormalizeBindings,
   hasMissingRequiredService,
   packageExtensionPoints,
   packageSupportedBindingKinds,
+  packageSupportsAgentRPCBindings,
   serviceEntrySummary,
-  serviceSelectOptions,
   serviceToBinding
 } from './pluginServiceSelection.js'
 
@@ -211,10 +213,17 @@ const hasFooterConfigSubmit = computed(() => (
 ))
 const needsServiceOptions = computed(() => documentNeedsServiceOptions(props.document))
 const supportedBindingKinds = computed(() => packageSupportedBindingKinds(props.packageDetail))
-const supportsPolicyServiceBindings = computed(() => (
+const packageEligibleForServiceBindings = computed(() => (
   !httpBackendDeclared.value
+  && !usesCanonicalLocalTarget.value
+  && packageSupportsAgentRPCBindings(props.packageDetail)
   && supportedBindingKinds.value.size > 0
   && !needsServiceOptions.value
+))
+const supportsPolicyServiceBindings = computed(() => (
+  packageEligibleForServiceBindings.value
+  && showingAgentExecutionFace.value
+  && instanceTargets.value.length > 0
 ))
 const rawServicesSource = computed(() => {
   if (Array.isArray(props.services)) return props.services
@@ -227,12 +236,13 @@ const boundDocument = computed(() => bindServiceOptionsToDocument(props.document
 }))
 const serviceOptionsBlocker = computed(() => {
   if (!needsServiceOptions.value) return ''
-  if (serviceSelectOptions(rawServicesSource.value, { mode: 'service_id' }).length) return ''
+  if (!documentHasEmptyServiceSelect(boundDocument.value)) return ''
   return t('plugins.instanceConfig.noVisibleServices')
 })
 const bindableServices = computed(() => {
   if (!supportsPolicyServiceBindings.value) return []
   const targetSet = new Set(instanceTargets.value)
+  if (targetSet.size === 0) return []
   const kinds = supportedBindingKinds.value
   return (Array.isArray(rawServicesSource.value) ? rawServicesSource.value : []).filter((service) => {
     const id = Number(service?.id ?? service?.service_id)
@@ -240,8 +250,7 @@ const bindableServices = computed(() => {
     const kind = String(service?.kind || 'web').trim().toLowerCase()
     if (kinds.size && !kinds.has(kind)) return false
     const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
-    if (targetSet.size && agentID && !targetSet.has(agentID)) return false
-    return true
+    return Boolean(agentID) && targetSet.has(agentID)
   })
 })
 
@@ -367,7 +376,7 @@ function packageDeclaresHTTPBackend(pkg) {
 
 async function loadVisibleServices() {
   loadedServices.value = []
-  if ((!needsServiceOptions.value && !supportsPolicyServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
+  if ((!needsServiceOptions.value && !packageEligibleForServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   try {
     loadedServices.value = await fetchVisibleServices()
   } catch {
@@ -385,6 +394,7 @@ function markDeclarativeDirty(event) {
     if (
       !button
       || button.closest('.declarative-actions')
+      || button.matches('[data-test="save-config"]')
       || button.closest('.base-select')
       || button.classList.contains('base-select__trigger')
       || button.classList.contains('declarative-section__toggle')
@@ -431,7 +441,11 @@ function handleFooterPrimaryAction() {
   triggerDeclarativeSubmit()
 }
 
-function persistableConfigureBindings(instance, pkg, httpBackendHint) {
+function persistableConfigureBindings(instance, pkg, httpBackendHint, configureTargets = instanceTargets.value) {
+  const activeTargets = [...new Set((configureTargets || []).map((id) => String(id || '').trim()).filter(Boolean))]
+  const targetSet = new Set(activeTargets)
+  if (!targetSet.size) return []
+
   const baseBindings = Array.isArray(instance?.bindings) ? instance.bindings : []
   if (supportsPolicyServiceBindings.value && boundServicesTouched.value) {
     const selectedIdSet = new Set(boundServiceIds.value.map(Number).filter((id) => Number.isInteger(id) && id > 0))
@@ -440,38 +454,31 @@ function persistableConfigureBindings(instance, pkg, httpBackendHint) {
     for (const service of bindableServices.value) {
       const id = Number(service?.id ?? service?.service_id)
       if (!selectedIdSet.has(id)) continue
-      const binding = serviceToBinding(service, instanceTargets.value[0])
-      if (binding) {
+      const binding = serviceToBinding(service, activeTargets[0])
+      if (binding && targetSet.has(binding.target_agent_id)) {
         nextBindings.push(binding)
         handled.add(id)
       }
     }
     for (const binding of baseBindings) {
       const id = Number(binding?.consumer?.id)
-      if (Number.isInteger(id) && selectedIdSet.has(id) && !handled.has(id) && binding?.consumer) {
-        nextBindings.push({
-          consumer: { kind: binding.consumer.kind, id: binding.consumer.id },
-          target_agent_id: binding.target_agent_id
-        })
+      if (Number.isInteger(id) && selectedIdSet.has(id) && !handled.has(id)) {
+        nextBindings.push(binding)
       }
     }
-    return nextBindings
+    return filterAndNormalizeBindings(nextBindings, targetSet)
   }
   const points = packageExtensionPoints(pkg)
   const canOwnHTTPRule = points.includes('http.request') || points.includes('http.response')
   const dropProjectedHTTPRule = (httpBackendHint || packageDeclaresHTTPBackend(pkg)) && !canOwnHTTPRule
-  return baseBindings
-    .filter((binding) => {
-      if (!binding?.consumer) return false
-      const kind = String(binding.consumer.kind || '').trim()
-      if (kind === 'http_rule' && dropProjectedHTTPRule) return false
-      if (kind === 'l4_rule' && points.length && !points.includes('l4.accept')) return false
-      return true
-    })
-    .map((binding) => ({
-      consumer: { kind: binding.consumer.kind, id: binding.consumer.id },
-      target_agent_id: binding.target_agent_id
-    }))
+  const eligible = baseBindings.filter((binding) => {
+    if (!binding?.consumer) return false
+    const kind = String(binding.consumer.kind || '').trim().toLowerCase()
+    if (kind === 'http_rule' && dropProjectedHTTPRule) return false
+    if (kind === 'l4_rule' && points.length && !points.includes('l4.accept')) return false
+    return true
+  })
+  return filterAndNormalizeBindings(eligible, targetSet)
 }
 
 function resetPublishForm() {
@@ -523,7 +530,7 @@ async function save(payload) {
       resource_group_id: instance.resource_group_id,
       targets: configureTargets,
       policy_chains: instance.policy_chains || [],
-      bindings: persistableConfigureBindings(instance, props.packageDetail, props.hasHTTPBackend),
+      bindings: persistableConfigureBindings(instance, props.packageDetail, props.hasHTTPBackend, configureTargets),
       config: stripReadOnlyConfigValues(props.configSchema, payload.config),
       secret_replacements: payload.secret_replacements || {}
     })
@@ -680,7 +687,7 @@ async function runDynamicAction({ action, target_id, confirmed }) {
         />
       </fieldset>
       <fieldset
-        v-if="supportsPolicyServiceBindings && bindableServices.length && (!dualFaceRuntime || activeFace === 'local-management')"
+        v-if="supportsPolicyServiceBindings && bindableServices.length"
         class="plugin-execution-targets"
         data-test="plugin-config-bound-services"
       >

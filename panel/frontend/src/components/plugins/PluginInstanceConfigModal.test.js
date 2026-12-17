@@ -564,7 +564,7 @@ describe('PluginInstanceConfigModal target authority', () => {
     }))
     configWrapper.unmount()
 
-    // 2. Policy extension-point plugin without service_id field uses bound services checkboxes.
+    // 2. Agent rpc-service policy plugin without service_id field uses bound services checkboxes.
     mocks.configurePlugin.mockClear()
     const bindWrapper = mount(PluginInstanceConfigModal, {
       props: {
@@ -589,7 +589,11 @@ describe('PluginInstanceConfigModal target authority', () => {
           properties: { mode: { type: 'string', title: '模式' } }
         },
         packageDetail: {
-          manifest: { id: 'official.waf', extension_points: ['http.request', 'l4.accept'] }
+          manifest: {
+            id: 'official.waf',
+            runtime: { kind: 'rpc-service', host_scope: 'agent' },
+            extension_points: ['http.request', 'l4.accept']
+          }
         },
         agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
         canWrite: true,
@@ -615,6 +619,128 @@ describe('PluginInstanceConfigModal target authority', () => {
       ]
     }))
     bindWrapper.unmount()
+  })
+
+  it('enforces runtime eligibility, hides service picker on local-management face, prunes removed targets, and strips fence fields', async () => {
+    const services = [
+      { id: 12, kind: 'web', name: 'Emby A', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://a.example.com' } },
+      { id: 15, kind: 'web', name: 'Emby B', entry_agent_id: 'edge-b', entry: { frontend_url: 'https://b.example.com' } }
+    ]
+
+    // 1. wasm-policy plugin hides service bindings picker even with http.request extension point.
+    const wasmWrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        services,
+        packageDetail: {
+          manifest: {
+            id: 'official.wasm',
+            runtime: { kind: 'wasm-policy', host_scope: 'agent' },
+            extension_points: ['http.request']
+          }
+        }
+      }
+    )
+    await flushPromises()
+    expect(wasmWrapper.find('[data-test="plugin-config-bound-services"]').exists()).toBe(false)
+    wasmWrapper.unmount()
+
+    // 2. Dual-face rpc-service plugin: hidden on local-management face, visible on agent-execution face,
+    //    and removing a target prunes its bindings while stripping read-only consumer fence fields.
+    mocks.configurePlugin.mockClear()
+    const dualWrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        services,
+        faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }],
+        packageDetail: {
+          manifest: {
+            id: 'official.dual',
+            runtime: { kind: 'rpc-service', host_scope: 'control-plane', host_scopes: ['control-plane', 'agent'] },
+            extension_points: ['http.request']
+          }
+        },
+        instance: {
+          id: 'official.dual-default',
+          resource_group_id: 'default',
+          targets: ['edge-a', 'edge-b'],
+          policy_chains: [],
+          bindings: [
+            {
+              consumer: { kind: 'http_rule', id: '12', resource_group_id: 'default', version: 'a'.repeat(64) },
+              target_agent_id: 'edge-a'
+            },
+            {
+              consumer: { kind: 'http_rule', id: '15', resource_group_id: 'default', version: 'b'.repeat(64) },
+              target_agent_id: 'edge-b'
+            }
+          ]
+        }
+      }
+    )
+    await flushPromises()
+
+    // Hidden on local-management face.
+    expect(dualWrapper.find('[data-test="plugin-config-bound-services"]').exists()).toBe(false)
+
+    // Switch to agent-execution face -> both services visible.
+    await dualWrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
+    await flushPromises()
+    expect(dualWrapper.findAll('[data-test="plugin-config-service"]')).toHaveLength(2)
+
+    // Remove edge-b from targets without touching service checkboxes -> edge-b binding pruned & fences stripped.
+    const targets = dualWrapper.findAll('[data-test="plugin-config-agent-target"]')
+    await targets[1].setValue(false)
+    await flushPromises()
+    expect(dualWrapper.findAll('[data-test="plugin-config-service"]')).toHaveLength(1)
+
+    await dualWrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
+      targets: ['edge-a'],
+      bindings: [
+        { consumer: { kind: 'http_rule', id: '12' }, target_agent_id: 'edge-a' }
+      ]
+    }))
+    expect(mocks.configurePlugin.mock.calls[0][1].bindings[0].consumer).toEqual({ kind: 'http_rule', id: '12' })
+    dualWrapper.unmount()
+  })
+
+  it('blocks saving when a required port_service field has no matching port services', async () => {
+    const wrapper = mountModal(
+      { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
+      {
+        services: [
+          { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } }
+        ],
+        document: {
+          schema_version: 1,
+          title: '端口策略',
+          components: [
+            {
+              type: 'select',
+              id: 'service_id',
+              label: '目标端口服务',
+              binding: '/service_id',
+              options_source: 'port_service',
+              required: true
+            }
+          ],
+          actions: [{ type: 'submit', id: 'save', label: '保存配置' }]
+        },
+        config: {}
+      }
+    )
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="plugin-service-empty"]').text()).toContain('没有可见的服务')
+    await wrapper.get('[data-test="save-config"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="plugin-config-save-error"]').text()).toContain('没有可见的服务')
+    wrapper.unmount()
   })
 
   it('submits service_id instead of rule_id when updating a published entry from config modal', async () => {

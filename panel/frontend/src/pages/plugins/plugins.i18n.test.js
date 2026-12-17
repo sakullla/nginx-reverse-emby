@@ -9,6 +9,7 @@ import PluginRepositoriesPage from './PluginRepositoriesPage.vue'
 import PluginOperationTimeline from '../../components/operations/PluginOperationTimeline.vue'
 import OperationStatus from '../../components/operations/OperationStatus.vue'
 import OperationStatusList from '../../components/operations/OperationStatusList.vue'
+import { useOperationsStore } from '../../stores/operations'
 
 useEnglishLocale()
 
@@ -91,11 +92,15 @@ vi.mock('../../api/pluginRepositories', () => ({
   refreshRepositorySource: vi.fn()
 }))
 
-vi.mock('../../api/operations', () => ({
-  retryRevision: mocks.retryRevision,
-  rollbackRevision: mocks.rollbackRevision,
-  dismissOperation: mocks.dismissOperation
-}))
+vi.mock('../../api/operations', async (original) => {
+  const actual = await original()
+  return {
+    ...actual,
+    retryRevision: mocks.retryRevision,
+    rollbackRevision: mocks.rollbackRevision,
+    dismissOperationStatus: mocks.dismissOperation
+  }
+})
 
 vi.mock('../../hooks/useAgents', () => ({
   useAgents: () => ({ data: { value: [{ id: 'edge-a', name: 'Edge A', status: 'online' }] } })
@@ -134,6 +139,7 @@ const mounted = []
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
+  useOperationsStore().reset()
   document.body.innerHTML = ''
 })
 
@@ -414,27 +420,84 @@ describe('Plugin pages and operations en-US zero-leak verification', () => {
     mounted.push(timeline)
     expect(collectLeakedChinese(timeline.element)).toEqual([])
 
-    const op = {
-      id: 'op-apply-1',
+    const multiAgentOp = {
+      operation_id: 'op-apply-1',
+      ui_status: 'failed',
+      apply_status: 'failed',
       agent_id: 'edge-a',
-      status: 'failed',
       desired_revision: 5,
       attempt_count: 2,
-      error: 'reload failed',
-      can_retry: true,
-      can_rollback: true,
-      agents: [{ agent_id: 'edge-a', status: 'failed', error: 'reload failed' }]
+      error_code: 'APPLY_FAILED',
+      error_message: 'reload failed',
+      agents: [
+        {
+          agent_id: 'edge-a',
+          apply_status: 'failed',
+          desired_revision: 5,
+          attempt_count: 2,
+          error_code: 'APPLY_FAILED',
+          error_message: 'reload failed'
+        },
+        {
+          agent_id: 'edge-b',
+          apply_status: 'failed',
+          desired_revision: 5,
+          attempt_count: 1,
+          error_code: 'TIMEOUT',
+          error_message: 'apply timed out'
+        }
+      ]
     }
     const statusComp = mount(OperationStatus, {
-      props: { operation: op, agents: [{ id: 'edge-a', name: 'Edge A' }] }
+      props: {
+        operation: multiAgentOp,
+        agentNameById: new Map([
+          ['edge-a', 'Edge A'],
+          ['edge-b', 'Edge B']
+        ])
+      }
     })
     mounted.push(statusComp)
+    expect(statusComp.text()).toContain('Edge A')
+    expect(statusComp.text()).toContain('Edge B')
+    expect(statusComp.findAll('.operation-status__agent')).toHaveLength(2)
     expect(collectLeakedChinese(statusComp.element)).toEqual([])
 
+    const operationsStore = useOperationsStore()
+    operationsStore.reset()
+    operationsStore.record({
+      operation_id: 'op-apply-list-1',
+      agent_id: 'edge-a',
+      apply_status: 'failed',
+      desired_revision: 5,
+      error_code: 'APPLY_FAILED',
+      error_message: 'reload failed',
+      agents: [
+        {
+          agent_id: 'edge-a',
+          apply_status: 'failed',
+          desired_revision: 5,
+          attempt_count: 2,
+          error_code: 'APPLY_FAILED',
+          error_message: 'reload failed'
+        }
+      ]
+    })
     const listComp = mount(OperationStatusList, {
-      props: { operations: [op], agents: [{ id: 'edge-a', name: 'Edge A' }] }
+      global: { stubs: { BaseModal: BaseModalStub } }
     })
     mounted.push(listComp)
+    await flushPromises()
+    expect(listComp.find('.operation-list').exists()).toBe(true)
+    expect(listComp.text()).toContain('Edge A')
+    expect(collectLeakedChinese(listComp.element)).toEqual([])
+
+    // Trigger retry confirm dialog to verify OperationStatusList confirmation copy has zero Chinese leaks.
+    const retryBtn = listComp.findAll('button').find((btn) => btn.text().trim() === 'Retry')
+    expect(retryBtn).toBeTruthy()
+    await retryBtn.trigger('click')
+    await flushPromises()
+    expect(listComp.find('[data-test="operation-confirm-dialog"]').exists()).toBe(true)
     expect(collectLeakedChinese(listComp.element)).toEqual([])
   })
 })

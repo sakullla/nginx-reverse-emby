@@ -500,10 +500,11 @@ describe('PluginDeployModal target authority', () => {
     wrapper.unmount()
   })
 
-  it('lets a policy plugin bind selected services by service_id during deployment and updates published entries with service_id', async () => {
+  it('lets an Agent rpc-service policy plugin bind selected services by service_id during deployment and updates published entries with service_id', async () => {
     const visibleServices = [
       { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
-      { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-a', entry: { protocol: 'tcp', listen_port: 2222 } }
+      { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-a', entry: { protocol: 'tcp', listen_port: 2222 } },
+      { id: 24, kind: 'web', name: 'Other Node Web', entry_agent_id: 'edge-b', entry: { frontend_url: 'https://other.example.com' } }
     ]
     const wrapper = mountModal({
       pluginId: 'official.waf',
@@ -511,11 +512,15 @@ describe('PluginDeployModal target authority', () => {
       packageDetail: {
         manifest: {
           id: 'official.waf',
+          runtime: { kind: 'rpc-service', host_scope: 'agent' },
           extension_points: ['http.request']
         }
       }
     })
     await openModal(wrapper)
+
+    // No targets selected yet -> bound services picker must stay hidden (never expose all agents' services).
+    expect(wrapper.find('[data-test="deployment-bound-services"]').exists()).toBe(false)
 
     await wrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
     await flushPromises()
@@ -558,5 +563,154 @@ describe('PluginDeployModal target authority', () => {
     }))
     expect(mocks.publishPlugin.mock.calls[0][1]).not.toHaveProperty('rule_id')
     updateWrapper.unmount()
+  })
+
+  it('enforces runtime eligibility, hides service picker on local-management face, prunes removed targets, and strips fence fields', async () => {
+    const services = [
+      { id: 12, kind: 'web', name: 'Emby Web A', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://a.example.com' } },
+      { id: 15, kind: 'web', name: 'Emby Web B', entry_agent_id: 'edge-b', entry: { frontend_url: 'https://b.example.com' } }
+    ]
+
+    // 1. wasm-policy plugin is ineligible for core consumer bindings.
+    const wasmWrapper = mountModal({
+      pluginId: 'official.wasm-waf',
+      services,
+      packageDetail: {
+        manifest: {
+          id: 'official.wasm-waf',
+          runtime: { kind: 'wasm-policy', host_scope: 'agent' },
+          extension_points: ['http.request']
+        }
+      }
+    })
+    await openModal(wasmWrapper)
+    await wasmWrapper.findAll('[data-test="deployment-agent"]')[0].setValue(true)
+    await flushPromises()
+    expect(wasmWrapper.find('[data-test="deployment-bound-services"]').exists()).toBe(false)
+    await submitButton(wasmWrapper).trigger('click')
+    await flushPromises()
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.wasm-waf', expect.objectContaining({
+      targets: ['edge-a'],
+      bindings: []
+    }))
+    wasmWrapper.unmount()
+
+    // 2. Control-plane-only rpc-service is ineligible for core consumer bindings.
+    const cpWrapper = mountModal({
+      pluginId: 'official.cp-policy',
+      services,
+      targetEligibility: { canonical_local_target_id: 'local', agent_targets_allowed: false },
+      packageDetail: {
+        manifest: {
+          id: 'official.cp-policy',
+          runtime: { kind: 'rpc-service', host_scope: 'control-plane' },
+          extension_points: ['http.request']
+        }
+      }
+    })
+    await openModal(cpWrapper)
+    expect(cpWrapper.find('[data-test="deployment-bound-services"]').exists()).toBe(false)
+    cpWrapper.unmount()
+
+    // 3. Dual-face rpc-service with host_scopes=['control-plane','agent']:
+    //    hides picker on local-management face, prunes removed targets, and strips read-only consumer fences.
+    mocks.configurePlugin.mockClear()
+    const dualWrapper = mountModal({
+      pluginId: 'official.dual-policy',
+      services,
+      targetEligibility: { canonical_local_target_id: 'local', agent_targets_allowed: true },
+      faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }],
+      initialFace: 'local-management',
+      packageDetail: {
+        manifest: {
+          id: 'official.dual-policy',
+          runtime: { kind: 'rpc-service', host_scope: 'control-plane', host_scopes: ['control-plane', 'agent'] },
+          extension_points: ['http.request']
+        }
+      },
+      instance: {
+        id: 'official.dual-policy-default',
+        resource_group_id: 'default',
+        targets: ['edge-a', 'edge-b'],
+        policy_chains: [],
+        bindings: [
+          {
+            consumer: { kind: 'http_rule', id: '12', resource_group_id: 'default', version: 'a'.repeat(64) },
+            target_agent_id: 'edge-a'
+          },
+          {
+            consumer: { kind: 'http_rule', id: '15', resource_group_id: 'default', version: 'b'.repeat(64) },
+            target_agent_id: 'edge-b'
+          }
+        ],
+        config: {}
+      },
+      instances: [{ id: 'official.dual-policy-default' }]
+    })
+    await openModal(dualWrapper)
+
+    // On local-management face, bound services picker is hidden.
+    expect(dualWrapper.find('[data-test="deployment-bound-services"]').exists()).toBe(false)
+
+    // Switch to agent-execution face -> both targets are preselected -> remove edge-b and submit without touching service checkboxes.
+    await dualWrapper.get('[data-test="plugin-deployment-face-agent"]').trigger('click')
+    await flushPromises()
+    expect(dualWrapper.findAll('[data-test="deployment-service"]')).toHaveLength(2)
+
+    const targetInputs = dualWrapper.findAll('[data-test="deployment-agent"]')
+    await targetInputs[1].setValue(false)
+    await flushPromises()
+    expect(dualWrapper.findAll('[data-test="deployment-service"]')).toHaveLength(1)
+
+    await submitButton(dualWrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.configurePlugin).toHaveBeenCalledWith('official.dual-policy', expect.objectContaining({
+      targets: ['edge-a'],
+      bindings: [
+        {
+          consumer: { kind: 'http_rule', id: '12' },
+          target_agent_id: 'edge-a'
+        }
+      ]
+    }))
+    expect(mocks.configurePlugin.mock.calls[0][1].bindings[0].consumer).toEqual({ kind: 'http_rule', id: '12' })
+    dualWrapper.unmount()
+  })
+
+  it('derives the empty-service blocker from per-component filtered service options', async () => {
+    const wrapper = mount(PluginDeployModal, {
+      props: {
+        modelValue: false,
+        pluginId: 'official.l4-policy',
+        services: [
+          { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } }
+        ],
+        document: {
+          schema_version: 1,
+          title: '端口策略配置',
+          components: [
+            {
+              type: 'select',
+              id: 'service_id',
+              label: '目标端口服务',
+              binding: '/service_id',
+              options_source: 'port_service',
+              required: true
+            }
+          ]
+        },
+        formEmpty: false,
+        resourceGroups: [{ id: 'default', name: '默认组' }],
+        agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }],
+        currentLifecycle: 'active'
+      },
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    await openModal(wrapper)
+
+    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="plugin-deploy-disabled-reason"]').text()).toContain('没有可见的服务')
+    wrapper.unmount()
   })
 })

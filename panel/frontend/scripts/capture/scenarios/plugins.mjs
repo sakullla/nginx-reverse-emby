@@ -249,9 +249,6 @@ const pluginFixtureOperations = [
 ]
 
 export function handleApi({ route, request, url, pathname, method, json }) {
-  if (pathname === '/services' && method === 'GET') {
-    return json(route, { items: servicesFixture, total: servicesFixture.length, page: 1, page_size: 100 })
-  }
   if (pathname === '/plugins' && method === 'GET') return json(route, { plugins })
   if (pathname === '/plugins/package-detail') {
     const selection = request.postDataJSON() || {}
@@ -285,77 +282,92 @@ export const steps = [
     name: 'plugins',
     order: 700,
     async run({ page, L, json, capture, open, closeDialog }) {
-      await open('/plugins', L('已安装插件', 'Installed Plugins'))
-      await capture('plugins')
-      await open('/plugins/official.emby-helper', 'Emby 助手')
-      await capture('plugin-detail')
-      await page.locator('[data-test="plugin-tab-nodes"]').click()
-      await page.locator('[data-test="plugin-agent-status-panel"]').waitFor({ timeout: 4000 })
-      await capture('plugin-detail-nodes')
-      await page.locator('[data-test="plugin-tab-logs"]').click()
-      await page.locator('[data-test="plugin-logs-panel"]').waitFor({ timeout: 4000 })
-      await page.locator('.plugin-log-list li').first().waitFor({ timeout: 4000 })
-      await capture('plugin-detail-logs')
-      await page.locator('[data-test="plugin-tab-maintenance"]').click()
-      await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
-      await capture('plugin-detail-maintenance')
-      await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
-      await capture('marketplace')
-      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
-      await capture('marketplace-list')
-      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
-      await page.locator('[data-test="marketplace-package-community.ddns"]').click()
-      await capture('marketplace-inspect')
-      await page.locator('[data-test="marketplace-inspect-action"]').click()
-      await page.locator('[data-test="marketplace-confirm-submit"]').waitFor()
-      await capture('marketplace-install')
-      let pendingInstall = false
-      let installedDDNS = false
-      const ddns = { plugin_id: 'community.ddns', name: '动态域名', active_version: '0.9.1' }
-      await page.route('**/panel-api/plugins', (route) => json(route, {
-        plugins: [...plugins, ...(pendingInstall ? [{ ...ddns, pending_operation_id: 'op-configure', pending_kind: 'configure' }] : installedDDNS ? [ddns] : [])]
-      }))
-      await page.route('**/panel-api/plugins/install', (route) => json(route, { message: '暂时连不上服务，请稍后重试。' }, 503))
-      await page.locator('[data-test="marketplace-confirm-submit"]').click()
-      await page.locator('[data-test="marketplace-action-error"]').waitFor()
-      await capture('marketplace-install-error')
-      await page.unroute('**/panel-api/plugins/install')
-      await page.route('**/panel-api/plugins/install', (route) => {
-        pendingInstall = true
-        return json(route, { message: 'plugin state conflict', details: 'another plugin operation is already pending' }, 409)
+      await page.route('**/panel-api/services*', (route) => {
+        if (route.request().method() === 'GET') {
+          return json(route, { items: servicesFixture, total: servicesFixture.length, page: 1, page_size: 100 })
+        }
+        return route.fallback()
       })
-      await page.locator('[data-test="marketplace-confirm-submit"]').click()
-      await page.locator('[data-test="marketplace-pending-status"]').waitFor()
-      await capture('marketplace-pending')
-      await page.route('**/panel-api/plugins/community.ddns', (route) => {
-        const detail = pluginDetail(ddns.plugin_id)
-        detail.plugin = { ...detail.plugin, ...ddns, pending_operation_id: 'op-configure', pending_kind: 'configure' }
-        detail.package.manifest.name = ddns.name
-        return json(route, detail)
-      })
-      await page.route('**/panel-api/plugins/community.ddns/operations', (route) => json(route, {
-        operations: [{ id: 'op-configure', kind: 'configure', status: 'running', created_at: '2026-10-01T08:00:00Z', agent_results: { local: { state: 'running' } } }]
-      }))
-      await page.locator('[data-test="marketplace-pending-detail"]').click()
-      await page.locator('[data-test="plugin-pending-progress"]').waitFor()
-      await capture('plugin-operation-progress')
-      await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
-      await page.locator('[data-test="marketplace-card-action-community.ddns"]').click()
-      await page.locator('[data-test="marketplace-pending-status"]').waitFor()
-      pendingInstall = false
-      installedDDNS = true
-      await page.locator('[data-test="marketplace-pending-refresh"]').click()
-      await page.locator('[data-test="marketplace-pending-status"]').waitFor({ state: 'hidden' })
-      await capture('marketplace-operation-complete')
-      await closeDialog()
-      await page.unroute('**/panel-api/plugins')
-      await page.unroute('**/panel-api/plugins/install')
-      await page.unroute('**/panel-api/plugins/community.ddns')
-      await page.unroute('**/panel-api/plugins/community.ddns/operations')
-      await open('/plugins/marketplace/official.waf?source=official', '网站防火墙')
-      await capture('marketplace-detail')
-      await open('/plugins/repositories', L('插件仓库', 'Plugin Repositories'))
-      await capture('repositories')
+      try {
+        await open('/plugins', L('已安装插件', 'Installed Plugins'))
+        await capture('plugins')
+        await open('/plugins/official.emby-helper', 'Emby 助手')
+        await capture('plugin-detail')
+        await page.locator('[data-test="plugin-tab-nodes"]').click()
+        await page.locator('[data-test="plugin-agent-status-panel"]').waitFor({ timeout: 4000 })
+        await capture('plugin-detail-nodes')
+        await page.locator('[data-test="plugin-tab-logs"]').click()
+        await page.locator('[data-test="plugin-logs-panel"]').waitFor({ timeout: 4000 })
+        await page.locator('.plugin-log-list li').first().waitFor({ timeout: 4000 })
+        await capture('plugin-detail-logs')
+        await page.locator('[data-test="plugin-tab-maintenance"]').click()
+        await page.locator('[data-test="plugin-maintenance-panel"]').waitFor({ timeout: 4000 })
+        await capture('plugin-detail-maintenance')
+        await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
+        await capture('marketplace')
+        await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+        await capture('marketplace-list')
+        await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+        await page.locator('[data-test="marketplace-package-community.ddns"]').click()
+        await capture('marketplace-inspect')
+        await page.locator('[data-test="marketplace-inspect-action"]').click()
+        await page.locator('[data-test="marketplace-confirm-submit"]').waitFor()
+        await capture('marketplace-install')
+        let pendingInstall = false
+        let installedDDNS = false
+        const ddns = { plugin_id: 'community.ddns', name: '动态域名', active_version: '0.9.1' }
+        await page.route('**/panel-api/plugins', (route) => json(route, {
+          plugins: [...plugins, ...(pendingInstall ? [{ ...ddns, pending_operation_id: 'op-configure', pending_kind: 'configure' }] : installedDDNS ? [ddns] : [])]
+        }))
+        await page.route('**/panel-api/plugins/install', (route) => json(route, { message: '暂时连不上服务，请稍后重试。' }, 503))
+        await page.locator('[data-test="marketplace-confirm-submit"]').click()
+        await page.locator('[data-test="marketplace-action-error"]').waitFor()
+        await capture('marketplace-install-error')
+        await page.unroute('**/panel-api/plugins/install')
+        await page.route('**/panel-api/plugins/install', (route) => {
+          pendingInstall = true
+          return json(route, { message: 'plugin state conflict', details: 'another plugin operation is already pending' }, 409)
+        })
+        await page.locator('[data-test="marketplace-confirm-submit"]').click()
+        await page.locator('[data-test="marketplace-pending-status"]').waitFor()
+        await capture('marketplace-pending')
+        await page.route('**/panel-api/plugins/community.ddns', (route) => {
+          const detail = pluginDetail(ddns.plugin_id)
+          detail.plugin = { ...detail.plugin, ...ddns, pending_operation_id: 'op-configure', pending_kind: 'configure' }
+          detail.package.manifest.name = ddns.name
+          return json(route, detail)
+        })
+        await page.route('**/panel-api/plugins/community.ddns/operations', (route) => json(route, {
+          operations: [{ id: 'op-configure', kind: 'configure', status: 'running', created_at: '2026-10-01T08:00:00Z', agent_results: { local: { state: 'running' } } }]
+        }))
+        await page.locator('[data-test="marketplace-pending-detail"]').click()
+        await page.locator('[data-test="plugin-pending-progress"]').waitFor()
+        await capture('plugin-operation-progress')
+        await open('/plugins/marketplace', L('插件市场', 'Plugin Marketplace'))
+        await page.locator('[data-test="marketplace-card-action-community.ddns"]').click()
+        await page.locator('[data-test="marketplace-pending-status"]').waitFor()
+        pendingInstall = false
+        installedDDNS = true
+        await page.locator('[data-test="marketplace-pending-refresh"]').click()
+        await page.locator('[data-test="marketplace-pending-status"]').waitFor({ state: 'hidden' })
+        await page.locator('[data-test="marketplace-confirm-submit"]').waitFor({ state: 'visible', timeout: 4000 })
+        await capture('marketplace-operation-complete')
+        await closeDialog()
+        await page.unroute('**/panel-api/plugins')
+        await page.unroute('**/panel-api/plugins/install')
+        await page.unroute('**/panel-api/plugins/community.ddns')
+        await page.unroute('**/panel-api/plugins/community.ddns/operations')
+        await open('/plugins/marketplace/official.waf?source=official', '网站防火墙')
+        await capture('marketplace-detail')
+        await open('/plugins/repositories', L('插件仓库', 'Plugin Repositories'))
+        await capture('repositories')
+      } finally {
+        await page.unroute('**/panel-api/services*')
+        await page.unroute('**/panel-api/plugins').catch(() => {})
+        await page.unroute('**/panel-api/plugins/install').catch(() => {})
+        await page.unroute('**/panel-api/plugins/community.ddns').catch(() => {})
+        await page.unroute('**/panel-api/plugins/community.ddns/operations').catch(() => {})
+      }
     }
   }
 ]

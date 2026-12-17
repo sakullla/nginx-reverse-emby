@@ -24,7 +24,8 @@ import { copyText } from '../../utils/clipboard.js'
 import { describePluginPermission } from '../../utils/pluginPermissions'
 import {
   bindServiceOptionsToDocument,
-  fetchVisibleServices
+  fetchVisibleServices,
+  filterAndNormalizeBindings
 } from '../../components/plugins/pluginServiceSelection.js'
 import BaseBadge from '../../components/base/BaseBadge.vue'
 import BaseButton from '../../components/base/BaseButton.vue'
@@ -930,7 +931,7 @@ async function uninstallAgentExecutionFace(status) {
     resource_group_id: instance.resource_group_id,
     targets: remaining,
     policy_chains: instance.policy_chains || [],
-    bindings: instance.bindings || [],
+    bindings: filterAndNormalizeBindings(instance.bindings, remaining),
     config: stripReadOnlyConfigValues(detail.value?.package?.config_schema, instance.config || {})
   })
 }

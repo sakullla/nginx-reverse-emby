@@ -15,11 +15,13 @@ import PluginAgentPicker from './PluginAgentPicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import {
   bindServiceOptionsToDocument,
+  documentHasEmptyServiceSelect,
   documentNeedsServiceOptions,
   fetchVisibleServices,
+  filterAndNormalizeBindings,
   packageSupportedBindingKinds,
+  packageSupportsAgentRPCBindings,
   serviceEntrySummary,
-  serviceSelectOptions,
   serviceToBinding
 } from './pluginServiceSelection.js'
 import { getAgentStatus } from '../../utils/agentHelpers'
@@ -169,21 +171,36 @@ const showConfig = computed(() => mode.value === 'deploy' && !props.formEmpty)
 const lockedScope = computed(() => mode.value === 'update')
 const needsServiceOptions = computed(() => documentNeedsServiceOptions(props.document))
 const supportedBindingKinds = computed(() => packageSupportedBindingKinds(props.packageDetail))
-const supportsPolicyServiceBindings = computed(() => (
+const packageEligibleForServiceBindings = computed(() => (
   mode.value === 'deploy'
   && !hasHTTPBackend.value
+  && !usesCanonicalLocalTarget.value
+  && packageSupportsAgentRPCBindings(props.packageDetail)
   && supportedBindingKinds.value.size > 0
   && !needsServiceOptions.value
+))
+const supportsPolicyServiceBindings = computed(() => (
+  packageEligibleForServiceBindings.value
+  && showingAgentExecutionFace.value
+  && selectedTargets.value.length > 0
 ))
 const rawServicesSource = computed(() => {
   if (Array.isArray(props.services)) return props.services
   if (Array.isArray(props.httpRules)) return props.httpRules
   return loadedServices.value
 })
-const visibleServiceOptionsCount = computed(() => serviceSelectOptions(rawServicesSource.value, { mode: 'service_id' }).length)
+const submitDocument = computed(() => bindServiceOptionsToDocument({
+  ...(props.document || {}),
+  title: props.document?.title || t('plugins.detail.pluginConfigTitle'),
+  actions: [{ type: 'submit', id: 'deploy', label: submitLabel.value }]
+}, rawServicesSource.value, {
+  config: props.instance?.config || null,
+  emptyDescription: t('plugins.detail.noVisibleServices')
+}))
 const bindableServices = computed(() => {
   if (!supportsPolicyServiceBindings.value) return []
   const targetSet = new Set(selectedTargets.value)
+  if (targetSet.size === 0) return []
   const kinds = supportedBindingKinds.value
   return (Array.isArray(rawServicesSource.value) ? rawServicesSource.value : []).filter((service) => {
     const id = Number(service?.id ?? service?.service_id)
@@ -191,8 +208,7 @@ const bindableServices = computed(() => {
     const kind = String(service?.kind || 'web').trim().toLowerCase()
     if (kinds.size && !kinds.has(kind)) return false
     const agentID = String(service?.entry_agent_id || service?.agent_id || '').trim()
-    if (targetSet.size && agentID && !targetSet.has(agentID)) return false
-    return true
+    return Boolean(agentID) && targetSet.has(agentID)
   })
 })
 const showBoundServicesPicker = computed(() => (
@@ -204,7 +220,7 @@ const persistentBlocker = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
   if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && !sortedAgents.value.length) return t('plugins.deploy.blockers.noAgents')
-  if (needsServiceOptions.value && !servicesLoading.value && !visibleServiceOptionsCount.value) {
+  if (needsServiceOptions.value && !servicesLoading.value && documentHasEmptyServiceSelect(submitDocument.value)) {
     return t('plugins.deploy.blockers.noServices')
   }
   return ''
@@ -247,14 +263,6 @@ const hostError = computed(() => {
   }
   return ''
 })
-const submitDocument = computed(() => bindServiceOptionsToDocument({
-  ...(props.document || {}),
-  title: props.document?.title || t('plugins.detail.pluginConfigTitle'),
-  actions: [{ type: 'submit', id: 'deploy', label: submitLabel.value }]
-}, rawServicesSource.value, {
-  emptyDescription: t('plugins.detail.noVisibleServices')
-}))
-
 const { isDirty: formDirty, markClean } = useDirtySnapshot(() => ({
   resourceGroupID: deployment.resourceGroupID,
   targets: [...(deployment.targets || [])].map((id) => String(id || '').trim()).filter(Boolean).sort(),
@@ -323,7 +331,7 @@ watch(() => [deployment.resourceGroupID, deployment.targets, activeFace.value, d
 
 async function loadVisibleServices() {
   loadedServices.value = []
-  if ((!needsServiceOptions.value && !supportsPolicyServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
+  if ((!needsServiceOptions.value && !packageEligibleForServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   servicesLoading.value = true
   try {
     loadedServices.value = await fetchVisibleServices()
@@ -389,29 +397,35 @@ function resetForm() {
   markClean()
 }
 
-function resolveSubmitBindings() {
+function resolveSubmitBindings(targets = selectedTargets.value) {
+  const activeTargets = [...new Set((targets || []).map((id) => String(id || '').trim()).filter(Boolean))]
+  const targetSet = new Set(activeTargets)
+  if (!targetSet.size) return []
+
+  const existingBindings = Array.isArray(props.instance?.bindings) ? props.instance.bindings : []
   if (!supportsPolicyServiceBindings.value || (!boundServicesTouched.value && !bindableServices.value.length)) {
-    return Array.isArray(props.instance?.bindings) ? props.instance.bindings : []
+    return filterAndNormalizeBindings(existingBindings, targetSet)
   }
+
   const selectedIdSet = new Set(deployment.boundServiceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))
   const nextBindings = []
   const handled = new Set()
   for (const service of bindableServices.value) {
     const id = Number(service?.id ?? service?.service_id)
     if (!selectedIdSet.has(id)) continue
-    const binding = serviceToBinding(service, selectedTargets.value[0])
-    if (binding) {
+    const binding = serviceToBinding(service, activeTargets[0])
+    if (binding && targetSet.has(binding.target_agent_id)) {
       nextBindings.push(binding)
       handled.add(id)
     }
   }
-  for (const existing of Array.isArray(props.instance?.bindings) ? props.instance.bindings : []) {
+  for (const existing of existingBindings) {
     const id = Number(existing?.consumer?.id)
     if (Number.isInteger(id) && selectedIdSet.has(id) && !handled.has(id)) {
       nextBindings.push(existing)
     }
   }
-  return nextBindings
+  return filterAndNormalizeBindings(nextBindings, targetSet)
 }
 
 function markDeclarativeDirty(event) {
@@ -562,7 +576,7 @@ async function deploy(payload) {
     }
     const created = await configurePlugin(props.pluginId, {
       ...request,
-      bindings: resolveSubmitBindings()
+      bindings: resolveSubmitBindings(targets)
     })
     if (props.desiredLifecycle !== 'enabled' && props.currentLifecycle !== 'active') {
       const operationID = String(created?.pending_operation_id || '').trim()

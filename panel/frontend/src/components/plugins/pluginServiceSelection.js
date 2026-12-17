@@ -195,25 +195,106 @@ export function hasMissingRequiredService(components, model, base = '') {
   return false
 }
 
+function serviceOptionExtraFromValue(current) {
+  if (typeof current === 'string' && current.trim()) {
+    const trimmed = current.trim()
+    return { value: trimmed, label: trimmed }
+  }
+  if (typeof current === 'number' && Number.isInteger(current) && current > 0) {
+    return { value: current, label: String(current) }
+  }
+  return null
+}
+
 export function bindServiceOptionsToDocument(document, services, { config = null, emptyDescription = '' } = {}) {
   const next = JSON.parse(JSON.stringify(document || {}))
-  const boundExtras = config
-    ? collectBoundServiceValues(next.components, config).map((value) => ({ value, label: String(value) }))
-    : []
 
-  walkUIComponents(next.components, (component) => {
-    if (!isServiceSelectComponent(component)) return
+  function applyComponentOptions(component, extras) {
     const mode = component.options_source === 'http_rule' ? 'http_rule' : 'service_id'
     const kind = serviceFilterKindForComponent(component)
     const primary = serviceSelectOptions(services, { mode, kind })
-    const options = mergeServiceOptions(primary, boundExtras)
+    const options = mergeServiceOptions(primary, extras)
     component.type = 'select'
     component.options = options
     if (!options.length && emptyDescription && !component.description) {
       component.description = emptyDescription
     }
-  })
+  }
+
+  function bindList(components, base = '') {
+    for (const component of components || []) {
+      if (!component || typeof component !== 'object' || Array.isArray(component)) continue
+      const pointer = base + (component.binding || '')
+      if (isServiceSelectComponent(component)) {
+        const extra = config ? serviceOptionExtraFromValue(resolvePointer(config, pointer)) : null
+        applyComponentOptions(component, extra ? [extra] : [])
+      }
+      if (component.type === 'array' && Array.isArray(component.children)) {
+        const items = config ? resolvePointer(config, pointer) : null
+        const bindArrayChildren = (children, childBase = '') => {
+          for (const child of children || []) {
+            if (!child || typeof child !== 'object' || Array.isArray(child)) continue
+            const relPointer = childBase + (child.binding || '')
+            if (isServiceSelectComponent(child)) {
+              const extras = []
+              if (Array.isArray(items)) {
+                items.forEach((_, index) => {
+                  const extra = serviceOptionExtraFromValue(resolvePointer(config, `${pointer}/${index}${relPointer}`))
+                  if (extra) extras.push(extra)
+                })
+              }
+              applyComponentOptions(child, extras)
+            }
+            if (Array.isArray(child.children)) bindArrayChildren(child.children, relPointer)
+          }
+        }
+        bindArrayChildren(component.children)
+      } else if (Array.isArray(component.children)) {
+        bindList(component.children, base)
+      }
+    }
+  }
+
+  bindList(next.components)
   return next
+}
+
+export function documentHasEmptyServiceSelect(document) {
+  let hasEmpty = false
+  walkUIComponents(document?.components, (component) => {
+    if (!isServiceSelectComponent(component)) return
+    if (!Array.isArray(component.options) || component.options.length === 0) {
+      hasEmpty = true
+    }
+  })
+  return hasEmpty
+}
+
+export function packageRuntime(pkg) {
+  if (!pkg || typeof pkg !== 'object') return null
+  const topRuntime = pkg.runtime && typeof pkg.runtime === 'object' ? pkg.runtime : null
+  const manifestRuntime = pkg.manifest && typeof pkg.manifest === 'object' && pkg.manifest.runtime && typeof pkg.manifest.runtime === 'object'
+    ? pkg.manifest.runtime
+    : null
+  if (!topRuntime && !manifestRuntime) return null
+  return { ...(topRuntime || {}), ...(manifestRuntime || {}) }
+}
+
+export function runtimeDeclaresHostScope(runtime, scope) {
+  const target = String(scope || '').trim().toLowerCase()
+  if (!runtime || typeof runtime !== 'object' || !target) return false
+  if (String(runtime.host_scope || '').trim().toLowerCase() === target) return true
+  if (Array.isArray(runtime.host_scopes)) {
+    return runtime.host_scopes.some((item) => String(item || '').trim().toLowerCase() === target)
+  }
+  return false
+}
+
+export function packageSupportsAgentRPCBindings(pkg) {
+  const runtime = packageRuntime(pkg)
+  if (!runtime) return false
+  return String(runtime.kind || '').trim().toLowerCase() === 'rpc-service'
+    && runtimeDeclaresHostScope(runtime, 'agent')
 }
 
 export function packageExtensionPoints(pkg) {
@@ -230,6 +311,40 @@ export function packageSupportedBindingKinds(pkg) {
   if (points.includes('http.request') || points.includes('http.response')) kinds.add('web')
   if (points.includes('l4.accept')) kinds.add('port')
   return kinds
+}
+
+export function normalizeBindingRequest(binding) {
+  if (!binding || typeof binding !== 'object') return null
+  const consumer = binding.consumer
+  if (!consumer || typeof consumer !== 'object') return null
+  const kind = String(consumer.kind || '').trim().toLowerCase()
+  const id = String(consumer.id ?? '').trim()
+  const targetAgentID = String(binding.target_agent_id || '').trim()
+  if (!kind || !id || !targetAgentID) return null
+  return {
+    consumer: { kind, id },
+    target_agent_id: targetAgentID
+  }
+}
+
+export function filterAndNormalizeBindings(bindings, allowedTargets) {
+  const targetSet = new Set(
+    (Array.isArray(allowedTargets) ? allowedTargets : [...(allowedTargets || [])])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean)
+  )
+  if (!targetSet.size) return []
+  const seen = new Set()
+  const result = []
+  for (const raw of Array.isArray(bindings) ? bindings : []) {
+    const normalized = normalizeBindingRequest(raw)
+    if (!normalized || !targetSet.has(normalized.target_agent_id)) continue
+    const key = `${normalized.target_agent_id}\u0000${normalized.consumer.kind}\u0000${normalized.consumer.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(normalized)
+  }
+  return result
 }
 
 export function serviceToBinding(service, fallbackAgentID = '') {
