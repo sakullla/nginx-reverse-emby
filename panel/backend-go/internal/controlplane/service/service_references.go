@@ -24,9 +24,15 @@ type ServiceReference struct {
 
 // ServiceReferenceError rejects an operation on a resource that services
 // still use. It is an invalid-argument error that lists the services.
+// HiddenCount counts referencing services left out of Services because the
+// caller may not see them (see Restrict).
 type ServiceReferenceError struct {
-	Message  string
-	Services []ServiceReference
+	Message     string
+	Services    []ServiceReference
+	HiddenCount int
+	// format renders Message from the rendered service list; nil keeps
+	// Message unchanged on Restrict.
+	format func(list string) string
 }
 
 func (e *ServiceReferenceError) Error() string {
@@ -34,6 +40,61 @@ func (e *ServiceReferenceError) Error() string {
 }
 
 func (e *ServiceReferenceError) Unwrap() error { return ErrInvalidArgument }
+
+// newServiceReferenceError builds the error with format rendering the message
+// around the service list ("services a (#1), b (#2)").
+func newServiceReferenceError(refs []ServiceReference, format func(list string) string) *ServiceReferenceError {
+	return &ServiceReferenceError{Message: format("services " + serviceReferenceList(refs)), Services: refs, format: format}
+}
+
+// Restrict returns a copy that names only the services visible reports as
+// visible; the others are only counted, so a restricted caller does not learn
+// the ID, name or agent of services outside its scope.
+func (e *ServiceReferenceError) Restrict(visible func(ServiceReference) (bool, error)) (*ServiceReferenceError, error) {
+	kept := make([]ServiceReference, 0, len(e.Services))
+	hidden := e.HiddenCount
+	for _, ref := range e.Services {
+		ok, err := visible(ref)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			kept = append(kept, ref)
+		} else {
+			hidden++
+		}
+	}
+	restricted := &ServiceReferenceError{Message: e.Message, Services: kept, HiddenCount: hidden, format: e.format}
+	if hidden == e.HiddenCount {
+		return restricted, nil
+	}
+	if e.format == nil {
+		// Without a template the message cannot be re-rendered safely.
+		restricted.Message = "resource is used by " + hiddenServicesText(hidden, false)
+		if len(kept) > 0 {
+			restricted.Message = "resource is used by services " + serviceReferenceList(kept) + " " + hiddenServicesText(hidden, true)
+		}
+		return restricted, nil
+	}
+	list := hiddenServicesText(hidden, false)
+	if len(kept) > 0 {
+		list = "services " + serviceReferenceList(kept) + " " + hiddenServicesText(hidden, true)
+	}
+	restricted.Message = e.format(list)
+	return restricted, nil
+}
+
+// hiddenServicesText renders the count of services the caller may not see.
+func hiddenServicesText(count int, more bool) string {
+	noun := "services"
+	if count == 1 {
+		noun = "service"
+	}
+	if more {
+		return fmt.Sprintf("and %d other %s not visible to you", count, noun)
+	}
+	return fmt.Sprintf("%d %s not visible to you", count, noun)
+}
 
 // serviceReferenceLister reads the services table.
 type serviceReferenceLister interface {

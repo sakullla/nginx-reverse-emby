@@ -1246,10 +1246,10 @@ func (s *relayService) updateLegacy(ctx context.Context, agentID string, id int,
 			return RelayListener{}, err
 		}
 		if len(references) > 0 {
-			return RelayListener{}, &ServiceReferenceError{
-				Message:  fmt.Sprintf("relay listener %d is used by services %s; disable is not allowed", listener.ID, serviceReferenceList(references)),
-				Services: references,
-			}
+			listenerID := listener.ID
+			return RelayListener{}, newServiceReferenceError(references, func(list string) string {
+				return fmt.Sprintf("relay listener %d is used by %s; disable is not allowed", listenerID, list)
+			})
 		}
 	}
 	listener.AgentID = resolvedID
@@ -1434,10 +1434,10 @@ func (s *relayService) deleteLegacy(ctx context.Context, agentID string, id int)
 		return RelayListener{}, err
 	}
 	if len(references) > 0 {
-		return RelayListener{}, &ServiceReferenceError{
-			Message:  fmt.Sprintf("relay listener %d is used by services %s; delete is not allowed", deleted.ID, serviceReferenceList(references)),
-			Services: references,
-		}
+		deletedID := deleted.ID
+		return RelayListener{}, newServiceReferenceError(references, func(list string) string {
+			return fmt.Sprintf("relay listener %d is used by %s; delete is not allowed", deletedID, list)
+		})
 	}
 
 	next := append([]storage.RelayListenerRow(nil), rows[:targetIndex]...)

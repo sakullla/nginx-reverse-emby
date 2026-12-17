@@ -235,3 +235,47 @@ func TestAgentSummaryReportsServicesCountAndConfigBlocked(t *testing.T) {
 		t.Fatalf("agent summary wire = %s", wire)
 	}
 }
+
+// Restrict names only the visible services of a reference error and counts
+// the others, re-rendering the message without the hidden names.
+func TestServiceReferenceErrorRestrictHidesInvisibleServices(t *testing.T) {
+	refs := []ServiceReference{
+		{ID: 7, Name: "Media", Kind: storage.ServiceKindWeb, EntryAgentID: "edge-a"},
+		{ID: 8, Name: "Secret", Kind: storage.ServiceKindWeb, EntryAgentID: "edge-b"},
+		{ID: 9, Name: "Other secret", Kind: storage.ServiceKindPort, EntryAgentID: "edge-b"},
+	}
+	err := newServiceReferenceError(refs, func(list string) string {
+		return "relay listener 4 is used by " + list + "; delete is not allowed"
+	})
+	if !strings.Contains(err.Error(), "Secret (#8)") {
+		t.Fatalf("unrestricted error = %v", err)
+	}
+	visibleOn := func(agentID string) func(ServiceReference) (bool, error) {
+		return func(ref ServiceReference) (bool, error) { return ref.EntryAgentID == agentID, nil }
+	}
+	restricted, restrictErr := err.Restrict(visibleOn("edge-a"))
+	if restrictErr != nil {
+		t.Fatal(restrictErr)
+	}
+	want := "relay listener 4 is used by services Media (#7) and 2 other services not visible to you; delete is not allowed"
+	if restricted.Message != want || len(restricted.Services) != 1 || restricted.HiddenCount != 2 || !errors.Is(restricted, ErrInvalidArgument) {
+		t.Fatalf("restricted = %+v", restricted)
+	}
+	none, _ := err.Restrict(visibleOn("edge-c"))
+	if none.Message != "relay listener 4 is used by 3 services not visible to you; delete is not allowed" || len(none.Services) != 0 || none.HiddenCount != 3 {
+		t.Fatalf("all hidden = %+v", none)
+	}
+	all, _ := err.Restrict(func(ServiceReference) (bool, error) { return true, nil })
+	if all.Message != err.Message || len(all.Services) != 3 || all.HiddenCount != 0 {
+		t.Fatalf("all visible = %+v", all)
+	}
+	// Without a template the hidden names are still dropped.
+	plain := &ServiceReferenceError{Message: "used by Secret (#8)", Services: refs[1:2]}
+	if got, _ := plain.Restrict(visibleOn("edge-a")); strings.Contains(got.Message, "Secret") || got.HiddenCount != 1 {
+		t.Fatalf("plain restricted = %+v", got)
+	}
+	failing := errors.New("authz down")
+	if _, got := err.Restrict(func(ServiceReference) (bool, error) { return false, failing }); !errors.Is(got, failing) {
+		t.Fatalf("restrict error = %v", got)
+	}
+}

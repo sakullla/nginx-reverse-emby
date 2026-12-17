@@ -141,9 +141,13 @@ func (s *ServiceService) deletionResult(ctx context.Context, service storage.Ser
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	current, gone, err := s.refresh(ctx, service, facts)
-	if err != nil {
-		return ServiceMutationResult{}, err
+	current, gone := service, true
+	if stored, found := facts.service(service.ID); found {
+		// Advance from the stored row so the guarded writes compare against it.
+		current, gone, err = s.refresh(ctx, stored, facts)
+		if err != nil {
+			return ServiceMutationResult{}, err
+		}
 	}
 	view := s.present(current, facts)
 	if gone {
@@ -273,11 +277,22 @@ func (s *ServiceService) cleanupManagedListeners(ctx context.Context, facts *ser
 		next.State.LastError = ""
 	}
 	next.UpdatedAt = s.timestamp()
-	if err := s.store.SaveService(ctx, next); err != nil {
-		return service, err
+	saved, written, gone, err := s.saveObservedState(ctx, facts, next, service)
+	if err != nil || written || gone {
+		// A row deleted meanwhile (agent deletion cascade) stays deleted.
+		return saved, err
 	}
-	facts.replace(next)
-	return next, nil
+	if !serviceIsDeleting(saved) {
+		return saved, nil
+	}
+	// Another writer changed other fields of the deleting row; the deletion
+	// state is only written under the service lock, so carry it over once.
+	merged := cloneService(saved)
+	merged.State.Deletion = next.State.Deletion
+	merged.State.LastError = next.State.LastError
+	merged.UpdatedAt = s.timestamp()
+	saved, _, _, err = s.saveObservedState(ctx, facts, merged, saved)
+	return saved, err
 }
 
 // releaseUnusedManagedListeners cleans up listeners the service owned before

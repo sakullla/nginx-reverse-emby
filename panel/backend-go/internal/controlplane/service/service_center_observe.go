@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -144,22 +145,22 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 		next := cloneService(service)
 		next.State.Cutover = nil
 		next.UpdatedAt = s.timestamp()
-		if err := s.store.SaveService(ctx, next); err != nil {
+		saved, _, gone, err := s.saveObservedState(ctx, facts, next, service)
+		if err != nil {
 			return service, false, err
 		}
-		facts.replace(next)
-		return next, false, nil
+		return saved, gone, nil
 	}
 	ready, failure := s.newEntryReady(service, facts)
 	if failure != "" {
 		if cutover.LastError != failure {
 			next := cloneService(service)
 			next.State.Cutover.LastError = failure
-			if err := s.store.SaveService(ctx, next); err != nil {
+			saved, _, gone, err := s.saveObservedState(ctx, facts, next, service)
+			if err != nil {
 				return service, false, err
 			}
-			facts.replace(next)
-			return next, false, nil
+			return saved, gone, nil
 		}
 		return service, false, nil
 	}
@@ -168,12 +169,16 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 		// earlier failure no longer describes the cutover.
 		next := cloneService(service)
 		next.State.Cutover.LastError = ""
-		if err := s.store.SaveService(ctx, next); err != nil {
+		saved, written, gone, err := s.saveObservedState(ctx, facts, next, service)
+		if err != nil {
 			return service, false, err
 		}
-		facts.replace(next)
-		service = next
-		cutover = next.State.Cutover
+		if !written {
+			// Another write changed the row: advance from it next time.
+			return saved, gone, nil
+		}
+		service = saved
+		cutover = saved.State.Cutover
 	}
 	if !ready || cutover.Mode != storage.ServiceCutoverReplace {
 		return service, false, nil
@@ -184,13 +189,40 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 		// observation or a retry tries again.
 		next := cloneService(service)
 		next.State.Cutover.LastError = "old entry retirement failed: " + err.Error()
-		if saveErr := s.store.SaveService(ctx, next); saveErr != nil {
+		saved, _, gone, saveErr := s.saveObservedState(ctx, facts, next, service)
+		if saveErr != nil {
 			return service, false, saveErr
 		}
-		facts.replace(next)
-		return next, false, nil
+		return saved, gone, nil
 	}
 	return retired, false, nil
+}
+
+// saveObservedState writes a state-only change the control plane made while
+// observing (lock held), guarded against writers that do not take the
+// service lock (policy rewrites, the rule-shaped writer, agent deletion). On
+// a concurrent change nothing is written: it returns the stored row, or gone
+// when the row was deleted, and the next observation advances from it. A
+// row a cascade deleted is never written back.
+func (s *ServiceService) saveObservedState(ctx context.Context, facts *serviceFacts, next, expected storage.Service) (storage.Service, bool, bool, error) {
+	err := s.saveServiceIfCurrent(ctx, next, expected)
+	if err == nil {
+		facts.replace(next)
+		return next, true, false, nil
+	}
+	if !errors.Is(err, ErrConflict) {
+		return expected, false, false, err
+	}
+	fresh, found, getErr := s.store.GetService(ctx, expected.ID)
+	if getErr != nil {
+		return expected, false, false, getErr
+	}
+	if !found {
+		facts.remove(expected.ID)
+		return expected, false, true, nil
+	}
+	facts.replace(fresh)
+	return fresh, false, false, nil
 }
 
 // newEntryReady reports whether the current (new) entry is live: entry and

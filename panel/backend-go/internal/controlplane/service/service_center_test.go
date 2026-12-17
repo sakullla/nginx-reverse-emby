@@ -344,6 +344,8 @@ type scRelays struct {
 	deletes   []int
 	deleteErr error
 	nextID    int
+	// onDelete runs after a listener is removed (a concurrent cascade).
+	onDelete func(agentID string, id int)
 }
 
 func (r *scRelays) List(_ context.Context, agentID string) ([]RelayListener, error) {
@@ -383,6 +385,9 @@ func (r *scRelays) Delete(_ context.Context, agentID string, id int) (RelayListe
 			agent := r.h.agents.agents[agentID]
 			agent.DesiredRevision++
 			r.h.agents.agents[agentID] = agent
+			if r.onDelete != nil {
+				r.onDelete(agentID, id)
+			}
 			return relayListenerFromRow(row), nil
 		}
 	}

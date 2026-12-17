@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/legacy/legacytest"
@@ -904,5 +905,99 @@ func TestServiceCenterMigrationDropToleratesConcurrentlyDroppedTables(t *testing
 	}
 	if services, err := other.ListServices(ctx); err != nil || len(services) == 0 {
 		t.Fatalf("services = %d err=%v", len(services), err)
+	}
+}
+
+// Damaged data in the first conversion: one ID used by an HTTP and an L4 rule
+// on the same agent. The moved rule's traffic history, resource binding and
+// quota allocation follow it to its new ID; the kept rule keeps its own.
+func TestServiceCenterMigrationFirstConversionMovesReassignedOwnership(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := newMigrationStore(t, root)
+	data := seedLegacyDataset(t, store)
+	db := storage.RawDBForTest(store)
+	var duplicate storage.L4RuleRow
+	for _, row := range data.L4Rules {
+		if row.ID == legacytest.L4TCPSingle {
+			duplicate = row
+		}
+	}
+	duplicate.ID = legacytest.HTTPMultiBackend
+	duplicate.EntryToken = "token-duplicate"
+	duplicate.ListenPort = 2299
+	if err := db.Create(&duplicate).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	sharedKey := legacytest.AgentLocal + ":" + strconv.Itoa(legacytest.HTTPMultiBackend)
+	if err := db.Create(&[]storage.ResourceBindingRow{
+		{ID: "rb-l4", ResourceKind: "l4_rule", ResourceID: sharedKey, ResourceGroupID: "group-l4", UpdatedAt: now},
+		{ID: "rb-http", ResourceKind: "http_rule", ResourceID: sharedKey, ResourceGroupID: "group-http", UpdatedAt: now},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&[]storage.QuotaAllocationRow{
+		{ID: "qa-l4", ResourceKind: "l4_rule", ResourceID: sharedKey, Metric: "public_port_count", SubjectKind: "user", SubjectID: "u1", ResourceGroupID: "group-l4", Amount: 1, CreatedAt: now},
+		{ID: "qa-http", ResourceKind: "http_rule", ResourceID: sharedKey, Metric: "rule_count", SubjectKind: "user", SubjectID: "u1", ResourceGroupID: "group-http", Amount: 1, CreatedAt: now},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := store.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(root, "backups")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reassigned := result.Record.Report.Reassigned
+	if len(reassigned) != 1 || reassigned[0].SourceKind != "l4_rule" || reassigned[0].SourceID != legacytest.HTTPMultiBackend {
+		t.Fatalf("reassigned = %+v", reassigned)
+	}
+	newID := reassigned[0].ServiceID
+	movedKey := legacytest.AgentLocal + ":" + strconv.Itoa(newID)
+	services, err := store.ListServices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, service := range services {
+		if service.ID == newID {
+			found = service.Kind == storage.ServiceKindPort && service.EntryToken == "token-duplicate"
+		}
+	}
+	if !found {
+		t.Fatalf("moved rule is not service %d", newID)
+	}
+
+	// Traffic: the damaged l4_rule bucket of ID 1 is the moved rule's history.
+	scopes := trafficScopes(t, db)
+	if scopes[legacytest.AgentLocal+"/service/"+strconv.Itoa(legacytest.HTTPMultiBackend)] != 10 ||
+		scopes[legacytest.AgentLocal+"/service/"+strconv.Itoa(newID)] != 1 {
+		t.Fatalf("traffic scopes = %+v", scopes)
+	}
+	if result.Record.TrafficScopesMerged != 0 {
+		t.Fatalf("moved history must not be merged: merged=%d", result.Record.TrafficScopesMerged)
+	}
+
+	var bindings []storage.ResourceBindingRow
+	if err := db.Order("id").Find(&bindings).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, row := range bindings {
+		got[row.ID] = row.ResourceKind + "/" + row.ResourceID
+	}
+	if got["rb-l4"] != "l4_rule/"+movedKey || got["rb-http"] != "http_rule/"+sharedKey {
+		t.Fatalf("resource bindings = %v", got)
+	}
+	var allocations []storage.QuotaAllocationRow
+	if err := db.Order("id").Find(&allocations).Error; err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]string{}
+	for _, row := range allocations {
+		got[row.ID] = row.ResourceKind + "/" + row.ResourceID
+	}
+	if got["qa-l4"] != "l4_rule/"+movedKey || got["qa-http"] != "http_rule/"+sharedKey {
+		t.Fatalf("quota allocations = %v", got)
 	}
 }

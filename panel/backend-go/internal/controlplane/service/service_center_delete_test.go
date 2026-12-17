@@ -293,3 +293,101 @@ func TestServiceCenterBatchDeleteOfProxyPairKeepsPairWhenUDPFails(t *testing.T) 
 		t.Fatalf("batch delete of the pair = %#v err %v", result.Items, err)
 	}
 }
+
+// An agent deletion that cascades the service row while the deletion cleans
+// up its listeners wins: the end of the cleanup does not write the row back
+// in deleting state.
+func TestServiceCenterDeleteCleanupDoesNotResurrectCascadedRow(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "home", "https://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	h.relays.onDelete = func(string, int) { delete(h.store.services, id) }
+
+	deleted, err := h.svc.Delete(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := h.store.services[id]; found {
+		t.Fatalf("cascaded service row was written back: %#v", h.store.services[id].State.Deletion)
+	}
+	if deleted.Service.Status != ServiceStatusDeleted {
+		t.Fatalf("delete of a cascaded row = %s (%s)", deleted.Service.Status, deleted.Service.StatusReason)
+	}
+	if _, err := h.svc.Get(context.Background(), id); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("cascaded service = %v", err)
+	}
+}
+
+// A writer that does not take the service lock (policy rewrite) changes the
+// deleting row during the cleanup: its change is kept and the deletion state
+// is carried over onto it.
+func TestServiceCenterDeleteCleanupKeepsConcurrentChange(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "home", "https://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	listenerID := created.Plan.Listener.ListenerID
+	h.relays.onDelete = func(string, int) {
+		row := h.store.services[id]
+		row.Name = "renamed concurrently"
+		row.Revision++
+		h.store.services[id] = row
+	}
+
+	deleted, err := h.svc.Delete(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, found := h.store.services[id]
+	if !found || stored.Name != "renamed concurrently" {
+		t.Fatalf("concurrent change lost: found=%v name=%q", found, stored.Name)
+	}
+	if stored.State.Deletion == nil || len(stored.State.Deletion.DeletedListenerIDs) != 1 || stored.State.Deletion.DeletedListenerIDs[0] != listenerID {
+		t.Fatalf("deletion state not carried over: %#v", stored.State.Deletion)
+	}
+	if deleted.Service.Status != ServiceStatusDeleting {
+		t.Fatalf("delete view = %s", deleted.Service.Status)
+	}
+}
+
+// Observation writes are guarded: a stale expected row writes nothing and
+// returns the stored row, or gone when the row was deleted.
+func TestServiceCenterObservedStateWriteIsGuarded(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	ctx := context.Background()
+	facts, err := h.svc.loadFacts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := h.store.services[id]
+	changed := cloneService(read)
+	changed.Name = "changed by another writer"
+	changed.Revision++
+	h.store.services[id] = changed
+
+	next := cloneService(read)
+	next.State.LastError = "observed"
+	saved, written, gone, err := h.svc.saveObservedState(ctx, facts, next, read)
+	if err != nil || written || gone || saved.Name != "changed by another writer" {
+		t.Fatalf("stale observed write = written %v gone %v name %q err %v", written, gone, saved.Name, err)
+	}
+	if h.store.services[id].State.LastError == "observed" {
+		t.Fatal("stale observed write was stored")
+	}
+
+	delete(h.store.services, id)
+	_, written, gone, err = h.svc.saveObservedState(ctx, facts, next, changed)
+	if err != nil || written || !gone {
+		t.Fatalf("observed write of a deleted row = written %v gone %v err %v", written, gone, err)
+	}
+	if _, found := h.store.services[id]; found {
+		t.Fatal("deleted row was written back by an observation")
+	}
+	if _, ok := facts.service(id); ok {
+		t.Fatal("deleted row kept in the facts")
+	}
+}

@@ -138,6 +138,7 @@ func (d Dependencies) handleAgent(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		agent, err := d.AgentService.Delete(r.Context(), agentID)
 		if err != nil {
+			err = d.restrictServiceReferenceError(r.Context(), err)
 			status, body := mapServiceError(err)
 			writeJSON(w, status, body)
 			return

@@ -1089,10 +1089,10 @@ func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary
 		if refs, err := s.findRelayListenerReferences(ctx, agentID, listener.ID); err != nil {
 			return AgentSummary{}, err
 		} else if len(refs) > 0 {
-			return AgentSummary{}, &ServiceReferenceError{
-				Message:  fmt.Sprintf("cannot delete agent %s: relay listener %d is used by services %s", agentID, listener.ID, serviceReferenceList(refs)),
-				Services: refs,
-			}
+			listenerID := listener.ID
+			return AgentSummary{}, newServiceReferenceError(refs, func(list string) string {
+				return fmt.Sprintf("cannot delete agent %s: relay listener %d is used by %s", agentID, listenerID, list)
+			})
 		}
 	}
 	if _, ok := s.store.(interface {

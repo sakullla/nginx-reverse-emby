@@ -198,11 +198,7 @@ func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage) {
 }
 
 func (d Dependencies) serviceVisible(ctx context.Context, view service.ServiceView) (bool, error) {
-	kind := "http_rule"
-	if view.Kind == storage.ServiceKindPort {
-		kind = "l4_rule"
-	}
-	return d.visibleResource(ctx, kind, resourceKey(view.EntryAgentID, view.ID))
+	return d.serviceReferenceVisible(ctx, service.ServiceReference{ID: view.ID, Kind: view.Kind, EntryAgentID: view.EntryAgentID})
 }
 
 func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Request) {

@@ -613,6 +613,15 @@ func (s *GormStore) convertServiceCenter(ctx context.Context, now time.Time, bac
 				return fmt.Errorf("mark relay listener %d as managed: %w", listenerID, err)
 			}
 		}
+		// Damaged data (one ID used by two rules) moves a rule to a fresh ID:
+		// its traffic history, ownership and quota follow it, as in the
+		// incremental conversion.
+		if err := remapServiceCenterTrafficScopeIDs(tx, conversion.Report.Reassigned); err != nil {
+			return fmt.Errorf("move traffic history of reassigned rules: %w", err)
+		}
+		if err := remapServiceCenterEntryOwnership(tx, conversion.Report.Reassigned); err != nil {
+			return fmt.Errorf("move ownership and quota of reassigned rules: %w", err)
+		}
 		rewritten, merged, err := rewriteServiceCenterTrafficScopes(tx)
 		if err != nil {
 			return fmt.Errorf("rewrite traffic scopes: %w", err)

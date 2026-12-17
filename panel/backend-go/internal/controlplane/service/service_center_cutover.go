@@ -117,7 +117,9 @@ func (s *ServiceService) retirePrevious(ctx context.Context, facts *serviceFacts
 	targets := serviceChangedTargets(&service, next, facts)
 	if len(targets) == 0 {
 		next.State.Cutover = nil
-		if err := s.store.SaveService(ctx, next); err != nil {
+		// No node changes: a state-only write, guarded against concurrent
+		// writers that do not take the service lock.
+		if err := s.saveServiceIfCurrent(ctx, next, service); err != nil {
 			return service, nil, err
 		}
 		facts.replace(next)

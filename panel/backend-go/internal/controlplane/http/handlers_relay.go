@@ -84,6 +84,7 @@ func (d Dependencies) handleRelayListener(w http.ResponseWriter, r *http.Request
 		_, payload.HasAllowSelfSigned = body["allow_self_signed"]
 		listener, err := d.RelayListenerService.Update(r.Context(), agentID, listenerID, payload)
 		if err != nil {
+			err = d.restrictServiceReferenceError(r.Context(), err)
 			status, body := mapServiceError(err)
 			writeJSON(w, status, body)
 			return
@@ -92,6 +93,7 @@ func (d Dependencies) handleRelayListener(w http.ResponseWriter, r *http.Request
 	case http.MethodDelete:
 		listener, err := d.RelayListenerService.Delete(r.Context(), agentID, listenerID)
 		if err != nil {
+			err = d.restrictServiceReferenceError(r.Context(), err)
 			status, body := mapServiceError(err)
 			writeJSON(w, status, body)
 			return

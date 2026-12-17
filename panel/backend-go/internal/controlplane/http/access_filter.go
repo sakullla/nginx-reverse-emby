@@ -2,10 +2,12 @@ package http
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func (d Dependencies) visibleResource(ctx context.Context, kind, id string) (bool, error) {
@@ -89,10 +91,66 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 			}
 		}
 		if visible {
+			if item.UsedByServices != nil {
+				refs, err := d.filterServiceReferences(ctx, item.UsedByServices)
+				if err != nil {
+					return nil, err
+				}
+				if len(refs) == 0 {
+					refs = nil
+				}
+				item.UsedByServices = refs
+			}
 			result = append(result, item)
 		}
 	}
 	return result, nil
+}
+
+// serviceReferenceVisible reports whether the caller may see the referenced
+// service; services are authorized through their runtime entry, as in
+// serviceVisible.
+func (d Dependencies) serviceReferenceVisible(ctx context.Context, ref service.ServiceReference) (bool, error) {
+	kind := "http_rule"
+	if ref.Kind == storage.ServiceKindPort {
+		kind = "l4_rule"
+	}
+	return d.visibleResource(ctx, kind, resourceKey(ref.EntryAgentID, ref.ID))
+}
+
+// filterServiceReferences keeps the references the caller may see.
+func (d Dependencies) filterServiceReferences(ctx context.Context, refs []service.ServiceReference) ([]service.ServiceReference, error) {
+	if !d.accessFilteringActive(ctx) {
+		return refs, nil
+	}
+	result := make([]service.ServiceReference, 0, len(refs))
+	for _, ref := range refs {
+		visible, err := d.serviceReferenceVisible(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if visible {
+			result = append(result, ref)
+		}
+	}
+	return result, nil
+}
+
+// restrictServiceReferenceError names only the services the caller may see
+// in a resource-in-use error; the others are counted. Other errors pass
+// through unchanged.
+func (d Dependencies) restrictServiceReferenceError(ctx context.Context, err error) error {
+	var referenceErr *service.ServiceReferenceError
+	if err == nil || !d.accessFilteringActive(ctx) || !errors.As(err, &referenceErr) {
+		return err
+	}
+	restricted, restrictErr := referenceErr.Restrict(func(ref service.ServiceReference) (bool, error) {
+		return d.serviceReferenceVisible(ctx, ref)
+	})
+	if restrictErr != nil {
+		return restrictErr
+	}
+	return restricted
 }
 
 func authorizedListPage[T any](query service.ListQuery, list func(service.ListQuery) ([]T, service.PageMeta, error), filter func([]T) ([]T, error)) ([]T, service.PageMeta, error) {

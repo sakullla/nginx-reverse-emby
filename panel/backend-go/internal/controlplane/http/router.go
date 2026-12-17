@@ -959,6 +959,9 @@ func mapServiceError(err error) (int, map[string]any) {
 			services = []service.ServiceReference{}
 		}
 		payload["services"] = services
+		if referenceErr.HiddenCount > 0 {
+			payload["hidden_services_count"] = referenceErr.HiddenCount
+		}
 		return http.StatusBadRequest, payload
 	case errors.Is(err, authz.ErrAuditUnavailable), errors.Is(err, secrets.ErrAuditUnavailable):
 		return http.StatusServiceUnavailable, errorPayloadCode("audit_unavailable", "security audit persistence is unavailable")
