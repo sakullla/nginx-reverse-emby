@@ -5,6 +5,7 @@ package storage
 import (
 	"crypto/mldsa"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,15 +50,15 @@ func TestOfficialPackageHistoryRejectsReusedVersionAfterPromotionAndReopen(t *te
 		t.Fatal(err)
 	}
 	conflict := officialStoreSnapshot(root, source, "snapshot_conflict", "e", modern, modern, initial.Version, "f")
-	if err := reopened.PromoteSnapshot(t.Context(), source, conflict); err == nil || !strings.Contains(err.Error(), "differs from its immutable publication") {
+	if err := reopened.PromoteSnapshot(t.Context(), source, conflict); err == nil || !errors.Is(err, ErrOfficialPackageImmutable) || !strings.Contains(err.Error(), "differs from its immutable publication") {
 		t.Fatalf("reused version accepted: %v", err)
 	}
 	current, found, err := reopened.CurrentSnapshot(t.Context(), source.ID)
 	if err != nil || !found || current.ID != second.ID {
 		t.Fatalf("failed publication changed last successful snapshot: ID=%s, found=%v, err=%v", current.ID, found, err)
 	}
-	if err := reopened.VerifyOfficialPackageVersion(t.Context(), initial.ID, initial.Version, initial.PackageSHA256, legacy.KeyID); err == nil {
-		t.Fatal("immutable publication accepted a different signer")
+	if err := reopened.VerifyOfficialPackageVersion(t.Context(), initial.ID, initial.Version, initial.PackageSHA256, legacy.KeyID); err == nil || !errors.Is(err, ErrOfficialPackageImmutable) {
+		t.Fatalf("immutable publication accepted a different signer: %v", err)
 	}
 }
 
