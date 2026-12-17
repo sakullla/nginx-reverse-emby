@@ -4,7 +4,7 @@
       <BaseField
         :label="t('serviceFields.policyLogging.policyIdLabel')"
         :description="t('serviceFields.policyLogging.policyIdDesc')"
-        :error="errors['policy_ref']"
+        :error="policyIdError"
         :learn-more-href="SERVICE_DOC_LINKS.plugins"
         optional
       >
@@ -20,7 +20,7 @@
         v-if="draft.policy_ref_id"
         :label="t('serviceFields.policyLogging.policyOverlayLabel')"
         :description="t('serviceFields.policyLogging.policyOverlayDesc')"
-        :error="overlayError"
+        :error="overlayError || errors['policy_ref.overlay']"
         optional
       >
         <textarea
@@ -28,7 +28,7 @@
           class="svc-textarea"
           rows="3"
           :placeholder="t('serviceFields.policyLogging.policyOverlayPlaceholder')"
-          :aria-invalid="overlayError ? 'true' : undefined"
+          :aria-invalid="(overlayError || errors['policy_ref.overlay']) ? 'true' : undefined"
           data-testid="policy-ref-overlay-textarea"
         />
       </BaseField>
@@ -103,6 +103,13 @@ const overlayError = computed(() => {
   if (!props.draft.policy_ref_overlay_text?.trim()) return ''
   const parsed = parsePolicyOverlay(props.draft.policy_ref_overlay_text)
   return parsed.ok ? '' : t('serviceFields.policyLogging.policyOverlayInvalid')
+})
+
+const policyIdError = computed(() => {
+  const err = props.errors?.policy_ref || ''
+  if (!err) return ''
+  if (overlayError.value && err === overlayError.value) return ''
+  return err
 })
 
 const hasLegacyUnmapped = computed(() => (

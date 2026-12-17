@@ -382,6 +382,21 @@ export function parsePolicyOverlay(raw) {
   }
 }
 
+export function hasInvalidPolicyOverlay(draft) {
+  if (!draft || !text(draft.policy_ref_id)) return false
+  return !parsePolicyOverlay(draft.policy_ref_overlay_text).ok
+}
+
+export function canUseRelayObfs(draft) {
+  if (!draft) return false
+  if (draft.kind === 'port' && draft.protocol === 'udp') return false
+  if (draft.path_mode === 'relay') return true
+  if (draft.path_mode === 'custom') {
+    return (draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.some((id) => Number(id) > 0))
+  }
+  return false
+}
+
 export function draftToServiceInput(draft, { includeCutover = false } = {}) {
   const kind = draft.kind === 'port' ? 'port' : 'web'
   const input = {
@@ -596,7 +611,8 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
   const relayPort = parseOptionalInt(draft.relay_listen_port)
   if (relayPort > 0) input.routing.relay_listen_port = relayPort
   if (text(draft.relay_public_host)) input.routing.relay_public_host = text(draft.relay_public_host)
-  const canObfs = (kind === 'web' || input.entry.protocol === 'tcp') && (input.routing.path_mode === 'relay' || cleanLayers.length > 0)
+  const canObfs = (kind === 'web' || input.entry.protocol === 'tcp') &&
+    (input.routing.path_mode === 'relay' || (input.routing.path_mode === 'custom' && cleanLayers.length > 0))
   if (draft.relay_obfs && canObfs) {
     input.routing.relay_obfs = true
   }
@@ -669,7 +685,7 @@ export function computeEditorCustomizations(draft) {
     const routingRelay =
       (draft.path_mode !== 'auto' ? 1 : 0) +
       ((draft.relay_layers || []).some((l) => l.length > 0) ? 1 : 0) +
-      (draft.relay_obfs ? 1 : 0) +
+      (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
       (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
       (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
 
@@ -707,7 +723,7 @@ export function computeEditorCustomizations(draft) {
   const routingRelay =
     (draft.path_mode !== 'auto' ? 1 : 0) +
     ((draft.relay_layers || []).some((l) => l.length > 0) ? 1 : 0) +
-    (draft.relay_obfs ? 1 : 0) +
+    (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
     (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
     (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
 

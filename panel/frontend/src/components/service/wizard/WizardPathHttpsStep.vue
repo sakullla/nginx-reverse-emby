@@ -74,13 +74,13 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { BaseButton, BaseCallout } from '../../base'
 import { ServiceRoutingField, ServiceWebEntryField } from '../fields'
 import { ServiceSettingsEditor } from '../editor'
 import { useI18n } from '../../../i18n'
 
-defineProps({
+const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   relayListeners: { type: Array, default: () => [] },
@@ -88,7 +88,31 @@ defineProps({
 })
 
 const { t } = useI18n()
-const advancedOpen = ref(false)
+
+function hasAdvancedSectionError(errors) {
+  if (!errors) return false
+  return Object.keys(errors).some((key) => (
+    Boolean(errors[key]) && (
+      key.startsWith('options.') ||
+      key === 'policy_ref' ||
+      key.startsWith('policy_ref.') ||
+      key === 'egress_profile_id' ||
+      key === 'routing.relay_obfs'
+    )
+  ))
+}
+
+const advancedOpen = ref(hasAdvancedSectionError(props.errors))
+
+watch(
+  () => props.errors,
+  (next) => {
+    if (hasAdvancedSectionError(next)) {
+      advancedOpen.value = true
+    }
+  },
+  { immediate: true, deep: true }
+)
 </script>
 
 <style scoped>

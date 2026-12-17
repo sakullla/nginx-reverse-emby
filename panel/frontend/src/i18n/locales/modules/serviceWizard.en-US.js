@@ -116,6 +116,7 @@ export default {
       namePlaceholderPort: 'e.g. Minecraft Server (optional)',
       portModeLabel: 'Access Mode',
       portModeDesc: 'Pick the port forwarding behavior that fits your scenario.',
+      missingBackendAction: 'Edit Backend',
       portModes: {
         single: 'Single Port',
         singleDesc: 'Forward one public port to your backend.',
@@ -190,6 +191,7 @@ export default {
         issue: 'Issue new certificate'
       },
       httpsRedirectLabel: 'HTTP → HTTPS Redirect',
+      httpsRedirectDesc: 'Enabled by default as recommended; change it here to recalculate the plan and recheck port 80 conflicts.',
       httpsRedirectOn: 'Enabled ({status})',
       httpsRedirectOff: 'Disabled',
       warningsTitle: 'Warnings',

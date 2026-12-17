@@ -61,6 +61,14 @@ async function mountPage(path = '/services/new') {
   return { wrapper, router }
 }
 
+async function selectBaseOption(wrapper, testId, value) {
+  await wrapper.get(`[data-testid="${testId}"] .base-select__trigger`).trigger('click')
+  const option = document.body.querySelector(`.base-select__list [role="option"][data-value="${value}"]`)
+  expect(option, `option ${value} in ${testId}`).toBeTruthy()
+  option.click()
+  await flushPromises()
+}
+
 describe('ServiceCreatePage wizard', () => {
   beforeEach(() => {
     mockPreviewMutateAsync.mockReset()
@@ -333,6 +341,168 @@ describe('ServiceCreatePage wizard', () => {
     expect(router.currentRoute.value.name).toBe('services')
     expect(mockCreateMutateAsync).not.toHaveBeenCalled()
   })
+
+  it('allows toggling HTTP->HTTPS redirect and status (301/308) on Confirm step and re-runs preview (R5)', async () => {
+    mockPreviewMutateAsync.mockResolvedValue({
+      valid: true,
+      errors: [],
+      plan: {
+        path: { requested: 'auto', mode: 'direct', determined: true, summary: 'local → backend', entry_agent_id: 'local', service_agent_id: 'local', dial_agent_id: 'local' },
+        certificate: { action: 'issue', domain: 'media.example.com', issuer_mode: 'local_http01', state: 'pending' },
+        warnings: []
+      }
+    })
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 77, kind: 'web', status: 'pending', entry: { frontend_url: 'https://media.example.com' }, nodes: [] }
+    })
+
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // backend
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // entry
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // pathHttps
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // confirm
+    await flushPromises()
+
+    expect(mockPreviewMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockPreviewMutateAsync.mock.calls[0][0].input.entry.redirect_http_to_https).toBe(true)
+    expect(mockPreviewMutateAsync.mock.calls[0][0].input.entry.redirect_http_status).toBe(301)
+
+    // Change status to 308 -> triggers preview with 308
+    await selectBaseOption(wrapper, 'confirm-redirect-status-select', '308')
+    expect(mockPreviewMutateAsync).toHaveBeenCalledTimes(2)
+    expect(mockPreviewMutateAsync.mock.calls[1][0].input.entry.redirect_http_status).toBe(308)
+
+    // Toggle redirect off -> triggers preview without redirect
+    await wrapper.get('[data-testid="confirm-redirect-http-switch"] button').trigger('click')
+    await flushPromises()
+    expect(mockPreviewMutateAsync).toHaveBeenCalledTimes(3)
+    expect(mockPreviewMutateAsync.mock.calls[2][0].input.entry.redirect_http_to_https).toBeUndefined()
+    expect(wrapper.find('[data-testid="confirm-redirect-status-select"]').exists()).toBe(false)
+
+    // Submit sends updated redirect=off
+    await wrapper.get('[data-testid="wizard-submit-btn"]').trigger('click')
+    await flushPromises()
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.redirect_http_to_https).toBeUndefined()
+  })
+
+  it('blocks advancing from Step 4 on invalid policy overlay JSON', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // backend
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // entry
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // pathHttps
+
+    await wrapper.get('[data-testid="wizard-toggle-advanced"]').trigger('click')
+    await wrapper.get('[data-test="editor-section-access-security"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{invalid json')
+
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="wizard-step-path-https"]').exists()).toBe(true)
+    expect(mockPreviewMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('auto-opens advanced editor and offending section when jumping back to Step 4 for advanced-field errors', async () => {
+    mockPreviewMutateAsync.mockResolvedValue({
+      valid: false,
+      errors: [{ field: 'options.basic_auth', message: 'basic auth users list is invalid' }],
+      plan: null
+    })
+
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // backend
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // entry
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // pathHttps
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // confirm -> preview returns basic_auth error
+    await flushPromises()
+
+    // Jump back to fix options.basic_auth
+    await wrapper.get('[data-testid="fix-error-options.basic_auth"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="wizard-step-path-https"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    const accessSection = wrapper.get('[data-test="editor-section-access-security"]')
+    expect(accessSection.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    // Error is visible even while basic_auth.enabled is false
+    expect(accessSection.text()).toContain('basic auth users list is invalid')
+  })
+
+  it('allows creating a Proxy Entry without picking portProxy template, and blocks switching off proxy on Step 3 without backends', async () => {
+    mockPreviewMutateAsync.mockResolvedValue({
+      valid: true,
+      errors: [],
+      plan: {
+        path: { requested: 'auto', mode: 'direct', determined: true, summary: 'local → backend', entry_agent_id: 'local', service_agent_id: 'local', dial_agent_id: 'local' },
+        warnings: []
+      }
+    })
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 101, kind: 'port', status: 'pending', entry: { protocol: 'tcp', listen_mode: 'proxy', listen_port: 1080 }, nodes: [] }
+    })
+
+    // Case A: select Forward Port without template -> choose proxy mode on Step 2 -> completes without dummy backend
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // -> backend
+    expect(wrapper.find('[data-testid="wizard-step-backend"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    expect(wrapper.find('[data-testid="wizard-proxy-no-backend"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // -> entry
+    expect(wrapper.find('[data-testid="wizard-step-entry"]').exists()).toBe(true)
+
+    // Case B: switching off proxy mode on Step 3 without backends blocks advancing and offers 1-click return to backend step
+    await wrapper.get('[data-testid="wizard-port-mode-single"]').trigger('click')
+    await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('25565')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // blocked!
+    expect(wrapper.find('[data-testid="wizard-step-entry"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="wizard-entry-missing-backend-error"]').exists()).toBe(true)
+
+    // Click jump back to backend -> lands on Step 2 with backend error visible
+    await wrapper.get('[data-testid="wizard-entry-goto-backend"]').trigger('click')
+    expect(wrapper.find('[data-testid="wizard-step-backend"]').exists()).toBe(true)
+
+    // Switch back to proxy mode and finish creating
+    await wrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // entry
+    await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('1080')
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // pathHttps
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // confirm
+    await flushPromises()
+    await wrapper.get('[data-testid="wizard-submit-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.listen_mode).toBe('proxy')
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.backends).toEqual([])
+  })
+
+  it('resets fields written by a previous template when switching templates in Step 1', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-template-portProxy"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-template-portTlsSni"]').trigger('click')
+    await wrapper.get('[data-testid="wizard-template-portSsh"]').trigger('click')
+
+    // Go to backend -> entry -> switch to proxy/sni and verify no stale fields leaked from previous templates
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // backend (portSsh has 127.0.0.1:22)
+    await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click') // entry
+    await wrapper.get('[data-testid="wizard-port-mode-tlsSni"]').trigger('click')
+    expect(wrapper.get('[data-testid="sni-hosts-textarea"]').element.value).toBe('')
+
+    await wrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    expect(wrapper.find('[data-testid="proxy-auth-username"]').exists()).toBe(false)
+  })
 })
 
 describe('ServiceCreatePage en-US zero-leak', () => {
@@ -366,6 +536,19 @@ describe('ServiceCreatePage en-US zero-leak', () => {
 
     await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
     await flushPromises()
+    expect(wrapper.find('[data-testid="confirm-https-redirect-control"]').exists()).toBe(true)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    wrapper.unmount()
+
+    // Also verify port wizard Step 2 (PortAccessModeCards) and Step 3 in en-US
+    const portPage = await mountPage('/services/new?kind=port')
+    expect(collectLeakedChinese(portPage.wrapper.element)).toEqual([])
+    await portPage.wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
+    expect(collectLeakedChinese(portPage.wrapper.element)).toEqual([])
+    await portPage.wrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
+    expect(collectLeakedChinese(portPage.wrapper.element)).toEqual([])
+    await portPage.wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
+    expect(collectLeakedChinese(portPage.wrapper.element)).toEqual([])
+    portPage.wrapper.unmount()
   })
 })

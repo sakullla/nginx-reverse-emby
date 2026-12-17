@@ -1,16 +1,18 @@
 <template>
   <div class="svc-field-stack" data-testid="service-basic-auth-field">
-    <BaseSwitch
-      v-model="draft.basic_auth.enabled"
-      :label="t('serviceFields.basicAuth.enableLabel')"
-      :description="t('serviceFields.basicAuth.enableDesc')"
-      data-testid="basic-auth-switch"
-    />
+    <BaseField :error="errors['options.basic_auth']">
+      <BaseSwitch
+        v-model="draft.basic_auth.enabled"
+        :label="t('serviceFields.basicAuth.enableLabel')"
+        :description="t('serviceFields.basicAuth.enableDesc')"
+        data-testid="basic-auth-switch"
+      />
+    </BaseField>
 
     <template v-if="draft.basic_auth.enabled">
       <BaseField
         :label="t('serviceFields.basicAuth.realmLabel')"
-        :error="errors['options.basic_auth']"
+        :error="errors['options.basic_auth.realm']"
       >
         <BaseInput
           v-model="draft.basic_auth.realm"

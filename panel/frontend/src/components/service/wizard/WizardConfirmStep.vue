@@ -78,6 +78,37 @@
       <div class="wiz-plan-card" data-testid="confirm-summary-card">
         <h3 class="wiz-plan-card__title">{{ t('serviceWizard.confirmStep.summaryTitle') }}</h3>
         <BaseKeyValue :items="summaryItems" :columns="2" dense />
+
+        <div
+          v-if="isHttpsWeb"
+          class="wiz-redirect-control"
+          data-testid="confirm-https-redirect-control"
+        >
+          <BaseSwitch
+            :model-value="Boolean(input.entry?.redirect_http_to_https)"
+            :disabled="loading"
+            :label="t('serviceFields.webEntry.redirectLabel')"
+            :description="t('serviceWizard.confirmStep.httpsRedirectDesc')"
+            data-testid="confirm-redirect-http-switch"
+            @update:model-value="handleToggleRedirect"
+          />
+
+          <BaseField
+            v-if="input.entry?.redirect_http_to_https"
+            :label="t('serviceFields.webEntry.redirectStatusLabel')"
+            class="wiz-redirect-control__status"
+          >
+            <BaseSelect
+              :model-value="redirectStatusValue"
+              :options="redirectStatusOptions"
+              :disabled="loading"
+              :aria-label="t('serviceFields.webEntry.redirectStatusLabel')"
+              name="confirm-redirect-http-status"
+              data-testid="confirm-redirect-status-select"
+              @update:model-value="handleChangeRedirectStatus"
+            />
+          </BaseField>
+        </div>
       </div>
 
       <div v-if="plan?.path" class="wiz-plan-card" data-testid="confirm-path-card">
@@ -122,7 +153,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseButton, BaseCallout, BaseKeyValue } from '../../base'
+import { BaseButton, BaseCallout, BaseField, BaseKeyValue, BaseSelect, BaseSwitch } from '../../base'
 import { serviceEntryLabel } from '../../../api/serviceModel'
 import { useI18n } from '../../../i18n'
 
@@ -134,11 +165,39 @@ const props = defineProps({
   requestError: { type: String, default: '' }
 })
 
-defineEmits(['refresh', 'jump-field'])
+const emit = defineEmits(['refresh', 'jump-field', 'update-redirect'])
 
 const { t } = useI18n()
 
 const plan = computed(() => props.preview?.plan || null)
+
+const isHttpsWeb = computed(() => (
+  props.input.kind === 'web' &&
+  String(props.input.entry?.frontend_url || '').toLowerCase().startsWith('https://')
+))
+
+const redirectStatusValue = computed(() => (
+  Number(props.input.entry?.redirect_http_status) === 308 ? 308 : 301
+))
+
+const redirectStatusOptions = computed(() => [
+  { value: 301, label: t('serviceFields.webEntry.redirectStatus301') },
+  { value: 308, label: t('serviceFields.webEntry.redirectStatus308') }
+])
+
+function handleToggleRedirect(enabled) {
+  emit('update-redirect', {
+    enabled: Boolean(enabled),
+    status: redirectStatusValue.value
+  })
+}
+
+function handleChangeRedirectStatus(status) {
+  emit('update-redirect', {
+    enabled: true,
+    status: Number(status) === 308 ? 308 : 301
+  })
+}
 
 function agentName(id) {
   if (!id) return ''
@@ -199,15 +258,6 @@ const summaryItems = computed(() => {
       key: 'name',
       label: t('serviceWizard.confirmStep.nameLabel'),
       value: props.input.name
-    })
-  }
-  if (props.input.kind === 'web' && String(props.input.entry?.frontend_url || '').toLowerCase().startsWith('https://')) {
-    items.push({
-      key: 'redirect',
-      label: t('serviceWizard.confirmStep.httpsRedirectLabel'),
-      value: props.input.entry?.redirect_http_to_https
-        ? t('serviceWizard.confirmStep.httpsRedirectOn', { status: props.input.entry.redirect_http_status || 301 })
-        : t('serviceWizard.confirmStep.httpsRedirectOff')
     })
   }
   return items
@@ -367,6 +417,17 @@ const certificateItems = computed(() => {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
+}
+
+.wiz-redirect-control {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.wiz-redirect-control__status {
+  max-width: 24rem;
 }
 
 .wiz-error-list,

@@ -233,6 +233,17 @@ export default {
     editor: {
       title: 'Advanced Service Settings',
       subtitle: 'Collapsed by default for clarity. Any section modified from defaults displays a "Customized" badge.',
+      basicTitle: 'Identity & Nodes',
+      basicDesc: 'Renaming does not push a new revision; changing the entry node triggers cross-node entry cutover.',
+      nameLabel: 'Service Name',
+      namePlaceholder: 'Defaults to entry domain or protocol and port',
+      entryNodeLabel: 'Entry Node',
+      serviceNodeLabel: 'Service Node',
+      serviceNodeSameAsEntry: 'Same as entry node (single node / direct)',
+      nodeOnline: 'Online',
+      nodeOffline: 'Offline',
+      nodeNeedsUpgrade: 'Needs upgrade',
+      validationBlocked: 'Fix highlighted validation errors before saving',
       sections: {
         accessSecurity: {
           title: 'Access Control & Security',
@@ -272,8 +283,8 @@ export default {
         }
       },
       cutover: {
-        title: 'Entry Cutover Mode',
-        desc: 'Entry domain, port, protocol, or entry node has changed.',
+        title: 'Cross-Node Entry Cutover Mode',
+        desc: 'Entry node changed. Choose how to transition traffic between the old and new entry nodes.',
         replace: 'Automatic Replace (Default)',
         replaceDesc: 'Retire the old entry automatically once the new entry is live; keeps the old entry if the new one fails.',
         parallel: 'Smooth Cutover (Parallel)',
@@ -287,7 +298,8 @@ export default {
         afterCol: 'After',
         empty: 'No field differences detected.',
         metaOnlyNotice: 'Only name or tags changed; no node revision or certificate renewal will be triggered.',
-        entryChangeNotice: 'Entry configuration changed; nodes will apply the update using the selected cutover mode.'
+        entryChangeNotice: 'Entry node changed; nodes will apply the migration using the selected cross-node cutover mode.',
+        sameNodeEntryNotice: 'Entry configuration changed on the same node; it will be updated atomically in a single revision without cross-node cutover.'
       }
     }
   }

@@ -5,6 +5,12 @@
       <p class="wiz-step__subtitle">{{ t('serviceWizard.backendStep.subtitle') }}</p>
     </div>
 
+    <PortAccessModeCards
+      v-if="draft.kind === 'port'"
+      :draft="draft"
+      :error="errors['entry.listen_mode']"
+    />
+
     <div class="wiz-grid-2">
       <BaseField
         :label="t('serviceWizard.backendStep.entryNodeLabel')"
@@ -92,6 +98,7 @@
 import { computed } from 'vue'
 import { BaseCallout, BaseField, BaseSelect } from '../../base'
 import { ServiceBackendsField } from '../fields'
+import PortAccessModeCards from './PortAccessModeCards.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
 

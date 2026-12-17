@@ -171,6 +171,7 @@
 import { computed, reactive } from 'vue'
 import { BaseButton, BaseField, BaseInput, BaseSelect, BaseSwitch } from '../../base'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
+import { canUseRelayObfs } from './serviceFormModel'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -191,12 +192,7 @@ const pathModeOptions = computed(() => [
   { value: 'custom', label: t('serviceFields.routing.pathModes.custom') }
 ])
 
-const obfsDisabled = computed(() => {
-  if (props.draft.kind === 'port' && props.draft.protocol === 'udp') return true
-  if (props.draft.path_mode === 'direct') return true
-  if (props.draft.path_mode === 'custom' && !(props.draft.relay_layers || []).some((l) => l.length > 0)) return true
-  return false
-})
+const obfsDisabled = computed(() => !canUseRelayObfs(props.draft))
 
 const egressOptions = computed(() => {
   const list = [{ value: '', label: t('serviceFields.routing.egressDefault') }]

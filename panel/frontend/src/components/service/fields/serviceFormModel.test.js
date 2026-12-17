@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canUseRelayObfs,
   computeEditorCustomizations,
   countExpandedRelayPaths,
   createEmptyDraft,
   draftFromServiceView,
   draftToServiceInput,
+  hasInvalidPolicyOverlay,
   parsePolicyOverlay
 } from './serviceFormModel'
 
@@ -102,5 +104,50 @@ describe('serviceFormModel', () => {
 
     const portCustom = computeEditorCustomizations(createEmptyDraft('port'))
     expect(Object.values(portCustom).every((count) => count === 0)).toBe(true)
+  })
+
+  it('validates policy overlay JSON only when policy_ref_id is present', () => {
+    const draft = createEmptyDraft('web')
+    draft.policy_ref_overlay_text = '{not-json'
+    expect(hasInvalidPolicyOverlay(draft)).toBe(false)
+
+    draft.policy_ref_id = 'policy:official.waf:default'
+    expect(hasInvalidPolicyOverlay(draft)).toBe(true)
+
+    draft.policy_ref_overlay_text = '{"mode":"block"}'
+    expect(hasInvalidPolicyOverlay(draft)).toBe(false)
+
+    draft.policy_ref_overlay_text = '   '
+    expect(hasInvalidPolicyOverlay(draft)).toBe(false)
+  })
+
+  it('disables relay_obfs in auto and direct modes and keeps customizations aligned with ServiceInput', () => {
+    const draft = createEmptyDraft('web', { entryAgentId: 'local' })
+    draft.frontend_host = 'app.example.com'
+    draft.web_backends = [{ url: 'http://127.0.0.1:8080' }]
+    draft.path_mode = 'auto'
+    draft.relay_obfs = true
+
+    expect(canUseRelayObfs(draft)).toBe(false)
+    expect(computeEditorCustomizations(draft).routingRelay).toBe(0)
+    expect(draftToServiceInput(draft).routing.relay_obfs).toBeUndefined()
+
+    draft.path_mode = 'direct'
+    expect(canUseRelayObfs(draft)).toBe(false)
+    expect(draftToServiceInput(draft).routing.relay_obfs).toBeUndefined()
+
+    draft.path_mode = 'relay'
+    expect(canUseRelayObfs(draft)).toBe(true)
+    expect(computeEditorCustomizations(draft).routingRelay).toBe(2) // path_mode + relay_obfs
+    expect(draftToServiceInput(draft).routing.relay_obfs).toBe(true)
+
+    draft.path_mode = 'custom'
+    draft.relay_layers = []
+    expect(canUseRelayObfs(draft)).toBe(false)
+    expect(draftToServiceInput(draft).routing.relay_obfs).toBeUndefined()
+
+    draft.relay_layers = [[1]]
+    expect(canUseRelayObfs(draft)).toBe(true)
+    expect(draftToServiceInput(draft).routing.relay_obfs).toBe(true)
   })
 })

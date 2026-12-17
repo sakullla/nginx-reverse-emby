@@ -233,6 +233,17 @@ export default {
     editor: {
       title: '服务高级设置',
       subtitle: '默认折叠以保持简洁；任何已偏离默认值的分组都会显示「已自定义」标记。',
+      basicTitle: '基本信息与节点',
+      basicDesc: '修改服务名称不会重新下发；更改入口节点将触发跨节点入口切换。',
+      nameLabel: '服务名称',
+      namePlaceholder: '留空时自动使用访问域名或协议端口',
+      entryNodeLabel: '入口节点',
+      serviceNodeLabel: '服务侧节点',
+      serviceNodeSameAsEntry: '与入口节点相同（单机 / 直连）',
+      nodeOnline: '在线',
+      nodeOffline: '离线',
+      nodeNeedsUpgrade: '需升级',
+      validationBlocked: '请先修正标红的配置错误后再保存',
       sections: {
         accessSecurity: {
           title: '访问控制与安全',
@@ -272,8 +283,8 @@ export default {
         }
       },
       cutover: {
-        title: '入口切换方式',
-        desc: '检测到入口域名、端口、协议或入口节点发生变化。',
+        title: '跨节点入口切换方式',
+        desc: '检测到入口节点发生变化，请选择新旧入口节点的切换方式。',
         replace: '自动替换（默认）',
         replaceDesc: '新入口生效并就绪后自动停用旧入口；新入口失败时保留旧入口。',
         parallel: '平滑切换（并行观察）',
@@ -287,7 +298,8 @@ export default {
         afterCol: '变更后',
         empty: '未检测到字段变化。',
         metaOnlyNotice: '本次仅修改名称或标签，不会触发配置重新下发或证书重签。',
-        entryChangeNotice: '本次修改了入口配置，保存后将按所选切换方式应用到相关节点。'
+        entryChangeNotice: '本次迁移了入口节点，保存后将按所选跨节点切换方式应用到相关节点。',
+        sameNodeEntryNotice: '本次在当前入口节点内修改了入口配置，将在单次 revision 中原子替换，无需跨节点切换。'
       }
     }
   }

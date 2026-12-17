@@ -19,7 +19,7 @@
       </BaseCallout>
 
       <BaseCallout
-        v-else-if="diff.hasEntryChange"
+        v-else-if="diff.hasNodeMove"
         tone="warning"
         compact
         data-testid="diff-entry-change-notice"
@@ -27,7 +27,16 @@
         {{ t('serviceFields.editor.diff.entryChangeNotice') }}
       </BaseCallout>
 
-      <div v-if="diff.hasEntryChange" class="svc-diff__cutover" data-testid="diff-cutover-picker">
+      <BaseCallout
+        v-else-if="diff.hasEntryChange"
+        tone="info"
+        compact
+        data-testid="diff-same-node-entry-notice"
+      >
+        {{ t('serviceFields.editor.diff.sameNodeEntryNotice') }}
+      </BaseCallout>
+
+      <div v-if="diff.hasNodeMove" class="svc-diff__cutover" data-testid="diff-cutover-picker">
         <BaseField
           :label="t('serviceFields.editor.cutover.title')"
           :description="t('serviceFields.editor.cutover.desc')"
@@ -120,7 +129,7 @@ defineProps({
   modelValue: { type: Boolean, required: true },
   diff: {
     type: Object,
-    default: () => ({ changes: [], hasChanges: false, hasEntryChange: false, isMetaOnly: false })
+    default: () => ({ changes: [], hasChanges: false, hasEntryChange: false, hasNodeMove: false, isMetaOnly: false })
   },
   cutoverMode: { type: String, default: 'replace' },
   loading: { type: Boolean, default: false }

@@ -116,6 +116,7 @@ export default {
       namePlaceholderPort: '例如：Minecraft 服务器（可选）',
       portModeLabel: '接入模式',
       portModeDesc: '按实际使用场景选择最合适的端口接入方式。',
+      missingBackendAction: '返回填写后端',
       portModes: {
         single: '单端口转发',
         singleDesc: '将一个公网端口转发到后端地址。',
@@ -190,6 +191,7 @@ export default {
         issue: '自动签发新证书'
       },
       httpsRedirectLabel: 'HTTP → HTTPS 跳转',
+      httpsRedirectDesc: '推荐默认开启，可在此直接修改并重新试算 80 端口冲突。',
       httpsRedirectOn: '开启（{status}）',
       httpsRedirectOff: '关闭',
       warningsTitle: '注意事项',

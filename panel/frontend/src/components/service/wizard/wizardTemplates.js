@@ -1,5 +1,5 @@
 // Scenario templates and step validation/routing helpers for the service wizard.
-import { isValidHttpUrl, splitListText } from '../fields/serviceFormModel'
+import { createEmptyDraft, hasInvalidPolicyOverlay, isValidHttpUrl, splitListText } from '../fields/serviceFormModel'
 
 export const WIZARD_STEPS = Object.freeze([
   'type',
@@ -153,12 +153,21 @@ export const WIZARD_TEMPLATES = Object.freeze([
 export function applyWizardTemplate(draft, templateId) {
   const template = WIZARD_TEMPLATES.find((item) => item.id === templateId)
   if (!template) return
-  draft.kind = template.kind
+  const fresh = createEmptyDraft(template.kind, { entryAgentId: draft.entry_agent_id })
+  Object.assign(draft, fresh)
   for (const [key, value] of Object.entries(template.patch)) {
     draft[key] = value != null && typeof value === 'object'
       ? JSON.parse(JSON.stringify(value))
       : value
   }
+}
+
+export function hasValidPortBackend(draft) {
+  return (draft?.port_backends || []).some((item) => {
+    const host = String(item?.host || '').trim()
+    const port = Number(item?.port)
+    return Boolean(host) && Number.isInteger(port) && port >= 1 && port <= 65535
+  })
 }
 
 /** Map a backend/servicespec field path to the wizard step where the user fixes it. */
@@ -172,7 +181,7 @@ export function stepForFieldError(field) {
   if (key === 'entry.redirect_http_to_https' || key === 'entry.redirect_http_status' || key === 'entry.http3_enabled') {
     return 'pathHttps'
   }
-  if (key.startsWith('routing.') || key === 'egress_profile_id' || key === 'policy_ref' || key.startsWith('options.')) {
+  if (key.startsWith('routing.') || key === 'egress_profile_id' || key === 'policy_ref' || key.startsWith('policy_ref.') || key.startsWith('options.')) {
     return 'pathHttps'
   }
   if (key.startsWith('entry.') || key === 'name') {
@@ -203,12 +212,7 @@ export function validateWizardStep(stepId, draft, t) {
         }
       }
     } else if (draft.listen_mode !== 'proxy') {
-      const valid = (draft.port_backends || []).filter((item) => {
-        const host = String(item?.host || '').trim()
-        const port = Number(item?.port)
-        return Boolean(host) && Number.isInteger(port) && port >= 1 && port <= 65535
-      })
-      if (!valid.length) {
+      if (!hasValidPortBackend(draft)) {
         errors.backends = t('serviceWizard.validation.portBackendRequired')
       }
     }
@@ -220,6 +224,9 @@ export function validateWizardStep(stepId, draft, t) {
         errors['entry.frontend_url'] = t('serviceWizard.validation.frontendUrlRequired')
       }
     } else {
+      if (draft.listen_mode !== 'proxy' && !hasValidPortBackend(draft)) {
+        errors.backends = t('serviceWizard.validation.portBackendRequired')
+      }
       const port = Number(draft.listen_port)
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         errors['entry.listen_port'] = t('serviceWizard.validation.portRequired')
@@ -242,6 +249,10 @@ export function validateWizardStep(stepId, draft, t) {
       if (draft.listen_mode === 'proxy' && draft.proxy_entry_auth?.enabled && !String(draft.proxy_entry_auth.username || '').trim()) {
         errors['entry.proxy_entry_auth.username'] = t('serviceWizard.validation.proxyAuthUsernameRequired')
       }
+    }
+  } else if (stepId === 'pathHttps') {
+    if (hasInvalidPolicyOverlay(draft)) {
+      errors.policy_ref = t('serviceFields.policyLogging.policyOverlayInvalid')
     }
   }
   return errors

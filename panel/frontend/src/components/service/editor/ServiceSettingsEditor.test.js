@@ -44,6 +44,19 @@ const EGRESS_PROFILES = [
   { id: 5, name: 'Socks Out', type: 'socks', enabled: true }
 ]
 
+const AGENTS = [
+  { id: 'local', name: 'Local Node', status: 'online', config_blocked: '' },
+  { id: 'edge-1', name: 'Edge HK', status: 'online', config_blocked: '' }
+]
+
+async function selectBaseOption(wrapper, testId, value) {
+  await wrapper.get(`[data-testid="${testId}"] .base-select__trigger`).trigger('click')
+  const option = document.body.querySelector(`.base-select__list [role="option"][data-value="${value}"]`)
+  expect(option, `option ${value} in ${testId}`).toBeTruthy()
+  option.click()
+  await wrapper.vm.$nextTick()
+}
+
 describe('ServiceSettingsEditor — R6 capability coverage', () => {
   it('collapses all sections by default and covers every web advanced capability with customized badges', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
@@ -130,26 +143,22 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.get('[data-testid="service-tags-input"] input').setValue('media, prod')
     expect(wrapper.find('[data-testid="legacy-unmapped-callout"]').exists()).toBe(true)
 
-    // Open diff modal and verify diff table + cutover option, then confirm save
+    // Open diff modal: same-node entry change (redirect/http3) shows atomic update notice and hides cutover picker
     await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
     const diffTable = document.body.querySelector('[data-testid="service-diff-table"]')
     expect(diffTable).toBeTruthy()
     expect(diffTable.textContent).toContain('options.basic_auth')
     expect(diffTable.textContent).toContain('options.cors')
     expect(diffTable.textContent).toContain('routing')
-
-    // Choose parallel cutover since entry (redirect/http3) changed
-    const parallelRadio = document.body.querySelector('[data-testid="cutover-parallel-radio"]')
-    expect(parallelRadio).toBeTruthy()
-    parallelRadio.click()
-    await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('[data-testid="diff-same-node-entry-notice"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
 
     document.body.querySelector('[data-testid="confirm-diff-save"]').click()
     await wrapper.vm.$nextTick()
 
     const saved = wrapper.emitted('save')?.[0]?.[0]
     expect(saved).toBeTruthy()
-    expect(saved.input.cutover_mode).toBe('parallel')
+    expect(saved.input.cutover_mode).toBeUndefined()
     expect(saved.input.entry.redirect_http_to_https).toBe(true)
     expect(saved.input.entry.http3_enabled).toBe(true)
     expect(saved.input.backends).toEqual([{ url: 'http://127.0.0.1:8096' }, { url: 'http://127.0.0.2:8096' }])
@@ -269,6 +278,105 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     expect(saved.patch).toEqual({ name: 'Emby', tags: ['media'] })
     wrapper.unmount()
   })
+
+  it('exposes name/entry_agent_id/service_agent_id in edit mode and gates cutover picker on entry_agent_id change', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        agents: AGENTS
+      }
+    })
+
+    // Rename only -> meta-only patch, no cutover picker
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Emby Renamed')
+    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+    expect(document.body.querySelector('[data-testid="diff-meta-only-notice"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
+    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
+      isMetaOnly: true,
+      patch: { name: 'Emby Renamed', tags: [] }
+    })
+
+    // Move entry_agent_id from local -> edge-1 and set service_agent_id -> shows cutover picker and emits cutover_mode
+    await selectBaseOption(wrapper, 'editor-entry-agent-select', 'edge-1')
+    await selectBaseOption(wrapper, 'editor-service-agent-select', 'local')
+    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+
+    expect(document.body.querySelector('[data-testid="diff-entry-change-notice"]')).toBeTruthy()
+    const parallelRadio = document.body.querySelector('[data-testid="cutover-parallel-radio"]')
+    expect(parallelRadio).toBeTruthy()
+    parallelRadio.click()
+    await wrapper.vm.$nextTick()
+
+    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    await wrapper.vm.$nextTick()
+
+    const moved = wrapper.emitted('save')?.[1]?.[0]
+    expect(moved.isMetaOnly).toBe(false)
+    expect(moved.input.entry_agent_id).toBe('edge-1')
+    expect(moved.input.service_agent_id).toBe('local')
+    expect(moved.input.cutover_mode).toBe('parallel')
+    wrapper.unmount()
+  })
+
+  it('blocks opening diff modal and saving when policy_ref overlay JSON is invalid', async () => {
+    const serviceWithPolicy = {
+      ...BASE_WEB_SERVICE,
+      policy_ref: { id: 'policy:official.waf:default', overlay: { mode: 'block' } }
+    }
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: serviceWithPolicy
+      }
+    })
+
+    await wrapper.get('[data-test="editor-section-access-security"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{broken json')
+    await wrapper.vm.$nextTick()
+
+    const reviewBtn = wrapper.get('[data-testid="editor-review-diff-btn"]')
+    expect(reviewBtn.attributes('disabled')).toBeDefined()
+    expect(wrapper.vm.hasLocalValidationErrors).toBe(true)
+
+    await reviewBtn.trigger('click')
+    expect(document.body.querySelector('[data-testid="service-diff-table"]')).toBeNull()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('auto-expands sections with errors and shows options.basic_auth error even when basic_auth is disabled', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        errors: { 'options.basic_auth': 'basic auth users invalid' }
+      }
+    })
+
+    const section = wrapper.get('[data-test="editor-section-access-security"]')
+    expect(section.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(section.text()).toContain('basic auth users invalid')
+    wrapper.unmount()
+  })
+
+  it('disables relay_obfs switch when path_mode is auto', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        relayListeners: RELAY_LISTENERS
+      }
+    })
+
+    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    const obfsBtn = wrapper.get('[data-testid="relay-obfs-switch"] button')
+    expect(obfsBtn.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
 })
 
 describe('ServiceSettingsEditor en-US zero-leak', () => {
@@ -276,16 +384,21 @@ describe('ServiceSettingsEditor en-US zero-leak', () => {
 
   it('renders web and port editors and diff modal without Chinese leaks', async () => {
     const web = mount(ServiceSettingsEditor, {
-      props: { mode: 'edit', service: BASE_WEB_SERVICE, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
+      props: { mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
     })
     for (const trigger of web.findAll('.workbench-section__trigger')) {
       await trigger.trigger('click')
     }
     expect(collectLeakedChinese(web.element)).toEqual([])
+
+    // Verify cross-node cutover diff modal in en-US
+    await selectBaseOption(web, 'editor-entry-agent-select', 'edge-1')
+    await web.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+    expect(collectLeakedChinese(document.body)).toEqual([])
     web.unmount()
 
     const port = mount(ServiceSettingsEditor, {
-      props: { mode: 'edit', service: BASE_PORT_SERVICE, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
+      props: { mode: 'edit', service: BASE_PORT_SERVICE, agents: AGENTS, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
     })
     for (const trigger of port.findAll('.workbench-section__trigger')) {
       await trigger.trigger('click')

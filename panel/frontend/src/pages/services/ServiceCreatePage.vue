@@ -37,6 +37,7 @@
           v-else-if="currentStep === 'entry'"
           :draft="draft"
           :errors="fieldErrors"
+          @jump-step="handleJumpStep"
         />
 
         <WizardPathHttpsStep
@@ -56,6 +57,7 @@
           :request-error="previewRequestError"
           @refresh="runPreview"
           @jump-field="handleJumpField"
+          @update-redirect="handleUpdateConfirmRedirect"
         />
 
         <WizardProgressStep
@@ -123,7 +125,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { BaseButton, BaseCard, BaseStepper, PageHeader } from '../../components/base'
-import { createEmptyDraft, draftToServiceInput } from '../../components/service/fields'
+import { createEmptyDraft, draftToServiceInput, hasInvalidPolicyOverlay } from '../../components/service/fields'
 import {
   WIZARD_STEPS,
   WizardBackendStep,
@@ -166,6 +168,7 @@ const fieldErrors = ref({})
 const previewData = ref(null)
 const previewLoading = ref(false)
 const previewRequestError = ref('')
+let previewSeq = 0
 
 const createLoading = ref(false)
 const createError = ref('')
@@ -208,7 +211,7 @@ const stepperItems = computed(() => WIZARD_STEPS.map((id) => ({
 
 const currentInput = computed(() => draftToServiceInput(draft))
 
-const canSubmit = computed(() => Boolean(previewData.value?.valid && !previewRequestError.value))
+const canSubmit = computed(() => Boolean(previewData.value?.valid && !previewRequestError.value && !hasInvalidPolicyOverlay(draft)))
 
 function clearErrors() {
   fieldErrors.value = {}
@@ -248,11 +251,13 @@ function handlePrevious() {
 }
 
 async function runPreview() {
+  const seq = ++previewSeq
   previewLoading.value = true
   previewRequestError.value = ''
   previewData.value = null
   try {
     const result = await previewMutation.mutateAsync({ input: currentInput.value })
+    if (seq !== previewSeq) return
     previewData.value = result
     if (!result.valid && Array.isArray(result.errors)) {
       const map = {}
@@ -264,12 +269,15 @@ async function runPreview() {
       fieldErrors.value = {}
     }
   } catch (error) {
+    if (seq !== previewSeq) return
     previewRequestError.value = error?.message || String(error)
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length) {
       fieldErrors.value = { ...error.fieldErrors }
     }
   } finally {
-    previewLoading.value = false
+    if (seq === previewSeq) {
+      previewLoading.value = false
+    }
   }
 }
 
@@ -290,6 +298,20 @@ async function handleNext() {
 
 function handleJumpField(field) {
   currentStep.value = stepForFieldError(field)
+}
+
+function handleJumpStep(stepId) {
+  if (WIZARD_STEPS.includes(stepId)) {
+    currentStep.value = stepId
+  }
+}
+
+function handleUpdateConfirmRedirect({ enabled, status }) {
+  draft.redirect_http_to_https = Boolean(enabled)
+  if (status === 301 || status === 308) {
+    draft.redirect_http_status = status
+  }
+  runPreview()
 }
 
 async function handleSubmit() {
