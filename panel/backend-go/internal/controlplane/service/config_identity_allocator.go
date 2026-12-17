@@ -9,11 +9,15 @@ import (
 )
 
 type configIdentityAllocatorState struct {
-	LocalAgentID   string
-	Agents         []storage.AgentRow
-	LocalState     storage.LocalAgentStateRow
-	HTTPRules      []storage.HTTPRuleRow
-	L4Rules        []storage.L4RuleRow
+	LocalAgentID string
+	Agents       []storage.AgentRow
+	LocalState   storage.LocalAgentStateRow
+	HTTPRules    []storage.HTTPRuleRow
+	L4Rules      []storage.L4RuleRow
+	// Services seed the shared rule/service ID pool and the per-agent
+	// revision floors together with any remaining rule-era rows, so service
+	// IDs continue the historical rule ID sequence.
+	Services       []storage.Service
 	RelayListeners []storage.RelayListenerRow
 	EgressProfiles []storage.EgressProfileRow
 	Certificates   []storage.ManagedCertificateRow
@@ -39,6 +43,10 @@ type configIdentityAllocatorStore interface {
 
 type egressProfileLister interface {
 	ListEgressProfiles(context.Context) ([]storage.EgressProfileRow, error)
+}
+
+type serviceLister interface {
+	ListServices(context.Context) ([]storage.Service, error)
 }
 
 func newConfigIdentityAllocator(state configIdentityAllocatorState) *configIdentityAllocator {
@@ -92,6 +100,10 @@ func loadConfigIdentityAllocatorBaseState(ctx context.Context, cfg config.Config
 	if err != nil {
 		return configIdentityAllocatorState{}, err
 	}
+	services, err := listServiceRows(ctx, store)
+	if err != nil {
+		return configIdentityAllocatorState{}, err
+	}
 	certRows, err := store.ListManagedCertificates(ctx)
 	if err != nil {
 		return configIdentityAllocatorState{}, err
@@ -103,6 +115,7 @@ func loadConfigIdentityAllocatorBaseState(ctx context.Context, cfg config.Config
 		LocalState:     localState,
 		HTTPRules:      httpRows,
 		L4Rules:        l4Rows,
+		Services:       services,
 		RelayListeners: relayRows,
 		EgressProfiles: egressRows,
 		Certificates:   certRows,
@@ -111,6 +124,11 @@ func loadConfigIdentityAllocatorBaseState(ctx context.Context, cfg config.Config
 
 func (a *configIdentityAllocator) AllocateRuleID(preferredID int) int {
 	return allocatePreferredID(a.usedRuleIDs, preferredID)
+}
+
+// AllocateServiceID allocates from the shared rule/service ID pool.
+func (a *configIdentityAllocator) AllocateServiceID(preferredID int) int {
+	return a.AllocateRuleID(preferredID)
 }
 
 func (a *configIdentityAllocator) AllocateListenerID(preferredID int) int {
@@ -185,6 +203,11 @@ func (a *configIdentityAllocator) seedIDs(state configIdentityAllocatorState) {
 			a.usedRuleIDs[row.ID] = struct{}{}
 		}
 	}
+	for _, service := range state.Services {
+		for _, id := range storage.ServiceRuntimeEntryIDs(service) {
+			a.usedRuleIDs[id] = struct{}{}
+		}
+	}
 	for _, row := range state.RelayListeners {
 		if row.ID > 0 {
 			a.usedListenerIDs[row.ID] = struct{}{}
@@ -248,15 +271,30 @@ func configIdentityRevisionRows(state configIdentityAllocatorState) ([]storage.H
 		}
 	}
 
-	httpRows := make([]storage.HTTPRuleRow, 0, len(state.HTTPRules))
-	for _, row := range state.HTTPRules {
+	sourceHTTPRows := state.HTTPRules
+	sourceL4Rows := state.L4Rules
+	if len(state.Services) > 0 {
+		sourceHTTPRows = append([]storage.HTTPRuleRow(nil), state.HTTPRules...)
+		sourceL4Rows = append([]storage.L4RuleRow(nil), state.L4Rules...)
+		for _, service := range state.Services {
+			compiled, err := storage.CompileServiceRows(service)
+			if err != nil {
+				continue
+			}
+			sourceHTTPRows = append(sourceHTTPRows, compiled.HTTPRules...)
+			sourceL4Rows = append(sourceL4Rows, compiled.L4Rules...)
+		}
+	}
+
+	httpRows := make([]storage.HTTPRuleRow, 0, len(sourceHTTPRows))
+	for _, row := range sourceHTTPRows {
 		if !configIdentityRuleReferencesExcludedResource(row.RelayLayersJSON, row.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
 			httpRows = append(httpRows, row)
 		}
 	}
 
-	l4Rows := make([]storage.L4RuleRow, 0, len(state.L4Rules))
-	for _, row := range state.L4Rules {
+	l4Rows := make([]storage.L4RuleRow, 0, len(sourceL4Rows))
+	for _, row := range sourceL4Rows {
 		if l4RuleRowSupported(row) && !configIdentityRuleReferencesExcludedResource(row.RelayLayersJSON, row.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
 			l4Rows = append(l4Rows, row)
 		}
@@ -327,6 +365,14 @@ func listAllL4RuleRows(ctx context.Context, store configIdentityAllocatorStore, 
 		rows = append(rows, agentRows...)
 	}
 	return rows, nil
+}
+
+func listServiceRows(ctx context.Context, store configIdentityAllocatorStore) ([]storage.Service, error) {
+	lister, ok := store.(serviceLister)
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListServices(ctx)
 }
 
 func listEgressProfileRows(ctx context.Context, store configIdentityAllocatorStore) ([]storage.EgressProfileRow, error) {

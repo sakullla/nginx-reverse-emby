@@ -1,0 +1,284 @@
+package storage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// EnsureServicesSchema creates the services table and the relay listener
+// ownership column on stores whose bootstrap does not migrate them yet.
+func (s *GormStore) EnsureServicesSchema(ctx context.Context) error {
+	return s.db.WithContext(ctx).AutoMigrate(&ServiceRow{}, &RelayListenerRow{})
+}
+
+func (s *GormStore) servicesTableExists() bool {
+	return s.db.Migrator().HasTable(&ServiceRow{})
+}
+
+// ListServices returns every service ordered by ID. Before the services table
+// exists (pre service-center schema) it returns an empty list.
+func (s *GormStore) ListServices(ctx context.Context) ([]Service, error) {
+	if !s.servicesTableExists() {
+		return []Service{}, nil
+	}
+	var rows []ServiceRow
+	if err := s.db.WithContext(ctx).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return DecodeServiceRows(rows)
+}
+
+// ListServicesForAgent returns services whose current or previous (cutover)
+// entry runs on agentID.
+func (s *GormStore) ListServicesForAgent(ctx context.Context, agentID string) ([]Service, error) {
+	services, err := s.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agentID = strings.TrimSpace(agentID)
+	filtered := make([]Service, 0, len(services))
+	for _, service := range services {
+		for _, entryAgentID := range ServiceEntryAgentIDs(service) {
+			if entryAgentID == agentID {
+				filtered = append(filtered, service)
+				break
+			}
+		}
+	}
+	return filtered, nil
+}
+
+func (s *GormStore) GetService(ctx context.Context, id int) (Service, bool, error) {
+	if !s.servicesTableExists() {
+		return Service{}, false, nil
+	}
+	var row ServiceRow
+	err := s.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Service{}, false, nil
+	}
+	if err != nil {
+		return Service{}, false, err
+	}
+	service, err := DecodeServiceRow(row)
+	if err != nil {
+		return Service{}, false, err
+	}
+	return service, true, nil
+}
+
+// SaveService inserts or replaces one service. An empty EntryToken keeps the
+// stored token, or a new token is generated for a new service.
+func (s *GormStore) SaveService(ctx context.Context, service Service) error {
+	return s.SaveServices(ctx, []Service{service})
+}
+
+// SaveServices inserts or replaces services in one transaction.
+func (s *GormStore) SaveServices(ctx context.Context, services []Service) error {
+	if len(services) == 0 {
+		return nil
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		ids := make([]int, 0, len(services))
+		for _, service := range services {
+			if service.ID <= 0 {
+				return fmt.Errorf("service id must be positive")
+			}
+			ids = append(ids, service.ID)
+		}
+		var existing []ServiceRow
+		if err := tx.Select("id", "entry_token").Where("id IN ?", ids).Find(&existing).Error; err != nil {
+			return err
+		}
+		tokens := make(map[int]string, len(existing))
+		for _, row := range existing {
+			tokens[row.ID] = row.EntryToken
+		}
+		rows := make([]ServiceRow, 0, len(services))
+		seen := make(map[int]struct{}, len(services))
+		for _, service := range services {
+			if _, duplicate := seen[service.ID]; duplicate {
+				return fmt.Errorf("service id %d is duplicated", service.ID)
+			}
+			seen[service.ID] = struct{}{}
+			if strings.TrimSpace(service.EntryToken) == "" {
+				service.EntryToken = tokens[service.ID]
+			}
+			if strings.TrimSpace(service.EntryToken) == "" {
+				token, err := newPolicyEntryToken()
+				if err != nil {
+					return err
+				}
+				service.EntryToken = token
+			}
+			row, err := EncodeServiceRow(service)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+		}
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&rows).Error
+	})
+}
+
+func (s *GormStore) DeleteService(ctx context.Context, id int) error {
+	if !s.servicesTableExists() {
+		return nil
+	}
+	return s.db.WithContext(ctx).Where("id = ?", id).Delete(&ServiceRow{}).Error
+}
+
+// SetRelayListenerManagedBy marks (serviceID > 0) or releases (serviceID <= 0)
+// service ownership of a relay listener.
+func (s *GormStore) SetRelayListenerManagedBy(ctx context.Context, listenerID int, serviceID int) error {
+	var value any
+	if serviceID > 0 {
+		value = serviceID
+	}
+	return s.db.WithContext(ctx).Model(&RelayListenerRow{}).Where("id = ?", listenerID).Update("managed_by_service_id", value).Error
+}
+
+// ListServiceManagedRelayListeners returns listeners owned by serviceID.
+func (s *GormStore) ListServiceManagedRelayListeners(ctx context.Context, serviceID int) ([]RelayListenerRow, error) {
+	var rows []RelayListenerRow
+	if err := s.db.WithContext(ctx).Where("managed_by_service_id = ?", serviceID).Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for index := range rows {
+		normalizeRelayListenerRow(&rows[index])
+	}
+	return rows, nil
+}
+
+// EncodeServiceRow converts a service to its persisted row.
+func EncodeServiceRow(service Service) (ServiceRow, error) {
+	tags := service.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	backends := service.Backends
+	if backends == nil {
+		backends = []ServiceBackend{}
+	}
+	encoded := map[string]any{
+		"tags":           tags,
+		"entry":          service.Entry,
+		"backends":       backends,
+		"load_balancing": service.LoadBalancing,
+		"routing":        service.Routing,
+		"options":        service.Options,
+		"state":          service.State,
+	}
+	columns := make(map[string]string, len(encoded))
+	for name, value := range encoded {
+		data, err := json.Marshal(value)
+		if err != nil {
+			return ServiceRow{}, fmt.Errorf("encode service %d %s: %w", service.ID, name, err)
+		}
+		columns[name] = string(data)
+	}
+	policyRef := ""
+	if service.PolicyRef != nil {
+		data, err := json.Marshal(service.PolicyRef)
+		if err != nil {
+			return ServiceRow{}, fmt.Errorf("encode service %d policy_ref: %w", service.ID, err)
+		}
+		policyRef = string(data)
+	}
+	return ServiceRow{
+		ID:                service.ID,
+		Kind:              strings.TrimSpace(service.Kind),
+		Name:              service.Name,
+		EntryAgentID:      strings.TrimSpace(service.EntryAgentID),
+		ServiceAgentID:    strings.TrimSpace(service.ServiceAgentID),
+		Enabled:           service.Enabled,
+		TagsJSON:          columns["tags"],
+		EntryJSON:         columns["entry"],
+		BackendsJSON:      columns["backends"],
+		LoadBalancingJSON: columns["load_balancing"],
+		RoutingJSON:       columns["routing"],
+		OptionsJSON:       columns["options"],
+		PolicyRefJSON:     policyRef,
+		EgressProfileID:   copyOptionalPositiveInt(service.EgressProfileID),
+		AccessLogEnabled:  copyOptionalBool(service.AccessLogEnabled),
+		EntryToken:        service.EntryToken,
+		Revision:          service.Revision,
+		StateJSON:         columns["state"],
+		CreatedAt:         service.CreatedAt,
+		UpdatedAt:         service.UpdatedAt,
+	}, nil
+}
+
+// DecodeServiceRow converts a persisted row to a service.
+func DecodeServiceRow(row ServiceRow) (Service, error) {
+	service := Service{
+		ID:               row.ID,
+		Kind:             strings.TrimSpace(row.Kind),
+		Name:             row.Name,
+		EntryAgentID:     strings.TrimSpace(row.EntryAgentID),
+		ServiceAgentID:   strings.TrimSpace(row.ServiceAgentID),
+		Enabled:          row.Enabled,
+		EgressProfileID:  copyOptionalPositiveInt(row.EgressProfileID),
+		AccessLogEnabled: copyOptionalBool(row.AccessLogEnabled),
+		EntryToken:       row.EntryToken,
+		Revision:         row.Revision,
+		CreatedAt:        row.CreatedAt,
+		UpdatedAt:        row.UpdatedAt,
+	}
+	for _, column := range []struct {
+		name     string
+		raw      string
+		fallback string
+		target   any
+	}{
+		{"tags", row.TagsJSON, "[]", &service.Tags},
+		{"entry", row.EntryJSON, "{}", &service.Entry},
+		{"backends", row.BackendsJSON, "[]", &service.Backends},
+		{"load_balancing", row.LoadBalancingJSON, "{}", &service.LoadBalancing},
+		{"routing", row.RoutingJSON, "{}", &service.Routing},
+		{"options", row.OptionsJSON, "{}", &service.Options},
+		{"state", row.StateJSON, "{}", &service.State},
+	} {
+		raw := defaultJSON(column.raw, column.fallback)
+		if raw == "null" {
+			raw = column.fallback
+		}
+		if err := json.Unmarshal([]byte(raw), column.target); err != nil {
+			return Service{}, fmt.Errorf("decode service %d %s: %w", row.ID, column.name, err)
+		}
+	}
+	if service.Tags == nil {
+		service.Tags = []string{}
+	}
+	if service.Backends == nil {
+		service.Backends = []ServiceBackend{}
+	}
+	if raw := strings.TrimSpace(row.PolicyRefJSON); raw != "" && raw != "null" {
+		// Same fail-closed rule as rule-era rows: a malformed persisted policy
+		// attachment must reach the Agent as an invalid reference instead of
+		// silently dropping protection.
+		service.PolicyRef = parsePolicyRef(raw)
+	}
+	return service, nil
+}
+
+// DecodeServiceRows decodes rows and keeps them ordered by ID.
+func DecodeServiceRows(rows []ServiceRow) ([]Service, error) {
+	services := make([]Service, 0, len(rows))
+	for _, row := range rows {
+		service, err := DecodeServiceRow(row)
+		if err != nil {
+			return nil, err
+		}
+		services = append(services, service)
+	}
+	sort.SliceStable(services, func(i, j int) bool { return services[i].ID < services[j].ID })
+	return services, nil
+}
