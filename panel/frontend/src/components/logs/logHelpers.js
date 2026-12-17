@@ -1,0 +1,336 @@
+import { getAgentStatus } from '../../utils/agentHelpers.js'
+
+export const PRESET_MS = Object.freeze({
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000
+})
+
+export const CLIENT_PAGE_SIZE_OPTIONS = Object.freeze([
+  { value: 20, label: '20' },
+  { value: 50, label: '50' },
+  { value: 100, label: '100' }
+])
+
+export const AUDIT_PAGE_SIZE_OPTIONS = Object.freeze([
+  { value: 20, label: '20' },
+  { value: 50, label: '50' },
+  { value: 100, label: '100' },
+  { value: 200, label: '200' }
+])
+
+export function safeApiFn(mod, key) {
+  try {
+    const fn = mod?.[key]
+    return typeof fn === 'function' ? fn : null
+  } catch {
+    return null
+  }
+}
+
+export function isAgentOnline(agent) {
+  return getAgentStatus(agent) === 'online'
+}
+
+export function isAgentReachable(agent) {
+  return Boolean(agent && (agent.is_local || isAgentOnline(agent)))
+}
+
+export function toRFC3339(raw) {
+  const val = String(raw || '').trim()
+  if (!val) return ''
+  const parsed = new Date(val)
+  if (Number.isNaN(parsed.getTime())) return ''
+  return parsed.toISOString()
+}
+
+export function resolveTimeWindow(filter) {
+  const preset = String(filter?.timeRange || '').trim()
+  if (!preset) return { since: '', until: '' }
+  if (preset === 'custom') {
+    return {
+      since: toRFC3339(filter.since),
+      until: toRFC3339(filter.until)
+    }
+  }
+  const offsetMs = PRESET_MS[preset]
+  if (!offsetMs) return { since: '', until: '' }
+  const now = new Date()
+  return {
+    since: new Date(now.getTime() - offsetMs).toISOString(),
+    until: now.toISOString()
+  }
+}
+
+export function formatLogTime(raw, locale) {
+  if (!raw) return '—'
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return String(raw)
+  return date.toLocaleString(locale)
+}
+
+export function formatBytes(n, { mbDecimals = 1 } = {}) {
+  if (n == null) return '—'
+  const val = Number(n)
+  if (!Number.isFinite(val)) return '—'
+  if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(mbDecimals)} MB`
+  if (val >= 1024) return `${(val / 1024).toFixed(1)} KB`
+  return `${val} B`
+}
+
+export function formatBytePair(inBytes, outBytes) {
+  if (!inBytes && !outBytes) return '—'
+  return `↓${formatBytes(inBytes || 0)} / ↑${formatBytes(outBytes || 0)}`
+}
+
+export function formatAccessTarget(entry) {
+  if (entry?.host && entry?.path) return `${entry.host}${entry.path}`
+  return entry?.host || entry?.path || entry?.upstream || '—'
+}
+
+export function isAccessErrorEntry(entry) {
+  const status = Number(entry?.status || 0)
+  const outcome = String(entry?.outcome || '').toLowerCase()
+  return (
+    status >= 400 ||
+    outcome === 'error' ||
+    outcome === 'denied' ||
+    outcome === 'blocked' ||
+    outcome === 'unauthorized' ||
+    Boolean(entry?.error)
+  )
+}
+
+export function accessStatusTone(entry) {
+  const status = Number(entry?.status || 0)
+  const outcome = String(entry?.outcome || '').toLowerCase()
+  if (status >= 500 || outcome === 'error') return 'danger'
+  if (status >= 400 || outcome === 'denied' || outcome === 'blocked' || outcome === 'unauthorized') return 'warning'
+  if (status >= 200 && status < 400) return 'success'
+  return outcome === 'ok' ? 'success' : 'neutral'
+}
+
+export function runtimeLevelTone(level) {
+  switch (String(level || '').toLowerCase()) {
+    case 'error':
+      return 'danger'
+    case 'warn':
+    case 'warning':
+      return 'warning'
+    case 'debug':
+      return 'neutral'
+    default:
+      return 'primary'
+  }
+}
+
+export function auditResultTone(result) {
+  const r = String(result || '').toLowerCase()
+  if (r === 'succeeded' || r === 'ok' || r === 'allowed') return 'success'
+  if (r === 'denied') return 'warning'
+  if (r === 'failed' || r === 'error') return 'danger'
+  return 'neutral'
+}
+
+export function formatAuditResultLabel(result, t) {
+  const r = String(result || '').toLowerCase()
+  if (r === 'succeeded') return t('common.succeeded')
+  if (r === 'failed') return t('common.failed')
+  if (r === 'denied') return t('common.denied')
+  return result || t('common.unknown')
+}
+
+export function methodClass(method, prefix = 'logs-method') {
+  const m = String(method || '').toUpperCase()
+  if (m === 'GET' || m === 'HEAD') return `${prefix}--get`
+  if (m === 'POST') return `${prefix}--post`
+  if (m === 'PUT' || m === 'PATCH') return `${prefix}--put`
+  if (m === 'DELETE') return `${prefix}--delete`
+  return `${prefix}--other`
+}
+
+export function latencyClass(ms, prefix = 'logs-latency') {
+  const n = Number(ms || 0)
+  if (n >= 2000) return `${prefix}--danger`
+  if (n >= 500) return `${prefix}--warn`
+  return ''
+}
+
+export function positiveIntString(raw) {
+  if (raw == null) return ''
+  const trimmed = String(raw).trim()
+  if (!trimmed) return ''
+  const num = Number(trimmed)
+  if (!Number.isInteger(num) || num <= 0) return ''
+  return String(num)
+}
+
+/**
+ * Extracts the service ID from an access log entry.
+ * Prefers service_id (v2 agents) and falls back to rule_id (pre-v2 agents sharing the same ID pool).
+ */
+export function getEntryServiceId(entry) {
+  if (!entry || typeof entry !== 'object') return ''
+  const fromService = positiveIntString(entry.service_id)
+  if (fromService) return fromService
+  return positiveIntString(entry.rule_id)
+}
+
+/**
+ * Human-readable entry hint for a service (stripped frontend_url or PROTO :port[-end]).
+ */
+export function formatServiceEntryHint(service) {
+  if (!service || typeof service !== 'object') return ''
+  const entry = service.entry && typeof service.entry === 'object' ? service.entry : {}
+  const kind = String(service.kind || '').trim().toLowerCase()
+  const rawUrl = String(entry.frontend_url || service.frontend_url || '').trim()
+  if (kind === 'web' || rawUrl) {
+    if (rawUrl) {
+      return rawUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+    }
+  }
+  const proto = String(entry.protocol || service.protocol || 'tcp').toUpperCase()
+  const startPort = Number(entry.listen_port ?? service.listen_port ?? 0)
+  const endPort = Number(entry.listen_port_end ?? service.listen_port_end ?? 0)
+  if (startPort > 0) {
+    const portPart = endPort > startPort ? `${startPort}-${endPort}` : `${startPort}`
+    return `${proto} :${portPart}`
+  }
+  return ''
+}
+
+/**
+ * Primary display name for a service in log tables, filters, and drawers.
+ */
+export function formatServiceLabel(service) {
+  if (!service || typeof service !== 'object') return ''
+  const name = String(service.name || '').trim()
+  if (name) return name
+  const entryHint = formatServiceEntryHint(service)
+  if (entryHint) return entryHint
+  const id = positiveIntString(service.id)
+  return id ? `#${id}` : ''
+}
+
+/**
+ * Protocol group ('http' | 'l4') matching the access log protocol filter.
+ */
+export function serviceProtocolGroup(service) {
+  const kind = String(service?.kind || '').trim().toLowerCase()
+  if (kind === 'port') return 'l4'
+  if (kind === 'web') return 'http'
+  if (service?.entry?.listen_port || service?.listen_port) return 'l4'
+  return 'http'
+}
+
+/**
+ * Checks whether a service is associated with a given agentId (entry, service, or active node).
+ */
+export function serviceMatchesAgent(service, agentId) {
+  const target = String(agentId || '').trim()
+  if (!target) return true
+  if (!service || typeof service !== 'object') return false
+  const entryAgent = String(service.entry_agent_id || '').trim()
+  const serviceAgent = String(service.service_agent_id || '').trim()
+  const nodes = Array.isArray(service.nodes) ? service.nodes : []
+  if (!entryAgent && !serviceAgent && !nodes.length) return true
+  if (entryAgent === target || serviceAgent === target) return true
+  return nodes.some((node) => String(node?.agent_id || '').trim() === target)
+}
+
+/**
+ * Builds a lookup map keyed by String(service.id).
+ */
+export function buildServiceLookupMap(services = []) {
+  const map = new Map()
+  if (!Array.isArray(services)) return map
+  for (const svc of services) {
+    const id = positiveIntString(svc?.id)
+    if (!id) continue
+    map.set(id, {
+      id,
+      kind: String(svc.kind || '').trim().toLowerCase(),
+      name: formatServiceLabel(svc),
+      entryHint: formatServiceEntryHint(svc),
+      protocolGroup: serviceProtocolGroup(svc),
+      raw: svc
+    })
+  }
+  return map
+}
+
+/**
+ * Resolves an audit event to its numeric service ID string (e.g. '12') or '' if unrelated.
+ * Mirrors backend auditEventServiceID:
+ *  - explicit ev.service_id (from auditEventView)
+ *  - target_kind === 'service' with numeric target_id
+ *  - legacy target_kind === 'http_rule' | 'l4_rule' with '<agent>:<id>' or '<id>'
+ */
+export function resolveAuditServiceId(ev) {
+  if (!ev || typeof ev !== 'object') return ''
+  const explicit = positiveIntString(ev.service_id)
+  if (explicit) return explicit
+
+  const kind = String(ev.target_kind || '').trim().toLowerCase()
+  let targetId = String(ev.target_id || '').trim()
+  if (!targetId) return ''
+
+  if (kind === 'service') {
+    return positiveIntString(targetId)
+  }
+  if (kind === 'http_rule' || kind === 'l4_rule') {
+    const colonIdx = targetId.lastIndexOf(':')
+    if (colonIdx >= 0) {
+      targetId = targetId.slice(colonIdx + 1)
+    }
+    return positiveIntString(targetId)
+  }
+  return ''
+}
+
+export function isLegacyRuleAuditTarget(ev) {
+  const kind = String(ev?.target_kind || '').trim().toLowerCase()
+  return (kind === 'http_rule' || kind === 'l4_rule') && Boolean(resolveAuditServiceId(ev))
+}
+
+export function formatAuditTarget(ev) {
+  if (ev?.target_kind && ev?.target_id) return `${ev.target_kind}:${ev.target_id}`
+  return ev?.target_kind || ev?.target_id || '—'
+}
+
+export function formatMetadataPreview(meta) {
+  if (!meta || typeof meta !== 'object' || Object.keys(meta).length === 0) return '—'
+  try {
+    const serialized = JSON.stringify(meta)
+    return serialized.length > 140 ? `${serialized.slice(0, 140)}…` : serialized
+  } catch {
+    return '—'
+  }
+}
+
+export function serviceDetailPath(serviceId) {
+  return `/services/${encodeURIComponent(String(serviceId))}`
+}
+
+export function resolveServiceHref(router, serviceId) {
+  const path = serviceDetailPath(serviceId)
+  try {
+    return router?.resolve?.(path)?.href || path
+  } catch {
+    return path
+  }
+}
+
+export function navigateToService(router, event, serviceId) {
+  const id = positiveIntString(serviceId)
+  if (!id) return false
+  if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (typeof event.button === 'number' && event.button !== 0))) {
+    event.stopPropagation?.()
+    return false
+  }
+  event?.preventDefault?.()
+  event?.stopPropagation?.()
+  router?.push?.(serviceDetailPath(id))?.catch?.(() => {})
+  return true
+}

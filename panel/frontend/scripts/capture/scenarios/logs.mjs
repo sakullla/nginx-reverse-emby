@@ -1,11 +1,52 @@
-// Capture scenario: logs center (access, runtime, audit).
+// Capture scenario: logs center (access, runtime, audit) and detail drawers.
 import { L } from '../config.mjs'
+
+function createLogFixtureServices() {
+  return [
+    {
+      id: 1,
+      kind: 'web',
+      name: L('Emby 家庭影院', 'Emby Home Theater'),
+      entry_agent_id: 'local',
+      enabled: true,
+      status: 'active',
+      entry: { frontend_url: 'https://local.jellyfin.staging.proxy.services.internal.company.io' }
+    },
+    {
+      id: 2,
+      kind: 'web',
+      name: L('Plex 媒体库', 'Plex Media'),
+      entry_agent_id: 'local',
+      enabled: true,
+      status: 'active',
+      entry: { frontend_url: 'https://local.plex.dev.proxy.infra.production.aws.cloud' }
+    },
+    {
+      id: 3,
+      kind: 'web',
+      name: L('Navidrome 音乐', 'Navidrome Music'),
+      entry_agent_id: 'local',
+      enabled: true,
+      status: 'degraded',
+      entry: { frontend_url: 'https://local.navidrome.test.proxy.apps.staging.devops.net' }
+    },
+    {
+      id: 5,
+      kind: 'port',
+      name: L('Minecraft 服务器', 'Minecraft Server'),
+      entry_agent_id: 'local',
+      enabled: true,
+      status: 'active',
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' }
+    }
+  ]
+}
 
 const logFixtureAccessEntries = [
   {
     timestamp: '2026-12-16T09:51:12Z',
-    protocol: 'http',
-    rule_id: 1,
+    protocol: 'https',
+    service_id: 1,
     client_ip: '203.0.113.42',
     method: 'GET',
     host: 'local.jellyfin.staging.proxy.services.internal.company.io',
@@ -24,8 +65,8 @@ const logFixtureAccessEntries = [
   },
   {
     timestamp: '2026-12-16T09:49:44Z',
-    protocol: 'http',
-    rule_id: 2,
+    protocol: 'https',
+    service_id: 2,
     client_ip: '198.51.100.18',
     method: 'GET',
     host: 'local.plex.dev.proxy.infra.production.aws.cloud',
@@ -39,8 +80,8 @@ const logFixtureAccessEntries = [
   },
   {
     timestamp: '2026-12-16T09:47:19Z',
-    protocol: 'http',
-    rule_id: 2,
+    protocol: 'https',
+    service_id: 2,
     client_ip: '198.51.100.99',
     method: 'POST',
     host: 'local.plex.dev.proxy.infra.production.aws.cloud',
@@ -55,8 +96,8 @@ const logFixtureAccessEntries = [
   },
   {
     timestamp: '2026-12-16T09:44:05Z',
-    protocol: 'http',
-    rule_id: 3,
+    protocol: 'https',
+    service_id: 3,
     client_ip: '203.0.113.88',
     method: 'GET',
     host: 'local.navidrome.test.proxy.apps.staging.devops.net',
@@ -72,7 +113,7 @@ const logFixtureAccessEntries = [
   {
     timestamp: '2026-12-16T09:40:31Z',
     protocol: 'l4',
-    rule_id: 1,
+    service_id: 5,
     client_ip: '203.0.113.77',
     host: '0.0.0.0:25565',
     upstream: '192.168.1.20:25565',
@@ -89,7 +130,7 @@ const logFixtureRuntimeEntries = [
     timestamp: '2026-12-16T09:50:12Z',
     level: 'error',
     source: 'http-proxy',
-    message: 'upstream dial tcp 192.168.1.13:4533: i/o timeout (rule_id=3, host=local.navidrome.test.proxy.apps.staging.devops.net)'
+    message: 'upstream dial tcp 192.168.1.13:4533: i/o timeout (service_id=3, host=local.navidrome.test.proxy.apps.staging.devops.net)'
   },
   {
     timestamp: '2026-12-16T09:48:30Z',
@@ -101,7 +142,7 @@ const logFixtureRuntimeEntries = [
     timestamp: '2026-12-16T09:45:01Z',
     level: 'info',
     source: 'config-apply',
-    message: 'applied desired revision 5 (100 HTTP rules, 5 L4 rules, 2 TLS certs) in 18ms'
+    message: 'applied desired revision 5 (4 services, 2 TLS certs) in 18ms'
   },
   {
     timestamp: '2026-12-16T09:41:55Z',
@@ -114,12 +155,28 @@ const logFixtureRuntimeEntries = [
 function createLogFixtureAuditEvents() {
   return [
     {
+      id: 'aud-300',
+      created_at: '2026-12-16T09:55:10Z',
+      actor_id: 'admin',
+      action: 'service.update',
+      target_kind: 'service',
+      target_id: '1',
+      service_id: 1,
+      result: 'succeeded',
+      metadata: {
+        entry_agent_id: 'local',
+        frontend_url: 'https://local.jellyfin.staging.proxy.services.internal.company.io',
+        changed_fields: ['options.security_headers', 'entry.http3_enabled']
+      }
+    },
+    {
       id: 'aud-301',
       created_at: '2026-12-16T09:52:00Z',
       actor_id: 'admin',
       action: 'http_rule.update',
       target_kind: 'http_rule',
-      target_id: '2',
+      target_id: 'local:2',
+      service_id: 2,
       result: 'succeeded',
       metadata: {
         agent_id: 'local',
@@ -162,33 +219,54 @@ function createLogFixtureAuditEvents() {
       actor_id: 'admin',
       action: 'l4_rule.create',
       target_kind: 'l4_rule',
-      target_id: '2',
+      target_id: 'local:5',
       result: 'succeeded',
       metadata: {
         agent_id: 'local',
-        listen_mode: 'tls_sni',
-        listen_port: 8443,
-        sni_hosts: ['stream.example.com', '*.media.example.com']
+        listen_mode: 'tcp',
+        listen_port: 25565
       }
     }
   ]
 }
 
 export function createFixtureState() {
-  return { auditEvents: createLogFixtureAuditEvents() }
+  return {
+    auditEvents: createLogFixtureAuditEvents(),
+    services: createLogFixtureServices()
+  }
 }
 
-export function handleApi({ route, url, pathname, method, state, json }) {
+export function handleApi({ route, request, url, pathname, method, state, json }) {
+  // Scope /services lookup strictly to /logs so we never shadow other scenarios (e.g. /services).
+  if (pathname === '/services' && method === 'GET') {
+    const referer = request?.headers?.()?.referer || ''
+    if (/\/logs(?:[?#]|$)/.test(referer)) {
+      const items = state.services || []
+      return json(route, {
+        services: items,
+        total: items.length,
+        page: 1,
+        page_size: items.length,
+        counts: {
+          all: items.length,
+          web: items.filter((s) => s.kind === 'web').length,
+          port: items.filter((s) => s.kind === 'port').length
+        }
+      })
+    }
+  }
   const accessLogsMatch = pathname.match(/^\/agents\/([^/]+)\/access-logs$/)
   if (accessLogsMatch && method === 'GET') {
     const agentId = decodeURIComponent(accessLogsMatch[1])
     const proto = (url.searchParams.get('protocol') || '').trim().toLowerCase()
     const statusClass = (url.searchParams.get('status_class') || '').trim().toLowerCase()
-    const ruleId = (url.searchParams.get('rule_id') || url.searchParams.get('service_id') || '').trim()
+    const serviceId = (url.searchParams.get('service_id') || url.searchParams.get('rule_id') || '').trim()
     const q = (url.searchParams.get('q') || '').trim().toLowerCase()
     const entries = logFixtureAccessEntries.filter((entry) => {
-      if (proto && entry.protocol !== proto) return false
-      if (ruleId && String(entry.rule_id) !== ruleId) return false
+      if (proto === 'http' && entry.protocol !== 'http' && entry.protocol !== 'https') return false
+      if (proto === 'l4' && entry.protocol !== 'l4') return false
+      if (serviceId && String(entry.service_id) !== serviceId) return false
       if (statusClass === '2xx' && !(entry.status >= 200 && entry.status < 300)) return false
       if (statusClass === '3xx' && !(entry.status >= 300 && entry.status < 400)) return false
       if (statusClass === '4xx' && !(entry.status >= 400 && entry.status < 500)) return false
@@ -256,12 +334,18 @@ export const steps = [
       const runtimeItem = page.locator('[data-testid="runtime-log-row"], [data-testid="runtime-log-card"]').filter({ visible: true }).first()
       await runtimeItem.waitFor({ timeout: 8000 })
       await capture('logs-runtime')
+      await runtimeItem.click()
+      await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
+      await capture('logs-runtime-detail')
+      await closeDialog()
 
       await page.locator('[data-testid="logs-tab-audit"]').click()
       const auditItem = page.locator('[data-testid="audit-log-row"], [data-testid="audit-log-card"]').filter({ visible: true }).first()
       await auditItem.waitFor({ timeout: 8000 })
       await capture('logs-audit')
-      await auditItem.click()
+      // Click the legacy http_rule audit row (2nd item) to showcase Related Service mapping in drawer
+      const legacyAuditItem = page.locator('[data-testid="audit-log-row"], [data-testid="audit-log-card"]').filter({ visible: true }).nth(1)
+      await legacyAuditItem.click()
       await page.locator('[data-testid="log-detail-drawer"]').waitFor({ timeout: 4000 })
       await capture('logs-audit-detail')
       await closeDialog()

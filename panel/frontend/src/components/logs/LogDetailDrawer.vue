@@ -16,7 +16,7 @@
               <BaseBadge tone="neutral" size="md" mono>
                 {{ (entry.protocol || 'http').toUpperCase() }}
               </BaseBadge>
-              <span v-if="entry.method" class="log-detail__method" :class="methodClass(entry.method)">
+              <span v-if="entry.method" class="log-detail__method" :class="methodClass(entry.method, 'log-detail__method')">
                 {{ entry.method }}
               </span>
               <BaseBadge :tone="accessStatusTone(entry)" size="md" mono>
@@ -35,14 +35,18 @@
 
             <template v-else>
               <BaseBadge :tone="auditResultTone(entry.result)" size="md">
-                {{ formatAuditResultLabel(entry.result) }}
+                {{ formatAuditResultLabel(entry.result, t) }}
               </BaseBadge>
               <BaseBadge v-if="entry.action" tone="primary" size="md" mono>
                 {{ entry.action }}
               </BaseBadge>
             </template>
           </div>
-          <span v-if="kind === 'access' && entry.duration_ms != null" class="log-detail__latency" :class="latencyClass(entry.duration_ms)">
+          <span
+            v-if="kind === 'access' && entry.duration_ms != null"
+            class="log-detail__latency"
+            :class="latencyClass(entry.duration_ms, 'log-detail__latency')"
+          >
             {{ entry.duration_ms }} ms
           </span>
         </div>
@@ -76,7 +80,18 @@
             >
               <dt class="log-detail__label">{{ field.label }}</dt>
               <dd class="log-detail__value" :class="{ 'log-detail__value--mono': field.mono }">
-                {{ field.value }}
+                <a
+                  v-if="field.serviceId"
+                  class="log-detail__service-link"
+                  :href="resolveServiceHref(router, field.serviceId)"
+                  :title="t('logs.openServiceHint')"
+                  data-testid="log-detail-service-link"
+                  @click="handleServiceLinkClick($event, field.serviceId)"
+                >
+                  <span>{{ field.value }}</span>
+                  <span v-if="field.legacyTag" class="log-detail__legacy-tag">{{ field.legacyTag }}</span>
+                </a>
+                <template v-else>{{ field.value }}</template>
               </dd>
             </div>
           </dl>
@@ -140,12 +155,29 @@
 
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import { useI18n } from '../../i18n'
+import {
+  accessStatusTone,
+  auditResultTone,
+  formatAuditResultLabel,
+  formatBytes,
+  formatLogTime,
+  getEntryServiceId,
+  isLegacyRuleAuditTarget,
+  latencyClass,
+  methodClass,
+  navigateToService,
+  resolveAuditServiceId,
+  resolveServiceHref,
+  runtimeLevelTone
+} from './logHelpers.js'
 
 const { locale, t } = useI18n()
+const router = useRouter()
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
@@ -155,6 +187,8 @@ const props = defineProps({
     validator: (v) => ['access', 'runtime', 'audit'].includes(v)
   },
   entry: { type: Object, default: null },
+  serviceLabel: { type: String, default: '' },
+  /** @deprecated alias for serviceLabel */
   ruleLabel: { type: String, default: '' },
   agentName: { type: String, default: '' }
 })
@@ -183,6 +217,8 @@ onUnmounted(() => {
   clearCopyTimer()
 })
 
+const resolvedServiceLabel = computed(() => props.serviceLabel || props.ruleLabel || '')
+
 const drawerTitle = computed(() => {
   if (props.kind === 'runtime') return t('logs.detailRuntimeTitle')
   if (props.kind === 'audit') return t('logs.detailAuditTitle')
@@ -193,7 +229,7 @@ const drawerSubtitle = computed(() => {
   if (!props.entry) return ''
   const parts = []
   const ts = props.kind === 'audit' ? props.entry.created_at : props.entry.timestamp
-  if (ts) parts.push(formatTime(ts))
+  if (ts) parts.push(formatLogTime(ts, locale.value))
   if (props.kind !== 'audit' && props.agentName) {
     parts.push(props.agentName)
   } else if (props.kind === 'audit' && props.entry.id) {
@@ -239,21 +275,28 @@ const structuredFields = computed(() => {
   if (!item) return []
 
   if (props.kind === 'access') {
-    const ruleText = item.rule_id
-      ? (props.ruleLabel ? `${props.ruleLabel} (#${item.rule_id})` : `#${item.rule_id}`)
+    const serviceId = getEntryServiceId(item)
+    const serviceText = serviceId
+      ? (resolvedServiceLabel.value ? `${resolvedServiceLabel.value} (#${serviceId})` : `#${serviceId}`)
       : '—'
     const fields = [
       { key: 'node', label: t('logs.detailFieldNode'), value: props.agentName || item.agent_id || '—', mono: false },
-      { key: 'time', label: t('logs.detailFieldTime'), value: formatTime(item.timestamp), mono: true },
+      { key: 'time', label: t('logs.detailFieldTime'), value: formatLogTime(item.timestamp, locale.value), mono: true },
       { key: 'protocol', label: t('logs.detailFieldProtocol'), value: (item.protocol || 'http').toUpperCase(), mono: true },
-      { key: 'rule', label: t('logs.detailFieldRule'), value: ruleText, mono: !props.ruleLabel },
+      {
+        key: 'service',
+        label: t('logs.detailFieldService'),
+        value: serviceText,
+        serviceId,
+        mono: !resolvedServiceLabel.value
+      },
       { key: 'client_ip', label: t('logs.detailFieldClientIp'), value: item.client_ip || '—', mono: true },
       { key: 'method', label: t('logs.detailFieldMethod'), value: item.method || '—', mono: true },
       { key: 'status', label: t('logs.detailFieldStatus'), value: item.status ? String(item.status) : '—', mono: true },
       { key: 'outcome', label: t('logs.detailFieldOutcome'), value: item.outcome || '—', mono: true },
       { key: 'duration', label: t('logs.detailFieldDuration'), value: item.duration_ms != null ? `${item.duration_ms} ms` : '—', mono: true },
-      { key: 'bytes_in', label: t('logs.detailFieldBytesIn'), value: formatBytes(item.bytes_in), mono: true },
-      { key: 'bytes_out', label: t('logs.detailFieldBytesOut'), value: formatBytes(item.bytes_out), mono: true },
+      { key: 'bytes_in', label: t('logs.detailFieldBytesIn'), value: formatBytes(item.bytes_in, { mbDecimals: 2 }), mono: true },
+      { key: 'bytes_out', label: t('logs.detailFieldBytesOut'), value: formatBytes(item.bytes_out, { mbDecimals: 2 }), mono: true },
       { key: 'host', label: t('logs.detailFieldHost'), value: item.host || '—', mono: true, wide: true },
       { key: 'path', label: t('logs.detailFieldPath'), value: item.path || '—', mono: true, wide: true },
       { key: 'upstream', label: t('logs.detailFieldUpstream'), value: item.upstream || '—', mono: true, wide: true }
@@ -267,22 +310,43 @@ const structuredFields = computed(() => {
   if (props.kind === 'runtime') {
     return [
       { key: 'node', label: t('logs.detailFieldNode'), value: props.agentName || '—', mono: false },
-      { key: 'time', label: t('logs.detailFieldTime'), value: formatTime(item.timestamp), mono: true },
+      { key: 'time', label: t('logs.detailFieldTime'), value: formatLogTime(item.timestamp, locale.value), mono: true },
       { key: 'level', label: t('logs.detailFieldLevel'), value: (item.level || 'info').toUpperCase(), mono: true },
       { key: 'source', label: t('logs.detailFieldSource'), value: item.source || '—', mono: true }
     ]
   }
 
-  return [
+  const auditServiceId = resolveAuditServiceId(item)
+  const fields = [
     { key: 'id', label: t('logs.detailFieldEventId'), value: item.id || '—', mono: true },
-    { key: 'time', label: t('logs.detailFieldTime'), value: formatTime(item.created_at), mono: true },
+    { key: 'time', label: t('logs.detailFieldTime'), value: formatLogTime(item.created_at, locale.value), mono: true },
     { key: 'actor', label: t('logs.detailFieldActor'), value: item.actor_id || 'bootstrap', mono: true },
     { key: 'action', label: t('logs.detailFieldAction'), value: item.action || '—', mono: true },
     { key: 'target_kind', label: t('logs.detailFieldTargetKind'), value: item.target_kind || '—', mono: true },
     { key: 'target_id', label: t('logs.detailFieldTargetId'), value: item.target_id || '—', mono: true },
-    { key: 'result', label: t('logs.detailFieldResult'), value: formatAuditResultLabel(item.result), mono: false }
+    { key: 'result', label: t('logs.detailFieldResult'), value: formatAuditResultLabel(item.result, t), mono: false }
   ]
+  if (auditServiceId) {
+    const label = resolvedServiceLabel.value
+      ? `${resolvedServiceLabel.value} (#${auditServiceId})`
+      : t('logs.serviceUnknown', { id: auditServiceId })
+    fields.push({
+      key: 'related_service',
+      label: t('logs.detailFieldRelatedService'),
+      value: label,
+      serviceId: auditServiceId,
+      legacyTag: isLegacyRuleAuditTarget(item) ? t('logs.legacyTargetBadge') : '',
+      mono: false
+    })
+  }
+  return fields
 })
+
+function handleServiceLinkClick(event, serviceId) {
+  if (navigateToService(router, event, serviceId)) {
+    emit('update:modelValue', false)
+  }
+}
 
 function safePrettyJson(obj) {
   try {
@@ -292,87 +356,18 @@ function safePrettyJson(obj) {
   }
 }
 
-function formatTime(raw) {
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString(locale.value)
-}
-
-function formatBytes(n) {
-  if (n == null) return '—'
-  const val = Number(n)
-  if (!Number.isFinite(val)) return '—'
-  if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(2)} MB`
-  if (val >= 1024) return `${(val / 1024).toFixed(1)} KB`
-  return `${val} B`
-}
-
-function accessStatusTone(entry) {
-  const status = Number(entry?.status || 0)
-  const outcome = String(entry?.outcome || '').toLowerCase()
-  if (status >= 500 || outcome === 'error') return 'danger'
-  if (status >= 400 || outcome === 'denied' || outcome === 'blocked' || outcome === 'unauthorized') return 'warning'
-  if (status >= 200 && status < 400) return 'success'
-  return outcome === 'ok' ? 'success' : 'neutral'
-}
-
-function runtimeLevelTone(level) {
-  switch (String(level || '').toLowerCase()) {
-    case 'error':
-      return 'danger'
-    case 'warn':
-    case 'warning':
-      return 'warning'
-    case 'debug':
-      return 'neutral'
-    default:
-      return 'primary'
-  }
-}
-
-function auditResultTone(result) {
-  const r = String(result || '').toLowerCase()
-  if (r === 'succeeded' || r === 'ok' || r === 'allowed') return 'success'
-  if (r === 'denied') return 'warning'
-  if (r === 'failed' || r === 'error') return 'danger'
-  return 'neutral'
-}
-
-function formatAuditResultLabel(result) {
-  const r = String(result || '').toLowerCase()
-  if (r === 'succeeded') return t('common.succeeded')
-  if (r === 'failed') return t('common.failed')
-  if (r === 'denied') return t('common.denied')
-  return result || t('common.unknown')
-}
-
-function methodClass(method) {
-  const m = String(method || '').toUpperCase()
-  if (m === 'GET' || m === 'HEAD') return 'log-detail__method--get'
-  if (m === 'POST') return 'log-detail__method--post'
-  if (m === 'PUT' || m === 'PATCH') return 'log-detail__method--put'
-  if (m === 'DELETE') return 'log-detail__method--delete'
-  return 'log-detail__method--other'
-}
-
-function latencyClass(ms) {
-  const n = Number(ms || 0)
-  if (n >= 2000) return 'log-detail__latency--danger'
-  if (n >= 500) return 'log-detail__latency--warn'
-  return ''
-}
-
 function buildSummaryText() {
   const item = props.entry
   if (!item) return ''
   if (props.kind === 'access') {
     const target = item.host && item.path ? `${item.host}${item.path}` : (item.host || item.path || item.upstream || '-')
     const status = item.status ? String(item.status) : (item.outcome || 'ok')
+    const serviceId = getEntryServiceId(item)
     const pieces = [
       `[${item.timestamp || '-'}]`,
       props.agentName || item.agent_id || '',
       (item.protocol || 'http').toUpperCase(),
+      serviceId ? `service=#${serviceId}` : '',
       item.method || '',
       target,
       `-> ${status}`,
@@ -473,7 +468,7 @@ function handleCopyJson() {
   padding: var(--space-3);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
 }
 
 .log-detail__badges {
@@ -596,6 +591,39 @@ function handleCopyJson() {
 .log-detail__value--mono {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
+.log-detail__service-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.log-detail__service-link:hover {
+  text-decoration: underline;
+}
+
+.log-detail__service-link:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.log-detail__legacy-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+  line-height: 1.4;
 }
 
 .log-detail__pre {
