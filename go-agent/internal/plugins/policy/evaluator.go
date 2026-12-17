@@ -154,6 +154,9 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 			})
 		}
 		cancel()
+		if err == nil && len(response.Payload) > 0 {
+			requestHost.enrichPolicyEvents(response.Payload)
+		}
 		duration := time.Since(started)
 		if typed {
 			check := pluginsdk.PolicyCheckResult{Outcome: pluginsdk.PolicyCheckAllow}

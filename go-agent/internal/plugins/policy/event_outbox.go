@@ -1,9 +1,11 @@
 package policy
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +16,14 @@ import (
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
+
+type policyEventPayloadDetail struct {
+	Site        string `json:"site"`
+	RuleID      string `json:"rule_id"`
+	Digest      string `json:"digest"`
+	Disposition string `json:"disposition"`
+	Reason      string `json:"reason"`
+}
 
 type PolicyEventOutbox struct {
 	mu       sync.Mutex
@@ -37,9 +47,9 @@ func NewPolicyEventOutbox(capacity int) *PolicyEventOutbox {
 	}
 }
 
-func (o *PolicyEventOutbox) Enqueue(event model.PluginPolicyEventReport) {
+func (o *PolicyEventOutbox) Enqueue(event model.PluginPolicyEventReport) string {
 	if o == nil {
-		return
+		return ""
 	}
 	event.Path = sanitizePolicyEventPath(event.Path)
 	event.Site = sanitizePolicyEventField(event.Site, model.MaxPolicyEventSiteBytes)
@@ -62,10 +72,90 @@ func (o *PolicyEventOutbox) Enqueue(event model.PluginPolicyEventReport) {
 	event.Sequence = o.seq
 	if len(o.events) >= o.capacity {
 		drop := len(o.events) - o.capacity + 1
+		keep := len(o.events) - drop
 		copy(o.events, o.events[drop:])
-		o.events = o.events[:len(o.events)-drop]
+		clear(o.events[keep:])
+		o.events = o.events[:keep]
 	}
 	o.events = append(o.events, event)
+	return event.EventID
+}
+
+func (o *PolicyEventOutbox) Enrich(eventIDs []string, detail policyEventPayloadDetail) {
+	if o == nil || len(eventIDs) == 0 {
+		return
+	}
+	site := sanitizePolicyEventField(detail.Site, model.MaxPolicyEventSiteBytes)
+	ruleID := sanitizePolicyEventField(detail.RuleID, 128)
+	digest := sanitizePolicyEventField(detail.Digest, 128)
+	disposition := sanitizePolicyEventField(strings.ToLower(strings.TrimSpace(detail.Disposition)), 32)
+	reason := sanitizePolicyEventField(detail.Reason, 128)
+	if site == "" && ruleID == "" && digest == "" && disposition == "" && reason == "" {
+		return
+	}
+	targets := make(map[string]struct{}, len(eventIDs))
+	for _, id := range eventIDs {
+		if id != "" {
+			targets[id] = struct{}{}
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for index := range o.events {
+		if _, match := targets[o.events[index].EventID]; !match {
+			continue
+		}
+		if o.events[index].Site == "" && site != "" {
+			o.events[index].Site = site
+		}
+		if o.events[index].RuleID == "" && ruleID != "" {
+			o.events[index].RuleID = ruleID
+		}
+		if o.events[index].Digest == "" && digest != "" {
+			o.events[index].Digest = digest
+		}
+		if o.events[index].Disposition == "" && disposition != "" {
+			o.events[index].Disposition = disposition
+		}
+		if o.events[index].Reason == "" && reason != "" {
+			o.events[index].Reason = reason
+		}
+	}
+}
+
+func parsePolicyEventPayload(payload []byte) (policyEventPayloadDetail, bool) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || len(trimmed) > 4096 {
+		return policyEventPayloadDetail{}, false
+	}
+	if trimmed[0] == '{' {
+		var detail policyEventPayloadDetail
+		if err := json.Unmarshal(trimmed, &detail); err != nil {
+			return policyEventPayloadDetail{}, false
+		}
+		if detail.Site == "" && detail.RuleID == "" && detail.Digest == "" && detail.Disposition == "" && detail.Reason == "" {
+			return policyEventPayloadDetail{}, false
+		}
+		return detail, true
+	}
+	parts := strings.Split(string(trimmed), "|")
+	if len(parts) != 5 {
+		return policyEventPayloadDetail{}, false
+	}
+	detail := policyEventPayloadDetail{
+		Site:        parts[0],
+		RuleID:      parts[1],
+		Digest:      parts[2],
+		Disposition: parts[3],
+		Reason:      parts[4],
+	}
+	if detail.Site == "" && detail.RuleID == "" && detail.Digest == "" && detail.Disposition == "" && detail.Reason == "" {
+		return policyEventPayloadDetail{}, false
+	}
+	return detail, true
 }
 
 func (o *PolicyEventOutbox) Snapshot(limit int) []model.PluginPolicyEventReport {
@@ -109,6 +199,7 @@ func (o *PolicyEventOutbox) Acknowledge(events []model.PluginPolicyEventReport) 
 		}
 		remaining = append(remaining, event)
 	}
+	clear(o.events[len(remaining):])
 	o.events = remaining
 }
 

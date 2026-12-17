@@ -205,3 +205,96 @@ func TestRequestHostEmitEventCapturesTimestampAndPathIntoOutbox(t *testing.T) {
 		t.Fatalf("captured CreatedAt = %v, want >= %v", got.CreatedAt, before)
 	}
 }
+
+func TestRequestHostEnrichPolicyEventsFromDelimitedAndJSONPayloads(t *testing.T) {
+	t.Run("delimited-rule-match", func(t *testing.T) {
+		outbox := NewPolicyEventOutbox(8)
+		host := &requestHost{
+			input:        testInput(t, ExtensionHTTP, map[string][]byte{FieldRequestHost: []byte("cpa.953699.xyz"), FieldRequestPath: []byte("/v1/responses")}, testCompleteBody(t, nil)),
+			generationID: "gen-1",
+			instanceID:   "waf-default",
+			policyID:     "waf-default",
+			state:        newGenerationState(),
+			eventOutbox:  outbox,
+			stage: model.PolicyStage{
+				PluginID:        "waf",
+				ResourceGroupID: "default",
+				DeclaredScopes:  []string{"event.emit"},
+				GrantedScopes:   []string{"event.emit"},
+			},
+		}
+		if err := host.EmitEvent(t.Context(), pluginsdk.PolicySecurityEvent{
+			Code:   pluginsdk.PolicySecurityEventCodeWAFRuleMatch,
+			Action: pluginsdk.PolicySecurityEventActionObserve,
+		}); err != nil {
+			t.Fatalf("EmitEvent() error = %v", err)
+		}
+		host.enrichPolicyEvents([]byte("cpa.953699.xyz|managed-sqli-union|0123456789abcdef|observe|rule_matched"))
+		events := outbox.Snapshot(8)
+		if len(events) != 1 {
+			t.Fatalf("events = %+v", events)
+		}
+		got := events[0]
+		if got.RuleID != "managed-sqli-union" || got.Reason != "rule_matched" || got.Digest != "0123456789abcdef" || got.Site != "cpa.953699.xyz" || got.Path != "/v1/responses" {
+			t.Fatalf("enriched delimited event = %+v", got)
+		}
+	})
+
+	t.Run("delimited-body-window-skipped", func(t *testing.T) {
+		outbox := NewPolicyEventOutbox(8)
+		host := &requestHost{
+			input:        testInput(t, ExtensionHTTP, map[string][]byte{FieldRequestHost: []byte("cpa.953699.xyz"), FieldRequestPath: []byte("/v1/messages")}, testCompleteBody(t, nil)),
+			generationID: "gen-1",
+			instanceID:   "waf-default",
+			policyID:     "waf-default",
+			state:        newGenerationState(),
+			eventOutbox:  outbox,
+			stage: model.PolicyStage{
+				PluginID:        "waf",
+				ResourceGroupID: "default",
+				DeclaredScopes:  []string{"event.emit"},
+				GrantedScopes:   []string{"event.emit"},
+			},
+		}
+		if err := host.EmitEvent(t.Context(), pluginsdk.PolicySecurityEvent{
+			Code:   pluginsdk.PolicySecurityEventCodeWAFRuleMatch,
+			Action: pluginsdk.PolicySecurityEventActionObserve,
+		}); err != nil {
+			t.Fatalf("EmitEvent() error = %v", err)
+		}
+		host.enrichPolicyEvents([]byte("cpa.953699.xyz||fedcba9876543210|observe|body_window_skipped"))
+		events := outbox.Snapshot(8)
+		if len(events) != 1 || events[0].RuleID != "" || events[0].Reason != "body_window_skipped" || events[0].Digest != "fedcba9876543210" {
+			t.Fatalf("enriched skipped event = %+v", events)
+		}
+	})
+
+	t.Run("json-payload", func(t *testing.T) {
+		outbox := NewPolicyEventOutbox(8)
+		host := &requestHost{
+			input:        testInput(t, ExtensionHTTP, map[string][]byte{FieldRequestPath: []byte("/api/test")}, testCompleteBody(t, nil)),
+			generationID: "gen-1",
+			instanceID:   "waf-default",
+			policyID:     "waf-default",
+			state:        newGenerationState(),
+			eventOutbox:  outbox,
+			stage: model.PolicyStage{
+				PluginID:        "waf",
+				ResourceGroupID: "default",
+				DeclaredScopes:  []string{"event.emit"},
+				GrantedScopes:   []string{"event.emit"},
+			},
+		}
+		if err := host.EmitEvent(t.Context(), pluginsdk.PolicySecurityEvent{
+			Code:   pluginsdk.PolicySecurityEventCodeWAFRuleMatch,
+			Action: pluginsdk.PolicySecurityEventActionDeny,
+		}); err != nil {
+			t.Fatalf("EmitEvent() error = %v", err)
+		}
+		host.enrichPolicyEvents([]byte(`{"site":"api.example.com","rule_id":"custom-block","digest":"abcd1234","reason":"rule_matched"}`))
+		events := outbox.Snapshot(8)
+		if len(events) != 1 || events[0].Site != "api.example.com" || events[0].RuleID != "custom-block" || events[0].Digest != "abcd1234" || events[0].Reason != "rule_matched" {
+			t.Fatalf("enriched json event = %+v", events)
+		}
+	})
+}

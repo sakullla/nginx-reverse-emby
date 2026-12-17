@@ -109,6 +109,7 @@ type requestHost struct {
 	state             *generationState
 	observer          observability.Observer
 	eventOutbox       *PolicyEventOutbox
+	emittedEventIDs   []string
 	clock             *hostapi.MonotonicClock
 	authorizer        *hostapi.Authorizer
 	capabilityAuditor hostapi.Auditor
@@ -357,7 +358,7 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 		sourceAddr = host.input.metadata.source.Addr().Unmap().String()
 	}
 	action := event.Action.String()
-	outbox.Enqueue(model.PluginPolicyEventReport{
+	eventID := outbox.Enqueue(model.PluginPolicyEventReport{
 		PluginID:            host.stage.PluginID,
 		InstanceID:          host.instanceID,
 		GenerationID:        host.generationID,
@@ -378,6 +379,24 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 		OutboundIndex:       event.OutboundIndex,
 		CreatedAt:           time.Now().UTC(),
 	})
+	if eventID != "" {
+		host.emittedEventIDs = append(host.emittedEventIDs, eventID)
+	}
+}
+
+func (host *requestHost) enrichPolicyEvents(payload []byte) {
+	if host == nil || len(host.emittedEventIDs) == 0 || len(payload) == 0 {
+		return
+	}
+	detail, ok := parsePolicyEventPayload(payload)
+	if !ok {
+		return
+	}
+	outbox := host.eventOutbox
+	if outbox == nil {
+		outbox = defaultPolicyEventOutbox
+	}
+	outbox.Enrich(host.emittedEventIDs, detail)
 }
 
 func (host *requestHost) AddMetric(ctx context.Context, name string, delta int64) error {
