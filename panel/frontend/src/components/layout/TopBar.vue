@@ -135,39 +135,41 @@ const ROUTE_TITLE_KEYS = {
   setup: 'routes.setup',
   login: 'routes.login',
   dashboard: 'routes.dashboard',
+  services: 'routes.services',
+  'service-create': 'routes.serviceCreate',
+  'service-detail': 'routes.serviceDetail',
   agents: 'routes.agents',
   'agent-detail': 'routes.agentDetail',
   logs: 'routes.logs',
   notifications: 'routes.notifications',
-  services: 'routes.services',
-  rules: 'routes.rules',
-  l4: 'routes.l4',
   certs: 'routes.certs',
   pki: 'routes.pki',
   'relay-listeners': 'routes.relayListeners',
+  'egress-profiles': 'routes.egressProfiles',
   plugins: 'routes.plugins',
   'plugin-marketplace': 'routes.pluginMarketplace',
   'plugin-marketplace-detail': 'routes.pluginMarketplaceDetail',
   'plugin-repositories': 'routes.pluginRepositories',
   'plugin-detail': 'routes.pluginDetail',
-  settings: 'routes.settings'
+  settings: 'routes.settings',
+  'design-system': 'routes.designSystem'
 }
 
+// Breadcrumb section per route, mirroring the sidebar groups.
 const SECTIONS = computed(() => ({
-  rules: t('nav.trafficGroup'),
-  l4: t('nav.trafficGroup'),
-  certs: t('nav.infraGroup'),
-  pki: t('nav.infraGroup'),
-  'relay-listeners': t('nav.infraGroup'),
-  agents: t('nav.infraGroup'),
-  logs: t('nav.infraGroup'),
-  notifications: t('nav.infraGroup'),
-  'agent-detail': { label: t('nav.agents'), to: '/agents' },
-  plugins: t('nav.pluginsGroup'),
-  'plugin-marketplace': t('nav.pluginsGroup'),
-  'plugin-marketplace-detail': { label: t('nav.marketplace'), to: '/plugins/marketplace' },
-  'plugin-repositories': t('nav.pluginsGroup'),
-  'plugin-detail': { label: t('nav.installedPlugins'), to: '/plugins' }
+  'service-create': { label: t('shell.nav.services'), to: '/services' },
+  'service-detail': { label: t('shell.nav.services'), to: '/services' },
+  'agent-detail': { label: t('shell.nav.nodes'), to: '/agents' },
+  logs: t('shell.nav.observe'),
+  notifications: t('shell.nav.observe'),
+  plugins: t('shell.nav.extend'),
+  'plugin-marketplace': t('shell.nav.extend'),
+  'plugin-repositories': t('shell.nav.extend'),
+  'plugin-detail': { label: t('shell.nav.plugins'), to: '/plugins' },
+  'plugin-marketplace-detail': { label: t('shell.nav.marketplace'), to: '/plugins/marketplace' },
+  'relay-listeners': t('shell.nav.advanced'),
+  'egress-profiles': t('shell.nav.advanced'),
+  pki: t('shell.nav.advanced')
 }))
 
 const crumbs = computed(() => {

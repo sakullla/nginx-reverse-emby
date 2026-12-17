@@ -22,6 +22,7 @@ function mountSelector() {
 beforeEach(() => {
   localStorage.clear()
   document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('data-accent')
 })
 
 afterEach(() => {
@@ -74,6 +75,33 @@ describe('ThemeSelector', () => {
     await w.get('.theme-selector').trigger('focusout', { relatedTarget: outside })
     await nextTick()
     expect(w.find('[role="menu"]').exists()).toBe(false)
+  })
+
+  it('groups mode and accent options and applies each choice with its own checked state', async () => {
+    localStorage.setItem('theme', 'light')
+    const w = mountSelector()
+    await w.get('.theme-trigger').trigger('click')
+    await nextTick()
+
+    const groups = w.findAll('[role="group"]')
+    expect(groups.map((group) => group.attributes('aria-label'))).toEqual(['外观模式', '强调色'])
+    expect(w.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
+    expect(w.get('[data-accent-option="indigo"]').attributes('aria-checked')).toBe('true')
+
+    await w.get('[data-accent-option="green"]').trigger('click')
+    await nextTick()
+    expect(w.find('[role="menu"]').exists()).toBe(false)
+    expect(document.documentElement.getAttribute('data-accent')).toBe('green')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(document.activeElement).toBe(w.get('.theme-trigger').element)
+
+    await w.get('.theme-trigger').trigger('click')
+    await nextTick()
+    expect(w.get('[data-accent-option="green"]').attributes('aria-checked')).toBe('true')
+    await w.get('[data-theme-option="dark"]').trigger('click')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
+    expect(localStorage.getItem('theme_accent')).toBe('green')
   })
 
   it('renders safely when mounted without ThemeProvider', () => {

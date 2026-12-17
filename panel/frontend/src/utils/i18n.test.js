@@ -51,8 +51,10 @@ import { pluginOperationKindLabel, pluginOperationStatusLabel } from './pluginOp
 import { repositorySourceStatus } from './pluginSourceStatus.js'
 import { pluginRiskNotices } from '../api/pluginSecurity.js'
 import { ThemeProvider } from '../context/ThemeContext'
+import { CJK_RE, collectLeakedChinese } from '../test/zeroLeak'
+import zhCNMessages, { localeModuleNames as zhModuleNames } from '../i18n/locales/zh-CN'
+import enUSMessages, { localeModuleNames as enModuleNames } from '../i18n/locales/en-US'
 
-const CJK_RE = /[\u4e00-\u9fff]/
 
 const routeState = reactive({
   name: 'dashboard',
@@ -346,41 +348,6 @@ function trackMount(component, options = {}) {
   return wrapper
 }
 
-function collectLeakedChinese(rootEl) {
-  const leaks = []
-  if (!rootEl) return leaks
-
-  const walk = (node) => {
-    if (!node) return
-    if (node.nodeType === 3) {
-      const parent = node.parentElement
-      // Allow the intentional "中文" label inside the language switcher button itself.
-      if (parent && parent.closest('[data-locale="zh-CN"]')) return
-      const text = (node.nodeValue || '').trim()
-      if (text && CJK_RE.test(text)) {
-        leaks.push(`text: ${text}`)
-      }
-      return
-    }
-    if (node.nodeType !== 1) return
-    if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE') return
-
-    for (const attr of ['placeholder', 'title', 'aria-label', 'alt']) {
-      if (node.getAttribute('data-locale') === 'zh-CN' && attr === 'title') continue
-      const val = (node.getAttribute(attr) || '').trim()
-      if (val && CJK_RE.test(val)) {
-        leaks.push(`${attr}: ${val}`)
-      }
-    }
-    for (const child of node.childNodes) {
-      walk(child)
-    }
-  }
-
-  walk(rootEl)
-  return leaks
-}
-
 beforeEach(() => {
   localStorage.clear()
   setLocale('zh-CN', { persist: false })
@@ -415,6 +382,58 @@ describe('Brand unification', () => {
     expect(html).toContain('<meta name="application-name" content="Nginx Reverse Emby Panel">')
     expect(html).toContain('<title>NRE</title>')
     expect(html).not.toContain('Nginx Proxy')
+  })
+})
+
+const zhModules = import.meta.glob('../i18n/locales/modules/*.zh-CN.js', { eager: true, import: 'default' })
+const enModules = import.meta.glob('../i18n/locales/modules/*.en-US.js', { eager: true, import: 'default' })
+
+// Paths are arrays: some keys contain dots (e.g. event ids like "node.offline").
+function leafEntries(obj, prefix = []) {
+  return Object.entries(obj || {}).flatMap(([key, value]) => {
+    const path = [...prefix, key]
+    return value && typeof value === 'object' && !Array.isArray(value) ? leafEntries(value, path) : [[path, value]]
+  })
+}
+
+function lookup(messages, path) {
+  return path.reduce((node, part) => (node == null ? undefined : node[part]), messages)
+}
+
+describe('locale modules are merged automatically', () => {
+  it('discovers every module file for both locales without editing the locale entry files', () => {
+    expect(zhModuleNames).toEqual(enModuleNames)
+    expect(zhModuleNames).toEqual(expect.arrayContaining(['shell', 'alertsCenter', 'logsCenter']))
+    expect(zhModuleNames).toHaveLength(Object.keys(zhModules).length)
+  })
+
+  it.each([
+    ['zh-CN', zhModules, zhCNMessages],
+    ['en-US', enModules, enUSMessages]
+  ])('exposes each %s module leaf through the merged messages with no cross-module conflicts', (_, modules, merged) => {
+    const owners = new Map()
+    const conflicts = []
+    for (const [file, module] of Object.entries(modules)) {
+      for (const [path, value] of leafEntries(module)) {
+        const key = JSON.stringify(path)
+        if (owners.has(key) && owners.get(key).value !== value) {
+          conflicts.push(`${path.join('.')}: ${owners.get(key).file} vs ${file}`)
+        }
+        owners.set(key, { file, value })
+        expect(lookup(merged, path), path.join('.')).toBe(value)
+      }
+    }
+    expect(conflicts).toEqual([])
+  })
+
+  it('lets the shell module refine base keys while keeping untouched base keys', () => {
+    setLocale('zh-CN', { persist: false })
+    expect(t('routes.dashboard')).toBe('概览')
+    expect(t('shell.nav.services')).toBe('服务')
+    expect(t('common.confirm')).toBe('确认')
+    setLocale('en-US', { persist: false })
+    expect(t('shell.nav.advanced')).toBe('Advanced')
+    expect(t('themes.accents.sakura')).toBe('Sakura')
   })
 })
 
@@ -464,28 +483,22 @@ describe('i18n locale resolution & persistence', () => {
   })
 })
 
-describe('Sidebar group key migration & language toggles', () => {
-  it('migrates legacy Chinese sidebar_open_groups keys to stable traffic/infra/plugins keys', async () => {
-    localStorage.setItem('sidebar_open_groups', JSON.stringify(['流量管理', '插件']))
+describe('Sidebar group persistence & language toggles', () => {
+  it('persists collapsed groups by stable keys independent of the active locale', async () => {
     const sidebar = trackMount(Sidebar)
     await flushPromises()
 
-    expect(JSON.parse(localStorage.getItem('sidebar_open_groups'))).toEqual(['traffic', 'plugins'])
+    const advancedBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('高级'))
+    expect(advancedBtn.attributes('aria-expanded')).toBe('true')
+    await advancedBtn.trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
 
-    const trafficBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('流量管理'))
-    const infraBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('基础设施'))
-    const pluginsBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('插件'))
-    expect(trafficBtn.attributes('aria-expanded')).toBe('true')
-    expect(infraBtn.attributes('aria-expanded')).toBe('false')
-    expect(pluginsBtn.attributes('aria-expanded')).toBe('true')
-
-    // Toggling persists non-localized keys even after switching to en-US
     setLocale('en-US')
     await nextTick()
-    const enTrafficBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Traffic'))
-    expect(enTrafficBtn.attributes('aria-expanded')).toBe('true')
-    await enTrafficBtn.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_open_groups'))).toEqual(['plugins'])
+    const enAdvanced = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Advanced'))
+    expect(enAdvanced.attributes('aria-expanded')).toBe('false')
+    await enAdvanced.trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
   })
 
   it('switches language via TopBar language switcher', async () => {
@@ -600,9 +613,9 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
   })
 
   it('renders Sidebar and TopBar in en-US with zero Chinese leaks', async () => {
-    routeState.name = 'rules'
-    routeState.path = '/rules'
-    routeState.meta = { title: 'HTTP 规则', titleKey: 'routes.rules' }
+    routeState.name = 'relay-listeners'
+    routeState.path = '/relay-listeners'
+    routeState.meta = { title: 'Relay 监听器', titleKey: 'routes.relayListeners' }
 
     const sidebar = trackMount(Sidebar)
     const topbar = trackMount(TopBar, {
@@ -611,12 +624,13 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     await flushPromises()
 
     expect(sidebar.text()).toContain('NRE')
-    expect(sidebar.text()).toContain('HTTP Rules')
+    expect(sidebar.text()).toContain('Services')
     expect(sidebar.text()).toContain('Notifications')
-    expect(sidebar.text()).toContain('Log Center'.replace('Log Center', 'Logs'))
+    expect(sidebar.text()).toContain('Logs')
+    expect(sidebar.text()).not.toContain('HTTP Rules')
     expect(sidebar.text()).not.toContain('Nginx Proxy')
-    expect(topbar.text()).toContain('Traffic')
-    expect(topbar.text()).toContain('HTTP Rules')
+    expect(topbar.text()).toContain('Advanced')
+    expect(topbar.text()).toContain('Relay Listeners')
     expect(collectLeakedChinese(sidebar.element)).toEqual([])
     expect(collectLeakedChinese(topbar.element)).toEqual([])
   })

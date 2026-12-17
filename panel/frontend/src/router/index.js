@@ -10,6 +10,9 @@ import { locale, t } from '../i18n'
 const AppShell = () => import('../components/layout/AppShell.vue')
 const DashboardPage = () => import('../pages/DashboardPage.vue')
 
+// Final route table of the service-center shell. Pages for /services* are
+// owned by the service-center tasks; the bookmarks /rules and /l4 land on the
+// matching service kind.
 const routes = [
   {
     path: '/setup',
@@ -31,7 +34,33 @@ const routes = [
         path: '',
         name: 'dashboard',
         component: DashboardPage,
-        meta: { title: '首页', titleKey: 'routes.dashboard' }
+        meta: { title: '概览', titleKey: 'routes.dashboard' }
+      },
+      {
+        path: 'services',
+        name: 'services',
+        component: () => import('../pages/services/ServicesListPage.vue'),
+        meta: { title: '服务', titleKey: 'routes.services' }
+      },
+      {
+        path: 'services/new',
+        name: 'service-create',
+        component: () => import('../pages/services/ServiceCreatePage.vue'),
+        meta: { title: '发布服务', titleKey: 'routes.serviceCreate' }
+      },
+      {
+        path: 'services/:id(\\d+)',
+        name: 'service-detail',
+        component: () => import('../pages/services/ServiceDetailPage.vue'),
+        meta: { title: '服务详情', titleKey: 'routes.serviceDetail' }
+      },
+      {
+        path: 'rules',
+        redirect: (to) => ({ path: '/services', query: { ...to.query, kind: 'web' } })
+      },
+      {
+        path: 'l4',
+        redirect: (to) => ({ path: '/services', query: { ...to.query, kind: 'port' } })
       },
       {
         path: 'agents',
@@ -46,6 +75,12 @@ const routes = [
         meta: { title: '节点详情', titleKey: 'routes.agentDetail' }
       },
       {
+        path: 'certs',
+        name: 'certs',
+        component: () => import('../pages/CertsPage.vue'),
+        meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' }
+      },
+      {
         path: 'logs',
         name: 'logs',
         component: () => import('../pages/LogsPage.vue'),
@@ -56,42 +91,6 @@ const routes = [
         name: 'notifications',
         component: () => import('../pages/NotificationsPage.vue'),
         meta: { title: '通知中心', titleKey: 'routes.notifications' }
-      },
-      {
-        path: 'services',
-        name: 'services',
-        component: () => import('../pages/ServicesPage.vue'),
-        meta: { title: '服务', titleKey: 'routes.services' }
-      },
-      {
-        path: 'rules',
-        name: 'rules',
-        component: () => import('../pages/RulesPage.vue'),
-        meta: { title: 'HTTP 规则', titleKey: 'routes.rules' }
-      },
-      {
-        path: 'l4',
-        name: 'l4',
-        component: () => import('../pages/L4RulesPage.vue'),
-        meta: { title: 'L4 规则', titleKey: 'routes.l4' }
-      },
-      {
-        path: 'certs',
-        name: 'certs',
-        component: () => import('../pages/CertsPage.vue'),
-        meta: { title: '证书中心 · 公网证书', titleKey: 'routes.certs' }
-      },
-      {
-        path: 'pki',
-        name: 'pki',
-        component: () => import('../pages/PkiPage.vue'),
-        meta: { title: '证书中心 · 内部 PKI', titleKey: 'routes.pki' }
-      },
-      {
-        path: 'relay-listeners',
-        name: 'relay-listeners',
-        component: () => import('../pages/RelayListenersPage.vue'),
-        meta: { title: 'Relay 监听器', titleKey: 'routes.relayListeners' }
       },
       {
         path: 'plugins',
@@ -124,14 +123,40 @@ const routes = [
         meta: { title: '插件详情', titleKey: 'routes.pluginDetail' }
       },
       {
-        path: 'resource-groups',
-        redirect: { name: 'plugins' }
+        path: 'relay-listeners',
+        name: 'relay-listeners',
+        component: () => import('../pages/RelayListenersPage.vue'),
+        meta: { title: 'Relay 监听器', titleKey: 'routes.relayListeners' }
+      },
+      {
+        path: 'egress-profiles',
+        name: 'egress-profiles',
+        component: () => import('../components/settings/SettingsNetworkEgress.vue'),
+        meta: { title: '出口 Profile', titleKey: 'routes.egressProfiles' }
+      },
+      {
+        path: 'pki',
+        name: 'pki',
+        component: () => import('../pages/PkiPage.vue'),
+        meta: { title: '内部 PKI', titleKey: 'routes.pki' }
       },
       {
         path: 'settings',
         name: 'settings',
         component: () => import('../pages/SettingsPage.vue'),
         meta: { title: '设置', titleKey: 'routes.settings' }
+      },
+      ...(import.meta.env.DEV
+        ? [{
+            path: 'design-system',
+            name: 'design-system',
+            component: () => import('../pages/DesignSystemPreview.vue'),
+            meta: { title: '设计系统样张', titleKey: 'routes.designSystem' }
+          }]
+        : []),
+      {
+        path: 'resource-groups',
+        redirect: { name: 'plugins' }
       },
       {
         path: 'access',

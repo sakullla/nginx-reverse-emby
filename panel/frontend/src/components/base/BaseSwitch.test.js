@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import BaseSwitch from './BaseSwitch.vue'
+
+describe('BaseSwitch', () => {
+  it('exposes switch semantics labelled by its visible label and toggles on click and keyboard activation', async () => {
+    const wrapper = mount(BaseSwitch, {
+      props: { modelValue: false, label: '自动 HTTPS', description: '自动续期', 'onUpdate:modelValue': (value) => wrapper.setProps({ modelValue: value }) },
+    })
+    const control = wrapper.get('[role="switch"]')
+    expect(control.element.tagName).toBe('BUTTON')
+    expect(control.attributes('aria-checked')).toBe('false')
+    expect(wrapper.get(`#${control.attributes('aria-labelledby')}`).text()).toBe('自动 HTTPS')
+    expect(wrapper.get(`#${control.attributes('aria-describedby')}`).text()).toBe('自动续期')
+
+    await control.trigger('click')
+    expect(wrapper.emitted('update:modelValue')[0]).toEqual([true])
+    expect(control.attributes('aria-checked')).toBe('true')
+
+    await wrapper.get('.base-switch__label').trigger('click')
+    expect(wrapper.emitted('update:modelValue')[1]).toEqual([false])
+  })
+
+  it('does not change when disabled', async () => {
+    const wrapper = mount(BaseSwitch, { props: { modelValue: true, ariaLabel: 'HTTP/3', disabled: true } })
+    const control = wrapper.get('[role="switch"]')
+    expect(control.attributes('aria-label')).toBe('HTTP/3')
+    expect(control.attributes('disabled')).toBeDefined()
+    await wrapper.get('.base-switch__control').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+})

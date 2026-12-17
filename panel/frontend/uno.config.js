@@ -12,20 +12,41 @@ export default defineConfig({
     })
   ],
   theme: {
-    // Share CSS variable tokens with our themes.css
+    // Share the design system v2 CSS variable tokens from styles/themes.css
     colors: {
       primary: 'var(--color-primary)',
+      accent: 'var(--color-accent)',
       surface: 'var(--color-bg-surface)',
+      raised: 'var(--color-bg-surface-raised)',
       canvas: 'var(--color-bg-canvas)',
       subtle: 'var(--color-bg-subtle)',
       hover: 'var(--color-bg-hover)',
-      default: 'var(--color-border-default)'
+      default: 'var(--color-border-default)',
+      strong: 'var(--color-border-strong)',
+      success: 'var(--color-success)',
+      warning: 'var(--color-warning)',
+      danger: 'var(--color-danger)',
+      info: 'var(--color-info)',
+      ink: {
+        DEFAULT: 'var(--color-text-primary)',
+        secondary: 'var(--color-text-secondary)',
+        tertiary: 'var(--color-text-tertiary)',
+        muted: 'var(--color-text-muted)'
+      }
+    },
+    borderRadius: {
+      card: 'var(--radius-card)',
+      control: 'var(--radius-control)'
+    },
+    fontFamily: {
+      sans: 'var(--font-sans)',
+      mono: 'var(--font-mono)'
     }
   },
   shortcuts: {
     // Buttons are defined once in styles/utilities.css; no shape shortcuts here
     // so the stylesheet stays the single source of truth.
-    'card': 'bg-surface rounded-xl border border-default shadow-sm',
+    'card': 'bg-surface rounded-card border border-default shadow-sm',
     'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-default text-sm outline-none focus:border-primary transition-all duration-150'
   }
 })

@@ -1,5 +1,5 @@
 <template>
-  <div class="base-input">
+  <div class="base-input" :class="[`base-input--${size}`, { 'base-input--mono': mono }]">
     <label v-if="label" :for="inputId" class="base-input__label">
       {{ label }}
       <span v-if="required" class="base-input__required" aria-hidden="true">*</span>
@@ -11,8 +11,10 @@
       :placeholder="placeholder"
       :disabled="disabled"
       :required="required"
-      :aria-invalid="error ? 'true' : undefined"
-      :aria-describedby="error ? `${inputId}-error` : undefined"
+      :inputmode="inputmode || undefined"
+      :autocomplete="autocomplete || undefined"
+      :aria-invalid="error || invalid ? 'true' : undefined"
+      :aria-describedby="error ? `${inputId}-error` : (ariaDescribedby || undefined)"
       @input="handleInput"
       @focus="handleFocus"
       @blur="handleBlur"
@@ -27,13 +29,39 @@ import FieldError from './FieldError.vue'
 
 const props = defineProps({
   modelValue: {
-    type: String,
+    type: [String, Number],
     default: ''
   },
   inputType: {
     type: String,
     default: 'text',
-    validator: (value) => ['text', 'password', 'email', 'url'].includes(value)
+    validator: (value) => ['text', 'password', 'email', 'url', 'number', 'search', 'tel'].includes(value)
+  },
+  size: {
+    type: String,
+    default: 'md',
+    validator: (value) => ['sm', 'md', 'lg'].includes(value)
+  },
+  mono: {
+    type: Boolean,
+    default: false
+  },
+  // For use inside BaseField, which renders the label and error itself.
+  invalid: {
+    type: Boolean,
+    default: false
+  },
+  ariaDescribedby: {
+    type: String,
+    default: ''
+  },
+  inputmode: {
+    type: String,
+    default: ''
+  },
+  autocomplete: {
+    type: String,
+    default: ''
   },
   label: {
     type: String,
@@ -89,7 +117,7 @@ const handleBlur = (event) => {
 .base-input__label {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
 }
 
 .base-input__required {
@@ -111,6 +139,21 @@ input {
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
               box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.base-input--sm input {
+  min-height: var(--control-height-sm);
+  padding: var(--space-1) var(--space-2-5);
+}
+
+.base-input--lg input {
+  min-height: var(--control-height-lg);
+  font-size: var(--text-base);
+}
+
+.base-input--mono input {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 input:focus {

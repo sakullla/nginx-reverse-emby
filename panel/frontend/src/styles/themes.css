@@ -1,9 +1,10 @@
 /* =============================================
-   Design tokens — "Nova" design system
-   Calm surfaces, hairline borders, soft layered shadows. Five themes
-   share one structure (light or dark base below) and differ only in
-   palette: 清新绿 / 昼樱 / 晴空 (light), 夜樱 / 夜猫 (dark).
-   The theme context resolves "跟随系统" to 昼樱 or 夜樱.
+   Design tokens — design system v2
+   Neutral, information-dense surfaces with hairline borders, soft layered
+   shadows and one accent colour. Two schemes (light / dark) are written to
+   <html data-theme>; the accent palette is written to <html data-accent>.
+   Accents: indigo (default), sakura, green, ocean. The theme context maps
+   retired palette ids (business, sakura-day, neko-dark …) onto these.
    ============================================= */
 [data-theme] {
   /* Spacing (4px base) */
@@ -14,6 +15,7 @@
   --space-2: 0.5rem;
   --space-2-5: 0.625rem;
   --space-3: 0.75rem;
+  --space-3-5: 0.875rem;
   --space-4: 1rem;
   --space-4-5: 1.125rem;
   --space-5: 1.25rem;
@@ -35,23 +37,25 @@
   --icon-size-btn: 0.95rem;
   --icon-size-btn-sm: 0.85rem;
 
-  /* Radius — calm, consistent, never pill for actions */
+  /* Radius — large calm cards, compact controls */
   --radius-none: 0;
   --radius-xs: 0.3125rem;  /* 5px */
   --radius-sm: 0.4375rem;  /* 7px */
-  --radius-md: 0.5rem;     /* 8px */
-  --radius-lg: 0.625rem;   /* 10px */
-  --radius-xl: 0.75rem;    /* 12px */
-  --radius-2xl: 0.875rem;  /* 14px */
-  --radius-3xl: 1.125rem;  /* 18px */
+  --radius-md: 0.5rem;     /* 8px  controls */
+  --radius-lg: 0.75rem;    /* 12px cards */
+  --radius-xl: 0.875rem;   /* 14px large cards */
+  --radius-2xl: 1rem;      /* 16px dialogs */
+  --radius-3xl: 1.25rem;   /* 20px hero */
   --radius-full: 9999px;
   --radius-dense: 0.4375rem;
+  --radius-card: var(--radius-lg);
+  --radius-control: var(--radius-md);
 
   --space-dense-block: 0.16rem;
   --space-dense-inline: 0.55rem;
 
-  /* Type */
-  --font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
+  /* Type — system UI stack for prose, monospace for addresses and ports */
+  --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
 
   --text-2xs: 0.6875rem;
@@ -68,13 +72,17 @@
   --font-semibold: 600;
   --font-bold: 650;
 
-  /* Motion */
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --tracking-tight: -0.011em;
+
+  /* Motion — restrained */
   --duration-fast: 120ms;
   --duration-normal: 180ms;
-  --duration-slow: 280ms;
+  --duration-slow: 260ms;
   --ease-default: cubic-bezier(0.2, 0, 0, 1);
   --ease-bounce: cubic-bezier(0.2, 0, 0, 1);
-  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
 
   /* Z-index */
   --z-base: 0;
@@ -88,17 +96,18 @@
   --z-toast: 800;
 
   /* Layout */
-  --sidebar-width: 240px;
-  --sidebar-width-collapsed: 64px;
-  --header-height: 56px;
+  --sidebar-width: 232px;
+  --sidebar-width-collapsed: 60px;
+  --header-height: 52px;
   --page-max-width: 1440px;
+  --bottom-nav-height: 60px;
 
   --border-width-thin: 1px;
   --border-width-thick: 1px;
   --focus-outline-width: 2px;
 
   /* Shadows — geometry shared, intensity per scheme */
-  --shadow-color: 24 24 27;
+  --shadow-color: 9 9 11;
   --shadow-alpha-xs: 0.04;
   --shadow-alpha-sm: 0.05;
   --shadow-alpha-sm-2: 0.03;
@@ -126,6 +135,7 @@
     0 24px 48px -12px rgb(var(--shadow-color) / var(--shadow-alpha-xl)),
     0 8px 16px -4px rgb(var(--shadow-color) / var(--shadow-alpha-xl-2));
   --shadow-2xl: 0 32px 64px -16px rgb(var(--shadow-color) / var(--shadow-alpha-2xl));
+  --shadow-card: 0 0 0 1px var(--color-border-subtle), var(--shadow-xs);
   --shadow-focus: 0 0 0 3px var(--shadow-focus-color);
   --shadow-focus-danger: 0 0 0 3px var(--color-danger-subtle);
   --shadow-dot-ring: 0 0 0 3px var(--color-primary-subtle);
@@ -149,14 +159,15 @@
   --color-bg-chrome: var(--color-bg-surface);
   --color-bg-sidebar: var(--color-bg-canvas);
   --color-bg-panel: var(--color-bg-surface);
+  --color-bg-elevated: var(--color-bg-surface-raised);
   --color-bg-atmosphere: var(--color-bg-canvas);
-  --color-brand-bg: linear-gradient(135deg, #6d6af5 0%, #9b5cf6 55%, #22b8cf 130%);
   --color-brand-ink: #ffffff;
   --color-badge-bg: var(--color-primary-subtle);
   --color-badge-ink: var(--color-primary);
   --color-nav-selected: var(--color-bg-surface);
   --color-button-bg: var(--color-primary);
   --color-button-hover-bg: var(--color-primary-hover);
+  --color-on-primary: var(--color-text-inverse);
   --chrome-blur: 14px;
   --sakura-decoration-display: none;
   --sakura-decoration-opacity: 0;
@@ -166,41 +177,50 @@
   --color-dashboard-tile-header-bg: transparent;
   --color-dashboard-tile-shadow: none;
 
-  /* Distribution & chart series palette */
-  --color-chart-1: #5b57e8;
-  --color-chart-2: #0e9fbb;
-  --color-chart-3: #16a34a;
-  --color-chart-4: #d97706;
-  --color-chart-5: #e11d48;
-  --color-chart-6: #8b5cf6;
-  --color-chart-7: #2563eb;
+  /* Semantic aliases kept for older call sites */
+  --color-border-muted: var(--color-border-subtle);
+  --color-danger-muted: var(--color-danger-subtle);
 }
 
 /* =============================================
-   Light base — 清新绿 / 昼樱 / 晴空
+   Light scheme — neutral zinc, indigo accent by default
    ============================================= */
-[data-theme="fresh-green"],
-[data-theme="sakura-day"],
-[data-theme="business"] {
+[data-theme="light"] {
   color-scheme: light;
 
+  --color-text-primary: #18181b;
+  --color-text-secondary: #52525b;
+  --color-text-tertiary: #63636b;
+  --color-text-muted: #71717a;
   --color-text-inverse: #ffffff;
 
+  --color-bg-canvas: #f7f7f8;
   --color-bg-surface: #ffffff;
   --color-bg-surface-raised: #ffffff;
+  --color-bg-sunken: #f0f0f2;
+  --color-bg-subtle: #f5f5f6;
+  --color-bg-hover: #efeff1;
+  --color-bg-active: #e6e6e9;
 
-  --color-success: #16803c;
+  --color-border-subtle: rgba(9, 9, 11, 0.06);
+  --color-border-default: rgba(9, 9, 11, 0.10);
+  --color-border-strong: rgba(9, 9, 11, 0.18);
+
+  --color-success: #15803d;
   --color-success-50: rgba(22, 163, 74, 0.07);
-  --color-success-subtle: rgba(22, 163, 74, 0.10);
+  --color-success-subtle: rgba(22, 163, 74, 0.11);
   --color-success-glow: rgba(22, 163, 74, 0.22);
   --color-danger: #d92d20;
   --color-danger-50: rgba(217, 45, 32, 0.06);
-  --color-danger-subtle: rgba(217, 45, 32, 0.09);
+  --color-danger-subtle: rgba(217, 45, 32, 0.10);
   --color-danger-glow: rgba(217, 45, 32, 0.20);
   --color-warning: #b45309;
   --color-warning-50: rgba(217, 119, 6, 0.07);
-  --color-warning-subtle: rgba(217, 119, 6, 0.11);
+  --color-warning-subtle: rgba(217, 119, 6, 0.12);
   --color-warning-glow: rgba(217, 119, 6, 0.22);
+  --color-info: #0369a1;
+  --color-info-50: rgba(3, 105, 161, 0.07);
+  --color-info-subtle: rgba(3, 105, 161, 0.11);
 
   --color-chart-1: #5b57e8;
   --color-chart-2: #0e9fbb;
@@ -210,22 +230,55 @@
   --color-chart-6: #8b5cf6;
   --color-chart-7: #2563eb;
 
-  --color-button-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 88%, white) 0%, var(--color-primary) 100%);
-  --color-button-hover-bg: linear-gradient(180deg, var(--color-primary) 0%, var(--color-primary-hover) 100%);
+  /* Accent — indigo */
+  --color-primary: #5b57e8;
+  --color-primary-hover: #4c48d6;
+  --color-primary-active: #403cc0;
+  --color-primary-subtle: rgba(91, 87, 232, 0.08);
+  --color-primary-50: rgba(91, 87, 232, 0.04);
+  --color-primary-100: rgba(91, 87, 232, 0.10);
+  --color-primary-200: rgba(91, 87, 232, 0.18);
+  --color-primary-300: rgba(91, 87, 232, 0.32);
+  --color-accent: #0e9fbb;
+  --color-accent-hover: #0b88a1;
+  --color-accent-subtle: rgba(14, 159, 187, 0.09);
+  --color-border-focus: rgba(91, 87, 232, 0.55);
+  --color-brand-bg: linear-gradient(135deg, #6d6af5 0%, #5b57e8 55%, #4338ca 120%);
+  --color-badge-agent-bg: rgba(14, 159, 187, 0.10);
+  --color-badge-agent-ink: #0b7d93;
+
+  --color-bg-chrome: rgba(247, 247, 248, 0.82);
   --color-bg-atmosphere:
-    radial-gradient(900px 320px at 18% -120px, var(--color-primary-100), transparent 70%),
-    radial-gradient(700px 280px at 92% -120px, var(--color-accent-subtle), transparent 70%),
+    radial-gradient(1100px 360px at 50% -220px, var(--color-primary-100), transparent 70%),
     var(--color-bg-canvas);
-  --color-overlay: rgb(24 24 27 / 0.32);
+  --color-overlay: rgb(9 9 11 / 0.32);
+  --color-button-bg: var(--color-primary);
+  --color-button-hover-bg: var(--color-primary-hover);
 }
 
 /* =============================================
-   Dark base — 晴空深色 / 夜樱 / 夜猫
+   Dark scheme — first-class, near-black zinc, indigo accent by default
    ============================================= */
-[data-theme="business-dark"],
-[data-theme="sakura-night"],
-[data-theme="neko-dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
+
+  --color-text-primary: #f4f4f5;
+  --color-text-secondary: #a1a1aa;
+  --color-text-tertiary: #8d8d97;
+  --color-text-muted: #80808a;
+  --color-text-inverse: #0b0b0f;
+
+  --color-bg-canvas: #0a0a0c;
+  --color-bg-surface: #111114;
+  --color-bg-surface-raised: #18181c;
+  --color-bg-sunken: #070709;
+  --color-bg-subtle: #141418;
+  --color-bg-hover: #1c1c21;
+  --color-bg-active: #26262d;
+
+  --color-border-subtle: rgba(255, 255, 255, 0.06);
+  --color-border-default: rgba(255, 255, 255, 0.09);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
 
   --color-success: #4ade80;
   --color-success-50: rgba(74, 222, 128, 0.08);
@@ -239,6 +292,9 @@
   --color-warning-50: rgba(251, 191, 36, 0.08);
   --color-warning-subtle: rgba(251, 191, 36, 0.12);
   --color-warning-glow: rgba(251, 191, 36, 0.25);
+  --color-info: #38bdf8;
+  --color-info-50: rgba(56, 189, 248, 0.08);
+  --color-info-subtle: rgba(56, 189, 248, 0.12);
 
   --color-chart-1: #818cf8;
   --color-chart-2: #22d3ee;
@@ -247,10 +303,6 @@
   --color-chart-5: #fb7185;
   --color-chart-6: #c084fc;
   --color-chart-7: #60a5fa;
-
-  --color-border-subtle: rgba(255, 255, 255, 0.06);
-  --color-border-default: rgba(255, 255, 255, 0.09);
-  --color-border-strong: rgba(255, 255, 255, 0.16);
 
   --shadow-color: 0 0 0;
   --shadow-alpha-xs: 0.30;
@@ -265,59 +317,43 @@
   --shadow-alpha-2xl: 0.60;
   --shadow-alpha-inner: 0.30;
 
-  --color-button-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 85%, white) 0%, var(--color-primary) 100%);
-  --color-button-hover-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-primary-hover) 85%, white) 0%, var(--color-primary-hover) 100%);
+  /* Accent — indigo */
+  --color-primary: #8d8bff;
+  --color-primary-hover: #a5a3ff;
+  --color-primary-active: #7472f0;
+  --color-primary-subtle: rgba(141, 139, 255, 0.13);
+  --color-primary-50: rgba(141, 139, 255, 0.06);
+  --color-primary-100: rgba(141, 139, 255, 0.14);
+  --color-primary-200: rgba(141, 139, 255, 0.24);
+  --color-primary-300: rgba(141, 139, 255, 0.38);
+  --color-accent: #22d3ee;
+  --color-accent-hover: #67e8f9;
+  --color-accent-subtle: rgba(34, 211, 238, 0.11);
+  --color-border-focus: rgba(141, 139, 255, 0.55);
+  --color-brand-bg: linear-gradient(135deg, #8d8bff 0%, #6d6af5 58%, #4f46e5 115%);
+  --color-brand-ink: #ffffff;
+  --color-badge-agent-bg: rgba(34, 211, 238, 0.14);
+  --color-badge-agent-ink: #67e8f9;
+
+  --color-bg-chrome: rgba(10, 10, 12, 0.78);
   --color-bg-atmosphere:
-    radial-gradient(900px 340px at 18% -140px, var(--color-primary-100), transparent 70%),
-    radial-gradient(700px 300px at 92% -140px, var(--color-accent-subtle), transparent 70%),
+    radial-gradient(1100px 380px at 50% -240px, var(--color-primary-100), transparent 70%),
     var(--color-bg-canvas);
   --color-overlay: rgb(0 0 0 / 0.62);
+  --color-button-bg: var(--color-primary);
+  --color-button-hover-bg: var(--color-primary-hover);
 }
 
 /* =============================================
-   🌿 清新绿 (fresh-green) — emerald on airy mint-white
+   Accent variants. `:where()` keeps the inherited form at the same
+   specificity as the scheme block so a local [data-theme] preview pane
+   picks up the page accent, while a compound [data-theme][data-accent]
+   swatch always paints with its own accent.
    ============================================= */
-[data-theme="fresh-green"] {
-  --color-primary: #059669;
-  --color-primary-hover: #047857;
-  --color-primary-active: #065f46;
-  --color-primary-subtle: rgba(5, 150, 105, 0.08);
-  --color-primary-50: rgba(5, 150, 105, 0.04);
-  --color-primary-100: rgba(5, 150, 105, 0.10);
-  --color-primary-200: rgba(5, 150, 105, 0.18);
-  --color-primary-300: rgba(5, 150, 105, 0.32);
 
-  --color-accent: #0d9488;
-  --color-accent-hover: #0f766e;
-  --color-accent-subtle: rgba(13, 148, 136, 0.08);
-
-  --color-text-primary: #13201a;
-  --color-text-secondary: #46594f;
-  --color-text-tertiary: #5d7066;
-  --color-text-muted: #66796f;
-
-  --color-bg-canvas: #f5f8f6;
-  --color-bg-sunken: #edf3ef;
-  --color-bg-subtle: #f3f7f4;
-  --color-bg-hover: #ebf2ed;
-  --color-bg-active: #dfeae3;
-
-  --color-border-subtle: rgba(19, 32, 26, 0.06);
-  --color-border-default: rgba(19, 32, 26, 0.10);
-  --color-border-strong: rgba(19, 32, 26, 0.18);
-  --color-border-focus: rgba(5, 150, 105, 0.5);
-
-  --color-bg-chrome: rgba(245, 248, 246, 0.78);
-  --color-brand-bg: linear-gradient(135deg, #10b981 0%, #059669 50%, #0d9488 120%);
-  --color-badge-agent-bg: rgba(124, 58, 237, 0.09);
-  --color-badge-agent-ink: #6d28d9;
-  --shadow-color: 19 32 26;
-}
-
-/* =============================================
-   🌸 昼樱 (sakura-day) — sakura rose and airy lilac
-   ============================================= */
-[data-theme="sakura-day"] {
+/* 🌸 sakura — rose with lilac */
+[data-theme="light"][data-accent="sakura"],
+:where([data-accent="sakura"]) [data-theme="light"] {
   --color-primary: #b83f73;
   --color-primary-hover: #a53165;
   --color-primary-active: #892653;
@@ -326,119 +362,17 @@
   --color-primary-100: rgba(184, 63, 115, 0.10);
   --color-primary-200: rgba(184, 63, 115, 0.18);
   --color-primary-300: rgba(184, 63, 115, 0.32);
-
   --color-accent: #7760b2;
   --color-accent-hover: #624995;
   --color-accent-subtle: rgba(119, 96, 178, 0.09);
-
-  --color-text-primary: #26283d;
-  --color-text-secondary: #575a72;
-  --color-text-tertiary: #6b6e86;
-  --color-text-muted: #71738b;
-
-  --color-bg-canvas: #f7f6fb;
-  --color-bg-sunken: #efeef6;
-  --color-bg-subtle: #f6f5fa;
-  --color-bg-hover: #f0eef6;
-  --color-bg-active: #e6e2f1;
-
-  --color-border-subtle: rgba(38, 40, 61, 0.06);
-  --color-border-default: rgba(38, 40, 61, 0.10);
-  --color-border-strong: rgba(38, 40, 61, 0.18);
   --color-border-focus: rgba(184, 63, 115, 0.5);
-
-  --color-bg-chrome: rgba(247, 246, 251, 0.78);
   --color-brand-bg: linear-gradient(135deg, #d0558a 0%, #b83f73 45%, #8650ab 110%);
-  --color-button-bg: linear-gradient(115deg, #c04a7d, #8a55ad);
-  --color-button-hover-bg: linear-gradient(115deg, #a53165, #744394);
   --color-badge-agent-bg: rgba(119, 96, 178, 0.10);
   --color-badge-agent-ink: #6d4fa1;
-  --shadow-color: 68 31 51;
-  --color-overlay: rgb(38 40 61 / 0.34);
 }
 
-/* =============================================
-   ☀️ 晴空 (business) — clear-sky indigo on cool grey
-   ============================================= */
-[data-theme="business"] {
-  --color-primary: #5b57e8;
-  --color-primary-hover: #4c48d6;
-  --color-primary-active: #403cc0;
-  --color-primary-subtle: rgba(91, 87, 232, 0.08);
-  --color-primary-50: rgba(91, 87, 232, 0.04);
-  --color-primary-100: rgba(91, 87, 232, 0.10);
-  --color-primary-200: rgba(91, 87, 232, 0.18);
-  --color-primary-300: rgba(91, 87, 232, 0.32);
-
-  --color-accent: #0e9fbb;
-  --color-accent-hover: #0b88a1;
-  --color-accent-subtle: rgba(14, 159, 187, 0.09);
-
-  --color-text-primary: #18181b;
-  --color-text-secondary: #52525b;
-  --color-text-tertiary: #6b6b75;
-  --color-text-muted: #71717a;
-
-  --color-bg-canvas: #f7f7f8;
-  --color-bg-sunken: #f1f1f3;
-  --color-bg-subtle: #f6f6f7;
-  --color-bg-hover: #efeff1;
-  --color-bg-active: #e6e6ea;
-
-  --color-border-subtle: rgba(24, 24, 27, 0.06);
-  --color-border-default: rgba(24, 24, 27, 0.10);
-  --color-border-strong: rgba(24, 24, 27, 0.18);
-  --color-border-focus: rgba(91, 87, 232, 0.55);
-
-  --color-bg-chrome: rgba(247, 247, 248, 0.78);
-  --color-badge-agent-bg: rgba(14, 159, 187, 0.10);
-  --color-badge-agent-ink: #0b7d93;
-}
-
-/* =============================================
-   🌃 晴空深色 (business-dark) — clear-sky indigo on deep slate
-   ============================================= */
-[data-theme="business-dark"] {
-  --color-primary: #7c7aff;
-  --color-primary-hover: #9795ff;
-  --color-primary-active: #6361f0;
-  --color-primary-subtle: rgba(124, 122, 255, 0.13);
-  --color-primary-50: rgba(124, 122, 255, 0.06);
-  --color-primary-100: rgba(124, 122, 255, 0.14);
-  --color-primary-200: rgba(124, 122, 255, 0.24);
-  --color-primary-300: rgba(124, 122, 255, 0.38);
-
-  --color-accent: #22d3ee;
-  --color-accent-hover: #67e8f9;
-  --color-accent-subtle: rgba(34, 211, 238, 0.11);
-
-  --color-text-primary: #f4f4f6;
-  --color-text-secondary: #a1a1aa;
-  --color-text-tertiary: #848490;
-  --color-text-muted: #7c7c88;
-  --color-text-inverse: #09090b;
-
-  --color-bg-canvas: #0c0d12;
-  --color-bg-surface: #13151d;
-  --color-bg-surface-raised: #1a1d28;
-  --color-bg-sunken: #090a0e;
-  --color-bg-subtle: #161822;
-  --color-bg-hover: #1e212e;
-  --color-bg-active: #262a3a;
-
-  --color-border-focus: rgba(124, 122, 255, 0.55);
-
-  --color-bg-chrome: rgba(12, 13, 18, 0.78);
-  --color-brand-bg: linear-gradient(135deg, #7c7aff 0%, #5b57e8 58%, #22d3ee 115%);
-  --color-brand-ink: #ffffff;
-  --color-badge-agent-bg: rgba(34, 211, 238, 0.14);
-  --color-badge-agent-ink: #67e8f9;
-}
-
-/* =============================================
-   🌙 夜樱 (sakura-night) — indigo moonlight with sakura pink
-   ============================================= */
-[data-theme="sakura-night"] {
+[data-theme="dark"][data-accent="sakura"],
+:where([data-accent="sakura"]) [data-theme="dark"] {
   --color-primary: #efaccf;
   --color-primary-hover: #f8c3de;
   --color-primary-active: #df96c0;
@@ -447,41 +381,78 @@
   --color-primary-100: rgba(239, 172, 207, 0.13);
   --color-primary-200: rgba(239, 172, 207, 0.22);
   --color-primary-300: rgba(239, 172, 207, 0.36);
-
   --color-accent: #b6acf1;
   --color-accent-hover: #cec5ff;
   --color-accent-subtle: rgba(182, 172, 241, 0.10);
-
-  --color-text-primary: #eeecf8;
-  --color-text-secondary: #b5b7d0;
-  --color-text-tertiary: #9a9dbb;
-  --color-text-muted: #9599b8;
-  --color-text-inverse: #221a35;
-
-  --color-bg-canvas: #0d0f1a;
-  --color-bg-surface: #151826;
-  --color-bg-surface-raised: #1b1e2f;
-  --color-bg-sunken: #0a0c15;
-  --color-bg-subtle: #191c2c;
-  --color-bg-hover: #212438;
-  --color-bg-active: #2a2d44;
-
   --color-border-focus: rgba(239, 172, 207, 0.55);
-
-  --color-bg-chrome: rgba(13, 15, 26, 0.74);
   --color-brand-bg: linear-gradient(135deg, #efaccf 0%, #c9a0e8 55%, #a9b0f5 110%);
   --color-brand-ink: #221a35;
-  --color-button-bg: linear-gradient(115deg, #efaccf, #bcb0f2);
-  --color-button-hover-bg: linear-gradient(115deg, #f8c3de, #cec5ff);
   --color-badge-agent-bg: rgba(182, 172, 241, 0.14);
   --color-badge-agent-ink: #c9bcff;
-  --shadow-color: 4 3 10;
 }
 
-/* =============================================
-   🐱 夜猫 (neko-dark) — deep navy with sky blue
-   ============================================= */
-[data-theme="neko-dark"] {
+/* 🌿 green — emerald */
+[data-theme="light"][data-accent="green"],
+:where([data-accent="green"]) [data-theme="light"] {
+  --color-primary: #047857;
+  --color-primary-hover: #065f46;
+  --color-primary-active: #064e3b;
+  --color-primary-subtle: rgba(4, 120, 87, 0.08);
+  --color-primary-50: rgba(4, 120, 87, 0.04);
+  --color-primary-100: rgba(4, 120, 87, 0.10);
+  --color-primary-200: rgba(4, 120, 87, 0.18);
+  --color-primary-300: rgba(4, 120, 87, 0.32);
+  --color-accent: #0d9488;
+  --color-accent-hover: #0f766e;
+  --color-accent-subtle: rgba(13, 148, 136, 0.08);
+  --color-border-focus: rgba(4, 120, 87, 0.5);
+  --color-brand-bg: linear-gradient(135deg, #10b981 0%, #059669 50%, #0d9488 120%);
+  --color-badge-agent-bg: rgba(124, 58, 237, 0.09);
+  --color-badge-agent-ink: #6d28d9;
+}
+
+[data-theme="dark"][data-accent="green"],
+:where([data-accent="green"]) [data-theme="dark"] {
+  --color-primary: #34d399;
+  --color-primary-hover: #6ee7b7;
+  --color-primary-active: #10b981;
+  --color-primary-subtle: rgba(52, 211, 153, 0.12);
+  --color-primary-50: rgba(52, 211, 153, 0.06);
+  --color-primary-100: rgba(52, 211, 153, 0.13);
+  --color-primary-200: rgba(52, 211, 153, 0.22);
+  --color-primary-300: rgba(52, 211, 153, 0.36);
+  --color-accent: #2dd4bf;
+  --color-accent-hover: #5eead4;
+  --color-accent-subtle: rgba(45, 212, 191, 0.10);
+  --color-border-focus: rgba(52, 211, 153, 0.55);
+  --color-brand-bg: linear-gradient(135deg, #34d399 0%, #10b981 55%, #0d9488 115%);
+  --color-brand-ink: #04130d;
+  --color-badge-agent-bg: rgba(167, 139, 250, 0.14);
+  --color-badge-agent-ink: #c4b5fd;
+}
+
+/* 🐱 ocean — sky blue (formerly 夜猫 / neko) */
+[data-theme="light"][data-accent="ocean"],
+:where([data-accent="ocean"]) [data-theme="light"] {
+  --color-primary: #1d6fd8;
+  --color-primary-hover: #185fbb;
+  --color-primary-active: #144f9c;
+  --color-primary-subtle: rgba(29, 111, 216, 0.08);
+  --color-primary-50: rgba(29, 111, 216, 0.04);
+  --color-primary-100: rgba(29, 111, 216, 0.10);
+  --color-primary-200: rgba(29, 111, 216, 0.18);
+  --color-primary-300: rgba(29, 111, 216, 0.32);
+  --color-accent: #7c3aed;
+  --color-accent-hover: #6d28d9;
+  --color-accent-subtle: rgba(124, 58, 237, 0.08);
+  --color-border-focus: rgba(29, 111, 216, 0.5);
+  --color-brand-bg: linear-gradient(135deg, #3b82f6 0%, #1d6fd8 55%, #6d28d9 120%);
+  --color-badge-agent-bg: rgba(124, 58, 237, 0.09);
+  --color-badge-agent-ink: #6d28d9;
+}
+
+[data-theme="dark"][data-accent="ocean"],
+:where([data-accent="ocean"]) [data-theme="dark"] {
   --color-primary: #60a5fa;
   --color-primary-hover: #93c5fd;
   --color-primary-active: #3b82f6;
@@ -490,30 +461,11 @@
   --color-primary-100: rgba(96, 165, 250, 0.13);
   --color-primary-200: rgba(96, 165, 250, 0.22);
   --color-primary-300: rgba(96, 165, 250, 0.36);
-
   --color-accent: #a78bfa;
   --color-accent-hover: #c4b5fd;
   --color-accent-subtle: rgba(167, 139, 250, 0.10);
-
-  --color-text-primary: #edf2f8;
-  --color-text-secondary: #a3b1c4;
-  --color-text-tertiary: #8b9ab0;
-  --color-text-muted: #8b9ab0;
-  --color-text-inverse: #0b1120;
-
-  --color-bg-canvas: #0a0f1c;
-  --color-bg-surface: #0f1626;
-  --color-bg-surface-raised: #152036;
-  --color-bg-sunken: #070b15;
-  --color-bg-subtle: #121a2d;
-  --color-bg-hover: #182238;
-  --color-bg-active: #1f2b45;
-
   --color-border-focus: rgba(96, 165, 250, 0.55);
-
-  --color-bg-chrome: rgba(10, 15, 28, 0.74);
   --color-brand-bg: linear-gradient(135deg, #60a5fa 0%, #6d7cf5 55%, #a78bfa 110%);
-  --color-brand-ink: #ffffff;
   --color-badge-agent-bg: rgba(167, 139, 250, 0.16);
   --color-badge-agent-ink: #c4b5fd;
 }

@@ -1,0 +1,145 @@
+// Page helpers shared by every scenario. One helper set per browser context.
+import path from 'node:path'
+import { baseURL, isEnglishLocale, L, outDir } from './config.mjs'
+import { json } from './fixtures.mjs'
+
+export function createHelpers({ page, theme, width, failures }) {
+  const desktop = width >= 1024
+
+  async function settle() {
+    // Let lazy route modules mount before checking their loading indicators.
+    await page.waitForTimeout(500)
+    await page.waitForFunction(() => {
+      const busy = document.querySelectorAll('.spinner, .skeleton, [class*="skeleton"], [data-testid="traffic-trend-loading"]')
+      // Static showcases (e.g. the design system page) mark permanent placeholders.
+      return [...busy].every((el) => !el.getClientRects().length || el.closest('[data-capture-ignore-busy]'))
+    }, undefined, { timeout: 8000 })
+    // ApexCharts mounts its canvas before painting the series; wait until each
+    // chart host has painted marks (or legitimately shows its empty state).
+    await page.waitForFunction(() => {
+      const hosts = [...document.querySelectorAll('.traffic-trend-chart')]
+      return hosts.every((host) => {
+        if (host.querySelector('[data-testid="traffic-trend-loading"]')) return false
+        if (host.querySelector('[data-testid="traffic-trend-empty"]')) return true
+        const canvas = host.querySelector('.apexcharts-canvas')
+        return Boolean(canvas && canvas.querySelector('.apexcharts-series path, .apexcharts-series rect'))
+      })
+    }, undefined, { timeout: 5000 }).catch(() => {})
+    await page.evaluate(() => document.fonts.ready)
+  }
+
+  async function capture(name) {
+    await settle()
+    await page.evaluate(({ mode, accent }) => {
+      document.documentElement.dataset.theme = mode
+      document.documentElement.dataset.accent = accent
+    }, { mode: theme.mode, accent: theme.accent })
+    const file = path.join(outDir, `${name}-${theme.slug}-${width}.png`)
+    await page.screenshot({ path: file, animations: 'disabled' })
+    const over = await page.evaluate(() => [...document.querySelectorAll('main, section, article, input, textarea, select, button, table')]
+      .filter((el) => el.getClientRects().length && el.getBoundingClientRect().right > window.innerWidth + 1)
+      .slice(0, 8)
+      .map((el) => ({ tag: el.tagName, text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80) })))
+    if (over.length) failures.push({ name, theme: theme.slug, width, over })
+    const scrolled = await page.evaluate(() => {
+      const el = document.querySelector('.app-shell .content')
+      if (!el || el.scrollHeight <= el.clientHeight + 40) return false
+      el.scrollTop = el.scrollHeight
+      return true
+    })
+    if (scrolled) {
+      await page.waitForTimeout(80)
+      const endFile = path.join(outDir, `${name}-end-${theme.slug}-${width}.png`)
+      await page.screenshot({ path: endFile, animations: 'disabled' })
+      await page.evaluate(() => {
+        const el = document.querySelector('.app-shell .content')
+        if (el) el.scrollTop = 0
+      })
+    }
+    console.log(file)
+  }
+
+  async function open(urlPath, readyText) {
+    await page.goto(`${baseURL}${urlPath}`, { waitUntil: 'domcontentloaded' })
+    await page.locator('main').getByText(readyText, { exact: false }).filter({ visible: true }).first().waitFor({ timeout: 20000 })
+  }
+
+  async function chooseLocalAgent() {
+    const all = page.getByRole('button', { name: L('全部节点', 'All Nodes') })
+    if (!(await all.count())) return
+    await all.first().click()
+    await page.getByRole('option', { name: isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/ }).click()
+  }
+
+  async function chooseAllAgents() {
+    const trigger = page.locator('.agent-search-select__trigger').first()
+    if (!(await trigger.count())) return
+    const allLabel = L('全部节点', 'All Nodes')
+    if ((await trigger.textContent()).includes(allLabel)) return
+    await trigger.click()
+    await page.getByRole('option', { name: allLabel }).click()
+    await trigger.filter({ hasText: allLabel }).waitFor({ timeout: 4000 })
+  }
+
+  const visibleMenu = () => page.locator('[data-testid="base-action-menu-panel"]:visible')
+
+  async function openFirstMoreMenu(scope) {
+    await scope.getByTitle(L('更多操作', 'More actions')).first().click()
+    await visibleMenu().first().waitFor({ timeout: 4000 })
+  }
+
+  async function closeMenu() {
+    await page.keyboard.press('Escape')
+    await visibleMenu().first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
+  }
+
+  // Enter bulk mode via the page toggle, select the first two rows, capture, then exit.
+  async function captureBulk(name, toggleTestId, checkboxSelector) {
+    await page.locator(`[data-testid="${toggleTestId}"]`).click()
+    const boxes = page.locator(checkboxSelector)
+    await boxes.first().waitFor({ timeout: 4000 })
+    await boxes.nth(0).check()
+    await boxes.nth(1).check()
+    await page.getByRole('toolbar', { name: L('批量操作', 'Bulk actions') }).waitFor({ timeout: 4000 })
+    await capture(name)
+    await page.getByRole('toolbar', { name: L('批量操作', 'Bulk actions') }).locator('[data-bulk-action="cancel"]').click()
+    await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
+  }
+
+  async function closeDialog() {
+    const dialog = page.getByRole('dialog').last()
+    if (!(await dialog.isVisible().catch(() => false))) return
+    await page.keyboard.press('Escape')
+    try {
+      await dialog.waitFor({ state: 'hidden', timeout: 1200 })
+      return
+    } catch {
+      // Modals with closeOnClickModal=false and no beforeClose intentionally ignore Escape.
+    }
+    const closeBtn = dialog.getByRole('button', { name: L('关闭', 'Close') }).first()
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click()
+    }
+    await dialog.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+  }
+
+  return {
+    page,
+    theme,
+    width,
+    desktop,
+    L,
+    isEnglishLocale,
+    json,
+    settle,
+    capture,
+    open,
+    chooseLocalAgent,
+    chooseAllAgents,
+    visibleMenu,
+    openFirstMoreMenu,
+    closeMenu,
+    captureBulk,
+    closeDialog
+  }
+}

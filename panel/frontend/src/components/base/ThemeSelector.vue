@@ -30,13 +30,16 @@
         role="menu"
         :aria-label="t('themes.label')"
       >
-        <template v-for="(theme, index) in themes" :key="theme.id">
-          <div v-if="index === 1" class="theme-menu__sep" role="separator"></div>
+        <div class="theme-menu__group" role="group" :aria-label="t('themes.modeGroup')">
+          <div class="theme-menu__heading" aria-hidden="true">{{ t('themes.modeGroup') }}</div>
           <button
+            v-for="(theme, index) in themes"
+            :key="theme.id"
             type="button"
             role="menuitemradio"
             class="theme-menu__item"
             :class="{ 'theme-menu__item--active': currentThemeId === theme.id }"
+            :data-theme-option="theme.id"
             :tabindex="index === focusedIndex ? 0 : -1"
             :aria-checked="currentThemeId === theme.id ? 'true' : 'false'"
             @click="selectTheme(theme.id)"
@@ -45,13 +48,36 @@
             <span v-if="theme.id === 'system'" class="theme-menu__swatch theme-menu__swatch--split" aria-hidden="true">
               <span :data-theme="SYSTEM_LIGHT_THEME"></span><span :data-theme="SYSTEM_DARK_THEME"></span>
             </span>
-            <span v-else class="theme-menu__swatch" :data-theme="theme.id" aria-hidden="true"></span>
+            <span v-else class="theme-menu__swatch theme-menu__swatch--mode" :data-theme="theme.id" aria-hidden="true"></span>
             <span class="theme-menu__label">{{ themeLabel(theme.id) }}</span>
             <svg v-if="currentThemeId === theme.id" class="theme-menu__check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
               <polyline points="20 6 9 17 4 12" />
             </svg>
           </button>
-        </template>
+        </div>
+        <div class="theme-menu__sep" role="separator"></div>
+        <div class="theme-menu__group" role="group" :aria-label="t('themes.accentGroup')">
+          <div class="theme-menu__heading" aria-hidden="true">{{ t('themes.accentGroup') }}</div>
+          <button
+            v-for="(accent, accentIndex) in accents"
+            :key="accent.id"
+            type="button"
+            role="menuitemradio"
+            class="theme-menu__item"
+            :class="{ 'theme-menu__item--active': currentAccent === accent.id }"
+            :data-accent-option="accent.id"
+            :tabindex="themes.length + accentIndex === focusedIndex ? 0 : -1"
+            :aria-checked="currentAccent === accent.id ? 'true' : 'false'"
+            @click="selectAccent(accent.id)"
+            @focus="focusedIndex = themes.length + accentIndex"
+          >
+            <span class="theme-menu__swatch" :data-theme="resolvedScheme" :data-accent="accent.id" aria-hidden="true"></span>
+            <span class="theme-menu__label">{{ t(`themes.accents.${accent.id}`) }}</span>
+            <svg v-if="currentAccent === accent.id" class="theme-menu__check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </button>
+        </div>
       </div>
     </Transition>
   </div>
@@ -59,7 +85,7 @@
 
 <script setup>
 import { computed, h, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
-import { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, themes, useOptionalTheme } from '../../context/ThemeContext'
+import { DEFAULT_ACCENT, SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, accents, themes, useOptionalTheme } from '../../context/ThemeContext'
 import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
@@ -89,7 +115,9 @@ const menuId = `theme-menu-${useId()}`
 
 const currentThemeId = computed(() => themeContext?.currentThemeId?.value ?? 'system')
 const resolvedScheme = computed(() => themeContext?.resolvedScheme?.value ?? 'light')
+const currentAccent = computed(() => themeContext?.currentAccent?.value ?? DEFAULT_ACCENT)
 const currentTheme = computed(() => themes.find((t) => t.id === currentThemeId.value) || themes[0])
+const optionCount = themes.length + accents.length
 
 function menuItems() {
   return Array.from(menuRef.value?.querySelectorAll('[role="menuitemradio"]') || [])
@@ -113,7 +141,7 @@ async function openMenu(target = 'active') {
   const initialIndex = target === 'first'
     ? 0
     : target === 'last'
-      ? Math.max(0, themes.length - 1)
+      ? Math.max(0, optionCount - 1)
       : activeThemeIndex()
   focusedIndex.value = initialIndex
   await nextTick()
@@ -135,6 +163,11 @@ function toggleMenu() {
 
 function selectTheme(id) {
   themeContext?.setTheme(id)
+  closeMenu({ restoreFocus: true })
+}
+
+function selectAccent(id) {
+  themeContext?.setAccent?.(id)
   closeMenu({ restoreFocus: true })
 }
 
@@ -227,7 +260,7 @@ onUnmounted(() => {
   top: calc(100% + var(--space-1-5));
   right: 0;
   z-index: var(--z-dropdown);
-  min-width: 10rem;
+  min-width: 12rem;
   padding: var(--space-1);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
@@ -268,13 +301,26 @@ onUnmounted(() => {
   flex: 1;
 }
 
+.theme-menu__heading {
+  padding: var(--space-1-5) var(--space-2-5) var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.02em;
+}
+
+/* Mode swatch: canvas of that scheme with a dot of the page accent. */
+.theme-menu__swatch--mode {
+  background: radial-gradient(circle at 50% 50%, var(--color-primary) 0 32%, var(--color-bg-canvas) 34%);
+}
+
 .theme-menu__sep {
   height: 1px;
   margin: var(--space-1) 0;
   background: var(--color-border-subtle);
 }
 
-/* Swatch paints with the target theme's own tokens via data-theme. */
+/* Swatches paint with the target tokens via data-theme / data-accent. */
 .theme-menu__swatch {
   display: inline-flex;
   width: 16px;
@@ -292,7 +338,7 @@ onUnmounted(() => {
 
 .theme-menu__swatch--split > span {
   flex: 1;
-  background: var(--color-brand-bg);
+  background: var(--color-bg-canvas);
 }
 
 .theme-menu__check {

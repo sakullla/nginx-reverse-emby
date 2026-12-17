@@ -1,0 +1,223 @@
+// Application shell, navigation, theme menu and the v2 base component strings.
+export default {
+  routes: {
+    dashboard: 'Overview',
+    serviceCreate: 'Publish Service',
+    serviceDetail: 'Service Details',
+    egressProfiles: 'Egress Profiles',
+    pki: 'Internal PKI',
+    designSystem: 'Design System'
+  },
+  topbar: {
+    searchPlaceholder: 'Search services, nodes, certificates…'
+  },
+  shell: {
+    nav: {
+      overview: 'Overview',
+      services: 'Services',
+      nodes: 'Nodes',
+      certificates: 'Certificates',
+      observe: 'Observe',
+      logs: 'Logs',
+      notifications: 'Notifications',
+      extend: 'Extend',
+      plugins: 'Plugins',
+      marketplace: 'Marketplace',
+      advanced: 'Advanced',
+      relayListeners: 'Relay Listeners',
+      egressProfiles: 'Egress Profiles',
+      pki: 'Internal PKI',
+      settings: 'Settings'
+    }
+  },
+  themes: {
+    light: 'Light',
+    dark: 'Dark',
+    modeGroup: 'Mode',
+    accentGroup: 'Accent',
+    accents: {
+      indigo: 'Indigo',
+      sakura: 'Sakura',
+      green: 'Green',
+      ocean: 'Ocean'
+    }
+  },
+  ui: {
+    dismiss: 'Dismiss',
+    loading: 'Loading…',
+    field: {
+      optional: 'Optional',
+      learnMore: 'Learn more'
+    },
+    copy: {
+      copy: 'Copy',
+      copyNamed: 'Copy {name}',
+      copied: 'Copied',
+      failed: 'Copy failed, please copy manually'
+    },
+    combobox: {
+      clear: 'Clear',
+      empty: 'No matches'
+    },
+    table: {
+      selectAll: 'Select all',
+      selectRow: 'Select {name}',
+      actions: 'Actions',
+      empty: 'No data'
+    },
+    stepper: {
+      label: 'Steps',
+      complete: 'Completed',
+      current: 'Current step',
+      upcoming: 'Not started'
+    },
+    empty: {
+      title: 'No data',
+      description: 'Nothing here yet. Add the first one!'
+    },
+    status: {
+      active: 'Active',
+      online: 'Online',
+      success: 'Success',
+      pending: 'Pending',
+      deleting: 'Deleting',
+      info: 'Info',
+      degraded: 'Degraded',
+      blocked: 'Needs upgrade',
+      warning: 'Warning',
+      failed: 'Failed',
+      offline: 'Offline',
+      danger: 'Error',
+      disabled: 'Disabled',
+      unknown: 'Unknown',
+      neutral: 'Normal'
+    }
+  },
+  serviceShell: {
+    backToList: 'Back to services',
+    kinds: {
+      all: 'All',
+      web: 'Web',
+      port: 'Port'
+    },
+    list: {
+      title: 'Services',
+      description: 'Publish websites and ports from your private network safely. Each service has an entry, a backend and an access path; relays and certificates are handled for you.',
+      create: 'Publish Service',
+      kindAria: 'Service type',
+      emptyTitle: 'No services yet',
+      emptyDescription: 'Pick a service type to start: web services are reached by domain, port services forward TCP/UDP ports directly.',
+      exampleWebTitle: 'Publish a website',
+      exampleWebDesc: 'e.g. publish http://127.0.0.1:8096 as https://emby.example.com',
+      examplePortTitle: 'Forward a port',
+      examplePortDesc: 'e.g. expose a game server on port 25565'
+    },
+    create: {
+      title: 'Publish Service',
+      description: 'Fill in the backend, entry and HTTPS step by step, then publish in one go.',
+      pendingTitle: 'Wizard coming soon',
+      pendingBody: 'The creation wizard is being connected to the new service API and will appear here.',
+      steps: {
+        type: 'Type',
+        backend: 'Backend & node',
+        entry: 'Entry',
+        https: 'Path & HTTPS',
+        confirm: 'Confirm'
+      }
+    },
+    detail: {
+      title: 'Service #{id}',
+      tabsAria: 'Service details',
+      pendingTitle: 'Details coming soon',
+      pendingBody: 'The service details page is being connected to the new service API.',
+      tabs: {
+        overview: 'Overview',
+        settings: 'Settings',
+        traffic: 'Traffic',
+        logs: 'Logs',
+        diagnostics: 'Diagnostics',
+        resources: 'Related'
+      }
+    }
+  },
+  designSystem: {
+    title: 'Design System',
+    description: 'Tokens and components of design system v2. Switch mode and accent to review hierarchy and contrast in light and dark.',
+    themeNow: 'Current look: {theme}',
+    sections: {
+      tokens: 'Colour & type',
+      actions: 'Actions',
+      forms: 'Forms',
+      navigation: 'Navigation & steps',
+      data: 'Data display',
+      feedback: 'Status & feedback'
+    },
+    swatches: {
+      canvas: 'Canvas',
+      surface: 'Surface',
+      subtle: 'Subtle',
+      border: 'Border',
+      text: 'Text',
+      muted: 'Muted text',
+      primary: 'Primary',
+      accent: 'Accent',
+      success: 'Success',
+      warning: 'Warning',
+      danger: 'Danger',
+      info: 'Info'
+    },
+    typeDisplay: 'Publish private services to the internet, safely',
+    typeBody: 'Prose uses the system UI font; addresses, ports and IDs use a monospace font for easy checking.',
+    publish: 'Publish Service',
+    ghost: 'Secondary action',
+    small: 'Small',
+    tooltip: 'Tooltips add context and never carry required information',
+    hoverMe: 'Hover for a tip',
+    menuPicked: 'Picked: {label}',
+    menuOpen: 'Open',
+    menuDiagnose: 'Diagnose',
+    fieldBackend: 'Backend address',
+    fieldBackendHelp: 'Requests reaching the entry are forwarded here. Type one or pick a known backend.',
+    fieldDomain: 'Domain',
+    domainError: 'Enter a full public domain, e.g. emby.example.com',
+    fieldNode: 'Entry node',
+    nodeLocal: 'This machine',
+    fieldProtocol: 'Protocol',
+    switchHttps: 'Automatic HTTPS',
+    switchHttpsHelp: 'Issue and renew certificates automatically and redirect HTTP to HTTPS.',
+    switchHttp3: 'HTTP/3',
+    switchDisabled: 'Locked option',
+    calloutInfoTitle: 'Access path is chosen for you',
+    calloutInfoBody: 'The entry connects directly when it can reach the backend; otherwise it relays automatically.',
+    calloutWarnTitle: 'Node needs an upgrade',
+    calloutWarnBody: 'This node version cannot receive service-center configuration. Its last applied configuration is kept until it is upgraded.',
+    calloutDangerBody: 'Certificate issuance failed: the DNS record does not point at the entry node yet.',
+    calloutSuccessBody: 'Configuration is active on all nodes.',
+    upgradeGuide: 'Upgrade guide',
+    stepHints: {
+      type: 'Web or port',
+      backend: 'Where it runs',
+      entry: 'Where it is reached',
+      https: 'Handled for you',
+      confirm: 'Review and publish'
+    },
+    colName: 'Name',
+    colStatus: 'Status',
+    colEntry: 'Entry',
+    colBackend: 'Backend',
+    colRequests: 'Requests',
+    tableAria: 'Example services',
+    kvPath: 'Access path',
+    kvPathValue: 'Direct to backend',
+    kvCert: 'Certificate',
+    kvUpdated: 'Last updated',
+    emptyTitle: 'No matching services',
+    emptyBody: 'Adjust the filters or publish a new service.',
+    openDrawer: 'Open drawer',
+    openModal: 'Open dialog',
+    drawerTitle: 'Emby',
+    drawerSubtitle: 'Web service · this machine',
+    modalTitle: 'Delete this service?',
+    modalBody: 'The entry stops accepting requests immediately. Shared listeners and certificates are kept.'
+  }
+}

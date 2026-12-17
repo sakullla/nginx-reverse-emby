@@ -1,5 +1,5 @@
 <template>
-  <div :class="['card', { 'card-hover': hover, 'card-glass': glass }]">
+  <div :class="['card', `card--pad-${padding}`, { 'card-hover': hover, 'card-glass': glass }]">
     <div v-if="$slots.header || title" class="card-header">
       <slot name="header">
         <h3 class="card-title">{{ title }}</h3>
@@ -30,6 +30,11 @@ defineProps({
   glass: {
     type: Boolean,
     default: false
+  },
+  padding: {
+    type: String,
+    default: 'md',
+    validator: (value) => ['none', 'sm', 'md', 'lg'].includes(value)
   }
 })
 </script>
@@ -38,17 +43,21 @@ defineProps({
 .card {
   background: var(--color-bg-panel, var(--color-bg-surface));
   border: var(--border-width-thin) solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   padding: var(--space-5);
   box-shadow: var(--shadow-xs);
   transition: box-shadow var(--duration-normal) var(--ease-default),
-              transform var(--duration-normal) var(--ease-default);
+              border-color var(--duration-normal) var(--ease-default);
   position: relative;
 }
 
+.card--pad-none { padding: 0; }
+.card--pad-sm { padding: var(--space-3); }
+.card--pad-lg { padding: var(--space-6); }
+
+/* v2: hover is a quiet border/shadow lift, never a jump. */
 .card-hover:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
   border-color: var(--color-border-strong);
 }
 

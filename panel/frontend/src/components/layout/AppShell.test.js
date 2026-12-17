@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 import AppShell from './AppShell.vue'
 
-const route = reactive({ path: '/', fullPath: '/', name: 'dashboard' })
+const route = reactive({ path: '/', fullPath: '/', name: 'dashboard', meta: {} })
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
@@ -41,7 +41,7 @@ describe('AppShell global OperationStatusList mounting', () => {
   it('renders OperationStatusList on routes without a local OperationStatusList', async () => {
     const w = mountShell()
 
-    for (const routeName of ['dashboard', 'services', 'pki', 'plugins', 'plugin-detail', 'plugin-marketplace', 'settings']) {
+    for (const routeName of ['dashboard', 'services', 'service-detail', 'pki', 'egress-profiles', 'plugins', 'plugin-detail', 'plugin-marketplace', 'settings']) {
       route.name = routeName
       await nextTick()
       expect(w.find('[data-test="global-operation-status-list"]').exists(), routeName).toBe(true)
@@ -51,10 +51,19 @@ describe('AppShell global OperationStatusList mounting', () => {
   it('omits global OperationStatusList on routes that already render a local one', async () => {
     const w = mountShell()
 
-    for (const routeName of ['agents', 'agent-detail', 'rules', 'l4', 'certs', 'relay-listeners']) {
+    for (const routeName of ['agents', 'agent-detail', 'certs', 'relay-listeners']) {
       route.name = routeName
       await nextTick()
       expect(w.find('[data-test="global-operation-status-list"]').exists(), routeName).toBe(false)
     }
+  })
+
+  it('lets a route opt out with meta.localOperationList', async () => {
+    const w = mountShell()
+    route.name = 'services'
+    route.meta = { localOperationList: true }
+    await nextTick()
+    expect(w.find('[data-test="global-operation-status-list"]').exists()).toBe(false)
+    route.meta = {}
   })
 })

@@ -1,6 +1,6 @@
 <template>
   <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <!-- Sakura themes keep the blossom mark -->
+    <!-- The sakura accent keeps the blossom mark -->
     <g class="brand-mark__sakura" fill="currentColor">
       <path
         v-for="angle in [0, 72, 144, 216, 288]"
@@ -43,19 +43,16 @@ defineProps({
   display: none;
 }
 
-[data-theme="sakura-day"] .brand-mark,
-[data-theme="sakura-night"] .brand-mark {
+[data-accent="sakura"] .brand-mark {
   width: 74%;
   height: 74%;
 }
 
-[data-theme="sakura-day"] .brand-mark__sakura,
-[data-theme="sakura-night"] .brand-mark__sakura {
+[data-accent="sakura"] .brand-mark__sakura {
   display: block;
 }
 
-[data-theme="sakura-day"] .brand-mark__route,
-[data-theme="sakura-night"] .brand-mark__route {
+[data-accent="sakura"] .brand-mark__route {
   display: none;
 }
 </style>

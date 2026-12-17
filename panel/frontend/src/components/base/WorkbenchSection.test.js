@@ -142,7 +142,7 @@ describe('WorkbenchSection', () => {
 describe('Modular i18n locale deep-merge wiring', () => {
   it('merges all four modular locale modules without breaking existing keys', () => {
     // Existing base keys remain intact
-    expect(t('routes.dashboard')).toBe('首页')
+    expect(t('routes.dashboard')).toBe('概览')
     expect(t('nav.httpRules')).toBe('HTTP 规则')
     expect(t('settings.tabs.alerts')).toBe('告警通知')
     expect(t('settings.alerts.vaultBadge')).toBe('密钥已加密存 Vault')

@@ -1,0 +1,223 @@
+// Application shell, navigation, theme menu and the v2 base component strings.
+export default {
+  routes: {
+    dashboard: '概览',
+    serviceCreate: '发布服务',
+    serviceDetail: '服务详情',
+    egressProfiles: '出口 Profile',
+    pki: '内部 PKI',
+    designSystem: '设计系统样张'
+  },
+  topbar: {
+    searchPlaceholder: '搜索服务、节点、证书…'
+  },
+  shell: {
+    nav: {
+      overview: '概览',
+      services: '服务',
+      nodes: '节点',
+      certificates: '证书',
+      observe: '观测',
+      logs: '日志',
+      notifications: '通知',
+      extend: '扩展',
+      plugins: '插件',
+      marketplace: '市场',
+      advanced: '高级',
+      relayListeners: 'Relay 监听器',
+      egressProfiles: '出口 Profile',
+      pki: '内部 PKI',
+      settings: '设置'
+    }
+  },
+  themes: {
+    light: '浅色',
+    dark: '深色',
+    modeGroup: '外观模式',
+    accentGroup: '强调色',
+    accents: {
+      indigo: '靛蓝',
+      sakura: '樱粉',
+      green: '清新绿',
+      ocean: '海蓝'
+    }
+  },
+  ui: {
+    dismiss: '关闭提示',
+    loading: '加载中…',
+    field: {
+      optional: '可选',
+      learnMore: '了解更多'
+    },
+    copy: {
+      copy: '复制',
+      copyNamed: '复制{name}',
+      copied: '已复制',
+      failed: '复制失败，请手动复制'
+    },
+    combobox: {
+      clear: '清除',
+      empty: '没有匹配项'
+    },
+    table: {
+      selectAll: '全选',
+      selectRow: '选择 {name}',
+      actions: '操作',
+      empty: '暂无数据'
+    },
+    stepper: {
+      label: '步骤',
+      complete: '已完成',
+      current: '当前步骤',
+      upcoming: '未开始'
+    },
+    empty: {
+      title: '暂无数据',
+      description: '还没有任何内容,快来添加第一条吧!'
+    },
+    status: {
+      active: '运行中',
+      online: '在线',
+      success: '成功',
+      pending: '待生效',
+      deleting: '删除中',
+      info: '提示',
+      degraded: '部分生效',
+      blocked: '需升级',
+      warning: '注意',
+      failed: '失败',
+      offline: '离线',
+      danger: '异常',
+      disabled: '已停用',
+      unknown: '未知',
+      neutral: '一般'
+    }
+  },
+  serviceShell: {
+    backToList: '返回服务列表',
+    kinds: {
+      all: '全部',
+      web: '网站',
+      port: '端口'
+    },
+    list: {
+      title: '服务',
+      description: '把内网里的网站和端口安全地发布出去。每个服务包含入口、后端和访问路径，中继与证书由系统自动处理。',
+      create: '发布服务',
+      kindAria: '服务类型',
+      emptyTitle: '还没有服务',
+      emptyDescription: '选择一种服务开始：网站服务通过域名访问，端口服务直接转发 TCP/UDP 端口。',
+      exampleWebTitle: '发布网站',
+      exampleWebDesc: '例如把 http://127.0.0.1:8096 发布为 https://emby.example.com',
+      examplePortTitle: '转发端口',
+      examplePortDesc: '例如把游戏服务器的 25565 端口开放到公网'
+    },
+    create: {
+      title: '发布服务',
+      description: '按步骤填写后端、入口和 HTTPS，确认后一次发布。',
+      pendingTitle: '向导即将开放',
+      pendingBody: '服务创建向导正在接入新的服务接口，完成后会在这里提供。',
+      steps: {
+        type: '选择类型',
+        backend: '后端与节点',
+        entry: '入口',
+        https: '路径与 HTTPS',
+        confirm: '确认发布'
+      }
+    },
+    detail: {
+      title: '服务 #{id}',
+      tabsAria: '服务详情',
+      pendingTitle: '详情即将开放',
+      pendingBody: '服务详情页正在接入新的服务接口。',
+      tabs: {
+        overview: '概览',
+        settings: '设置',
+        traffic: '流量',
+        logs: '日志',
+        diagnostics: '诊断',
+        resources: '关联资源'
+      }
+    }
+  },
+  designSystem: {
+    title: '设计系统样张',
+    description: '设计系统 v2 的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次与对比。',
+    themeNow: '当前外观：{theme}',
+    sections: {
+      tokens: '色彩与字体',
+      actions: '操作',
+      forms: '表单',
+      navigation: '导航与步骤',
+      data: '数据展示',
+      feedback: '状态与反馈'
+    },
+    swatches: {
+      canvas: '画布',
+      surface: '表面',
+      subtle: '次级表面',
+      border: '边框',
+      text: '正文',
+      muted: '次要文字',
+      primary: '主色',
+      accent: '辅助色',
+      success: '成功',
+      warning: '警告',
+      danger: '危险',
+      info: '信息'
+    },
+    typeDisplay: '把内网服务安全地发布到公网',
+    typeBody: '正文使用系统界面字体，地址、端口与 ID 使用等宽字体，便于核对。',
+    publish: '发布服务',
+    ghost: '次要操作',
+    small: '小按钮',
+    tooltip: '提示用于补充说明，不承载必要信息',
+    hoverMe: '悬停查看提示',
+    menuPicked: '已选择：{label}',
+    menuOpen: '打开',
+    menuDiagnose: '诊断',
+    fieldBackend: '后端地址',
+    fieldBackendHelp: '入口收到的请求会转发到这里，可以输入或从已知后端中选择。',
+    fieldDomain: '访问域名',
+    domainError: '请输入完整的公网域名，例如 emby.example.com',
+    fieldNode: '入口节点',
+    nodeLocal: '本机',
+    fieldProtocol: '协议',
+    switchHttps: '自动 HTTPS',
+    switchHttpsHelp: '自动申请并续期证书，HTTP 访问跳转到 HTTPS。',
+    switchHttp3: 'HTTP/3',
+    switchDisabled: '已锁定的选项',
+    calloutInfoTitle: '自动选择访问路径',
+    calloutInfoBody: '入口节点能直接访问后端时直连，否则自动通过 Relay 中继。',
+    calloutWarnTitle: '节点需要升级',
+    calloutWarnBody: '该节点的版本不支持服务中心配置，升级前会保留最后一次生效的配置。',
+    calloutDangerBody: '证书签发失败：DNS 记录尚未指向入口节点。',
+    calloutSuccessBody: '配置已在所有节点生效。',
+    upgradeGuide: '查看升级指引',
+    stepHints: {
+      type: '网站或端口',
+      backend: '服务在哪里',
+      entry: '从哪里访问',
+      https: '自动处理',
+      confirm: '检查后发布'
+    },
+    colName: '名称',
+    colStatus: '状态',
+    colEntry: '入口地址',
+    colBackend: '后端',
+    colRequests: '请求数',
+    tableAria: '服务示例',
+    kvPath: '访问路径',
+    kvPathValue: '入口直连后端',
+    kvCert: '证书',
+    kvUpdated: '最近更新',
+    emptyTitle: '没有匹配的服务',
+    emptyBody: '调整筛选条件，或者发布一个新服务。',
+    openDrawer: '打开抽屉',
+    openModal: '打开对话框',
+    drawerTitle: 'Emby',
+    drawerSubtitle: '网站服务 · 本机',
+    modalTitle: '删除这个服务？',
+    modalBody: '入口会立即停止接收请求，共享的监听器和证书会保留。'
+  }
+}

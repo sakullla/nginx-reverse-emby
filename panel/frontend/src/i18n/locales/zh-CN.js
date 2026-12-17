@@ -1,7 +1,7 @@
-import rulesWorkbench from './modules/rulesWorkbench.zh-CN'
-import l4Workbench from './modules/l4Workbench.zh-CN'
-import alertsCenter from './modules/alertsCenter.zh-CN'
-import logsCenter from './modules/logsCenter.zh-CN'
+// Locale modules are merged automatically: add `modules/<area>.zh-CN.js`
+// (default export, nested keys) and it is picked up here without editing this
+// file. Modules are merged after the base messages in file-name order.
+const LOCALE_MODULES = import.meta.glob('./modules/*.zh-CN.js', { eager: true, import: 'default' })
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -540,10 +540,11 @@ const baseMessages = {
   }
 }
 
+export const localeModuleNames = Object.keys(LOCALE_MODULES)
+  .sort()
+  .map((path) => path.replace(/^\.\/modules\//, '').replace(/\.zh-CN\.js$/, ''))
+
 export default deepMergeLocales(
   baseMessages,
-  rulesWorkbench,
-  l4Workbench,
-  alertsCenter,
-  logsCenter
+  ...Object.keys(LOCALE_MODULES).sort().map((path) => LOCALE_MODULES[path])
 )

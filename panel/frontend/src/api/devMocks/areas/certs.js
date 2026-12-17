@@ -1,0 +1,169 @@
+// Area: certificates.
+import {
+  api,
+  isDev,
+  longRunningRequest,
+  paginateMockItems,
+  resolveMockListAgentId,
+  sleep,
+  SYSTEM_RELAY_CA_TAG,
+  SYSTEM_RELAY_TUNNEL_TAG
+} from './_shared.js'
+
+// Certificates (per-agent, like HTTP/L4)
+const MOCK_CERT_NOT_AFTER_FAR = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
+const MOCK_CERT_NOT_AFTER_NEAR = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+const MOCK_CERT_NOT_AFTER_PAST = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+
+const mockCertsByAgent = {
+  local: [
+    { id: 1, domain: 'media.example.com', enabled: true, scope: 'domain', issuer_mode: 'master_cf_dns', usage: 'https', certificate_type: 'acme', self_signed: false, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_FAR, last_error: '', tags: ['media', 'streaming'] },
+    { id: 2, domain: '__relay-ca.internal', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'relay_ca', certificate_type: 'internal_ca', self_signed: true, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_FAR, last_error: '', tags: ['system', SYSTEM_RELAY_CA_TAG] },
+    { id: 3, domain: 'relay-local.local.relay.internal', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'relay_tunnel', certificate_type: 'internal_ca', self_signed: false, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_NEAR, last_error: '', tags: ['relay', 'listener:1', SYSTEM_RELAY_TUNNEL_TAG] }
+  ],
+  'edge-1': [
+    { id: 1, domain: 'media.example.com', enabled: true, scope: 'domain', issuer_mode: 'master_cf_dns', usage: 'https', certificate_type: 'acme', self_signed: false, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_FAR, last_error: '', tags: ['media'] },
+    { id: 2, domain: 'relay-edge-1.relay.internal', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'relay_tunnel', certificate_type: 'internal_ca', self_signed: false, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_NEAR, last_error: '', tags: ['relay', 'listener:2', SYSTEM_RELAY_TUNNEL_TAG] },
+    { id: 3, domain: 'relay-uploaded.example.com', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'relay_tunnel', certificate_type: 'uploaded', self_signed: true, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_PAST, last_error: '', tags: ['relay', 'uploaded'] },
+    { id: 4, domain: '__relay-ca.internal', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'relay_ca', certificate_type: 'internal_ca', self_signed: true, status: 'active', last_issue_at: new Date().toISOString(), not_after: MOCK_CERT_NOT_AFTER_FAR, last_error: '', tags: ['system', SYSTEM_RELAY_CA_TAG] }
+  ],
+  'edge-2': [
+    { id: 1, domain: 'media.example.com', enabled: true, scope: 'domain', issuer_mode: 'local_http01', usage: 'mixed', certificate_type: 'acme', self_signed: false, status: 'error', last_issue_at: '', not_after: MOCK_CERT_NOT_AFTER_NEAR, last_error: 'ACME challenge failed', tags: ['media'] }
+  ]
+}
+let mockCertIdCounter = 10
+
+function hasMockCertificateTag(certificate, tag) {
+  return Array.isArray(certificate?.tags) && certificate.tags.includes(tag)
+}
+
+function isMockSystemRelayCA(certificate) {
+  return hasMockCertificateTag(certificate, SYSTEM_RELAY_CA_TAG)
+}
+
+function isMockSystemManagedRelayListenerPayload(payload) {
+  return payload?.usage === 'relay_tunnel' && payload?.certificate_type === 'internal_ca'
+}
+
+export async function fetchCertificates(agentId) {
+  if (isDev) { await sleep(); return [...(mockCertsByAgent[agentId] || [])] }
+  const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/certificates`)
+  return data.certificates || []
+}
+
+export async function createCertificate(agentId, payload) {
+  if (isDev) {
+    await sleep()
+    const isSystemManagedRelayListener = isMockSystemManagedRelayListenerPayload(payload)
+    const tags = Array.isArray(payload.tags) ? [...payload.tags] : []
+    if (isSystemManagedRelayListener && !tags.includes(SYSTEM_RELAY_TUNNEL_TAG)) {
+      tags.push(SYSTEM_RELAY_TUNNEL_TAG)
+    }
+    const item = {
+      ...payload,
+      tags,
+      id: ++mockCertIdCounter,
+      status: payload.certificate_type === 'uploaded' || isSystemManagedRelayListener ? 'active' : 'pending',
+      last_issue_at: payload.certificate_type === 'uploaded' || isSystemManagedRelayListener ? new Date().toISOString() : '',
+      last_error: ''
+    }
+    mockCertsByAgent[agentId] = mockCertsByAgent[agentId] || []
+    mockCertsByAgent[agentId].push(item)
+    return item
+  }
+  const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/certificates`, payload, longRunningRequest)
+  return data.certificate
+}
+
+export async function updateCertificate(agentId, id, payload) {
+  if (isDev) {
+    await sleep()
+    const list = mockCertsByAgent[agentId] || []
+    const idx = list.findIndex((c) => c.id === id)
+    if (idx !== -1) {
+      if (isMockSystemRelayCA(list[idx])) {
+        return list[idx]
+      }
+      const next = { ...list[idx], ...payload }
+      if (isMockSystemManagedRelayListenerPayload(next)) {
+        const tags = Array.isArray(next.tags) ? [...next.tags] : []
+        if (!tags.includes(SYSTEM_RELAY_TUNNEL_TAG)) {
+          tags.push(SYSTEM_RELAY_TUNNEL_TAG)
+        }
+        next.tags = tags
+        next.status = 'active'
+        next.last_issue_at = next.last_issue_at || new Date().toISOString()
+        next.last_error = ''
+      }
+      list[idx] = next
+      return list[idx]
+    }
+    return null
+  }
+  const { data } = await api.put(`/agents/${encodeURIComponent(agentId)}/certificates/${id}`, payload, longRunningRequest)
+  return data.certificate
+}
+
+export async function deleteCertificate(agentId, id) {
+  if (isDev) {
+    await sleep()
+    const list = mockCertsByAgent[agentId] || []
+    const idx = list.findIndex((c) => c.id === id)
+    if (idx !== -1 && isMockSystemRelayCA(list[idx])) return null
+    if (idx !== -1) return list.splice(idx, 1)[0]
+    return null
+  }
+  const { data } = await api.delete(`/agents/${encodeURIComponent(agentId)}/certificates/${id}`, longRunningRequest)
+  return data.certificate
+}
+
+export async function issueCertificate(agentId, id) {
+  if (isDev) {
+    await sleep(800)
+    const list = mockCertsByAgent[agentId] || []
+    const idx = list.findIndex((c) => c.id === id)
+    if (idx !== -1) { list[idx] = { ...list[idx], status: 'active', last_issue_at: new Date().toISOString(), last_error: '' }; return list[idx] }
+    return null
+  }
+  const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/certificates/${id}/issue`, {}, longRunningRequest)
+  return data.certificate
+}
+
+export async function fetchAllAgentsCertificates(agentIds) {
+  if (isDev) {
+    await sleep()
+    return agentIds.map((agentId) => ({ agentId, certificates: [...(mockCertsByAgent[agentId] || [])] }))
+  }
+  const results = await Promise.allSettled(
+    agentIds.map((agentId) =>
+      api.get(`/agents/${encodeURIComponent(agentId)}/certificates`).then(({ data }) => ({
+        agentId,
+        certificates: data.certificates || []
+      }))
+    )
+  )
+  return results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+}
+
+function listMockCertificates(agentId) {
+  if (agentId) {
+    return (mockCertsByAgent[agentId] || []).map((cert) => ({
+      ...cert,
+      agent_id: String(cert.agent_id || agentId)
+    }))
+  }
+  return Object.entries(mockCertsByAgent).flatMap(([id, certs]) =>
+    (certs || []).map((cert) => ({
+      ...cert,
+      agent_id: String(cert.agent_id || id)
+    }))
+  )
+}
+
+export async function fetchCertificatesPage(params = {}) {
+  await sleep()
+  const agentId = resolveMockListAgentId(params)
+  return paginateMockItems(listMockCertificates(agentId), params)
+}
+
+export { mockCertsByAgent, isMockSystemRelayCA }

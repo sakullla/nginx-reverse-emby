@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { defineComponent, h, reactive, ref } from 'vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+import { ThemeProvider } from '../../context/ThemeContext'
+import Sidebar from './Sidebar.vue'
+import BottomNav from './BottomNav.vue'
+import TopBar from './TopBar.vue'
+import ThemeSelector from '../base/ThemeSelector.vue'
+import ServicesListPage from '../../pages/services/ServicesListPage.vue'
+import ServiceCreatePage from '../../pages/services/ServiceCreatePage.vue'
+import ServiceDetailPage from '../../pages/services/ServiceDetailPage.vue'
+import DesignSystemPreview from '../../pages/DesignSystemPreview.vue'
+
+const route = reactive({ name: 'services', path: '/services', fullPath: '/services', query: {}, params: { id: '12' }, meta: { title: '服务', titleKey: 'routes.services' } })
+const replace = vi.fn()
+
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRoute: () => route,
+  useRouter: () => ({ replace, push: vi.fn() }),
+  RouterLink: { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name)"><slot /></a>' }
+}))
+vi.mock('../../hooks/usePluginUIRoutes', () => ({ usePluginUIRoutes: () => ({ routes: ref([]) }) }))
+vi.mock('../../context/useAccessControl', () => ({
+  useAccessControl: () => ({ refreshActor: async () => undefined, actor: ref({ username: 'admin' }) })
+}))
+vi.mock('../../api/access', () => ({ logout: vi.fn() }))
+
+const RouterLinkStub = { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name)"><slot /></a>' }
+const mounted = []
+function track(component, options = {}) {
+  const wrapper = mount(component, {
+    attachTo: document.body,
+    ...options,
+    global: { components: { RouterLink: RouterLinkStub }, ...(options.global || {}) }
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  document.body.innerHTML = ''
+  replace.mockClear()
+})
+
+describe('en-US shell, theme menu and service placeholders render with zero leaked Chinese', () => {
+  useEnglishLocale()
+
+  it('renders the sidebar, top bar, theme menu and mobile More menu', async () => {
+    const sidebar = track(Sidebar)
+    const topbar = track(TopBar, { global: { stubs: { BrandMark: true, ThemeSelector: true } } })
+    const bottom = track(BottomNav)
+    await bottom.get('.nav-item--dropdown').trigger('click')
+    const themed = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(ThemeSelector) }) }))
+    await themed.get('.theme-trigger').trigger('click')
+    await flushPromises()
+
+    expect(sidebar.text()).toContain('Overview')
+    expect(themed.text()).toContain('Accent')
+    for (const wrapper of [sidebar, topbar, bottom, themed]) {
+      expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    }
+  })
+
+  it('renders the service list, wizard and detail placeholders', async () => {
+    const list = track(ServicesListPage)
+    expect(list.text()).toContain('Publish a website')
+    await list.findAll('[role="radio"]')[2].trigger('click')
+    expect(replace).toHaveBeenCalledWith({ query: { kind: 'port' } })
+
+    const create = track(ServiceCreatePage)
+    const detail = track(ServiceDetailPage)
+    expect(detail.text()).toContain('Service #12')
+    for (const wrapper of [list, create, detail]) {
+      expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    }
+  })
+
+  it('renders the design system preview with its drawer open', async () => {
+    const preview = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(DesignSystemPreview) }) }))
+    await flushPromises()
+    await preview.get('[data-testid="ds-open-drawer"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+  })
+})

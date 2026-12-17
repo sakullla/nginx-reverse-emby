@@ -34,11 +34,11 @@ import { useI18n } from '../../i18n'
 
 const { t } = useI18n()
 
+// Pages that render their own OperationStatusList. Routes may also opt in
+// with `meta.localOperationList: true`.
 const ROUTES_WITH_LOCAL_OPERATION_LIST = new Set([
   'agents',
   'agent-detail',
-  'rules',
-  'l4',
   'certs',
   'relay-listeners',
 ])
@@ -47,7 +47,7 @@ const route = useRoute()
 const searchOpen = ref(false)
 const isMobile = ref(window.innerWidth < 1024)
 const showGlobalOperationList = computed(
-  () => !ROUTES_WITH_LOCAL_OPERATION_LIST.has(String(route?.name || ''))
+  () => !route?.meta?.localOperationList && !ROUTES_WITH_LOCAL_OPERATION_LIST.has(String(route?.name || ''))
 )
 
 function checkMobile() {

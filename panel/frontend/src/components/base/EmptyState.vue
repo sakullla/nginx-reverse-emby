@@ -7,33 +7,56 @@
     <div class="empty-state-icon" aria-hidden="true">
       <slot name="icon">{{ icon }}</slot>
     </div>
-    <h3 class="empty-state-title">{{ title }}</h3>
-    <p v-if="description" class="empty-state-description">{{ description }}</p>
-    <div v-if="$slots.action" class="empty-state-action">
+    <h3 class="empty-state-title">{{ title || t('ui.empty.title') }}</h3>
+    <p v-if="resolvedDescription" class="empty-state-description">{{ resolvedDescription }}</p>
+    <div v-if="$slots.action || learnMoreHref" class="empty-state-action">
       <slot name="action" />
+      <a
+        v-if="learnMoreHref"
+        class="empty-state-learn"
+        :href="learnMoreHref"
+        target="_blank"
+        rel="noopener noreferrer"
+      >{{ learnMoreLabel || t('ui.field.learnMore') }}</a>
     </div>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { useI18n } from '../../i18n'
+
+const props = defineProps({
   icon: {
     type: String,
     default: '📋'
   },
+  // Empty string falls back to the generic localized title.
   title: {
     type: String,
-    default: '暂无数据'
+    default: ''
   },
+  // undefined → generic localized hint; '' hides the description.
   description: {
     type: String,
-    default: '还没有任何内容,快来添加第一条吧!'
+    default: undefined
   },
   compact: {
     type: Boolean,
     default: false
+  },
+  learnMoreHref: {
+    type: String,
+    default: ''
+  },
+  learnMoreLabel: {
+    type: String,
+    default: ''
   }
 })
+
+const { t } = useI18n()
+const resolvedDescription = computed(() => (props.description === undefined ? t('ui.empty.description') : props.description))
 </script>
 
 <style scoped>
@@ -54,11 +77,10 @@ defineProps({
   width: 64px;
   height: 64px;
   margin-bottom: var(--space-5);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-xl);
   border: 1px solid var(--color-border-default);
-  background:
-    linear-gradient(180deg, var(--color-bg-surface), var(--color-bg-subtle));
-  box-shadow: var(--shadow-sm), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs), 0 0 0 6px var(--color-bg-subtle);
   font-size: var(--text-3xl);
   color: var(--color-text-tertiary);
 }
@@ -100,7 +122,22 @@ defineProps({
 }
 
 .empty-state-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
   margin-top: var(--space-6);
+}
+
+.empty-state-learn {
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.empty-state-learn:hover {
+  text-decoration: underline;
 }
 
 .empty-state-container--compact .empty-state-action {

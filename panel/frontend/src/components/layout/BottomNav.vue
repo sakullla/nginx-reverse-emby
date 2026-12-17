@@ -1,30 +1,18 @@
 <template>
   <nav class="bottom-nav" :aria-label="t('nav.mainNavAria')">
-    <RouterLink to="/" class="nav-item" :class="{ active: route.path === '/' }" :aria-label="t('nav.home')" :aria-current="route.path === '/' ? 'page' : undefined">
-      <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>
+    <RouterLink
+      v-for="item in primaryItems"
+      :key="item.to"
+      :to="item.to"
+      class="nav-item"
+      :class="{ active: item.active }"
+      :aria-label="item.label"
+      :aria-current="item.active ? 'page' : undefined"
+    >
+      <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path v-for="d in ICON_PATHS[item.icon]" :key="d" :d="d" />
       </svg>
-      <span>{{ t('nav.home') }}</span>
-    </RouterLink>
-    <RouterLink to="/rules" class="nav-item" :class="{ active: route.path.startsWith('/rules') }" :aria-label="t('nav.httpRules')" :aria-current="route.path.startsWith('/rules') ? 'page' : undefined">
-      <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-      </svg>
-      <span>{{ t('nav.httpRules') }}</span>
-    </RouterLink>
-    <RouterLink to="/certs" class="nav-item" :class="{ active: route.path === '/certs' || route.path === '/pki' }" :aria-label="t('nav.certCenter')" :aria-current="route.path === '/certs' || route.path === '/pki' ? 'page' : undefined">
-      <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-      </svg>
-      <span>{{ t('nav.certCenter') }}</span>
-    </RouterLink>
-    <RouterLink to="/agents" class="nav-item" :class="{ active: route.path.startsWith('/agents') }" :aria-label="t('nav.agents')" :aria-current="route.path.startsWith('/agents') ? 'page' : undefined">
-      <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/>
-      </svg>
-      <span>{{ t('nav.agentsShort') }}</span>
+      <span>{{ item.label }}</span>
     </RouterLink>
     <div
       ref="moreRef"
@@ -52,71 +40,38 @@
       </button>
       <Transition name="more-pop">
         <div v-if="moreOpen" id="mobile-more-menu" class="more-dropdown" role="menu" :aria-label="t('nav.moreNavAria')">
-          <RouterLink to="/services" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/services') }" :aria-current="isMoreItemActive('/services') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M4 5h16v5H4z"/><path d="M4 14h16v5H4z"/>
-            </svg>
-            {{ t('nav.services') }}
-          </RouterLink>
-          <RouterLink to="/l4" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/l4') }" :aria-current="isMoreItemActive('/l4') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
-            </svg>
-            {{ t('nav.l4Rules') }}
-          </RouterLink>
-          <RouterLink to="/relay-listeners" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/relay-listeners') }" :aria-current="isMoreItemActive('/relay-listeners') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M8 12h8"/><path d="M6 8h12"/><path d="M10 16h4"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>
-            </svg>
-            {{ t('nav.relayListeners') }}
-          </RouterLink>
-          <RouterLink to="/logs" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/logs') }" :aria-current="isMoreItemActive('/logs') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>
-            </svg>
-            {{ t('nav.logs') }}
-          </RouterLink>
-          <RouterLink to="/notifications" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/notifications') }" :aria-current="isMoreItemActive('/notifications') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-            </svg>
-            {{ t('nav.notifications') }}
-          </RouterLink>
-          <a
-            v-for="pluginRoute in pluginUIRoutes"
-            :key="pluginRoute.id"
-            :href="pluginRoute.href"
-            class="more-dropdown__item" role="menuitem"
-            @click.stop="moreOpen = false"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-            </svg>
-            {{ pluginRoute.label }}
-          </a>
-          <RouterLink to="/plugins" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': route.name === 'plugins' || route.name === 'plugin-detail' }" :aria-current="route.name === 'plugins' || route.name === 'plugin-detail' ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/>
-              <path d="m3 8 9 5 9-5"/>
-              <path d="M12 13v8"/>
-            </svg>
-            {{ t('nav.installedPlugins') }}
-          </RouterLink>
-          <RouterLink to="/plugins/marketplace" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/plugins/marketplace') }" :aria-current="isMoreItemActive('/plugins/marketplace') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M4 9V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9"/>
-              <path d="M3 5h18l-1.5 4a2.5 2.5 0 0 1-4.5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-4.5 0L3 5z"/>
-              <path d="M10 20v-5h4v5"/>
-            </svg>
-            {{ t('nav.marketplace') }}
-          </RouterLink>
-          <RouterLink to="/settings" class="more-dropdown__item" role="menuitem" :class="{ 'more-dropdown__item--active': isMoreItemActive('/settings') }" :aria-current="isMoreItemActive('/settings') ? 'page' : undefined" @click.stop="moreOpen = false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-            {{ t('nav.settings') }}
-          </RouterLink>
+          <template v-for="(group, groupIndex) in moreGroups" :key="group.key">
+            <div v-if="groupIndex > 0" class="more-dropdown__sep" role="separator"></div>
+            <div v-if="group.label" class="more-dropdown__heading" aria-hidden="true">{{ group.label }}</div>
+            <template v-for="item in group.items" :key="item.href || item.to">
+              <a
+                v-if="item.href"
+                :href="item.href"
+                class="more-dropdown__item"
+                role="menuitem"
+                @click.stop="moreOpen = false"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path v-for="d in ICON_PATHS[item.icon]" :key="d" :d="d" />
+                </svg>
+                {{ item.label }}
+              </a>
+              <RouterLink
+                v-else
+                :to="item.to"
+                class="more-dropdown__item"
+                role="menuitem"
+                :class="{ 'more-dropdown__item--active': item.active }"
+                :aria-current="item.active ? 'page' : undefined"
+                @click.stop="moreOpen = false"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path v-for="d in ICON_PATHS[item.icon]" :key="d" :d="d" />
+                </svg>
+                {{ item.label }}
+              </RouterLink>
+            </template>
+          </template>
         </div>
       </Transition>
     </div>
@@ -138,19 +93,77 @@ const moreTriggerRef = ref(null)
 const { refreshActor } = useAccessControl()
 const { routes: pluginUIRoutes } = usePluginUIRoutes(moreOpen)
 
-function isMoreItemActive(to) {
+const ICON_PATHS = {
+  overview: ['M3 3h7v9H3z', 'M14 3h7v5h-7z', 'M14 12h7v9h-7z', 'M3 16h7v5H3z'],
+  services: ['M4 5h16v5H4z', 'M4 14h16v5H4z', 'M8 7.5h.01', 'M8 16.5h.01'],
+  nodes: ['M2 3h20v14H2z', 'M8 21h8', 'M12 17v4'],
+  certificates: ['M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z', 'm9 12 2 2 4-4'],
+  logs: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h5'],
+  notifications: ['M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9', 'M13.73 21a2 2 0 0 1-3.46 0'],
+  plugins: ['M21 8 12 3 3 8v8l9 5 9-5V8z', 'm3 8 9 5 9-5', 'M12 13v8'],
+  marketplace: ['M4 9V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9', 'M3 5h18l-1.5 4a2.5 2.5 0 0 1-4.5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-4.5 0L3 5z', 'M10 20v-5h4v5'],
+  plugin: ['M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4'],
+  relay: ['M8 12h8', 'M6 8h12', 'M10 16h4'],
+  egress: ['M7 17 17 7', 'M8 7h9v9'],
+  pki: ['M3 11h18v11H3z', 'M7 11V7a5 5 0 0 1 10 0v4'],
+  settings: ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'],
+}
+
+function isPathActive(to) {
   return Boolean(to) && (route.path === to || route.path.startsWith(`${to}/`))
 }
 
-const isMoreActive = computed(() =>
-  route.path.startsWith('/services') ||
-  route.path.startsWith('/l4') ||
-  route.path.startsWith('/relay-listeners') ||
-  route.path.startsWith('/logs') ||
-  route.path.startsWith('/notifications') ||
-  route.path.startsWith('/plugins') ||
-  route.path.startsWith('/settings')
-)
+// Bottom navigation: 概览、服务、节点、更多.
+const primaryItems = computed(() => [
+  { to: '/', icon: 'overview', label: t('shell.nav.overview'), active: route.path === '/' },
+  { to: '/services', icon: 'services', label: t('shell.nav.services'), active: isPathActive('/services') },
+  { to: '/agents', icon: 'nodes', label: t('shell.nav.nodes'), active: isPathActive('/agents') },
+])
+
+const moreGroups = computed(() => [
+  {
+    key: 'resources',
+    label: '',
+    items: [
+      { to: '/certs', icon: 'certificates', label: t('shell.nav.certificates'), active: isPathActive('/certs') },
+    ],
+  },
+  {
+    key: 'observe',
+    label: t('shell.nav.observe'),
+    items: [
+      { to: '/logs', icon: 'logs', label: t('shell.nav.logs'), active: isPathActive('/logs') },
+      { to: '/notifications', icon: 'notifications', label: t('shell.nav.notifications'), active: isPathActive('/notifications') },
+    ],
+  },
+  {
+    key: 'extend',
+    label: t('shell.nav.extend'),
+    items: [
+      { to: '/plugins', icon: 'plugins', label: t('shell.nav.plugins'), active: route.name === 'plugins' || route.name === 'plugin-detail' },
+      { to: '/plugins/marketplace', icon: 'marketplace', label: t('shell.nav.marketplace'), active: isPathActive('/plugins/marketplace') || route.name === 'plugin-repositories' },
+      ...(pluginUIRoutes.value || []).map((pluginRoute) => ({ href: pluginRoute.href, icon: 'plugin', label: pluginRoute.label })),
+    ],
+  },
+  {
+    key: 'advanced',
+    label: t('shell.nav.advanced'),
+    items: [
+      { to: '/relay-listeners', icon: 'relay', label: t('shell.nav.relayListeners'), active: isPathActive('/relay-listeners') },
+      { to: '/egress-profiles', icon: 'egress', label: t('shell.nav.egressProfiles'), active: isPathActive('/egress-profiles') },
+      { to: '/pki', icon: 'pki', label: t('shell.nav.pki'), active: isPathActive('/pki') },
+    ],
+  },
+  {
+    key: 'system',
+    label: '',
+    items: [
+      { to: '/settings', icon: 'settings', label: t('shell.nav.settings'), active: isPathActive('/settings') },
+    ],
+  },
+])
+
+const isMoreActive = computed(() => moreGroups.value.some((group) => group.items.some((item) => item.active)))
 
 function menuItems() {
   return [...(moreRef.value?.querySelectorAll('.more-dropdown__item') || [])]
@@ -339,6 +352,18 @@ onUnmounted(() => {
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-weight: var(--font-semibold);
+}
+.more-dropdown__heading {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-medium);
+  letter-spacing: 0.02em;
+}
+.more-dropdown__sep {
+  height: 1px;
+  margin: var(--space-1) var(--space-2);
+  background: var(--color-border-subtle);
 }
 .more-dropdown__item svg {
   flex-shrink: 0;

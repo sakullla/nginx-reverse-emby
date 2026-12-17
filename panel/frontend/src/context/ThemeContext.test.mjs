@@ -2,18 +2,22 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 
-import { ThemeProvider, normalizeThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
+import { ThemeProvider, accents, normalizeThemePreference, resolveThemePreference, themes, useOptionalTheme, useTheme } from './ThemeContext.js'
 
 const Harness = defineComponent({
   setup() {
-    const { currentThemeId, resolvedTheme, setTheme, themes } = useTheme()
-    return () => h('button', {
-      id: 'theme-button',
-      'data-current-theme': currentThemeId.value,
-      'data-resolved-theme': resolvedTheme.value,
-      'data-theme-count': themes.length,
-      onClick: () => setTheme('business')
-    })
+    const { currentThemeId, resolvedTheme, setTheme, setAccent, themes } = useTheme()
+    return () => h('div', [
+      h('button', {
+        id: 'theme-button',
+        'data-current-theme': currentThemeId.value,
+        'data-resolved-theme': resolvedTheme.value,
+        'data-theme-count': themes.length,
+        onClick: () => setTheme('dark')
+      }),
+      h('button', { id: 'accent-button', onClick: () => setAccent('sakura') }),
+      h('button', { id: 'legacy-button', onClick: () => setTheme('neko-dark') })
+    ])
   }
 })
 
@@ -45,6 +49,7 @@ describe('ThemeContext', () => {
   beforeEach(() => {
     localStorage.clear()
     document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute('data-accent')
   })
 
   afterEach(() => {
@@ -52,48 +57,80 @@ describe('ThemeContext', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps all palettes and adds a follow-system option', () => {
-    expect(themes.map((theme) => theme.id)).toEqual([
-      'system', 'business', 'business-dark', 'fresh-green', 'sakura-day', 'sakura-night', 'neko-dark'
-    ])
-    expect(themes.find((theme) => theme.id === 'fresh-green')).toMatchObject({ emoji: '🌿', label: '清新绿' })
-    expect(themes.find((theme) => theme.id === 'business-dark')).toMatchObject({ emoji: '🌃', label: '晴空深色', scheme: 'dark' })
+  it('offers system/light/dark modes and accent variants', () => {
+    expect(themes.map((theme) => theme.id)).toEqual(['system', 'light', 'dark'])
+    expect(accents.map((accent) => accent.id)).toEqual(['indigo', 'sakura', 'green', 'ocean'])
   })
 
-  it('follows the OS scheme with the Clear Sky light/dark pair by default without persisting', () => {
+  it('follows the OS scheme by default without persisting', () => {
     const scheme = stubScheme(true)
     const wrapper = mountProvider()
 
     expect(wrapper.get('#theme-button').attributes('data-current-theme')).toBe('system')
-    expect(document.documentElement.getAttribute('data-theme')).toBe('business-dark')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('indigo')
     expect(localStorage.getItem('theme')).toBeNull()
 
     scheme.flip(false)
-    expect(document.documentElement.getAttribute('data-theme')).toBe('business')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
   })
 
-  it('keeps an existing palette preference', () => {
+  it('keeps an existing v2 preference', () => {
     stubScheme(false)
-    localStorage.setItem('theme', 'neko-dark')
+    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('theme_accent', 'green')
     mountProvider()
-    expect(document.documentElement.getAttribute('data-theme')).toBe('neko-dark')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('green')
   })
 
-  it('migrates retired theme ids', () => {
-    expect(normalizeThemePreference('midnight')).toBe('sakura-night')
-    expect(normalizeThemePreference('sakura')).toBe('sakura-day')
+  it.each([
+    ['business', 'light', 'indigo'],
+    ['business-dark', 'dark', 'indigo'],
+    ['fresh-green', 'light', 'green'],
+    ['sakura-day', 'light', 'sakura'],
+    ['sakura-night', 'dark', 'sakura'],
+    ['neko-dark', 'dark', 'ocean'],
+    ['midnight', 'dark', 'sakura'],
+  ])('maps the retired theme id %s to %s + %s and migrates storage', (legacy, mode, accent) => {
+    stubScheme(false)
+    localStorage.setItem('theme', legacy)
+    const wrapper = mountProvider()
+
+    expect(wrapper.get('#theme-button').attributes('data-current-theme')).toBe(mode)
+    expect(document.documentElement.getAttribute('data-theme')).toBe(mode)
+    expect(document.documentElement.getAttribute('data-accent')).toBe(accent)
+    expect(localStorage.getItem('theme')).toBe(mode)
+    expect(localStorage.getItem('theme_accent')).toBe(accent)
+  })
+
+  it('resolves preference ids without throwing on unknown values', () => {
+    expect(normalizeThemePreference('neko-dark')).toBe('dark')
+    expect(normalizeThemePreference('light')).toBe('light')
     expect(normalizeThemePreference('unknown')).toBe('system')
+    expect(resolveThemePreference('sakura')).toEqual({ mode: 'light', accent: 'sakura' })
   })
 
-  it('persists explicit user changes', async () => {
+  it('persists explicit mode and accent changes', async () => {
     stubScheme(false)
     const wrapper = mountProvider()
 
     await wrapper.get('#theme-button').trigger('click')
     await nextTick()
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
 
-    expect(document.documentElement.getAttribute('data-theme')).toBe('business')
-    expect(localStorage.getItem('theme')).toBe('business')
+    await wrapper.get('#accent-button').trigger('click')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('sakura')
+    expect(localStorage.getItem('theme_accent')).toBe('sakura')
+  })
+
+  it('accepts retired ids through setTheme for older call sites', async () => {
+    stubScheme(false)
+    const wrapper = mountProvider()
+    await wrapper.get('#legacy-button').trigger('click')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('ocean')
   })
 
   it('exports useOptionalTheme returning null outside ThemeProvider and context inside ThemeProvider', () => {
@@ -121,6 +158,7 @@ describe('ThemeContext', () => {
     })
     expect(providedValue).not.toBeNull()
     expect(typeof providedValue.setTheme).toBe('function')
+    expect(typeof providedValue.setAccent).toBe('function')
     w2.unmount()
   })
 })

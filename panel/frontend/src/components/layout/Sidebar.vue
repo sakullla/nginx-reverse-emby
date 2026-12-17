@@ -11,7 +11,7 @@
     </div>
 
     <!-- Expanded navigation -->
-    <nav class="sidebar__nav" v-show="!collapsed">
+    <nav class="sidebar__nav" v-show="!collapsed" :aria-label="t('nav.mainNavAria')">
       <template v-for="item in navItems" :key="item.key || item.to">
         <!-- Single item -->
         <RouterLink v-if="item.type === 'item'" :to="item.to" class="sidebar__nav-item" :class="getItemActiveClass(item)" :aria-current="isItemActive(item) ? 'page' : undefined">
@@ -65,7 +65,7 @@
     </nav>
 
     <!-- Collapsed navigation with hover popup -->
-    <nav class="sidebar__nav sidebar__nav--collapsed" v-show="collapsed">
+    <nav class="sidebar__nav sidebar__nav--collapsed" v-show="collapsed" :aria-label="t('nav.mainNavAria')">
       <template v-for="item in navItems" :key="item.key || item.to">
         <RouterLink
           v-if="item.type === 'item'"
@@ -143,7 +143,7 @@ import { ref, computed, h, onMounted, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAccessControl } from '../../context/useAccessControl'
 import BrandMark from '../base/BrandMark.vue'
-import { pluginChildrenForGroup, usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
+import { usePluginUIRoutes } from '../../hooks/usePluginUIRoutes'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 
@@ -184,41 +184,15 @@ const { refreshActor } = useAccessControl()
 const { t } = useI18n()
 const route = useRoute()
 
-const DEFAULT_OPEN_GROUPS = ['traffic', 'infra', 'plugins']
-const LEGACY_GROUP_KEY_MAP = {
-  '流量管理': 'traffic',
-  '基础设施': 'infra',
-  '插件': 'plugins',
-  traffic: 'traffic',
-  infra: 'infra',
-  plugins: 'plugins'
-}
+// Groups are open unless the user collapsed them; only collapsed keys persist.
+const COLLAPSED_GROUPS_KEY = 'sidebar_collapsed_groups'
 
-function loadOpenGroups() {
-  const storedGroups = localStorage.getItem('sidebar_open_groups')
-  if (storedGroups == null) {
-    return new Set(DEFAULT_OPEN_GROUPS)
-  }
+function loadCollapsedGroups() {
   try {
-    const parsed = JSON.parse(storedGroups)
-    if (!Array.isArray(parsed)) {
-      return new Set(DEFAULT_OPEN_GROUPS)
-    }
-    let migrated = false
-    const normalized = []
-    for (const entry of parsed) {
-      const mapped = LEGACY_GROUP_KEY_MAP[entry] || entry
-      if (mapped !== entry) migrated = true
-      if (typeof mapped === 'string' && mapped && !normalized.includes(mapped)) {
-        normalized.push(mapped)
-      }
-    }
-    if (migrated) {
-      localStorage.setItem('sidebar_open_groups', JSON.stringify(normalized))
-    }
-    return new Set(normalized)
+    const parsed = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || '[]')
+    return new Set(Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : [])
   } catch {
-    return new Set(DEFAULT_OPEN_GROUPS)
+    return new Set()
   }
 }
 
@@ -226,57 +200,66 @@ function isPathActive(to) {
   return Boolean(to) && (route.path === to || route.path.startsWith(`${to}/`))
 }
 
-// --- Nav config ---
+// --- Nav config: task-oriented information architecture ---
+// 概览 · 服务 · 节点 · 证书 · 观测 · 扩展 · 高级 · 设置
 const { routes: pluginUIRoutes } = usePluginUIRoutes()
 
-const navItems = computed(() => {
-  const items = [
-    { type: 'item', key: 'home', label: t('nav.home'), to: '/', icon: icons.home, activeMatch: (name) => name === 'dashboard' },
-    { type: 'item', key: 'services', label: t('nav.services'), to: '/services', icon: icons.service, activeMatch: (name) => name === 'services' },
-    {
-      type: 'group', key: 'traffic', label: t('nav.trafficGroup'), icon: icons.traffic,
-      children: [
-        { label: t('nav.httpRules'), to: '/rules', icon: icons.globe },
-        { label: t('nav.l4Rules'), to: '/l4', icon: icons.layers },
-      ],
-    },
-    {
-      type: 'group', key: 'infra', label: t('nav.infraGroup'), icon: icons.infra,
-      children: [
-        { label: t('nav.certCenter'), to: '/certs', icon: icons.shield, activeMatch: (name) => name === 'certs' || name === 'pki' },
-        ...pluginChildrenForGroup(pluginUIRoutes.value, '基础设施').map((child) => ({ ...child, icon: icons.key })),
-        { label: t('nav.relayListeners'), to: '/relay-listeners', icon: icons.relay },
-        { label: t('nav.agents'), to: '/agents', icon: icons.monitor, activeMatch: (name) => name === 'agents' || name === 'agent-detail' },
-        { label: t('nav.logs'), to: '/logs', icon: icons.logs, activeMatch: (name) => name === 'logs' },
-        { label: t('nav.notifications'), to: '/notifications', icon: icons.bell, activeMatch: (name) => name === 'notifications' },
-      ],
-    },
-    {
-      type: 'group', key: 'plugins', label: t('nav.pluginsGroup'), icon: icons.plugin,
-      children: [
-        {
-          label: t('nav.marketplace'),
-          title: t('nav.marketplaceTitle'),
-          to: '/plugins/marketplace',
-          icon: icons.store,
-          activeMatch: (name) =>
-            name === 'plugin-marketplace'
-            || name === 'plugin-marketplace-detail'
-            || name === 'plugin-repositories',
-        },
-        {
-          label: t('nav.installedPlugins'),
-          title: t('nav.installedPluginsTitle'),
-          to: '/plugins',
-          icon: icons.package,
-          activeMatch: (name) => name === 'plugins' || name === 'plugin-detail',
-        },
-      ],
-    },
-  ]
-  items.push({ type: 'item', key: 'settings', label: t('nav.settings'), to: '/settings', icon: icons.settings })
-  return items
-})
+const navItems = computed(() => [
+  { type: 'item', key: 'overview', label: t('shell.nav.overview'), to: '/', icon: icons.home, activeMatch: (name) => name === 'dashboard' },
+  {
+    type: 'item', key: 'services', label: t('shell.nav.services'), to: '/services', icon: icons.service,
+    activeMatch: (name) => name === 'services' || name === 'service-create' || name === 'service-detail',
+  },
+  {
+    type: 'item', key: 'nodes', label: t('shell.nav.nodes'), to: '/agents', icon: icons.monitor,
+    activeMatch: (name) => name === 'agents' || name === 'agent-detail',
+  },
+  { type: 'item', key: 'certificates', label: t('shell.nav.certificates'), to: '/certs', icon: icons.shield, activeMatch: (name) => name === 'certs' },
+  {
+    type: 'group', key: 'observe', label: t('shell.nav.observe'), icon: icons.logs,
+    children: [
+      { label: t('shell.nav.logs'), to: '/logs', icon: icons.logs, activeMatch: (name) => name === 'logs' },
+      { label: t('shell.nav.notifications'), to: '/notifications', icon: icons.bell, activeMatch: (name) => name === 'notifications' },
+    ],
+  },
+  {
+    type: 'group', key: 'extend', label: t('shell.nav.extend'), icon: icons.plugin,
+    children: [
+      {
+        label: t('shell.nav.plugins'),
+        title: t('nav.installedPluginsTitle'),
+        to: '/plugins',
+        icon: icons.package,
+        activeMatch: (name) => name === 'plugins' || name === 'plugin-detail',
+      },
+      {
+        label: t('shell.nav.marketplace'),
+        title: t('nav.marketplaceTitle'),
+        to: '/plugins/marketplace',
+        icon: icons.store,
+        activeMatch: (name) =>
+          name === 'plugin-marketplace'
+          || name === 'plugin-marketplace-detail'
+          || name === 'plugin-repositories',
+      },
+      ...(pluginUIRoutes.value || []).map((pluginRoute) => ({
+        label: pluginRoute.label,
+        href: pluginRoute.href,
+        id: pluginRoute.id,
+        icon: icons.key,
+      })),
+    ],
+  },
+  {
+    type: 'group', key: 'advanced', label: t('shell.nav.advanced'), icon: icons.infra,
+    children: [
+      { label: t('shell.nav.relayListeners'), to: '/relay-listeners', icon: icons.relay, activeMatch: (name) => name === 'relay-listeners' },
+      { label: t('shell.nav.egressProfiles'), to: '/egress-profiles', icon: icons.globe, activeMatch: (name) => name === 'egress-profiles' },
+      { label: t('shell.nav.pki'), to: '/pki', icon: icons.key, activeMatch: (name) => name === 'pki' },
+    ],
+  },
+  { type: 'item', key: 'settings', label: t('shell.nav.settings'), to: '/settings', icon: icons.settings, activeMatch: (name) => name === 'settings' },
+])
 
 const collapsed = ref(localStorage.getItem('sidebar_collapsed') === 'true')
 const pinnedGroup = ref(null)
@@ -285,21 +268,24 @@ function togglePinnedGroup(key) {
   pinnedGroup.value = pinnedGroup.value === key ? null : key
 }
 
-const openGroups = ref(loadOpenGroups())
+const collapsedGroups = ref(loadCollapsedGroups())
 
 function isItemActive(item) { return item.activeMatch ? item.activeMatch(route.name) : isPathActive(item.to) }
 function isChildActive(child) { return child.activeMatch ? child.activeMatch(route.name) : isPathActive(child.to) }
 function navItemAriaLabel(item) {
   return item.title && item.title !== item.label ? `${item.label}，${item.title}` : item.label
 }
-function isGroupOpen(key) { return openGroups.value.has(key) }
+function isGroupOpen(key) { return !collapsedGroups.value.has(key) }
 function isGroupActive(group) {
   if (group.children.some((child) => isChildActive(child))) return true
   return Boolean(group.activePathPrefix && route.path.startsWith(group.activePathPrefix))
 }
 
 function toggleGroup(key) {
-  if (openGroups.value.has(key)) { openGroups.value.delete(key) } else { openGroups.value.add(key) }
+  const next = new Set(collapsedGroups.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  collapsedGroups.value = next
   saveGroups()
 }
 
@@ -307,19 +293,24 @@ function getItemActiveClass(item) {
   return isItemActive(item) ? (item.activeMatch ? 'active' : 'sidebar__nav-item--active') : ''
 }
 
-function saveGroups() { localStorage.setItem('sidebar_open_groups', JSON.stringify([...openGroups.value])) }
+function saveGroups() { localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsedGroups.value])) }
 
 function toggleCollapse() {
   collapsed.value = !collapsed.value
   localStorage.setItem('sidebar_collapsed', String(collapsed.value))
 }
 
+// The group holding the current page is always expanded (not persisted).
 function openActiveGroups() {
+  const next = new Set(collapsedGroups.value)
+  let changed = false
   for (const item of navItems.value) {
-    if (item.type === 'group' && isGroupActive(item) && !isGroupOpen(item.key)) {
-      openGroups.value.add(item.key)
+    if (item.type === 'group' && isGroupActive(item) && next.has(item.key)) {
+      next.delete(item.key)
+      changed = true
     }
   }
+  if (changed) collapsedGroups.value = next
 }
 
 onMounted(() => {

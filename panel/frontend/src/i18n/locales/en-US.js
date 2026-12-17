@@ -1,7 +1,7 @@
-import rulesWorkbench from './modules/rulesWorkbench.en-US'
-import l4Workbench from './modules/l4Workbench.en-US'
-import alertsCenter from './modules/alertsCenter.en-US'
-import logsCenter from './modules/logsCenter.en-US'
+// Locale modules are merged automatically: add `modules/<area>.en-US.js`
+// (default export, nested keys) and it is picked up here without editing this
+// file. Modules are merged after the base messages in file-name order.
+const LOCALE_MODULES = import.meta.glob('./modules/*.en-US.js', { eager: true, import: 'default' })
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -540,10 +540,11 @@ const baseMessages = {
   }
 }
 
+export const localeModuleNames = Object.keys(LOCALE_MODULES)
+  .sort()
+  .map((path) => path.replace(/^\.\/modules\//, '').replace(/\.en-US\.js$/, ''))
+
 export default deepMergeLocales(
   baseMessages,
-  rulesWorkbench,
-  l4Workbench,
-  alertsCenter,
-  logsCenter
+  ...Object.keys(LOCALE_MODULES).sort().map((path) => LOCALE_MODULES[path])
 )

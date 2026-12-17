@@ -145,11 +145,17 @@ describe('LoginPage', () => {
 
     const trigger = themed.get('.theme-trigger')
     await trigger.trigger('click')
-    const nekoOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('夜猫'))
-    expect(nekoOption).toBeTruthy()
+    const darkOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('深色'))
+    expect(darkOption).toBeTruthy()
 
-    await nekoOption.trigger('click')
-    expect(document.documentElement.getAttribute('data-theme')).toBe('neko-dark')
-    expect(localStorage.getItem('theme')).toBe('neko-dark')
+    await darkOption.trigger('click')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('theme')).toBe('dark')
+
+    await trigger.trigger('click')
+    const oceanOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('海蓝'))
+    await oceanOption.trigger('click')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('ocean')
+    expect(localStorage.getItem('theme_accent')).toBe('ocean')
   })
 })
