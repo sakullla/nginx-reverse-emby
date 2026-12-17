@@ -17,7 +17,7 @@ func TestEmbeddedLogQueryTasksAndRedaction(t *testing.T) {
 	RecordAccessLog(AccessLogEntry{
 		Timestamp:  time.Now().UTC(),
 		Protocol:   "https",
-		RuleID:     42,
+		ServiceID:  42,
 		ClientIP:   "203.0.113.5",
 		Method:     "GET",
 		Host:       "media.example.com",
@@ -34,9 +34,9 @@ func TestEmbeddedLogQueryTasksAndRedaction(t *testing.T) {
 
 	var rt *Runtime
 	accessRes, err := rt.HandleLogTask(context.Background(), TaskTypeQueryAccessLogs, map[string]any{
-		"protocol": "http",
-		"rule_id":  42,
-		"limit":    10,
+		"protocol":   "http",
+		"service_id": 42,
+		"limit":      10,
 	})
 	if err != nil {
 		t.Fatalf("HandleLogTask(query_access_logs): %v", err)
@@ -76,7 +76,7 @@ func TestEmbeddedBusinessMetricsExport(t *testing.T) {
 	if err := WriteBusinessMetrics(&buf, []AgentBusinessMetricsReport{snap}); err != nil {
 		t.Fatalf("WriteBusinessMetrics: %v", err)
 	}
-	if !strings.Contains(buf.String(), `nre_http_requests_total{agent_id="local",rule_id="99",status_class="2xx"}`) {
+	if !strings.Contains(buf.String(), `nre_http_requests_total{agent_id="local",service_id="99",status_class="2xx"}`) {
 		t.Fatalf("expected rule 99 HTTP request metric, got:\n%s", buf.String())
 	}
 }

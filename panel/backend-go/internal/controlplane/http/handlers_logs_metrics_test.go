@@ -123,7 +123,7 @@ func TestMetricsTokenScopeAndBusinessMetricsExport(t *testing.T) {
 		Buckets: []float64{0.05, 0.5, 1.0},
 		HTTP: []agentembedded.HTTPRuleMetricsReport{
 			{
-				RuleID:             77,
+				ServiceID:          77,
 				RequestsByStatus:   map[string]uint64{"2xx": 9, "5xx": 1},
 				ActiveRequests:     2,
 				DurationSumSeconds: 0.45,
@@ -133,7 +133,7 @@ func TestMetricsTokenScopeAndBusinessMetricsExport(t *testing.T) {
 		},
 		L4: []agentembedded.L4RuleMetricsReport{
 			{
-				RuleID:               88,
+				ServiceID:            88,
 				Protocol:             "tcp",
 				ActiveConnections:    3,
 				ConnectionsByOutcome: map[string]uint64{"ok": 11},
@@ -167,9 +167,9 @@ func TestMetricsTokenScopeAndBusinessMetricsExport(t *testing.T) {
 		if tc.method == http.MethodGet {
 			body := rec.Body.String()
 			for _, want := range []string{
-				`nre_http_requests_total{agent_id="remote-1",rule_id="77",status_class="2xx"} 9`,
-				`nre_http_active_requests{agent_id="remote-1",rule_id="77"} 2`,
-				`nre_l4_active_connections{agent_id="remote-1",rule_id="88",protocol="tcp"} 3`,
+				`nre_http_requests_total{agent_id="remote-1",service_id="77",status_class="2xx"} 9`,
+				`nre_http_active_requests{agent_id="remote-1",service_id="77"} 2`,
+				`nre_l4_active_connections{agent_id="remote-1",service_id="88",protocol="tcp"} 3`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Fatalf("expected metric %q in /api/metrics output:\n%s", want, body)
@@ -342,7 +342,7 @@ func TestAgentAccessAndRuntimeLogsLocalRemoteAndOffline(t *testing.T) {
 		t.Fatalf("localSession.Register: %v", err)
 	}
 	agentembedded.RecordAccessLog(agentembedded.AccessLogEntry{
-		Protocol: "https", RuleID: 55, ClientIP: "198.51.100.7", Method: "GET",
+		Protocol: "https", ServiceID: 55, ClientIP: "198.51.100.7", Method: "GET",
 		Host: "local.example.com", Path: "/video?token=secret-query-val", Status: 200, Outcome: "ok", DurationMs: 12,
 	})
 	agentembedded.RecordProcessLog("warn", "local-test", "local agent warning token=secret-proc-val")

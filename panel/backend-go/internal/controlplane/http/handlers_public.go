@@ -253,9 +253,14 @@ func heartbeatSyncPayload(reply service.HeartbeatReply, baseURL string) map[stri
 	if reply.VersionSHA256 != "" {
 		payload["version_sha256"] = reply.VersionSHA256
 	}
+	if reply.ConfigBlocked != "" {
+		payload["config_blocked"] = reply.ConfigBlocked
+	}
 	if reply.HasUpdate {
-		payload["rules"] = reply.Rules
-		payload["l4_rules"] = reply.L4Rules
+		// Snapshot protocol v2: services[] replaces rules/l4_rules. Only agents
+		// reporting the service_snapshot_v2 capability ever receive updates.
+		payload["schema_version"] = storage.SnapshotSchemaVersionServices
+		payload["services"] = storage.SnapshotServiceEntries(reply.Rules, reply.L4Rules)
 		payload["plugin_generations"] = reply.PluginGenerations
 		payload["plugin_dependencies"] = reply.PluginDependencies
 		payload["plugin_policies"] = remotePluginPolicies(reply.PluginPolicies)

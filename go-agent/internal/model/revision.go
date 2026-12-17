@@ -23,10 +23,13 @@ type RevisionPull struct {
 	VerifiedSnapshotDigest string         `json:"-"`
 }
 
+// HasFullRevisionPayload reports whether a revision snapshot carries every
+// resource collection. A v2 snapshot must carry services[] (projected into
+// non-nil Rules and L4Rules); a rule-era v1 snapshot from a control plane that
+// predates services must carry rules and l4_rules.
 func (s Snapshot) HasFullRevisionPayload() bool {
 	return s.HasAgentConfig() &&
-		s.Rules != nil &&
-		s.L4Rules != nil &&
+		s.hasRuntimeEntries() &&
 		s.RelayListeners != nil &&
 		s.EgressProfiles != nil &&
 		s.Certificates != nil &&
@@ -34,6 +37,13 @@ func (s Snapshot) HasFullRevisionPayload() bool {
 		s.PluginGenerations != nil &&
 		s.PluginDependencies != nil &&
 		s.PluginPolicies != nil
+}
+
+// hasRuntimeEntries covers both schemas: decoding a v2 payload yields non-nil
+// Rules and L4Rules exactly when services[] was present, and a v1 payload
+// yields them when rules and l4_rules were present.
+func (s Snapshot) hasRuntimeEntries() bool {
+	return s.Rules != nil && s.L4Rules != nil
 }
 
 type RevisionStart struct {

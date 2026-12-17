@@ -38,7 +38,7 @@ func (e agentRegistrationError) Is(target error) bool {
 	return target == ErrInvalidArgument
 }
 
-var defaultLocalCapabilities = []string{"http_rules", "local_acme", "cert_install", managedCertificateReportsCapability, "l4", "relay_quic", "egress_profiles", packageManifestCapability, storage.PluginGenerationCapability}
+var defaultLocalCapabilities = []string{"http_rules", "local_acme", "cert_install", managedCertificateReportsCapability, "l4", "relay_quic", "egress_profiles", packageManifestCapability, storage.PluginGenerationCapability, storage.ServiceSnapshotCapability}
 
 const (
 	packageManifestCapability           = "package_manifest_v1"
@@ -150,6 +150,7 @@ type AgentSummary struct {
 	Capabilities             []string              `json:"capabilities"`
 	HTTPRulesCount           int                   `json:"http_rules_count"`
 	L4RulesCount             int                   `json:"l4_rules_count"`
+	ConfigBlocked            string                `json:"config_blocked,omitempty"` // needs_upgrade: see agent_config_gate.go
 	RegistrationControlToken string                `json:"-"`
 	PKIRegistration          *PKIRegistrationReply `json:"-"`
 }
@@ -310,6 +311,7 @@ type HeartbeatReply struct {
 	PKICredentials       []PKIControlCredential             `json:"pki_credentials,omitempty"`
 	PKIStatus            *PKIControlStatus                  `json:"pki_status,omitempty"`
 	DDNSConfig           *storage.DDNSConfig                `json:"ddns_config,omitempty"`
+	ConfigBlocked        string                             `json:"config_blocked,omitempty"` // withheld delivery forces HasUpdate=false
 	OutboundProxyURL     string                             `json:"-"`
 	TrafficStatsInterval string                             `json:"-"`
 	TrafficStatsEnabled  *bool                              `json:"-"`
@@ -1606,15 +1608,26 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	// configuration to the durable snapshot when rematerialization drifted so
 	// the overlay still ships instead of failing the entire heartbeat.
 	versionPackage := snapshot.VersionPackage
-	snapshotDigest, snapshot, err := s.ensureHeartbeatRevision(ctx, row.ID, snapshot)
-	if err != nil {
-		return HeartbeatReply{}, err
+	configBlocked := s.agentConfigBlockedReason(row)
+	snapshotDigest := ""
+	if configBlocked == "" {
+		snapshotDigest, snapshot, err = s.ensureHeartbeatRevision(ctx, row.ID, snapshot)
+		if err != nil {
+			return HeartbeatReply{}, err
+		}
+	} else {
+		// A gated agent keeps its last applied configuration: no revision is
+		// issued and no listener set is pushed (nil keeps the current one).
+		snapshot = withheldHeartbeatSnapshot(snapshot, snapshotMetadata)
+		wireRelayListeners = nil
 	}
 	snapshot.VersionPackage = versionPackage
 	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
 		AuthenticatedAgentID: row.ID,
-		HasUpdate:            request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success"),
+		ConfigBlocked:        configBlocked,
+		HasUpdate: configBlocked == "" &&
+			(request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success")),
 		DesiredVersion:       snapshot.DesiredVersion,
 		DesiredRevision:      snapshot.Revision,
 		SnapshotDigest:       snapshotDigest,
@@ -1766,6 +1779,9 @@ func heartbeatRevisionSnapshot(snapshot storage.Snapshot) storage.Snapshot {
 
 func heartbeatComparableSnapshot(snapshot storage.Snapshot) storage.Snapshot {
 	snapshot = heartbeatRevisionSnapshot(snapshot)
+	// A durable v1 artifact and the live v2 snapshot compare by content, not
+	// by wire schema.
+	snapshot.LegacyRuleWire = false
 	// Comparison must not erase the live identity subsequently returned to the
 	// Agent or persisted as a fresh immutable heartbeat revision.
 	snapshot.RelayListeners = slices.Clone(snapshot.RelayListeners)
@@ -2174,6 +2190,7 @@ func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage 
 		Capabilities:           normalizeCapabilities(parseStringArray(row.CapabilitiesJSON)),
 		HTTPRulesCount:         httpCount,
 		L4RulesCount:           l4Count,
+		ConfigBlocked:          s.agentConfigBlockedReason(row),
 	}
 }
 
@@ -2548,6 +2565,7 @@ func normalizeCapabilities(values []string) []string {
 		"http3_ingress":                     {},
 		packageManifestCapability:           {},
 		storage.PluginGenerationCapability:  {},
+		storage.ServiceSnapshotCapability:   {},
 	}
 	seen := map[string]struct{}{}
 	normalized := make([]string, 0, len(values))

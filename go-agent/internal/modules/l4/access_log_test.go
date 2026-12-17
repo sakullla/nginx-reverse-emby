@@ -139,7 +139,7 @@ func TestL4AccessLogsBytesUpstreamUDPHostAndProxyErrorOutcome(t *testing.T) {
 	// Close server so UDP session finishes and flushes its access log.
 	srv.Close()
 
-	res401 := store.Query(observability.AccessLogQuery{RuleID: 401})
+	res401 := store.Query(observability.AccessLogQuery{ServiceID: 401})
 	if res401.Total == 0 {
 		t.Fatalf("expected access log for rule 401")
 	}
@@ -147,12 +147,12 @@ func TestL4AccessLogsBytesUpstreamUDPHostAndProxyErrorOutcome(t *testing.T) {
 		t.Fatalf("expected rule 401 bytes_in/bytes_out >= %d, got in=%d out=%d", len(payload), res401.Entries[0].BytesIn, res401.Entries[0].BytesOut)
 	}
 
-	res402 := store.Query(observability.AccessLogQuery{RuleID: 402})
+	res402 := store.Query(observability.AccessLogQuery{ServiceID: 402})
 	if res402.Total != 0 {
 		t.Fatalf("expected rule 402 access log suppressed when access_log_enabled=false, got %#v", res402)
 	}
 
-	res403 := store.Query(observability.AccessLogQuery{RuleID: 403})
+	res403 := store.Query(observability.AccessLogQuery{ServiceID: 403})
 	if res403.Total == 0 {
 		t.Fatalf("expected access log for rule 403")
 	}
@@ -160,7 +160,7 @@ func TestL4AccessLogsBytesUpstreamUDPHostAndProxyErrorOutcome(t *testing.T) {
 		t.Fatalf("expected failed proxy entry rule 403 to have outcome=error, got %q (err=%q)", res403.Entries[0].Outcome, res403.Entries[0].Error)
 	}
 
-	res404 := store.Query(observability.AccessLogQuery{RuleID: 404})
+	res404 := store.Query(observability.AccessLogQuery{ServiceID: 404})
 	if res404.Total == 0 {
 		t.Fatalf("expected access log for udp rule 404")
 	}

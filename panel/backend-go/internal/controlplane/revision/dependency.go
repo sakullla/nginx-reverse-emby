@@ -24,6 +24,37 @@ func validateDependencyAction(action DependencyAction) error {
 	}
 }
 
+// withoutConfigBlockedTargets removes agents whose configuration is withheld
+// (needs_upgrade) from a dependency plan. They receive no revision in this
+// operation, so no node may wait for them: their resources are validated while
+// building the plan, and the last configuration they applied stays in effect.
+func withoutConfigBlockedTargets(plan dependency.Plan, targets []Target) (dependency.Plan, error) {
+	blocked := make(map[string]struct{})
+	for _, target := range targets {
+		if target.configBlocked != "" {
+			blocked[target.AgentID] = struct{}{}
+		}
+	}
+	if len(blocked) == 0 {
+		return plan, nil
+	}
+	nodes := make([]dependency.Node, 0, len(plan.Nodes))
+	for _, node := range plan.Nodes {
+		if _, skip := blocked[node.AgentID]; !skip {
+			nodes = append(nodes, node)
+		}
+	}
+	edges := make([]dependency.Edge, 0, len(plan.Edges))
+	for _, edge := range plan.Edges {
+		_, fromBlocked := blocked[edge.FromAgentID]
+		_, toBlocked := blocked[edge.ToAgentID]
+		if !fromBlocked && !toBlocked {
+			edges = append(edges, edge)
+		}
+	}
+	return dependency.NewPlan(plan.OperationID, plan.Action, nodes, edges)
+}
+
 func appendDependencyPlan(
 	ledger *storage.RevisionLedgerWrite,
 	operationID string,
@@ -57,6 +88,10 @@ func appendDependencyPlan(
 	}
 
 	plan, err := dependency.BuildPlan(operationID, action, revisions)
+	if err != nil {
+		return NewError(ErrorCodeUnprocessable, "dependency plan is invalid", err)
+	}
+	plan, err = withoutConfigBlockedTargets(plan, targets)
 	if err != nil {
 		return NewError(ErrorCodeUnprocessable, "dependency plan is invalid", err)
 	}

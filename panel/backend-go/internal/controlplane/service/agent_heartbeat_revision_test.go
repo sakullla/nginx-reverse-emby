@@ -49,6 +49,9 @@ func (s *heartbeatPKIRevisionStore) EnsureAgentHeartbeatRevision(_ context.Conte
 	return storage.AgentRevisionRow{Revision: snapshot.Revision, SnapshotDigest: digest}, nil
 }
 
+// serviceSnapshotCapabilitiesJSON is the capability set of a v2-capable agent.
+const serviceSnapshotCapabilitiesJSON = `["http_rules","l4","service_snapshot_v2"]`
+
 type heartbeatRevisionPKIController struct {
 	AgentPKIController
 	state storage.PKICanonicalState
@@ -62,7 +65,7 @@ func (p heartbeatRevisionPKIController) ControlSyncAndPrepare(_ context.Context,
 func TestHeartbeatIssuesRevisionWithPreparedRelayIdentity(t *testing.T) {
 	const agentID = "relay-agent"
 	store := &heartbeatPKIRevisionStore{
-		row: storage.AgentRow{ID: agentID, AgentToken: "test-token"},
+		row: storage.AgentRow{ID: agentID, AgentToken: "test-token", CapabilitiesJSON: serviceSnapshotCapabilitiesJSON},
 		snapshot: storage.Snapshot{Revision: 116, RelayListeners: []storage.RelayListener{{
 			ID: 2, AgentID: agentID, TLSMode: "pki_mtls", Enabled: true,
 		}}},
@@ -120,7 +123,7 @@ func TestHeartbeatDegradedPKIKeepsRelayListenersNil(t *testing.T) {
 	store := &heartbeatPKIRevisionStore{
 		row: storage.AgentRow{
 			ID: agentID, AgentToken: "test-token", CurrentRevision: 116,
-			LastApplyRevision: 116, LastApplyStatus: "success",
+			LastApplyRevision: 116, LastApplyStatus: "success", CapabilitiesJSON: serviceSnapshotCapabilitiesJSON,
 		},
 		snapshot: storage.Snapshot{Revision: 116, RelayListeners: []storage.RelayListener{listener}},
 	}

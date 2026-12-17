@@ -46,7 +46,7 @@ func TestProjectRevisionPKIRelayListenersBindsCanonicalIdentity(t *testing.T) {
 
 func TestExecutorPreservesPostMutationSnapshotRevisionFloor(t *testing.T) {
 	store := newRevisionTestStore(t)
-	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-1", Name: "edge"}); err != nil {
+	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-1", Name: "edge", CapabilitiesJSON: `["service_snapshot_v2"]`}); err != nil {
 		t.Fatal(err)
 	}
 	mutated := false

@@ -158,7 +158,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsAttachesAndDetaches(t *testing.T) {
 	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "edge-a", CapabilitiesJSON: `["service_snapshot_v2"]`}); err != nil {
 		t.Fatal(err)
 	}
 	empty := testHTTPWAFRuleRow(1, "local", "")
@@ -218,7 +218,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsPublishesCoordinatorSnapshots(t *testin
 	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge-a", Name: "edge-a", CapabilitiesJSON: `["service_snapshot_v2"]`}); err != nil {
 		t.Fatal(err)
 	}
 	localEmpty := testHTTPWAFRuleRow(1, "local", "")
@@ -229,7 +229,7 @@ func TestRewriteOfficialWAFHTTPPolicyRefsPublishesCoordinatorSnapshots(t *testin
 	remoteEmpty.FrontendURL = "http://app-c.example"
 	// A stable relay-only Agent is not part of the WAF policy-ref rollout.
 	// Production HTTP rules can still depend on its listener.
-	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "relay-only", Name: "relay-only"}); err != nil {
+	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "relay-only", Name: "relay-only", CapabilitiesJSON: `["service_snapshot_v2"]`}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveRelayListeners(ctx, "relay-only", []storage.RelayListenerRow{{

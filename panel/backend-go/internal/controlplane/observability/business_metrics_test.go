@@ -15,7 +15,7 @@ func TestBusinessMetricsRegistryAggregatesRemoteAgents(t *testing.T) {
 		Buckets: []float64{0.05, 0.5, 1.0},
 		HTTP: []agentembedded.HTTPRuleMetricsReport{
 			{
-				RuleID:             12,
+				ServiceID:          12,
 				RequestsByStatus:   map[string]uint64{"2xx": 15, "4xx": 2},
 				ActiveRequests:     3,
 				DurationSumSeconds: 1.25,
@@ -25,7 +25,7 @@ func TestBusinessMetricsRegistryAggregatesRemoteAgents(t *testing.T) {
 		},
 		L4: []agentembedded.L4RuleMetricsReport{
 			{
-				RuleID:               5,
+				ServiceID:            5,
 				Protocol:             "tcp",
 				ActiveConnections:    4,
 				ConnectionsByOutcome: map[string]uint64{"ok": 20},
@@ -39,12 +39,12 @@ func TestBusinessMetricsRegistryAggregatesRemoteAgents(t *testing.T) {
 	}
 	output := buf.String()
 	for _, want := range []string{
-		`nre_http_requests_total{agent_id="edge-us",rule_id="12",status_class="2xx"} 15`,
-		`nre_http_requests_total{agent_id="edge-us",rule_id="12",status_class="4xx"} 2`,
-		`nre_http_active_requests{agent_id="edge-us",rule_id="12"} 3`,
-		`nre_http_request_duration_seconds_count{agent_id="edge-us",rule_id="12"} 17`,
-		`nre_l4_active_connections{agent_id="edge-us",rule_id="5",protocol="tcp"} 4`,
-		`nre_l4_connections_total{agent_id="edge-us",rule_id="5",protocol="tcp",outcome="ok"} 20`,
+		`nre_http_requests_total{agent_id="edge-us",service_id="12",status_class="2xx"} 15`,
+		`nre_http_requests_total{agent_id="edge-us",service_id="12",status_class="4xx"} 2`,
+		`nre_http_active_requests{agent_id="edge-us",service_id="12"} 3`,
+		`nre_http_request_duration_seconds_count{agent_id="edge-us",service_id="12"} 17`,
+		`nre_l4_active_connections{agent_id="edge-us",service_id="5",protocol="tcp"} 4`,
+		`nre_l4_connections_total{agent_id="edge-us",service_id="5",protocol="tcp",outcome="ok"} 20`,
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected %q in output:\n%s", want, output)
@@ -69,10 +69,10 @@ func TestBusinessMetricsRegistryClearsOnEmptyRestartAndZeroesStaleGauges(t *test
 
 	reg.UpdateAgent("edge-1", agentembedded.AgentBusinessMetricsReport{
 		HTTP: []agentembedded.HTTPRuleMetricsReport{
-			{RuleID: 1, ActiveRequests: 7, RequestsByStatus: map[string]uint64{"2xx": 4}},
+			{ServiceID: 1, ActiveRequests: 7, RequestsByStatus: map[string]uint64{"2xx": 4}},
 		},
 		L4: []agentembedded.L4RuleMetricsReport{
-			{RuleID: 2, Protocol: "tcp", ActiveConnections: 5, ConnectionsByOutcome: map[string]uint64{"ok": 3}},
+			{ServiceID: 2, Protocol: "tcp", ActiveConnections: 5, ConnectionsByOutcome: map[string]uint64{"ok": 3}},
 		},
 	})
 
@@ -84,8 +84,8 @@ func TestBusinessMetricsRegistryClearsOnEmptyRestartAndZeroesStaleGauges(t *test
 	}
 	staleOut := buf.String()
 	for _, want := range []string{
-		`nre_http_active_requests{agent_id="edge-1",rule_id="1"} 0`,
-		`nre_l4_active_connections{agent_id="edge-1",rule_id="2",protocol="tcp"} 0`,
+		`nre_http_active_requests{agent_id="edge-1",service_id="1"} 0`,
+		`nre_l4_active_connections{agent_id="edge-1",service_id="2",protocol="tcp"} 0`,
 	} {
 		if !strings.Contains(staleOut, want) {
 			t.Fatalf("expected stale gauge zeroed %q in:\n%s", want, staleOut)

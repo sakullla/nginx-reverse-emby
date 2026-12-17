@@ -63,7 +63,7 @@ func TestListenerCertificateGrantPublishesAcknowledgedRevision(t *testing.T) {
 		&storage.PluginPackageRow{Identity: "package", PluginID: plugin, Digest: "digest", Version: "1.0", ManifestJSON: `{"id":"shadowsocks-server","version":"1.0"}`},
 		&storage.PluginGrantRow{ID: "read", GrantKey: "read", PluginID: plugin, PackageIdentity: "package", PackageDigest: "digest", Permission: "certificate.public.read"},
 		&storage.PluginGrantRow{ID: "tls", GrantKey: "tls", PluginID: plugin, PackageIdentity: "package", PackageDigest: "digest", Permission: "certificate.public.terminate"},
-		&storage.AgentRow{ID: agent, CapabilitiesJSON: `["cert_install"]`},
+		&storage.AgentRow{ID: agent, CapabilitiesJSON: `["cert_install","service_snapshot_v2"]`},
 		&storage.ManagedCertificateRow{ID: 7, Domain: domain, Enabled: true, CertificateType: "uploaded", Usage: "https"},
 		&storage.ResourceBindingRow{ID: "cert7", ResourceKind: "certificate", ResourceID: "7", ResourceGroupID: "default"},
 		&storage.ResourceBindingRow{ID: "node", ResourceKind: "agent", ResourceID: agent, ResourceGroupID: "default"},

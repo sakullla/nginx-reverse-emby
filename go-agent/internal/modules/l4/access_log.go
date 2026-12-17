@@ -26,7 +26,7 @@ func recordL4Access(protocol string, ruleID int, accessLogEnabled *bool, clientA
 	observability.RecordAccessLogForRule(accessLogEnabled, observability.AccessLogEntry{
 		Timestamp:  time.Now().UTC(),
 		Protocol:   protocol,
-		RuleID:     ruleID,
+		ServiceID:  ruleID,
 		ClientIP:   l4ClientIP(clientAddr),
 		Host:       host,
 		Upstream:   upstream,

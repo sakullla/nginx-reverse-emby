@@ -414,6 +414,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	for _, rule := range snapshot.Rules {
 		embedded.Rules = append(embedded.Rules, goagentembedded.HTTPRule{
 			ID:                   rule.ID,
+			AgentID:              rule.AgentID,
 			Enabled:              true,
 			FrontendURL:          rule.FrontendURL,
 			Backends:             toEmbeddedHTTPBackends(rule.Backends),
@@ -423,6 +424,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			PassProxyHeaders:     rule.PassProxyHeaders,
 			UserAgent:            rule.UserAgent,
 			CustomHeaders:        toEmbeddedHTTPHeaders(rule.CustomHeaders),
+			EgressProfileID:      copyOptionalInt(rule.EgressProfileID),
 			TrustedProxyRanges:  append([]string(nil), rule.TrustedProxyRanges...),
 			PolicyRef:           toEmbeddedPolicyRef(rule.PolicyRef),
 			RedirectHTTPToHTTPS: rule.RedirectHTTPToHTTPS,
@@ -436,6 +438,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			Timeouts:            toEmbeddedHTTPTimeouts(rule.Timeouts),
 			AccessLogEnabled:    copyOptionalBool(rule.AccessLogEnabled),
 			RelayLayers:         cloneRelayLayers(rule.RelayLayers),
+			RelayObfs:            rule.RelayObfs,
 			Revision:            rule.Revision,
 		})
 	}
@@ -443,6 +446,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 	for _, rule := range snapshot.L4Rules {
 		embedded.L4Rules = append(embedded.L4Rules, goagentembedded.L4Rule{
 			ID:              rule.ID,
+			AgentID:         rule.AgentID,
 			Enabled:         true,
 			Name:            rule.Name,
 			Protocol:        rule.Protocol,

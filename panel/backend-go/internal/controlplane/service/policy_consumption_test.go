@@ -385,7 +385,7 @@ func TestDatasetBindingSubsetPublishesInstanceUpdatesToAllTargets(t *testing.T) 
 			manager, candidate := newPolicyConsumptionFixture(t)
 			store := manager.datasets.store
 			ctx := t.Context()
-			if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge", Name: "edge"}); err != nil {
+			if err := store.SaveAgent(ctx, storage.AgentRow{ID: "edge", Name: "edge", CapabilitiesJSON: `["service_snapshot_v2"]`}); err != nil {
 				t.Fatal(err)
 			}
 			client := datasetHostRuntimeClient(t, manager, &candidate)

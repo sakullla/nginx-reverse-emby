@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 
 	"reflect"
+	"slices"
 
 	"strings"
 	"sync"
@@ -603,3 +604,10 @@ func mustRegisterAppModule(t *testing.T, registry *agentmodule.Registry, candida
 }
 
 var _ pluginrpc.SecretRedeemer = (*control.SyncClient)(nil)
+
+func TestAgentCapabilitiesAdvertiseServiceSnapshotV2(t *testing.T) {
+	names := core.CapabilityNames(appCapabilitySource{platform: "linux", arch: "amd64"})
+	if !slices.Contains(names, model.ServiceSnapshotCapability) {
+		t.Fatalf("agent capabilities %v lack %q", names, model.ServiceSnapshotCapability)
+	}
+}

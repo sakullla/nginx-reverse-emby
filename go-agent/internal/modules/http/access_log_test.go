@@ -64,7 +64,7 @@ func TestHTTPAccessLogRecordsUpstreamAndRespectsPerRuleDisable(t *testing.T) {
 	}
 
 	res := store.Query(observability.AccessLogQuery{Limit: 10})
-	if res.Total != 1 || res.Entries[0].RuleID != 301 {
+	if res.Total != 1 || res.Entries[0].ServiceID != 301 {
 		t.Fatalf("expected only rule 301 in access logs (rule 302 disabled), got %#v", res)
 	}
 	entry := res.Entries[0]
@@ -82,7 +82,7 @@ func TestHTTPAccessLogRecordsUpstreamAndRespectsPerRuleDisable(t *testing.T) {
 	snap := observability.DefaultBusinessMetrics().Snapshot("local")
 	found302 := false
 	for _, item := range snap.HTTP {
-		if item.RuleID == 302 && item.RequestsByStatus["2xx"] > 0 {
+		if item.ServiceID == 302 && item.RequestsByStatus["2xx"] > 0 {
 			found302 = true
 		}
 	}

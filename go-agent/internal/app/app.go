@@ -650,6 +650,9 @@ func (s appCapabilitySource) Capabilities(snapshot agentmodule.SnapshotView) []a
 		{Name: "local_acme", Enabled: true},
 		{Name: "l4", Enabled: true},
 		{Name: "relay_quic", Enabled: true},
+		// Decodes services[] snapshots (protocol v2). Without it the control
+		// plane withholds configuration until the agent upgrades.
+		{Name: model.ServiceSnapshotCapability, Enabled: true},
 		{Name: pluginrpc.GenerationCapability, Enabled: true, Metadata: map[string]string{"abi": model.PluginRPCABIV1}},
 	}
 	capabilities = append(capabilities, agentmodule.Capability{Name: "egress_profiles", Enabled: true})

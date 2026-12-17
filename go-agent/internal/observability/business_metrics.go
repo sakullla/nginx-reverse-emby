@@ -196,7 +196,7 @@ func (m *BusinessMetrics) Snapshot(agentID string) model.AgentBusinessMetricsRep
 			statuses[k] = v
 		}
 		report.HTTP = append(report.HTTP, model.HTTPRuleMetricsReport{
-			RuleID:             id,
+			ServiceID:          id,
 			RequestsByStatus:   statuses,
 			ActiveRequests:     state.activeRequests,
 			DurationSumSeconds: state.durationSumSec,
@@ -222,7 +222,7 @@ func (m *BusinessMetrics) Snapshot(agentID string) model.AgentBusinessMetricsRep
 			outcomes[k] = v
 		}
 		report.L4 = append(report.L4, model.L4RuleMetricsReport{
-			RuleID:               key.ruleID,
+			ServiceID:            key.ruleID,
 			Protocol:             key.protocol,
 			ActiveConnections:    state.activeConnections,
 			ConnectionsByOutcome: outcomes,
@@ -273,7 +273,7 @@ func WriteBusinessMetricsPrometheus(w io.Writer, reports []model.AgentBusinessMe
 				}
 				sort.Strings(classes)
 				for _, c := range classes {
-					if _, err := fmt.Fprintf(w, "nre_http_requests_total{agent_id=%q,rule_id=%q,status_class=%q} %d\n", agentID, strconv.Itoa(item.RuleID), c, item.RequestsByStatus[c]); err != nil {
+					if _, err := fmt.Fprintf(w, "nre_http_requests_total{agent_id=%q,service_id=%q,status_class=%q} %d\n", agentID, strconv.Itoa(item.ServiceID), c, item.RequestsByStatus[c]); err != nil {
 						return err
 					}
 				}
@@ -286,7 +286,7 @@ func WriteBusinessMetricsPrometheus(w io.Writer, reports []model.AgentBusinessMe
 		for _, r := range sorted {
 			agentID := r.AgentID
 			for _, item := range r.HTTP {
-				if _, err := fmt.Fprintf(w, "nre_http_active_requests{agent_id=%q,rule_id=%q} %d\n", agentID, strconv.Itoa(item.RuleID), item.ActiveRequests); err != nil {
+				if _, err := fmt.Fprintf(w, "nre_http_active_requests{agent_id=%q,service_id=%q} %d\n", agentID, strconv.Itoa(item.ServiceID), item.ActiveRequests); err != nil {
 					return err
 				}
 			}
@@ -302,23 +302,23 @@ func WriteBusinessMetricsPrometheus(w io.Writer, reports []model.AgentBusinessMe
 				buckets = DefaultHTTPLatencyBuckets
 			}
 			for _, item := range r.HTTP {
-				ruleID := strconv.Itoa(item.RuleID)
+				ruleID := strconv.Itoa(item.ServiceID)
 				for i, bound := range buckets {
 					var count uint64
 					if i < len(item.DurationBuckets) {
 						count = item.DurationBuckets[i]
 					}
-					if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_bucket{agent_id=%q,rule_id=%q,le=%q} %d\n", agentID, ruleID, strconv.FormatFloat(bound, 'g', -1, 64), count); err != nil {
+					if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_bucket{agent_id=%q,service_id=%q,le=%q} %d\n", agentID, ruleID, strconv.FormatFloat(bound, 'g', -1, 64), count); err != nil {
 						return err
 					}
 				}
-				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_bucket{agent_id=%q,rule_id=%q,le=\"+Inf\"} %d\n", agentID, ruleID, item.DurationCount); err != nil {
+				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_bucket{agent_id=%q,service_id=%q,le=\"+Inf\"} %d\n", agentID, ruleID, item.DurationCount); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_sum{agent_id=%q,rule_id=%q} %.6f\n", agentID, ruleID, item.DurationSumSeconds); err != nil {
+				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_sum{agent_id=%q,service_id=%q} %.6f\n", agentID, ruleID, item.DurationSumSeconds); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_count{agent_id=%q,rule_id=%q} %d\n", agentID, ruleID, item.DurationCount); err != nil {
+				if _, err := fmt.Fprintf(w, "nre_http_request_duration_seconds_count{agent_id=%q,service_id=%q} %d\n", agentID, ruleID, item.DurationCount); err != nil {
 					return err
 				}
 			}
@@ -332,7 +332,7 @@ func WriteBusinessMetricsPrometheus(w io.Writer, reports []model.AgentBusinessMe
 		for _, r := range sorted {
 			agentID := r.AgentID
 			for _, item := range r.L4 {
-				if _, err := fmt.Fprintf(w, "nre_l4_active_connections{agent_id=%q,rule_id=%q,protocol=%q} %d\n", agentID, strconv.Itoa(item.RuleID), item.Protocol, item.ActiveConnections); err != nil {
+				if _, err := fmt.Fprintf(w, "nre_l4_active_connections{agent_id=%q,service_id=%q,protocol=%q} %d\n", agentID, strconv.Itoa(item.ServiceID), item.Protocol, item.ActiveConnections); err != nil {
 					return err
 				}
 			}
@@ -350,7 +350,7 @@ func WriteBusinessMetricsPrometheus(w io.Writer, reports []model.AgentBusinessMe
 				}
 				sort.Strings(outcomes)
 				for _, o := range outcomes {
-					if _, err := fmt.Fprintf(w, "nre_l4_connections_total{agent_id=%q,rule_id=%q,protocol=%q,outcome=%q} %d\n", agentID, strconv.Itoa(item.RuleID), item.Protocol, o, item.ConnectionsByOutcome[o]); err != nil {
+					if _, err := fmt.Fprintf(w, "nre_l4_connections_total{agent_id=%q,service_id=%q,protocol=%q,outcome=%q} %d\n", agentID, strconv.Itoa(item.ServiceID), item.Protocol, o, item.ConnectionsByOutcome[o]); err != nil {
 						return err
 					}
 				}

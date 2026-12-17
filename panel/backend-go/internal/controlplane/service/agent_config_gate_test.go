@@ -1,0 +1,207 @@
+//go:build !integration
+
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+func TestNormalizeCapabilitiesKeepsServiceSnapshotCapability(t *testing.T) {
+	capabilities := normalizeCapabilities([]string{"http_rules", storage.ServiceSnapshotCapability, "unknown"})
+	if !slices.Contains(capabilities, storage.ServiceSnapshotCapability) || slices.Contains(capabilities, "unknown") {
+		t.Fatalf("normalizeCapabilities() = %v", capabilities)
+	}
+	if !slices.Contains(defaultLocalCapabilities, storage.ServiceSnapshotCapability) {
+		t.Fatalf("embedded local agent capabilities %v lack %q", defaultLocalCapabilities, storage.ServiceSnapshotCapability)
+	}
+}
+
+func gatedHeartbeatStore() *heartbeatPKIRevisionStore {
+	return &heartbeatPKIRevisionStore{
+		row: storage.AgentRow{
+			ID: "edge-old", Name: "edge-old", AgentToken: "edge-old-token", Platform: "linux-amd64",
+			DesiredVersion: "2.0.0", DesiredRevision: 116, CurrentRevision: 116, LastApplyRevision: 116,
+			LastApplyStatus: "success", CapabilitiesJSON: `["http_rules","l4","package_manifest_v1"]`,
+		},
+		snapshot: storage.Snapshot{
+			DesiredVersion: "2.0.0",
+			Revision:       120,
+			VersionPackage: &storage.VersionPackage{
+				URL: "/panel-api/public/agent-assets/nre-agent-linux-amd64", SHA256: strings.Repeat("a", 64), Platform: "linux-amd64",
+			},
+			Rules:          []storage.HTTPRule{{ID: 5, AgentID: "edge-old", FrontendURL: "http://media.example.com"}},
+			L4Rules:        []storage.L4Rule{},
+			RelayListeners: []storage.RelayListener{{ID: 3, AgentID: "edge-old", Enabled: true}},
+		},
+	}
+}
+
+func TestHeartbeatWithholdsConfigurationUntilAgentReportsServiceSnapshotCapability(t *testing.T) {
+	store := gatedHeartbeatStore()
+	svc := NewAgentService(config.Config{}, store)
+	request := HeartbeatRequest{
+		AgentID: "edge-old", Platform: "linux-amd64", CurrentRevision: 116, LastApplyRevision: 116,
+		LastApplyStatus: "success", Capabilities: []string{"http_rules", "l4", "package_manifest_v1"}, HasCapabilities: true,
+	}
+
+	reply, err := svc.Heartbeat(t.Context(), request, "edge-old-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.HasUpdate || reply.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("gated heartbeat has_update=%v config_blocked=%q", reply.HasUpdate, reply.ConfigBlocked)
+	}
+	if reply.DesiredRevision != 116 || reply.SnapshotDigest != "" {
+		t.Fatalf("gated heartbeat advanced desired revision: %d digest %q", reply.DesiredRevision, reply.SnapshotDigest)
+	}
+	if store.payload != nil {
+		t.Fatalf("gated heartbeat issued a revision artifact: %s", store.payload)
+	}
+	if reply.Rules != nil || reply.L4Rules != nil || reply.RelayListeners != nil {
+		t.Fatalf("gated heartbeat pushed configuration: rules=%v l4=%v listeners=%v", reply.Rules, reply.L4Rules, reply.RelayListeners)
+	}
+	// Upgrade delivery continues while configuration is withheld.
+	if reply.DesiredVersion != "2.0.0" || reply.VersionPackage == "" || reply.VersionPackageMeta == nil ||
+		reply.VersionSHA256 != strings.Repeat("a", 64) {
+		t.Fatalf("gated heartbeat dropped the upgrade package: version=%q package=%q meta=%+v", reply.DesiredVersion, reply.VersionPackage, reply.VersionPackageMeta)
+	}
+	if summary := svc.projectAgentSummary(store.row, nil, nil, 0, 0); summary.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("agent view config_blocked = %q", summary.ConfigBlocked)
+	}
+
+	// The upgraded agent reports the capability: the gate opens and the
+	// latest revision is issued on that same heartbeat.
+	request.Capabilities = append(request.Capabilities, storage.ServiceSnapshotCapability)
+	reply, err = svc.Heartbeat(t.Context(), request, "edge-old-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reply.HasUpdate || reply.ConfigBlocked != "" || reply.DesiredRevision != 120 || reply.SnapshotDigest == "" {
+		t.Fatalf("ungated heartbeat has_update=%v blocked=%q desired=%d digest=%q", reply.HasUpdate, reply.ConfigBlocked, reply.DesiredRevision, reply.SnapshotDigest)
+	}
+	if len(reply.Rules) != 1 || reply.Rules[0].ID != 5 {
+		t.Fatalf("ungated heartbeat rules = %+v", reply.Rules)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(store.payload, &fields); err != nil {
+		t.Fatalf("issued artifact: %v", err)
+	}
+	if string(fields["schema_version"]) != "2" || len(fields["services"]) == 0 || fields["rules"] != nil {
+		t.Fatalf("issued artifact is not a v2 snapshot: %s", store.payload)
+	}
+	if summary := svc.projectAgentSummary(store.row, nil, nil, 0, 0); summary.ConfigBlocked != "" {
+		t.Fatalf("agent view still blocked after upgrade: %q", summary.ConfigBlocked)
+	}
+}
+
+func TestLocalAgentIsNeverConfigBlocked(t *testing.T) {
+	svc := NewAgentService(config.Config{LocalAgentID: "local"}, &heartbeatPKIRevisionStore{})
+	if reason := svc.agentConfigBlockedReason(storage.AgentRow{ID: "local"}); reason != "" {
+		t.Fatalf("local agent blocked: %q", reason)
+	}
+	if reason := svc.agentConfigBlockedReason(storage.AgentRow{ID: "embedded", IsLocal: true}); reason != "" {
+		t.Fatalf("is_local agent blocked: %q", reason)
+	}
+}
+
+func TestRevisionExecutorWithholdsRevisionsFromAgentsThatNeedUpgrade(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed revision gating runs in the full test tier")
+	}
+	store, err := newServiceSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+	for _, row := range []storage.AgentRow{
+		{ID: "edge-old", Name: "edge-old", CapabilitiesJSON: `["http_rules","l4"]`},
+		{ID: "edge-new", Name: "edge-new", CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`},
+	} {
+		if err := store.SaveAgent(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mutation := 0
+	operation := 0
+	executor := revision.NewExecutor(
+		store,
+		revision.WithClock(func() time.Time { return time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC) }),
+		revision.WithOperationIDGenerator(func() (string, error) {
+			operation++
+			return "op-config-gate-" + string(rune('0'+operation)), nil
+		}),
+		revision.WithSnapshotBuilder(revision.SnapshotBuilderFunc(func(_ context.Context, _ *storage.GormStore, target revision.Target) (storage.Snapshot, error) {
+			rules := []storage.HTTPRule{}
+			for index := 1; index <= mutation; index++ {
+				rules = append(rules, storage.HTTPRule{ID: index, AgentID: target.AgentID, FrontendURL: "http://svc.example.com"})
+			}
+			return storage.Snapshot{Rules: rules, L4Rules: []storage.L4Rule{}}, nil
+		})),
+	)
+	execute := func(targets ...string) revision.MutationResult {
+		t.Helper()
+		request := revision.MutationRequest{
+			Kind: "service.update", Request: map[string]any{"mutation": mutation + 1},
+			ResourceState: func(context.Context, *storage.GormStore, revision.Target) (any, error) { return mutation, nil },
+			Mutate: func(context.Context, *storage.GormStore, map[string]int64) error {
+				mutation++
+				return nil
+			},
+		}
+		for _, target := range targets {
+			request.Targets = append(request.Targets, revision.Target{AgentID: target})
+		}
+		result, err := executor.Execute(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	result := execute("edge-new", "edge-old")
+	byAgent := map[string]revision.AgentMutationResult{}
+	for _, agent := range result.Agents {
+		byAgent[agent.AgentID] = agent
+	}
+	if byAgent["edge-new"].DesiredRevision != 1 || byAgent["edge-new"].ConfigBlocked != "" || byAgent["edge-new"].SnapshotDigest == "" {
+		t.Fatalf("capable agent result = %+v", byAgent["edge-new"])
+	}
+	if old := byAgent["edge-old"]; old.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade || old.DesiredRevision != 0 || old.SnapshotDigest != "" {
+		t.Fatalf("gated agent result = %+v", old)
+	}
+	if result.NoOp || result.Operation.Status != storage.OperationStatusPending {
+		t.Fatalf("mixed operation = %+v", result.Operation)
+	}
+	if _, found, err := store.GetCoordinatorRevision(ctx, "edge-new", 1); err != nil || !found {
+		t.Fatalf("capable agent revision 1 found=%v err=%v", found, err)
+	}
+	if _, found, err := store.GetCoordinatorRevision(ctx, "edge-old", 1); err != nil || found {
+		t.Fatalf("gated agent revision 1 found=%v err=%v", found, err)
+	}
+	if pointer, _, err := store.GetAgentRevisionPointer(ctx, "edge-old"); err != nil || pointer.DesiredRevision != 0 {
+		t.Fatalf("gated agent desired revision advanced: %+v err=%v", pointer, err)
+	}
+
+	// A change that only touches gated agents has nothing to apply: the
+	// configuration is persisted and the operation completes immediately.
+	result = execute("edge-old")
+	if len(result.Agents) != 1 || result.Agents[0].ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("gated-only result = %+v", result.Agents)
+	}
+	if result.Operation.Status != storage.OperationStatusApplied || result.NoOp {
+		t.Fatalf("gated-only operation = %+v no_op=%v", result.Operation, result.NoOp)
+	}
+	if _, found, err := store.GetCoordinatorRevision(ctx, "edge-old", 1); err != nil || found {
+		t.Fatalf("gated-only mutation issued revision found=%v err=%v", found, err)
+	}
+}

@@ -72,28 +72,16 @@ type Snapshot struct {
 	PluginGenerations   []PluginGeneration         `json:"plugin_generations"`
 	PluginDependencies  []PluginDependencyEdge     `json:"plugin_dependencies"`
 	PluginPolicies      []PluginPolicy             `json:"plugin_policies"`
-	agentConfigPresent  bool
+	// SchemaVersion is the decoded wire schema: 0 for rule-era (v1) payloads
+	// and SnapshotSchemaVersionServices for services[] payloads. It is encoded
+	// by the custom codec in service_snapshot.go, which projects services into
+	// Rules and L4Rules.
+	SchemaVersion      int `json:"-"`
+	agentConfigPresent bool
 }
 
 func (s Snapshot) HasAgentConfig() bool {
 	return s.agentConfigPresent || s.AgentConfig != (AgentConfig{})
-}
-
-func (s *Snapshot) UnmarshalJSON(data []byte) error {
-	type snapshotAlias Snapshot
-	var decoded snapshotAlias
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-
-	*s = Snapshot(decoded)
-	_, s.agentConfigPresent = fields["agent_config"]
-	return nil
 }
 
 type RuntimeState struct {

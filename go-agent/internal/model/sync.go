@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	MaxPendingPolicyEvents      = 512
@@ -48,7 +51,7 @@ func ClonePluginPolicyEventReports(events []PluginPolicyEventReport) []PluginPol
 // HTTPRuleMetricsReport carries cumulative per-rule HTTP request counters,
 // latency histogram buckets, and current active requests for Prometheus export.
 type HTTPRuleMetricsReport struct {
-	RuleID             int               `json:"rule_id"`
+	ServiceID          int               `json:"service_id"`
 	RequestsByStatus   map[string]uint64 `json:"requests_by_status,omitempty"`
 	ActiveRequests     int64             `json:"active_requests"`
 	DurationSumSeconds float64           `json:"duration_sum_seconds"`
@@ -59,10 +62,45 @@ type HTTPRuleMetricsReport struct {
 // L4RuleMetricsReport carries per-rule L4 active connections/sessions and
 // cumulative connection counts by outcome for Prometheus export.
 type L4RuleMetricsReport struct {
-	RuleID               int               `json:"rule_id"`
+	ServiceID            int               `json:"service_id"`
 	Protocol             string            `json:"protocol"`
 	ActiveConnections    int64             `json:"active_connections"`
 	ConnectionsByOutcome map[string]uint64 `json:"connections_by_outcome,omitempty"`
+}
+
+// UnmarshalJSON accepts reports from agents that predate the service center,
+// which named the service identifier rule_id (the numeric value is unchanged).
+func (r *HTTPRuleMetricsReport) UnmarshalJSON(data []byte) error {
+	type wire HTTPRuleMetricsReport
+	var decoded struct {
+		wire
+		LegacyRuleID int `json:"rule_id"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = HTTPRuleMetricsReport(decoded.wire)
+	if r.ServiceID == 0 {
+		r.ServiceID = decoded.LegacyRuleID
+	}
+	return nil
+}
+
+// UnmarshalJSON accepts the legacy rule_id name; see HTTPRuleMetricsReport.
+func (r *L4RuleMetricsReport) UnmarshalJSON(data []byte) error {
+	type wire L4RuleMetricsReport
+	var decoded struct {
+		wire
+		LegacyRuleID int `json:"rule_id"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = L4RuleMetricsReport(decoded.wire)
+	if r.ServiceID == 0 {
+		r.ServiceID = decoded.LegacyRuleID
+	}
+	return nil
 }
 
 // AgentBusinessMetricsReport is the bounded per-agent business metrics snapshot

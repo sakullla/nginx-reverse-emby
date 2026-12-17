@@ -2,12 +2,14 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 type recordingHeartbeatAgentService struct {
@@ -68,5 +70,56 @@ func TestHeartbeatRejectsOversizedTrailingDataBeforeServiceMutation(t *testing.T
 	}
 	if agents.calls != 0 {
 		t.Fatalf("heartbeat service calls = %d, want 0", agents.calls)
+	}
+}
+
+func TestHeartbeatSyncPayloadCarriesV2ServicesOnUpdate(t *testing.T) {
+	reply := service.HeartbeatReply{
+		HasUpdate: true, DesiredRevision: 9,
+		Rules:   []storage.HTTPRule{{ID: 3, AgentID: "edge-a", FrontendURL: "http://media.example.com"}},
+		L4Rules: []storage.L4Rule{{ID: 4, AgentID: "edge-a", Protocol: "tcp", ListenHost: "0.0.0.0", ListenPort: 2222}},
+	}
+	encoded, err := json.Marshal(heartbeatSyncPayload(reply, "https://panel.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["rules"]; ok {
+		t.Fatalf("v2 heartbeat carries rules: %s", encoded)
+	}
+	if _, ok := fields["l4_rules"]; ok {
+		t.Fatalf("v2 heartbeat carries l4_rules: %s", encoded)
+	}
+	var entries []storage.SnapshotServiceEntry
+	if string(fields["schema_version"]) != "2" || json.Unmarshal(fields["services"], &entries) != nil || len(entries) != 2 ||
+		entries[0].Kind != storage.ServiceEntryKindHTTP || entries[0].ID != 3 || entries[1].Kind != storage.ServiceEntryKindL4 {
+		t.Fatalf("heartbeat services = %s", encoded)
+	}
+	var snapshot storage.Snapshot
+	if err := json.Unmarshal(encoded, &snapshot); err != nil || len(snapshot.Rules) != 1 || len(snapshot.L4Rules) != 1 {
+		t.Fatalf("heartbeat payload does not decode as a v2 snapshot: %v %+v", err, snapshot)
+	}
+}
+
+func TestHeartbeatSyncPayloadForGatedAgentCarriesNoConfiguration(t *testing.T) {
+	reply := service.HeartbeatReply{
+		HasUpdate: false, DesiredRevision: 116, ConfigBlocked: storage.AgentConfigBlockedNeedsUpgrade,
+		VersionPackage: "/panel-api/public/agent-assets/nre-agent-linux-amd64", VersionSHA256: strings.Repeat("a", 64),
+	}
+	payload := heartbeatSyncPayload(reply, "https://panel.example.com")
+	for _, key := range []string{"services", "schema_version", "rules", "l4_rules", "certificates"} {
+		if _, ok := payload[key]; ok {
+			t.Fatalf("gated heartbeat carries %q: %+v", key, payload)
+		}
+	}
+	if payload["config_blocked"] != storage.AgentConfigBlockedNeedsUpgrade || payload["has_update"] != false {
+		t.Fatalf("gated heartbeat state = %+v", payload)
+	}
+	if payload["version_package"] != "https://panel.example.com/panel-api/public/agent-assets/nre-agent-linux-amd64" ||
+		payload["version_sha256"] != strings.Repeat("a", 64) {
+		t.Fatalf("gated heartbeat dropped the upgrade package: %+v", payload)
 	}
 }

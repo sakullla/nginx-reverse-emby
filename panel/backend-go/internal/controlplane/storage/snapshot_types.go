@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,297 @@ type Snapshot struct {
 	Certificates        []ManagedCertificateBundle `json:"certificates"`
 	CertificatePolicies []ManagedCertificatePolicy `json:"certificate_policies"`
 	PKISecurity         *PKISecuritySnapshot       `json:"pki_security,omitempty"`
+	// LegacyRuleWire keeps a snapshot decoded from a pre-service-center (v1)
+	// artifact in its original wire form, so immutable revision payloads stay
+	// byte-identical to their recorded digest when re-served. Snapshots built
+	// by the control plane are always encoded as schema version 2.
+	LegacyRuleWire bool `json:"-"`
+}
+
+// Agent snapshot protocol v2. The wire form carries schema_version=2 and
+// services[] (one entry per runtime HTTP or L4 entry) instead of the rule-era
+// rules/l4_rules arrays. The control plane keeps Rules/L4Rules as its internal
+// projection; only the JSON encoding changes.
+const (
+	SnapshotSchemaVersionServices = 2
+	// ServiceSnapshotCapability is reported by agents that decode v2
+	// snapshots. Remote agents without it receive no new configuration.
+	ServiceSnapshotCapability = "service_snapshot_v2"
+	// AgentConfigBlockedNeedsUpgrade marks a remote agent whose configuration
+	// delivery is withheld until it upgrades to a v2-capable build.
+	AgentConfigBlockedNeedsUpgrade = "needs_upgrade"
+)
+
+// AgentConfigBlockedReason reports why configuration delivery to an agent is
+// withheld. The embedded local agent ships with the control plane and is never
+// gated.
+func AgentConfigBlockedReason(row AgentRow, local bool) string {
+	if local || row.IsLocal {
+		return ""
+	}
+	if AgentCapabilitiesInclude(row.CapabilitiesJSON, ServiceSnapshotCapability) {
+		return ""
+	}
+	return AgentConfigBlockedNeedsUpgrade
+}
+
+// AgentCapabilitiesInclude reports whether a persisted capability list (JSON
+// array) contains capability.
+func AgentCapabilitiesInclude(capabilitiesJSON string, capability string) bool {
+	var capabilities []string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(capabilitiesJSON)), &capabilities); err != nil {
+		return false
+	}
+	return CapabilityListIncludes(capabilities, capability)
+}
+
+// CapabilityListIncludes reports whether capabilities contains capability.
+func CapabilityListIncludes(capabilities []string, capability string) bool {
+	capability = strings.ToLower(strings.TrimSpace(capability))
+	for _, value := range capabilities {
+		if strings.ToLower(strings.TrimSpace(value)) == capability {
+			return true
+		}
+	}
+	return false
+}
+
+// SnapshotServiceEntry is one runtime entry of a service in a v2 snapshot.
+type SnapshotServiceEntry struct {
+	ID       int                      `json:"id"`
+	Kind     string                   `json:"kind"`
+	AgentID  string                   `json:"agent_id,omitempty"`
+	Revision int64                    `json:"revision,omitempty"`
+	Enabled  bool                     `json:"enabled"`
+	Tags     []string                 `json:"tags,omitempty"`
+	HTTP     *SnapshotHTTPServiceSpec `json:"http,omitempty"`
+	L4       *SnapshotL4ServiceSpec   `json:"l4,omitempty"`
+}
+
+// SnapshotHTTPServiceSpec is the HTTP runtime field set of a service entry.
+type SnapshotHTTPServiceSpec struct {
+	FrontendURL          string               `json:"frontend_url"`
+	Backends             []HTTPBackend        `json:"backends,omitempty"`
+	LoadBalancing        LoadBalancing        `json:"load_balancing,omitempty"`
+	ProxyRedirect        bool                 `json:"proxy_redirect,omitempty"`
+	RillightAcceleration bool                 `json:"rillight_acceleration,omitempty"`
+	PassProxyHeaders     bool                 `json:"pass_proxy_headers,omitempty"`
+	UserAgent            string               `json:"user_agent,omitempty"`
+	CustomHeaders        []HTTPHeader         `json:"custom_headers,omitempty"`
+	EgressProfileID      *int                 `json:"egress_profile_id,omitempty"`
+	TrustedProxyRanges   []string             `json:"trusted_proxy_ranges,omitempty"`
+	RelayLayers          [][]int              `json:"relay_layers,omitempty"`
+	RelayObfs            bool                 `json:"relay_obfs,omitempty"`
+	PolicyRef            *PolicyRef           `json:"policy_ref,omitempty"`
+	RedirectHTTPToHTTPS  bool                 `json:"redirect_http_to_https,omitempty"`
+	RedirectHTTPStatus   int                  `json:"redirect_http_status,omitempty"`
+	HTTP3Enabled         *bool                `json:"http3_enabled,omitempty"`
+	BasicAuth            *HTTPBasicAuth       `json:"basic_auth,omitempty"`
+	ResponseHeaders      []HTTPResponseHeader `json:"response_headers,omitempty"`
+	SecurityHeaders      *HTTPSecurityHeaders `json:"security_headers,omitempty"`
+	CORS                 *HTTPCORSConfig      `json:"cors,omitempty"`
+	UpstreamTLS          *HTTPUpstreamTLS     `json:"upstream_tls,omitempty"`
+	Timeouts             *HTTPTimeouts        `json:"timeouts,omitempty"`
+	AccessLogEnabled     *bool                `json:"access_log_enabled,omitempty"`
+}
+
+// SnapshotL4ServiceSpec is the L4 runtime field set of a service entry.
+type SnapshotL4ServiceSpec struct {
+	Name             string           `json:"name,omitempty"`
+	Protocol         string           `json:"protocol"`
+	ListenHost       string           `json:"listen_host"`
+	ListenPort       int              `json:"listen_port"`
+	ListenPortEnd    int              `json:"listen_port_end,omitempty"`
+	BackendPortMode  string           `json:"backend_port_mode,omitempty"`
+	Backends         []L4Backend      `json:"backends,omitempty"`
+	LoadBalancing    LoadBalancing    `json:"load_balancing,omitempty"`
+	Tuning           L4Tuning         `json:"tuning,omitempty"`
+	RelayLayers      [][]int          `json:"relay_layers,omitempty"`
+	RelayObfs        bool             `json:"relay_obfs,omitempty"`
+	ListenMode       string           `json:"listen_mode,omitempty"`
+	SNIHosts         []string         `json:"sni_hosts,omitempty"`
+	SNIDefault       bool             `json:"sni_default,omitempty"`
+	EgressProfileID  *int             `json:"egress_profile_id,omitempty"`
+	ProxyEntryAuth   L4ProxyEntryAuth `json:"proxy_entry_auth,omitempty"`
+	PolicyRef        *PolicyRef       `json:"policy_ref,omitempty"`
+	AccessLogEnabled *bool            `json:"access_log_enabled,omitempty"`
+}
+
+// SnapshotServiceEntries converts the internal rule projection to v2 service
+// entries: HTTP entries first, then L4 entries, each in their given order.
+// Snapshot rules are runtime-filtered, so every entry is enabled. The result
+// is never nil.
+func SnapshotServiceEntries(rules []HTTPRule, l4Rules []L4Rule) []SnapshotServiceEntry {
+	entries := make([]SnapshotServiceEntry, 0, len(rules)+len(l4Rules))
+	for _, rule := range rules {
+		entries = append(entries, SnapshotServiceEntry{
+			ID: rule.ID, Kind: ServiceEntryKindHTTP, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
+			HTTP: &SnapshotHTTPServiceSpec{
+				FrontendURL: rule.FrontendURL, Backends: rule.Backends, LoadBalancing: rule.LoadBalancing,
+				ProxyRedirect: rule.ProxyRedirect, RillightAcceleration: rule.RillightAcceleration,
+				PassProxyHeaders: rule.PassProxyHeaders, UserAgent: rule.UserAgent, CustomHeaders: rule.CustomHeaders,
+				EgressProfileID: rule.EgressProfileID, TrustedProxyRanges: rule.TrustedProxyRanges,
+				RelayLayers: rule.RelayLayers, RelayObfs: rule.RelayObfs, PolicyRef: rule.PolicyRef,
+				RedirectHTTPToHTTPS: rule.RedirectHTTPToHTTPS, RedirectHTTPStatus: rule.RedirectHTTPStatus,
+				HTTP3Enabled: rule.HTTP3Enabled, BasicAuth: rule.BasicAuth, ResponseHeaders: rule.ResponseHeaders,
+				SecurityHeaders: rule.SecurityHeaders, CORS: rule.CORS, UpstreamTLS: rule.UpstreamTLS,
+				Timeouts: rule.Timeouts, AccessLogEnabled: rule.AccessLogEnabled,
+			},
+		})
+	}
+	for _, rule := range l4Rules {
+		entries = append(entries, SnapshotServiceEntry{
+			ID: rule.ID, Kind: ServiceEntryKindL4, AgentID: rule.AgentID, Revision: rule.Revision, Enabled: true,
+			L4: &SnapshotL4ServiceSpec{
+				Name: rule.Name, Protocol: rule.Protocol, ListenHost: rule.ListenHost, ListenPort: rule.ListenPort,
+				ListenPortEnd: rule.ListenPortEnd, BackendPortMode: rule.BackendPortMode, Backends: rule.Backends,
+				LoadBalancing: rule.LoadBalancing, Tuning: rule.Tuning, RelayLayers: rule.RelayLayers,
+				RelayObfs: rule.RelayObfs, ListenMode: rule.ListenMode, SNIHosts: rule.SNIHosts,
+				SNIDefault: rule.SNIDefault, EgressProfileID: rule.EgressProfileID, ProxyEntryAuth: rule.ProxyEntryAuth,
+				PolicyRef: rule.PolicyRef, AccessLogEnabled: rule.AccessLogEnabled,
+			},
+		})
+	}
+	return entries
+}
+
+// ProjectSnapshotServiceEntries converts v2 service entries back to the
+// internal rule projection. Disabled entries carry no runtime configuration.
+// Both results are non-nil.
+func ProjectSnapshotServiceEntries(entries []SnapshotServiceEntry) ([]HTTPRule, []L4Rule, error) {
+	rules := make([]HTTPRule, 0, len(entries))
+	l4Rules := make([]L4Rule, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.ID <= 0 {
+			return nil, nil, fmt.Errorf("snapshot service entry id must be positive")
+		}
+		key := entry.Kind + ":" + strconv.Itoa(entry.ID)
+		if _, duplicate := seen[key]; duplicate {
+			return nil, nil, fmt.Errorf("snapshot service entry %s %d is duplicated", entry.Kind, entry.ID)
+		}
+		seen[key] = struct{}{}
+		switch entry.Kind {
+		case ServiceEntryKindHTTP:
+			if entry.HTTP == nil || entry.L4 != nil {
+				return nil, nil, fmt.Errorf("snapshot service entry %d of kind http must carry only an http spec", entry.ID)
+			}
+			if !entry.Enabled {
+				continue
+			}
+			spec := entry.HTTP
+			rules = append(rules, HTTPRule{
+				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
+				FrontendURL: spec.FrontendURL, Backends: spec.Backends, LoadBalancing: spec.LoadBalancing,
+				ProxyRedirect: spec.ProxyRedirect, RillightAcceleration: spec.RillightAcceleration,
+				PassProxyHeaders: spec.PassProxyHeaders, UserAgent: spec.UserAgent, CustomHeaders: spec.CustomHeaders,
+				EgressProfileID: spec.EgressProfileID, TrustedProxyRanges: spec.TrustedProxyRanges,
+				RelayLayers: spec.RelayLayers, RelayObfs: spec.RelayObfs, PolicyRef: spec.PolicyRef,
+				RedirectHTTPToHTTPS: spec.RedirectHTTPToHTTPS, RedirectHTTPStatus: spec.RedirectHTTPStatus,
+				HTTP3Enabled: spec.HTTP3Enabled, BasicAuth: spec.BasicAuth, ResponseHeaders: spec.ResponseHeaders,
+				SecurityHeaders: spec.SecurityHeaders, CORS: spec.CORS, UpstreamTLS: spec.UpstreamTLS,
+				Timeouts: spec.Timeouts, AccessLogEnabled: spec.AccessLogEnabled,
+			})
+		case ServiceEntryKindL4:
+			if entry.L4 == nil || entry.HTTP != nil {
+				return nil, nil, fmt.Errorf("snapshot service entry %d of kind l4 must carry only an l4 spec", entry.ID)
+			}
+			if !entry.Enabled {
+				continue
+			}
+			spec := entry.L4
+			l4Rules = append(l4Rules, L4Rule{
+				ID: entry.ID, AgentID: entry.AgentID, Revision: entry.Revision,
+				Name: spec.Name, Protocol: spec.Protocol, ListenHost: spec.ListenHost, ListenPort: spec.ListenPort,
+				ListenPortEnd: spec.ListenPortEnd, BackendPortMode: spec.BackendPortMode, Backends: spec.Backends,
+				LoadBalancing: spec.LoadBalancing, Tuning: spec.Tuning, RelayLayers: spec.RelayLayers,
+				RelayObfs: spec.RelayObfs, ListenMode: spec.ListenMode, SNIHosts: spec.SNIHosts,
+				SNIDefault: spec.SNIDefault, EgressProfileID: spec.EgressProfileID, ProxyEntryAuth: spec.ProxyEntryAuth,
+				PolicyRef: spec.PolicyRef, AccessLogEnabled: spec.AccessLogEnabled,
+			})
+		default:
+			return nil, nil, fmt.Errorf("snapshot service entry %d has unsupported kind %q", entry.ID, entry.Kind)
+		}
+	}
+	return rules, l4Rules, nil
+}
+
+type snapshotWireAlias Snapshot
+
+// snapshotV2Wire hides the rule-era arrays of the embedded alias: the shallower
+// rules/l4_rules fields dominate the embedded ones and are always omitted.
+type snapshotV2Wire struct {
+	snapshotWireAlias
+	Rules         json.RawMessage        `json:"rules,omitempty"`
+	L4Rules       json.RawMessage        `json:"l4_rules,omitempty"`
+	SchemaVersion int                    `json:"schema_version"`
+	Services      []SnapshotServiceEntry `json:"services"`
+}
+
+// MarshalJSON encodes the agent wire form: schema version 2 with services[],
+// or the original v1 form for a snapshot decoded from a v1 artifact.
+func (s Snapshot) MarshalJSON() ([]byte, error) {
+	if s.LegacyRuleWire {
+		return json.Marshal(snapshotWireAlias(s))
+	}
+	return json.Marshal(snapshotV2Wire{
+		snapshotWireAlias: snapshotWireAlias(s),
+		SchemaVersion:     SnapshotSchemaVersionServices,
+		Services:          SnapshotServiceEntries(s.Rules, s.L4Rules),
+	})
+}
+
+// UnmarshalJSON accepts v2 snapshots and, for immutable artifacts written
+// before the service center, v1 snapshots. A v2 payload may not carry the
+// rule-era arrays, and unknown schema versions are rejected.
+func (s *Snapshot) UnmarshalJSON(data []byte) error {
+	var decoded snapshotWireAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	version := 0
+	if raw, ok := fields["schema_version"]; ok {
+		if err := json.Unmarshal(raw, &version); err != nil {
+			return fmt.Errorf("decode snapshot schema_version: %w", err)
+		}
+	}
+	_, hasServices := fields["services"]
+	if version == 0 && !hasServices {
+		*s = Snapshot(decoded)
+		s.LegacyRuleWire = true
+		return nil
+	}
+	if version != SnapshotSchemaVersionServices {
+		return fmt.Errorf("unsupported snapshot schema_version %d", version)
+	}
+	if _, ok := fields["rules"]; ok {
+		return fmt.Errorf("snapshot schema_version %d must not carry rules", version)
+	}
+	if _, ok := fields["l4_rules"]; ok {
+		return fmt.Errorf("snapshot schema_version %d must not carry l4_rules", version)
+	}
+	*s = Snapshot(decoded)
+	s.LegacyRuleWire = false
+	s.Rules, s.L4Rules = nil, nil
+	var entries []SnapshotServiceEntry
+	if raw := fields["services"]; len(raw) > 0 {
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return fmt.Errorf("decode snapshot services: %w", err)
+		}
+	}
+	if entries == nil {
+		return nil
+	}
+	rules, l4Rules, err := ProjectSnapshotServiceEntries(entries)
+	if err != nil {
+		return err
+	}
+	s.Rules, s.L4Rules = rules, l4Rules
+	return nil
 }
 
 // PluginDependencyEdge makes a core resource's required RPC provider part of

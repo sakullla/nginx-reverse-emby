@@ -190,7 +190,7 @@ func recordHTTPAccess(req *http.Request, rule model.HTTPRule, host string, statu
 	observability.RecordAccessLogForRule(rule.AccessLogEnabled, observability.AccessLogEntry{
 		Timestamp:  time.Now().UTC(),
 		Protocol:   httpProtocolForRequest(req),
-		RuleID:     rule.ID,
+		ServiceID:  rule.ID,
 		ClientIP:   clientIPFromRequest(req),
 		Method:     req.Method,
 		Host:       host,

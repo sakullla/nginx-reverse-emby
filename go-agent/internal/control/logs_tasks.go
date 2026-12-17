@@ -55,10 +55,15 @@ func parseAccessLogQuery(payload map[string]any) (observability.AccessLogQuery, 
 	} else if v, ok := payload["keyword"].(string); ok {
 		q.Keyword = strings.TrimSpace(v)
 	}
-	if ruleID, ok, err := parsePayloadInt(payload, "rule_id"); err != nil {
+	if serviceID, ok, err := parsePayloadInt(payload, "service_id"); err != nil {
+		return observability.AccessLogQuery{}, fmt.Errorf("invalid service_id: %w", err)
+	} else if ok {
+		q.ServiceID = serviceID
+	} else if ruleID, ok, err := parsePayloadInt(payload, "rule_id"); err != nil {
+		// rule_id is accepted from control planes that predate services.
 		return observability.AccessLogQuery{}, fmt.Errorf("invalid rule_id: %w", err)
 	} else if ok {
-		q.RuleID = ruleID
+		q.ServiceID = ruleID
 	}
 	if status, ok, err := parsePayloadInt(payload, "status"); err != nil {
 		return observability.AccessLogQuery{}, fmt.Errorf("invalid status: %w", err)

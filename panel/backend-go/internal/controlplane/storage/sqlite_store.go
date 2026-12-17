@@ -158,6 +158,9 @@ func (s *GormStore) ListHTTPRules(ctx context.Context, agentID string) ([]HTTPRu
 	if agentID == "" {
 		agentID = s.localAgentID
 	}
+	if !s.legacyRuleTableExists(&HTTPRuleRow{}) {
+		return []HTTPRuleRow{}, nil
+	}
 
 	var rules []HTTPRuleRow
 	if err := s.db.WithContext(ctx).
@@ -177,18 +180,139 @@ func (s *GormStore) GetHTTPRule(ctx context.Context, agentID string, id int) (HT
 		agentID = s.localAgentID
 	}
 
-	var rule HTTPRuleRow
-	err := s.db.WithContext(ctx).
-		Where("agent_id = ? AND id = ?", agentID, id).
-		First(&rule).Error
-	if err == nil {
-		normalizeHTTPRuleRow(&rule)
-		return rule, true, nil
+	if s.legacyRuleTableExists(&HTTPRuleRow{}) {
+		var rule HTTPRuleRow
+		err := s.db.WithContext(ctx).
+			Where("agent_id = ? AND id = ?", agentID, id).
+			First(&rule).Error
+		if err == nil {
+			normalizeHTTPRuleRow(&rule)
+			return rule, true, nil
+		}
+		if err != gorm.ErrRecordNotFound {
+			return HTTPRuleRow{}, false, err
+		}
 	}
-	if err == gorm.ErrRecordNotFound {
-		return HTTPRuleRow{}, false, nil
+	rows, err := s.serviceRuntimeRowsForEntry(ctx, id)
+	if err != nil {
+		return HTTPRuleRow{}, false, err
 	}
-	return HTTPRuleRow{}, false, err
+	for _, row := range rows.HTTPRules {
+		if row.AgentID == agentID && row.ID == id {
+			return row, true, nil
+		}
+	}
+	return HTTPRuleRow{}, false, nil
+}
+
+func (s *GormStore) legacyRuleTableExists(model any) bool {
+	return s.db != nil && s.db.Migrator().HasTable(model)
+}
+
+// loadSnapshotRuntimeRows returns every runtime HTTP/L4 entry executed by
+// agents: the compiled services and, until the service-center migration
+// retires the rule-era tables, their rows. A service entry supersedes a legacy
+// row occupying the same (agent, id) slot.
+func (s *GormStore) loadSnapshotRuntimeRows(ctx context.Context) (ServiceRuntimeRows, error) {
+	services, err := s.ListServices(ctx)
+	if err != nil {
+		return ServiceRuntimeRows{}, err
+	}
+	compiled, err := CompileServicesRows(services)
+	if err != nil {
+		return ServiceRuntimeRows{}, err
+	}
+	for index := range compiled.HTTPRules {
+		normalizeHTTPRuleRow(&compiled.HTTPRules[index])
+	}
+	for index := range compiled.L4Rules {
+		normalizeL4RuleRow(&compiled.L4Rules[index])
+	}
+	slots := make(map[string]struct{}, len(compiled.HTTPRules)+len(compiled.L4Rules))
+	slotKey := func(agentID string, id int) string { return agentID + "\x00" + strconv.Itoa(id) }
+	for _, row := range compiled.HTTPRules {
+		slots[slotKey(row.AgentID, row.ID)] = struct{}{}
+	}
+	for _, row := range compiled.L4Rules {
+		slots[slotKey(row.AgentID, row.ID)] = struct{}{}
+	}
+	result := ServiceRuntimeRows{HTTPRules: []HTTPRuleRow{}, L4Rules: []L4RuleRow{}}
+	if s.legacyRuleTableExists(&HTTPRuleRow{}) {
+		legacy, err := s.loadAllHTTPRulesForSnapshot(ctx)
+		if err != nil {
+			return ServiceRuntimeRows{}, err
+		}
+		for _, row := range legacy {
+			if _, superseded := slots[slotKey(row.AgentID, row.ID)]; !superseded {
+				result.HTTPRules = append(result.HTTPRules, row)
+			}
+		}
+	}
+	if s.legacyRuleTableExists(&L4RuleRow{}) {
+		legacy, err := s.loadAllL4RulesForSnapshot(ctx)
+		if err != nil {
+			return ServiceRuntimeRows{}, err
+		}
+		for _, row := range legacy {
+			if _, superseded := slots[slotKey(row.AgentID, row.ID)]; !superseded {
+				result.L4Rules = append(result.L4Rules, row)
+			}
+		}
+	}
+	result.HTTPRules = append(result.HTTPRules, compiled.HTTPRules...)
+	result.L4Rules = append(result.L4Rules, compiled.L4Rules...)
+	sort.SliceStable(result.HTTPRules, func(i, j int) bool {
+		return runtimeRowLess(result.HTTPRules[i].AgentID, result.HTTPRules[i].ID, result.HTTPRules[j].AgentID, result.HTTPRules[j].ID)
+	})
+	sort.SliceStable(result.L4Rules, func(i, j int) bool {
+		return runtimeRowLess(result.L4Rules[i].AgentID, result.L4Rules[i].ID, result.L4Rules[j].AgentID, result.L4Rules[j].ID)
+	})
+	return result, nil
+}
+
+// serviceRuntimeRowsForEntry compiles the service that owns runtime entry id:
+// normally the service with the same ID, otherwise a service whose cutover
+// keeps a previous entry under that ID.
+func (s *GormStore) serviceRuntimeRowsForEntry(ctx context.Context, id int) (ServiceRuntimeRows, error) {
+	empty := ServiceRuntimeRows{HTTPRules: []HTTPRuleRow{}, L4Rules: []L4RuleRow{}}
+	if id <= 0 {
+		return empty, nil
+	}
+	service, found, err := s.GetService(ctx, id)
+	if err != nil {
+		return ServiceRuntimeRows{}, err
+	}
+	var candidates []Service
+	if found {
+		candidates = []Service{service}
+	} else {
+		services, err := s.ListServices(ctx)
+		if err != nil {
+			return ServiceRuntimeRows{}, err
+		}
+		for _, service := range services {
+			for _, entryID := range ServiceRuntimeEntryIDs(service) {
+				if entryID == id {
+					candidates = append(candidates, service)
+					break
+				}
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return empty, nil
+	}
+	rows, err := CompileServicesRows(candidates)
+	if err != nil {
+		return ServiceRuntimeRows{}, err
+	}
+	for index := range rows.HTTPRules {
+		normalizeHTTPRuleRow(&rows.HTTPRules[index])
+	}
+	for index := range rows.L4Rules {
+		normalizeL4RuleRow(&rows.L4Rules[index])
+	}
+	return rows, nil
 }
 
 func (s *GormStore) LoadLocalAgentState(ctx context.Context) (LocalAgentStateRow, error) {
@@ -371,16 +495,15 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 		}
 	}
 
-	httpRows, err := s.ListHTTPRules(ctx, resolvedAgentID)
+	// Services are the business source of truth; the snapshot executes their
+	// compiled runtime entries (plus rule-era rows not yet migrated).
+	runtimeRows, err := s.loadSnapshotRuntimeRows(ctx)
 	if err != nil {
 		return Snapshot{}, err
 	}
-
-	l4Rows, err := s.ListL4Rules(ctx, resolvedAgentID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	l4Rows = filterSyncL4RuleRows(l4Rows)
+	agentRuntimeRows := runtimeRows.ForAgent(resolvedAgentID)
+	httpRows := agentRuntimeRows.HTTPRules
+	l4Rows := filterSyncL4RuleRows(agentRuntimeRows.L4Rules)
 
 	relayRows, err := s.loadRelayListenersForSync(ctx, resolvedAgentID, httpRows, l4Rows)
 	if err != nil {
@@ -391,15 +514,8 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 		return Snapshot{}, err
 	}
 	allEgressRows, excludedEgressIDs := partitionSnapshotEgressRows(storedEgressRows)
-	allHTTPRows, err := s.loadAllHTTPRulesForSnapshot(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	allL4Rows, err := s.loadAllL4RulesForSnapshot(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	allL4Rows = filterSyncL4RuleRows(allL4Rows)
+	allHTTPRows := runtimeRows.HTTPRules
+	allL4Rows := filterSyncL4RuleRows(runtimeRows.L4Rules)
 	storedRelayRows, err := s.ListRelayListeners(ctx, "")
 	if err != nil {
 		return Snapshot{}, err
@@ -693,6 +809,9 @@ func (s *GormStore) ListL4Rules(ctx context.Context, agentID string) ([]L4RuleRo
 	if agentID == "" {
 		agentID = s.localAgentID
 	}
+	if !s.legacyRuleTableExists(&L4RuleRow{}) {
+		return []L4RuleRow{}, nil
+	}
 
 	var rules []L4RuleRow
 	if err := s.db.WithContext(ctx).
@@ -726,18 +845,29 @@ func (s *GormStore) GetL4Rule(ctx context.Context, agentID string, id int) (L4Ru
 		agentID = s.localAgentID
 	}
 
-	var rule L4RuleRow
-	err := s.db.WithContext(ctx).
-		Where("agent_id = ? AND id = ?", agentID, id).
-		First(&rule).Error
-	if err == nil {
-		normalizeL4RuleRow(&rule)
-		return rule, true, nil
+	if s.legacyRuleTableExists(&L4RuleRow{}) {
+		var rule L4RuleRow
+		err := s.db.WithContext(ctx).
+			Where("agent_id = ? AND id = ?", agentID, id).
+			First(&rule).Error
+		if err == nil {
+			normalizeL4RuleRow(&rule)
+			return rule, true, nil
+		}
+		if err != gorm.ErrRecordNotFound {
+			return L4RuleRow{}, false, err
+		}
 	}
-	if err == gorm.ErrRecordNotFound {
-		return L4RuleRow{}, false, nil
+	rows, err := s.serviceRuntimeRowsForEntry(ctx, id)
+	if err != nil {
+		return L4RuleRow{}, false, err
 	}
-	return L4RuleRow{}, false, err
+	for _, row := range rows.L4Rules {
+		if row.AgentID == agentID && row.ID == id {
+			return row, true, nil
+		}
+	}
+	return L4RuleRow{}, false, nil
 }
 
 func (s *GormStore) ListVersionPolicies(ctx context.Context) ([]VersionPolicyRow, error) {
@@ -988,6 +1118,44 @@ func (s *GormStore) accessServiceRelayListenerIDs(ctx context.Context, entryAgen
 		add(row.DedicatedListenerID)
 		for _, id := range accessProbeListenerIDs(row.ProbeJSON) {
 			add(id)
+		}
+	}
+	return ids, nil
+}
+
+// serviceRelayListenerIDs lists the relay listeners an entry agent must know
+// before its service references them: the service-managed listener and the
+// listeners named by snapshot/listener probes, mirroring access services.
+func (s *GormStore) serviceRelayListenerIDs(ctx context.Context, entryAgentID string) ([]int, error) {
+	entryAgentID = strings.TrimSpace(entryAgentID)
+	if entryAgentID == "" {
+		return nil, nil
+	}
+	services, err := s.ListServicesForAgent(ctx, entryAgentID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0)
+	seen := make(map[int]struct{})
+	add := func(id int) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, service := range services {
+		if strings.TrimSpace(service.EntryAgentID) != entryAgentID {
+			continue
+		}
+		add(service.Routing.ManagedListenerID)
+		for _, probe := range service.State.Probes {
+			if probe.HasListener && (probe.Purpose == "snapshot" || probe.Purpose == "listener") {
+				add(probe.RelayListenerID)
+			}
 		}
 	}
 	return ids, nil
@@ -1562,6 +1730,17 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 	}
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing []RelayListenerRow
+		if err := tx.Select("id", "managed_by_service_id").Where("agent_id = ? AND managed_by_service_id IS NOT NULL", agentID).Find(&existing).Error; err != nil {
+			return err
+		}
+		managedBy := make(map[int]*int, len(existing))
+		for _, row := range existing {
+			if row.ManagedByServiceID != nil && *row.ManagedByServiceID > 0 {
+				owner := *row.ManagedByServiceID
+				managedBy[row.ID] = &owner
+			}
+		}
 		if err := tx.Where("agent_id = ?", agentID).Delete(&RelayListenerRow{}).Error; err != nil {
 			return err
 		}
@@ -1573,6 +1752,12 @@ func (s *GormStore) SaveRelayListeners(ctx context.Context, agentID string, list
 		rows := make([]RelayListenerRow, 0, len(listeners))
 		for _, row := range listeners {
 			row.AgentID = agentID
+			// Service ownership is managed by SetRelayListenerManagedBy. A caller
+			// rewriting the agent's listeners keeps the stored owner unless it
+			// names one explicitly.
+			if row.ManagedByServiceID == nil {
+				row.ManagedByServiceID = managedBy[row.ID]
+			}
 			normalizeRelayListenerRow(&row)
 			rows = append(rows, row)
 		}
@@ -2437,7 +2622,11 @@ func (s *GormStore) loadRelayListenersForSync(
 	if err != nil {
 		return nil, err
 	}
-	wantedIDs := append(append([]int{}, referencedIDs...), accessIDs...)
+	serviceIDs, err := s.serviceRelayListenerIDs(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	wantedIDs := append(append(append([]int{}, referencedIDs...), accessIDs...), serviceIDs...)
 	if len(wantedIDs) == 0 {
 		return syncRows, nil
 	}

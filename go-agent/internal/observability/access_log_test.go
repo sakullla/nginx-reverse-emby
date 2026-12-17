@@ -2,6 +2,7 @@ package observability
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
 
 func TestRedactHelpersScrubSensitiveValues(t *testing.T) {
@@ -74,7 +77,7 @@ func TestAccessLogStoreBoundedRotationAndFiltering(t *testing.T) {
 		store.Record(AccessLogEntry{
 			Timestamp:  baseTime.Add(time.Duration(i) * time.Second),
 			Protocol:   "https",
-			RuleID:     10 + (i % 2),
+			ServiceID:  10 + (i % 2),
 			ClientIP:   "198.51.100.10",
 			Method:     "GET",
 			Host:       "app.example.com",
@@ -111,10 +114,10 @@ func TestAccessLogStoreBoundedRotationAndFiltering(t *testing.T) {
 	}
 
 	// Filter by rule ID.
-	rule11 := store.Query(AccessLogQuery{RuleID: 11})
+	rule11 := store.Query(AccessLogQuery{ServiceID: 11})
 	for _, entry := range rule11.Entries {
-		if entry.RuleID != 11 {
-			t.Fatalf("expected only rule 11, got %d", entry.RuleID)
+		if entry.ServiceID != 11 {
+			t.Fatalf("expected only rule 11, got %d", entry.ServiceID)
 		}
 	}
 
@@ -178,13 +181,13 @@ func TestBusinessMetricsPrometheusExport(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		`nre_http_requests_total{agent_id="local",rule_id="7",status_class="2xx"} 1`,
-		`nre_http_requests_total{agent_id="local",rule_id="7",status_class="5xx"} 1`,
-		`nre_http_active_requests{agent_id="local",rule_id="7"} 1`,
-		`nre_http_request_duration_seconds_count{agent_id="local",rule_id="7"} 2`,
-		`nre_l4_active_connections{agent_id="local",rule_id="9",protocol="tcp"} 0`,
-		`nre_l4_active_connections{agent_id="local",rule_id="9",protocol="udp"} 1`,
-		`nre_l4_connections_total{agent_id="local",rule_id="9",protocol="tcp",outcome="ok"} 1`,
+		`nre_http_requests_total{agent_id="local",service_id="7",status_class="2xx"} 1`,
+		`nre_http_requests_total{agent_id="local",service_id="7",status_class="5xx"} 1`,
+		`nre_http_active_requests{agent_id="local",service_id="7"} 1`,
+		`nre_http_request_duration_seconds_count{agent_id="local",service_id="7"} 2`,
+		`nre_l4_active_connections{agent_id="local",service_id="9",protocol="tcp"} 0`,
+		`nre_l4_active_connections{agent_id="local",service_id="9",protocol="udp"} 1`,
+		`nre_l4_connections_total{agent_id="local",service_id="9",protocol="tcp",outcome="ok"} 1`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expected prometheus output to contain %q\ngot:\n%s", want, text)
@@ -199,13 +202,13 @@ func TestAccessLogPerRuleOverrideAndEnabledFlag(t *testing.T) {
 	}
 	f := false
 	tr := true
-	storeEnabled.RecordWithOverride(&f, AccessLogEntry{Protocol: "http", RuleID: 1, Host: "suppressed.example.com"})
-	storeEnabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", RuleID: 2, Host: "inherited.example.com"})
+	storeEnabled.RecordWithOverride(&f, AccessLogEntry{Protocol: "http", ServiceID: 1, Host: "suppressed.example.com"})
+	storeEnabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", ServiceID: 2, Host: "inherited.example.com"})
 	res := storeEnabled.Query(AccessLogQuery{Limit: 10})
 	if !res.Enabled {
 		t.Fatalf("expected Enabled=true")
 	}
-	if res.Total != 1 || res.Entries[0].RuleID != 2 {
+	if res.Total != 1 || res.Entries[0].ServiceID != 2 {
 		t.Fatalf("expected only rule 2 logged, got %#v", res)
 	}
 
@@ -213,13 +216,13 @@ func TestAccessLogPerRuleOverrideAndEnabledFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAccessLogStore disabled: %v", err)
 	}
-	storeDisabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", RuleID: 3, Host: "global-off.example.com"})
-	storeDisabled.RecordWithOverride(&tr, AccessLogEntry{Protocol: "http", RuleID: 4, Host: "forced-on.example.com"})
+	storeDisabled.RecordWithOverride(nil, AccessLogEntry{Protocol: "http", ServiceID: 3, Host: "global-off.example.com"})
+	storeDisabled.RecordWithOverride(&tr, AccessLogEntry{Protocol: "http", ServiceID: 4, Host: "forced-on.example.com"})
 	resOff := storeDisabled.Query(AccessLogQuery{Limit: 10})
 	if resOff.Enabled {
 		t.Fatalf("expected Enabled=false when global access logging is disabled")
 	}
-	if resOff.Total != 1 || resOff.Entries[0].RuleID != 4 {
+	if resOff.Total != 1 || resOff.Entries[0].ServiceID != 4 {
 		t.Fatalf("expected only explicit override rule 4 logged, got %#v", resOff)
 	}
 }
@@ -253,4 +256,42 @@ func TestProcessLogCaptureNoDuplicateAndRecorderLoggerSafe(t *testing.T) {
 		rec.Observe(t.Context(), Event{Name: RevisionApply, Outcome: "applied"})
 	}
 	<-done
+}
+
+func TestAccessLogEntryUsesServiceIDAndAcceptsLegacyRuleID(t *testing.T) {
+	encoded, err := json.Marshal(AccessLogEntry{Protocol: "http", ServiceID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"service_id":42`) || strings.Contains(string(encoded), "rule_id") {
+		t.Fatalf("access log entry wire = %s", encoded)
+	}
+	var legacy AccessLogEntry
+	if err := json.Unmarshal([]byte(`{"protocol":"http","rule_id":7}`), &legacy); err != nil || legacy.ServiceID != 7 {
+		t.Fatalf("legacy entry decode = %+v err=%v", legacy, err)
+	}
+	var current AccessLogEntry
+	if err := json.Unmarshal(encoded, &current); err != nil || current.ServiceID != 42 {
+		t.Fatalf("current entry decode = %+v err=%v", current, err)
+	}
+}
+
+func TestBusinessMetricsReportUsesServiceIDAndAcceptsLegacyRuleID(t *testing.T) {
+	encoded, err := json.Marshal(model.AgentBusinessMetricsReport{
+		HTTP: []model.HTTPRuleMetricsReport{{ServiceID: 3}},
+		L4:   []model.L4RuleMetricsReport{{ServiceID: 4, Protocol: "tcp"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "rule_id") || strings.Count(string(encoded), `"service_id"`) != 2 {
+		t.Fatalf("metrics report wire = %s", encoded)
+	}
+	var legacy model.AgentBusinessMetricsReport
+	if err := json.Unmarshal([]byte(`{"http":[{"rule_id":3}],"l4":[{"rule_id":4,"protocol":"udp"}]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacy.HTTP) != 1 || legacy.HTTP[0].ServiceID != 3 || len(legacy.L4) != 1 || legacy.L4[0].ServiceID != 4 {
+		t.Fatalf("legacy metrics decode = %+v", legacy)
+	}
 }

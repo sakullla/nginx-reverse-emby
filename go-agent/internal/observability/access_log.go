@@ -145,7 +145,7 @@ func parseLogSizeBytes(raw string) (int64, bool) {
 type AccessLogEntry struct {
 	Timestamp  time.Time         `json:"timestamp"`
 	Protocol   string            `json:"protocol"`
-	RuleID     int               `json:"rule_id,omitempty"`
+	ServiceID  int               `json:"service_id,omitempty"`
 	AgentID    string            `json:"agent_id,omitempty"`
 	ClientIP   string            `json:"client_ip,omitempty"`
 	Method     string            `json:"method,omitempty"`
@@ -162,9 +162,27 @@ type AccessLogEntry struct {
 	Error      string            `json:"error,omitempty"`
 }
 
+// UnmarshalJSON accepts entries written before the service center, whose
+// service identifier was named rule_id (the numeric value is unchanged).
+func (e *AccessLogEntry) UnmarshalJSON(data []byte) error {
+	type wire AccessLogEntry
+	var decoded struct {
+		wire
+		LegacyRuleID int `json:"rule_id,omitempty"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*e = AccessLogEntry(decoded.wire)
+	if e.ServiceID == 0 {
+		e.ServiceID = decoded.LegacyRuleID
+	}
+	return nil
+}
+
 type AccessLogQuery struct {
 	Protocol    string     `json:"protocol,omitempty"`
-	RuleID      int        `json:"rule_id,omitempty"`
+	ServiceID   int        `json:"service_id,omitempty"`
 	Status      int        `json:"status,omitempty"`
 	StatusClass string     `json:"status_class,omitempty"`
 	Keyword     string     `json:"q,omitempty"`
@@ -468,7 +486,7 @@ func (s *AccessLogStore) Query(q AccessLogQuery) AccessLogQueryResult {
 	entries := make([]AccessLogEntry, 0, min(limit, len(snapshot)))
 	total := 0
 	for _, entry := range snapshot {
-		if !matchAccessLogEntry(entry, protocol, q.RuleID, q.Status, statusClass, keyword, q.Since, q.Until) {
+		if !matchAccessLogEntry(entry, protocol, q.ServiceID, q.Status, statusClass, keyword, q.Since, q.Until) {
 			continue
 		}
 		total++
@@ -542,7 +560,7 @@ func sanitizeAccessLogEntry(entry AccessLogEntry) AccessLogEntry {
 	return entry
 }
 
-func matchAccessLogEntry(entry AccessLogEntry, protocol string, ruleID, status int, statusClass, keyword string, since, until *time.Time) bool {
+func matchAccessLogEntry(entry AccessLogEntry, protocol string, serviceID, status int, statusClass, keyword string, since, until *time.Time) bool {
 	if protocol != "" {
 		switch protocol {
 		case "http":
@@ -559,7 +577,7 @@ func matchAccessLogEntry(entry AccessLogEntry, protocol string, ruleID, status i
 			}
 		}
 	}
-	if ruleID > 0 && entry.RuleID != ruleID {
+	if serviceID > 0 && entry.ServiceID != serviceID {
 		return false
 	}
 	if status > 0 && entry.Status != status {
@@ -585,7 +603,7 @@ func matchAccessLogEntry(entry AccessLogEntry, protocol string, ruleID, status i
 			strings.Contains(strings.ToLower(entry.Outcome), keyword) ||
 			strings.Contains(strings.ToLower(entry.Error), keyword) ||
 			strings.Contains(strings.ToLower(entry.UserAgent), keyword) ||
-			strings.Contains(strconv.Itoa(entry.RuleID), keyword) ||
+			strings.Contains(strconv.Itoa(entry.ServiceID), keyword) ||
 			strings.Contains(strconv.Itoa(entry.Status), keyword)
 		if !matched {
 			return false

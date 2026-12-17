@@ -38,6 +38,15 @@ type Target struct {
 	IntentResources     IntentResourceSelection `json:"intent_resources,omitempty"`
 	persistedDesired    int64
 	persistedCurrent    int64
+	// configBlocked withholds new configuration revisions from a remote agent
+	// that cannot decode the current snapshot protocol (needs_upgrade).
+	configBlocked string
+}
+
+// ConfigBlocked reports why new configuration revisions are withheld from the
+// resolved target, or "" when it receives revisions normally.
+func (t Target) ConfigBlocked() string {
+	return t.configBlocked
 }
 
 // IntentResourceSelection identifies global resources that this mutation
@@ -138,6 +147,10 @@ type AgentMutationResult struct {
 	DesiredRevision int64  `json:"desired_revision"`
 	SnapshotDigest  string `json:"snapshot_digest,omitempty"`
 	NoOp            bool   `json:"no_op"`
+	// ConfigBlocked is set when the mutation changed this agent's
+	// configuration but no revision was issued because the agent must upgrade
+	// first. The change is delivered once the gate opens.
+	ConfigBlocked string `json:"config_blocked,omitempty"`
 }
 
 type MutationResult struct {
@@ -383,6 +396,7 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 		allNoOp := true
 		allApplied := true
 		changedTargets := 0
+		blockedTargets := 0
 		after := make(map[string]storage.Snapshot, len(resolvedTargets))
 		agentResults := make([]AgentMutationResult, 0, len(resolvedTargets))
 		for _, target := range resolvedTargets {
@@ -465,6 +479,19 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 				continue
 			}
 
+			if blocked := target.configBlocked; blocked != "" {
+				// The configuration is persisted, but a gated agent receives no
+				// new revision: it keeps running its last applied configuration
+				// and the heartbeat delivers the latest revision after upgrade.
+				allNoOp = false
+				blockedTargets++
+				desired := maxRevision(pointer.DesiredRevision, target.persistedDesired)
+				agentResults = append(agentResults, AgentMutationResult{
+					AgentID: target.AgentID, DesiredRevision: desired, ConfigBlocked: blocked,
+				})
+				ledger.Events = append(ledger.Events, configBlockedEvent(operationID, target.AgentID, desired, blocked, now))
+				continue
+			}
 			allNoOp = false
 			allApplied = false
 			changedTargets++
@@ -525,7 +552,7 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 			})
 			ledger.Events = append(ledger.Events, mutationEvent(operationID, target.AgentID, revision, false, digest, now))
 		}
-		if changedTargets > 0 && changedTargets != len(resolvedTargets) {
+		if changedTargets > 0 && changedTargets != len(resolvedTargets)-blockedTargets {
 			return storage.RevisionMutationDecision{}, NewError(
 				ErrorCodeUnprocessable,
 				"affected agent set contains both changed and unchanged final states",
@@ -543,7 +570,9 @@ func (e *Executor) Execute(ctx context.Context, request MutationRequest) (Mutati
 
 		status := storage.OperationStatusPending
 		var completedAt *time.Time
-		if allNoOp && allApplied {
+		// Blocked targets have no pending revision; an operation whose only
+		// changes are withheld has nothing left to apply.
+		if changedTargets == 0 && allApplied {
 			status = storage.OperationStatusApplied
 			completed := now
 			completedAt = &completed
@@ -1003,9 +1032,25 @@ func resolveTargetMetadata(ctx context.Context, store *storage.GormStore, target
 			}
 		}
 		target.Capabilities = normalizedCapabilities(target.Capabilities)
+		target.configBlocked = storage.AgentConfigBlockedReason(agent, agent.ID == store.LocalAgentID())
 		return target, nil
 	}
 	return Target{}, wrapError(ErrorCodeNotFound, "agent %q was not found", target.AgentID)
+}
+
+func configBlockedEvent(operationID, agentID string, desiredRevision int64, reason string, now time.Time) storage.RevisionEventRow {
+	payload, _ := json.Marshal(map[string]any{
+		"desired_revision": desiredRevision,
+		"config_blocked":   reason,
+	})
+	return storage.RevisionEventRow{
+		OperationID: operationID,
+		AgentID:     agentID,
+		Revision:    desiredRevision,
+		EventType:   "mutation_config_blocked",
+		PayloadJSON: string(payload),
+		CreatedAt:   now,
+	}
 }
 
 func mutationEvent(operationID, agentID string, revisionNumber int64, noOp bool, digest string, now time.Time) storage.RevisionEventRow {
