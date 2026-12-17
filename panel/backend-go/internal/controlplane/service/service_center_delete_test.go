@@ -173,3 +173,77 @@ func TestServiceCenterDeleteRefusesBreakingUDPProxyPair(t *testing.T) {
 		t.Fatal("refused delete changed the service")
 	}
 }
+
+func TestServiceCenterDeleteRecordsReusedSharedListener(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.addListener(storage.RelayListenerRow{ID: 9, AgentID: "home", Name: "shared", ListenPort: 9443, PublicPort: 9443, PublicHost: "203.0.113.9"})
+	input := portInput("edge-a", "home", 2222, "192.168.1.5", 22)
+	input.Routing = storage.ServiceRouting{}
+	created := h.create(input)
+	if created.Plan.Listener == nil || created.Plan.Listener.Action != ServiceListenerReuseShared {
+		t.Fatalf("listener plan = %#v", created.Plan.Listener)
+	}
+	h.applyAll()
+	deleted, err := h.svc.Delete(context.Background(), created.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := retainedKinds(deleted.Service.Deletion)
+	if listener := kinds["relay_listener"]; listener.ID != "9" || !strings.Contains(listener.Reason, "shared") {
+		t.Fatalf("shared listener not recorded: %#v", deleted.Service.Deletion.Retained)
+	}
+	// A port service has no certificate to keep.
+	if _, ok := kinds["certificate"]; ok {
+		t.Fatalf("port service lists a certificate: %#v", deleted.Service.Deletion.Retained)
+	}
+	if kinds["agent"].Reason == "" {
+		t.Fatalf("nodes not listed: %#v", deleted.Service.Deletion.Retained)
+	}
+	if _, exists := h.listenerRow(9); !exists || len(h.relays.deletes) != 0 {
+		t.Fatal("shared listener was deleted")
+	}
+	// The record survives a cleanup retry.
+	retried, err := h.svc.Retry(context.Background(), created.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retainedKinds(retried.Service.Deletion)["relay_listener"].ID != "9" {
+		t.Fatalf("retry dropped the shared listener record: %#v", retried.Service.Deletion.Retained)
+	}
+
+	plain := h.create(webInput("edge-a", "", "http://plain.example.com", "http://10.0.0.8:8096"))
+	deleted, err = h.svc.Delete(context.Background(), plain.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := retainedKinds(deleted.Service.Deletion)["certificate"]; ok {
+		t.Fatalf("http service lists a certificate: %#v", deleted.Service.Deletion.Retained)
+	}
+}
+
+func TestServiceCenterBatchDeleteRemovesUDPProxyPair(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	proxy := func(protocol string) ServiceInput {
+		return ServiceInput{Kind: storage.ServiceKindPort, EntryAgentID: "edge-a",
+			Entry: storage.ServiceEntryPoint{Protocol: protocol, ListenPort: 1080, ListenMode: "proxy"}}
+	}
+	tcp := h.create(proxy("tcp"))
+	udp := h.create(proxy("udp"))
+	result, err := h.svc.Batch(context.Background(), ServiceBatchInput{Action: ServiceBatchDelete, IDs: []int{tcp.Service.ID, udp.Service.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Items {
+		if !item.OK {
+			t.Fatalf("batch delete of the pair = %#v", result.Items)
+		}
+	}
+	// Alone, the TCP member is still protected.
+	h2 := newServiceCenterHarness(t)
+	tcp2 := h2.create(proxy("tcp"))
+	h2.create(proxy("udp"))
+	alone, err := h2.svc.Batch(context.Background(), ServiceBatchInput{Action: ServiceBatchDelete, IDs: []int{tcp2.Service.ID}})
+	if err != nil || alone.Items[0].OK {
+		t.Fatalf("batch delete of one pair member = %#v err %v", alone.Items, err)
+	}
+}

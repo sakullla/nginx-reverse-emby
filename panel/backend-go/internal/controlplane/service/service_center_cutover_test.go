@@ -204,3 +204,95 @@ func TestServiceCenterCutoverReleasesNewManagedListenerOnCancel(t *testing.T) {
 		t.Fatal("listener created for the cancelled entry was left behind")
 	}
 }
+
+func (h *scHarness) compiledEnabled(id int) map[string]bool {
+	h.t.Helper()
+	rows, err := storage.CompileServiceRows(h.stored(id))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	enabled := map[string]bool{}
+	for _, row := range rows.HTTPRules {
+		enabled[row.AgentID] = row.Enabled
+	}
+	for _, row := range rows.L4Rules {
+		enabled[row.AgentID] = row.Enabled
+	}
+	return enabled
+}
+
+func TestServiceCenterDisableDuringParallelCutoverDisablesBothEntries(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	h.moveEntry(id, "edge-b", storage.ServiceCutoverParallel)
+	h.apply("edge-b")
+
+	disabled := false
+	result, err := h.svc.Patch(context.Background(), id, ServicePatch{Enabled: &disabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targets := sortedTargets(h.committer.last()); strings.Join(targets, ",") != "edge-a,edge-b" {
+		t.Fatalf("disable targets = %v, want both entry nodes", targets)
+	}
+	if enabled := h.compiledEnabled(id); len(enabled) != 2 || enabled["edge-a"] || enabled["edge-b"] {
+		t.Fatalf("compiled entries after disable = %v, want both disabled", enabled)
+	}
+	if result.Service.Status != ServiceStatusDisabled {
+		t.Fatalf("status = %s", result.Service.Status)
+	}
+	// Disabling keeps the cutover; the old entry is not retired by it.
+	h.applyAll()
+	if stored := h.stored(id); stored.State.Cutover == nil || stored.State.Cutover.Previous == nil {
+		t.Fatalf("cutover lost on disable: %#v", stored.State.Cutover)
+	}
+
+	enabled := true
+	if _, err := h.svc.Patch(context.Background(), id, ServicePatch{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if targets := sortedTargets(h.committer.last()); strings.Join(targets, ",") != "edge-a,edge-b" {
+		t.Fatalf("enable targets = %v", targets)
+	}
+	if state := h.compiledEnabled(id); !state["edge-a"] || !state["edge-b"] {
+		t.Fatalf("compiled entries after enable = %v", state)
+	}
+}
+
+func TestServiceCenterCutoverErrorClearsWhenNewEntryRecovers(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	h.moveEntry(id, "edge-b", storage.ServiceCutoverParallel)
+	h.fail("edge-b", "bind: permission denied")
+	if view := h.get(id); view.Status != ServiceStatusDegraded || h.stored(id).State.Cutover.LastError == "" {
+		t.Fatalf("failed new entry = %s %#v", view.Status, h.stored(id).State.Cutover)
+	}
+	// Fixed by an update instead of a retry: the update clears the error.
+	input := serviceInputFromService(h.stored(id))
+	input.Backends = []storage.ServiceBackend{{URL: "http://10.0.0.9:8096"}}
+	updated, err := h.svc.Update(context.Background(), id, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.stored(id).State.Cutover.LastError != "" || updated.Service.Cutover.LastError != "" {
+		t.Fatalf("update kept the old cutover error: %#v", h.stored(id).State.Cutover)
+	}
+	// A failure that recovers on its own is cleared by observation.
+	h.fail("edge-b", "transient")
+	h.get(id)
+	if h.stored(id).State.Cutover.LastError == "" {
+		t.Fatal("failure not recorded")
+	}
+	h.apply("edge-b")
+	view := h.get(id)
+	if h.stored(id).State.Cutover.LastError != "" || view.Status != ServiceStatusActive || !view.Cutover.AwaitingCompletion {
+		t.Fatalf("recovered new entry = %s (%s) %#v", view.Status, view.StatusReason, view.Cutover)
+	}
+	if check := findCheck(view, ServiceCheckCutover, ""); check == nil || check.Status == ServiceCheckFailed {
+		t.Fatalf("cutover check after recovery = %#v", check)
+	}
+}

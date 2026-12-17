@@ -97,6 +97,10 @@ func CompileServiceRows(service Service) (ServiceRuntimeRows, error) {
 		if strings.TrimSpace(config.Kind) == "" {
 			config.Kind = service.Kind
 		}
+		// The previous entry belongs to the same service: disabling the
+		// service disables both entries, enabling it restores the previous
+		// entry's own setting.
+		config.Enabled = config.Enabled && service.Enabled
 		entryID := previous.EntryID
 		if entryID <= 0 {
 			entryID = service.ID

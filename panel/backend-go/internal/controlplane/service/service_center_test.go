@@ -179,6 +179,72 @@ type scStore struct {
 	listeners []storage.RelayListenerRow
 	profiles  []storage.EgressProfileRow
 	saves     int
+	// policy catalog and fence
+	policies map[string][]storage.PluginPolicy
+	fenced   []string
+	fenceErr error
+	// plugin provider admission
+	instances   map[string]storage.PluginInstanceRow
+	generations []storage.PluginGeneration
+	runtime     map[string]storage.PluginAgentRuntimeStatusRow
+}
+
+// The harness runs without an HTTP principal; tests that check
+// authorization install a ResourceAuthorizer on the context.
+func (s *scStore) allowUngovernedMutationsForTests() {}
+
+func (s *scStore) EnsureAgentPluginPolicyCatalog(_ context.Context, agentID string) error {
+	if s.fenceErr != nil {
+		return s.fenceErr
+	}
+	s.fenced = append(s.fenced, agentID)
+	return nil
+}
+
+func (s *scStore) LockAgentPluginPolicyCatalog(context.Context, string) error { return nil }
+
+func (s *scStore) LoadAgentPluginPolicies(_ context.Context, agentID string) ([]storage.PluginPolicy, error) {
+	return append([]storage.PluginPolicy(nil), s.policies[agentID]...), nil
+}
+
+// ruleStore surface used by the plugin provider admission.
+func (s *scStore) ListAgents(context.Context) ([]storage.AgentRow, error) { return nil, nil }
+func (s *scStore) ListHTTPRules(context.Context, string) ([]storage.HTTPRuleRow, error) {
+	return nil, nil
+}
+func (s *scStore) GetHTTPRule(context.Context, string, int) (storage.HTTPRuleRow, bool, error) {
+	return storage.HTTPRuleRow{}, false, nil
+}
+func (s *scStore) ListL4Rules(context.Context, string) ([]storage.L4RuleRow, error) { return nil, nil }
+func (s *scStore) LoadLocalAgentState(context.Context) (storage.LocalAgentStateRow, error) {
+	return storage.LocalAgentStateRow{}, nil
+}
+func (s *scStore) ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error) {
+	return nil, nil
+}
+func (s *scStore) SaveAgent(context.Context, storage.AgentRow) error { return errors.New("unexpected") }
+func (s *scStore) SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error {
+	return errors.New("unexpected")
+}
+func (s *scStore) SaveManagedCertificates(context.Context, []storage.ManagedCertificateRow) error {
+	return errors.New("unexpected")
+}
+func (s *scStore) CleanupManagedCertificateMaterial(context.Context, []storage.ManagedCertificateRow, []storage.ManagedCertificateRow) error {
+	return nil
+}
+
+func (s *scStore) LoadAgentPluginGenerations(context.Context, string, string) ([]storage.PluginGeneration, error) {
+	return append([]storage.PluginGeneration(nil), s.generations...), nil
+}
+
+func (s *scStore) GetPluginInstance(_ context.Context, id string) (storage.PluginInstanceRow, bool, error) {
+	row, ok := s.instances[id]
+	return row, ok, nil
+}
+
+func (s *scStore) GetPluginAgentRuntimeStatusFence(_ context.Context, _ string, agentID, instanceID string) (storage.PluginAgentRuntimeStatusRow, bool, error) {
+	row, ok := s.runtime[agentID+"|"+instanceID]
+	return row, ok, nil
 }
 
 func (s *scStore) ListServices(context.Context) ([]storage.Service, error) {
@@ -354,11 +420,28 @@ func (h *scHarness) listenerRow(id int) (storage.RelayListenerRow, bool) {
 }
 
 type scCerts struct {
-	items []ManagedCertificate
+	items    []ManagedCertificate
+	issued   []int
+	issueErr error
 }
 
 func (c *scCerts) List(context.Context, string) ([]ManagedCertificate, error) {
 	return append([]ManagedCertificate(nil), c.items...), nil
+}
+
+func (c *scCerts) Issue(_ context.Context, _ string, id int) (ManagedCertificate, error) {
+	if c.issueErr != nil {
+		return ManagedCertificate{}, c.issueErr
+	}
+	c.issued = append(c.issued, id)
+	for index := range c.items {
+		if c.items[index].ID == id {
+			c.items[index].Status = "issuing"
+			c.items[index].LastError = ""
+			return c.items[index], nil
+		}
+	}
+	return ManagedCertificate{}, errors.New("certificate not found")
 }
 
 type scProbes struct {
@@ -403,6 +486,21 @@ type scCommitter struct {
 	h       *scHarness
 	commits []serviceCommit
 	err     error
+	// quota holds the counters per "kind|id|metric"; quotaLimit rejects a
+	// write that would push a metric's agent total above the limit.
+	quota      map[string]int64
+	quotaLimit map[string]int64
+}
+
+func (c *scCommitter) metricTotal(agentID, metric string) int64 {
+	total := int64(0)
+	for key, value := range c.quota {
+		parts := strings.Split(key, "|")
+		if len(parts) == 3 && strings.HasPrefix(parts[1], agentID+":") && parts[2] == metric {
+			total += value
+		}
+	}
+	return total
 }
 
 func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCommitResult, error) {
@@ -415,6 +513,28 @@ func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCo
 	for _, id := range commit.CreateIDs {
 		if _, exists := c.h.store.services[id]; exists {
 			return serviceCommitResult{}, newConflictError("service id %d already exists", id)
+		}
+	}
+	if c.quota == nil {
+		c.quota = map[string]int64{}
+	}
+	next := map[string]int64{}
+	for key, value := range c.quota {
+		next[key] = value
+	}
+	for _, delta := range commit.Quota {
+		key := delta.ResourceKind + "|" + delta.ResourceID + "|" + delta.Metric
+		next[key] += delta.Delta
+		if next[key] == 0 {
+			delete(next, key)
+		}
+	}
+	previous := c.quota
+	c.quota = next
+	for _, delta := range commit.Quota {
+		if limit, ok := c.quotaLimit[delta.Metric]; ok && delta.Delta > 0 && c.metricTotal(delta.OwnerAgentID, delta.Metric) > limit {
+			c.quota = previous
+			return serviceCommitResult{}, fmt.Errorf("quota exceeded: %s on agent %s", delta.Metric, delta.OwnerAgentID)
 		}
 	}
 	c.commits = append(c.commits, commit)
@@ -683,7 +803,7 @@ func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	ctx := context.Background()
+	ctx := WithSystemMutationPrincipal(context.Background(), "system:test")
 	if err := store.EnsureServicesSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -703,6 +823,15 @@ func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
 	}
 	if int64(stored.Revision) != created.Operation.Agents[0].DesiredRevision || stored.EntryToken == "" {
 		t.Fatalf("stored revision %d token %q, operation %#v", stored.Revision, stored.EntryToken, created.Operation)
+	}
+	// Quota is consumed for the runtime entry like an http rule.
+	quotaID := fmt.Sprintf("local:%d", stored.ID)
+	if binding, err := store.GetResourceBinding(ctx, "http_rule", quotaID); err != nil || binding.ParentResourceID != "local" {
+		t.Fatalf("quota binding = %#v err %v", binding, err)
+	}
+	// Without a principal the write is refused.
+	if _, err := svc.Create(context.Background(), webInput("local", "", "http://other.example.com", "http://127.0.0.1:8098")); !errors.Is(err, ErrMutationPrincipalRequired) {
+		t.Fatalf("create without principal = %v", err)
 	}
 
 	name := "media"
@@ -730,4 +859,12 @@ func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
 	if deleted.Service.Status != ServiceStatusDeleting || deleted.Service.Deletion.RequiredRevision["local"] <= 0 {
 		t.Fatalf("delete = %s %#v", deleted.Service.Status, deleted.Service.Deletion)
 	}
+	if _, err := store.GetResourceBinding(ctx, "http_rule", quotaID); err == nil {
+		t.Fatal("quota binding survived the delete")
+	}
+	// policy_ref is validated against the catalog inside the transaction.
+	bad := webInput("local", "", "http://policy.example.com", "http://127.0.0.1:8099")
+	bad.PolicyRef = &storage.PolicyRef{ID: "missing-policy"}
+	_, err = svc.Create(ctx, bad)
+	requireFieldError(t, err, "policy_ref")
 }

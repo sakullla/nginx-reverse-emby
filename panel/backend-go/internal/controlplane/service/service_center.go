@@ -208,7 +208,9 @@ type serviceCertificatePlanner interface {
 
 // serviceCommit is one revision mutation of the services table. Prepare runs
 // inside the mutation with the per-agent revisions allocated for Targets and
-// returns the rows to write.
+// returns the rows to write. Quota is consumed/released and PolicyAgents'
+// policy catalog fences are locked in the same transaction; ValidatePolicy
+// re-validates policy_ref under those locks.
 type serviceCommit struct {
 	Kind             string
 	Request          any
@@ -217,6 +219,9 @@ type serviceCommit struct {
 	Delete           bool
 	Force            bool
 	ManagedListeners map[int]int
+	Quota            []serviceQuotaDelta
+	PolicyAgents     []string
+	ValidatePolicy   bool
 	Prepare          func(map[string]int64) []storage.Service
 }
 
@@ -250,10 +255,22 @@ type ServiceServiceDeps struct {
 	DNSCredential         func(context.Context, string) (DNSCredential, error)
 }
 
+// serviceCertificateIssuer reschedules issuance of a managed certificate
+// (the certificate service's issue action).
+type serviceCertificateIssuer interface {
+	Issue(context.Context, string, int) (ManagedCertificate, error)
+}
+
 // ServiceService orchestrates web and port services: validate and plan
 // (path, listener, certificate, conflicts), persist through one revision
 // mutation, observe per-node application, cut entries over, and delete with
 // shared-resource protection (ADR-2).
+//
+// Locking: writes of one service are serialized by a per-service lock that
+// is held while planning (probes may wait for agents). Only the short
+// commit phase (fresh conflict check, listener creation, revision commit)
+// is serialized globally by writeMu. Reads never wait for a write: a
+// service whose lock is taken is shown as stored and advanced later.
 type ServiceService struct {
 	cfg        config.Config
 	store      serviceCenterStore
@@ -265,7 +282,11 @@ type ServiceService struct {
 	certPlans  serviceCertificatePlanner
 	allocateID func(context.Context) (int, error)
 	now        func() time.Time
-	mu         sync.Mutex
+
+	writeMu  sync.Mutex
+	locksMu  sync.Mutex
+	locks    map[int]*sync.Mutex
+	reserved map[int]struct{}
 }
 
 func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceService {
@@ -297,7 +318,58 @@ func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceServi
 	if s.allocateID == nil {
 		s.allocateID = s.defaultAllocateID
 	}
+	s.locks = map[int]*sync.Mutex{}
+	s.reserved = map[int]struct{}{}
 	return s
+}
+
+func (s *ServiceService) serviceMutex(id int) *sync.Mutex {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
+	mu := s.locks[id]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.locks[id] = mu
+	}
+	return mu
+}
+
+// lockService serializes writes of one service.
+func (s *ServiceService) lockService(id int) func() {
+	mu := s.serviceMutex(id)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func (s *ServiceService) tryLockService(id int) (func(), bool) {
+	mu := s.serviceMutex(id)
+	if !mu.TryLock() {
+		return nil, false
+	}
+	return mu.Unlock, true
+}
+
+// reserveServiceID allocates the ID of a new service and keeps it reserved
+// until the create finished, so concurrent creates never plan the same ID.
+func (s *ServiceService) reserveServiceID(ctx context.Context) (int, func(), error) {
+	s.locksMu.Lock()
+	defer s.locksMu.Unlock()
+	id, err := s.allocateID(ctx)
+	if err != nil {
+		return 0, func() {}, err
+	}
+	for {
+		if _, taken := s.reserved[id]; !taken {
+			break
+		}
+		id++
+	}
+	s.reserved[id] = struct{}{}
+	return id, func() {
+		s.locksMu.Lock()
+		delete(s.reserved, id)
+		s.locksMu.Unlock()
+	}, nil
 }
 
 func (s *ServiceService) defaultAllocateID(ctx context.Context) (int, error) {
@@ -325,19 +397,14 @@ func (s *ServiceService) defaultAllocateID(ctx context.Context) (int, error) {
 
 // List returns every service with its observed state.
 func (s *ServiceService) List(ctx context.Context) ([]ServiceView, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	services, err := s.store.ListServices(ctx)
-	if err != nil {
-		return nil, err
-	}
 	facts, err := s.loadFacts(ctx)
 	if err != nil {
 		return nil, err
 	}
+	services := append([]storage.Service(nil), facts.services...)
 	views := make([]ServiceView, 0, len(services))
 	for _, service := range services {
-		current, gone, err := s.refresh(ctx, service, facts)
+		current, gone, err := s.observe(ctx, service, facts)
 		if err != nil {
 			return nil, err
 		}
@@ -468,13 +535,11 @@ func sortServiceViews(views []ServiceView, order string) {
 // Get returns one observed service. A deletion that completed while
 // observing returns ErrServiceNotFound.
 func (s *ServiceService) Get(ctx context.Context, id int) (ServiceView, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceView{}, err
 	}
-	current, gone, err := s.refresh(ctx, service, facts)
+	current, gone, err := s.observe(ctx, service, facts)
 	if err != nil {
 		return ServiceView{}, err
 	}
@@ -484,8 +549,35 @@ func (s *ServiceService) Get(ctx context.Context, id int) (ServiceView, error) {
 	return s.present(current, facts), nil
 }
 
+// observe advances one service from the observed node state unless a write
+// holds it; a service being written is shown as stored and advanced by the
+// next observation. Only deleting services and cutovers advance, and they
+// are re-read under the service lock so a finished write is never undone.
+func (s *ServiceService) observe(ctx context.Context, service storage.Service, facts *serviceFacts) (storage.Service, bool, error) {
+	if !serviceIsDeleting(service) && service.State.Cutover == nil {
+		return service, false, nil
+	}
+	unlock, ok := s.tryLockService(service.ID)
+	if !ok {
+		return service, false, nil
+	}
+	defer unlock()
+	fresh, found, err := s.store.GetService(ctx, service.ID)
+	if err != nil {
+		return service, false, err
+	}
+	if !found {
+		facts.remove(service.ID)
+		return service, true, nil
+	}
+	facts.replace(fresh)
+	return s.refresh(ctx, fresh, facts)
+}
+
 // Reconcile advances every service once: automatic cutover retirement,
 // cutover and deletion completion. Get and List do the same per service.
+// The caller schedules it periodically so cutovers and deletions finish
+// without anyone opening the panel.
 func (s *ServiceService) Reconcile(ctx context.Context) error {
 	_, err := s.List(ctx)
 	return err
@@ -495,8 +587,6 @@ func (s *ServiceService) Reconcile(ctx context.Context) error {
 // the normalized service, path, listener, certificate and cutover plans or
 // the field errors, and writes nothing.
 func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInput) (ServicePreview, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	facts, err := s.loadFacts(ctx)
 	if err != nil {
 		return ServicePreview{}, err
@@ -529,13 +619,14 @@ func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInpu
 // mutation. Field errors are returned as servicespec errors and nothing is
 // written.
 func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	facts, err := s.loadFacts(ctx)
+	id, release, err := s.reserveServiceID(ctx)
+	defer release()
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
-	id, err := s.allocateID(ctx)
+	unlock := s.lockService(id)
+	defer unlock()
+	facts, err := s.loadFacts(ctx)
 	if err != nil {
 		return ServiceMutationResult{}, err
 	}
@@ -552,8 +643,8 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 // Update replaces the service definition. Entry changes on the same node are
 // applied atomically; entry moves to another node start a cutover.
 func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := s.lockService(id)
+	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -570,8 +661,8 @@ func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput)
 
 // Patch changes name, tags, enabled or the client check.
 func (s *ServiceService) Patch(ctx context.Context, id int, patch ServicePatch) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := s.lockService(id)
+	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -617,26 +708,26 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 		return ServiceMutationResult{Service: s.present(normalized, facts)}, nil
 	}
 	others := facts.servicesExcept(normalized.ID)
-	if normalized.Enabled {
-		if err := servicespec.CheckConflicts(normalized, others, facts.listenerRows); err != nil {
+	if !normalized.Enabled {
+		if err := servicespec.ValidateUDPProxyPairs(append(others, normalized)); err != nil {
 			return ServiceMutationResult{}, err
 		}
-	} else if err := servicespec.ValidateUDPProxyPairs(append(others, normalized)); err != nil {
-		return ServiceMutationResult{}, err
 	}
 	kind := "service.disable"
 	if normalized.Enabled {
 		kind = "service.enable"
 	}
-	plan := &servicePlan{service: normalized, previous: &previous}
+	// Enabling claims the entry again: conflicts are checked against fresh
+	// facts in the commit phase.
+	plan := &servicePlan{service: normalized, previous: &previous, recheck: normalized.Enabled}
 	return s.persistPlan(ctx, facts, plan, kind, patch, &previous)
 }
 
 // Retry re-probes, re-plans and re-publishes the current configuration. On a
 // deleting service it retries the cleanup of managed resources.
 func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := s.lockService(id)
+	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -654,7 +745,39 @@ func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResu
 		plan.service.State.Cutover.LastError = ""
 	}
 	plan.force = true
-	return s.persistPlan(ctx, facts, plan, "service.retry", map[string]any{"retry": id}, &previous)
+	failedCert := serviceCertificateState(plan.service, facts)
+	result, err := s.persistPlan(ctx, facts, plan, "service.retry", map[string]any{"retry": id}, &previous)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if failedCert != nil && failedCert.State == "error" && failedCert.CertificateID > 0 {
+		result = s.reissueCertificate(ctx, result, failedCert.CertificateID)
+	}
+	return result, nil
+}
+
+// reissueCertificate reschedules issuance of a failed certificate of the
+// service through the certificate service, the failed step a retry has to
+// repeat. A refusal is reported as a warning: the configuration itself was
+// re-published.
+func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceMutationResult, certificateID int) ServiceMutationResult {
+	issuer, ok := s.certs.(serviceCertificateIssuer)
+	if !ok {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("certificate %d failed and cannot be reissued from here; issue it from the certificate page", certificateID))
+		return result
+	}
+	if _, err := issuer.Issue(withoutMutationIdempotency(ctx), "", certificateID); err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("certificate %d could not be reissued: %v", certificateID, err))
+		return result
+	}
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return result
+	}
+	if current, found := facts.service(result.Service.ID); found {
+		result.Service = s.present(current, facts)
+	}
+	return result
 }
 
 // Batch applies enable, disable or delete to each service independently.
@@ -669,6 +792,12 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		return ServiceBatchResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "ids", Message: "ids must not be empty"}}}
 	}
 	result := ServiceBatchResult{Action: action, Items: make([]ServiceBatchItem, 0, len(input.IDs))}
+	// TCP/UDP proxy pairs are judged against the whole batch: deleting both
+	// members together is allowed in any order.
+	batchIDs := map[int]struct{}{}
+	for _, id := range input.IDs {
+		batchIDs[id] = struct{}{}
+	}
 	seen := map[int]struct{}{}
 	for _, id := range input.IDs {
 		if _, duplicate := seen[id]; duplicate {
@@ -684,7 +813,7 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		)
 		switch action {
 		case ServiceBatchDelete:
-			outcome, err = s.Delete(itemCtx, id)
+			outcome, err = s.deleteService(itemCtx, id, batchIDs)
 		default:
 			enabled := action == ServiceBatchEnable
 			outcome, err = s.Patch(itemCtx, id, ServicePatch{Enabled: &enabled})
@@ -707,6 +836,25 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 // state) are saved directly without a revision; everything else goes
 // through one revision mutation for the affected agents.
 func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, plan *servicePlan, kind string, request any, previous *storage.Service) (ServiceMutationResult, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if plan.recheck {
+		// Planning ran without the commit lock (probes may take seconds);
+		// references and entry conflicts are checked again on fresh facts.
+		fresh, err := s.loadFacts(ctx)
+		if err != nil {
+			return ServiceMutationResult{}, err
+		}
+		if err := servicespec.ValidateReferences(plan.service, servicespec.Catalog{
+			AgentIDs: fresh.agentIDs, RelayListeners: fresh.listenerRows, EgressProfiles: fresh.egressProfiles,
+		}); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		if err := servicespec.CheckConflicts(plan.service, fresh.services, fresh.listenerRows); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		facts = fresh
+	}
 	now := s.timestamp()
 	service := plan.service
 	service.UpdatedAt = now
@@ -745,6 +893,7 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 	}
 	commit := serviceCommit{
 		Kind: kind, Request: request, Targets: targets, Force: plan.force, ManagedListeners: managed,
+		ValidatePolicy: kind != "service.disable",
 		Prepare: func(revisions map[string]int64) []storage.Service {
 			stamped := cloneService(service)
 			stampServiceRevision(&stamped, revisions)
@@ -754,7 +903,7 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 	if previous == nil {
 		commit.CreateIDs = []int{service.ID}
 	}
-	result, err := s.committer.Commit(ctx, commit)
+	result, err := s.commitService(ctx, previous, service, commit)
 	if err != nil {
 		if createdListener != nil {
 			// The listener was created for this write only; a failed write
@@ -1152,6 +1301,11 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 		},
 		Mutate: func(ctx context.Context, tx *storage.GormStore, allocated map[string]int64) error {
 			revisions = allocated
+			for _, agentID := range commit.PolicyAgents {
+				if err := lockRulePolicyCatalogFence(ctx, tx, agentID, true); err != nil {
+					return err
+				}
+			}
 			for _, id := range commit.CreateIDs {
 				if _, found, err := tx.GetService(ctx, id); err != nil {
 					return err
@@ -1160,6 +1314,19 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 				}
 			}
 			saved = commit.Prepare(allocated)
+			if commit.ValidatePolicy {
+				for index := range saved {
+					if serviceIsDeleting(saved[index]) {
+						continue
+					}
+					if err := validateServicePolicyRef(ctx, tx, &saved[index]); err != nil {
+						return serviceAdmissionFieldError("policy_ref", err)
+					}
+				}
+			}
+			if err := applyServiceQuota(ctx, tx, commit.Quota); err != nil {
+				return err
+			}
 			if err := tx.SaveServices(ctx, saved); err != nil {
 				return err
 			}

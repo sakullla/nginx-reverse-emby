@@ -128,6 +128,9 @@ type servicePlan struct {
 	cutover     *ServiceCutoverPlan
 	warnings    []string
 	force       bool
+	// recheck re-validates references and entry conflicts on fresh facts in
+	// the commit phase (planning runs without the commit lock).
+	recheck bool
 }
 
 func (p *servicePlan) public() *ServicePlan {
@@ -174,7 +177,7 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 		}
 	}
 	previous := req.previous
-	plan := &servicePlan{previous: previous}
+	plan := &servicePlan{previous: previous, recheck: true}
 
 	fields := &serviceFieldErrors{}
 	if previous != nil && previous.Kind != normalized.Kind {
@@ -194,6 +197,9 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 		return nil, err
 	}
 	if err := s.planPath(ctx, facts, req, &normalized, plan); err != nil {
+		return nil, err
+	}
+	if err := s.admitService(ctx, facts, &normalized, previous, plan); err != nil {
 		return nil, err
 	}
 	if err := servicespec.CheckConflicts(normalized, facts.services, facts.listenerRows); err != nil {
@@ -305,6 +311,11 @@ func (s *ServiceService) planCutover(facts *serviceFacts, req planRequest, servi
 	if inProgress {
 		if moved {
 			return newConflictError("service %d is moving its entry; complete or cancel the cutover first", previous.ID)
+		}
+		if service.State.Cutover != nil {
+			// The update re-publishes the new entry; an earlier failure is
+			// observed again from the nodes.
+			service.State.Cutover.LastError = ""
 		}
 		plan.cutover = &ServiceCutoverPlan{Mode: previous.State.Cutover.Mode, FromAgentID: previous.State.Cutover.Previous.Config.EntryAgentID, ToAgentID: service.EntryAgentID}
 		return nil
@@ -816,6 +827,10 @@ func (s *ServiceService) planListener(ctx context.Context, facts *serviceFacts, 
 			continue
 		}
 		if matches(listener) {
+			if authorizeReferencedResource(ctx, s.store, "relay_listener", fmt.Sprintf("%s:%d", strings.TrimSpace(listener.AgentID), listener.ID)) != nil {
+				// Shared listeners the caller may not use are never reused.
+				continue
+			}
 			return serviceListenerPlanFrom(ServiceListenerReuseShared, listener, true), nil
 		}
 	}

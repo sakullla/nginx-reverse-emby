@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	serviceRetainedCertificateReason = "certificates are kept: they may be shared or not owned by this service alone"
-	serviceRetainedAgentReason       = "nodes are kept"
+	serviceRetainedCertificateReason    = "certificates are kept: they may be shared or not owned by this service alone"
+	serviceRetainedAgentReason          = "nodes are kept"
+	serviceRetainedSharedListenerReason = "shared relay listener is not owned by this service, so it is kept"
 )
 
 // Delete removes the service entries from every node in one revision and
@@ -22,8 +23,14 @@ const (
 // relay listeners that no other service references are removed; shared
 // listeners, certificates and nodes are kept with the reason.
 func (s *ServiceService) Delete(ctx context.Context, id int) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	return s.deleteService(ctx, id, nil)
+}
+
+// deleteService deletes one service. batch lists the services deleted
+// together with it: TCP/UDP proxy pairs are judged without all of them.
+func (s *ServiceService) deleteService(ctx context.Context, id int, batch map[int]struct{}) (ServiceMutationResult, error) {
+	unlock := s.lockService(id)
+	defer unlock()
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -31,21 +38,24 @@ func (s *ServiceService) Delete(ctx context.Context, id int) (ServiceMutationRes
 	if serviceIsDeleting(service) {
 		return s.retryDeletion(ctx, facts, service)
 	}
-	if err := servicespec.ValidateUDPProxyPairs(facts.servicesExcept(id)); err != nil {
+	remaining := make([]storage.Service, 0, len(facts.services))
+	for _, other := range facts.servicesExcept(id) {
+		if _, together := batch[other.ID]; !together {
+			remaining = append(remaining, other)
+		}
+	}
+	if err := servicespec.ValidateUDPProxyPairs(remaining); err != nil {
 		return ServiceMutationResult{}, err
 	}
 	next := cloneService(service)
 	next.State.Deletion = &storage.ServiceDeletion{
 		Pending: true, RequestedAt: s.timestamp(),
-		Retained: []storage.ServiceRetainedResource{
-			{Kind: "certificate", Reason: serviceRetainedCertificateReason},
-			{Kind: "agent", Reason: serviceRetainedAgentReason},
-		},
-		Note: "the deletion has not taken effect on every node yet",
+		Retained: serviceRetainedResources(service, facts),
+		Note:     "the deletion has not taken effect on every node yet",
 	}
 	next.UpdatedAt = s.timestamp()
 	targets := uniqueAgentIDs(append(serviceRuntimeAgents(service, facts), serviceChangedTargets(&service, next, facts)...))
-	result, err := s.committer.Commit(ctx, serviceCommit{
+	result, err := s.commitService(ctx, &service, next, serviceCommit{
 		Kind: "service.delete", Request: map[string]any{"service_id": id}, Targets: targets, Delete: true,
 		Prepare: func(revisions map[string]int64) []storage.Service {
 			stamped := cloneService(next)
@@ -71,6 +81,49 @@ func (s *ServiceService) Delete(ctx context.Context, id int) (ServiceMutationRes
 	}
 	operation := result.Operation
 	return s.deletionResult(ctx, saved, &operation)
+}
+
+// serviceRetainedResources lists what a deletion keeps and why: the
+// certificate of an https entry, the nodes and every shared relay listener
+// the service used. Service-owned listeners are decided by the cleanup.
+func serviceRetainedResources(service storage.Service, facts *serviceFacts) []storage.ServiceRetainedResource {
+	retained := []storage.ServiceRetainedResource{}
+	if serviceUsesHTTPS(service) {
+		retained = append(retained, storage.ServiceRetainedResource{Kind: "certificate", Reason: serviceRetainedCertificateReason})
+	}
+	retained = append(retained, storage.ServiceRetainedResource{Kind: "agent", Reason: serviceRetainedAgentReason})
+	managed := map[int]struct{}{}
+	for _, id := range serviceManagedListenerIDs(service, facts) {
+		managed[id] = struct{}{}
+	}
+	for _, id := range serviceListenerIDs(service) {
+		if _, own := managed[id]; own {
+			continue
+		}
+		retained = append(retained, storage.ServiceRetainedResource{Kind: "relay_listener", ID: strconv.Itoa(id), Reason: serviceRetainedSharedListenerReason})
+	}
+	return retained
+}
+
+// serviceUsesHTTPS reports an https entry, current or previous (cutover).
+func serviceUsesHTTPS(service storage.Service) bool {
+	https := func(config storage.Service) bool {
+		if config.Kind != "" && config.Kind != storage.ServiceKindWeb {
+			return false
+		}
+		scheme, _, ok := parseRuleFrontendTarget(config.Entry.FrontendURL)
+		return ok && scheme == "https"
+	}
+	if service.Kind != storage.ServiceKindWeb {
+		return false
+	}
+	if https(service) {
+		return true
+	}
+	if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil {
+		return https(cutover.Previous.Config)
+	}
+	return false
 }
 
 // retryDeletion retries the cleanup of service-owned listeners and checks
@@ -157,18 +210,26 @@ func (s *ServiceService) cleanupManagedListeners(ctx context.Context, facts *ser
 	if deletion.RequiredRevision == nil {
 		deletion.RequiredRevision = map[string]int{}
 	}
+	managedIDs := serviceManagedListenerIDs(service, facts)
+	managed := map[string]struct{}{}
+	for _, id := range managedIDs {
+		managed[strconv.Itoa(id)] = struct{}{}
+	}
+	// Shared listeners recorded at deletion stay; the decisions about the
+	// service-owned ones are made again below.
 	retained := []storage.ServiceRetainedResource{}
 	for _, item := range deletion.Retained {
-		if item.Kind != "relay_listener" {
-			retained = append(retained, item)
+		if _, own := managed[item.ID]; item.Kind == "relay_listener" && own {
+			continue
 		}
+		retained = append(retained, item)
 	}
 	deleted := map[int]struct{}{}
 	for _, id := range deletion.DeletedListenerIDs {
 		deleted[id] = struct{}{}
 	}
 	failures := []string{}
-	for _, listenerID := range serviceManagedListenerIDs(service, facts) {
+	for _, listenerID := range managedIDs {
 		if _, done := deleted[listenerID]; done {
 			continue
 		}

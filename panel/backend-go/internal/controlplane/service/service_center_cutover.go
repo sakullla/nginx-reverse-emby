@@ -11,8 +11,8 @@ import (
 // live. It is the confirmation step of parallel mode and may also be used
 // to finish a replace cutover early.
 func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := s.lockService(id)
+	defer unlock()
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -37,8 +37,8 @@ func (s *ServiceService) CompleteCutover(ctx context.Context, id int) (ServiceMu
 // CancelCutover withdraws the new entry and restores the old configuration,
 // which never stopped serving.
 func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMutationResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock := s.lockService(id)
+	defer unlock()
 	service, facts, err := s.loadService(ctx, id)
 	if err != nil {
 		return ServiceMutationResult{}, err
@@ -75,7 +75,7 @@ func (s *ServiceService) CancelCutover(ctx context.Context, id int) (ServiceMuta
 	if len(targets) == 0 {
 		targets = []string{service.EntryAgentID}
 	}
-	result, err := s.committer.Commit(ctx, serviceCommit{
+	result, err := s.commitService(ctx, &service, restored, serviceCommit{
 		Kind: "service.cutover.cancel", Request: map[string]any{"service_id": id, "action": "cancel"}, Targets: targets,
 		Prepare: func(revisions map[string]int64) []storage.Service {
 			stamped := cloneService(restored)
@@ -124,7 +124,7 @@ func (s *ServiceService) retirePrevious(ctx context.Context, facts *serviceFacts
 		return next, nil, nil
 	}
 	oldAgent := strings.TrimSpace(cutover.Previous.Config.EntryAgentID)
-	result, err := s.committer.Commit(ctx, serviceCommit{
+	result, err := s.commitService(ctx, &service, next, serviceCommit{
 		Kind: kind, Request: map[string]any{"service_id": service.ID, "retire_agent_id": oldAgent}, Targets: targets,
 		Prepare: func(revisions map[string]int64) []storage.Service {
 			stamped := cloneService(next)

@@ -121,6 +121,8 @@ type ServiceClientCheckView struct {
 // entry (replace), retirement completion. It reports gone when the row was
 // removed.
 func (s *ServiceService) refresh(ctx context.Context, service storage.Service, facts *serviceFacts) (storage.Service, bool, error) {
+	// These advances are control-plane decisions, not the reader's writes.
+	ctx = serviceSystemContext(ctx)
 	if serviceIsDeleting(service) {
 		if !serviceRevisionsApplied(facts, service.State.Deletion.RequiredRevision) {
 			return service, false, nil
@@ -160,6 +162,18 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 			return next, false, nil
 		}
 		return service, false, nil
+	}
+	if cutover.LastError != "" {
+		// The new entry recovered (no node reports a failure any more): the
+		// earlier failure no longer describes the cutover.
+		next := cloneService(service)
+		next.State.Cutover.LastError = ""
+		if err := s.store.SaveService(ctx, next); err != nil {
+			return service, false, err
+		}
+		facts.replace(next)
+		service = next
+		cutover = next.State.Cutover
 	}
 	if !ready || cutover.Mode != storage.ServiceCutoverReplace {
 		return service, false, nil

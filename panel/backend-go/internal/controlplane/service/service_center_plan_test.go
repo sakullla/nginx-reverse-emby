@@ -371,6 +371,20 @@ func TestServiceCenterHTTPSIssuanceFailureDoesNotDowngrade(t *testing.T) {
 	if err != nil || retried.Operation == nil || len(h.committer.commits) != commits+1 || !h.committer.last().Force {
 		t.Fatalf("retry = %#v err %v", retried.Operation, err)
 	}
+	// ... and reschedules the failed certificate issuance.
+	if len(h.certs.issued) != 1 || h.certs.issued[0] != 3 {
+		t.Fatalf("retry did not reissue the failed certificate: %v", h.certs.issued)
+	}
+	if retried.Service.Certificate == nil || retried.Service.Certificate.State != "issuing" {
+		t.Fatalf("certificate after retry = %#v", retried.Service.Certificate)
+	}
+	// A refused reissue is a warning; the re-publish still happened.
+	h.certs.items[0].Status = "error"
+	h.certs.issueErr = errors.New("manual issue is not allowed")
+	again, err := h.svc.Retry(context.Background(), created.Service.ID)
+	if err != nil || again.Operation == nil || len(again.Warnings) == 0 || !strings.Contains(again.Warnings[len(again.Warnings)-1], "not allowed") {
+		t.Fatalf("retry with refused reissue = %#v err %v", again.Warnings, err)
+	}
 }
 
 func itoa(value int) string {
