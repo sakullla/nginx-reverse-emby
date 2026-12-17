@@ -411,13 +411,13 @@ const troubleshootingGuide = computed(() => {
 
 const clientCheck = computed(() => props.service?.client_check || props.service?.state?.client_check || null)
 const clientCheckTone = computed(() => {
+  if (clientCheck.value?.stale) return 'warning'
   if (!clientCheck.value?.confirmed) return 'neutral'
-  if (clientCheck.value.stale) return 'warning'
   return 'success'
 })
 const clientCheckStatusLabel = computed(() => {
+  if (clientCheck.value?.stale) return t('serviceCenter.clientCheck.stale')
   if (!clientCheck.value?.confirmed) return t('serviceCenter.clientCheck.unconfirmed')
-  if (clientCheck.value.stale) return t('serviceCenter.clientCheck.stale')
   return t('serviceCenter.clientCheck.confirmed')
 })
 

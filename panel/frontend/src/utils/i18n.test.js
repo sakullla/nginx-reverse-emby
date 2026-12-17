@@ -29,19 +29,19 @@ import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
 import InlinePluginCapabilityCard from '../components/plugins/InlinePluginCapabilityCard.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
-import RuleForm from '../components/RuleForm.vue'
-import L4RuleForm from '../components/L4RuleForm.vue'
 import CertificateForm from '../components/CertificateForm.vue'
 import AgentDdnsForm from '../components/agent/AgentDdnsForm.vue'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
-import RuleDiagnosticModal from '../components/RuleDiagnosticModal.vue'
-import ServiceCard from '../components/services/ServiceCard.vue'
+import ServiceSettingsEditor from '../components/service/editor/ServiceSettingsEditor.vue'
+import ServiceCard from '../components/service/list/ServiceCard.vue'
+import ServiceDeleteModal from '../components/service/list/ServiceDeleteModal.vue'
+import ServiceOverviewTab from '../components/service/detail/ServiceOverviewTab.vue'
 import PkiHealthOverview from '../components/pki/PkiHealthOverview.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
 import ExportPanel from '../components/settings/data-mgmt/ExportPanel.vue'
 import TrafficBar from '../components/traffic/TrafficBar.vue'
 import TrafficSummaryCards from '../components/traffic/TrafficSummaryCards.vue'
-import { pathText, certificateText, serviceTrafficText, incompleteSteps } from './accessService.js'
+import { servicePathInfo, serviceCertificateInfo, formatTrafficDisplay } from '../components/service/list/servicePresenter.js'
 import { buildDiagnosticConclusion } from './diagnosticConclusion.js'
 import { timeAgoLong } from './agentHelpers.js'
 import { cpuUsage } from './agentMetrics.js'
@@ -761,104 +761,46 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     dialog.unmount()
   })
 
-  it('renders redesigned RuleForm across core, presets, and all 4 WorkbenchSections in en-US with zero Chinese leaks', async () => {
-    const wrapper = trackMount(RuleForm, {
-      props: { agentId: 'local' }
+  it('renders ServiceSettingsEditor across web and port services in en-US with zero Chinese leaks', async () => {
+    const webService = {
+      id: 1,
+      kind: 'web',
+      name: 'Emby Media',
+      entry_agent_id: 'local',
+      enabled: true,
+      entry: { frontend_url: 'https://emby.example.com', redirect_http_to_https: true },
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      load_balancing: { strategy: 'adaptive' },
+      routing: { path_mode: 'auto' },
+      options: {}
+    }
+    const webWrapper = trackMount(ServiceSettingsEditor, {
+      props: { mode: 'edit', service: webService, agents: [{ id: 'local', name: 'local', status: 'online' }] }
     })
     await flushPromises()
     await nextTick()
+    expect(webWrapper.text()).toContain('Identity & Nodes')
+    expect(collectLeakedChinese(webWrapper.element)).toEqual([])
 
-    expect(wrapper.text()).toContain('Quick Presets')
-    expect(wrapper.text()).toContain('Core Configuration')
-    expect(wrapper.text()).toContain('Frontend URL')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="workbench-section-security"] .workbench-section__trigger').trigger('click')
-    await nextTick()
-    await wrapper.get('input[name="basic_auth_enabled"]').setValue(true)
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('HTTP Basic Auth')
-    expect(wrapper.text()).toContain('Auth Realm')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="workbench-section-headers"] .workbench-section__trigger').trigger('click')
-    await nextTick()
-    await wrapper.get('input[name="security_hsts"]').setValue(true)
-    await wrapper.get('input[name="cors_enabled"]').setValue(true)
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Security Response Headers')
-    expect(wrapper.text()).toContain('CORS Policy')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="workbench-section-upstream"] .workbench-section__trigger').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Proxy Behavior')
-    expect(wrapper.text()).toContain('Upstream TLS & Timeouts')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="workbench-section-routing"] .workbench-section__trigger').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Relay Forwarding Chain')
-    expect(wrapper.text()).toContain('Egress Profile')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-    expect(collectLeakedChinese(document.body)).toEqual([])
-  })
-
-  it('renders redesigned L4RuleForm across all operating modes and WorkbenchSections in en-US with zero Chinese leaks', async () => {
-    const wrapper = trackMount(L4RuleForm, {
-      props: { agentId: 'local' }
+    const portService = {
+      id: 2,
+      kind: 'port',
+      name: 'Game Server',
+      entry_agent_id: 'local',
+      enabled: true,
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' },
+      backends: [{ host: '127.0.0.1', port: 25565 }],
+      load_balancing: { strategy: 'round_robin' },
+      routing: { path_mode: 'auto' },
+      options: {}
+    }
+    const portWrapper = trackMount(ServiceSettingsEditor, {
+      props: { mode: 'edit', service: portService, agents: [{ id: 'local', name: 'local', status: 'online' }] }
     })
     await flushPromises()
     await nextTick()
-
-    expect(wrapper.text()).toContain('Operating Mode')
-    expect(wrapper.text()).toContain('Listen Entry')
-    expect(wrapper.text()).toContain('Port Forward')
-    expect(wrapper.text()).toContain('TLS SNI Routing')
-    expect(wrapper.text()).toContain('Proxy Entry')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="port-range-toggle"]').setValue(true)
-    await nextTick()
-    expect(wrapper.text()).toContain('Backend Port Mapping')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="section-proxy-protocol"] .workbench-section__trigger').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Decode PROXY Protocol')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="section-security"] .workbench-section__trigger').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Security Protection Plugins')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="section-routing"] .workbench-section__trigger').trigger('click')
-    await flushPromises()
-    await nextTick()
-    expect(wrapper.text()).toContain('Relay Chain')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="l4-mode-card-tls_sni"]').trigger('click')
-    await nextTick()
-    expect(wrapper.text()).toContain('SNI Hostnames')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-
-    await wrapper.get('[data-test="l4-mode-card-proxy"]').trigger('click')
-    await nextTick()
-    await wrapper.get('[data-test="proxy-auth-toggle"]').setValue(true)
-    await wrapper.get('[data-test="l4-protocol-udp"]').trigger('click')
-    await nextTick()
-    expect(wrapper.text()).toContain('Proxy Entry Auth')
-    expect(wrapper.text()).toContain('UDP SOCKS5')
-    expect(collectLeakedChinese(wrapper.element)).toEqual([])
-    expect(collectLeakedChinese(document.body)).toEqual([])
+    expect(portWrapper.text()).toContain('Identity & Nodes')
+    expect(collectLeakedChinese(portWrapper.element)).toEqual([])
   })
 
   it('renders CertificateForm and AgentDdnsForm in en-US with zero Chinese leaks', async () => {
@@ -911,15 +853,10 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
   })
 
   it('localizes reactive helper outputs in en-US with zero Chinese leaks', () => {
-    expect(pathText({ summary: '单跳 Relay 转发', mode: 'relay' })).toBe('Single-Hop Relay (relay)')
-    expect(certificateText({ state: 'ready', not_after: '2027-02-15' }).label).toBe('Expires 2027-02-15')
-    expect(serviceTrafficText({ state: 'ok', rx_bytes: 1024, label: '近 24 小时' })).toEqual({ text: 'RX 1.00 KiB', detail: 'Last 24h' })
-    expect(serviceTrafficText({ state: 'unavailable' }).text).toBe('No data')
-    expect(incompleteSteps({ summary: '待确认', switch_phase: '等待新入口生效', apply: { pending: true } })).toEqual([
-      'Pending confirmation',
-      'Waiting for new entry',
-      'Pending apply'
-    ])
+    expect(servicePathInfo({ path: { mode: 'relay' } }, t).label).toBe('Relay')
+    expect(serviceCertificateInfo({ kind: 'web', entry: { frontend_url: 'https://emby.example.com' }, certificate: { state: 'ready', not_after: '2027-02-15' } }, t).label).toBe('Expires 2027-02-15')
+    expect(formatTrafficDisplay({ state: 'no_data', bucket: null }, t)).toBe('No data')
+    expect(formatTrafficDisplay({ state: 'ready', bucket: { accounted_bytes: 2048 } }, t)).toBe('2.00 KiB')
 
     const conclusion = buildDiagnosticConclusion({
       kind: 'http',
@@ -941,33 +878,25 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     }
   })
 
-  it('renders RuleDiagnosticModal, PKI panels, ServiceCard, ExportPanel, and Traffic cards in en-US with zero Chinese leaks', async () => {
+  it('renders ServiceCard, ServiceOverviewTab, ServiceDeleteModal, PKI panels, ExportPanel, and Traffic cards in en-US with zero Chinese leaks', async () => {
     const translator = createDomTranslator(document.body)
     translator.apply('en-US')
     try {
-      const diag = trackMount(RuleDiagnosticModal, {
-        props: {
-          modelValue: true,
-          kind: 'http',
-          ruleLabel: 'media.example.com',
-          endpointLabel: 'https://media.example.com',
-          agentLabel: 'edge-01',
-          canRetry: true,
-          task: {
-            state: 'completed',
-            result: {
-              summary: { sent: 3, succeeded: 3, failed: 0, avg_latency_ms: 24 },
-              relay_paths: [{
-                path: [1],
-                selected: true,
-                success: true,
-                latency_ms: 24,
-                hops: [{ from: 'client', to_listener_name: 'relay-a', success: true, latency_ms: 12 }]
-              }]
-            }
-          }
-        }
-      })
+      const sampleService = {
+        id: 1,
+        kind: 'web',
+        name: 'Emby Media',
+        status: 'active',
+        enabled: true,
+        entry_agent_id: 'edge-01',
+        service_agent_id: 'local',
+        entry: { frontend_url: 'https://emby.example.com' },
+        backends: [{ url: 'http://127.0.0.1:8096' }],
+        path: { mode: 'relay', summary: 'edge-01 → local', determined: true },
+        certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2027-02-15' },
+        nodes: [{ agent_id: 'edge-01', name: 'edge-01', roles: ['entry'], state: 'applied', applied_revision: 2, required_revision: 2, online: true }],
+        checks: [{ kind: 'probe', agent_id: 'local', target: 'http://127.0.0.1:8096', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: true }]
+      }
       const pkiHealth = trackMount(PkiHealthOverview, {
         attachTo: document.body,
         props: {
@@ -986,18 +915,23 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
       const svcCard = trackMount(ServiceCard, {
         attachTo: document.body,
         props: {
-          service: {
-            id: 'svc-1',
-            name: 'Emby Media',
-            summary: '已就绪',
-            entry_url: 'https://emby.example.com',
-            entry_agent_id: 'edge-01',
-            service_agent_id: 'local',
-            path: { summary: '单跳 Relay 转发', mode: 'relay' },
-            certificate: { state: 'ready', not_after: '2027-02-15' },
-            traffic: { state: 'ok', accounted_bytes: 2048, label: '近 24 小时' },
-            probes: [{ agent_id: 'edge-01', status: 'connected' }]
-          }
+          service: sampleService,
+          agents: [{ id: 'edge-01', name: 'edge-01', status: 'online' }, { id: 'local', name: 'local', status: 'online' }],
+          trafficState: { state: 'ready', bucket: { accounted_bytes: 2048, rx_bytes: 1024, tx_bytes: 1024 }, nodeTotal: 4096 }
+        }
+      })
+      const svcOverview = trackMount(ServiceOverviewTab, {
+        attachTo: document.body,
+        props: {
+          service: sampleService,
+          agents: [{ id: 'edge-01', name: 'edge-01', status: 'online' }, { id: 'local', name: 'local', status: 'online' }]
+        }
+      })
+      const svcDelete = trackMount(ServiceDeleteModal, {
+        attachTo: document.body,
+        props: {
+          services: [sampleService],
+          agents: [{ id: 'edge-01', name: 'edge-01', status: 'online' }]
         }
       })
       const exportPanel = trackMount(ExportPanel, { attachTo: document.body })
@@ -1015,18 +949,20 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
       await nextTick()
       translator.apply('en-US')
 
-      expect(document.body.textContent).toContain('HTTP Rule Diagnostics')
       expect(document.body.textContent).toContain('Generation 2')
-      expect(document.body.textContent).toContain('Single-Hop Relay (relay)')
+      expect(document.body.textContent).toContain('Emby Media')
+      expect(document.body.textContent).toContain('Stale')
+      expect(document.body.textContent).toContain('Shared resources kept')
       expect(document.body.textContent).toContain('Selected 6 / 6 items')
       expect(document.body.textContent).toContain('Relay Listeners')
       expect(document.body.textContent).toContain('Version Policies')
       expect(collectLeakedChinese(document.body)).toEqual([])
 
-      diag.unmount()
       pkiHealth.unmount()
       pkiAuth.unmount()
       svcCard.unmount()
+      svcOverview.unmount()
+      svcDelete.unmount()
       exportPanel.unmount()
       trafficBar.unmount()
       trafficSummary.unmount()

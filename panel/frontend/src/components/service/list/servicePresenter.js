@@ -300,17 +300,64 @@ export function serviceRelayListenerIds(service = {}) {
 }
 
 /**
+ * Find services referencing a Relay listener ID by scanning `allServices`
+ * and falling back to any `listener.referenced_by_services` entries.
+ */
+export function findListenerReferencingServices(listenerId, { allServices = [], listener = null, excludeServiceIds = [] } = {}) {
+  const lid = Number(listenerId)
+  if (!Number.isInteger(lid) || lid <= 0) return []
+  const excluded = new Set(
+    (Array.isArray(excludeServiceIds) ? excludeServiceIds : [excludeServiceIds])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  )
+  const byId = new Map()
+  const servicesList = Array.isArray(allServices) ? allServices : []
+  for (const svc of servicesList) {
+    const sid = Number(svc?.id)
+    if (!Number.isInteger(sid) || sid <= 0 || excluded.has(sid)) continue
+    if (serviceRelayListenerIds(svc).includes(lid)) {
+      byId.set(sid, {
+        id: sid,
+        name: text(svc.name) || serviceEntryLabel(svc) || `#${sid}`,
+        service: svc
+      })
+    }
+  }
+  const fallbackRefs = Array.isArray(listener?.referenced_by_services) ? listener.referenced_by_services : []
+  for (const ref of fallbackRefs) {
+    const sid = Number(ref?.id ?? ref)
+    if (!Number.isInteger(sid) || sid <= 0 || excluded.has(sid) || byId.has(sid)) continue
+    byId.set(sid, {
+      id: sid,
+      name: text(ref?.name) || `#${sid}`,
+      service: ref && typeof ref === 'object' ? ref : null
+    })
+  }
+  return [...byId.values()]
+}
+
+/**
  * Compute deletion impact for single or batch service delete confirmation (R9):
  * - stopped: entries that will stop accepting traffic
  * - cleaned: service-dedicated resources (e.g. managed Relay listener not shared)
  * - retained: shared resources kept intact with clear reasons
  */
-export function computeDeleteImpact(servicesInput, { agents = [], relayListeners = [], t } = {}) {
+export function computeDeleteImpact(servicesInput, { agents = [], relayListeners = [], allServices = [], t } = {}) {
   const services = Array.isArray(servicesInput) ? servicesInput.filter(Boolean) : (servicesInput ? [servicesInput] : [])
   const stopped = []
   const cleaned = []
   const retained = []
+  const seenCleaned = new Set()
   const seenRetained = new Set()
+  let hasUnknownRelayListener = false
+
+  const addCleaned = (item) => {
+    const key = `${item.kind}:${item.id || ''}`
+    if (seenCleaned.has(key)) return
+    seenCleaned.add(key)
+    cleaned.push(item)
+  }
 
   const addRetained = (item) => {
     const key = `${item.kind}:${item.id || ''}:${item.reason}`
@@ -353,14 +400,23 @@ export function computeDeleteImpact(servicesInput, { agents = [], relayListeners
     const managedId = Number(service?.routing?.managed_listener_id) || 0
     const allListenerIds = serviceRelayListenerIds(service)
 
+    if (allListenerIds.length === 0 && (service?.routing?.path_mode === 'relay' || service?.routing?.path_mode === 'custom')) {
+      hasUnknownRelayListener = true
+    }
+
     for (const lid of allListenerIds) {
       const listener = (Array.isArray(relayListeners) ? relayListeners : []).find((item) => Number(item?.id) === lid)
-      const isDedicated = managedId > 0 && lid === managedId && (!listener || Number(listener.managed_by_service_id) === Number(service.id))
-      const refServices = Array.isArray(listener?.referenced_by_services) ? listener.referenced_by_services : []
-      const otherRefs = refServices.filter((ref) => Number(ref?.id ?? ref) !== Number(service.id))
+      const isDedicated = managedId > 0
+        && lid === managedId
+        && (listener?.managed_by_service_id == null || Number(listener.managed_by_service_id) === Number(service.id))
+      const otherRefs = findListenerReferencingServices(lid, {
+        allServices,
+        listener,
+        excludeServiceIds: [service.id]
+      })
 
       if (isDedicated && otherRefs.length === 0) {
-        cleaned.push({
+        addCleaned({
           kind: 'relay_listener',
           id: String(lid),
           label: listener?.name ? `${listener.name} (#${lid})` : `#${lid}`,
@@ -391,7 +447,7 @@ export function computeDeleteImpact(servicesInput, { agents = [], relayListeners
     reason: t('serviceCenter.delete.retainedNodes')
   })
 
-  if (!retained.some((item) => item.kind === 'relay_listener') && services.some((s) => s?.routing?.path_mode === 'relay' || s?.routing?.path_mode === 'custom')) {
+  if (hasUnknownRelayListener && !retained.some((item) => item.kind === 'relay_listener')) {
     addRetained({
       kind: 'relay_listener',
       id: '',

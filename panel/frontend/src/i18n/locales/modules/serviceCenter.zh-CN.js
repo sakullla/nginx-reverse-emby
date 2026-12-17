@@ -150,7 +150,8 @@ export default {
       retainedGeneric: '共享资源将保留',
       offlineWarning: '如果相关节点当前离线或尚未应用，服务会保持“删除中”状态而不会直接消失，这不代表入口已经关闭。',
       confirm: '确认删除',
-      submitting: '删除中…'
+      submitting: '删除中…',
+      startedToast: '已开始删除服务'
     },
     resourceKinds: {
       certificate: '证书',
@@ -160,7 +161,9 @@ export default {
     },
     nodeRoles: {
       entry: '入口',
+      previous_entry: '旧入口',
       service: '服务侧',
+      relay: 'Relay 中继',
       retiring: '待退役',
       deleting: '删除中'
     },
@@ -226,6 +229,8 @@ export default {
         apply: '节点配置下发',
         certificate: 'HTTPS 证书',
         probe: '后端可达性探测',
+        path: '路径判定',
+        cutover: '入口切换',
         client_check: '客户端访问确认'
       },
       states: {
@@ -312,7 +317,15 @@ export default {
       historyLatency: '历史延迟',
       stability: '稳定性',
       recent24h: '近 24h 成/败',
-      samplesTitle: '探测样本'
+      samplesTitle: '探测样本',
+      quality: {
+        excellent: '极佳',
+        good: '良好',
+        fair: '一般',
+        poor: '较差',
+        unavailable: '不可用',
+        unknown: '未知'
+      }
     },
     resources: {
       nodesTitle: '关联节点',
@@ -323,6 +336,7 @@ export default {
       openRelayPage: 'Relay 监听器（高级）',
       managedByService: '由本服务自动管理',
       sharedListener: '共享 / 自定义监听器',
+      sharedWithServices: '共同引用服务',
       listenerFallback: '监听器 #{id}',
       noRelayListeners: '当前为直连路径，未使用 Relay 监听器。',
       egressTitle: '出口 Profile',

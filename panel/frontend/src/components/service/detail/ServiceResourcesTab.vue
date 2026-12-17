@@ -56,14 +56,39 @@
         </RouterLink>
       </div>
       <div v-if="listenerItems.length" class="svc-resources__list">
-        <div v-for="item in listenerItems" :key="item.id" class="svc-resources__row">
+        <div
+          v-for="item in listenerItems"
+          :key="item.id"
+          class="svc-resources__row"
+          :data-testid="`resources-relay-${item.id}`"
+        >
           <div class="svc-resources__row-main">
             <strong class="svc-resources__label">{{ item.name }}</strong>
             <span class="svc-resources__sub">{{ item.endpoint }} · {{ item.agentName }}</span>
+            <div
+              v-if="item.otherServices.length"
+              class="svc-resources__refs"
+              :data-testid="`resources-relay-refs-${item.id}`"
+            >
+              <span class="svc-resources__sub">{{ t('serviceCenter.resources.sharedWithServices') }}:</span>
+              <RouterLink
+                v-for="refSvc in item.otherServices"
+                :key="refSvc.id"
+                class="svc-resources__ref-link"
+                :to="`/services/${refSvc.id}`"
+              >
+                {{ refSvc.name }}
+              </RouterLink>
+            </div>
           </div>
-          <BaseBadge :tone="item.managed ? 'primary' : 'neutral'" size="sm">
-            {{ item.managed ? t('serviceCenter.resources.managedByService') : t('serviceCenter.resources.sharedListener') }}
-          </BaseBadge>
+          <div class="svc-resources__badges">
+            <BaseBadge v-if="item.managed" tone="primary" size="sm">
+              {{ t('serviceCenter.resources.managedByService') }}
+            </BaseBadge>
+            <BaseBadge v-if="!item.managed || item.shared" tone="neutral" size="sm">
+              {{ t('serviceCenter.resources.sharedListener') }}
+            </BaseBadge>
+          </div>
         </div>
       </div>
       <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noRelayListeners') }}</p>
@@ -132,6 +157,7 @@ import { BaseBadge, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
+  findListenerReferencingServices,
   serviceCertificateInfo,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
@@ -140,6 +166,7 @@ const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
   relayListeners: { type: Array, default: () => [] },
+  allServices: { type: Array, default: () => [] },
   egressProfiles: { type: Array, default: () => [] }
 })
 
@@ -177,12 +204,21 @@ const listenerItems = computed(() => {
   const managedId = Number(props.service?.routing?.managed_listener_id) || 0
   return ids.map((id) => {
     const found = (props.relayListeners || []).find((item) => Number(item?.id) === id)
+    const managed = (managedId > 0 && id === managedId && (found?.managed_by_service_id == null || Number(found.managed_by_service_id) === Number(props.service?.id)))
+      || (found?.managed_by_service_id != null && Number(found.managed_by_service_id) === Number(props.service?.id))
+    const otherServices = findListenerReferencingServices(id, {
+      allServices: props.allServices,
+      listener: found,
+      excludeServiceIds: [props.service?.id]
+    })
     return {
       id,
       name: found?.name || t('serviceCenter.resources.listenerFallback', { id }),
       endpoint: found ? `${found.public_host || found.listen_host || '0.0.0.0'}:${found.listen_port || ''}` : `#${id}`,
       agentName: found?.agent_id ? findAgentName(found.agent_id, props.agents) : '—',
-      managed: (managedId > 0 && id === managedId) || Number(found?.managed_by_service_id) === Number(props.service?.id)
+      managed,
+      shared: otherServices.length > 0,
+      otherServices
     }
   })
 })
@@ -295,6 +331,25 @@ function roleLabel(role) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.svc-resources__refs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin-top: 2px;
+}
+
+.svc-resources__ref-link {
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.svc-resources__ref-link:hover {
+  text-decoration: underline;
 }
 
 .svc-resources__label {

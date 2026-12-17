@@ -171,8 +171,8 @@
                 <BaseBadge v-if="backend.adaptive?.preferred" tone="primary" size="sm">
                   {{ t('serviceCenter.diagnostics.preferred') }}
                 </BaseBadge>
-                <BaseBadge v-if="backend.summary?.quality" tone="neutral" size="sm">
-                  {{ backend.summary.quality }}
+                <BaseBadge v-if="backend.summary?.quality" tone="neutral" size="sm" data-testid="diagnostic-backend-quality">
+                  {{ qualityLabel(backend.summary.quality) }}
                 </BaseBadge>
               </div>
             </div>
@@ -355,6 +355,28 @@ watch(
 onUnmounted(() => {
   if (copyTimer) clearTimeout(copyTimer)
 })
+
+const QUALITY_KEY_MAP = {
+  '极佳': 'excellent',
+  '良好': 'good',
+  '一般': 'fair',
+  '较差': 'poor',
+  '不可用': 'unavailable',
+  '未知': 'unknown',
+  excellent: 'excellent',
+  good: 'good',
+  fair: 'fair',
+  poor: 'poor',
+  unavailable: 'unavailable',
+  unknown: 'unknown'
+}
+
+function qualityLabel(raw) {
+  const value = String(raw || '').trim()
+  if (!value) return ''
+  const key = QUALITY_KEY_MAP[value] || QUALITY_KEY_MAP[value.toLowerCase()]
+  return key ? t(`serviceCenter.diagnostics.quality.${key}`) : value
+}
 
 function formatLatency(value) {
   const n = Number(value)

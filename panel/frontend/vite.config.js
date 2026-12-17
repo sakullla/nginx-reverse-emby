@@ -12,7 +12,6 @@ export default defineConfig({
     pool: 'vmThreads',
     setupFiles: ['./src/test/setup.js'],
     exclude: [
-      'src/components/l4/proxyEntryAuth.test.js',
       'src/components/traffic/trafficTrendHelpers.test.js',
       'src/context/agentSelection.test.mjs',
       'src/hooks/__tests__/useIdSearch.test.js',

@@ -79,9 +79,9 @@ describe('en-US shell, theme menu and service placeholders render with zero leak
     }
   })
 
-  it('renders the service list, wizard and detail placeholders', async () => {
+  it('renders the service list, wizard and detail pages with zero leaked Chinese', async () => {
     const list = track(ServicesListPage)
-    expect(list.text()).toContain('Publish a website')
+    expect(list.text()).toContain('Publish Service')
     await list.findAll('[role="radio"]')[2].trigger('click')
     expect(replace).toHaveBeenCalledWith({ query: { kind: 'port' } })
 

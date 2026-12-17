@@ -120,6 +120,7 @@ const props = defineProps({
   services: { type: [Object, Array], default: null },
   agents: { type: Array, default: () => [] },
   relayListeners: { type: Array, default: () => [] },
+  allServices: { type: Array, default: () => [] },
   submitting: { type: Boolean, default: false },
   error: { type: String, default: '' }
 })
@@ -144,6 +145,7 @@ const modalTitle = computed(() => (
 const impact = computed(() => computeDeleteImpact(targetList.value, {
   agents: props.agents,
   relayListeners: props.relayListeners,
+  allServices: props.allServices,
   t
 }))
 

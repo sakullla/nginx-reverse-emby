@@ -127,10 +127,10 @@
               </RouterLink>
             </div>
             <AccessLogsPanel
+              v-model:agent-id="logsAgentId"
               :service-id="service.id"
               :service="service"
               :agents="agents"
-              :agent-id="service.entry_agent_id"
               embedded
               manage-drawer
             />
@@ -150,6 +150,7 @@
             :service="service"
             :agents="agents"
             :relay-listeners="relayListeners"
+            :all-services="allServices"
             :egress-profiles="egressProfiles"
           />
         </template>
@@ -160,6 +161,7 @@
       :services="deleteOpen ? [service] : null"
       :agents="agents"
       :relay-listeners="relayListeners"
+      :all-services="allServices"
       :submitting="deleteMutation.isPending.value"
       :error="deleteError"
       @cancel="closeDeleteModal"
@@ -198,6 +200,7 @@ import {
 } from '../../components/service/detail'
 import { AccessLogsPanel } from '../../components/logs'
 import {
+  useAllServices,
   useCancelServiceCutover,
   useCompleteServiceCutover,
   useDeleteService,
@@ -257,17 +260,34 @@ function setTab(next) {
 
 // Queries
 const serviceQuery = useService(serviceId)
+const allServicesQuery = useAllServices()
 const agentsQuery = useAgents()
 const relayListenersQuery = useAllRelayListeners()
 const egressProfilesQuery = useEgressProfiles()
 const systemInfoQuery = useSystemInfo()
 
 const service = computed(() => serviceQuery.data.value || null)
+const allServices = computed(() => (
+  Array.isArray(allServicesQuery.data.value)
+    ? allServicesQuery.data.value
+    : (service.value ? [service.value] : [])
+))
 const agents = computed(() => (Array.isArray(agentsQuery.data.value) ? agentsQuery.data.value : []))
 const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data.value) ? relayListenersQuery.data.value : []))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const isNotFound = computed(() => serviceQuery.error.value?.status === 404 || serviceQuery.error.value?.notFound === true)
+
+const logsAgentId = ref('')
+watch(
+  () => [service.value?.id, service.value?.entry_agent_id],
+  ([nextId, nextEntry], [prevId, prevEntry] = []) => {
+    if (nextId !== prevId || nextEntry !== prevEntry || !logsAgentId.value) {
+      logsAgentId.value = nextEntry ? String(nextEntry) : ''
+    }
+  },
+  { immediate: true }
+)
 
 const pageTitle = computed(() => (
   service.value ? serviceDisplayName(service.value, t) : t('serviceShell.detail.title', { id: serviceId.value })
@@ -371,6 +391,7 @@ async function confirmDelete() {
   deleteError.value = ''
   try {
     const result = await deleteMutation.mutateAsync(service.value.id)
+    messageStore.success(t('serviceCenter.delete.startedToast'))
     closeDeleteModal()
     if (!result?.service || result.service.status !== 'deleting') {
       router.push({ name: 'services' })

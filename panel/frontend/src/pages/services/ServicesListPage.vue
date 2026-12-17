@@ -145,8 +145,8 @@
       @retry="refetch"
     />
 
-    <!-- Loading Skeleton when filtering -->
-    <SkeletonList v-else-if="isLoading && hasActiveFilters && !items.length" :rows="4" />
+    <!-- Loading Skeleton -->
+    <SkeletonList v-else-if="isLoading && !items.length" :rows="4" />
 
     <!-- True Empty State (no services at all — shows two scenario examples) -->
     <EmptyState
@@ -372,6 +372,7 @@
       :services="deleteTargets"
       :agents="agents"
       :relay-listeners="relayListeners"
+      :all-services="allServices"
       :submitting="deleteSubmitting"
       :error="deleteError"
       @cancel="closeDeleteModal"
@@ -416,6 +417,7 @@ import {
   servicePathInfo
 } from '../../components/service/list'
 import {
+  useAllServices,
   useBatchServices,
   useDeleteService,
   usePatchService,
@@ -427,6 +429,7 @@ import { useAllRelayListeners } from '../../hooks/useRelayListeners.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { fetchTrafficSummary } from '../../api'
 import { SERVICE_STATUSES } from '../../api/serviceModel.js'
+import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
 
 const KINDS = ['all', 'web', 'port']
@@ -493,12 +496,14 @@ const servicesQuery = useServices({
   pageSize,
   sort: sortKey
 })
+const allServicesQuery = useAllServices()
 const agentsQuery = useAgents()
 const systemInfoQuery = useSystemInfo()
 const relayListenersQuery = useAllRelayListeners()
 
 const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0 } })
 const items = computed(() => listData.value.items || [])
+const allServices = computed(() => (Array.isArray(allServicesQuery.data.value) ? allServicesQuery.data.value : items.value))
 const total = computed(() => Number(listData.value.total) || 0)
 const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
@@ -813,6 +818,8 @@ async function confirmDelete() {
   try {
     if (list.length === 1) {
       await deleteMutation.mutateAsync(list[0].id)
+      if (bulkMode.value) exitBulkMode()
+      messageStore.success(t('serviceCenter.delete.startedToast'))
     } else {
       await batchMutation.mutateAsync({ action: 'delete', ids: list.map((item) => item.id) })
       exitBulkMode()

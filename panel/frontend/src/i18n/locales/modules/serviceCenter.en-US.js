@@ -150,7 +150,8 @@ export default {
       retainedGeneric: 'Shared resource will be kept',
       offlineWarning: 'If any affected node is offline or has not applied yet, the service stays in "Deleting" state instead of disappearing immediately.',
       confirm: 'Confirm Delete',
-      submitting: 'Deleting…'
+      submitting: 'Deleting…',
+      startedToast: 'Service deletion started'
     },
     resourceKinds: {
       certificate: 'Certificate',
@@ -160,7 +161,9 @@ export default {
     },
     nodeRoles: {
       entry: 'Entry',
+      previous_entry: 'Previous Entry',
       service: 'Service',
+      relay: 'Relay',
       retiring: 'Retiring',
       deleting: 'Deleting'
     },
@@ -226,6 +229,8 @@ export default {
         apply: 'Node Config Apply',
         certificate: 'HTTPS Certificate',
         probe: 'Backend Reachability Probe',
+        path: 'Path Selection',
+        cutover: 'Entry Cutover',
         client_check: 'Client Verification'
       },
       states: {
@@ -312,7 +317,15 @@ export default {
       historyLatency: 'History Latency',
       stability: 'Stability',
       recent24h: '24h OK / Fail',
-      samplesTitle: 'Probe Samples'
+      samplesTitle: 'Probe Samples',
+      quality: {
+        excellent: 'Excellent',
+        good: 'Good',
+        fair: 'Fair',
+        poor: 'Poor',
+        unavailable: 'Unavailable',
+        unknown: 'Unknown'
+      }
     },
     resources: {
       nodesTitle: 'Associated Nodes',
@@ -323,6 +336,7 @@ export default {
       openRelayPage: 'Relay Listeners (Advanced)',
       managedByService: 'Managed by this service',
       sharedListener: 'Shared / Custom Listener',
+      sharedWithServices: 'Also used by',
       listenerFallback: 'Listener #{id}',
       noRelayListeners: 'Direct path — no Relay listeners used.',
       egressTitle: 'Egress Profile',

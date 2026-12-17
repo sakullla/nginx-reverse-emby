@@ -149,8 +149,8 @@ describe('Modular i18n locale deep-merge wiring', () => {
     expect(t('logs.tabAccess')).toBe('代理访问日志')
 
     // Newly merged modular keys resolve in zh-CN
-    expect(t('ruleWorkbench.sections.security.title')).toBe('访问安全与防护')
-    expect(t('l4Workbench.mode.tlsSni.title')).toBe('TLS SNI 分流')
+    expect(t('serviceCenter.status.blocked')).toBe('需升级')
+    expect(t('serviceCenter.portModes.tlsSni')).toBe('TLS SNI')
     expect(t('routes.notifications')).toBe('通知中心')
     expect(t('nav.notifications')).toBe('通知中心')
     expect(t('settings.alerts.clearHistoryBtn')).toBe('清空历史')
@@ -158,8 +158,8 @@ describe('Modular i18n locale deep-merge wiring', () => {
 
     // Newly merged modular keys resolve in en-US
     setLocale('en-US', { persist: false })
-    expect(t('ruleWorkbench.sections.security.title')).toBe('Access Security & Protection')
-    expect(t('l4Workbench.mode.tlsSni.title')).toBe('TLS SNI Routing')
+    expect(t('serviceCenter.status.blocked')).toBe('Upgrade needed')
+    expect(t('serviceCenter.portModes.tlsSni')).toBe('TLS SNI')
     expect(t('routes.notifications')).toBe('Notifications')
     expect(t('nav.notifications')).toBe('Notifications')
     expect(t('settings.alerts.clearHistoryBtn')).toBe('Clear History')

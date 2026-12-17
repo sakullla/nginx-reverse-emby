@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   }),
   routerPush: vi.fn(),
   fetchService: vi.fn(),
+  fetchAllServices: vi.fn(),
   fetchAgents: vi.fn(),
   fetchAllRelayListeners: vi.fn(),
   fetchEgressProfiles: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../../api', () => ({
   fetchService: (...args) => mocks.fetchService(...args),
+  fetchAllServices: (...args) => mocks.fetchAllServices(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
   fetchAllRelayListeners: (...args) => mocks.fetchAllRelayListeners(...args),
   fetchEgressProfiles: (...args) => mocks.fetchEgressProfiles(...args),
@@ -83,9 +85,10 @@ const agentsFixture = [
   { id: 'edge-old', name: 'Edge Legacy', status: 'online', config_blocked: 'needs_upgrade' }
 ]
 
+// Realistic backend RelayListener shape (without managed_by_service_id or referenced_by_services)
 const relayListenersFixture = [
-  { id: 1, name: 'svc-1-relay', agent_id: 'local', listen_port: 40001, public_host: 'local.example.com', managed_by_service_id: 1, referenced_by_services: [{ id: 1 }] },
-  { id: 2, name: 'shared-relay', agent_id: 'edge-1', listen_port: 40002, public_host: 'hk.example.com', managed_by_service_id: null, referenced_by_services: [{ id: 1 }, { id: 9 }] }
+  { id: 1, name: 'svc-1-relay', agent_id: 'local', listen_port: 40001, public_host: 'local.example.com' },
+  { id: 2, name: 'shared-relay', agent_id: 'edge-1', listen_port: 40002, public_host: 'hk.example.com' }
 ]
 
 const baseWebService = {
@@ -109,7 +112,8 @@ const baseWebService = {
   updated_at: '2026-12-16T08:00:00Z',
   path: { requested: 'relay', mode: 'relay', summary: 'edge-1 -> relay -> local', determined: true },
   certificate: { state: 'ready', domain: 'jf.example.com', not_after: '2027-06-01' },
-  client_check: { confirmed: true, confirmed_at: '2026-12-15T10:00:00Z', stale: true },
+  // Real backend stale client_check shape (service_center_observe.go:579)
+  client_check: { confirmed: false, confirmed_at: '2026-12-15T10:00:00Z', stale: true },
   cutover: {
     mode: 'parallel',
     phase: 'waiting',
@@ -122,13 +126,24 @@ const baseWebService = {
   },
   nodes: [
     { agent_id: 'edge-1', name: 'Edge HK', roles: ['entry'], state: 'applied', applied_revision: 4, required_revision: 4, online: true },
-    { agent_id: 'local', name: 'Local Master', roles: ['service', 'retiring'], state: 'applied', applied_revision: 4, required_revision: 4, online: true }
+    { agent_id: 'local', name: 'Local Master', roles: ['relay', 'previous_entry'], state: 'applied', applied_revision: 4, required_revision: 4, online: true }
   ],
   checks: [
     { kind: 'apply', agent_id: 'edge-1', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
+    { kind: 'path', agent_id: 'edge-1', status: 'untested', message: 'probe evidence is insufficient', stale: false },
+    { kind: 'cutover', agent_id: 'edge-1', status: 'pending', checked_at: '2026-12-16T08:00:00Z', stale: false },
     { kind: 'probe', agent_id: 'local', target: 'http://192.168.10.24:8096', status: 'ok', message: 'reachable', checked_at: '2026-12-15T09:00:00Z', stale: true },
     { kind: 'certificate', agent_id: 'edge-1', target: 'jf.example.com', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false }
   ]
+}
+
+const peerSharedService = {
+  id: 9,
+  kind: 'port',
+  name: 'Peer SSH Relay',
+  entry_agent_id: 'edge-1',
+  entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 2222, listen_mode: 'tcp' },
+  routing: { path_mode: 'relay', relay_layers: [[2]] }
 }
 
 const mounted = []
@@ -161,6 +176,7 @@ beforeEach(() => {
   route.query = {}
   vi.clearAllMocks()
   mocks.fetchService.mockResolvedValue(baseWebService)
+  mocks.fetchAllServices.mockResolvedValue([baseWebService, peerSharedService])
   mocks.fetchAgents.mockResolvedValue(agentsFixture)
   mocks.fetchAllRelayListeners.mockResolvedValue(relayListenersFixture)
   mocks.fetchEgressProfiles.mockResolvedValue([{ id: 7, name: 'HK Residential' }])
@@ -247,11 +263,16 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
 
-    // Stale probe marked with timestamp and stale badge (R7)
+    // Stale probe & backend check kinds (path, cutover) + node roles (relay, previous_entry)
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('已过期')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
+    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
+    expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
 
-    // Client check confirmation (R7)
+    // Real backend stale client_check ({ confirmed: false, confirmed_at, stale: true }) shows warning stale label (R7)
+    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需复核）')
     expect(wrapper.find('[data-testid="client-check-stale"]').exists()).toBe(true)
     await wrapper.get('[data-testid="client-check-confirm-btn"]').trigger('click')
     await flushPromises()
@@ -348,13 +369,23 @@ describe('ServiceDetailPage', () => {
       scope_id: '1'
     }))
 
-    // Logs tab (reuses AccessLogsPanel locked to service)
+    // Logs tab (reuses AccessLogsPanel locked to service with interactive node selector)
     await wrapper.findAll('[role="tab"]')[3].trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.find('[data-testid="service-logs-tab"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('edge-1', expect.objectContaining({ service_id: '1' }))
+
+    // Switch node inside Logs tab dropdown -> fetches logs for the newly selected node
+    await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
+    await nextTick()
+    const localOption = document.body.querySelector('.base-select__option[data-value="local"]')
+    expect(localOption).not.toBeNull()
+    localOption.click()
+    await flushPromises()
+    await nextTick()
+    expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '1' }))
 
     // Diagnostics tab
     await wrapper.findAll('[role="tab"]')[4].trigger('click')
@@ -366,15 +397,21 @@ describe('ServiceDetailPage', () => {
     expect(mocks.diagnoseService).toHaveBeenCalledWith(1)
     expect(wrapper.find('[data-testid="diagnostic-conclusion"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="diagnostic-relay-paths"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="diagnostic-backend-quality"]').text()).toContain('极佳')
 
-    // Resources tab
+    // Resources tab (cross-references allServices to show shared listener referencing services)
     await wrapper.findAll('[role="tab"]')[5].trigger('click')
     await flushPromises()
     await nextTick()
     expect(wrapper.find('[data-testid="service-resources-tab"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('svc-1-relay')
-    expect(wrapper.text()).toContain('由本服务自动管理')
-    expect(wrapper.text()).toContain('shared-relay')
+    expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('svc-1-relay')
+    expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('由本服务自动管理')
+    expect(wrapper.find('[data-testid="resources-relay-refs-1"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="resources-relay-2"]').text()).toContain('shared-relay')
+    expect(wrapper.get('[data-testid="resources-relay-2"]').text()).toContain('共享 / 自定义监听器')
+    const sharedRefs = wrapper.get('[data-testid="resources-relay-refs-2"]')
+    expect(sharedRefs.text()).toContain('Peer SSH Relay')
+    expect(sharedRefs.find('a[href="/services/9"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('HK Residential')
     expect(wrapper.text()).toContain('waf:default')
   })
@@ -400,17 +437,29 @@ describe('ServiceDetailPage', () => {
     expect(document.body.textContent).toContain('会保留的共享资源')
   })
 
-  it('renders all 6 tabs and delete modal in en-US with zero leaked Chinese', async () => {
+  it('renders all 6 tabs (including Diagnostics results) and delete modal in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
+
+    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Previous Entry')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay')
+    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
+    expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
 
     const tabs = wrapper.findAll('[role="tab"]')
     for (let index = 0; index < tabs.length; index += 1) {
       await tabs[index].trigger('click')
       await flushPromises()
       await nextTick()
+      if (index === 4) {
+        await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
+        await flushPromises()
+        await nextTick()
+        expect(wrapper.get('[data-testid="diagnostic-backend-quality"]').text()).toBe('Excellent')
+      }
       expect(collectLeakedChinese(wrapper.element)).toEqual([])
     }
 

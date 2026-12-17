@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { nextTick, reactive, ref } from 'vue'
 import ServicesListPage from './ServicesListPage.vue'
+import { messageStore } from '../../stores/messages.js'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
 
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   }),
   routerPush: vi.fn(),
   fetchServicesPage: vi.fn(),
+  fetchAllServices: vi.fn(),
   fetchAgents: vi.fn(),
   fetchAllRelayListeners: vi.fn(),
   fetchSystemInfo: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../../api', () => ({
   fetchServicesPage: (...args) => mocks.fetchServicesPage(...args),
+  fetchAllServices: (...args) => mocks.fetchAllServices(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
   fetchAllRelayListeners: (...args) => mocks.fetchAllRelayListeners(...args),
   fetchSystemInfo: (...args) => mocks.fetchSystemInfo(...args),
@@ -66,9 +69,10 @@ const sampleAgents = [
   { id: 'edge-old', name: 'Edge Legacy', status: 'online', config_blocked: 'needs_upgrade' }
 ]
 
+// Realistic backend RelayListener shape (does not include managed_by_service_id or referenced_by_services)
 const sampleRelayListeners = [
-  { id: 10, name: 'svc-1-relay', agent_id: 'local', listen_port: 40001, public_host: 'local.example.com', managed_by_service_id: 1, referenced_by_services: [{ id: 1 }] },
-  { id: 20, name: 'shared-relay', agent_id: 'edge-1', listen_port: 40002, public_host: 'hk.example.com', managed_by_service_id: null, referenced_by_services: [{ id: 2 }, { id: 3 }] }
+  { id: 10, name: 'svc-1-relay', agent_id: 'local', listen_port: 40001, public_host: 'local.example.com' },
+  { id: 20, name: 'shared-relay', agent_id: 'edge-1', listen_port: 40002, public_host: 'hk.example.com' }
 ]
 
 const sampleServices = [
@@ -197,6 +201,16 @@ beforeEach(() => {
     page_size: 20,
     counts: { all: 5, web: 3, port: 2 }
   })
+  mocks.fetchAllServices.mockResolvedValue([
+    ...sampleServices,
+    {
+      id: 99,
+      kind: 'port',
+      name: 'Peer Using Shared Relay',
+      entry_agent_id: 'edge-1',
+      routing: { path_mode: 'relay', relay_layers: [[20]] }
+    }
+  ])
   mocks.patchService.mockResolvedValue({ service: sampleServices[0] })
   mocks.retryService.mockResolvedValue({ service: sampleServices[3] })
   mocks.deleteService.mockResolvedValue({ service: { ...sampleServices[0], status: 'deleting' } })
@@ -242,6 +256,26 @@ describe('ServicesListPage', () => {
     await flushPromises()
     expect(route.query.kind).toBe('port')
 
+    // Node filter -> edge-1
+    await wrapper.get('[data-testid="services-filter-agent"] .base-select__trigger').trigger('click')
+    await nextTick()
+    const agentOption = document.body.querySelector('.base-select__option[data-value="edge-1"]')
+    expect(agentOption).not.toBeNull()
+    agentOption.click()
+    await flushPromises()
+    expect(route.query.agent_id).toBe('edge-1')
+    expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'edge-1' }))
+
+    // Status filter -> failed
+    await wrapper.get('[data-testid="services-filter-status"] .base-select__trigger').trigger('click')
+    await nextTick()
+    const statusOption = document.body.querySelector('.base-select__option[data-value="failed"]')
+    expect(statusOption).not.toBeNull()
+    statusOption.click()
+    await flushPromises()
+    expect(route.query.status).toBe('failed')
+    expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
+
     // Search keyword
     const searchInput = wrapper.get('[data-testid="services-search-input"] input')
     await searchInput.setValue('emby')
@@ -256,8 +290,72 @@ describe('ServicesListPage', () => {
     // Clear filters
     await wrapper.get('[data-testid="services-clear-filters"]').trigger('click')
     await flushPromises()
+    expect(route.query.agent_id).toBeUndefined()
+    expect(route.query.status).toBeUndefined()
     expect(route.query.q).toBeUndefined()
     expect(route.query.tag).toBeUndefined()
+  })
+
+  it('shows SkeletonList during initial unfiltered loading instead of flashing EmptyState', async () => {
+    let resolvePage
+    mocks.fetchServicesPage.mockImplementationOnce(() => new Promise((resolve) => {
+      resolvePage = resolve
+    }))
+
+    const wrapper = mountPage()
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="services-empty"]').exists()).toBe(false)
+    expect(wrapper.find('.skeleton-list, [class*="skeleton"]').exists()).toBe(true)
+
+    resolvePage({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+      counts: { all: 0, web: 0, port: 0 }
+    })
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="services-empty"]').exists()).toBe(true)
+  })
+
+  it('exits bulk mode, displays success toast, and shows accurate dedicated-listener cleanup on single-item delete from bulk mode', async () => {
+    const successSpy = vi.spyOn(messageStore, 'success').mockImplementation(() => {})
+    try {
+      const wrapper = mountPage()
+      await flushPromises()
+      await nextTick()
+
+      await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+      await nextTick()
+
+      const checkboxes = wrapper.findAll('[data-testid="service-card-checkbox"]')
+      await checkboxes[0].setValue(true)
+      await nextTick()
+
+      await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+      await nextTick()
+
+      // Service #1 has dedicated managed listener #10 (no managed_by_service_id on backend listener).
+      // It should appear in cleaned and NOT trigger a contradictory retained relay listener entry.
+      const cleanedText = document.body.querySelector('[data-testid="service-delete-cleaned"]')?.textContent || ''
+      const retainedText = document.body.querySelector('[data-testid="service-delete-retained"]')?.textContent || ''
+      expect(cleanedText).toContain('svc-1-relay (#10)')
+      expect(retainedText).not.toContain('Relay 监听器')
+
+      const confirmBtn = document.body.querySelector('[data-testid="service-delete-confirm"]')
+      confirmBtn.click()
+      await flushPromises()
+      await nextTick()
+
+      expect(mocks.deleteService).toHaveBeenCalledWith(1, expect.any(Object))
+      expect(successSpy).toHaveBeenCalledWith('已开始删除服务')
+      expect(wrapper.find('[data-bulk-action="delete"]').exists()).toBe(false)
+    } finally {
+      successSpy.mockRestore()
+    }
   })
 
   it('switches between card view and table view and persists choice', async () => {

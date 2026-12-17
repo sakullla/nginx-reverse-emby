@@ -1,4 +1,4 @@
-// Capture scenario: Service Center list (cards, table, filtered empty),
+// Capture scenario: Service Center list (true empty, cards, table, filtered empty),
 // service detail (all 6 tabs) and delete confirmation modal.
 // Fixture IDs align with devMocks/areas/services.js (id=1 Emby, id=2 Jellyfin
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
@@ -45,7 +45,7 @@ function buildFixtureServices() {
       entry: { frontend_url: 'https://jf.example.com', redirect_http_to_https: true, redirect_http_status: 301 },
       backends: [{ url: 'http://192.168.10.24:8096' }],
       load_balancing: { strategy: 'adaptive' },
-      routing: { path_mode: 'relay', relay_layers: [[1]], managed_listener_id: 1, relay_listen_port: 40001 },
+      routing: { path_mode: 'relay', relay_layers: [[1], [2]], managed_listener_id: 1, relay_listen_port: 40001 },
       options: { proxy_redirect: true, pass_proxy_headers: true },
       egress_profile_id: 1,
       policy_ref: { policy_id: 'waf:default' },
@@ -53,7 +53,7 @@ function buildFixtureServices() {
       updated_at: '2026-12-16T08:00:00Z',
       path: { requested: 'relay', mode: 'relay', summary: 'edge-hk → relay → local', determined: true },
       certificate: { state: 'ready', domain: 'jf.example.com', not_after: '2027-06-01' },
-      client_check: { confirmed: true, confirmed_at: '2026-12-15T10:00:00Z', stale: true },
+      client_check: { confirmed: false, confirmed_at: '2026-12-15T10:00:00Z', stale: true },
       cutover: {
         mode: 'parallel',
         phase: 'waiting',
@@ -66,11 +66,12 @@ function buildFixtureServices() {
       },
       nodes: [
         { agent_id: 'edge-hk', name: '香港边缘节点', roles: ['entry'], state: 'applied', applied_revision: 4, required_revision: 4, online: true },
-        { agent_id: 'local', name: '本机 Agent', roles: ['service', 'retiring'], state: 'applied', applied_revision: 4, required_revision: 4, online: true }
+        { agent_id: 'local', name: '本机 Agent', roles: ['relay', 'previous_entry'], state: 'applied', applied_revision: 4, required_revision: 4, online: true }
       ],
       checks: [
         { kind: 'apply', agent_id: 'edge-hk', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
         { kind: 'certificate', agent_id: 'edge-hk', target: 'jf.example.com', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
+        { kind: 'cutover', agent_id: 'edge-hk', status: 'pending', checked_at: '2026-12-16T08:00:00Z', stale: false },
         { kind: 'probe', agent_id: 'local', target: 'http://192.168.10.24:8096', status: 'ok', message: 'reachable', checked_at: '2026-12-15T09:00:00Z', stale: true }
       ]
     },
@@ -86,11 +87,11 @@ function buildFixtureServices() {
       entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' },
       backends: [{ host: '192.168.1.20', port: 25565 }],
       load_balancing: { strategy: 'round_robin' },
-      routing: { path_mode: 'direct' },
+      routing: { path_mode: 'relay', relay_layers: [[2]] },
       options: {},
       revision: 1,
       updated_at: '2026-12-16T07:30:00Z',
-      path: { requested: 'auto', mode: 'direct', summary: 'local → backend', determined: true },
+      path: { requested: 'auto', mode: 'relay', summary: 'local → relay → backend', determined: true },
       nodes: [
         { agent_id: 'local', name: '本机 Agent', roles: ['entry'], state: 'applied', applied_revision: 1, required_revision: 1, online: true }
       ],
@@ -127,6 +128,7 @@ export const steps = [
     order: 300,
     async run({ page, L, json, capture, open, closeDialog }) {
       const services = buildFixtureServices()
+      let returnEmptyServices = false
 
       const routeHandler = async (route) => {
         const request = route.request()
@@ -138,6 +140,9 @@ export const steps = [
           return json(route, { app_version: '2.0.0', traffic_stats_enabled: true, local_agent_enabled: true })
         }
         if (pathname === '/services' && method === 'GET') {
+          if (returnEmptyServices) {
+            return json(route, { services: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0 } })
+          }
           const kind = (url.searchParams.get('kind') || '').trim().toLowerCase()
           const q = (url.searchParams.get('q') || '').trim().toLowerCase()
           const counts = {
@@ -151,6 +156,15 @@ export const steps = [
             return true
           })
           return json(route, { services: filtered, total: filtered.length, page: 1, page_size: 20, counts })
+        }
+        const relayMatch = pathname.match(/^\/agents\/([^/]+)\/relay-listeners$/)
+        if (relayMatch && method === 'GET') {
+          const aid = decodeURIComponent(relayMatch[1])
+          const allListeners = [
+            { id: 1, name: 'jf-auto-relay', agent_id: 'local', listen_host: '0.0.0.0', listen_port: 40001, public_host: 'local.example.com', enabled: true },
+            { id: 2, name: 'hk-shared-relay', agent_id: 'edge-hk', listen_host: '0.0.0.0', listen_port: 40002, public_host: 'hk.example.com', enabled: true }
+          ]
+          return json(route, { listeners: allListeners.filter((item) => item.agent_id === aid) })
         }
         const detailMatch = pathname.match(/^\/services\/(\d+)$/)
         if (detailMatch && method === 'GET') {
@@ -178,6 +192,9 @@ export const steps = [
             ]
           })
         }
+        if (pathname === '/egress-profiles' && method === 'GET') {
+          return json(route, { profiles: [{ id: 1, name: 'HK Residential' }] })
+        }
         if (pathname.match(/^\/agents\/[^/]+\/logs\/access$/) && method === 'GET') {
           return json(route, { enabled: true, total: 0, truncated: false, entries: [] })
         }
@@ -186,6 +203,14 @@ export const steps = [
 
       await page.route('**/panel-api/**', routeHandler)
       try {
+        // 0. True Empty State (both web & port examples)
+        returnEmptyServices = true
+        await open('/services', L('还没有服务', 'No services yet'))
+        await page.locator('[data-testid="services-example-web"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="services-example-port"]').waitFor({ timeout: 5000 })
+        await capture('services-empty')
+        returnEmptyServices = false
+
         // 1. Populated List (Cards)
         await open('/services', 'Emby 家庭影院')
         await capture('services-list')
