@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,9 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
@@ -893,3 +896,475 @@ type nopReadCloser struct {
 }
 
 func (nopReadCloser) Close() error { return nil }
+
+type streamingTestRunner struct {
+	runFn       func(ctx context.Context, dir string, args ...string) ([]byte, error)
+	runStreamFn func(ctx context.Context, dir string, output io.Writer, args ...string) error
+}
+
+func (runner *streamingTestRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	if runner.runFn != nil {
+		return runner.runFn(ctx, dir, args...)
+	}
+	return nil, errors.New("unexpected non-streaming Run call")
+}
+
+func (runner *streamingTestRunner) RunStream(ctx context.Context, dir string, output io.Writer, args ...string) error {
+	if runner.runStreamFn != nil {
+		return runner.runStreamFn(ctx, dir, output, args...)
+	}
+	return nil
+}
+
+type notifyingWriter struct {
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	onWrite func(chunk []byte)
+}
+
+func (w *notifyingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	_, _ = w.buf.Write(p)
+	cb := w.onWrite
+	w.mu.Unlock()
+	if cb != nil {
+		cb(append([]byte(nil), p...))
+	}
+	return len(p), nil
+}
+
+func (w *notifyingWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func startTestUnixProxy(t *testing.T, workspaceRoot string, runner Runner) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	cookiePath := filepath.Join(root, "cookie")
+	if err := os.WriteFile(cookiePath, []byte("stream-cookie"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(root, "proxy.sock")
+	h := &handler{cookie: "stream-cookie", workspaceRoot: workspaceRoot, runner: runner}
+	server := &http.Server{Handler: h}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = server.Close()
+		_ = listener.Close()
+	})
+	return socketPath, cookiePath
+}
+
+func TestRunCLIStreamsComposeUpAndPullBeforeExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix domain socket proxy test requires unix")
+	}
+	for _, cmdArgs := range [][]string{
+		{"compose", "up", "-d"},
+		{"compose", "pull"},
+	} {
+		t.Run(strings.Join(cmdArgs, "_"), func(t *testing.T) {
+			workspaceRoot := t.TempDir()
+			appDir := filepath.Join(workspaceRoot, "demo")
+			if err := os.MkdirAll(appDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte("services:\n  web:\n    image: nginx:1.27\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			chunk1Received := make(chan struct{})
+			releaseRunner := make(chan struct{})
+			var chunk1Once sync.Once
+
+			runner := &streamingTestRunner{
+				runStreamFn: func(ctx context.Context, dir string, output io.Writer, args ...string) error {
+					if dir != appDir || !reflect.DeepEqual(args, cmdArgs) {
+						return errors.New("unexpected dir or args")
+					}
+					if _, err := io.WriteString(output, "web Pulling\n"); err != nil {
+						return err
+					}
+					select {
+					case <-releaseRunner:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					_, err := io.WriteString(output, "Container demo-web-1 Started\n")
+					return err
+				},
+			}
+			socketPath, cookiePath := startTestUnixProxy(t, workspaceRoot, runner)
+			t.Setenv(EndpointEnv, "unix:"+socketPath)
+			t.Setenv(CookieFileEnv, cookiePath)
+			origWD, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(appDir); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+			stdout := &notifyingWriter{
+				onWrite: func(chunk []byte) {
+					if strings.Contains(string(chunk), "web Pulling") {
+						chunk1Once.Do(func() { close(chunk1Received) })
+					}
+				},
+			}
+			var stderr bytes.Buffer
+			done := make(chan int, 1)
+			go func() {
+				done <- RunCLI(t.Context(), cmdArgs, stdout, &stderr)
+			}()
+
+			select {
+			case <-chunk1Received:
+			case <-time.After(3 * time.Second):
+				close(releaseRunner)
+				t.Fatal("chunk 1 did not arrive in stdout before command exited")
+			}
+
+			// Verify RunCLI has not exited while runner is still blocked.
+			select {
+			case code := <-done:
+				t.Fatalf("RunCLI exited early with code=%d while runner was blocked", code)
+			default:
+			}
+
+			close(releaseRunner)
+			select {
+			case code := <-done:
+				if code != 0 {
+					t.Fatalf("RunCLI code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("RunCLI did not complete after releasing runner")
+			}
+
+			got := stdout.String()
+			if !strings.Contains(got, "web Pulling\n") || !strings.Contains(got, "Container demo-web-1 Started\n") {
+				t.Fatalf("unexpected streamed stdout=%q", got)
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("unexpected stderr=%q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunCLIStreamCancellationAbortsRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix domain socket proxy test requires unix")
+	}
+	workspaceRoot := t.TempDir()
+	appDir := filepath.Join(workspaceRoot, "cancelapp")
+	if err := os.MkdirAll(appDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte("services:\n  web:\n    image: nginx:1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	chunkReceived := make(chan struct{})
+	runnerCanceled := make(chan struct{})
+	var once sync.Once
+	runner := &streamingTestRunner{
+		runStreamFn: func(ctx context.Context, _ string, output io.Writer, _ ...string) error {
+			_, _ = io.WriteString(output, "web Pulling\n")
+			<-ctx.Done()
+			close(runnerCanceled)
+			return ctx.Err()
+		},
+	}
+	socketPath, cookiePath := startTestUnixProxy(t, workspaceRoot, runner)
+	t.Setenv(EndpointEnv, "unix:"+socketPath)
+	t.Setenv(CookieFileEnv, cookiePath)
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(appDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	stdout := &notifyingWriter{
+		onWrite: func(chunk []byte) {
+			if strings.Contains(string(chunk), "web Pulling") {
+				once.Do(func() { close(chunkReceived) })
+			}
+		},
+	}
+	var stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- RunCLI(ctx, []string{"compose", "up", "-d"}, stdout, &stderr)
+	}()
+
+	select {
+	case <-chunkReceived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial chunk did not arrive")
+	}
+
+	cancel()
+
+	select {
+	case <-runnerCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("streaming runner context was not canceled")
+	}
+
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Fatalf("canceled RunCLI code=%d, want 1", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunCLI did not return after cancel")
+	}
+}
+
+func TestRunCLIStreamFailureAndBoundedError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix domain socket proxy test requires unix")
+	}
+	workspaceRoot := t.TempDir()
+	appDir := filepath.Join(workspaceRoot, "failapp")
+	if err := os.MkdirAll(appDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte("services:\n  web:\n    image: nginx:1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	longErr := errors.New(strings.Repeat("e", 1024))
+	runner := &streamingTestRunner{
+		runStreamFn: func(_ context.Context, _ string, _ io.Writer, _ ...string) error {
+			return longErr
+		},
+	}
+	socketPath, cookiePath := startTestUnixProxy(t, workspaceRoot, runner)
+	t.Setenv(EndpointEnv, "unix:"+socketPath)
+	t.Setenv(CookieFileEnv, cookiePath)
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(appDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	var stdout, stderr bytes.Buffer
+	code := RunCLI(t.Context(), []string{"compose", "up", "-d"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("failed stream code=%d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("unexpected stdout=%q", stdout.String())
+	}
+	gotErr := strings.TrimSuffix(stderr.String(), "\n")
+	if len(gotErr) != 512 {
+		t.Fatalf("stderr error len=%d, want bounded 512", len(gotErr))
+	}
+}
+
+func TestHandlerStreamOutputCapAndLegacyCompatibility(t *testing.T) {
+	t.Run("streaming caps output at maxOutputBytes and ends with error frame", func(t *testing.T) {
+		runner := &streamingTestRunner{
+			runStreamFn: func(_ context.Context, _ string, output io.Writer, _ ...string) error {
+				block := bytes.Repeat([]byte("a"), 64<<10)
+				for i := 0; i < (maxOutputBytes/(64<<10))+4; i++ {
+					if _, err := output.Write(block); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{Args: []string{"compose", "up", "-d"}, AppID: "media", Compose: "services:\n  web:\n    image: nginx\n"})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		req.Header.Set("Accept", streamContentType+", application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !isStreamResponse(ct) {
+			t.Fatalf("Content-Type=%q, want %q", ct, streamContentType)
+		}
+		if nosniff := rec.Header().Get("X-Content-Type-Options"); nosniff != "nosniff" {
+			t.Fatalf("X-Content-Type-Options=%q, want nosniff", nosniff)
+		}
+
+		var totalBytes int
+		var doneFrame *streamFrame
+		for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+			var frame streamFrame
+			if err := json.Unmarshal([]byte(line), &frame); err != nil {
+				t.Fatalf("invalid NDJSON frame %q: %v", line, err)
+			}
+			totalBytes += len(frame.Chunk)
+			if frame.Done {
+				copyFrame := frame
+				doneFrame = &copyFrame
+			}
+		}
+		if totalBytes != maxOutputBytes {
+			t.Fatalf("streamed bytes=%d, want exact cap %d", totalBytes, maxOutputBytes)
+		}
+		if doneFrame == nil || doneFrame.ExitCode != 1 || !strings.Contains(doneFrame.Error, "exceeds the limit") {
+			t.Fatalf("final frame=%+v, want exit 1 with limit error", doneFrame)
+		}
+	})
+
+	t.Run("legacy client without Accept header gets standard JSON response", func(t *testing.T) {
+		calledRun := false
+		runner := &streamingTestRunner{
+			runFn: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				calledRun = true
+				return []byte("legacy-json-ok\n"), nil
+			},
+			runStreamFn: func(_ context.Context, _ string, _ io.Writer, _ ...string) error {
+				t.Fatal("RunStream must not be called when Accept header omits application/x-ndjson")
+				return nil
+			},
+		}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{Args: []string{"compose", "up", "-d"}, AppID: "media", Compose: "services:\n  web:\n    image: nginx\n"})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if !calledRun {
+			t.Fatal("legacy Run was not invoked")
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("Content-Type=%q, want application/json", ct)
+		}
+		var result Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ExitCode != 0 || string(result.Output) != "legacy-json-ok\n" {
+			t.Fatalf("legacy JSON result=%+v", result)
+		}
+	})
+
+	t.Run("non-streaming Runner still returns JSON even when Accept requests NDJSON", func(t *testing.T) {
+		runner := &recordingRunner{output: []byte("non-streaming-runner-ok\n")}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{Args: []string{"compose", "up", "-d"}, AppID: "media", Compose: "services:\n  web:\n    image: nginx\n"})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		req.Header.Set("Accept", streamContentType+", application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("Content-Type=%q, want application/json", ct)
+		}
+		var result Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.ExitCode != 0 || string(result.Output) != "non-streaming-runner-ok\n" {
+			t.Fatalf("non-streaming runner result=%+v", result)
+		}
+	})
+}
+
+func TestComposeProgressEnvAndStreamSupport(t *testing.T) {
+	if !supportsStream([]string{"compose", "up", "-d"}) || !supportsStream([]string{"compose", "pull", "web"}) {
+		t.Fatal("supportsStream should return true for compose up/pull")
+	}
+	for _, args := range [][]string{
+		{"compose", "ps"},
+		{"compose", "logs"},
+		{"ps", "--all", "--format", "{{json .}}"},
+		{"version", "--format", "{{.Server.Version}}"},
+	} {
+		if supportsStream(args) {
+			t.Fatalf("supportsStream(%q) = true, want false", args)
+		}
+	}
+	env := composeProgressEnv([]string{"PATH=/usr/bin"})
+	joined := strings.Join(env, "\n")
+	for _, want := range []string{"COMPOSE_PROGRESS=plain", "COMPOSE_ANSI=never", "BUILDKIT_PROGRESS=plain"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("composeProgressEnv missing %q: %v", want, env)
+		}
+	}
+	// Verify ExecRunner implements StreamingRunner at compile time.
+	var _ StreamingRunner = ExecRunner{}
+}
+
+func TestRunCLITruncatedStreamWithoutDoneReturnsError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix domain socket proxy test requires unix")
+	}
+	root := t.TempDir()
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(appDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "compose.yaml"), []byte("services:\n  web:\n    image: nginx\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cookiePath := filepath.Join(root, "cookie")
+	if err := os.WriteFile(cookiePath, []byte("c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(root, "proxy.sock")
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", streamContentType)
+			w.WriteHeader(http.StatusOK)
+			encoded, _ := json.Marshal(streamFrame{Chunk: []byte("partial\n")})
+			_, _ = w.Write(append(encoded, '\n'))
+		}),
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+
+	t.Setenv(EndpointEnv, "unix:"+socketPath)
+	t.Setenv(CookieFileEnv, cookiePath)
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(appDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	var stdout, stderr bytes.Buffer
+	code := RunCLI(t.Context(), []string{"compose", "up", "-d"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("truncated stream code=%d, want 1", code)
+	}
+	if stdout.String() != "partial\n" {
+		t.Fatalf("stdout=%q, want partial\\n", stdout.String())
+	}
+}

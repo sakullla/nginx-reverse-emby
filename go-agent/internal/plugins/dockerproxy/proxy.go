@@ -1,6 +1,7 @@
 package dockerproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -41,7 +42,10 @@ const (
 	credentialHeader         = "X-NRE-Docker-Proxy-Credential"
 	maxPayloadBytes          = 3 << 20
 	maxOutputBytes           = 1 << 20
+	maxStreamChunkBytes      = 32 << 10
+	maxStreamBodyBytes       = 4 << 20
 	maxLogSnapshotBytes      = 256 << 10
+	streamContentType        = "application/x-ndjson"
 	defaultComposeLogTail    = "200"
 	minComposeLogTail        = 1
 	maxComposeLogTail        = 5000
@@ -58,12 +62,158 @@ type Runner interface {
 	Run(context.Context, string, ...string) ([]byte, error)
 }
 
+type StreamingRunner interface {
+	RunStream(ctx context.Context, dir string, output io.Writer, args ...string) error
+}
+
+type streamFrame struct {
+	Chunk    []byte `json:"chunk,omitempty"`
+	Done     bool   `json:"done,omitempty"`
+	ExitCode int    `json:"exit_code,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, "/usr/bin/docker", args...)
 	command.Dir = dir
+	if supportsStream(args) {
+		command.Env = composeProgressEnv(os.Environ())
+	}
 	return command.CombinedOutput()
+}
+
+func (ExecRunner) RunStream(ctx context.Context, dir string, output io.Writer, args ...string) error {
+	command := exec.CommandContext(ctx, "/usr/bin/docker", args...)
+	command.Dir = dir
+	if supportsStream(args) {
+		command.Env = composeProgressEnv(os.Environ())
+	}
+	syncWriter := &lockedWriter{dst: output}
+	command.Stdout = syncWriter
+	command.Stderr = syncWriter
+	return command.Run()
+}
+
+type lockedWriter struct {
+	mu  sync.Mutex
+	dst io.Writer
+}
+
+func (writer *lockedWriter) Write(payload []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.dst.Write(payload)
+}
+
+func supportsStream(args []string) bool {
+	return len(args) >= 2 && args[0] == "compose" && (args[1] == "up" || args[1] == "pull")
+}
+
+func composeProgressEnv(base []string) []string {
+	env := append([]string(nil), base...)
+	return append(env,
+		"COMPOSE_PROGRESS=plain",
+		"COMPOSE_ANSI=never",
+		"BUILDKIT_PROGRESS=plain",
+	)
+}
+
+func acceptsStream(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		mediaType, _, _ := strings.Cut(part, ";")
+		if strings.EqualFold(strings.TrimSpace(mediaType), streamContentType) {
+			return true
+		}
+	}
+	return false
+}
+
+type streamChunkWriter struct {
+	mu        sync.Mutex
+	writer    http.ResponseWriter
+	flusher   http.Flusher
+	limit     int
+	written   int
+	truncated bool
+	writeErr  error
+}
+
+func newStreamChunkWriter(writer http.ResponseWriter, flusher http.Flusher, limit int) *streamChunkWriter {
+	return &streamChunkWriter{
+		writer:  writer,
+		flusher: flusher,
+		limit:   limit,
+	}
+}
+
+func (writer *streamChunkWriter) Write(payload []byte) (int, error) {
+	if len(payload) == 0 {
+		return 0, nil
+	}
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.writeErr != nil {
+		return 0, writer.writeErr
+	}
+	remaining := writer.limit - writer.written
+	if remaining <= 0 {
+		writer.truncated = true
+		return len(payload), nil
+	}
+	chunk := payload
+	if len(chunk) > remaining {
+		chunk = chunk[:remaining]
+		writer.truncated = true
+	}
+	for len(chunk) > 0 {
+		size := len(chunk)
+		if size > maxStreamChunkBytes {
+			size = maxStreamChunkBytes
+		}
+		if err := writer.writeFrameLocked(streamFrame{Chunk: chunk[:size]}); err != nil {
+			writer.writeErr = err
+			return 0, err
+		}
+		writer.written += size
+		chunk = chunk[size:]
+	}
+	return len(payload), nil
+}
+
+func (writer *streamChunkWriter) wasTruncated() bool {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.truncated
+}
+
+func (writer *streamChunkWriter) writeFinal(frame streamFrame) error {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.writeErr != nil {
+		return writer.writeErr
+	}
+	if err := writer.writeFrameLocked(frame); err != nil {
+		writer.writeErr = err
+		return err
+	}
+	return nil
+}
+
+func (writer *streamChunkWriter) writeFrameLocked(frame streamFrame) error {
+	encoded, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	if _, err := writer.writer.Write(encoded); err != nil {
+		return err
+	}
+	if writer.flusher != nil {
+		writer.flusher.Flush()
+	}
+	return nil
 }
 
 type Config struct {
@@ -251,6 +401,27 @@ func (handler *handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	if logs {
 		// The UI polls snapshots. Never read a container's entire log history.
 		args = normalizeComposeLogsArgs(args)
+	}
+	if streamRunner, ok := handler.runner.(StreamingRunner); ok && supportsStream(args) && acceptsStream(request.Header.Get("Accept")) {
+		writer.Header().Set("Content-Type", streamContentType)
+		writer.Header().Set("X-Content-Type-Options", "nosniff")
+		writer.WriteHeader(http.StatusOK)
+		flusher, _ := writer.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		chunkWriter := newStreamChunkWriter(writer, flusher, maxOutputBytes)
+		runErr := streamRunner.RunStream(request.Context(), dir, chunkWriter, args...)
+		if chunkWriter.wasTruncated() && runErr == nil {
+			runErr = errors.New("Docker command output exceeds the limit")
+		}
+		finalFrame := streamFrame{Done: true}
+		if runErr != nil {
+			finalFrame.ExitCode = 1
+			finalFrame.Error = boundedError(runErr)
+		}
+		_ = chunkWriter.writeFinal(finalFrame)
+		return
 	}
 	output, runErr := handler.runner.Run(request.Context(), dir, args...)
 	if logs && len(output) > maxLogSnapshotBytes {
@@ -970,6 +1141,7 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	transport := &http.Transport{DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(dialCtx, "unix", strings.TrimPrefix(endpoint, "unix:"))
 	}}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker-proxy"+proxyPath, bytes.NewReader(payload))
 	if err != nil {
@@ -977,6 +1149,9 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
+	if supportsStream(args) {
+		httpRequest.Header.Set("Accept", streamContentType+", application/json")
+	}
 	httpRequest.Header.Set(credentialHeader, string(cookie))
 	response, err := client.Do(httpRequest)
 	if err != nil {
@@ -984,6 +1159,9 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer response.Body.Close()
+	if isStreamResponse(response.Header.Get("Content-Type")) {
+		return consumeStreamResponse(response, stdout, stderr)
+	}
 	var result Response
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maxPayloadBytes))
 	if err := decoder.Decode(&result); err != nil {
@@ -1000,6 +1178,80 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func isStreamResponse(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), streamContentType)
+}
+
+func consumeStreamResponse(response *http.Response, stdout, stderr io.Writer) int {
+	reader := bufio.NewReaderSize(io.LimitReader(response.Body, maxStreamBodyBytes), 64<<10)
+	wroteOutput := false
+	sawDone := false
+	finalExitCode := 0
+	finalError := ""
+	for {
+		line, err := readStreamLine(reader, maxPayloadBytes)
+		if len(bytes.TrimSpace(line)) > 0 {
+			var frame streamFrame
+			if unmarshalErr := json.Unmarshal(line, &frame); unmarshalErr != nil {
+				_, _ = fmt.Fprintln(stderr, unmarshalErr)
+				return 1
+			}
+			if len(frame.Chunk) > 0 {
+				wroteOutput = true
+				_, _ = stdout.Write(frame.Chunk)
+			}
+			if frame.Done {
+				sawDone = true
+				finalExitCode = frame.ExitCode
+				finalError = frame.Error
+				break
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if !sawDone {
+		if !wroteOutput {
+			_, _ = io.WriteString(stderr, "docker proxy stream ended unexpectedly\n")
+		}
+		return 1
+	}
+	if finalError != "" && !wroteOutput {
+		_, _ = io.WriteString(stderr, finalError+"\n")
+	}
+	if response.StatusCode != http.StatusOK || finalExitCode != 0 || finalError != "" {
+		return 1
+	}
+	return 0
+}
+
+func readStreamLine(reader *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if len(line)+len(fragment) > limit {
+			return nil, errors.New("docker proxy stream frame exceeds the limit")
+		}
+		line = append(line, fragment...)
+		if err == nil {
+			return line, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) && len(line) > 0 {
+			return line, io.EOF
+		}
+		return nil, err
+	}
 }
 
 func writeResponse(writer http.ResponseWriter, status int, response Response) {
