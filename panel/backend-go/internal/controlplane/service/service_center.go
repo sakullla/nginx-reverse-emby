@@ -1,0 +1,1281 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+// Overall service states shown to users (R7). A service is active only when
+// every node that has to run its configuration applied it and the
+// certificate (https) is ready.
+const (
+	ServiceStatusActive   = "active"
+	ServiceStatusPending  = "pending"
+	ServiceStatusDegraded = "degraded"
+	ServiceStatusFailed   = "failed"
+	ServiceStatusDisabled = "disabled"
+	ServiceStatusBlocked  = "blocked"
+	ServiceStatusDeleting = "deleting"
+	ServiceStatusDeleted  = "deleted"
+)
+
+// Batch actions accepted by ServiceService.Batch.
+const (
+	ServiceBatchEnable  = "enable"
+	ServiceBatchDisable = "disable"
+	ServiceBatchDelete  = "delete"
+)
+
+const (
+	// serviceSnapshotV2Capability gates remote agents: without it an agent
+	// cannot receive service configuration and its changes stay blocked.
+	serviceSnapshotV2Capability = "service_snapshot_v2"
+	serviceReplayResourceField  = "service"
+	serviceProbeTimeout         = 8 * time.Second
+	serviceProbeTaskType        = "probe_backend_reachability"
+)
+
+var ErrServiceNotFound = errors.New("service not found")
+
+// ServiceInput is a complete service definition submitted on create (POST)
+// and replace (PUT). Control-plane owned values (state, entry token,
+// revision, managed listener) are never taken from input.
+type ServiceInput struct {
+	Kind             string                    `json:"kind"`
+	Name             string                    `json:"name,omitempty"`
+	EntryAgentID     string                    `json:"entry_agent_id"`
+	ServiceAgentID   string                    `json:"service_agent_id,omitempty"`
+	Enabled          *bool                     `json:"enabled,omitempty"`
+	Tags             []string                  `json:"tags,omitempty"`
+	Entry            storage.ServiceEntryPoint `json:"entry"`
+	Backends         []storage.ServiceBackend  `json:"backends"`
+	LoadBalancing    storage.LoadBalancing     `json:"load_balancing"`
+	Routing          storage.ServiceRouting    `json:"routing"`
+	Options          ServiceOptionsInput       `json:"options"`
+	PolicyRef        *storage.PolicyRef        `json:"policy_ref,omitempty"`
+	EgressProfileID  *int                      `json:"egress_profile_id,omitempty"`
+	AccessLogEnabled *bool                     `json:"access_log_enabled,omitempty"`
+	// CutoverMode selects how a cross-node entry move is applied: replace
+	// (default) retires the old entry automatically once the new one is
+	// live; parallel keeps both until cutover/complete.
+	CutoverMode string `json:"cutover_mode,omitempty"`
+}
+
+// ServiceOptionsInput carries advanced options. Basic auth takes plaintext
+// passwords (an empty password keeps the stored hash); proxy_redirect and
+// pass_proxy_headers fall back to their defaults (create) or stored values
+// (update) when omitted.
+type ServiceOptionsInput struct {
+	storage.ServiceOptions
+	BasicAuth        *servicespec.BasicAuthInput `json:"basic_auth,omitempty"`
+	ProxyRedirect    *bool                       `json:"proxy_redirect,omitempty"`
+	PassProxyHeaders *bool                       `json:"pass_proxy_headers,omitempty"`
+}
+
+// ServicePatch changes single fields. Name, tags and client_check never
+// produce a revision; enabled does.
+type ServicePatch struct {
+	Name        *string                  `json:"name,omitempty"`
+	Tags        *[]string                `json:"tags,omitempty"`
+	Enabled     *bool                    `json:"enabled,omitempty"`
+	ClientCheck *ServiceClientCheckInput `json:"client_check,omitempty"`
+}
+
+// ServiceClientCheckInput records the user's own client access result. It is
+// kept apart from system probes.
+type ServiceClientCheckInput struct {
+	Confirmed bool   `json:"confirmed"`
+	Note      string `json:"note,omitempty"`
+}
+
+type ServiceBatchInput struct {
+	Action string `json:"action"`
+	IDs    []int  `json:"ids"`
+}
+
+type ServiceBatchItem struct {
+	ID        int                      `json:"id"`
+	OK        bool                     `json:"ok"`
+	Error     string                   `json:"error,omitempty"`
+	Fields    []servicespec.FieldError `json:"fields,omitempty"`
+	Service   *ServiceView             `json:"service,omitempty"`
+	Operation *ServiceOperation        `json:"operation,omitempty"`
+}
+
+type ServiceBatchResult struct {
+	Action string             `json:"action"`
+	Items  []ServiceBatchItem `json:"items"`
+}
+
+// ServiceOperation is the revision operation a write produced. Writes that
+// change no runtime configuration (name, tags, client check) have none.
+type ServiceOperation struct {
+	ID     string                  `json:"id"`
+	Kind   string                  `json:"kind"`
+	Status string                  `json:"status,omitempty"`
+	NoOp   bool                    `json:"no_op,omitempty"`
+	Agents []ServiceOperationAgent `json:"agents"`
+}
+
+type ServiceOperationAgent struct {
+	AgentID         string `json:"agent_id"`
+	DesiredRevision int64  `json:"desired_revision"`
+}
+
+// ServiceMutationResult is returned by every write.
+type ServiceMutationResult struct {
+	Service   ServiceView       `json:"service"`
+	Operation *ServiceOperation `json:"operation,omitempty"`
+	Plan      *ServicePlan      `json:"plan,omitempty"`
+	Warnings  []string          `json:"warnings,omitempty"`
+}
+
+type ServiceListQuery struct {
+	Kind     string
+	AgentID  string
+	Status   string
+	Tag      string
+	Q        string
+	Page     int
+	PageSize int
+	Sort     string
+}
+
+type ServiceListPage struct {
+	Items    []ServiceView  `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+	Counts   map[string]int `json:"counts"`
+}
+
+// serviceCenterStore is the persistence ServiceService needs outside the
+// revision mutation (reads, metadata-only writes, final row removal).
+type serviceCenterStore interface {
+	ListServices(context.Context) ([]storage.Service, error)
+	GetService(context.Context, int) (storage.Service, bool, error)
+	SaveService(context.Context, storage.Service) error
+	DeleteService(context.Context, int) error
+	ListRelayListeners(context.Context, string) ([]storage.RelayListenerRow, error)
+	ListEgressProfiles(context.Context) ([]storage.EgressProfileRow, error)
+	SetRelayListenerManagedBy(context.Context, int, int) error
+}
+
+type serviceCenterAgentAPI interface {
+	Get(context.Context, string) (AgentSummary, error)
+	List(context.Context) ([]AgentSummary, error)
+}
+
+// serviceCenterRelayAPI creates and deletes service-managed listeners through
+// the relay listener service (PKI identity, certificates and its own
+// revision). Shared listeners are only read.
+type serviceCenterRelayAPI interface {
+	List(context.Context, string) ([]RelayListener, error)
+	Create(context.Context, string, RelayListenerInput) (RelayListener, error)
+	Delete(context.Context, string, int) (RelayListener, error)
+	AccessRelaySecurity(context.Context) (AccessRelaySecurity, error)
+}
+
+type serviceCenterCertAPI interface {
+	List(context.Context, string) ([]ManagedCertificate, error)
+}
+
+// serviceProbeRunner runs one probe_backend_reachability task and returns its
+// result, or a nil result when the agent did not answer in time.
+type serviceProbeRunner interface {
+	Probe(context.Context, string, map[string]any) (map[string]any, string, error)
+}
+
+// serviceCertificatePlanner decides, without writing, how an https entry gets
+// its certificate: reuse a matching managed certificate or issue one with an
+// available issuer. An error means https cannot be prepared; the service is
+// never downgraded to http.
+type serviceCertificatePlanner interface {
+	PlanCertificate(context.Context, string, string) (ServiceCertificatePlan, error)
+}
+
+// serviceCommit is one revision mutation of the services table. Prepare runs
+// inside the mutation with the per-agent revisions allocated for Targets and
+// returns the rows to write.
+type serviceCommit struct {
+	Kind             string
+	Request          any
+	Targets          []string
+	CreateIDs        []int
+	Delete           bool
+	Force            bool
+	ManagedListeners map[int]int
+	Prepare          func(map[string]int64) []storage.Service
+}
+
+type serviceCommitResult struct {
+	Operation ServiceOperation
+	Revisions map[string]int64
+	Saved     []storage.Service
+}
+
+type serviceCommitter interface {
+	Commit(context.Context, serviceCommit) (serviceCommitResult, error)
+}
+
+// ServiceServiceDeps wires ServiceService. Store must be the control-plane
+// store; Committer and Certificates default to the revision executor and the
+// managed certificate helpers when Store is a *storage.GormStore.
+type ServiceServiceDeps struct {
+	Store        serviceCenterStore
+	Agents       serviceCenterAgentAPI
+	Relays       serviceCenterRelayAPI
+	Certs        serviceCenterCertAPI
+	Tasks        *TaskService
+	Probes       serviceProbeRunner
+	Committer    serviceCommitter
+	Certificates serviceCertificatePlanner
+	AllocateID   func(context.Context) (int, error)
+	Now          func() time.Time
+	// DNSTokenProviderReady and DNSCredential mirror the rule service
+	// certificate issuer selection.
+	DNSTokenProviderReady func() bool
+	DNSCredential         func(context.Context, string) (DNSCredential, error)
+}
+
+// ServiceService orchestrates web and port services: validate and plan
+// (path, listener, certificate, conflicts), persist through one revision
+// mutation, observe per-node application, cut entries over, and delete with
+// shared-resource protection (ADR-2).
+type ServiceService struct {
+	cfg        config.Config
+	store      serviceCenterStore
+	agents     serviceCenterAgentAPI
+	relays     serviceCenterRelayAPI
+	certs      serviceCenterCertAPI
+	probes     serviceProbeRunner
+	committer  serviceCommitter
+	certPlans  serviceCertificatePlanner
+	allocateID func(context.Context) (int, error)
+	now        func() time.Time
+	mu         sync.Mutex
+}
+
+func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceService {
+	s := &ServiceService{
+		cfg: cfg, store: deps.Store, agents: deps.Agents, relays: deps.Relays, certs: deps.Certs,
+		probes: deps.Probes, committer: deps.Committer, certPlans: deps.Certificates,
+		allocateID: deps.AllocateID, now: deps.Now,
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if s.probes == nil && deps.Tasks != nil {
+		s.probes = taskServiceProbeRunner{tasks: deps.Tasks, timeout: serviceProbeTimeout}
+	}
+	if gorm, ok := deps.Store.(*storage.GormStore); ok {
+		if s.committer == nil {
+			s.committer = &revisionServiceCommitter{
+				cfg: cfg, executor: newConfigMutationExecutor(cfg, gorm),
+				dnsTokenProviderReady: deps.DNSTokenProviderReady, dnsCredential: deps.DNSCredential,
+			}
+		}
+		if s.certPlans == nil {
+			s.certPlans = ruleCertificatePlanner{
+				cfg: cfg, store: gorm,
+				dnsTokenProviderReady: deps.DNSTokenProviderReady, dnsCredential: deps.DNSCredential,
+			}
+		}
+	}
+	if s.allocateID == nil {
+		s.allocateID = s.defaultAllocateID
+	}
+	return s
+}
+
+func (s *ServiceService) defaultAllocateID(ctx context.Context) (int, error) {
+	if store, ok := s.store.(configIdentityAllocatorStore); ok {
+		allocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, store)
+		if err != nil {
+			return 0, err
+		}
+		return allocator.AllocateServiceID(0), nil
+	}
+	services, err := s.store.ListServices(ctx)
+	if err != nil {
+		return 0, err
+	}
+	next := 1
+	for _, service := range services {
+		for _, id := range storage.ServiceRuntimeEntryIDs(service) {
+			if id >= next {
+				next = id + 1
+			}
+		}
+	}
+	return next, nil
+}
+
+// List returns every service with its observed state.
+func (s *ServiceService) List(ctx context.Context) ([]ServiceView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	services, err := s.store.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]ServiceView, 0, len(services))
+	for _, service := range services {
+		current, gone, err := s.refresh(ctx, service, facts)
+		if err != nil {
+			return nil, err
+		}
+		if gone {
+			continue
+		}
+		views = append(views, s.present(current, facts))
+	}
+	return views, nil
+}
+
+// ListPage filters, sorts and pages the observed services.
+func (s *ServiceService) ListPage(ctx context.Context, query ServiceListQuery) (ServiceListPage, error) {
+	views, err := s.List(ctx)
+	if err != nil {
+		return ServiceListPage{}, err
+	}
+	counts := map[string]int{"all": len(views), storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+	filtered := make([]ServiceView, 0, len(views))
+	q := strings.ToLower(strings.TrimSpace(query.Q))
+	for _, view := range views {
+		counts[view.Kind]++
+		if kind := strings.TrimSpace(query.Kind); kind != "" && kind != "all" && view.Kind != kind {
+			continue
+		}
+		if agentID := strings.TrimSpace(query.AgentID); agentID != "" && !serviceUsesAgent(view, agentID) {
+			continue
+		}
+		if status := strings.TrimSpace(query.Status); status != "" && view.Status != status {
+			continue
+		}
+		if tag := strings.TrimSpace(query.Tag); tag != "" && !containsString(view.Tags, tag) {
+			continue
+		}
+		if q != "" && !serviceMatchesQuery(view, q) {
+			continue
+		}
+		filtered = append(filtered, view)
+	}
+	sortServiceViews(filtered, query.Sort)
+	page, pageSize := query.Page, query.PageSize
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = len(filtered)
+		if pageSize == 0 {
+			pageSize = 1
+		}
+	}
+	start := (page - 1) * pageSize
+	end := start + pageSize
+	if start > len(filtered) {
+		start = len(filtered)
+	}
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return ServiceListPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize, Counts: counts}, nil
+}
+
+func serviceUsesAgent(view ServiceView, agentID string) bool {
+	if view.EntryAgentID == agentID || view.ServiceAgentID == agentID {
+		return true
+	}
+	for _, node := range view.Nodes {
+		if node.AgentID == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+func serviceMatchesQuery(view ServiceView, q string) bool {
+	values := []string{view.Name, strconv.Itoa(view.ID), view.Entry.FrontendURL, view.EntryAgentID, view.ServiceAgentID}
+	if view.Entry.ListenPort > 0 {
+		values = append(values, strconv.Itoa(view.Entry.ListenPort))
+	}
+	values = append(values, view.Entry.SNIHosts...)
+	values = append(values, view.Tags...)
+	for _, backend := range view.Backends {
+		values = append(values, backend.URL, backend.Host)
+	}
+	for _, value := range values {
+		if strings.Contains(strings.ToLower(value), q) {
+			return true
+		}
+	}
+	return false
+}
+
+func sortServiceViews(views []ServiceView, order string) {
+	order = strings.TrimSpace(order)
+	desc := strings.HasPrefix(order, "-")
+	key := strings.TrimPrefix(order, "-")
+	less := func(i, j int) bool { return views[i].ID < views[j].ID }
+	switch key {
+	case "name":
+		less = func(i, j int) bool {
+			if views[i].Name == views[j].Name {
+				return views[i].ID < views[j].ID
+			}
+			return strings.ToLower(views[i].Name) < strings.ToLower(views[j].Name)
+		}
+	case "updated_at":
+		less = func(i, j int) bool {
+			if views[i].UpdatedAt == views[j].UpdatedAt {
+				return views[i].ID < views[j].ID
+			}
+			return views[i].UpdatedAt < views[j].UpdatedAt
+		}
+	case "status":
+		less = func(i, j int) bool {
+			if views[i].Status == views[j].Status {
+				return views[i].ID < views[j].ID
+			}
+			return views[i].Status < views[j].Status
+		}
+	}
+	sort.SliceStable(views, func(i, j int) bool {
+		if desc {
+			return less(j, i)
+		}
+		return less(i, j)
+	})
+}
+
+// Get returns one observed service. A deletion that completed while
+// observing returns ErrServiceNotFound.
+func (s *ServiceService) Get(ctx context.Context, id int) (ServiceView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	service, facts, err := s.loadService(ctx, id)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	current, gone, err := s.refresh(ctx, service, facts)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	if gone {
+		return ServiceView{}, ErrServiceNotFound
+	}
+	return s.present(current, facts), nil
+}
+
+// Reconcile advances every service once: automatic cutover retirement,
+// cutover and deletion completion. Get and List do the same per service.
+func (s *ServiceService) Reconcile(ctx context.Context) error {
+	_, err := s.List(ctx)
+	return err
+}
+
+// Preview is a dry run of create (id nil) or replace (id set): it returns
+// the normalized service, path, listener, certificate and cutover plans or
+// the field errors, and writes nothing.
+func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInput) (ServicePreview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return ServicePreview{}, err
+	}
+	var previous *storage.Service
+	if id != nil {
+		stored, found := facts.service(*id)
+		if !found {
+			return ServicePreview{}, ErrServiceNotFound
+		}
+		previous = &stored
+	}
+	candidateID := 0
+	if previous != nil {
+		candidateID = previous.ID
+	} else {
+		candidateID = facts.maxRuntimeID() + 1
+	}
+	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: previous, id: candidateID, dryRun: true})
+	if err != nil {
+		if fields := servicespec.FieldErrors(err); len(fields) > 0 {
+			return ServicePreview{Valid: false, Errors: fields}, nil
+		}
+		return ServicePreview{}, err
+	}
+	return ServicePreview{Valid: true, Errors: []servicespec.FieldError{}, Plan: plan.public()}, nil
+}
+
+// Create validates, plans and persists a new service in one revision
+// mutation. Field errors are returned as servicespec errors and nothing is
+// written.
+func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (ServiceMutationResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	id, err := s.allocateID(ctx)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if _, exists := facts.service(id); exists || id <= 0 {
+		return ServiceMutationResult{}, newConflictError("service id %d is not available", id)
+	}
+	plan, err := s.plan(ctx, facts, planRequest{input: input, id: id})
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.persistPlan(ctx, facts, plan, "service.create", input, nil)
+}
+
+// Update replaces the service definition. Entry changes on the same node are
+// applied atomically; entry moves to another node start a cutover.
+func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, facts, err := s.loadService(ctx, id)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if serviceIsDeleting(previous) {
+		return ServiceMutationResult{}, newConflictError("service %d is being deleted", id)
+	}
+	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id})
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.persistPlan(ctx, facts, plan, "service.update", input, &previous)
+}
+
+// Patch changes name, tags, enabled or the client check.
+func (s *ServiceService) Patch(ctx context.Context, id int, patch ServicePatch) (ServiceMutationResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, facts, err := s.loadService(ctx, id)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	return s.patch(ctx, facts, previous, patch)
+}
+
+func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previous storage.Service, patch ServicePatch) (ServiceMutationResult, error) {
+	if serviceIsDeleting(previous) {
+		return ServiceMutationResult{}, newConflictError("service %d is being deleted", previous.ID)
+	}
+	next := cloneService(previous)
+	if patch.Name != nil {
+		next.Name = *patch.Name
+	}
+	if patch.Tags != nil {
+		next.Tags = append([]string(nil), (*patch.Tags)...)
+	}
+	if patch.Enabled != nil {
+		next.Enabled = *patch.Enabled
+	}
+	if patch.ClientCheck != nil {
+		check := &storage.ServiceClientCheck{Confirmed: patch.ClientCheck.Confirmed, Note: strings.TrimSpace(patch.ClientCheck.Note)}
+		if check.Confirmed {
+			check.ConfirmedAt = s.timestamp()
+		}
+		next.State.ClientCheck = check
+	}
+	normalized, err := servicespec.Normalize(next, &previous)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	normalized.State = next.State
+	normalized.EntryToken = previous.EntryToken
+	normalized.Revision = previous.Revision
+	normalized.CreatedAt = previous.CreatedAt
+	normalized.UpdatedAt = s.timestamp()
+	if previous.Enabled == normalized.Enabled {
+		if err := s.store.SaveService(ctx, normalized); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		facts.replace(normalized)
+		return ServiceMutationResult{Service: s.present(normalized, facts)}, nil
+	}
+	others := facts.servicesExcept(normalized.ID)
+	if normalized.Enabled {
+		if err := servicespec.CheckConflicts(normalized, others, facts.listenerRows); err != nil {
+			return ServiceMutationResult{}, err
+		}
+	} else if err := servicespec.ValidateUDPProxyPairs(append(others, normalized)); err != nil {
+		return ServiceMutationResult{}, err
+	}
+	kind := "service.disable"
+	if normalized.Enabled {
+		kind = "service.enable"
+	}
+	plan := &servicePlan{service: normalized, previous: &previous}
+	return s.persistPlan(ctx, facts, plan, kind, patch, &previous)
+}
+
+// Retry re-probes, re-plans and re-publishes the current configuration. On a
+// deleting service it retries the cleanup of managed resources.
+func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, facts, err := s.loadService(ctx, id)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if serviceIsDeleting(previous) {
+		return s.retryDeletion(ctx, facts, previous)
+	}
+	input := serviceInputFromService(previous)
+	plan, err := s.plan(ctx, facts, planRequest{input: input, previous: &previous, id: id, retry: true})
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	plan.service.State.LastError = ""
+	if plan.service.State.Cutover != nil {
+		plan.service.State.Cutover.LastError = ""
+	}
+	plan.force = true
+	return s.persistPlan(ctx, facts, plan, "service.retry", map[string]any{"retry": id}, &previous)
+}
+
+// Batch applies enable, disable or delete to each service independently.
+func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (ServiceBatchResult, error) {
+	action := strings.ToLower(strings.TrimSpace(input.Action))
+	switch action {
+	case ServiceBatchEnable, ServiceBatchDisable, ServiceBatchDelete:
+	default:
+		return ServiceBatchResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "action", Message: "action must be enable, disable, or delete"}}}
+	}
+	if len(input.IDs) == 0 {
+		return ServiceBatchResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "ids", Message: "ids must not be empty"}}}
+	}
+	result := ServiceBatchResult{Action: action, Items: make([]ServiceBatchItem, 0, len(input.IDs))}
+	seen := map[int]struct{}{}
+	for _, id := range input.IDs {
+		if _, duplicate := seen[id]; duplicate {
+			continue
+		}
+		seen[id] = struct{}{}
+		// Each item is its own operation; the request idempotency key belongs
+		// to the batch as a whole and is not reused per item.
+		itemCtx := withoutMutationIdempotency(ctx)
+		var (
+			outcome ServiceMutationResult
+			err     error
+		)
+		switch action {
+		case ServiceBatchDelete:
+			outcome, err = s.Delete(itemCtx, id)
+		default:
+			enabled := action == ServiceBatchEnable
+			outcome, err = s.Patch(itemCtx, id, ServicePatch{Enabled: &enabled})
+		}
+		item := ServiceBatchItem{ID: id, OK: err == nil}
+		if err != nil {
+			item.Error = err.Error()
+			item.Fields = servicespec.FieldErrors(err)
+		} else {
+			view := outcome.Service
+			item.Service = &view
+			item.Operation = outcome.Operation
+		}
+		result.Items = append(result.Items, item)
+	}
+	return result, nil
+}
+
+// persistPlan writes a planned service. Runtime-neutral changes (name, tags,
+// state) are saved directly without a revision; everything else goes
+// through one revision mutation for the affected agents.
+func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, plan *servicePlan, kind string, request any, previous *storage.Service) (ServiceMutationResult, error) {
+	now := s.timestamp()
+	service := plan.service
+	service.UpdatedAt = now
+	if service.CreatedAt == "" {
+		service.CreatedAt = now
+	}
+	if previous != nil && !plan.force && !plan.listener.needsCreate() && len(serviceChangedTargets(previous, service, facts)) == 0 {
+		if err := s.store.SaveService(ctx, service); err != nil {
+			return ServiceMutationResult{}, err
+		}
+		facts.replace(service)
+		return ServiceMutationResult{Service: s.present(service, facts), Plan: plan.public(), Warnings: plan.warnings}, nil
+	}
+	if previous != nil && serviceForwardingChanged(*previous, service) && service.State.ClientCheck != nil && service.State.ClientCheck.Confirmed {
+		// The old client confirmation cannot prove the new configuration. It
+		// is kept with its time and shown as no longer applicable.
+		check := *service.State.ClientCheck
+		check.Confirmed = false
+		service.State.ClientCheck = &check
+	}
+
+	createdListener, err := s.ensurePlannedListener(ctx, plan, &service)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	targets := serviceChangedTargets(previous, service, facts)
+	if createdListener != nil {
+		targets = uniqueAgentIDs(append(targets, strings.TrimSpace(createdListener.AgentID)))
+	}
+	if len(targets) == 0 {
+		targets = serviceRuntimeAgents(service, facts)
+	}
+	managed := map[int]int{}
+	if service.Routing.ManagedListenerID > 0 {
+		managed[service.Routing.ManagedListenerID] = service.ID
+	}
+	commit := serviceCommit{
+		Kind: kind, Request: request, Targets: targets, Force: plan.force, ManagedListeners: managed,
+		Prepare: func(revisions map[string]int64) []storage.Service {
+			stamped := cloneService(service)
+			stampServiceRevision(&stamped, revisions)
+			return []storage.Service{stamped}
+		},
+	}
+	if previous == nil {
+		commit.CreateIDs = []int{service.ID}
+	}
+	result, err := s.committer.Commit(ctx, commit)
+	if err != nil {
+		if createdListener != nil {
+			// The listener was created for this write only; a failed write
+			// must not leave it behind.
+			_, _ = s.relays.Delete(withoutMutationIdempotency(ctx), createdListener.AgentID, createdListener.ID)
+		}
+		return ServiceMutationResult{}, err
+	}
+	saved := service
+	if len(result.Saved) > 0 {
+		saved = result.Saved[0]
+	}
+	facts.replace(saved)
+	if previous != nil {
+		s.releaseUnusedManagedListeners(ctx, facts, *previous, saved)
+	}
+	refreshed, err := s.reloadFacts(ctx, facts)
+	if err != nil {
+		return ServiceMutationResult{}, err
+	}
+	if current, ok := refreshed.service(saved.ID); ok {
+		saved = current
+	}
+	operation := result.Operation
+	return ServiceMutationResult{Service: s.present(saved, refreshed), Operation: &operation, Plan: plan.public(), Warnings: plan.warnings}, nil
+}
+
+// stampServiceRevision records the allocated revision of the entry agent and
+// binds probe results taken for this write to it.
+func stampServiceRevision(service *storage.Service, revisions map[string]int64) {
+	if revision, ok := revisions[service.EntryAgentID]; ok && revision > 0 {
+		service.Revision = int(revision)
+		for index := range service.State.Probes {
+			if service.State.Probes[index].PublishedRevision == 0 {
+				service.State.Probes[index].PublishedRevision = int(revision)
+			}
+		}
+	}
+}
+
+func (s *ServiceService) loadService(ctx context.Context, id int) (storage.Service, *serviceFacts, error) {
+	if id <= 0 {
+		return storage.Service{}, nil, ErrServiceNotFound
+	}
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return storage.Service{}, nil, err
+	}
+	service, found := facts.service(id)
+	if !found {
+		return storage.Service{}, nil, ErrServiceNotFound
+	}
+	return service, facts, nil
+}
+
+func (s *ServiceService) timestamp() string {
+	return s.now().UTC().Format(time.RFC3339)
+}
+
+// serviceFacts is one consistent read of the inputs planning and observation
+// need.
+type serviceFacts struct {
+	services       []storage.Service
+	agents         map[string]AgentSummary
+	agentIDs       []string
+	listenerRows   []storage.RelayListenerRow
+	egressProfiles []storage.EgressProfileRow
+	certificates   []storage.ManagedCertificateRow
+	certsLoaded    bool
+}
+
+func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {
+	services, err := s.store.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agentList, err := s.agents.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listeners, err := s.store.ListRelayListeners(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	profiles, err := s.store.ListEgressProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	facts := &serviceFacts{services: services, agents: map[string]AgentSummary{}, listenerRows: listeners, egressProfiles: profiles}
+	for _, agent := range agentList {
+		id := strings.TrimSpace(agent.ID)
+		if id == "" {
+			continue
+		}
+		facts.agents[id] = agent
+		facts.agentIDs = append(facts.agentIDs, id)
+	}
+	if s.certs != nil {
+		certs, err := s.certs.List(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, cert := range certs {
+			facts.certificates = append(facts.certificates, managedCertificateToRow(cert))
+		}
+		facts.certsLoaded = true
+	}
+	return facts, nil
+}
+
+func (s *ServiceService) reloadFacts(ctx context.Context, _ *serviceFacts) (*serviceFacts, error) {
+	return s.loadFacts(ctx)
+}
+
+func (f *serviceFacts) service(id int) (storage.Service, bool) {
+	for _, service := range f.services {
+		if service.ID == id {
+			return cloneService(service), true
+		}
+	}
+	return storage.Service{}, false
+}
+
+func (f *serviceFacts) servicesExcept(id int) []storage.Service {
+	others := make([]storage.Service, 0, len(f.services))
+	for _, service := range f.services {
+		if service.ID != id {
+			others = append(others, service)
+		}
+	}
+	return others
+}
+
+func (f *serviceFacts) replace(service storage.Service) {
+	for index := range f.services {
+		if f.services[index].ID == service.ID {
+			f.services[index] = cloneService(service)
+			return
+		}
+	}
+	f.services = append(f.services, cloneService(service))
+}
+
+func (f *serviceFacts) remove(id int) {
+	f.services = f.servicesExcept(id)
+}
+
+func (f *serviceFacts) maxRuntimeID() int {
+	max := 0
+	for _, service := range f.services {
+		for _, id := range storage.ServiceRuntimeEntryIDs(service) {
+			if id > max {
+				max = id
+			}
+		}
+	}
+	return max
+}
+
+func (f *serviceFacts) listener(id int) (storage.RelayListenerRow, bool) {
+	for _, row := range f.listenerRows {
+		if row.ID == id {
+			return row, true
+		}
+	}
+	return storage.RelayListenerRow{}, false
+}
+
+func (f *serviceFacts) agent(id string) (AgentSummary, bool) {
+	agent, ok := f.agents[strings.TrimSpace(id)]
+	return agent, ok
+}
+
+func cloneService(service storage.Service) storage.Service {
+	data, err := json.Marshal(service)
+	if err != nil {
+		return service
+	}
+	var cloned storage.Service
+	if err := json.Unmarshal(data, &cloned); err != nil {
+		return service
+	}
+	cloned.EntryToken = service.EntryToken
+	if service.State.Cutover != nil && service.State.Cutover.Previous != nil && cloned.State.Cutover != nil && cloned.State.Cutover.Previous != nil {
+		cloned.State.Cutover.Previous.Config.EntryToken = service.State.Cutover.Previous.Config.EntryToken
+	}
+	return cloned
+}
+
+func serviceIsDeleting(service storage.Service) bool {
+	return service.State.Deletion != nil && service.State.Deletion.Pending
+}
+
+// serviceRuntimeComparable is the runtime projection of a service on one
+// agent without volatile metadata (revision) and without the display fields
+// (name, tags) whose edits never produce a revision.
+func serviceRuntimeComparable(service storage.Service, agentID string) string {
+	rows, err := storage.CompileServiceRows(service)
+	if err != nil {
+		return "invalid:" + err.Error()
+	}
+	rows = rows.ForAgent(agentID)
+	for index := range rows.HTTPRules {
+		rows.HTTPRules[index].Revision = 0
+		rows.HTTPRules[index].TagsJSON = ""
+	}
+	for index := range rows.L4Rules {
+		rows.L4Rules[index].Revision = 0
+		rows.L4Rules[index].Name = ""
+		rows.L4Rules[index].TagsJSON = ""
+	}
+	data, _ := json.Marshal(rows)
+	return string(data)
+}
+
+// serviceChangedTargets lists the agents whose runtime entries of this
+// service change, plus the relay listener agents of the old and new paths
+// (they publish the hop the entry dials).
+func serviceChangedTargets(before *storage.Service, after storage.Service, facts *serviceFacts) []string {
+	agents := map[string]struct{}{}
+	collect := func(service storage.Service) {
+		for _, agentID := range storage.ServiceEntryAgentIDs(service) {
+			agents[agentID] = struct{}{}
+		}
+		if serviceIsDeleting(service) && service.EntryAgentID != "" {
+			agents[service.EntryAgentID] = struct{}{}
+		}
+	}
+	if before != nil {
+		collect(*before)
+	}
+	collect(after)
+	changed := []string{}
+	for agentID := range agents {
+		left := ""
+		if before != nil {
+			left = serviceRuntimeComparable(*before, agentID)
+		}
+		if left != serviceRuntimeComparable(after, agentID) {
+			changed = append(changed, agentID)
+		}
+	}
+	if len(changed) == 0 {
+		return []string{}
+	}
+	listeners := []int{}
+	if before != nil {
+		listeners = append(listeners, serviceListenerIDs(*before)...)
+	}
+	listeners = append(listeners, serviceListenerIDs(after)...)
+	for _, listenerID := range listeners {
+		if row, ok := facts.listener(listenerID); ok {
+			changed = append(changed, strings.TrimSpace(row.AgentID))
+		}
+	}
+	return uniqueAgentIDs(changed)
+}
+
+// serviceListenerIDs lists the relay listeners a service uses, including a
+// previous cutover entry, even while it is deleting.
+func serviceListenerIDs(service storage.Service) []int {
+	copyService := service
+	copyService.State.Deletion = nil
+	seen := map[int]struct{}{}
+	ids := []int{}
+	add := func(layers [][]int) {
+		for _, layer := range layers {
+			for _, id := range layer {
+				if _, ok := seen[id]; !ok && id > 0 {
+					seen[id] = struct{}{}
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	add(storage.ServiceRelayLayers(copyService))
+	if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil {
+		add(storage.ServiceRelayLayers(cutover.Previous.Config))
+	}
+	sort.Ints(ids)
+	return ids
+}
+
+// serviceRuntimeAgents lists every agent that runs or relays the service.
+func serviceRuntimeAgents(service storage.Service, facts *serviceFacts) []string {
+	agents := append([]string(nil), storage.ServiceEntryAgentIDs(service)...)
+	if len(agents) == 0 && strings.TrimSpace(service.EntryAgentID) != "" {
+		agents = append(agents, strings.TrimSpace(service.EntryAgentID))
+	}
+	for _, listenerID := range serviceListenerIDs(service) {
+		if row, ok := facts.listener(listenerID); ok {
+			agents = append(agents, strings.TrimSpace(row.AgentID))
+		}
+	}
+	return uniqueAgentIDs(agents)
+}
+
+// serviceForwardingChanged reports a change of anything that affects how
+// clients reach the backend (everything except name, tags and state).
+func serviceForwardingChanged(before, after storage.Service) bool {
+	left := cloneService(before)
+	right := cloneService(after)
+	for _, service := range []*storage.Service{&left, &right} {
+		service.Name = ""
+		service.Tags = nil
+		service.State = storage.ServiceState{}
+		service.Revision = 0
+		service.CreatedAt = ""
+		service.UpdatedAt = ""
+	}
+	leftJSON, _ := json.Marshal(left)
+	rightJSON, _ := json.Marshal(right)
+	return string(leftJSON) != string(rightJSON)
+}
+
+func serviceInputFromService(service storage.Service) ServiceInput {
+	enabled := service.Enabled
+	proxyRedirect := service.Options.ProxyRedirect
+	passProxyHeaders := service.Options.PassProxyHeaders
+	options := ServiceOptionsInput{ServiceOptions: service.Options, ProxyRedirect: &proxyRedirect, PassProxyHeaders: &passProxyHeaders}
+	options.ServiceOptions.BasicAuth = nil
+	if auth := service.Options.BasicAuth; auth != nil {
+		// Users without a password keep their stored hash.
+		input := &servicespec.BasicAuthInput{Enabled: auth.Enabled, Realm: auth.Realm}
+		for _, user := range auth.Users {
+			input.Users = append(input.Users, servicespec.BasicAuthUserInput{Username: user.Username})
+		}
+		options.BasicAuth = input
+	}
+	mode := ""
+	if service.State.Cutover != nil {
+		mode = service.State.Cutover.Mode
+	}
+	return ServiceInput{
+		Kind: service.Kind, Name: service.Name, EntryAgentID: service.EntryAgentID, ServiceAgentID: service.ServiceAgentID,
+		Enabled: &enabled, Tags: append([]string(nil), service.Tags...), Entry: service.Entry,
+		Backends: append([]storage.ServiceBackend(nil), service.Backends...), LoadBalancing: service.LoadBalancing,
+		Routing: service.Routing, Options: options, PolicyRef: service.PolicyRef, EgressProfileID: service.EgressProfileID,
+		AccessLogEnabled: service.AccessLogEnabled, CutoverMode: mode,
+	}
+}
+
+// withoutMutationIdempotency drops the request idempotency key for nested
+// writes (listener creation, batch items), so only the service mutation
+// itself is bound to the client's Idempotency-Key and captured for the 202
+// envelope.
+func withoutMutationIdempotency(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	nested, _ := revision.WithMutationContext(ctx, revision.MutationContextOptions{})
+	return nested
+}
+
+// revisionServiceCommitter persists service writes through the revision
+// mutation executor: the services rows, listener ownership and https
+// certificate rows change in the same transaction that allocates the
+// revisions of the affected agents.
+type revisionServiceCommitter struct {
+	cfg                   config.Config
+	executor              *revision.Executor
+	dnsTokenProviderReady func() bool
+	dnsCredential         func(context.Context, string) (DNSCredential, error)
+}
+
+func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCommit) (serviceCommitResult, error) {
+	if c == nil || c.executor == nil {
+		return serviceCommitResult{}, errRevisionMutationStoreRequired
+	}
+	if len(commit.Targets) == 0 {
+		return serviceCommitResult{}, fmt.Errorf("%w: service write has no target agent", ErrInvalidArgument)
+	}
+	var saved []storage.Service
+	var revisions map[string]int64
+	postCommit := []func(){}
+	action := revision.DependencyActionApply
+	if commit.Delete {
+		action = revision.DependencyActionDelete
+	}
+	result, err := c.executor.Execute(ctx, revision.MutationRequest{
+		Kind:             commit.Kind,
+		DependencyAction: action,
+		ForceRevision:    commit.Force,
+		Request:          commit.Request,
+		Targets:          configMutationTargets(c.cfg, commit.Targets, nil),
+		ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
+			return serviceRuntimeResourceState(ctx, tx)
+		},
+		ReplayResourceField: serviceReplayResourceField,
+		ReplayResource: func() any {
+			if len(saved) == 0 {
+				return nil
+			}
+			return redactService(saved[0])
+		},
+		Mutate: func(ctx context.Context, tx *storage.GormStore, allocated map[string]int64) error {
+			revisions = allocated
+			for _, id := range commit.CreateIDs {
+				if _, found, err := tx.GetService(ctx, id); err != nil {
+					return err
+				} else if found {
+					return newConflictError("service id %d already exists", id)
+				}
+			}
+			saved = commit.Prepare(allocated)
+			if err := tx.SaveServices(ctx, saved); err != nil {
+				return err
+			}
+			for listenerID, serviceID := range commit.ManagedListeners {
+				if err := tx.SetRelayListenerManagedBy(ctx, listenerID, serviceID); err != nil {
+					return err
+				}
+			}
+			actions, err := c.prepareCertificates(ctx, tx, saved)
+			if err != nil {
+				return err
+			}
+			postCommit = append(postCommit, actions...)
+			return nil
+		},
+	})
+	if err != nil {
+		return serviceCommitResult{}, err
+	}
+	runConfigPostCommitActions(postCommit)
+	operation := ServiceOperation{
+		ID: result.Operation.ID, Kind: result.Operation.Kind, Status: result.Operation.Status, NoOp: result.NoOp,
+		Agents: make([]ServiceOperationAgent, 0, len(result.Agents)),
+	}
+	for _, agent := range result.Agents {
+		operation.Agents = append(operation.Agents, ServiceOperationAgent{AgentID: agent.AgentID, DesiredRevision: agent.DesiredRevision})
+	}
+	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved}, nil
+}
+
+// prepareCertificates makes sure every https entry of the written services
+// has a managed certificate targeting its entry agent, as https rules did.
+func (c *revisionServiceCommitter) prepareCertificates(ctx context.Context, tx *storage.GormStore, services []storage.Service) ([]func(), error) {
+	helper := &ruleService{
+		cfg: c.cfg, store: tx, revisionMutation: true,
+		dnsTokenProviderReady: c.dnsTokenProviderReady, dnsCredential: c.dnsCredential,
+	}
+	actions := []func(){}
+	for _, service := range services {
+		if service.Kind != storage.ServiceKindWeb || serviceIsDeleting(service) {
+			continue
+		}
+		scheme, _, ok := parseRuleFrontendTarget(service.Entry.FrontendURL)
+		if !ok || scheme != "https" {
+			continue
+		}
+		rule := HTTPRule{AgentID: service.EntryAgentID, FrontendURL: service.Entry.FrontendURL, Tags: append([]string(nil), service.Tags...)}
+		original, next, changed, err := helper.prepareManagedCertificatesForRuleMutation(ctx, service.EntryAgentID, &rule, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		if !changed {
+			continue
+		}
+		issueIDs, err := helper.prepareAutoManagedDNSCertificateIssues(original, next)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.SaveManagedCertificates(ctx, next); err != nil {
+			return nil, err
+		}
+		for _, certID := range issueIDs {
+			certID := certID
+			actions = append(actions, func() { ManagedCertificateDispatcher().Submit(certID) })
+		}
+	}
+	return actions, nil
+}
+
+// serviceRuntimeResourceState is the global runtime projection of all
+// services. Any runtime change makes every target of the mutation changed,
+// as the rule-era resource state did.
+func serviceRuntimeResourceState(ctx context.Context, tx *storage.GormStore) (any, error) {
+	services, err := tx.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := storage.CompileServicesRows(services)
+	if err != nil {
+		return nil, err
+	}
+	for index := range rows.HTTPRules {
+		rows.HTTPRules[index].Revision = 0
+	}
+	for index := range rows.L4Rules {
+		rows.L4Rules[index].Revision = 0
+	}
+	return rows, nil
+}
+
+// taskServiceProbeRunner dispatches probe_backend_reachability and waits a
+// bounded time for the result.
+type taskServiceProbeRunner struct {
+	tasks   *TaskService
+	timeout time.Duration
+}
+
+func (r taskServiceProbeRunner) Probe(ctx context.Context, agentID string, payload map[string]any) (map[string]any, string, error) {
+	if r.tasks == nil {
+		return nil, "", errTaskSessionUnavailable
+	}
+	record, err := r.tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{AgentID: agentID, Type: serviceProbeTaskType, Payload: payload})
+	if err != nil {
+		return nil, "", err
+	}
+	if record.State == "completed" {
+		return record.Result, record.ID, nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	final, err := r.tasks.WaitForTask(waitCtx, record.ID)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, record.ID, nil
+		}
+		return map[string]any{"status": "untested", "error": err.Error()}, record.ID, nil
+	}
+	return final.Result, final.ID, nil
+}

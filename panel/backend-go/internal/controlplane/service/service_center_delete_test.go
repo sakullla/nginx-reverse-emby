@@ -1,0 +1,175 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+func retainedKinds(deletion *storage.ServiceDeletion) map[string]storage.ServiceRetainedResource {
+	kinds := map[string]storage.ServiceRetainedResource{}
+	if deletion == nil {
+		return kinds
+	}
+	for _, item := range deletion.Retained {
+		kinds[item.Kind] = item
+	}
+	return kinds
+}
+
+func TestServiceCenterDeleteRemovesUnusedManagedListener(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "home", "https://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	id := created.Service.ID
+	listenerID := created.Plan.Listener.ListenerID
+
+	deleted, err := h.svc.Delete(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.Service.Status != ServiceStatusDeleting || deleted.Operation == nil {
+		t.Fatalf("delete view = %s op %#v", deleted.Service.Status, deleted.Operation)
+	}
+	if !h.committer.last().Delete || strings.Join(sortedTargets(h.committer.last()), ",") != "edge-a,home" {
+		t.Fatalf("delete commit = %#v", h.committer.last())
+	}
+	if agents := h.runtimeAgents(id); len(agents) != 0 {
+		t.Fatalf("deleting service still has runtime entries on %v", agents)
+	}
+	if _, exists := h.listenerRow(listenerID); exists || len(h.relays.deletes) != 1 {
+		t.Fatalf("dedicated listener not removed: deletes %v", h.relays.deletes)
+	}
+	deletion := deleted.Service.Deletion
+	if deletion == nil || len(deletion.DeletedListenerIDs) != 1 || deletion.DeletedListenerIDs[0] != listenerID {
+		t.Fatalf("deletion = %#v", deletion)
+	}
+	kinds := retainedKinds(deletion)
+	if kinds["certificate"].Reason == "" || kinds["agent"].Reason == "" {
+		t.Fatalf("retained resources = %#v", deletion.Retained)
+	}
+	// The listener removal on the service node is part of the deletion.
+	if deletion.RequiredRevision["home"] != h.agents.agents["home"].DesiredRevision {
+		t.Fatalf("required revisions = %#v", deletion.RequiredRevision)
+	}
+	h.applyAll()
+	if _, err := h.svc.Get(context.Background(), id); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("applied deletion still visible: %v", err)
+	}
+}
+
+func TestServiceCenterDeleteKeepsSharedListener(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	first := h.create(webInput("edge-a", "home", "http://one.example.com", "http://10.0.0.8:8096"))
+	listenerID := first.Plan.Listener.ListenerID
+	// The second service references the listener the first one created.
+	second := webInput("edge-b", "", "http://two.example.com", "http://10.0.0.9:8096")
+	second.Routing = storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: [][]int{{listenerID}}}
+	other := h.create(second)
+	h.applyAll()
+
+	deleted, err := h.svc.Delete(context.Background(), first.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := h.listenerRow(listenerID); !exists || len(h.relays.deletes) != 0 {
+		t.Fatal("listener used by another service was deleted")
+	}
+	retained := retainedKinds(deleted.Service.Deletion)["relay_listener"]
+	if retained.ID != itoa(listenerID) || !strings.Contains(retained.Reason, "#"+itoa(other.Service.ID)) {
+		t.Fatalf("retained listener = %#v", retained)
+	}
+	if row, _ := h.listenerRow(listenerID); row.ManagedByServiceID != nil {
+		t.Fatalf("kept listener still owned by the deleted service: %v", *row.ManagedByServiceID)
+	}
+	h.applyAll()
+	if view := h.get(other.Service.ID); view.Status != ServiceStatusActive {
+		t.Fatalf("remaining service affected: %s (%s)", view.Status, view.StatusReason)
+	}
+	if _, err := h.svc.Get(context.Background(), first.Service.ID); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("deleted service = %v", err)
+	}
+}
+
+func TestServiceCenterDeleteWaitsForOfflineNode(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(portInput("edge-a", "", 2222, "10.0.0.5", 22))
+	h.applyAll()
+	h.setOffline("edge-a", true)
+	deleted, err := h.svc.Delete(context.Background(), created.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.Service.Status != ServiceStatusDeleting || !strings.Contains(deleted.Service.StatusReason, "edge-a") {
+		t.Fatalf("offline delete = %s (%s)", deleted.Service.Status, deleted.Service.StatusReason)
+	}
+	for i := 0; i < 2; i++ {
+		if view := h.get(created.Service.ID); view.Status != ServiceStatusDeleting {
+			t.Fatalf("deleting service disappeared or changed: %s", view.Status)
+		}
+	}
+	views, err := h.svc.List(context.Background())
+	if err != nil || len(views) != 1 || views[0].Status != ServiceStatusDeleting {
+		t.Fatalf("list during offline delete = %#v err %v", views, err)
+	}
+	// Deleting again is a retry, not a second removal revision.
+	commits := len(h.committer.commits)
+	if again, err := h.svc.Delete(context.Background(), created.Service.ID); err != nil || again.Service.Status != ServiceStatusDeleting || len(h.committer.commits) != commits {
+		t.Fatalf("repeated delete = %#v err %v", again.Service.Status, err)
+	}
+	// Writes to a deleting service are refused.
+	if _, err := h.svc.Update(context.Background(), created.Service.ID, portInput("edge-a", "", 2223, "10.0.0.5", 22)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("update while deleting = %v", err)
+	}
+	h.setOffline("edge-a", false)
+	h.apply("edge-a")
+	if _, err := h.svc.Get(context.Background(), created.Service.ID); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("deletion did not finish after the node applied it: %v", err)
+	}
+}
+
+func TestServiceCenterDeleteCleanupFailureCanBeRetried(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	created := h.create(webInput("edge-a", "home", "http://media.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	h.relays.deleteErr = errors.New("relay listener service unavailable")
+	deleted, err := h.svc.Delete(context.Background(), created.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retained := retainedKinds(deleted.Service.Deletion)["relay_listener"]; !strings.Contains(retained.Reason, "retry") {
+		t.Fatalf("cleanup failure not reported: %#v", deleted.Service.Deletion)
+	}
+	h.relays.deleteErr = nil
+	retried, err := h.svc.Retry(context.Background(), created.Service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retried.Service.Deletion == nil || len(retried.Service.Deletion.DeletedListenerIDs) != 1 || len(h.store.listeners) != 0 {
+		t.Fatalf("retry did not finish cleanup: %#v", retried.Service.Deletion)
+	}
+	if _, ok := retainedKinds(retried.Service.Deletion)["relay_listener"]; ok {
+		t.Fatalf("stale retained listener: %#v", retried.Service.Deletion.Retained)
+	}
+}
+
+func TestServiceCenterDeleteRefusesBreakingUDPProxyPair(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	proxy := func(protocol string) ServiceInput {
+		return ServiceInput{Kind: storage.ServiceKindPort, EntryAgentID: "edge-a",
+			Entry: storage.ServiceEntryPoint{Protocol: protocol, ListenPort: 1080, ListenMode: "proxy"}}
+	}
+	tcp := h.create(proxy("tcp"))
+	h.create(proxy("udp"))
+	_, err := h.svc.Delete(context.Background(), tcp.Service.ID)
+	if !errors.Is(err, servicespec.ErrConflict) {
+		t.Fatalf("delete of the TCP partner = %v", err)
+	}
+	if serviceIsDeleting(h.stored(tcp.Service.ID)) {
+		t.Fatal("refused delete changed the service")
+	}
+}

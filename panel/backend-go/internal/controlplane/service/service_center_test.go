@@ -1,0 +1,733 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+// ---- harness -------------------------------------------------------------
+
+type scHarness struct {
+	t         *testing.T
+	svc       *ServiceService
+	store     *scStore
+	agents    *scAgents
+	relays    *scRelays
+	certs     *scCerts
+	probes    *scProbes
+	committer *scCommitter
+	planner   *scCertPlanner
+	clock     time.Time
+}
+
+func newServiceCenterHarness(t *testing.T) *scHarness {
+	t.Helper()
+	h := &scHarness{t: t, clock: time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)}
+	h.store = &scStore{services: map[int]storage.Service{}}
+	h.agents = &scAgents{agents: map[string]AgentSummary{}}
+	h.relays = &scRelays{h: h, security: AccessRelaySecurity{Ready: true, Mode: "pki_mtls", Transport: "tls_tcp"}}
+	h.certs = &scCerts{}
+	h.probes = &scProbes{script: map[string]map[string]any{}}
+	h.committer = &scCommitter{h: h}
+	h.planner = &scCertPlanner{}
+	for _, id := range []string{"edge-a", "edge-b", "home"} {
+		h.agents.agents[id] = AgentSummary{ID: id, Name: id, Status: "online", Capabilities: []string{serviceSnapshotV2Capability}, LastSeenIPv4: "203.0.113.50"}
+	}
+	h.agents.agents["local"] = AgentSummary{ID: "local", Name: "local", Status: "online", IsLocal: true}
+	h.svc = NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{
+		Store: h.store, Agents: h.agents, Relays: h.relays, Certs: h.certs, Probes: h.probes,
+		Committer: h.committer, Certificates: h.planner, Now: func() time.Time { return h.clock },
+	})
+	return h
+}
+
+// apply marks agents as having applied their desired revision.
+func (h *scHarness) apply(agentIDs ...string) {
+	for _, id := range agentIDs {
+		agent := h.agents.agents[id]
+		agent.LastApplyRevision = agent.DesiredRevision
+		agent.CurrentRevision = agent.DesiredRevision
+		agent.LastApplyStatus = "success"
+		agent.LastApplyMessage = ""
+		h.agents.agents[id] = agent
+	}
+}
+
+func (h *scHarness) applyAll() {
+	ids := make([]string, 0, len(h.agents.agents))
+	for id := range h.agents.agents {
+		ids = append(ids, id)
+	}
+	h.apply(ids...)
+}
+
+func (h *scHarness) fail(agentID, message string) {
+	agent := h.agents.agents[agentID]
+	agent.LastApplyRevision = agent.DesiredRevision
+	agent.LastApplyStatus = "failed"
+	agent.LastApplyMessage = message
+	h.agents.agents[agentID] = agent
+}
+
+func (h *scHarness) setOffline(agentID string, offline bool) {
+	agent := h.agents.agents[agentID]
+	agent.Status = "online"
+	if offline {
+		agent.Status = "offline"
+	}
+	h.agents.agents[agentID] = agent
+}
+
+func (h *scHarness) create(input ServiceInput) ServiceMutationResult {
+	h.t.Helper()
+	result, err := h.svc.Create(context.Background(), input)
+	if err != nil {
+		h.t.Fatalf("create: %v", err)
+	}
+	return result
+}
+
+func (h *scHarness) get(id int) ServiceView {
+	h.t.Helper()
+	view, err := h.svc.Get(context.Background(), id)
+	if err != nil {
+		h.t.Fatalf("get %d: %v", id, err)
+	}
+	return view
+}
+
+func (h *scHarness) stored(id int) storage.Service {
+	h.t.Helper()
+	service, ok := h.store.services[id]
+	if !ok {
+		h.t.Fatalf("service %d not stored", id)
+	}
+	return service
+}
+
+func (h *scHarness) runtimeAgents(id int) []string {
+	h.t.Helper()
+	rows, err := storage.CompileServiceRows(h.stored(id))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	agents := []string{}
+	for _, row := range rows.HTTPRules {
+		agents = append(agents, row.AgentID)
+	}
+	for _, row := range rows.L4Rules {
+		agents = append(agents, row.AgentID)
+	}
+	sort.Strings(agents)
+	return agents
+}
+
+func webInput(entryAgent, serviceAgent, frontend, backend string) ServiceInput {
+	return ServiceInput{
+		Kind: storage.ServiceKindWeb, EntryAgentID: entryAgent, ServiceAgentID: serviceAgent,
+		Entry:    storage.ServiceEntryPoint{FrontendURL: frontend},
+		Backends: []storage.ServiceBackend{{URL: backend}},
+		Routing:  storage.ServiceRouting{RelayListenPort: 9443},
+	}
+}
+
+func portInput(entryAgent, serviceAgent string, port int, host string, backendPort int) ServiceInput {
+	return ServiceInput{
+		Kind: storage.ServiceKindPort, EntryAgentID: entryAgent, ServiceAgentID: serviceAgent,
+		Entry:    storage.ServiceEntryPoint{Protocol: "tcp", ListenPort: port},
+		Backends: []storage.ServiceBackend{{Host: host, Port: backendPort}},
+		Routing:  storage.ServiceRouting{RelayListenPort: 9443},
+	}
+}
+
+func requireFieldError(t *testing.T, err error, field string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected field error on %s, got nil", field)
+	}
+	for _, item := range servicespec.FieldErrors(err) {
+		if item.Field == field {
+			return
+		}
+	}
+	t.Fatalf("expected field error on %s, got %v (%#v)", field, err, servicespec.FieldErrors(err))
+}
+
+func findCheck(view ServiceView, kind, agentID string) *ServiceCheck {
+	for index := range view.Checks {
+		if view.Checks[index].Kind == kind && (agentID == "" || view.Checks[index].AgentID == agentID) {
+			return &view.Checks[index]
+		}
+	}
+	return nil
+}
+
+// ---- fakes ---------------------------------------------------------------
+
+type scStore struct {
+	services  map[int]storage.Service
+	listeners []storage.RelayListenerRow
+	profiles  []storage.EgressProfileRow
+	saves     int
+}
+
+func (s *scStore) ListServices(context.Context) ([]storage.Service, error) {
+	ids := make([]int, 0, len(s.services))
+	for id := range s.services {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	out := make([]storage.Service, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, cloneService(s.services[id]))
+	}
+	return out, nil
+}
+
+func (s *scStore) GetService(_ context.Context, id int) (storage.Service, bool, error) {
+	service, ok := s.services[id]
+	return cloneService(service), ok, nil
+}
+
+func (s *scStore) SaveService(_ context.Context, service storage.Service) error {
+	s.saves++
+	if service.EntryToken == "" {
+		service.EntryToken = s.services[service.ID].EntryToken
+	}
+	if service.EntryToken == "" {
+		service.EntryToken = fmt.Sprintf("token-%d", service.ID)
+	}
+	s.services[service.ID] = cloneService(service)
+	return nil
+}
+
+func (s *scStore) DeleteService(_ context.Context, id int) error {
+	delete(s.services, id)
+	return nil
+}
+
+func (s *scStore) ListRelayListeners(_ context.Context, agentID string) ([]storage.RelayListenerRow, error) {
+	out := []storage.RelayListenerRow{}
+	for _, row := range s.listeners {
+		if agentID == "" || row.AgentID == agentID {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (s *scStore) ListEgressProfiles(context.Context) ([]storage.EgressProfileRow, error) {
+	return append([]storage.EgressProfileRow(nil), s.profiles...), nil
+}
+
+func (s *scStore) SetRelayListenerManagedBy(_ context.Context, listenerID, serviceID int) error {
+	for index := range s.listeners {
+		if s.listeners[index].ID == listenerID {
+			if serviceID > 0 {
+				value := serviceID
+				s.listeners[index].ManagedByServiceID = &value
+			} else {
+				s.listeners[index].ManagedByServiceID = nil
+			}
+		}
+	}
+	return nil
+}
+
+type scAgents struct {
+	agents map[string]AgentSummary
+}
+
+func (a *scAgents) Get(_ context.Context, id string) (AgentSummary, error) {
+	agent, ok := a.agents[id]
+	if !ok {
+		return AgentSummary{}, ErrAgentNotFound
+	}
+	return agent, nil
+}
+
+func (a *scAgents) List(context.Context) ([]AgentSummary, error) {
+	ids := make([]string, 0, len(a.agents))
+	for id := range a.agents {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]AgentSummary, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, a.agents[id])
+	}
+	return out, nil
+}
+
+// scRelays mirrors the relay listener service: every create/delete is its
+// own revision on the listener agent.
+type scRelays struct {
+	h         *scHarness
+	security  AccessRelaySecurity
+	creates   int
+	deletes   []int
+	deleteErr error
+	nextID    int
+}
+
+func (r *scRelays) List(_ context.Context, agentID string) ([]RelayListener, error) {
+	out := []RelayListener{}
+	for _, row := range r.h.store.listeners {
+		if agentID == "" || row.AgentID == agentID {
+			out = append(out, relayListenerFromRow(row))
+		}
+	}
+	return out, nil
+}
+
+func (r *scRelays) Create(_ context.Context, agentID string, input RelayListenerInput) (RelayListener, error) {
+	r.creates++
+	r.nextID++
+	id := 100 + r.nextID
+	agent := r.h.agents.agents[agentID]
+	agent.DesiredRevision++
+	r.h.agents.agents[agentID] = agent
+	row := storage.RelayListenerRow{
+		ID: id, AgentID: agentID, Name: *input.Name, ListenHost: "0.0.0.0", ListenPort: *input.ListenPort,
+		PublicHost: *input.PublicHost, PublicPort: *input.PublicPort, Enabled: true, TLSMode: *input.TLSMode,
+		TransportMode: *input.TransportMode, Revision: agent.DesiredRevision, BindHostsJSON: `["0.0.0.0"]`,
+	}
+	r.h.store.listeners = append(r.h.store.listeners, row)
+	return relayListenerFromRow(row), nil
+}
+
+func (r *scRelays) Delete(_ context.Context, agentID string, id int) (RelayListener, error) {
+	if r.deleteErr != nil {
+		return RelayListener{}, r.deleteErr
+	}
+	for index, row := range r.h.store.listeners {
+		if row.ID == id {
+			r.h.store.listeners = append(r.h.store.listeners[:index], r.h.store.listeners[index+1:]...)
+			r.deletes = append(r.deletes, id)
+			agent := r.h.agents.agents[agentID]
+			agent.DesiredRevision++
+			r.h.agents.agents[agentID] = agent
+			return relayListenerFromRow(row), nil
+		}
+	}
+	return RelayListener{}, ErrRelayListenerNotFound
+}
+
+func (r *scRelays) AccessRelaySecurity(context.Context) (AccessRelaySecurity, error) {
+	return r.security, nil
+}
+
+func (h *scHarness) addListener(row storage.RelayListenerRow) {
+	if row.TLSMode == "" {
+		row.TLSMode = "pki_mtls"
+	}
+	if row.TransportMode == "" {
+		row.TransportMode = "tls_tcp"
+	}
+	if row.BindHostsJSON == "" {
+		row.BindHostsJSON = `["0.0.0.0"]`
+	}
+	if row.ListenHost == "" {
+		row.ListenHost = "0.0.0.0"
+	}
+	row.Enabled = true
+	h.store.listeners = append(h.store.listeners, row)
+}
+
+func (h *scHarness) listenerRow(id int) (storage.RelayListenerRow, bool) {
+	for _, row := range h.store.listeners {
+		if row.ID == id {
+			return row, true
+		}
+	}
+	return storage.RelayListenerRow{}, false
+}
+
+type scCerts struct {
+	items []ManagedCertificate
+}
+
+func (c *scCerts) List(context.Context, string) ([]ManagedCertificate, error) {
+	return append([]ManagedCertificate(nil), c.items...), nil
+}
+
+type scProbes struct {
+	// script maps "agent|mode" to the probe result; missing entries never
+	// finish (nil result).
+	script map[string]map[string]any
+	calls  []string
+}
+
+func (p *scProbes) Probe(_ context.Context, agentID string, payload map[string]any) (map[string]any, string, error) {
+	mode, _ := payload["mode"].(string)
+	if mode == "" {
+		mode = "http"
+	}
+	key := agentID + "|" + mode
+	p.calls = append(p.calls, key)
+	result, ok := p.script[key]
+	if !ok {
+		return nil, "task-" + key, nil
+	}
+	return result, "task-" + key, nil
+}
+
+type scCertPlanner struct {
+	err   error
+	calls int
+}
+
+func (p *scCertPlanner) PlanCertificate(_ context.Context, agentID, frontendURL string) (ServiceCertificatePlan, error) {
+	p.calls++
+	if p.err != nil {
+		return ServiceCertificatePlan{}, p.err
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(frontendURL, "https://"), "http://")
+	host = strings.Split(host, "/")[0]
+	return ServiceCertificatePlan{Action: ServiceCertificateIssue, Domain: host, IssuerMode: "local_http01", State: "pending"}, nil
+}
+
+// scCommitter emulates the revision executor: one new revision per target
+// agent, rows written atomically, create IDs must be free.
+type scCommitter struct {
+	h       *scHarness
+	commits []serviceCommit
+	err     error
+}
+
+func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCommitResult, error) {
+	if c.err != nil {
+		return serviceCommitResult{}, c.err
+	}
+	if len(commit.Targets) == 0 {
+		return serviceCommitResult{}, fmt.Errorf("no targets")
+	}
+	for _, id := range commit.CreateIDs {
+		if _, exists := c.h.store.services[id]; exists {
+			return serviceCommitResult{}, newConflictError("service id %d already exists", id)
+		}
+	}
+	c.commits = append(c.commits, commit)
+	revisions := map[string]int64{}
+	operation := ServiceOperation{ID: fmt.Sprintf("op-%d", len(c.commits)), Kind: commit.Kind, Status: "pending"}
+	for _, agentID := range commit.Targets {
+		agent := c.h.agents.agents[agentID]
+		agent.DesiredRevision++
+		c.h.agents.agents[agentID] = agent
+		revisions[agentID] = int64(agent.DesiredRevision)
+		operation.Agents = append(operation.Agents, ServiceOperationAgent{AgentID: agentID, DesiredRevision: int64(agent.DesiredRevision)})
+	}
+	saved := commit.Prepare(revisions)
+	for _, service := range saved {
+		if err := c.h.store.SaveService(context.Background(), service); err != nil {
+			return serviceCommitResult{}, err
+		}
+	}
+	for listenerID, serviceID := range commit.ManagedListeners {
+		_ = c.h.store.SetRelayListenerManagedBy(context.Background(), listenerID, serviceID)
+	}
+	return serviceCommitResult{Operation: operation, Revisions: revisions, Saved: saved}, nil
+}
+
+func (c *scCommitter) last() serviceCommit {
+	c.h.t.Helper()
+	if len(c.commits) == 0 {
+		c.h.t.Fatal("no commit recorded")
+	}
+	return c.commits[len(c.commits)-1]
+}
+
+func sortedTargets(commit serviceCommit) []string {
+	targets := append([]string(nil), commit.Targets...)
+	sort.Strings(targets)
+	return targets
+}
+
+// ---- R7: configuration state vs real availability --------------------------
+
+func TestServiceCenterSavedServiceIsPendingUntilApplied(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	result := h.create(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096"))
+	if result.Operation == nil || len(result.Operation.Agents) != 1 || result.Operation.Agents[0].AgentID != "edge-a" {
+		t.Fatalf("operation = %#v", result.Operation)
+	}
+	if result.Service.Status != ServiceStatusPending || !strings.Contains(result.Service.StatusReason, "edge-a") {
+		t.Fatalf("saved service status = %s (%s), want pending", result.Service.Status, result.Service.StatusReason)
+	}
+	if check := findCheck(result.Service, ServiceCheckApply, "edge-a"); check == nil || check.Status != ServiceCheckPending {
+		t.Fatalf("apply check = %#v", check)
+	}
+	h.apply("edge-a")
+	view := h.get(result.Service.ID)
+	if view.Status != ServiceStatusActive {
+		t.Fatalf("applied service status = %s (%s), want active", view.Status, view.StatusReason)
+	}
+	if view.Revision != h.agents.agents["edge-a"].DesiredRevision {
+		t.Fatalf("service revision %d does not track the entry revision %d", view.Revision, h.agents.agents["edge-a"].DesiredRevision)
+	}
+
+	// A failed apply is reported with the node and its message.
+	updated := webInput("edge-a", "", "http://media.example.com", "http://10.0.0.9:8096")
+	if _, err := h.svc.Update(context.Background(), view.ID, updated); err != nil {
+		t.Fatal(err)
+	}
+	h.fail("edge-a", "listen tcp :80: address already in use")
+	failed := h.get(view.ID)
+	if failed.Status != ServiceStatusFailed || !strings.Contains(failed.StatusReason, "address already in use") {
+		t.Fatalf("failed apply status = %s (%s)", failed.Status, failed.StatusReason)
+	}
+}
+
+func TestServiceCenterBlockedAndOfflineNodes(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	old := h.agents.agents["edge-b"]
+	old.Capabilities = []string{"http_rules"}
+	h.agents.agents["edge-b"] = old
+	result := h.create(webInput("edge-b", "", "http://old-agent.example.com", "http://10.0.0.8:8096"))
+	if result.Service.Status != ServiceStatusBlocked || !strings.Contains(result.Service.StatusReason, "upgrade") {
+		t.Fatalf("needs-upgrade node status = %s (%s)", result.Service.Status, result.Service.StatusReason)
+	}
+	if len(result.Warnings) == 0 || !strings.Contains(result.Warnings[0], "upgrade") {
+		t.Fatalf("save on a gated node must warn: %#v", result.Warnings)
+	}
+	if node := result.Service.Nodes[0]; node.Blocked != "needs_upgrade" || node.State != ServiceNodeBlocked {
+		t.Fatalf("node = %#v", node)
+	}
+
+	// Offline: probes keep their time and location but are marked stale.
+	h.probes.script["edge-a|http"] = map[string]any{"status": "http_status", "http_status_code": 401, "checked_at": "2026-12-17T07:00:00Z"}
+	web := h.create(webInput("edge-a", "home", "http://public.example.com", "http://198.51.100.20:8096"))
+	h.applyAll()
+	view := h.get(web.Service.ID)
+	probe := findCheck(view, ServiceCheckProbe, "edge-a")
+	if view.Status != ServiceStatusActive || probe == nil || probe.Stale || probe.CheckedAt != "2026-12-17T07:00:00Z" || probe.Message != "HTTP 401" {
+		t.Fatalf("online view status=%s probe=%#v", view.Status, probe)
+	}
+	h.setOffline("edge-a", true)
+	offline := h.get(web.Service.ID)
+	probe = findCheck(offline, ServiceCheckProbe, "edge-a")
+	if probe == nil || !probe.Stale || probe.CheckedAt == "" {
+		t.Fatalf("offline probe not marked stale: %#v", probe)
+	}
+}
+
+func TestServiceCenterRenameAndTagsDoNotProduceRevisions(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.probes.script["edge-a|tcp"] = map[string]any{"status": "connected", "latency_ms": 12}
+	created := h.create(portInput("edge-a", "home", 2222, "198.51.100.7", 22))
+	h.applyAll()
+	commits := len(h.committer.commits)
+	revision := h.stored(created.Service.ID).Revision
+
+	name := "ssh jump"
+	tags := []string{"ops"}
+	patched, err := h.svc.Patch(context.Background(), created.Service.ID, ServicePatch{Name: &name, Tags: &tags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.committer.commits) != commits || patched.Operation != nil || patched.Service.Name != name {
+		t.Fatalf("rename produced a revision: commits %d->%d op %#v", commits, len(h.committer.commits), patched.Operation)
+	}
+	// PUT with only the name changed is also revision-free.
+	input := serviceInputFromService(h.stored(created.Service.ID))
+	input.Name = "ssh jump 2"
+	replaced, err := h.svc.Update(context.Background(), created.Service.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.committer.commits) != commits || replaced.Operation != nil || h.stored(created.Service.ID).Revision != revision {
+		t.Fatalf("name-only PUT produced a revision: %d commits", len(h.committer.commits)-commits)
+	}
+
+	// Client check is recorded apart from system probes.
+	confirmed, err := h.svc.Patch(context.Background(), created.Service.ID, ServicePatch{ClientCheck: &ServiceClientCheckInput{Confirmed: true, Note: "nc ok"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.Service.ClientCheck == nil || !confirmed.Service.ClientCheck.Confirmed || confirmed.Service.ClientCheck.ConfirmedAt == "" || len(h.committer.commits) != commits {
+		t.Fatalf("client check = %#v", confirmed.Service.ClientCheck)
+	}
+	if probe := findCheck(confirmed.Service, ServiceCheckProbe, "edge-a"); probe == nil || probe.Status != ServiceCheckOK || probe.Stale {
+		t.Fatalf("probe check = %#v", probe)
+	}
+
+	// A forwarding change makes earlier checks no longer applicable.
+	input = serviceInputFromService(h.stored(created.Service.ID))
+	input.Entry.ListenPort = 2223
+	changed, err := h.svc.Update(context.Background(), created.Service.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.Operation == nil {
+		t.Fatal("listen port change did not produce a revision")
+	}
+	if changed.Service.ClientCheck == nil || !changed.Service.ClientCheck.Stale || changed.Service.ClientCheck.Confirmed {
+		t.Fatalf("client check after change = %#v", changed.Service.ClientCheck)
+	}
+	if probe := findCheck(changed.Service, ServiceCheckProbe, "edge-a"); probe == nil || !probe.Stale {
+		t.Fatalf("probe after config change not stale: %#v", probe)
+	}
+}
+
+func TestServiceCenterBatchActionsAreIndependent(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	first := h.create(webInput("edge-a", "", "http://one.example.com", "http://10.0.0.1:80"))
+	second := h.create(webInput("edge-a", "", "http://two.example.com", "http://10.0.0.2:80"))
+	h.applyAll()
+	result, err := h.svc.Batch(context.Background(), ServiceBatchInput{Action: "disable", IDs: []int{first.Service.ID, second.Service.ID, 999}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 3 || !result.Items[0].OK || !result.Items[1].OK || result.Items[2].OK {
+		t.Fatalf("batch items = %#v", result.Items)
+	}
+	if h.stored(first.Service.ID).Enabled || h.stored(second.Service.ID).Enabled {
+		t.Fatal("batch disable did not disable")
+	}
+	if result.Items[0].Service.Status != ServiceStatusDisabled || result.Items[0].Operation == nil {
+		t.Fatalf("disabled item = %#v", result.Items[0])
+	}
+	if _, err := h.svc.Batch(context.Background(), ServiceBatchInput{Action: "explode", IDs: []int{1}}); err == nil {
+		t.Fatal("unknown batch action accepted")
+	}
+	deleted, err := h.svc.Batch(context.Background(), ServiceBatchInput{Action: "delete", IDs: []int{first.Service.ID, second.Service.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range deleted.Items {
+		if !item.OK || item.Service.Status != ServiceStatusDeleting {
+			t.Fatalf("batch delete item = %#v", item)
+		}
+	}
+}
+
+func TestServiceCenterListPageFiltersAndSorts(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	web := webInput("edge-a", "", "http://media.example.com", "http://10.0.0.8:8096")
+	web.Tags = []string{"media"}
+	h.create(web)
+	h.create(portInput("edge-b", "", 2222, "10.0.0.9", 22))
+	h.applyAll()
+	page, err := h.svc.ListPage(context.Background(), ServiceListQuery{Kind: storage.ServiceKindPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].Kind != storage.ServiceKindPort || page.Counts["all"] != 2 || page.Counts[storage.ServiceKindWeb] != 1 {
+		t.Fatalf("kind filter page = %#v", page)
+	}
+	page, err = h.svc.ListPage(context.Background(), ServiceListQuery{Q: "media.example", Tag: "media", Status: ServiceStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 1 || page.Items[0].Kind != storage.ServiceKindWeb {
+		t.Fatalf("query page = %#v", page)
+	}
+	page, err = h.svc.ListPage(context.Background(), ServiceListQuery{AgentID: "edge-b", Sort: "-id", PageSize: 1})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].EntryAgentID != "edge-b" {
+		t.Fatalf("agent page = %#v err %v", page, err)
+	}
+}
+
+func TestServiceCenterViewRedactsSecrets(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	input := webInput("edge-a", "", "http://secure.example.com", "http://10.0.0.8:8096")
+	input.Options.BasicAuth = &servicespec.BasicAuthInput{Enabled: true, Users: []servicespec.BasicAuthUserInput{{Username: "alice", Password: "s3cret"}}}
+	created := h.create(input)
+	stored := h.stored(created.Service.ID)
+	if stored.Options.BasicAuth == nil || stored.Options.BasicAuth.Users[0].PasswordHash == "" {
+		t.Fatalf("stored basic auth = %#v", stored.Options.BasicAuth)
+	}
+	encoded, _ := json.Marshal(created.Service)
+	if strings.Contains(string(encoded), stored.Options.BasicAuth.Users[0].PasswordHash) || strings.Contains(string(encoded), "s3cret") {
+		t.Fatalf("view leaks basic auth secrets: %s", encoded)
+	}
+	// Round-tripping the view keeps the stored hash.
+	again := serviceInputFromService(stored)
+	again.Backends = []storage.ServiceBackend{{URL: "http://10.0.0.9:8096"}}
+	if _, err := h.svc.Update(context.Background(), created.Service.ID, again); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.stored(created.Service.ID).Options.BasicAuth.Users[0].PasswordHash; got != stored.Options.BasicAuth.Users[0].PasswordHash {
+		t.Fatal("update without password changed the stored hash")
+	}
+}
+
+func TestServiceCenterNotFound(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	if _, err := h.svc.Get(context.Background(), 42); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("get missing = %v", err)
+	}
+	if _, err := h.svc.Delete(context.Background(), 42); !errors.Is(err, ErrServiceNotFound) {
+		t.Fatalf("delete missing = %v", err)
+	}
+}
+
+// ---- full tier: real revision executor -------------------------------------
+
+func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed service center persistence runs in the full test tier")
+	}
+	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	if err := store.EnsureServicesSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agents := &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Name: "local", IsLocal: true, Status: "online"}}}
+	svc := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: store, Agents: agents})
+
+	created, err := svc.Create(ctx, webInput("local", "", "http://media.example.com", "http://127.0.0.1:8096"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Operation == nil || created.Operation.ID == "" || len(created.Operation.Agents) != 1 || created.Operation.Agents[0].DesiredRevision <= 0 {
+		t.Fatalf("operation = %#v", created.Operation)
+	}
+	stored, found, err := store.GetService(ctx, created.Service.ID)
+	if err != nil || !found {
+		t.Fatalf("stored service found=%v err=%v", found, err)
+	}
+	if int64(stored.Revision) != created.Operation.Agents[0].DesiredRevision || stored.EntryToken == "" {
+		t.Fatalf("stored revision %d token %q, operation %#v", stored.Revision, stored.EntryToken, created.Operation)
+	}
+
+	name := "media"
+	renamed, err := svc.Patch(ctx, stored.ID, ServicePatch{Name: &name})
+	if err != nil || renamed.Operation != nil {
+		t.Fatalf("rename = %#v err %v", renamed.Operation, err)
+	}
+	stored, _, _ = store.GetService(ctx, stored.ID)
+	input := serviceInputFromService(stored)
+	input.Backends = []storage.ServiceBackend{{URL: "http://127.0.0.1:8097"}}
+	updated, err := svc.Update(ctx, stored.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Operation == nil || updated.Operation.Agents[0].DesiredRevision <= created.Operation.Agents[0].DesiredRevision {
+		t.Fatalf("update operation = %#v", updated.Operation)
+	}
+	if got, _, _ := store.GetService(ctx, stored.ID); got.Name != "media" || got.Backends[0].URL != "http://127.0.0.1:8097" {
+		t.Fatalf("updated service = %#v", got)
+	}
+	deleted, err := svc.Delete(ctx, stored.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.Service.Status != ServiceStatusDeleting || deleted.Service.Deletion.RequiredRevision["local"] <= 0 {
+		t.Fatalf("delete = %s %#v", deleted.Service.Status, deleted.Service.Deletion)
+	}
+}
