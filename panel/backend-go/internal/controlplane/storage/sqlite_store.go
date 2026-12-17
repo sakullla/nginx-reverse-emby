@@ -493,7 +493,7 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID)
+	policyCatalog, err := s.loadAgentPluginPolicyCatalog(ctx, resolvedAgentID, true)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -527,7 +527,11 @@ func (s *GormStore) loadAgentSnapshot(ctx context.Context, agentID string, input
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot.Revision = int64(computeDesiredRevision(revisionState, httpRows, l4Rows, relayRows, egressRows, relevantCertRows, egressScopeRevision, highestPluginPolicyRevision(snapshot.PluginPolicies), highestPluginGenerationRevision(snapshot.PluginGenerations)))
+	policyRevision := highestPluginPolicyRevision(snapshot.PluginPolicies)
+	if catalogRevision := boundedIntFromInt64(policyCatalog.revision); catalogRevision > policyRevision {
+		policyRevision = catalogRevision
+	}
+	snapshot.Revision = int64(computeDesiredRevision(revisionState, httpRows, l4Rows, relayRows, egressRows, relevantCertRows, egressScopeRevision, policyRevision, highestPluginGenerationRevision(snapshot.PluginGenerations)))
 	for index := range snapshot.PluginGenerations {
 		snapshot.PluginGenerations[index].Revision = snapshot.Revision
 	}

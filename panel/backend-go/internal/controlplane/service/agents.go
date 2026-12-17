@@ -258,32 +258,32 @@ type HTTPRule struct {
 }
 
 type HeartbeatRequest struct {
-	Name                      string                              `json:"name"`
-	AgentID                   string                              `json:"agent_id"`
-	CurrentRevision           int64                               `json:"current_revision"`
-	LastApplyRevision         int64                               `json:"last_apply_revision"`
-	Version                   string                              `json:"version"`
-	Platform                  string                              `json:"platform"`
-	RuntimePackage            RuntimePackageInfo                  `json:"runtime_package"`
-	AgentURL                  string                              `json:"agent_url"`
-	Tags                      []string                            `json:"tags"`
-	Capabilities              []string                            `json:"capabilities"`
-	Stats                     AgentStats                          `json:"stats"`
-	LastSeenIP                string                              `json:"last_seen_ip"`
-	LastSeenIPv4              string                              `json:"last_seen_ipv4"`
-	LastSeenIPv6              string                              `json:"last_seen_ipv6"`
-	LastApplyStatus           string                              `json:"last_apply_status"`
-	LastApplyMessage          string                              `json:"last_apply_message"`
-	ManagedCertificateReports []ManagedCertificateHeartbeatReport `json:"managed_certificate_reports"`
-	PKISecurityAck            *storage.PKISecurityAcknowledgement `json:"pki_security_ack,omitempty"`
-	PKIEnrollmentRequests     []PKIControlEnrollmentRequest       `json:"pki_enrollment_requests,omitempty"`
-	PluginStatuses            []storage.PluginRuntimeStatus       `json:"plugin_statuses,omitempty"`
+	Name                      string                                    `json:"name"`
+	AgentID                   string                                    `json:"agent_id"`
+	CurrentRevision           int64                                     `json:"current_revision"`
+	LastApplyRevision         int64                                     `json:"last_apply_revision"`
+	Version                   string                                    `json:"version"`
+	Platform                  string                                    `json:"platform"`
+	RuntimePackage            RuntimePackageInfo                        `json:"runtime_package"`
+	AgentURL                  string                                    `json:"agent_url"`
+	Tags                      []string                                  `json:"tags"`
+	Capabilities              []string                                  `json:"capabilities"`
+	Stats                     AgentStats                                `json:"stats"`
+	LastSeenIP                string                                    `json:"last_seen_ip"`
+	LastSeenIPv4              string                                    `json:"last_seen_ipv4"`
+	LastSeenIPv6              string                                    `json:"last_seen_ipv6"`
+	LastApplyStatus           string                                    `json:"last_apply_status"`
+	LastApplyMessage          string                                    `json:"last_apply_message"`
+	ManagedCertificateReports []ManagedCertificateHeartbeatReport       `json:"managed_certificate_reports"`
+	PKISecurityAck            *storage.PKISecurityAcknowledgement       `json:"pki_security_ack,omitempty"`
+	PKIEnrollmentRequests     []PKIControlEnrollmentRequest             `json:"pki_enrollment_requests,omitempty"`
+	PluginStatuses            []storage.PluginRuntimeStatus             `json:"plugin_statuses,omitempty"`
 	PluginLogs                []storage.PluginRuntimeLogReport          `json:"plugin_logs,omitempty"`
 	PolicyEvents              []storage.PluginPolicyEventReport         `json:"policy_events,omitempty"`
 	BusinessMetrics           *agentembedded.AgentBusinessMetricsReport `json:"business_metrics,omitempty"`
 	HasAgentURL               bool                                      `json:"-"`
-	HasTags                   bool                                `json:"-"`
-	HasCapabilities           bool                                `json:"-"`
+	HasTags                   bool                                      `json:"-"`
+	HasCapabilities           bool                                      `json:"-"`
 }
 
 type HeartbeatReply struct {
@@ -1610,6 +1610,9 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	if err != nil {
 		return HeartbeatReply{}, err
 	}
+	if shouldDeferVersionPackageForHotRestartRecovery(request, previousRow, snapshot.Revision) {
+		versionPackage = nil
+	}
 	snapshot.VersionPackage = versionPackage
 	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
@@ -1757,6 +1760,25 @@ func bindHeartbeatRevision(live, durable storage.Snapshot, durableDigest string)
 		return strings.ToLower(durableDigest), durable, true, nil
 	}
 	return strings.ToLower(durableDigest), live, false, nil
+}
+
+// shouldDeferVersionPackageForHotRestartRecovery breaks a deadlock on older
+// Agents whose desired-snapshot.json points at a failed candidate revision:
+// pre-pull package activation fails with "durable generation is not ready for
+// hot restart" before PullRevision can run. Omitting VersionPackage for one
+// heartbeat while a newer revision is queued lets the Agent pull and apply the
+// clean revision, after which the next heartbeat delivers VersionPackage again.
+func shouldDeferVersionPackageForHotRestartRecovery(request HeartbeatRequest, previous storage.AgentRow, desiredRevision int64) bool {
+	if desiredRevision <= request.CurrentRevision {
+		return false
+	}
+	return isHotRestartNotReadyMessage(request.LastApplyMessage) ||
+		isHotRestartNotReadyMessage(previous.LastApplyMessage)
+}
+
+func isHotRestartNotReadyMessage(message string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(normalized, "durable generation is not ready for hot restart")
 }
 
 func heartbeatRevisionSnapshot(snapshot storage.Snapshot) storage.Snapshot {

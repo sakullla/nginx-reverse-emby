@@ -417,6 +417,68 @@ func TestHotRestartLaunchStatePreservesLegacySnapshotEncodingAcrossSchemaUpgrade
 	}
 }
 
+func TestHotRestartLaunchStateRecoversDesiredSnapshotAfterFailedCandidate(t *testing.T) {
+	store, err := core.NewFilesystem(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied := Snapshot{Revision: 682, DesiredVersion: "1.5.36"}
+	failedDesired := Snapshot{Revision: 685, DesiredVersion: "1.5.36"}
+	if err := store.SaveAppliedSnapshot(applied); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveDesiredSnapshot(failedDesired); err != nil {
+		t.Fatal(err)
+	}
+	activeHash := strings.Repeat("a", sha256.Size*2)
+	if err := store.SaveGenerationJournal(model.GenerationJournal{
+		Version: 1,
+		AgentID: "edge-a",
+		Active: &model.GenerationRecord{
+			GenerationID:        "generation-682-active",
+			RuntimeGenerationID: "generation-682-" + activeHash[:16],
+			RuntimeSnapshotHash: activeHash,
+			Revision:            682,
+			SnapshotDigest:      activeHash,
+			Phase:               model.GenerationPhaseActive,
+			Lease:               model.RevisionLease{Revision: 682, LeaseID: "lease-682", DrainTimeoutSeconds: 600},
+		},
+		Candidate: &model.GenerationRecord{
+			GenerationID:        "generation-685-failed",
+			RuntimeGenerationID: "generation-685-failed",
+			RuntimeSnapshotHash: strings.Repeat("b", sha256.Size*2),
+			Revision:            685,
+			SnapshotDigest:      strings.Repeat("b", sha256.Size*2),
+			Phase:               model.GenerationPhaseFailed,
+			ErrorCode:           "apply_failed",
+			ErrorMessage:        "wasm init: guest_failure",
+			Lease:               model.RevisionLease{Revision: 685, LeaseID: "lease-685", DrainTimeoutSeconds: 600},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &App{store: store}
+	identity, _, err := app.hotRestartLaunchState()
+	if err != nil {
+		t.Fatalf("hotRestartLaunchState() error = %v", err)
+	}
+	if identity.Revision != 682 || identity.LeaseID != "lease-682" || identity.GenerationID != "generation-682-"+activeHash[:16] {
+		t.Fatalf("hot restart identity = %+v, want active rev 682", identity)
+	}
+	restoredDesired, err := store.LoadDesiredSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredDesired.Revision != 682 {
+		t.Fatalf("restored desired snapshot revision = %d, want 682", restoredDesired.Revision)
+	}
+	identity.LaunchEpoch = "epoch-test"
+	if err := app.validateHotRestartIdentity(identity, restoredDesired); err != nil {
+		t.Fatalf("child validateHotRestartIdentity() error = %v", err)
+	}
+}
+
 func TestStartupRuntimeIdentityIgnoresUncutoverCandidate(t *testing.T) {
 	store, err := core.NewFilesystem(t.TempDir())
 	if err != nil {
