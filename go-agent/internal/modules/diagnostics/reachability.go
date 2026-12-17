@@ -25,18 +25,69 @@ type literalDialObservation struct {
 	err          error
 }
 
+type tcpDialObservation struct {
+	elapsed time.Duration
+	err     error
+}
+
+const (
+	probeModeHTTP = "http"
+	probeModeTCP  = "tcp"
+
+	// probeResultMode is both the payload field selecting the probe and the
+	// result field echoing it for tcp probes.
+	probeResultMode = "mode"
+	// probeResultLatencyMS is the TCP connect duration in milliseconds.
+	probeResultLatencyMS = "latency_ms"
+)
+
 func (h *DiagnosticHandler) probeBackendReachability(ctx context.Context, payload map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	target, listenerID, hasListener, err := probeReachabilityPayload(payload)
+	request, err := probeReachabilityPayload(payload)
 	if err != nil {
 		return nil, err
 	}
-	if hasListener {
-		return h.probeRelayHopReachability(ctx, target, listenerID)
+	if request.mode == probeModeTCP {
+		return h.probeTCPReachability(ctx, request)
 	}
-	return h.probeLiteralReachability(ctx, target)
+	if request.hasListener {
+		return h.probeRelayHopReachability(ctx, request.target, request.listenerID)
+	}
+	return h.probeLiteralReachability(ctx, request.target)
+}
+
+// probeTCPReachability answers whether a port-service backend accepts a TCP
+// connection. A completed connect is the whole evidence; no payload is sent.
+func (h *DiagnosticHandler) probeTCPReachability(ctx context.Context, request reachabilityRequest) (map[string]any, error) {
+	address, reason := inspectTCPTarget(request.target)
+	if reason != "" {
+		result := h.reachabilityResult(request.target, request.listenerID, request.hasListener, control.ProbeStatusUntested, 0, reason)
+		result[probeResultMode] = probeModeTCP
+		return result, nil
+	}
+	if request.hasListener {
+		result, err := h.probeRelayHopReachability(ctx, request.target, request.listenerID)
+		if result != nil {
+			result[probeResultMode] = probeModeTCP
+		}
+		return result, err
+	}
+	observation := h.dialTCP(ctx, address)
+	if observation.err != nil && errors.Is(observation.err, context.Canceled) && ctx.Err() != nil {
+		return nil, observation.err
+	}
+	status := control.ProbeStatusConnected
+	detail := ""
+	if observation.err != nil {
+		status = control.ProbeStatusNetworkError
+		detail = observation.err.Error()
+	}
+	result := h.reachabilityResult(request.target, 0, false, status, 0, detail)
+	result[probeResultMode] = probeModeTCP
+	result[probeResultLatencyMS] = durationMilliseconds(observation.elapsed)
+	return result, nil
 }
 
 func (h *DiagnosticHandler) probeLiteralReachability(ctx context.Context, target string) (map[string]any, error) {
@@ -144,6 +195,14 @@ func (h *DiagnosticHandler) dialLiteral(ctx context.Context, target *url.URL) li
 	return probe(ctx, target, h.reachabilityTimeout())
 }
 
+func (h *DiagnosticHandler) dialTCP(ctx context.Context, address string) tcpDialObservation {
+	probe := probeLiteralTCP
+	if h != nil && h.probeTCP != nil {
+		probe = h.probeTCP
+	}
+	return probe(ctx, address, h.reachabilityTimeout())
+}
+
 func (h *DiagnosticHandler) dialHop(ctx context.Context, hop relay.Hop, provider relay.TLSMaterialProvider) ([]relay.ProbeTiming, error) {
 	probe := probeExistingRelayHop
 	if h != nil && h.probeHop != nil {
@@ -165,24 +224,90 @@ func (h *DiagnosticHandler) relayMaterial() relay.TLSMaterialProvider {
 	return nil
 }
 
-func probeReachabilityPayload(payload map[string]any) (string, int, bool, error) {
+type reachabilityRequest struct {
+	target      string
+	mode        string
+	listenerID  int
+	hasListener bool
+}
+
+func probeReachabilityPayload(payload map[string]any) (reachabilityRequest, error) {
 	if payload == nil {
-		return "", 0, false, errors.New("target_url is required")
+		return reachabilityRequest{}, errors.New("target_url is required")
 	}
 	raw, _ := payload["target_url"].(string)
 	target := strings.TrimSpace(raw)
 	if target == "" {
-		return "", 0, false, errors.New("target_url is required")
+		return reachabilityRequest{}, errors.New("target_url is required")
 	}
+	mode, err := probeReachabilityMode(payload)
+	if err != nil {
+		return reachabilityRequest{}, err
+	}
+	request := reachabilityRequest{target: target, mode: mode}
 	value, ok := payload["relay_listener_id"]
 	if !ok || value == nil {
-		return target, 0, false, nil
+		return request, nil
 	}
 	listenerID, err := positivePayloadID(value)
 	if err != nil {
-		return "", 0, false, fmt.Errorf("invalid relay_listener_id: %w", err)
+		return reachabilityRequest{}, fmt.Errorf("invalid relay_listener_id: %w", err)
 	}
-	return target, listenerID, true, nil
+	request.listenerID = listenerID
+	request.hasListener = true
+	return request, nil
+}
+
+// probeReachabilityMode defaults to http so payloads without mode keep the
+// original literal HTTP probe.
+func probeReachabilityMode(payload map[string]any) (string, error) {
+	value, ok := payload[probeResultMode]
+	if !ok || value == nil {
+		return probeModeHTTP, nil
+	}
+	raw, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid mode type %T", value)
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", probeModeHTTP:
+		return probeModeHTTP, nil
+	case probeModeTCP:
+		return probeModeTCP, nil
+	default:
+		return "", fmt.Errorf("unsupported mode %q", raw)
+	}
+}
+
+// inspectTCPTarget accepts host:port or tcp://host:port and returns the dial
+// address. Anything else is not enough to dial and stays untested.
+func inspectTCPTarget(raw string) (string, string) {
+	const reason = "target_url is not a literal tcp address"
+	address := raw
+	if strings.Contains(raw, "://") {
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed == nil || !strings.EqualFold(parsed.Scheme, probeModeTCP) || parsed.User != nil ||
+			(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return "", reason
+		}
+		address = parsed.Host
+	}
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "", reason
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return "", reason
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), ""
+}
+
+func durationMilliseconds(elapsed time.Duration) float64 {
+	if elapsed <= 0 {
+		return 0
+	}
+	return float64(elapsed.Microseconds()) / 1000
 }
 
 func positivePayloadID(value any) (int, error) {
@@ -367,6 +492,23 @@ func probeLiteralHTTP(ctx context.Context, target *url.URL, timeout time.Duratio
 		}
 	}
 	return literalDialObservation{err: err, tcpConnected: tcpConnected.Load()}
+}
+
+// probeLiteralTCP dials the address directly, without any environment proxy,
+// and closes the connection as soon as the handshake completes.
+func probeLiteralTCP(ctx context.Context, address string, timeout time.Duration) tcpDialObservation {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: timeout}
+	start := time.Now()
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	elapsed := time.Since(start)
+	if err != nil {
+		return tcpDialObservation{elapsed: elapsed, err: err}
+	}
+	_ = conn.Close()
+	return tcpDialObservation{elapsed: elapsed}
 }
 
 // probeExistingRelayHop reuses the relay probe for one existing hop. An empty

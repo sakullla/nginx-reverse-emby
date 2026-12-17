@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +21,7 @@ type DiagnosticHandler struct {
 	now          func() time.Time
 	probeTimeout time.Duration
 	probeLiteral func(context.Context, *url.URL, time.Duration) literalDialObservation
+	probeTCP     func(context.Context, string, time.Duration) tcpDialObservation
 	probeHop     func(context.Context, relay.Hop, relay.TLSMaterialProvider) ([]relay.ProbeTiming, error)
 }
 
@@ -47,22 +47,21 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 	if strings.TrimSpace(msg.TaskType) == control.TaskTypeProbeBackendReachability {
 		return h.probeBackendReachability(ctx, msg.RawPayload)
 	}
+	target, err := diagnosticTaskTarget(msg.TaskType, msg.RawPayload)
+	if err != nil {
+		return nil, err
+	}
 	snapshot, err := h.loadSnapshot()
 	if err != nil {
 		return nil, err
 	}
 
-	ruleID, err := taskRuleID(msg.RawPayload)
-	if err != nil {
-		return nil, err
-	}
-
-	switch msg.TaskType {
-	case control.TaskTypeDiagnoseHTTPRule:
+	switch target.kind {
+	case diagnosticKindHTTP:
 		if h.httpProber == nil {
 			return nil, fmt.Errorf("http prober is required")
 		}
-		rule, err := findHTTPRule(snapshot.Rules, ruleID)
+		rule, err := findHTTPRule(snapshot.Rules, target.id)
 		if err != nil {
 			return nil, err
 		}
@@ -71,11 +70,11 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 			return nil, err
 		}
 		return reportToMap(report), nil
-	case control.TaskTypeDiagnoseL4TCPRule:
+	case diagnosticKindL4:
 		if h.tcpProber == nil {
 			return nil, fmt.Errorf("tcp prober is required")
 		}
-		rule, err := findL4Rule(snapshot.L4Rules, ruleID)
+		rule, err := findL4Rule(snapshot.L4Rules, target.id)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +84,7 @@ func (h *DiagnosticHandler) HandleTask(ctx context.Context, msg control.TaskMess
 		}
 		return reportToMap(report), nil
 	default:
-		return nil, fmt.Errorf("unsupported task type %q", msg.TaskType)
+		return nil, fmt.Errorf("unsupported diagnostic kind %q", target.kind)
 	}
 }
 
@@ -135,27 +134,6 @@ func mergeMissingRuntimePayload(snapshot, fallback model.Snapshot) model.Snapsho
 	return snapshot
 }
 
-func taskRuleID(payload map[string]any) (int, error) {
-	value, ok := payload["rule_id"]
-	if !ok {
-		return 0, fmt.Errorf("rule_id is required")
-	}
-	switch typed := value.(type) {
-	case int:
-		return typed, nil
-	case float64:
-		return int(typed), nil
-	case string:
-		id, err := strconv.Atoi(typed)
-		if err != nil {
-			return 0, fmt.Errorf("invalid rule_id %q", typed)
-		}
-		return id, nil
-	default:
-		return 0, fmt.Errorf("invalid rule_id type %T", value)
-	}
-}
-
 func findHTTPRule(rules []model.HTTPRule, ruleID int) (model.HTTPRule, error) {
 	for _, rule := range rules {
 		if rule.ID == ruleID {
@@ -180,8 +158,9 @@ func reportToMap(report Report) map[string]any {
 		backends = append(backends, backendReportToMap(report.Kind, backend))
 	}
 	payload := map[string]any{
-		"kind":    report.Kind,
-		"rule_id": report.RuleID,
+		"kind":       report.Kind,
+		"service_id": report.RuleID,
+		"rule_id":    report.RuleID,
 		"summary": map[string]any{
 			"sent":           report.Summary.Sent,
 			"succeeded":      report.Summary.Succeeded,
