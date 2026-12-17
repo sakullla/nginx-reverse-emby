@@ -68,29 +68,32 @@ type ManagedCertificateHeartbeatReport struct {
 }
 
 type ManagedCertificate struct {
-	ID              int                                      `json:"id"`
-	Domain          string                                   `json:"domain"`
-	Enabled         bool                                     `json:"enabled"`
-	Scope           string                                   `json:"scope"`
-	IssuerMode      string                                   `json:"issuer_mode"`
-	TargetAgentIDs  []string                                 `json:"target_agent_ids"`
-	AgentID         string                                   `json:"agent_id,omitempty"`
-	AgentName       string                                   `json:"agent_name,omitempty"`
-	Status          string                                   `json:"status"`
-	LastIssueAt     string                                   `json:"last_issue_at"`
-	LastError       string                                   `json:"last_error"`
-	MaterialHash    string                                   `json:"material_hash"`
-	AgentReports    map[string]ManagedCertificateAgentReport `json:"agent_reports"`
-	ACMEInfo        ManagedCertificateACMEInfo               `json:"acme_info"`
-	Tags            []string                                 `json:"tags"`
-	Usage           string                                   `json:"usage"`
-	CertificateType string                                   `json:"certificate_type"`
-	SelfSigned      bool                                     `json:"self_signed"`
-	Revision        int                                      `json:"revision"`
-	NextRetryAtUnix int64                                    `json:"next_retry_at_unix"`
-	RetryCount      int                                      `json:"retry_count"`
-	BackoffClass    string                                   `json:"backoff_class"`
-	NotAfter        string                                   `json:"not_after"`
+	ID             int                                      `json:"id"`
+	Domain         string                                   `json:"domain"`
+	Enabled        bool                                     `json:"enabled"`
+	Scope          string                                   `json:"scope"`
+	IssuerMode     string                                   `json:"issuer_mode"`
+	TargetAgentIDs []string                                 `json:"target_agent_ids"`
+	AgentID        string                                   `json:"agent_id,omitempty"`
+	AgentName      string                                   `json:"agent_name,omitempty"`
+	Status         string                                   `json:"status"`
+	LastIssueAt    string                                   `json:"last_issue_at"`
+	LastError      string                                   `json:"last_error"`
+	MaterialHash   string                                   `json:"material_hash"`
+	AgentReports   map[string]ManagedCertificateAgentReport `json:"agent_reports"`
+	ACMEInfo       ManagedCertificateACMEInfo               `json:"acme_info"`
+	Tags           []string                                 `json:"tags"`
+	Usage          string                                   `json:"usage"`
+	// UsedByServices lists the web services whose HTTPS host the
+	// certificate covers (domain match). Only list views fill it.
+	UsedByServices  []ServiceReference `json:"used_by_services,omitempty"`
+	CertificateType string             `json:"certificate_type"`
+	SelfSigned      bool               `json:"self_signed"`
+	Revision        int                `json:"revision"`
+	NextRetryAtUnix int64              `json:"next_retry_at_unix"`
+	RetryCount      int                `json:"retry_count"`
+	BackoffClass    string             `json:"backoff_class"`
+	NotAfter        string             `json:"not_after"`
 }
 
 type ManagedCertificateInput struct {
@@ -652,7 +655,42 @@ func CertificateExpiresSoon(cert ManagedCertificate, now, defaultThreshold time.
 	return !notAfter.After(threshold)
 }
 
+// List returns the certificates (of an agent) with their service usage.
 func (s *certificateService) List(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
+	certs, err := s.listCertificates(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	return s.withServiceUsage(ctx, certs)
+}
+
+// ListPage returns one filtered page of certificates with their service
+// usage.
+func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
+	certs, meta, err := s.listCertificatePage(ctx, query)
+	if err != nil {
+		return nil, PageMeta{}, err
+	}
+	certs, err = s.withServiceUsage(ctx, certs)
+	return certs, meta, err
+}
+
+// withServiceUsage fills UsedByServices: certificate usage is shown as the
+// services that use the certificate (R15).
+func (s *certificateService) withServiceUsage(ctx context.Context, certs []ManagedCertificate) ([]ManagedCertificate, error) {
+	services, ok, err := listServicesIfSupported(ctx, s.store)
+	if err != nil || !ok {
+		return certs, err
+	}
+	for index := range certs {
+		if refs := servicesUsingCertificate(services, certs[index]); len(refs) > 0 {
+			certs[index].UsedByServices = refs
+		}
+	}
+	return certs, nil
+}
+
+func (s *certificateService) listCertificates(ctx context.Context, agentID string) ([]ManagedCertificate, error) {
 	if strings.TrimSpace(agentID) == "" {
 		rows, err := s.store.ListManagedCertificates(ctx)
 		if err != nil {
@@ -686,7 +724,7 @@ func (s *certificateService) List(ctx context.Context, agentID string) ([]Manage
 	return certs, nil
 }
 
-func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
+func (s *certificateService) listCertificatePage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
 	query = NormalizeListQuery(query)
 	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
 	if err != nil {

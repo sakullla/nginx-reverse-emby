@@ -1241,19 +1241,15 @@ func (s *relayService) updateLegacy(ctx context.Context, agentID string, id int,
 		return RelayListener{}, err
 	}
 	if current.Enabled && !listener.Enabled {
-		reference, err := s.findRelayListenerReference(ctx, listener.ID)
+		references, err := s.findRelayListenerReferences(ctx, listener.ID)
 		if err != nil {
 			return RelayListener{}, err
 		}
-		if reference != nil {
-			return RelayListener{}, fmt.Errorf(
-				"%w: relay listener %d is referenced by %s rule #%d on agent %s; disable is not allowed",
-				ErrInvalidArgument,
-				listener.ID,
-				reference.RuleType,
-				reference.RuleID,
-				reference.AgentID,
-			)
+		if len(references) > 0 {
+			return RelayListener{}, &ServiceReferenceError{
+				Message:  fmt.Sprintf("relay listener %d is used by services %s; disable is not allowed", listener.ID, serviceReferenceList(references)),
+				Services: references,
+			}
 		}
 	}
 	listener.AgentID = resolvedID
@@ -1433,19 +1429,15 @@ func (s *relayService) deleteLegacy(ctx context.Context, agentID string, id int)
 	if targetIndex < 0 {
 		return RelayListener{}, ErrRelayListenerNotFound
 	}
-	reference, err := s.findRelayListenerReference(ctx, deleted.ID)
+	references, err := s.findRelayListenerReferences(ctx, deleted.ID)
 	if err != nil {
 		return RelayListener{}, err
 	}
-	if reference != nil {
-		return RelayListener{}, fmt.Errorf(
-			"%w: relay listener %d is referenced by %s rule #%d on agent %s",
-			ErrInvalidArgument,
-			deleted.ID,
-			reference.RuleType,
-			reference.RuleID,
-			reference.AgentID,
-		)
+	if len(references) > 0 {
+		return RelayListener{}, &ServiceReferenceError{
+			Message:  fmt.Sprintf("relay listener %d is used by services %s; delete is not allowed", deleted.ID, serviceReferenceList(references)),
+			Services: references,
+		}
 	}
 
 	next := append([]storage.RelayListenerRow(nil), rows[:targetIndex]...)
@@ -2392,39 +2384,21 @@ func relayListenerCertificateChanged(current *int, next *int) bool {
 	}
 }
 
-type relayRuleReference struct {
-	AgentID  string
-	RuleID   int
-	RuleType string
-}
-
-func (s *relayService) findRelayListenerReference(ctx context.Context, listenerID int) (*relayRuleReference, error) {
+// findRelayListenerReferences lists the services whose relay path uses the
+// listener (reverse lookup for disable/delete rejection, R15).
+func (s *relayService) findRelayListenerReferences(ctx context.Context, listenerID int) ([]ServiceReference, error) {
+	services, ok, err := listServicesIfSupported(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		return servicesReferencingListener(services, listenerID, ""), nil
+	}
 	agentIDs, err := s.allKnownAgentIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, agentID := range agentIDs {
-		httpRules, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range httpRules {
-			if relayLayersReferenceListener(row.RelayLayersJSON, listenerID) {
-				return &relayRuleReference{AgentID: agentID, RuleID: row.ID, RuleType: "HTTP"}, nil
-			}
-		}
-
-		l4Rules, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range l4Rules {
-			if relayLayersReferenceListener(row.RelayLayersJSON, listenerID) {
-				return &relayRuleReference{AgentID: agentID, RuleID: row.ID, RuleType: "L4"}, nil
-			}
-		}
-	}
-	return nil, nil
+	return ruleEntriesReferencingListener(ctx, s.store, agentIDs, listenerID, "")
 }
 
 func (s *relayService) allKnownAgentIDs(ctx context.Context) ([]string, error) {

@@ -8,7 +8,7 @@ tmp="${TMPDIR:-/tmp}/nre-deploy-compose-test.$$"
 env_test_file="${tmp}.env"
 secure_env_test_file="${tmp}.secure-env"
 secure_env_test_dir="${tmp}.secure-dir"
-trap 'rm -f "$tmp" "$env_test_file" "$secure_env_test_file"; rmdir "$secure_env_test_dir" 2>/dev/null || true' EXIT HUP INT TERM
+trap 'rm -f "$tmp" "$env_test_file" "$secure_env_test_file" "${tmp}.service-url" "${tmp}.service-payload"; rmdir "$secure_env_test_dir" 2>/dev/null || true' EXIT HUP INT TERM
 
 awk '
     function update_depth(line) {
@@ -137,7 +137,7 @@ is_panel_html() {
 curl() {
     response_file=""
     is_apply=0
-    is_rules=0
+    is_services=0
     previous_arg=""
 
     for arg do
@@ -147,7 +147,8 @@ curl() {
         previous_arg="$arg"
         case "$arg" in
             */apply) is_apply=1 ;;
-            */rules) is_rules=1 ;;
+            */panel-api/services) is_services=1; printf '%s' "$arg" >"${tmp}.service-url" ;;
+            *'"kind":"web"'*) printf '%s' "$arg" >"${tmp}.service-payload" ;;
         esac
     done
 
@@ -156,7 +157,7 @@ curl() {
         return 0
     fi
 
-    if [ "$is_rules" -eq 1 ]; then
+    if [ "$is_services" -eq 1 ]; then
         if [ -n "$response_file" ]; then
             printf '%s' "$CURL_RULE_BODY" >"$response_file"
         fi
@@ -243,19 +244,39 @@ assert_eq "id-selected certificate domain" "$(json_string_field "$THIRD_CERT" do
 assert_eq "id-selected certificate status" "$(json_string_field "$THIRD_CERT" status)" "issuing"
 
 APPLY_CALLS=0
-CURL_RULE_STATUS=201
+CURL_RULE_STATUS=202
 CURL_RULE_BODY='{}'
+rm -f "${tmp}.service-url" "${tmp}.service-payload"
 create_panel_self_proxy "token" "panel.example.com" "https" "1"
 assert_apply_calls 0 "deferred HTTPS create"
+CURL_SERVICE_URL="$(cat "${tmp}.service-url" 2>/dev/null || true)"
+CURL_SERVICE_PAYLOAD="$(cat "${tmp}.service-payload" 2>/dev/null || true)"
+rm -f "${tmp}.service-url" "${tmp}.service-payload"
+assert_eq "self-proxy endpoint" "$CURL_SERVICE_URL" "http://panel.test/panel-api/services"
+case "$CURL_SERVICE_PAYLOAD" in
+    *'"kind":"web"'*'"entry_agent_id":"local"'*'"entry":{"frontend_url":"https://panel.example.com"}'*'"backends":[{"url":"http://127.0.0.1:8080"}]'*) ;;
+    *)
+        printf 'self-proxy service payload = %s\n' "$CURL_SERVICE_PAYLOAD" >&2
+        exit 1
+        ;;
+esac
 
 APPLY_CALLS=0
 CURL_RULE_STATUS=409
-CURL_RULE_BODY='{"message":"frontend_url conflicts with existing rule"}'
+CURL_RULE_BODY='{"ok":false,"code":"service_conflict","message":"entry conflict"}'
 create_panel_self_proxy "token" "panel.example.com" "https" "1"
-assert_apply_calls 0 "deferred HTTPS existing rule"
+assert_apply_calls 0 "deferred HTTPS existing service"
 
 APPLY_CALLS=0
-CURL_RULE_STATUS=201
+CURL_RULE_STATUS=400
+CURL_RULE_BODY='{"ok":false,"code":"validation_failed","message":"invalid"}'
+if create_panel_self_proxy "token" "panel.example.com" "https" "1"; then
+    printf 'self-proxy accepted a validation failure\n' >&2
+    exit 1
+fi
+
+APPLY_CALLS=0
+CURL_RULE_STATUS=202
 CURL_RULE_BODY='{}'
 create_panel_self_proxy "token" "panel.example.com" "http" "0"
 assert_apply_calls 1 "non-deferred HTTP create"

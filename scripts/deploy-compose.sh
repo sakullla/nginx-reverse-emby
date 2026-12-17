@@ -750,19 +750,20 @@ create_panel_self_proxy() {
     scheme="${3:-https}"
     defer_apply="${4:-0}"
     frontend="${scheme}://${domain}"
-    payload="$(printf '{"frontend_url":"%s","backends":[{"url":"http://127.0.0.1:8080"}],"tags":["panel","bootstrap"]}' "$(json_escape "$frontend")")"
+    entry_agent_id="${NRE_LOCAL_AGENT_ID:-local}"
+    payload="$(printf '{"kind":"web","name":"panel","entry_agent_id":"%s","entry":{"frontend_url":"%s"},"backends":[{"url":"http://127.0.0.1:8080"}],"routing":{"path_mode":"direct"},"tags":["panel","bootstrap"]}' "$(json_escape "$entry_agent_id")" "$(json_escape "$frontend")")"
     response_file="${TMPDIR:-/tmp}/nre-panel-api-response.$$"
     error_file="${TMPDIR:-/tmp}/nre-panel-api-error.$$"
     last_panel_self_proxy_error=""
 
-    say "正在创建面板自代理规则：${frontend} -> http://127.0.0.1:8080"
+    say "正在创建面板自代理服务：${frontend} -> http://127.0.0.1:8080"
     http_status="$(curl -sS \
         -o "$response_file" \
         -w "%{http_code}" \
         -H "Content-Type: application/json" \
         -H "X-Panel-Token: ${token}" \
         -d "$payload" \
-        "${panel_api_base}/panel-api/agents/local/rules" 2>"$error_file" || true)"
+        "${panel_api_base}/panel-api/services" 2>"$error_file" || true)"
     case "$http_status" in
         2??)
         rm -f "$response_file" "$error_file"
@@ -776,8 +777,9 @@ create_panel_self_proxy() {
     response_body="$(sed 's/[[:cntrl:]]/ /g' "$response_file" 2>/dev/null | cut -c 1-500 || true)"
     curl_error="$(sed 's/[[:cntrl:]]/ /g' "$error_file" 2>/dev/null | cut -c 1-300 || true)"
     rm -f "$response_file" "$error_file"
-    if printf '%s' "$response_body" | grep -q "frontend_url conflicts with existing rule"; then
-        last_panel_self_proxy_error="已有规则占用 ${frontend}，将复用现有规则继续验证"
+    # 409 service_conflict: an existing service already serves the entry.
+    if [ "$http_status" = "409" ] && printf '%s' "$response_body" | grep -q '"service_conflict"'; then
+        last_panel_self_proxy_error="已有服务占用 ${frontend}，将复用现有服务继续验证"
         if [ "$defer_apply" -ne 1 ]; then
             curl -fsS -X POST -H "X-Panel-Token: ${token}" "${panel_api_base}/panel-api/agents/local/apply" >/dev/null 2>&1 || true
         fi

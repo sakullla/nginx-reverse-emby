@@ -719,9 +719,11 @@ func DispatchDDNSConfig(raw string) *DDNSConfig {
 }
 
 type AgentSummaryInputs struct {
-	HTTPRuleCounts  map[string]int
-	L4RuleCounts    map[string]int
-	versionPolicies []VersionPolicyRow
+	// WebServiceCounts and PortServiceCounts count the runtime web and port
+	// service entries per agent.
+	WebServiceCounts  map[string]int
+	PortServiceCounts map[string]int
+	versionPolicies   []VersionPolicyRow
 }
 
 func (inputs AgentSummaryInputs) VersionPackage(desiredVersion, platform string) *VersionPackage {
@@ -731,7 +733,7 @@ func (inputs AgentSummaryInputs) VersionPackage(desiredVersion, platform string)
 // LoadAgentSummaryInputs reads the rule counts and version policies needed by
 // the panel without constructing an Agent runtime snapshot.
 func (s *GormStore) LoadAgentSummaryInputs(ctx context.Context, agentID string) (AgentSummaryInputs, error) {
-	inputs := AgentSummaryInputs{HTTPRuleCounts: map[string]int{}, L4RuleCounts: map[string]int{}}
+	inputs := AgentSummaryInputs{WebServiceCounts: map[string]int{}, PortServiceCounts: map[string]int{}}
 	err := s.readSnapshotTransaction(ctx, func(view *GormStore) error {
 		runtimeRows, err := view.loadSnapshotRuntimeRows(ctx)
 		if err != nil {
@@ -739,12 +741,12 @@ func (s *GormStore) LoadAgentSummaryInputs(ctx context.Context, agentID string) 
 		}
 		for _, row := range runtimeRows.HTTPRules {
 			if agentID == "" || row.AgentID == agentID {
-				inputs.HTTPRuleCounts[row.AgentID]++
+				inputs.WebServiceCounts[row.AgentID]++
 			}
 		}
 		for _, row := range runtimeRows.L4Rules {
 			if agentID == "" || row.AgentID == agentID {
-				inputs.L4RuleCounts[row.AgentID]++
+				inputs.PortServiceCounts[row.AgentID]++
 			}
 		}
 		inputs.versionPolicies, err = view.ListVersionPolicies(ctx)
@@ -1413,9 +1415,32 @@ func (s *GormStore) DeleteAgentWithAssociations(ctx context.Context, agentID str
 		if err := removeAgentBandwidthTx(tx, agentID, now); err != nil {
 			return err
 		}
-		// Services entered on the deleted node go with it.
-		if err := tx.Where("entry_agent_id = ?", agentID).Delete(&ServiceRow{}).Error; err != nil {
-			return err
+		// Services entered on the deleted node go with it (traffic history
+		// included); a cutover involving the node finishes on the surviving
+		// side.
+		if tx.Migrator().HasTable(&ServiceRow{}) {
+			services, err := loadAllServices(tx)
+			if err != nil {
+				return err
+			}
+			updated, deleted := ServicesAfterAgentDeletion(services, agentID, now.Format(time.RFC3339))
+			for _, service := range deleted {
+				if err := deleteServiceTrafficTx(tx, service); err != nil {
+					return err
+				}
+				if err := tx.Where("id = ?", service.ID).Delete(&ServiceRow{}).Error; err != nil {
+					return err
+				}
+			}
+			for _, service := range updated {
+				row, err := EncodeServiceRow(service)
+				if err != nil {
+					return err
+				}
+				if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+					return err
+				}
+			}
 		}
 		if err := tx.Where("agent_id = ?", agentID).Delete(&RelayListenerRow{}).Error; err != nil {
 			return err
@@ -1457,7 +1482,7 @@ func requireAgentRelayListenersUnreferenced(tx *gorm.DB, agentID string) error {
 		references := append(parseIntSlice(relayChainJSON), flattenIntLayers(parseIntLayers(relayLayersJSON))...)
 		for _, listenerID := range references {
 			if _, referenced := listenerSet[listenerID]; referenced {
-				return fmt.Errorf("%w: listener %d is referenced by %s rule #%d on agent %s", ErrAgentRelayListenerReferenced, listenerID, ruleType, ruleID, ruleAgentID)
+				return fmt.Errorf("%w: listener %d is used by %s service #%d entered on agent %s", ErrAgentRelayListenerReferenced, listenerID, ruleType, ruleID, ruleAgentID)
 			}
 		}
 		return nil
@@ -1470,7 +1495,7 @@ func requireAgentRelayListenersUnreferenced(tx *gorm.DB, agentID string) error {
 		if row.AgentID == agentID {
 			continue
 		}
-		if err := check("HTTP", row.ID, row.AgentID, row.RelayChainJSON, row.RelayLayersJSON); err != nil {
+		if err := check("web", row.ID, row.AgentID, row.RelayChainJSON, row.RelayLayersJSON); err != nil {
 			return err
 		}
 	}
@@ -1478,7 +1503,7 @@ func requireAgentRelayListenersUnreferenced(tx *gorm.DB, agentID string) error {
 		if row.AgentID == agentID {
 			continue
 		}
-		if err := check("L4", row.ID, row.AgentID, row.RelayChainJSON, row.RelayLayersJSON); err != nil {
+		if err := check("port", row.ID, row.AgentID, row.RelayChainJSON, row.RelayLayersJSON); err != nil {
 			return err
 		}
 	}

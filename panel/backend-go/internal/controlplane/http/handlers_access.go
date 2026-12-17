@@ -771,7 +771,7 @@ func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) 
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,
-			"audit_events": events,
+			"audit_events": auditEventViews(events),
 			"next_cursor":  page.NextCursor,
 			"has_more":     page.HasMore,
 			"total":        page.Total,
@@ -789,11 +789,50 @@ func (d Dependencies) handleAuditEvents(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
-		"audit_events": events,
+		"audit_events": auditEventViews(events),
 		"next_cursor":  "",
 		"has_more":     false,
 		"total":        len(events),
 	})
+}
+
+// auditEventView adds the service link of an audit event. New events use
+// target kind "service" with the service ID; historical events keep their
+// rule-era kind (http_rule / l4_rule, "<agent>:<id>") and resolve to the
+// service with the same ID (service IDs are the migrated rule IDs).
+type auditEventView struct {
+	authz.AuditEvent
+	ServiceID *int `json:"service_id,omitempty"`
+}
+
+func auditEventViews(events []authz.AuditEvent) []auditEventView {
+	views := make([]auditEventView, 0, len(events))
+	for _, event := range events {
+		view := auditEventView{AuditEvent: event}
+		if id, ok := auditEventServiceID(event.TargetKind, event.TargetID); ok {
+			view.ServiceID = &id
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+func auditEventServiceID(kind, targetID string) (int, bool) {
+	targetID = strings.TrimSpace(targetID)
+	switch strings.TrimSpace(kind) {
+	case "service":
+	case "http_rule", "l4_rule":
+		if index := strings.LastIndex(targetID, ":"); index >= 0 {
+			targetID = targetID[index+1:]
+		}
+	default:
+		return 0, false
+	}
+	id, err := strconv.Atoi(targetID)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
 }
 
 func parseAuditQueryTime(raw string) (time.Time, error) {

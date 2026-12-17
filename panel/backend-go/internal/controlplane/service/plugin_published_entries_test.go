@@ -11,14 +11,14 @@ import (
 func TestPluginPublishedEntryWireIncludesInstanceIdentity(t *testing.T) {
 	t.Parallel()
 	entry := PluginPublishedEntry{
-		InstanceID: "instance-a", RuleID: 7, AgentID: "edge-a",
+		InstanceID: "instance-a", ServiceID: 7, AgentID: "edge-a",
 		FrontendURL: "https://example.test", Enabled: true, Accessible: true,
 	}
 	encoded, err := json.Marshal(entry)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(encoded), `"instance_id":"instance-a"`) {
+	if !strings.Contains(string(encoded), `"instance_id":"instance-a"`) || !strings.Contains(string(encoded), `"service_id":7`) || strings.Contains(string(encoded), `"rule_id"`) {
 		t.Fatalf("published entry wire = %s", encoded)
 	}
 }

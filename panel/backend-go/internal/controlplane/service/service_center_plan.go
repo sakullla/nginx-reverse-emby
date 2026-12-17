@@ -179,6 +179,13 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	previous := req.previous
 	plan := &servicePlan{previous: previous, recheck: true}
 
+	// The caller must be allowed to use the nodes before any node is asked to
+	// do anything for this request: path planning dispatches probe tasks to
+	// the entry and service nodes.
+	if err := s.authorizePlanAgents(ctx, normalized); err != nil {
+		return nil, err
+	}
+
 	fields := &serviceFieldErrors{}
 	if previous != nil && previous.Kind != normalized.Kind {
 		fields.add("kind", "kind cannot be changed; create a new service instead")
@@ -211,6 +218,23 @@ func (s *ServiceService) plan(ctx context.Context, facts *serviceFacts, req plan
 	plan.service = normalized
 	plan.warnings = append(plan.warnings, s.agentWarnings(facts, normalized)...)
 	return plan, nil
+}
+
+// authorizePlanAgents authorizes the entry and service nodes of a planned
+// service for the caller.
+func (s *ServiceService) authorizePlanAgents(ctx context.Context, service storage.Service) error {
+	agents := []string{}
+	for _, agentID := range []string{service.EntryAgentID, service.ServiceAgentID} {
+		if agentID = strings.TrimSpace(agentID); agentID != "" {
+			agents = append(agents, agentID)
+		}
+	}
+	for _, agentID := range uniqueAgentIDs(agents) {
+		if err := authorizeReferencedResource(ctx, s.store, "agent", agentID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // buildCandidate turns input into a service, carrying control-plane owned

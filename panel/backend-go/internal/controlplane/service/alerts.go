@@ -137,6 +137,11 @@ type AlertDelivery struct {
 	Attempts     int    `json:"attempts"`
 	ErrorMessage string `json:"error_message,omitempty"`
 	CreatedAt    string `json:"created_at"`
+	// AffectedServices lists the services the event concerns, resolved from
+	// its target (node events: services on the agent; certificate events:
+	// services whose HTTPS host the certificate covers). Data keys stay
+	// agent/certificate IDs; this is a read-time projection.
+	AffectedServices []ServiceReference `json:"affected_services,omitempty"`
 }
 
 type AlertDeliveryQuery struct {
@@ -831,7 +836,56 @@ func (s *AlertService) ListDeliveries(ctx context.Context, query AlertDeliveryQu
 	for _, row := range rows {
 		result = append(result, alertDeliveryFromRow(row))
 	}
+	s.attachAffectedServices(ctx, result)
 	return result, nil
+}
+
+// alertCertificateRowLister reads certificate rows for affected-service
+// resolution of certificate events.
+type alertCertificateRowLister interface {
+	ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error)
+}
+
+// attachAffectedServices resolves the services each delivery's event
+// affects. Resolution is best effort: lookup failures leave the field empty.
+func (s *AlertService) attachAffectedServices(ctx context.Context, deliveries []AlertDelivery) {
+	if len(deliveries) == 0 {
+		return
+	}
+	services, ok, err := listServicesIfSupported(ctx, s.store)
+	if err != nil || !ok || len(services) == 0 {
+		return
+	}
+	var certificates map[string]ManagedCertificate
+	for index := range deliveries {
+		delivery := &deliveries[index]
+		target := strings.TrimSpace(delivery.TargetID)
+		if target == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(delivery.EventType, "node."), strings.HasPrefix(delivery.EventType, "traffic."):
+			if refs := servicesOnAgent(services, target); len(refs) > 0 {
+				delivery.AffectedServices = refs
+			}
+		case strings.HasPrefix(delivery.EventType, "cert."):
+			if certificates == nil {
+				certificates = map[string]ManagedCertificate{}
+				if lister, ok := s.store.(alertCertificateRowLister); ok {
+					if rows, err := lister.ListManagedCertificates(ctx); err == nil {
+						for _, row := range rows {
+							certificates[strconv.Itoa(row.ID)] = managedCertificateFromRow(row)
+						}
+					}
+				}
+			}
+			if cert, found := certificates[target]; found {
+				if refs := servicesUsingCertificate(services, cert); len(refs) > 0 {
+					delivery.AffectedServices = refs
+				}
+			}
+		}
+	}
 }
 
 // ClearDeliveries removes all stored alert delivery history rows and returns

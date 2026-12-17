@@ -202,6 +202,7 @@ func (s *trafficService) IngestHeartbeat(ctx context.Context, agentID string, st
 		if !allow {
 			continue
 		}
+		sample = serviceTrafficSample(sample)
 		cursor := storage.AgentTrafficRawCursorRow{
 			AgentID:    agentID,
 			ScopeType:  sample.scopeType,
@@ -492,6 +493,30 @@ func (s *trafficService) allowTrafficSample(ctx context.Context, agentID string,
 	}
 }
 
+// serviceTrafficSample files per-entry traffic under the service scope.
+// Agents report HTTP and L4 entry counters keyed by runtime entry ID, which is
+// the service ID (a migrated in-flight cutover keeps the old rule ID for its
+// previous entry; that history was moved to the service scope under the same
+// ID by the migration, so the raw cursor chain continues). Entry membership is
+// checked by allowTrafficSample before the rename.
+func serviceTrafficSample(sample trafficSample) trafficSample {
+	switch sample.scopeType {
+	case "http_rule", "l4_rule":
+		sample.scopeType = storage.ServiceTrafficScopeType
+	}
+	return sample
+}
+
+// normalizeTrafficQueryScopeType maps the rule-era scope types a client may
+// still send to the service scope they were migrated to.
+func normalizeTrafficQueryScopeType(scopeType string) string {
+	switch strings.TrimSpace(scopeType) {
+	case "http_rule", "l4_rule":
+		return storage.ServiceTrafficScopeType
+	}
+	return strings.TrimSpace(scopeType)
+}
+
 func scopeIDsFromHTTPRules(rows []storage.HTTPRuleRow, err error) (map[string]struct{}, error) {
 	if err != nil {
 		return nil, err
@@ -692,8 +717,7 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 	blocked = blocked || quotaOverLimit(used, policy.MonthlyQuotaBytes) && policy.BlockWhenExceeded
 	breakdowns := trafficSummaryBreakdowns{
 		aggregates:     []TrafficSummaryBreakdown{},
-		httpRules:      []TrafficSummaryBreakdown{},
-		l4Rules:        []TrafficSummaryBreakdown{},
+		services:       []TrafficSummaryBreakdown{},
 		relayListeners: []TrafficSummaryBreakdown{},
 		hostInterfaces: []TrafficSummaryBreakdown{},
 	}
@@ -719,8 +743,7 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 		Blocked:           blocked,
 		BlockReason:       reason,
 		Aggregates:        breakdowns.aggregates,
-		HTTPRules:         breakdowns.httpRules,
-		L4Rules:           breakdowns.l4Rules,
+		Services:          breakdowns.services,
 		RelayListeners:    breakdowns.relayListeners,
 		HostTotal:         breakdowns.hostTotal,
 		HostInterfaces:    breakdowns.hostInterfaces,
@@ -756,7 +779,7 @@ func (s *trafficService) Trend(ctx context.Context, query TrafficTrendQuery) ([]
 	}
 	rows, err := s.store.ListTrafficTrend(ctx, storage.TrafficTrendQuery{
 		AgentID:     query.AgentID,
-		ScopeType:   defaultString(query.ScopeType, s.defaultTotalScopeType(ctx, query.AgentID, granularity, from, to)),
+		ScopeType:   defaultString(normalizeTrafficQueryScopeType(query.ScopeType), s.defaultTotalScopeType(ctx, query.AgentID, granularity, from, to)),
 		ScopeID:     strings.TrimSpace(query.ScopeID),
 		Granularity: granularity,
 		From:        from,
@@ -1685,7 +1708,7 @@ func (s *trafficService) Aggregate(ctx context.Context, agentFilter string, gran
 	}, nil
 }
 
-var trafficTrendCategories = []string{"http_rule", "l4_rule", "relay_listener"}
+var trafficTrendCategories = []string{storage.ServiceTrafficScopeType, "relay_listener"}
 
 func (s *trafficService) aggregateCategoryTrend(ctx context.Context, overviewResult TrafficOverviewResult, granularity string) ([]TrafficCategoryTrend, error) {
 	trendStore, ok := s.store.(trafficAggregateTrendStore)
@@ -1763,6 +1786,7 @@ func (s *trafficService) aggregateCategoryTrend(ctx context.Context, overviewRes
 
 func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult TrafficOverviewResult, agentFilter string, granularity string, agentNameByID map[string]string) ([]TrafficAggregateRule, error) {
 	ruleMap := make(map[string]*TrafficAggregateRule)
+	serviceNames := s.trafficServiceNames(ctx)
 	addRule := func(agentID string, row TrafficSummaryBreakdown) {
 		if row.AccountedBytes == 0 {
 			return
@@ -1779,6 +1803,11 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 			return
 		}
 		label := fmt.Sprintf("%s #%s", scopeTypeLabel(row.ScopeType), row.ScopeID)
+		if row.ScopeType == storage.ServiceTrafficScopeType {
+			if name := serviceNames[row.ScopeID]; name != "" {
+				label = fmt.Sprintf("%s (#%s)", name, row.ScopeID)
+			}
+		}
 		if agentFilter == "" {
 			label = fmt.Sprintf("%s / %s", agentName, label)
 		}
@@ -1803,7 +1832,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 			breakdownStore, ok := s.store.(trafficBreakdownStore)
 			if !ok {
 				for agentID, summary := range overviewResult.Summaries {
-					for _, list := range [][]TrafficSummaryBreakdown{summary.HTTPRules, summary.L4Rules, summary.RelayListeners} {
+					for _, list := range [][]TrafficSummaryBreakdown{summary.Services, summary.RelayListeners} {
 						for _, row := range list {
 							addRule(agentID, row)
 						}
@@ -1818,7 +1847,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 			from, to := s.defaultTrafficTrendWindow(granularity, time.Time{}, time.Time{})
 			rows, err := aggregateStore.ListTrafficBreakdownByScopeTypes(ctx, storage.TrafficBreakdownQuery{
 				AgentIDs:    agentIDs,
-				ScopeTypes:  []string{"http_rule", "l4_rule", "relay_listener"},
+				ScopeTypes:  []string{storage.ServiceTrafficScopeType, "relay_listener"},
 				Granularity: granularity,
 				From:        from,
 				To:          to,
@@ -1846,7 +1875,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 		}
 	} else {
 		for agentID, summary := range overviewResult.Summaries {
-			for _, list := range [][]TrafficSummaryBreakdown{summary.HTTPRules, summary.L4Rules, summary.RelayListeners} {
+			for _, list := range [][]TrafficSummaryBreakdown{summary.Services, summary.RelayListeners} {
 				for _, row := range list {
 					addRule(agentID, row)
 				}
@@ -1876,7 +1905,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 func (s *trafficService) addAggregateTopRulesFromBreakdown(ctx context.Context, breakdownStore trafficBreakdownStore, overviewResult TrafficOverviewResult, granularity string, addRule func(string, TrafficSummaryBreakdown)) error {
 	for agentID, summary := range overviewResult.Summaries {
 		from, to := s.defaultTrafficTrendWindowForPolicy(granularity, summary.Policy, time.Time{}, time.Time{})
-		for _, scopeType := range []string{"http_rule", "l4_rule", "relay_listener"} {
+		for _, scopeType := range []string{storage.ServiceTrafficScopeType, "relay_listener"} {
 			rows, err := breakdownStore.ListTrafficBreakdown(ctx, storage.TrafficTrendQuery{
 				AgentID:     agentID,
 				ScopeType:   scopeType,
@@ -2139,6 +2168,8 @@ func minTrafficTime(a, b time.Time) time.Time {
 
 func scopeTypeLabel(scopeType string) string {
 	switch scopeType {
+	case storage.ServiceTrafficScopeType:
+		return "Service"
 	case "http_rule":
 		return "HTTP"
 	case "l4_rule":
@@ -2228,8 +2259,7 @@ func (s *trafficService) defaultTotalScopeType(ctx context.Context, agentID, gra
 
 type trafficSummaryBreakdowns struct {
 	aggregates     []TrafficSummaryBreakdown
-	httpRules      []TrafficSummaryBreakdown
-	l4Rules        []TrafficSummaryBreakdown
+	services       []TrafficSummaryBreakdown
 	relayListeners []TrafficSummaryBreakdown
 	hostTotal      TrafficSummaryBreakdown
 	hostInterfaces []TrafficSummaryBreakdown
@@ -2238,8 +2268,7 @@ type trafficSummaryBreakdowns struct {
 func (s *trafficService) summaryBreakdowns(ctx context.Context, agentID string, policy TrafficPolicy, start, end time.Time) (trafficSummaryBreakdowns, error) {
 	out := trafficSummaryBreakdowns{
 		aggregates:     []TrafficSummaryBreakdown{},
-		httpRules:      []TrafficSummaryBreakdown{},
-		l4Rules:        []TrafficSummaryBreakdown{},
+		services:       []TrafficSummaryBreakdown{},
 		relayListeners: []TrafficSummaryBreakdown{},
 	}
 	granularity := s.retainedBreakdownGranularity(policy, start)
@@ -2276,7 +2305,7 @@ func (s *trafficService) summaryBreakdowns(ctx context.Context, agentID string, 
 	if !ok {
 		return out, nil
 	}
-	for _, scopeType := range []string{"http_rule", "l4_rule", "relay_listener", "host_interface"} {
+	for _, scopeType := range []string{storage.ServiceTrafficScopeType, "relay_listener", "host_interface"} {
 		rows, err := breakdownStore.ListTrafficBreakdown(ctx, storage.TrafficTrendQuery{
 			AgentID:     agentID,
 			ScopeType:   scopeType,
@@ -2288,10 +2317,8 @@ func (s *trafficService) summaryBreakdowns(ctx context.Context, agentID string, 
 			return trafficSummaryBreakdowns{}, err
 		}
 		switch scopeType {
-		case "http_rule":
-			out.httpRules = summarizeTrafficBreakdownRows(policy.Direction, rows)
-		case "l4_rule":
-			out.l4Rules = summarizeTrafficBreakdownRows(policy.Direction, rows)
+		case storage.ServiceTrafficScopeType:
+			out.services = summarizeTrafficBreakdownRows(policy.Direction, rows)
 		case "relay_listener":
 			out.relayListeners = summarizeTrafficBreakdownRows(policy.Direction, rows)
 		case "host_interface":

@@ -151,17 +151,24 @@ func upgradeExistingLegacyRuleTables(tx *gorm.DB) error {
 }
 
 // runtimeRuleRowsForBootstrap returns every runtime entry the bootstrap
-// backfills must see: rule-era rows while their tables exist (before the
-// service center migration) and the compiled services.
+// backfills and storage readers must see: the compiled services and, only
+// before the service center migration marker exists, the rule-era rows. After
+// the marker the services table is the only source of truth; legacy rows that
+// survive an interrupted table drop are already represented by services and
+// are never read as live entries.
 func runtimeRuleRowsForBootstrap(tx *gorm.DB) ([]HTTPRuleRow, []L4RuleRow, error) {
 	httpRows := []HTTPRuleRow{}
 	l4Rows := []L4RuleRow{}
-	if tx.Migrator().HasTable(&HTTPRuleRow{}) {
+	migrated, err := serviceCenterMarkerPresent(tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !migrated && tx.Migrator().HasTable(&HTTPRuleRow{}) {
 		if err := tx.Find(&httpRows).Error; err != nil {
 			return nil, nil, err
 		}
 	}
-	if tx.Migrator().HasTable(&L4RuleRow{}) {
+	if !migrated && tx.Migrator().HasTable(&L4RuleRow{}) {
 		if err := tx.Find(&l4Rows).Error; err != nil {
 			return nil, nil, err
 		}
@@ -200,6 +207,20 @@ func runtimeRuleRowsForBootstrap(tx *gorm.DB) ([]HTTPRuleRow, []L4RuleRow, error
 		}
 	}
 	return httpRows, l4Rows, nil
+}
+
+// serviceCenterMarkerPresent reports whether the service center migration
+// marker is committed.
+func serviceCenterMarkerPresent(tx *gorm.DB) (bool, error) {
+	if !tx.Migrator().HasTable(&MetaRow{}) {
+		return false, nil
+	}
+	values, err := loadMetaValues(tx, ServiceCenterMigrationMarkerKey)
+	if err != nil {
+		return false, err
+	}
+	_, marked := values[ServiceCenterMigrationMarkerKey]
+	return marked, nil
 }
 
 // runtimeRuleEntryExists reports whether agentID runs the HTTP (http=true) or

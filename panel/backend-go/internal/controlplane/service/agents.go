@@ -114,40 +114,41 @@ type AgentPKIController interface {
 }
 
 type AgentSummary struct {
-	ID                       string                `json:"id"`
-	Name                     string                `json:"name"`
-	AgentURL                 string                `json:"agent_url"`
-	Version                  string                `json:"version"`
-	Platform                 string                `json:"platform"`
-	RuntimePackageVersion    string                `json:"runtime_package_version"`
-	RuntimePackagePlatform   string                `json:"runtime_package_platform"`
-	RuntimePackageArch       string                `json:"runtime_package_arch"`
-	RuntimePackageSHA256     string                `json:"runtime_package_sha256"`
-	DesiredPackageSHA256     string                `json:"desired_package_sha256"`
-	PackageSyncStatus        string                `json:"package_sync_status"`
-	DesiredVersion           string                `json:"desired_version"`
-	Tags                     []string              `json:"tags"`
-	OutboundProxyURL         string                `json:"outbound_proxy_url"`
-	TrafficStatsInterval     string                `json:"traffic_stats_interval"`
-	Mode                     string                `json:"mode"`
-	DesiredRevision          int                   `json:"desired_revision"`
-	CurrentRevision          int                   `json:"current_revision"`
-	LastApplyRevision        int                   `json:"last_apply_revision"`
-	LastApplyStatus          string                `json:"last_apply_status"`
-	LastApplyMessage         string                `json:"last_apply_message"`
-	LastSeenAt               string                `json:"last_seen_at"`
-	Status                   string                `json:"status"`
-	Error                    string                `json:"error"`
-	IsLocal                  bool                  `json:"is_local"`
-	LastSeenIP               string                `json:"last_seen_ip"`
-	LastSeenIPv4             string                `json:"last_seen_ipv4"`
-	LastSeenIPv6             string                `json:"last_seen_ipv6"`
-	DdnsDomain               string                `json:"ddns_domain"`
-	DdnsStatus               storage.DdnsStatus    `json:"ddns_status,omitempty"`
-	DdnsConfig               *storage.DDNSConfig   `json:"ddns_config,omitempty"`
-	Capabilities             []string              `json:"capabilities"`
-	HTTPRulesCount           int                   `json:"http_rules_count"`
-	L4RulesCount             int                   `json:"l4_rules_count"`
+	ID                     string              `json:"id"`
+	Name                   string              `json:"name"`
+	AgentURL               string              `json:"agent_url"`
+	Version                string              `json:"version"`
+	Platform               string              `json:"platform"`
+	RuntimePackageVersion  string              `json:"runtime_package_version"`
+	RuntimePackagePlatform string              `json:"runtime_package_platform"`
+	RuntimePackageArch     string              `json:"runtime_package_arch"`
+	RuntimePackageSHA256   string              `json:"runtime_package_sha256"`
+	DesiredPackageSHA256   string              `json:"desired_package_sha256"`
+	PackageSyncStatus      string              `json:"package_sync_status"`
+	DesiredVersion         string              `json:"desired_version"`
+	Tags                   []string            `json:"tags"`
+	OutboundProxyURL       string              `json:"outbound_proxy_url"`
+	TrafficStatsInterval   string              `json:"traffic_stats_interval"`
+	Mode                   string              `json:"mode"`
+	DesiredRevision        int                 `json:"desired_revision"`
+	CurrentRevision        int                 `json:"current_revision"`
+	LastApplyRevision      int                 `json:"last_apply_revision"`
+	LastApplyStatus        string              `json:"last_apply_status"`
+	LastApplyMessage       string              `json:"last_apply_message"`
+	LastSeenAt             string              `json:"last_seen_at"`
+	Status                 string              `json:"status"`
+	Error                  string              `json:"error"`
+	IsLocal                bool                `json:"is_local"`
+	LastSeenIP             string              `json:"last_seen_ip"`
+	LastSeenIPv4           string              `json:"last_seen_ipv4"`
+	LastSeenIPv6           string              `json:"last_seen_ipv6"`
+	DdnsDomain             string              `json:"ddns_domain"`
+	DdnsStatus             storage.DdnsStatus  `json:"ddns_status,omitempty"`
+	DdnsConfig             *storage.DDNSConfig `json:"ddns_config,omitempty"`
+	Capabilities           []string            `json:"capabilities"`
+	// ServicesCount counts the services the agent runs, by kind (web
+	// entries, port entries); a cutover's previous entry counts on its node.
+	ServicesCount            AgentServicesCount    `json:"services_count"`
 	ConfigBlocked            string                `json:"config_blocked,omitempty"` // needs_upgrade: see agent_config_gate.go
 	RegistrationControlToken string                `json:"-"`
 	PKIRegistration          *PKIRegistrationReply `json:"-"`
@@ -156,6 +157,13 @@ type AgentSummary struct {
 // PKIRegistrationReply is returned only by the existing agent registration
 // route. It contains public certificate/trust material and the existing
 // per-agent control token, never an endpoint private key.
+// AgentServicesCount is the per-kind service count of an agent summary. It
+// replaces the rule-era http_rules_count/l4_rules_count.
+type AgentServicesCount struct {
+	Web  int `json:"web"`
+	Port int `json:"port"`
+}
+
 type PKIRegistrationReply struct {
 	AgentID          string                      `json:"agent_id"`
 	AgentToken       string                      `json:"agent_token"`
@@ -1078,10 +1086,13 @@ func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary
 		return AgentSummary{}, err
 	}
 	for _, listener := range listeners {
-		if ref, err := s.findRelayListenerReference(ctx, agentID, listener.ID); err != nil {
+		if refs, err := s.findRelayListenerReferences(ctx, agentID, listener.ID); err != nil {
 			return AgentSummary{}, err
-		} else if ref != nil {
-			return AgentSummary{}, fmt.Errorf("%w: cannot delete agent %s: relay listener %d is referenced by %s rule #%d on agent %s", ErrInvalidArgument, agentID, listener.ID, ref.RuleType, ref.RuleID, ref.AgentID)
+		} else if len(refs) > 0 {
+			return AgentSummary{}, &ServiceReferenceError{
+				Message:  fmt.Sprintf("cannot delete agent %s: relay listener %d is used by services %s", agentID, listener.ID, serviceReferenceList(refs)),
+				Services: refs,
+			}
 		}
 	}
 	if _, ok := s.store.(interface {
@@ -1101,19 +1112,19 @@ func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary
 		return deleted, nil
 	}
 
-	if services, ok := s.store.(interface {
-		ListServices(context.Context) ([]storage.Service, error)
-		DeleteService(context.Context, int) error
-	}); ok {
+	if services, ok := s.store.(agentDeletionServiceStore); ok {
 		rows, err := services.ListServices(ctx)
 		if err != nil {
 			return AgentSummary{}, err
 		}
-		for _, service := range rows {
-			if service.EntryAgentID != agentID {
-				continue
-			}
+		updated, deletedServices := storage.ServicesAfterAgentDeletion(rows, agentID, time.Now().UTC().Format(time.RFC3339))
+		for _, service := range deletedServices {
 			if err := services.DeleteService(ctx, service.ID); err != nil {
+				return AgentSummary{}, err
+			}
+		}
+		for _, service := range updated {
+			if err := services.SaveService(ctx, service); err != nil {
 				return AgentSummary{}, err
 			}
 		}
@@ -1630,10 +1641,12 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		snapshot = withheldHeartbeatSnapshot(snapshot, snapshotMetadata)
 		wireRelayListeners = nil
 	}
-	// A gated agent never receives a new revision, but an already durable
-	// revision it has not applied yet may still be pulled. While it is stuck in
-	// the hot-restart deadlock that revision is its only way out, so the
-	// version package is deferred and the existing revision is offered.
+	// A gated agent never receives a new revision or live configuration
+	// (HasUpdate stays false). In the hot-restart deadlock only the version
+	// package is deferred: the agent always pulls its desired revision after
+	// handling a pending update, and the revision it already had persisted
+	// before the gate (desired > current) clears the deadlock through the
+	// revision pull API.
 	deferVersionPackage := shouldDeferVersionPackageForHotRestartRecovery(request, previousRow, snapshot.Revision)
 	if deferVersionPackage {
 		versionPackage = nil
@@ -1643,9 +1656,8 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 	reply := HeartbeatReply{
 		AuthenticatedAgentID: row.ID,
 		ConfigBlocked:        configBlocked,
-		HasUpdate: (configBlocked == "" &&
-			(request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success"))) ||
-			(configBlocked != "" && deferVersionPackage),
+		HasUpdate: configBlocked == "" &&
+			(request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success")),
 		DesiredVersion:       snapshot.DesiredVersion,
 		DesiredRevision:      snapshot.Revision,
 		SnapshotDigest:       snapshotDigest,
@@ -2132,8 +2144,7 @@ func (s *agentService) localSummary(ctx context.Context) (AgentSummary, error) {
 		DdnsStatus:           parseDdnsStatus(settings.DdnsStatusJSON),
 		DdnsConfig:           ddnsConfig,
 		Capabilities:         append([]string(nil), defaultLocalCapabilities...),
-		HTTPRulesCount:       len(localRules),
-		L4RulesCount:         len(localL4Rules),
+		ServicesCount:        AgentServicesCount{Web: len(localRules), Port: len(localL4Rules)},
 	}, nil
 }
 
@@ -2171,7 +2182,7 @@ func (s *agentService) summaryForRowWithStore(ctx context.Context, store agentSt
 
 func (s *agentService) agentSummaryFromInputs(row storage.AgentRow, inputs storage.AgentSummaryInputs) AgentSummary {
 	return s.projectAgentSummary(row, inputs.VersionPackage(row.DesiredVersion, row.Platform),
-		storage.DispatchDDNSConfig(row.DdnsConfigJSON), inputs.HTTPRuleCounts[row.ID], inputs.L4RuleCounts[row.ID])
+		storage.DispatchDDNSConfig(row.DdnsConfigJSON), inputs.WebServiceCounts[row.ID], inputs.PortServiceCounts[row.ID])
 }
 
 func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage *storage.VersionPackage, ddnsConfig *storage.DDNSConfig, httpCount, l4Count int) AgentSummary {
@@ -2225,8 +2236,7 @@ func (s *agentService) projectAgentSummary(row storage.AgentRow, versionPackage 
 		DdnsStatus:             parseDdnsStatus(row.DdnsStatusJSON),
 		DdnsConfig:             ddnsConfig,
 		Capabilities:           normalizeCapabilities(parseStringArray(row.CapabilitiesJSON)),
-		HTTPRulesCount:         httpCount,
-		L4RulesCount:           l4Count,
+		ServicesCount:          AgentServicesCount{Web: httpCount, Port: l4Count},
 		ConfigBlocked:          s.agentConfigBlockedReason(row),
 	}
 }
@@ -2396,41 +2406,31 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-type agentRelayRuleReference struct {
-	AgentID  string
-	RuleID   int
-	RuleType string
+// agentDeletionServiceStore is the service persistence agent deletion uses
+// when the store has no transactional DeleteAgentWithAssociations.
+type agentDeletionServiceStore interface {
+	ListServices(context.Context) ([]storage.Service, error)
+	SaveService(context.Context, storage.Service) error
+	DeleteService(context.Context, int) error
 }
 
-func (s *agentService) findRelayListenerReference(ctx context.Context, excludedAgentID string, listenerID int) (*agentRelayRuleReference, error) {
+var _ agentDeletionServiceStore = (*storage.GormStore)(nil)
+
+// findRelayListenerReferences lists the services on other agents whose relay
+// path uses the listener; services entered on excludedAgentID go with it.
+func (s *agentService) findRelayListenerReferences(ctx context.Context, excludedAgentID string, listenerID int) ([]ServiceReference, error) {
+	services, ok, err := listServicesIfSupported(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		return servicesReferencingListener(services, listenerID, excludedAgentID), nil
+	}
 	agentIDs, err := s.allKnownAgentIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, agentID := range agentIDs {
-		if agentID == excludedAgentID {
-			continue
-		}
-		httpRules, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range httpRules {
-			if relayLayersReferenceListener(row.RelayLayersJSON, listenerID) {
-				return &agentRelayRuleReference{AgentID: agentID, RuleID: row.ID, RuleType: "HTTP"}, nil
-			}
-		}
-		l4Rules, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range l4Rules {
-			if relayLayersReferenceListener(row.RelayLayersJSON, listenerID) {
-				return &agentRelayRuleReference{AgentID: agentID, RuleID: row.ID, RuleType: "L4"}, nil
-			}
-		}
-	}
-	return nil, nil
+	return ruleEntriesReferencingListener(ctx, s.store, agentIDs, listenerID, excludedAgentID)
 }
 
 func (s *agentService) allKnownAgentIDs(ctx context.Context) ([]string, error) {

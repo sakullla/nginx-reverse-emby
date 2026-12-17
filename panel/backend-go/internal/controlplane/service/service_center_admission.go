@@ -167,12 +167,17 @@ func (s *ServiceService) commitService(ctx context.Context, before *storage.Serv
 	if err := s.prepareCommit(ctx, before, after, &commit); err != nil {
 		return serviceCommitResult{}, err
 	}
+	if before != nil {
+		expected := cloneService(*before)
+		commit.Expected = &expected
+	}
 	return s.committer.Commit(ctx, commit)
 }
 
 // admitService runs the planning-time gates on a normalized service: caller
 // authorization of every referenced resource, plugin provider admission,
-// the default official WAF policy (web create) and policy_ref validation.
+// the default official WAF policy (web create and update) and policy_ref
+// validation.
 // Planned listener creation is authorized against its node.
 func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, service *storage.Service, previous *storage.Service, plan *servicePlan) error {
 	authorize := func(kind, id string) error {
@@ -210,7 +215,11 @@ func (s *ServiceService) admitService(ctx context.Context, facts *serviceFacts, 
 		if err := s.admitHTTPProviders(ctx, service.EntryAgentID, service.Backends); err != nil {
 			return serviceAdmissionFieldError("backends", err)
 		}
-		if previous == nil && service.PolicyRef == nil {
+		// Rule-era semantics (rules.go create and update): every web write
+		// without a policy attachment gets the official WAF of its entry
+		// agent in observe mode, on create and on update, including an entry
+		// node change. An attachment the input keeps is never replaced.
+		if service.PolicyRef == nil || strings.TrimSpace(service.PolicyRef.ID) == "" {
 			ref, err := applyDefaultOfficialWAFPolicyRef(ctx, s.store, service.EntryAgentID, nil)
 			if err != nil {
 				return err
@@ -255,6 +264,42 @@ func serviceAdmissionFieldError(field string, err error) error {
 	}
 	message := strings.TrimPrefix(err.Error(), ErrInvalidArgument.Error()+": ")
 	return &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: field, Message: message}}}
+}
+
+// serviceConditionalSaver saves a service only while the stored row is still
+// the version the write was planned from.
+type serviceConditionalSaver interface {
+	SaveServiceIfCurrent(context.Context, storage.Service, storage.Service) error
+}
+
+var _ serviceConditionalSaver = (*storage.GormStore)(nil)
+
+// saveServiceIfCurrent writes a runtime-neutral change (name, tags, state)
+// without a revision, refusing to overwrite a concurrent change or to bring
+// back a service deleted meanwhile (for example by a plugin cascade).
+func (s *ServiceService) saveServiceIfCurrent(ctx context.Context, next storage.Service, expected storage.Service) error {
+	if saver, ok := s.store.(serviceConditionalSaver); ok {
+		return serviceConcurrentWriteError(saver.SaveServiceIfCurrent(ctx, next, expected))
+	}
+	current, found, err := s.store.GetService(ctx, expected.ID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return newConflictError("service %d was deleted", expected.ID)
+	}
+	if !storage.ServiceVersionMatches(current, expected) {
+		return newConflictError("service %d was modified by another write; reload and retry", expected.ID)
+	}
+	return s.store.SaveService(ctx, next)
+}
+
+// serviceConcurrentWriteError reports a stale-read write as a conflict.
+func serviceConcurrentWriteError(err error) error {
+	if err != nil && errors.Is(err, storage.ErrServiceChanged) {
+		return newConflictError("%s", strings.TrimPrefix(err.Error(), storage.ErrServiceChanged.Error()+": "))
+	}
+	return err
 }
 
 // serviceSystemContext is the context of writes the control plane makes on

@@ -769,6 +769,9 @@ func (s *GormStore) convertServiceCenterIncrement(ctx context.Context, now time.
 		if err := remapServiceCenterTrafficScopeIDs(tx, report.Reassigned); err != nil {
 			return fmt.Errorf("move traffic history of reassigned rules: %w", err)
 		}
+		if err := remapServiceCenterEntryOwnership(tx, report.Reassigned); err != nil {
+			return fmt.Errorf("move ownership and quota of reassigned rules: %w", err)
+		}
 		rewritten, merged, err := rewriteServiceCenterTrafficScopes(tx)
 		if err != nil {
 			return fmt.Errorf("rewrite traffic scopes: %w", err)
@@ -929,6 +932,72 @@ func remapServiceCenterTrafficScopeIDs(tx *gorm.DB, reassigned []ServiceMigratio
 				Where("agent_id = ? AND scope_type = ? AND scope_id = ?", strings.TrimSpace(item.SourceAgentID), item.SourceKind, strconv.Itoa(item.SourceID)).
 				Update("scope_id", strconv.Itoa(item.ServiceID)).Error; err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// remapServiceCenterEntryOwnership moves the resource binding and the quota
+// allocations of a reassigned rule to its new service entry key. Ownership
+// and quota keep their rule-era keys (http_rule / l4_rule "<agent>:<id>"),
+// which name a service's runtime entry on an agent; a moved ID must carry its
+// keys along so group ownership and quota usage stay unchanged. A key that the
+// new ID already owns, or that another service entry still runs under, is left
+// untouched.
+func remapServiceCenterEntryOwnership(tx *gorm.DB, reassigned []ServiceMigrationReassigned) error {
+	if len(reassigned) == 0 {
+		return nil
+	}
+	services, err := loadAllServices(tx)
+	if err != nil {
+		return err
+	}
+	running := map[string]struct{}{}
+	for _, service := range services {
+		rows, err := CompileServiceRows(service)
+		if err != nil {
+			continue
+		}
+		for _, row := range rows.HTTPRules {
+			running["http_rule\x00"+strings.TrimSpace(row.AgentID)+":"+strconv.Itoa(row.ID)] = struct{}{}
+		}
+		for _, row := range rows.L4Rules {
+			running["l4_rule\x00"+strings.TrimSpace(row.AgentID)+":"+strconv.Itoa(row.ID)] = struct{}{}
+		}
+	}
+	for _, item := range reassigned {
+		agentID := strings.TrimSpace(item.SourceAgentID)
+		if item.SourceKind != "http_rule" && item.SourceKind != "l4_rule" || agentID == "" || item.ServiceID <= 0 {
+			continue
+		}
+		from := agentID + ":" + strconv.Itoa(item.SourceID)
+		to := agentID + ":" + strconv.Itoa(item.ServiceID)
+		if _, owned := running[item.SourceKind+"\x00"+from]; owned {
+			continue
+		}
+		if tx.Migrator().HasTable(&ResourceBindingRow{}) {
+			var existing int64
+			if err := tx.Model(&ResourceBindingRow{}).Where("resource_kind = ? AND resource_id = ?", item.SourceKind, to).Count(&existing).Error; err != nil {
+				return err
+			}
+			if existing == 0 {
+				if err := tx.Model(&ResourceBindingRow{}).Where("resource_kind = ? AND resource_id = ?", item.SourceKind, from).
+					Update("resource_id", to).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if tx.Migrator().HasTable(&QuotaAllocationRow{}) {
+			var existing int64
+			if err := tx.Model(&QuotaAllocationRow{}).Where("resource_kind = ? AND resource_id = ?", item.SourceKind, to).Count(&existing).Error; err != nil {
+				return err
+			}
+			if existing == 0 {
+				if err := tx.Model(&QuotaAllocationRow{}).Where("resource_kind = ? AND resource_id = ?", item.SourceKind, from).
+					Update("resource_id", to).Error; err != nil {
+					return err
+				}
 			}
 		}
 	}

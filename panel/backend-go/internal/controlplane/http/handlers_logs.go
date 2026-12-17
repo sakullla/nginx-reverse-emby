@@ -184,6 +184,7 @@ func (d Dependencies) dispatchAgentLogQuery(w http.ResponseWriter, r *http.Reque
 		"truncated": truncated,
 	}
 	if taskType == service.TaskTypeQueryAccessLogs {
+		normalizeAccessLogEntries(entries)
 		enabled := true
 		if rawEnabled, exists := record.Result["enabled"]; exists {
 			if b, ok := rawEnabled.(bool); ok {
@@ -215,6 +216,55 @@ func pollTaskUntilTerminal(ctx context.Context, tasks TaskService, agentID, task
 	}
 }
 
+// logQueryServiceID reads the service filter of an access log query:
+// service_id, or the deprecated rule_id alias. Both may be given only with
+// the same value.
+func logQueryServiceID(rawServiceID, rawRuleID string) (int, bool, error) {
+	parse := func(name, raw string) (int, bool, error) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return 0, false, nil
+		}
+		id, err := strconv.Atoi(raw)
+		if err != nil || id < 0 {
+			return 0, false, errors.New("invalid " + name)
+		}
+		return id, true, nil
+	}
+	serviceID, hasService, err := parse("service_id", rawServiceID)
+	if err != nil {
+		return 0, false, err
+	}
+	ruleID, hasRule, err := parse("rule_id", rawRuleID)
+	if err != nil {
+		return 0, false, err
+	}
+	if hasService && hasRule && serviceID != ruleID {
+		return 0, false, errors.New("service_id conflicts with rule_id")
+	}
+	if hasService {
+		return serviceID, true, nil
+	}
+	return ruleID, hasRule, nil
+}
+
+// normalizeAccessLogEntries gives every access log entry a service_id:
+// agents that predate services report rule_id only.
+func normalizeAccessLogEntries(entries []any) {
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, has := entry["service_id"]; has {
+			continue
+		}
+		if ruleID, has := entry["rule_id"]; has {
+			entry["service_id"] = ruleID
+		}
+	}
+}
+
 func buildAccessLogTaskPayload(r *http.Request) (map[string]any, error) {
 	q := r.URL.Query()
 	payload := map[string]any{}
@@ -227,12 +277,15 @@ func buildAccessLogTaskPayload(r *http.Request) (map[string]any, error) {
 	if keyword := strings.TrimSpace(q.Get("q")); keyword != "" {
 		payload["q"] = keyword
 	}
-	if rawRuleID := strings.TrimSpace(q.Get("rule_id")); rawRuleID != "" {
-		id, err := strconv.Atoi(rawRuleID)
-		if err != nil || id < 0 {
-			return nil, errors.New("invalid rule_id")
-		}
-		payload["rule_id"] = id
+	serviceID, hasServiceID, err := logQueryServiceID(q.Get("service_id"), q.Get("rule_id"))
+	if err != nil {
+		return nil, err
+	}
+	if hasServiceID {
+		// service_id is the current filter; rule_id carries the same ID for
+		// agents that predate services (both name the same runtime entry).
+		payload["service_id"] = serviceID
+		payload["rule_id"] = serviceID
 	}
 	if rawStatus := strings.TrimSpace(q.Get("status")); rawStatus != "" {
 		if strings.HasSuffix(strings.ToLower(rawStatus), "xx") {

@@ -223,6 +223,11 @@ type serviceCommit struct {
 	PolicyAgents     []string
 	ValidatePolicy   bool
 	Prepare          func(map[string]int64) []storage.Service
+	// Expected is the stored row the write was planned from (nil on
+	// create). The commit re-reads it in the revision transaction and
+	// rejects the write with a conflict when it changed or was deleted
+	// meanwhile; quota deltas are then computed from that in-transaction row.
+	Expected *storage.Service
 }
 
 type serviceCommitResult struct {
@@ -701,7 +706,7 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 	normalized.CreatedAt = previous.CreatedAt
 	normalized.UpdatedAt = s.timestamp()
 	if previous.Enabled == normalized.Enabled {
-		if err := s.store.SaveService(ctx, normalized); err != nil {
+		if err := s.saveServiceIfCurrent(ctx, normalized, previous); err != nil {
 			return ServiceMutationResult{}, err
 		}
 		facts.replace(normalized)
@@ -895,7 +900,7 @@ func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, p
 		service.CreatedAt = now
 	}
 	if previous != nil && !plan.force && !plan.listener.needsCreate() && len(serviceChangedTargets(previous, service, facts)) == 0 {
-		if err := s.store.SaveService(ctx, service); err != nil {
+		if err := s.saveServiceIfCurrent(ctx, service, *previous); err != nil {
 			return ServiceMutationResult{}, err
 		}
 		facts.replace(service)
@@ -1347,6 +1352,21 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 				}
 			}
 			saved = commit.Prepare(allocated)
+			quota := commit.Quota
+			if commit.Expected != nil {
+				current, err := tx.CheckServiceCurrent(ctx, *commit.Expected)
+				if err != nil {
+					return serviceConcurrentWriteError(err)
+				}
+				quota = nil
+				for index := range saved {
+					var before *storage.Service
+					if saved[index].ID == current.ID {
+						before = &current
+					}
+					quota = append(quota, serviceQuotaDeltas(before, &saved[index])...)
+				}
+			}
 			if commit.ValidatePolicy {
 				for index := range saved {
 					if serviceIsDeleting(saved[index]) {
@@ -1357,7 +1377,7 @@ func (c *revisionServiceCommitter) Commit(ctx context.Context, commit serviceCom
 					}
 				}
 			}
-			if err := applyServiceQuota(ctx, tx, commit.Quota); err != nil {
+			if err := applyServiceQuota(ctx, tx, quota); err != nil {
 				return err
 			}
 			if err := tx.SaveServices(ctx, saved); err != nil {

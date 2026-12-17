@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -116,8 +117,29 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Restricted actors see the services whose entry they may access; filter
-	// before paging so totals and counts stay exact.
+	// before paging so totals stay exact. Counts keep the unrestricted
+	// semantics (every visible service by kind, independent of the list
+	// filters) so the kind tabs do not change with the active filter.
 	requestedPage, requestedSize := query.Page, query.PageSize
+	everything, err := d.ServiceService.ListPage(r.Context(), service.ServiceListQuery{Page: 1})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	visibleIDs := make(map[int]struct{}, len(everything.Items))
+	counts := map[string]int{"all": 0, storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+	for _, view := range everything.Items {
+		ok, err := d.serviceVisible(r.Context(), view)
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		if ok {
+			visibleIDs[view.ID] = struct{}{}
+			counts["all"]++
+			counts[view.Kind]++
+		}
+	}
 	query.Page, query.PageSize = 1, 0
 	all, err := d.ServiceService.ListPage(r.Context(), query)
 	if err != nil {
@@ -126,16 +148,11 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := make([]service.ServiceView, 0, len(all.Items))
 	for _, view := range all.Items {
-		ok, err := d.serviceVisible(r.Context(), view)
-		if err != nil {
-			writeAccessError(w, err)
-			return
-		}
-		if ok {
+		if _, ok := visibleIDs[view.ID]; ok {
 			visible = append(visible, view)
 		}
 	}
-	writeServiceListPage(w, pageServiceViews(visible, requestedPage, requestedSize, nil))
+	writeServiceListPage(w, pageServiceViews(visible, requestedPage, requestedSize, counts))
 }
 
 func pageServiceViews(views []service.ServiceView, page, pageSize int, counts map[string]int) service.ServiceListPage {
@@ -536,6 +553,12 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, servicespec.ErrConflict) {
 		writeJSON(w, http.StatusConflict, errorPayloadCode("service_conflict", err.Error()))
+		return
+	}
+	// Referenced-resource authorization (nodes, listeners, egress profiles)
+	// fails with the access-control errors: 401/403, never 500.
+	if errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrUnauthorized) || errors.Is(err, authz.ErrAuditUnavailable) {
+		writeAccessError(w, err)
 		return
 	}
 	status, payload := mapServiceError(err)

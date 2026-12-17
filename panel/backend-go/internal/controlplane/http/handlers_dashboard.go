@@ -3,9 +3,11 @@ package http
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 const attentionCertExpiryWindow = 30 * 24 * time.Hour
@@ -13,12 +15,28 @@ const attentionCertExpiryWindow = 30 * 24 * time.Hour
 type attentionAgentGroup struct {
 	Count    int      `json:"count"`
 	AgentIDs []string `json:"agent_ids"`
+	// AffectedServices lists the services running on the group's agents.
+	AffectedServices []service.ServiceReference `json:"affected_services"`
 }
 
 type attentionCertItem struct {
 	ID       int    `json:"id"`
 	Domain   string `json:"domain"`
 	NotAfter string `json:"not_after"`
+	// AffectedServices lists the services whose HTTPS host the certificate
+	// covers.
+	AffectedServices []service.ServiceReference `json:"affected_services"`
+}
+
+// attentionServiceSummary is the service view of the home page: totals by
+// kind and status, and the services that need attention (failed, degraded,
+// blocked).
+type attentionServiceSummary struct {
+	Total     int                        `json:"total"`
+	Web       int                        `json:"web"`
+	Port      int                        `json:"port"`
+	ByStatus  map[string]int             `json:"by_status"`
+	Attention []service.ServiceReference `json:"attention"`
 }
 
 type attentionCertGroup struct {
@@ -49,8 +67,8 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 		r = r.WithContext(service.WithVisibleTrafficAgents(r.Context(), agentIDs))
 	}
 
-	offline := attentionAgentGroup{AgentIDs: []string{}}
-	syncFailed := attentionAgentGroup{AgentIDs: []string{}}
+	offline := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
+	syncFailed := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
 	for _, agent := range agents {
 		if agent.Status != "online" {
 			offline.AgentIDs = append(offline.AgentIDs, agent.ID)
@@ -69,7 +87,7 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 	offline.Count = len(offline.AgentIDs)
 	syncFailed.Count = len(syncFailed.AgentIDs)
 
-	blocked := attentionAgentGroup{AgentIDs: []string{}}
+	blocked := attentionAgentGroup{AgentIDs: []string{}, AffectedServices: []service.ServiceReference{}}
 	if d.Config.TrafficStatsEnabled {
 		if fastBlocked, ok := d.TrafficService.(interface {
 			BlockedAgentIDs(context.Context) ([]string, error)
@@ -117,13 +135,53 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 	for _, cert := range certs {
 		if attentionCertificateExpiresSoon(cert, now, threshold) {
 			expiring.Items = append(expiring.Items, attentionCertItem{
-				ID:       cert.ID,
-				Domain:   cert.Domain,
-				NotAfter: cert.NotAfter,
+				ID:               cert.ID,
+				Domain:           cert.Domain,
+				NotAfter:         cert.NotAfter,
+				AffectedServices: []service.ServiceReference{},
 			})
 		}
 	}
 	expiring.Count = len(expiring.Items)
+
+	services, err := d.dashboardServices(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	summary := attentionServiceSummary{ByStatus: map[string]int{}, Attention: []service.ServiceReference{}}
+	for _, view := range services {
+		summary.Total++
+		switch view.Kind {
+		case storage.ServiceKindWeb:
+			summary.Web++
+		case storage.ServiceKindPort:
+			summary.Port++
+		}
+		summary.ByStatus[view.Status]++
+		switch view.Status {
+		case service.ServiceStatusFailed, service.ServiceStatusDegraded, service.ServiceStatusBlocked:
+			summary.Attention = append(summary.Attention, dashboardServiceReference(view))
+		}
+	}
+	offline.AffectedServices = dashboardServicesOnAgents(services, offline.AgentIDs)
+	blocked.AffectedServices = dashboardServicesOnAgents(services, blocked.AgentIDs)
+	syncFailed.AffectedServices = dashboardServicesOnAgents(services, syncFailed.AgentIDs)
+	visibleByID := make(map[int]struct{}, len(services))
+	for _, view := range services {
+		visibleByID[view.ID] = struct{}{}
+	}
+	usedBy := make(map[int][]service.ServiceReference, len(certs))
+	for _, cert := range certs {
+		usedBy[cert.ID] = cert.UsedByServices
+	}
+	for index := range expiring.Items {
+		for _, ref := range usedBy[expiring.Items[index].ID] {
+			if _, visible := visibleByID[ref.ID]; visible {
+				expiring.Items[index].AffectedServices = append(expiring.Items[index].AffectedServices, ref)
+			}
+		}
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
@@ -132,7 +190,66 @@ func (d Dependencies) handleDashboardAttention(w http.ResponseWriter, r *http.Re
 		"expiring_certs": expiring,
 		"sync_failed":    syncFailed,
 		"certs_total":    len(certs),
+		"services":       summary,
 	})
+}
+
+// dashboardServices lists the services the caller may see; nil without a
+// service center.
+func (d Dependencies) dashboardServices(ctx context.Context) ([]service.ServiceView, error) {
+	if d.ServiceService == nil {
+		return nil, nil
+	}
+	page, err := d.ServiceService.ListPage(ctx, service.ServiceListQuery{Page: 1})
+	if err != nil {
+		return nil, err
+	}
+	if !d.accessFilteringActive(ctx) {
+		return page.Items, nil
+	}
+	visible := make([]service.ServiceView, 0, len(page.Items))
+	for _, view := range page.Items {
+		ok, err := d.serviceVisible(ctx, view)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			visible = append(visible, view)
+		}
+	}
+	return visible, nil
+}
+
+func dashboardServiceReference(view service.ServiceView) service.ServiceReference {
+	return service.ServiceReference{ID: view.ID, Name: strings.TrimSpace(view.Name), Kind: view.Kind, EntryAgentID: strings.TrimSpace(view.EntryAgentID)}
+}
+
+// dashboardServicesOnAgents lists the services with an entry on, or served
+// by, one of the agents.
+func dashboardServicesOnAgents(services []service.ServiceView, agentIDs []string) []service.ServiceReference {
+	refs := []service.ServiceReference{}
+	if len(agentIDs) == 0 {
+		return refs
+	}
+	agents := make(map[string]struct{}, len(agentIDs))
+	for _, agentID := range agentIDs {
+		agents[agentID] = struct{}{}
+	}
+	for _, view := range services {
+		matched := false
+		for _, agentID := range storage.ServiceEntryAgentIDs(view.Service) {
+			if _, ok := agents[agentID]; ok {
+				matched = true
+			}
+		}
+		if _, ok := agents[strings.TrimSpace(view.ServiceAgentID)]; ok && view.ServiceAgentID != "" {
+			matched = true
+		}
+		if matched {
+			refs = append(refs, dashboardServiceReference(view))
+		}
+	}
+	return refs
 }
 
 func attentionCertificateExpiresSoon(cert service.ManagedCertificate, now, defaultThreshold time.Time) bool {

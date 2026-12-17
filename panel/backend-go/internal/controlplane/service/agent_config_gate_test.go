@@ -4,6 +4,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/coordinator"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/revision"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
@@ -224,15 +227,35 @@ func TestGatedAgentInHotRestartDeadlockPullsExistingRevisionBeforeUpgrade(t *tes
 	if reply.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
 		t.Fatalf("ConfigBlocked = %q, want needs_upgrade", reply.ConfigBlocked)
 	}
-	if !reply.HasUpdate || reply.DesiredRevision != 120 {
-		t.Fatalf("HasUpdate=%v DesiredRevision=%d, want the existing durable revision 120 offered", reply.HasUpdate, reply.DesiredRevision)
+	// R13: a gated agent never receives live configuration in a heartbeat,
+	// not even while it is stuck in the hot-restart deadlock. It clears the
+	// deadlock by pulling its already persisted revision (desired 120 >
+	// current 116) through the revision pull API.
+	if reply.HasUpdate {
+		t.Fatalf("HasUpdate = true for a gated agent in the hot-restart deadlock")
 	}
-	if reply.VersionPackage != "" || reply.VersionPackageMeta != nil {
+	if reply.DesiredRevision != 120 || reply.SnapshotDigest != "" {
+		t.Fatalf("DesiredRevision=%d digest=%q, want the persisted revision 120 without a new artifact", reply.DesiredRevision, reply.SnapshotDigest)
+	}
+	if store.payload != nil {
+		t.Fatalf("gated heartbeat issued a revision artifact: %s", store.payload)
+	}
+	if reply.Rules != nil || reply.L4Rules != nil || reply.RelayListeners != nil {
+		t.Fatalf("gated heartbeat pushed configuration: rules=%v l4=%v listeners=%v", reply.Rules, reply.L4Rules, reply.RelayListeners)
+	}
+	if reply.Certificates != nil || reply.EgressProfiles != nil || reply.CertificatePolicies != nil {
+		t.Fatalf("gated heartbeat pushed configuration: certificates=%v egress=%v policies=%v", reply.Certificates, reply.EgressProfiles, reply.CertificatePolicies)
+	}
+	if reply.VersionPackage != "" || reply.VersionPackageMeta != nil || reply.VersionSHA256 != "" {
 		t.Fatalf("VersionPackage = %q, want deferred while the deadlock clears", reply.VersionPackage)
 	}
 
-	// Once the existing revision is applied the gate withholds new config again and the package ships.
+	// Once the existing revision is applied the deadlock is gone: config is
+	// still withheld and the upgrade package ships again.
 	store.row.CurrentRevision = 120
+	store.row.LastApplyRevision = 120
+	store.row.LastApplyStatus = "success"
+	store.row.LastApplyMessage = ""
 	reply, err = svc.Heartbeat(t.Context(), HeartbeatRequest{
 		AgentID: "edge-old", Platform: "linux-amd64", CurrentRevision: 120, LastApplyRevision: 120,
 		LastApplyStatus: "success", Capabilities: []string{"http_rules", "l4", "package_manifest_v1"}, HasCapabilities: true,
@@ -240,7 +263,98 @@ func TestGatedAgentInHotRestartDeadlockPullsExistingRevisionBeforeUpgrade(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply.HasUpdate || reply.VersionPackage == "" {
-		t.Fatalf("after recovery HasUpdate=%v VersionPackage=%q, want withheld config and delivered package", reply.HasUpdate, reply.VersionPackage)
+	if reply.HasUpdate || reply.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("after recovery HasUpdate=%v ConfigBlocked=%q, want withheld config", reply.HasUpdate, reply.ConfigBlocked)
+	}
+	if reply.Rules != nil || reply.L4Rules != nil || reply.RelayListeners != nil {
+		t.Fatalf("after recovery gated heartbeat pushed configuration: rules=%v l4=%v listeners=%v", reply.Rules, reply.L4Rules, reply.RelayListeners)
+	}
+	if reply.VersionPackage == "" || reply.VersionPackageMeta == nil || reply.VersionSHA256 != strings.Repeat("a", 64) {
+		t.Fatalf("after recovery VersionPackage=%q meta=%+v, want the upgrade package delivered", reply.VersionPackage, reply.VersionPackageMeta)
+	}
+}
+
+// A gated agent pulls the v1 revision persisted before the upgrade gate
+// through the revision pull API: the pull succeeds and serves the immutable
+// v1 artifact byte for byte, matching the lease digest.
+func TestGatedAgentPullsPersistedV1RevisionByteForByte(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed revision pull runs in the full test tier")
+	}
+	store, err := newServiceSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := WithSystemMutationPrincipal(t.Context(), "system:owner")
+	const agentID = "edge-v1"
+	if err := store.SaveAgent(ctx, storage.AgentRow{
+		ID: agentID, Name: agentID, AgentToken: "edge-v1-token", Platform: "linux-amd64",
+		CapabilitiesJSON: `["http_rules","l4","package_manifest_v1"]`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v1 := storage.Snapshot{
+		Revision:            7,
+		Rules:               []storage.HTTPRule{{ID: 5, AgentID: agentID, FrontendURL: "http://media.example.com", Backends: []storage.HTTPBackend{{URL: "http://127.0.0.1:8096"}}, Revision: 7}},
+		L4Rules:             []storage.L4Rule{},
+		PluginGenerations:   []storage.PluginGeneration{},
+		PluginDependencies:  []storage.PluginDependencyEdge{},
+		PluginPolicies:      []storage.PluginPolicy{},
+		RelayListeners:      []storage.RelayListener{},
+		EgressProfiles:      []storage.EgressProfile{},
+		Certificates:        []storage.ManagedCertificateBundle{},
+		CertificatePolicies: []storage.ManagedCertificatePolicy{},
+		LegacyRuleWire:      true,
+	}
+	payload, digest, err := revision.CanonicalSnapshotPayload(v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"rules":[`) || strings.Contains(string(payload), `"services"`) {
+		t.Fatalf("fixture is not a v1 artifact: %s", payload)
+	}
+	if _, err := store.EnsureAgentHeartbeatRevision(ctx, agentID, v1, payload, digest, time.Now().UTC()); err != nil {
+		t.Fatalf("EnsureAgentHeartbeatRevision() error = %v", err)
+	}
+	agents, err := store.ListAgents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row storage.AgentRow
+	for _, candidate := range agents {
+		if candidate.ID == agentID {
+			row = candidate
+		}
+	}
+	if reason := storage.AgentConfigBlockedReason(row, false); reason != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("agent is not gated: %q", reason)
+	}
+
+	coord, err := coordinator.New(store, coordinator.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := NewRevisionAPI(store, coord)
+	pull, err := api.PullRemoteRevision(ctx, agentID)
+	if err != nil {
+		t.Fatalf("PullRemoteRevision() error = %v", err)
+	}
+	if !pull.HasUpdate || pull.DesiredRevision != 7 || pull.Lease == nil || pull.Snapshot == nil {
+		t.Fatalf("PullRemoteRevision() = %+v", pull)
+	}
+	if !strings.EqualFold(pull.Lease.SnapshotDigest, digest) {
+		t.Fatalf("lease digest = %q, want persisted digest %q", pull.Lease.SnapshotDigest, digest)
+	}
+	served, err := json.Marshal(*pull.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(served) != string(payload) {
+		t.Fatalf("pulled snapshot is not the persisted v1 artifact:\n%s\n%s", payload, served)
+	}
+	servedDigest := sha256.Sum256(served)
+	if hex.EncodeToString(servedDigest[:]) != strings.ToLower(pull.Lease.SnapshotDigest) {
+		t.Fatalf("served bytes digest %x != lease digest %s", servedDigest, pull.Lease.SnapshotDigest)
 	}
 }

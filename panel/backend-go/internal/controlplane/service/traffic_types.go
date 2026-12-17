@@ -71,11 +71,12 @@ type TrafficSummary struct {
 	Blocked           bool                      `json:"blocked"`
 	BlockReason       string                    `json:"block_reason,omitempty"`
 	Aggregates        []TrafficSummaryBreakdown `json:"aggregates"`
-	HTTPRules         []TrafficSummaryBreakdown `json:"http_rules"`
-	L4Rules           []TrafficSummaryBreakdown `json:"l4_rules"`
-	RelayListeners    []TrafficSummaryBreakdown `json:"relay_listeners"`
-	HostTotal         TrafficSummaryBreakdown   `json:"host_total"`
-	HostInterfaces    []TrafficSummaryBreakdown `json:"host_interfaces"`
+	// Services is the per-service breakdown (scope_type "service", scope_id
+	// the service ID); it replaces the rule-era http_rules/l4_rules buckets.
+	Services       []TrafficSummaryBreakdown `json:"services"`
+	RelayListeners []TrafficSummaryBreakdown `json:"relay_listeners"`
+	HostTotal      TrafficSummaryBreakdown   `json:"host_total"`
+	HostInterfaces []TrafficSummaryBreakdown `json:"host_interfaces"`
 }
 
 type TrafficSummaryBreakdown struct {

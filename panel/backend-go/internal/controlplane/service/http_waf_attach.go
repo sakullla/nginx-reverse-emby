@@ -28,6 +28,11 @@ type httpPolicyAttachStore interface {
 	SaveServices(context.Context, []storage.Service) error
 }
 
+// The official WAF attach/detach rewrites service.policy_ref through the
+// production store; a store without these methods silently skips the
+// rewrite, so keep the production store conforming at compile time.
+var _ httpPolicyAttachStore = (*storage.GormStore)(nil)
+
 func officialDualFaceWAF(manifest plugins.Manifest) bool {
 	return pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) &&
 		strings.EqualFold(strings.TrimSpace(manifest.Runtime.PolicyKind), "waf")
@@ -204,9 +209,9 @@ func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, at
 		return err
 	}
 	if s.mutationExecutor != nil && !s.revisionMutation {
-		kind := "http_rule.waf_detach"
+		kind := "service.waf_detach"
 		if attach {
-			kind = "http_rule.waf_attach"
+			kind = "service.waf_attach"
 		}
 		// Policy-ref changes preserve Relay and Egress routing. Only HTTP
 		// consumers participate in this rollout, so a dependency plan would

@@ -1395,7 +1395,7 @@ func publishedEntriesFromDetail(t *testing.T, detail PluginDetail) []pluginPubli
 	}
 	var payload struct {
 		PublishedEntries []struct {
-			RuleID      int    `json:"rule_id"`
+			RuleID      int    `json:"service_id"`
 			AgentID     string `json:"agent_id"`
 			FrontendURL string `json:"frontend_url"`
 			Enabled     bool   `json:"enabled"`

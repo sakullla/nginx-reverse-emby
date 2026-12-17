@@ -324,8 +324,9 @@ type PluginOperationScopeDetail struct {
 }
 
 type PluginPublishedEntry struct {
-	InstanceID  string `json:"instance_id"`
-	RuleID      int    `json:"rule_id"`
+	InstanceID string `json:"instance_id"`
+	// ServiceID is the web service that publishes the instance.
+	ServiceID   int    `json:"service_id"`
 	AgentID     string `json:"agent_id"`
 	FrontendURL string `json:"frontend_url"`
 	Enabled     bool   `json:"enabled"`
@@ -863,7 +864,7 @@ func (s *PluginService) PublishMutation(ctx context.Context, request PluginConfi
 		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: frontend_url is required", ErrInvalidArgument)
 	}
 	if ruleID < 0 {
-		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: rule_id must be a positive rule id", ErrInvalidArgument)
+		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: service_id must be a positive service id", ErrInvalidArgument)
 	}
 	if _, err := pluginPublishRequestTargets(request.Targets); err != nil {
 		return PluginInstanceDetail{}, HTTPRule{}, err
@@ -908,7 +909,7 @@ func (s *PluginService) UnpublishMutation(ctx context.Context, request PluginUnp
 		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: plugin identity is required", ErrInvalidArgument)
 	}
 	if request.RuleID <= 0 {
-		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: rule_id must be a positive rule id", ErrInvalidArgument)
+		return PluginInstanceDetail{}, HTTPRule{}, fmt.Errorf("%w: service_id must be a positive service id", ErrInvalidArgument)
 	}
 	agentID, err := pluginPublishRequestTargets(request.Targets)
 	if err != nil {
@@ -3539,7 +3540,7 @@ func (s *PluginService) pluginPublishedEntries(ctx context.Context, instances []
 			}
 			seen[key] = struct{}{}
 			entries = append(entries, PluginPublishedEntry{
-				InstanceID: instance.ID, RuleID: rule.ID, AgentID: rule.AgentID, FrontendURL: rule.FrontendURL,
+				InstanceID: instance.ID, ServiceID: rule.ID, AgentID: rule.AgentID, FrontendURL: rule.FrontendURL,
 				Enabled: rule.Enabled, Accessible: pluginPublishedEntryAccessible(instance, rule),
 			})
 		}
@@ -3548,7 +3549,7 @@ func (s *PluginService) pluginPublishedEntries(ctx context.Context, instances []
 		if entries[i].AgentID != entries[j].AgentID {
 			return entries[i].AgentID < entries[j].AgentID
 		}
-		return entries[i].RuleID < entries[j].RuleID
+		return entries[i].ServiceID < entries[j].ServiceID
 	})
 	return entries, nil
 }

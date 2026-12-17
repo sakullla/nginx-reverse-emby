@@ -149,8 +149,8 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 	})
 }
 
-// DeleteService removes one service and retires the plugin policy entry
-// modes of its entry incarnation.
+// DeleteService removes one service, retires the plugin policy entry modes of
+// its entry incarnation and cascades its traffic history (R15).
 func (s *GormStore) DeleteService(ctx context.Context, id int) error {
 	if !s.servicesTableExists() {
 		return nil
@@ -160,14 +160,42 @@ func (s *GormStore) DeleteService(ctx context.Context, id int) error {
 		if err := tx.Where("id = ?", id).Limit(1).Find(&row).Error; err != nil || row.ID == 0 {
 			return err
 		}
-		if service, err := DecodeServiceRow(row); err == nil {
+		service, decodeErr := DecodeServiceRow(row)
+		if decodeErr == nil {
 			node, kind := servicePolicyEntry(service)
 			if err := deletePluginPolicyEntryModesTx(tx, node, kind, []string{strconv.Itoa(id)}); err != nil {
 				return err
 			}
+		} else {
+			service = Service{ID: id}
+		}
+		if err := deleteServiceTrafficTx(tx, service); err != nil {
+			return err
 		}
 		return tx.Where("id = ?", id).Delete(&ServiceRow{}).Error
 	})
+}
+
+// deleteServiceTrafficTx removes the traffic history of a service: every
+// service-scope bucket and raw cursor under its ID (on any node the service
+// ever ran on) and, while a cutover keeps a previous entry under another ID,
+// that entry's history on its node.
+func deleteServiceTrafficTx(tx *gorm.DB, service Service) error {
+	models := append(trafficScopedDataModels(), &AgentTrafficRawCursorRow{})
+	if service.ID > 0 {
+		if _, err := deleteTrafficRows(tx, models, "scope_type = ? AND scope_id = ?", ServiceTrafficScopeType, strconv.Itoa(service.ID)); err != nil {
+			return err
+		}
+	}
+	if previous := servicePreviousEntry(service); previous != nil && previous.EntryID > 0 && previous.EntryID != service.ID {
+		agentID := strings.TrimSpace(previous.Config.EntryAgentID)
+		if agentID != "" {
+			if _, err := deleteTrafficRows(tx, models, "agent_id = ? AND scope_type = ? AND scope_id = ?", agentID, ServiceTrafficScopeType, strconv.Itoa(previous.EntryID)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // servicePolicyEntry is the plugin policy entry (node and kind) a service
@@ -329,4 +357,96 @@ func DecodeServiceRows(rows []ServiceRow) ([]Service, error) {
 	}
 	sort.SliceStable(services, func(i, j int) bool { return services[i].ID < services[j].ID })
 	return services, nil
+}
+
+// ServicesAfterAgentDeletion decides what happens to services when agentID is
+// deleted. A service entered only on the agent goes with it. A cutover that
+// involves the agent is finished on the surviving side instead of leaving a
+// dangling previous entry or dropping a live service:
+//   - the old (previous) entry ran on the agent: the cutover completes and the
+//     new entry stays as is;
+//   - the new entry ran on the agent while the previous entry runs elsewhere
+//     under the service ID: the cutover is cancelled and the previous
+//     configuration becomes the service again (the surviving node already
+//     runs exactly that entry, so no revision is needed).
+//
+// A previous entry kept under a different ID (a migrated in-flight cutover)
+// cannot be restored without a new revision; such a service is deleted as
+// before. updated holds the services to save, deleted the services to remove.
+func ServicesAfterAgentDeletion(services []Service, agentID string, now string) (updated []Service, deleted []Service) {
+	agentID = strings.TrimSpace(agentID)
+	for _, service := range services {
+		entryOnAgent := strings.TrimSpace(service.EntryAgentID) == agentID
+		previous := servicePreviousEntry(service)
+		previousOnAgent := previous != nil && strings.TrimSpace(previous.Config.EntryAgentID) == agentID
+		switch {
+		case entryOnAgent && previous != nil && !previousOnAgent && (previous.EntryID <= 0 || previous.EntryID == service.ID):
+			restored := previous.Config
+			restored.ID = service.ID
+			restored.Kind = service.Kind
+			restored.Name = service.Name
+			restored.Tags = append([]string(nil), service.Tags...)
+			restored.EntryToken = previous.EntryToken
+			if restored.EntryToken == "" {
+				restored.EntryToken = service.EntryToken
+			}
+			restored.Revision = previous.Revision
+			restored.CreatedAt = service.CreatedAt
+			restored.UpdatedAt = now
+			restored.State = service.State
+			restored.State.Cutover = nil
+			restored.State.Probes = nil
+			restored.State.LastError = "entry node " + agentID + " was deleted; the entry cutover was cancelled"
+			updated = append(updated, restored)
+		case entryOnAgent:
+			deleted = append(deleted, service)
+		case previousOnAgent:
+			next := service
+			state := service.State
+			state.Cutover = nil
+			next.State = state
+			next.UpdatedAt = now
+			updated = append(updated, next)
+		}
+	}
+	return updated, deleted
+}
+
+// ErrServiceChanged rejects a write based on a service row that changed or
+// was deleted after the writer read it.
+var ErrServiceChanged = errors.New("service changed concurrently")
+
+// ServiceVersionMatches reports whether current is the row version expected
+// was read from: same revision and same update time.
+func ServiceVersionMatches(current, expected Service) bool {
+	return current.Revision == expected.Revision && current.UpdatedAt == expected.UpdatedAt
+}
+
+// CheckServiceCurrent verifies inside the store's transaction (or a fresh
+// read) that the service row still is the version expected was read from.
+// A deleted row is never written back.
+func (s *GormStore) CheckServiceCurrent(ctx context.Context, expected Service) (Service, error) {
+	current, found, err := s.GetService(ctx, expected.ID)
+	if err != nil {
+		return Service{}, err
+	}
+	if !found {
+		return Service{}, fmt.Errorf("%w: service %d was deleted", ErrServiceChanged, expected.ID)
+	}
+	if !ServiceVersionMatches(current, expected) {
+		return Service{}, fmt.Errorf("%w: service %d was modified by another write; reload and retry", ErrServiceChanged, expected.ID)
+	}
+	return current, nil
+}
+
+// SaveServiceIfCurrent saves service only while the stored row still is the
+// version expected was read from (optimistic concurrency for writes that do
+// not go through a revision mutation).
+func (s *GormStore) SaveServiceIfCurrent(ctx context.Context, service Service, expected Service) error {
+	return s.SecurityTransaction(ctx, func(tx *GormStore) error {
+		if _, err := tx.CheckServiceCurrent(ctx, expected); err != nil {
+			return err
+		}
+		return tx.SaveServices(ctx, []Service{service})
+	})
 }

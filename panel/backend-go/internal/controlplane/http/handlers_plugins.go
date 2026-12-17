@@ -680,7 +680,9 @@ func (d Dependencies) handlePluginPublish(w http.ResponseWriter, r *http.Request
 		Config             json.RawMessage                         `json:"config"`
 		SecretReplacements map[string]json.RawMessage              `json:"secret_replacements,omitempty"`
 		FrontendURL        string                                  `json:"frontend_url"`
-		RuleID             *int                                    `json:"rule_id"`
+		ServiceID          *int                                    `json:"service_id"`
+		// RuleID is the deprecated alias of service_id.
+		RuleID *int `json:"rule_id"`
 	}
 	if err := decodeStrictPluginJSON(r, &input); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
@@ -699,13 +701,10 @@ func (d Dependencies) handlePluginPublish(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 		return
 	}
-	ruleID := 0
-	if input.RuleID != nil {
-		if *input.RuleID <= 0 {
-			writeJSON(w, http.StatusBadRequest, errorPayload("rule_id must be a positive rule id"))
-			return
-		}
-		ruleID = *input.RuleID
+	ruleID, err := pluginPublishServiceID(input.ServiceID, input.RuleID, false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
+		return
 	}
 	var actor authz.Actor
 	if current, haveActor := actorFromRequest(r); haveActor {
@@ -747,8 +746,7 @@ func (d Dependencies) handlePluginPublish(w http.ResponseWriter, r *http.Request
 	}
 	result := pluginPublishResult{Instance: instance, PublishedEntries: entries}
 	if rule.ID > 0 {
-		copied := rule
-		result.Rule = &copied
+		result.ServiceID = rule.ID
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"result": result})
 }
@@ -759,8 +757,10 @@ func (d Dependencies) handlePluginUnpublish(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var input struct {
-		Targets any  `json:"targets"`
-		RuleID  *int `json:"rule_id"`
+		Targets   any  `json:"targets"`
+		ServiceID *int `json:"service_id"`
+		// RuleID is the deprecated alias of service_id.
+		RuleID *int `json:"rule_id"`
 	}
 	if err := decodeStrictPluginJSON(r, &input); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
@@ -770,8 +770,9 @@ func (d Dependencies) handlePluginUnpublish(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 		return
 	}
-	if input.RuleID == nil || *input.RuleID <= 0 {
-		writeJSON(w, http.StatusBadRequest, errorPayload("rule_id must be a positive rule id"))
+	serviceID, err := pluginPublishServiceID(input.ServiceID, input.RuleID, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 		return
 	}
 	var actor authz.Actor
@@ -786,7 +787,7 @@ func (d Dependencies) handlePluginUnpublish(w http.ResponseWriter, r *http.Reque
 	instance, _, err := publisher.UnpublishMutation(r.Context(), service.PluginUnpublishRequest{
 		PluginID: r.PathValue("id"),
 		Targets:  input.Targets,
-		RuleID:   *input.RuleID,
+		RuleID:   serviceID,
 		ActorID:  pluginActorID(r),
 		Actor:    actor,
 	})
@@ -811,18 +812,43 @@ type pluginDetailView struct {
 }
 
 type pluginPublishResult struct {
-	Instance         service.PluginInstanceDetail `json:"instance"`
-	Rule             *service.HTTPRule            `json:"rule,omitempty"`
-	PublishedEntries []pluginPublishedEntry       `json:"published_entries"`
+	Instance service.PluginInstanceDetail `json:"instance"`
+	// ServiceID is the web service the publish created or updated.
+	ServiceID        int                    `json:"service_id,omitempty"`
+	PublishedEntries []pluginPublishedEntry `json:"published_entries"`
 }
 
 type pluginPublishedEntry struct {
-	InstanceID  string `json:"instance_id"`
-	RuleID      int    `json:"rule_id"`
+	InstanceID string `json:"instance_id"`
+	// ServiceID is the web service that publishes the instance.
+	ServiceID   int    `json:"service_id"`
 	AgentID     string `json:"agent_id"`
 	FrontendURL string `json:"frontend_url"`
 	Enabled     bool   `json:"enabled"`
 	Accessible  bool   `json:"accessible"`
+}
+
+// pluginPublishServiceID reads the service a publish/unpublish targets:
+// service_id, or the deprecated rule_id alias (both only with the same value).
+// required rejects a missing ID.
+func pluginPublishServiceID(serviceID, ruleID *int, required bool) (int, error) {
+	if serviceID != nil && ruleID != nil && *serviceID != *ruleID {
+		return 0, errors.New("service_id conflicts with rule_id")
+	}
+	value := serviceID
+	if value == nil {
+		value = ruleID
+	}
+	if value == nil {
+		if required {
+			return 0, errors.New("service_id must be a positive service id")
+		}
+		return 0, nil
+	}
+	if *value <= 0 {
+		return 0, errors.New("service_id must be a positive service id")
+	}
+	return *value, nil
 }
 
 func pluginPublishTargetIDs(targets any) ([]string, error) {
@@ -985,7 +1011,7 @@ func (d Dependencies) publishedPluginEntriesWithCache(ctx context.Context, insta
 		if entries[i].AgentID != entries[j].AgentID {
 			return entries[i].AgentID < entries[j].AgentID
 		}
-		return entries[i].RuleID < entries[j].RuleID
+		return entries[i].ServiceID < entries[j].ServiceID
 	})
 	return entries, nil
 }
@@ -1073,7 +1099,7 @@ func pluginRulePublishedInstance(rule service.HTTPRule, instances map[string]ser
 func pluginPublishedEntryFromRule(instanceID string, rule service.HTTPRule, accessible bool) pluginPublishedEntry {
 	return pluginPublishedEntry{
 		InstanceID:  strings.TrimSpace(instanceID),
-		RuleID:      rule.ID,
+		ServiceID:   rule.ID,
 		AgentID:     rule.AgentID,
 		FrontendURL: rule.FrontendURL,
 		Enabled:     rule.Enabled,

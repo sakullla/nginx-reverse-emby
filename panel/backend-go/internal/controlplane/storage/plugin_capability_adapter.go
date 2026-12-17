@@ -70,21 +70,56 @@ func (s *GormStore) pluginCapabilityProbeAddress(ctx context.Context, kind, id s
 		if !ok {
 			return "", errors.New("HTTP probe target is invalid")
 		}
-		var row HTTPRuleRow
-		if result := s.db.WithContext(ctx).Where("agent_id = ? AND id = ?", agentID, numericID).Limit(1).Find(&row); result.Error != nil || result.RowsAffected != 1 {
-			return "", errors.Join(errors.New("HTTP probe target is unavailable"), result.Error)
+		// Runtime entries are compiled from services (the only source of
+		// truth since the service center migration).
+		httpRows, _, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
+		if err != nil {
+			return "", errors.Join(errors.New("HTTP probe target is unavailable"), err)
 		}
-		return pluginCapabilityURLAddress(row.BackendURL)
+		for _, row := range httpRows {
+			if row.AgentID != agentID || row.ID != numericID {
+				continue
+			}
+			backendURL := strings.TrimSpace(row.BackendURL)
+			if backendURL == "" {
+				for _, backend := range parseHTTPBackendsForIntent(row.BackendsJSON) {
+					if strings.TrimSpace(backend.URL) != "" {
+						backendURL = strings.TrimSpace(backend.URL)
+						break
+					}
+				}
+			}
+			return pluginCapabilityURLAddress(backendURL)
+		}
+		return "", errors.New("HTTP probe target is unavailable")
 	case "l4", "l4_rule", "l4.rule":
 		agentID, numericID, ok := splitBoundResourceID(id)
 		if !ok {
 			return "", errors.New("L4 probe target is invalid")
 		}
-		var row L4RuleRow
-		if result := s.db.WithContext(ctx).Where("agent_id = ? AND id = ?", agentID, numericID).Limit(1).Find(&row); result.Error != nil || result.RowsAffected != 1 {
-			return "", errors.Join(errors.New("L4 probe target is unavailable"), result.Error)
+		_, l4Rows, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
+		if err != nil {
+			return "", errors.Join(errors.New("L4 probe target is unavailable"), err)
 		}
-		return net.JoinHostPort(row.UpstreamHost, strconv.Itoa(row.UpstreamPort)), nil
+		for _, row := range l4Rows {
+			if row.AgentID != agentID || row.ID != numericID {
+				continue
+			}
+			host, port := strings.TrimSpace(row.UpstreamHost), row.UpstreamPort
+			if host == "" || port <= 0 {
+				for _, backend := range parseL4BackendsForIntent(row.BackendsJSON) {
+					if strings.TrimSpace(backend.Host) != "" && backend.Port > 0 {
+						host, port = strings.TrimSpace(backend.Host), backend.Port
+						break
+					}
+				}
+			}
+			if host == "" || port <= 0 {
+				return "", errors.New("L4 probe target is unavailable")
+			}
+			return net.JoinHostPort(host, strconv.Itoa(port)), nil
+		}
+		return "", errors.New("L4 probe target is unavailable")
 	case "relay", "relay_listener", "relay.listener":
 		agentID, numericID, ok := splitBoundResourceID(id)
 		if !ok {

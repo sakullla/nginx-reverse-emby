@@ -1222,9 +1222,13 @@ func (s *GormStore) listCatalogKind(ctx context.Context, kind string, bindings m
 		}
 		sort.SliceStable(rows, func(i, j int) bool { return runtimeRowLess(rows[i].AgentID, rows[i].ID, rows[j].AgentID, rows[j].ID) })
 		items := make([]ResourceCatalogItem, 0, len(rows))
+		names := catalogServiceNames(db)
 		for _, row := range rows {
 			id := row.AgentID + ":" + strconv.Itoa(row.ID)
-			name := strings.TrimSpace(row.FrontendURL)
+			name := names[row.ID]
+			if name == "" {
+				name = strings.TrimSpace(row.FrontendURL)
+			}
 			if name == "" {
 				name = id
 			}
@@ -1241,9 +1245,13 @@ func (s *GormStore) listCatalogKind(ctx context.Context, kind string, bindings m
 		}
 		sort.SliceStable(rows, func(i, j int) bool { return runtimeRowLess(rows[i].AgentID, rows[i].ID, rows[j].AgentID, rows[j].ID) })
 		items := make([]ResourceCatalogItem, 0, len(rows))
+		names := catalogServiceNames(db)
 		for _, row := range rows {
 			id := row.AgentID + ":" + strconv.Itoa(row.ID)
-			name := strings.TrimSpace(row.Name)
+			name := names[row.ID]
+			if name == "" {
+				name = strings.TrimSpace(row.Name)
+			}
 			if name == "" {
 				name = strings.TrimSpace(row.ListenHost)
 				if row.ListenPort > 0 {
@@ -1319,6 +1327,30 @@ func (s *GormStore) listCatalogKind(ctx context.Context, kind string, bindings m
 	default:
 		return nil, nil
 	}
+}
+
+// catalogServiceNames maps a runtime entry ID to its service name. HTTP and
+// L4 catalog entries are service entries on an agent (the resource keys keep
+// their rule-era kinds http_rule / l4_rule with "<agent>:<service id>").
+func catalogServiceNames(db *gorm.DB) map[int]string {
+	names := map[int]string{}
+	if !db.Migrator().HasTable(&ServiceRow{}) {
+		return names
+	}
+	services, err := loadAllServices(db)
+	if err != nil {
+		return names
+	}
+	for _, service := range services {
+		name := strings.TrimSpace(service.Name)
+		if name == "" {
+			continue
+		}
+		for _, id := range ServiceRuntimeEntryIDs(service) {
+			names[id] = name
+		}
+	}
+	return names
 }
 
 func (s *GormStore) ResourceExists(ctx context.Context, kind, id string) (bool, error) {

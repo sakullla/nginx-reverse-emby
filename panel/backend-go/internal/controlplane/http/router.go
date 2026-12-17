@@ -945,10 +945,21 @@ func (d Dependencies) canOpenConfiguredStore() bool {
 
 func mapServiceError(err error) (int, map[string]any) {
 	var trafficErr service.TrafficServiceError
+	var referenceErr *service.ServiceReferenceError
 	if status := revision.HTTPStatus(err); status != http.StatusInternalServerError && status != 0 {
 		return status, errorPayload(err.Error())
 	}
 	switch {
+	case errors.As(err, &referenceErr):
+		// A resource still used by services: name them so the panel can
+		// link to each service.
+		payload := errorPayloadCode("resource_in_use", err.Error())
+		services := referenceErr.Services
+		if services == nil {
+			services = []service.ServiceReference{}
+		}
+		payload["services"] = services
+		return http.StatusBadRequest, payload
 	case errors.Is(err, authz.ErrAuditUnavailable), errors.Is(err, secrets.ErrAuditUnavailable):
 		return http.StatusServiceUnavailable, errorPayloadCode("audit_unavailable", "security audit persistence is unavailable")
 	case errors.Is(err, storage.ErrQuotaExceeded):

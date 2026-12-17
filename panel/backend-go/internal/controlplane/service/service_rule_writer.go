@@ -434,6 +434,9 @@ func (w *serviceRuleWriter) updateHTTP(ctx context.Context, agentID string, id i
 		if err != nil {
 			return err
 		}
+		if err := rejectRuleWriteDuringCutover(previous); err != nil {
+			return err
+		}
 		compiled, err := storage.CompileServiceRows(serviceWithoutCutover(previous))
 		if err != nil || len(compiled.HTTPRules) != 1 {
 			return ErrRuleNotFound
@@ -610,6 +613,9 @@ func (w *serviceRuleWriter) updateL4(ctx context.Context, agentID string, id int
 		if err != nil {
 			return err
 		}
+		if err := rejectRuleWriteDuringCutover(previous); err != nil {
+			return err
+		}
 		compiled, err := storage.CompileServiceRows(serviceWithoutCutover(previous))
 		if err != nil || len(compiled.L4Rules) != 1 {
 			return ErrRuleNotFound
@@ -655,6 +661,17 @@ func (w *serviceRuleWriter) deleteL4(ctx context.Context, agentID string, id int
 		return tx.remove(ctx, previous)
 	})
 	return deleted, err
+}
+
+// rejectRuleWriteDuringCutover refuses a rule-API update of a service whose
+// entry cutover is in progress: the rule shape only describes the target
+// entry, and writing it would silently drop the previous entry (and the
+// cutover) the service center still tracks.
+func rejectRuleWriteDuringCutover(service storage.Service) error {
+	if service.State.Cutover != nil {
+		return newConflictError("service %d has an entry cutover in progress; complete or cancel it before updating", service.ID)
+	}
+	return nil
 }
 
 // serviceWithoutCutover is the service's own (target) entry only.
