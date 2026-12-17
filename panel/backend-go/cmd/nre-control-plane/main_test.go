@@ -88,6 +88,80 @@ func TestInitializeControlPlaneMigratesServiceCenterOnce(t *testing.T) {
 	}
 }
 
+// legacyV1PreServiceCenterBackup is the intended production wiring of
+// exportPreServiceCenterBackup (B3b assigns it in main.go once the backup
+// service is wired):
+//
+//	exportPreServiceCenterBackup = func(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error) {
+//		data, _, err := service.ExportLegacyV1Backup(ctx, cfg, store)
+//		return data, err
+//	}
+func legacyV1PreServiceCenterBackup(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error) {
+	data, _, err := service.ExportLegacyV1Backup(ctx, cfg, store)
+	return data, err
+}
+
+// The archive written before the service center migration must be a v1
+// backup the importer accepts. While main.go leaves the exporter unset the
+// test injects the intended wiring; once it is wired the production exporter
+// is exercised as is.
+func TestPreServiceCenterBackupArchiveImportsAsV1(t *testing.T) {
+	cfg := serviceCenterStartupConfig(t)
+	// The v1 exporter covers the rules of known agents; the embedded local
+	// agent is enabled by default in production.
+	cfg.EnableLocalAgent = true
+	seedStartupLegacyRules(t, cfg)
+	if exportPreServiceCenterBackup == nil {
+		stubPreServiceCenterBackup(t, legacyV1PreServiceCenterBackup)
+	}
+	ctx := context.Background()
+	if err := initializeControlPlane(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.NewConfiguredStore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, marked, err := store.LoadServiceCenterMigrationRecord(ctx)
+	_ = store.Close()
+	if err != nil || !marked || record.Backups.Archive == "" {
+		t.Fatalf("record = %+v marked=%v err=%v", record, marked, err)
+	}
+	archive, err := os.ReadFile(record.Backups.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restoreCfg := serviceCenterStartupConfig(t)
+	restoreCfg.EnableLocalAgent = true
+	restoreStore, err := storage.NewConfiguredStore(restoreCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restoreStore.Close()
+	result, err := service.NewBackupService(restoreCfg, restoreStore).Import(ctx, archive)
+	if err != nil {
+		t.Fatalf("import pre-migration archive: %v", err)
+	}
+	if result.Manifest.PackageVersion != service.BackupPackageVersionV1 {
+		t.Fatalf("archive package version = %d, want v1", result.Manifest.PackageVersion)
+	}
+	services, err := restoreStore.ListServices(ctx)
+	if err != nil || len(services) != 2 {
+		t.Fatalf("restored services = %+v err=%v result=%+v", services, err, result)
+	}
+	kinds := map[string]storage.Service{}
+	for _, item := range services {
+		kinds[item.Kind] = item
+	}
+	if web := kinds[storage.ServiceKindWeb]; web.Entry.FrontendURL != "https://media.example.com" {
+		t.Fatalf("restored web service = %+v", web)
+	}
+	if port := kinds[storage.ServiceKindPort]; port.Entry.ListenPort != 2222 {
+		t.Fatalf("restored port service = %+v", port)
+	}
+}
+
 func TestInitializeControlPlaneAbortsWithoutPreMigrationBackup(t *testing.T) {
 	cfg := serviceCenterStartupConfig(t)
 	seedStartupLegacyRules(t, cfg)

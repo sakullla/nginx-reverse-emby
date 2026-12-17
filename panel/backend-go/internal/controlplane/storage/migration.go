@@ -27,6 +27,9 @@ func CopyDefaultMigrationRows(ctx context.Context, source, target *GormStore) er
 	if source == nil || target == nil {
 		return fmt.Errorf("source and target stores are required")
 	}
+	if err := prepareServiceCenterLegacyCopyTarget(ctx, source, target); err != nil {
+		return err
+	}
 	journal := newPluginMigrationFilesystemJournal(filepath.Join(target.dataRoot, "plugins", "packages"))
 	err := target.writeTransaction(ctx, func(tx *gorm.DB) error {
 		return copyDefaultMigrationRows(ctx, source, target.transactionView(tx), journal)
@@ -2455,8 +2458,16 @@ func copySharedMigrationRows(ctx context.Context, source, target *GormStore) err
 		{model: &HTTPRuleRow{}, rows: &httpRows},
 		{model: &L4RuleRow{}, rows: &l4Rows},
 	} {
-		if !target.db.Migrator().HasTable(item.model) || isEmptyMigrationSlice(item.rows) {
+		if isEmptyMigrationSlice(item.rows) {
 			continue
+		}
+		if !target.db.Migrator().HasTable(item.model) {
+			if _, relay := item.model.(*RelayListenerRow); relay {
+				continue
+			}
+			// Rule-era rows of an unmigrated source must reach the target's
+			// service center migration; never drop them silently.
+			return fmt.Errorf("migrate rule-era rows: target has no %T table", item.model)
 		}
 		conflict, err := migrationUpsertClause(ctx, target, item.model)
 		if err != nil {
@@ -2522,10 +2533,13 @@ func copyServiceMigrationRows(ctx context.Context, source, target *GormStore, ex
 			}
 		}
 	}
-	if source.db.Migrator().HasTable(&AccessServiceRow{}) && target.db.Migrator().HasTable(&AccessServiceRow{}) {
+	if source.db.Migrator().HasTable(&AccessServiceRow{}) {
 		var rows []AccessServiceRow
 		if err := source.db.WithContext(ctx).Order("created_at, id").Find(&rows).Error; err != nil {
 			return err
+		}
+		if len(rows) > 0 && !target.db.Migrator().HasTable(&AccessServiceRow{}) {
+			return errors.New("migrate access services: target has no access_services table")
 		}
 		if len(rows) > 0 {
 			conflict, err := migrationUpsertClause(ctx, target, &AccessServiceRow{})
@@ -2535,6 +2549,31 @@ func copyServiceMigrationRows(ctx context.Context, source, target *GormStore, ex
 			if err := target.db.WithContext(ctx).Clauses(conflict).Create(&rows).Error; err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// prepareServiceCenterLegacyCopyTarget makes sure the rule-era rows of an
+// unmigrated source have a table to land in on the target, even when the
+// target schema no longer creates the legacy tables. The target's startup
+// service center migration then converts them: the first conversion, or a
+// guarded increment (backup, self-check, report) when the target already
+// carries the marker. The DDL runs before the copy transaction.
+func prepareServiceCenterLegacyCopyTarget(ctx context.Context, source, target *GormStore) error {
+	for _, model := range []any{&HTTPRuleRow{}, &L4RuleRow{}, &AccessServiceRow{}} {
+		if !source.db.Migrator().HasTable(model) || target.db.Migrator().HasTable(model) {
+			continue
+		}
+		var count int64
+		if err := source.db.WithContext(ctx).Model(model).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			continue
+		}
+		if err := target.db.WithContext(ctx).AutoMigrate(model); err != nil {
+			return fmt.Errorf("prepare %T table for unmigrated source rows: %w", model, err)
 		}
 	}
 	return nil

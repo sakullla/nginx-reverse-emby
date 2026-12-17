@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,14 @@ import (
 // projection self-check, marker and report commit in one transaction; the
 // legacy tables are dropped afterwards in a separate, re-entrant step so a
 // restart after an interruption simply finishes the drop.
+//
+// The drop only removes rows that are already represented by services (their
+// runtime projection is identical to the service entry in the same slot).
+// Legacy rows found after the marker — copied in by migrate-storage from an
+// unmigrated source, written by an interim or downgraded build — are never
+// dropped silently: they are converted by a guarded increment (backup first,
+// one transaction with the same self-check, report appended to meta) or
+// startup is refused while the legacy tables are kept.
 const (
 	ServiceCenterMigrationMarkerKey     = "migration.service_center.v1"
 	ServiceCenterMigrationReportKey     = "migration.service_center.v1.report"
@@ -40,7 +49,9 @@ var ServiceCenterLegacyTables = []string{"access_service_operations", "access_se
 var serviceCenterLegacyTrafficScopeTypes = []string{"http_rule", "l4_rule"}
 
 // serviceCenterMigrationFailpoint is a test seam. Stages: "after_backup",
-// "after_write", "before_commit" and "after_drop:<table>".
+// "after_write", "before_commit", "before_convert", "after_increment_backup",
+// "increment_after_write", "increment_before_commit" and
+// "after_drop:<table>".
 var serviceCenterMigrationFailpoint func(stage string) error
 
 func serviceCenterFailpoint(stage string) error {
@@ -85,12 +96,51 @@ type ServiceCenterMigrationRecord struct {
 	TrafficScopesRewritten int64                         `json:"traffic_scopes_rewritten"`
 	TrafficScopesMerged    int64                         `json:"traffic_scopes_merged"`
 	Report                 ServiceMigrationReport        `json:"report"`
+	// Increments lists guarded follow-up conversions of legacy rows that
+	// appeared after the marker, oldest first.
+	Increments []ServiceCenterMigrationIncrement `json:"increments,omitempty"`
+}
+
+// ServiceCenterMigrationIncrement records one guarded conversion of legacy
+// rows found after the migration marker (for example rows copied in by
+// migrate-storage from an unmigrated source). Report.Reassigned also lists
+// rows moved to a fresh ID because an existing service already used theirs.
+type ServiceCenterMigrationIncrement struct {
+	MigratedAt             string                        `json:"migrated_at"`
+	Backups                ServiceCenterMigrationBackups `json:"backups"`
+	TrafficScopesRewritten int64                         `json:"traffic_scopes_rewritten"`
+	TrafficScopesMerged    int64                         `json:"traffic_scopes_merged"`
+	Report                 ServiceMigrationReport        `json:"report"`
+}
+
+// ServiceCenterLegacyResidual counts legacy rows that are not represented by
+// services.
+type ServiceCenterLegacyResidual struct {
+	HTTPRules      int
+	L4Rules        int
+	AccessServices int
+}
+
+func residualOf(input LegacyServiceInput) ServiceCenterLegacyResidual {
+	return ServiceCenterLegacyResidual{HTTPRules: len(input.HTTPRules), L4Rules: len(input.L4Rules), AccessServices: len(input.AccessServices)}
+}
+
+// Empty reports whether nothing is left to convert.
+func (r ServiceCenterLegacyResidual) Empty() bool {
+	return r.HTTPRules == 0 && r.L4Rules == 0 && r.AccessServices == 0
+}
+
+func (r ServiceCenterLegacyResidual) String() string {
+	return fmt.Sprintf("%d HTTP rules, %d L4 rules and %d access services", r.HTTPRules, r.L4Rules, r.AccessServices)
 }
 
 // ServiceCenterMigrationResult describes one MigrateServiceCenter call.
 type ServiceCenterMigrationResult struct {
 	// Migrated is true when this call converted the data.
 	Migrated bool
+	// Increment is set when this call converted legacy rows found after the
+	// marker.
+	Increment *ServiceCenterMigrationIncrement
 	// DroppedTables lists legacy tables dropped by this call.
 	DroppedTables []string
 	Record        ServiceCenterMigrationRecord
@@ -107,8 +157,11 @@ type ServiceCenterMigrationError struct {
 func (e *ServiceCenterMigrationError) Error() string {
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "service center migration failed (%s): %v", e.Stage, e.Err)
-	if e.Stage == "backup" {
+	if strings.HasSuffix(e.Stage, "backup") {
 		builder.WriteString("; the migration was not started and the database is unchanged")
+		if strings.HasPrefix(e.Stage, "increment") {
+			builder.WriteString(" (the legacy tables were kept)")
+		}
 	} else {
 		builder.WriteString("; the transaction was rolled back and the database is unchanged")
 	}
@@ -166,13 +219,46 @@ func (s *GormStore) MigrateServiceCenter(ctx context.Context, opts ServiceCenter
 				return result, &ServiceCenterMigrationError{Stage: "backup", Backups: backups, Err: err}
 			}
 		}
-		record, err = s.convertServiceCenter(ctx, opts.Now().UTC(), backups)
+		converted, err := s.convertServiceCenter(ctx, opts.Now().UTC(), backups)
 		if err != nil {
-			return result, &ServiceCenterMigrationError{Stage: "convert", Backups: backups, Err: err}
+			// Another instance sharing the database may have committed the
+			// migration first (marker re-check or a key conflict). Its
+			// result is authoritative; this instance's backups stay on disk.
+			concurrent, marked, loadErr := s.LoadServiceCenterMigrationRecord(ctx)
+			if loadErr != nil || !marked {
+				return result, &ServiceCenterMigrationError{Stage: "convert", Backups: backups, Err: err}
+			}
+			record = concurrent
+		} else {
+			record = converted
+			result.Migrated = true
 		}
-		result.Migrated = true
 	}
 	result.Record = record
+
+	// Legacy rows that are not represented by services must never be
+	// dropped silently: convert them in a guarded increment or refuse.
+	residual, err := s.serviceCenterResidual(ctx)
+	if err != nil {
+		return result, fmt.Errorf("inspect legacy rule tables after the service center migration: %w", err)
+	}
+	if !residual.Empty() {
+		backups, err := s.backupBeforeServiceCenterMigration(ctx, opts)
+		if err != nil {
+			return result, &ServiceCenterMigrationError{Stage: "increment_backup", Backups: backups,
+				Err: fmt.Errorf("the legacy tables hold %s that services do not represent (written after the migration marker); a pre-conversion backup is required: %w", residual, err)}
+		}
+		if err := serviceCenterFailpoint("after_increment_backup"); err != nil {
+			return result, &ServiceCenterMigrationError{Stage: "increment_backup", Backups: backups, Err: err}
+		}
+		updated, increment, err := s.convertServiceCenterIncrement(ctx, opts.Now().UTC(), backups)
+		if err != nil {
+			return result, &ServiceCenterMigrationError{Stage: "increment_convert", Backups: backups,
+				Err: fmt.Errorf("convert %s found after the migration marker: %w", residual, err)}
+		}
+		result.Record = updated
+		result.Increment = increment
+	}
 	dropped, err := s.dropServiceCenterLegacyTables(ctx)
 	result.DroppedTables = dropped
 	if err != nil {
@@ -188,20 +274,7 @@ func (s *GormStore) LoadServiceCenterMigrationRecord(ctx context.Context) (Servi
 	if !db.Migrator().HasTable(&MetaRow{}) {
 		return ServiceCenterMigrationRecord{}, false, nil
 	}
-	values, err := loadMetaValues(db, ServiceCenterMigrationMarkerKey, ServiceCenterMigrationReportKey)
-	if err != nil {
-		return ServiceCenterMigrationRecord{}, false, err
-	}
-	if _, marked := values[ServiceCenterMigrationMarkerKey]; !marked {
-		return ServiceCenterMigrationRecord{}, false, nil
-	}
-	record := ServiceCenterMigrationRecord{}
-	if raw := strings.TrimSpace(values[ServiceCenterMigrationReportKey]); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &record); err != nil {
-			return ServiceCenterMigrationRecord{}, true, fmt.Errorf("decode service center migration report: %w", err)
-		}
-	}
-	return record, true, nil
+	return loadServiceCenterRecordFrom(db)
 }
 
 func loadMetaValues(db *gorm.DB, keys ...string) (map[string]string, error) {
@@ -222,6 +295,153 @@ func stringsToAny(values []string) []any {
 		out = append(out, value)
 	}
 	return out
+}
+
+// serviceCenterResidual counts legacy rows that services do not represent.
+func (s *GormStore) serviceCenterResidual(ctx context.Context) (ServiceCenterLegacyResidual, error) {
+	hasLegacy, err := s.serviceCenterLegacyDataPresent(ctx)
+	if err != nil || !hasLegacy {
+		return ServiceCenterLegacyResidual{}, err
+	}
+	db := s.db.WithContext(ctx)
+	record, _, err := loadServiceCenterRecordFrom(db)
+	if err != nil {
+		return ServiceCenterLegacyResidual{}, err
+	}
+	input, err := loadServiceCenterLegacyInput(db)
+	if err != nil {
+		return ServiceCenterLegacyResidual{}, err
+	}
+	services, err := loadAllServices(db)
+	if err != nil {
+		return ServiceCenterLegacyResidual{}, err
+	}
+	return residualOf(ServiceCenterResidualInput(input, services, record)), nil
+}
+
+func loadServiceCenterRecordFrom(db *gorm.DB) (ServiceCenterMigrationRecord, bool, error) {
+	values, err := loadMetaValues(db, ServiceCenterMigrationMarkerKey, ServiceCenterMigrationReportKey)
+	if err != nil {
+		return ServiceCenterMigrationRecord{}, false, err
+	}
+	if _, marked := values[ServiceCenterMigrationMarkerKey]; !marked {
+		return ServiceCenterMigrationRecord{}, false, nil
+	}
+	record := ServiceCenterMigrationRecord{}
+	if raw := strings.TrimSpace(values[ServiceCenterMigrationReportKey]); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			return ServiceCenterMigrationRecord{}, true, fmt.Errorf("decode service center migration report: %w", err)
+		}
+	}
+	return record, true, nil
+}
+
+func loadAllServices(db *gorm.DB) ([]Service, error) {
+	if !db.Migrator().HasTable(&ServiceRow{}) {
+		return nil, nil
+	}
+	var rows []ServiceRow
+	if err := db.Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return DecodeServiceRows(rows)
+}
+
+// ServiceCenterResidualInput returns the legacy rows that the stored services
+// do not represent. A rule is represented when a service projects an entry in
+// its (agent, id) slot — or in the slot it was reported as reassigned to — that
+// is identical to the rule (runtime identity, published and intent snapshot,
+// exactly as the migration self-check compares). An access service is
+// represented when a report or a service records it and none of its rules is
+// residual. Relay listeners are always carried over as context.
+func ServiceCenterResidualInput(input LegacyServiceInput, services []Service, record ServiceCenterMigrationRecord) LegacyServiceInput {
+	httpSlots := map[string]HTTPRuleRow{}
+	l4Slots := map[string]L4RuleRow{}
+	knownAccess := map[string]struct{}{}
+	for _, service := range services {
+		if service.State.Legacy != nil && strings.TrimSpace(service.State.Legacy.AccessServiceID) != "" {
+			knownAccess[strings.TrimSpace(service.State.Legacy.AccessServiceID)] = struct{}{}
+		}
+		compiled, err := CompileServiceRows(service)
+		if err != nil {
+			// A service the compiler cannot project represents no rule.
+			continue
+		}
+		for _, row := range compiled.HTTPRules {
+			slot := serviceCenterSlotKey(row.AgentID, row.ID)
+			if _, taken := httpSlots[slot]; !taken {
+				httpSlots[slot] = row
+			}
+		}
+		for _, row := range compiled.L4Rules {
+			slot := serviceCenterSlotKey(row.AgentID, row.ID)
+			if _, taken := l4Slots[slot]; !taken {
+				l4Slots[slot] = row
+			}
+		}
+	}
+	moved := map[string]int{}
+	reports := []ServiceMigrationReport{record.Report}
+	for _, increment := range record.Increments {
+		reports = append(reports, increment.Report)
+	}
+	for _, report := range reports {
+		for _, item := range report.Reassigned {
+			moved[serviceCenterRuleKey(item.SourceKind, item.SourceAgentID, item.SourceID)] = item.ServiceID
+		}
+		for _, merge := range report.Merged {
+			knownAccess[strings.TrimSpace(merge.AccessServiceID)] = struct{}{}
+		}
+		for _, skipped := range report.Skipped {
+			if id, found := strings.CutPrefix(skipped.Source, "access_service "); found {
+				knownAccess[strings.TrimSpace(id)] = struct{}{}
+			}
+		}
+	}
+	slotID := func(kind, agentID string, id int) int {
+		if target, found := moved[serviceCenterRuleKey(kind, agentID, id)]; found {
+			return target
+		}
+		return id
+	}
+
+	residual := LegacyServiceInput{RelayListeners: append([]RelayListenerRow(nil), input.RelayListeners...)}
+	residualHTTP := map[string]struct{}{}
+	for _, row := range input.HTTPRules {
+		agentID := strings.TrimSpace(row.AgentID)
+		candidate := row
+		candidate.ID = slotID("http_rule", agentID, row.ID)
+		if existing, found := httpSlots[serviceCenterSlotKey(agentID, candidate.ID)]; found &&
+			compareServiceCenterHTTP(agentID, []HTTPRuleRow{candidate}, []HTTPRuleRow{existing}) == nil {
+			continue
+		}
+		residual.HTTPRules = append(residual.HTTPRules, row)
+		residualHTTP[serviceCenterSlotKey(agentID, row.ID)] = struct{}{}
+	}
+	for _, row := range input.L4Rules {
+		agentID := strings.TrimSpace(row.AgentID)
+		candidate := row
+		candidate.ID = slotID("l4_rule", agentID, row.ID)
+		if existing, found := l4Slots[serviceCenterSlotKey(agentID, candidate.ID)]; found &&
+			compareServiceCenterL4(agentID, []L4RuleRow{candidate}, []L4RuleRow{existing}) == nil {
+			continue
+		}
+		residual.L4Rules = append(residual.L4Rules, row)
+	}
+	for _, access := range input.AccessServices {
+		_, known := knownAccess[strings.TrimSpace(access.ID)]
+		_, currentResidual := residualHTTP[serviceCenterSlotKey(access.RuleAgentID, access.RuleID)]
+		_, pendingResidual := residualHTTP[serviceCenterSlotKey(access.PendingRuleAgentID, access.PendingRuleID)]
+		if known && !currentResidual && !pendingResidual {
+			continue
+		}
+		residual.AccessServices = append(residual.AccessServices, access)
+	}
+	return residual
+}
+
+func serviceCenterSlotKey(agentID string, id int) string {
+	return fmt.Sprintf("%s\x00%d", strings.TrimSpace(agentID), id)
 }
 
 func (s *GormStore) serviceCenterLegacyDataPresent(ctx context.Context) (bool, error) {
@@ -338,6 +558,9 @@ func (s *GormStore) convertServiceCenter(ctx context.Context, now time.Time, bac
 		MigratedAt: now.Format(time.RFC3339),
 		Backups:    backups,
 	}
+	if err := serviceCenterFailpoint("before_convert"); err != nil {
+		return ServiceCenterMigrationRecord{}, err
+	}
 	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		values, err := loadMetaValues(tx, ServiceCenterMigrationMarkerKey)
 		if err != nil {
@@ -440,6 +663,272 @@ func (s *GormStore) convertServiceCenter(ctx context.Context, now time.Time, bac
 		return ServiceCenterMigrationRecord{}, err
 	}
 	return record, nil
+}
+
+// convertServiceCenterIncrement converts legacy rows that appeared after the
+// marker. Like the first conversion it runs in one transaction: residual rows
+// are recomputed inside it, rows whose ID an existing service already
+// occupies move to fresh IDs (listed in report.Reassigned, traffic history
+// follows), the new services must project exactly like their rules, the whole
+// service set must still compile without slot collisions, and the increment is
+// appended to the persisted report. It returns a nil increment when another
+// writer already converted everything.
+func (s *GormStore) convertServiceCenterIncrement(ctx context.Context, now time.Time, backups ServiceCenterMigrationBackups) (ServiceCenterMigrationRecord, *ServiceCenterMigrationIncrement, error) {
+	var (
+		record    ServiceCenterMigrationRecord
+		increment *ServiceCenterMigrationIncrement
+	)
+	err := s.writeTransaction(ctx, func(tx *gorm.DB) error {
+		current, marked, err := loadServiceCenterRecordFrom(tx)
+		if err != nil {
+			return err
+		}
+		if !marked {
+			return errors.New("service center migration marker is missing")
+		}
+		record = current
+		input, err := loadServiceCenterLegacyInput(tx)
+		if err != nil {
+			return fmt.Errorf("load legacy rules: %w", err)
+		}
+		existing, err := loadAllServices(tx)
+		if err != nil {
+			return fmt.Errorf("load services: %w", err)
+		}
+		residual := ServiceCenterResidualInput(input, existing, record)
+		if residualOf(residual).Empty() {
+			return nil
+		}
+
+		residual, preassigned := reassignServiceCenterResidualIDs(residual, existing, input)
+		conversion := ConvertLegacyServices(residual)
+
+		// A listener another service already manages keeps its owner.
+		managedBefore := map[int]int{}
+		for _, listener := range residual.RelayListeners {
+			if listener.ManagedByServiceID != nil {
+				managedBefore[listener.ID] = *listener.ManagedByServiceID
+			}
+		}
+		for listenerID, owner := range conversion.ListenerOwnership {
+			currentOwner, managed := managedBefore[listenerID]
+			if !managed {
+				continue
+			}
+			delete(conversion.ListenerOwnership, listenerID)
+			for index := range conversion.Services {
+				if conversion.Services[index].ID == owner {
+					conversion.Services[index].Routing.ManagedListenerID = 0
+				}
+			}
+			kept := conversion.Report.ManagedListeners[:0]
+			for _, item := range conversion.Report.ManagedListeners {
+				if item.ListenerID != listenerID {
+					kept = append(kept, item)
+				}
+			}
+			conversion.Report.ManagedListeners = kept
+			conversion.Report.Warnings = append(conversion.Report.Warnings, ServiceMigrationIssue{ServiceID: owner, Source: fmt.Sprintf("relay_listener %d", listenerID), Reason: fmt.Sprintf("listener is already managed by service %d", currentOwner)})
+		}
+
+		stamp := now.Format(time.RFC3339)
+		rows := make([]ServiceRow, 0, len(conversion.Services))
+		newIDs := make([]int, 0, len(conversion.Services))
+		for _, service := range conversion.Services {
+			if service.CreatedAt == "" {
+				service.CreatedAt = stamp
+			}
+			if service.UpdatedAt == "" {
+				service.UpdatedAt = stamp
+			}
+			row, err := EncodeServiceRow(service)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, row)
+			newIDs = append(newIDs, service.ID)
+		}
+		if len(rows) > 0 {
+			if err := tx.CreateInBatches(&rows, 100).Error; err != nil {
+				return fmt.Errorf("write services: %w", err)
+			}
+		}
+		listenerIDs := make([]int, 0, len(conversion.ListenerOwnership))
+		for listenerID := range conversion.ListenerOwnership {
+			listenerIDs = append(listenerIDs, listenerID)
+		}
+		sort.Ints(listenerIDs)
+		for _, listenerID := range listenerIDs {
+			if err := tx.Model(&RelayListenerRow{}).Where("id = ?", listenerID).
+				Update("managed_by_service_id", conversion.ListenerOwnership[listenerID]).Error; err != nil {
+				return fmt.Errorf("mark relay listener %d as managed: %w", listenerID, err)
+			}
+		}
+		report := conversion.Report
+		report.Reassigned = append(preassigned, report.Reassigned...)
+		if err := remapServiceCenterTrafficScopeIDs(tx, report.Reassigned); err != nil {
+			return fmt.Errorf("move traffic history of reassigned rules: %w", err)
+		}
+		rewritten, merged, err := rewriteServiceCenterTrafficScopes(tx)
+		if err != nil {
+			return fmt.Errorf("rewrite traffic scopes: %w", err)
+		}
+		if err := serviceCenterFailpoint("increment_after_write"); err != nil {
+			return err
+		}
+
+		// Self-check: the new services project exactly like the residual
+		// rules, ownership is as planned and the full set still compiles.
+		var storedRows []ServiceRow
+		if len(newIDs) > 0 {
+			if err := tx.Where("id IN ?", newIDs).Order("id").Find(&storedRows).Error; err != nil {
+				return err
+			}
+		}
+		stored, err := DecodeServiceRows(storedRows)
+		if err != nil {
+			return err
+		}
+		var listenersAfter []RelayListenerRow
+		if err := tx.Order("id").Find(&listenersAfter).Error; err != nil {
+			return err
+		}
+		for index := range listenersAfter {
+			normalizeRelayListenerRow(&listenersAfter[index])
+		}
+		if err := VerifyServiceCenterProjection(residual, conversion.Report, stored, listenersAfter); err != nil {
+			return fmt.Errorf("projection self-check: %w", err)
+		}
+		expectedOwnership := map[int]int{}
+		for listenerID, owner := range managedBefore {
+			expectedOwnership[listenerID] = owner
+		}
+		for listenerID, owner := range conversion.ListenerOwnership {
+			expectedOwnership[listenerID] = owner
+		}
+		if err := verifyServiceCenterListenerOwnership(listenersAfter, expectedOwnership); err != nil {
+			return fmt.Errorf("projection self-check: %w", err)
+		}
+		all, err := loadAllServices(tx)
+		if err != nil {
+			return err
+		}
+		if _, err := CompileServicesRows(all); err != nil {
+			return fmt.Errorf("projection self-check: %w", err)
+		}
+
+		increment = &ServiceCenterMigrationIncrement{
+			MigratedAt:             stamp,
+			Backups:                backups,
+			TrafficScopesRewritten: rewritten,
+			TrafficScopesMerged:    merged,
+			Report:                 report,
+		}
+		record.Increments = append(record.Increments, *increment)
+		data, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		meta := []MetaRow{{Key: ServiceCenterMigrationReportKey, Value: string(data)}}
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&meta).Error; err != nil {
+			return fmt.Errorf("append migration report: %w", err)
+		}
+		return serviceCenterFailpoint("increment_before_commit")
+	})
+	if err != nil {
+		return ServiceCenterMigrationRecord{}, nil, err
+	}
+	return record, increment, nil
+}
+
+// reassignServiceCenterResidualIDs moves residual rules whose ID an existing
+// service or an earlier residual rule already occupies (rule and service IDs
+// share one pool) to fresh IDs above every known ID, and points access
+// services at the moved rules.
+func reassignServiceCenterResidualIDs(residual LegacyServiceInput, existing []Service, input LegacyServiceInput) (LegacyServiceInput, []ServiceMigrationReassigned) {
+	used := map[int]struct{}{}
+	maxID := 0
+	for _, service := range existing {
+		for _, id := range ServiceRuntimeEntryIDs(service) {
+			used[id] = struct{}{}
+			maxID = max(maxID, id)
+		}
+	}
+	for _, row := range input.HTTPRules {
+		maxID = max(maxID, row.ID)
+	}
+	for _, row := range input.L4Rules {
+		maxID = max(maxID, row.ID)
+	}
+	out := LegacyServiceInput{
+		HTTPRules:      append([]HTTPRuleRow(nil), residual.HTTPRules...),
+		L4Rules:        append([]L4RuleRow(nil), residual.L4Rules...),
+		AccessServices: append([]AccessServiceRow(nil), residual.AccessServices...),
+		RelayListeners: residual.RelayListeners,
+	}
+	sort.SliceStable(out.HTTPRules, func(i, j int) bool {
+		return runtimeRowLess(out.HTTPRules[i].AgentID, out.HTTPRules[i].ID, out.HTTPRules[j].AgentID, out.HTTPRules[j].ID)
+	})
+	sort.SliceStable(out.L4Rules, func(i, j int) bool {
+		return runtimeRowLess(out.L4Rules[i].AgentID, out.L4Rules[i].ID, out.L4Rules[j].AgentID, out.L4Rules[j].ID)
+	})
+	reassigned := []ServiceMigrationReassigned{}
+	movedHTTP := map[string]int{}
+	reason := func(id int) string {
+		return fmt.Sprintf("ID %d is already used by an existing service or another converted entry", id)
+	}
+	for index := range out.HTTPRules {
+		row := &out.HTTPRules[index]
+		if _, taken := used[row.ID]; !taken {
+			used[row.ID] = struct{}{}
+			continue
+		}
+		maxID++
+		reassigned = append(reassigned, ServiceMigrationReassigned{SourceKind: "http_rule", SourceAgentID: row.AgentID, SourceID: row.ID, ServiceID: maxID, Reason: reason(row.ID)})
+		movedHTTP[serviceCenterSlotKey(row.AgentID, row.ID)] = maxID
+		row.ID = maxID
+	}
+	for index := range out.L4Rules {
+		row := &out.L4Rules[index]
+		if _, taken := used[row.ID]; !taken {
+			used[row.ID] = struct{}{}
+			continue
+		}
+		maxID++
+		reassigned = append(reassigned, ServiceMigrationReassigned{SourceKind: "l4_rule", SourceAgentID: row.AgentID, SourceID: row.ID, ServiceID: maxID, Reason: reason(row.ID)})
+		row.ID = maxID
+	}
+	for index := range out.AccessServices {
+		access := &out.AccessServices[index]
+		if id, moved := movedHTTP[serviceCenterSlotKey(access.RuleAgentID, access.RuleID)]; moved && access.RuleID > 0 {
+			access.RuleID = id
+		}
+		if id, moved := movedHTTP[serviceCenterSlotKey(access.PendingRuleAgentID, access.PendingRuleID)]; moved && access.PendingRuleID > 0 {
+			access.PendingRuleID = id
+		}
+	}
+	return out, reassigned
+}
+
+// remapServiceCenterTrafficScopeIDs moves the traffic history of reassigned
+// rules to their new ID before the scope type is rewritten.
+func remapServiceCenterTrafficScopeIDs(tx *gorm.DB, reassigned []ServiceMigrationReassigned) error {
+	if len(reassigned) == 0 {
+		return nil
+	}
+	for _, model := range []any{&AgentTrafficRawCursorRow{}, &AgentTrafficHourlyBucketRow{}, &AgentTrafficDailySummaryRow{}, &AgentTrafficMonthlySummaryRow{}} {
+		if !tx.Migrator().HasTable(model) {
+			continue
+		}
+		for _, item := range reassigned {
+			if err := tx.Model(model).
+				Where("agent_id = ? AND scope_type = ? AND scope_id = ?", strings.TrimSpace(item.SourceAgentID), item.SourceKind, strconv.Itoa(item.SourceID)).
+				Update("scope_id", strconv.Itoa(item.ServiceID)).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func loadServiceCenterLegacyInput(tx *gorm.DB) (LegacyServiceInput, error) {
@@ -731,6 +1220,15 @@ func truncateServiceCenterDiff(data []byte) string {
 // next start.
 func (s *GormStore) dropServiceCenterLegacyTables(ctx context.Context) ([]string, error) {
 	dropped := []string{}
+	// Re-check right before dropping: rows written after the conversion
+	// step are kept for the next start.
+	residual, err := s.serviceCenterResidual(ctx)
+	if err != nil {
+		return dropped, fmt.Errorf("inspect legacy rule tables: %w", err)
+	}
+	if !residual.Empty() {
+		return dropped, fmt.Errorf("the legacy tables still hold %s that services do not represent; they were kept", residual)
+	}
 	migrator := s.db.WithContext(ctx).Migrator()
 	for _, table := range ServiceCenterLegacyTables {
 		if !migrator.HasTable(table) {

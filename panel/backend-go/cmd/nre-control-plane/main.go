@@ -566,6 +566,12 @@ var migrateServiceCenter = func(ctx context.Context, cfg config.Config, store *s
 			report.HTTPRules, report.L4Rules, report.Services, len(report.Merged), len(report.Unmapped),
 			result.Record.Backups.Archive, result.Record.Backups.Database)
 	}
+	if increment := result.Increment; increment != nil {
+		report := increment.Report
+		log.Printf("[migration] service center: converted %d HTTP and %d L4 rules found after the migration marker into %d services (%d reassigned IDs, %d unmapped values); backups: %s %s",
+			report.HTTPRules, report.L4Rules, report.Services, len(report.Reassigned), len(report.Unmapped),
+			increment.Backups.Archive, increment.Backups.Database)
+	}
 	if len(result.DroppedTables) > 0 {
 		log.Printf("[migration] service center: dropped legacy tables %s", strings.Join(result.DroppedTables, ", "))
 	}

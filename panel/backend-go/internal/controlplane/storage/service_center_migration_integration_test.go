@@ -9,10 +9,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -494,5 +496,308 @@ func TestMigrateStorageOfUnmigratedSourceKeepsAccessServicesForTargetMigration(t
 	result, err := target.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(targetRoot, "backups")))
 	if err != nil || !result.Migrated || len(result.Record.Report.Merged) != 2 {
 		t.Fatalf("target migration = %+v err=%v", result, err)
+	}
+}
+
+func legacyTableRows(t *testing.T, db *gorm.DB) map[string]int64 {
+	t.Helper()
+	counts := map[string]int64{}
+	for _, table := range []string{"rules", "l4_rules", "access_services"} {
+		if db.Migrator().HasTable(table) {
+			counts[table] = tableCount(t, db, table)
+		}
+	}
+	return counts
+}
+
+func assertServicesProjectRules(t *testing.T, services []storage.Service, data legacytest.Dataset) {
+	t.Helper()
+	compiled, err := storage.CompileServicesRows(services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, agentID := range data.AgentIDs {
+		var httpRows []storage.HTTPRuleRow
+		for _, row := range data.HTTPRules {
+			if row.AgentID == agentID {
+				httpRows = append(httpRows, row)
+			}
+		}
+		sort.Slice(httpRows, func(i, j int) bool { return httpRows[i].ID < httpRows[j].ID })
+		var l4Rows []storage.L4RuleRow
+		for _, row := range data.L4Rules {
+			if row.AgentID == agentID {
+				l4Rows = append(l4Rows, row)
+			}
+		}
+		sort.Slice(l4Rows, func(i, j int) bool { return l4Rows[i].ID < l4Rows[j].ID })
+		projected := compiled.ForAgent(agentID)
+		assertSameJSON(t, agentID+" http", storage.SnapshotHTTPRules(httpRows), storage.SnapshotHTTPRules(projected.HTTPRules))
+		assertSameJSON(t, agentID+" l4", storage.SnapshotL4Rules(l4Rows), storage.SnapshotL4Rules(projected.L4Rules))
+	}
+}
+
+// Reviewer repro (B2-A1 P1): a target that already carries the marker (a
+// fresh install started once) receives the rule-era rows of an unmigrated
+// source through migrate-storage. The next start must not drop them: without
+// a backup exporter it refuses and keeps them, with one it converts them in a
+// guarded increment. The "legacy tables absent" variant is the schema after
+// B3b stops creating the rule-era tables: migrate-storage must still deliver
+// the rows instead of skipping them.
+func TestServiceCenterMigrationConvertsLegacyRowsCopiedIntoMarkedTarget(t *testing.T) {
+	for _, dropTargetLegacyTables := range []bool{false, true} {
+		name := "legacy tables present"
+		if dropTargetLegacyTables {
+			name = "legacy tables absent"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			targetRoot := t.TempDir()
+			target := newMigrationStore(t, targetRoot)
+			if result, err := target.MigrateServiceCenter(ctx, storage.ServiceCenterMigrationOptions{}); err != nil || !result.Migrated {
+				t.Fatalf("fresh target migration = %+v err=%v", result, err)
+			}
+			targetDB := storage.RawDBForTest(target)
+			if dropTargetLegacyTables {
+				for _, table := range storage.ServiceCenterLegacyTables {
+					if targetDB.Migrator().HasTable(table) {
+						t.Fatalf("fresh target still has %s", table)
+					}
+				}
+			} else if err := targetDB.AutoMigrate(&storage.HTTPRuleRow{}, &storage.L4RuleRow{}, &storage.AccessServiceRow{}); err != nil {
+				// A restart of an interim build recreates the legacy tables.
+				t.Fatal(err)
+			}
+
+			source := newMigrationStore(t, t.TempDir())
+			data := seedLegacyDataset(t, source)
+			if err := storage.CopyDefaultMigrationRows(ctx, source, target); err != nil {
+				t.Fatal(err)
+			}
+			// migrate-storage already left out L4 rules that reference relay
+			// listeners it cannot move (pre-existing filter); everything else
+			// must arrive.
+			var copiedL4 []storage.L4RuleRow
+			if err := targetDB.Order("agent_id, id").Find(&copiedL4).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(copiedL4) == 0 || len(copiedL4) > len(data.L4Rules) {
+				t.Fatalf("copied L4 rules = %d", len(copiedL4))
+			}
+			data.L4Rules = copiedL4
+			want := map[string]int64{"rules": int64(len(data.HTTPRules)), "l4_rules": int64(len(data.L4Rules)), "access_services": int64(len(data.AccessServices))}
+			if copied := legacyTableRows(t, targetDB); !reflect.DeepEqual(copied, want) {
+				t.Fatalf("migrate-storage must deliver the rule-era rows: got %v want %v", copied, want)
+			}
+			if _, marked, err := target.LoadServiceCenterMigrationRecord(ctx); err != nil || !marked {
+				t.Fatalf("target keeps its marker: marked=%v err=%v", marked, err)
+			}
+
+			// No exporter: refuse, name the residual rows, keep everything.
+			_, err := target.MigrateServiceCenter(ctx, storage.ServiceCenterMigrationOptions{BackupDir: filepath.Join(targetRoot, "backups")})
+			var migrationErr *storage.ServiceCenterMigrationError
+			if !errors.As(err, &migrationErr) || migrationErr.Stage != "increment_backup" ||
+				!strings.Contains(err.Error(), fmt.Sprintf("%d HTTP rules, %d L4 rules and %d access services", len(data.HTTPRules), len(data.L4Rules), len(data.AccessServices))) ||
+				!strings.Contains(err.Error(), "legacy tables were kept") {
+				t.Fatalf("err = %v", err)
+			}
+			if got := legacyTableRows(t, targetDB); !reflect.DeepEqual(got, want) {
+				t.Fatalf("legacy rows must be kept: %v", got)
+			}
+			if got := tableCount(t, targetDB, "services"); got != 0 {
+				t.Fatalf("services = %d", got)
+			}
+
+			// With an exporter: backup, guarded conversion, report appended.
+			result, err := target.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(targetRoot, "backups")))
+			if err != nil || result.Migrated || result.Increment == nil {
+				t.Fatalf("increment = %+v err=%v", result, err)
+			}
+			increment := result.Increment
+			if increment.Backups.Archive == "" || increment.Backups.Database == "" || len(increment.Report.Merged) != 2 ||
+				increment.Report.Services != len(data.HTTPRules)+len(data.L4Rules)-1 || len(increment.Report.Reassigned) != 0 {
+				t.Fatalf("increment = %+v", increment)
+			}
+			services, err := target.ListServices(ctx)
+			if err != nil || len(services) != increment.Report.Services {
+				t.Fatalf("services = %d err=%v", len(services), err)
+			}
+			assertServicesProjectRules(t, services, data)
+			managed, err := target.ListServiceManagedRelayListeners(ctx, legacytest.HTTPAccessRelay)
+			if err != nil || len(managed) != 1 || managed[0].ID != legacytest.ListenerAccessManaged {
+				t.Fatalf("managed listeners = %+v err=%v", managed, err)
+			}
+			record, marked, err := target.LoadServiceCenterMigrationRecord(ctx)
+			if err != nil || !marked || len(record.Increments) != 1 || record.Increments[0].Report.Services != len(services) || record.Report.Services != 0 {
+				t.Fatalf("record = %+v err=%v", record, err)
+			}
+			for _, table := range storage.ServiceCenterLegacyTables {
+				if targetDB.Migrator().HasTable(table) {
+					t.Fatalf("legacy table %s must be dropped after the increment", table)
+				}
+			}
+			if again, err := target.MigrateServiceCenter(ctx, storage.ServiceCenterMigrationOptions{}); err != nil || again.Increment != nil || again.Migrated {
+				t.Fatalf("third start = %+v err=%v", again, err)
+			}
+		})
+	}
+}
+
+// Rows written by an interim or downgraded build after the marker: an
+// identical copy of a migrated rule is represented and simply dropped, a new
+// rule is converted with its ID, and a rule that reuses the ID of an existing
+// service with different content moves to a fresh ID (traffic follows).
+func TestServiceCenterMigrationConvertsRowsWrittenAfterMarker(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := newMigrationStore(t, root)
+	data := seedLegacyDataset(t, store)
+	backupDir := filepath.Join(root, "backups")
+	if _, err := store.MigrateServiceCenter(ctx, migrationOptions(backupDir)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.ListServices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The restart bootstraps the legacy tables again; old code writes to them.
+	reopened := newMigrationStore(t, root)
+	db := storage.RawDBForTest(reopened)
+	if err := db.AutoMigrate(&storage.HTTPRuleRow{}, &storage.L4RuleRow{}, &storage.AccessServiceRow{}); err != nil {
+		t.Fatal(err)
+	}
+	var identical, fresh storage.HTTPRuleRow
+	for _, row := range data.HTTPRules {
+		if row.ID == legacytest.HTTPMultiBackend {
+			identical = row
+		}
+	}
+	fresh = identical
+	fresh.ID = 500
+	fresh.EntryToken = "token-500"
+	fresh.FrontendURL = "https://after-marker.example.com"
+	var reused storage.L4RuleRow
+	for _, row := range data.L4Rules {
+		if row.ID == legacytest.L4TCPSingle {
+			reused = row
+		}
+	}
+	reused.EntryToken = "token-downgrade"
+	reused.ListenPort = 40000
+	reused.Name = "written by a downgraded build"
+	if err := db.Create(&[]storage.HTTPRuleRow{identical, fresh}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&reused).Error; err != nil {
+		t.Fatal(err)
+	}
+	bucket := storage.AgentTrafficHourlyBucketRow{AgentID: reused.AgentID, ScopeType: "l4_rule", ScopeID: "21", BucketStart: "2026-12-02T10:00:00Z", RXBytes: 77, TXBytes: 1}
+	if err := db.Create(&bucket).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = reopened.MigrateServiceCenter(ctx, storage.ServiceCenterMigrationOptions{BackupDir: backupDir})
+	var migrationErr *storage.ServiceCenterMigrationError
+	if !errors.As(err, &migrationErr) || migrationErr.Stage != "increment_backup" || !strings.Contains(err.Error(), "1 HTTP rules, 1 L4 rules and 0 access services") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := legacyTableRows(t, db); got["rules"] != 2 || got["l4_rules"] != 1 {
+		t.Fatalf("legacy rows must be kept without a backup: %v", got)
+	}
+
+	// A failing guarded conversion rolls back and keeps the rows as well.
+	injected := errors.New("injected increment failure")
+	storage.SetServiceCenterMigrationFailpointForTest(t, func(stage string) error {
+		if stage == "increment_before_commit" {
+			return injected
+		}
+		return nil
+	})
+	if _, err := reopened.MigrateServiceCenter(ctx, migrationOptions(backupDir)); !errors.Is(err, injected) || !errors.As(err, &migrationErr) || migrationErr.Stage != "increment_convert" {
+		t.Fatalf("failed increment err = %v", err)
+	}
+	if got := legacyTableRows(t, db); got["rules"] != 2 || got["l4_rules"] != 1 {
+		t.Fatalf("legacy rows must be kept after a failed increment: %v", got)
+	}
+	if after, _ := reopened.ListServices(ctx); !reflect.DeepEqual(after, before) {
+		t.Fatalf("services changed by a failed increment")
+	}
+	storage.SetServiceCenterMigrationFailpointForTest(t, nil)
+
+	result, err := reopened.MigrateServiceCenter(ctx, migrationOptions(backupDir))
+	if err != nil || result.Increment == nil {
+		t.Fatalf("increment = %+v err=%v", result, err)
+	}
+	report := result.Increment.Report
+	if report.Services != 2 || len(report.Reassigned) != 1 || report.Reassigned[0].SourceKind != "l4_rule" || report.Reassigned[0].SourceID != legacytest.L4TCPSingle {
+		t.Fatalf("increment report = %+v", report)
+	}
+	newID := report.Reassigned[0].ServiceID
+	services, err := reopened.ListServices(ctx)
+	if err != nil || len(services) != len(before)+2 {
+		t.Fatalf("services = %d err=%v", len(services), err)
+	}
+	byID := map[int]storage.Service{}
+	for _, service := range services {
+		byID[service.ID] = service
+	}
+	for _, service := range before {
+		if !reflect.DeepEqual(byID[service.ID], service) {
+			t.Fatalf("existing service %d changed", service.ID)
+		}
+	}
+	if service := byID[500]; service.Kind != storage.ServiceKindWeb || service.EntryToken != "token-500" {
+		t.Fatalf("fresh rule → %+v", service)
+	}
+	if service := byID[newID]; service.Kind != storage.ServiceKindPort || service.Entry.ListenPort != 40000 || service.EntryToken != "token-downgrade" {
+		t.Fatalf("reused-ID rule → %+v", service)
+	}
+	scopes := trafficScopes(t, db)
+	if scopes[reused.AgentID+"/service/"+strconv.Itoa(newID)] != 77 || scopes[reused.AgentID+"/l4_rule/21"] != 0 {
+		t.Fatalf("traffic of the moved rule must follow it: %v", scopes)
+	}
+	record, _, err := reopened.LoadServiceCenterMigrationRecord(ctx)
+	if err != nil || len(record.Increments) != 1 || record.Report.Services != len(before) {
+		t.Fatalf("record = %+v err=%v", record, err)
+	}
+	for _, table := range storage.ServiceCenterLegacyTables {
+		if db.Migrator().HasTable(table) {
+			t.Fatalf("legacy table %s must be dropped", table)
+		}
+	}
+}
+
+// Two instances sharing one database start together: the one that loses
+// the race sees the committed marker and treats it as success.
+func TestServiceCenterMigrationAcceptsConcurrentlyCommittedMigration(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := newMigrationStore(t, root)
+	seedLegacyDataset(t, store)
+	other := newMigrationStore(t, root)
+	backupDir := filepath.Join(root, "backups")
+
+	raced := false
+	storage.SetServiceCenterMigrationFailpointForTest(t, func(stage string) error {
+		if stage != "before_convert" || raced {
+			return nil
+		}
+		raced = true
+		if result, err := other.MigrateServiceCenter(ctx, migrationOptions(backupDir)); err != nil || !result.Migrated {
+			t.Errorf("winning instance = %+v err=%v", result, err)
+		}
+		return nil
+	})
+	result, err := store.MigrateServiceCenter(ctx, migrationOptions(backupDir))
+	if err != nil || result.Migrated || !raced {
+		t.Fatalf("losing instance = %+v err=%v", result, err)
+	}
+	record, marked, err := store.LoadServiceCenterMigrationRecord(ctx)
+	if err != nil || !marked || record.MigratedAt != result.Record.MigratedAt || record.Report.Services == 0 {
+		t.Fatalf("record = %+v err=%v", record, err)
 	}
 }
