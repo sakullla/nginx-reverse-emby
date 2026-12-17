@@ -176,7 +176,7 @@ watch(() => props.modelValue, (isOpen) => {
     focusTimer = setTimeout(() => {
       focusTimer = null
       if (props.modelValue && isTopModal() && modalRef.value && !modalRef.value.contains(document.activeElement)) {
-        modalRef.value.focus()
+        modalRef.value.focus({ preventScroll: true })
       }
     }, 50)
     document.addEventListener('keydown', handleKeydown)
@@ -185,7 +185,7 @@ watch(() => props.modelValue, (isOpen) => {
     unregister()
     document.removeEventListener('keydown', handleKeydown)
     if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-      previousActiveElement.focus()
+      previousActiveElement.focus({ preventScroll: true })
     }
     previousActiveElement = null
   }

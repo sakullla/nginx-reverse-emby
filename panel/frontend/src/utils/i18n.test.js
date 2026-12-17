@@ -489,15 +489,23 @@ describe('Sidebar group persistence & language toggles', () => {
     await flushPromises()
 
     const advancedBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('高级'))
-    expect(advancedBtn.attributes('aria-expanded')).toBe('true')
-    await advancedBtn.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
+    const observeBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('观测'))
+    expect(advancedBtn.attributes('aria-expanded')).toBe('false')
+    expect(observeBtn.attributes('aria-expanded')).toBe('true')
+
+    await observeBtn.trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced', 'observe'])
 
     setLocale('en-US')
     await nextTick()
     const enAdvanced = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Advanced'))
+    const enObserve = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Observe'))
     expect(enAdvanced.attributes('aria-expanded')).toBe('false')
+    expect(enObserve.attributes('aria-expanded')).toBe('false')
+
     await enAdvanced.trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe'])
+    await enObserve.trigger('click')
     expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
   })
 

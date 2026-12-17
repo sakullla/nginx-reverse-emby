@@ -20,6 +20,7 @@ afterEach(() => {
   }
   resetModalStack()
   document.body.innerHTML = ''
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -237,5 +238,34 @@ describe('BaseModal', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     await nextTick()
     expect(outerClose).toHaveBeenCalledWith(false)
+  })
+
+  it('passes preventScroll when focusing the modal on open and restoring opener focus on close', async () => {
+    vi.useFakeTimers()
+    const opener = document.createElement('button')
+    opener.type = 'button'
+    opener.textContent = 'Open Modal'
+    document.body.appendChild(opener)
+    opener.focus()
+    const openerFocusSpy = vi.spyOn(opener, 'focus')
+
+    const wrapper = track(mount(BaseModal, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: 'No Scroll Jump Modal',
+        dataTest: 'prevent-scroll-modal',
+      },
+    }))
+    await nextTick()
+
+    const panel = document.querySelector('[data-test="prevent-scroll-modal"] .modal')
+    const panelFocusSpy = vi.spyOn(panel, 'focus')
+    vi.advanceTimersByTime(60)
+    expect(panelFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
+
+    await wrapper.setProps({ modelValue: false })
+    await nextTick()
+    expect(openerFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
   })
 })

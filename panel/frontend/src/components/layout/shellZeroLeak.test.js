@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { defineComponent, h, reactive, ref } from 'vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 import { ThemeProvider } from '../../context/ThemeContext'
@@ -29,11 +30,24 @@ vi.mock('../../api/access', () => ({ logout: vi.fn() }))
 
 const RouterLinkStub = { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name)"><slot /></a>' }
 const mounted = []
+const queryClients = []
 function track(component, options = {}) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false }
+    }
+  })
+  queryClients.push(queryClient)
+  const extraGlobal = options.global || {}
   const wrapper = mount(component, {
     attachTo: document.body,
     ...options,
-    global: { components: { RouterLink: RouterLinkStub }, ...(options.global || {}) }
+    global: {
+      ...extraGlobal,
+      components: { RouterLink: RouterLinkStub, ...(extraGlobal.components || {}) },
+      plugins: [[VueQueryPlugin, { queryClient }], ...(extraGlobal.plugins || [])]
+    }
   })
   mounted.push(wrapper)
   return wrapper
@@ -41,6 +55,7 @@ function track(component, options = {}) {
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
+  while (queryClients.length) queryClients.pop().clear()
   document.body.innerHTML = ''
   replace.mockClear()
 })

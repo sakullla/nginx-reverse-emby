@@ -217,6 +217,8 @@ export default {
     openModal: '打开对话框',
     drawerTitle: 'Emby',
     drawerSubtitle: '网站服务 · 本机',
+    drawerRoutingTitle: '访问入口与后端',
+    drawerRuntimeTitle: '运行与证书状态',
     modalTitle: '删除这个服务？',
     modalBody: '入口会立即停止接收请求，共享的监听器和证书会保留。'
   }

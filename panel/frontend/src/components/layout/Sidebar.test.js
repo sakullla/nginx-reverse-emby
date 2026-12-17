@@ -116,16 +116,41 @@ describe('Sidebar task-oriented navigation', () => {
     expect(link.text()).toContain('域名 Token')
   })
 
-  it('toggles a group with aria-expanded and remembers collapsed groups', async () => {
+  it('defaults the advanced group to collapsed while everyday groups start expanded', () => {
     const sidebar = mountSidebar()
-    const header = group(sidebar, '高级').get('.nav-group__header')
-    expect(header.attributes('aria-expanded')).toBe('true')
-    await header.trigger('click')
-    expect(header.attributes('aria-expanded')).toBe('false')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
+    expect(group(sidebar, '观测').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    expect(group(sidebar, '扩展').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    expect(group(sidebar, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('false')
+  })
 
-    const again = mountSidebar()
-    expect(group(again, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('false')
+  it('toggles groups with aria-expanded and persists manual preferences', async () => {
+    const sidebar = mountSidebar()
+    const advancedHeader = group(sidebar, '高级').get('.nav-group__header')
+    expect(advancedHeader.attributes('aria-expanded')).toBe('false')
+
+    await advancedHeader.trigger('click')
+    expect(advancedHeader.attributes('aria-expanded')).toBe('true')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
+
+    const expandedRemount = mountSidebar()
+    expect(group(expandedRemount, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+
+    const observeHeader = group(expandedRemount, '观测').get('.nav-group__header')
+    await observeHeader.trigger('click')
+    expect(observeHeader.attributes('aria-expanded')).toBe('false')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe'])
+
+    const persistedRemount = mountSidebar()
+    expect(group(persistedRemount, '观测').get('.nav-group__header').attributes('aria-expanded')).toBe('false')
+    expect(group(persistedRemount, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('automatically expands the advanced group when an advanced route is active', async () => {
+    route.name = 'pki'
+    route.path = '/pki'
+    const sidebar = mountSidebar()
+    await flushPromises()
+    expect(group(sidebar, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
   })
 
   it('expands a collapsed group when it holds the current page', async () => {

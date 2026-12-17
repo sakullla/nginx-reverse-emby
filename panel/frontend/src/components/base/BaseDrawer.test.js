@@ -87,6 +87,7 @@ describe('BaseDrawer', () => {
     expect(mobileBlock).toContain('transform: translateY(100%);')
 
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(css).toContain('overflow-anchor: none;')
   })
 
   it('integrates useModalStack with dynamic z-index and isolates Escape/Tab to ConfirmDialog stacked above BaseDrawer', async () => {
@@ -216,6 +217,35 @@ describe('BaseDrawer', () => {
     await wrapper.setProps({ modelValue: false })
     await nextTick()
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('passes preventScroll when focusing the drawer on open and restoring opener focus on close', async () => {
+    vi.useFakeTimers()
+    const opener = document.createElement('button')
+    opener.type = 'button'
+    opener.textContent = 'Open Drawer'
+    document.body.appendChild(opener)
+    opener.focus()
+    const openerFocusSpy = vi.spyOn(opener, 'focus')
+
+    const wrapper = track(mount(BaseDrawer, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        title: 'No Scroll Jump Drawer',
+        dataTest: 'prevent-scroll-drawer',
+      },
+    }))
+    await nextTick()
+
+    const panel = document.querySelector('[data-test="prevent-scroll-drawer"] .drawer')
+    const panelFocusSpy = vi.spyOn(panel, 'focus')
+    vi.advanceTimersByTime(60)
+    expect(panelFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
+
+    await wrapper.setProps({ modelValue: false })
+    await nextTick()
+    expect(openerFocusSpy).toHaveBeenCalledWith({ preventScroll: true })
   })
 
   it('awaits async beforeClose guard across escape, close, backdrop, and cancel reasons', async () => {

@@ -172,11 +172,37 @@
       </div>
     </section>
 
-    <BaseDrawer v-model="drawerOpen" :title="t('designSystem.drawerTitle')" :subtitle="t('designSystem.drawerSubtitle')" size="md">
-      <div class="ds-stack">
-        <BaseKeyValue :items="keyValues" :columns="1" />
+    <BaseDrawer
+      v-model="drawerOpen"
+      :title="t('designSystem.drawerTitle')"
+      :subtitle="t('designSystem.drawerSubtitle')"
+      size="md"
+    >
+      <template #header-extra>
+        <StatusPill status="active" size="sm" />
+      </template>
+      <div class="ds-drawer-stack">
+        <section class="ds-drawer-card">
+          <header class="ds-drawer-card__head">{{ t('designSystem.drawerRoutingTitle') }}</header>
+          <div class="ds-drawer-card__body">
+            <BaseKeyValue :items="drawerRoutingItems" :columns="1" dense class="ds-drawer-kv" />
+          </div>
+        </section>
+        <section class="ds-drawer-card">
+          <header class="ds-drawer-card__head">{{ t('designSystem.drawerRuntimeTitle') }}</header>
+          <div class="ds-drawer-card__body">
+            <BaseKeyValue :items="drawerRuntimeItems" :columns="1" dense class="ds-drawer-kv" />
+            <div class="ds-drawer-card__toggle">
+              <BaseSwitch v-model="https" :label="t('designSystem.switchHttps')" :description="t('designSystem.switchHttpsHelp')" size="sm" />
+            </div>
+          </div>
+        </section>
         <BaseCallout tone="success">{{ t('designSystem.calloutSuccessBody') }}</BaseCallout>
       </div>
+      <template #footer>
+        <BaseButton variant="secondary" @click="drawerOpen = false">{{ t('common.close') }}</BaseButton>
+        <BaseButton @click="drawerOpen = false">{{ t('designSystem.menuDiagnose') }}</BaseButton>
+      </template>
     </BaseDrawer>
     <BaseModal v-model="modalOpen" :title="t('designSystem.modalTitle')" size="sm" show-footer>
       <p class="ds-modal-text">{{ t('designSystem.modalBody') }}</p>
@@ -284,6 +310,8 @@ const keyValues = computed(() => [
   { key: 'cert', label: t('designSystem.kvCert'), value: 'Let’s Encrypt · 82d' },
   { key: 'updated', label: t('designSystem.kvUpdated'), value: '' },
 ])
+const drawerRoutingItems = computed(() => keyValues.value.slice(0, 3))
+const drawerRuntimeItems = computed(() => keyValues.value.slice(3))
 
 const drawerOpen = ref(false)
 const modalOpen = ref(false)
@@ -342,22 +370,27 @@ const modalOpen = ref(false)
 
 .ds-swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr));
   gap: var(--space-3);
 }
 
 .ds-swatch {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
+  grid-template-columns: 2.25rem minmax(0, 1fr);
   grid-template-rows: auto auto;
-  column-gap: var(--space-2);
+  column-gap: var(--space-2-5);
+  row-gap: 2px;
   align-items: center;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
 }
 
 .ds-swatch__chip {
   grid-row: span 2;
-  width: 2rem;
-  height: 2rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border-radius: var(--radius-md);
   box-shadow: inset 0 0 0 1px var(--color-border-default);
 }
@@ -369,9 +402,8 @@ const modalOpen = ref(false)
 }
 
 .ds-swatch__token {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
   color: var(--color-text-tertiary);
   font-size: var(--text-2xs);
 }
@@ -451,8 +483,64 @@ const modalOpen = ref(false)
 
 .ds-kv {
   padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-subtle);
+}
+
+.ds-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ds-drawer-card {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  overflow: hidden;
+}
+
+.ds-drawer-card__head {
+  padding: var(--space-2-5) var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.01em;
+}
+
+.ds-drawer-card__body {
+  padding: var(--space-3-5) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ds-drawer-kv {
+  gap: 0;
+}
+
+.ds-drawer-kv :deep(.base-kv__item) {
+  padding: var(--space-2) 0;
+}
+
+.ds-drawer-kv :deep(.base-kv__item:first-child) {
+  padding-top: 0;
+}
+
+.ds-drawer-kv :deep(.base-kv__item:last-child) {
+  padding-bottom: 0;
+}
+
+.ds-drawer-kv :deep(.base-kv__item + .base-kv__item) {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.ds-drawer-card__toggle {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .ds-skeleton-rect {

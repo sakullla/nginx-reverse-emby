@@ -235,7 +235,7 @@ watch(
       focusTimer = setTimeout(() => {
         focusTimer = null
         if (props.modelValue && isTopModal() && drawerRef.value && !drawerRef.value.contains(document.activeElement)) {
-          drawerRef.value.focus()
+          drawerRef.value.focus({ preventScroll: true })
         }
       }, 50)
       document.addEventListener('keydown', handleKeydown)
@@ -244,7 +244,7 @@ watch(
       unregister()
       document.removeEventListener('keydown', handleKeydown)
       if (previousActiveElement instanceof HTMLElement && document.contains(previousActiveElement)) {
-        previousActiveElement.focus()
+        previousActiveElement.focus({ preventScroll: true })
       }
       previousActiveElement = null
     }
@@ -311,7 +311,7 @@ defineExpose({
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--color-border-default);
   background: var(--color-bg-surface-raised);
   flex-shrink: 0;
 }
@@ -390,6 +390,7 @@ defineExpose({
   gap: var(--space-4);
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   box-sizing: border-box;
@@ -407,7 +408,7 @@ defineExpose({
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5);
   padding-bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border-default);
   background: var(--color-bg-subtle);
   flex-shrink: 0;
 }

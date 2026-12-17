@@ -217,6 +217,8 @@ export default {
     openModal: 'Open dialog',
     drawerTitle: 'Emby',
     drawerSubtitle: 'Web service · this machine',
+    drawerRoutingTitle: 'Entry & Backend',
+    drawerRuntimeTitle: 'Runtime & TLS',
     modalTitle: 'Delete this service?',
     modalBody: 'The entry stops accepting requests immediately. Shared listeners and certificates are kept.'
   }
