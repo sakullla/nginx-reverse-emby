@@ -309,7 +309,7 @@ func runControlPlaneInSetupMode(ctx context.Context, cfg config.Config, logger *
 					Handler:           rt.agentTunnelHandler,
 					TLSConfig:         rt.agentControlTunnelTLS.Config(),
 					ErrorLog:          logger,
-					ReadHeaderTimeout: 10 * time.Second,
+					ReadHeaderTimeout: 25 * time.Second,
 					ConnContext:       rt.agentControlTunnelTLS.ConnContext,
 					ConnState:         rt.agentControlTunnelTLS.ConnState,
 					BaseContext:       serverContext,

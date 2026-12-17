@@ -421,6 +421,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if err := entry.serveMedia(rw, req, control); err != nil {
+			if isClientDisconnectError(req, err) {
+				outcome = "canceled"
+				return
+			}
 			errMsg = err.Error()
 			outcome = "error"
 			log.Printf("[proxy] bad gateway for %s %s (host=%s frontend=%s): %v", req.Method, req.URL.Path, host, entry.rule.FrontendURL, err)
@@ -575,7 +579,9 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 				if providerLease != nil {
 					_ = providerLease.Close()
 				}
-				log.Printf("[proxy] roundtrip error for %s -> %s: %v", e.rule.FrontendURL, candidate.target, err)
+				if !isClientDisconnectError(attemptReq, err) {
+					log.Printf("[proxy] roundtrip error for %s -> %s: %v", e.rule.FrontendURL, candidate.target, err)
+				}
 				if open != nil || !isBackendRetryable(attemptReq, err) {
 					return backendRetryError(attemptReq, err)
 				}
@@ -633,10 +639,12 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 					responseWriter = providerScope.responseWriter(w)
 				}
 				if err := handleUpgradeResponse(responseWriter, attemptReq, resp, recorder); err != nil {
-					if candidate.backendObservationKey != "" {
-						e.backendCache.ObserveBackendFailure(candidate.backendObservationKey)
+					if !isClientDisconnectError(attemptReq, err) {
+						if candidate.backendObservationKey != "" {
+							e.backendCache.ObserveBackendFailure(candidate.backendObservationKey)
+						}
+						e.markCandidateFailure(candidate, attemptReq, backoffAddr)
 					}
-					e.markCandidateFailure(candidate, attemptReq, backoffAddr)
 					return err
 				}
 				e.observeSuccessfulBackend(candidate, attemptReq, backoffAddr, headerLatency, time.Since(start), 0)
@@ -646,7 +654,7 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 				if state, ok := e.shouldResumeResponse(attemptReq, resp); ok {
 					written, err := e.copyResumableResponse(w, attemptReq, resp, state, recorder)
 					if err != nil {
-						if attemptReq.Context().Err() == nil {
+						if !isClientDisconnectError(attemptReq, err) {
 							if candidate.backendObservationKey != "" {
 								e.backendCache.ObserveBackendFailure(candidate.backendObservationKey)
 							}
@@ -669,7 +677,7 @@ func (e *routeEntry) proxyRequest(w http.ResponseWriter, req *http.Request, open
 				if isBenignStreamingResponseTermination(resp, err) {
 					return nil
 				}
-				if attemptReq.Context().Err() == nil {
+				if !isClientDisconnectError(attemptReq, err) {
 					if candidate.backendObservationKey != "" {
 						e.backendCache.ObserveBackendFailure(candidate.backendObservationKey)
 					}

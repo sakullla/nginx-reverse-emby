@@ -1180,20 +1180,20 @@ type agentPluginPolicyCatalog struct {
 }
 
 func (s *GormStore) loadAgentPluginPolicies(ctx context.Context, agentID string) ([]PluginPolicy, error) {
-	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID)
+	catalog, err := s.loadAgentPluginPolicyCatalog(ctx, agentID, false)
 	if err != nil {
 		return nil, err
 	}
 	return catalog.policies, nil
 }
 
-func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string) (*agentPluginPolicyCatalog, error) {
+func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID string, includePending bool) (*agentPluginPolicyCatalog, error) {
 	if !s.transactionScoped {
 		var catalog *agentPluginPolicyCatalog
 		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			scoped := s.transactionView(tx)
 			var err error
-			catalog, err = scoped.loadAgentPluginPolicyCatalog(ctx, agentID)
+			catalog, err = scoped.loadAgentPluginPolicyCatalog(ctx, agentID, includePending)
 			return err
 		}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 		return catalog, err
@@ -1203,7 +1203,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	if err := s.pluginPolicyGraphQuery(ctx).Order("id").Find(&instances).Error; err != nil {
 		return nil, err
 	}
-	if err := s.validatePolicyChainMembershipTopology(ctx, instances); err != nil {
+	if err := s.validatePolicyChainMembershipTopology(ctx, instances, includePending); err != nil {
 		return nil, err
 	}
 	var catalogRevision PluginPolicyAgentRevisionRow
@@ -1232,12 +1232,13 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		} else if err != nil {
 			return nil, fmt.Errorf("plugin instance %s installed state: %w", instance.ID, err)
 		}
-		if !installedProjectsActivePolicy(installed) {
+		if !installedProjectsPolicy(installed, includePending) {
 			continue
 		}
+		packageRef := policyPackageBinding(installed, includePending)
 		var packageRow PluginPackageRow
 		if err := s.pluginPolicyGraphQuery(ctx).
-			Where("identity = ? AND digest = ?", installed.ActivePackageIdentity, installed.ActivePackageDigest).
+			Where("identity = ? AND digest = ?", packageRef.identity, packageRef.digest).
 			First(&packageRow).Error; err != nil {
 			return nil, fmt.Errorf("plugin instance %s active package: %w", instance.ID, err)
 		}
@@ -1248,26 +1249,24 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if !pluginsdk.RuntimeProjectsAgentPolicy(manifest.Runtime) {
 			continue
 		}
-		if err := validateActivePolicyPackage(installed, packageRow, manifest); err != nil {
+		if err := validatePolicyPackage(installed, packageRef, packageRow, manifest); err != nil {
 			return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
 		}
-		memberships, err := CanonicalPluginPolicyChains(instance.PolicyChainsJSON)
+		projectedInstance, includeInstance := policyInstanceProjection(installed, instance, includePending)
+		if !includeInstance {
+			continue
+		}
+		memberships, err := CanonicalPluginPolicyChains(projectedInstance.PolicyChainsJSON)
 		if err != nil {
 			return nil, fmt.Errorf("plugin instance %s policy chains: %w", instance.ID, err)
-		}
-		// ConfigJSON/ConfigVersion are the committed active values. Pending fields
-		// and lifecycle presentation state must not hide the old generation while
-		// configure, upgrade, rollback, or disable is still awaiting Agent apply.
-		if instance.ConfigVersion == 0 {
-			continue
 		}
 		if len(memberships) == 0 {
 			if !pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) {
 				continue
 			}
-			memberships = []string{instance.ID}
+			memberships = []string{projectedInstance.ID}
 		}
-		targetsKey, applies, err := agentPolicyTargetKey(manifest.Runtime, instance, agentID, s.LocalAgentID())
+		targetsKey, applies, err := agentPolicyTargetKey(manifest.Runtime, projectedInstance, agentID, s.LocalAgentID())
 		if err != nil {
 			return nil, fmt.Errorf("plugin instance %s targets: %w", instance.ID, err)
 		}
@@ -1278,7 +1277,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if err != nil {
 			return nil, fmt.Errorf("plugin instance %s: %w", instance.ID, err)
 		}
-		automatic := installed.ActiveSourceKind == marketplace.SourceKindOfficial && pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) && (kind == "waf" || (kind == "ip" && manifest.ID == "ip-policy"))
+		automatic := packageRef.sourceKind == marketplace.SourceKindOfficial && pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) && (kind == "waf" || (kind == "ip" && manifest.ID == "ip-policy"))
 		if err := official.verify(ctx, s.db, s.dataRoot, packageRow); err != nil {
 			if errors.Is(err, plugins.ErrOfficialPackageNotAuthorized) {
 				for _, chainID := range memberships {
@@ -1324,14 +1323,14 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if err != nil || relativeArtifact == "." || relativeArtifact == ".." || strings.HasPrefix(relativeArtifact, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("plugin instance %s artifact path escapes its verified package", instance.ID)
 		}
-		config := json.RawMessage(strings.TrimSpace(instance.ConfigJSON))
+		config := json.RawMessage(strings.TrimSpace(projectedInstance.ConfigJSON))
 		if len(config) == 0 {
 			config = json.RawMessage(`{}`)
 		}
 		if !json.Valid(config) {
 			return nil, fmt.Errorf("plugin instance %s config is invalid", instance.ID)
 		}
-		declaredScopes, grantedScopes, err := s.activePolicyScopes(ctx, installed, manifest, instance.ID, agentID)
+		declaredScopes, grantedScopes, err := s.policyScopes(ctx, installed, packageRef, manifest, projectedInstance.ID, agentID)
 		if err != nil {
 			return nil, fmt.Errorf("plugin instance %s grants: %w", instance.ID, err)
 		}
@@ -1340,16 +1339,16 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		}
 		stage := PolicyStage{
 			Kind: kind, PluginID: packageRow.PluginID, PluginVersion: packageRow.Version,
-			PolicyID: instance.ID, InstanceID: instance.ID, PackageDigest: packageRow.Digest, ArtifactPath: artifactPath,
+			PolicyID: projectedInstance.ID, InstanceID: projectedInstance.ID, PackageDigest: packageRow.Digest, ArtifactPath: artifactPath,
 			ArtifactDigest: entryArtifact.SHA256,
 			ArtifactSource: PolicyArtifactSource{
 				ArtifactID: entryArtifact.ID, PackageIdentity: packageRow.Identity, PackageDigest: packageRow.Digest,
 				RelativePath: entryArtifact.Path, SHA256: entryArtifact.SHA256, SizeBytes: entryArtifact.SizeBytes,
 			},
 			SignatureVerified: true,
-			SignerKeyID:       installed.ActiveSignatureKeyID, SignerFingerprint: installed.ActiveSignatureFingerprint,
+			SignerKeyID:       packageRef.signatureKeyID, SignerFingerprint: packageRef.signatureFingerprint,
 			ABI: policyProjection.ABI, ExtensionPoints: append([]string(nil), policyProjection.ExtensionPoints...),
-			DeclaredScopes: declaredScopes, GrantedScopes: grantedScopes, ResourceGroupID: instance.ResourceGroupID,
+			DeclaredScopes: declaredScopes, GrantedScopes: grantedScopes, ResourceGroupID: projectedInstance.ResourceGroupID,
 			Config: append(json.RawMessage(nil), config...),
 			ResourceBudget: PolicyResourceBudget{
 				TimeoutMS: policyProjection.ResourceBudget.TimeoutMS, MemoryBytes: policyProjection.ResourceBudget.MemoryBytes,
@@ -1365,7 +1364,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 		if err != nil {
 			return nil, err
 		}
-		settings, err := s.PolicySettingsSnapshot(ctx, instance, handling, nil)
+		settings, err := s.PolicySettingsSnapshot(ctx, projectedInstance, handling, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1418,7 +1417,7 @@ func (s *GormStore) loadAgentPluginPolicyCatalog(ctx context.Context, agentID st
 	return catalog, nil
 }
 
-func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow) error {
+func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, instances []PluginInstanceRow, includePending bool) error {
 	type topology struct {
 		targets string
 		kinds   map[string]string
@@ -1431,11 +1430,12 @@ func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, i
 		} else if err != nil {
 			return fmt.Errorf("plugin instance %s installed state: %w", instance.ID, err)
 		}
-		if !installedProjectsActivePolicy(installed) {
+		if !installedProjectsPolicy(installed, includePending) {
 			continue
 		}
+		packageRef := policyPackageBinding(installed, includePending)
 		var packageRow PluginPackageRow
-		if err := s.pluginPolicyGraphQuery(ctx).Where("identity = ? AND digest = ?", installed.ActivePackageIdentity, installed.ActivePackageDigest).First(&packageRow).Error; err != nil {
+		if err := s.pluginPolicyGraphQuery(ctx).Where("identity = ? AND digest = ?", packageRef.identity, packageRef.digest).First(&packageRow).Error; err != nil {
 			return fmt.Errorf("plugin instance %s active package: %w", instance.ID, err)
 		}
 		var manifest plugins.Manifest
@@ -1445,20 +1445,21 @@ func (s *GormStore) validatePolicyChainMembershipTopology(ctx context.Context, i
 		if !pluginsdk.RuntimeProjectsAgentPolicy(manifest.Runtime) {
 			continue
 		}
-		memberships, err := CanonicalPluginPolicyChains(instance.PolicyChainsJSON)
+		projectedInstance, includeInstance := policyInstanceProjection(installed, instance, includePending)
+		if !includeInstance {
+			continue
+		}
+		memberships, err := CanonicalPluginPolicyChains(projectedInstance.PolicyChainsJSON)
 		if err != nil {
 			return fmt.Errorf("plugin instance %s policy chains: %w", instance.ID, err)
-		}
-		if instance.ConfigVersion == 0 {
-			continue
 		}
 		if len(memberships) == 0 {
 			if !pluginsdk.RuntimeProjectsControlPlaneUIAndAgentPolicy(manifest.Runtime) {
 				continue
 			}
-			memberships = []string{instance.ID}
+			memberships = []string{projectedInstance.ID}
 		}
-		targetsKey, _, err := agentPolicyTargetKey(manifest.Runtime, instance, "", s.LocalAgentID())
+		targetsKey, _, err := agentPolicyTargetKey(manifest.Runtime, projectedInstance, "", s.LocalAgentID())
 		if err != nil {
 			return fmt.Errorf("plugin instance %s targets: %w", instance.ID, err)
 		}
@@ -1564,6 +1565,36 @@ func (s *GormStore) pluginPolicyGraphQuery(ctx context.Context) *gorm.DB {
 	return s.db.WithContext(ctx)
 }
 
+type policyPackageRef struct {
+	staged               bool
+	identity             string
+	digest               string
+	sourceID             string
+	sourceKind           string
+	signatureKeyID       string
+	signaturePublicKey   string
+	signatureFingerprint string
+}
+
+func installedProjectsPolicy(installed InstalledPluginRow, includePending bool) bool {
+	if includePending {
+		return installedProjectsDesiredPolicy(installed)
+	}
+	return installedProjectsActivePolicy(installed)
+}
+
+func installedProjectsDesiredPolicy(installed InstalledPluginRow) bool {
+	if installed.DesiredLifecycle != "enabled" {
+		return false
+	}
+	switch installed.CurrentLifecycle {
+	case "active", "upgrading", "rolling_back", "applying":
+		return true
+	default:
+		return false
+	}
+}
+
 func installedProjectsActivePolicy(installed InstalledPluginRow) bool {
 	switch installed.CurrentLifecycle {
 	case "active", "upgrading", "rolling_back":
@@ -1577,16 +1608,74 @@ func installedProjectsActivePolicy(installed InstalledPluginRow) bool {
 	}
 }
 
-func validateActivePolicyPackage(installed InstalledPluginRow, packageRow PluginPackageRow, manifest plugins.Manifest) error {
-	if packageRow.SignatureVerdict != "verified" || packageRow.RuntimeABI != installed.RuntimeABI || !pluginsdk.RuntimeProjectsAgentPolicy(manifest.Runtime) {
+func policyPackageBinding(installed InstalledPluginRow, includePending bool) policyPackageRef {
+	if includePending && installed.PendingOperationID != "" && installed.StagedPackageIdentity != "" && installed.StagedPackageDigest != "" {
+		return policyPackageRef{
+			staged:               true,
+			identity:             installed.StagedPackageIdentity,
+			digest:               installed.StagedPackageDigest,
+			sourceID:             installed.StagedSourceID,
+			sourceKind:           installed.StagedSourceKind,
+			signatureKeyID:       installed.StagedSignatureKeyID,
+			signaturePublicKey:   installed.StagedSignaturePublicKey,
+			signatureFingerprint: installed.StagedSignatureFingerprint,
+		}
+	}
+	return policyPackageRef{
+		staged:               false,
+		identity:             installed.ActivePackageIdentity,
+		digest:               installed.ActivePackageDigest,
+		sourceID:             installed.ActiveSourceID,
+		sourceKind:           installed.ActiveSourceKind,
+		signatureKeyID:       installed.ActiveSignatureKeyID,
+		signaturePublicKey:   installed.ActiveSignaturePublicKey,
+		signatureFingerprint: installed.ActiveSignatureFingerprint,
+	}
+}
+
+func policyInstanceProjection(installed InstalledPluginRow, instance PluginInstanceRow, includePending bool) (PluginInstanceRow, bool) {
+	if !includePending {
+		// ConfigJSON/ConfigVersion are the committed active values. Pending fields
+		// and lifecycle presentation state must not hide the old generation while
+		// configure, upgrade, rollback, or disable is still awaiting Agent apply.
+		return instance, instance.ConfigVersion > 0
+	}
+	if !instance.DesiredEnabled {
+		return PluginInstanceRow{}, false
+	}
+	hasPending := instance.PendingOperationID != "" && instance.PendingOperationID == installed.PendingOperationID && instance.PendingVersion > 0
+	if instance.ConfigVersion == 0 && !hasPending {
+		return PluginInstanceRow{}, false
+	}
+	projected := instance
+	if hasPending {
+		projected.ConfigJSON = instance.PendingConfigJSON
+		projected.ConfigVersion = instance.PendingVersion
+		projected.PolicyChainsJSON = instance.PendingPolicyChainsJSON
+		if strings.TrimSpace(instance.PendingTargetJSON) != "" {
+			projected.TargetJSON = instance.PendingTargetJSON
+		}
+		if strings.TrimSpace(instance.PendingResourceGroupID) != "" {
+			projected.ResourceGroupID = instance.PendingResourceGroupID
+		}
+	}
+	return projected, true
+}
+
+func validatePolicyPackage(installed InstalledPluginRow, ref policyPackageRef, packageRow PluginPackageRow, manifest plugins.Manifest) error {
+	expectedABI := installed.RuntimeABI
+	if ref.staged {
+		expectedABI = manifest.Runtime.ABI
+	}
+	if packageRow.SignatureVerdict != "verified" || packageRow.RuntimeABI != expectedABI || !pluginsdk.RuntimeProjectsAgentPolicy(manifest.Runtime) {
 		return errors.New("active policy package runtime evidence is incomplete")
 	}
 	if strings.TrimSpace(manifest.Runtime.Kind) == pluginsdk.RuntimeWASMPolicy && (packageRow.RuntimeKind != pluginsdk.RuntimeWASMPolicy || packageRow.HostScope != pluginsdk.HostScopeAgent) {
 		return errors.New("active policy package runtime evidence is incomplete")
 	}
-	if !strings.EqualFold(packageRow.Identity, installed.ActivePackageIdentity) || !strings.EqualFold(packageRow.Digest, installed.ActivePackageDigest) || packageRow.PluginID != installed.PluginID ||
-		packageRow.SourceID != installed.ActiveSourceID || packageRow.SourceKind != installed.ActiveSourceKind || packageRow.SignatureKeyID != installed.ActiveSignatureKeyID ||
-		packageRow.SignaturePublicKey != installed.ActiveSignaturePublicKey || !strings.EqualFold(packageRow.SignatureFingerprint, installed.ActiveSignatureFingerprint) {
+	if !strings.EqualFold(packageRow.Identity, ref.identity) || !strings.EqualFold(packageRow.Digest, ref.digest) || packageRow.PluginID != installed.PluginID ||
+		packageRow.SourceID != ref.sourceID || packageRow.SourceKind != ref.sourceKind || packageRow.SignatureKeyID != ref.signatureKeyID ||
+		packageRow.SignaturePublicKey != ref.signaturePublicKey || !strings.EqualFold(packageRow.SignatureFingerprint, ref.signatureFingerprint) {
 		return errors.New("active policy package identity or signer binding differs from installed state")
 	}
 	return nil
@@ -1630,14 +1719,46 @@ func policyEntryArtifact(artifacts []PluginArtifactRow, entryPath string) (Plugi
 	return PluginArtifactRow{}, false
 }
 
-func (s *GormStore) activePolicyScopes(ctx context.Context, installed InstalledPluginRow, manifest plugins.Manifest, instanceID, agentID string) ([]string, []string, error) {
+func (s *GormStore) policyScopes(ctx context.Context, installed InstalledPluginRow, ref policyPackageRef, manifest plugins.Manifest, instanceID, agentID string) ([]string, []string, error) {
+	if ref.staged {
+		pendingGrants, err := decodePluginGenerationList[PluginGenerationGrant](installed.PendingGrantsJSON)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows := make([]PluginGrantRow, 0, len(pendingGrants))
+		for _, grant := range pendingGrants {
+			rows = append(rows, PluginGrantRow{
+				PluginID:         installed.PluginID,
+				PackageIdentity:  ref.identity,
+				PackageDigest:    ref.digest,
+				Permission:       strings.TrimSpace(grant.Name),
+				ResourceSelector: joinPluginGrantSelector(grant.ResourceKind, grant.ResourceID),
+			})
+		}
+		return projectPolicyScopes(manifest, rows, instanceID, agentID)
+	}
 	var rows []PluginGrantRow
 	if err := s.db.WithContext(ctx).
-		Where("plugin_id = ? AND package_identity = ? AND package_digest = ?", installed.PluginID, installed.ActivePackageIdentity, installed.ActivePackageDigest).
+		Where("plugin_id = ? AND package_identity = ? AND package_digest = ?", installed.PluginID, ref.identity, ref.digest).
 		Order("permission").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	return projectPolicyScopes(manifest, rows, instanceID, agentID)
+}
+
+func joinPluginGrantSelector(resourceKind, resourceID string) string {
+	resourceKind = strings.TrimSpace(resourceKind)
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceKind == "" {
+		return resourceID
+	}
+	if resourceKind == "network-endpoint" && (strings.HasPrefix(resourceID, "tcp://") || strings.HasPrefix(resourceID, "udp://")) {
+		return resourceID
+	}
+	if resourceID == "" {
+		return resourceKind
+	}
+	return resourceKind + ":" + resourceID
 }
 
 func projectPolicyScopes(manifest plugins.Manifest, rows []PluginGrantRow, instanceID, agentID string) ([]string, []string, error) {

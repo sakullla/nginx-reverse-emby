@@ -9,11 +9,15 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/controltunnel"
 )
 
-const innerAgentControlHost = "agent-control-tunnel.invalid"
+const (
+	innerAgentControlHost        = "agent-control-tunnel.invalid"
+	minTunnelTLSHandshakeTimeout = 20 * time.Second
+)
 
 type tunneledAgentRequest struct{}
 
@@ -141,6 +145,9 @@ func (t *AgentControlTransport) RotateConnections() {
 	if inner != nil {
 		inner.CloseIdleConnections()
 	}
+	if t.tunnel != nil {
+		t.tunnel.CloseIdleConnections()
+	}
 }
 
 func (t *AgentControlTransport) CloseIdleConnections() {
@@ -182,7 +189,11 @@ func (t *AgentPOSTTunnel) dialTLS(makeConfig func() *tls.Config) func(context.Co
 			return nil, errors.New("invalid internal Agent control destination")
 		}
 		cfg := resolvedHTTPTransportConfig(t.transportConfig)
-		ctx, cancel := context.WithTimeout(ctx, cfg.TLSHandshakeTimeout)
+		handshakeTimeout := cfg.TLSHandshakeTimeout
+		if handshakeTimeout < minTunnelTLSHandshakeTimeout {
+			handshakeTimeout = minTunnelTLSHandshakeTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 		defer cancel()
 		carrier, err := controltunnel.DialContext(ctx, t.endpoint, t.outer)
 		if err != nil {

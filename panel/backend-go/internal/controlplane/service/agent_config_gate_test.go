@@ -205,3 +205,42 @@ func TestRevisionExecutorWithholdsRevisionsFromAgentsThatNeedUpgrade(t *testing.
 		t.Fatalf("gated-only mutation issued revision found=%v err=%v", found, err)
 	}
 }
+
+func TestGatedAgentInHotRestartDeadlockPullsExistingRevisionBeforeUpgrade(t *testing.T) {
+	store := gatedHeartbeatStore()
+	store.row.DesiredRevision = 120
+	store.row.LastApplyStatus = "error"
+	store.row.LastApplyMessage = "durable generation is not ready for hot restart"
+	svc := NewAgentService(config.Config{}, store)
+
+	reply, err := svc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID: "edge-old", Platform: "linux-amd64", CurrentRevision: 116, LastApplyRevision: 116,
+		LastApplyStatus: "error", LastApplyMessage: "durable generation is not ready for hot restart",
+		Capabilities: []string{"http_rules", "l4", "package_manifest_v1"}, HasCapabilities: true,
+	}, "edge-old-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.ConfigBlocked != storage.AgentConfigBlockedNeedsUpgrade {
+		t.Fatalf("ConfigBlocked = %q, want needs_upgrade", reply.ConfigBlocked)
+	}
+	if !reply.HasUpdate || reply.DesiredRevision != 120 {
+		t.Fatalf("HasUpdate=%v DesiredRevision=%d, want the existing durable revision 120 offered", reply.HasUpdate, reply.DesiredRevision)
+	}
+	if reply.VersionPackage != "" || reply.VersionPackageMeta != nil {
+		t.Fatalf("VersionPackage = %q, want deferred while the deadlock clears", reply.VersionPackage)
+	}
+
+	// Once the existing revision is applied the gate withholds new config again and the package ships.
+	store.row.CurrentRevision = 120
+	reply, err = svc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID: "edge-old", Platform: "linux-amd64", CurrentRevision: 120, LastApplyRevision: 120,
+		LastApplyStatus: "success", Capabilities: []string{"http_rules", "l4", "package_manifest_v1"}, HasCapabilities: true,
+	}, "edge-old-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.HasUpdate || reply.VersionPackage == "" {
+		t.Fatalf("after recovery HasUpdate=%v VersionPackage=%q, want withheld config and delivered package", reply.HasUpdate, reply.VersionPackage)
+	}
+}

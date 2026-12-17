@@ -133,7 +133,11 @@ func (a *App) hotRestartLaunchState() (hotrestart.Identity, time.Duration, error
 		if legacyGenerationJournalIsEmpty(journal) {
 			return hotrestart.Identity{}, 0, errLegacyGenerationJournal
 		}
-		return hotrestart.Identity{}, 0, errors.New("durable generation is not ready for hot restart")
+		if restored, ok := a.restoreHotRestartDesiredFromActive(journal, desired.Revision); ok {
+			record = restored
+		} else {
+			return hotrestart.Identity{}, 0, errors.New("durable generation is not ready for hot restart")
+		}
 	}
 	if strings.TrimSpace(record.SnapshotDigest) == "" || strings.TrimSpace(record.RuntimeSnapshotHash) == "" {
 		return hotrestart.Identity{}, 0, errors.New("durable generation identity is incomplete for hot restart")
@@ -147,6 +151,26 @@ func (a *App) hotRestartLaunchState() (hotrestart.Identity, time.Duration, error
 		Revision: record.Revision, SnapshotDigest: record.SnapshotDigest,
 		GenerationID: generationID, LeaseID: record.Lease.LeaseID,
 	}, drainTimeout, nil
+}
+
+func (a *App) restoreHotRestartDesiredFromActive(journal model.GenerationJournal, desiredRevision int64) (*model.GenerationRecord, bool) {
+	if a == nil || a.store == nil || journal.Candidate == nil || journal.Active == nil {
+		return nil, false
+	}
+	if journal.Candidate.Phase != model.GenerationPhaseFailed || journal.Candidate.Revision != desiredRevision {
+		return nil, false
+	}
+	if journal.Active.Phase != model.GenerationPhaseActive || strings.TrimSpace(journal.Active.Lease.LeaseID) == "" {
+		return nil, false
+	}
+	applied, err := a.store.LoadAppliedSnapshot()
+	if err != nil || applied.Revision != journal.Active.Revision {
+		return nil, false
+	}
+	if err := a.store.SaveDesiredSnapshot(applied); err != nil {
+		return nil, false
+	}
+	return journal.Active, true
 }
 
 func legacyGenerationJournalIsEmpty(journal model.GenerationJournal) bool {

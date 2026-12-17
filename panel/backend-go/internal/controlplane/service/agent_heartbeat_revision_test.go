@@ -273,3 +273,75 @@ func TestBindHeartbeatRevisionPrefersDurableWhenLiveRematerializationDrifts(t *t
 		t.Fatalf("drifted bind lost durable rules: %+v", bound.Rules)
 	}
 }
+
+func TestHeartbeatDefersVersionPackageWhileRecoveringFromHotRestartDeadlock(t *testing.T) {
+	const agentID = "edge-deadlocked"
+	pkg := &storage.VersionPackage{
+		URL:    "/panel-api/public/agent-assets/nre-agent-linux-amd64",
+		SHA256: strings.Repeat("b", 64),
+	}
+	store := &heartbeatPKIRevisionStore{
+		row: storage.AgentRow{
+			ID:               agentID,
+			AgentToken:       "test-token",
+			Platform:         "linux-amd64",
+			LastApplyStatus:  "error",
+			LastApplyMessage: "durable generation is not ready for hot restart",
+			CapabilitiesJSON: `["http_rules","l4","service_snapshot_v2"]`,
+		},
+		snapshot: storage.Snapshot{
+			Revision:       687,
+			DesiredVersion: "1.7.2",
+			VersionPackage: pkg,
+		},
+	}
+	svc := NewAgentService(config.Config{}, store)
+
+	// 1. Agent reports hot-restart-not-ready while behind desired revision -> VersionPackage must be deferred.
+	reply, err := svc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID:          agentID,
+		Platform:         "linux-amd64",
+		CurrentRevision:  682,
+		LastApplyStatus:  "error",
+		LastApplyMessage: "durable generation is not ready for hot restart",
+	}, "test-token")
+	if err != nil {
+		t.Fatalf("Heartbeat(deadlocked) error = %v", err)
+	}
+	if reply.VersionPackage != "" || reply.VersionPackageMeta != nil || reply.VersionSHA256 != "" {
+		t.Fatalf("Heartbeat(deadlocked) delivered VersionPackage = %q / %+v, want deferred", reply.VersionPackage, reply.VersionPackageMeta)
+	}
+	if !reply.HasUpdate || reply.DesiredRevision != 687 {
+		t.Fatalf("Heartbeat(deadlocked) HasUpdate=%v DesiredRevision=%d, want true/687", reply.HasUpdate, reply.DesiredRevision)
+	}
+
+	// 2. Even if async staging transiently cleared LastApplyMessage on the next tick, previousRow still records it.
+	reply, err = svc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID:          agentID,
+		Platform:         "linux-amd64",
+		CurrentRevision:  682,
+		LastApplyStatus:  "success",
+		LastApplyMessage: "",
+	}, "test-token")
+	if err != nil {
+		t.Fatalf("Heartbeat(transient clear) error = %v", err)
+	}
+	if reply.VersionPackage != "" || reply.VersionPackageMeta != nil {
+		t.Fatalf("Heartbeat(transient clear) delivered VersionPackage = %q, want deferred", reply.VersionPackage)
+	}
+
+	// 3. Once the agent applies the clean revision (CurrentRevision == DesiredRevision), VersionPackage ships again.
+	reply, err = svc.Heartbeat(t.Context(), HeartbeatRequest{
+		AgentID:          agentID,
+		Platform:         "linux-amd64",
+		CurrentRevision:  687,
+		LastApplyStatus:  "success",
+		LastApplyMessage: "",
+	}, "test-token")
+	if err != nil {
+		t.Fatalf("Heartbeat(recovered) error = %v", err)
+	}
+	if reply.VersionPackage != pkg.URL || reply.VersionSHA256 != pkg.SHA256 {
+		t.Fatalf("Heartbeat(recovered) VersionPackage = %q / %q, want %q / %q", reply.VersionPackage, reply.VersionSHA256, pkg.URL, pkg.SHA256)
+	}
+}

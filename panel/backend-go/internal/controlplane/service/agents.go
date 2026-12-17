@@ -1630,13 +1630,22 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		snapshot = withheldHeartbeatSnapshot(snapshot, snapshotMetadata)
 		wireRelayListeners = nil
 	}
+	// A gated agent never receives a new revision, but an already durable
+	// revision it has not applied yet may still be pulled. While it is stuck in
+	// the hot-restart deadlock that revision is its only way out, so the
+	// version package is deferred and the existing revision is offered.
+	deferVersionPackage := shouldDeferVersionPackageForHotRestartRecovery(request, previousRow, snapshot.Revision)
+	if deferVersionPackage {
+		versionPackage = nil
+	}
 	snapshot.VersionPackage = versionPackage
 	s.broadcastMonitorUpdate(ctx, row, versionPackage)
 	reply := HeartbeatReply{
 		AuthenticatedAgentID: row.ID,
 		ConfigBlocked:        configBlocked,
-		HasUpdate: configBlocked == "" &&
-			(request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success")),
+		HasUpdate: (configBlocked == "" &&
+			(request.CurrentRevision < snapshot.Revision || !strings.EqualFold(snapshotMetadata.LastApplyStatus, "success"))) ||
+			(configBlocked != "" && deferVersionPackage),
 		DesiredVersion:       snapshot.DesiredVersion,
 		DesiredRevision:      snapshot.Revision,
 		SnapshotDigest:       snapshotDigest,
@@ -1779,6 +1788,25 @@ func bindHeartbeatRevision(live, durable storage.Snapshot, durableDigest string)
 		return strings.ToLower(durableDigest), durable, true, nil
 	}
 	return strings.ToLower(durableDigest), live, false, nil
+}
+
+// shouldDeferVersionPackageForHotRestartRecovery breaks a deadlock on older
+// Agents whose desired-snapshot.json points at a failed candidate revision:
+// pre-pull package activation fails with "durable generation is not ready for
+// hot restart" before PullRevision can run. Omitting VersionPackage for one
+// heartbeat while a newer revision is queued lets the Agent pull and apply the
+// clean revision, after which the next heartbeat delivers VersionPackage again.
+func shouldDeferVersionPackageForHotRestartRecovery(request HeartbeatRequest, previous storage.AgentRow, desiredRevision int64) bool {
+	if desiredRevision <= request.CurrentRevision {
+		return false
+	}
+	return isHotRestartNotReadyMessage(request.LastApplyMessage) ||
+		isHotRestartNotReadyMessage(previous.LastApplyMessage)
+}
+
+func isHotRestartNotReadyMessage(message string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(message))
+	return strings.HasPrefix(normalized, "durable generation is not ready for hot restart")
 }
 
 func heartbeatRevisionSnapshot(snapshot storage.Snapshot) storage.Snapshot {

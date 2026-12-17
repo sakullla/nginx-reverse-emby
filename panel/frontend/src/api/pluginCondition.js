@@ -13,7 +13,10 @@ export function resolvePointer(model, pointer) {
   if (typeof pointer !== 'string' || !pointer.startsWith('/')) return undefined
   let current = model
   for (const token of tokens(pointer)) {
-    if (current == null || typeof current !== 'object' || !Object.hasOwn(current, token)) return undefined
+    if (current == null || typeof current !== 'object') return undefined
+    // Probe with `in` before `Object.hasOwn` so Vue's reactive proxy registers
+    // a dependency on absent keys (Vue traps `has`, not `getOwnPropertyDescriptor`).
+    if (!(token in current) || !Object.hasOwn(current, token)) return undefined
     current = current[token]
   }
   return current

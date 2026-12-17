@@ -570,6 +570,46 @@ describe('PluginDeclarativeUI', () => {
     expect(wrapper.find('[data-test="declarative-array-empty"]').exists()).toBe(true)
   })
 
+  it('adds items reactively when the array property is initially absent from config', async () => {
+    const wrapper = mount(PluginDeclarativeUI, {
+      props: {
+        document: {
+          schema_version: 1,
+          title: 'Absent array key',
+          components: [
+            {
+              type: 'array',
+              id: 'sources',
+              label: 'sources',
+              binding: '/sources',
+              max_items: 16,
+              children: [
+                { type: 'text', id: 'name', label: 'name', binding: '/name', required: true },
+                { type: 'text', id: 'endpoint', label: 'endpoint', binding: '/endpoint', required: true }
+              ]
+            }
+          ],
+          actions: [{ type: 'submit', id: 'save', label: 'Save' }]
+        },
+        config: {},
+        canConfigure: true
+      }
+    })
+
+    expect(wrapper.get('[data-test="declarative-array-empty"]').exists()).toBe(true)
+    await wrapper.get('.declarative-array__add').trigger('click')
+    expect(wrapper.find('[data-test="declarative-array-empty"]').exists()).toBe(false)
+    expect(wrapper.findAll('.declarative-array-item')).toHaveLength(1)
+
+    const inputs = wrapper.findAll('.declarative-array-item input')
+    await inputs[0].setValue('docker')
+    await inputs[1].setValue('https://registry.example.com')
+    await wrapper.findAll('button').find((button) => button.text() === 'Save').trigger('click')
+    expect(wrapper.emitted('submit')[0][0].config).toEqual({
+      sources: [{ name: 'docker', endpoint: 'https://registry.example.com' }]
+    })
+  })
+
   it('expands a collapsed section, scrolls, and focuses the first invalid field on failed submit', async () => {
     const requiredDocument = {
       schema_version: 1,
