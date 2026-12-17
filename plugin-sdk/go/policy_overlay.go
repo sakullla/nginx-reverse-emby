@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
+	"strings"
 )
 
 const (
@@ -17,7 +19,7 @@ const (
 	PolicyOverlayStageRate        = "rate"
 	PolicyOverlayStageWAF         = "waf"
 	PolicyOverlayMaxBytes         = 64 << 10
-	PolicyStageOverlayMaxBytes    = 16 << 10
+	PolicyStageOverlayMaxBytes    = 32 << 10
 	PolicyOverlayMaxDepth         = 32
 )
 
@@ -108,8 +110,10 @@ type PolicyOverlayDecodeContext struct {
 
 // DecodePolicyOverlay explicitly decodes a new envelope or wraps an old overlay
 // for its known owning stage. Empty/whitespace/null legacy overlays mean no
-// override and preserve defaults. Legacy WAF accepts only observe/deny mode;
-// legacy IP and rate object payloads are copied without rewriting their rules.
+// override and preserve defaults. Legacy WAF accepts legacy observe/deny mode
+// overlays as well as structured WAF overlay payloads within the stage byte
+// budget; legacy IP and rate object payloads are copied without rewriting their
+// rules.
 // Wrapping legacy IP does not resolve obsolete dataset references or incompatible
 // failure policies: the plugin/Host migration must retain the old effective
 // snapshot until those business-level issues are explicitly resolved.
@@ -146,13 +150,8 @@ func DecodePolicyOverlay(payload json.RawMessage, decodeContext PolicyOverlayDec
 		return PolicyOverlayEnvelope{}, err
 	}
 	if kind == PolicyOverlayStageWAF {
-		fields, err := policyOverlayFields(payload, "mode")
-		if err != nil || len(fields) != 1 {
-			return PolicyOverlayEnvelope{}, errors.New("legacy WAF overlay must contain only mode")
-		}
-		var mode string
-		if json.Unmarshal(fields["mode"], &mode) != nil || (mode != "observe" && mode != "deny") {
-			return PolicyOverlayEnvelope{}, errors.New("legacy WAF overlay mode is invalid")
+		if err := validateWAFPolicyOverlayObject(trimmed); err != nil {
+			return PolicyOverlayEnvelope{}, err
 		}
 	}
 	envelope.Stages = append(envelope.Stages, PolicyStageOverlay{Kind: kind, PolicyID: decodeContext.LegacyPolicyID, Payload: append(json.RawMessage(nil), payload...)})
@@ -160,6 +159,138 @@ func DecodePolicyOverlay(payload json.RawMessage, decodeContext PolicyOverlayDec
 		return PolicyOverlayEnvelope{}, err
 	}
 	return envelope, nil
+}
+
+// ValidateWAFPolicyOverlay validates a standalone WAF policy overlay payload.
+// Empty, whitespace-only, or null payloads indicate no override and inherit
+// instance defaults. Non-empty payloads must be a single JSON object within
+// PolicyStageOverlayMaxBytes, supporting both legacy {"mode":"observe"|"deny"}
+// and structured WAF entry overlay fields.
+func ValidateWAFPolicyOverlay(payload json.RawMessage) error {
+	if len(payload) > PolicyStageOverlayMaxBytes {
+		return errors.New("WAF policy overlay exceeds its byte budget")
+	}
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if err := validatePolicyOverlayJSON(payload, PolicyStageOverlayMaxBytes); err != nil {
+		return err
+	}
+	return validateWAFPolicyOverlayObject(trimmed)
+}
+
+func validateWAFPolicyOverlayObject(raw []byte) error {
+	fields, err := policyOverlayFields(
+		raw,
+		"mode",
+		"profile",
+		"anomaly_threshold",
+		"truncated_body_action",
+		"disabled_groups",
+		"rule_overrides",
+		"exclusions",
+		"rate_rules",
+		"block_response",
+	)
+	if err != nil {
+		return err
+	}
+	if len(fields) == 0 {
+		return errors.New("WAF policy overlay must contain at least one supported field")
+	}
+	if value, ok := fields["mode"]; ok {
+		mode, ok := unmarshalOverlayString(value)
+		if !ok || (mode != "observe" && mode != "deny") {
+			return errors.New("WAF policy overlay mode is invalid")
+		}
+	}
+	if value, ok := fields["profile"]; ok {
+		profile, ok := unmarshalOverlayString(value)
+		if !ok || (profile != "relaxed" && profile != "balanced" && profile != "strict") {
+			return errors.New("WAF policy overlay profile is invalid")
+		}
+	}
+	if value, ok := fields["anomaly_threshold"]; ok {
+		trimmed := bytes.TrimSpace(value)
+		threshold, err := strconv.ParseInt(string(trimmed), 10, 64)
+		if err != nil || threshold <= 0 || threshold > 100000 {
+			return errors.New("WAF policy overlay anomaly_threshold is invalid")
+		}
+	}
+	if value, ok := fields["truncated_body_action"]; ok {
+		action, ok := unmarshalOverlayString(value)
+		if !ok || (action != "allow_silent" && action != "observe_skip" && action != "deny") {
+			return errors.New("WAF policy overlay truncated_body_action is invalid")
+		}
+	}
+	if value, ok := fields["disabled_groups"]; ok {
+		trimmed := bytes.TrimSpace(value)
+		if len(trimmed) == 0 || trimmed[0] != '[' {
+			return errors.New("WAF policy overlay disabled_groups must be an array")
+		}
+		var rawItems []json.RawMessage
+		if json.Unmarshal(trimmed, &rawItems) != nil {
+			return errors.New("WAF policy overlay disabled_groups is invalid")
+		}
+		for _, item := range rawItems {
+			group, ok := unmarshalOverlayString(item)
+			if !ok || group == "" || group != strings.TrimSpace(group) || len(group) > 64 || strings.ContainsAny(group, "\r\n\x00") {
+				return errors.New("WAF policy overlay disabled_groups entry is invalid")
+			}
+		}
+	}
+	if value, ok := fields["rule_overrides"]; ok {
+		trimmed := bytes.TrimSpace(value)
+		if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+			return errors.New("WAF policy overlay rule_overrides must be an object or array")
+		}
+	}
+	if value, ok := fields["exclusions"]; ok {
+		if err := validateOverlayObjectArray(value, "exclusions"); err != nil {
+			return err
+		}
+	}
+	if value, ok := fields["rate_rules"]; ok {
+		if err := validateOverlayObjectArray(value, "rate_rules"); err != nil {
+			return err
+		}
+	}
+	if value, ok := fields["block_response"]; ok {
+		if !policyOverlayJSONObject(value) {
+			return errors.New("WAF policy overlay block_response must be an object")
+		}
+	}
+	return nil
+}
+
+func unmarshalOverlayString(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var value string
+	if json.Unmarshal(trimmed, &value) != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func validateOverlayObjectArray(raw json.RawMessage, field string) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return errors.New("WAF policy overlay " + field + " must be an array")
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(trimmed, &items) != nil {
+		return errors.New("WAF policy overlay " + field + " is invalid")
+	}
+	for _, item := range items {
+		if !policyOverlayJSONObject(item) {
+			return errors.New("WAF policy overlay " + field + " items must be objects")
+		}
+	}
+	return nil
 }
 
 // DecodePolicyOverlayEnvelope strictly decodes the versioned JSON contract.

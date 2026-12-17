@@ -21,6 +21,12 @@ func TestValidatePolicyV1WASMOwnsCanonicalDeclaration(t *testing.T) {
 	if err := pluginsdk.ValidatePolicyV1WASM(fixture, 1<<20); err != nil {
 		t.Fatalf("canonical fixture rejected: %v", err)
 	}
+	if err := pluginsdk.ValidatePolicyV1WASM(fixture, pluginsdk.PolicyV1MaxMemoryBytes); err != nil {
+		t.Fatalf("canonical fixture rejected at 32 MiB budget: %v", err)
+	}
+	if err := pluginsdk.ValidatePolicyV1WASM(fixture, pluginsdk.PolicyV1MaxMemoryBytes+1); err == nil {
+		t.Fatal("over-32MiB memory budget accepted")
+	}
 
 	wrongMajor := bytes.Replace(fixture, []byte{0x04, 0x00, 0x41, 0x01, 0x0b}, []byte{0x04, 0x00, 0x41, 0x02, 0x0b}, 1)
 	assertRejected(t, wrongMajor, "declares ABI major 2, want 1")
