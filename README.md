@@ -32,6 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 ## 目录
 
+* [界面预览](#界面预览)
 * [它能做什么](#它能做什么)
 * [5 分钟上手](#5-分钟上手)
 * [手动部署与首次启动向导](#手动部署与首次启动向导)
@@ -41,6 +42,16 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 * [本地开发](#本地开发)
 * [参与贡献](#参与贡献)
 * [许可证](#许可证)
+
+## 界面预览
+
+| 集群概览 | 统一服务中心（网站 + 端口） |
+| --- | --- |
+| ![集群概览](./docs-site/public/screenshots/panel-dashboard.png) | ![统一服务中心](./docs-site/public/screenshots/panel-services-list.png) |
+
+| 场景化服务创建向导 | 服务详情与连通链路图 |
+| --- | --- |
+| ![服务创建向导](./docs-site/public/screenshots/panel-service-wizard-web.png) | ![服务详情与连通链路图](./docs-site/public/screenshots/panel-service-detail.png) |
 
 ## 它能做什么
 

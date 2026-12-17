@@ -11,6 +11,8 @@ Nginx-Reverse-Emby collects interface-level traffic counters from every Agent fo
 - **Overview**: Shows aggregate usage, quota utilization, blocked nodes, and top services (clicking any row jumps to the service detail page).
 - **Service Detail → Traffic**: Shows service-scoped traffic trends with explicit scope labeling; disabled or missing data is rendered explicitly rather than faking `0`.
 
+![Panel Overview](/screenshots/panel-dashboard.png)
+
 ## How Traffic Is Accounted
 
 - Each Agent samples host network interface counters (optionally restricted via `NRE_TRAFFIC_INTERFACES`, comma-separated; empty = all non-loopback interfaces) and reports deltas to the control plane.

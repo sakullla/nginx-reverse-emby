@@ -26,6 +26,8 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 | **网站 / 博客 / API** | 标准网站与后端接口 | 标准 HTTPS 入口、自动跳转与 HTTP/3 支持 |
 | **自定义网站服务** | 任意 Web 应用 | 空白起点，按实际需求填写 |
 
+![发布网站服务向导](/screenshots/panel-service-wizard-web.png)
+
 ### 2. 后端与节点
 
 - **入口节点（`entry_agent_id`）**：外部浏览器访问的目标节点（单机选 `local`）。
@@ -57,6 +59,8 @@ description: 使用服务中心发布与管理 HTTP/HTTPS 网站服务：向导�
 ### 5. 确认计划并发布
 
 点击 **预览计划并继续** 后，向导调用 `POST /api/services/preview` 干跑试算，展示访问路径、监听器计划、证书计划以及潜在冲突（例如 `:80` 端口被其他服务占用），确认后点击 **确认并发布服务** 即可保存并跟踪节点生效进度。
+
+![确认发布计划预览](/screenshots/panel-service-wizard-confirm.png)
 
 ## 网站服务核心能力速览
 

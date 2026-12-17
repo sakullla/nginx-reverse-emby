@@ -20,6 +20,8 @@ description: 全面了解服务中心（Service Center）：统一管理网站�
 - **批量管理**：进入批量模式后可多选执行 **启用**、**停用** 或 **删除**（对应 `POST /api/services/batch`）。
 - **空状态与快速开始**：无服务时直接提供「发布网站」与「转发端口」两类示例入口，点击即可带场景进入向导。
 
+![服务中心列表](/screenshots/panel-services-list.png)
+
 ::: tip 旧书签兼容
 旧书签 `/rules` 会自动跳转到 `/services?kind=web`，`/l4` 会自动跳转到 `/services?kind=port`。
 :::
@@ -55,6 +57,10 @@ description: 全面了解服务中心（Service Center）：统一管理网站�
 4. **日志（Logs）**：复用日志中心组件，自动按当前 `service_id` 过滤访问日志。
 5. **诊断（Diagnostics）**：向入口节点下发实时诊断任务（支持网站服务和 TCP 端口服务），查看 DNS、建连、TLS 与后端响应细节。
 6. **关联资源（Related）**：集中列出该服务引用的节点、证书、专用/共享 Relay 监听器、出口 Profile 与已绑定的 WASM 插件策略，并支持一键跳转到对应管理页。
+
+![服务详情概览与连通链路图](/screenshots/panel-service-detail.png)
+
+![服务高级设置分组](/screenshots/panel-service-settings.png)
 
 ## 修改配置与入口切换（Cutover）
 

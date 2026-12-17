@@ -12,6 +12,10 @@ Open **Certificates** (`/certs`) in the left sidebar to manage public HTTPS / AC
 
 Internal tunnel identities, CA rotation, revocation, one-time enrollment tokens, and protected SQLite PKI backups live in a separate security domain under **Advanced → Internal PKI** (`/pki`), strictly isolated from public website certificates.
 
+![Certificates List](/screenshots/panel-certificates.png)
+
+![Create Certificate Form](/screenshots/panel-certificate-form.png)
+
 ## Three Public Certificate Sources
 
 | Source | Best For |

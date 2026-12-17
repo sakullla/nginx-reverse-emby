@@ -20,6 +20,8 @@ Open **Services** in the left sidebar (or **Services** in the mobile bottom bar)
 - **Batch Mode**: Multi-select services to **Enable**, **Disable**, or **Delete** in one action (`POST /api/services/batch`).
 - **Guided Empty State**: Fresh workspaces show example cards for both **Publish a Website** and **Forward a Port** that launch the wizard pre-selected.
 
+![Service Center List](/screenshots/panel-services-list.png)
+
 ::: tip Legacy Bookmarks
 Legacy bookmarks `/rules` and `/l4` automatically redirect to `/services?kind=web` and `/services?kind=port`.
 :::
@@ -55,6 +57,10 @@ Open any service (`/services/:id`) to access six focused tabs:
 4. **Logs**: Reuses the Logs Center component pre-filtered to this `service_id`.
 5. **Diagnostics**: Dispatches live diagnostics (`POST /api/services/{id}/diagnose`) to the entry node for Web services and TCP Port services.
 6. **Related**: Lists linked nodes, certificates, managed/shared Relay listeners, Egress Profile, and bound WASM plugin policies with direct links.
+
+![Service Detail Overview and Topology](/screenshots/panel-service-detail.png)
+
+![Service Advanced Settings](/screenshots/panel-service-settings.png)
 
 ## Editing & Entry Cutover
 

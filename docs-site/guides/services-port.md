@@ -29,6 +29,8 @@ description: 使用服务中心发布与管理 TCP/UDP 端口服务：单端口�
 - **TLS 按域名分流（共享 443）**：不卸载证书，根据 ClientHello SNI 将流量透传到不同后端
 - **代理入口（SOCKS / HTTP）**：在入口节点提供带账号密码认证的代理入口
 
+![发布端口服务向导](/screenshots/panel-service-wizard-port.png)
+
 ### 2. 四种接入模式
 
 #### 模式 A：单端口转发（默认）
@@ -68,6 +70,8 @@ description: 使用服务中心发布与管理 TCP/UDP 端口服务：单端口�
 - **TCP 端口服务**：在 `auto` 模式下，控制面通过 `probe_backend_reachability`（`mode=tcp`）执行真实 TCP 建连探测，根据可达性决定直连或自动单跳 Relay。
 - **UDP 端口服务**：由于 UDP 无法可靠探测端到端可达性，`auto` 模式默认采用直连，并在确认页与详情页明确提示「UDP 连通性无法自动探测」；如果入口节点无法直达后端，可在 **路径设置** 中手动切换为 **自动单跳 Relay** 或 **自定义多跳 Relay**。
 - **本机与私网地址**：后端填写 `127.0.0.1` 或内网 IP 时，同样严格按 **服务侧节点** 解析。
+
+![端口服务列表](/screenshots/panel-services-port.png)
 
 ## PROXY Protocol、策略与出口（高级设置）
 

@@ -32,6 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 ## Table of Contents
 
+* [Screenshots](#screenshots)
 * [Core Capabilities](#core-capabilities)
 * [5-Minute Quick Start](#5-minute-quick-start)
 * [Manual Deployment & Web Setup Wizard](#manual-deployment--web-setup-wizard)
@@ -42,6 +43,16 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 * [Documentation](#documentation)
 * [Local Development](#local-development)
 * [Contributing & License](#contributing--license)
+
+## Screenshots
+
+| Cluster Overview | Unified Service Center (Web + Port) |
+| --- | --- |
+| ![Cluster Overview](./docs-site/public/screenshots/panel-dashboard.png) | ![Service Center](./docs-site/public/screenshots/panel-services-list.png) |
+
+| Guided Service Creation Wizard | Service Detail & Topology Diagram |
+| --- | --- |
+| ![Service Creation Wizard](./docs-site/public/screenshots/panel-service-wizard-web.png) | ![Service Detail & Topology](./docs-site/public/screenshots/panel-service-detail.png) |
 
 ## Core Capabilities
 

@@ -14,9 +14,13 @@ Remote Agents must report the `service_snapshot_v2` capability to receive Servic
 
 Agents always initiate outbound connections to the control plane, so servers behind NAT or strict inbound firewalls require zero open management ports.
 
+![Agent Nodes List](/screenshots/panel-agents.png)
+
 ## Linux (`amd64` / `arm64`)
 
 Copy the command with a one-time enrollment token from **Nodes → Join Agent → Linux**:
+
+![Join Agent](/screenshots/panel-join-agent.png)
 
 ```bash
 curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \

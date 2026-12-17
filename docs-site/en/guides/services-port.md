@@ -29,6 +29,8 @@ Pick a starter template (all fields stay editable):
 - **TLS SNI Routing (Shared 443)**: Pass encrypted TLS streams to different backends by ClientHello SNI without terminating TLS
 - **Proxy Entry (SOCKS / HTTP)**: Expose a SOCKS/HTTP proxy entry with optional username/password auth
 
+![Publish Port Service Wizard](/screenshots/panel-service-wizard-port.png)
+
 ### 2. Four Access Modes
 
 #### Mode A: Single Port (Default)
@@ -68,6 +70,8 @@ Port Services support the same four path modes (`auto`, `direct`, `relay`, `cust
 - **TCP Port Services**: In `auto` mode, the control plane runs a TCP connect reachability probe (`probe_backend_reachability` with `mode=tcp`) to decide between direct and automatic single-hop Relay.
 - **UDP Port Services**: Because UDP cannot be reliably end-to-end probed, `auto` defaults to direct and displays an explicit "UDP reachability undetermined" notice; switch to **Auto Single-Hop Relay** or **Custom Multi-Hop Relay** if direct delivery does not reach your backend.
 - **Localhost & private IPs**: Always resolved on the **Service Node's** network.
+
+![Port Services List](/screenshots/panel-services-port.png)
 
 ## PROXY Protocol, Policies & Egress (Advanced Settings)
 

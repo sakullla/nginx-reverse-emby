@@ -76,6 +76,10 @@ docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 5. **确认计划**：点击 **预览计划并继续**。控制面会实时试算（不落库），展示将使用的访问路径、Relay 监听器计划（直连时不创建监听器）、证书复用/签发计划，并允许在确认页直接调整 **HTTP → HTTPS 跳转**。确认无误后点击 **确认并发布服务**。
 6. **提交进度**：观察各节点从 **待生效** 变为 **运行中**。完成后点击 **查看服务详情**，在 **概览** 标签直接打开或复制访问地址。
 
+![发布网站服务向导](/screenshots/panel-service-wizard-web.png)
+
+![确认发布计划](/screenshots/panel-service-wizard-confirm.png)
+
 ### 从客户端验证网站服务
 
 在浏览器打开 `https://app.example.com`，确认页面正常加载且证书有效；回到服务详情页 **概览**，可以点击 **我已从客户端确认可访问** 记录真实客户端验证结果（系统会将其与节点侧自动探测分开展示）。
@@ -100,6 +104,8 @@ sh check-proxy.sh --upstream http://127.0.0.1:8096 --frontend https://app.exampl
    - 填写 **监听地址**（默认 `0.0.0.0`）与 **对外端口**（例如 `25565`）。
 4. **路径与高级设置**：保持默认 **自动判断**（TCP 会执行真实连接探测决定直连或 Relay；UDP 无法自动探测，默认直连并给出明确提示，如需中继可手动选 Relay）。
 5. **确认计划并发布**：核对预览计划后点击 **确认并发布服务**。
+
+![发布端口服务向导](/screenshots/panel-service-wizard-port.png)
 
 ### 从外部客户端验证端口服务
 

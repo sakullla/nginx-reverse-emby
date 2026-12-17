@@ -26,6 +26,8 @@ Select **Publish a Website (HTTP / HTTPS)** and optionally pick a preset templat
 | **Website / Blog / API** | General web apps & APIs | Standard HTTPS setup with redirect and HTTP/3 ready |
 | **Custom Web Service** | Any HTTP/HTTPS workload | Clean slate for custom configuration |
 
+![Publish Web Service Wizard](/screenshots/panel-service-wizard-web.png)
+
 ### 2. Backend & Nodes
 
 - **Entry Node (`entry_agent_id`)**: Public-facing node browsers connect to (`local` for single-host).
@@ -57,6 +59,8 @@ Select **Publish a Website (HTTP / HTTPS)** and optionally pick a preset templat
 ### 5. Confirm Plan & Publish
 
 Clicking **Preview Plan & Continue** calls `POST /api/services/preview` (dry-run without persisting) and shows the planned path, listener action, certificate plan, and any port/domain conflicts. Click **Confirm & Publish Service** to save and watch node apply progress.
+
+![Confirm Publish Plan Preview](/screenshots/panel-service-wizard-confirm.png)
 
 ## Key Web Service Capabilities
 

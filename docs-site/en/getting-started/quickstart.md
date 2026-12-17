@@ -76,6 +76,10 @@ Open **Services → Publish Service** (`/services/new`) in the left sidebar to l
 5. **Confirm Plan**: Click **Preview Plan & Continue**. The control plane runs a dry-run preview (without saving) showing the planned path, Relay listener plan (no listener is created when direct works), and certificate reuse/issuance plan. You can toggle **HTTP → HTTPS redirect** right on this screen, then click **Confirm & Publish Service**.
 6. **Apply Progress**: Watch each affected node move from **Pending** to **Active**. Open **View Service Details** to copy or launch the public URL.
 
+![Publish Web Service Wizard](/screenshots/panel-service-wizard-web.png)
+
+![Confirm Publish Plan](/screenshots/panel-service-wizard-confirm.png)
+
 ### Verify Your Web Service from a Real Client
 
 Open `https://app.example.com` in your browser and confirm the page loads with a valid TLS certificate. On the service's **Overview** tab, click **Confirm Client Access** to record your real-client verification separately from node-side system probes.
@@ -100,6 +104,8 @@ Port services forward non-HTTP traffic such as SSH, game servers, databases, TLS
    - Enter **Listen Host** (default `0.0.0.0`) and **Public Port** (e.g. `25565`).
 4. **Path & Advanced**: Keep **Auto** path mode (TCP probes backend reachability to decide direct vs. Relay; UDP cannot be auto-probed, so it defaults to direct with an explicit notice and can be switched to Relay manually).
 5. **Confirm & Publish**: Review the dry-run plan and click **Confirm & Publish Service**.
+
+![Publish Port Service Wizard](/screenshots/panel-service-wizard-port.png)
 
 ### Verify Your Port Service from an External Client
 
