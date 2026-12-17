@@ -540,6 +540,56 @@ func TestWriteWaitsForAcknowledgementAndHonorsDeadline(t *testing.T) {
 	}
 }
 
+func TestExchangePreservesRetryBodyContractForHTTP2GoAway(t *testing.T) {
+	var seen []*http.Request
+	c := &clientConn{
+		endpoint: "https://panel.example.test/api" + Path,
+		id:       "session-token",
+		client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				seen = append(seen, req)
+				return &http.Response{
+					StatusCode: http.StatusNoContent,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+				}, nil
+			}),
+		},
+	}
+	if resp, err := c.exchange(t.Context(), readOperation, 0, nil); err != nil {
+		t.Fatalf("read exchange error = %v", err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	if resp, err := c.exchange(t.Context(), writeOperation, 0, []byte("hello")); err != nil {
+		t.Fatalf("write exchange error = %v", err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	if len(seen) != 2 {
+		t.Fatalf("seen %d requests, want 2", len(seen))
+	}
+	if seen[0].Body != http.NoBody || seen[0].ContentLength != 0 {
+		t.Fatalf("empty-body read request = (%T, len=%d), want http.NoBody len=0", seen[0].Body, seen[0].ContentLength)
+	}
+	if seen[1].GetBody == nil {
+		t.Fatal("write request cleared GetBody, preventing HTTP/2 GOAWAY retries")
+	}
+	replayed, err := seen[1].GetBody()
+	if err != nil {
+		t.Fatalf("write GetBody() error = %v", err)
+	}
+	defer replayed.Close()
+	payload, err := io.ReadAll(replayed)
+	if err != nil || string(payload) != "hello" {
+		t.Fatalf("write GetBody() payload = %q err=%v, want hello", string(payload), err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 func openInProcess(t *testing.T, l *Listener) (string, net.Conn) {
 	t.Helper()
 	accepted := make(chan net.Conn, 1)
@@ -645,12 +695,12 @@ func strictTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	}
 	const name = "agent-control.nre.invalid"
 	return &tls.Config{
-		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
-		Certificates: []tls.Certificate{newLeaf(2, name, x509.ExtKeyUsageServerAuth)},
-	}, &tls.Config{
-		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		RootCAs: roots, ServerName: name,
-		Certificates: []tls.Certificate{newLeaf(3, "agent", x509.ExtKeyUsageClientAuth)},
-	}
+			MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+			ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+			Certificates: []tls.Certificate{newLeaf(2, name, x509.ExtKeyUsageServerAuth)},
+		}, &tls.Config{
+			MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+			RootCAs: roots, ServerName: name,
+			Certificates: []tls.Certificate{newLeaf(3, "agent", x509.ExtKeyUsageClientAuth)},
+		}
 }

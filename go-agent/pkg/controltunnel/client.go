@@ -99,13 +99,18 @@ func (c *clientConn) closeRemote() {
 }
 
 func (c *clientConn) exchange(ctx context.Context, op string, seq uint64, data []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(data))
+	var body io.Reader = http.NoBody
+	if len(data) != 0 {
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, body)
 	if err != nil {
 		return nil, err
 	}
-	// Each operation is consumed at most once. Further uses of the same
-	// connection after an uncertain HTTP request could lose or replay bytes.
-	req.GetBody = nil
+	// Keep http.NoBody / GetBody intact so Go's HTTP/2 transport can retry
+	// streams rejected before processing (for example on server graceful GOAWAY
+	// or REFUSED_STREAM). Server-side strict sequence checks still reject any
+	// duplicate exchange with 409 Conflict, preventing silent byte replay.
 	req.Header.Set(operationHeader, op)
 	if c.id != "" {
 		req.Header.Set(sessionHeader, c.id)
