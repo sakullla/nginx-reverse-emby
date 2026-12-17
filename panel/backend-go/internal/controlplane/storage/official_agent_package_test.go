@@ -119,7 +119,7 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	retiredArtifact := seedOfficialAgentFixture(t, store, oldLock, oldKey, retired, retiredAssets, PluginInstanceRow{
 		ID: "retired-rate", PolicyChainsJSON: `["retired-chain","partial-chain"]`,
 	}, now)
-	if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{
+	if err := store.SeedHTTPRuleServices(ctx, "edge", []HTTPRuleRow{
 		{ID: 1, Enabled: true, FrontendURL: "http://revoked.example/admin", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"retired-chain"}`},
 		{ID: 2, Enabled: true, FrontendURL: "http://partial.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"partial-chain"}`},
 		{ID: 3, Enabled: true, FrontendURL: "http://unchanged.example/", BackendURL: "http://127.0.0.1:8080"},
@@ -130,10 +130,10 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveL4Rules(ctx, "edge", []L4RuleRow{
-		{ID: 1, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"retired-chain"}`},
-		{ID: 2, Enabled: true, Protocol: "udp", ListenHost: "127.0.0.1", ListenPort: 4242, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"partial-chain"}`},
-		{ID: 3, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4243, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
+	if err := store.SeedL4RuleServices(ctx, "edge", []L4RuleRow{
+		{ID: 11, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"retired-chain"}`},
+		{ID: 12, Enabled: true, Protocol: "udp", ListenHost: "127.0.0.1", ListenPort: 4242, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`, PolicyRefJSON: `{"id":"partial-chain"}`},
+		{ID: 13, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4243, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	for _, rule := range after.Rules {
 		httpRuleIDs = append(httpRuleIDs, rule.ID)
 	}
-	if !slices.Equal(httpRuleIDs, []int{3, 5, 6, 7}) || len(after.L4Rules) != 1 || after.L4Rules[0].ID != 3 {
+	if !slices.Equal(httpRuleIDs, []int{3, 5, 6, 7}) || len(after.L4Rules) != 1 || after.L4Rules[0].ID != 13 {
 		t.Fatalf("revoked chain or fallback survived, or a disjoint rule disappeared: HTTP=%+v L4=%+v", after.Rules, after.L4Rules)
 	}
 	if len(after.PluginPolicies) != 1 || after.PluginPolicies[0].ID != "unrelated-chain" || len(after.PluginPolicies[0].Stages) != 1 || after.PluginPolicies[0].Stages[0].InstanceID != "remaining-ip" {
@@ -215,7 +215,7 @@ func TestOfficialAgentRevisionWithholdsEntriesWithUnauthorizedPolicyChains(t *te
 	if err != nil || !found || !storedFallback.Enabled {
 		t.Fatalf("fallback was removed from desired storage: %+v, err=%v", storedFallback, err)
 	}
-	storedL4, found, err := store.GetL4Rule(ctx, "edge", 2)
+	storedL4, found, err := store.GetL4Rule(ctx, "edge", 12)
 	if err != nil || !found || !storedL4.Enabled || storedL4.PolicyRefJSON != `{"id":"partial-chain"}` {
 		t.Fatalf("desired L4 binding did not survive projection: %+v, err=%v", storedL4, err)
 	}
@@ -274,11 +274,11 @@ func TestOfficialAgentRevisionWithholdsEntriesThatLoseDefaultPolicy(t *testing.T
 			}
 
 			httpRule := HTTPRuleRow{ID: 1, Enabled: true, FrontendURL: "http://default.example/", BackendURL: "http://127.0.0.1:8080"}
-			if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{httpRule}); err != nil {
+			if err := store.SeedHTTPRuleServices(ctx, "edge", []HTTPRuleRow{httpRule}); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SaveL4Rules(ctx, "edge", []L4RuleRow{
-				{ID: 1, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
+			if err := store.SeedL4RuleServices(ctx, "edge", []L4RuleRow{
+				{ID: 11, Enabled: true, Protocol: "tcp", ListenHost: "127.0.0.1", ListenPort: 4241, BackendsJSON: `[{"host":"127.0.0.1","port":8080}]`},
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +298,7 @@ func TestOfficialAgentRevisionWithholdsEntriesThatLoseDefaultPolicy(t *testing.T
 					ID: "override-waf", PolicyChainsJSON: `["override-waf"]`,
 				}, now)
 				override := HTTPRuleRow{ID: 2, Enabled: true, FrontendURL: "http://override.example/", BackendURL: "http://127.0.0.1:8080", PolicyRefJSON: `{"id":"override-waf"}`}
-				if err := store.SaveHTTPRules(ctx, "edge", []HTTPRuleRow{httpRule, override}); err != nil {
+				if err := store.SeedHTTPRuleServices(ctx, "edge", []HTTPRuleRow{httpRule, override}); err != nil {
 					t.Fatal(err)
 				}
 			}

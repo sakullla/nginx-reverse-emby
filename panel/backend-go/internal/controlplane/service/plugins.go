@@ -3225,20 +3225,24 @@ func filterOwnedPluginBindings(raw string, targetIDs, extensionPoints []string) 
 	return encoded, true, err
 }
 
-func (s *PluginService) pluginPublishRuleService() (*ruleService, error) {
-	store, ok := s.store.(ruleStore)
+// pluginPublishRuleService is the rule-shaped, services-backed entry writer
+// used by publish/unpublish. Publish runs inside the plugin lifecycle
+// revision mutation, so the writer joins it instead of opening its own.
+func (s *PluginService) pluginPublishRuleService() (*ServiceHTTPRuleAPI, error) {
+	store, ok := s.store.(serviceRuleStore)
 	if !ok {
-		return nil, fmt.Errorf("%w: HTTP rule store is unavailable", ErrInvalidArgument)
+		return nil, fmt.Errorf("%w: service store is unavailable", ErrInvalidArgument)
 	}
-	return &ruleService{
+	return &ServiceHTTPRuleAPI{writer: &serviceRuleWriter{
 		cfg:                    s.cfg,
 		store:                  store,
-		mutationExecutor:       s.mutationExecutor,
+		executor:               s.mutationExecutor,
 		revisionMutation:       s.revisionMutation,
 		revisionNumbers:        s.revisionNumbers,
 		postCommitActions:      s.postCommitActions,
 		pluginPublishAdmission: true,
-	}, nil
+		now:                    s.now,
+	}}, nil
 }
 
 func (s *PluginService) ensurePluginPublishGrants(ctx context.Context, pluginID, actorID string) error {

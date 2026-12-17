@@ -253,19 +253,20 @@ func resolvePluginInstanceBindingRequestsTx(ctx context.Context, tx *gorm.DB, re
 	result := make([]PluginInstanceBinding, 0, len(requests))
 	for _, request := range requests {
 		id, _ := strconv.Atoi(request.Consumer.ID)
-		var coreResult *gorm.DB
+		var exists bool
+		var existsErr error
 		switch request.Consumer.Kind {
 		case PluginDependencyConsumerHTTPRule:
-			coreResult = tx.WithContext(ctx).Where("agent_id = ? AND id = ?", request.TargetAgentID, id).Limit(1).Find(&HTTPRuleRow{})
+			exists, existsErr = runtimeRuleEntryExists(tx.WithContext(ctx), true, request.TargetAgentID, id)
 		case PluginDependencyConsumerL4Rule:
-			coreResult = tx.WithContext(ctx).Where("agent_id = ? AND id = ?", request.TargetAgentID, id).Limit(1).Find(&L4RuleRow{})
+			exists, existsErr = runtimeRuleEntryExists(tx.WithContext(ctx), false, request.TargetAgentID, id)
 		default:
 			return nil, fmt.Errorf("unsupported plugin dependency consumer kind %q", request.Consumer.Kind)
 		}
-		if coreResult.Error != nil {
-			return nil, coreResult.Error
+		if existsErr != nil {
+			return nil, existsErr
 		}
-		if coreResult.RowsAffected != 1 {
+		if !exists {
 			return nil, fmt.Errorf("plugin binding consumer %s %s does not exist on Agent %s", request.Consumer.Kind, request.Consumer.ID, request.TargetAgentID)
 		}
 		resourceID := request.TargetAgentID + ":" + request.Consumer.ID
@@ -590,9 +591,15 @@ func rejectAgentPluginConsumerGroupMoveTx(tx *gorm.DB, agentBinding ResourceBind
 	for _, instance := range instances {
 		instancesByID[instance.ID] = instance
 	}
-	var rules []HTTPRuleRow
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ?", agentBinding.ResourceID).Order("id").Find(&rules).Error; err != nil {
+	runtimeHTTP, _, err := runtimeRuleRowsForBootstrap(tx)
+	if err != nil {
 		return err
+	}
+	rules := make([]HTTPRuleRow, 0)
+	for _, rule := range runtimeHTTP {
+		if rule.AgentID == agentBinding.ResourceID {
+			rules = append(rules, rule)
+		}
 	}
 	for _, rule := range rules {
 		for _, backend := range parseHTTPBackendsForIntent(rule.BackendsJSON) {

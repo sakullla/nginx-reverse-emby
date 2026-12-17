@@ -24,7 +24,7 @@ func TestListPublicCertificateProjectionsOmitsInternalPKIAndPrivateMaterial(t *t
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(ctx, "edge-a", []HTTPRuleRow{{ID: 11, Enabled: true, FrontendURL: "https://rule.example/"}}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "edge-a", []HTTPRuleRow{{ID: 11, Enabled: true, FrontendURL: "https://rule.example/"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveManagedCertificateMaterial(ctx, "one.example", ManagedCertificateBundle{Domain: "one.example", CertPEM: "CERTIFICATE-MATERIAL", KeyPEM: privateKey}); err != nil {

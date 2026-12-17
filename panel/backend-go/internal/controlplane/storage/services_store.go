@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -74,8 +76,11 @@ func (s *GormStore) GetService(ctx context.Context, id int) (Service, bool, erro
 	return service, true, nil
 }
 
-// SaveService inserts or replaces one service. An empty EntryToken keeps the
-// stored token, or a new token is generated for a new service.
+// SaveService inserts or replaces one service. The entry token identifies the
+// entry incarnation: a stored service keeps its token (a caller-supplied token
+// never replaces it) until its policy entry kind changes (web/tcp/udp), which
+// rotates the token and retires the plugin policy entry modes of the old
+// incarnation. A new service keeps a supplied token or gets a fresh one.
 func (s *GormStore) SaveService(ctx context.Context, service Service) error {
 	return s.SaveServices(ctx, []Service{service})
 }
@@ -94,12 +99,16 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 			ids = append(ids, service.ID)
 		}
 		var existing []ServiceRow
-		if err := tx.Select("id", "entry_token").Where("id IN ?", ids).Find(&existing).Error; err != nil {
+		if err := tx.Where("id IN ?", ids).Find(&existing).Error; err != nil {
 			return err
 		}
-		tokens := make(map[int]string, len(existing))
+		stored := make(map[int]Service, len(existing))
 		for _, row := range existing {
-			tokens[row.ID] = row.EntryToken
+			service, err := DecodeServiceRow(row)
+			if err != nil {
+				return err
+			}
+			stored[row.ID] = service
 		}
 		rows := make([]ServiceRow, 0, len(services))
 		seen := make(map[int]struct{}, len(services))
@@ -108,8 +117,16 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 				return fmt.Errorf("service id %d is duplicated", service.ID)
 			}
 			seen[service.ID] = struct{}{}
-			if strings.TrimSpace(service.EntryToken) == "" {
-				service.EntryToken = tokens[service.ID]
+			if previous, found := stored[service.ID]; found {
+				service.EntryToken = previous.EntryToken
+				previousNode, previousKind := servicePolicyEntry(previous)
+				node, kind := servicePolicyEntry(service)
+				if previousNode != node || previousKind != kind {
+					service.EntryToken = ""
+					if err := deletePluginPolicyEntryModesTx(tx, previousNode, previousKind, []string{strconv.Itoa(service.ID)}); err != nil {
+						return err
+					}
+				}
 			}
 			if strings.TrimSpace(service.EntryToken) == "" {
 				token, err := newPolicyEntryToken()
@@ -117,6 +134,10 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 					return err
 				}
 				service.EntryToken = token
+			}
+			node, kind := servicePolicyEntry(service)
+			if err := tx.Model(&PluginPolicyEntryModeRow{}).Where("node_id = ? AND kind = ? AND entry_id = ? AND entry_token = ''", node, kind, strconv.Itoa(service.ID)).Update("entry_token", service.EntryToken).Error; err != nil {
+				return err
 			}
 			row, err := EncodeServiceRow(service)
 			if err != nil {
@@ -128,11 +149,38 @@ func (s *GormStore) SaveServices(ctx context.Context, services []Service) error 
 	})
 }
 
+// DeleteService removes one service and retires the plugin policy entry
+// modes of its entry incarnation.
 func (s *GormStore) DeleteService(ctx context.Context, id int) error {
 	if !s.servicesTableExists() {
 		return nil
 	}
-	return s.db.WithContext(ctx).Where("id = ?", id).Delete(&ServiceRow{}).Error
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row ServiceRow
+		if err := tx.Where("id = ?", id).Limit(1).Find(&row).Error; err != nil || row.ID == 0 {
+			return err
+		}
+		if service, err := DecodeServiceRow(row); err == nil {
+			node, kind := servicePolicyEntry(service)
+			if err := deletePluginPolicyEntryModesTx(tx, node, kind, []string{strconv.Itoa(id)}); err != nil {
+				return err
+			}
+		}
+		return tx.Where("id = ?", id).Delete(&ServiceRow{}).Error
+	})
+}
+
+// servicePolicyEntry is the plugin policy entry (node and kind) a service
+// compiles to: web services are HTTP entries, port services TCP or UDP
+// entries on the entry agent.
+func servicePolicyEntry(service Service) (string, string) {
+	if service.Kind == ServiceKindWeb {
+		return strings.TrimSpace(service.EntryAgentID), pluginsdk.PolicyEntryHTTP
+	}
+	if strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), "udp") {
+		return strings.TrimSpace(service.EntryAgentID), pluginsdk.PolicyEntryUDP
+	}
+	return strings.TrimSpace(service.EntryAgentID), pluginsdk.PolicyEntryTCP
 }
 
 // SetRelayListenerManagedBy marks (serviceID > 0) or releases (serviceID <= 0)

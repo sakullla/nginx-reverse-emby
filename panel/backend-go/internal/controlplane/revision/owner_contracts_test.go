@@ -64,7 +64,7 @@ func TestIntegrationExecutorReplayConflictAndValidationRollback(t *testing.T) {
 		ResourceState:  httpRuleResourceState,
 		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
 			mutationCalls.Add(1)
-			return tx.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{{
+			return tx.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{{
 				ID: 1, AgentID: "local", FrontendURL: "https://edge.example.com",
 				BackendsJSON: `[{"url":"http://127.0.0.1:8080"}]`, Enabled: true,
 				Revision: int(revisions["local"]),
@@ -134,7 +134,7 @@ func TestIntegrationExecutorReplayConflictAndValidationRollback(t *testing.T) {
 		Targets:        []Target{{AgentID: "local", Local: true}},
 		ResourceState:  httpRuleResourceState,
 		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			return tx.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{{
+			return tx.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{{
 				ID: 9, AgentID: "local", FrontendURL: "https://fail.example.com",
 				BackendsJSON: `[{"url":"http://127.0.0.1:8081"}]`, Enabled: true,
 				Revision: int(revisions["local"]),

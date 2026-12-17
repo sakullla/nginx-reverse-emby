@@ -71,7 +71,7 @@ func TestComposedEntryPolicyIsolationAndCompatibility(t *testing.T) {
 
 func TestSnapshotEntryKeepsVerifiedDefaultOutsideUnauthorizedChain(t *testing.T) {
 	store := newTrafficTestStore(t, true)
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1}, {ID: 2}}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{{ID: 1}, {ID: 2}}); err != nil {
 		t.Fatal(err)
 	}
 	catalog := &agentPluginPolicyCatalog{
@@ -93,10 +93,10 @@ func TestSnapshotEntryKeepsVerifiedDefaultOutsideUnauthorizedChain(t *testing.T)
 
 func TestPolicyEntryTokensPersistAndRotateWithEntryIncarnation(t *testing.T) {
 	store := newTrafficTestStore(t, true)
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1}}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{{ID: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []L4RuleRow{{ID: 2, Protocol: "tcp"}}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []L4RuleRow{{ID: 2, Protocol: "tcp"}}); err != nil {
 		t.Fatal(err)
 	}
 	httpFirst, _, _ := store.GetHTTPRule(t.Context(), "local", 1)
@@ -104,24 +104,24 @@ func TestPolicyEntryTokensPersistAndRotateWithEntryIncarnation(t *testing.T) {
 	if httpFirst.EntryToken == "" || l4First.EntryToken == "" || httpFirst.EntryToken == l4First.EntryToken {
 		t.Fatalf("Host tokens are absent or reused: http=%q l4=%q", httpFirst.EntryToken, l4First.EntryToken)
 	}
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1, EntryToken: "caller-token-must-not-win"}}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{{ID: 1, EntryToken: "caller-token-must-not-win"}}); err != nil {
 		t.Fatal(err)
 	}
 	httpStable, _, _ := store.GetHTTPRule(t.Context(), "local", 1)
 	if httpStable.EntryToken != httpFirst.EntryToken {
 		t.Fatalf("HTTP update rotated token: old=%q new=%q", httpFirst.EntryToken, httpStable.EntryToken)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []L4RuleRow{{ID: 2, Protocol: "udp"}}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []L4RuleRow{{ID: 2, Protocol: "udp"}}); err != nil {
 		t.Fatal(err)
 	}
 	l4UDP, _, _ := store.GetL4Rule(t.Context(), "local", 2)
 	if l4UDP.EntryToken == l4First.EntryToken {
 		t.Fatal("L4 protocol replacement retained token")
 	}
-	if err := store.SaveHTTPRules(t.Context(), "local", nil); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{{ID: 1}}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{{ID: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	httpRecreated, _, _ := store.GetHTTPRule(t.Context(), "local", 1)
@@ -164,10 +164,10 @@ func TestEntryPolicyModesAreRetiredWithExactStoredEntry(t *testing.T) {
 	httpTwo := HTTPRuleRow{ID: 2, AgentID: "local"}
 	tcp := L4RuleRow{ID: 3, AgentID: "local", Protocol: "tcp"}
 	udp := L4RuleRow{ID: 4, AgentID: "local", Protocol: "udp"}
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{httpOne, httpTwo}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{httpOne, httpTwo}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []L4RuleRow{tcp, udp}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []L4RuleRow{tcp, udp}); err != nil {
 		t.Fatal(err)
 	}
 	rows := []PluginPolicyEntryModeRow{
@@ -183,10 +183,10 @@ func TestEntryPolicyModesAreRetiredWithExactStoredEntry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.SaveHTTPRules(t.Context(), "local", []HTTPRuleRow{httpTwo}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []HTTPRuleRow{httpTwo}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []L4RuleRow{{ID: 3, AgentID: "local", Protocol: "udp"}, udp}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []L4RuleRow{{ID: 3, AgentID: "local", Protocol: "udp"}, udp}); err != nil {
 		t.Fatal(err)
 	}
 	for _, instanceID := range []string{"ip-a", "ip-b"} {
@@ -210,7 +210,7 @@ func TestEntryPolicyModesAreRetiredWithExactStoredEntry(t *testing.T) {
 	if len(kept) != 3 {
 		t.Fatalf("entry cleanup removed unrelated modes: %+v", kept)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []L4RuleRow{{ID: 3, AgentID: "local", Protocol: "udp"}}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []L4RuleRow{{ID: 3, AgentID: "local", Protocol: "udp"}}); err != nil {
 		t.Fatal(err)
 	}
 	kept, err = store.ListPluginPolicyEntryModes(t.Context(), "ip-a")

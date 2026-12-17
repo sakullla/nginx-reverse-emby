@@ -540,11 +540,19 @@ var initializeControlPlane = func(ctx context.Context, cfg config.Config) error 
 }
 
 // exportPreServiceCenterBackup produces the v1 logical panel backup taken
-// before the service center migration. It must read the rule-era tables and
-// emit package_version 1. While it is nil the migration refuses to convert
-// existing rules (no backup, no migration); databases without legacy rows
-// migrate without a backup.
-var exportPreServiceCenterBackup func(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error)
+// before the service center migration. It reads the rule-era tables (every
+// row, including rows of agents that no longer exist) and emits
+// package_version 1, importable by the v1 backup importer. When it is nil the
+// migration refuses to convert existing rules (no backup, no migration);
+// databases without legacy rows migrate without a backup.
+var exportPreServiceCenterBackup = func(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error) {
+	data, _, err := service.ExportLegacyV1Backup(ctx, cfg, store)
+	return data, err
+}
+
+// serviceReconcileInterval is how often the service center advances
+// cutovers and deletions without a panel request.
+var serviceReconcileInterval = service.DefaultServiceReconcileInterval
 
 // migrateServiceCenter runs the one-time services migration on the
 // bootstrapped store before any runtime worker starts. A failure aborts
@@ -571,6 +579,9 @@ var migrateServiceCenter = func(ctx context.Context, cfg config.Config, store *s
 		log.Printf("[migration] service center: converted %d HTTP and %d L4 rules found after the migration marker into %d services (%d reassigned IDs, %d unmapped values); backups: %s %s",
 			report.HTTPRules, report.L4Rules, report.Services, len(report.Reassigned), len(report.Unmapped),
 			increment.Backups.Archive, increment.Backups.Database)
+		for _, warning := range report.Warnings {
+			log.Printf("[migration] service center: warning: service %d (%s): %s", warning.ServiceID, warning.Source, warning.Reason)
+		}
 	}
 	if len(result.DroppedTables) > 0 {
 		log.Printf("[migration] service center: dropped legacy tables %s", strings.Join(result.DroppedTables, ", "))
@@ -1003,12 +1014,12 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	ddnsSvc.SetRecordProvider(dnsTokenResolver)
 	agentSvc.SetDDNSReconciler(ddnsSvc)
 	revisionReconciler := service.NewRevisionReconciler(agentSvc.RevisionAPI(), logger)
-	ruleSvc := service.NewRuleService(cfg, serviceStore)
-	ruleSvc.SetDNSCredentialResolver(dnsTokenResolver.ResolveCredential)
-	ruleSvc.SetDNSTokenProviderReady(func() bool {
+	dnsProviderReady := func() bool {
 		return cfg.ManagedDNSCertificatesEnabled && dnsTokenResolver.Ready()
-	})
-	l4Svc := service.NewL4RuleService(cfg, serviceStore)
+	}
+	httpEntries := service.NewServiceHTTPRuleAPI(cfg, serviceStore)
+	httpEntries.SetDNSCredentialResolver(dnsTokenResolver.ResolveCredential)
+	httpEntries.SetDNSTokenProviderReady(dnsProviderReady)
 	versionSvc := service.NewVersionPolicyService(serviceStore)
 	egressSvc := service.NewEgressProfileServiceWithConfig(cfg, serviceStore)
 	relaySvc := service.NewRelayListenerService(cfg, serviceStore)
@@ -1035,6 +1046,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 
 	var runtimeStore *storage.GormStore
 	var alertSvc *service.AlertService
+	var serviceReconciler *service.ServiceReconciler
 	closeServices := func() error {
 		service.SetDefaultCertificateAlertEmitter(nil)
 		var alertErr error
@@ -1042,6 +1054,9 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 			alertErr = alertSvc.Close()
 		}
 		revisionReconciler.Close()
+		if serviceReconciler != nil {
+			_ = serviceReconciler.Close()
+		}
 		ddnsSvc.Close()
 		pkiErr := pkiSupervisor.Close()
 		taskErr := taskSvc.Close()
@@ -1140,15 +1155,24 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		}
 	}
 
-	accessSvc := service.NewAccessService(serviceStore, ruleSvc, l4Svc, relaySvc, agentSvc, certSvc, taskSvc, trafficSvc)
+	serviceCenter := service.NewServiceService(cfg, service.ServiceServiceDeps{
+		Store:                 serviceStore,
+		Agents:                agentSvc,
+		Relays:                relaySvc,
+		Certs:                 certSvc,
+		Tasks:                 taskSvc,
+		DNSTokenProviderReady: dnsProviderReady,
+		DNSCredential:         dnsTokenResolver.ResolveCredential,
+	})
+	serviceReconciler = service.NewServiceReconciler(serviceCenter, serviceReconcileInterval, logger.Printf)
 	controlMigration := service.NewControlMigration(migrationOptions, migrationState)
 	var agentControlHandler, agentTunnelHandler http.Handler
 	var agentTunnel *controltunnel.Listener
 	handler, err := newHandlerWithDependencies(cfg, httpapi.Dependencies{
 		SystemService:           systemSvc,
 		AgentService:            agentSvc,
-		RuleService:             ruleSvc,
-		L4RuleService:           l4Svc,
+		ServiceService:          serviceCenter,
+		HTTPEntries:             httpEntries,
 		VersionPolicyService:    versionSvc,
 		EgressProfileService:    egressSvc,
 		AlertService:            alertSvc,
@@ -1170,7 +1194,6 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		AgentControlMigration:       controlMigration,
 		TaskService:                 taskSvc,
 		TrafficService:              trafficSvc,
-		AccessService:               accessSvc,
 		PluginRuntimeHost:           rpcRuntimeHost,
 		BindPluginSecretService:     bindLocalPluginSecrets,
 	})
@@ -1197,6 +1220,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	ddnsSvc.Start()
 	revisionReconciler.Start()
 	alertSvc.Start()
+	serviceReconciler.Start()
 
 	if agentControlHandler != nil {
 		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)

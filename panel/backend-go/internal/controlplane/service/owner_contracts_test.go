@@ -192,7 +192,7 @@ func TestMutationExecutorRejectsInvalidL4AndHTTPConflictWithRollback(t *testing.
 			return tx.ListHTTPRules(ctx, target.AgentID)
 		},
 		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			return tx.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{{
+			return tx.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{{
 				ID: 1, AgentID: "local", FrontendURL: "https://missing.example.com",
 				BackendsJSON: `[{"url":"http://127.0.0.1:8080"}]`, Enabled: true,
 				EgressProfileID: &missingProfile, Revision: int(revisions["local"]),
@@ -218,14 +218,14 @@ func TestMutationExecutorRejectsInvalidL4AndHTTPConflictWithRollback(t *testing.
 			return tx.ListHTTPRules(ctx, target.AgentID)
 		},
 		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			if err := tx.SaveL4Rules(ctx, "local", []storage.L4RuleRow{{
+			if err := tx.SeedL4RuleServices(ctx, "local", []storage.L4RuleRow{{
 				ID: 2, AgentID: "local", Name: "listen", Protocol: "tcp", ListenMode: "proxy",
 				ListenHost: "0.0.0.0", ListenPort: 8443, Enabled: true, Revision: int(revisions["local"]),
 				BackendsJSON: `[{"host":"127.0.0.1","port":9000}]`,
 			}}); err != nil {
 				return err
 			}
-			return tx.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{{
+			return tx.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{{
 				ID: 1, AgentID: "local", FrontendURL: "https://edge.example.com:8443",
 				BackendsJSON: `[{"url":"http://127.0.0.1:8080"}]`, Enabled: true, Revision: int(revisions["local"]),
 			}})
@@ -619,7 +619,7 @@ func TestRuleServiceCreateRequiresMutationPrincipalOnRevisionStore(t *testing.T)
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "local", Name: "local", Platform: "windows-amd64"}); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	svc := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	applies := 0
 	svc.SetLocalApplyTrigger(func(context.Context) error {
 		applies++

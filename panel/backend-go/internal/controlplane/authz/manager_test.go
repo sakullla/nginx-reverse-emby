@@ -640,7 +640,7 @@ func TestResourceGroupListDetailCatalogAndQuery(t *testing.T) {
 	if err := store.SaveAgent(ctx, storage.AgentRow{ID: "hidden-edge", Name: "hidden-edge"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(ctx, "edge-a", []storage.HTTPRuleRow{{ID: 1, AgentID: "edge-a", FrontendURL: "https://emby.example"}}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "edge-a", []storage.HTTPRuleRow{{ID: 1, AgentID: "edge-a", FrontendURL: "https://emby.example"}}); err != nil {
 		t.Fatal(err)
 	}
 	manager := authz.NewManager(store, authz.Options{})

@@ -155,7 +155,7 @@ func seedCutoverFixture(ctx context.Context, store *storage.SQLiteStore, fixture
 	if input.httpFrontendTLS {
 		frontendScheme = "https"
 	}
-	if err := store.SaveHTTPRules(ctx, fixture.localAgentID, []storage.HTTPRuleRow{{
+	if err := store.SeedHTTPRuleServices(ctx, fixture.localAgentID, []storage.HTTPRuleRow{{
 		ID:                101,
 		AgentID:           fixture.localAgentID,
 		FrontendURL:       fmt.Sprintf("%s://%s:%d", frontendScheme, fixture.httpFrontendHost, fixture.httpFrontendPort),
@@ -227,11 +227,11 @@ func seedCutoverFixture(ctx context.Context, store *storage.SQLiteStore, fixture
 		relayChainJSON = mustMarshalJSON([]int{fixture.relayListenerID})
 	}
 	if input.disableL4Path {
-		if err := store.SaveL4Rules(ctx, fixture.localAgentID, nil); err != nil {
+		if err := store.SeedL4RuleServices(ctx, fixture.localAgentID, nil); err != nil {
 			return err
 		}
 	} else {
-		if err := store.SaveL4Rules(ctx, fixture.localAgentID, []storage.L4RuleRow{{
+		if err := store.SeedL4RuleServices(ctx, fixture.localAgentID, []storage.L4RuleRow{{
 			ID:                201,
 			AgentID:           fixture.localAgentID,
 			Name:              "fixture-l4",

@@ -56,20 +56,6 @@ func (d Dependencies) filterHTTPRules(ctx context.Context, items []service.HTTPR
 	return result, nil
 }
 
-func (d Dependencies) filterL4Rules(ctx context.Context, items []service.L4Rule) ([]service.L4Rule, error) {
-	result := make([]service.L4Rule, 0, len(items))
-	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "l4_rule", resourceKey(item.AgentID, item.ID))
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			result = append(result, item)
-		}
-	}
-	return result, nil
-}
-
 func (d Dependencies) filterRelayListeners(ctx context.Context, items []service.RelayListener) ([]service.RelayListener, error) {
 	result := make([]service.RelayListener, 0, len(items))
 	for _, item := range items {

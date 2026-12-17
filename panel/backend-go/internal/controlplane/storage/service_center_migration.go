@@ -816,6 +816,10 @@ func (s *GormStore) convertServiceCenterIncrement(ctx context.Context, now time.
 		if _, err := CompileServicesRows(all); err != nil {
 			return fmt.Errorf("projection self-check: %w", err)
 		}
+		// Entries that collide with existing services or relay listeners on
+		// the same agent are kept (they existed as rules) but reported, so
+		// the operator can resolve them before the agent rejects its config.
+		report.Warnings = append(report.Warnings, serviceCenterEntryConflicts(existing, stored, listenersAfter)...)
 
 		increment = &ServiceCenterMigrationIncrement{
 			MigratedAt:             stamp,
@@ -1224,7 +1228,18 @@ func (s *GormStore) dropServiceCenterLegacyTables(ctx context.Context) ([]string
 	// step are kept for the next start.
 	residual, err := s.serviceCenterResidual(ctx)
 	if err != nil {
-		return dropped, fmt.Errorf("inspect legacy rule tables: %w", err)
+		// Another instance starting concurrently may have dropped some of
+		// the tables while they were read: nothing is left to drop when all
+		// are gone, otherwise the remaining tables are read again.
+		if !s.serviceCenterLegacyTablesPresent(ctx) {
+			return dropped, nil
+		}
+		if residual, err = s.serviceCenterResidual(ctx); err != nil {
+			if !s.serviceCenterLegacyTablesPresent(ctx) {
+				return dropped, nil
+			}
+			return dropped, fmt.Errorf("inspect legacy rule tables: %w", err)
+		}
 	}
 	if !residual.Empty() {
 		return dropped, fmt.Errorf("the legacy tables still hold %s that services do not represent; they were kept", residual)
@@ -1235,6 +1250,11 @@ func (s *GormStore) dropServiceCenterLegacyTables(ctx context.Context) ([]string
 			continue
 		}
 		if err := migrator.DropTable(table); err != nil {
+			// A concurrently starting instance may have dropped it first.
+			if !migrator.HasTable(table) {
+				s.forgetCachedTable(table)
+				continue
+			}
 			return dropped, fmt.Errorf("drop %s: %w", table, err)
 		}
 		s.forgetCachedTable(table)
@@ -1244,6 +1264,16 @@ func (s *GormStore) dropServiceCenterLegacyTables(ctx context.Context) ([]string
 		}
 	}
 	return dropped, nil
+}
+
+func (s *GormStore) serviceCenterLegacyTablesPresent(ctx context.Context) bool {
+	migrator := s.db.WithContext(ctx).Migrator()
+	for _, table := range ServiceCenterLegacyTables {
+		if migrator.HasTable(table) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *GormStore) forgetCachedTable(table string) {

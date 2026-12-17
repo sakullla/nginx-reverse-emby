@@ -461,10 +461,10 @@ func TestDatasetBindingSubsetPublishesInstanceUpdatesToAllTargets(t *testing.T) 
 func TestPolicyControlFloorCASAndEntryProjection(t *testing.T) {
 	manager, candidate := newPolicyConsumptionFixture(t)
 	store := manager.datasets.store
-	if err := store.SaveHTTPRules(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(1, "local", "")}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(1, "local", "")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveL4Rules(t.Context(), "local", []storage.L4RuleRow{{ID: 2, AgentID: "local", Protocol: "tcp", Enabled: true}, {ID: 3, AgentID: "local", Protocol: "udp", Enabled: true}}); err != nil {
+	if err := store.SeedL4RuleServices(t.Context(), "local", []storage.L4RuleRow{{ID: 2, AgentID: "local", Protocol: "tcp", Enabled: true}, {ID: 3, AgentID: "local", Protocol: "udp", Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	client := datasetHostRuntimeClient(t, manager, &candidate)
@@ -550,7 +550,7 @@ func TestPolicyControlFloorCASAndEntryProjection(t *testing.T) {
 func TestPolicyControlRejectsStaleEntryTokenAfterReplacement(t *testing.T) {
 	manager, candidate := newPolicyConsumptionFixture(t)
 	store := manager.datasets.store
-	if err := store.SaveHTTPRules(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(7, "local", "")}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(7, "local", "")}); err != nil {
 		t.Fatal(err)
 	}
 	client := datasetHostRuntimeClient(t, manager, &candidate)
@@ -589,12 +589,12 @@ func TestPolicyControlRejectsStaleEntryTokenAfterReplacement(t *testing.T) {
 	if err != nil || inspected.Node == nil || inspected.Node.Phase != "applied" {
 		t.Fatalf("applied entry status unavailable: %+v %v", inspected, err)
 	}
-	if err := store.SaveHTTPRules(t.Context(), "local", nil); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", nil); err != nil {
 		t.Fatal(err)
 	}
 	recreatedRow := testHTTPWAFRuleRow(7, "local", "")
 	recreatedRow.Revision = 2
-	if err := store.SaveHTTPRules(t.Context(), "local", []storage.HTTPRuleRow{recreatedRow}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{recreatedRow}); err != nil {
 		t.Fatal(err)
 	}
 	second := list()
@@ -682,7 +682,7 @@ func policyStatusSnapshotArtifact(t *testing.T, snapshot storage.Snapshot) stora
 func TestConsumptionReplayDoesNotCrossDeletedInstanceIncarnation(t *testing.T) {
 	manager, candidate := newPolicyConsumptionFixture(t)
 	store := manager.datasets.store
-	if err := store.SaveHTTPRules(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(1, "local", "")}); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{testHTTPWAFRuleRow(1, "local", "")}); err != nil {
 		t.Fatal(err)
 	}
 	auth := DatasetAuthorization{Administrator: true, Manage: true, ActorID: "admin", ResourceGroupID: "default"}

@@ -334,10 +334,10 @@ func (s *LocalTaskSession) diagnoseHTTPRule(ctx context.Context, envelope servic
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("http rule %d not found", ruleID)
+		return nil, fmt.Errorf("http service entry %d not found", ruleID)
 	}
 	if !row.Enabled {
-		return nil, fmt.Errorf("http rule %d is disabled", ruleID)
+		return nil, fmt.Errorf("http service entry %d is disabled", ruleID)
 	}
 
 	snapshot, err := s.store.LoadLocalSnapshot(ctx, s.agentID)
@@ -359,10 +359,10 @@ func (s *LocalTaskSession) diagnoseL4TCPRule(ctx context.Context, envelope servi
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("l4 rule %d not found", ruleID)
+		return nil, fmt.Errorf("l4 service entry %d not found", ruleID)
 	}
 	if !row.Enabled {
-		return nil, fmt.Errorf("l4 rule %d is disabled", ruleID)
+		return nil, fmt.Errorf("l4 service entry %d is disabled", ruleID)
 	}
 
 	snapshot, err := s.store.LoadLocalSnapshot(ctx, s.agentID)
@@ -412,25 +412,59 @@ func upsertL4DiagnosticRule(rules []storage.L4Rule, row storage.L4RuleRow) []sto
 	return append(next, target)
 }
 
+// taskRuleID returns the service (runtime entry) ID of a diagnose task.
+// service_id is the current field; rule_id is accepted for tasks created
+// before the service center. Both must agree when present.
 func taskRuleID(payload map[string]any) (int, error) {
-	value, ok := payload["rule_id"]
-	if !ok {
-		return 0, fmt.Errorf("rule_id is required")
+	serviceID, hasService, err := taskPayloadID(payload, "service_id")
+	if err != nil {
+		return 0, err
 	}
+	ruleID, hasRule, err := taskPayloadID(payload, "rule_id")
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case hasService && hasRule && serviceID != ruleID:
+		return 0, fmt.Errorf("service_id %d conflicts with rule_id %d", serviceID, ruleID)
+	case hasService:
+		return serviceID, nil
+	case hasRule:
+		return ruleID, nil
+	default:
+		return 0, fmt.Errorf("service_id is required")
+	}
+}
+
+func taskPayloadID(payload map[string]any, field string) (int, bool, error) {
+	value, ok := payload[field]
+	if !ok || value == nil {
+		return 0, false, nil
+	}
+	var id int
 	switch typed := value.(type) {
 	case int:
-		return typed, nil
+		id = typed
+	case int64:
+		id = int(typed)
 	case float64:
-		return int(typed), nil
-	case string:
-		id, err := strconv.Atoi(typed)
-		if err != nil {
-			return 0, fmt.Errorf("invalid rule_id %q", typed)
+		id = int(typed)
+		if float64(id) != typed {
+			return 0, false, fmt.Errorf("invalid %s %v", field, typed)
 		}
-		return id, nil
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		if err != nil {
+			return 0, false, fmt.Errorf("invalid %s %q", field, typed)
+		}
+		id = parsed
 	default:
-		return 0, fmt.Errorf("invalid rule_id type %T", value)
+		return 0, false, fmt.Errorf("invalid %s type %T", field, value)
 	}
+	if id <= 0 {
+		return 0, false, fmt.Errorf("invalid %s %d", field, id)
+	}
+	return id, true, nil
 }
 
 type diagnosticDataDirKey struct{}

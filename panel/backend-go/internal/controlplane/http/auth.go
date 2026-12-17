@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -62,6 +63,7 @@ func (d Dependencies) requirePanelToken(next http.Handler) http.Handler {
 		if d.AccessManager != nil && !actor.Bootstrap {
 			permission := requestPermission(r)
 			if kind, id, ok := d.requestResource(r.Method, r.URL.Path); ok {
+				kind, id = d.resolveServiceResource(r.Context(), kind, id)
 				err = d.AccessManager.AuthorizeResource(r.Context(), actor, permission, kind, id)
 			} else {
 				err = d.AccessManager.Authorize(r.Context(), actor, permission, "api", r.URL.Path, "")
@@ -286,7 +288,7 @@ func (d Dependencies) requestResource(method, path string) (string, string, bool
 	}
 	if len(parts) == 1 {
 		switch parts[0] {
-		case "rules", "stats", "apply":
+		case "stats", "apply":
 			return "agent", strings.TrimSpace(d.Config.LocalAgentID), true
 		case "egress-profiles":
 			if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
@@ -299,7 +301,7 @@ func (d Dependencies) requestResource(method, path string) (string, string, bool
 		return "", "", false
 	}
 	kinds := map[string]string{
-		"agents": "agent", "rules": "http_rule", "http-rules": "http_rule", "l4-rules": "l4_rule",
+		"agents": "agent", "services": "service",
 		"relay-listeners": "relay_listener", "certificates": "certificate", "egress-profiles": "egress_profile",
 	}
 	if parts[0] == "agents" && len(parts) >= 4 {
@@ -312,8 +314,12 @@ func (d Dependencies) requestResource(method, path string) (string, string, bool
 	}
 	kind, ok := kinds[parts[0]]
 	if ok && parts[1] != "" && parts[1] != "monitor-stream" && parts[1] != "register" && parts[1] != "heartbeat" {
-		if parts[0] == "rules" {
-			return kind, strings.TrimSpace(d.Config.LocalAgentID) + ":" + parts[1], true
+		if kind == "service" {
+			// Collection actions (preview, batch) authorize their targets
+			// in the handler.
+			if _, err := strconv.Atoi(parts[1]); err != nil {
+				return "", "", false
+			}
 		}
 		return kind, parts[1], true
 	}

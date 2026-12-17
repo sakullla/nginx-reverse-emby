@@ -486,8 +486,12 @@ type scCommitter struct {
 	h       *scHarness
 	commits []serviceCommit
 	err     error
-	// quota holds the counters per "kind|id|metric"; quotaLimit rejects a
-	// write that would push a metric's agent total above the limit.
+	// failCommit rejects selected commits (nil error passes).
+	failCommit func(serviceCommit) error
+	// quota holds the allocations per "kind|id|metric" with the semantics of
+	// ConsumeQuotaForResource: a positive delta on an allocated resource is a
+	// no-op, a negative delta releases the whole allocation. quotaLimit
+	// rejects a write that would push a metric's agent total above the limit.
 	quota      map[string]int64
 	quotaLimit map[string]int64
 }
@@ -507,6 +511,11 @@ func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCo
 	if c.err != nil {
 		return serviceCommitResult{}, c.err
 	}
+	if c.failCommit != nil {
+		if err := c.failCommit(commit); err != nil {
+			return serviceCommitResult{}, err
+		}
+	}
 	if len(commit.Targets) == 0 {
 		return serviceCommitResult{}, fmt.Errorf("no targets")
 	}
@@ -524,8 +533,12 @@ func (c *scCommitter) Commit(_ context.Context, commit serviceCommit) (serviceCo
 	}
 	for _, delta := range commit.Quota {
 		key := delta.ResourceKind + "|" + delta.ResourceID + "|" + delta.Metric
-		next[key] += delta.Delta
-		if next[key] == 0 {
+		switch {
+		case delta.Delta > 0:
+			if _, allocated := next[key]; !allocated {
+				next[key] = delta.Delta
+			}
+		default:
 			delete(next, key)
 		}
 	}
@@ -867,4 +880,67 @@ func TestServiceCenterRevisionCommitterOnSQLite(t *testing.T) {
 	bad.PolicyRef = &storage.PolicyRef{ID: "missing-policy"}
 	_, err = svc.Create(ctx, bad)
 	requireFieldError(t, err, "policy_ref")
+}
+
+// A port range resize keeps the allocation-backed public_port_count equal to
+// the current range on the real quota store, and deletion releases it.
+func TestServiceCenterPortRangeQuotaOnSQLite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("SQLite-backed quota accounting runs in the full test tier")
+	}
+	store, err := storage.NewSQLiteStore(t.TempDir(), "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := WithSystemMutationPrincipal(context.Background(), "system:test")
+	if err := store.EnsureServicesSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agents := &scAgents{agents: map[string]AgentSummary{"local": {ID: "local", Name: "local", IsLocal: true, Status: "online"}}}
+	svc := NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{Store: store, Agents: agents})
+	ports := func() int64 {
+		t.Helper()
+		rows, err := store.ListQuotaUsage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := int64(0)
+		for _, row := range rows {
+			if row.Metric == "public_port_count" {
+				total += row.Current
+			}
+		}
+		return total
+	}
+	input := portInput("local", "", 3000, "127.0.0.1", 22)
+	input.Routing = storage.ServiceRouting{}
+	input.Entry.ListenPortEnd = 3009
+	created, err := svc.Create(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ports(); got != 10 {
+		t.Fatalf("created range accounts %d ports, want 10", got)
+	}
+	for _, step := range []struct {
+		end  int
+		want int64
+	}{{3004, 5}, {3019, 20}, {0, 1}} {
+		stored, _, _ := store.GetService(ctx, created.Service.ID)
+		next := serviceInputFromService(stored)
+		next.Entry.ListenPortEnd = step.end
+		if _, err := svc.Update(ctx, created.Service.ID, next); err != nil {
+			t.Fatalf("resize to %d: %v", step.end, err)
+		}
+		if got := ports(); got != step.want {
+			t.Fatalf("resize to %d accounts %d ports, want %d", step.end, got, step.want)
+		}
+	}
+	if _, err := svc.Delete(ctx, created.Service.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := ports(); got != 0 {
+		t.Fatalf("deleted service still accounts %d ports", got)
+	}
 }

@@ -163,10 +163,10 @@ func TestRewriteOfficialWAFHTTPPolicyRefsAttachesAndDetaches(t *testing.T) {
 	}
 	empty := testHTTPWAFRuleRow(1, "local", "")
 	kept := testHTTPWAFRuleRow(2, "local", `{"id":"custom-chain"}`)
-	if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{empty, kept}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{empty, kept}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(ctx, "edge-a", []storage.HTTPRuleRow{testHTTPWAFRuleRow(3, "edge-a", "")}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "edge-a", []storage.HTTPRuleRow{testHTTPWAFRuleRow(3, "edge-a", "")}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,10 +239,10 @@ func TestRewriteOfficialWAFHTTPPolicyRefsPublishesCoordinatorSnapshots(t *testin
 		t.Fatal(err)
 	}
 	remoteEmpty.RelayLayersJSON = `[[10]]`
-	if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{localEmpty, localKept}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{localEmpty, localKept}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(ctx, "edge-a", []storage.HTTPRuleRow{remoteEmpty}); err != nil {
+	if err := store.SeedHTTPRuleServices(ctx, "edge-a", []storage.HTTPRuleRow{remoteEmpty}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -641,7 +641,7 @@ func (f officialWAFDisableLifecycleFixture) attachHTTPPolicyRefs(t *testing.T) {
 	attached.FrontendURL = "http://app-a.example"
 	kept := testHTTPWAFRuleRow(2, "local", `{"id":"custom-chain"}`)
 	kept.FrontendURL = "http://app-b.example"
-	if err := f.store.SaveHTTPRules(t.Context(), "local", []storage.HTTPRuleRow{attached, kept}); err != nil {
+	if err := f.store.SeedHTTPRuleServices(t.Context(), "local", []storage.HTTPRuleRow{attached, kept}); err != nil {
 		t.Fatal(err)
 	}
 }

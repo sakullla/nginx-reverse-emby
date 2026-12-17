@@ -189,8 +189,6 @@ func tryStartCutoverHarness(t *testing.T, options cutoverHarnessOptions) (*cutov
 		Config:               cfg,
 		SystemService:        service.NewSystemService(cfg),
 		AgentService:         agentService,
-		RuleService:          service.NewRuleService(cfg, apiStore),
-		L4RuleService:        service.NewL4RuleService(cfg, apiStore),
 		VersionPolicyService: service.NewVersionPolicyService(apiStore),
 		RelayListenerService: relayService,
 		CertificateService:   certificateService,

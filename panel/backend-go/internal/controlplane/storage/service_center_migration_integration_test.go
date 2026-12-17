@@ -49,6 +49,11 @@ func seedLegacyDataset(t *testing.T, store *storage.GormStore) legacytest.Datase
 	t.Helper()
 	data := legacytest.New()
 	db := storage.RawDBForTest(store)
+	// Bootstrap no longer creates the rule-era tables; a pre-migration
+	// database still has them.
+	if err := db.AutoMigrate(&storage.HTTPRuleRow{}, &storage.L4RuleRow{}, &storage.AccessServiceRow{}, &storage.AccessServiceOperationRow{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, rows := range []any{&data.RelayListeners, &data.EgressProfiles, &data.HTTPRules, &data.L4Rules, &data.AccessServices} {
 		if err := db.Create(rows).Error; err != nil {
 			t.Fatal(err)
@@ -799,5 +804,105 @@ func TestServiceCenterMigrationAcceptsConcurrentlyCommittedMigration(t *testing.
 	record, marked, err := store.LoadServiceCenterMigrationRecord(ctx)
 	if err != nil || !marked || record.MigratedAt != result.Record.MigratedAt || record.Report.Services == 0 {
 		t.Fatalf("record = %+v err=%v", record, err)
+	}
+}
+
+// Rows written after the marker that collide with migrated services (same
+// HTTP frontend binding, overlapping L4 port) are converted inside the
+// guarded increment and reported as warnings.
+func TestServiceCenterMigrationIncrementReportsEntryConflicts(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := newMigrationStore(t, root)
+	data := seedLegacyDataset(t, store)
+	backupDir := filepath.Join(root, "backups")
+	if _, err := store.MigrateServiceCenter(ctx, migrationOptions(backupDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newMigrationStore(t, root)
+	db := storage.RawDBForTest(reopened)
+	if err := db.AutoMigrate(&storage.HTTPRuleRow{}, &storage.L4RuleRow{}, &storage.AccessServiceRow{}); err != nil {
+		t.Fatal(err)
+	}
+	var httpDup storage.HTTPRuleRow
+	for _, row := range data.HTTPRules {
+		if row.ID == legacytest.HTTPMultiBackend {
+			httpDup = row
+		}
+	}
+	httpDup.ID, httpDup.EntryToken = 601, "token-601"
+	var l4Dup storage.L4RuleRow
+	for _, row := range data.L4Rules {
+		if row.ID == legacytest.L4TCPSingle {
+			l4Dup = row
+		}
+	}
+	l4Dup.ID, l4Dup.EntryToken, l4Dup.Name = 602, "token-602", "same port"
+	if err := db.Create(&httpDup).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&l4Dup).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := reopened.MigrateServiceCenter(ctx, migrationOptions(backupDir))
+	if err != nil || result.Increment == nil {
+		t.Fatalf("increment = %+v err=%v", result, err)
+	}
+	warned := map[string]string{}
+	for _, warning := range result.Increment.Report.Warnings {
+		warned[warning.Source] = warning.Reason
+	}
+	httpSource := fmt.Sprintf("http_rule %s:%d", httpDup.AgentID, httpDup.ID)
+	l4Source := fmt.Sprintf("l4_rule %s:%d", l4Dup.AgentID, l4Dup.ID)
+	if !strings.Contains(warned[httpSource], "conflicts with service entry") || !strings.Contains(warned[l4Source], "conflicts with service entry") {
+		t.Fatalf("increment warnings = %+v", result.Increment.Report.Warnings)
+	}
+	record, _, err := reopened.LoadServiceCenterMigrationRecord(ctx)
+	if err != nil || len(record.Increments) != 1 || len(record.Increments[0].Report.Warnings) < 2 {
+		t.Fatalf("persisted increment = %+v err=%v", record.Increments, err)
+	}
+}
+
+// Two instances start together and both reach the drop phase: the lagging
+// one finds tables already dropped by the other and still succeeds.
+func TestServiceCenterMigrationDropToleratesConcurrentlyDroppedTables(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store := newMigrationStore(t, root)
+	seedLegacyDataset(t, store)
+	other := newMigrationStore(t, root)
+	otherDB := storage.RawDBForTest(other)
+
+	storage.SetServiceCenterMigrationFailpointForTest(t, func(stage string) error {
+		if stage != "after_drop:access_service_operations" {
+			return nil
+		}
+		// The other instance drops the remaining legacy tables first.
+		for _, table := range []string{"access_services", "l4_rules", "rules"} {
+			if err := otherDB.Migrator().DropTable(table); err != nil {
+				t.Errorf("concurrent drop %s: %v", table, err)
+			}
+		}
+		return nil
+	})
+	result, err := store.MigrateServiceCenter(ctx, migrationOptions(filepath.Join(root, "backups")))
+	if err != nil || !result.Migrated {
+		t.Fatalf("lagging instance = %+v err=%v", result, err)
+	}
+	if !reflect.DeepEqual(result.DroppedTables, []string{"access_service_operations"}) {
+		t.Fatalf("dropped = %v", result.DroppedTables)
+	}
+	storage.SetServiceCenterMigrationFailpointForTest(t, nil)
+	// A later start with every table gone is a no-op.
+	again, err := other.MigrateServiceCenter(ctx, storage.ServiceCenterMigrationOptions{BackupDir: filepath.Join(root, "backups")})
+	if err != nil || again.Migrated || len(again.DroppedTables) != 0 {
+		t.Fatalf("restart = %+v err=%v", again, err)
+	}
+	if services, err := other.ListServices(ctx); err != nil || len(services) == 0 {
+		t.Fatalf("services = %d err=%v", len(services), err)
 	}
 }

@@ -56,8 +56,6 @@ type agentStore interface {
 	LoadLocalSnapshot(context.Context, string) (storage.Snapshot, error)
 	ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error)
 	SaveAgent(context.Context, storage.AgentRow) error
-	SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error
-	SaveL4Rules(context.Context, string, []storage.L4RuleRow) error
 	SaveRelayListeners(context.Context, string, []storage.RelayListenerRow) error
 	SaveLocalRuntimeState(context.Context, string, storage.RuntimeState) error
 	SaveManagedCertificates(context.Context, []storage.ManagedCertificateRow) error
@@ -259,32 +257,32 @@ type HTTPRule struct {
 }
 
 type HeartbeatRequest struct {
-	Name                      string                              `json:"name"`
-	AgentID                   string                              `json:"agent_id"`
-	CurrentRevision           int64                               `json:"current_revision"`
-	LastApplyRevision         int64                               `json:"last_apply_revision"`
-	Version                   string                              `json:"version"`
-	Platform                  string                              `json:"platform"`
-	RuntimePackage            RuntimePackageInfo                  `json:"runtime_package"`
-	AgentURL                  string                              `json:"agent_url"`
-	Tags                      []string                            `json:"tags"`
-	Capabilities              []string                            `json:"capabilities"`
-	Stats                     AgentStats                          `json:"stats"`
-	LastSeenIP                string                              `json:"last_seen_ip"`
-	LastSeenIPv4              string                              `json:"last_seen_ipv4"`
-	LastSeenIPv6              string                              `json:"last_seen_ipv6"`
-	LastApplyStatus           string                              `json:"last_apply_status"`
-	LastApplyMessage          string                              `json:"last_apply_message"`
-	ManagedCertificateReports []ManagedCertificateHeartbeatReport `json:"managed_certificate_reports"`
-	PKISecurityAck            *storage.PKISecurityAcknowledgement `json:"pki_security_ack,omitempty"`
-	PKIEnrollmentRequests     []PKIControlEnrollmentRequest       `json:"pki_enrollment_requests,omitempty"`
-	PluginStatuses            []storage.PluginRuntimeStatus       `json:"plugin_statuses,omitempty"`
+	Name                      string                                    `json:"name"`
+	AgentID                   string                                    `json:"agent_id"`
+	CurrentRevision           int64                                     `json:"current_revision"`
+	LastApplyRevision         int64                                     `json:"last_apply_revision"`
+	Version                   string                                    `json:"version"`
+	Platform                  string                                    `json:"platform"`
+	RuntimePackage            RuntimePackageInfo                        `json:"runtime_package"`
+	AgentURL                  string                                    `json:"agent_url"`
+	Tags                      []string                                  `json:"tags"`
+	Capabilities              []string                                  `json:"capabilities"`
+	Stats                     AgentStats                                `json:"stats"`
+	LastSeenIP                string                                    `json:"last_seen_ip"`
+	LastSeenIPv4              string                                    `json:"last_seen_ipv4"`
+	LastSeenIPv6              string                                    `json:"last_seen_ipv6"`
+	LastApplyStatus           string                                    `json:"last_apply_status"`
+	LastApplyMessage          string                                    `json:"last_apply_message"`
+	ManagedCertificateReports []ManagedCertificateHeartbeatReport       `json:"managed_certificate_reports"`
+	PKISecurityAck            *storage.PKISecurityAcknowledgement       `json:"pki_security_ack,omitempty"`
+	PKIEnrollmentRequests     []PKIControlEnrollmentRequest             `json:"pki_enrollment_requests,omitempty"`
+	PluginStatuses            []storage.PluginRuntimeStatus             `json:"plugin_statuses,omitempty"`
 	PluginLogs                []storage.PluginRuntimeLogReport          `json:"plugin_logs,omitempty"`
 	PolicyEvents              []storage.PluginPolicyEventReport         `json:"policy_events,omitempty"`
 	BusinessMetrics           *agentembedded.AgentBusinessMetricsReport `json:"business_metrics,omitempty"`
 	HasAgentURL               bool                                      `json:"-"`
-	HasTags                   bool                                `json:"-"`
-	HasCapabilities           bool                                `json:"-"`
+	HasTags                   bool                                      `json:"-"`
+	HasCapabilities           bool                                      `json:"-"`
 }
 
 type HeartbeatReply struct {
@@ -1103,11 +1101,22 @@ func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary
 		return deleted, nil
 	}
 
-	if err := s.store.SaveHTTPRules(ctx, agentID, nil); err != nil {
-		return AgentSummary{}, err
-	}
-	if err := s.store.SaveL4Rules(ctx, agentID, nil); err != nil {
-		return AgentSummary{}, err
+	if services, ok := s.store.(interface {
+		ListServices(context.Context) ([]storage.Service, error)
+		DeleteService(context.Context, int) error
+	}); ok {
+		rows, err := services.ListServices(ctx)
+		if err != nil {
+			return AgentSummary{}, err
+		}
+		for _, service := range rows {
+			if service.EntryAgentID != agentID {
+				continue
+			}
+			if err := services.DeleteService(ctx, service.ID); err != nil {
+				return AgentSummary{}, err
+			}
+		}
 	}
 	if err := s.store.SaveRelayListeners(ctx, agentID, nil); err != nil {
 		return AgentSummary{}, err

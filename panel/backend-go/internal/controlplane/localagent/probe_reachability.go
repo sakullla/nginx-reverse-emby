@@ -3,6 +3,7 @@ package localagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,13 @@ func probeLocalBackendReachability(ctx context.Context, agentID string, payload 
 	}
 	target, listenerID, hasListener, reason := localProbePayload(payload)
 	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	mode, modeErr := localProbeMode(payload)
+	if modeErr != nil {
+		return nil, modeErr
+	}
+	if mode == localProbeModeTCP {
+		return probeLocalTCP(ctx, agentID, target, checkedAt, listenerID, hasListener, reason), nil
+	}
 	if hasListener {
 		result := localProbeResult(agentID, target, checkedAt, "untested", listenerID, true, 0, "relay trust material is unavailable")
 		if reason != "" {
@@ -163,4 +171,94 @@ func localProbeResult(agentID, target, checkedAt, status string, listenerID int,
 		result["error"] = detail
 	}
 	return result
+}
+
+const (
+	localProbeModeHTTP = "http"
+	localProbeModeTCP  = "tcp"
+)
+
+// localProbeMode mirrors the agent: mode defaults to http; tcp asks for a
+// TCP connect to host:port (or tcp://host:port).
+func localProbeMode(payload map[string]any) (string, error) {
+	value, ok := payload["mode"]
+	if !ok || value == nil {
+		return localProbeModeHTTP, nil
+	}
+	raw, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid mode type %T", value)
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", localProbeModeHTTP:
+		return localProbeModeHTTP, nil
+	case localProbeModeTCP:
+		return localProbeModeTCP, nil
+	default:
+		return "", fmt.Errorf("unsupported mode %q", raw)
+	}
+}
+
+// probeLocalTCP answers whether a port-service backend accepts a TCP
+// connection from this process. A relay hop has no in-process trust material
+// and stays untested.
+func probeLocalTCP(ctx context.Context, agentID, target, checkedAt string, listenerID int, hasListener bool, reason string) map[string]any {
+	finish := func(result map[string]any) map[string]any {
+		result["mode"] = localProbeModeTCP
+		return result
+	}
+	if hasListener {
+		detail := "relay trust material is unavailable"
+		if reason != "" {
+			detail = reason
+		}
+		return finish(localProbeResult(agentID, target, checkedAt, "untested", listenerID, true, 0, detail))
+	}
+	if reason != "" {
+		return finish(localProbeResult(agentID, target, checkedAt, "untested", 0, false, 0, reason))
+	}
+	address, ok := localTCPAddress(target)
+	if !ok {
+		return finish(localProbeResult(agentID, target, checkedAt, "untested", 0, false, 0, "target_url is not a literal tcp address"))
+	}
+	timeout := localProbeTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+	dialer := &net.Dialer{Timeout: timeout}
+	started := time.Now()
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	elapsed := time.Since(started)
+	status, detail := "connected", ""
+	if err != nil {
+		status, detail = "network_error", err.Error()
+	} else {
+		_ = conn.Close()
+	}
+	result := finish(localProbeResult(agentID, target, checkedAt, status, 0, false, 0, detail))
+	result["latency_ms"] = float64(elapsed.Microseconds()) / 1000
+	return result
+}
+
+func localTCPAddress(raw string) (string, bool) {
+	address := strings.TrimSpace(raw)
+	if strings.Contains(address, "://") {
+		parsed, err := url.Parse(address)
+		if err != nil || parsed == nil || !strings.EqualFold(parsed.Scheme, localProbeModeTCP) || parsed.User != nil ||
+			(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return "", false
+		}
+		address = parsed.Host
+	}
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "", false
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return "", false
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), true
 }

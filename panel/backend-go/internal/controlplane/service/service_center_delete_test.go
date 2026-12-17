@@ -247,3 +247,49 @@ func TestServiceCenterBatchDeleteRemovesUDPProxyPair(t *testing.T) {
 		t.Fatalf("batch delete of one pair member = %#v err %v", alone.Items, err)
 	}
 }
+
+// The UDP member is deleted first whatever the request order; when it fails
+// the TCP member is refused, so a failed batch never leaves a UDP proxy
+// without its TCP partner.
+func TestServiceCenterBatchDeleteOfProxyPairKeepsPairWhenUDPFails(t *testing.T) {
+	proxy := func(protocol string) ServiceInput {
+		return ServiceInput{Kind: storage.ServiceKindPort, EntryAgentID: "edge-a",
+			Entry: storage.ServiceEntryPoint{Protocol: protocol, ListenPort: 1080, ListenMode: "proxy"}}
+	}
+	h := newServiceCenterHarness(t)
+	tcp := h.create(proxy("tcp"))
+	udp := h.create(proxy("udp"))
+	var order []int
+	h.committer.failCommit = func(commit serviceCommit) error {
+		request, _ := commit.Request.(map[string]any)
+		id, _ := request["service_id"].(int)
+		order = append(order, id)
+		if id == udp.Service.ID {
+			return errors.New("udp delete failed")
+		}
+		return nil
+	}
+	result, err := h.svc.Batch(context.Background(), ServiceBatchInput{Action: ServiceBatchDelete, IDs: []int{tcp.Service.ID, udp.Service.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 2 || result.Items[0].ID != tcp.Service.ID || result.Items[1].ID != udp.Service.ID {
+		t.Fatalf("items not reported in request order: %#v", result.Items)
+	}
+	if result.Items[0].OK || result.Items[1].OK {
+		t.Fatalf("pair member deleted although the UDP member failed: %#v", result.Items)
+	}
+	if len(order) != 1 || order[0] != udp.Service.ID {
+		t.Fatalf("delete commit order = %v, want the UDP member first and no TCP commit", order)
+	}
+	if serviceIsDeleting(h.stored(tcp.Service.ID)) || serviceIsDeleting(h.stored(udp.Service.ID)) {
+		t.Fatal("a pair member was marked deleting")
+	}
+
+	// Once the UDP member can go, the TCP member follows in the same batch.
+	h.committer.failCommit = nil
+	result, err = h.svc.Batch(context.Background(), ServiceBatchInput{Action: ServiceBatchDelete, IDs: []int{tcp.Service.ID, udp.Service.ID}})
+	if err != nil || !result.Items[0].OK || !result.Items[1].OK {
+		t.Fatalf("batch delete of the pair = %#v err %v", result.Items, err)
+	}
+}

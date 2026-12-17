@@ -366,14 +366,14 @@ func TestHandlePluginsProjectsPublishedEntriesAndRBACFiltering(t *testing.T) {
 	// edge-a:2 -> inst-a, enabled, in group-a (first accessible URL!)
 	// edge-a:3 -> inst-a, enabled, bound to group-b (must be hidden from viewer-a by filterHTTPRules!)
 	// edge-b:4 -> inst-b, enabled, bound to group-b
-	if err := store.SaveHTTPRules(t.Context(), "edge-a", []storage.HTTPRuleRow{
+	if err := store.SeedHTTPRuleServices(t.Context(), "edge-a", []storage.HTTPRuleRow{
 		{ID: 1, AgentID: "edge-a", FrontendURL: "https://disabled.example.test", BackendsJSON: pluginBackendJSON(t, "inst-a"), Enabled: false, LoadBalancingJSON: `{}`, TagsJSON: `[]`, RelayChainJSON: `[]`, RelayLayersJSON: `[]`, CustomHeadersJSON: `[]`, TrustedProxyRangesJSON: `[]`},
 		{ID: 2, AgentID: "edge-a", FrontendURL: "https://a.example.test", BackendsJSON: pluginBackendJSON(t, "inst-a"), Enabled: true, LoadBalancingJSON: `{}`, TagsJSON: `[]`, RelayChainJSON: `[]`, RelayLayersJSON: `[]`, CustomHeadersJSON: `[]`, TrustedProxyRangesJSON: `[]`},
 		{ID: 3, AgentID: "edge-a", FrontendURL: "https://secret-b.example.test", BackendsJSON: pluginBackendJSON(t, "inst-a"), Enabled: true, LoadBalancingJSON: `{}`, TagsJSON: `[]`, RelayChainJSON: `[]`, RelayLayersJSON: `[]`, CustomHeadersJSON: `[]`, TrustedProxyRangesJSON: `[]`},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(t.Context(), "edge-b", []storage.HTTPRuleRow{
+	if err := store.SeedHTTPRuleServices(t.Context(), "edge-b", []storage.HTTPRuleRow{
 		{ID: 4, AgentID: "edge-b", FrontendURL: "https://b.example.test", BackendsJSON: pluginBackendJSON(t, "inst-b"), Enabled: true, LoadBalancingJSON: `{}`, TagsJSON: `[]`, RelayChainJSON: `[]`, RelayLayersJSON: `[]`, CustomHeadersJSON: `[]`, TrustedProxyRangesJSON: `[]`},
 	}); err != nil {
 		t.Fatal(err)
@@ -394,7 +394,7 @@ func TestHandlePluginsProjectsPublishedEntriesAndRBACFiltering(t *testing.T) {
 	deps := Dependencies{
 		Config:        config.Default(),
 		PluginService: service.NewPluginService(store, cacheRoot),
-		RuleService:   service.NewRuleService(config.Default(), store),
+		HTTPEntries:   service.NewServiceHTTPRuleAPI(config.Default(), store),
 		AccessManager: manager,
 	}
 

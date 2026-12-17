@@ -133,8 +133,10 @@ func ManagedPolicyEntryToken(incarnationID, nodeID, kind string) string {
 func backfillPolicyEntryTokens(ctx context.Context, db *gorm.DB) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var httpRows []HTTPRuleRow
-		if err := tx.Where("entry_token = ''").Find(&httpRows).Error; err != nil {
-			return err
+		if tx.Migrator().HasTable(&HTTPRuleRow{}) {
+			if err := tx.Where("entry_token = ''").Find(&httpRows).Error; err != nil {
+				return err
+			}
 		}
 		for _, row := range httpRows {
 			token, err := newPolicyEntryToken()
@@ -149,8 +151,10 @@ func backfillPolicyEntryTokens(ctx context.Context, db *gorm.DB) error {
 			}
 		}
 		var l4Rows []L4RuleRow
-		if err := tx.Where("entry_token = ''").Find(&l4Rows).Error; err != nil {
-			return err
+		if tx.Migrator().HasTable(&L4RuleRow{}) {
+			if err := tx.Where("entry_token = ''").Find(&l4Rows).Error; err != nil {
+				return err
+			}
 		}
 		for _, row := range l4Rows {
 			token, err := newPolicyEntryToken()

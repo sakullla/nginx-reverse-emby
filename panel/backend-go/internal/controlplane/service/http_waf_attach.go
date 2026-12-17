@@ -24,7 +24,8 @@ var officialWAFObserveOverlay = json.RawMessage(`{"mode":"observe"}`)
 type httpPolicyAttachStore interface {
 	ListAgents(context.Context) ([]storage.AgentRow, error)
 	ListHTTPRules(context.Context, string) ([]storage.HTTPRuleRow, error)
-	SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error
+	ListServices(context.Context) ([]storage.Service, error)
+	SaveServices(context.Context, []storage.Service) error
 }
 
 func officialDualFaceWAF(manifest plugins.Manifest) bool {
@@ -217,7 +218,7 @@ func (s *PluginService) rewriteOfficialWAFHTTPPolicyRefs(ctx context.Context, at
 			},
 			Targets: configMutationTargets(s.cfg, changedAgents, nil),
 			ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
-				return httpRuleMutationResourceState(ctx, tx, s.cfg)
+				return serviceRuntimeResourceState(ctx, tx)
 			},
 			Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
 				txService := &PluginService{
@@ -252,52 +253,67 @@ func (s *PluginService) officialWAFHTTPPolicyRefChangedAgents(ctx context.Contex
 	return uniqueAgentIDs(changed), nil
 }
 
+// persistOfficialWAFHTTPPolicyRefs rewrites the policy_ref of web services
+// (and of the previous entry kept by a cutover) when the official WAF is
+// attached or detached.
 func (s *PluginService) persistOfficialWAFHTTPPolicyRefs(ctx context.Context, attachID string, instanceIDs []string, attach bool) error {
 	store, ok := s.store.(httpPolicyAttachStore)
 	if !ok {
 		return nil
 	}
-	agentIDs, err := s.httpPolicyAttachAgentIDs(ctx, store)
+	services, err := store.ListServices(ctx)
 	if err != nil {
 		return err
 	}
 	detach := officialWAFDetachIDs(instanceIDs)
-	for _, agentID := range agentIDs {
-		rows, err := store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return err
-		}
-		nextRevision := 0
-		for _, row := range rows {
-			if row.Revision > nextRevision {
-				nextRevision = row.Revision
+	rewrite := func(ref *storage.PolicyRef) (*storage.PolicyRef, bool) {
+		current := ""
+		if ref != nil {
+			encoded, err := json.Marshal(ref)
+			if err == nil {
+				current = string(encoded)
 			}
 		}
-		nextRevision = configMutationRevision(s.revisionNumbers, agentID, nextRevision+1)
-		changed := false
-		for index, row := range rows {
-			var nextJSON string
-			var mutated bool
-			if attach {
-				nextJSON, mutated = attachOfficialWAFPolicyRefJSON(row.PolicyRefJSON, attachID)
-			} else {
-				nextJSON, mutated = detachOfficialWAFPolicyRefJSON(row.PolicyRefJSON, detach)
-			}
-			if !mutated {
-				continue
-			}
-			rows[index].PolicyRefJSON = nextJSON
-			rows[index].Revision = nextRevision
-			changed = true
+		var nextJSON string
+		var mutated bool
+		if attach {
+			nextJSON, mutated = attachOfficialWAFPolicyRefJSON(current, attachID)
+		} else {
+			nextJSON, mutated = detachOfficialWAFPolicyRefJSON(current, detach)
 		}
-		if !changed {
+		if !mutated {
+			return ref, false
+		}
+		return parseRulePolicyRef(nextJSON), true
+	}
+	changed := make([]storage.Service, 0)
+	for _, service := range services {
+		if service.Kind != storage.ServiceKindWeb {
 			continue
 		}
-		if err := store.SaveHTTPRules(ctx, agentID, rows); err != nil {
-			return err
+		next, mutated := rewrite(service.PolicyRef)
+		if mutated {
+			service.PolicyRef = next
 		}
+		if cutover := service.State.Cutover; cutover != nil && cutover.Previous != nil {
+			if previous, previousMutated := rewrite(cutover.Previous.Config.PolicyRef); previousMutated {
+				cutover.Previous.Config.PolicyRef = previous
+				if revision := configMutationRevision(s.revisionNumbers, cutover.Previous.Config.EntryAgentID, 0); revision > 0 {
+					cutover.Previous.Revision = revision
+				}
+				mutated = true
+			}
+		}
+		if !mutated {
+			continue
+		}
+		service.Revision = configMutationRevision(s.revisionNumbers, service.EntryAgentID, service.Revision+1)
+		changed = append(changed, service)
 	}
-	return nil
+	if len(changed) == 0 {
+		return nil
+	}
+	return store.SaveServices(ctx, changed)
 }
 
 func officialWAFDetachIDs(instanceIDs []string) map[string]struct{} {

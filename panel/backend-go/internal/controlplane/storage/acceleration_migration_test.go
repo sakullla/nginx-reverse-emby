@@ -10,7 +10,7 @@ func TestExistingAccelerationSettingsDefaultOffOnUpgrade(t *testing.T) {
 	}
 	store := newStorageMigrationTestStore(t, "local")
 	ctx := t.Context()
-	if err := store.SaveHTTPRules(ctx, "local", []HTTPRuleRow{{ID: 17, Enabled: true}}); err != nil {
+	if err := store.InsertLegacyRuleRows(ctx, []HTTPRuleRow{{ID: 17, AgentID: "local", Enabled: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveRelayListeners(ctx, "local", []RelayListenerRow{{ID: 18, Enabled: true}}); err != nil {
@@ -28,7 +28,9 @@ func TestExistingAccelerationSettingsDefaultOffOnUpgrade(t *testing.T) {
 	if err := BootstrapSchema(ctx, store.db, SchemaOptionsForDriver("sqlite", true)); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := store.ListHTTPRules(ctx, "local")
+	// The pre-service-center rules table keeps its column upgrade so the
+	// migration can read it.
+	rules, _, err := store.ListLegacyRuleRows(ctx)
 	if err != nil || len(rules) != 1 || rules[0].ID != 17 || rules[0].RillightAcceleration {
 		t.Fatalf("upgraded HTTP rules %v, error %v", rules, err)
 	}

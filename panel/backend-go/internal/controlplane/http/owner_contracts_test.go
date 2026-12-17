@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,8 +36,9 @@ func TestTokenMatchesRequiresExactSecret(t *testing.T) {
 func TestPanelAuthInfoRulesAndMonitorUseExactResourceScope(t *testing.T) {
 	t.Parallel()
 	access := newScopedAccessManager(t)
-	created := &fakeOwnerRuleService{rules: []service.HTTPRule{
-		{ID: 1, AgentID: "visible-edge", FrontendURL: "https://visible.example.com"},
+	created := &fakeOwnerServiceCenter{services: []storage.Service{
+		{ID: 1, Kind: storage.ServiceKindWeb, EntryAgentID: "visible-edge", Entry: storage.ServiceEntryPoint{FrontendURL: "https://visible.example.com"}},
+		{ID: 2, Kind: storage.ServiceKindWeb, EntryAgentID: "hidden-edge", Entry: storage.ServiceEntryPoint{FrontendURL: "https://hidden.example.com"}},
 	}}
 	updates := make(chan service.AgentMonitorUpdate, 2)
 	deps := Dependencies{
@@ -59,15 +61,15 @@ func TestPanelAuthInfoRulesAndMonitorUseExactResourceScope(t *testing.T) {
 			}},
 			updates: updates,
 		},
-		RuleService:   created,
-		AccessManager: access.Manager,
+		ServiceService: created,
+		AccessManager:  access.Manager,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/panel-api/health", deps.handleHealth)
 	mux.Handle("/panel-api/info", deps.requirePanelToken(http.HandlerFunc(deps.handleInfo)))
-	mux.Handle("/panel-api/agents/{agentID}/rules", deps.requirePanelToken(http.HandlerFunc(deps.handleAgentRules)))
-	mux.Handle("/panel-api/agents/{agentID}/rules/{id}", deps.requirePanelToken(http.HandlerFunc(deps.handleAgentRule)))
+	mux.Handle("/panel-api/services", deps.requirePanelToken(http.HandlerFunc(deps.handleServices)))
+	mux.Handle("/panel-api/services/{id}", deps.requirePanelToken(http.HandlerFunc(deps.handleService)))
 	mux.Handle("/panel-api/agents/monitor-stream", deps.requirePanelToken(http.HandlerFunc(deps.handleAgentMonitorStream)))
 
 	health := httptest.NewRecorder()
@@ -103,13 +105,16 @@ func TestPanelAuthInfoRulesAndMonitorUseExactResourceScope(t *testing.T) {
 		t.Fatalf("info timezone = %#v", infoBody["timezone"])
 	}
 
-	kind, id, ok := deps.requestResource(http.MethodPut, "/panel-api/agents/visible-edge/rules/1")
-	if !ok || kind != "http_rule" || id != "visible-edge:1" {
-		t.Fatalf("nested rule resource = %s %s ok=%v", kind, id, ok)
+	kind, id, ok := deps.requestResource(http.MethodPut, "/panel-api/services/1")
+	if !ok || kind != "service" || id != "1" {
+		t.Fatalf("service resource = %s %s ok=%v", kind, id, ok)
+	}
+	if kind, id := deps.resolveServiceResource(t.Context(), kind, id); kind != "http_rule" || id != "visible-edge:1" {
+		t.Fatalf("service authorization key = %s %s", kind, id)
 	}
 
-	allowBody := `{"frontend_url":"https://visible.example.com"}`
-	allowReq := httptest.NewRequest(http.MethodPut, "/panel-api/agents/visible-edge/rules/1", strings.NewReader(allowBody))
+	allowBody := `{"kind":"web","entry_agent_id":"visible-edge","entry":{"frontend_url":"https://visible.example.com"}}`
+	allowReq := httptest.NewRequest(http.MethodPut, "/panel-api/services/1", strings.NewReader(allowBody))
 	allowReq.Header.Set("X-Panel-Session", access.session)
 	allowReq.Header.Set("Content-Type", "application/json")
 	allow := httptest.NewRecorder()
@@ -118,7 +123,7 @@ func TestPanelAuthInfoRulesAndMonitorUseExactResourceScope(t *testing.T) {
 		t.Fatalf("visible nested mutation status=%d body=%s", allow.Code, allow.Body.String())
 	}
 
-	denyReq := httptest.NewRequest(http.MethodPut, "/panel-api/agents/hidden-edge/rules/2", bytes.NewBufferString(allowBody))
+	denyReq := httptest.NewRequest(http.MethodPut, "/panel-api/services/2", bytes.NewBufferString(allowBody))
 	denyReq.Header.Set("X-Panel-Session", access.session)
 	denyReq.Header.Set("Content-Type", "application/json")
 	deny := httptest.NewRecorder()
@@ -306,33 +311,64 @@ func (f fakeOwnerAgentService) SubscribeMonitorUpdates(context.Context) (<-chan 
 	return ch, func() {}
 }
 
-type fakeOwnerRuleService struct {
-	rules []service.HTTPRule
+// fakeOwnerServiceCenter serves fixed services; each is authorized by its
+// entry's http_rule key like the production service center.
+type fakeOwnerServiceCenter struct {
+	services []storage.Service
 }
 
-func (f *fakeOwnerRuleService) List(_ context.Context, agentID string) ([]service.HTTPRule, error) {
-	out := make([]service.HTTPRule, 0, len(f.rules))
-	for _, rule := range f.rules {
-		if rule.AgentID == agentID {
-			out = append(out, rule)
+func (f *fakeOwnerServiceCenter) find(id int) (storage.Service, bool) {
+	for _, item := range f.services {
+		if item.ID == id {
+			return item, true
 		}
 	}
-	return out, nil
+	return storage.Service{}, false
 }
-func (f *fakeOwnerRuleService) ListPage(context.Context, service.ListQuery) ([]service.HTTPRule, service.PageMeta, error) {
-	return nil, service.PageMeta{}, nil
+func (f *fakeOwnerServiceCenter) ServiceAuthorizationKey(_ context.Context, id int) (string, string, bool, error) {
+	item, found := f.find(id)
+	if !found {
+		return "", "", false, nil
+	}
+	return "http_rule", item.EntryAgentID + ":" + strconv.Itoa(item.ID), true, nil
 }
-func (f *fakeOwnerRuleService) Get(context.Context, string, int) (service.HTTPRule, error) {
-	return service.HTTPRule{}, io.EOF
+func (f *fakeOwnerServiceCenter) ListPage(context.Context, service.ServiceListQuery) (service.ServiceListPage, error) {
+	return service.ServiceListPage{}, nil
 }
-func (f *fakeOwnerRuleService) Create(context.Context, string, service.HTTPRuleInput) (service.HTTPRule, error) {
-	return service.HTTPRule{}, io.EOF
+func (f *fakeOwnerServiceCenter) Get(_ context.Context, id int) (service.ServiceView, error) {
+	item, found := f.find(id)
+	if !found {
+		return service.ServiceView{}, service.ErrServiceNotFound
+	}
+	return service.ServiceView{Service: item}, nil
 }
-func (f *fakeOwnerRuleService) Update(_ context.Context, agentID string, id int, _ service.HTTPRuleInput) (service.HTTPRule, error) {
-	return service.HTTPRule{ID: id, AgentID: agentID, FrontendURL: "https://visible.example.com"}, nil
+func (f *fakeOwnerServiceCenter) Preview(context.Context, *int, service.ServiceInput) (service.ServicePreview, error) {
+	return service.ServicePreview{}, io.EOF
 }
-func (f *fakeOwnerRuleService) Delete(context.Context, string, int) (service.HTTPRule, error) {
-	return service.HTTPRule{}, io.EOF
+func (f *fakeOwnerServiceCenter) Create(context.Context, service.ServiceInput) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) Update(ctx context.Context, id int, _ service.ServiceInput) (service.ServiceMutationResult, error) {
+	view, err := f.Get(ctx, id)
+	return service.ServiceMutationResult{Service: view}, err
+}
+func (f *fakeOwnerServiceCenter) Patch(context.Context, int, service.ServicePatch) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) Delete(context.Context, int) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) Retry(context.Context, int) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) CompleteCutover(context.Context, int) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) CancelCutover(context.Context, int) (service.ServiceMutationResult, error) {
+	return service.ServiceMutationResult{}, io.EOF
+}
+func (f *fakeOwnerServiceCenter) Batch(context.Context, service.ServiceBatchInput) (service.ServiceBatchResult, error) {
+	return service.ServiceBatchResult{}, io.EOF
 }
 
 func TestAccessUserAccountOwnerContract(t *testing.T) {
@@ -657,7 +693,6 @@ func newUserAccountHTTP(t *testing.T) userAccountHTTP {
 		Config:        config.Config{PanelToken: "secret"},
 		SystemService: fakeSystemService{info: service.SystemInfo{Role: "master"}},
 		AgentService:  fakeOwnerAgentService{},
-		RuleService:   &fakeOwnerRuleService{},
 		AccessManager: manager,
 	}
 	mux := http.NewServeMux()
@@ -911,7 +946,7 @@ func TestResourceGroupStoreProtectsDefaultCatalogAndUnbindFallback(t *testing.T)
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-media", Name: "Media Edge"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveHTTPRules(t.Context(), "edge-media", []storage.HTTPRuleRow{{
+	if err := store.SeedHTTPRuleServices(t.Context(), "edge-media", []storage.HTTPRuleRow{{
 		ID: 1, FrontendURL: "https://media.example.com", BackendURL: "http://127.0.0.1:8096", Enabled: true,
 	}}); err != nil {
 		t.Fatal(err)
@@ -1292,7 +1327,6 @@ func newResourceGroupHTTP(t *testing.T) resourceGroupHTTP {
 		Config:        config.Config{PanelToken: "secret"},
 		SystemService: fakeSystemService{info: service.SystemInfo{Role: "master"}},
 		AgentService:  fakeOwnerAgentService{},
-		RuleService:   &fakeOwnerRuleService{},
 		AccessManager: manager,
 	}
 	mux := http.NewServeMux()

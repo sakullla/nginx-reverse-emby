@@ -87,10 +87,6 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 	if err := tx.AutoMigrate(
 		&DatasetSourceRow{}, &DatasetVersionRow{}, &DatasetBindingRow{}, &DatasetUploadRow{},
 		&AgentRow{},
-		&HTTPRuleRow{},
-		&AccessServiceRow{},
-		&AccessServiceOperationRow{},
-		&L4RuleRow{},
 		&ServiceRow{},
 		&RelayListenerRow{},
 		&EgressProfileRow{},
@@ -171,6 +167,9 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		&AlertTrafficThresholdRow{},
 		&AlertNodeStateRow{},
 	); err != nil {
+		return err
+	}
+	if err := upgradeExistingLegacyRuleTables(tx); err != nil {
 		return err
 	}
 	if err := cleanupLegacyPluginIndexes(ctx, db); err != nil {
@@ -430,19 +429,19 @@ func pluginRollbackResourceGroupEvidenceTx(ctx context.Context, tx *gorm.DB, ins
 		if owner.ResourceGroupID != binding.Consumer.ResourceGroupID || pluginDependencyConsumerOwnershipVersion(owner) != binding.Consumer.Version || !addGroup(owner.ResourceGroupID) {
 			return "", false, nil
 		}
-		var count int64
+		var exists bool
 		switch binding.Consumer.Kind {
 		case PluginDependencyConsumerHTTPRule:
-			err = tx.WithContext(ctx).Model(&HTTPRuleRow{}).Where("agent_id = ? AND id = ?", binding.TargetAgentID, consumerID).Count(&count).Error
+			exists, err = runtimeRuleEntryExists(tx.WithContext(ctx), true, binding.TargetAgentID, consumerID)
 		case PluginDependencyConsumerL4Rule:
-			err = tx.WithContext(ctx).Model(&L4RuleRow{}).Where("agent_id = ? AND id = ?", binding.TargetAgentID, consumerID).Count(&count).Error
+			exists, err = runtimeRuleEntryExists(tx.WithContext(ctx), false, binding.TargetAgentID, consumerID)
 		default:
 			return "", false, nil
 		}
 		if err != nil {
 			return "", false, err
 		}
-		if count != 1 {
+		if !exists {
 			return "", false, nil
 		}
 		var agentOwner ResourceBindingRow
@@ -914,17 +913,13 @@ func backfillSecurityResourceOwnershipAndQuota(ctx context.Context, db *gorm.DB)
 			kind, id, agentID, metric string
 		}
 		resources := make([]legacyResource, 0)
-		var httpRules []HTTPRuleRow
-		if err := tx.Find(&httpRules).Error; err != nil {
+		httpRules, l4Rules, err := runtimeRuleRowsForBootstrap(tx)
+		if err != nil {
 			return err
 		}
 		for _, row := range httpRules {
 			resources = append(resources, legacyResource{"http_rule", fmt.Sprintf("%s:%d", row.AgentID, row.ID), row.AgentID, "rule_count"})
 			resources = append(resources, legacyResource{"http_rule", fmt.Sprintf("%s:%d", row.AgentID, row.ID), row.AgentID, "application_count"})
-		}
-		var l4Rules []L4RuleRow
-		if err := tx.Find(&l4Rules).Error; err != nil {
-			return err
 		}
 		for _, row := range l4Rules {
 			resources = append(resources, legacyResource{"l4_rule", fmt.Sprintf("%s:%d", row.AgentID, row.ID), row.AgentID, "public_port_count"})
@@ -1253,6 +1248,19 @@ func createSQLiteEgressProfilesTable(ctx context.Context, db *gorm.DB) error {
 func bootstrapSQLiteLegacySchema(ctx context.Context, db *gorm.DB) error {
 	tx := db.WithContext(ctx)
 
+	hasHTTPRules := tx.Migrator().HasTable(&HTTPRuleRow{})
+	hasL4Rules := tx.Migrator().HasTable(&L4RuleRow{})
+	hasLegacyTable := func(model any) bool {
+		switch model.(type) {
+		case *HTTPRuleRow:
+			return hasHTTPRules
+		case *L4RuleRow:
+			return hasL4Rules
+		default:
+			return true
+		}
+	}
+
 	requiredIndexes := []struct {
 		model any
 		name  string
@@ -1262,6 +1270,9 @@ func bootstrapSQLiteLegacySchema(ctx context.Context, db *gorm.DB) error {
 		{model: &RelayListenerRow{}, name: "idx_relay_listeners_agent"},
 	}
 	for _, index := range requiredIndexes {
+		if !hasLegacyTable(index.model) {
+			continue
+		}
 		if tx.Migrator().HasIndex(index.model, index.name) {
 			continue
 		}
@@ -1318,7 +1329,7 @@ func bootstrapSQLiteLegacySchema(ctx context.Context, db *gorm.DB) error {
 		{column: "proxy_entry_auth", sql: `ALTER TABLE l4_rules ADD COLUMN proxy_entry_auth TEXT NOT NULL DEFAULT '{}'`},
 	}
 	for _, migration := range l4ColumnMigrations {
-		if tx.Migrator().HasColumn(&L4RuleRow{}, migration.column) {
+		if !hasL4Rules || tx.Migrator().HasColumn(&L4RuleRow{}, migration.column) {
 			continue
 		}
 		if err := tx.Exec(migration.sql).Error; err != nil {
@@ -1336,7 +1347,7 @@ func bootstrapSQLiteLegacySchema(ctx context.Context, db *gorm.DB) error {
 		{model: &L4RuleRow{}, column: "relay_layers", sql: `ALTER TABLE l4_rules ADD COLUMN relay_layers TEXT NOT NULL DEFAULT '[]'`},
 	}
 	for _, migration := range ruleColumnMigrations {
-		if tx.Migrator().HasColumn(migration.model, migration.column) {
+		if !hasLegacyTable(migration.model) || tx.Migrator().HasColumn(migration.model, migration.column) {
 			continue
 		}
 		if err := tx.Exec(migration.sql).Error; err != nil {
@@ -1344,17 +1355,32 @@ func bootstrapSQLiteLegacySchema(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 
+	legacyRuleStatements := []string{}
+	if hasHTTPRules {
+		legacyRuleStatements = append(legacyRuleStatements,
+			`UPDATE rules SET pass_proxy_headers = 1 WHERE pass_proxy_headers IS NULL`,
+			`UPDATE rules SET user_agent = '' WHERE user_agent IS NULL`,
+			`UPDATE rules SET custom_headers = '[]' WHERE custom_headers IS NULL OR trim(custom_headers) = ''`,
+			`UPDATE rules SET relay_chain = '[]' WHERE relay_chain IS NULL OR trim(relay_chain) = ''`,
+			`UPDATE rules SET relay_layers = '[]' WHERE relay_layers IS NULL OR trim(relay_layers) = ''`,
+			`UPDATE rules SET relay_obfs = 0 WHERE relay_obfs IS NULL`,
+		)
+	}
+	if hasL4Rules {
+		legacyRuleStatements = append(legacyRuleStatements,
+			`UPDATE l4_rules SET relay_layers = '[]' WHERE relay_layers IS NULL OR trim(relay_layers) = ''`,
+			`UPDATE l4_rules SET relay_obfs = 0 WHERE relay_obfs IS NULL`,
+			`UPDATE l4_rules SET listen_mode = 'tcp' WHERE listen_mode IS NULL OR trim(listen_mode) = ''`,
+			`UPDATE l4_rules SET proxy_entry_auth = '{}' WHERE proxy_entry_auth IS NULL OR trim(proxy_entry_auth) = ''`,
+		)
+	}
+	for _, stmt := range legacyRuleStatements {
+		if err := tx.Exec(stmt).Error; err != nil {
+			return err
+		}
+	}
+
 	normalizationStatements := []string{
-		`UPDATE rules SET pass_proxy_headers = 1 WHERE pass_proxy_headers IS NULL`,
-		`UPDATE rules SET user_agent = '' WHERE user_agent IS NULL`,
-		`UPDATE rules SET custom_headers = '[]' WHERE custom_headers IS NULL OR trim(custom_headers) = ''`,
-		`UPDATE rules SET relay_chain = '[]' WHERE relay_chain IS NULL OR trim(relay_chain) = ''`,
-		`UPDATE rules SET relay_layers = '[]' WHERE relay_layers IS NULL OR trim(relay_layers) = ''`,
-		`UPDATE rules SET relay_obfs = 0 WHERE relay_obfs IS NULL`,
-		`UPDATE l4_rules SET relay_layers = '[]' WHERE relay_layers IS NULL OR trim(relay_layers) = ''`,
-		`UPDATE l4_rules SET relay_obfs = 0 WHERE relay_obfs IS NULL`,
-		`UPDATE l4_rules SET listen_mode = 'tcp' WHERE listen_mode IS NULL OR trim(listen_mode) = ''`,
-		`UPDATE l4_rules SET proxy_entry_auth = '{}' WHERE proxy_entry_auth IS NULL OR trim(proxy_entry_auth) = ''`,
 		`UPDATE local_agent_state SET desired_version = '' WHERE desired_version IS NULL`,
 		`UPDATE local_agent_state SET last_apply_status = 'success' WHERE last_apply_status IS NULL OR trim(last_apply_status) = ''`,
 		`UPDATE local_agent_state SET last_apply_message = '' WHERE last_apply_message IS NULL`,
@@ -1438,7 +1464,7 @@ func migrateLegacyRuleCanonicalFields(ctx context.Context, db *gorm.DB) error {
 }
 
 func migrateLegacyHTTPRuleCanonicalFields(tx *gorm.DB) error {
-	if !tx.Migrator().HasColumn(&HTTPRuleRow{}, "backend_url") || !tx.Migrator().HasColumn(&HTTPRuleRow{}, "relay_chain") {
+	if !tx.Migrator().HasTable(&HTTPRuleRow{}) || !tx.Migrator().HasColumn(&HTTPRuleRow{}, "backend_url") || !tx.Migrator().HasColumn(&HTTPRuleRow{}, "relay_chain") {
 		return nil
 	}
 
@@ -1488,7 +1514,7 @@ func migrateLegacyHTTPRuleCanonicalFields(tx *gorm.DB) error {
 }
 
 func migrateLegacyL4RuleCanonicalFields(tx *gorm.DB) error {
-	if !tx.Migrator().HasColumn(&L4RuleRow{}, "upstream_host") || !tx.Migrator().HasColumn(&L4RuleRow{}, "upstream_port") || !tx.Migrator().HasColumn(&L4RuleRow{}, "relay_chain") {
+	if !tx.Migrator().HasTable(&L4RuleRow{}) || !tx.Migrator().HasColumn(&L4RuleRow{}, "upstream_host") || !tx.Migrator().HasColumn(&L4RuleRow{}, "upstream_port") || !tx.Migrator().HasColumn(&L4RuleRow{}, "relay_chain") {
 		return nil
 	}
 

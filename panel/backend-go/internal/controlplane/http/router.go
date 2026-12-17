@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
@@ -45,19 +44,6 @@ type AgentService interface {
 	SubscribeMonitorUpdates(context.Context) (<-chan service.AgentMonitorUpdate, func())
 }
 
-type AccessServiceAPI interface {
-	List(context.Context) ([]service.AccessServiceView, error)
-	Get(context.Context, string) (service.AccessServiceView, error)
-	Create(context.Context, string, []byte, service.AccessServiceInput) (service.AccessServiceView, error)
-	Correct(context.Context, string, string, []byte, service.AccessServiceInput) (service.AccessServiceView, error)
-	Update(context.Context, string, string, []byte, service.AccessServiceInput) (service.AccessServiceView, error)
-	Delete(context.Context, string, string, []byte) (service.AccessServiceView, error)
-	Retire(context.Context, string, string, []byte) (service.AccessServiceView, error)
-	Abandon(context.Context, string, string, []byte) (service.AccessServiceView, error)
-	Retry(context.Context, string, string, []byte) (service.AccessServiceView, error)
-	ConfirmClient(context.Context, string, string, []byte, service.AccessClientConfirmationInput) (service.AccessServiceView, error)
-}
-
 type TrafficService interface {
 	GetPolicy(context.Context, string) (service.TrafficPolicy, error)
 	UpdatePolicy(context.Context, string, service.TrafficPolicy) (service.TrafficPolicy, error)
@@ -67,24 +53,6 @@ type TrafficService interface {
 	Cleanup(context.Context, string) (service.TrafficCleanupResult, error)
 	Overview(ctx context.Context, agentFilter string, granularity string, agentNames map[string]string) (service.TrafficOverviewResult, error)
 	Aggregate(ctx context.Context, agentFilter string, granularity string, agentNames map[string]string) (service.TrafficAggregateResult, error)
-}
-
-type RuleService interface {
-	List(context.Context, string) ([]service.HTTPRule, error)
-	ListPage(context.Context, service.ListQuery) ([]service.HTTPRule, service.PageMeta, error)
-	Get(context.Context, string, int) (service.HTTPRule, error)
-	Create(context.Context, string, service.HTTPRuleInput) (service.HTTPRule, error)
-	Update(context.Context, string, int, service.HTTPRuleInput) (service.HTTPRule, error)
-	Delete(context.Context, string, int) (service.HTTPRule, error)
-}
-
-type L4RuleService interface {
-	List(context.Context, string) ([]service.L4Rule, error)
-	ListPage(context.Context, service.ListQuery) ([]service.L4Rule, service.PageMeta, error)
-	Get(context.Context, string, int) (service.L4Rule, error)
-	Create(context.Context, string, service.L4RuleInput) (service.L4Rule, error)
-	Update(context.Context, string, int, service.L4RuleInput) (service.L4Rule, error)
-	Delete(context.Context, string, int) (service.L4Rule, error)
 }
 
 type TaskService interface {
@@ -226,11 +194,14 @@ type AuditEventStore interface {
 }
 
 type Dependencies struct {
-	Config                       config.Config
-	SystemService                SystemService
-	AgentService                 AgentService
-	RuleService                  RuleService
-	L4RuleService                L4RuleService
+	Config        config.Config
+	SystemService SystemService
+	AgentService  AgentService
+	// ServiceService is the service center behind /services.
+	ServiceService ServiceCenterAPI
+	// HTTPEntries is the rule-shaped read view of web service entries used
+	// by plugin projections; it defaults to the services-backed API.
+	HTTPEntries                  HTTPEntryReader
 	VersionPolicyService         VersionPolicyService
 	EgressProfileService         EgressProfileService
 	AlertService                 AlertService
@@ -247,7 +218,6 @@ type Dependencies struct {
 	AgentControlLegacyContext    context.Context
 	AgentControlMigration        *service.ControlMigration
 	TrafficService               TrafficService
-	AccessService                AccessServiceAPI
 	RevisionService              RevisionService
 	MarketplaceService           MarketplaceAPI
 	PluginService                PluginAPI
@@ -277,7 +247,9 @@ type legacyRuleListService interface {
 	ListHTTPRules(context.Context, string) ([]service.HTTPRule, error)
 }
 
-type agentRuleServiceAdapter struct {
+// agentHTTPEntryAdapter serves the read-only HTTP entry view from an agent
+// service that lists runtime HTTP entries.
+type agentHTTPEntryAdapter struct {
 	agent legacyRuleListService
 }
 
@@ -397,31 +369,11 @@ func (unavailableEgressProfileService) Delete(context.Context, int) (service.Egr
 	return service.EgressProfile{}, fmt.Errorf("egress profile service unavailable")
 }
 
-func (a agentRuleServiceAdapter) List(ctx context.Context, agentID string) ([]service.HTTPRule, error) {
+func (a agentHTTPEntryAdapter) List(ctx context.Context, agentID string) ([]service.HTTPRule, error) {
 	return a.agent.ListHTTPRules(ctx, agentID)
 }
 
-func (a agentRuleServiceAdapter) ListPage(ctx context.Context, query service.ListQuery) ([]service.HTTPRule, service.PageMeta, error) {
-	rules, err := a.List(ctx, query.AgentID)
-	if err != nil {
-		return nil, service.PageMeta{}, err
-	}
-	query = service.NormalizeListQuery(query)
-	filtered := make([]service.HTTPRule, 0, len(rules))
-	for _, rule := range rules {
-		if query.Q != "" {
-			hay := strings.ToLower(rule.FrontendURL + " " + rule.AgentID + " " + rule.AgentName)
-			if !strings.Contains(hay, strings.ToLower(query.Q)) {
-				continue
-			}
-		}
-		filtered = append(filtered, rule)
-	}
-	page, meta := service.ApplyPage(filtered, query)
-	return page, meta, nil
-}
-
-func (a agentRuleServiceAdapter) Get(ctx context.Context, agentID string, id int) (service.HTTPRule, error) {
+func (a agentHTTPEntryAdapter) Get(ctx context.Context, agentID string, id int) (service.HTTPRule, error) {
 	rules, err := a.agent.ListHTTPRules(ctx, agentID)
 	if err != nil {
 		return service.HTTPRule{}, err
@@ -432,18 +384,6 @@ func (a agentRuleServiceAdapter) Get(ctx context.Context, agentID string, id int
 		}
 	}
 	return service.HTTPRule{}, service.ErrRuleNotFound
-}
-
-func (a agentRuleServiceAdapter) Create(context.Context, string, service.HTTPRuleInput) (service.HTTPRule, error) {
-	return service.HTTPRule{}, fmt.Errorf("%w: rule service is read-only", service.ErrInvalidArgument)
-}
-
-func (a agentRuleServiceAdapter) Update(context.Context, string, int, service.HTTPRuleInput) (service.HTTPRule, error) {
-	return service.HTTPRule{}, fmt.Errorf("%w: rule service is read-only", service.ErrInvalidArgument)
-}
-
-func (a agentRuleServiceAdapter) Delete(context.Context, string, int) (service.HTTPRule, error) {
-	return service.HTTPRule{}, fmt.Errorf("%w: rule service is read-only", service.ErrInvalidArgument)
 }
 
 func NewRouter(deps Dependencies) (http.Handler, error) {
@@ -559,35 +499,26 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/alerts/channels/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannel)))
 		mux.Handle(prefix+"/alerts/channels/{id}/test", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertChannelTest)))
 		mux.Handle(prefix+"/alerts/deliveries", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAlertDeliveries)))
-		mux.Handle(prefix+"/agents/{agentID}/rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentRules)))
-		mux.Handle(prefix+"/agents/{agentID}/rules/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentRule)))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProviders)))
 		mux.Handle(prefix+"/agents/{agentID}/http-backend-providers/{instanceID}/{providerID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPBackendProvider)))
-		mux.Handle(prefix+"/agents/{agentID}/rules/{id}/diagnose", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentRuleDiagnose)))
-		mux.Handle(prefix+"/agents/{agentID}/l4-rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentL4Rules)))
-		mux.Handle(prefix+"/agents/{agentID}/l4-rules/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentL4Rule)))
-		mux.Handle(prefix+"/agents/{agentID}/l4-rules/{id}/diagnose", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentL4RuleDiagnose)))
 		mux.Handle(prefix+"/agents/{agentID}/tasks/{taskID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentTask)))
 		mux.Handle(prefix+"/agents/{agentID}/relay-listeners", resolved.requirePanelToken(http.HandlerFunc(resolved.handleRelayListeners)))
 		mux.Handle(prefix+"/agents/{agentID}/relay-listeners/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleRelayListener)))
 		mux.Handle(prefix+"/agents/{agentID}/certificates", resolved.requirePanelToken(http.HandlerFunc(resolved.handleCertificates)))
 		mux.Handle(prefix+"/agents/{agentID}/certificates/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleCertificate)))
 		mux.Handle(prefix+"/agents/{agentID}/certificates/{id}/issue", resolved.requirePanelToken(http.HandlerFunc(resolved.handleIssueCertificate)))
-		mux.Handle(prefix+"/services", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServices)))
-		mux.Handle(prefix+"/services/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessService)))
-		mux.Handle(prefix+"/services/{id}/corrections", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServiceCorrection)))
-		mux.Handle(prefix+"/services/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServiceRetry)))
-		mux.Handle(prefix+"/services/{id}/retire", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServiceRetire)))
-		mux.Handle(prefix+"/services/{id}/abandon", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServiceAbandon)))
-		mux.Handle(prefix+"/services/{id}/client-confirmation", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAccessServiceConfirmation)))
-		mux.Handle(prefix+"/http-rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleHTTPRulesList)))
-		mux.Handle(prefix+"/l4-rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleL4RulesList)))
+		mux.Handle(prefix+"/services", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServices)))
+		mux.Handle(prefix+"/services/preview", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServicePreview)))
+		mux.Handle(prefix+"/services/batch", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceBatch)))
+		mux.Handle(prefix+"/services/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleService)))
+		mux.Handle(prefix+"/services/{id}/retry", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceRetry)))
+		mux.Handle(prefix+"/services/{id}/diagnose", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceDiagnose)))
+		mux.Handle(prefix+"/services/{id}/cutover/complete", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceCutoverComplete)))
+		mux.Handle(prefix+"/services/{id}/cutover/cancel", resolved.requirePanelToken(http.HandlerFunc(resolved.handleServiceCutoverCancel)))
 		mux.Handle(prefix+"/relay-listeners", resolved.requirePanelToken(http.HandlerFunc(resolved.handleRelayListenersList)))
 		mux.Handle(prefix+"/certificates", resolved.requirePanelToken(http.HandlerFunc(resolved.handleGlobalCertificates)))
 		mux.Handle(prefix+"/certificates/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleGlobalCertificate)))
 		mux.Handle(prefix+"/certificates/{id}/issue", resolved.requirePanelToken(http.HandlerFunc(resolved.handleIssueCertificate)))
-		mux.Handle(prefix+"/rules", resolved.requirePanelToken(http.HandlerFunc(resolved.handleLocalRules)))
-		mux.Handle(prefix+"/rules/{id}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleLocalRule)))
 		mux.Handle(prefix+"/stats", resolved.requirePanelToken(http.HandlerFunc(resolved.handleLocalStats)))
 		mux.Handle(prefix+"/apply", resolved.requirePanelToken(http.HandlerFunc(resolved.handleLocalApply)))
 		mux.Handle(prefix+"/version-policies", resolved.requirePanelToken(http.HandlerFunc(resolved.handleVersionPolicies)))
@@ -676,9 +607,9 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 	if (d.PluginService == nil) != (d.MarketplaceService == nil) {
 		return Dependencies{}, errors.New("plugin and marketplace services must be provided together")
 	}
-	if d.RuleService == nil {
+	if d.HTTPEntries == nil {
 		if legacy, ok := any(d.AgentService).(legacyRuleListService); ok {
-			d.RuleService = agentRuleServiceAdapter{agent: legacy}
+			d.HTTPEntries = agentHTTPEntryAdapter{agent: legacy}
 		}
 	}
 	if d.RevisionService == nil {
@@ -709,11 +640,12 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		}
 	}
 
-	needsOwnedStore := !d.hasCoreServices() || d.TrafficService == nil || (canOpenOwnedStore && (d.EgressProfileService == nil || d.PluginService == nil || d.MarketplaceService == nil))
-	if !needsOwnedStore && d.TaskService != nil && d.BackupService != nil && d.EgressProfileService != nil && (!canOpenOwnedStore || (d.PluginService != nil && d.MarketplaceService != nil)) {
+	ownedComplete := !canOpenOwnedStore || (d.PluginService != nil && d.MarketplaceService != nil && d.ServiceService != nil)
+	needsOwnedStore := !d.hasCoreServices() || d.TrafficService == nil || (canOpenOwnedStore && (d.EgressProfileService == nil || d.PluginService == nil || d.MarketplaceService == nil || d.ServiceService == nil))
+	if !needsOwnedStore && d.TaskService != nil && d.BackupService != nil && d.EgressProfileService != nil && ownedComplete {
 		return d, nil
 	}
-	if d.hasCoreServices() && d.TaskService != nil && d.BackupService != nil && d.EgressProfileService != nil && d.TrafficService == nil && !d.Config.TrafficStatsEnabled && (!canOpenOwnedStore || (d.PluginService != nil && d.MarketplaceService != nil)) {
+	if d.hasCoreServices() && d.TaskService != nil && d.BackupService != nil && d.EgressProfileService != nil && d.TrafficService == nil && !d.Config.TrafficStatsEnabled && ownedComplete {
 		d.TrafficService = unavailableTrafficService{}
 		return d, nil
 	}
@@ -762,12 +694,6 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 	}
 	if d.AgentService == nil {
 		d.AgentService = service.NewAgentService(d.Config, store)
-	}
-	if d.RuleService == nil {
-		d.RuleService = service.NewRuleService(d.Config, store)
-	}
-	if d.L4RuleService == nil {
-		d.L4RuleService = service.NewL4RuleService(d.Config, store)
 	}
 	if d.VersionPolicyService == nil {
 		d.VersionPolicyService = service.NewVersionPolicyService(store)
@@ -882,12 +808,12 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		if tasks, ok := d.TaskService.(*service.TaskService); ok {
 			manager.SetTaskService(tasks)
 		}
-		if d.RuleService != nil {
-			manager.SetRuleService(d.RuleService)
+		if rules, ok := d.HTTPEntries.(*service.ServiceHTTPRuleAPI); ok {
+			manager.SetRuleService(rules)
+		} else {
+			manager.SetRuleService(service.NewServiceHTTPRuleAPI(d.Config, store))
 		}
-		if d.L4RuleService != nil {
-			manager.SetL4RuleService(d.L4RuleService)
-		}
+		manager.SetL4RuleService(service.NewServiceL4RuleAPI(d.Config, store))
 		if sessions, ok := d.TaskService.(service.PluginHostChannelTaskDispatcher); ok {
 			manager.SetChannelTaskDispatcher(sessions)
 		}
@@ -934,13 +860,15 @@ func (d Dependencies) withDefaults() (Dependencies, error) {
 		// owned store when scheduler shutdown must be retried.
 		d.cleanup = joinDependentCleanup(scheduler.Close, d.cleanup)
 	}
-	if d.AccessService == nil {
-		var tasks *service.TaskService
-		if typed, ok := d.TaskService.(*service.TaskService); ok {
-			tasks = typed
-		}
-		if bound := service.BindAccessService(store, d.RuleService, d.L4RuleService, d.RelayListenerService, d.AgentService, d.CertificateService, tasks, d.TrafficService); bound != nil {
-			d.AccessService = bound
+	if d.HTTPEntries == nil {
+		d.HTTPEntries = service.NewServiceHTTPRuleAPI(d.Config, store)
+	}
+	if d.ServiceService == nil {
+		serviceCenter, reconciler := newOwnedServiceCenter(d, store)
+		if serviceCenter != nil {
+			d.ServiceService = serviceCenter
+			reconciler.Start()
+			d.cleanup = joinDependentCleanup(reconciler.Close, d.cleanup)
 		}
 	}
 
@@ -999,8 +927,6 @@ func trustedMarketplaceCredentialResolver(vault *secrets.Vault) marketplacepkg.C
 func (d Dependencies) hasCoreServices() bool {
 	return d.SystemService != nil &&
 		d.AgentService != nil &&
-		d.RuleService != nil &&
-		d.L4RuleService != nil &&
 		d.VersionPolicyService != nil &&
 		d.RelayListenerService != nil &&
 		d.CertificateService != nil
@@ -1060,8 +986,8 @@ func mapServiceError(err error) (int, map[string]any) {
 		return http.StatusConflict, errorPayload(err.Error())
 	case errors.Is(err, service.ErrConflict):
 		return http.StatusConflict, errorPayload(err.Error())
-	case errors.Is(err, service.ErrAccessServiceNotFound):
-		return http.StatusNotFound, errorPayload("access service not found")
+	case errors.Is(err, service.ErrServiceNotFound):
+		return http.StatusNotFound, errorPayloadCode("service_not_found", "service not found")
 	case errors.Is(err, service.ErrAgentNotFound):
 		return http.StatusNotFound, errorPayload("agent not found")
 	case errors.Is(err, service.ErrRuleNotFound):
@@ -1100,4 +1026,32 @@ func trafficStatsDisabledPayload() map[string]any {
 		"error": service.ErrTrafficStatsDisabled.Error(),
 		"code":  service.ErrCodeTrafficStatsDisabled,
 	}
+}
+
+// newOwnedServiceCenter wires the service center on the router-owned store
+// (tests and setups without an injected ServiceService) together with its
+// periodic reconciler. It returns nil when the agent or relay services
+// cannot back it.
+func newOwnedServiceCenter(d Dependencies, store *storage.GormStore) (*service.ServiceService, *service.ServiceReconciler) {
+	relays, ok := d.RelayListenerService.(interface {
+		List(context.Context, string) ([]service.RelayListener, error)
+		Create(context.Context, string, service.RelayListenerInput) (service.RelayListener, error)
+		Delete(context.Context, string, int) (service.RelayListener, error)
+		AccessRelaySecurity(context.Context) (service.AccessRelaySecurity, error)
+	})
+	if !ok || d.AgentService == nil || d.CertificateService == nil {
+		return nil, nil
+	}
+	var tasks *service.TaskService
+	if typed, ok := d.TaskService.(*service.TaskService); ok {
+		tasks = typed
+	}
+	serviceCenter := service.NewServiceService(d.Config, service.ServiceServiceDeps{
+		Store:  store,
+		Agents: d.AgentService,
+		Relays: relays,
+		Certs:  d.CertificateService,
+		Tasks:  tasks,
+	})
+	return serviceCenter, service.NewServiceReconciler(serviceCenter, 0, nil)
 }

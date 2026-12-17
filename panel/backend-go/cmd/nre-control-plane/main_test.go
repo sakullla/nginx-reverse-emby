@@ -30,13 +30,10 @@ func seedStartupLegacyRules(t *testing.T, cfg config.Config) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{{
+	if err := store.InsertLegacyRuleRows(ctx, []storage.HTTPRuleRow{{
 		ID: 3, AgentID: "local", EntryToken: "token-3", FrontendURL: "https://media.example.com",
 		BackendsJSON: `[{"url":"http://127.0.0.1:8096"}]`, Enabled: true, Revision: 2,
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveL4Rules(ctx, "local", []storage.L4RuleRow{{
+	}}, []storage.L4RuleRow{{
 		ID: 4, AgentID: "local", EntryToken: "token-4", Name: "ssh", Protocol: "tcp", ListenPort: 2222,
 		BackendsJSON: `[{"host":"10.0.0.4","port":22}]`, ListenMode: "tcp", Enabled: true, Revision: 1,
 	}}); err != nil {
@@ -88,33 +85,27 @@ func TestInitializeControlPlaneMigratesServiceCenterOnce(t *testing.T) {
 	}
 }
 
-// legacyV1PreServiceCenterBackup is the intended production wiring of
-// exportPreServiceCenterBackup (B3b assigns it in main.go once the backup
-// service is wired):
-//
-//	exportPreServiceCenterBackup = func(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error) {
-//		data, _, err := service.ExportLegacyV1Backup(ctx, cfg, store)
-//		return data, err
-//	}
-func legacyV1PreServiceCenterBackup(ctx context.Context, cfg config.Config, store *storage.GormStore) ([]byte, error) {
-	data, _, err := service.ExportLegacyV1Backup(ctx, cfg, store)
-	return data, err
-}
-
 // The archive written before the service center migration must be a v1
-// backup the importer accepts. While main.go leaves the exporter unset the
-// test injects the intended wiring; once it is wired the production exporter
-// is exercised as is.
+// backup the importer accepts, produced by the production exporter. It keeps
+// every rule-era row, including rows of agents deleted earlier.
 func TestPreServiceCenterBackupArchiveImportsAsV1(t *testing.T) {
 	cfg := serviceCenterStartupConfig(t)
 	// The v1 exporter covers the rules of known agents; the embedded local
 	// agent is enabled by default in production.
 	cfg.EnableLocalAgent = true
 	seedStartupLegacyRules(t, cfg)
-	if exportPreServiceCenterBackup == nil {
-		stubPreServiceCenterBackup(t, legacyV1PreServiceCenterBackup)
-	}
 	ctx := context.Background()
+	orphanStore, err := storage.NewConfiguredStore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := orphanStore.InsertLegacyRuleRows(ctx, []storage.HTTPRuleRow{{
+		ID: 9, AgentID: "deleted-edge", EntryToken: "token-9", FrontendURL: "https://orphan.example.com",
+		BackendsJSON: `[{"url":"http://10.0.0.9:80"}]`, Enabled: true, Revision: 1,
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = orphanStore.Close()
 	if err := initializeControlPlane(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +121,19 @@ func TestPreServiceCenterBackupArchiveImportsAsV1(t *testing.T) {
 	archive, err := os.ReadFile(record.Backups.Archive)
 	if err != nil {
 		t.Fatal(err)
+	}
+	inspectCfg := serviceCenterStartupConfig(t)
+	inspectStore, err := storage.NewConfiguredStore(inspectCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := service.NewBackupService(inspectCfg, inspectStore).Preview(ctx, archive)
+	_ = inspectStore.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts := preview.Manifest.Counts; counts.HTTPRules != 2 || counts.L4Rules != 1 {
+		t.Fatalf("pre-migration archive counts = %+v, want every legacy row including the orphan", counts)
 	}
 
 	restoreCfg := serviceCenterStartupConfig(t)
@@ -147,6 +151,8 @@ func TestPreServiceCenterBackupArchiveImportsAsV1(t *testing.T) {
 		t.Fatalf("archive package version = %d, want v1", result.Manifest.PackageVersion)
 	}
 	services, err := restoreStore.ListServices(ctx)
+	// The orphan rule references an agent that no longer exists and is
+	// skipped by the importer; the archive still preserves it.
 	if err != nil || len(services) != 2 {
 		t.Fatalf("restored services = %+v err=%v result=%+v", services, err, result)
 	}
@@ -183,9 +189,9 @@ func TestInitializeControlPlaneAbortsWithoutPreMigrationBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	rules, err := store.ListHTTPRules(context.Background(), "local")
-	if err != nil || len(rules) != 1 {
-		t.Fatalf("legacy rules must remain: %+v err=%v", rules, err)
+	rules, l4Rules, err := store.ListLegacyRuleRows(context.Background())
+	if err != nil || len(rules) != 1 || len(l4Rules) != 1 {
+		t.Fatalf("legacy rules must remain: %+v %+v err=%v", rules, l4Rules, err)
 	}
 	if _, marked, err := store.LoadServiceCenterMigrationRecord(context.Background()); err != nil || marked {
 		t.Fatalf("marker must not be written: marked=%v err=%v", marked, err)

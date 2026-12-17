@@ -93,7 +93,7 @@ func TestAgentSnapshotProjectsServicesAsV2Entries(t *testing.T) {
 func TestAgentSnapshotServiceSupersedesLegacyRuleSlot(t *testing.T) {
 	ctx := context.Background()
 	store := newSnapshotServicesTestStore(t)
-	if err := store.SaveHTTPRules(ctx, "local", []HTTPRuleRow{
+	if err := store.SeedHTTPRuleServices(ctx, "local", []HTTPRuleRow{
 		{ID: 31, FrontendURL: "http://legacy.example.com", BackendsJSON: `[{"url":"http://10.0.0.9"}]`, Enabled: true},
 		{ID: 32, FrontendURL: "http://unmigrated.example.com", BackendsJSON: `[{"url":"http://10.0.0.8"}]`, Enabled: true},
 	}); err != nil {

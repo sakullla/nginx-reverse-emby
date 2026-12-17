@@ -1,0 +1,583 @@
+package http
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service/servicespec"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+// ServiceCenterAPI is the service center (/services) used by the panel.
+type ServiceCenterAPI interface {
+	ListPage(context.Context, service.ServiceListQuery) (service.ServiceListPage, error)
+	Get(context.Context, int) (service.ServiceView, error)
+	Preview(context.Context, *int, service.ServiceInput) (service.ServicePreview, error)
+	Create(context.Context, service.ServiceInput) (service.ServiceMutationResult, error)
+	Update(context.Context, int, service.ServiceInput) (service.ServiceMutationResult, error)
+	Patch(context.Context, int, service.ServicePatch) (service.ServiceMutationResult, error)
+	Delete(context.Context, int) (service.ServiceMutationResult, error)
+	Retry(context.Context, int) (service.ServiceMutationResult, error)
+	CompleteCutover(context.Context, int) (service.ServiceMutationResult, error)
+	CancelCutover(context.Context, int) (service.ServiceMutationResult, error)
+	Batch(context.Context, service.ServiceBatchInput) (service.ServiceBatchResult, error)
+}
+
+// serviceAuthorizationResolver maps a service to the resource key that
+// authorizes it (its entry's http_rule / l4_rule key).
+type serviceAuthorizationResolver interface {
+	ServiceAuthorizationKey(context.Context, int) (string, string, bool, error)
+}
+
+// HTTPEntryReader is the read-only rule-shaped view of web service entries
+// used by plugin projections (published entries).
+type HTTPEntryReader interface {
+	List(context.Context, string) ([]service.HTTPRule, error)
+	Get(context.Context, string, int) (service.HTTPRule, error)
+}
+
+const maxServiceRequestBytes = 1 << 20
+
+func (d Dependencies) serviceCenterUnavailable(w http.ResponseWriter) bool {
+	if d.ServiceService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayloadCode("service_center_unavailable", "service center is unavailable"))
+		return true
+	}
+	return false
+}
+
+func (d Dependencies) handleServices(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		d.listServices(w, r)
+	case http.MethodPost:
+		var input service.ServiceInput
+		if !readServiceJSON(w, r, &input) {
+			return
+		}
+		result, err := d.ServiceService.Create(r.Context(), input)
+		if err != nil {
+			err = d.auditQuotaDenial(r, err, "agent", strings.TrimSpace(input.EntryAgentID))
+			writeServiceError(w, err)
+			return
+		}
+		d.writeServiceMutation(w, r, http.StatusCreated, result)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+	}
+}
+
+func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
+	values := r.URL.Query()
+	query := service.ServiceListQuery{
+		Kind:    strings.TrimSpace(values.Get("kind")),
+		AgentID: strings.TrimSpace(values.Get("agent_id")),
+		Status:  strings.TrimSpace(values.Get("status")),
+		Tag:     strings.TrimSpace(values.Get("tag")),
+		Q:       strings.TrimSpace(values.Get("q")),
+		Sort:    strings.TrimSpace(values.Get("sort")),
+	}
+	for _, field := range []struct {
+		name   string
+		target *int
+	}{{"page", &query.Page}, {"page_size", &query.PageSize}} {
+		raw := strings.TrimSpace(values.Get(field.name))
+		if raw == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid "+field.name))
+			return
+		}
+		*field.target = parsed
+	}
+	if query.PageSize > service.MaxListPageSize {
+		query.PageSize = service.MaxListPageSize
+	}
+	if !d.accessFilteringActive(r.Context()) {
+		page, err := d.ServiceService.ListPage(r.Context(), query)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeServiceListPage(w, page)
+		return
+	}
+	// Restricted actors see the services whose entry they may access; filter
+	// before paging so totals and counts stay exact.
+	requestedPage, requestedSize := query.Page, query.PageSize
+	query.Page, query.PageSize = 1, 0
+	all, err := d.ServiceService.ListPage(r.Context(), query)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	visible := make([]service.ServiceView, 0, len(all.Items))
+	for _, view := range all.Items {
+		ok, err := d.serviceVisible(r.Context(), view)
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		if ok {
+			visible = append(visible, view)
+		}
+	}
+	writeServiceListPage(w, pageServiceViews(visible, requestedPage, requestedSize, nil))
+}
+
+func pageServiceViews(views []service.ServiceView, page, pageSize int, counts map[string]int) service.ServiceListPage {
+	if counts == nil {
+		counts = map[string]int{"all": len(views), storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+		for _, view := range views {
+			counts[view.Kind]++
+		}
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = len(views)
+		if pageSize == 0 {
+			pageSize = 1
+		}
+	}
+	start := (page - 1) * pageSize
+	if start > len(views) {
+		start = len(views)
+	}
+	end := start + pageSize
+	if end > len(views) {
+		end = len(views)
+	}
+	return service.ServiceListPage{Items: views[start:end], Total: len(views), Page: page, PageSize: pageSize, Counts: counts}
+}
+
+func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage) {
+	items := page.Items
+	if items == nil {
+		items = []service.ServiceView{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"services":  items,
+		"total":     page.Total,
+		"page":      page.Page,
+		"page_size": page.PageSize,
+		"counts":    page.Counts,
+	})
+}
+
+func (d Dependencies) serviceVisible(ctx context.Context, view service.ServiceView) (bool, error) {
+	kind := "http_rule"
+	if view.Kind == storage.ServiceKindPort {
+		kind = "l4_rule"
+	}
+	return d.visibleResource(ctx, kind, resourceKey(view.EntryAgentID, view.ID))
+}
+
+func (d Dependencies) handleServicePreview(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	var id *int
+	if raw := strings.TrimSpace(r.URL.Query().Get("id")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid service id"))
+			return
+		}
+		if !d.authorizeServiceID(w, r, parsed) {
+			return
+		}
+		id = &parsed
+	}
+	var input service.ServiceInput
+	if !readServiceJSON(w, r, &input) {
+		return
+	}
+	preview, err := d.ServiceService.Preview(r.Context(), id, input)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preview": preview})
+}
+
+func (d Dependencies) handleService(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	id, ok := servicePathID(w, r)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		view, err := d.ServiceService.Get(r.Context(), id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		visible, err := d.serviceVisible(r.Context(), view)
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		if !visible {
+			writeServiceError(w, service.ErrServiceNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "service": view})
+	case http.MethodPut:
+		var input service.ServiceInput
+		if !readServiceJSON(w, r, &input) {
+			return
+		}
+		result, err := d.ServiceService.Update(r.Context(), id, input)
+		if err != nil {
+			err = d.auditQuotaDenial(r, err, "agent", strings.TrimSpace(input.EntryAgentID))
+			writeServiceError(w, err)
+			return
+		}
+		d.writeServiceMutation(w, r, http.StatusOK, result)
+	case http.MethodPatch:
+		var patch service.ServicePatch
+		if !readServiceJSON(w, r, &patch) {
+			return
+		}
+		result, err := d.ServiceService.Patch(r.Context(), id, patch)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		d.writeServiceMutation(w, r, http.StatusOK, result)
+	case http.MethodDelete:
+		result, err := d.ServiceService.Delete(r.Context(), id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		d.writeServiceMutation(w, r, http.StatusOK, result)
+	default:
+		w.Header().Set("Allow", "GET, PUT, PATCH, DELETE")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+	}
+}
+
+func (d Dependencies) handleServiceRetry(w http.ResponseWriter, r *http.Request) {
+	d.handleServiceAction(w, r, d.serviceRetry)
+}
+
+func (d Dependencies) handleServiceCutoverComplete(w http.ResponseWriter, r *http.Request) {
+	d.handleServiceAction(w, r, d.serviceCompleteCutover)
+}
+
+func (d Dependencies) handleServiceCutoverCancel(w http.ResponseWriter, r *http.Request) {
+	d.handleServiceAction(w, r, d.serviceCancelCutover)
+}
+
+func (d Dependencies) serviceRetry(ctx context.Context, id int) (service.ServiceMutationResult, error) {
+	return d.ServiceService.Retry(ctx, id)
+}
+
+func (d Dependencies) serviceCompleteCutover(ctx context.Context, id int) (service.ServiceMutationResult, error) {
+	return d.ServiceService.CompleteCutover(ctx, id)
+}
+
+func (d Dependencies) serviceCancelCutover(ctx context.Context, id int) (service.ServiceMutationResult, error) {
+	return d.ServiceService.CancelCutover(ctx, id)
+}
+
+func (d Dependencies) handleServiceAction(w http.ResponseWriter, r *http.Request, run func(context.Context, int) (service.ServiceMutationResult, error)) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	id, ok := servicePathID(w, r)
+	if !ok {
+		return
+	}
+	result, err := run(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	d.writeServiceMutation(w, r, http.StatusOK, result)
+}
+
+func (d Dependencies) handleServiceBatch(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	var input service.ServiceBatchInput
+	if !readServiceJSON(w, r, &input) {
+		return
+	}
+	// Every item must be accessible to the caller; the batch is refused as
+	// a whole otherwise.
+	for _, id := range input.IDs {
+		if !d.authorizeServiceID(w, r, id) {
+			return
+		}
+	}
+	result, err := d.ServiceService.Batch(r.Context(), input)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "batch": result})
+}
+
+// handleServiceDiagnose dispatches a diagnose task to the entry node of the
+// service. Web services and TCP port services are supported; the task
+// payload carries service_id/kind (and rule_id for agents that predate the
+// service center).
+func (d Dependencies) handleServiceDiagnose(w http.ResponseWriter, r *http.Request) {
+	if d.serviceCenterUnavailable(w) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	if d.TaskService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("task service is unavailable"))
+		return
+	}
+	id, ok := servicePathID(w, r)
+	if !ok {
+		return
+	}
+	view, err := d.ServiceService.Get(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	request, err := serviceDiagnoseTask(view)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	task, err := d.TaskService.CreateAndDispatch(request)
+	if err != nil {
+		status, body := mapServiceError(err)
+		writeJSON(w, status, body)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "task_id": task.ID, "task": task})
+}
+
+func serviceDiagnoseTask(view service.ServiceView) (service.TaskCreateRequest, error) {
+	if !view.Enabled {
+		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("service is disabled"))
+	}
+	if view.Status == service.ServiceStatusDeleting {
+		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("service is being deleted"))
+	}
+	backendCount := len(view.Backends)
+	if backendCount == 0 {
+		backendCount = 1
+	}
+	pathCount := diagnosticRelayPathCount(view.Routing.RelayLayers)
+	switch view.Kind {
+	case storage.ServiceKindWeb:
+		return service.TaskCreateRequest{
+			AgentID: view.EntryAgentID,
+			Type:    service.TaskTypeDiagnoseHTTPRule,
+			Payload: map[string]any{"service_id": view.ID, "kind": "http", "rule_id": view.ID, "rule_kind": "http"},
+			TTL:     diagnosticTaskTTL(service.TaskTypeDiagnoseHTTPRule, backendCount*pathCount),
+		}, nil
+	case storage.ServiceKindPort:
+		if !strings.EqualFold(strings.TrimSpace(view.Entry.Protocol), "tcp") {
+			return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("only tcp port services support diagnostics"))
+		}
+		return service.TaskCreateRequest{
+			AgentID: view.EntryAgentID,
+			Type:    service.TaskTypeDiagnoseL4TCPRule,
+			Payload: map[string]any{"service_id": view.ID, "kind": "l4", "rule_id": view.ID, "rule_kind": "l4_tcp"},
+			TTL:     diagnosticTaskTTL(service.TaskTypeDiagnoseL4TCPRule, backendCount*pathCount),
+		}, nil
+	default:
+		return service.TaskCreateRequest{}, errors.Join(service.ErrInvalidArgument, errors.New("unknown service kind"))
+	}
+}
+
+// writeServiceMutation writes a service write result. Writes that produced
+// a revision return the 202 revision envelope (with Location and replay);
+// metadata-only writes return 200 (or 201 for create).
+func (d Dependencies) writeServiceMutation(w http.ResponseWriter, r *http.Request, status int, result service.ServiceMutationResult) {
+	extra := map[string]any{}
+	if result.Operation != nil {
+		extra["service_operation"] = result.Operation
+	}
+	if result.Plan != nil {
+		extra["plan"] = result.Plan
+	}
+	if len(result.Warnings) > 0 {
+		extra["warnings"] = result.Warnings
+	}
+	d.writeMutationResource(w, r, status, "service", result.Service, extra)
+}
+
+func servicePathID(w http.ResponseWriter, r *http.Request) (int, bool) {
+	id, err := strconv.Atoi(strings.TrimSpace(r.PathValue("id")))
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid service id"))
+		return 0, false
+	}
+	return id, true
+}
+
+// authorizeServiceID checks resource write access to one service for
+// restricted actors (batch items and preview targets are not in the path).
+func (d Dependencies) authorizeServiceID(w http.ResponseWriter, r *http.Request, id int) bool {
+	if !d.accessFilteringActive(r.Context()) {
+		return true
+	}
+	actor, _ := actorFromRequest(r)
+	kind, resourceID := "service", strconv.Itoa(id)
+	if resolver, ok := d.ServiceService.(serviceAuthorizationResolver); ok {
+		resolvedKind, resolvedID, found, err := resolver.ServiceAuthorizationKey(r.Context(), id)
+		if err != nil {
+			writeAccessError(w, err)
+			return false
+		}
+		if found {
+			kind, resourceID = resolvedKind, resolvedID
+		}
+	}
+	if err := d.AccessManager.AuthorizeResource(r.Context(), actor, requestPermission(r), kind, resourceID); err != nil {
+		writeAccessError(w, err)
+		return false
+	}
+	return true
+}
+
+// resolveServiceResource maps the "service" request resource to the entry
+// resource that carries its access bindings.
+func (d Dependencies) resolveServiceResource(ctx context.Context, kind, id string) (string, string) {
+	if kind != "service" || d.ServiceService == nil {
+		return kind, id
+	}
+	resolver, ok := d.ServiceService.(serviceAuthorizationResolver)
+	if !ok {
+		return kind, id
+	}
+	numericID, err := strconv.Atoi(id)
+	if err != nil || numericID <= 0 {
+		return kind, id
+	}
+	resolvedKind, resolvedID, found, err := resolver.ServiceAuthorizationKey(ctx, numericID)
+	if err != nil || !found {
+		return kind, id
+	}
+	return resolvedKind, resolvedID
+}
+
+func readServiceJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxServiceRequestBytes))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
+		return false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
+		return false
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
+		return false
+	}
+	return true
+}
+
+// writeServiceError reports field errors with their locations (400, or 409
+// for entry conflicts) and maps the remaining errors like other resources.
+func writeServiceError(w http.ResponseWriter, err error) {
+	if fields := servicespec.FieldErrors(err); len(fields) > 0 {
+		status := http.StatusBadRequest
+		code := "validation_failed"
+		if errors.Is(err, servicespec.ErrConflict) {
+			status = http.StatusConflict
+			code = "service_conflict"
+		}
+		payload := errorPayloadCode(code, err.Error())
+		payload["fields"] = fields
+		writeJSON(w, status, payload)
+		return
+	}
+	if errors.Is(err, servicespec.ErrConflict) {
+		writeJSON(w, http.StatusConflict, errorPayloadCode("service_conflict", err.Error()))
+		return
+	}
+	status, payload := mapServiceError(err)
+	writeJSON(w, status, payload)
+}
+
+func (d Dependencies) handleHTTPBackendProviders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	providers, ok := d.PluginService.(HTTPBackendProviderAPI)
+	actor, hasActor := actorFromRequest(r)
+	if !ok || !hasActor {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("HTTP backend provider catalog unavailable"))
+		return
+	}
+	result, err := providers.ListHTTPBackendProvidersForActor(r.Context(), r.PathValue("agentID"), actor)
+	if err != nil {
+		status, payload := mapServiceError(err)
+		writeJSON(w, status, payload)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "providers": result})
+}
+
+func (d Dependencies) handleHTTPBackendProvider(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	providers, ok := d.PluginService.(HTTPBackendProviderAPI)
+	actor, hasActor := actorFromRequest(r)
+	if !ok || !hasActor {
+		writeJSON(w, http.StatusServiceUnavailable, errorPayload("HTTP backend provider catalog unavailable"))
+		return
+	}
+	result, err := providers.HTTPBackendProviderForActor(r.Context(), r.PathValue("agentID"), r.PathValue("instanceID"), r.PathValue("providerID"), actor)
+	if err != nil {
+		status, payload := mapServiceError(err)
+		writeJSON(w, status, payload)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "provider": result})
+}

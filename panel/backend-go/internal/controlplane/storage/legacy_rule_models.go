@@ -1,5 +1,12 @@
 package storage
 
+import (
+	"context"
+	"fmt"
+
+	"gorm.io/gorm"
+)
+
 // Legacy rule-era row models. The service center stores every published
 // service in the services table (see service_models.go); these rows remain only
 // so the one-time service center migration, v1 backup import and the remaining
@@ -119,4 +126,229 @@ func (HTTPRuleRow) TableName() string {
 
 func (L4RuleRow) TableName() string {
 	return "l4_rules"
+}
+
+// legacyRuleModels are the rule-era tables. Bootstrap never creates them; an
+// existing pre-migration database keeps them until the service center
+// migration converts and drops them.
+func legacyRuleModels() []any {
+	return []any{&HTTPRuleRow{}, &L4RuleRow{}, &AccessServiceRow{}, &AccessServiceOperationRow{}}
+}
+
+// upgradeExistingLegacyRuleTables brings rule-era tables that still exist up
+// to the last rule-era column set so the migration can read them. Missing
+// tables are left missing.
+func upgradeExistingLegacyRuleTables(tx *gorm.DB) error {
+	for _, model := range legacyRuleModels() {
+		if !tx.Migrator().HasTable(model) {
+			continue
+		}
+		if err := tx.AutoMigrate(model); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runtimeRuleRowsForBootstrap returns every runtime entry the bootstrap
+// backfills must see: rule-era rows while their tables exist (before the
+// service center migration) and the compiled services.
+func runtimeRuleRowsForBootstrap(tx *gorm.DB) ([]HTTPRuleRow, []L4RuleRow, error) {
+	httpRows := []HTTPRuleRow{}
+	l4Rows := []L4RuleRow{}
+	if tx.Migrator().HasTable(&HTTPRuleRow{}) {
+		if err := tx.Find(&httpRows).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if tx.Migrator().HasTable(&L4RuleRow{}) {
+		if err := tx.Find(&l4Rows).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if !tx.Migrator().HasTable(&ServiceRow{}) {
+		return httpRows, l4Rows, nil
+	}
+	var serviceRows []ServiceRow
+	if err := tx.Order("id").Find(&serviceRows).Error; err != nil {
+		return nil, nil, err
+	}
+	services, err := DecodeServiceRows(serviceRows)
+	if err != nil {
+		return nil, nil, err
+	}
+	compiled, err := CompileServicesRows(services)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]struct{}{}
+	for _, row := range httpRows {
+		seen[fmt.Sprintf("%s\x00%d", row.AgentID, row.ID)] = struct{}{}
+	}
+	for _, row := range compiled.HTTPRules {
+		if _, dup := seen[fmt.Sprintf("%s\x00%d", row.AgentID, row.ID)]; !dup {
+			httpRows = append(httpRows, row)
+		}
+	}
+	seen = map[string]struct{}{}
+	for _, row := range l4Rows {
+		seen[fmt.Sprintf("%s\x00%d", row.AgentID, row.ID)] = struct{}{}
+	}
+	for _, row := range compiled.L4Rules {
+		if _, dup := seen[fmt.Sprintf("%s\x00%d", row.AgentID, row.ID)]; !dup {
+			l4Rows = append(l4Rows, row)
+		}
+	}
+	return httpRows, l4Rows, nil
+}
+
+// runtimeRuleEntryExists reports whether agentID runs the HTTP (http=true) or
+// L4 runtime entry id, in a rule-era table or a compiled service.
+func runtimeRuleEntryExists(tx *gorm.DB, http bool, agentID string, id int) (bool, error) {
+	httpRows, l4Rows, err := runtimeRuleRowsForBootstrap(tx)
+	if err != nil {
+		return false, err
+	}
+	if http {
+		for _, row := range httpRows {
+			if row.AgentID == agentID && row.ID == id {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	for _, row := range l4Rows {
+		if row.AgentID == agentID && row.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ListLegacyRuleRows reads every row of the rule-era rules and l4_rules
+// tables, across all agents including agents that no longer exist. It is
+// used by the pre-migration v1 backup; missing tables read as empty.
+func (s *GormStore) ListLegacyRuleRows(ctx context.Context) ([]HTTPRuleRow, []L4RuleRow, error) {
+	httpRows := []HTTPRuleRow{}
+	l4Rows := []L4RuleRow{}
+	db := s.db.WithContext(ctx)
+	if db.Migrator().HasTable(&HTTPRuleRow{}) {
+		if err := db.Order("agent_id, id").Find(&httpRows).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	if db.Migrator().HasTable(&L4RuleRow{}) {
+		if err := db.Order("agent_id, id").Find(&l4Rows).Error; err != nil {
+			return nil, nil, err
+		}
+	}
+	for index := range httpRows {
+		normalizeHTTPRuleRow(&httpRows[index])
+	}
+	for index := range l4Rows {
+		normalizeL4RuleRow(&l4Rows[index])
+	}
+	return httpRows, l4Rows, nil
+}
+
+// InsertLegacyRuleRows writes rule-era rows into the legacy tables, creating
+// them when missing. It exists for migration fixtures and tooling that need a
+// pre-service-center database; the control plane itself never writes them.
+func (s *GormStore) InsertLegacyRuleRows(ctx context.Context, httpRows []HTTPRuleRow, l4Rows []L4RuleRow) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&HTTPRuleRow{}, &L4RuleRow{}); err != nil {
+			return err
+		}
+		for _, row := range httpRows {
+			if row.EntryToken == "" {
+				token, err := newPolicyEntryToken()
+				if err != nil {
+					return err
+				}
+				row.EntryToken = token
+			}
+			normalizeHTTPRuleRow(&row)
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		for _, row := range l4Rows {
+			if row.EntryToken == "" {
+				token, err := newPolicyEntryToken()
+				if err != nil {
+					return err
+				}
+				row.EntryToken = token
+			}
+			normalizeL4RuleRow(&row)
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// InsertLegacyAccessServiceRows writes rule-era access service rows (fixture
+// and tooling helper, see InsertLegacyRuleRows).
+func (s *GormStore) InsertLegacyAccessServiceRows(ctx context.Context, rows []AccessServiceRow) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&AccessServiceRow{}, &AccessServiceOperationRow{}); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// deleteRuntimeEntryOwnerTx removes the runtime entry (agentID, id): the
+// service that compiles to it and, while it still exists, the rule-era row.
+func deleteRuntimeEntryOwnerTx(tx *gorm.DB, http bool, agentID string, id int) error {
+	if http && tx.Migrator().HasTable(&HTTPRuleRow{}) {
+		if err := tx.Where("agent_id = ? AND id = ?", agentID, id).Delete(&HTTPRuleRow{}).Error; err != nil {
+			return err
+		}
+	}
+	if !http && tx.Migrator().HasTable(&L4RuleRow{}) {
+		if err := tx.Where("agent_id = ? AND id = ?", agentID, id).Delete(&L4RuleRow{}).Error; err != nil {
+			return err
+		}
+	}
+	if !tx.Migrator().HasTable(&ServiceRow{}) {
+		return nil
+	}
+	var serviceRows []ServiceRow
+	if err := tx.Order("id").Find(&serviceRows).Error; err != nil {
+		return err
+	}
+	for _, row := range serviceRows {
+		service, err := DecodeServiceRow(row)
+		if err != nil {
+			return err
+		}
+		compiled, err := CompileServiceRows(service)
+		if err != nil {
+			return err
+		}
+		owns := false
+		if http {
+			for _, entry := range compiled.HTTPRules {
+				owns = owns || (entry.AgentID == agentID && entry.ID == id)
+			}
+		} else {
+			for _, entry := range compiled.L4Rules {
+				owns = owns || (entry.AgentID == agentID && entry.ID == id)
+			}
+		}
+		if owns {
+			if err := tx.Where("id = ?", row.ID).Delete(&ServiceRow{}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

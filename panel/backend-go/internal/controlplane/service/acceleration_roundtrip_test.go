@@ -22,7 +22,7 @@ func TestAccelerationOptionsSurviveConfigurationRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
-	rules := NewRuleService(config.Config{LocalAgentID: "local"}, store)
+	rules := &ruleService{cfg: config.Config{LocalAgentID: "local"}, store: store}
 	rule := HTTPRule{AgentID: "local", FrontendURL: "https://media.example", Backends: []HTTPRuleBackend{{URL: "http://origin.example"}}}
 	listener := RelayListener{AgentID: "local", Name: "edge", ListenPort: 7443}
 	on, off := true, false
@@ -46,7 +46,7 @@ func TestAccelerationOptionsSurviveConfigurationRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SaveHTTPRules(ctx, "local", []storage.HTTPRuleRow{httpRuleToRow(rule)}); err != nil {
+			if err := store.SeedHTTPRuleServices(ctx, "local", []storage.HTTPRuleRow{httpRuleToRow(rule)}); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.SaveRelayListeners(ctx, "local", []storage.RelayListenerRow{relayListenerToRow(listener)}); err != nil {

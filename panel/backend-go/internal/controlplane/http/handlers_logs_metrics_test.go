@@ -81,8 +81,6 @@ func newT7TestRouter(t *testing.T, metricsToken string, configureVault func(*sec
 	t.Cleanup(func() { _ = taskSvc.Close() })
 
 	agentSvc := service.NewAgentService(cfg, store)
-	ruleSvc := service.NewRuleService(cfg, store)
-	l4Svc := service.NewL4RuleService(cfg, store)
 	relaySvc := service.NewRelayListenerService(cfg, store)
 	certSvc := service.NewCertificateService(cfg, store)
 	verSvc := service.NewVersionPolicyService(store)
@@ -94,8 +92,6 @@ func newT7TestRouter(t *testing.T, metricsToken string, configureVault func(*sec
 		Config:               cfg,
 		SystemService:        service.NewSystemService(cfg),
 		AgentService:         agentSvc,
-		RuleService:          ruleSvc,
-		L4RuleService:        l4Svc,
 		VersionPolicyService: verSvc,
 		EgressProfileService: egressSvc,
 		AlertService:         alertSvc,
@@ -199,8 +195,7 @@ func TestMetricsTokenScopeAndBusinessMetricsExport(t *testing.T) {
 	// 4. Strictly rejected on ALL management API endpoints regardless of header used.
 	managementPaths := []string{
 		"/api/agents",
-		"/api/http-rules",
-		"/api/l4-rules",
+		"/api/services",
 		"/api/access/audit-events",
 		"/api/audit-logs",
 		"/api/info",
@@ -411,28 +406,30 @@ func TestAgentAccessAndRuntimeLogsLocalRemoteAndOffline(t *testing.T) {
 func TestCRUDMutationAuditMiddlewareRedactsSecretsAndFilters(t *testing.T) {
 	handler, _, _ := newT7TestRouter(t, "", nil)
 
-	// Mutate an HTTP rule with Basic Auth password + custom token header.
-	rulePayload := map[string]any{
-		"frontend_url": "https://audit-demo.example.com",
-		"backends":     []map[string]any{{"url": "http://127.0.0.1:8096"}},
-		"basic_auth": map[string]any{
+	// Create a web service with a Basic Auth password.
+	servicePayload := map[string]any{
+		"kind":           "web",
+		"entry_agent_id": "local",
+		"entry":          map[string]any{"frontend_url": "http://audit-demo.example.com"},
+		"backends":       []map[string]any{{"url": "http://127.0.0.1:8096"}},
+		"options": map[string]any{"basic_auth": map[string]any{
 			"enabled": true,
 			"realm":   "Demo",
 			"users":   []map[string]any{{"username": "alice", "password": "super-secret-password-999"}},
-		},
+		}},
 	}
-	bodyBytes, _ := json.Marshal(rulePayload)
-	reqCreate := httptest.NewRequest(http.MethodPost, "/api/agents/local/rules", bytes.NewReader(bodyBytes))
+	bodyBytes, _ := json.Marshal(servicePayload)
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/services", bytes.NewReader(bodyBytes))
 	reqCreate.Header.Set("Content-Type", "application/json")
 	reqCreate.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
 	recCreate := httptest.NewRecorder()
 	handler.ServeHTTP(recCreate, reqCreate)
 	if recCreate.Code != http.StatusCreated && recCreate.Code != http.StatusOK && recCreate.Code != http.StatusAccepted {
-		t.Fatalf("create rule failed: %d %s", recCreate.Code, recCreate.Body.String())
+		t.Fatalf("create service failed: %d %s", recCreate.Code, recCreate.Body.String())
 	}
 
 	// Query filtered audit logs via /api/audit-logs.
-	reqAudit := httptest.NewRequest(http.MethodGet, "/api/audit-logs?target_kind=http_rule&action=http_rule.create&limit=10", nil)
+	reqAudit := httptest.NewRequest(http.MethodGet, "/api/audit-logs?target_kind=service&action=service.create&limit=10", nil)
 	reqAudit.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
 	recAudit := httptest.NewRecorder()
 	handler.ServeHTTP(recAudit, reqAudit)
@@ -443,17 +440,17 @@ func TestCRUDMutationAuditMiddlewareRedactsSecretsAndFilters(t *testing.T) {
 	if strings.Contains(auditBody, "super-secret-password-999") || strings.Contains(auditBody, "panel-admin-secret-token-123") {
 		t.Fatalf("SECURITY VIOLATION: secret leaked in audit log: %s", auditBody)
 	}
-	if !strings.Contains(auditBody, "http_rule.create") || !strings.Contains(auditBody, "[REDACTED]") {
-		t.Fatalf("expected redacted http_rule.create audit event, got: %s", auditBody)
+	if !strings.Contains(auditBody, "service.create") || !strings.Contains(auditBody, "[REDACTED]") {
+		t.Fatalf("expected redacted service.create audit event, got: %s", auditBody)
 	}
 }
 
 func TestPerRuleAccessLogEnabledAndDisabledQueryFlag(t *testing.T) {
 	handler, store, taskSvc := newT7TestRouter(t, "", nil)
 
-	// 1. Create HTTP rule with access_log_enabled=false.
-	httpBody := `{"frontend_url":"https://quiet-http.example.com","backends":[{"url":"http://127.0.0.1:8096"}],"access_log_enabled":false}`
-	reqHTTP := httptest.NewRequest(http.MethodPost, "/api/agents/local/rules", strings.NewReader(httpBody))
+	// 1. Create a web service with access_log_enabled=false.
+	httpBody := `{"kind":"web","entry_agent_id":"local","entry":{"frontend_url":"http://quiet-http.example.com"},"backends":[{"url":"http://127.0.0.1:8096"}],"access_log_enabled":false}`
+	reqHTTP := httptest.NewRequest(http.MethodPost, "/api/services", strings.NewReader(httpBody))
 	reqHTTP.Header.Set("Content-Type", "application/json")
 	reqHTTP.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
 	recHTTP := httptest.NewRecorder()
@@ -462,12 +459,12 @@ func TestPerRuleAccessLogEnabledAndDisabledQueryFlag(t *testing.T) {
 		t.Fatalf("create http rule failed: %d %s", recHTTP.Code, recHTTP.Body.String())
 	}
 	if !strings.Contains(recHTTP.Body.String(), `"access_log_enabled":false`) {
-		t.Fatalf("expected access_log_enabled:false in HTTP rule response: %s", recHTTP.Body.String())
+		t.Fatalf("expected access_log_enabled:false in web service response: %s", recHTTP.Body.String())
 	}
 
-	// 2. Create L4 rule with access_log_enabled=false.
-	l4Body := `{"protocol":"tcp","listen_host":"0.0.0.0","listen_port":19001,"backends":[{"host":"127.0.0.1","port":19002}],"access_log_enabled":false}`
-	reqL4 := httptest.NewRequest(http.MethodPost, "/api/agents/local/l4-rules", strings.NewReader(l4Body))
+	// 2. Create a port service with access_log_enabled=false.
+	l4Body := `{"kind":"port","entry_agent_id":"local","entry":{"protocol":"tcp","listen_host":"0.0.0.0","listen_port":19001},"backends":[{"host":"127.0.0.1","port":19002}],"access_log_enabled":false}`
+	reqL4 := httptest.NewRequest(http.MethodPost, "/api/services", strings.NewReader(l4Body))
 	reqL4.Header.Set("Content-Type", "application/json")
 	reqL4.Header.Set("X-Panel-Token", "panel-admin-secret-token-123")
 	recL4 := httptest.NewRecorder()
@@ -476,7 +473,7 @@ func TestPerRuleAccessLogEnabledAndDisabledQueryFlag(t *testing.T) {
 		t.Fatalf("create l4 rule failed: %d %s", recL4.Code, recL4.Body.String())
 	}
 	if !strings.Contains(recL4.Body.String(), `"access_log_enabled":false`) {
-		t.Fatalf("expected access_log_enabled:false in L4 rule response: %s", recL4.Body.String())
+		t.Fatalf("expected access_log_enabled:false in port service response: %s", recL4.Body.String())
 	}
 
 	// Verify snapshot propagation carries access_log_enabled=false for both HTTP and L4 rules.

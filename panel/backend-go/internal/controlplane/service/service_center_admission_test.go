@@ -195,17 +195,30 @@ func TestServiceCenterQuotaFollowsRuntimeEntries(t *testing.T) {
 	if got := h.committer.quota[portKey]; got != 1 {
 		t.Fatalf("port create public_port_count = %d", got)
 	}
-	// Port range change consumes the difference.
+	// A port range change releases the old allocation and consumes the new
+	// range (allocations cannot be resized in place).
 	input := serviceInputFromService(h.stored(port.Service.ID))
 	input.Entry.ListenPortEnd = 2231
 	if _, err := h.svc.Update(context.Background(), port.Service.ID, input); err != nil {
 		t.Fatal(err)
 	}
-	if delta := h.committer.last().Quota; len(delta) != 1 || delta[0].Delta != 9 || delta[0].Metric != "public_port_count" {
+	if delta := h.committer.last().Quota; len(delta) != 2 || delta[0].Delta != -1 || delta[1].Delta != 10 || delta[1].Metric != "public_port_count" {
 		t.Fatalf("range change quota = %#v", delta)
 	}
 	if got := h.committer.quota[portKey]; got != 10 {
 		t.Fatalf("range public_port_count = %d", got)
+	}
+	// Shrinking keeps the accounted amount equal to the new range.
+	input.Entry.ListenPortEnd = 2226
+	if _, err := h.svc.Update(context.Background(), port.Service.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.committer.quota[portKey]; got != 5 {
+		t.Fatalf("shrunk range public_port_count = %d, want 5", got)
+	}
+	input.Entry.ListenPortEnd = 2231
+	if _, err := h.svc.Update(context.Background(), port.Service.ID, input); err != nil {
+		t.Fatal(err)
 	}
 	// Rename and disable keep the quota.
 	name := "renamed"

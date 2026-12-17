@@ -792,18 +792,26 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		return ServiceBatchResult{}, &servicespec.ValidationError{Fields: []servicespec.FieldError{{Field: "ids", Message: "ids must not be empty"}}}
 	}
 	result := ServiceBatchResult{Action: action, Items: make([]ServiceBatchItem, 0, len(input.IDs))}
-	// TCP/UDP proxy pairs are judged against the whole batch: deleting both
-	// members together is allowed in any order.
-	batchIDs := map[int]struct{}{}
-	for _, id := range input.IDs {
-		batchIDs[id] = struct{}{}
-	}
+	ids := make([]int, 0, len(input.IDs))
 	seen := map[int]struct{}{}
 	for _, id := range input.IDs {
 		if _, duplicate := seen[id]; duplicate {
 			continue
 		}
 		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	order := ids
+	if action == ServiceBatchDelete {
+		order = s.batchDeleteOrder(ctx, ids)
+	}
+	// A TCP/UDP proxy pair may be deleted together: UDP members go first, and
+	// a TCP member is only exempt from the pair check for partners that this
+	// batch has already deleted. When the UDP member fails, the TCP member
+	// is refused and the pair stays intact.
+	deleted := map[int]struct{}{}
+	items := make(map[int]ServiceBatchItem, len(order))
+	for _, id := range order {
 		// Each item is its own operation; the request idempotency key belongs
 		// to the batch as a whole and is not reused per item.
 		itemCtx := withoutMutationIdempotency(ctx)
@@ -813,7 +821,10 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 		)
 		switch action {
 		case ServiceBatchDelete:
-			outcome, err = s.deleteService(itemCtx, id, batchIDs)
+			outcome, err = s.deleteService(itemCtx, id, deleted)
+			if err == nil {
+				deleted[id] = struct{}{}
+			}
 		default:
 			enabled := action == ServiceBatchEnable
 			outcome, err = s.Patch(itemCtx, id, ServicePatch{Enabled: &enabled})
@@ -827,9 +838,31 @@ func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (Se
 			item.Service = &view
 			item.Operation = outcome.Operation
 		}
-		result.Items = append(result.Items, item)
+		items[id] = item
+	}
+	for _, id := range ids {
+		result.Items = append(result.Items, items[id])
 	}
 	return result, nil
+}
+
+// batchDeleteOrder moves UDP proxy services ahead of the other services so
+// the UDP member of a proxy pair is removed before its TCP partner. Unknown
+// ids keep their place and fail in deleteService.
+func (s *ServiceService) batchDeleteOrder(ctx context.Context, ids []int) []int {
+	first := make([]int, 0, len(ids))
+	rest := make([]int, 0, len(ids))
+	for _, id := range ids {
+		service, found, err := s.store.GetService(ctx, id)
+		if err == nil && found && service.Kind == storage.ServiceKindPort &&
+			strings.EqualFold(strings.TrimSpace(service.Entry.Protocol), "udp") &&
+			strings.EqualFold(strings.TrimSpace(service.Entry.ListenMode), "proxy") {
+			first = append(first, id)
+			continue
+		}
+		rest = append(rest, id)
+	}
+	return append(first, rest...)
 }
 
 // persistPlan writes a planned service. Runtime-neutral changes (name, tags,

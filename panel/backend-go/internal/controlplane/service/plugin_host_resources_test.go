@@ -252,7 +252,7 @@ func TestPluginHostRuntimeServicesUnboundUntilSetters(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager.SetTaskService(tasks)
 	manager.SetRuleService(rules)
 	tasksBound, rulesBound = manager.HostRuntimeServicesBound()
@@ -347,7 +347,7 @@ func TestPluginHostHTTPRuleCreateAndEmptyCutover(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetRuleService(rules)
 	candidate := pluginCallCandidate()
@@ -528,7 +528,7 @@ func TestPluginHostHTTPRuleCreatePreservesHTTPSFrontendAndRejectsInvalid(t *test
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "edge-a", CapabilitiesJSON: `["http_rules","local_acme","cert_install"]`}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetRuleService(rules)
 	candidate := pluginCallCandidate()
@@ -616,7 +616,7 @@ func TestPluginHostHTTPRuleListReturnsPolicyRef(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetRuleService(rules)
 	candidate := pluginCallCandidate()
@@ -639,7 +639,7 @@ func TestPluginHostHTTPRuleListReturnsPolicyRef(t *testing.T) {
 		t.Fatalf("created rows = %+v err=%v", rows, err)
 	}
 	rows[0].PolicyRefJSON = marshalJSON(&storage.PolicyRef{ID: "official.waf-default", Overlay: json.RawMessage(`{"mode":"observe"}`)}, "")
-	if err := store.SaveHTTPRules(t.Context(), "edge-a", rows); err != nil {
+	if err := store.SeedHTTPRuleServices(t.Context(), "edge-a", rows); err != nil {
 		t.Fatal(err)
 	}
 
@@ -666,7 +666,7 @@ func TestPluginHostHTTPRuleListReturnsPolicyRef(t *testing.T) {
 func TestPluginHostHTTPRuleCutoverOverlayUpdatesDeny(t *testing.T) {
 	t.Parallel()
 	fixture := newOfficialWAFDisableLifecycleFixture(t)
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
 	manager := &PluginCapabilityManager{store: fixture.store}
 	manager.SetRuleService(rules)
 	candidate := pluginCallCandidate()
@@ -725,7 +725,7 @@ func TestPluginHostHTTPRuleCutoverOverlayRejectsUnmounted(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "edge-a", Name: "edge-a"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetRuleService(rules)
 	candidate := pluginCallCandidate()
@@ -1103,7 +1103,7 @@ func TestPluginHostL4RuleLifecycleCarriesPluginAttribution(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewL4RuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceL4RuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetL4RuleService(rules)
 	candidate := pluginCallCandidate()
@@ -1228,7 +1228,7 @@ func TestPluginHostL4RuleRequiresGrantOwnershipAndBoundService(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewL4RuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceL4RuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetL4RuleService(rules)
 	candidate := pluginCallCandidate()
@@ -1309,7 +1309,7 @@ func TestPluginHostL4RuleUninstallCascadeLeavesNoOrphanRules(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "local", Name: "local"}); err != nil {
 		t.Fatal(err)
 	}
-	rules := NewL4RuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	rules := NewServiceL4RuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	manager := &PluginCapabilityManager{store: store}
 	manager.SetL4RuleService(rules)
 

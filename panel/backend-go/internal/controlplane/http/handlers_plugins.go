@@ -930,7 +930,7 @@ func (d Dependencies) publishedPluginEntriesWithCache(ctx context.Context, insta
 			}
 		}
 	}
-	if d.RuleService == nil || len(instanceIDs) == 0 {
+	if d.HTTPEntries == nil || len(instanceIDs) == 0 {
 		return []pluginPublishedEntry{}, nil
 	}
 	seen := make(map[string]struct{})
@@ -996,7 +996,7 @@ func (d Dependencies) cachedFilteredHTTPRulesForAgent(ctx context.Context, agent
 			return cached, nil
 		}
 	}
-	rules, err := d.RuleService.List(ctx, agentID)
+	rules, err := d.HTTPEntries.List(ctx, agentID)
 	if err != nil {
 		if errors.Is(err, service.ErrAgentNotFound) {
 			if cache != nil {
@@ -1030,7 +1030,7 @@ func (d Dependencies) cachedFilteredHTTPRule(ctx context.Context, agentID string
 			return *cached, true, nil
 		}
 	}
-	rule, err := d.RuleService.Get(ctx, agentID, ruleID)
+	rule, err := d.HTTPEntries.Get(ctx, agentID, ruleID)
 	if err != nil {
 		if errors.Is(err, service.ErrRuleNotFound) || errors.Is(err, service.ErrAgentNotFound) {
 			if cache != nil {

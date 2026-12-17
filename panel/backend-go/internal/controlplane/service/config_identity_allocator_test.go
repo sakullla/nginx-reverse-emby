@@ -111,8 +111,10 @@ func TestConfigIdentityAllocatorLoadsServicesFromStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := allocator.AllocateServiceID(0); got != 51 {
-		t.Fatalf("next id = %d, want 51", got)
+	// Rule-era rows are runtime projections of services; the allocator reads
+	// only services once the store lists them.
+	if got := allocator.AllocateServiceID(0); got != 42 {
+		t.Fatalf("next id = %d, want 42 (rule tables must not be read)", got)
 	}
 	if got := allocator.AllocateServiceID(41); got == 41 {
 		t.Fatalf("previous cutover entry id must stay reserved")

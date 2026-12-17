@@ -24,7 +24,7 @@ func TestIntegrationBootstrapRevisionLedgerCreatesPendingDesiredAndIsIdempotent(
 	}); err != nil {
 		t.Fatalf("SaveAgent() error = %v", err)
 	}
-	if err := store.SaveHTTPRules(ctx, "edge-1", []HTTPRuleRow{{
+	if err := store.SeedHTTPRuleServices(ctx, "edge-1", []HTTPRuleRow{{
 		ID:           1,
 		AgentID:      "edge-1",
 		FrontendURL:  "https://edge.example.com",

@@ -70,6 +70,11 @@ func serviceQuotaFootprint(service *storage.Service) map[serviceQuotaKey]int64 {
 
 // serviceQuotaDeltas lists the quota changes from before to after. Releases
 // come first so a move or a port range change can reuse what it frees.
+// ConsumeQuotaForResource keeps one allocation per resource and metric: a
+// positive delta on an allocated resource is a no-op and a negative delta
+// releases the whole allocation. A changed amount (port range resize) is
+// therefore written as a release of the old amount followed by a consume of
+// the new one.
 func serviceQuotaDeltas(before, after *storage.Service) []serviceQuotaDelta {
 	left := serviceQuotaFootprint(before)
 	right := serviceQuotaFootprint(after)
@@ -82,8 +87,14 @@ func serviceQuotaDeltas(before, after *storage.Service) []serviceQuotaDelta {
 	}
 	deltas := []serviceQuotaDelta{}
 	for key := range keys {
-		if delta := right[key] - left[key]; delta != 0 {
-			deltas = append(deltas, serviceQuotaDelta{ResourceKind: key.kind, ResourceID: key.id, OwnerAgentID: key.owner, Metric: key.metric, Delta: delta})
+		if right[key] == left[key] {
+			continue
+		}
+		if left[key] > 0 {
+			deltas = append(deltas, serviceQuotaDelta{ResourceKind: key.kind, ResourceID: key.id, OwnerAgentID: key.owner, Metric: key.metric, Delta: -left[key]})
+		}
+		if right[key] > 0 {
+			deltas = append(deltas, serviceQuotaDelta{ResourceKind: key.kind, ResourceID: key.id, OwnerAgentID: key.owner, Metric: key.metric, Delta: right[key]})
 		}
 	}
 	sort.Slice(deltas, func(i, j int) bool {
@@ -226,12 +237,11 @@ func (s *ServiceService) admitHTTPProviders(ctx context.Context, agentID string,
 	if !hasProvider {
 		return nil
 	}
-	store, ok := s.store.(ruleStore)
+	store, ok := s.store.(httpProviderAdmissionStore)
 	if !ok {
 		return fmt.Errorf("%w: HTTP backend provider admission is unavailable", ErrInvalidArgument)
 	}
-	helper := &ruleService{cfg: s.cfg, store: store}
-	return helper.validateHTTPBackendProviders(ctx, agentID, backupServiceHTTPBackends(backends))
+	return validateHTTPBackendProviderAdmission(ctx, s.cfg, store, agentID, backupServiceHTTPBackends(backends), false)
 }
 
 // serviceAdmissionFieldError reports an invalid reference as a field error;

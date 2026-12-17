@@ -295,7 +295,6 @@ type ruleStore interface {
 	ListManagedCertificates(context.Context) ([]storage.ManagedCertificateRow, error)
 	ListRelayListeners(context.Context, string) ([]storage.RelayListenerRow, error)
 	SaveAgent(context.Context, storage.AgentRow) error
-	SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error
 	SaveManagedCertificates(context.Context, []storage.ManagedCertificateRow) error
 	CleanupManagedCertificateMaterial(context.Context, []storage.ManagedCertificateRow, []storage.ManagedCertificateRow) error
 }
@@ -332,14 +331,6 @@ type ruleService struct {
 	dnsCredential          func(context.Context, string) (DNSCredential, error)
 }
 
-func NewRuleService(cfg config.Config, store ruleStore) *ruleService {
-	return &ruleService{cfg: cfg, store: store, mutationExecutor: newConfigMutationExecutor(cfg, store)}
-}
-
-func (s *ruleService) SetLocalApplyTrigger(trigger func(context.Context) error) {
-	s.localApplyTrigger = wrapLocalApplyTrigger(trigger)
-}
-
 func (s *ruleService) SetDNSTokenProviderReady(ready func() bool) {
 	s.dnsTokenProviderReady = ready
 }
@@ -349,708 +340,6 @@ func (s *ruleService) SetDNSCredentialResolver(resolve func(context.Context, str
 		return
 	}
 	s.dnsCredential = resolve
-}
-
-func (s *ruleService) triggerLocalApply(ctx context.Context, agentID string) error {
-	if s.revisionMutation {
-		return nil
-	}
-	if !s.cfg.EnableLocalAgent || agentID != s.cfg.LocalAgentID || s.localApplyTrigger == nil {
-		return nil
-	}
-	return s.localApplyTrigger(ctx)
-}
-
-func (s *ruleService) List(ctx context.Context, agentID string) ([]HTTPRule, error) {
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return nil, err
-	}
-
-	rows, err := s.store.ListHTTPRules(ctx, resolvedID)
-	if err != nil {
-		return nil, err
-	}
-
-	rules := make([]HTTPRule, 0, len(rows))
-	for _, row := range rows {
-		rules = append(rules, redactHTTPRule(httpRuleFromRow(row)))
-	}
-	return rules, nil
-}
-
-func (s *ruleService) ListPage(ctx context.Context, query ListQuery) ([]HTTPRule, PageMeta, error) {
-	query = NormalizeListQuery(query)
-	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
-	if err != nil {
-		return nil, PageMeta{}, err
-	}
-
-	var rows []storage.HTTPRuleRow
-	if query.AgentID != "" {
-		resolvedID, err := s.ensureAgentExists(ctx, query.AgentID)
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
-		rows, err = s.store.ListHTTPRules(ctx, resolvedID)
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
-	} else {
-		rows, err = s.listRulesAcrossAllAgents(ctx)
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
-	}
-
-	syncRevisions := map[string]int{}
-	if query.Sync != "" {
-		revisions, syncErr := agentLastApplyRevisionMap(ctx, s.cfg, s.store)
-		if syncErr != nil {
-			return nil, PageMeta{}, syncErr
-		}
-		syncRevisions = revisions
-	}
-	certDomain := ""
-	certDomainFound := false
-	if query.CertificateID != nil {
-		domain, found, certErr := certificateDomainByID(ctx, s.store, *query.CertificateID)
-		if certErr != nil {
-			return nil, PageMeta{}, certErr
-		}
-		certDomain, certDomainFound = domain, found
-	}
-
-	filtered := make([]HTTPRule, 0, len(rows))
-	for _, row := range rows {
-		rule := redactHTTPRule(httpRuleFromRow(row))
-		if strings.TrimSpace(rule.AgentID) == "" {
-			rule.AgentID = row.AgentID
-		}
-		rule.AgentName = resolveAgentDisplayName(names, rule.AgentID)
-		searchFields := []string{rule.FrontendURL, rule.AgentID, rule.AgentName, strings.Join(rule.Tags, " ")}
-		for _, backend := range rule.Backends {
-			searchFields = append(searchFields, strings.TrimSpace(backend.URL))
-		}
-		if !matchesListQuery(query.Q, searchFields...) {
-			continue
-		}
-		if !matchesEnabledFilter(query.Enabled, rule.Enabled) {
-			continue
-		}
-		if !matchesTagsFilter(query.Tags, rule.Tags) {
-			continue
-		}
-		if !matchesOptionalIntFilter(query.EgressProfileID, rule.EgressProfileID) {
-			continue
-		}
-		if query.RelayListenerID != nil && !containsInt(flattenRelayLayers(rule.RelayLayers), *query.RelayListenerID) {
-			continue
-		}
-		if query.CertificateID != nil {
-			_, host, ok := parseRuleFrontendTarget(rule.FrontendURL)
-			if !ok || !certDomainFound || host != certDomain {
-				continue
-			}
-		}
-		if query.Sync != "" {
-			lastApplyRevision, agentKnown := syncRevisions[rule.AgentID]
-			if !matchesSyncFilter(query.Sync, rule.Revision, lastApplyRevision, agentKnown) {
-				continue
-			}
-		}
-		filtered = append(filtered, rule)
-	}
-	page, meta := ApplyPage(filtered, query)
-	return page, meta, nil
-}
-
-func (s *ruleService) Get(ctx context.Context, agentID string, id int) (HTTPRule, error) {
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-
-	row, ok, err := s.store.GetHTTPRule(ctx, resolvedID, id)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if !ok {
-		return HTTPRule{}, ErrRuleNotFound
-	}
-	return redactHTTPRule(httpRuleFromRow(row)), nil
-}
-
-func (s *ruleService) Create(ctx context.Context, agentID string, input HTTPRuleInput) (HTTPRule, error) {
-	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-	if s.mutationExecutor == nil || s.revisionMutation {
-		return s.createLegacy(ctx, agentID, input)
-	}
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := ensureRulePolicyCatalogFence(ctx, s.store, resolvedID); err != nil {
-		return HTTPRule{}, err
-	}
-	targetAgentIDs, err := s.ruleMutationAgentIDs(ctx, resolvedID, nil, &input)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	postCommitActions := make([]func(), 0)
-	var created HTTPRule
-	_, err = s.mutationExecutor.Execute(ctx, revision.MutationRequest{
-		Kind:             "http_rule.create",
-		DependencyAction: revision.DependencyActionApply,
-		Request:          input,
-		Targets:          configMutationTargets(s.cfg, targetAgentIDs, nil),
-		ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
-			return httpRuleMutationResourceState(ctx, tx, s.cfg)
-		},
-		ReplayResourceField: "rule",
-		ReplayResource:      func() any { return created },
-		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			txService := &ruleService{
-				cfg: s.cfg, store: tx, revisionMutation: true, revisionNumbers: revisions,
-				postCommitActions: &postCommitActions, dnsTokenProviderReady: s.dnsTokenProviderReady,
-				dnsCredential: s.dnsCredential,
-			}
-			var mutateErr error
-			created, mutateErr = txService.createLegacy(ctx, resolvedID, input)
-			return mutateErr
-		},
-	})
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	runConfigPostCommitActions(postCommitActions)
-	return created, nil
-}
-
-func (s *ruleService) createLegacy(ctx context.Context, agentID string, input HTTPRuleInput) (HTTPRule, error) {
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := lockRulePolicyCatalogFence(ctx, s.store, resolvedID, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-
-	rows, err := s.store.ListHTTPRules(ctx, resolvedID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	allRows, err := s.listRulesAcrossAllAgents(ctx)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	allocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, s.store)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-
-	maxRevision := 0
-	for _, row := range allRows {
-		if row.Revision > maxRevision {
-			maxRevision = row.Revision
-		}
-	}
-
-	allocatedID := allocator.AllocateRuleID(preferredInt(input.ID))
-	normalizedInput := input
-	// Keep the caller's preferred ID only for allocator conflict resolution.
-	// Normalization should see the assigned ID, not re-read the raw preference.
-	normalizedInput.ID = nil
-	rule, err := s.normalizeHTTPRuleInput(ctx, normalizedInput, HTTPRule{AgentID: resolvedID}, allocatedID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	rule.AgentID = resolvedID
-	if err := s.validateHTTPBackendProviders(ctx, resolvedID, rule.Backends); err != nil {
-		return HTTPRule{}, err
-	}
-	rule.PolicyRef, err = applyDefaultOfficialWAFPolicyRef(ctx, s.store, resolvedID, rule.PolicyRef)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := validateRulePolicyReference(ctx, s.store, resolvedID, rule.PolicyRef, policyExtensionHTTP); err != nil {
-		return HTTPRule{}, err
-	}
-	rule.Revision = configMutationRevision(s.revisionNumbers, resolvedID, allocator.AllocateRevisionForAgent(resolvedID, maxRevision))
-	if err := validateUniqueHTTPFrontendBinding(append(rows, httpRuleToRow(rule))); err != nil {
-		return HTTPRule{}, err
-	}
-	egressExecutorAgentIDs, egressExecutorRevision, err := egressProfileScheduleTargets(ctx, s.store, resolvedID, rule.RelayLayers, rule.EgressProfileID, rule.Revision)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	agentRollbackRows, err := snapshotAgentRowsForRollback(ctx, s.store, uniqueAgentIDs(append([]string{resolvedID}, egressExecutorAgentIDs...)))
-	if err != nil {
-		return HTTPRule{}, err
-	}
-
-	nextRows := append(append([]storage.HTTPRuleRow(nil), rows...), httpRuleToRow(rule))
-	certRowsChanged := false
-	var originalCertRows []storage.ManagedCertificateRow
-	var nextCertRows []storage.ManagedCertificateRow
-	autoManagedDNSIssueIDs := []int(nil)
-	if scheme, _, ok := parseRuleFrontendTarget(rule.FrontendURL); ok && scheme == "https" {
-		originalCertRows, nextCertRows, certRowsChanged, err = s.prepareManagedCertificatesForRuleMutation(
-			ctx,
-			resolvedID,
-			&rule,
-			httpRulesFromRows(nextRows),
-			false,
-		)
-		if err != nil {
-			return HTTPRule{}, err
-		}
-		if certRowsChanged {
-			autoManagedDNSIssueIDs, err = s.prepareAutoManagedDNSCertificateIssues(originalCertRows, nextCertRows)
-			if err != nil {
-				return HTTPRule{}, err
-			}
-			if err := s.store.SaveManagedCertificates(ctx, nextCertRows); err != nil {
-				return HTTPRule{}, err
-			}
-		}
-	}
-	if err := consumeResourceQuota(ctx, s.store, "http_rule", fmt.Sprintf("%s:%d", resolvedID, rule.ID), "agent", resolvedID, "rule_count", 1); err != nil {
-		return HTTPRule{}, err
-	}
-	if err := consumeResourceQuota(ctx, s.store, "http_rule", fmt.Sprintf("%s:%d", resolvedID, rule.ID), "agent", resolvedID, "application_count", 1); err != nil {
-		return HTTPRule{}, err
-	}
-	if err := s.store.SaveHTTPRules(ctx, resolvedID, nextRows); err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	rollbackPostSave := func(err error) (HTTPRule, error) {
-		restoreAgentRowsBestEffort(ctx, s.store, agentRollbackRows)
-		if rollbackErr := s.store.SaveHTTPRules(ctx, resolvedID, rows); rollbackErr != nil {
-			return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-		}
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	if err := s.bumpRemoteDesiredRevision(ctx, resolvedID, rule.Revision); err != nil {
-		return rollbackPostSave(err)
-	}
-	deferLocalApply := len(autoManagedDNSIssueIDs) > 0
-	if err := s.bumpDependentAgentRevisions(ctx, egressExecutorAgentIDs, egressExecutorRevision, deferLocalApply); err != nil {
-		return rollbackPostSave(err)
-	}
-	if !deferLocalApply {
-		if err := s.triggerLocalApply(ctx, resolvedID); err != nil {
-			return rollbackPostSave(err)
-		}
-	}
-	if certRowsChanged {
-		s.runAfterRevisionCommit(func() {
-			cleanupManagedCertificateMaterialBestEffort(ctx, s.store, originalCertRows, nextCertRows)
-		})
-	}
-	for _, certID := range autoManagedDNSIssueIDs {
-		certID := certID
-		s.runAfterRevisionCommit(func() { ManagedCertificateDispatcher().Submit(certID) })
-	}
-	return redactHTTPRule(rule), nil
-}
-
-func (s *ruleService) Update(ctx context.Context, agentID string, id int, input HTTPRuleInput) (HTTPRule, error) {
-	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-	if s.mutationExecutor == nil || s.revisionMutation {
-		return s.updateLegacy(ctx, agentID, id, input)
-	}
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := ensureRulePolicyCatalogFence(ctx, s.store, resolvedID); err != nil {
-		return HTTPRule{}, err
-	}
-	current, err := s.Get(ctx, resolvedID, id)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	targetAgentIDs, err := s.ruleMutationAgentIDs(ctx, resolvedID, &current, &input)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	postCommitActions := make([]func(), 0)
-	var updated HTTPRule
-	result, err := s.mutationExecutor.Execute(ctx, revision.MutationRequest{
-		Kind:             "http_rule.update",
-		DependencyAction: revision.DependencyActionApply,
-		Request: struct {
-			ID    int           `json:"id"`
-			Input HTTPRuleInput `json:"input"`
-		}{ID: id, Input: input},
-		Targets: configMutationTargets(s.cfg, targetAgentIDs, nil),
-		ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
-			return httpRuleMutationResourceState(ctx, tx, s.cfg)
-		},
-		ReplayResourceField: "rule",
-		ReplayResource:      func() any { return updated },
-		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			txService := &ruleService{
-				cfg: s.cfg, store: tx, revisionMutation: true, revisionNumbers: revisions,
-				postCommitActions: &postCommitActions, dnsTokenProviderReady: s.dnsTokenProviderReady,
-				dnsCredential: s.dnsCredential,
-			}
-			var mutateErr error
-			updated, mutateErr = txService.updateLegacy(ctx, resolvedID, id, input)
-			return mutateErr
-		},
-	})
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if result.NoOp {
-		return s.Get(ctx, resolvedID, id)
-	}
-	runConfigPostCommitActions(postCommitActions)
-	return updated, nil
-}
-
-func (s *ruleService) updateLegacy(ctx context.Context, agentID string, id int, input HTTPRuleInput) (HTTPRule, error) {
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := lockRulePolicyCatalogFence(ctx, s.store, resolvedID, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-
-	rows, err := s.store.ListHTTPRules(ctx, resolvedID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	allRows, err := s.listRulesAcrossAllAgents(ctx)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	maxRevision := 0
-	targetIndex := -1
-	var current HTTPRule
-	for i, row := range rows {
-		if row.Revision > maxRevision {
-			maxRevision = row.Revision
-		}
-		rule := httpRuleFromRow(row)
-		if rule.ID == id {
-			targetIndex = i
-			current = rule
-		}
-	}
-	for _, row := range allRows {
-		if row.Revision > maxRevision {
-			maxRevision = row.Revision
-		}
-	}
-	if targetIndex < 0 {
-		return HTTPRule{}, ErrRuleNotFound
-	}
-
-	allocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, s.store)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-
-	rule, err := s.normalizeHTTPRuleInput(ctx, input, current, id)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	rule.AgentID = resolvedID
-	if err := s.validateHTTPBackendProviders(ctx, resolvedID, rule.Backends); err != nil {
-		return HTTPRule{}, err
-	}
-	rule.PolicyRef, err = applyDefaultOfficialWAFPolicyRef(ctx, s.store, resolvedID, rule.PolicyRef)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := validateRulePolicyReference(ctx, s.store, resolvedID, rule.PolicyRef, policyExtensionHTTP); err != nil {
-		return HTTPRule{}, err
-	}
-	rule.Revision = configMutationRevision(s.revisionNumbers, resolvedID, allocator.AllocateRevisionForAgent(resolvedID, maxRevision))
-
-	nextRows := append([]storage.HTTPRuleRow(nil), rows...)
-	nextRows[targetIndex] = httpRuleToRow(rule)
-	if err := validateUniqueHTTPFrontendBinding(nextRows); err != nil {
-		return HTTPRule{}, err
-	}
-	originalCertRows, nextCertRows, certRowsChanged, err := s.prepareManagedCertificatesForRuleMutation(
-		ctx,
-		resolvedID,
-		&rule,
-		httpRulesFromRows(nextRows),
-		true,
-	)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	autoManagedDNSIssueIDs := []int(nil)
-	if certRowsChanged {
-		autoManagedDNSIssueIDs, err = s.prepareAutoManagedDNSCertificateIssues(originalCertRows, nextCertRows)
-		if err != nil {
-			return HTTPRule{}, err
-		}
-		if err := s.store.SaveManagedCertificates(ctx, nextCertRows); err != nil {
-			return HTTPRule{}, err
-		}
-	}
-	egressExecutorAgentIDs, egressExecutorRevision, err := egressProfileScheduleTargets(ctx, s.store, resolvedID, rule.RelayLayers, rule.EgressProfileID, rule.Revision)
-	if err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	previousEgressExecutorAgentIDs, err := egressProfileExecutorAgentIDsForMutation(ctx, s.store, resolvedID, current.RelayLayers, current.EgressProfileID)
-	if err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	egressExecutorAgentIDs = uniqueAgentIDs(append(egressExecutorAgentIDs, previousEgressExecutorAgentIDs...))
-	agentRollbackRows, err := snapshotAgentRowsForRollback(ctx, s.store, uniqueAgentIDs(append([]string{resolvedID}, egressExecutorAgentIDs...)))
-	if err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	if err := s.store.SaveHTTPRules(ctx, resolvedID, nextRows); err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	rollbackPostSave := func(err error) (HTTPRule, error) {
-		restoreAgentRowsBestEffort(ctx, s.store, agentRollbackRows)
-		if rollbackErr := s.store.SaveHTTPRules(ctx, resolvedID, rows); rollbackErr != nil {
-			return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-		}
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	if err := s.bumpRemoteDesiredRevision(ctx, resolvedID, rule.Revision); err != nil {
-		return rollbackPostSave(err)
-	}
-	deferLocalApply := len(autoManagedDNSIssueIDs) > 0
-	if err := s.bumpDependentAgentRevisions(ctx, egressExecutorAgentIDs, egressExecutorRevision, deferLocalApply); err != nil {
-		return rollbackPostSave(err)
-	}
-	if !deferLocalApply {
-		if err := s.triggerLocalApply(ctx, resolvedID); err != nil {
-			return rollbackPostSave(err)
-		}
-	}
-	if certRowsChanged {
-		s.runAfterRevisionCommit(func() {
-			cleanupManagedCertificateMaterialBestEffort(ctx, s.store, originalCertRows, nextCertRows)
-		})
-	}
-	for _, certID := range autoManagedDNSIssueIDs {
-		certID := certID
-		s.runAfterRevisionCommit(func() { ManagedCertificateDispatcher().Submit(certID) })
-	}
-	dropped := make([]string, 0)
-	nextIDs := make(map[string]struct{})
-	for _, instanceID := range pluginProviderInstanceIDs(rule) {
-		nextIDs[instanceID] = struct{}{}
-	}
-	for _, instanceID := range pluginProviderInstanceIDs(current) {
-		if _, keep := nextIDs[instanceID]; !keep {
-			dropped = append(dropped, instanceID)
-		}
-	}
-	if err := s.dropHTTPRulePluginBindings(ctx, resolvedID, rule.ID, dropped); err != nil {
-		return rollbackPostSave(err)
-	}
-	return redactHTTPRule(rule), nil
-}
-
-func (s *ruleService) Delete(ctx context.Context, agentID string, id int) (HTTPRule, error) {
-	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-	if s.mutationExecutor == nil || s.revisionMutation {
-		return s.deleteLegacy(ctx, agentID, id)
-	}
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := ensureRulePolicyCatalogFence(ctx, s.store, resolvedID); err != nil {
-		return HTTPRule{}, err
-	}
-	current, err := s.Get(ctx, resolvedID, id)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	targetAgentIDs, err := s.ruleMutationAgentIDs(ctx, resolvedID, &current, nil)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	postCommitActions := make([]func(), 0)
-	var deleted HTTPRule
-	_, err = s.mutationExecutor.Execute(ctx, revision.MutationRequest{
-		Kind:             "http_rule.delete",
-		DependencyAction: revision.DependencyActionDelete,
-		Request:          map[string]int{"id": id},
-		Targets:          configMutationTargets(s.cfg, targetAgentIDs, nil),
-		ResourceState: func(ctx context.Context, tx *storage.GormStore, _ revision.Target) (any, error) {
-			return httpRuleMutationResourceState(ctx, tx, s.cfg)
-		},
-		ReplayResourceField: "rule",
-		ReplayResource:      func() any { return deleted },
-		Mutate: func(ctx context.Context, tx *storage.GormStore, revisions map[string]int64) error {
-			txService := &ruleService{
-				cfg: s.cfg, store: tx, revisionMutation: true, revisionNumbers: revisions,
-				postCommitActions: &postCommitActions, dnsTokenProviderReady: s.dnsTokenProviderReady,
-				dnsCredential: s.dnsCredential,
-			}
-			var mutateErr error
-			deleted, mutateErr = txService.deleteLegacy(ctx, resolvedID, id)
-			return mutateErr
-		},
-	})
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	runConfigPostCommitActions(postCommitActions)
-	return deleted, nil
-}
-
-func (s *ruleService) deleteLegacy(ctx context.Context, agentID string, id int) (HTTPRule, error) {
-	resolvedID, err := s.ensureAgentExists(ctx, agentID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if err := lockRulePolicyCatalogFence(ctx, s.store, resolvedID, s.revisionMutation); err != nil {
-		return HTTPRule{}, err
-	}
-
-	rows, err := s.store.ListHTTPRules(ctx, resolvedID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-
-	targetIndex := -1
-	var deleted HTTPRule
-	for i, row := range rows {
-		rule := httpRuleFromRow(row)
-		if rule.ID == id {
-			targetIndex = i
-			deleted = rule
-			break
-		}
-	}
-	if targetIndex < 0 {
-		return HTTPRule{}, ErrRuleNotFound
-	}
-
-	nextRows := append([]storage.HTTPRuleRow(nil), rows[:targetIndex]...)
-	nextRows = append(nextRows, rows[targetIndex+1:]...)
-	originalCertRows, nextCertRows, certRowsChanged, err := s.prepareManagedCertificatesForRuleMutation(
-		ctx,
-		resolvedID,
-		nil,
-		httpRulesFromRows(nextRows),
-		true,
-	)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	egressExecutorAgentIDs, err := egressProfileExecutorAgentIDsForMutation(ctx, s.store, resolvedID, deleted.RelayLayers, deleted.EgressProfileID)
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	agentRollbackRows, err := snapshotAgentRowsForRollback(ctx, s.store, uniqueAgentIDs(append([]string{resolvedID}, egressExecutorAgentIDs...)))
-	if err != nil {
-		return HTTPRule{}, err
-	}
-	if certRowsChanged {
-		if err := s.store.SaveManagedCertificates(ctx, nextCertRows); err != nil {
-			return HTTPRule{}, err
-		}
-	}
-	if err := consumeResourceQuota(ctx, s.store, "http_rule", fmt.Sprintf("%s:%d", resolvedID, deleted.ID), "agent", resolvedID, "rule_count", -1); err != nil {
-		return HTTPRule{}, err
-	}
-	if err := consumeResourceQuota(ctx, s.store, "http_rule", fmt.Sprintf("%s:%d", resolvedID, deleted.ID), "agent", resolvedID, "application_count", -1); err != nil {
-		return HTTPRule{}, err
-	}
-	if err := s.store.SaveHTTPRules(ctx, resolvedID, nextRows); err != nil {
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	rollbackPostSave := func(err error) (HTTPRule, error) {
-		restoreAgentRowsBestEffort(ctx, s.store, agentRollbackRows)
-		if rollbackErr := s.store.SaveHTTPRules(ctx, resolvedID, rows); rollbackErr != nil {
-			return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-		}
-		if certRowsChanged {
-			if rollbackErr := s.store.SaveManagedCertificates(ctx, originalCertRows); rollbackErr != nil {
-				return HTTPRule{}, fmt.Errorf("%v (rollback failed: %v)", err, rollbackErr)
-			}
-		}
-		return HTTPRule{}, err
-	}
-	allocator, err := newConfigIdentityAllocatorFromStore(ctx, s.cfg, s.store)
-	if err != nil {
-		return rollbackPostSave(err)
-	}
-	nextRevision := allocator.AllocateRevisionForAgent(resolvedID, deleted.Revision)
-	if err := s.bumpRemoteDesiredRevision(ctx, resolvedID, nextRevision); err != nil {
-		return rollbackPostSave(err)
-	}
-	if err := s.bumpDependentAgentRevisions(ctx, egressExecutorAgentIDs, nextRevision, false); err != nil {
-		return rollbackPostSave(err)
-	}
-	if err := s.triggerLocalApply(ctx, resolvedID); err != nil {
-		return rollbackPostSave(err)
-	}
-	if certRowsChanged {
-		s.runAfterRevisionCommit(func() {
-			cleanupManagedCertificateMaterialBestEffort(ctx, s.store, originalCertRows, nextCertRows)
-		})
-	}
-	_ = deleteTrafficByScopeIfSupported(ctx, s.store, resolvedID, "http_rule", deleted.ID)
-	if err := s.dropHTTPRulePluginBindings(ctx, resolvedID, deleted.ID, pluginProviderInstanceIDs(deleted)); err != nil {
-		return rollbackPostSave(err)
-	}
-	return redactHTTPRule(deleted), nil
 }
 
 func (s *ruleService) ensureAgentExists(ctx context.Context, agentID string) (string, error) {
@@ -1072,189 +361,6 @@ func (s *ruleService) ensureAgentExists(ctx context.Context, agentID string) (st
 		}
 	}
 	return "", ErrAgentNotFound
-}
-
-func (s *ruleService) bumpRemoteDesiredRevision(ctx context.Context, agentID string, revision int) error {
-	if s.revisionMutation {
-		return nil
-	}
-	if s.cfg.EnableLocalAgent && agentID == s.cfg.LocalAgentID {
-		return nil
-	}
-
-	rows, err := s.store.ListAgents(ctx)
-	if err != nil {
-		return err
-	}
-	for _, row := range rows {
-		if row.ID != agentID {
-			continue
-		}
-		nextRevision := maxInt(revision, row.DesiredRevision, row.CurrentRevision+1)
-		if row.DesiredRevision < nextRevision {
-			row.DesiredRevision = nextRevision
-		}
-		return s.store.SaveAgent(ctx, row)
-	}
-	return ErrAgentNotFound
-}
-
-func (s *ruleService) bumpDependentAgentRevisions(ctx context.Context, agentIDs []string, revision int, deferLocalApply bool) error {
-	if s.revisionMutation {
-		return nil
-	}
-	for _, agentID := range agentIDs {
-		if err := s.bumpRemoteDesiredRevision(ctx, agentID, revision); err != nil {
-			return err
-		}
-		if deferLocalApply && s.cfg.EnableLocalAgent && agentID == s.cfg.LocalAgentID {
-			continue
-		}
-		if err := s.triggerLocalApply(ctx, agentID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *ruleService) runAfterRevisionCommit(action func()) {
-	if action == nil {
-		return
-	}
-	if s.revisionMutation && s.postCommitActions != nil {
-		*s.postCommitActions = append(*s.postCommitActions, action)
-		return
-	}
-	action()
-}
-
-func (s *ruleService) ruleMutationAgentIDs(
-	ctx context.Context,
-	ruleAgentID string,
-	current *HTTPRule,
-	input *HTTPRuleInput,
-) ([]string, error) {
-	agentIDs := []string{ruleAgentID}
-	listeners, err := s.store.ListRelayListeners(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	listenersByID := make(map[int]storage.RelayListenerRow, len(listeners))
-	for _, listener := range listeners {
-		if listener.ID > 0 {
-			listenersByID[listener.ID] = listener
-		}
-	}
-
-	addGraphTargets := func(layers [][]int, egressProfileID *int) error {
-		for _, listenerID := range flattenRelayLayers(layers) {
-			if listener, ok := listenersByID[listenerID]; ok {
-				agentIDs = append(agentIDs, listener.AgentID)
-			}
-		}
-		executors, err := egressProfileExecutorAgentIDsForMutation(ctx, s.store, ruleAgentID, layers, egressProfileID)
-		if err != nil {
-			return err
-		}
-		agentIDs = append(agentIDs, executors...)
-		return nil
-	}
-
-	var currentLayers [][]int
-	var currentEgressProfileID *int
-	currentEnabled := false
-	if current != nil {
-		currentLayers = cloneIntLayers(current.RelayLayers)
-		currentEgressProfileID = copyOptionalInt(current.EgressProfileID)
-		currentEnabled = current.Enabled
-		if currentEnabled {
-			if err := addGraphTargets(currentLayers, currentEgressProfileID); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if input == nil {
-		return expandConfigDependencyAgentIDs(ctx, s.cfg, s.store, agentIDs)
-	}
-
-	nextLayers := currentLayers
-	if input.RelayLayers != nil {
-		nextLayers = cloneIntLayers(*input.RelayLayers)
-	}
-	nextEgressProfileID := currentEgressProfileID
-	if input.EgressProfileID != nil {
-		nextEgressProfileID = nil
-		if *input.EgressProfileID > 0 {
-			value := *input.EgressProfileID
-			nextEgressProfileID = &value
-		}
-	}
-	nextEnabled := true
-	if current != nil {
-		nextEnabled = currentEnabled
-	}
-	if input.Enabled != nil {
-		nextEnabled = *input.Enabled
-	}
-	if nextEnabled {
-		if err := addGraphTargets(nextLayers, nextEgressProfileID); err != nil {
-			return nil, err
-		}
-	}
-	return expandConfigDependencyAgentIDs(ctx, s.cfg, s.store, agentIDs)
-}
-
-func httpRuleMutationResourceState(ctx context.Context, tx *storage.GormStore, cfg config.Config) (any, error) {
-	agentIDs, err := allKnownAgentIDs(ctx, cfg, tx)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]storage.HTTPRuleRow, 0)
-	for _, agentID := range agentIDs {
-		agentRows, err := tx.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		for i := range agentRows {
-			agentRows[i].Revision = 0
-		}
-		rows = append(rows, agentRows...)
-	}
-	return rows, nil
-}
-
-func (s *ruleService) listRulesAcrossAllAgents(ctx context.Context) ([]storage.HTTPRuleRow, error) {
-	agentIDs, err := s.allKnownAgentIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	rows := make([]storage.HTTPRuleRow, 0)
-	for _, agentID := range agentIDs {
-		agentRows, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, agentRows...)
-	}
-	return rows, nil
-}
-
-func (s *ruleService) listL4RulesAcrossAllAgents(ctx context.Context) ([]storage.L4RuleRow, error) {
-	agentIDs, err := s.allKnownAgentIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	rows := make([]storage.L4RuleRow, 0)
-	for _, agentID := range agentIDs {
-		agentRows, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, agentRows...)
-	}
-	return rows, nil
 }
 
 func (s *ruleService) allKnownAgentIDs(ctx context.Context) ([]string, error) {
@@ -2216,26 +1322,63 @@ func pluginPublishRuleTags(pluginID string) []string {
 	return tags
 }
 
+// httpProviderAdmissionStore is the narrow persistence plugin-provider
+// backend admission reads. The control-plane store must satisfy it, or
+// provider backends would be rejected at runtime.
+type httpProviderAdmissionStore interface {
+	ListAgents(context.Context) ([]storage.AgentRow, error)
+	httpBackendProviderAdmissionStore
+}
+
+// pluginPublishProviderAdmissionStore adds the package reads plugin publish
+// admission needs.
+type pluginPublishProviderAdmissionStore interface {
+	httpProviderAdmissionStore
+	pluginPublishAdmissionStore
+}
+
+var (
+	_ httpProviderAdmissionStore          = (*storage.GormStore)(nil)
+	_ pluginPublishProviderAdmissionStore = (*storage.GormStore)(nil)
+)
+
 func (s *ruleService) validateHTTPBackendProviders(ctx context.Context, agentID string, backends []HTTPRuleBackend) error {
-	hasProvider := false
-	for _, backend := range backends {
-		if backend.Kind == pluginsdk.HTTPBackendKindPluginProvider {
-			hasProvider = true
-			break
-		}
-	}
-	if !hasProvider {
+	if !httpBackendsUseProvider(backends) {
 		return nil
 	}
-	if s != nil && s.pluginPublishAdmission {
-		return s.validateHTTPBackendProvidersForPluginPublish(ctx, agentID, backends)
-	}
-	providerStore, ok := s.store.(httpBackendProviderAdmissionStore)
+	store, ok := s.store.(httpProviderAdmissionStore)
 	if !ok {
 		return fmt.Errorf("%w: HTTP backend provider admission is unavailable", ErrInvalidArgument)
 	}
+	return validateHTTPBackendProviderAdmission(ctx, s.cfg, store, agentID, backends, s.pluginPublishAdmission)
+}
+
+func httpBackendsUseProvider(backends []HTTPRuleBackend) bool {
+	for _, backend := range backends {
+		if backend.Kind == pluginsdk.HTTPBackendKindPluginProvider {
+			return true
+		}
+	}
+	return false
+}
+
+// validateHTTPBackendProviderAdmission admits plugin-provider HTTP backends
+// on agentID. Plugin publish admits desired-enabled instances targeting the
+// agent; every other write requires an active provider generation.
+func validateHTTPBackendProviderAdmission(ctx context.Context, cfg config.Config, store httpProviderAdmissionStore, agentID string, backends []HTTPRuleBackend, publish bool) error {
+	if !httpBackendsUseProvider(backends) {
+		return nil
+	}
+	if publish {
+		publishStore, ok := store.(pluginPublishProviderAdmissionStore)
+		if !ok {
+			return fmt.Errorf("%w: HTTP backend provider admission is unavailable", ErrInvalidArgument)
+		}
+		return validateHTTPBackendProvidersForPluginPublish(ctx, cfg, publishStore, agentID, backends)
+	}
+	providerStore := store
 	platform := runtime.GOOS + "-" + runtime.GOARCH
-	agents, err := s.store.ListAgents(ctx)
+	agents, err := store.ListAgents(ctx)
 	if err != nil {
 		return err
 	}
@@ -2258,7 +1401,7 @@ func (s *ruleService) validateHTTPBackendProviders(ctx context.Context, agentID 
 			continue
 		}
 		ref := backend.PluginProvider
-		if err := authorizeReferencedResource(ctx, s.store, "plugin_instance", ref.InstanceID); err != nil {
+		if err := authorizeReferencedResource(ctx, store, "plugin_instance", ref.InstanceID); err != nil {
 			return err
 		}
 		instance, found, err := providerStore.GetPluginInstance(ctx, ref.InstanceID)
@@ -2303,21 +1446,15 @@ type pluginPublishAdmissionStore interface {
 	GetPluginPackageByIdentity(context.Context, string) (storage.PluginPackageRow, bool, error)
 }
 
-func (s *ruleService) validateHTTPBackendProvidersForPluginPublish(ctx context.Context, agentID string, backends []HTTPRuleBackend) error {
-	providerStore, ok := s.store.(pluginPublishAdmissionStore)
-	if !ok {
-		return fmt.Errorf("%w: plugin publish admission is unavailable", ErrInvalidArgument)
-	}
-	defaultTargetID := ""
-	if s != nil {
-		defaultTargetID = strings.TrimSpace(s.cfg.LocalAgentID)
-	}
+func validateHTTPBackendProvidersForPluginPublish(ctx context.Context, cfg config.Config, store pluginPublishProviderAdmissionStore, agentID string, backends []HTTPRuleBackend) error {
+	providerStore := store
+	defaultTargetID := strings.TrimSpace(cfg.LocalAgentID)
 	for _, backend := range backends {
 		if backend.Kind != pluginsdk.HTTPBackendKindPluginProvider || backend.PluginProvider == nil {
 			continue
 		}
 		ref := backend.PluginProvider
-		if err := authorizeReferencedResource(ctx, s.store, "plugin_instance", ref.InstanceID); err != nil {
+		if err := authorizeReferencedResource(ctx, store, "plugin_instance", ref.InstanceID); err != nil {
 			return err
 		}
 		instance, found, err := providerStore.GetPluginInstance(ctx, ref.InstanceID)

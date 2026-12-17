@@ -4169,8 +4169,8 @@ func (s *GormStore) deletePluginInstanceTx(tx *gorm.DB, mutation PluginMutation)
 }
 
 func cascadePluginInstanceHTTPRulesTx(tx *gorm.DB, instanceID string, now time.Time) error {
-	var rules []HTTPRuleRow
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("agent_id, id").Find(&rules).Error; err != nil {
+	rules, _, err := runtimeRuleRowsForBootstrap(tx)
+	if err != nil {
 		return err
 	}
 	if now.IsZero() {
@@ -4197,7 +4197,7 @@ func cascadePluginInstanceHTTPRulesTx(tx *gorm.DB, instanceID string, now time.T
 		if err := tx.Where("resource_kind = ? AND resource_id = ?", PluginDependencyConsumerHTTPRule, resourceID).Delete(&ResourceBindingRow{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("agent_id = ? AND id = ?", rule.AgentID, rule.ID).Delete(&HTTPRuleRow{}).Error; err != nil {
+		if err := deleteRuntimeEntryOwnerTx(tx, true, rule.AgentID, rule.ID); err != nil {
 			return err
 		}
 		if err := deletePluginPolicyEntryModesTx(tx, rule.AgentID, pluginsdk.PolicyEntryHTTP, []string{strconv.Itoa(rule.ID)}); err != nil {
@@ -4229,8 +4229,8 @@ func cascadePluginL4RulesTx(tx *gorm.DB, pluginID, instanceTag string, now time.
 	if pluginTag == pluginL4RuleTagPrefix {
 		return false, errors.New("plugin identity is required")
 	}
-	var rules []L4RuleRow
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("agent_id, id").Find(&rules).Error; err != nil {
+	_, rules, err := runtimeRuleRowsForBootstrap(tx)
+	if err != nil {
 		return false, err
 	}
 	if now.IsZero() {
@@ -4251,7 +4251,7 @@ func cascadePluginL4RulesTx(tx *gorm.DB, pluginID, instanceTag string, now time.
 		if err := tx.Where("resource_kind = ? AND resource_id = ?", PluginDependencyConsumerL4Rule, resourceID).Delete(&ResourceBindingRow{}).Error; err != nil {
 			return false, err
 		}
-		if err := tx.Where("agent_id = ? AND id = ?", rule.AgentID, rule.ID).Delete(&L4RuleRow{}).Error; err != nil {
+		if err := deleteRuntimeEntryOwnerTx(tx, false, rule.AgentID, rule.ID); err != nil {
 			return false, err
 		}
 		kind := pluginsdk.PolicyEntryTCP

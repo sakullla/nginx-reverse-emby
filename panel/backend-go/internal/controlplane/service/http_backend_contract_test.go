@@ -115,7 +115,7 @@ func TestRuleServiceCreateStillRequiresReadyHTTPBackendProvider(t *testing.T) {
 	if err := store.SaveAgent(t.Context(), storage.AgentRow{ID: "local", Name: "local", Platform: runtime.GOOS + "-" + runtime.GOARCH}); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
+	svc := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
 	frontend := "https://rules.example.com"
 	enabled := true
 	backends := []HTTPRuleBackend{{
@@ -177,7 +177,7 @@ func TestPluginPublishWritesSingleEnabledHTTPRuleWithoutLiveCatalog(t *testing.T
 		Kind:           pluginsdk.HTTPBackendKindPluginProvider,
 		PluginProvider: &pluginsdk.HTTPPluginProviderRef{InstanceID: instance.ID, ProviderID: "default"},
 	}}
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
 	if _, err := rules.Create(ctx, "local", HTTPRuleInput{FrontendURL: &frontend, Backends: &backends, Enabled: &enabled}); err == nil {
 		t.Fatal("rule-page Create accepted a plugin provider without a ready generation after publish")
 	}
@@ -475,7 +475,7 @@ func TestLaterConfigRevisionRebasesPendingPluginGeneration(t *testing.T) {
 	frontend := "http://unrelated.example.com"
 	backends := []HTTPRuleBackend{{URL: "http://127.0.0.1:8096"}}
 	enabled := true
-	rules := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
+	rules := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, fixture.store)
 	unrelated, err := rules.Create(ctx, "local", HTTPRuleInput{FrontendURL: &frontend, Backends: &backends, Enabled: &enabled})
 	if err != nil {
 		t.Fatalf("Create() unrelated rule error = %v", err)
@@ -766,7 +766,7 @@ func TestPluginUnpublishRejectsForeignRuleAndNonHTTPBackend(t *testing.T) {
 	frontend := "https://plain.example.com"
 	enabled := true
 	backends := []HTTPRuleBackend{{Kind: pluginsdk.HTTPBackendKindURL, URL: "http://127.0.0.1:8096"}}
-	plain, err := NewRuleService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, httpFixture.store).Create(ctx, "local", HTTPRuleInput{
+	plain, err := NewServiceHTTPRuleAPI(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, httpFixture.store).Create(ctx, "local", HTTPRuleInput{
 		FrontendURL: &frontend, Backends: &backends, Enabled: &enabled,
 	})
 	if err != nil {

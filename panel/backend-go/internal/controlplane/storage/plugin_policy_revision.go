@@ -175,11 +175,14 @@ func decodeSemanticPluginPolicies(raw string) (map[string]PluginPolicy, error) {
 }
 
 func (s *GormStore) validateHTTPPolicyReferenceTransition(ctx context.Context, agentID string, before, after map[string]PluginPolicy) error {
-	var rows []HTTPRuleRow
-	if err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("agent_id = ? AND enabled = ?", agentID, true).Find(&rows).Error; err != nil {
+	runtimeHTTP, _, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
+	if err != nil {
 		return err
 	}
-	for _, row := range rows {
+	for _, row := range runtimeHTTP {
+		if row.AgentID != agentID || !row.Enabled {
+			continue
+		}
 		ref := parsePolicyRef(row.PolicyRefJSON)
 		if ref == nil {
 			continue
@@ -197,11 +200,14 @@ func (s *GormStore) validateHTTPPolicyReferenceTransition(ctx context.Context, a
 }
 
 func (s *GormStore) validateL4PolicyReferenceTransition(ctx context.Context, agentID string, before, after map[string]PluginPolicy) error {
-	var rows []L4RuleRow
-	if err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "SHARE"}).Where("agent_id = ? AND enabled = ?", agentID, true).Find(&rows).Error; err != nil {
+	_, runtimeL4, err := runtimeRuleRowsForBootstrap(s.db.WithContext(ctx))
+	if err != nil {
 		return err
 	}
-	for _, row := range rows {
+	for _, row := range runtimeL4 {
+		if row.AgentID != agentID || !row.Enabled {
+			continue
+		}
 		ref := parsePolicyRef(row.PolicyRefJSON)
 		if ref == nil {
 			continue

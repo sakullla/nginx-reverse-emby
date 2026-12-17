@@ -84,13 +84,20 @@ func loadConfigIdentityAllocatorBaseState(ctx context.Context, cfg config.Config
 	if err != nil {
 		return configIdentityAllocatorState{}, err
 	}
-	httpRows, err := listAllHTTPRuleRows(ctx, store, agentIDs)
-	if err != nil {
-		return configIdentityAllocatorState{}, err
-	}
-	l4Rows, err := listAllL4RuleRows(ctx, store, agentIDs)
-	if err != nil {
-		return configIdentityAllocatorState{}, err
+	// Services are the source of the shared rule/service ID pool. Only
+	// stores without a services table (narrow test stores) are seeded from
+	// their rule rows.
+	var httpRows []storage.HTTPRuleRow
+	var l4Rows []storage.L4RuleRow
+	if _, hasServices := store.(serviceLister); !hasServices {
+		httpRows, err = listAllHTTPRuleRows(ctx, store, agentIDs)
+		if err != nil {
+			return configIdentityAllocatorState{}, err
+		}
+		l4Rows, err = listAllL4RuleRows(ctx, store, agentIDs)
+		if err != nil {
+			return configIdentityAllocatorState{}, err
+		}
 	}
 	relayRows, err := store.ListRelayListeners(ctx, "")
 	if err != nil {

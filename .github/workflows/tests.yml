@@ -56,7 +56,7 @@ jobs:
               ./cmd/nre-control-plane ./cmd/nre-plugin-validator ./internal/controlplane/config ./internal/controlplane/dependency
               ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
               ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins
-              ./internal/controlplane/service ./internal/controlplane/storage
+              ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -132,7 +132,7 @@ jobs:
               ./internal/controlplane/config ./internal/controlplane/coordinator ./internal/controlplane/dependency
               ./internal/controlplane/http ./internal/controlplane/localagent ./internal/controlplane/marketplace
               ./internal/controlplane/observability ./internal/controlplane/pluginhost ./internal/controlplane/plugins
-              ./internal/controlplane/revision ./internal/controlplane/service ./internal/controlplane/storage
+              ./internal/controlplane/revision ./internal/controlplane/service ./internal/controlplane/service/legacy ./internal/controlplane/service/servicecompile ./internal/controlplane/service/servicespec ./internal/controlplane/storage
             integration_packages: >-
               ./internal/controlplane/coordinator
               ./internal/controlplane/revision

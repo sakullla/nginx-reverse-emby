@@ -216,24 +216,6 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 		if len(parts) >= 3 {
 			agentID := parts[1]
 			switch parts[2] {
-			case "rules":
-				id := agentID
-				if len(parts) >= 4 {
-					id = agentID + ":" + parts[3]
-				}
-				if len(parts) >= 5 && parts[4] == "diagnose" {
-					return "http_rule.diagnose", "http_rule", id, true
-				}
-				return "http_rule." + verb, "http_rule", id, true
-			case "l4-rules":
-				id := agentID
-				if len(parts) >= 4 {
-					id = agentID + ":" + parts[3]
-				}
-				if len(parts) >= 5 && parts[4] == "diagnose" {
-					return "l4_rule.diagnose", "l4_rule", id, true
-				}
-				return "l4_rule." + verb, "l4_rule", id, true
 			case "relay-listeners":
 				id := agentID
 				if len(parts) >= 4 {
@@ -266,25 +248,11 @@ func classifyCRUDAuditRoute(method, rawPath string) (action, targetKind, targetI
 		}
 		return "agent." + verb, "agent", strings.Join(parts[1:], "/"), true
 
-	case "rules":
-		id := "local"
-		if len(parts) >= 2 {
-			id = "local:" + parts[1]
-		}
-		return "http_rule." + verb, "http_rule", id, true
-
 	case "apply":
 		return "agent.apply", "agent", "local", true
 
 	case "services":
-		id := ""
-		if len(parts) >= 2 {
-			id = parts[1]
-		}
-		if len(parts) >= 3 {
-			return "service." + strings.ReplaceAll(parts[2], "-", "_"), "service", id, true
-		}
-		return "service." + verb, "service", id, true
+		return classifyServiceAuditRoute(verb, parts)
 
 	case "certificates":
 		id := ""
@@ -439,4 +407,30 @@ func sanitizeAuditValue(key string, value any) any {
 	default:
 		return value
 	}
+}
+
+// classifyServiceAuditRoute names service center audit actions:
+// service.create/update/delete/retry/diagnose/cutover/batch. Preview is a
+// dry run and is not audited.
+func classifyServiceAuditRoute(verb string, parts []string) (string, string, string, bool) {
+	if len(parts) == 1 {
+		return "service." + verb, "service", "", true
+	}
+	switch parts[1] {
+	case "preview":
+		return "", "", "", false
+	case "batch":
+		return "service.batch", "service", "batch", true
+	}
+	id := parts[1]
+	if len(parts) == 2 {
+		return "service." + verb, "service", id, true
+	}
+	switch parts[2] {
+	case "cutover":
+		return "service.cutover", "service", id, true
+	case "diagnose", "retry":
+		return "service." + parts[2], "service", id, true
+	}
+	return "service." + strings.ReplaceAll(parts[2], "-", "_"), "service", id, true
 }

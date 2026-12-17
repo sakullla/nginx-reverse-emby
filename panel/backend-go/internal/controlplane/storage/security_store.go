@@ -1216,10 +1216,11 @@ func (s *GormStore) listCatalogKind(ctx context.Context, kind string, bindings m
 		}
 		return items, nil
 	case "http_rule":
-		var rows []HTTPRuleRow
-		if err := db.Order("agent_id ASC, id ASC").Find(&rows).Error; err != nil {
+		rows, _, err := runtimeRuleRowsForBootstrap(db)
+		if err != nil {
 			return nil, err
 		}
+		sort.SliceStable(rows, func(i, j int) bool { return runtimeRowLess(rows[i].AgentID, rows[i].ID, rows[j].AgentID, rows[j].ID) })
 		items := make([]ResourceCatalogItem, 0, len(rows))
 		for _, row := range rows {
 			id := row.AgentID + ":" + strconv.Itoa(row.ID)
@@ -1234,10 +1235,11 @@ func (s *GormStore) listCatalogKind(ctx context.Context, kind string, bindings m
 		}
 		return items, nil
 	case "l4_rule":
-		var rows []L4RuleRow
-		if err := db.Order("agent_id ASC, id ASC").Find(&rows).Error; err != nil {
+		_, rows, err := runtimeRuleRowsForBootstrap(db)
+		if err != nil {
 			return nil, err
 		}
+		sort.SliceStable(rows, func(i, j int) bool { return runtimeRowLess(rows[i].AgentID, rows[i].ID, rows[j].AgentID, rows[j].ID) })
 		items := make([]ResourceCatalogItem, 0, len(rows))
 		for _, row := range rows {
 			id := row.AgentID + ":" + strconv.Itoa(row.ID)
@@ -1326,21 +1328,25 @@ func (s *GormStore) ResourceExists(ctx context.Context, kind, id string) (bool, 
 	case "agent":
 		err := db.Model(&AgentRow{}).Where("id = ?", strings.TrimSpace(id)).Count(&count).Error
 		return count > 0, err
-	case "http_rule", "l4_rule", "relay_listener":
+	case "http_rule", "l4_rule":
 		agentID, numericID, ok := splitBoundResourceID(id)
 		if !ok {
 			return false, nil
 		}
-		var model any
-		switch kind {
-		case "http_rule":
-			model = &HTTPRuleRow{}
-		case "l4_rule":
-			model = &L4RuleRow{}
-		default:
-			model = &RelayListenerRow{}
+		return runtimeRuleEntryExists(db, kind == "http_rule", agentID, numericID)
+	case "relay_listener":
+		agentID, numericID, ok := splitBoundResourceID(id)
+		if !ok {
+			return false, nil
 		}
-		err := db.Model(model).Where("agent_id = ? AND id = ?", agentID, numericID).Count(&count).Error
+		err := db.Model(&RelayListenerRow{}).Where("agent_id = ? AND id = ?", agentID, numericID).Count(&count).Error
+		return count > 0, err
+	case "service":
+		numericID, err := strconv.Atoi(strings.TrimSpace(id))
+		if err != nil || numericID <= 0 {
+			return false, nil
+		}
+		err = db.Model(&ServiceRow{}).Where("id = ?", numericID).Count(&count).Error
 		return count > 0, err
 	case "certificate", "egress_profile":
 		numericID, err := strconv.Atoi(strings.TrimSpace(id))

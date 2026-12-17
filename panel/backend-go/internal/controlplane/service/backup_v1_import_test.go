@@ -149,23 +149,8 @@ func seedLegacyBackupBase(t *testing.T, ctx context.Context, store *storage.Gorm
 // tables (the pre-migration state).
 func seedLegacyRules(t *testing.T, ctx context.Context, store *storage.GormStore, dataset legacytest.Dataset) {
 	t.Helper()
-	httpByAgent := map[string][]storage.HTTPRuleRow{}
-	for _, row := range dataset.HTTPRules {
-		httpByAgent[row.AgentID] = append(httpByAgent[row.AgentID], row)
-	}
-	for agentID, rows := range httpByAgent {
-		if err := store.SaveHTTPRules(ctx, agentID, rows); err != nil {
-			t.Fatalf("SaveHTTPRules(%s) error = %v", agentID, err)
-		}
-	}
-	l4ByAgent := map[string][]storage.L4RuleRow{}
-	for _, row := range dataset.L4Rules {
-		l4ByAgent[row.AgentID] = append(l4ByAgent[row.AgentID], row)
-	}
-	for agentID, rows := range l4ByAgent {
-		if err := store.SaveL4Rules(ctx, agentID, rows); err != nil {
-			t.Fatalf("SaveL4Rules(%s) error = %v", agentID, err)
-		}
+	if err := store.InsertLegacyRuleRows(ctx, dataset.HTTPRules, dataset.L4Rules); err != nil {
+		t.Fatalf("InsertLegacyRuleRows() error = %v", err)
 	}
 }
 
@@ -486,18 +471,12 @@ func TestBackupV1ImportConvertsRulesLikeMigration(t *testing.T) {
 	}
 
 	// Rules are never written to the rule-era tables.
-	for _, agentID := range dataset.AgentIDs {
-		rows, err := store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		l4Rows, err := store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(rows) != 0 || len(l4Rows) != 0 {
-			t.Fatalf("v1 import wrote rule-era rows for %s: %d http, %d l4", agentID, len(rows), len(l4Rows))
-		}
+	legacyHTTP, legacyL4, err := store.ListLegacyRuleRows(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyHTTP) != 0 || len(legacyL4) != 0 {
+		t.Fatalf("v1 import wrote rule-era rows: %d http, %d l4", len(legacyHTTP), len(legacyL4))
 	}
 
 	// Importing the same backup again skips every rule as a conflict and

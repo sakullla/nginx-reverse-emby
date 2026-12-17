@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,94 +17,6 @@ import (
 )
 
 const maxTaskStreamLineBytes = 4 * 1024 * 1024
-
-func (d Dependencies) handleAgentRuleDiagnose(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.NotFound(w, r)
-		return
-	}
-
-	agentID := r.PathValue("agentID")
-	ruleID, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || ruleID <= 0 {
-		writeJSON(w, http.StatusBadRequest, errorPayload("invalid rule id"))
-		return
-	}
-
-	rule, err := d.RuleService.Get(r.Context(), agentID, ruleID)
-	if err != nil {
-		status, body := mapServiceError(err)
-		writeJSON(w, status, body)
-		return
-	}
-
-	task, err := d.TaskService.CreateAndDispatch(service.TaskCreateRequest{
-		AgentID: agentID,
-		Type:    service.TaskTypeDiagnoseHTTPRule,
-		Payload: map[string]any{
-			"rule_id":   ruleID,
-			"rule_kind": "http",
-		},
-		TTL: diagnosticHTTPTaskTTL(rule),
-	})
-	if err != nil {
-		status, body := mapServiceError(err)
-		writeJSON(w, status, body)
-		return
-	}
-
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"ok":      true,
-		"task_id": task.ID,
-		"task":    task,
-	})
-}
-
-func (d Dependencies) handleAgentL4RuleDiagnose(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.NotFound(w, r)
-		return
-	}
-
-	agentID := r.PathValue("agentID")
-	ruleID, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || ruleID <= 0 {
-		writeJSON(w, http.StatusBadRequest, errorPayload("invalid rule id"))
-		return
-	}
-
-	rule, err := d.L4RuleService.Get(r.Context(), agentID, ruleID)
-	if err != nil {
-		status, body := mapServiceError(err)
-		writeJSON(w, status, body)
-		return
-	}
-	if !strings.EqualFold(strings.TrimSpace(rule.Protocol), "tcp") {
-		writeJSON(w, http.StatusBadRequest, errorPayload("only tcp l4 rules support diagnostics"))
-		return
-	}
-
-	task, err := d.TaskService.CreateAndDispatch(service.TaskCreateRequest{
-		AgentID: agentID,
-		Type:    service.TaskTypeDiagnoseL4TCPRule,
-		Payload: map[string]any{
-			"rule_id":   ruleID,
-			"rule_kind": "l4_tcp",
-		},
-		TTL: diagnosticL4TaskTTL(rule),
-	})
-	if err != nil {
-		status, body := mapServiceError(err)
-		writeJSON(w, status, body)
-		return
-	}
-
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"ok":      true,
-		"task_id": task.ID,
-		"task":    task,
-	})
-}
 
 func diagnosticTaskTTL(taskType string, backendCount int) time.Duration {
 	if backendCount <= 0 {
@@ -120,18 +31,6 @@ func diagnosticTaskTTL(taskType string, backendCount int) time.Duration {
 		perAttempt = 5 * time.Second
 	}
 	return time.Duration(5*candidateCount)*perAttempt + 15*time.Second
-}
-
-func diagnosticHTTPTaskTTL(rule service.HTTPRule) time.Duration {
-	backendCount := diagnosticHTTPBackendCount(rule)
-	pathCount := diagnosticRelayPathCount(rule.RelayLayers)
-	return diagnosticTaskTTL(service.TaskTypeDiagnoseHTTPRule, backendCount*pathCount)
-}
-
-func diagnosticL4TaskTTL(rule service.L4Rule) time.Duration {
-	backendCount := diagnosticL4BackendCount(rule)
-	pathCount := diagnosticRelayPathCount(rule.RelayLayers)
-	return diagnosticTaskTTL(service.TaskTypeDiagnoseL4TCPRule, backendCount*pathCount)
 }
 
 func diagnosticRelayPathCount(layers [][]int) int {
@@ -152,20 +51,6 @@ func diagnosticRelayPathCount(layers [][]int) int {
 		return 1
 	}
 	return count
-}
-
-func diagnosticHTTPBackendCount(rule service.HTTPRule) int {
-	if len(rule.Backends) > 0 {
-		return len(rule.Backends)
-	}
-	return 1
-}
-
-func diagnosticL4BackendCount(rule service.L4Rule) int {
-	if len(rule.Backends) > 0 {
-		return len(rule.Backends)
-	}
-	return 1
 }
 
 func (d Dependencies) handleAgentTask(w http.ResponseWriter, r *http.Request) {

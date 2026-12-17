@@ -76,16 +76,34 @@ func (s *GormStore) loadPluginCapabilityTargetBinding(ctx context.Context, kind,
 		if !ok {
 			return PluginCapabilityTargetBinding{}, false, nil
 		}
-		value = &HTTPRuleRow{}
-		db = db.Where("agent_id = ? AND id = ?", agentID, numericID)
+		exists, err := runtimeRuleEntryExists(db, true, agentID, numericID)
+		if err != nil {
+			return PluginCapabilityTargetBinding{}, false, err
+		}
+		if !exists {
+			return PluginCapabilityTargetBinding{}, false, nil
+		}
+		// Runtime entries are compiled from services; the agent row anchors
+		// the lookup and ownership falls back to the agent binding.
+		value = &AgentRow{}
+		db = db.Where("id = ?", agentID)
 		bindingKind = "http_rule"
 	case "l4", "l4_rule", "l4.rule":
 		agentID, numericID, ok := splitBoundResourceID(id)
 		if !ok {
 			return PluginCapabilityTargetBinding{}, false, nil
 		}
-		value = &L4RuleRow{}
-		db = db.Where("agent_id = ? AND id = ?", agentID, numericID)
+		exists, err := runtimeRuleEntryExists(db, false, agentID, numericID)
+		if err != nil {
+			return PluginCapabilityTargetBinding{}, false, err
+		}
+		if !exists {
+			return PluginCapabilityTargetBinding{}, false, nil
+		}
+		// Runtime entries are compiled from services; the agent row anchors
+		// the lookup and ownership falls back to the agent binding.
+		value = &AgentRow{}
+		db = db.Where("id = ?", agentID)
 		bindingKind = "l4_rule"
 	case "relay", "relay_listener", "relay.listener":
 		agentID, numericID, ok := splitBoundResourceID(id)

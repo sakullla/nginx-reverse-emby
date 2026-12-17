@@ -55,9 +55,6 @@ type modifiedAgentRevisions map[string]int
 type backupStore interface {
 	storage.Store
 	DeleteAgent(context.Context, string) error
-	// SaveHTTPRules is only required by the rule-era validators reused for v1
-	// imports (ruleStore); the backup never writes rule tables.
-	SaveHTTPRules(context.Context, string, []storage.HTTPRuleRow) error
 	ListServices(context.Context) ([]storage.Service, error)
 	SaveServices(context.Context, []storage.Service) error
 	DeleteService(context.Context, int) error
@@ -1150,41 +1147,61 @@ func (s *backupService) ExportLegacyV1(ctx context.Context) ([]byte, string, err
 	return archive, filename, nil
 }
 
+// legacyRuleRowReader reads the rule-era tables before the service center
+// migration removes them.
+type legacyRuleRowReader interface {
+	ListLegacyRuleRows(context.Context) ([]storage.HTTPRuleRow, []storage.L4RuleRow, error)
+}
+
 func (s *backupService) exportLegacyV1Bundle(ctx context.Context) (BackupBundle, error) {
 	bundle, excludedRelayIDs, excludedEgressIDs, err := s.exportSharedResources(ctx)
 	if err != nil {
 		return BackupBundle{}, err
 	}
+	legacy, ok := s.store.(legacyRuleRowReader)
+	if !ok {
+		return BackupBundle{}, fmt.Errorf("%w: rule-era tables are not readable by this store", ErrInvalidArgument)
+	}
+	// Every rule-era row is exported, including rows of agents that were
+	// deleted earlier: the archive is the only pre-migration copy on
+	// databases without a VACUUM INTO snapshot.
+	ruleRows, l4Rows, err := legacy.ListLegacyRuleRows(ctx)
+	if err != nil {
+		return BackupBundle{}, err
+	}
+	// Rows of known agents come first in the agent order the rule-era export
+	// used; rows of unknown (deleted) agents follow, ordered by agent and id.
 	knownAgentIDs, err := allKnownAgentIDs(ctx, s.cfg, s.store)
 	if err != nil {
 		return BackupBundle{}, err
 	}
+	agentOrder := make(map[string]int, len(knownAgentIDs))
+	for index, agentID := range knownAgentIDs {
+		agentOrder[agentID] = index
+	}
+	rank := func(agentID string) int {
+		if index, ok := agentOrder[agentID]; ok {
+			return index
+		}
+		return len(agentOrder)
+	}
+	sort.SliceStable(ruleRows, func(i, j int) bool { return rank(ruleRows[i].AgentID) < rank(ruleRows[j].AgentID) })
+	sort.SliceStable(l4Rows, func(i, j int) bool { return rank(l4Rows[i].AgentID) < rank(l4Rows[j].AgentID) })
 	bundle.HTTPRules = []BackupHTTPRule{}
 	bundle.L4Rules = []BackupL4Rule{}
-	for _, agentID := range knownAgentIDs {
-		ruleRows, err := s.store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return BackupBundle{}, err
+	for _, row := range ruleRows {
+		rule := httpRuleFromRow(row)
+		if backupRuleReferencesExcludedResource(rule.RelayLayers, rule.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
+			continue
 		}
-		for _, row := range ruleRows {
-			rule := httpRuleFromRow(row)
-			if backupRuleReferencesExcludedResource(rule.RelayLayers, rule.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
-				continue
-			}
-			bundle.HTTPRules = append(bundle.HTTPRules, backupHTTPRuleFromRule(rule))
+		bundle.HTTPRules = append(bundle.HTTPRules, backupHTTPRuleFromRule(rule))
+	}
+	for _, row := range l4Rows {
+		rule := l4RuleFromRow(row)
+		if !backupL4ListenModeSupported(rule.ListenMode) || backupRuleReferencesExcludedResource(rule.RelayLayers, rule.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
+			continue
 		}
-
-		l4Rows, err := s.store.ListL4Rules(ctx, agentID)
-		if err != nil {
-			return BackupBundle{}, err
-		}
-		for _, row := range l4Rows {
-			rule := l4RuleFromRow(row)
-			if !backupL4ListenModeSupported(rule.ListenMode) || backupRuleReferencesExcludedResource(rule.RelayLayers, rule.EgressProfileID, excludedRelayIDs, excludedEgressIDs) {
-				continue
-			}
-			bundle.L4Rules = append(bundle.L4Rules, backupL4RuleFromRule(rule))
-		}
+		bundle.L4Rules = append(bundle.L4Rules, backupL4RuleFromRule(rule))
 	}
 	// v1 listeners never carry service ownership.
 	for index := range bundle.RelayListeners {
