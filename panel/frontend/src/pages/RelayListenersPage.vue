@@ -1,50 +1,70 @@
 <template>
-  <div class='relay-page' :class="{ 'relay-page--bulk-active': bulkBarVisible }">
-    <div class='relay-page__header'>
-      <div class='relay-page__header-left'>
-        <h1 class='relay-page__title'>Relay 监听器</h1>
-        <p class='relay-page__subtitle'>{{ subtitleText }}</p>
-      </div>
-      <div class='relay-page__header-right'>
-        <a
-          title="查看文档"
-          class='btn btn-secondary docs-link relay-page__docs-link'
-          :href='DOC_LINKS.relay'
-          target='_blank'
-          rel='noopener'
-        >
-          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
-            <path d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20' />
-            <path d='M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z' />
-          </svg>
-          <span class='btn-text'>查看文档</span>
-        </a>
-        <button
-          v-if='canBulk'
-          type='button'
-          class='btn btn-secondary relay-page__bulk-toggle'
-          :class="{ 'is-active': bulkMode }"
-          :aria-pressed="bulkMode ? 'true' : 'false'"
-          title='批量操作'
-          data-testid='relay-bulk-toggle'
-          @click='toggleBulkMode'
-        >
-          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
-            <rect x='3' y='3' width='7' height='7' rx='1.5'/><path d='m5 6.5 1.2 1.2L8.5 5'/>
-            <line x1='13' y1='6.5' x2='21' y2='6.5'/>
-            <rect x='3' y='14' width='7' height='7' rx='1.5'/>
-            <line x1='13' y1='17.5' x2='21' y2='17.5'/>
-          </svg>
-          <span class='btn-text'>{{ bulkMode ? '退出批量' : '批量' }}</span>
-        </button>
-        <button v-if='canCreate' class='btn btn-primary' title='新建监听器' aria-label='新建监听器' @click="startCreate">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-          </svg>
-          <span class="btn-text">新建监听器</span>
-        </button>
-      </div>
-    </div>
+  <div class="relay-page" :class="{ 'relay-page--bulk-active': bulkBarVisible }">
+    <PageHeader
+      :eyebrow="t('infra.relay.eyebrow')"
+      :title="t('infra.relay.title')"
+      :description="subtitleText"
+      compact
+      class="relay-page__header-v2"
+    >
+      <template #actions>
+        <div class="relay-page__header-right">
+          <a
+            :title="t('infra.common.docs')"
+            class="btn btn--secondary docs-link relay-page__docs-link"
+            :href="DOC_LINKS.relay"
+            target="_blank"
+            rel="noopener"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+            </svg>
+            <span class="btn-text">{{ t('infra.common.docs') }}</span>
+          </a>
+          <BaseButton
+            v-if="canBulk"
+            variant="secondary"
+            class="relay-page__bulk-toggle"
+            :class="{ 'is-active': bulkMode }"
+            :aria-pressed="bulkMode ? 'true' : 'false'"
+            :title="t('infra.common.bulkTitle')"
+            data-testid="relay-bulk-toggle"
+            @click="toggleBulkMode"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
+              <line x1="13" y1="6.5" x2="21" y2="6.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <line x1="13" y1="17.5" x2="21" y2="17.5"/>
+            </svg>
+            <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
+          </BaseButton>
+          <BaseButton
+            v-if="canCreate"
+            variant="primary"
+            :title="t('infra.relay.createBtn')"
+            :aria-label="t('infra.relay.createBtn')"
+            @click="startCreate"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span class="btn-text">{{ t('infra.relay.createBtn') }}</span>
+          </BaseButton>
+        </div>
+      </template>
+    </PageHeader>
+
+    <BaseCallout
+      tone="info"
+      compact
+      :title="t('infra.relay.autoManageBannerTitle')"
+      class="relay-page__callout"
+      data-testid="relay-auto-manage-callout"
+    >
+      <p>{{ t('infra.relay.autoManageBannerBody') }}</p>
+    </BaseCallout>
 
     <OperationStatusList />
 
@@ -53,7 +73,7 @@
       :agent-baseline="ALL_AGENTS_FILTER"
       :agents="allAgents"
       :q="searchQuery"
-      search-placeholder="搜索名称 / 端口 / 标签 / #id=..."
+      :search-placeholder="t('infra.relay.searchPlaceholder')"
       :filter-fields="filterFields"
       :filter-values="filterValues"
       @update:agent-id="handleAgentSelect"
@@ -65,11 +85,10 @@
       </template>
     </ResourceListFilterBar>
 
-    <!-- No agents available -->
     <EmptyState
-      v-if='!allAgents.length'
-      title='暂无可用节点'
-      description='请先加入节点后再管理 Relay 监听器'
+      v-if="!allAgents.length"
+      :title="t('infra.common.noNodesTitle')"
+      :description="t('infra.relay.noNodesDesc')"
     >
       <template #icon>
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -77,26 +96,23 @@
         </svg>
       </template>
       <template #action>
-        <RouterLink to="/agents" class="btn btn-primary">加入节点</RouterLink>
+        <RouterLink to="/agents" class="btn btn--primary">{{ t('infra.common.addNodeCta') }}</RouterLink>
       </template>
     </EmptyState>
 
-    <!-- Loading — skeleton mirrors the target layout so the swap feels seamless -->
-    <SkeletonList v-else-if='isLoading' :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
+    <SkeletonList v-else-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
-    <!-- List failed to load and nothing to show -->
     <ErrorState
       v-else-if="showListError"
-      title="Relay 监听器加载失败"
+      :title="t('infra.relay.loadErrorTitle')"
       :message="listErrorMessage"
       :retrying="isListFetching"
       @retry="retryList"
     />
 
-    <!-- Filter active, nothing matches -->
     <EmptyState
       v-else-if="showNoMatch"
-      title="没有匹配的 Relay 监听器"
+      :title="t('infra.relay.noMatchTitle')"
       :description="activeFilterDescription"
     >
       <template #icon>
@@ -105,59 +121,61 @@
         </svg>
       </template>
       <template #action>
-        <button type="button" class="btn btn-secondary" data-testid="relay-clear-filters" @click="clearAllFilters">清除筛选</button>
+        <BaseButton variant="secondary" data-testid="relay-clear-filters" @click="clearAllFilters">
+          {{ t('infra.common.clearFilters') }}
+        </BaseButton>
       </template>
     </EmptyState>
 
-    <!-- Truly empty -->
     <EmptyState
-      v-else-if='hasAgentFilter && !listeners.length && !exactRelayMatch && !_crossSearching'
-      title="暂无 Relay 监听器"
-      :description="!canCreate ? '全部节点视图下请先选择具体节点再新建' : ''"
+      v-else-if="hasAgentFilter && !listeners.length && !exactRelayMatch && !_crossSearching"
+      :title="t('infra.relay.emptyTitle')"
+      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : ''"
     >
       <template #icon>
         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M8 12h8"/><path d="M6 8h12"/><path d="M10 16h4"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>
         </svg>
       </template>
-      <template v-if='canCreate' #action>
-        <button class='btn btn-primary' @click="startCreate">创建第一个监听器</button>
+      <template v-if="canCreate" #action>
+        <BaseButton variant="primary" @click="startCreate">{{ t('infra.relay.emptyCreateCta') }}</BaseButton>
       </template>
     </EmptyState>
 
-    <!-- Listener card grid -->
-    <div v-show='hasAgentFilter && displayListeners.length && view === "card"' class='relay-grid'>
+    <div v-show="hasAgentFilter && displayListeners.length && view === 'card'" class="relay-grid">
       <RelayCard
-        v-for='listener in displayListeners'
-        :key='listenerKey(listener)'
-        :listener='listener'
-        :agent='selectedAgent'
-        :traffic='trafficForListener(listener)'
-        :agent-node-total='nodeTotalFor(listener)'
-        :selectable='bulkMode'
-        :selected='bulk.isSelected(listenerKey(listener))'
-        @select='onSelectListener'
-        @edit='startEdit'
-        @toggle='toggleListener'
-        @delete='startDelete'
-        @traffic-click='openTrendModal'
+        v-for="listener in displayListeners"
+        :key="listenerKey(listener)"
+        :listener="listener"
+        :agent="selectedAgent"
+        :traffic="trafficForListener(listener)"
+        :agent-node-total="nodeTotalFor(listener)"
+        :managed-by="serviceLinksByListener[listener.id]?.managedBy || null"
+        :referenced-by="serviceLinksByListener[listener.id]?.referencedBy || []"
+        :selectable="bulkMode"
+        :selected="bulk.isSelected(listenerKey(listener))"
+        @select="onSelectListener"
+        @edit="startEdit"
+        @toggle="toggleListener"
+        @delete="startDelete"
+        @traffic-click="openTrendModal"
       />
     </div>
 
-    <!-- Listener list table -->
     <RelayTable
-      v-show='hasAgentFilter && displayListeners.length && view === "list"'
-      :listeners='displayListeners'
-      :agent='selectedAgent'
-      :selectable='bulkMode'
-      :selected-keys='bulk.selectedIds.value'
-      :all-selected='bulk.isAllSelected.value'
-      :indeterminate='bulk.isIndeterminate.value'
-      @select='onSelectListener'
-      @select-all='bulk.toggleAll()'
-      @edit='startEdit'
-      @toggle='toggleListener'
-      @delete='startDelete'
+      v-show="hasAgentFilter && displayListeners.length && view === 'list'"
+      :listeners="displayListeners"
+      :agent="selectedAgent"
+      :service-links-by-listener="serviceLinksByListener"
+      :selectable="bulkMode"
+      :selected-keys="bulk.selectedIds.value"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      @select="onSelectListener"
+      @select-all="bulk.toggleAll()"
+      @edit="startEdit"
+      @toggle="toggleListener"
+      @delete="startDelete"
     />
 
     <ListPagination
@@ -184,7 +202,7 @@
 
     <BaseModal
       :model-value="showAddForm || !!editingListener"
-      :title="editingListener ? '编辑 Relay 监听器' : '新建 Relay 监听器'"
+      :title="editingListener ? t('infra.relay.modalEditTitle') : t('infra.relay.modalCreateTitle')"
       :subtitle="formModalSubtitle"
       size="xl"
       :close-on-click-modal="false"
@@ -202,10 +220,10 @@
 
     <ConfirmDialog
       v-model="formGuard.confirmOpen.value"
-      :title="formGuard.confirmTitle.value"
-      :message="formGuard.confirmMessage.value"
-      :confirm-text="formGuard.confirmText.value"
-      :cancel-text="formGuard.cancelText.value"
+      :title="t('infra.common.unsavedTitle')"
+      :message="t('infra.common.unsavedMessage')"
+      :confirm-text="t('infra.common.unsavedConfirm')"
+      :cancel-text="t('infra.common.unsavedCancel')"
       tone="danger"
       data-test="relay-unsaved-confirm"
       @confirm="formGuard.confirmLeave()"
@@ -214,10 +232,10 @@
 
     <DeleteConfirmDialog
       :show="!!deletingListener"
-      title="确认删除监听器"
-      message="若该监听器已被规则引用，删除会被阻止。删除后相关配置将无法恢复。"
+      :title="t('infra.relay.deleteTitle')"
+      :message="t('infra.relay.deleteMessage')"
       :name="deletingListener?.name"
-      confirm-text="确认删除"
+      :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteRelayListener.isPending?.value"
       :error="deleteError"
       @confirm="confirmDelete"
@@ -226,9 +244,9 @@
 
     <DeleteConfirmDialog
       :show="bulkDeleteOpen"
-      title="批量删除 Relay 监听器"
-      :message="`确认删除已选的 ${bulk.selectedCount.value} 个监听器？若被规则引用，该项删除会被拒绝。`"
-      confirm-text="确认删除"
+      :title="t('infra.relay.bulkDeleteTitle')"
+      :message="t('infra.relay.bulkDeleteMessage', { count: bulk.selectedCount.value })"
+      :confirm-text="t('infra.common.confirmDelete')"
       :loading="bulkBusy"
       :error="bulkDeleteError"
       @confirm="confirmBulkDelete"
@@ -265,35 +283,21 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
-import { locale } from '../i18n/index.js'
-
-const subtitleText = computed(() => {
-  if (!hasAgentFilter.value) {
-    return locale.value === 'en-US' ? 'No nodes available' : '暂无可用节点'
-  }
-  if (locale.value === 'en-US') {
-    return `${listTotal.value} total · ${listeners.value.length} on page · Auto-issued cert by default`
-  }
-  return `共 ${listTotal.value} 个 · 本页 ${listeners.value.length} 个 · 默认自动签发证书`
-})
+import { useI18n } from '../i18n/index.js'
 import { useAgents } from '../hooks/useAgents'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
-import {
-  fetchRelayListeners,
-  fetchAllAgentsRelayListeners,
-  fetchCertificates,
-  fetchAllAgentsCertificates,
-  updateRelayListener as apiUpdateRelayListener,
-  deleteRelayListener as apiDeleteRelayListener
-} from '../api'
+import * as api from '../api'
 import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAgentIdSearch } from '../hooks/useIdSearch'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
 import IdCandidateModal from '../components/IdCandidateModal.vue'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
+import BaseButton from '../components/base/BaseButton.vue'
+import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import PageHeader from '../components/base/PageHeader.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
@@ -313,12 +317,14 @@ import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
 import { flattenAgentGroupedItems } from '../utils/flattenAgentGroupedItems.js'
-import { resolveCreateAgentId, resolveMutationAgentId, resolveCopyTargetAgentId } from '../utils/resolveResourceAgent.js'
+import { resolveCreateAgentId, resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { DOC_LINKS } from '../constants/docLinks'
 import { messageStore } from '../stores/messages'
+import { formatResourceInUseError, resolveListenerServiceLinks } from '../components/relay/serviceReferences.js'
 
 const route = useRoute()
 const router = useRouter()
+const { locale, t } = useI18n()
 const { view } = useViewToggle('relay')
 const agentContext = useAgent()
 const { selectedAgentId } = agentContext
@@ -354,7 +360,7 @@ const selectedAgent = computed(() => allAgents.value.find((a) => a.id === agentI
 const formAgent = computed(() => allAgents.value.find((a) => String(a.id) === String(formAgentId.value)) || null)
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
-  return name ? `目标节点 · ${name}` : ''
+  return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
 })
 
 const page = ref(1)
@@ -365,8 +371,6 @@ function isPositiveIntString(value) {
   return Number.isInteger(num) && num > 0
 }
 
-// Filter state lives in the URL (key-level watchers; do NOT watch the whole
-// route.query object — other keys would wipe in-flight typed input).
 const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   route,
   router,
@@ -374,6 +378,7 @@ const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
     search: { key: 'search', type: 'string', baseline: '' },
     enabled: { key: 'enabled', type: 'enum', values: ['true', 'false'], baseline: '' },
     sync: { key: 'sync', type: 'enum', values: ['applied', 'pending'], baseline: '' },
+    ownership: { key: 'ownership', type: 'enum', values: ['managed', 'manual'], baseline: '' },
     tags: { key: 'tags', type: 'list', baseline: [] },
     certificate_id: { key: 'cert', type: 'string', baseline: '', validate: isPositiveIntString }
   }
@@ -397,11 +402,13 @@ const enabledFilter = computed(() => {
   return undefined
 })
 const syncValue = computed(() => urlFilters.sync ?? '')
+const ownershipValue = computed(() => urlFilters.ownership ?? '')
 const tagsValue = computed(() => (Array.isArray(urlFilters.tags) ? urlFilters.tags : []))
 const certificateIdValue = computed(() => urlFilters.certificate_id ?? '')
 
 const filterValues = computed(() => ({
   enabled: enabledStatusValue.value,
+  ownership: ownershipValue.value,
   sync: syncValue.value,
   tags: tagsValue.value,
   certificate_id: certificateIdValue.value
@@ -411,19 +418,17 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
-// Option sources for tag / certificate dimensions.
 const optionAgentIds = computed(() => allAgents.value.map((agent) => agent.id))
 
 const { data: listenersForTags } = useQuery({
   queryKey: computed(() => ['relay-listener-tag-options', agentFilter.value || 'all']),
   enabled: hasAgentFilter,
   queryFn: () => (agentId.value
-    ? fetchRelayListeners(agentId.value)
-    : fetchAllAgentsRelayListeners(optionAgentIds.value))
+    ? api.fetchRelayListeners(agentId.value)
+    : api.fetchAllAgentsRelayListeners(optionAgentIds.value))
 })
 const tagOptions = computed(() => {
   const collected = new Set(tagsValue.value)
-  // Single-agent fetch returns a flat list; all-agents returns [{ agentId, listeners }].
   for (const listener of flattenAgentGroupedItems(listenersForTags.value, 'listeners')) {
     for (const tag of listener?.tags || []) collected.add(String(tag))
   }
@@ -434,12 +439,12 @@ const { data: certsForOptions } = useQuery({
   queryKey: computed(() => ['cert-options', agentFilter.value || 'all']),
   enabled: hasAgentFilter,
   queryFn: () => (agentId.value
-    ? fetchCertificates(agentId.value)
-    : fetchAllAgentsCertificates(optionAgentIds.value))
+    ? api.fetchCertificates(agentId.value)
+    : api.fetchAllAgentsCertificates(optionAgentIds.value))
 })
 const certificateOptions = computed(() => {
   const seen = new Set()
-  const options = [{ value: '', label: '全部' }]
+  const options = [{ value: '', label: t('infra.common.all') }]
   for (const cert of flattenAgentGroupedItems(certsForOptions.value, 'certificates')) {
     const id = String(cert?.id ?? '')
     if (!id || seen.has(id)) continue
@@ -449,27 +454,52 @@ const certificateOptions = computed(() => {
   return options
 })
 
+const { data: servicesData } = useQuery({
+  queryKey: ['services', 'all', 'relay-listener-refs'],
+  enabled: hasAgentFilter,
+  queryFn: async () => {
+    if (typeof api.fetchAllServices !== 'function') return []
+    try {
+      const items = await api.fetchAllServices()
+      return Array.isArray(items) ? items : []
+    } catch {
+      return []
+    }
+  }
+})
+const allServices = computed(() => (Array.isArray(servicesData.value) ? servicesData.value : []))
+
 const filterFields = computed(() => [
   {
     key: 'enabled',
-    label: '启用状态',
+    label: t('infra.relay.filterEnabled'),
     type: 'chip',
     options: [
-      { value: '', label: '全部' },
-      { value: 'true', label: '启用' },
-      { value: 'false', label: '停用' }
+      { value: '', label: t('infra.common.all') },
+      { value: 'true', label: t('infra.common.enabled') },
+      { value: 'false', label: t('infra.common.disabled') }
     ]
   },
-  { key: 'tags', label: '标签', type: 'multi', options: tagOptions.value },
-  { key: 'certificate_id', label: '证书', type: 'select', options: certificateOptions.value },
   {
-    key: 'sync',
-    label: '同步状态',
+    key: 'ownership',
+    label: t('infra.relay.filterOwnership'),
     type: 'chip',
     options: [
-      { value: '', label: '全部' },
-      { value: 'applied', label: '已同步' },
-      { value: 'pending', label: '待同步' }
+      { value: '', label: t('infra.common.all') },
+      { value: 'managed', label: t('infra.relay.filterOwnershipManaged') },
+      { value: 'manual', label: t('infra.relay.filterOwnershipManual') }
+    ]
+  },
+  { key: 'tags', label: t('infra.relay.filterTags'), type: 'multi', options: tagOptions.value },
+  { key: 'certificate_id', label: t('infra.relay.filterCert'), type: 'select', options: certificateOptions.value },
+  {
+    key: 'sync',
+    label: t('infra.relay.filterSync'),
+    type: 'chip',
+    options: [
+      { value: '', label: t('infra.common.all') },
+      { value: 'applied', label: t('infra.relay.filterSyncApplied') },
+      { value: 'pending', label: t('infra.relay.filterSyncPending') }
     ]
   }
 ])
@@ -478,13 +508,14 @@ const hasActiveFilters = computed(() => (
   Boolean(listQ.value)
   || Boolean(String(searchQuery.value || '').trim())
   || enabledStatusValue.value !== ''
+  || ownershipValue.value !== ''
   || syncValue.value !== ''
   || tagsValue.value.length > 0
   || certificateIdValue.value !== ''
 ))
 
 watch(
-  [agentFilter, listQ, enabledStatusValue, syncValue, tagsValue, certificateIdValue],
+  [agentFilter, listQ, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue],
   () => { page.value = 1 }
 )
 
@@ -515,8 +546,22 @@ const updateRelayListener = useUpdateRelayListener(agentId)
 const listeners = computed(() => listenersPage.value?.items ?? [])
 const listTotal = computed(() => listenersPage.value?.total ?? 0)
 
-// Search pre-fill / clear is handled by useListFilterUrl's key-level watcher
-// on route.query.search (replaces the old per-page watch; same semantics).
+const subtitleText = computed(() => {
+  if (!hasAgentFilter.value) return t('infra.relay.subtitleNoAgents')
+  return t('infra.relay.subtitleSummary', { total: listTotal.value, page: listeners.value.length })
+})
+
+const serviceLinksByListener = computed(() => {
+  const map = {}
+  const list = allServices.value
+  for (const listener of listeners.value) {
+    map[listener.id] = resolveListenerServiceLinks(listener, list)
+  }
+  if (exactRelayMatch.value?.record?.id != null && !map[exactRelayMatch.value.record.id]) {
+    map[exactRelayMatch.value.record.id] = resolveListenerServiceLinks(exactRelayMatch.value.record, list)
+  }
+  return map
+})
 
 const _crossSearching = ref(false)
 const lastCrossSearchKey = ref('')
@@ -527,14 +572,22 @@ const candidateModalId = ref('')
 
 const displayListeners = computed(() => {
   const idQuery = parseIdQuery(searchQuery.value)
-  if (!idQuery) return listeners.value
-  return exactIdItems({
-    search: searchQuery.value,
-    pageItems: listeners.value,
-    resolvedMatch: exactRelayMatch.value,
-    agentFilter: agentFilter.value,
-    enabled: enabledFilter.value
-  })
+  let items = idQuery
+    ? exactIdItems({
+        search: searchQuery.value,
+        pageItems: listeners.value,
+        resolvedMatch: exactRelayMatch.value,
+        agentFilter: agentFilter.value,
+        enabled: enabledFilter.value
+      })
+    : listeners.value
+
+  if (ownershipValue.value === 'managed') {
+    items = items.filter((item) => Boolean(serviceLinksByListener.value[item.id]?.managedBy))
+  } else if (ownershipValue.value === 'manual') {
+    items = items.filter((item) => !serviceLinksByListener.value[item.id]?.managedBy)
+  }
+  return items
 })
 
 watch([searchQuery, agentFilter], ([search, filter]) => {
@@ -567,7 +620,7 @@ watch([displayListeners, isLoading, _crossSearching, allAgents, enabledFilter], 
   lastCrossSearchKey.value = searchKey
   _crossSearching.value = true
   candidateModalId.value = idQuery.id
-  fetchAllAgentsRelayListeners(agentIds).then((allData) => {
+  api.fetchAllAgentsRelayListeners(agentIds).then((allData) => {
     if (parseIdQuery(searchQuery.value)?.id !== idQuery.id) return
     const allMatches = findAllMatchesInAgents(
       { relayListeners: allData },
@@ -593,7 +646,7 @@ const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
   const error = listErrorRef?.value
-  return String(error?.response?.data?.message || error?.message || '').trim() || '请检查网络或稍后重试'
+  return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
 const showListError = computed(() => (
   hasAgentFilter.value
@@ -620,25 +673,28 @@ function retryList() {
 }
 
 watch(isListError, (failed) => {
-  if (failed && listeners.value.length) messageStore.error(listErrorRef?.value, '刷新 Relay 监听器列表失败')
+  if (failed && listeners.value.length) messageStore.error(listErrorRef?.value, t('infra.relay.refreshErrorTitle'))
 })
 
 const activeFilterDescription = computed(() => {
   const parts = []
   const search = String(searchQuery.value || '').trim()
-  if (search) parts.push(`搜索“${search}”`)
+  const sep = locale.value === 'en-US' ? ', ' : '、'
+  const colon = locale.value === 'en-US' ? ': ' : '：'
+  const joiner = locale.value === 'en-US' ? '; ' : '；'
+  if (search) parts.push(t('infra.common.searchCondition', { q: search }))
   for (const field of filterFields.value) {
     const value = filterValues.value[field.key]
     if (Array.isArray(value) ? !value.length : value === '' || value == null) continue
     const values = Array.isArray(value) ? value : [value]
     const labels = values.map((item) => field.options?.find((option) => String(option.value) === String(item))?.label || item)
-    parts.push(`${field.label}：${labels.join('、')}`)
+    parts.push(`${field.label}${colon}${labels.join(sep)}`)
   }
-  return parts.length ? `当前条件：${parts.join('；')}` : ''
+  return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
 
 function clearAllFilters() {
-  const keys = ['search', 'enabled', 'sync', 'tags', 'certificate_id']
+  const keys = ['search', 'enabled', 'ownership', 'sync', 'tags', 'certificate_id']
   keys.forEach((key, index) => {
     setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
   })
@@ -663,24 +719,23 @@ const trendModal = ref({ visible: false, agentId: '', scopeType: '', scopeId: ''
 const trafficDirection = ref('both')
 
 function openTrendModal(listener) {
-  const id = requireMutationAgent(listener, '查看流量')
+  const id = requireMutationAgent(listener, t('infra.relay.actionTraffic'))
   if (!id) return
   trendModal.value = {
     visible: true,
     agentId: id,
     scopeType: 'relay_listener',
     scopeId: String(listener.id),
-    scopeLabel: `Relay 监听 #${listener.id}`
+    scopeLabel: t('infra.relay.trafficScopeLabel', { id: listener.id })
   }
 }
 
-
-function requireMutationAgent(resource, actionLabel = '操作') {
+function requireMutationAgent(resource, actionLabel) {
   const resolved = resolveMutationAgentId(resource, agentFilter.value, {
     fallbackAgentId: agentId.value,
   })
   if (!resolved.agentId) {
-    messageStore.error(resolved.error || `缺少节点归属，无法${actionLabel}`)
+    messageStore.error(resolved.error || t('infra.common.missingNodeOwner', { action: actionLabel }))
     return null
   }
   return resolved.agentId
@@ -700,13 +755,13 @@ function startCreate() {
     showCreateAgentPicker.value = true
     return
   }
-  messageStore.error('请先选择节点后再新建')
+  messageStore.error(t('infra.common.selectNodeFirst'))
 }
 
 function confirmCreateAgent(agent) {
   const id = String(agent?.id || agent?.agent_id || '').trim()
   if (!id) {
-    messageStore.error('请选择有效节点')
+    messageStore.error(t('infra.common.selectValidNode'))
     return
   }
   formAgentId.value = id
@@ -720,7 +775,7 @@ function handleAgentSelect(id) {
 }
 
 function startEdit(listener) {
-  const target = requireMutationAgent(listener, '编辑')
+  const target = requireMutationAgent(listener, t('infra.relay.actionEdit'))
   if (!target) return
   formAgentId.value = target
   formDirty.value = false
@@ -748,21 +803,21 @@ function requestCloseForm() {
 }
 
 function toggleListener(listener) {
-  const target = requireMutationAgent(listener, '启停')
+  const target = requireMutationAgent(listener, t('infra.relay.actionToggle'))
   if (!target) return
   updateRelayListener.mutate({ id: listener.id, enabled: !listener.enabled, agentId: target })
 }
 
 async function confirmDelete() {
   if (!deletingListener.value) return
-  const target = requireMutationAgent(deletingListener.value, '删除')
+  const target = requireMutationAgent(deletingListener.value, t('infra.relay.actionDelete'))
   if (!target) return
   try {
     await deleteRelayListener.mutateAsync({ id: deletingListener.value.id, agentId: target })
     deleteError.value = ''
     deletingListener.value = null
   } catch (err) {
-    deleteError.value = err?.message || '删除失败'
+    deleteError.value = formatResourceInUseError(err, t('infra.common.deleteFailed'), t)
   }
 }
 
@@ -772,11 +827,11 @@ const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
-const bulkActions = [
-  { id: 'enable', label: '启用', variant: 'secondary' },
-  { id: 'disable', label: '禁用', variant: 'secondary' },
-  { id: 'delete', label: '删除', variant: 'danger-soft' }
-]
+const bulkActions = computed(() => [
+  { id: 'enable', label: t('infra.relay.bulkEnable'), variant: 'secondary' },
+  { id: 'disable', label: t('infra.relay.bulkDisable'), variant: 'secondary' },
+  { id: 'delete', label: t('infra.relay.bulkDelete'), variant: 'danger-soft' }
+])
 
 function listenerKey(listener) {
   return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
@@ -805,7 +860,7 @@ function onSelectListener(listener) {
   bulk.toggle(listenerKey(listener))
 }
 
-watch([agentFilter, searchQuery, enabledStatusValue, syncValue, tagsValue, certificateIdValue, page], () => {
+watch([agentFilter, searchQuery, enabledStatusValue, ownershipValue, syncValue, tagsValue, certificateIdValue, page], () => {
   bulk.clear()
   bulkDeleteError.value = ''
 })
@@ -828,7 +883,7 @@ function selectedListeners() {
 
 function bulkTarget(listener) {
   const resolved = resolveMutationAgentId(listener, agentFilter.value, { fallbackAgentId: agentId.value })
-  if (!resolved.agentId) throw new Error(resolved.error || '缺少节点归属')
+  if (!resolved.agentId) throw new Error(resolved.error || t('infra.common.missingNodeOwnerShort'))
   return resolved.agentId
 }
 
@@ -859,11 +914,14 @@ function onBulkAction(actionId) {
 async function runBulkToggle(enabled) {
   const targets = selectedListeners()
   if (!targets.length || bulkBusy.value) return
-  const result = await executeBulk(targets, (listener) => apiUpdateRelayListener(bulkTarget(listener), listener.id, { enabled }))
+  const result = await executeBulk(targets, (listener) => api.updateRelayListener(bulkTarget(listener), listener.id, { enabled }))
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, enabled ? '启用' : '禁用')
-  if (result.failed.length) messageStore.error(summary, `批量${enabled ? '启用' : '禁用'}未全部成功`)
-  else messageStore.success(summary)
+  const summary = summarizeBulk(result, enabled ? t('infra.relay.bulkEnable') : t('infra.relay.bulkDisable'))
+  if (result.failed.length) {
+    messageStore.error(summary, enabled ? t('infra.relay.bulkEnablePartialTitle') : t('infra.relay.bulkDisablePartialTitle'))
+  } else {
+    messageStore.success(summary)
+  }
 }
 
 function openBulkDelete() {
@@ -882,9 +940,9 @@ async function confirmBulkDelete() {
   const targets = selectedListeners()
   if (!targets.length || bulkBusy.value) return
   bulkDeleteError.value = ''
-  const result = await executeBulk(targets, (listener) => apiDeleteRelayListener(bulkTarget(listener), listener.id))
+  const result = await executeBulk(targets, (listener) => api.deleteRelayListener(bulkTarget(listener), listener.id))
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, '删除')
+  const summary = summarizeBulk(result, t('infra.relay.bulkDelete'))
   if (result.failed.length) {
     bulkDeleteError.value = summary
     return
@@ -905,42 +963,19 @@ async function confirmBulkDelete() {
   padding-bottom: 4.5rem;
 }
 
-.relay-page__header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 0.85rem;
-  gap: 0.75rem 1rem;
-  flex-wrap: wrap;
-}
-
-.relay-page__header-left {
-  flex: 1;
-  min-width: 0;
+.relay-page__header-v2 {
+  margin-bottom: var(--space-3);
 }
 
 .relay-page__header-right {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
-.relay-page__title {
-  font-size: 1.3125rem;
-  font-weight: 700;
-  margin: 0 0 0.15rem;
-  color: var(--color-text-primary);
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
-
-.relay-page__subtitle {
-  font-size: 0.75rem;
-  color: var(--color-text-tertiary);
-  margin: 0;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
+.relay-page__callout {
+  margin-bottom: var(--space-4);
 }
 
 .relay-grid {
@@ -957,19 +992,12 @@ async function confirmBulkDelete() {
   .relay-grid {
     grid-template-columns: 1fr;
   }
-  .relay-page__header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.65rem;
-  }
   .relay-page__header-right {
     width: 100%;
     justify-content: stretch;
-    gap: 0.5rem;
   }
-  .relay-page__header-right .btn,
-  .relay-page__header-right .btn-primary,
-  .relay-page__header-right .btn-secondary {
+  .relay-page__header-right :deep(.btn),
+  .relay-page__header-right .btn {
     flex: 1 1 auto;
     min-width: 0;
     justify-content: center;
@@ -990,7 +1018,6 @@ async function confirmBulkDelete() {
     animation: none;
   }
 }
-/* Wide-screen (2K/4K) width steps */
 @media (min-width: 1920px) {
   .relay-page { max-width: 1600px; }
 }

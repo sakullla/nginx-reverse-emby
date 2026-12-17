@@ -1,9 +1,21 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import SettingsNetworkEgress from './SettingsNetworkEgress.vue'
+import EgressProfileForm from '../egress/EgressProfileForm.vue'
+import { getSelectOptions, selectOption } from '../../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+
+const apiMocks = vi.hoisted(() => ({
+  fetchAllServices: vi.fn()
+}))
+
+vi.mock('../../api', () => ({
+  fetchAllServices: apiMocks.fetchAllServices
+}))
 
 const egressState = vi.hoisted(() => ({
   data: null,
@@ -40,17 +52,41 @@ vi.mock('../../hooks/useEgressProfiles', () => ({
   })
 }))
 
-function mountEgress() {
+const mountedWrappers = []
+const queryClients = []
+
+function mountEgress({ withQuery = false } = {}) {
   document.body.innerHTML = '<div id="app"></div>'
-  return mount(SettingsNetworkEgress, {
+  const plugins = []
+  if (withQuery) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } }
+    })
+    queryClients.push(queryClient)
+    plugins.push([VueQueryPlugin, { queryClient }])
+  }
+  const wrapper = mount(SettingsNetworkEgress, {
     attachTo: document.getElementById('app'),
     global: {
+      plugins,
       stubs: {
-        EgressProfileForm: true
+        EgressProfileForm: true,
+        RouterLink: {
+          props: ['to'],
+          template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>'
+        }
       }
     }
   })
+  mountedWrappers.push(wrapper)
+  return wrapper
 }
+
+afterEach(() => {
+  while (mountedWrappers.length) mountedWrappers.pop().unmount()
+  while (queryClients.length) queryClients.pop().clear()
+  document.body.innerHTML = ''
+})
 
 describe('SettingsNetworkEgress', () => {
   beforeEach(() => {
@@ -63,6 +99,8 @@ describe('SettingsNetworkEgress', () => {
     egressState.createMutateAsync.mockReset()
     egressState.updateMutateAsync.mockReset()
     egressState.deleteMutate.mockReset()
+    apiMocks.fetchAllServices.mockReset()
+    apiMocks.fetchAllServices.mockResolvedValue([])
   })
 
   it('does not mount a duplicate OperationStatusList', () => {
@@ -127,5 +165,123 @@ describe('SettingsNetworkEgress', () => {
     await deleteBtn.trigger('click')
     await flushPromises()
     expect(document.body.querySelector('.delete-dialog__error')).toBeFalsy()
+  })
+
+  it('displays services referencing an egress profile and formats resource_in_use errors', async () => {
+    egressState.data.value = [
+      {
+        id: 7,
+        name: 'Japan Exit',
+        type: 'socks',
+        proxy_url: 'socks5://127.0.0.1:1080',
+        enabled: true,
+        description: 'Tokyo proxy'
+      }
+    ]
+    apiMocks.fetchAllServices.mockResolvedValue([
+      {
+        id: 21,
+        name: 'Emby Media',
+        kind: 'web',
+        routing: { egress_profile_id: 7 }
+      },
+      {
+        id: 22,
+        name: 'Other App',
+        kind: 'port',
+        routing: { egress_profile_id: 99 }
+      }
+    ])
+    egressState.deleteMutate.mockImplementation((_id, options) => {
+      options?.onError?.({
+        response: {
+          data: {
+            code: 'resource_in_use',
+            message: 'egress profile is still referenced',
+            services: [{ id: 21, name: 'Emby Media', kind: 'web' }],
+            hidden_services_count: 1
+          }
+        }
+      })
+    })
+
+    const wrapper = mountEgress({ withQuery: true })
+    await flushPromises()
+
+    const refsBlock = wrapper.find('[data-testid="egress-service-refs"]')
+    expect(refsBlock.exists()).toBe(true)
+    expect(refsBlock.text()).toContain('Emby Media')
+    expect(refsBlock.text()).not.toContain('Other App')
+    expect(refsBlock.find('a').attributes('href')).toBe('/services/21')
+
+    const deleteBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '删除')
+    await deleteBtn.trigger('click')
+    await flushPromises()
+    document.body.querySelector('.delete-dialog__btn--confirm').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+
+    const dialogError = document.body.querySelector('.delete-dialog__error')
+    expect(dialogError?.textContent).toContain('Emby Media')
+    expect(dialogError?.textContent).toContain('1')
+  })
+})
+
+describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  beforeEach(() => {
+    egressState.data = ref([
+      {
+        id: 7,
+        name: 'Office SOCKS',
+        type: 'socks',
+        proxy_url: 'socks5://127.0.0.1:1080',
+        enabled: true,
+        description: 'Tokyo proxy',
+        revision: 3
+      }
+    ])
+    egressState.isLoading = ref(false)
+    egressState.isError = ref(false)
+    egressState.error = ref(null)
+    egressState.isFetching = ref(false)
+    apiMocks.fetchAllServices.mockResolvedValue([
+      { id: 21, name: 'Emby Media', kind: 'web', routing: { egress_profile_id: 7 } }
+    ])
+  })
+
+  it('renders egress profiles page and form in en-US without Chinese leaks', async () => {
+    const wrapper = mountEgress({ withQuery: true })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Egress Profiles')
+    expect(wrapper.text()).toContain('Office SOCKS')
+    expect(wrapper.text()).toContain('Emby Media')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    const form = mount(EgressProfileForm, {
+      attachTo: document.body,
+      props: {
+        initialData: {
+          id: 7,
+          name: 'Office SOCKS',
+          type: 'socks',
+          proxy_url: 'socks5://127.0.0.1:1080',
+          enabled: true,
+          description: 'Tokyo proxy'
+        }
+      }
+    })
+    mountedWrappers.push(form)
+    const options = await getSelectOptions(form, '[data-name="type"]')
+    expect(options.map((option) => option.label)).toEqual(['Direct', 'SOCKS', 'HTTP CONNECT'])
+    await selectOption(form, '[data-name="type"]', 'direct')
+    await form.get('form').trigger('submit')
+    expect(form.emitted('submit')[0][0]).toMatchObject({
+      name: 'Office SOCKS',
+      type: 'direct',
+      proxy_url: ''
+    })
+    expect(collectLeakedChinese(form.element)).toEqual([])
   })
 })

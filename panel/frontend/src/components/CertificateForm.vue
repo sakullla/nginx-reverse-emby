@@ -1,241 +1,240 @@
 <template>
-  <form ref='formRef' class='cert-form' @submit.prevent='handleSubmit'>
-    <div class='cert-form__body'>
-    <section class='form-section'>
-      <div class='section-heading'>
-        <h3>用途模板</h3>
-        <p v-if='isProtectedSystemRelayCA'>系统 Relay CA 由控制面维护，创建入口与用途切换已锁定。</p>
-        <p v-else>这里只创建公网 HTTPS 或手动上传证书；内部 relay 身份由独立 PKI 页面管理。</p>
-      </div>
-      <div v-if='!isProtectedSystemRelayCA' class='template-grid'>
-        <button
-          v-for='template in CERTIFICATE_TEMPLATES'
-          :key='template.id'
-          type='button'
-          class='template-card'
-          :class="{ 'template-card--active': selectedTemplate === template.id }"
-          @click='selectTemplate(template.id)'
-        >
-          <strong>{{ template.label }}</strong>
-          <span>{{ template.description }}</span>
-        </button>
-      </div>
-      <div v-else class='cert-banner cert-banner--info'>
-        系统 Relay CA 始终保持固定身份与用途，当前窗口仅用于查看状态。
-      </div>
-    </section>
-
-    <section class='form-section'>
-      <div class='form-group'>
-        <label class='form-label form-label--required'>域名 / IP</label>
-        <input
-          id='cert-domain'
-          v-model='form.domain'
-          class='input'
-          :class="{ 'input--error': errors.domain }"
-          placeholder='media.example.com 或 203.0.113.4'
-          :disabled='isProtectedSystemRelayCA'
-          :aria-invalid="errors.domain ? 'true' : undefined"
-          :aria-describedby="errors.domain ? 'cert-domain-error' : undefined"
-          @input='errors.domain = ""'
-        >
-        <FieldError v-if='errors.domain' id='cert-domain-error'>{{ errors.domain }}</FieldError>
-      </div>
-
-      <div v-if='form.scope === "ip"' class='cert-banner cert-banner--warn'>
-        IP 证书仅支持节点本地签发。
-      </div>
-      <div v-else-if='isProtectedSystemRelayCA' class='cert-banner cert-banner--info'>
-        当前证书是系统 Relay CA，由控制面统一维护并用于 Relay 自动信任链。
-      </div>
-      <div v-else-if='showRelayListenerAutoIssueBanner' class='cert-banner cert-banner--info'>
-        Relay 监听证书默认由控制面使用全局 Relay CA 自动签发并分发。
-      </div>
-      <div v-else-if='form.issuer_mode === "master_cf_dns"' class='cert-banner cert-banner--info'>
-        Master 统一签发支持通过多 DNS 凭证中心或 Cloudflare DNS Token 完成 DNS-01 验证。
-      </div>
-      <div v-else-if='form.certificate_type === "uploaded"' class='cert-banner cert-banner--info'>
-        手动上传会直接写入 PEM 材料，并立即同步到目标节点。
-      </div>
-    </section>
-
-    <InlinePluginCapabilityCard
-      v-if='showDnsCapabilityCard'
-      data-test='cert-dns-plugin-capabilities'
-      title='多 DNS 凭证中心'
-      description='支持 Cloudflare、阿里云、DNSPod、腾讯云、Route 53、DigitalOcean、Hetzner、Porkbun 与 Webhook 自动完成 DNS-01 验证（未安装插件或市场不可用不影响保存证书）'
-      :plugin-ids='CERT_DNS_PLUGIN_IDS'
-      compact
-    />
-
-    <section v-if='form.certificate_type === "uploaded"' class='form-section'>
-      <div class='section-heading'>
-        <h3>手动上传入口</h3>
-        <p>{{ isEdit ? '留空表示保留当前已保存的证书材料。' : '创建时必须提供证书 PEM 和私钥 PEM。' }}</p>
-      </div>
-
-      <div class='form-group'>
-        <label class='form-label'>证书 PEM</label>
-        <textarea
-          id='cert-pem'
-          v-model='uploadedMaterial.certificate_pem'
-          class='input textarea'
-          :class="{ 'input--error': errors.certificate_pem }"
-          placeholder='-----BEGIN CERTIFICATE-----'
-          :aria-invalid="errors.certificate_pem ? 'true' : undefined"
-          :aria-describedby="errors.certificate_pem ? 'cert-pem-error' : undefined"
-          @input='errors.certificate_pem = ""; errors.submit = ""'
-        ></textarea>
-        <FieldError v-if='errors.certificate_pem' id='cert-pem-error'>{{ errors.certificate_pem }}</FieldError>
-      </div>
-
-      <div class='form-group'>
-        <label class='form-label'>私钥 PEM</label>
-        <textarea
-          id='cert-key'
-          v-model='uploadedMaterial.private_key_pem'
-          class='input textarea'
-          :class="{ 'input--error': errors.private_key_pem }"
-          placeholder='-----BEGIN PRIVATE KEY-----'
-          :aria-invalid="errors.private_key_pem ? 'true' : undefined"
-          :aria-describedby="errors.private_key_pem ? 'cert-key-error' : undefined"
-          @input='errors.private_key_pem = ""; errors.submit = ""'
-        ></textarea>
-        <FieldError v-if='errors.private_key_pem' id='cert-key-error'>{{ errors.private_key_pem }}</FieldError>
-      </div>
-
-      <div class='form-group'>
-        <label class='form-label'>CA 链 PEM（可选）</label>
-        <textarea
-          v-model='uploadedMaterial.ca_pem'
-          class='input textarea textarea--compact'
-          placeholder='-----BEGIN CERTIFICATE-----'
-        ></textarea>
-      </div>
-    </section>
-
-    <section class='form-section'>
-      <div class='form-group'>
-        <label class='form-label'>分类标签</label>
-        <div class='tag-input'>
-          <div class='tag-input__container'>
-            <span v-for='(tag, index) in form.tags' :key='tag' class='tag'>
-              {{ tag }}
-              <button v-if='!isProtectedSystemRelayCA' type='button' class='tag__remove' @click='removeTag(index)'>×</button>
-            </span>
-            <input
-              v-if='!isProtectedSystemRelayCA'
-              v-model='tagInput'
-              type='text'
-              class='tag-input__field'
-              placeholder='输入标签后回车'
-              @keydown.enter.prevent='addTag'
-            >
-          </div>
+  <form ref="formRef" class="cert-form" @submit.prevent="handleSubmit">
+    <div class="cert-form__body">
+      <section class="form-section">
+        <div class="section-heading">
+          <h3>{{ t('infra.certForm.templateTitle') }}</h3>
+          <p v-if="isProtectedSystemRelayCA">{{ t('infra.certForm.templateLockedDesc') }}</p>
+          <p v-else>{{ t('infra.certForm.templateDesc') }}</p>
         </div>
-      </div>
+        <div v-if="!isProtectedSystemRelayCA" class="template-grid">
+          <button
+            v-for="template in templateCards"
+            :key="template.id"
+            type="button"
+            class="template-card"
+            :class="{ 'template-card--active': selectedTemplate === template.id }"
+            @click="selectTemplate(template.id)"
+          >
+            <strong>{{ template.label }}</strong>
+            <span>{{ template.description }}</span>
+          </button>
+        </div>
+        <div v-else class="cert-banner cert-banner--info">
+          {{ t('infra.certForm.templateProtectedBanner') }}
+        </div>
+      </section>
 
-      <label class='toggle-row'>
-        <input v-model='form.enabled' type='checkbox' class='toggle__input' :disabled='isProtectedSystemRelayCA'>
-        <span class='toggle__slider'></span>
-        <span class='toggle__label'>{{ isProtectedSystemRelayCA ? '系统证书始终由控制面管理' : '启用并参与分发' }}</span>
-      </label>
-    </section>
+      <section class="form-section">
+        <div class="form-group">
+          <label class="form-label form-label--required">{{ t('infra.certForm.domainLabel') }}</label>
+          <input
+            id="cert-domain"
+            v-model="form.domain"
+            class="input"
+            :class="{ 'input--error': errors.domain }"
+            :placeholder="t('infra.certForm.domainPlaceholder')"
+            :disabled="isProtectedSystemRelayCA"
+            :aria-invalid="errors.domain ? 'true' : undefined"
+            :aria-describedby="errors.domain ? 'cert-domain-error' : undefined"
+            @input="errors.domain = ''"
+          >
+          <FieldError v-if="errors.domain" id="cert-domain-error">{{ errors.domain }}</FieldError>
+        </div>
 
-    <section class='form-section form-section--compact'>
-      <button
-        v-if='!isProtectedSystemRelayCA'
-        type='button'
-        class='advanced-toggle'
-        @click='showAdvanced = !showAdvanced'
-      >
-        {{ showAdvanced ? '收起高级证书设置' : '高级证书设置' }}
-      </button>
+        <div v-if="form.scope === 'ip'" class="cert-banner cert-banner--warn">
+          {{ t('infra.certForm.ipBanner') }}
+        </div>
+        <div v-else-if="isProtectedSystemRelayCA" class="cert-banner cert-banner--info">
+          {{ t('infra.certForm.systemCaBanner') }}
+        </div>
+        <div v-else-if="showRelayListenerAutoIssueBanner" class="cert-banner cert-banner--info">
+          {{ t('infra.certForm.relayAutoBanner') }}
+        </div>
+        <div v-else-if="form.issuer_mode === 'master_cf_dns'" class="cert-banner cert-banner--info">
+          {{ t('infra.certForm.masterDnsBanner') }}
+        </div>
+        <div v-else-if="form.certificate_type === 'uploaded'" class="cert-banner cert-banner--info">
+          {{ t('infra.certForm.uploadedBanner') }}
+        </div>
+      </section>
 
-      <div v-if='showAdvanced || isProtectedSystemRelayCA' class='advanced-panel'>
-        <div class='form-row'>
-          <div class='form-group'>
-            <label class='form-label'>证书类型</label>
-            <BaseSelect
-              v-model='form.scope'
-              name='scope'
-              aria-label='证书类型'
-              class='cert-form__select'
-              :disabled='isProtectedSystemRelayCA'
-              :options='SCOPE_OPTIONS'
-              @update:model-value='handleScopeChange'
-            />
-          </div>
-          <div class='form-group'>
-            <label class='form-label'>签发模式</label>
-            <BaseSelect
-              v-model='form.issuer_mode'
-              name='issuer-mode'
-              aria-label='签发模式'
-              class='cert-form__select'
-              :disabled='form.scope === "ip" || isProtectedSystemRelayCA'
-              :options='ISSUER_MODE_OPTIONS'
-            />
+      <InlinePluginCapabilityCard
+        v-if="showDnsCapabilityCard"
+        data-test="cert-dns-plugin-capabilities"
+        :title="t('infra.certForm.dnsCardTitle')"
+        :description="t('infra.certForm.dnsCardDesc')"
+        :plugin-ids="CERT_DNS_PLUGIN_IDS"
+        compact
+      />
+
+      <section v-if="form.certificate_type === 'uploaded'" class="form-section">
+        <div class="section-heading">
+          <h3>{{ t('infra.certForm.uploadTitle') }}</h3>
+          <p>{{ isEdit ? t('infra.certForm.uploadEditDesc') : t('infra.certForm.uploadCreateDesc') }}</p>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">{{ t('infra.certForm.certPemLabel') }}</label>
+          <textarea
+            id="cert-pem"
+            v-model="uploadedMaterial.certificate_pem"
+            class="input textarea"
+            :class="{ 'input--error': errors.certificate_pem }"
+            placeholder="-----BEGIN CERTIFICATE-----"
+            :aria-invalid="errors.certificate_pem ? 'true' : undefined"
+            :aria-describedby="errors.certificate_pem ? 'cert-pem-error' : undefined"
+            @input="errors.certificate_pem = ''; errors.submit = ''"
+          ></textarea>
+          <FieldError v-if="errors.certificate_pem" id="cert-pem-error">{{ errors.certificate_pem }}</FieldError>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">{{ t('infra.certForm.keyPemLabel') }}</label>
+          <textarea
+            id="cert-key"
+            v-model="uploadedMaterial.private_key_pem"
+            class="input textarea"
+            :class="{ 'input--error': errors.private_key_pem }"
+            placeholder="-----BEGIN PRIVATE KEY-----"
+            :aria-invalid="errors.private_key_pem ? 'true' : undefined"
+            :aria-describedby="errors.private_key_pem ? 'cert-key-error' : undefined"
+            @input="errors.private_key_pem = ''; errors.submit = ''"
+          ></textarea>
+          <FieldError v-if="errors.private_key_pem" id="cert-key-error">{{ errors.private_key_pem }}</FieldError>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">{{ t('infra.certForm.caPemLabel') }}</label>
+          <textarea
+            v-model="uploadedMaterial.ca_pem"
+            class="input textarea textarea--compact"
+            placeholder="-----BEGIN CERTIFICATE-----"
+          ></textarea>
+        </div>
+      </section>
+
+      <section class="form-section">
+        <div class="form-group">
+          <label class="form-label">{{ t('infra.certForm.tagsLabel') }}</label>
+          <div class="tag-input">
+            <div class="tag-input__container">
+              <span v-for="(tag, index) in form.tags" :key="tag" class="tag">
+                {{ tag }}
+                <button v-if="!isProtectedSystemRelayCA" type="button" class="tag__remove" @click="removeTag(index)">×</button>
+              </span>
+              <input
+                v-if="!isProtectedSystemRelayCA"
+                v-model="tagInput"
+                type="text"
+                class="tag-input__field"
+                :placeholder="t('infra.certForm.tagsPlaceholder')"
+                @keydown.enter.prevent="addTag"
+              >
+            </div>
           </div>
         </div>
 
-        <div class='form-row'>
-          <div class='form-group'>
-            <label class='form-label'>用途</label>
-            <BaseSelect
-              v-model='form.usage'
-              name='usage'
-              aria-label='用途'
-              class='cert-form__select'
-              :disabled='isProtectedSystemRelayCA'
-              :options='usageOptions'
-            />
-          </div>
-          <div class='form-group'>
-            <label class='form-label'>证书来源</label>
-            <BaseSelect
-              v-model='form.certificate_type'
-              name='certificate-type'
-              aria-label='证书来源'
-              class='cert-form__select'
-              :disabled='isProtectedSystemRelayCA'
-              :options='CERTIFICATE_TYPE_OPTIONS'
-            />
-          </div>
-        </div>
-
-        <label v-if="form.certificate_type !== 'acme'" class='toggle-row'>
-          <input v-model='form.self_signed' type='checkbox' class='toggle__input' :disabled='isProtectedSystemRelayCA'>
-          <span class='toggle__slider'></span>
-          <span class='toggle__label'>标记为自签名证书</span>
+        <label class="toggle-row">
+          <input v-model="form.enabled" type="checkbox" class="toggle__input" :disabled="isProtectedSystemRelayCA">
+          <span class="toggle__slider"></span>
+          <span class="toggle__label">{{ isProtectedSystemRelayCA ? t('infra.certForm.enabledProtected') : t('infra.certForm.enabledNormal') }}</span>
         </label>
-      </div>
-    </section>
+      </section>
 
+      <section class="form-section form-section--compact">
+        <button
+          v-if="!isProtectedSystemRelayCA"
+          type="button"
+          class="advanced-toggle"
+          @click="showAdvanced = !showAdvanced"
+        >
+          {{ showAdvanced ? t('infra.certForm.advancedHide') : t('infra.certForm.advancedShow') }}
+        </button>
+
+        <div v-if="showAdvanced || isProtectedSystemRelayCA" class="advanced-panel">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">{{ t('infra.certForm.scopeLabel') }}</label>
+              <BaseSelect
+                v-model="form.scope"
+                name="scope"
+                :aria-label="t('infra.certForm.scopeLabel')"
+                class="cert-form__select"
+                :disabled="isProtectedSystemRelayCA"
+                :options="scopeOptions"
+                @update:model-value="handleScopeChange"
+              />
+            </div>
+            <div class="form-group">
+              <label class="form-label">{{ t('infra.certForm.issuerModeLabel') }}</label>
+              <BaseSelect
+                v-model="form.issuer_mode"
+                name="issuer-mode"
+                :aria-label="t('infra.certForm.issuerModeLabel')"
+                class="cert-form__select"
+                :disabled="form.scope === 'ip' || isProtectedSystemRelayCA"
+                :options="issuerModeOptions"
+              />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">{{ t('infra.certForm.usageLabel') }}</label>
+              <BaseSelect
+                v-model="form.usage"
+                name="usage"
+                :aria-label="t('infra.certForm.usageLabel')"
+                class="cert-form__select"
+                :disabled="isProtectedSystemRelayCA"
+                :options="usageOptions"
+              />
+            </div>
+            <div class="form-group">
+              <label class="form-label">{{ t('infra.certForm.certTypeLabel') }}</label>
+              <BaseSelect
+                v-model="form.certificate_type"
+                name="certificate-type"
+                :aria-label="t('infra.certForm.certTypeLabel')"
+                class="cert-form__select"
+                :disabled="isProtectedSystemRelayCA"
+                :options="certificateTypeOptions"
+              />
+            </div>
+          </div>
+
+          <label v-if="form.certificate_type !== 'acme'" class="toggle-row">
+            <input v-model="form.self_signed" type="checkbox" class="toggle__input" :disabled="isProtectedSystemRelayCA">
+            <span class="toggle__slider"></span>
+            <span class="toggle__label">{{ t('infra.certForm.selfSignedLabel') }}</span>
+          </label>
+        </div>
+      </section>
     </div>
 
-    <div class='cert-form__footer'>
-      <FieldError v-if='errors.submit' block class='cert-form__submit-error'>{{ errors.submit }}</FieldError>
-      <div v-if='isProtectedSystemRelayCA' class='cert-banner cert-banner--info cert-form__footer-note'>
-        系统 Relay CA 不提供前端保存或删除操作。
+    <div class="cert-form__footer">
+      <FieldError v-if="errors.submit" block class="cert-form__submit-error">{{ errors.submit }}</FieldError>
+      <div v-if="isProtectedSystemRelayCA" class="cert-banner cert-banner--info cert-form__footer-note">
+        {{ t('infra.certForm.footerProtectedNote') }}
       </div>
       <button
-        type='button'
-        class='btn btn--secondary'
-        :disabled='isLoading'
+        type="button"
+        class="btn btn--secondary"
+        :disabled="isLoading"
         @click="emit('cancel')"
       >
-        取消
+        {{ t('infra.common.cancel') }}
       </button>
       <button
-        v-if='!isProtectedSystemRelayCA'
-        type='submit'
-        class='btn btn--primary cert-form__submit'
-        :disabled='isLoading'
+        v-if="!isProtectedSystemRelayCA"
+        type="submit"
+        class="btn btn--primary cert-form__submit"
+        :disabled="isLoading"
         :aria-busy="isLoading ? 'true' : undefined"
       >
-        <span v-if='isLoading' class='spinner spinner--sm' aria-hidden='true'></span>
-        <span>{{ isEdit ? '保存修改' : '创建证书' }}</span>
+        <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
+        <span>{{ isEdit ? t('infra.certForm.submitSave') : t('infra.certForm.submitCreate') }}</span>
       </button>
     </div>
   </form>
@@ -245,7 +244,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useCreateCertificate, useUpdateCertificate } from '../hooks/useCertificates'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
-import { useAutoI18n } from '../i18n/domTranslator'
+import { useI18n } from '../i18n'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import InlinePluginCapabilityCard from './plugins/InlinePluginCapabilityCard.vue'
@@ -259,27 +258,42 @@ import {
 
 const CERT_DNS_PLUGIN_IDS = ['cloudflare-dns']
 
-const SCOPE_OPTIONS = [
-  { value: 'domain', label: '域名证书' },
-  { value: 'ip', label: 'IP 证书' }
-]
-
-const ISSUER_MODE_OPTIONS = [
-  { value: 'master_cf_dns', label: 'Master 统一签发 (DNS)' },
-  { value: 'local_http01', label: '节点本地签发' }
-]
-
-const CERTIFICATE_TYPE_OPTIONS = [
-  { value: 'acme', label: '自动签发' },
-  { value: 'uploaded', label: '手动上传' }
-]
-
 const props = defineProps({
   initialData: { type: Object, default: null },
   agentId: { type: [String, Object], required: true }
 })
 
 const emit = defineEmits(['success', 'cancel', 'dirty-change'])
+const { t } = useI18n()
+
+const templateCards = computed(() =>
+  CERTIFICATE_TEMPLATES.map((template) => {
+    const labelKey = `infra.certForm.templates.${template.id}.label`
+    const descKey = `infra.certForm.templates.${template.id}.description`
+    const translatedLabel = t(labelKey)
+    const translatedDesc = t(descKey)
+    return {
+      ...template,
+      label: translatedLabel === labelKey ? template.label : translatedLabel,
+      description: translatedDesc === descKey ? template.description : translatedDesc
+    }
+  })
+)
+
+const scopeOptions = computed(() => [
+  { value: 'domain', label: t('infra.certForm.scopeDomain') },
+  { value: 'ip', label: t('infra.certForm.scopeIp') }
+])
+
+const issuerModeOptions = computed(() => [
+  { value: 'master_cf_dns', label: t('infra.certForm.issuerMasterDns') },
+  { value: 'local_http01', label: t('infra.certForm.issuerLocalHttp01') }
+])
+
+const certificateTypeOptions = computed(() => [
+  { value: 'acme', label: t('infra.certForm.certTypeAcme') },
+  { value: 'uploaded', label: t('infra.certForm.certTypeUploaded') }
+])
 
 const createCertificate = useCreateCertificate(props.agentId)
 const updateCertificate = useUpdateCertificate(props.agentId)
@@ -292,7 +306,6 @@ const isLoading = computed(() => (
 ))
 
 const formRef = ref(null)
-useAutoI18n(formRef)
 const selectedTemplate = ref(inferCertificateTemplate(props.initialData))
 const showAdvanced = ref(!!props.initialData)
 const form = ref(createInitialForm(props.initialData))
@@ -312,13 +325,13 @@ const isProtectedSystemRelayCA = computed(() => isSystemRelayCA(props.initialDat
 const isSystemManagedRelayListener = computed(() => isSystemManagedRelayListenerCertificate(props.initialData))
 const usageOptions = computed(() => {
   const options = [
-    { value: 'https', label: 'HTTPS' },
-    { value: 'relay_tunnel', label: 'Relay 隧道' }
+    { value: 'https', label: t('infra.certForm.usageHttps') },
+    { value: 'relay_tunnel', label: t('infra.certForm.usageRelayTunnel') }
   ]
   if (isProtectedSystemRelayCA.value) {
-    options.push({ value: 'relay_ca', label: '系统 Relay CA' })
+    options.push({ value: 'relay_ca', label: t('infra.certForm.usageRelayCa') })
   }
-  options.push({ value: 'mixed', label: '混合用途' })
+  options.push({ value: 'mixed', label: t('infra.certForm.usageMixed') })
   return options
 })
 const isRelayListenerAutoIssueSelection = computed(() =>
@@ -394,7 +407,7 @@ watch(
 
 function describeSubmitError(err) {
   const message = err?.response?.data?.message || err?.message || (typeof err === 'string' ? err : '')
-  return String(message || '').trim() || '保存失败，请稍后重试'
+  return String(message || '').trim() || t('infra.common.saveFailed')
 }
 
 async function focusFirstInvalidField() {
@@ -449,17 +462,11 @@ function validateUploadedFields() {
   const caPEM = uploadedMaterial.ca_pem.trim()
   const hasAnyUploadValue = !!certificatePEM || !!privateKeyPEM || !!caPEM
 
-  if (!isEdit.value && !certificatePEM) {
-    errors.certificate_pem = '创建上传证书时必须提供证书 PEM'
+  if ((!isEdit.value || hasAnyUploadValue) && !certificatePEM) {
+    errors.certificate_pem = t('infra.certForm.certPemRequired')
   }
-  if (!isEdit.value && !privateKeyPEM) {
-    errors.private_key_pem = '创建上传证书时必须提供私钥 PEM'
-  }
-  if (hasAnyUploadValue && !certificatePEM) {
-    errors.certificate_pem = '填写上传材料时必须同时提供证书 PEM'
-  }
-  if (hasAnyUploadValue && !privateKeyPEM) {
-    errors.private_key_pem = '填写上传材料时必须同时提供私钥 PEM'
+  if ((!isEdit.value || hasAnyUploadValue) && !privateKeyPEM) {
+    errors.private_key_pem = t('infra.certForm.keyPemRequired')
   }
 
   return !errors.certificate_pem && !errors.private_key_pem
@@ -473,13 +480,10 @@ async function handleSubmit() {
   errors.submit = ''
 
   if (!form.value.domain.trim()) {
-    errors.domain = '请输入域名或 IP'
+    errors.domain = t('infra.certForm.domainRequired')
   }
   const uploadedValid = validateUploadedFields()
   if (errors.domain || !uploadedValid) {
-    if (!uploadedValid && form.value.certificate_type === 'uploaded' && !showAdvanced.value && !errors.domain) {
-      // Uploaded material section is already visible; keep focus accurate.
-    }
     await focusFirstInvalidField()
     return
   }
@@ -504,7 +508,6 @@ async function handleSubmit() {
     markClean()
     emit('success')
   } catch (err) {
-    // API failures are also toasted by useCertificates; keep the form open and show the reason inline.
     errors.submit = describeSubmitError(err)
   } finally {
     submitting.value = false
@@ -527,13 +530,13 @@ async function handleSubmit() {
 .cert-form__body {
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
+  gap: var(--space-3);
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0.15rem 0.05rem 0.15rem;
+  padding: 0.15rem 0.05rem;
 }
 
 .cert-form__footer {
@@ -545,8 +548,8 @@ async function handleSubmit() {
   flex: 0 0 auto;
   margin-top: 0.35rem;
   padding: 0.75rem 0.05rem 0.05rem;
-  border-top: 1px solid color-mix(in srgb, var(--color-border-default) 88%, transparent);
-  background: var(--color-bg-surface-raised);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface-raised, var(--color-bg-surface));
   z-index: 2;
 }
 
@@ -566,26 +569,18 @@ async function handleSubmit() {
   min-width: 8.5rem;
   min-height: 2.35rem;
   padding: 0.55rem 1.15rem;
-  border-radius: var(--radius-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-md);
+  font-weight: 600;
 }
 
 .form-section {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.8rem 0.9rem;
-  border: 1px solid color-mix(in srgb, var(--color-border-default) 94%, var(--color-primary) 6%);
-  border-radius: var(--radius-xl);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-bg-surface) 92%, var(--color-primary-subtle)) 0%,
-      var(--color-bg-surface) 42%
-    );
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-bg-surface-raised) 65%, transparent);
+  gap: 0.65rem;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-panel, var(--color-bg-surface));
 }
 
 .form-section--compact {
@@ -595,6 +590,7 @@ async function handleSubmit() {
 .section-heading h3 {
   margin: 0;
   font-size: var(--text-base);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
@@ -620,7 +616,8 @@ async function handleSubmit() {
   background: var(--color-bg-surface);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default);
 }
 
 .template-card strong {
@@ -635,19 +632,19 @@ async function handleSubmit() {
 }
 
 .template-card:hover {
-  transform: translateY(-1px);
   border-color: var(--color-primary);
 }
 
 .template-card--active {
   border-color: var(--color-primary);
+  background: var(--color-primary-50);
   box-shadow: var(--shadow-focus);
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
@@ -686,6 +683,12 @@ async function handleSubmit() {
   font-family: inherit;
 }
 
+.input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
+}
+
 .input--error {
   border-color: var(--color-danger);
 }
@@ -693,6 +696,7 @@ async function handleSubmit() {
 .textarea {
   min-height: 132px;
   resize: vertical;
+  font-family: var(--font-mono);
 }
 
 .textarea--compact {
@@ -700,19 +704,22 @@ async function handleSubmit() {
 }
 
 .cert-banner {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-md);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: 1.55;
+  border: 1px solid transparent;
 }
 
 .cert-banner--warn {
   background: var(--color-warning-50);
+  border-color: color-mix(in srgb, var(--color-warning) 20%, transparent);
   color: var(--color-warning);
 }
 
 .cert-banner--info {
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
+  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
   color: var(--color-primary);
 }
 
@@ -751,6 +758,7 @@ async function handleSubmit() {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
+  color: var(--color-text-secondary);
 }
 
 .tag__remove {
@@ -777,8 +785,8 @@ async function handleSubmit() {
 
 .toggle__slider {
   position: relative;
-  width: 44px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
   transition: background var(--duration-fast) var(--ease-default);
@@ -788,14 +796,14 @@ async function handleSubmit() {
 .toggle__slider::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   background: white;
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-default);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
 }
 
 .toggle__input:checked + .toggle__slider {
@@ -803,7 +811,7 @@ async function handleSubmit() {
 }
 
 .toggle__input:checked + .toggle__slider::after {
-  transform: translateX(20px);
+  transform: translateX(18px);
 }
 
 .toggle__input:focus-visible + .toggle__slider {
@@ -811,7 +819,7 @@ async function handleSubmit() {
 }
 
 .toggle__input:disabled + .toggle__slider {
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .toggle__label {
@@ -823,10 +831,17 @@ async function handleSubmit() {
   align-self: flex-start;
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
+  color: var(--color-text-primary);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   cursor: pointer;
+}
+
+.advanced-toggle:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
 }
 
 .advanced-panel {
@@ -836,11 +851,6 @@ async function handleSubmit() {
   padding-top: var(--space-2);
 }
 
-.btn--full {
-  width: 100%;
-}
-
-/* Phones: paired selects get too narrow side by side. */
 @media (max-width: 720px) {
   .form-row {
     grid-template-columns: 1fr;

@@ -9,6 +9,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { parse as parseSfc } from '@vue/compiler-sfc'
 import postcss from 'postcss'
 import PkiPage from '../../pages/PkiPage.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 import agentPickerSource from '../AgentPicker.vue?raw'
 import baseModalSource from '../base/BaseModal.vue?raw'
 import createAgentPickerSource from '../common/CreateAgentPicker.vue?raw'
@@ -728,5 +729,68 @@ describe('PkiPage behavior boundary', () => {
     await form.find('[data-test="import-passphrase"]').setValue('retry-secret')
     await form.trigger('submit')
     expect(pki.importBackup).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('PkiPage en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+    tracked.operations = [{
+      id: 'op-1',
+      kind: 'ca_rotate',
+      state: 'running',
+      terminal: false,
+      updated_at: '2026-08-03T01:00:00Z'
+    }]
+    pki.overview.mockResolvedValue({
+      pki_domain_id: 'domain-1',
+      pki_epoch: 4,
+      security_revision: 11,
+      upgrade_state: 'migration_required',
+      runtime_status: 'healthy',
+      identity_count: 1,
+      certificate_count: 1
+    })
+    pki.authorities.mockResolvedValue([{
+      id: 'ca-2', generation: 2, status: 'active', fingerprint_sha256: 'ca-fingerprint', not_after: '2036-01-01T00:00:00Z'
+    }])
+    pki.identities.mockResolvedValue([{
+      id: 'identity-1', kind: 'agent', agent_id: 'agent-1', state: 'active', current_certificate_id: 'cert-1', rotation_phase: 'idle'
+    }])
+    pki.certificates.mockResolvedValue([{
+      id: 'cert-1', identity_id: 'identity-1', purpose: 'client_auth', ca_generation: 2,
+      serial_hex: '01ab', public_key_fingerprint_sha256: 'cert-fingerprint', status: 'active',
+      not_before: '2026-08-01T00:00:00Z', not_after: '2026-11-01T00:00:00Z', next_action: 'renew at one-third lifetime'
+    }])
+    pki.alerts.mockResolvedValue([{
+      id: 'alert-1', level: 'warning', kind: 'renewal_due', object_type: 'identity', object_id: 'identity-1',
+      reason: 'certificate nearing one-third lifetime', last_seen: '2026-08-03T01:00:00Z'
+    }])
+    pki.events.mockResolvedValue([{
+      id: 'event-1', type: 'rotate', object_type: 'identity', object_id: 'identity-1', result: 'success',
+      source: 'panel', occurred_at: '2026-08-03T01:05:00Z', reason: 'scheduled renew'
+    }])
+    agents.data.value = [{ id: 'agent-1', name: 'HK Edge Node' }]
+  })
+
+  it('renders PkiPage panels and modals in en-US without Chinese leaks', async () => {
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Internal PKI')
+    expect(wrapper.text()).toContain('Generation 2')
+    expect(wrapper.text()).toContain('HK Edge Node')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    await wrapper.find('[data-test="identity-revoke"]').trigger('click')
+    await flushPromises()
+    const dialog = findInPage('[data-test="action-dialog"]')
+    expect(dialog).toBeTruthy()
+    expect(collectLeakedChinese(dialog)).toEqual([])
+
+    wrapper.unmount()
   })
 })

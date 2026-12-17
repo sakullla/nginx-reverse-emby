@@ -1,23 +1,23 @@
 <template>
   <form ref="formRef" class="relay-listener-form" @submit.prevent="handleSubmit">
     <div class="relay-listener-form__body">
-      <!-- 基础信息 -->
+      <!-- Basic info -->
       <section class="settings-card">
         <div class="section-header">
           <div>
-            <h3 class="section-title">基础信息</h3>
-            <p class="section-description">命名监听器，便于在节点与规则中识别</p>
+            <h3 class="section-title">{{ t('infra.relayForm.basicTitle') }}</h3>
+            <p class="section-description">{{ t('infra.relayForm.basicDesc') }}</p>
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label form-label--required">名称</label>
+          <label class="form-label form-label--required">{{ t('infra.relayForm.nameLabel') }}</label>
           <input
             id="relay-name"
             v-model="form.name"
             class="input"
             :class="{ 'input--error': errors.name }"
-            placeholder="例如 hk-edge-1"
+            :placeholder="t('infra.relayForm.namePlaceholder')"
             autocomplete="off"
             :aria-invalid="errors.name ? 'true' : undefined"
             :aria-describedby="errors.name ? 'relay-name-error' : undefined"
@@ -27,8 +27,8 @@
 
         <div class="form-group">
           <div class="section-header section-header--inline">
-            <label class="form-label">标签</label>
-            <p class="section-description">回车添加</p>
+            <label class="form-label">{{ t('infra.relayForm.tagsLabel') }}</label>
+            <p class="section-description">{{ t('infra.relayForm.tagsDesc') }}</p>
           </div>
           <div class="tag-input">
             <div class="tag-input__container">
@@ -41,7 +41,7 @@
                 <button
                   type="button"
                   class="tag__remove"
-                  :aria-label="`移除标签 ${tag}`"
+                  :aria-label="t('infra.relayForm.removeTagAria', { tag })"
                   @click="removeTag(index)"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -54,7 +54,7 @@
                 v-model="tagInput"
                 type="text"
                 class="tag-input__field"
-                placeholder="例如 edge / hk"
+                :placeholder="t('infra.relayForm.tagsPlaceholder')"
                 @keydown.enter.prevent="addTag"
               >
             </div>
@@ -62,18 +62,18 @@
         </div>
       </section>
 
-      <!-- 监听入口 -->
+      <!-- Listen entry -->
       <section class="settings-card">
         <div class="section-header">
           <div>
-            <h3 class="section-title">监听入口</h3>
-            <p class="section-description">节点本地绑定地址与对外可达入口</p>
+            <h3 class="section-title">{{ t('infra.relayForm.listenTitle') }}</h3>
+            <p class="section-description">{{ t('infra.relayForm.listenDesc') }}</p>
           </div>
         </div>
 
         <div class="listen-grid">
           <div class="form-group listen-grid__hosts">
-            <label class="form-label form-label--required">绑定地址</label>
+            <label class="form-label form-label--required">{{ t('infra.relayForm.bindHostsLabel') }}</label>
             <textarea
               id="relay-bind-hosts"
               v-model="form.bind_hosts_text"
@@ -86,11 +86,11 @@
               :aria-describedby="errors.bind_hosts ? 'relay-bind-hosts-error' : undefined"
             ></textarea>
             <FieldError v-if="errors.bind_hosts" id="relay-bind-hosts-error">{{ errors.bind_hosts }}</FieldError>
-            <p v-else class="field-hint">每行一个地址；多地址绑定可继续换行填写</p>
+            <p v-else class="field-hint">{{ t('infra.relayForm.bindHostsHint') }}</p>
           </div>
 
           <div class="form-group listen-grid__port">
-            <label class="form-label form-label--required">监听端口</label>
+            <label class="form-label form-label--required">{{ t('infra.relayForm.listenPortLabel') }}</label>
             <input
               id="relay-port"
               v-model.number="form.listen_port"
@@ -124,40 +124,40 @@
         </div>
       </section>
 
-      <!-- 传输与证书 -->
+      <!-- Transport & certificate -->
       <section class="settings-card">
         <div class="section-header">
           <div>
-            <h3 class="section-title">传输与证书</h3>
-            <p class="section-description">{{ isPkiManaged ? '内部 PKI 自动管理监听器身份与双向 TLS 证书' : '默认自动签发证书并启用 Relay CA + Pin' }}</p>
+            <h3 class="section-title">{{ t('infra.relayForm.transportTitle') }}</h3>
+            <p class="section-description">{{ isPkiManaged ? t('infra.relayForm.transportDescPki') : t('infra.relayForm.transportDescAuto') }}</p>
           </div>
         </div>
 
         <div class="form-row">
           <div class="form-group">
-            <label class="form-label">Relay Transport</label>
+            <label class="form-label">{{ t('infra.relayForm.transportLabel') }}</label>
             <BaseSelect
               v-model="form.transport_mode"
               name="transport-mode"
-              aria-label="Relay Transport"
+              :aria-label="t('infra.relayForm.transportLabel')"
               class="relay-listener-form__select"
               :options="TRANSPORT_MODE_OPTIONS"
             />
           </div>
 
           <div v-if="form.transport_mode === 'tls_tcp'" class="form-group">
-            <label class="form-label">TLS 隐匿策略</label>
+            <label class="form-label">{{ t('infra.relayForm.obfsLabel') }}</label>
             <BaseSelect
               v-model="form.obfs_mode"
               name="obfs-mode"
-              aria-label="TLS 隐匿策略"
+              :aria-label="t('infra.relayForm.obfsLabel')"
               class="relay-listener-form__select"
               :options="OBFS_MODE_OPTIONS"
             />
           </div>
 
           <div v-else class="form-group">
-            <label class="form-label">QUIC 回退</label>
+            <label class="form-label">{{ t('infra.relayForm.quicFallbackLabel') }}</label>
             <label class="option-row option-row--compact" :class="{ 'option-row--active': form.allow_transport_fallback }">
               <input
                 v-model="form.allow_transport_fallback"
@@ -166,7 +166,7 @@
               >
               <span class="toggle__slider"></span>
               <span class="option-row__content">
-                <span class="option-row__label">失败时回退 TLS/TCP</span>
+                <span class="option-row__label">{{ t('infra.relayForm.quicFallbackToggle') }}</span>
               </span>
             </label>
           </div>
@@ -176,34 +176,34 @@
           <input v-model="form.relay_acceleration" name="relay_acceleration" type="checkbox" class="toggle__input">
           <span class="toggle__slider"></span>
           <span class="option-row__content">
-            <span class="option-row__label">节点间多连接加速</span>
-            <span class="option-row__desc">允许上游节点通过多条连接向此监听器转发同一路 TCP 流量</span>
+            <span class="option-row__label">{{ t('infra.relayForm.accelerationLabel') }}</span>
+            <span class="option-row__desc">{{ t('infra.relayForm.accelerationDesc') }}</span>
           </span>
         </label>
 
         <div v-if="isPkiManaged" class="path-chip">
           <span class="path-chip__dot"></span>
-          <span>内部 PKI（双向 TLS）：监听证书与信任由系统托管，可在「证书中心 → 内部 PKI」查看和管理。</span>
+          <span>{{ t('infra.relayForm.pkiManagedBanner') }}</span>
         </div>
 
         <div v-else class="form-row">
           <div class="form-group">
-            <label class="form-label">监听证书来源</label>
+            <label class="form-label">{{ t('infra.relayForm.certSourceLabel') }}</label>
             <BaseSelect
               v-model="form.certificate_source"
               name="certificate-source"
-              aria-label="监听证书来源"
+              :aria-label="t('infra.relayForm.certSourceLabel')"
               class="relay-listener-form__select"
               :options="CERTIFICATE_SOURCE_OPTIONS"
             />
           </div>
 
           <div class="form-group">
-            <label class="form-label">信任策略</label>
+            <label class="form-label">{{ t('infra.relayForm.trustSourceLabel') }}</label>
             <BaseSelect
               v-model="form.trust_mode_source"
               name="trust-mode-source"
-              aria-label="信任策略"
+              :aria-label="t('infra.relayForm.trustSourceLabel')"
               class="relay-listener-form__select"
               :options="TRUST_MODE_SOURCE_OPTIONS"
             />
@@ -214,12 +214,12 @@
           v-if="!isPkiManaged && form.certificate_source === 'existing_certificate'"
           class="form-group"
         >
-          <label class="form-label" :class="{ 'form-label--required': form.enabled }">绑定监听证书</label>
+          <label class="form-label" :class="{ 'form-label--required': form.enabled }">{{ t('infra.relayForm.boundCertLabel') }}</label>
           <BaseSelect
             id="relay-cert"
             v-model="certificateIdModel"
             name="certificate-id"
-            aria-label="绑定监听证书"
+            :aria-label="t('infra.relayForm.boundCertLabel')"
             class="relay-listener-form__select"
             :invalid="Boolean(errors.certificate_id)"
             :aria-describedby="errors.certificate_id ? 'relay-cert-error' : undefined"
@@ -234,7 +234,7 @@
           class="path-chip"
         >
           <span class="path-chip__dot"></span>
-          <span>默认路径：自动签发证书 + 自动信任，无需维护 Pin / CA</span>
+          <span>{{ t('infra.relayForm.defaultPathBanner') }}</span>
         </div>
       </section>
 
@@ -243,13 +243,13 @@
           <input v-model="form.enabled" type="checkbox" class="toggle__input">
           <span class="toggle__slider"></span>
           <span class="option-row__content">
-            <span class="option-row__label">启用监听器</span>
-            <span class="option-row__desc">{{ isEdit ? '保存后立即参与同步与接入' : '创建后立即参与同步与接入' }}</span>
+            <span class="option-row__label">{{ t('infra.relayForm.enableTitle') }}</span>
+            <span class="option-row__desc">{{ isEdit ? t('infra.relayForm.enableDescEdit') : t('infra.relayForm.enableDescCreate') }}</span>
           </span>
         </label>
       </section>
 
-      <!-- 高级设置 -->
+      <!-- Advanced settings -->
       <section v-if="!isPkiManaged" class="settings-card settings-card--compact">
         <button type="button" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
           <svg
@@ -266,15 +266,15 @@
           >
             <polyline points="6 9 12 15 18 9"/>
           </svg>
-          高级设置
-          <span v-if="form.trust_mode_source === 'custom'" class="advanced-toggle__badge">自定义信任</span>
+          {{ t('infra.relayForm.advancedToggle') }}
+          <span v-if="form.trust_mode_source === 'custom'" class="advanced-toggle__badge">{{ t('infra.relayForm.advancedCustomBadge') }}</span>
         </button>
 
         <div v-if="showAdvanced" class="advanced-panel">
           <p class="field-hint advanced-panel__hint">
             {{ form.trust_mode_source === 'auto'
-              ? '自动模式下由系统派生 Relay CA + Pin；切到「高级自定义」后以下字段才会提交。'
-              : '自定义模式将直接提交 TLS 模式、Pin Set 与可信 CA。' }}
+              ? t('infra.relayForm.advancedHintAuto')
+              : t('infra.relayForm.advancedHintCustom') }}
           </p>
 
           <label
@@ -292,17 +292,17 @@
             >
             <span class="toggle__slider"></span>
             <span class="option-row__content">
-              <span class="option-row__label">允许上游使用自签名证书</span>
-              <span v-if="form.trust_mode_source === 'auto'" class="option-row__desc">自动信任模式下固定开启</span>
+              <span class="option-row__label">{{ t('infra.relayForm.allowSelfSignedLabel') }}</span>
+              <span v-if="form.trust_mode_source === 'auto'" class="option-row__desc">{{ t('infra.relayForm.allowSelfSignedAutoDesc') }}</span>
             </span>
           </label>
 
           <div class="form-group">
-            <label class="form-label">TLS 模式</label>
+            <label class="form-label">{{ t('infra.relayForm.tlsModeLabel') }}</label>
             <BaseSelect
               v-model="form.tls_mode"
               name="tls-mode"
-              aria-label="TLS 模式"
+              :aria-label="t('infra.relayForm.tlsModeLabel')"
               class="relay-listener-form__select"
               :disabled="form.trust_mode_source === 'auto'"
               :options="TLS_MODE_OPTIONS"
@@ -311,7 +311,7 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">Pin Set（每行一个，格式 type:value）</label>
+            <label class="form-label">{{ t('infra.relayForm.pinSetLabel') }}</label>
             <textarea
               id="relay-pin-set"
               v-model="pinSetText"
@@ -328,9 +328,9 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">可信 CA 证书</label>
+            <label class="form-label">{{ t('infra.relayForm.trustedCaLabel') }}</label>
             <div class="checkbox-list" :class="{ 'checkbox-list--disabled': form.trust_mode_source === 'auto' }">
-              <p v-if="!certificates.length" class="checkbox-list__empty">暂无可用证书</p>
+              <p v-if="!certificates.length" class="checkbox-list__empty">{{ t('infra.relayForm.trustedCaEmpty') }}</p>
               <label
                 v-for="cert in certificates"
                 :key="`ca-${cert.id}`"
@@ -363,7 +363,7 @@
         :disabled="isLoading"
         @click="emit('cancel')"
       >
-        取消
+        {{ t('infra.common.cancel') }}
       </button>
       <button
         type="submit"
@@ -372,7 +372,7 @@
         :aria-busy="isLoading ? 'true' : undefined"
       >
         <span v-if="isLoading" class="spinner spinner--sm" aria-hidden="true"></span>
-        <span>{{ isEdit ? '保存修改' : '创建监听器' }}</span>
+        <span>{{ isEdit ? t('infra.relayForm.submitSave') : t('infra.relayForm.submitCreate') }}</span>
       </button>
     </div>
   </form>
@@ -383,8 +383,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useCreateRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { useCertificates } from '../hooks/useCertificates'
 import { useDirtySnapshot } from '../composables/useUnsavedGuard'
-import { locale } from '../i18n'
-import { useAutoI18n } from '../i18n/domTranslator'
+import { useI18n } from '../i18n'
 import BaseSelect from './base/BaseSelect.vue'
 import FieldError from './base/FieldError.vue'
 import {
@@ -394,32 +393,34 @@ import {
   buildBindHostsText
 } from './relay/endpointState.mjs'
 
+const { t } = useI18n()
+
 const TRANSPORT_MODE_OPTIONS = [
   { value: 'tls_tcp', label: 'TLS/TCP' },
   { value: 'quic', label: 'QUIC' }
 ]
 
 const OBFS_MODE_OPTIONS = computed(() => [
-  { value: 'off', label: locale.value === 'en-US' ? 'Off' : '关闭' },
+  { value: 'off', label: t('infra.relayForm.obfsOff') },
   { value: 'early_window_v2', label: 'early_window_v2' }
 ])
 
-const CERTIFICATE_SOURCE_OPTIONS = [
-  { value: 'auto_relay_ca', label: '自动签发（Relay CA）' },
-  { value: 'existing_certificate', label: '绑定已有证书' }
-]
+const CERTIFICATE_SOURCE_OPTIONS = computed(() => [
+  { value: 'auto_relay_ca', label: t('infra.relayForm.certSourceAuto') },
+  { value: 'existing_certificate', label: t('infra.relayForm.certSourceExisting') }
+])
 
-const TRUST_MODE_SOURCE_OPTIONS = [
-  { value: 'auto', label: '自动（Relay CA + Pin）' },
-  { value: 'custom', label: '高级自定义' }
-]
+const TRUST_MODE_SOURCE_OPTIONS = computed(() => [
+  { value: 'auto', label: t('infra.relayForm.trustSourceAuto') },
+  { value: 'custom', label: t('infra.relayForm.trustSourceCustom') }
+])
 
-const TLS_MODE_OPTIONS = [
-  { value: 'pin_and_ca', label: 'Pin + CA' },
-  { value: 'pin_only', label: '仅证书 Pin' },
-  { value: 'ca_only', label: '仅 CA 信任链' },
-  { value: 'pin_or_ca', label: '证书 Pin 或 CA' }
-]
+const TLS_MODE_OPTIONS = computed(() => [
+  { value: 'pin_and_ca', label: t('infra.relayForm.tlsModePinAndCa') },
+  { value: 'pin_only', label: t('infra.relayForm.tlsModePinOnly') },
+  { value: 'ca_only', label: t('infra.relayForm.tlsModeCaOnly') },
+  { value: 'pin_or_ca', label: t('infra.relayForm.tlsModePinOrCa') }
+])
 
 const props = defineProps({
   initialData: { type: Object, default: null },
@@ -433,11 +434,10 @@ const updateRelayListener = useUpdateRelayListener(props.agentId)
 const { data: certificatesData } = useCertificates(props.agentId)
 
 const formRef = ref(null)
-useAutoI18n(formRef)
 const submitting = ref(false)
 const certificates = computed(() => certificatesData.value ?? [])
 const certificateOptions = computed(() => [
-  { value: '', label: locale.value === 'en-US' ? 'Select certificate' : '请选择证书' },
+  { value: '', label: t('infra.relayForm.boundCertEmptyOption') },
   ...certificates.value.map((cert) => ({
     value: String(cert.id),
     label: `#${cert.id} ${cert.domain}`
@@ -450,9 +450,9 @@ const isLoading = computed(() => (
   || createRelayListener.isPending?.value === true
   || updateRelayListener.isPending?.value === true
 ))
-const publicEndpointLabel = computed(() => '公网入口')
+const publicEndpointLabel = computed(() => t('infra.relayForm.publicEndpointLabel'))
 const publicEndpointPlaceholder = computed(() => 'relay.example.com:7443')
-const publicEndpointHint = computed(() => '使用通配绑定地址时必填；具体绑定地址可直接作为证书端点')
+const publicEndpointHint = computed(() => t('infra.relayForm.publicEndpointHint'))
 
 const form = ref(createDefaultForm())
 const showAdvanced = ref(false)
@@ -506,7 +506,7 @@ defineExpose({
 
 function describeSubmitError(err) {
   const message = err?.response?.data?.message || err?.message || (typeof err === 'string' ? err : '')
-  return String(message || '').trim() || '保存失败，请稍后重试'
+  return String(message || '').trim() || t('infra.common.saveFailed')
 }
 
 async function focusFirstInvalidField() {
@@ -746,16 +746,16 @@ function parsePinSetRows() {
 
 function validateCustomTrustMaterial(pinSet, trustedCaIds) {
   if (form.value.tls_mode === 'pin_only' && pinSet.length === 0) {
-    return '仅 Pin 模式至少需要一个 Pin Set'
+    return t('infra.relayForm.trustPinOnlyError')
   }
   if (form.value.tls_mode === 'ca_only' && trustedCaIds.length === 0) {
-    return '仅 CA 模式至少需要一个可信 CA'
+    return t('infra.relayForm.trustCaOnlyError')
   }
   if (form.value.tls_mode === 'pin_and_ca' && (pinSet.length === 0 || trustedCaIds.length === 0)) {
-    return 'Pin + CA 模式需要同时提供 Pin Set 和可信 CA'
+    return t('infra.relayForm.trustPinAndCaError')
   }
   if (form.value.tls_mode === 'pin_or_ca' && pinSet.length === 0 && trustedCaIds.length === 0) {
-    return '证书 Pin 或 CA 模式至少需要提供一项信任材料'
+    return t('infra.relayForm.trustPinOrCaError')
   }
   return ''
 }
@@ -767,23 +767,23 @@ function validate() {
   const listenPort = normalizeListenPort(form.value.listen_port)
 
   if (!form.value.name.trim()) {
-    errors.value.name = '请输入监听器名称'
+    errors.value.name = t('infra.relayForm.nameRequired')
   }
   if (!bindHosts.length) {
-    errors.value.bind_hosts = '请至少填写一个绑定地址'
+    errors.value.bind_hosts = t('infra.relayForm.bindHostsRequired')
   }
   if (!publicEndpoint.isValid) {
-    errors.value.public_endpoint = '公网入口仅支持空值、host 或 host:port'
+    errors.value.public_endpoint = t('infra.relayForm.publicEndpointInvalidError')
   } else if (publicEndpoint.publicHost && !isConcreteCertificateHost(publicEndpoint.publicHost)) {
-    errors.value.public_endpoint = '公网入口必须是具体的 DNS 名称或 IP 地址'
+    errors.value.public_endpoint = t('infra.relayForm.publicEndpointUnspecifiedError')
   } else if (!publicEndpoint.publicHost && !bindHosts.some(isConcreteCertificateHost)) {
-    errors.value.public_endpoint = '使用通配绑定地址时必须填写公网入口'
+    errors.value.public_endpoint = t('infra.relayForm.publicEndpointRequiredError')
   }
   if (listenPort == null || listenPort < 1 || listenPort > 65535) {
-    errors.value.listen_port = '监听端口必须在 1-65535 之间'
+    errors.value.listen_port = t('infra.relayForm.listenPortRange')
   }
   if (!isPkiManaged.value && form.value.enabled && form.value.certificate_source === 'existing_certificate' && form.value.certificate_id == null) {
-    errors.value.certificate_id = '启用监听器时必须绑定监听证书'
+    errors.value.certificate_id = t('infra.relayForm.boundCertRequired')
   }
   const pinSet = parsePinSetRows()
   const trustedCaIds = [...trustedCaSet.value]
@@ -953,17 +953,11 @@ async function handleSubmit() {
 .settings-card {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.8rem 0.9rem;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-bg-surface) 92%, var(--color-primary-subtle)) 0%,
-      var(--color-bg-surface) 42%
-    );
-  border: 1px solid color-mix(in srgb, var(--color-border-default) 94%, var(--color-primary) 6%);
-  border-radius: var(--radius-xl);
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-bg-surface-raised) 65%, transparent);
+  gap: 0.65rem;
+  padding: var(--space-4);
+  background: var(--color-bg-panel, var(--color-bg-surface));
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
 }
 
 .settings-card--compact {

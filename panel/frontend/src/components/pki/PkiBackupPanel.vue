@@ -1,9 +1,9 @@
 <template>
   <div class="backup-panel">
     <div v-if="!hideHeader" class="backup-panel__head">
-      <div class="backup-panel__eyebrow">灾难恢复</div>
-      <h2>受保护备份</h2>
-      <p>口令只驻留在本次表单与 request body；成功或失败后立即清空。口令丢失无法恢复。</p>
+      <div class="backup-panel__eyebrow">{{ t('infra.pki.backupSectionEyebrow') }}</div>
+      <h2>{{ t('infra.pki.backupSectionAria') }}</h2>
+      <p>{{ t('infra.pki.backupPanelDesc') }}</p>
     </div>
 
     <div class="backup-panel__cards">
@@ -17,33 +17,33 @@
             </svg>
           </div>
           <div class="backup-card__titles">
-            <strong>导出加密备份</strong>
-            <span>下载加密备份文件，请把口令记在安全的地方</span>
+            <strong>{{ t('infra.pki.backupExportTitle') }}</strong>
+            <span>{{ t('infra.pki.backupExportDesc') }}</span>
           </div>
         </div>
 
         <div class="backup-card__body">
           <label class="field">
-            <span class="field__label">导出口令</span>
+            <span class="field__label">{{ t('infra.pki.backupExportPassphrase') }}</span>
             <input
               :value="exportPassphrase"
               data-test="export-passphrase"
               class="field__input"
               type="password"
               autocomplete="new-password"
-              placeholder="设置强口令"
+              :placeholder="t('infra.pki.backupExportPassphrasePlaceholder')"
               required
               @input="$emit('update:exportPassphrase', $event.target.value)"
             >
           </label>
           <label class="field">
-            <span class="field__label">再次输入口令</span>
+            <span class="field__label">{{ t('infra.pki.backupExportConfirm') }}</span>
             <input
               :value="exportPassphraseConfirm"
               class="field__input"
               type="password"
               autocomplete="new-password"
-              placeholder="再次确认口令"
+              :placeholder="t('infra.pki.backupExportConfirmPlaceholder')"
               required
               @input="$emit('update:exportPassphraseConfirm', $event.target.value)"
             >
@@ -51,8 +51,8 @@
         </div>
 
         <div class="backup-card__footer">
-          <BaseButton type="submit" variant="primary" :disabled="busy" :loading="busy">生成加密备份</BaseButton>
-          <BaseButton v-if="hasArchive" type="button" variant="secondary" @click="$emit('download')">下载后清除</BaseButton>
+          <BaseButton type="submit" variant="primary" :disabled="busy" :loading="busy">{{ t('infra.pki.backupExportSubmit') }}</BaseButton>
+          <BaseButton v-if="hasArchive" type="button" variant="secondary" @click="$emit('download')">{{ t('infra.pki.backupDownloadClear') }}</BaseButton>
         </div>
       </form>
 
@@ -66,14 +66,14 @@
             </svg>
           </div>
           <div class="backup-card__titles">
-            <strong>导入受保护备份</strong>
-            <span>会覆盖当前内部证书数据，导入前请先留一份备份</span>
+            <strong>{{ t('infra.pki.backupImportTitle') }}</strong>
+            <span>{{ t('infra.pki.backupImportDesc') }}</span>
           </div>
         </div>
 
         <div class="backup-card__body backup-card__body--import">
           <div class="field field--full">
-            <span class="field__label">加密备份文件</span>
+            <span class="field__label">{{ t('infra.pki.backupImportFile') }}</span>
             <div class="file-picker" :class="{ 'file-picker--filled': Boolean(fileName) }">
               <input
                 ref="fileInput"
@@ -84,41 +84,41 @@
                 required
                 @change="onFileChange"
               >
-              <button type="button" class="file-picker__trigger" @click="openFilePicker">选择文件</button>
+              <button type="button" class="file-picker__trigger" @click="openFilePicker">{{ t('infra.pki.backupChooseFile') }}</button>
               <span class="file-picker__name" :class="{ 'file-picker__name--empty': !fileName }">
-                {{ fileName || '未选择任何文件 · 支持 .nre-pki' }}
+                {{ fileName || t('infra.pki.backupNoFile') }}
               </span>
               <button
                 v-if="fileName"
                 type="button"
                 class="file-picker__clear"
                 @click="clearSelectedFile"
-              >清除</button>
+              >{{ t('infra.pki.backupClearFile') }}</button>
             </div>
           </div>
 
           <label class="field">
-            <span class="field__label">导入口令</span>
+            <span class="field__label">{{ t('infra.pki.backupImportPassphrase') }}</span>
             <input
               :value="importPassphrase"
               data-test="import-passphrase"
               class="field__input"
               type="password"
               autocomplete="new-password"
-              placeholder="备份导出口令"
+              :placeholder="t('infra.pki.backupImportPassphrasePlaceholder')"
               required
               @input="$emit('update:importPassphrase', $event.target.value)"
             >
           </label>
 
           <label class="field field--full">
-            <span class="field__label">操作原因</span>
+            <span class="field__label">{{ t('infra.pki.backupImportReason') }}</span>
             <input
               :value="importReason"
               data-test="import-reason"
               class="field__input"
               required
-              placeholder="例如：计划迁移恢复"
+              :placeholder="t('infra.pki.backupImportReasonPlaceholder')"
               @input="$emit('update:importReason', $event.target.value)"
             >
           </label>
@@ -130,7 +130,7 @@
             variant="danger"
             :disabled="busy || !fileName"
             :loading="busy"
-          >导入受保护备份</BaseButton>
+          >{{ t('infra.pki.backupImportSubmit') }}</BaseButton>
         </div>
       </form>
     </div>
@@ -147,6 +147,7 @@
 <script setup>
 import { ref } from 'vue'
 import BaseButton from '../base/BaseButton.vue'
+import { useI18n } from '../../i18n'
 
 defineProps({
   busy: { type: Boolean, default: false },
@@ -170,6 +171,8 @@ const emit = defineEmits([
   'update:importPassphrase',
   'update:importReason',
 ])
+
+const { t } = useI18n()
 
 const fileInput = ref(null)
 const fileName = ref('')
@@ -242,14 +245,14 @@ defineExpose({
   gap: var(--space-4);
   min-width: 0;
   padding: var(--space-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-xs);
 }
 
 .backup-card--import {
-  border-color: color-mix(in srgb, var(--color-danger) 18%, var(--color-border-subtle));
+  border-color: color-mix(in srgb, var(--color-danger) 22%, var(--color-border-default));
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--color-danger) 4%, var(--color-bg-surface)), var(--color-bg-surface));
 }
@@ -288,12 +291,12 @@ defineExpose({
 }
 
 .backup-card__icon--export {
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
 .backup-card__icon--import {
-  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-bg-subtle));
+  background: var(--color-danger-50);
   color: var(--color-danger);
 }
 
@@ -328,7 +331,7 @@ defineExpose({
   width: 100%;
   box-sizing: border-box;
   min-height: 2.5rem;
-  border: 1.5px solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -355,7 +358,7 @@ defineExpose({
   gap: var(--space-2);
   min-height: 2.5rem;
   padding: 0.3rem;
-  border: 1.5px dashed var(--color-border-default);
+  border: 1px dashed var(--color-border-default);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-bg-subtle) 55%, var(--color-bg-surface));
 }
@@ -391,7 +394,7 @@ defineExpose({
 .file-picker__trigger:hover {
   border-color: var(--color-primary);
   color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
 }
 
 .file-picker__name {
@@ -422,7 +425,7 @@ defineExpose({
 
 .file-picker__clear:hover {
   color: var(--color-danger);
-  background: color-mix(in srgb, var(--color-danger) 8%, transparent);
+  background: var(--color-danger-50);
 }
 
 .backup-card__footer {
@@ -438,22 +441,8 @@ defineExpose({
   font-size: var(--text-sm);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
 .danger-text { color: var(--color-danger) !important; }
 .success-text { color: var(--color-success) !important; }
-
-@media (min-width: 1920px) {
-  .backup-panel__cards {
-    gap: var(--space-5);
-  }
-
-  .backup-card {
-    padding: var(--space-6);
-  }
-}
 
 @media (max-width: 1100px) {
   .backup-panel__cards {
@@ -474,8 +463,7 @@ defineExpose({
     width: 100%;
   }
 
-  .backup-card__footer :deep(.btn),
-  .backup-card__footer .btn {
+  .backup-card__footer :deep(.btn) {
     width: 100%;
     min-height: 2.4rem;
     justify-content: center;

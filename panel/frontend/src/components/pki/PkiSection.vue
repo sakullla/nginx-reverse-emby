@@ -126,9 +126,9 @@ watch(
 
 <style scoped>
 .pki-section {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-panel, var(--color-bg-surface));
   box-shadow: var(--shadow-xs);
   padding: var(--space-5);
   display: flex;
@@ -143,13 +143,13 @@ watch(
 }
 
 .pki-section--attention {
-  border-color: color-mix(in srgb, var(--color-warning) 28%, var(--color-border-subtle));
+  border-color: color-mix(in srgb, var(--color-warning) 30%, var(--color-border-default));
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-warning) 6%, var(--color-bg-surface)), var(--color-bg-surface));
+    linear-gradient(180deg, color-mix(in srgb, var(--color-warning) 5%, var(--color-bg-surface)), var(--color-bg-panel, var(--color-bg-surface)));
 }
 
 .pki-section--danger {
-  border-color: color-mix(in srgb, var(--color-danger) 24%, var(--color-border-subtle));
+  border-color: color-mix(in srgb, var(--color-danger) 28%, var(--color-border-default));
 }
 
 .pki-section--quiet {
@@ -204,7 +204,7 @@ watch(
 
 .pki-section__toggle:hover .pki-section__chevron {
   color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
 }
 
 .pki-section__titles {
@@ -216,17 +216,17 @@ watch(
   color: var(--color-primary);
   font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  margin-bottom: 0.2rem;
+  margin-bottom: 0.15rem;
 }
 
 .pki-section__title {
-  margin: 0 0 0.25rem;
+  margin: 0 0 0.2rem;
   color: var(--color-text-primary);
   font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.015em;
   transition: color var(--duration-fast) var(--ease-default);
 }
 
@@ -271,7 +271,7 @@ watch(
 @media (max-width: 640px) {
   .pki-section {
     padding: var(--space-4);
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius-lg);
     gap: var(--space-3);
   }
 

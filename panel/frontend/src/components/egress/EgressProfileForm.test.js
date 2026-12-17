@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import EgressProfileForm from './EgressProfileForm.vue'
 import { getSelectOptions, selectOption } from '../../test/selectHelpers'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 const mountedWrappers = []
 
@@ -103,5 +104,24 @@ describe('EgressProfileForm', () => {
 
     expect(wrapper.emitted('cancel')).toHaveLength(1)
     expect(wrapper.emitted('submit')).toBeUndefined()
+  })
+})
+
+describe('EgressProfileForm en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  it('renders form fields and type options in en-US without Chinese leaks', async () => {
+    const wrapper = mountForm({
+      id: 17,
+      name: 'office socks',
+      type: 'socks',
+      proxy_url: 'socks5://127.0.0.1:1080',
+      enabled: true,
+      description: 'Office proxy'
+    })
+    const options = await getSelectOptions(wrapper, TYPE_SELECT)
+    expect(options.map((option) => option.label)).toEqual(['Direct', 'SOCKS', 'HTTP CONNECT'])
+    expect(wrapper.text()).toContain('Proxy URL')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })
 })

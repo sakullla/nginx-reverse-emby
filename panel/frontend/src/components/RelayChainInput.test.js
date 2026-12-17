@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import RelayChainInput from './RelayChainInput.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 const LISTENERS = [
   { id: 1, name: 'hk edge 1', public_host: 'hk1.example.com', public_port: 7443 },
@@ -125,5 +126,27 @@ describe('RelayChainInput', () => {
     const searchInput = document.body.querySelector('.relay-editor__dropdown-search-input')
     expect(searchInput).not.toBeNull()
     expect(document.activeElement).toBe(searchInput)
+  })
+})
+
+describe('RelayChainInput en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  it('renders empty state, layers, dropdown popover, and path preview in en-US without Chinese leaks', async () => {
+    const emptyWrapper = mountControlled([], [])
+    expect(emptyWrapper.text()).toContain('No Relay listeners available')
+    expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
+
+    const wrapper = mountControlled([[1], [2]], LISTENERS)
+    await wrapper.get('.relay-editor__add-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Layer 1')
+    expect(wrapper.text()).toContain('Add Layer')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+
+    const popover = document.body.querySelector('.relay-editor__dropdown-popover')
+    expect(popover).not.toBeNull()
+    expect(collectLeakedChinese(popover)).toEqual([])
   })
 })

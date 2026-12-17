@@ -1,9 +1,9 @@
 <template>
   <PkiSection
-    title="节点证书"
-    description="需要换证或停用时，点卡片查看说明，再用按钮确认。"
-    eyebrow="处置"
-    aria-label="端点身份与证书"
+    :title="t('infra.pki.identitiesTitle')"
+    :description="t('infra.pki.identitiesDesc')"
+    :eyebrow="t('infra.pki.identitiesEyebrow')"
+    :aria-label="t('infra.pki.identitiesAria')"
     collapsible
     storage-key="nre.pki.section.identity"
   >
@@ -18,8 +18,8 @@
           :value="query"
           class="search-input"
           type="search"
-          placeholder="搜索节点或监听器"
-          aria-label="搜索端点身份"
+          :placeholder="t('infra.pki.identitiesSearchPlaceholder')"
+          :aria-label="t('infra.pki.identitiesSearchAria')"
           @input="emit('update:query', $event.target.value)"
           @keydown.esc.prevent="emit('update:query', '')"
         >
@@ -27,7 +27,7 @@
           v-if="query.trim()"
           type="button"
           class="clear-btn"
-          aria-label="清空搜索"
+          :aria-label="t('infra.pki.identitiesClearSearchAria')"
           @click.stop="emit('update:query', '')"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
@@ -57,13 +57,13 @@
           />
         </template>
         <template #header-right>
-          <BaseBadge tone="neutral" subtone="secondary">{{ row.ownerKind || '节点' }}</BaseBadge>
+          <BaseBadge tone="neutral" subtone="secondary">{{ row.ownerKind || t('infra.pki.kinds.agent') }}</BaseBadge>
         </template>
 
         <p v-if="readablePurpose(row)" class="identity-card__purpose">{{ readablePurpose(row) }}</p>
         <p class="identity-card__meta">
-          <span>{{ row.revoked ? (locale === 'en-US' ? 'Revoked' : '已停用') : (row.notAfter ? (locale === 'en-US' ? `Valid until ${row.notAfterLabel || formatDate(row.notAfter)}` : `有效至 ${row.notAfterLabel || formatDate(row.notAfter)}`) : (locale === 'en-US' ? 'No certificate yet' : '还没有证书')) }}</span>
-          <span v-if="row.nextActionLabel && row.nextActionLabel !== '无需处理' && row.nextActionLabel !== 'No action needed'">{{ row.nextActionLabel }}</span>
+          <span>{{ rowValidityText(row) }}</span>
+          <span v-if="row.nextActionLabel && row.nextActionLabel !== t('infra.pki.nextAction.none')">{{ row.nextActionLabel }}</span>
         </p>
 
         <template #footer>
@@ -74,24 +74,24 @@
               :title="row.revoked ? identityFooter(row) : ''"
             >{{ row.revoked ? identityFooter(row) : '' }}</span>
             <div class="identity-card__actions">
-              <button
-                type="button"
-                class="btn btn--secondary btn--sm"
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 data-test="identity-force-rotate"
                 :disabled="!row.canRotate"
                 @click="emit('force-rotate', row)"
               >
-                换证
-              </button>
-              <button
-                type="button"
-                class="btn btn--danger-soft btn--sm"
+                {{ t('infra.pki.identityRotateBtn') }}
+              </BaseButton>
+              <BaseButton
+                variant="danger-soft"
+                size="sm"
                 data-test="identity-revoke"
                 :disabled="!row.canRevoke"
                 @click="emit('revoke', row)"
               >
-                撤销
-              </button>
+                {{ t('infra.pki.identityRevokeBtn') }}
+              </BaseButton>
             </div>
           </div>
         </template>
@@ -99,7 +99,7 @@
 
       <div v-if="!identities.length" class="pki-empty">
         <div class="pki-empty__icon" aria-hidden="true">∅</div>
-        <p>{{ query.trim() ? '没有匹配的节点证书。' : '还没有节点证书。' }}</p>
+        <p>{{ query.trim() ? t('infra.pki.identitiesEmptySearch') : t('infra.pki.identitiesEmpty') }}</p>
       </div>
     </div>
 
@@ -114,8 +114,8 @@
 
     <BaseModal
       :model-value="Boolean(inspected)"
-      :title="inspected?.ownerTitle || '节点证书'"
-      :subtitle="inspected ? `${inspected.ownerKind || '节点'} · ${identityBadge(inspected).label}` : ''"
+      :title="inspected?.ownerTitle || t('infra.pki.identityInspectTitleFallback')"
+      :subtitle="inspected ? `${inspected.ownerKind || t('infra.pki.kinds.agent')} · ${identityBadge(inspected).label}` : ''"
       data-test="identity-inspect"
       show-footer
       @update:model-value="onInspectChange"
@@ -124,54 +124,52 @@
         <p class="identity-inspect__lede">
           {{ purposeLabel(inspected.purpose) }}
           ·
-          {{ inspected.revoked ? (locale === 'en-US' ? 'Revoked' : '已停用') : (locale === 'en-US' ? `Valid until ${inspected.notAfterLabel || formatDate(inspected.notAfter)}` : `有效至 ${inspected.notAfterLabel || formatDate(inspected.notAfter)}`) }}
+          {{ rowValidityText(inspected) }}
         </p>
-        <p class="identity-inspect__next">{{ inspected.nextActionLabel || (locale === 'en-US' ? 'No action needed' : '无需处理') }}</p>
+        <p class="identity-inspect__next">{{ inspected.nextActionLabel || t('infra.pki.nextAction.none') }}</p>
         <p v-if="inspected.latestError" class="danger-text">{{ inspected.latestError }}</p>
         <details class="identity-inspect__tech">
-          <summary>技术详情</summary>
+          <summary>{{ t('infra.pki.identityTechDetails') }}</summary>
           <dl>
             <div>
-              <dt>用途代码</dt>
+              <dt>{{ t('infra.pki.identityTechPurpose') }}</dt>
               <dd class="mono">{{ inspected.purpose }}</dd>
             </div>
             <div>
-              <dt>信任根代数</dt>
+              <dt>{{ t('infra.pki.identityTechCaGen') }}</dt>
               <dd>CA generation {{ inspected.caGeneration }}</dd>
             </div>
             <div>
-              <dt>序列号</dt>
+              <dt>{{ t('infra.pki.identityTechSerial') }}</dt>
               <dd class="mono">{{ inspected.serial }}</dd>
             </div>
             <div>
-              <dt>指纹</dt>
+              <dt>{{ t('infra.pki.identityTechFingerprint') }}</dt>
               <dd class="mono identity-inspect__wrap">{{ inspected.fingerprint }}</dd>
             </div>
             <div>
-              <dt>有效期</dt>
+              <dt>{{ t('infra.pki.identityTechValidity') }}</dt>
               <dd>{{ formatDate(inspected.notBefore) }} → {{ formatDate(inspected.notAfter) }}</dd>
             </div>
             <div>
-              <dt>原始下一步</dt>
+              <dt>{{ t('infra.pki.identityTechNextRaw') }}</dt>
               <dd>{{ inspected.nextAction }}</dd>
             </div>
           </dl>
         </details>
       </div>
       <template #footer>
-        <button class="btn btn--secondary" type="button" @click="inspected = null">关闭</button>
-        <button
-          type="button"
-          class="btn btn--secondary"
+        <BaseButton variant="secondary" @click="inspected = null">{{ t('infra.common.close') }}</BaseButton>
+        <BaseButton
+          variant="secondary"
           :disabled="!inspected?.canRotate"
           @click="runInspectAction('force-rotate')"
-        >换证</button>
-        <button
-          type="button"
-          class="btn btn--danger"
+        >{{ t('infra.pki.identityRotateBtn') }}</BaseButton>
+        <BaseButton
+          variant="danger"
           :disabled="!inspected?.canRevoke"
           @click="runInspectAction('revoke')"
-        >撤销</button>
+        >{{ t('infra.pki.identityRevokeBtn') }}</BaseButton>
       </template>
     </BaseModal>
   </PkiSection>
@@ -180,12 +178,13 @@
 <script setup>
 import { ref } from 'vue'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseListCard from '../base/BaseListCard.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
 
 const props = defineProps({
   identities: { type: Array, default: () => [] },
@@ -198,39 +197,44 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['force-rotate', 'revoke', 'update:page', 'update:query'])
+const { t } = useI18n()
 
 const searchInputRef = ref(null)
 const inspected = ref(null)
 
 function stateLabel(value) {
-  const raw = String(value || '').trim()
-  const map = locale.value === 'en-US'
-    ? { active: 'Healthy', revoked: 'Revoked', enrollment_required: 'Enrollment Required', pending: 'Pending', superseded: 'Superseded', expired: 'Expired', prepared: 'Prepared' }
-    : { active: '正常', revoked: '已撤销', enrollment_required: '尚未登记', pending: '等待中', superseded: '已替换', expired: '已过期', prepared: '已准备' }
-  return map[raw.toLowerCase()] || raw || '—'
+  const raw = String(value || '').trim().toLowerCase()
+  if (!raw) return '—'
+  const key = `infra.pki.identityState.${raw}`
+  const translated = t(key)
+  return translated === key ? (value || '—') : translated
 }
 
 function rotationLabel(value) {
-  const raw = String(value || '').trim()
+  const raw = String(value || '').trim().toLowerCase()
   if (!raw || raw === '—' || raw === 'idle') return ''
-  const map = locale.value === 'en-US'
-    ? { renewing: 'Renewing', rotating: 'Rotating', overlapping: 'Overlapping' }
-    : { renewing: '续签中', rotating: '换证中', overlapping: '新旧并存' }
-  return map[raw.toLowerCase()] || raw
+  const key = `infra.pki.rotationPhase.${raw}`
+  const translated = t(key)
+  return translated === key ? value : translated
 }
 
 function identityBadge(row = {}) {
-  const en = locale.value === 'en-US'
-  if (row.revoked) return { status: 'revoked', label: en ? 'Revoked' : '已撤销' }
+  if (row.revoked) return { status: 'revoked', label: t('infra.pki.identityState.revoked') }
   const phase = rotationLabel(row.rotationPhase)
   if (phase) return { status: row.rotationPhase, label: phase }
-  if (row.canRotate) return { status: 'active', label: en ? 'Healthy' : '正常' }
+  if (row.canRotate) return { status: 'active', label: t('infra.pki.identityState.active') }
   return { status: 'warning', label: stateLabel(row.revocation) }
 }
 
 function identityFooter(row = {}) {
-  if (row.revoked) return row.revocation || (locale.value === 'en-US' ? 'Revoked' : '已撤销')
+  if (row.revoked) return row.revocation || t('infra.pki.identityState.revoked')
   return stateLabel(row.revocation)
+}
+
+function rowValidityText(row = {}) {
+  if (row.revoked) return t('infra.pki.identityRevoked')
+  if (row.notAfter) return t('infra.pki.identityValidUntil', { date: row.notAfterLabel || props.formatDate(row.notAfter) })
+  return t('infra.pki.identityNoCert')
 }
 
 function readablePurpose(row = {}) {
@@ -358,12 +362,6 @@ function runInspectAction(kind) {
   flex-shrink: 0;
 }
 
-.identity-card__actions .btn {
-  min-height: 1.9rem;
-  padding: 0.3rem 0.65rem;
-  font-size: 0.72rem;
-}
-
 .identity-inspect {
   display: grid;
   gap: 0.75rem;
@@ -449,7 +447,7 @@ function runInspectAction(kind) {
 }
 
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .danger-text {
@@ -498,7 +496,7 @@ function runInspectAction(kind) {
     width: 100%;
   }
 
-  .identity-card__actions .btn {
+  .identity-card__actions :deep(.btn) {
     flex: 1 1 calc(50% - 0.2rem);
     min-height: 2.25rem;
     justify-content: center;

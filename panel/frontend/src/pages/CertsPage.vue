@@ -1,49 +1,55 @@
 <template>
-  <div class='certs-page' :class="{ 'certs-page--bulk-active': bulkBarVisible }">
+  <div class="certs-page" :class="{ 'certs-page--bulk-active': bulkBarVisible }">
     <CertificateCenterChrome
       domain="public"
-      title="公网证书"
+      :title="t('infra.certs.title')"
       :subtitle="publicSubtitle"
     >
       <template #actions>
         <a
-          title="查看文档"
-          class='btn btn-secondary docs-link cert-center__docs-link'
-          :href='DOC_LINKS.certificates'
-          target='_blank'
-          rel='noopener'
+          :title="t('infra.common.docs')"
+          class="btn btn--secondary docs-link cert-center__docs-link"
+          :href="DOC_LINKS.certificates"
+          target="_blank"
+          rel="noopener"
         >
-          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
-            <path d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20' />
-            <path d='M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z' />
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
           </svg>
-          <span class='btn-text'>查看文档</span>
+          <span class="btn-text">{{ t('infra.common.docs') }}</span>
         </a>
-        <button
-          v-if='canBulk'
-          type='button'
-          class='btn btn-secondary certs-page__bulk-toggle'
+        <BaseButton
+          v-if="canBulk"
+          variant="secondary"
+          class="certs-page__bulk-toggle"
           :class="{ 'is-active': bulkMode }"
           :aria-pressed="bulkMode ? 'true' : 'false'"
-          title='批量操作'
-          data-testid='certs-bulk-toggle'
-          @click='toggleBulkMode'
+          :title="t('infra.common.bulkTitle')"
+          data-testid="certs-bulk-toggle"
+          @click="toggleBulkMode"
         >
-          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' aria-hidden='true'>
-            <rect x='3' y='3' width='7' height='7' rx='1.5'/><path d='m5 6.5 1.2 1.2L8.5 5'/>
-            <line x1='13' y1='6.5' x2='21' y2='6.5'/>
-            <rect x='3' y='14' width='7' height='7' rx='1.5'/>
-            <line x1='13' y1='17.5' x2='21' y2='17.5'/>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
+            <line x1="13" y1="6.5" x2="21" y2="6.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <line x1="13" y1="17.5" x2="21" y2="17.5"/>
           </svg>
-          <span class='btn-text'>{{ bulkMode ? '退出批量' : '批量' }}</span>
-        </button>
-        <button v-if='canCreate' class='btn btn-primary' title='新建证书' aria-label='新建证书' @click="startCreate">
-          <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' aria-hidden='true'>
-            <line x1='12' y1='5' x2='12' y2='19' />
-            <line x1='5' y1='12' x2='19' y2='12' />
+          <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
+        </BaseButton>
+        <BaseButton
+          v-if="canCreate"
+          variant="primary"
+          :title="t('infra.certs.createBtn')"
+          :aria-label="t('infra.certs.createBtn')"
+          @click="startCreate"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
-          <span class='btn-text'>新建证书</span>
-        </button>
+          <span class="btn-text">{{ t('infra.certs.createBtn') }}</span>
+        </BaseButton>
       </template>
     </CertificateCenterChrome>
 
@@ -54,7 +60,7 @@
       :agent-baseline="ALL_AGENTS_FILTER"
       :agents="allAgents"
       :q="searchQuery"
-      search-placeholder="搜索域名 / 标签 / #id=..."
+      :search-placeholder="t('infra.certs.searchPlaceholder')"
       :filter-fields="filterFields"
       :filter-values="filterValues"
       @update:agent-id="handleAgentSelect"
@@ -67,26 +73,26 @@
     </ResourceListFilterBar>
 
     <EmptyState
-      v-if='!allAgents.length'
-      title='暂无可用节点'
-      description='请先加入节点后再管理证书'
+      v-if="!allAgents.length"
+      :title="t('infra.common.noNodesTitle')"
+      :description="t('infra.certs.noNodesDesc')"
     >
       <template #icon>
-        <svg width='48' height='48' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5'>
-          <rect x='3' y='11' width='18' height='11' rx='2' ry='2' />
-          <path d='M7 11V7a5 5 0 0 1 10 0v4' />
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
         </svg>
       </template>
       <template #action>
-        <RouterLink to='/agents' class='btn btn-primary'>加入节点</RouterLink>
+        <RouterLink to="/agents" class="btn btn--primary">{{ t('infra.common.addNodeCta') }}</RouterLink>
       </template>
     </EmptyState>
 
-    <SkeletonList v-else-if='isLoading' :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
+    <SkeletonList v-else-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
     <ErrorState
       v-else-if="showListError"
-      title="证书列表加载失败"
+      :title="t('infra.certs.loadErrorTitle')"
       :message="listErrorMessage"
       :retrying="isListFetching"
       @retry="retryList"
@@ -94,63 +100,65 @@
 
     <EmptyState
       v-else-if="showNoMatch"
-      title="没有匹配的证书"
+      :title="t('infra.certs.noMatchTitle')"
       :description="activeFilterDescription"
     >
       <template #icon>
-        <svg width='48' height='48' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5'>
-          <circle cx='11' cy='11' r='8' />
-          <line x1='21' y1='21' x2='16.65' y2='16.65' />
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
       </template>
       <template #action>
-        <button type="button" class="btn btn-secondary" data-testid="certs-clear-filters" @click="clearAllFilters">清除筛选</button>
+        <BaseButton variant="secondary" data-testid="certs-clear-filters" @click="clearAllFilters">
+          {{ t('infra.common.clearFilters') }}
+        </BaseButton>
       </template>
     </EmptyState>
 
     <EmptyState
-      v-else-if='hasAgentFilter && !certificates.length && !exactCertMatch && !_crossSearching'
-      title="暂无证书"
-      :description="!canCreate ? '全部节点视图下请先选择具体节点再新建' : ''"
+      v-else-if="hasAgentFilter && !certificates.length && !exactCertMatch && !_crossSearching"
+      :title="t('infra.certs.emptyTitle')"
+      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : ''"
     >
       <template #icon>
-        <svg width='48' height='48' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5'>
-          <rect x='3' y='11' width='18' height='11' rx='2' ry='2' />
-          <path d='M7 11V7a5 5 0 0 1 10 0v4' />
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
         </svg>
       </template>
-      <template v-if='canCreate' #action>
-        <button class='btn btn-primary' @click="startCreate">从模板创建第一个证书</button>
+      <template v-if="canCreate" #action>
+        <BaseButton variant="primary" @click="startCreate">{{ t('infra.certs.emptyCreateCta') }}</BaseButton>
       </template>
     </EmptyState>
 
-    <div v-show='hasAgentFilter && filteredCerts.length && view === "card"' class='cert-grid'>
+    <div v-show="hasAgentFilter && filteredCerts.length && view === 'card'" class="cert-grid">
       <CertCard
-        v-for='cert in filteredCerts'
-        :key='certKey(cert)'
-        :cert='cert'
-        :agent='selectedAgent'
-        :selectable='bulkMode'
-        :selected='bulk.isSelected(certKey(cert))'
-        @select='onSelectCert'
-        @edit='startEdit'
-        @delete='startDelete'
-        @issue='issueCert'
+        v-for="cert in filteredCerts"
+        :key="certKey(cert)"
+        :cert="cert"
+        :agent="selectedAgent"
+        :selectable="bulkMode"
+        :selected="bulk.isSelected(certKey(cert))"
+        @select="onSelectCert"
+        @edit="startEdit"
+        @delete="startDelete"
+        @issue="issueCert"
       />
     </div>
 
     <CertTable
-      v-show='hasAgentFilter && filteredCerts.length && view === "list"'
-      :certificates='filteredCerts'
-      :agent='selectedAgent'
-      :selectable='bulkMode'
-      :selected-keys='bulk.selectedIds.value'
-      :all-selected='bulk.isAllSelected.value'
-      :indeterminate='bulk.isIndeterminate.value'
-      @select='onSelectCert'
-      @select-all='bulk.toggleAll()'
-      @edit='startEdit'
-      @delete='startDelete'
+      v-show="hasAgentFilter && filteredCerts.length && view === 'list'"
+      :certificates="filteredCerts"
+      :agent="selectedAgent"
+      :selectable="bulkMode"
+      :selected-keys="bulk.selectedIds.value"
+      :all-selected="bulk.isAllSelected.value"
+      :indeterminate="bulk.isIndeterminate.value"
+      @select="onSelectCert"
+      @select-all="bulk.toggleAll()"
+      @edit="startEdit"
+      @delete="startDelete"
     />
 
     <ListPagination
@@ -177,7 +185,7 @@
 
     <BaseModal
       :model-value="showAddForm || !!editingCert"
-      :title="editingCert ? '编辑证书' : '新建证书'"
+      :title="editingCert ? t('infra.certs.modalEditTitle') : t('infra.certs.modalCreateTitle')"
       :subtitle="formModalSubtitle"
       size="xl"
       :close-on-click-modal="false"
@@ -195,10 +203,10 @@
 
     <ConfirmDialog
       v-model="formGuard.confirmOpen.value"
-      :title="formGuard.confirmTitle.value"
-      :message="formGuard.confirmMessage.value"
-      :confirm-text="formGuard.confirmText.value"
-      :cancel-text="formGuard.cancelText.value"
+      :title="t('infra.common.unsavedTitle')"
+      :message="t('infra.common.unsavedMessage')"
+      :confirm-text="t('infra.common.unsavedConfirm')"
+      :cancel-text="t('infra.common.unsavedCancel')"
       tone="danger"
       data-test="certs-unsaved-confirm"
       @confirm="formGuard.confirmLeave()"
@@ -206,26 +214,26 @@
     />
 
     <DeleteConfirmDialog
-      :show='!!deletingCert'
-      title='确认删除证书'
-      message='删除后该证书将立即失效，相关配置将无法恢复。'
-      :name='deletingCert?.domain'
-      confirm-text='确认删除'
-      :loading='deleteCertificate.isPending?.value'
-      :error='deleteError'
-      @confirm='confirmDelete'
-      @cancel='deletingCert = null'
+      :show="!!deletingCert"
+      :title="t('infra.certs.deleteTitle')"
+      :message="t('infra.certs.deleteMessage')"
+      :name="deletingCert?.domain"
+      :confirm-text="t('infra.common.confirmDelete')"
+      :loading="deleteCertificate.isPending?.value"
+      :error="deleteError"
+      @confirm="confirmDelete"
+      @cancel="deletingCert = null"
     />
 
     <DeleteConfirmDialog
-      :show='bulkDeleteOpen'
-      title='批量删除证书'
-      :message='`确认删除已选的 ${bulk.selectedCount.value} 个证书？删除后相关配置将无法恢复。`'
-      confirm-text='确认删除'
-      :loading='bulkBusy'
-      :error='bulkDeleteError'
-      @confirm='confirmBulkDelete'
-      @cancel='closeBulkDelete'
+      :show="bulkDeleteOpen"
+      :title="t('infra.certs.bulkDeleteTitle')"
+      :message="t('infra.certs.bulkDeleteMessage', { count: bulk.selectedCount.value })"
+      :confirm-text="t('infra.common.confirmDelete')"
+      :loading="bulkBusy"
+      :error="bulkDeleteError"
+      @confirm="confirmBulkDelete"
+      @cancel="closeBulkDelete"
     />
 
     <IdCandidateModal
@@ -249,12 +257,13 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
-import { locale } from '../i18n/index.js'
+import { useI18n } from '../i18n/index.js'
 import { useAgents } from '../hooks/useAgents'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
+import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
@@ -277,10 +286,8 @@ import { useListFilterUrl } from '../composables/useListFilterUrl'
 import { DOC_LINKS } from '../constants/docLinks'
 import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
 import { flattenAgentGroupedItems } from '../utils/flattenAgentGroupedItems.js'
-import { resolveCreateAgentId, resolveMutationAgentId, resolveCopyTargetAgentId } from '../utils/resolveResourceAgent.js'
-import {
-  isSystemRelayCA
-} from '../utils/certificateTemplates'
+import { resolveCreateAgentId, resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
+import { isSystemRelayCA } from '../utils/certificateTemplates'
 import {
   fetchCertificates,
   fetchAllAgentsCertificates,
@@ -291,9 +298,11 @@ import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAge
 import IdCandidateModal from '../components/IdCandidateModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { messageStore } from '../stores/messages'
+import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
 
 const route = useRoute()
 const router = useRouter()
+const { locale, t } = useI18n()
 const { view } = useViewToggle('certs')
 const agentContext = useAgent()
 const systemInfo = agentContext.systemInfo || ref(null)
@@ -329,14 +338,12 @@ const selectedAgent = computed(() => allAgents.value.find((a) => a.id === agentI
 const formAgent = computed(() => allAgents.value.find((a) => String(a.id) === String(formAgentId.value)) || null)
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
-  return name ? `目标节点 · ${name}` : ''
+  return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
 })
 
 const page = ref(1)
 const pageSize = 20
 
-// Filter state lives in the URL (key-level watchers; do NOT watch the whole
-// route.query object — other keys would wipe in-flight typed input).
 const { values: urlFilters, setValue: setUrlFilter } = useListFilterUrl({
   route,
   router,
@@ -391,7 +398,6 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
-// Option source for the tag dimension.
 const optionAgentIds = computed(() => allAgents.value.map((agent) => agent.id))
 const { data: certsForTags } = useQuery({
   queryKey: computed(() => ['certs-tag-options', agentFilter.value || 'all']),
@@ -402,7 +408,6 @@ const { data: certsForTags } = useQuery({
 })
 const tagOptions = computed(() => {
   const collected = new Set(tagsValue.value)
-  // Single-agent fetch returns a flat list; all-agents returns [{ agentId, certificates }].
   for (const cert of flattenAgentGroupedItems(certsForTags.value, 'certificates')) {
     for (const tag of cert?.tags || []) collected.add(String(tag))
   }
@@ -412,44 +417,44 @@ const tagOptions = computed(() => {
 const filterFields = computed(() => [
   {
     key: 'enabled',
-    label: '启用状态',
+    label: t('infra.certs.filterEnabled'),
     type: 'chip',
     options: [
-      { value: '', label: '全部' },
-      { value: 'true', label: '启用' },
-      { value: 'false', label: '停用' }
+      { value: '', label: t('infra.common.all') },
+      { value: 'true', label: t('infra.common.enabled') },
+      { value: 'false', label: t('infra.common.disabled') }
     ]
   },
   {
     key: 'status',
-    label: '证书状态',
+    label: t('infra.certs.filterStatus'),
     type: 'chip',
     options: [
-      { value: '', label: '全部状态' },
-      { value: 'active', label: '生效中' },
-      { value: 'pending', label: '待签发' },
-      { value: 'issuing', label: '签发中' },
-      { value: 'error', label: '签发失败' }
+      { value: '', label: t('infra.certs.filterStatusAll') },
+      { value: 'active', label: t('infra.certs.statusActive') },
+      { value: 'pending', label: t('infra.certs.statusPending') },
+      { value: 'issuing', label: t('infra.certs.statusIssuing') },
+      { value: 'error', label: t('infra.certs.statusError') }
     ]
   },
-  { key: 'tags', label: '标签', type: 'multi', options: tagOptions.value },
+  { key: 'tags', label: t('infra.certs.filterTags'), type: 'multi', options: tagOptions.value },
   {
     key: 'referenced',
-    label: '引用状态（域名近似）',
+    label: t('infra.certs.filterReferenced'),
     type: 'chip',
     options: [
-      { value: '', label: '全部' },
-      { value: 'true', label: '被引用' },
-      { value: 'false', label: '未引用' }
+      { value: '', label: t('infra.common.all') },
+      { value: 'true', label: t('infra.certs.filterReferencedYes') },
+      { value: 'false', label: t('infra.certs.filterReferencedNo') }
     ]
   },
   {
     key: 'expiring',
-    label: '到期状态',
+    label: t('infra.certs.filterExpiring'),
     type: 'chip',
     options: [
-      { value: '', label: '全部' },
-      { value: 'true', label: '即将过期（30天内）' }
+      { value: '', label: t('infra.common.all') },
+      { value: 'true', label: t('infra.certs.filterExpiringSoon') }
     ]
   }
 ])
@@ -492,13 +497,12 @@ const {
   enabled: hasAgentFilter
 })
 
-
-function requireMutationAgent(resource, actionLabel = '操作') {
+function requireMutationAgent(resource, actionLabel) {
   const resolved = resolveMutationAgentId(resource, agentFilter.value, {
     fallbackAgentId: agentId.value,
   })
   if (!resolved.agentId) {
-    messageStore.error(resolved.error || `缺少节点归属，无法${actionLabel}`)
+    messageStore.error(resolved.error || t('infra.common.missingNodeOwner', { action: actionLabel }))
     return null
   }
   return resolved.agentId
@@ -518,13 +522,13 @@ function startCreate() {
     showCreateAgentPicker.value = true
     return
   }
-  messageStore.error('请先选择节点后再新建')
+  messageStore.error(t('infra.common.selectNodeFirst'))
 }
 
 function confirmCreateAgent(agent) {
   const id = String(agent?.id || agent?.agent_id || '').trim()
   if (!id) {
-    messageStore.error('请选择有效节点')
+    messageStore.error(t('infra.common.selectValidNode'))
     return
   }
   formAgentId.value = id
@@ -546,9 +550,6 @@ const formDirty = ref(false)
 const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingCert = ref(null)
 const deleteError = ref('')
-
-// Search pre-fill / clear is handled by useListFilterUrl's key-level watcher
-// on route.query.search (replaces the old per-page watch; same semantics).
 
 function isExpiringCert(cert) {
   const info = certExpiryInfo(cert?.not_after)
@@ -574,7 +575,6 @@ const filteredCerts = computed(() => {
   return items
 })
 
-// R3: Cross-agent #id= resolution — if not found in current agent, search all agents
 const _crossSearching = ref(false)
 const lastCrossSearchKey = ref('')
 const exactCertMatch = ref(null)
@@ -642,7 +642,7 @@ const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
   const error = listErrorRef?.value
-  return String(error?.response?.data?.message || error?.message || '').trim() || '请检查网络或稍后重试'
+  return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
 const showListError = computed(() => (
   hasAgentFilter.value
@@ -669,21 +669,24 @@ function retryList() {
 }
 
 watch(isListError, (failed) => {
-  if (failed && certificates.value.length) messageStore.error(listErrorRef?.value, '刷新证书列表失败')
+  if (failed && certificates.value.length) messageStore.error(listErrorRef?.value, t('infra.certs.refreshErrorTitle'))
 })
 
 const activeFilterDescription = computed(() => {
   const parts = []
   const search = String(searchQuery.value || '').trim()
-  if (search) parts.push(`搜索“${search}”`)
+  const sep = locale.value === 'en-US' ? ', ' : '、'
+  const colon = locale.value === 'en-US' ? ': ' : '：'
+  const joiner = locale.value === 'en-US' ? '; ' : '；'
+  if (search) parts.push(t('infra.common.searchCondition', { q: search }))
   for (const field of filterFields.value) {
     const value = filterValues.value[field.key]
     if (Array.isArray(value) ? !value.length : value === '' || value == null) continue
     const values = Array.isArray(value) ? value : [value]
     const labels = values.map((item) => field.options?.find((option) => String(option.value) === String(item))?.label || item)
-    parts.push(`${field.label}：${labels.join('、')}`)
+    parts.push(`${field.label}${colon}${labels.join(sep)}`)
   }
-  return parts.length ? `当前条件：${parts.join('；')}` : ''
+  return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
 
 function clearAllFilters() {
@@ -696,28 +699,26 @@ function clearAllFilters() {
 const activeCount = computed(() => certificates.value.filter((cert) => cert.enabled && cert.status === 'active').length)
 const issuingCount = computed(() => certificates.value.filter((cert) => cert.status === 'issuing').length)
 const publicSubtitle = computed(() => {
-  const en = locale.value === 'en-US'
-  if (!hasAgentFilter.value) return en ? 'No nodes available' : '暂无可用节点'
-  if (en) {
-    const parts = [`${listTotal.value} total`, `${certificates.value.length} on page`, `${activeCount.value} active`]
-    if (issuingCount.value) parts.push(`${issuingCount.value} issuing`)
-    return parts.join(' · ')
+  if (!hasAgentFilter.value) return t('infra.certs.subtitleNoAgents')
+  let summary = t('infra.certs.subtitleSummary', {
+    total: listTotal.value,
+    page: certificates.value.length,
+    active: activeCount.value
+  })
+  if (issuingCount.value) {
+    summary += t('infra.certs.subtitleIssuingSuffix', { count: issuingCount.value })
   }
-  const parts = [`共 ${listTotal.value} 项`, `本页 ${certificates.value.length} 项`, `${activeCount.value} 生效中`]
-  if (issuingCount.value) parts.push(`${issuingCount.value} 签发中`)
-  return parts.join(' · ')
+  return summary
 })
 
 function issueCert(cert) {
-  {
-  const target = requireMutationAgent(cert, '签发')
+  const target = requireMutationAgent(cert, t('infra.certs.actionIssue'))
   if (!target) return
   issueCertificate.mutate({ id: cert.id, agentId: target })
 }
-}
 
 function startEdit(cert) {
-  const target = requireMutationAgent(cert, '编辑')
+  const target = requireMutationAgent(cert, t('infra.certs.actionEdit'))
   if (!target) return
   formAgentId.value = target
   formDirty.value = false
@@ -726,7 +727,7 @@ function startEdit(cert) {
 
 function startDelete(cert) {
   if (isSystemRelayCA(cert)) {
-    messageStore.error('系统 Relay CA 证书由面板自动管理，不能手动删除')
+    messageStore.error(t('infra.certs.systemRelayCaDeleteBlocked'))
     return
   }
   deletingCert.value = cert
@@ -750,15 +751,14 @@ function requestCloseForm() {
 
 async function confirmDelete() {
   if (!deletingCert.value) return
-  const target = requireMutationAgent(deletingCert.value, '删除')
+  const target = requireMutationAgent(deletingCert.value, t('infra.certs.actionDelete'))
   if (!target) return
   try {
     await deleteCertificate.mutateAsync({ id: deletingCert.value.id, agentId: target })
     deleteError.value = ''
     deletingCert.value = null
   } catch (error) {
-    // Keep the dialog open with the failure reason; the hook also toasts.
-    deleteError.value = error?.message || '删除失败，请稍后重试'
+    deleteError.value = formatResourceInUseError(error, t('infra.common.deleteFailed'), t)
   }
 }
 
@@ -768,10 +768,10 @@ const bulkBusy = ref(false)
 const bulkProgress = ref(null)
 const bulkDeleteOpen = ref(false)
 const bulkDeleteError = ref('')
-const bulkActions = [
-  { id: 'issue', label: '签发 / 续期', variant: 'secondary' },
-  { id: 'delete', label: '删除', variant: 'danger-soft' }
-]
+const bulkActions = computed(() => [
+  { id: 'issue', label: t('infra.certs.bulkActionIssue'), variant: 'secondary' },
+  { id: 'delete', label: t('infra.common.delete'), variant: 'danger-soft' }
+])
 
 function certKey(cert) {
   return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
@@ -823,7 +823,7 @@ function selectedCerts() {
 
 function bulkTarget(cert) {
   const resolved = resolveMutationAgentId(cert, agentFilter.value, { fallbackAgentId: agentId.value })
-  if (!resolved.agentId) throw new Error(resolved.error || '缺少节点归属')
+  if (!resolved.agentId) throw new Error(resolved.error || t('infra.common.missingNodeOwnerShort'))
   return resolved.agentId
 }
 
@@ -854,8 +854,8 @@ async function runBulkIssue() {
   if (!targets.length || bulkBusy.value) return
   const result = await executeBulk(targets, (cert) => apiIssueCertificate(bulkTarget(cert), cert.id))
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, '提交签发')
-  if (result.failed.length) messageStore.error(summary, '批量签发/续期未全部成功')
+  const summary = summarizeBulk(result, t('infra.certs.bulkIssueActionVerb'))
+  if (result.failed.length) messageStore.error(summary, t('infra.certs.bulkIssuePartialTitle'))
   else messageStore.success(summary)
 }
 
@@ -877,12 +877,12 @@ async function confirmBulkDelete() {
   bulkDeleteError.value = ''
   const result = await executeBulk(targets, (cert) => {
     if (isSystemRelayCA(cert)) {
-      throw new Error('系统 Relay CA 证书由面板自动管理，不能手动删除')
+      throw new Error(t('infra.certs.systemRelayCaDeleteBlocked'))
     }
     return apiDeleteCertificate(bulkTarget(cert), cert.id)
   })
   bulk.setSelection(result.failed)
-  const summary = summarizeBulk(result, '删除')
+  const summary = summarizeBulk(result, t('infra.certs.bulkDeleteVerb'))
   if (result.failed.length) {
     bulkDeleteError.value = summary
     return
@@ -890,7 +890,6 @@ async function confirmBulkDelete() {
   bulkDeleteOpen.value = false
   messageStore.success(summary)
 }
-
 </script>
 
 <style scoped>
@@ -932,7 +931,6 @@ async function confirmBulkDelete() {
     animation: none;
   }
 }
-/* Wide-screen (2K/4K) width steps */
 @media (min-width: 1920px) {
   .certs-page { max-width: 1600px; }
 }

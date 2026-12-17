@@ -1,9 +1,9 @@
 <template>
-  <section class="pki-health" aria-label="内部 PKI 概览">
+  <section class="pki-health" :aria-label="t('infra.pki.healthAria')">
     <StatCard
       :tone="domainTone"
       :value="domainValue"
-      label="内部互信"
+      :label="t('infra.pki.statTrustLabel')"
       :sub-label="domainSub"
     >
       <template #icon>
@@ -16,8 +16,8 @@
     <StatCard
       tone="primary"
       :value="versionValue"
-      label="配置版本"
-      sub-label="有变更时会增加"
+      :label="t('infra.pki.statVersionLabel')"
+      :sub-label="t('infra.pki.statVersionSub')"
     >
       <template #icon>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -30,7 +30,7 @@
     <StatCard
       tone="primary"
       :value="countsValue"
-      label="节点证书"
+      :label="t('infra.pki.statCertsLabel')"
       :sub-label="countsSub"
     >
       <template #icon>
@@ -46,8 +46,8 @@
     <StatCard
       :tone="runtimeTone"
       :value="runtimeLabel"
-      label="运行状态"
-      sub-label="节点之间能否互信"
+      :label="t('infra.pki.statRuntimeLabel')"
+      :sub-label="t('infra.pki.statRuntimeSub')"
     >
       <template #icon>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -61,7 +61,7 @@
 <script setup>
 import { computed } from 'vue'
 import StatCard from '../base/StatCard.vue'
-import { locale } from '../../i18n/index.js'
+import { useI18n } from '../../i18n/index.js'
 
 const props = defineProps({
   overview: { type: Object, default: () => ({}) },
@@ -70,25 +70,20 @@ const props = defineProps({
   runtimeStatusLabel: { type: Function, required: true },
 })
 
-const domainValue = computed(() => {
-  const en = locale.value === 'en-US'
-  return props.overview.pki_domain_id ? (en ? 'Enabled' : '已启用') : (en ? 'Not Initialized' : '尚未初始化')
-})
+const { t } = useI18n()
+
+const domainValue = computed(() => (
+  props.overview.pki_domain_id ? t('infra.pki.statTrustEnabled') : t('infra.pki.statTrustNotInit')
+))
 const domainTone = computed(() => (props.overview.pki_domain_id ? 'success' : 'warning'))
-const domainSub = computed(() => {
-  const en = locale.value === 'en-US'
-  return props.overview.pki_domain_id
-    ? (en ? 'Nodes can authenticate each other' : '节点之间可以互相认证')
-    : (en ? 'No internal trust root yet' : '还没有内部信任根')
-})
+const domainSub = computed(() => (
+  props.overview.pki_domain_id ? t('infra.pki.statTrustEnabledSub') : t('infra.pki.statTrustNotInitSub')
+))
 const versionValue = computed(() => props.overview.security_revision ?? props.overview.pki_epoch ?? '—')
 const identityTotal = computed(() => props.overview.identity_count ?? props.identityCount)
 const certificateTotal = computed(() => props.overview.certificate_count ?? props.certificateCount)
 const countsValue = computed(() => identityTotal.value ?? 0)
-const countsSub = computed(() => {
-  const n = certificateTotal.value ?? 0
-  return locale.value === 'en-US' ? `${n} certificate${n === 1 ? '' : 's'}` : `${n} 张证书`
-})
+const countsSub = computed(() => t('infra.pki.statCertsSub', { count: certificateTotal.value ?? 0 }))
 const runtimeLabel = computed(() => props.runtimeStatusLabel(props.overview.runtime_status))
 const runtimeTone = computed(() => {
   const value = String(props.overview.runtime_status || '').toLowerCase()

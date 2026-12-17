@@ -4,7 +4,10 @@ import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import CertsPage from './CertsPage.vue'
 import CertCard from '../components/certs/CertCard.vue'
+import CertTable from '../components/certs/CertTable.vue'
+import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
 import { messageStore } from '../stores/messages'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 let route
 let routerReplace
@@ -519,5 +522,105 @@ describe('CertsPage bulk actions', () => {
     expect(apiDeleteCertificate).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：证书正在被规则引用')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+  })
+})
+
+describe('Certificate service usage references', () => {
+  it('renders linked services on CertCard and CertTable with links to service details', () => {
+    const cert = {
+      id: 1,
+      domain: 'media.example.com',
+      enabled: true,
+      status: 'active',
+      usage: 'https',
+      certificate_type: 'acme',
+      used_by_services: [
+        { id: 10, name: 'Emby Media', kind: 'web', entry_agent_id: 'local' },
+        { id: 11, name: 'Jellyfin', kind: 'web', entry_agent_id: 'local' }
+      ]
+    }
+    const card = mount(CertCard, {
+      props: { cert, agent: { id: 'local', name: 'Local' } }
+    })
+    mountedWrappers.push(card)
+
+    const links = card.findAll('[data-testid="service-ref-link"]')
+    expect(links).toHaveLength(2)
+    expect(links[0].text()).toContain('Emby Media')
+    expect(links[0].attributes('to') || card.findComponent({ name: 'ServiceRefLinks' }).props('services')[0].id).toBeTruthy()
+    expect(card.text()).toContain('Jellyfin')
+
+    const table = mount(CertTable, {
+      props: { certificates: [cert], agent: { id: 'local', name: 'Local' } }
+    })
+    mountedWrappers.push(table)
+    expect(table.text()).toContain('Emby Media')
+    expect(table.text()).toContain('Jellyfin')
+  })
+
+  it('shows an unused hint for public HTTPS certs with no linked services and hides it for relay certs', () => {
+    const unusedPublic = mount(CertCard, {
+      props: {
+        cert: { id: 2, domain: 'idle.example.com', enabled: true, status: 'active', usage: 'https', used_by_services: [] },
+        agent: { id: 'local', name: 'Local' }
+      }
+    })
+    mountedWrappers.push(unusedPublic)
+    expect(unusedPublic.find('[data-testid="cert-used-by-services"]').text()).toContain('暂无关联服务')
+
+    const relayCa = mount(CertCard, {
+      props: {
+        cert: { id: 3, domain: '__relay-ca.internal', enabled: true, status: 'active', usage: 'relay_ca', tags: ['system:relay-ca'], used_by_services: [] },
+        agent: { id: 'local', name: 'Local' }
+      }
+    })
+    mountedWrappers.push(relayCa)
+    expect(relayCa.find('[data-testid="cert-used-by-services"]').exists()).toBe(false)
+  })
+})
+
+describe('Certificates en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  it('renders CertificateCenterChrome, CertCard, CertTable, and CertsPage in en-US without Chinese leaks', async () => {
+    route = reactive({ query: { agentId: 'local' } })
+    routerReplace = vi.fn()
+    selectedAgentId = 'local'
+    agentsData = [{ id: 'local', name: 'Local Agent' }]
+    const cert = {
+      id: 1,
+      agent_id: 'local',
+      domain: 'media.example.com',
+      enabled: true,
+      status: 'active',
+      scope: 'domain',
+      usage: 'https',
+      certificate_type: 'acme',
+      not_after: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString(),
+      used_by_services: [{ id: 10, name: 'Emby Media', kind: 'web', entry_agent_id: 'local' }],
+      tags: ['media']
+    }
+    certsPageData = { items: [cert], total: 1, page: 1, page_size: 20 }
+
+    const chrome = mount(CertificateCenterChrome, {
+      props: { domain: 'public', title: 'Public Certificates', subtitle: '1 total · 1 active' }
+    })
+    mountedWrappers.push(chrome)
+    expect(collectLeakedChinese(chrome.element)).toEqual([])
+
+    const card = mount(CertCard, { props: { cert, agent: { id: 'local', name: 'Local Agent' } } })
+    mountedWrappers.push(card)
+    expect(card.text()).toContain('Used by')
+    expect(card.text()).toContain('Emby Media')
+    expect(collectLeakedChinese(card.element)).toEqual([])
+
+    const table = mount(CertTable, { props: { certificates: [cert], agent: { id: 'local', name: 'Local Agent' } } })
+    mountedWrappers.push(table)
+    expect(table.text()).toContain('Linked Services')
+    expect(collectLeakedChinese(table.element)).toEqual([])
+
+    const page = mountPage()
+    await flushPromises()
+    expect(collectLeakedChinese(page.element)).toEqual([])
   })
 })

@@ -12,7 +12,7 @@
         type="checkbox"
         class="relay-card__select"
         :checked="selected"
-        :aria-label="`选择监听器 #${listener.id}`"
+        :aria-label="t('infra.relay.selectListenerAria', { id: listener.id })"
         @click.stop="$emit('select', listener)"
         @keydown.enter.stop
         @keydown.space.stop
@@ -34,14 +34,13 @@
       <BaseBadge :tone="statusTone" dot>
         {{ statusLabel }}
       </BaseBadge>
-      <!-- 已按节点筛选时，节点徽章重复；仅全部节点视图展示 -->
       <AgentBadge v-if="showAgentBadge" :item="listener" :agent="agent" />
     </template>
 
     <template #header-right>
       <BaseIconButton
         tone="warning"
-        :title="listener.enabled ? '停用' : '启用'"
+        :title="listener.enabled ? t('infra.common.disabled') : t('infra.common.enabled')"
         :disabled="selectable"
         @click="$emit('toggle', listener)"
       >
@@ -53,13 +52,13 @@
           <polygon points="5 3 19 12 5 21 5 3"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton title="编辑" :disabled="selectable" @click="$emit('edit', listener)">
+      <BaseIconButton :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', listener)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
         </svg>
       </BaseIconButton>
-      <BaseIconButton tone="danger" title="删除" :disabled="selectable" @click="$emit('delete', listener)">
+      <BaseIconButton tone="danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', listener)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polyline points="3 6 5 6 21 6"/>
           <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -67,15 +66,29 @@
       </BaseIconButton>
     </template>
 
+    <div v-if="effectiveManagedBy" class="relay-card__managed" @click.stop>
+      <RouterLink
+        :to="`/services/${effectiveManagedBy.id}`"
+        class="relay-card__managed-link"
+        :title="t('infra.relay.managedByTitle', { name: managedByName })"
+        data-testid="relay-managed-badge"
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M12 2L15 8l6 1-4.5 4.2L17.8 20 12 16.8 6.2 20l1.3-6.8L3 9l6-1 3-6z"/>
+        </svg>
+        <span>{{ t('infra.relay.managedByBadge', { name: managedByName }) }}</span>
+      </RouterLink>
+    </div>
+
     <div class="relay-card__mapping">
       <div class="relay-card__endpoint">
-        <span class="relay-card__endpoint-label">{{ publicEndpointLabel }}</span>
+        <span class="relay-card__endpoint-label">{{ t('infra.relay.publicEndpointLabel') }}</span>
         <code class="relay-card__addr" :title="publicEndpoint">{{ publicEndpoint }}</code>
         <CopyButton
           class="relay-card__copy"
           :value="copyablePublicEndpoint"
-          label="复制公网入口"
-          success-message="已复制公网入口"
+          :label="t('infra.relay.copyEndpointLabel')"
+          :success-message="t('infra.relay.copyEndpointSuccess')"
           data-testid="relay-copy-endpoint"
         />
       </div>
@@ -96,6 +109,15 @@
       </BaseBadge>
     </div>
 
+    <div class="relay-card__services" data-testid="relay-service-refs">
+      <ServiceRefLinks
+        :services="effectiveReferencedBy"
+        :label="t('infra.relay.referencedByLabel')"
+        :empty-text="t('infra.relay.unreferencedLabel')"
+        compact
+      />
+    </div>
+
     <TrafficBar
       v-if="hasTraffic"
       :accounted="normalizedTraffic.accounted_bytes"
@@ -113,26 +135,32 @@
 
 <script setup>
 import { computed } from 'vue'
-import { locale } from '../../i18n/index.js'
+import { RouterLink } from 'vue-router'
+import { useI18n } from '../../i18n/index.js'
 import BaseListCard from '../base/BaseListCard.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import CopyButton from '../common/CopyButton.vue'
 import BaseIconButton from '../base/BaseIconButton.vue'
 import TrafficBar from '../traffic/TrafficBar.vue'
+import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
 import { normalizeTrafficSummaryBucket } from '../../utils/trafficStats.js'
-import { enabledStatusLabel, enabledStatusTone } from '../../utils/resourceCardStatus.js'
+import { enabledStatusTone } from '../../utils/resourceCardStatus.js'
+import { formatServiceDisplayName, resolveListenerServiceLinks } from './serviceReferences.js'
 
 const props = defineProps({
   listener: { type: Object, required: true },
   agent: { type: Object, default: null },
   traffic: { type: Object, default: null },
   agentNodeTotal: { type: Number, default: 0 },
+  managedBy: { type: Object, default: null },
+  referencedBy: { type: Array, default: null },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['edit', 'delete', 'toggle', 'traffic-click', 'select'])
+const { t } = useI18n()
 
 function onCardClick() {
   if (props.selectable) {
@@ -142,9 +170,15 @@ function onCardClick() {
   emit('edit', props.listener)
 }
 
+const fallbackLinks = computed(() => resolveListenerServiceLinks(props.listener))
+const effectiveManagedBy = computed(() => props.managedBy || fallbackLinks.value.managedBy)
+const effectiveReferencedBy = computed(() => (
+  Array.isArray(props.referencedBy) ? props.referencedBy : fallbackLinks.value.referencedBy
+))
+const managedByName = computed(() => formatServiceDisplayName(effectiveManagedBy.value, t))
+
 const statusTone = computed(() => enabledStatusTone(!!props.listener.enabled))
-const statusLabel = computed(() => enabledStatusLabel(!!props.listener.enabled))
-// agent prop is the page-selected node; when set, every card would repeat the same badge.
+const statusLabel = computed(() => (props.listener.enabled ? t('infra.common.active') : t('infra.common.inactive')))
 const showAgentBadge = computed(() => !props.agent)
 
 function normalizePort(port) {
@@ -180,32 +214,29 @@ const copyablePublicEndpoint = computed(() => {
 })
 
 const isQuic = computed(() => props.listener?.transport_mode === 'quic')
-const publicEndpointLabel = computed(() => '公网入口')
-
 const transportLabel = computed(() => (isQuic.value ? 'QUIC' : 'TLS/TCP'))
 const transportTone = computed(() => (isQuic.value ? 'primary' : 'warning'))
 
 const certChip = computed(() => {
   if (props.listener?.certificate_id) {
-    const en = locale.value === 'en-US'
     return {
       key: 'cert',
-      label: en ? `Cert #${props.listener.certificate_id}` : `证书 #${props.listener.certificate_id}`,
+      label: t('infra.relay.certChipLabel', { id: props.listener.certificate_id }),
       tone: 'neutral',
       subtone: 'secondary',
       shape: 'square',
       mono: true,
-      title: en ? `Bound certificate #${props.listener.certificate_id}` : `绑定证书 #${props.listener.certificate_id}`
+      title: t('infra.relay.certChipTitle', { id: props.listener.certificate_id })
     }
   }
   return {
     key: 'cert-missing',
-    label: '未绑证书',
+    label: t('infra.relay.certMissingLabel'),
     tone: 'warning',
     subtone: undefined,
     shape: 'square',
     mono: true,
-    title: '未绑定监听证书'
+    title: t('infra.relay.certMissingTitle')
   }
 })
 
@@ -214,12 +245,12 @@ const obfsChip = computed(() => {
   if (props.listener?.obfs_mode === 'early_window_v2') {
     return {
       key: 'obfs-on',
-      label: '隐匿',
+      label: t('infra.relay.obfsLabel'),
       tone: 'primary',
       subtone: 'secondary',
       shape: 'square',
       mono: true,
-      title: locale.value === 'en-US' ? 'TLS Stealth early_window_v2' : 'TLS 隐匿 early_window_v2'
+      title: t('infra.relay.obfsTitle')
     }
   }
   return null
@@ -227,95 +258,31 @@ const obfsChip = computed(() => {
 
 const trustChip = computed(() => {
   if (props.listener?.trust_mode_source === 'auto') {
-    return {
-      key: 'trust-auto',
-      label: '自动信任',
-      tone: 'neutral',
-      subtone: 'secondary',
-      shape: 'square',
-      mono: true,
-      title: '自动 Relay CA + Pin'
-    }
+    return { key: 'trust-auto', label: t('infra.relay.trustAutoLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.trustAutoTitle') }
   }
   if (props.listener?.tls_mode === 'pin_and_ca') {
-    return {
-      key: 'trust-pin-ca',
-      label: 'Pin+CA',
-      tone: 'neutral',
-      subtone: 'secondary',
-      shape: 'square',
-      mono: true,
-      title: '自定义 Pin + CA'
-    }
+    return { key: 'trust-pin-ca', label: t('infra.relay.trustPinCaLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.trustPinCaTitle') }
   }
   if (props.listener?.tls_mode === 'pin_only') {
-    return {
-      key: 'trust-pin',
-      label: '仅 Pin',
-      tone: 'neutral',
-      subtone: 'secondary',
-      shape: 'square',
-      mono: true,
-      title: '自定义仅 Pin'
-    }
+    return { key: 'trust-pin', label: t('infra.relay.trustPinOnlyLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.trustPinOnlyTitle') }
   }
   if (props.listener?.tls_mode === 'ca_only') {
-    return {
-      key: 'trust-ca',
-      label: '仅 CA',
-      tone: 'neutral',
-      subtone: 'secondary',
-      shape: 'square',
-      mono: true,
-      title: '自定义仅 CA'
-    }
+    return { key: 'trust-ca', label: t('infra.relay.trustCaOnlyLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.trustCaOnlyTitle') }
   }
-  return {
-    key: 'trust-compat',
-    label: '兼容信任',
-    tone: 'neutral',
-    subtone: 'secondary',
-    shape: 'square',
-    mono: true,
-    title: '兼容模式'
-  }
+  return { key: 'trust-compat', label: t('infra.relay.trustCompatLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.trustCompatTitle') }
 })
 
 const fallbackChip = computed(() => {
   if (!isQuic.value) return null
   if (props.listener?.allow_transport_fallback === false) {
-    return {
-      key: 'fallback-off',
-      label: '禁回退',
-      tone: 'warning',
-      subtone: undefined,
-      shape: 'square',
-      mono: true,
-      title: '禁止回退 TLS/TCP'
-    }
+    return { key: 'fallback-off', label: t('infra.relay.fallbackOffLabel'), tone: 'warning', subtone: undefined, shape: 'square', mono: true, title: t('infra.relay.fallbackOffTitle') }
   }
-  return {
-    key: 'fallback-on',
-    label: '可回退',
-    tone: 'neutral',
-    subtone: 'secondary',
-    shape: 'square',
-    mono: true,
-    title: '允许回退 TLS/TCP'
-  }
+  return { key: 'fallback-on', label: t('infra.relay.fallbackOnLabel'), tone: 'neutral', subtone: 'secondary', shape: 'square', mono: true, title: t('infra.relay.fallbackOnTitle') }
 })
 
 const selfSignedChip = computed(() => {
   if (!props.listener?.allow_self_signed) return null
-  return {
-    key: 'self-signed',
-    label: '允许自签',
-    tone: 'warning',
-    subtone: undefined,
-    shape: undefined,
-    mono: false,
-    title: '允许上游使用自签名证书'
-  }
+  return { key: 'self-signed', label: t('infra.relay.selfSignedLabel'), tone: 'warning', subtone: undefined, shape: undefined, mono: false, title: t('infra.relay.selfSignedTitle') }
 })
 
 const metaChips = computed(() => (
@@ -326,7 +293,6 @@ const metaChips = computed(() => (
 const hasTraffic = computed(() => props.traffic != null)
 const normalizedTraffic = computed(() => normalizeTrafficSummaryBucket(props.traffic))
 const hasTags = computed(() => Array.isArray(props.listener.tags) && props.listener.tags.length > 0)
-
 </script>
 
 <style scoped>
@@ -353,7 +319,7 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
   font-weight: 700;
   color: var(--color-text-primary);
   line-height: 1.2;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -362,6 +328,41 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
 .relay-card__transport {
   flex-shrink: 0;
   letter-spacing: 0.02em;
+}
+
+.relay-card__managed {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.relay-card__managed-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, transparent);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.3;
+  transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default);
+}
+
+.relay-card__managed-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relay-card__managed-link:hover {
+  border-color: var(--color-primary);
 }
 
 .relay-card__mapping {
@@ -406,6 +407,11 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
   gap: 0.28rem;
   flex-wrap: wrap;
   align-items: center;
+  min-width: 0;
+}
+
+.relay-card__services {
+  padding-top: 0.1rem;
   min-width: 0;
 }
 

@@ -4,29 +4,29 @@
 
     <div class="form-grid">
       <div class="form-group">
-        <label class="form-label form-label--required">名称</label>
-        <input v-model="form.name" name="name" class="input" placeholder="office socks">
+        <label class="form-label form-label--required">{{ t('infra.egressForm.nameLabel') }}</label>
+        <input v-model="form.name" name="name" class="input" :placeholder="t('infra.egressForm.namePlaceholder')">
       </div>
 
       <div class="form-group">
-        <label class="form-label form-label--required">类型</label>
+        <label class="form-label form-label--required">{{ t('infra.egressForm.typeLabel') }}</label>
         <BaseSelect
           v-model="form.type"
           name="type"
-          aria-label="类型"
+          :aria-label="t('infra.egressForm.typeLabel')"
           class="egress-form__select"
-          :options="PROFILE_TYPE_OPTIONS"
+          :options="profileTypeOptions"
           @update:model-value="error = ''"
         />
       </div>
     </div>
 
     <div v-if="usesProxyURL" class="form-group">
-      <label class="form-label form-label--required">代理 URL</label>
+      <label class="form-label form-label--required">{{ t('infra.egressForm.proxyUrlLabel') }}</label>
       <input
         v-model="form.proxy_url"
         name="proxy_url"
-        class="input"
+        class="input input--mono"
         :placeholder="form.type === 'http' ? 'http://127.0.0.1:8080' : 'socks5://127.0.0.1:1080'"
         autocomplete="off"
         @input="error = ''"
@@ -36,35 +36,36 @@
     <label class="toggle-row">
       <input v-model="form.enabled" name="enabled" type="checkbox" class="toggle__input">
       <span class="toggle__slider"></span>
-      <span class="toggle__label">启用 Profile</span>
+      <span class="toggle__label">{{ t('infra.egressForm.enabledLabel') }}</span>
     </label>
 
     <div class="form-group">
-      <label class="form-label">描述</label>
-      <textarea v-model="form.description" name="description" class="textarea textarea--short"></textarea>
+      <label class="form-label">{{ t('infra.egressForm.descriptionLabel') }}</label>
+      <textarea
+        v-model="form.description"
+        name="description"
+        class="textarea textarea--short"
+        :placeholder="t('infra.egressForm.descriptionPlaceholder')"
+      ></textarea>
     </div>
 
     <div class="form-actions">
-      <button type="button" class="btn btn--secondary" :disabled="isLoading" @click="emit('cancel')">
-        取消
-      </button>
-      <button type="submit" class="btn btn--primary" :disabled="isLoading">
-        {{ initialData ? '保存' : '创建' }}
-      </button>
+      <BaseButton type="button" variant="secondary" :disabled="isLoading" @click="emit('cancel')">
+        {{ t('infra.common.cancel') }}
+      </BaseButton>
+      <BaseButton type="submit" variant="primary" :disabled="isLoading" :loading="isLoading">
+        {{ initialData ? t('infra.common.save') : t('infra.common.create') }}
+      </BaseButton>
     </div>
   </form>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import FieldError from '../base/FieldError.vue'
-
-const PROFILE_TYPE_OPTIONS = [
-  { value: 'direct', label: 'Direct' },
-  { value: 'socks', label: 'SOCKS' },
-  { value: 'http', label: 'HTTP CONNECT' }
-]
+import { useI18n } from '../../i18n'
 
 const props = defineProps({
   initialData: { type: Object, default: null },
@@ -72,6 +73,13 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['submit', 'cancel'])
+const { t } = useI18n()
+
+const profileTypeOptions = computed(() => [
+  { value: 'direct', label: t('infra.egressForm.typeDirect') },
+  { value: 'socks', label: t('infra.egressForm.typeSocks') },
+  { value: 'http', label: t('infra.egressForm.typeHttp') }
+])
 
 const error = ref('')
 const form = ref(createFormState(props.initialData))
@@ -95,13 +103,13 @@ function createFormState(initialData) {
 function validate() {
   error.value = ''
   if (!form.value.name.trim()) {
-    error.value = '请输入名称'
+    error.value = t('infra.egressForm.nameRequired')
     return false
   }
   if (usesProxyURL.value) {
     const proxyURL = form.value.proxy_url.trim()
     if (!proxyURL) {
-      error.value = '请重新输入代理 URL'
+      error.value = t('infra.egressForm.proxyUrlRequired')
       return false
     }
   }
@@ -147,7 +155,7 @@ function handleSubmit() {
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
 }
 
 .form-label {
@@ -177,6 +185,10 @@ function handleSubmit() {
 
 .input {
   height: 36px;
+}
+
+.input--mono {
+  font-family: var(--font-mono);
 }
 
 .textarea {
@@ -211,8 +223,8 @@ function handleSubmit() {
 
 .toggle__slider {
   position: relative;
-  width: 44px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   background: var(--color-border-strong);
   border-radius: var(--radius-full);
   transition: background var(--duration-fast) var(--ease-default);
@@ -222,14 +234,14 @@ function handleSubmit() {
 .toggle__slider::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   background: white;
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-default);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
 }
 
 .toggle__input:checked + .toggle__slider {
@@ -237,7 +249,11 @@ function handleSubmit() {
 }
 
 .toggle__input:checked + .toggle__slider::after {
-  transform: translateX(20px);
+  transform: translateX(18px);
+}
+
+.toggle__input:focus-visible + .toggle__slider {
+  box-shadow: var(--shadow-focus);
 }
 
 .toggle__label {

@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import PkiAutomaticMigration from './PkiAutomaticMigration.vue'
 import { api } from '../../api/client'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
 vi.mock('../../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn() }
@@ -71,6 +72,42 @@ describe('automatic PKI migration', () => {
     } finally {
       panel.unmount()
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('automatic PKI migration en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders migration controls and blockers in en-US without Chinese leaks', async () => {
+    api.get.mockResolvedValue({
+      data: {
+        migration: {
+          enabled: true,
+          phase: 'verifying_links',
+          mode: 'compat',
+          required: 3,
+          ready: 2,
+          blockers: [{ agent_id: 'edge-2', kind: 'relay', code: 'relay_handshake_pending', resource: '9/quic' }]
+        }
+      }
+    })
+
+    const panel = mount(PkiAutomaticMigration, {
+      props: { agentDisplayName: (id) => (id === 'edge-2' ? 'Edge Node 2' : id) }
+    })
+    try {
+      await flushPromises()
+      expect(panel.text()).toContain('Verifying Links')
+      expect(panel.text()).toContain('2 / 3 nodes ready')
+      expect(panel.text()).toContain('Edge Node 2')
+      expect(collectLeakedChinese(panel.element)).toEqual([])
+    } finally {
+      panel.unmount()
     }
   })
 })

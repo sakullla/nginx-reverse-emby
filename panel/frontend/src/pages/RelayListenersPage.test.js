@@ -4,7 +4,9 @@ import { reactive, ref } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import RelayListenersPage from './RelayListenersPage.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
+import RelayTable from '../components/relay/RelayTable.vue'
 import { messageStore } from '../stores/messages'
+import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 let route
 let routerReplace
@@ -13,6 +15,8 @@ let agentsData
 let listenersPageData
 let apiUpdateRelayListener
 let apiDeleteRelayListener
+let apiFetchAllServices = vi.fn().mockResolvedValue([])
+let deleteListenerMutateAsync = vi.fn()
 let listState
 const mountedWrappers = []
 const queryClients = []
@@ -44,7 +48,7 @@ vi.mock('../hooks/useRelayListeners', () => ({
     refetch: listState.refetch
   }),
   useDeleteRelayListener: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: (...args) => deleteListenerMutateAsync(...args),
     isPending: ref(false)
   }),
   useUpdateRelayListener: () => ({ mutate: vi.fn() })
@@ -59,6 +63,7 @@ vi.mock('../api', () => ({
   fetchAllAgentsRelayListeners: vi.fn().mockResolvedValue([]),
   fetchCertificates: vi.fn().mockResolvedValue([]),
   fetchAllAgentsCertificates: vi.fn().mockResolvedValue([]),
+  fetchAllServices: (...args) => apiFetchAllServices(...args),
   updateRelayListener: (...args) => apiUpdateRelayListener(...args),
   deleteRelayListener: (...args) => apiDeleteRelayListener(...args)
 }))
@@ -111,14 +116,14 @@ function mountPage() {
         },
         RelayCard: {
           name: 'RelayCard',
-          props: ['listener', 'agent', 'traffic', 'agentNodeTotal', 'selectable', 'selected'],
-          emits: ['select'],
-          template: '<div class="relay-card-stub" @click="selectable && $emit(\'select\', listener)">{{ listener.name }}</div>'
+          props: ['listener', 'agent', 'traffic', 'agentNodeTotal', 'managedBy', 'referencedBy', 'selectable', 'selected'],
+          emits: ['select', 'delete'],
+          template: `<div class="relay-card-stub" :data-managed="managedBy?.name || ''" :data-refs="(referencedBy || []).map(s => s.name).join(',')" @click="selectable && $emit('select', listener)">{{ listener.name }}</div>`
         },
         RelayTable: {
           name: 'RelayTable',
-          props: ['listeners', 'agent', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
-          emits: ['select', 'select-all'],
+          props: ['listeners', 'agent', 'serviceLinksByListener', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
+          emits: ['select', 'select-all', 'delete'],
           template: '<div class="relay-table-stub" />'
         }
       }
@@ -443,5 +448,178 @@ describe('RelayListenersPage bulk actions', () => {
     expect(apiDeleteRelayListener).toHaveBeenCalledTimes(2)
     expect(wrapper.get('.delete-stub__error').text()).toContain('已删除 1 项，失败 1 项：监听器已被引用')
     expect(wrapper.get('.bulk-action-bar').text()).toContain('已选 1 项')
+  })
+})
+
+describe('Relay listener managed ownership and service references', () => {
+  beforeEach(() => {
+    route = reactive({ query: { agentId: 'local' } })
+    routerReplace = vi.fn((target) => {
+      if (target?.query) route.query = target.query
+    })
+    selectedAgentId = 'local'
+    agentsData = [{ id: 'local', name: 'Local Agent' }]
+    deleteListenerMutateAsync = vi.fn()
+    apiFetchAllServices = vi.fn().mockResolvedValue([
+      {
+        id: 21,
+        name: 'Jellyfin Portal',
+        kind: 'web',
+        entry_agent_id: 'edge-1',
+        routing: { path_mode: 'relay', managed_listener_id: 1, relay_layers: [[1]] }
+      },
+      {
+        id: 22,
+        name: 'Minecraft TCP',
+        kind: 'port',
+        entry_agent_id: 'edge-1',
+        routing: { path_mode: 'custom', relay_layers: [[1, 2]] }
+      }
+    ])
+    listenersPageData = {
+      items: [
+        { id: 1, agent_id: 'local', name: 'relay-managed', enabled: true, listen_port: 7443, public_host: 'r1.example.com', public_port: 7443 },
+        { id: 2, agent_id: 'local', name: 'relay-manual', enabled: true, listen_port: 8443, public_host: 'r2.example.com', public_port: 8443 }
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20
+    }
+  })
+
+  it('resolves managed owner and referencing services from services list and filters by ownership', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="relay-auto-manage-callout"]').exists()).toBe(true)
+    const cards = wrapper.findAll('.relay-card-stub')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].attributes('data-managed')).toBe('Jellyfin Portal')
+    expect(cards[0].attributes('data-refs')).toBe('Jellyfin Portal,Minecraft TCP')
+    expect(cards[1].attributes('data-managed')).toBe('')
+    expect(cards[1].attributes('data-refs')).toBe('Minecraft TCP')
+
+    route.query = { agentId: 'local', ownership: 'managed' }
+    await flushPromises()
+    expect(wrapper.findAll('.relay-card-stub').map((node) => node.text())).toEqual(['relay-managed'])
+  })
+
+  it('displays referencing services inline when delete is rejected with resource_in_use', async () => {
+    deleteListenerMutateAsync.mockRejectedValue({
+      response: {
+        data: {
+          code: 'resource_in_use',
+          message: '监听器正被服务使用',
+          services: [{ id: 21, name: 'Jellyfin Portal', kind: 'web', entry_agent_id: 'edge-1' }]
+        }
+      }
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    wrapper.findComponent({ name: 'RelayCard' }).vm.$emit('delete', listenersPageData.items[0])
+    await flushPromises()
+    await wrapper.get('.delete-stub__confirm').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.delete-stub__error').text()).toContain('监听器正被服务使用')
+    expect(wrapper.get('.delete-stub__error').text()).toContain('Jellyfin Portal')
+  })
+
+  it('renders managed badge and linked services on RelayCard and RelayTable', () => {
+    const listener = {
+      id: 1,
+      agent_id: 'local',
+      name: 'relay-managed',
+      enabled: true,
+      listen_port: 7443,
+      public_host: 'r1.example.com',
+      public_port: 7443,
+      transport_mode: 'tls_tcp',
+      tls_mode: 'pin_and_ca'
+    }
+    const managedBy = { id: 21, name: 'Jellyfin Portal', kind: 'web' }
+    const referencedBy = [managedBy, { id: 22, name: 'Minecraft TCP', kind: 'port' }]
+
+    const card = mount(RelayCard, {
+      props: { listener, agent: { id: 'local', name: 'Local' }, managedBy, referencedBy }
+    })
+    mountedWrappers.push(card)
+    expect(card.get('[data-testid="relay-managed-badge"]').text()).toContain('由服务 Jellyfin Portal 自动管理')
+    expect(card.get('[data-testid="relay-service-refs"]').text()).toContain('Jellyfin Portal')
+    expect(card.get('[data-testid="relay-service-refs"]').text()).toContain('Minecraft TCP')
+
+    const table = mount(RelayTable, {
+      props: {
+        listeners: [listener],
+        agent: { id: 'local', name: 'Local' },
+        serviceLinksByListener: { 1: { managedBy, referencedBy } }
+      }
+    })
+    mountedWrappers.push(table)
+    expect(table.get('[data-testid="relay-table-managed-badge"]').text()).toContain('Jellyfin Portal')
+    expect(table.text()).toContain('Minecraft TCP')
+  })
+})
+
+describe('Relay listeners en-US zero-leak rendering', () => {
+  useEnglishLocale()
+
+  it('renders RelayListenersPage, RelayCard, and RelayTable in en-US with zero Chinese leaks', async () => {
+    route = reactive({ query: { agentId: 'local' } })
+    routerReplace = vi.fn()
+    selectedAgentId = 'local'
+    agentsData = [{ id: 'local', name: 'Local Agent' }]
+    apiFetchAllServices = vi.fn().mockResolvedValue([
+      { id: 21, name: 'Jellyfin Portal', kind: 'web', routing: { managed_listener_id: 1, relay_layers: [[1]] } }
+    ])
+    const listener = {
+      id: 1,
+      agent_id: 'local',
+      name: 'relay-managed',
+      enabled: true,
+      listen_port: 7443,
+      public_host: 'r1.example.com',
+      public_port: 7443,
+      transport_mode: 'quic',
+      tls_mode: 'pin_and_ca',
+      trust_mode_source: 'auto',
+      certificate_id: 3,
+      tags: ['relay']
+    }
+    listenersPageData = { items: [listener], total: 1, page: 1, page_size: 20 }
+
+    const card = mount(RelayCard, {
+      props: {
+        listener,
+        agent: { id: 'local', name: 'Local Agent' },
+        managedBy: { id: 21, name: 'Jellyfin Portal', kind: 'web' },
+        referencedBy: [{ id: 21, name: 'Jellyfin Portal', kind: 'web' }]
+      }
+    })
+    mountedWrappers.push(card)
+    expect(card.text()).toContain('Auto-managed by Jellyfin Portal')
+    expect(collectLeakedChinese(card.element)).toEqual([])
+
+    const table = mount(RelayTable, {
+      props: {
+        listeners: [listener],
+        agent: { id: 'local', name: 'Local Agent' },
+        serviceLinksByListener: {
+          1: {
+            managedBy: { id: 21, name: 'Jellyfin Portal', kind: 'web' },
+            referencedBy: [{ id: 21, name: 'Jellyfin Portal', kind: 'web' }]
+          }
+        }
+      }
+    })
+    mountedWrappers.push(table)
+    expect(table.text()).toContain('Linked Services')
+    expect(collectLeakedChinese(table.element)).toEqual([])
+
+    const page = mountPage()
+    await flushPromises()
+    expect(collectLeakedChinese(page.element)).toEqual([])
   })
 })

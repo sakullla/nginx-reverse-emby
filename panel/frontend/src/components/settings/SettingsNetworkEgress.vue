@@ -1,54 +1,66 @@
 <template>
   <div class="settings-egress">
-    <header class="task-header">
-      <div class="task-header__text">
-        <h2 class="task-header__title">网络出口</h2>
-        <p class="task-header__desc">管理出口 Profile，供 HTTP / L4 规则引用</p>
-      </div>
-      <div class="task-header__actions">
-        <div v-if="!isLoading && !isError" class="task-header__stats" aria-label="出口统计">
+    <PageHeader
+      :eyebrow="t('infra.egress.eyebrow')"
+      :title="t('infra.egress.title')"
+      :description="t('infra.egress.description')"
+      compact
+      class="settings-egress__header"
+    >
+      <template #actions>
+        <div v-if="!isLoading && !isError" class="task-header__stats" :aria-label="t('infra.egress.statsAria')">
           <div class="task-header__stat">
             <span class="task-header__stat-value">{{ profiles.length }}</span>
-            <span class="task-header__stat-label">出口</span>
+            <span class="task-header__stat-label">{{ t('infra.egress.statTotalLabel') }}</span>
           </div>
           <div class="task-header__stat-divider" aria-hidden="true"></div>
           <div class="task-header__stat">
             <span class="task-header__stat-value">{{ enabledCount }}</span>
-            <span class="task-header__stat-label">启用</span>
+            <span class="task-header__stat-label">{{ t('infra.egress.statEnabledLabel') }}</span>
           </div>
         </div>
-        <button type="button" class="btn btn--primary settings-egress__create-btn" @click="startCreate">
+        <BaseButton variant="primary" class="settings-egress__create-btn" @click="startCreate">
           <svg class="settings-egress__create-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
             <path d="M12 5v14M5 12h14" stroke-linecap="round" />
           </svg>
-          新建出口
-        </button>
-      </div>
-    </header>
+          {{ t('infra.egress.createBtn') }}
+        </BaseButton>
+      </template>
+    </PageHeader>
 
     <SkeletonList
       v-if="isLoading"
       variant="rows"
       :count="3"
-      label="正在加载网络出口"
+      :label="t('infra.egress.loadingLabel')"
       data-testid="egress-loading"
     />
 
     <ErrorState
       v-else-if="isError"
       compact
-      title="网络出口加载失败"
+      :title="t('infra.egress.errorTitle')"
       :message="profilesErrorMessage"
       :retrying="isFetching"
       data-testid="egress-error"
       @retry="refetch"
     />
 
-    <div v-else-if="!profiles.length" class="settings-egress__state settings-egress__state--empty">
-      <p class="settings-egress__empty-title">暂无网络出口</p>
-      <p class="settings-egress__hint">创建后可在 HTTP / L4 规则中引用</p>
-      <button type="button" class="btn btn--primary" @click="startCreate">创建第一个出口</button>
-    </div>
+    <EmptyState
+      v-else-if="!profiles.length"
+      :title="t('infra.egress.emptyTitle')"
+      :description="t('infra.egress.emptyHint')"
+    >
+      <template #icon>
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      </template>
+      <template #action>
+        <BaseButton variant="primary" @click="startCreate">{{ t('infra.egress.emptyCreateCta') }}</BaseButton>
+      </template>
+    </EmptyState>
 
     <div v-else class="egress-list">
       <article
@@ -68,47 +80,60 @@
           <div class="egress-card__top">
             <div class="egress-card__identity">
               <div class="egress-card__title-row">
-                <h3 class="egress-card__name">{{ profile.name || (locale === 'en-US' ? `Egress #${profile.id}` : `出口 #${profile.id}`) }}</h3>
-                <span
-                  class="egress-card__status"
-                  :class="profile.enabled === false ? 'egress-card__status--off' : 'egress-card__status--on'"
-                >
-                  <i class="egress-card__status-dot" />
-                  {{ profile.enabled === false ? t('common.disabled') : t('common.enabled') }}
-                </span>
+                <h3 class="egress-card__name">{{ profile.name || t('infra.egress.fallbackName', { id: profile.id }) }}</h3>
+                <StatusPill
+                  :status="profile.enabled === false ? 'disabled' : 'active'"
+                  :label="profile.enabled === false ? t('infra.common.disabled') : t('infra.common.enabled')"
+                  size="sm"
+                />
               </div>
 
               <div class="egress-card__meta">
-                <span class="egress-card__type">{{ typeLabel(profile.type) }}</span>
+                <BaseBadge tone="neutral" subtone="secondary" shape="square" size="sm" mono>
+                  {{ typeLabel(profile.type) }}
+                </BaseBadge>
                 <span class="egress-card__sep" aria-hidden="true">·</span>
                 <span class="egress-card__id">#{{ profile.id }}</span>
                 <template v-if="profile.revision != null">
                   <span class="egress-card__sep" aria-hidden="true">·</span>
-                  <span class="egress-card__rev">{{ locale === 'en-US' ? `Rev ${profile.revision}` : `修订 ${profile.revision}` }}</span>
+                  <span class="egress-card__rev">{{ t('infra.egress.revisionLabel', { rev: profile.revision }) }}</span>
                 </template>
               </div>
             </div>
 
             <div class="egress-card__actions">
-              <button type="button" class="btn btn--secondary btn--sm egress-card__btn" @click="startEdit(profile)">
-                编辑
-              </button>
-              <button type="button" class="btn btn--danger-soft btn--sm egress-card__btn" @click="openDeleteConfirm(profile)">
-                删除
-              </button>
+              <BaseButton variant="secondary" size="sm" class="egress-card__btn" @click="startEdit(profile)">
+                {{ t('infra.common.edit') }}
+              </BaseButton>
+              <BaseButton variant="danger-soft" size="sm" class="egress-card__btn" @click="openDeleteConfirm(profile)">
+                {{ t('infra.common.delete') }}
+              </BaseButton>
             </div>
           </div>
 
+          <div v-if="profile.proxy_url" class="egress-card__proxy">
+            <span class="egress-card__proxy-label">{{ t('infra.egress.proxyUrlLabel') }}</span>
+            <code class="egress-card__proxy-url">{{ profile.proxy_url }}</code>
+          </div>
+
           <p class="egress-card__desc" :class="{ 'egress-card__desc--empty': !profile.description }">
-            {{ profile.description || '暂无说明' }}
+            {{ profile.description || t('infra.egress.noDescription') }}
           </p>
+
+          <div v-if="servicesFor(profile).length" class="egress-card__services" data-testid="egress-service-refs">
+            <ServiceRefLinks
+              :services="servicesFor(profile)"
+              :label="t('infra.egress.usedByLabel')"
+              compact
+            />
+          </div>
         </div>
       </article>
     </div>
 
     <BaseModal
       v-model="showForm"
-      :title="editingProfile ? '编辑网络出口' : '新建网络出口'"
+      :title="editingProfile ? t('infra.egress.modalEditTitle') : t('infra.egress.modalCreateTitle')"
       size="lg"
       :close-on-click-modal="false"
     >
@@ -122,10 +147,10 @@
 
     <DeleteConfirmDialog
       :show="!!deletingProfile"
-      title="确认删除网络出口"
-      message="如果该出口已被 HTTP 或 L4 规则引用，删除会被后端阻止。"
+      :title="t('infra.egress.deleteTitle')"
+      :message="t('infra.egress.deleteMessage')"
       :name="deletingProfile?.name"
-      confirm-text="确认删除"
+      :confirm-text="t('infra.common.confirmDelete')"
       :loading="deleteEgressProfile.isPending?.value"
       :error="deleteError"
       @confirm="confirmDelete"
@@ -135,29 +160,30 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import {
   useEgressProfiles,
   useCreateEgressProfile,
   useUpdateEgressProfile,
   useDeleteEgressProfile
 } from '../../hooks/useEgressProfiles'
+import * as api from '../../api'
+import BaseBadge from '../base/BaseBadge.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseModal from '../base/BaseModal.vue'
+import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
+import PageHeader from '../base/PageHeader.vue'
 import SkeletonList from '../base/SkeletonList.vue'
+import StatusPill from '../base/StatusPill.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
+import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
+import { formatResourceInUseError, resolveEgressServiceLinks } from '../relay/serviceReferences.js'
 import { useI18n } from '../../i18n'
 
-const { locale, t } = useI18n()
-
-const TYPE_LABELS = {
-  direct: '直连',
-  socks: 'SOCKS',
-  socks5: 'SOCKS5',
-  http: 'HTTP 代理',
-  https: 'HTTPS 代理'
-}
+const { t } = useI18n()
 
 const {
   data: profilesData,
@@ -171,11 +197,29 @@ const createEgressProfile = useCreateEgressProfile()
 const updateEgressProfile = useUpdateEgressProfile()
 const deleteEgressProfile = useDeleteEgressProfile()
 
+// Optional query for linked services: guard when mounted in unit tests without VueQueryPlugin.
+const hasQueryClient = Boolean(inject('VUE_QUERY_CLIENT', null))
+const servicesRef = hasQueryClient
+  ? useQuery({
+      queryKey: ['services', 'all', 'egress-profile-refs'],
+      queryFn: async () => {
+        if (typeof api.fetchAllServices !== 'function') return []
+        try {
+          const items = await api.fetchAllServices()
+          return Array.isArray(items) ? items : []
+        } catch {
+          return []
+        }
+      }
+    }).data
+  : ref([])
+
 const profiles = computed(() => profilesData.value ?? [])
+const allServices = computed(() => (Array.isArray(servicesRef.value) ? servicesRef.value : []))
 const enabledCount = computed(() => profiles.value.filter((profile) => profile.enabled !== false).length)
 const isSaving = computed(() => createEgressProfile.isPending.value || updateEgressProfile.isPending.value)
 const profilesErrorMessage = computed(
-  () => profilesError.value?.response?.data?.message || profilesError.value?.message || '无法加载网络出口列表，请稍后重试'
+  () => profilesError.value?.response?.data?.message || profilesError.value?.message || t('infra.egress.errorFallback')
 )
 
 const showForm = ref(false)
@@ -185,7 +229,14 @@ const deleteError = ref('')
 
 function typeLabel(type) {
   const key = String(type || '').toLowerCase()
-  return TYPE_LABELS[key] || type || '未知类型'
+  const fullKey = `infra.egress.types.${key}`
+  const translated = t(fullKey)
+  if (translated !== fullKey) return translated
+  return type || t('infra.egress.types.unknown')
+}
+
+function servicesFor(profile) {
+  return resolveEgressServiceLinks(profile, allServices.value)
 }
 
 function startCreate() {
@@ -235,7 +286,7 @@ function confirmDelete() {
       deletingProfile.value = null
     },
     onError: (err) => {
-      deleteError.value = err?.response?.data?.message || err?.message || '删除网络出口失败'
+      deleteError.value = formatResourceInUseError(err, t('infra.egress.deleteFailed'), t)
     }
   })
 }
@@ -243,55 +294,16 @@ function confirmDelete() {
 
 <style scoped>
 .settings-egress {
+  max-width: 1120px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  animation: fadeIn var(--duration-normal) var(--ease-default) both;
 }
 
-.task-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.task-header__text {
-  min-width: 0;
-}
-
-.task-header__title {
-  margin: 0 0 0.3rem;
-  font-size: var(--text-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--color-text-primary);
-  line-height: 1.25;
-}
-
-.task-header__desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
-}
-
-.task-header__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.settings-egress__create-btn {
-  min-height: 2.25rem;
-  padding-inline: 0.95rem;
-  border-radius: var(--radius-md);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-primary) 18%, transparent);
-}
-
-.settings-egress__create-btn:hover:not(:disabled) {
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-primary) 22%, transparent);
+.settings-egress__header {
+  margin-bottom: 0;
 }
 
 .settings-egress__create-icon {
@@ -302,10 +314,10 @@ function confirmDelete() {
   display: inline-flex;
   align-items: stretch;
   gap: 0;
-  padding: 0.4rem 0.7rem;
+  padding: 0.35rem 0.65rem;
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-panel, var(--color-bg-surface));
+  border: 1px solid var(--color-border-default);
   box-shadow: var(--shadow-xs);
 }
 
@@ -318,7 +330,7 @@ function confirmDelete() {
 }
 
 .task-header__stat-value {
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
@@ -330,7 +342,6 @@ function confirmDelete() {
   margin-top: 0.1rem;
   font-size: 0.6875rem;
   font-weight: 500;
-  letter-spacing: 0.02em;
   color: var(--color-text-tertiary);
 }
 
@@ -340,62 +351,32 @@ function confirmDelete() {
   background: var(--color-border-subtle);
 }
 
-.settings-egress__state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-10) var(--space-4);
-  text-align: center;
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
-  color: var(--color-text-muted);
-}
-
-.settings-egress__empty-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.settings-egress__hint {
-  margin: 0 0 var(--space-2);
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-}
-
 .egress-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--space-3);
 }
 
 .egress-card {
   position: relative;
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-panel, var(--color-bg-surface));
   box-shadow: var(--shadow-xs);
   transition:
     border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+    box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .egress-card:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
+  border-color: var(--color-border-strong);
   box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
 }
 
 .egress-card--disabled {
-  opacity: 0.88;
+  opacity: 0.85;
 }
 
 .egress-card__accent {
@@ -404,20 +385,20 @@ function confirmDelete() {
 }
 
 .egress-card__accent--on {
-  background: var(--color-success, #34d399);
+  background: var(--color-success);
 }
 
 .egress-card__accent--off {
-  background: var(--color-border-strong, #cbd5e1);
+  background: var(--color-border-strong);
 }
 
 .egress-card__body {
   flex: 1;
   min-width: 0;
-  padding: 0.95rem 1rem 0.95rem 0.95rem;
+  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.6rem;
 }
 
 .egress-card__top {
@@ -444,41 +425,11 @@ function confirmDelete() {
 
 .egress-card__name {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 650;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
   letter-spacing: -0.015em;
   line-height: 1.3;
   color: var(--color-text-primary);
-}
-
-.egress-card__status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
-  padding: 0.16rem 0.5rem;
-  border-radius: var(--radius-full);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  line-height: 1.2;
-}
-
-.egress-card__status-dot {
-  width: var(--space-1-5);
-  height: var(--space-1-5);
-  border-radius: 50%;
-  background: currentColor;
-  flex-shrink: 0;
-}
-
-.egress-card__status--on {
-  color: var(--color-success, #059669);
-  background: color-mix(in srgb, var(--color-success, #34d399) 14%, transparent);
-}
-
-.egress-card__status--off {
-  color: var(--color-text-tertiary);
-  background: var(--color-bg-subtle);
 }
 
 .egress-card__meta {
@@ -492,35 +443,50 @@ function confirmDelete() {
   color: var(--color-text-tertiary);
 }
 
-.egress-card__type {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.12rem 0.45rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-text-secondary);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
-
 .egress-card__sep {
-  color: var(--color-border-strong, #cbd5e1);
+  color: var(--color-border-strong);
   user-select: none;
 }
 
 .egress-card__id,
 .egress-card__rev {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
 
+.egress-card__proxy {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.egress-card__proxy-label {
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.egress-card__proxy-url {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .egress-card__desc {
   margin: 0;
-  max-width: 46rem;
-  font-size: 0.8125rem;
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 1.5;
   color: var(--color-text-secondary);
   word-break: break-word;
 }
@@ -530,27 +496,23 @@ function confirmDelete() {
   font-style: italic;
 }
 
+.egress-card__services {
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
 .egress-card__actions {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
   flex-shrink: 0;
-  padding-top: 0.05rem;
-}
-
-.egress-card__btn {
-  min-width: 3.5rem;
-  min-height: 1.9rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.egress-card:hover .egress-card__btn.btn--secondary {
-  background: var(--color-bg-canvas);
-  border-color: var(--color-border-default);
 }
 
 @media (max-width: 640px) {
+  .egress-list {
+    grid-template-columns: 1fr;
+  }
+
   .egress-card__top {
     flex-direction: column;
   }
@@ -559,13 +521,18 @@ function confirmDelete() {
     width: 100%;
   }
 
-  .egress-card__actions .btn {
+  .egress-card__actions :deep(.btn) {
     flex: 1;
+    justify-content: center;
   }
 
   .task-header__stats {
     width: 100%;
     justify-content: center;
   }
+}
+
+@media (min-width: 1920px) {
+  .settings-egress { max-width: 1600px; }
 }
 </style>

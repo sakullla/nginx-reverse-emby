@@ -7,7 +7,7 @@
             <input
               type="checkbox"
               class="rules-table__checkbox"
-              aria-label="全选本页"
+              :aria-label="t('infra.common.selectAllPage')"
               :checked="allSelected"
               :indeterminate.prop="indeterminate"
               :disabled="!listeners.length"
@@ -16,14 +16,15 @@
             />
           </th>
           <th class="rules-table__col-toggle"></th>
-          <th class="rules-table__col-status">状态</th>
-          <th>名称</th>
-          <th>公网端点</th>
-          <th>传输</th>
-          <th>TLS</th>
-          <th v-if="showAgentColumn">节点</th>
-          <th>标签</th>
-          <th class="rules-table__col-actions">操作</th>
+          <th class="rules-table__col-status">{{ t('infra.relay.colStatus') }}</th>
+          <th>{{ t('infra.relay.colName') }}</th>
+          <th>{{ t('infra.relay.colEndpoint') }}</th>
+          <th>{{ t('infra.relay.colServices') }}</th>
+          <th>{{ t('infra.relay.colTransport') }}</th>
+          <th>{{ t('infra.relay.colTls') }}</th>
+          <th v-if="showAgentColumn">{{ t('infra.relay.colNode') }}</th>
+          <th>{{ t('infra.relay.colTags') }}</th>
+          <th class="rules-table__col-actions">{{ t('infra.relay.colActions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -41,7 +42,7 @@
             <input
               type="checkbox"
               class="rules-table__checkbox"
-              :aria-label="`选择监听器 #${listener.id}`"
+              :aria-label="t('infra.relay.selectListenerAria', { id: listener.id })"
               :checked="isSelected(listener)"
               @change="$emit('select', listener)"
             />
@@ -51,8 +52,8 @@
               type="button"
               class="toggle"
               :class="{ 'toggle--on': listener.enabled }"
-              :aria-label="listener.enabled ? '停用监听器' : '启用监听器'"
-              :title="listener.enabled ? '停用' : '启用'"
+              :aria-label="listener.enabled ? t('infra.relay.toggleDisableAria') : t('infra.relay.toggleEnableAria')"
+              :title="listener.enabled ? t('infra.common.disabled') : t('infra.common.enabled')"
               :disabled="selectable"
               @click="$emit('toggle', listener)"
             >
@@ -60,8 +61,8 @@
             </button>
           </td>
           <td>
-            <BaseBadge :tone="getStatusBadge(listener.enabled ? 'active' : 'disabled').tone" dot>
-              {{ getStatusBadge(listener.enabled ? 'active' : 'disabled').label }}
+            <BaseBadge :tone="listener.enabled ? 'success' : 'neutral'" dot>
+              {{ listener.enabled ? t('infra.common.active') : t('infra.common.inactive') }}
             </BaseBadge>
           </td>
           <td>
@@ -70,6 +71,15 @@
               <span class="rules-table__url" :title="listener.name || `#${listener.id}`">
                 {{ listener.name || `#${listener.id}` }}
               </span>
+              <RouterLink
+                v-if="linksFor(listener).managedBy"
+                :to="`/services/${linksFor(listener).managedBy.id}`"
+                class="relay-table__managed"
+                data-testid="relay-table-managed-badge"
+                @click.stop
+              >
+                {{ t('infra.relay.managedByBadge', { name: managedName(linksFor(listener).managedBy) }) }}
+              </RouterLink>
             </div>
           </td>
           <td>
@@ -77,9 +87,18 @@
               {{ formatPublicEndpoint(listener) }}
             </span>
           </td>
+          <td @click.stop>
+            <ServiceRefLinks
+              v-if="linksFor(listener).referencedBy.length"
+              :services="linksFor(listener).referencedBy"
+              :max-visible="2"
+              compact
+            />
+            <span v-else class="rules-table__empty-cell">—</span>
+          </td>
           <td>
-            <BaseBadge shape="square" mono :tone="getTransportBadge(listener.transport_mode).tone">
-              {{ getTransportBadge(listener.transport_mode).label }}
+            <BaseBadge shape="square" mono :tone="listener.transport_mode === 'quic' ? 'primary' : 'warning'">
+              {{ listener.transport_mode === 'quic' ? 'QUIC' : 'TLS/TCP' }}
             </BaseBadge>
           </td>
           <td class="rules-table__mono">{{ tlsLabel(listener) }}</td>
@@ -94,13 +113,13 @@
           </td>
           <td @click.stop>
             <div class="rules-table__actions">
-              <button type="button" class="btn-icon" title="编辑" :disabled="selectable" @click="$emit('edit', listener)">
+              <button type="button" class="btn-icon" :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', listener)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
               </button>
-              <button type="button" class="btn-icon btn-icon--danger" title="删除" :disabled="selectable" @click="$emit('delete', listener)">
+              <button type="button" class="btn-icon btn-icon--danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', listener)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"/>
                   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -110,7 +129,7 @@
           </td>
         </tr>
         <tr v-if="!listeners.length" class="empty-state-row">
-          <td :colspan="emptyColspan" class="empty-state">暂无数据</td>
+          <td :colspan="emptyColspan" class="empty-state">{{ t('infra.common.noData') }}</td>
         </tr>
       </tbody>
     </table>
@@ -119,23 +138,27 @@
 
 <script setup>
 import { computed } from 'vue'
-import { getStatusBadge, getTransportBadge } from '../../utils/enumLabels.js'
+import { RouterLink } from 'vue-router'
+import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
+import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
+import { formatServiceDisplayName, resolveListenerServiceLinks } from './serviceReferences.js'
 
 const props = defineProps({
   listeners: { type: Array, default: () => [] },
   agent: { type: Object, default: null },
+  serviceLinksByListener: { type: Object, default: () => ({}) },
   selectable: { type: Boolean, default: false },
   selectedKeys: { type: [Object, Array], default: () => new Set() },
   allSelected: { type: Boolean, default: false },
   indeterminate: { type: Boolean, default: false },
 })
 const emit = defineEmits(['toggle', 'edit', 'delete', 'select', 'select-all'])
+const { t } = useI18n()
 
-// Page-selected agent means every row would repeat the same node badge.
 const showAgentColumn = computed(() => !props.agent)
-const emptyColspan = computed(() => (showAgentColumn.value ? 9 : 8) + (props.selectable ? 1 : 0))
+const emptyColspan = computed(() => (showAgentColumn.value ? 10 : 9) + (props.selectable ? 1 : 0))
 
 function itemKey(listener) {
   return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
@@ -154,10 +177,19 @@ function onRowClick(listener) {
   }
 }
 
+function linksFor(listener) {
+  const fromProp = props.serviceLinksByListener?.[listener?.id]
+  return fromProp || resolveListenerServiceLinks(listener)
+}
+
+function managedName(owner) {
+  return formatServiceDisplayName(owner, t)
+}
+
 function tlsLabel(l) {
   if (l.tls_mode === 'pin_and_ca') return 'Pin + CA'
-  if (l.tls_mode === 'pin_only') return '仅 Pin'
-  if (l.tls_mode === 'ca_only') return '仅 CA'
+  if (l.tls_mode === 'pin_only') return t('infra.relay.trustPinOnlyLabel')
+  if (l.tls_mode === 'ca_only') return t('infra.relay.trustCaOnlyLabel')
   return '—'
 }
 
@@ -171,16 +203,16 @@ function formatPublicEndpoint(l) {
 <style scoped>
 .rule-table {
   overflow-x: auto;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-panel, var(--color-bg-surface));
   box-shadow: var(--shadow-xs);
 }
 
 .rules-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 760px;
+  min-width: 860px;
 }
 
 .rules-table th {
@@ -235,9 +267,9 @@ function formatPublicEndpoint(l) {
 .rules-table__url-cell {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 0.2rem;
   min-width: 0;
-  max-width: 16rem;
+  max-width: 18rem;
 }
 
 .rules-table__id {
@@ -263,6 +295,27 @@ function formatPublicEndpoint(l) {
 .rules-table__url--backend {
   max-width: 16rem;
   color: var(--color-text-secondary);
+}
+
+.relay-table__managed {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relay-table__managed:hover {
+  text-decoration: underline;
 }
 
 .rules-table__mono {

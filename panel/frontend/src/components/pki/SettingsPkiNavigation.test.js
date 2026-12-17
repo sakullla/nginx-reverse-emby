@@ -5,7 +5,8 @@ import { mount } from '@vue/test-utils'
 import SettingsDataMgmt from '../settings/SettingsDataMgmt.vue'
 
 vi.mock('../../api', () => ({
-  fetchBackupResourceCounts: vi.fn(() => Promise.resolve({ counts: {} }))
+  fetchBackupResourceCounts: vi.fn(() => Promise.resolve({ counts: {} })),
+  fetchSystemInfo: vi.fn(() => Promise.resolve({}))
 }))
 
 describe('Settings internal PKI navigation', () => {

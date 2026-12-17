@@ -2,53 +2,53 @@
   <div class="audit-panel">
     <div v-if="!hideHeader" class="audit-panel__head">
       <div>
-        <div class="audit-panel__eyebrow">可追溯</div>
-        <h2>安全审计</h2>
-        <p>查询签发、续签、轮转、撤销、拒绝、备份与恢复事件；最新优先，每页最多 5 条。</p>
+        <div class="audit-panel__eyebrow">{{ t('infra.pki.auditSectionEyebrow') }}</div>
+        <h2>{{ t('infra.pki.auditSectionAria') }}</h2>
+        <p>{{ t('infra.pki.auditPanelDesc') }}</p>
       </div>
     </div>
 
     <form class="audit-toolbar" @submit.prevent="$emit('search')">
       <div class="audit-toolbar__grid">
         <label class="audit-field">
-          <span class="audit-field__label">操作</span>
+          <span class="audit-field__label">{{ t('infra.pki.auditFilterType') }}</span>
           <input
             :value="filters.type"
             class="audit-field__input"
-            placeholder="换证 / 撤销"
+            :placeholder="t('infra.pki.auditFilterTypePlaceholder')"
             @input="update('type', $event.target.value)"
           >
         </label>
         <label class="audit-field">
-          <span class="audit-field__label">节点或身份</span>
+          <span class="audit-field__label">{{ t('infra.pki.auditFilterIdentity') }}</span>
           <input
             :value="filters.identity_id"
             class="audit-field__input"
-            placeholder="节点名称或身份"
+            :placeholder="t('infra.pki.auditFilterIdentityPlaceholder')"
             @input="update('identity_id', $event.target.value)"
           >
         </label>
         <label class="audit-field">
-          <span class="audit-field__label">来源</span>
+          <span class="audit-field__label">{{ t('infra.pki.auditFilterSource') }}</span>
           <input
             :value="filters.source"
             class="audit-field__input"
-            placeholder="管理端 / 节点"
+            :placeholder="t('infra.pki.auditFilterSourcePlaceholder')"
             @input="update('source', $event.target.value)"
           >
         </label>
         <label class="audit-field">
-          <span class="audit-field__label">结果</span>
+          <span class="audit-field__label">{{ t('infra.pki.auditFilterResult') }}</span>
           <input
             :value="filters.result"
             class="audit-field__input"
-            placeholder="成功 / 失败"
+            :placeholder="t('infra.pki.auditFilterResultPlaceholder')"
             @input="update('result', $event.target.value)"
           >
         </label>
         <div class="audit-toolbar__actions">
-          <BaseButton type="submit" variant="secondary">查询</BaseButton>
-          <BaseButton type="button" variant="ghost" @click="clearFilters">清空</BaseButton>
+          <BaseButton type="submit" variant="secondary">{{ t('infra.common.search') }}</BaseButton>
+          <BaseButton type="button" variant="ghost" @click="clearFilters">{{ t('infra.common.clear') }}</BaseButton>
         </div>
       </div>
     </form>
@@ -76,7 +76,7 @@
 
       <div v-if="!events.length" class="pki-empty">
         <div class="pki-empty__icon" aria-hidden="true">∅</div>
-        <p>当前筛选没有审计事件。</p>
+        <p>{{ t('infra.pki.auditEmpty') }}</p>
       </div>
     </div>
 
@@ -95,6 +95,7 @@
 import BaseButton from '../base/BaseButton.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
+import { useI18n } from '../../i18n'
 
 const props = defineProps({
   events: { type: Array, default: () => [] },
@@ -111,6 +112,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['search', 'update:page', 'update:filters'])
+const { t } = useI18n()
 
 function update(key, value) {
   emit('update:filters', { ...props.filters, [key]: value })
@@ -155,7 +157,7 @@ function clearFilters() {
 .audit-toolbar {
   padding: var(--space-3);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-bg-subtle) 45%, var(--color-bg-surface));
 }
 
@@ -184,7 +186,7 @@ function clearFilters() {
   width: 100%;
   box-sizing: border-box;
   min-height: 2.5rem;
-  border: 1.5px solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -226,7 +228,7 @@ function clearFilters() {
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
 }
 
@@ -293,7 +295,7 @@ function clearFilters() {
   color: var(--color-text-tertiary);
   text-align: center;
   border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-bg-subtle) 55%, var(--color-bg-surface));
 }
 
@@ -312,16 +314,6 @@ function clearFilters() {
   font-size: var(--text-sm);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-@media (min-width: 1920px) {
-  .audit-toolbar {
-    padding: var(--space-4);
-  }
-}
-
 @media (max-width: 680px) {
   .audit-toolbar {
     padding: var(--space-3);
@@ -335,8 +327,7 @@ function clearFilters() {
     width: 100%;
   }
 
-  .audit-toolbar__actions :deep(.btn),
-  .audit-toolbar__actions .btn {
+  .audit-toolbar__actions :deep(.btn) {
     flex: 1 1 auto;
     min-height: 2.35rem;
     justify-content: center;

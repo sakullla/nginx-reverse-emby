@@ -1,9 +1,9 @@
 <template>
   <PkiSection
-    title="内部信任根"
-    description="当前用来给节点签发证书的根。换根请用上方「日常 / 紧急」轮转。"
-    eyebrow="信任根"
-    aria-label="CA generations"
+    :title="t('infra.pki.authoritiesTitle')"
+    :description="t('infra.pki.authoritiesDesc')"
+    :eyebrow="t('infra.pki.authoritiesEyebrow')"
+    :aria-label="t('infra.pki.authoritiesAria')"
     collapsible
     storage-key="nre.pki.section.authority"
   >
@@ -17,20 +17,20 @@
         :status="authorityStatusTone(authority.status)"
       >
         <template #header-left>
-          <span class="authority-card__title">{{ locale === 'en-US' ? `Generation ${authority.generation}` : `第 ${authority.generation} 代` }}</span>
+          <span class="authority-card__title">{{ t('infra.pki.authorityGeneration', { generation: authority.generation }) }}</span>
           <PkiStatusBadge :status="authority.status" :label="authorityStatusLabel(authority.status)" />
         </template>
         <p class="authority-card__hint">
-          {{ authority.status === 'active' ? '正在给节点签发证书' : '已不再作为主信任根' }}
+          {{ authority.status === 'active' ? t('infra.pki.authorityActiveHint') : t('infra.pki.authorityInactiveHint') }}
         </p>
         <template #footer>
-          <span class="authority-card__meta">{{ locale === 'en-US' ? `Valid until ${formatDay(authority.not_after)}` : `有效至 ${formatDay(authority.not_after)}` }}</span>
+          <span class="authority-card__meta">{{ t('infra.pki.authorityValidUntil', { date: formatDay(authority.not_after) }) }}</span>
         </template>
       </BaseListCard>
 
       <div v-if="!authorities.length" class="pki-empty">
         <div class="pki-empty__icon" aria-hidden="true">∅</div>
-        <p>还没有内部信任根。</p>
+        <p>{{ t('infra.pki.authoritiesEmpty') }}</p>
       </div>
     </div>
   </PkiSection>
@@ -40,13 +40,15 @@
 import BaseListCard from '../base/BaseListCard.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
-import { locale } from '../../i18n'
+import { useI18n } from '../../i18n'
 
 const props = defineProps({
   authorities: { type: Array, default: () => [] },
   authorityStatusLabel: { type: Function, required: true },
   formatDate: { type: Function, required: true },
 })
+
+const { locale, t } = useI18n()
 
 function authorityStatusTone(status) {
   const value = String(status || '').toLowerCase()

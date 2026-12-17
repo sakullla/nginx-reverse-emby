@@ -2,7 +2,7 @@
   <div class="pki-page">
     <CertificateCenterChrome
       domain="internal"
-      title="内部 PKI"
+      :title="t('infra.pki.title')"
       :subtitle="headerSubtitle"
     >
       <template #actions>
@@ -11,7 +11,7 @@
             <polyline points="23 4 23 10 17 10"/>
             <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
           </svg>
-          刷新
+          {{ t('infra.common.refresh') }}
         </BaseButton>
       </template>
     </CertificateCenterChrome>
@@ -20,13 +20,13 @@
       v-if="loading && !hasLoadedOnce"
       variant="cards"
       :count="4"
-      label="正在加载内部 PKI 状态"
+      :label="t('infra.pki.loadingLabel')"
       data-test="pki-loading-skeleton"
     />
 
     <ErrorState
       v-else-if="pageError && !hasLoadedOnce"
-      title="内部 PKI 数据暂时不可用"
+      :title="t('infra.pki.errorTitle')"
       :message="pageError"
       :retrying="loading"
       data-test="pki-error-state"
@@ -37,31 +37,31 @@
       <ErrorState
         v-if="pageError"
         compact
-        title="内部 PKI 数据暂时不可用"
+        :title="t('infra.pki.errorTitle')"
         :message="pageError"
         :retrying="loading"
         data-test="pki-error-state"
         @retry="loadAll"
       />
 
-      <div v-if="overview.recovery_blocker" class="notice notice--danger" role="alert">
-        <div class="notice__body">
-          <strong>{{ overview.recovery_blocker.message }}</strong>
-          <span>{{ overview.recovery_blocker.recovery_hint }}</span>
-        </div>
-      </div>
+      <BaseCallout
+        v-if="overview.recovery_blocker"
+        tone="danger"
+        :title="overview.recovery_blocker.message"
+        live
+      >
+        <p>{{ overview.recovery_blocker.recovery_hint }}</p>
+      </BaseCallout>
 
-      <div
+      <BaseCallout
         v-if="overview.upgrade_state === 'migration_required'"
         data-test="automatic-activation-notice"
-        class="notice notice--info"
-        role="status"
+        tone="info"
+        :title="t('infra.pki.migrationWaitingTitle')"
+        live
       >
-        <div class="notice__body">
-          <strong>迁移激活等待中</strong>
-          <span>系统会在端点证书与当前安全修订均确认就绪后自动激活，无需手工操作。</span>
-        </div>
-      </div>
+        <p>{{ t('infra.pki.migrationWaitingBody') }}</p>
+      </BaseCallout>
 
       <PkiHealthOverview
         :overview="overview"
@@ -119,10 +119,10 @@
       />
 
       <PkiSection
-        title="备份"
-        description="导出和导入都要输入口令。口令只用于这一次，丢失无法恢复。"
-        eyebrow="灾难恢复"
-        aria-label="受保护备份"
+        :title="t('infra.pki.backupSectionTitle')"
+        :description="t('infra.pki.backupSectionDesc')"
+        :eyebrow="t('infra.pki.backupSectionEyebrow')"
+        :aria-label="t('infra.pki.backupSectionAria')"
         collapsible
         storage-key="nre.pki.section.backup"
       >
@@ -147,10 +147,10 @@
       </PkiSection>
 
       <PkiSection
-        title="操作记录"
-        description="谁换过证、撤销过或做过备份，按时间倒序。"
-        eyebrow="可追溯"
-        aria-label="安全审计"
+        :title="t('infra.pki.auditSectionTitle')"
+        :description="t('infra.pki.auditSectionDesc')"
+        :eyebrow="t('infra.pki.auditSectionEyebrow')"
+        :aria-label="t('infra.pki.auditSectionAria')"
         collapsible
         storage-key="nre.pki.section.audit"
       >
@@ -175,8 +175,8 @@
 
     <BaseModal
       :model-value="Boolean(pendingAction)"
-      :title="pendingAction?.label || '确认操作'"
-      :subtitle="pendingAction ? `对象 · ${pendingAction.targetLabel}` : ''"
+      :title="pendingAction?.label || t('infra.pki.actionDialogTitleFallback')"
+      :subtitle="pendingAction ? t('infra.pki.actionDialogSubtitle', { target: pendingAction.targetLabel }) : ''"
       data-test="action-dialog"
       :close-on-click-modal="!actionBusy"
       :prevent-close="actionBusy"
@@ -185,11 +185,11 @@
     >
       <form class="pki-dialog-form" @submit.prevent="submitAction">
         <div class="pki-target-chip">
-          <span class="pki-target-chip__label">目标对象</span>
+          <span class="pki-target-chip__label">{{ t('infra.pki.actionDialogTargetLabel') }}</span>
           <code class="mono">{{ pendingAction?.targetLabel }}</code>
         </div>
         <div class="pki-field">
-          <label for="pki-action-reason" class="pki-field__label">操作原因</label>
+          <label for="pki-action-reason" class="pki-field__label">{{ t('infra.pki.actionDialogReasonLabel') }}</label>
           <textarea
             id="pki-action-reason"
             v-model="actionReason"
@@ -200,7 +200,7 @@
             :aria-invalid="actionReasonError ? 'true' : undefined"
             :aria-describedby="actionReasonError ? 'pki-action-reason-error' : undefined"
             required
-            placeholder="说明为何执行此高风险操作"
+            :placeholder="t('infra.pki.actionDialogReasonPlaceholder')"
             @input="onActionReasonInput"
           ></textarea>
           <FieldError v-if="actionReasonError" id="pki-action-reason-error" data-test="action-reason-error">
@@ -208,10 +208,11 @@
           </FieldError>
         </div>
         <div class="pki-field">
-          <label for="pki-action-confirmation" class="pki-field__label">明确确认</label>
+          <label for="pki-action-confirmation" class="pki-field__label">{{ t('infra.pki.actionDialogConfirmLabel') }}</label>
           <span class="pki-field__hint">
-            <template v-if="locale === 'en-US'">Type <strong class="mono">{{ pendingAction?.confirmText }}</strong> to continue</template>
-            <template v-else>请输入 <strong class="mono">{{ pendingAction?.confirmText }}</strong> 以继续</template>
+            {{ t('infra.pki.actionDialogConfirmPrefix') }}
+            <strong class="mono">{{ pendingAction?.confirmText }}</strong>
+            {{ t('infra.pki.actionDialogConfirmSuffix') }}
           </span>
           <input
             id="pki-action-confirmation"
@@ -226,7 +227,7 @@
         </div>
       </form>
       <template #footer>
-        <BaseButton variant="secondary" :disabled="actionBusy" @click="closeAction">取消</BaseButton>
+        <BaseButton variant="secondary" :disabled="actionBusy" @click="closeAction">{{ t('infra.common.cancel') }}</BaseButton>
         <BaseButton
           variant="danger"
           data-test="action-submit"
@@ -234,7 +235,7 @@
           :disabled="actionBusy || !canSubmitAction"
           @click="submitAction"
         >
-          {{ actionBusy ? '提交中…' : '确认执行' }}
+          {{ actionBusy ? t('infra.pki.actionDialogSubmitting') : t('infra.pki.actionDialogSubmit') }}
         </BaseButton>
       </template>
     </BaseModal>
@@ -245,12 +246,13 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseButton from '../components/base/BaseButton.vue'
+import BaseCallout from '../components/base/BaseCallout.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import FieldError from '../components/base/FieldError.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
-import { locale } from '../i18n'
+import { useI18n } from '../i18n'
 import PkiAttentionPanel from '../components/pki/PkiAttentionPanel.vue'
 import PkiAuditPanel from '../components/pki/PkiAuditPanel.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
@@ -281,11 +283,10 @@ import { recordPkiOperation, resetPkiOperationMemory, usePkiOperations } from '.
 import { messageStore } from '../stores/messages'
 
 const route = useRoute()
+const { locale, t } = useI18n()
 const loading = ref(true)
 const hasLoadedOnce = ref(false)
 const pageError = ref('')
-// Mock demo data is only populated through the explicit ?preview=1 entry; a real
-// read failure surfaces an error block with retry instead of fake data.
 const isMockPreview = computed(() => route?.query?.preview === '1')
 const PKI_PAGE_SIZE = 5
 const overview = ref({})
@@ -294,7 +295,6 @@ const identities = ref([])
 const certificates = ref([])
 const alerts = ref([])
 const events = ref([])
-// Mock-only agent names. Real loads clear this and reuse the shared agents query.
 const mockAgents = ref([])
 const eventFilters = reactive({ type: '', identity_id: '', source: '', result: '' })
 const operationPage = ref(1)
@@ -315,14 +315,11 @@ const {
 } = usePkiOperations()
 
 const headerSubtitle = computed(() => {
-  const en = locale.value === 'en-US'
   const status = overview.value.runtime_status
   if (!overview.value.pki_domain_id && !status) {
-    return en
-      ? 'Issue internal certificates for nodes, and manage rotation, revocation, and backups'
-      : '给节点签发内部证书，处理换证、撤销和备份'
+    return t('infra.pki.defaultSubtitle')
   }
-  const parts = [en ? 'Node Trust' : '节点互信']
+  const parts = [t('infra.pki.nodeTrustPrefix')]
   if (status) parts.push(runtimeStatusLabel(status))
   return parts.join(' · ')
 })
@@ -339,18 +336,22 @@ const agentNameById = computed(() => {
     if (!id) continue
     const name = String(agent?.name || '').trim()
     map.set(id, name || id)
-    // Local agent identities commonly use the stable id "local".
-    if (agent?.is_local) map.set('local', name || '本机 Agent')
+    if (agent?.is_local) map.set('local', name || t('infra.pki.localAgentFallback'))
   }
-  if (!map.has('local')) map.set('local', '本机 Agent')
+  if (!map.has('local')) map.set('local', t('infra.pki.localAgentFallback'))
   return map
 })
 
+function lookupOrRaw(prefix, raw, fallback = '') {
+  const key = String(raw || '').trim().toLowerCase()
+  if (!key) return fallback
+  const fullKey = `${prefix}.${key}`
+  const translated = t(fullKey)
+  return translated === fullKey ? (raw || fallback) : translated
+}
+
 function kindLabel(kind) {
-  const map = locale.value === 'en-US'
-    ? { agent: 'Node', listener: 'Listener', authority: 'Trust Root', domain: 'Domain', identity: 'Identity', certificate: 'Certificate', backup: 'Backup' }
-    : { agent: '节点', listener: '监听器', authority: '信任根', domain: '域', identity: '身份', certificate: '证书', backup: '备份' }
-  return map[String(kind || '').toLowerCase()] || kind || ''
+  return lookupOrRaw('infra.pki.kinds', kind, '')
 }
 
 function agentDisplayName(agentID) {
@@ -373,14 +374,14 @@ function identityOwnerParts(identity = {}) {
     const id = String(identity.listener_id || identity.id || '').trim()
     return {
       kind: kindLabel('listener'),
-      title: id || '监听器',
+      title: id || t('infra.pki.kinds.listener'),
       subtitle: id && identity.id && id !== identity.id ? identity.id : '',
       label: [kindLabel('listener'), id].filter(Boolean).join(' · ')
     }
   }
   const agentID = String(identity.agent_id || '').trim()
   const name = agentDisplayName(agentID)
-  const title = name && name !== agentID ? name : (agentID || identity.id || '节点')
+  const title = name && name !== agentID ? name : (agentID || identity.id || t('infra.pki.kinds.agent'))
   const subtitle = agentID && name && name !== agentID ? agentID : (agentID && agentID !== title ? agentID : '')
   return {
     kind: kindLabel(kind || 'agent'),
@@ -388,10 +389,6 @@ function identityOwnerParts(identity = {}) {
     subtitle,
     label: [kindLabel(kind || 'agent'), agentOwnerLabel(agentID)].filter(Boolean).join(' · ')
   }
-}
-
-function identityOwnerLabel(identity = {}) {
-  return identityOwnerParts(identity).label
 }
 
 function objectRefLabel(objectType, objectID) {
@@ -415,17 +412,17 @@ function objectRefLabel(objectType, objectID) {
   if (type === 'authority' || type === 'ca' || id.startsWith('ca-')) {
     const authority = authorities.value.find(item => item.id === id)
     if (authority?.generation != null) {
-      return locale.value === 'en-US' ? `Gen ${authority.generation} Trust Root` : `第 ${authority.generation} 代信任根`
+      return t('infra.pki.trustRootGen', { generation: authority.generation })
     }
-    return locale.value === 'en-US' ? 'Internal Trust Root' : '内部信任根'
+    return t('infra.pki.trustRootFallback')
   }
 
   if (type === 'backup' || id.startsWith('backup-')) {
-    return locale.value === 'en-US' ? 'Backup' : '备份'
+    return t('infra.pki.kinds.backup')
   }
 
-  if (id === 'domain') return locale.value === 'en-US' ? 'Entire Internal PKI' : '整个内部 PKI'
-  return kindLabel(type) || (locale.value === 'en-US' ? 'Related Object' : '相关对象')
+  if (id === 'domain') return t('infra.pki.entireDomain')
+  return kindLabel(type) || t('infra.pki.relatedObjectFallback')
 }
 
 function field(value, snake, pascal) {
@@ -491,129 +488,83 @@ function formatDay(value) {
 }
 
 function runtimeStatusLabel(status) {
-  const en = locale.value === 'en-US'
-  const map = en
-    ? { healthy: 'Healthy', degraded: 'Degraded', unavailable: 'Unavailable', unknown: 'Unknown' }
-    : { healthy: '健康', degraded: '降级', unavailable: '不可用', unknown: '未知' }
-  return map[String(status || '').toLowerCase()] || status || (en ? 'Unknown' : '未知')
+  return lookupOrRaw('infra.pki.runtimeStatus', status, t('infra.pki.runtimeStatus.unknown'))
 }
 
 function operationStateLabel(state) {
-  const map = locale.value === 'en-US'
-    ? { accepted: 'Accepted', running: 'Running', blocked: 'Blocked', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled' }
-    : { accepted: '已受理', running: '执行中', blocked: '已阻断', succeeded: '已成功', failed: '已失败', cancelled: '已取消' }
-  return map[String(state || '').toLowerCase()] || state || '—'
+  return lookupOrRaw('infra.pki.opState', state, '—')
 }
 
 function alertLevelLabel(level) {
-  const en = locale.value === 'en-US'
-  const map = en
-    ? { failed_closed: 'Fail-Closed', critical: 'Critical', warning: 'Warning' }
-    : { failed_closed: '失败关闭', critical: '严重', warning: '警告' }
-  return map[String(level || '').toLowerCase()] || level || (en ? 'Alert' : '告警')
+  return lookupOrRaw('infra.pki.alertLevel', level, t('infra.pki.alertLevel.fallback'))
 }
 
 function alertKindLabel(kind) {
-  const en = locale.value === 'en-US'
-  const value = String(kind || '').toLowerCase()
-  const map = en
-    ? {
-        endpoint_renewal_delayed: 'Renewal Delayed',
-        enrollment_required: 'Enrollment Required',
-        ca_overlap_window: 'Old CA Retiring',
-        renewal_due: 'Renewal Due',
-      }
-    : {
-        endpoint_renewal_delayed: '续签延迟',
-        enrollment_required: '尚未登记',
-        ca_overlap_window: '旧信任根退出中',
-        renewal_due: '即将续签',
-      }
-  return map[value] || (kind ? String(kind).replace(/_/g, ' ') : (en ? 'Needs Attention' : '需要关注'))
+  const key = String(kind || '').trim().toLowerCase()
+  if (!key) return t('infra.pki.alertKind.fallback')
+  const fullKey = `infra.pki.alertKind.${key}`
+  const translated = t(fullKey)
+  return translated === fullKey ? String(kind).replace(/_/g, ' ') : translated
 }
 
 function purposeLabel(purpose) {
-  const map = locale.value === 'en-US'
-    ? { client_auth: 'Client Auth', server_auth: 'Server Auth', both: 'Mutual Auth' }
-    : { client_auth: '客户端认证', server_auth: '服务端认证', both: '双向认证' }
-  return map[String(purpose || '').toLowerCase()] || purpose || '—'
+  return lookupOrRaw('infra.pki.purpose', purpose, '—')
 }
 
 function nextActionLabel(value) {
-  const en = locale.value === 'en-US'
   const raw = String(value || '').trim()
-  if (!raw || raw === '—') return en ? 'No action needed' : '无需处理'
+  if (!raw || raw === '—') return t('infra.pki.nextAction.none')
   const key = raw.toLowerCase()
-  if (key === 'renew at one-third lifetime') return en ? 'Auto-renew before expiry' : '到期前自动续签'
-  if (key === 'force rotate pending' || key.includes('force rotate')) return en ? 'Rotating' : '正在换证'
-  if (key.startsWith('renew')) return en ? 'Scheduled renewal' : '计划续签'
+  if (key === 'renew at one-third lifetime') return t('infra.pki.nextAction.autoRenew')
+  if (key === 'force rotate pending' || key.includes('force rotate')) return t('infra.pki.nextAction.rotating')
+  if (key.startsWith('renew')) return t('infra.pki.nextAction.scheduled')
   return raw
 }
 
 function phaseLabel(value) {
   const raw = String(value || '').trim()
   if (!raw || raw === '—' || raw === 'idle') return ''
-  const map = locale.value === 'en-US'
-    ? { awaiting_agent_ack: 'Awaiting Node Ack', renewing: 'Renewing', rotating: 'Rotating', overlapping: 'Overlapping Certs' }
-    : { awaiting_agent_ack: '等待节点确认', renewing: '续签中', rotating: '轮转中', overlapping: '新旧证书并存' }
-  return map[raw.toLowerCase()] || raw
+  return lookupOrRaw('infra.pki.phase', raw, raw)
 }
 
 function eventTypeLabel(type) {
-  const map = locale.value === 'en-US'
-    ? { force_rotate: 'Force Rotate', revoke: 'Revoke', ca_rotate: 'Rotate Trust Root', emergency_ca_rotate: 'Emergency CA Rotation', enrollment: 'Enrollment', protected_export: 'Export Backup', protected_import: 'Import Backup', handshake_reject: 'Handshake Rejected', rotate: 'Rotate' }
-    : { force_rotate: '强制换证', revoke: '撤销', ca_rotate: '轮转信任根', emergency_ca_rotate: '紧急轮转信任根', enrollment: '登记', protected_export: '导出备份', protected_import: '导入备份', handshake_reject: '握手被拒绝', rotate: '换证' }
-  return map[String(type || '').toLowerCase()] || type || '—'
+  return lookupOrRaw('infra.pki.eventType', type, '—')
 }
 
 function eventResultLabel(result) {
-  const map = locale.value === 'en-US'
-    ? { success: 'Succeeded', succeeded: 'Succeeded', failed: 'Failed', rejected: 'Rejected' }
-    : { success: '成功', succeeded: '成功', failed: '失败', rejected: '已拒绝' }
-  return map[String(result || '').toLowerCase()] || result || '—'
+  return lookupOrRaw('infra.pki.eventResult', result, '—')
 }
 
 function sourceLabel(source) {
-  const map = locale.value === 'en-US'
-    ? { panel: 'Panel', agent: 'Node', relay: 'Relay', 'control-plane': 'Control Plane', scheduler: 'Scheduler' }
-    : { panel: '管理端', agent: '节点', relay: '中继', 'control-plane': '控制面', scheduler: '定时任务' }
-  return map[String(source || '').toLowerCase()] || source || '—'
+  return lookupOrRaw('infra.pki.source', source, '—')
 }
 
 function reasonLabel(reason) {
-  const en = locale.value === 'en-US'
   const raw = String(reason || '').trim()
   if (!raw) return ''
   const key = raw.toLowerCase()
-  if (key.includes('compromised')) return en ? 'Key may be compromised' : '密钥可能已泄露'
-  if (key.includes('one-third')) return en ? 'Certificate has reached one-third of its lifetime' : '证书已用过约三分之一寿命'
-  if (key.includes('revoked certificate')) return en ? 'Peer presented a revoked certificate' : '对方出示了已撤销的证书'
-  if (key.includes('tunnel')) return en ? 'Node has no usable internal certificate; related relays are unavailable.' : '节点还没有可用的内部证书，相关中继不可用。'
-  if (key.includes('ca generation') || key.includes('overlap')) return en ? 'Old trust root is still retiring; verify online nodes have updated.' : '旧信任根还在退出，请确认在线节点已经跟上。'
-  if (key.includes('manual renew')) return en ? 'Manual rotation for edge node' : '手动给边缘节点换证'
-  if (key.includes('auto enrollment')) return en ? 'Local node auto-enrollment' : '本机节点自动登记'
-  if (key.includes('scheduled')) return en ? 'Scheduled renewal' : '按计划续签'
+  if (key.includes('compromised')) return t('infra.pki.reasons.compromised')
+  if (key.includes('one-third')) return t('infra.pki.reasons.oneThird')
+  if (key.includes('revoked certificate')) return t('infra.pki.reasons.revokedCert')
+  if (key.includes('tunnel')) return t('infra.pki.reasons.tunnel')
+  if (key.includes('ca generation') || key.includes('overlap')) return t('infra.pki.reasons.overlap')
+  if (key.includes('manual renew')) return t('infra.pki.reasons.manualRenew')
+  if (key.includes('auto enrollment')) return t('infra.pki.reasons.autoEnrollment')
+  if (key.includes('scheduled')) return t('infra.pki.reasons.scheduled')
   return raw
 }
 
 function authorityStatusLabel(status) {
-  const map = locale.value === 'en-US'
-    ? { active: 'Active', prepared: 'Prepared', retiring: 'Retiring', retired: 'Retired', revoked: 'Revoked' }
-    : { active: '活动', prepared: '已准备', retiring: '退出中', retired: '已退出', revoked: '已撤销' }
-  return map[String(status || '').toLowerCase()] || status || '—'
+  return lookupOrRaw('infra.pki.authorityStatus', status, '—')
 }
 
 function operationLabel(kind) {
-  const en = locale.value === 'en-US'
-  const map = en
-    ? { revoke: 'Revoke Certificate', force_rotate: 'Force Rotate', ca_rotate: 'Routine CA Rotation', emergency_ca_rotate: 'Emergency CA Rotation', protected_export: 'Export Backup', protected_import: 'Import Backup', activate: 'Migration Activation' }
-    : { revoke: '撤销证书', force_rotate: '强制换证', ca_rotate: '日常轮转信任根', emergency_ca_rotate: '紧急轮转信任根', protected_export: '导出备份', protected_import: '导入备份', activate: '迁移激活' }
-  return map[kind] || kind || (en ? 'Internal PKI Operation' : '内部证书操作')
+  return lookupOrRaw('infra.pki.opKind', kind, t('infra.pki.opKind.fallback'))
 }
 
 function operationTargetLabel(operation = {}) {
   const target = String(operation.target_id || '').trim()
-  if (!target || target === 'domain') return locale.value === 'en-US' ? 'Entire Internal PKI' : '整个内部 PKI'
+  if (!target || target === 'domain') return t('infra.pki.entireDomain')
   return objectRefLabel('identity', target) || objectRefLabel('', target) || target
 }
 
@@ -631,7 +582,7 @@ const sortedAlerts = computed(() => [...alerts.value].map(alert => {
   const objectID = alertField(alert, 'object_id')
   return {
     ...alert,
-    object_type_label: kindLabel(objectType) || objectType || 'object',
+    object_type_label: kindLabel(objectType) || objectType || t('infra.pki.relatedObjectFallback'),
     object_label: objectRefLabel(objectType, objectID)
   }
 }).sort((left, right) => {
@@ -659,7 +610,7 @@ const sortedEvents = computed(() => [...events.value].map(event => {
   const objectID = event.object_id
   return {
     ...event,
-    object_type_label: kindLabel(objectType) || objectType || 'object',
+    object_type_label: kindLabel(objectType) || objectType || t('infra.pki.relatedObjectFallback'),
     object_label: objectRefLabel(objectType, objectID)
   }
 }).sort((left, right) => {
@@ -688,6 +639,7 @@ const identityRows = computed(() => identities.value.map(identity => {
   const revoked = identity.state === 'revoked' || certificate.status === 'revoked' || Boolean(identity.revoked_at || certificate.revoked_at)
   const canRotate = !revoked && identity.state === 'active' && certificate.status === 'active'
   const owner = identityOwnerParts(identity)
+  const revokedReason = reasonLabel(identity.revoked_reason || certificate.revoked_reason)
   return {
     id: identity.id,
     owner: owner.label || '—',
@@ -710,7 +662,7 @@ const identityRows = computed(() => identities.value.map(identity => {
     statusRank: certificateStatusRank(identity.state, certificate.status, revoked),
     sortTimestamp: identity.revoked_at || certificate.revoked_at || certificate.not_before || certificate.not_after,
     revocation: revoked
-      ? `已撤销${identity.revoked_reason || certificate.revoked_reason ? `：${reasonLabel(identity.revoked_reason || certificate.revoked_reason)}` : ''}`
+      ? (revokedReason ? t('infra.pki.identityRevokedWithReason', { reason: revokedReason }) : t('infra.pki.identityState.revoked'))
       : (identity.state || certificate.status || '—'),
     latestError: identity.latest_error || certificate.latest_error || identity.last_error || certificate.last_error || ''
   }
@@ -759,16 +711,16 @@ async function loadEvents() {
   try {
     events.value = await fetchPkiEvents(eventFilters)
   } catch (error) {
-    pageError.value = error?.message || '内部 PKI 审计查询失败'
+    pageError.value = error?.message || t('infra.pki.auditLoadFailed')
   }
 }
 
 function applyMockData() {
   mockAgents.value = [
-    { id: 'local', name: '本机 Agent', is_local: true },
-    { id: 'edge-1', name: '香港边缘节点' },
-    { id: 'offline-2', name: '离线节点-02' },
-    { id: 'old-node', name: '已退役节点' }
+    { id: 'local', name: t('infra.pki.localAgentFallback'), is_local: true },
+    { id: 'edge-1', name: 'edge-1' },
+    { id: 'offline-2', name: 'offline-2' },
+    { id: 'old-node', name: 'old-node' }
   ]
   overview.value = {
     pki_domain_id: 'pki-domain-demo-7f3a',
@@ -806,223 +758,36 @@ function applyMockData() {
     }
   ]
   identities.value = [
-    {
-      id: 'identity-agent-local',
-      kind: 'agent',
-      agent_id: 'local',
-      state: 'active',
-      current_certificate_id: 'cert-agent-local',
-      rotation_phase: 'idle'
-    },
-    {
-      id: 'identity-agent-edge-1',
-      kind: 'agent',
-      agent_id: 'edge-1',
-      state: 'active',
-      current_certificate_id: 'cert-agent-edge-1',
-      rotation_phase: 'renewing'
-    },
-    {
-      id: 'identity-listener-1',
-      kind: 'listener',
-      listener_id: 'listener-1',
-      state: 'active',
-      current_certificate_id: 'cert-listener-1',
-      rotation_phase: 'idle'
-    },
-    {
-      id: 'identity-agent-offline',
-      kind: 'agent',
-      agent_id: 'offline-2',
-      state: 'enrollment_required',
-      current_certificate_id: null,
-      rotation_phase: '—'
-    },
-    {
-      id: 'identity-revoked-old',
-      kind: 'agent',
-      agent_id: 'old-node',
-      state: 'revoked',
-      current_certificate_id: 'cert-revoked-old',
-      revoked_at: '2026-08-01T10:00:00Z',
-      revoked_reason: 'compromised key material'
-    }
+    { id: 'identity-agent-local', kind: 'agent', agent_id: 'local', state: 'active', current_certificate_id: 'cert-agent-local', rotation_phase: 'idle' },
+    { id: 'identity-agent-edge-1', kind: 'agent', agent_id: 'edge-1', state: 'active', current_certificate_id: 'cert-agent-edge-1', rotation_phase: 'renewing' },
+    { id: 'identity-listener-1', kind: 'listener', listener_id: 'listener-1', state: 'active', current_certificate_id: 'cert-listener-1', rotation_phase: 'idle' },
+    { id: 'identity-agent-offline', kind: 'agent', agent_id: 'offline-2', state: 'enrollment_required', current_certificate_id: null, rotation_phase: '—' },
+    { id: 'identity-revoked-old', kind: 'agent', agent_id: 'old-node', state: 'revoked', current_certificate_id: 'cert-revoked-old', revoked_at: '2026-08-01T10:00:00Z', revoked_reason: 'compromised key material' }
   ]
   certificates.value = [
-    {
-      id: 'cert-agent-local',
-      identity_id: 'identity-agent-local',
-      purpose: 'client_auth',
-      ca_generation: 3,
-      serial_hex: '0a1b2c',
-      public_key_fingerprint_sha256: 'pk-local-aa11bb22cc33dd44ee55',
-      status: 'active',
-      not_before: '2026-08-01T00:00:00Z',
-      not_after: '2026-10-30T00:00:00Z',
-      next_action: 'renew at one-third lifetime'
-    },
-    {
-      id: 'cert-agent-edge-1',
-      identity_id: 'identity-agent-edge-1',
-      purpose: 'client_auth',
-      ca_generation: 3,
-      serial_hex: '11aa22',
-      public_key_fingerprint_sha256: 'pk-edge-77889900aabbccddeeff',
-      status: 'active',
-      not_before: '2026-07-20T00:00:00Z',
-      not_after: '2026-10-18T00:00:00Z',
-      next_action: 'force rotate pending',
-      rotation_phase: 'renewing'
-    },
-    {
-      id: 'cert-listener-1',
-      identity_id: 'identity-listener-1',
-      purpose: 'server_auth',
-      ca_generation: 3,
-      serial_hex: 'ff0011',
-      public_key_fingerprint_sha256: 'pk-listener-0011223344556677',
-      status: 'active',
-      not_before: '2026-08-02T00:00:00Z',
-      not_after: '2026-11-01T00:00:00Z',
-      next_action: 'renew at one-third lifetime'
-    },
-    {
-      id: 'cert-revoked-old',
-      identity_id: 'identity-revoked-old',
-      purpose: 'client_auth',
-      ca_generation: 2,
-      serial_hex: 'dead01',
-      public_key_fingerprint_sha256: 'pk-revoked-deadbeefcafe',
-      status: 'revoked',
-      revoked_at: '2026-08-01T10:00:00Z',
-      revoked_reason: 'compromised key material',
-      not_before: '2026-05-01T00:00:00Z',
-      not_after: '2026-08-01T00:00:00Z'
-    }
+    { id: 'cert-agent-local', identity_id: 'identity-agent-local', purpose: 'client_auth', ca_generation: 3, serial_hex: '0a1b2c', public_key_fingerprint_sha256: 'pk-local-aa11bb22cc33dd44ee55', status: 'active', not_before: '2026-08-01T00:00:00Z', not_after: '2026-10-30T00:00:00Z', next_action: 'renew at one-third lifetime' },
+    { id: 'cert-agent-edge-1', identity_id: 'identity-agent-edge-1', purpose: 'client_auth', ca_generation: 3, serial_hex: '11aa22', public_key_fingerprint_sha256: 'pk-edge-77889900aabbccddeeff', status: 'active', not_before: '2026-07-20T00:00:00Z', not_after: '2026-10-18T00:00:00Z', next_action: 'force rotate pending', rotation_phase: 'renewing' },
+    { id: 'cert-listener-1', identity_id: 'identity-listener-1', purpose: 'server_auth', ca_generation: 3, serial_hex: 'ff0011', public_key_fingerprint_sha256: 'pk-listener-0011223344556677', status: 'active', not_before: '2026-08-02T00:00:00Z', not_after: '2026-11-01T00:00:00Z', next_action: 'renew at one-third lifetime' },
+    { id: 'cert-revoked-old', identity_id: 'identity-revoked-old', purpose: 'client_auth', ca_generation: 2, serial_hex: 'dead01', public_key_fingerprint_sha256: 'pk-revoked-deadbeefcafe', status: 'revoked', revoked_at: '2026-08-01T10:00:00Z', revoked_reason: 'compromised key material', not_before: '2026-05-01T00:00:00Z', not_after: '2026-08-01T00:00:00Z' }
   ]
   alerts.value = [
-    {
-      id: 'alert-1',
-      kind: 'endpoint_renewal_delayed',
-      object_type: 'identity',
-      object_id: 'identity-agent-edge-1',
-      level: 'warning',
-      reason: '续签比预期更久，系统仍在重试。',
-      last_seen: '2026-08-05T12:10:00Z'
-    },
-    {
-      id: 'alert-2',
-      kind: 'enrollment_required',
-      object_type: 'identity',
-      object_id: 'identity-agent-offline',
-      level: 'critical',
-      reason: '节点还没有可用的内部证书，相关中继不可用。',
-      last_seen: '2026-08-05T11:40:00Z'
-    },
-    {
-      id: 'alert-3',
-      kind: 'ca_overlap_window',
-      object_type: 'authority',
-      object_id: 'ca-2',
-      level: 'warning',
-      reason: '旧信任根还在退出，请确认在线节点已经跟上。',
-      last_seen: '2026-08-05T09:00:00Z'
-    }
+    { id: 'alert-1', kind: 'endpoint_renewal_delayed', object_type: 'identity', object_id: 'identity-agent-edge-1', level: 'warning', reason: 'certificate nearing one-third lifetime', last_seen: '2026-08-05T12:10:00Z' },
+    { id: 'alert-2', kind: 'enrollment_required', object_type: 'identity', object_id: 'identity-agent-offline', level: 'critical', reason: 'tunnel certificate unavailable', last_seen: '2026-08-05T11:40:00Z' },
+    { id: 'alert-3', kind: 'ca_overlap_window', object_type: 'authority', object_id: 'ca-2', level: 'warning', reason: 'ca generation overlap', last_seen: '2026-08-05T09:00:00Z' }
   ]
   events.value = [
-    {
-      id: 'event-1',
-      type: 'force_rotate',
-      object_type: 'identity',
-      object_id: 'identity-agent-edge-1',
-      result: 'success',
-      source: 'panel',
-      operator_id: 'admin',
-      reason: 'manual renew for edge path',
-      occurred_at: '2026-08-05T12:05:00Z'
-    },
-    {
-      id: 'event-2',
-      type: 'revoke',
-      object_type: 'identity',
-      object_id: 'identity-revoked-old',
-      result: 'success',
-      source: 'panel',
-      operator_id: 'admin',
-      reason: 'compromised key material',
-      occurred_at: '2026-08-01T10:00:00Z'
-    },
-    {
-      id: 'event-3',
-      type: 'ca_rotate',
-      object_type: 'authority',
-      object_id: 'ca-3',
-      result: 'success',
-      source: 'scheduler',
-      reason: 'scheduled authority maintenance',
-      occurred_at: '2026-07-01T00:05:00Z'
-    },
-    {
-      id: 'event-4',
-      type: 'enrollment',
-      object_type: 'identity',
-      object_id: 'identity-agent-local',
-      result: 'success',
-      source: 'control-plane',
-      reason: 'embedded local agent auto enrollment',
-      occurred_at: '2026-07-01T00:10:00Z'
-    },
-    {
-      id: 'event-5',
-      type: 'protected_export',
-      object_type: 'backup',
-      object_id: 'backup-2026-08-03',
-      result: 'success',
-      source: 'panel',
-      operator_id: 'admin',
-      occurred_at: '2026-08-03T18:20:00Z'
-    },
-    {
-      id: 'event-6',
-      type: 'handshake_reject',
-      object_type: 'identity',
-      object_id: 'identity-revoked-old',
-      result: 'rejected',
-      source: 'relay',
-      reason: 'revoked certificate presented',
-      occurred_at: '2026-08-02T08:12:00Z'
-    }
+    { id: 'event-1', type: 'force_rotate', object_type: 'identity', object_id: 'identity-agent-edge-1', result: 'success', source: 'panel', operator_id: 'admin', reason: 'manual renew for edge path', occurred_at: '2026-08-05T12:05:00Z' },
+    { id: 'event-2', type: 'revoke', object_type: 'identity', object_id: 'identity-revoked-old', result: 'success', source: 'panel', operator_id: 'admin', reason: 'compromised key material', occurred_at: '2026-08-01T10:00:00Z' },
+    { id: 'event-3', type: 'ca_rotate', object_type: 'authority', object_id: 'ca-3', result: 'success', source: 'scheduler', reason: 'scheduled authority maintenance', occurred_at: '2026-07-01T00:05:00Z' },
+    { id: 'event-4', type: 'enrollment', object_type: 'identity', object_id: 'identity-agent-local', result: 'success', source: 'control-plane', reason: 'embedded local agent auto enrollment', occurred_at: '2026-07-01T00:10:00Z' },
+    { id: 'event-5', type: 'protected_export', object_type: 'backup', object_id: 'backup-2026-08-03', result: 'success', source: 'panel', operator_id: 'admin', occurred_at: '2026-08-03T18:20:00Z' },
+    { id: 'event-6', type: 'handshake_reject', object_type: 'identity', object_id: 'identity-revoked-old', result: 'rejected', source: 'relay', reason: 'revoked certificate presented', occurred_at: '2026-08-02T08:12:00Z' }
   ]
   resetPkiOperationMemory()
   ;[
-    {
-      id: 'op-force-1',
-      kind: 'force_rotate',
-      state: 'running',
-      phase: 'awaiting_agent_ack',
-      target_id: 'identity-agent-edge-1',
-      updated_at: '2026-08-05T12:08:00Z',
-      created_at: '2026-08-05T12:05:00Z',
-      terminal: false
-    },
-    {
-      id: 'op-export-1',
-      kind: 'protected_export',
-      state: 'succeeded',
-      target_id: 'domain',
-      updated_at: '2026-08-03T18:20:30Z',
-      created_at: '2026-08-03T18:20:00Z',
-      terminal: true
-    },
-    {
-      id: 'op-ca-1',
-      kind: 'ca_rotate',
-      state: 'succeeded',
-      target_id: 'domain',
-      updated_at: '2026-07-01T00:08:00Z',
-      created_at: '2026-07-01T00:05:00Z',
-      terminal: true
-    }
+    { id: 'op-force-1', kind: 'force_rotate', state: 'running', phase: 'awaiting_agent_ack', target_id: 'identity-agent-edge-1', updated_at: '2026-08-05T12:08:00Z', created_at: '2026-08-05T12:05:00Z', terminal: false },
+    { id: 'op-export-1', kind: 'protected_export', state: 'succeeded', target_id: 'domain', updated_at: '2026-08-03T18:20:30Z', created_at: '2026-08-03T18:20:00Z', terminal: true },
+    { id: 'op-ca-1', kind: 'ca_rotate', state: 'succeeded', target_id: 'domain', updated_at: '2026-07-01T00:08:00Z', created_at: '2026-07-01T00:05:00Z', terminal: true }
   ].forEach(recordPkiOperation)
 }
 
@@ -1048,13 +813,12 @@ async function loadAll() {
     hasLoadedOnce.value = true
   } catch (error) {
     if (isMockPreview.value) {
-      // Explicit preview entry (?preview=1): populate the layout demo data instead of an error.
       applyMockData()
       hasLoadedOnce.value = true
       pageError.value = ''
     } else {
       mockAgents.value = []
-      pageError.value = error?.message || '内部 PKI 数据读取失败'
+      pageError.value = error?.message || t('infra.pki.loadFailed')
     }
   } finally {
     loading.value = false
@@ -1077,7 +841,7 @@ function openIdentityAction(kind, identity) {
   pendingAction.value = kind === 'revoke'
     ? {
         kind,
-        label: '撤销内部 PKI 身份',
+        label: t('infra.pki.actionRevokeTitle'),
         targetID: identity.id,
         targetLabel: identity.id,
         confirmText: identity.id,
@@ -1086,7 +850,7 @@ function openIdentityAction(kind, identity) {
       }
     : {
         kind,
-        label: '强制端点换证',
+        label: t('infra.pki.actionForceRotateTitle'),
         targetID: identity.id,
         targetLabel: identity.id,
         confirmText: identity.id,
@@ -1102,7 +866,7 @@ function openDomainAction(kind) {
   const actions = {
     'rotate-ca': {
       kind,
-      label: '日常 CA 轮转',
+      label: t('infra.pki.rotateCaBtn'),
       targetID: 'domain',
       targetLabel: overview.value.pki_domain_id || 'domain',
       confirmText: 'ROTATE CA',
@@ -1111,7 +875,7 @@ function openDomainAction(kind) {
     },
     'emergency-ca': {
       kind,
-      label: '紧急 CA 轮转',
+      label: t('infra.pki.emergencyCaBtn'),
       targetID: 'domain',
       targetLabel: overview.value.pki_domain_id || 'domain',
       confirmText: 'EMERGENCY ROTATE',
@@ -1151,7 +915,7 @@ async function submitAction() {
   const confirmationText = actionConfirmation.value
   if (actionBusy.value || !action) return
   if (!reason) {
-    actionReasonError.value = '请填写操作原因'
+    actionReasonError.value = t('infra.pki.actionDialogReasonRequired')
     return
   }
   actionReasonError.value = ''
@@ -1162,16 +926,16 @@ async function submitAction() {
     if (action.nonceAction) {
       const confirmation = await issuePkiConfirmation(action.nonceAction, action.targetID)
       confirmationNonce = confirmation?.nonce || ''
-      if (!confirmationNonce) throw new Error('服务端未返回有效 confirmation nonce')
+      if (!confirmationNonce) throw new Error(t('infra.pki.actionNonceError'))
     }
     const operation = await action.invoke({ reason, confirmationNonce })
     track(operation)
     operationPage.value = 1
     resetAction()
     await loadAll()
-    messageStore.success(`${action.label}已提交`)
+    messageStore.success(t('infra.pki.actionSubmittedToast', { label: action.label }))
   } catch (error) {
-    messageStore.error(error?.message || '内部 PKI 操作提交失败；请刷新状态后再决定是否重试')
+    messageStore.error(error?.message || t('infra.pki.actionSubmitFailedToast'))
   } finally {
     actionBusy.value = false
   }
@@ -1194,7 +958,7 @@ function setBackupMessage(message, kind = 'success') {
 
 async function exportBackup() {
   if (!exportPassphrase.value || exportPassphrase.value !== exportPassphraseConfirm.value) {
-    setBackupMessage('两次输入的导出口令不一致', 'error')
+    setBackupMessage(t('infra.pki.backupMismatchError'), 'error')
     return
   }
   const passphrase = exportPassphrase.value
@@ -1207,9 +971,9 @@ async function exportBackup() {
     track(operation)
     operationPage.value = 1
     exportArchive.value = protectedArchiveBlob(operation)
-    setBackupMessage(exportArchive.value ? '加密备份已生成，请下载并安全保存口令' : '导出操作已受理，可在操作进度中恢复查询')
+    setBackupMessage(exportArchive.value ? t('infra.pki.backupExportReady') : t('infra.pki.backupExportAccepted'))
   } catch {
-    setBackupMessage('受保护备份导出失败；口令已从本页清除', 'error')
+    setBackupMessage(t('infra.pki.backupExportFailed'), 'error')
   } finally {
     backupBusy.value = false
   }
@@ -1226,7 +990,7 @@ function downloadArchive() {
   link.remove()
   URL.revokeObjectURL(url)
   exportArchive.value = null
-  setBackupMessage('备份下载已触发，浏览器内的 archive 已清除')
+  setBackupMessage(t('infra.pki.backupDownloaded'))
 }
 
 function selectImportFile(event) {
@@ -1255,10 +1019,10 @@ async function importBackup() {
     track(operation)
     operationPage.value = 1
     importReason.value = ''
-    setBackupMessage('受保护备份导入已完成或受理，请核对 operation 与 PKI domain/epoch')
+    setBackupMessage(t('infra.pki.backupImportAccepted'))
     await loadAll()
   } catch {
-    setBackupMessage('受保护备份导入失败；口令已从本页清除，canonical 状态不会由浏览器假定改变', 'error')
+    setBackupMessage(t('infra.pki.backupImportFailed'), 'error')
   } finally {
     backupBusy.value = false
   }
@@ -1279,49 +1043,10 @@ onMounted(loadAll)
   min-width: 0;
 }
 
-.notice {
-  display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-}
-
-.notice__body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
-.notice--danger {
-  border-color: color-mix(in srgb, var(--color-danger) 38%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-surface));
-  color: var(--color-danger);
-}
-
-.notice--info {
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-bg-surface));
-}
-
 .pki-dialog-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.pki-dialog-form__hidden-submit {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .pki-target-chip {
@@ -1371,7 +1096,7 @@ onMounted(loadAll)
   width: 100%;
   box-sizing: border-box;
   min-height: 2.5rem;
-  border: 1.5px solid var(--color-border-default);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -1408,43 +1133,10 @@ onMounted(loadAll)
   cursor: not-allowed;
 }
 
-.one-time-secret {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 55%, var(--color-border-default));
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-surface));
-}
-
-.one-time-secret code {
-  overflow-wrap: anywhere;
-  user-select: all;
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-}
-
-.one-time-secret span {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
-.danger-text {
-  color: var(--color-danger) !important;
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
-/* Align with certs/rules/dashboard wide-screen steps */
 @media (min-width: 1920px) {
   .pki-page { max-width: 1600px; }
 }
@@ -1457,12 +1149,6 @@ onMounted(loadAll)
   .pki-page {
     gap: var(--space-3);
     padding-bottom: var(--space-6);
-  }
-
-  .notice {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
   }
 }
 </style>

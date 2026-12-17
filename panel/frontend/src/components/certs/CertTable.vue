@@ -7,7 +7,7 @@
             <input
               type="checkbox"
               class="rules-table__checkbox"
-              aria-label="全选本页"
+              :aria-label="t('infra.common.selectAllPage')"
               :checked="allSelected"
               :indeterminate.prop="indeterminate"
               :disabled="!certificates.length"
@@ -15,15 +15,16 @@
               @change="$emit('select-all')"
             />
           </th>
-          <th class="rules-table__col-status">状态</th>
-          <th>域名</th>
-          <th>用途</th>
-          <th>类型</th>
-          <th>签发时间</th>
-          <th>到期时间</th>
-          <th v-if="showAgentColumn">节点</th>
-          <th>标签</th>
-          <th class="rules-table__col-actions">操作</th>
+          <th class="rules-table__col-status">{{ t('infra.certs.colStatus') }}</th>
+          <th>{{ t('infra.certs.colDomain') }}</th>
+          <th>{{ t('infra.certs.colServices') }}</th>
+          <th>{{ t('infra.certs.colUsage') }}</th>
+          <th>{{ t('infra.certs.colType') }}</th>
+          <th>{{ t('infra.certs.colIssuedAt') }}</th>
+          <th>{{ t('infra.certs.colExpiresAt') }}</th>
+          <th v-if="showAgentColumn">{{ t('infra.certs.colNode') }}</th>
+          <th>{{ t('infra.certs.colTags') }}</th>
+          <th class="rules-table__col-actions">{{ t('infra.certs.colActions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -41,7 +42,7 @@
             <input
               type="checkbox"
               class="rules-table__checkbox"
-              :aria-label="`选择证书 #${cert.id}`"
+              :aria-label="t('infra.certs.selectCertAria', { id: cert.id })"
               :checked="isSelected(cert)"
               @change="$emit('select', cert)"
             />
@@ -63,11 +64,20 @@
               <span class="rules-table__url" :title="cert.domain">{{ cert.domain }}</span>
             </div>
           </td>
-          <td>
-            <BaseBadge shape="square" mono tone="primary">{{ getCertificateUsageLabel(cert.usage) }}</BaseBadge>
+          <td @click.stop>
+            <ServiceRefLinks
+              v-if="servicesFor(cert).length"
+              :services="servicesFor(cert)"
+              :max-visible="2"
+              compact
+            />
+            <span v-else class="rules-table__empty-cell">—</span>
           </td>
           <td>
-            <BaseBadge shape="square" mono tone="neutral">{{ getCertificateSourceLabel(cert.certificate_type) }}</BaseBadge>
+            <BaseBadge shape="square" mono tone="primary">{{ usageLabel(cert.usage) }}</BaseBadge>
+          </td>
+          <td>
+            <BaseBadge shape="square" mono tone="neutral">{{ sourceLabel(cert.certificate_type) }}</BaseBadge>
           </td>
           <td class="rules-table__mono">{{ formatDate(cert.last_issue_at) }}</td>
           <td>
@@ -84,19 +94,19 @@
           </td>
           <td>
             <div class="rules-table__tags">
-              <span v-for="tag in (cert.tags || [])" :key="tag" class="tag">{{ tag }}</span>
-              <span v-if="!(cert.tags || []).length" class="rules-table__empty-cell">—</span>
+              <span v-for="tag in visibleTags(cert)" :key="tag" class="tag">{{ tag }}</span>
+              <span v-if="!visibleTags(cert).length" class="rules-table__empty-cell">—</span>
             </div>
           </td>
           <td @click.stop>
             <div class="rules-table__actions">
-              <button type="button" class="btn-icon" title="编辑" :disabled="selectable" @click="$emit('edit', cert)">
+              <button type="button" class="btn-icon" :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', cert)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                   <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                 </svg>
               </button>
-              <button type="button" class="btn-icon btn-icon--danger" title="删除" :disabled="selectable" @click="$emit('delete', cert)">
+              <button v-if="!isSystemRelayCA(cert)" type="button" class="btn-icon btn-icon--danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', cert)">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"/>
                   <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -106,7 +116,7 @@
           </td>
         </tr>
         <tr v-if="!certificates.length" class="empty-state-row">
-          <td :colspan="emptyColspan" class="empty-state">暂无数据</td>
+          <td :colspan="emptyColspan" class="empty-state">{{ t('infra.common.noData') }}</td>
         </tr>
       </tbody>
     </table>
@@ -115,21 +125,13 @@
 
 <script setup>
 import { computed } from 'vue'
-import {
-  getCertificateSourceLabel,
-  getCertificateUsageLabel,
-} from '../../utils/certificateTemplates'
+import { isSystemRelayCA } from '../../utils/certificateTemplates'
 import { certExpiryInfo } from '../../utils/certExpiry.js'
-import { locale } from '../../i18n'
+import { useI18n } from '../../i18n'
 import BaseBadge from '../base/BaseBadge.vue'
 import AgentBadge from '../common/AgentBadge.vue'
-
-const CERT_STATUS = {
-  active: { label: '生效中', tone: 'success' },
-  pending: { label: '待签发', tone: 'warning' },
-  issuing: { label: '签发中', tone: 'primary' },
-  error: { label: '签发失败', tone: 'danger' },
-}
+import ServiceRefLinks from './ServiceRefLinks.vue'
+import { resolveCertificateServiceLinks } from '../relay/serviceReferences.js'
 
 const props = defineProps({
   certificates: { type: Array, default: () => [] },
@@ -140,10 +142,10 @@ const props = defineProps({
   indeterminate: { type: Boolean, default: false },
 })
 const emit = defineEmits(['edit', 'delete', 'select', 'select-all'])
+const { locale, t } = useI18n()
 
-// Page-selected agent means every row would repeat the same node badge.
 const showAgentColumn = computed(() => !props.agent)
-const emptyColspan = computed(() => (showAgentColumn.value ? 9 : 8) + (props.selectable ? 1 : 0))
+const emptyColspan = computed(() => (showAgentColumn.value ? 10 : 9) + (props.selectable ? 1 : 0))
 
 function itemKey(cert) {
   return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
@@ -163,8 +165,38 @@ function onRowClick(cert) {
 }
 
 function certStatusBadge(cert) {
-  if (!cert.enabled) return { label: '已禁用', tone: 'neutral' }
-  return CERT_STATUS[cert.status] || { label: '未知', tone: 'neutral' }
+  if (!cert.enabled) return { label: t('infra.certs.statusDisabled'), tone: 'neutral' }
+  const map = {
+    active: { label: t('infra.certs.statusActive'), tone: 'success' },
+    pending: { label: t('infra.certs.statusPending'), tone: 'warning' },
+    issuing: { label: t('infra.certs.statusIssuing'), tone: 'primary' },
+    error: { label: t('infra.certs.statusError'), tone: 'danger' },
+  }
+  return map[cert.status] || { label: t('infra.common.unknown'), tone: 'neutral' }
+}
+
+function usageLabel(usage) {
+  if (usage === 'https') return t('infra.certs.usageHttps')
+  if (usage === 'relay_tunnel') return t('infra.certs.usageRelay')
+  if (usage === 'relay_ca') return t('infra.certs.usageRelayCa')
+  if (usage === 'mixed') return t('infra.certs.usageMixed')
+  return usage || '—'
+}
+
+function sourceLabel(type) {
+  if (type === 'acme') return t('infra.certs.issuerAcme')
+  if (type === 'uploaded') return t('infra.certs.issuerUpload')
+  if (type === 'internal_ca') return t('infra.certs.issuerInternal')
+  return type || '—'
+}
+
+function servicesFor(cert) {
+  return resolveCertificateServiceLinks(cert)
+}
+
+function visibleTags(cert) {
+  const tags = Array.isArray(cert?.tags) ? cert.tags : []
+  return tags.filter((tag) => !String(tag || '').startsWith('system:'))
 }
 
 function formatDate(val) {
@@ -191,28 +223,25 @@ function nextRetryLabel(cert) {
     return ''
   }
   const retryCount = Number(cert?.retry_count) || 0
-  if (locale.value === 'en-US') {
-    const countPart = retryCount > 0 ? ` (attempt #${retryCount})` : ''
-    return `Next retry ${formatted}${countPart}`
-  }
-  const countPart = retryCount > 0 ? `（第 ${retryCount} 次）` : ''
-  return `下次重试 ${formatted}${countPart}`
+  return retryCount > 0
+    ? t('infra.certs.nextRetryCount', { time: formatted, count: retryCount })
+    : t('infra.certs.nextRetry', { time: formatted })
 }
 </script>
 
 <style scoped>
 .rule-table {
   overflow-x: auto;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-panel, var(--color-bg-surface));
   box-shadow: var(--shadow-xs);
 }
 
 .rules-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 720px;
+  min-width: 820px;
 }
 
 .rules-table th {

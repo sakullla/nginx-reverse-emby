@@ -1,10 +1,10 @@
 <template>
   <PkiSection
-    title="需要处理"
-    description="先看告警，再看正在进行的换证或备份。"
-    eyebrow="优先处置"
+    :title="t('infra.pki.attentionTitle')"
+    :description="t('infra.pki.attentionDesc')"
+    :eyebrow="t('infra.pki.attentionEyebrow')"
     tone="attention"
-    aria-label="告警与处置"
+    :aria-label="t('infra.pki.attentionAria')"
     collapsible
     storage-key="nre.pki.section.attention"
   >
@@ -14,7 +14,7 @@
           <polyline points="23 4 23 10 17 10"/>
           <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
         </svg>
-        日常 CA 轮转
+        {{ t('infra.pki.rotateCaBtn') }}
       </BaseButton>
       <BaseButton variant="danger-soft" size="sm" @click="$emit('emergency-ca')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -22,14 +22,14 @@
           <line x1="12" y1="9" x2="12" y2="13"/>
           <line x1="12" y1="17" x2="12.01" y2="17"/>
         </svg>
-        紧急 CA 轮转
+        {{ t('infra.pki.emergencyCaBtn') }}
       </BaseButton>
     </template>
 
     <div class="pki-attention">
       <div class="pki-attention__block">
         <div class="pki-attention__block-head">
-          <h3>告警</h3>
+          <h3>{{ t('infra.pki.alertsHeading') }}</h3>
           <BaseBadge :tone="alerts.length ? 'warning' : 'neutral'" size="sm">{{ alerts.length }}</BaseBadge>
         </div>
 
@@ -45,9 +45,9 @@
               <PkiStatusBadge :status="alertField(alert, 'level')" :label="alertLevelLabel(alertField(alert, 'level'))" dot />
               <strong :title="alertKindLabel(alertField(alert, 'kind'))">{{ alertKindLabel(alertField(alert, 'kind')) }}</strong>
             </div>
-            <p class="pki-alert__reason">{{ reasonLabel(alertField(alert, 'reason')) || '未提供原因' }}</p>
+            <p class="pki-alert__reason">{{ reasonLabel(alertField(alert, 'reason')) || t('infra.pki.noReasonProvided') }}</p>
             <div class="pki-alert__meta">
-              <BaseBadge tone="neutral" subtone="secondary" size="sm">{{ alert.object_type_label || '相关对象' }}</BaseBadge>
+              <BaseBadge tone="neutral" subtone="secondary" size="sm">{{ alert.object_type_label || t('infra.pki.relatedObjectFallback') }}</BaseBadge>
               <span class="pki-alert__object" :title="alert.object_label || ''">{{ alert.object_label || '—' }}</span>
               <time class="pki-alert__time">{{ formatDate(alertField(alert, 'last_seen')) }}</time>
             </div>
@@ -55,7 +55,7 @@
         </div>
         <div v-else class="pki-empty">
           <div class="pki-empty__icon" aria-hidden="true">✓</div>
-          <p>当前没有内部 PKI 告警。</p>
+          <p>{{ t('infra.pki.alertsEmpty') }}</p>
         </div>
 
         <ListPagination
@@ -71,8 +71,8 @@
       <div v-if="operations.length" class="pki-attention__block pki-attention__block--ops">
         <div class="pki-attention__block-head">
           <div>
-            <h3>进行中</h3>
-            <p>换证、轮转或备份的当前进度。</p>
+            <h3>{{ t('infra.pki.inProgressHeading') }}</h3>
+            <p>{{ t('infra.pki.inProgressDesc') }}</p>
           </div>
           <BaseBadge tone="primary" size="sm">{{ operationTotal }}</BaseBadge>
         </div>
@@ -89,20 +89,20 @@
             <div v-if="operation.phase || operation.last_error || operationErrors[operation.id]" class="pki-op__state">
               <span v-if="phaseLabel(operation.phase)" class="pki-op__phase">{{ phaseLabel(operation.phase) }}</span>
               <span v-if="operation.last_error" class="danger-text">{{ operation.last_error }}</span>
-              <span v-if="operationErrors[operation.id]" class="danger-text">暂时查不到进度，请稍后重试。</span>
+              <span v-if="operationErrors[operation.id]" class="danger-text">{{ t('infra.pki.opFetchError') }}</span>
             </div>
             <div class="pki-op__actions">
-              <button
-                type="button"
-                class="btn btn--secondary btn--sm"
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 @click="$emit('refresh-operation', operation.id)"
-              >刷新进度</button>
-              <button
+              >{{ t('infra.pki.opRefreshBtn') }}</BaseButton>
+              <BaseButton
                 v-if="operation.terminal || operationErrors[operation.id]?.status === 404"
-                type="button"
-                class="btn btn--ghost btn--sm"
+                variant="ghost"
+                size="sm"
                 @click="$emit('forget-operation', operation.id)"
-              >忘掉这条</button>
+              >{{ t('infra.pki.opForgetBtn') }}</BaseButton>
             </div>
           </article>
         </div>
@@ -126,6 +126,7 @@ import BaseButton from '../base/BaseButton.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiSection from './PkiSection.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
+import { useI18n } from '../../i18n'
 
 defineProps({
   alerts: { type: Array, default: () => [] },
@@ -155,6 +156,8 @@ defineEmits([
   'update:alertPage',
   'update:operationPage',
 ])
+
+const { t } = useI18n()
 </script>
 
 <style scoped>
@@ -203,7 +206,7 @@ defineEmits([
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--color-bg-subtle) 40%, var(--color-bg-surface));
 }
 
@@ -307,12 +310,6 @@ defineEmits([
   gap: 0.35rem;
 }
 
-.pki-op__actions .btn {
-  min-height: 1.85rem;
-  padding: 0.28rem 0.6rem;
-  font-size: 0.72rem;
-}
-
 .pki-empty {
   display: flex;
   flex-direction: column;
@@ -340,10 +337,6 @@ defineEmits([
   font-size: var(--text-sm);
 }
 
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
 .danger-text {
   color: var(--color-danger) !important;
   font-size: var(--text-xs);
@@ -353,10 +346,6 @@ defineEmits([
 @media (max-width: 760px) {
   .pki-alert__time {
     margin-left: 0;
-  }
-
-  .pki-op__actions .btn {
-    min-height: 2.25rem;
   }
 }
 </style>

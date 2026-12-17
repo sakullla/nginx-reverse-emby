@@ -9,8 +9,8 @@
           <line x1="12" y1="16" x2="12.01" y2="16"/>
         </svg>
       </div>
-      <p class="relay-editor__empty-title">暂无可用监听器</p>
-      <p class="relay-editor__empty-desc">请先在「Relay 监听器」页面创建监听器后再配置链路</p>
+      <p class="relay-editor__empty-title">{{ t('infra.relayChain.emptyTitle') }}</p>
+      <p class="relay-editor__empty-desc">{{ t('infra.relayChain.emptyDesc') }}</p>
     </div>
 
     <template v-else>
@@ -22,7 +22,7 @@
             <line x1="8" y1="21" x2="16" y2="21"/>
             <line x1="12" y1="17" x2="12" y2="21"/>
           </svg>
-          <span>客户端</span>
+          <span>{{ t('infra.relayChain.flowClient') }}</span>
         </div>
 
         <div v-for="(layer, i) in displayLayers" :key="`flow-${i}`" class="relay-editor__flow-step">
@@ -34,9 +34,9 @@
           <div class="relay-editor__flow-node" :class="{ 'relay-editor__flow-node--empty': !layer.length }">
             <span class="relay-editor__flow-badge">{{ i + 1 }}</span>
             <span v-if="layer.length" class="relay-editor__flow-label">
-              {{ layer.length }} 节点
+              {{ t('infra.relayChain.flowNodeCount', { count: layer.length }) }}
             </span>
-            <span v-else class="relay-editor__flow-label relay-editor__flow-label--muted">空</span>
+            <span v-else class="relay-editor__flow-label relay-editor__flow-label--muted">{{ t('infra.relayChain.flowEmpty') }}</span>
           </div>
         </div>
 
@@ -51,7 +51,7 @@
               <rect x="2" y="2" width="20" height="8" rx="2"/>
               <rect x="2" y="14" width="20" height="8" rx="2"/>
             </svg>
-            <span>后端</span>
+            <span>{{ t('infra.relayChain.flowBackend') }}</span>
           </div>
         </div>
       </div>
@@ -66,8 +66,8 @@
           <div class="relay-editor__layer-header">
             <div class="relay-editor__layer-title">
               <span class="relay-editor__layer-num">{{ layerIndex + 1 }}</span>
-              <span>第 {{ layerIndex + 1 }} 层</span>
-              <span v-if="layer.length > 1" class="relay-editor__layer-tag">并行</span>
+              <span>{{ t('infra.relayChain.layerTitle', { index: layerIndex + 1 }) }}</span>
+              <span v-if="layer.length > 1" class="relay-editor__layer-tag">{{ t('infra.relayChain.layerParallel') }}</span>
             </div>
             <div class="relay-editor__layer-actions">
               <button
@@ -75,8 +75,8 @@
                 class="relay-editor__action"
                 :disabled="disabled || layerIndex === 0"
                 @click="moveLayerUp(layerIndex)"
-                title="上移"
-                :aria-label="`上移第 ${layerIndex + 1} 层`"
+                :title="t('infra.relayChain.moveUpTitle')"
+                :aria-label="t('infra.relayChain.moveUpAria', { index: layerIndex + 1 })"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="18 15 12 9 6 15"/>
@@ -87,8 +87,8 @@
                 class="relay-editor__action"
                 :disabled="disabled || layerIndex === displayLayers.length - 1"
                 @click="moveLayerDown(layerIndex)"
-                title="下移"
-                :aria-label="`下移第 ${layerIndex + 1} 层`"
+                :title="t('infra.relayChain.moveDownTitle')"
+                :aria-label="t('infra.relayChain.moveDownAria', { index: layerIndex + 1 })"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="6 9 12 15 18 9"/>
@@ -99,8 +99,8 @@
                 class="relay-editor__action relay-editor__action--danger"
                 :disabled="disabled"
                 @click="removeLayer(layerIndex)"
-                title="删除"
-                :aria-label="`删除第 ${layerIndex + 1} 层`"
+                :title="t('infra.relayChain.removeLayerTitle')"
+                :aria-label="t('infra.relayChain.removeLayerAria', { index: layerIndex + 1 })"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
@@ -124,7 +124,7 @@
                   type="button"
                   class="relay-editor__chip-remove"
                   :disabled="disabled"
-                  :aria-label="`移除监听器 ${listenerName(listenerId) || `#${listenerId}`}`"
+                  :aria-label="t('infra.relayChain.removeNodeAria', { name: listenerName(listenerId) || `#${listenerId}` })"
                   @click="removeNode(layerIndex, nodeIndex)"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -134,7 +134,7 @@
               </div>
             </div>
             <div v-else class="relay-editor__layer-hint">
-              该层暂无节点，请从下方添加
+              {{ t('infra.relayChain.layerEmptyHint') }}
             </div>
 
             <!-- Add node dropdown -->
@@ -153,7 +153,7 @@
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
                     <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
                   </svg>
-                  <span>{{ availableForLayer(layerIndex).length ? '添加节点' : '无可用节点' }}</span>
+                  <span>{{ availableForLayer(layerIndex).length ? t('infra.relayChain.addNodeBtn') : t('infra.relayChain.noAvailableNodesBtn') }}</span>
                 </button>
               </div>
             </div>
@@ -183,9 +183,9 @@
               aria-expanded="true"
               :aria-controls="listboxId(openDropdownLayer)"
               :aria-activedescendant="activeDropdownId(openDropdownLayer)"
-              placeholder="搜索监听器..."
+              :placeholder="t('infra.relayChain.searchPlaceholder')"
               class="relay-editor__dropdown-search-input"
-              aria-label="搜索监听器"
+              :aria-label="t('infra.relayChain.searchAria')"
               @input="onSearchInput(openDropdownLayer)"
               @keydown="onSearchKeydown($event, openDropdownLayer)"
             >
@@ -196,7 +196,7 @@
             ref="listboxRef"
             class="relay-editor__dropdown-menu"
             role="listbox"
-            aria-label="可选 Relay 监听器"
+            :aria-label="t('infra.relayChain.listboxAria')"
             tabindex="-1"
             :aria-activedescendant="activeDropdownId(openDropdownLayer)"
             @keydown="onListboxKeydown($event, openDropdownLayer)"
@@ -213,7 +213,7 @@
               @click.stop="addNode(openDropdownLayer, listener.id)"
             >
               <span class="relay-editor__dropdown-id">#{{ listener.id }}</span>
-              <span class="relay-editor__dropdown-name">{{ listener.name || `监听器 ${listener.id}` }}</span>
+              <span class="relay-editor__dropdown-name">{{ listener.name || t('infra.relayChain.listenerFallbackName', { id: listener.id }) }}</span>
               <span class="relay-editor__dropdown-endpoint">{{ formatPublicEndpoint(listener) }}</span>
             </li>
           </ul>
@@ -222,9 +222,9 @@
             :id="listboxId(openDropdownLayer)"
             class="relay-editor__dropdown-empty"
             role="listbox"
-            aria-label="可选 Relay 监听器"
+            :aria-label="t('infra.relayChain.listboxAria')"
           >
-            {{ availableForLayer(openDropdownLayer).length ? '无匹配结果' : '该层已包含所有可用监听器' }}
+            {{ availableForLayer(openDropdownLayer).length ? t('infra.relayChain.dropdownNoMatch') : t('infra.relayChain.dropdownAllAdded') }}
           </div>
         </div>
       </Teleport>
@@ -239,13 +239,13 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
         </svg>
-        <span>添加新层</span>
+        <span>{{ t('infra.relayChain.addLayerBtn') }}</span>
       </button>
 
       <!-- Empty state when no layers -->
       <div v-if="!displayLayers.length" class="relay-editor__no-layers">
-        <p>点击「添加新层」开始配置 Relay 链路</p>
-        <p class="relay-editor__no-layers-sub">客户端流量将按层顺序转发：客户端 → 第 1 层 → 第 2 层 → ... → 后端服务</p>
+        <p>{{ t('infra.relayChain.noLayersTitle') }}</p>
+        <p class="relay-editor__no-layers-sub">{{ t('infra.relayChain.noLayersSub') }}</p>
       </div>
 
       <!-- Path preview (collapsed by default) -->
@@ -258,8 +258,8 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" :class="{ 'relay-editor__icon--rotated': showPaths }">
             <polyline points="6 9 12 15 18 9"/>
           </svg>
-          <span>展开路径预览</span>
-          <span class="relay-editor__preview-count">{{ expandedPaths.length }} 条路径</span>
+          <span>{{ t('infra.relayChain.previewToggle') }}</span>
+          <span class="relay-editor__preview-count">{{ t('infra.relayChain.previewCount', { count: expandedPaths.length }) }}</span>
         </button>
         <div v-if="showPaths" class="relay-editor__paths">
           <div
@@ -287,6 +287,9 @@
 
 <script setup>
 import { computed, nextTick, ref, useId, watch, onMounted, onUnmounted } from 'vue'
+import { useI18n } from '../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
