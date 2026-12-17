@@ -303,17 +303,17 @@ func TestRequestHostEnrichPolicyEventsFromDelimitedAndJSONPayloads(t *testing.T)
 func TestPolicyEventDoubleRedactionAndExtendedFields(t *testing.T) {
 	outbox := NewPolicyEventOutbox(8)
 	outbox.Enqueue(model.PluginPolicyEventReport{
-		PluginID: "waf",
-		Code:     "waf.rule_match",
-		Action:   "deny",
-		Method:   "post",
-		Path:     "/api/login?password=supersecret",
-		Target:   "headers",
-		Category: "sqli",
-		Score:    15,
-		RuleID:   "managed-sqli-union",
-		RuleIDs:  "managed-sqli-union,custom-1",
-		RequestID: "req-12345",
+		PluginID:      "waf",
+		Code:          "waf.rule_match",
+		Action:        "deny",
+		Method:        "post",
+		Path:          "/api/login?password=supersecret",
+		Target:        "headers",
+		Category:      "sqli",
+		Score:         15,
+		RuleID:        "managed-sqli-union",
+		RuleIDs:       "managed-sqli-union,custom-1",
+		RequestID:     "req-12345",
 		MatchedSample: "Authorization: Bearer super_secret_token_value\nCookie: sid=topsecret123; theme=dark\nX-Api-Key: k_live_99999\npassword=my_raw_pass&user=alice {\"secret\":\"json_secret_val\"} eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature_part_xyz",
 	})
 	events := outbox.Snapshot(8)
@@ -334,6 +334,92 @@ func TestPolicyEventDoubleRedactionAndExtendedFields(t *testing.T) {
 	}
 	if len(got.MatchedSample) > maxPolicyEventMatchedSampleBytes {
 		t.Fatalf("MatchedSample length = %d, want <= %d", len(got.MatchedSample), maxPolicyEventMatchedSampleBytes)
+	}
+}
+
+func TestSanitizePolicyEventMatchedSampleEdgeCases(t *testing.T) {
+	cases := []struct {
+		name           string
+		input          string
+		mustNotContain []string
+		mustContain    []string
+	}{
+		{
+			name:           "truncated-json-secret-without-closing-quote",
+			input:          `{"q":"union select","password":"mySuperSecret123`,
+			mustNotContain: []string{"mySuperSecret123"},
+			mustContain:    []string{`"q":"union select"`, `"password":"[REDACTED]"`},
+		},
+		{
+			name:           "truncated-json-secret-trailing-backslash",
+			input:          `{"q":"1=1","password":"mySuperSecret\`,
+			mustNotContain: []string{"mySuperSecret"},
+			mustContain:    []string{`"q":"1=1"`, `"password":"[REDACTED]"`},
+		},
+		{
+			name:           "json-secret-with-escaped-quotes-preserves-next-field",
+			input:          `{"password":"p@ss\"w0rd","q":"union select"}`,
+			mustNotContain: []string{"p@ss", `\"w0rd`, "w0rd"},
+			mustContain:    []string{`"password":"[REDACTED]"`, `"q":"union select"`},
+		},
+		{
+			name:           "json-secret-with-escaped-backslash-before-quote",
+			input:          `{"client_secret":"raw_val\\","username":"alice"}`,
+			mustNotContain: []string{"raw_val"},
+			mustContain:    []string{`"client_secret":"[REDACTED]"`, `"username":"alice"`},
+		},
+		{
+			name:           "json-cookie-auth-sid-session-and-compound-keys",
+			input:          `{"authorization":"Basic dXNlcjpwYXNz","proxy-authorization":"Bearer ptok999","cookie":"a=1; b=2","set-cookie":"sc=val9","sid":"sidval88","session_id":"sess77"}`,
+			mustNotContain: []string{"dXNlcjpwYXNz", "ptok999", "a=1", "sc=val9", "sidval88", "sess77"},
+			mustContain:    []string{`"authorization":"[REDACTED]"`, `"proxy-authorization":"[REDACTED]"`, `"cookie":"[REDACTED]"`, `"set-cookie":"[REDACTED]"`, `"sid":"[REDACTED]"`, `"session_id":"[REDACTED]"`},
+		},
+		{
+			name:           "json-compound-and-hyphenated-secret-names",
+			input:          `{"user_password":"upass1","x_auth_token":"xtok2","api-key":"akey3","access_token":"acc4","refresh_token":"ref5","auth_token":"aut6","inside":"safe_inside","rapid":"safe_rapid"}`,
+			mustNotContain: []string{"upass1", "xtok2", "akey3", "acc4", "ref5", "aut6"},
+			mustContain:    []string{`"user_password":"[REDACTED]"`, `"x_auth_token":"[REDACTED]"`, `"api-key":"[REDACTED]"`, `"inside":"safe_inside"`, `"rapid":"safe_rapid"`},
+		},
+		{
+			name:           "truncated-quoted-kv-double-and-single",
+			input:          `q=select&password="mySuperSecret123`,
+			mustNotContain: []string{"mySuperSecret123"},
+			mustContain:    []string{`q=select`, `password="[REDACTED]"`},
+		},
+		{
+			name:           "truncated-single-quoted-kv",
+			input:          `q=select&token='abc123secret`,
+			mustNotContain: []string{"abc123secret"},
+			mustContain:    []string{`q=select`, `token='[REDACTED]'`},
+		},
+		{
+			name:           "quoted-kv-with-escaped-quote-preserves-trailing",
+			input:          `user_password="a\"b secret" x=ok`,
+			mustNotContain: []string{`a\"b`, "secret"},
+			mustContain:    []string{`user_password="[REDACTED]"`, `x=ok`},
+		},
+		{
+			name:           "kv-cookie-auth-sid-and-compound-keys",
+			input:          `authorization=tok_a&proxy-authorization=tok_b&cookie=cval_c&set-cookie=scval_d&sid=sid_e&session_id=sess_f&api-key=ak_g&x_auth_token=xat_h&user_password=up_i&q=keep`,
+			mustNotContain: []string{"tok_a", "tok_b", "cval_c", "scval_d", "sid_e", "sess_f", "ak_g", "xat_h", "up_i"},
+			mustContain:    []string{"authorization=[REDACTED]", "proxy-authorization=[REDACTED]", "cookie=[REDACTED]", "set-cookie=[REDACTED]", "sid=[REDACTED]", "session_id=[REDACTED]", "api-key=[REDACTED]", "x_auth_token=[REDACTED]", "user_password=[REDACTED]", "q=keep"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sanitizePolicyEventMatchedSample(tc.input, 512)
+			for _, secret := range tc.mustNotContain {
+				if strings.Contains(got, secret) {
+					t.Fatalf("sample leaked %q: got=%q (input=%q)", secret, got, tc.input)
+				}
+			}
+			for _, expected := range tc.mustContain {
+				if !strings.Contains(got, expected) {
+					t.Fatalf("sample missing expected %q: got=%q (input=%q)", expected, got, tc.input)
+				}
+			}
+		})
 	}
 }
 
