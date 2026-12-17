@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -66,7 +67,7 @@ func newBatchTestCandidate(t *testing.T, root, instanceID, generation string, re
 	t.Helper()
 	artifactPath := filepath.Join(root, "plugin.bin")
 	payload := []byte("#!/bin/sh\nexit 0\n")
-	if err := os.WriteFile(artifactPath, payload, 0o700); err != nil {
+	if err := os.WriteFile(artifactPath, payload, 0o600); err != nil {
 		t.Fatalf("write artifact: %v", err)
 	}
 	sum := sha256.Sum256(payload)
@@ -124,6 +125,12 @@ func newBatchTestCandidate(t *testing.T, root, instanceID, generation string, re
 	}
 }
 
+type batchErrorLauncher struct{}
+
+func (batchErrorLauncher) Start(_ context.Context, _ string, _ []string, _ []string, _ io.Writer, _ pluginhost.Candidate) (pluginhost.Process, error) {
+	return nil, os.ErrInvalid
+}
+
 func TestPluginRuntimeHostActivateBatchSerializesPerInstance(t *testing.T) {
 	root := t.TempDir()
 	store, err := storage.NewSQLiteStore(filepath.Join(root, "panel.db"), "local")
@@ -133,7 +140,7 @@ func TestPluginRuntimeHostActivateBatchSerializesPerInstance(t *testing.T) {
 	defer store.Close()
 
 	repo := &serializedBatchRepo{GormStore: store, stageDelay: 25 * time.Millisecond}
-	processHost, err := pluginhost.New(filepath.Join(root, "runtime"), nil, pluginhost.GRPCDialer{}, nil)
+	processHost, err := pluginhost.New(filepath.Join(root, "runtime"), batchErrorLauncher{}, pluginhost.GRPCDialer{}, nil)
 	if err != nil {
 		t.Fatalf("pluginhost.New: %v", err)
 	}
