@@ -81,7 +81,7 @@ func newBatchTestCandidate(t *testing.T, root, instanceID, generation string, re
 				HostScope: "control-plane",
 				Entry:     "plugin",
 			},
-			ExtensionPoints: []string{"ui.route"},
+			ExtensionPoints: []string{"http.request"},
 			ResourceBudget: plugins.ResourceBudget{
 				TimeoutMS:   3000,
 				MemoryBytes: 256 << 20,
@@ -120,7 +120,7 @@ func newBatchTestCandidate(t *testing.T, root, instanceID, generation string, re
 		GracePeriod: time.Second,
 		Declaration: pluginhost.Declaration{
 			PluginID:        "policy-plugin",
-			ExtensionPoints: []string{"ui.route"},
+			ExtensionPoints: []string{"http.request"},
 		},
 	}
 }
