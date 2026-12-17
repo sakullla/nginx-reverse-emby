@@ -3364,7 +3364,7 @@ func validateRulePolicyOverlay(policy storage.PluginPolicy, ref *storage.PolicyR
 	}
 	envelope, err := pluginsdk.DecodePolicyOverlay(overlay, pluginsdk.PolicyOverlayDecodeContext{Format: format, LegacyPolicyID: owner})
 	if err != nil {
-		return fmt.Errorf("%w: policy_ref overlay is invalid", ErrInvalidArgument)
+		return fmt.Errorf("%w: policy_ref overlay is invalid: %v", ErrInvalidArgument, err)
 	}
 	known := make(map[pluginsdk.PolicyStageIdentity]struct{}, len(policy.Stages))
 	for _, stage := range policy.Stages {

@@ -20,6 +20,8 @@ const (
 	TaskTypePKIForceRotation       = "pki_force_rotation"
 	TaskTypePluginCall             = "plugin.call"
 	TaskTypePluginGenerationRevoke = "plugin.generation.revoke"
+	TaskTypePolicyStateList        = "policy.state.list"
+	TaskTypePolicyStateDelete      = "policy.state.delete"
 	TaskTypeChannelEnsure          = "channel.ensure"
 	TaskTypeChannelTeardown        = "channel.teardown"
 	TaskTypeChannelStatus          = "channel.status"
@@ -849,6 +851,7 @@ func isAllowedTaskType(taskType string) bool {
 	switch strings.TrimSpace(taskType) {
 	case TaskTypeDiagnoseHTTPRule, TaskTypeDiagnoseL4TCPRule, TaskTypePKISecurityUpdate, TaskTypePKIForceRotation, TaskTypePluginCall,
 		TaskTypeChannelEnsure, TaskTypeChannelTeardown, TaskTypeChannelStatus, TaskTypePluginGenerationRevoke,
+		TaskTypePolicyStateList, TaskTypePolicyStateDelete,
 		TaskTypeNodeTransferServe, TaskTypeNodeTransferReceive, TaskTypeNodeTransferStatus, TaskTypeNodeTransferClose,
 		TaskTypeProbeBackendReachability, TaskTypeQueryAccessLogs, TaskTypeQueryAgentLogs:
 		return true

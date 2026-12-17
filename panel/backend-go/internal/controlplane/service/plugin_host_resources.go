@@ -22,6 +22,7 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/secrets"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
+	"gorm.io/gorm"
 )
 
 const pluginHostSecretPurpose = "plugin.host.runtime"
@@ -85,7 +86,7 @@ func (manager *PluginCapabilityManager) DispatchPluginHostResource(ctx context.C
 			return pluginHostRuntimeFailure(pluginsdk.ErrorInvalidArgument, "listener grants are request-scoped", false)
 		}
 	}
-	if pluginHostChannelReverseIsLookup(call) {
+	if pluginHostChannelReverseIsLookup(call) || pluginHostPolicyStateManageIsLookup(call) {
 		return manager.dispatchPluginHostResource(ctx, candidate, call)
 	}
 	if pluginHostCallRequiresOperation(call) && call.OperationID == "" {
@@ -133,6 +134,8 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 		payload, err = manager.pluginHostInstanceConfig(ctx, candidate, call.Payload)
 	case pluginsdk.HostRuntimeEventList:
 		payload, err = manager.pluginHostEventList(ctx, candidate, call.Payload)
+	case pluginsdk.HostRuntimePolicyStateManage:
+		payload, err = manager.pluginHostPolicyStateManage(ctx, candidate, call.Payload)
 	case pluginsdk.HostRuntimePublicCertificate:
 		payload, err = manager.pluginHostPublicCertificates(ctx, candidate, call.Payload)
 	case pluginsdk.HostRuntimePublicCertificateTLS:
@@ -145,13 +148,15 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 		return pluginHostRuntimeFailure(pluginsdk.ErrorInvalidArgument, "host resource operation is unsupported", false)
 	}
 	if err != nil {
-		code, retryable := pluginsdk.ErrorUnavailable, true
+		code, message, retryable := pluginsdk.ErrorUnavailable, "host resource operation failed", true
 		if errors.Is(err, errPluginHostInvalid) {
 			code, retryable = pluginsdk.ErrorInvalidArgument, false
 		} else if errors.Is(err, errPluginHostDenied) {
 			code, retryable = pluginsdk.ErrorPermissionDenied, false
+		} else if errors.Is(err, errPluginHostAgentOffline) {
+			code, message, retryable = pluginsdk.ErrorUnavailable, "target agent is offline", true
 		}
-		return pluginHostRuntimeFailure(code, "host resource operation failed", retryable)
+		return pluginHostRuntimeFailure(code, message, retryable)
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil || len(encoded) > pluginsdk.PluginHostPayloadMaxBytes {
@@ -161,9 +166,10 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 }
 
 var (
-	errPluginHostInvalid     = errors.New("plugin host resource request is invalid")
-	errPluginHostDenied      = errors.New("plugin host resource request is denied")
-	errPluginHostUnavailable = errors.New("plugin host resource request is unavailable")
+	errPluginHostInvalid      = errors.New("plugin host resource request is invalid")
+	errPluginHostDenied       = errors.New("plugin host resource request is denied")
+	errPluginHostUnavailable  = errors.New("plugin host resource request is unavailable")
+	errPluginHostAgentOffline = fmt.Errorf("%w: target agent is offline", errPluginHostUnavailable)
 )
 
 func pluginHostOperationPermission(operation string) string {
@@ -194,6 +200,8 @@ func pluginHostOperationPermission(operation string) string {
 		return pluginsdk.PermissionStorageWrite
 	case pluginsdk.HostRuntimeEventList:
 		return "event.emit"
+	case pluginsdk.HostRuntimePolicyStateManage:
+		return pluginsdk.PermissionStorageWrite
 	case pluginsdk.HostRuntimePublicCertificate:
 		return pluginsdk.PermissionPublicCertificateRead
 	case pluginsdk.HostRuntimePublicCertificateTLS:
@@ -318,7 +326,7 @@ func pluginHostCallRequiresOperation(call pluginsdk.HostRuntimeCall) bool {
 	if call.Operation == "secret.put" || call.Operation == pluginsdk.HostRuntimeL4Rule || call.Operation == pluginsdk.HostRuntimeInstanceConfig {
 		return true
 	}
-	if call.Operation == pluginsdk.HostRuntimeEventList || call.Operation == pluginsdk.HostRuntimePublicCertificate || call.Operation == pluginsdk.HostRuntimePublicCertificateTLS {
+	if call.Operation == pluginsdk.HostRuntimeEventList || call.Operation == pluginsdk.HostRuntimePolicyStateManage || call.Operation == pluginsdk.HostRuntimePublicCertificate || call.Operation == pluginsdk.HostRuntimePublicCertificateTLS {
 		return false
 	}
 	if call.Operation == pluginsdk.HostRuntimeHTTPRule {
@@ -357,6 +365,17 @@ func pluginHostChannelReverseIsLookup(call pluginsdk.HostRuntimeCall) bool {
 		return false
 	}
 	return input.Action == pluginsdk.ChannelReverseActionStatus
+}
+
+func pluginHostPolicyStateManageIsLookup(call pluginsdk.HostRuntimeCall) bool {
+	if call.Operation != pluginsdk.HostRuntimePolicyStateManage {
+		return false
+	}
+	var input pluginsdk.PolicyStateManageRequest
+	if decodePluginHostPayload(call.Payload, &input) != nil {
+		return false
+	}
+	return input.Action == pluginsdk.PolicyStateManageActionList
 }
 
 func pluginHostNodeTransferIsLookup(call pluginsdk.HostRuntimeCall) bool {
@@ -882,17 +901,26 @@ func projectPluginPolicyEventRow(row storage.PluginPolicyEventRow) pluginsdk.Pol
 		createdAt = row.CreatedAt.UTC().Format(time.RFC3339)
 	}
 	return pluginsdk.PolicyEvent{
-		Context:     diagnostic,
-		Site:        row.Site,
-		RuleID:      row.RuleID,
-		Digest:      row.Digest,
-		Disposition: disposition,
-		Reason:      row.Reason,
-		Code:        row.Code,
-		Action:      firstNonEmpty(action, disposition),
-		CreatedAt:   createdAt,
-		Path:        row.Path,
-		AgentID:     row.AgentID,
+		Context:       diagnostic,
+		EventID:       row.EventID,
+		SourceAddress: row.SourceAddress,
+		Site:          row.Site,
+		RuleID:        row.RuleID,
+		RuleIDs:       row.RuleIDs,
+		Digest:        row.Digest,
+		Disposition:   disposition,
+		Reason:        row.Reason,
+		Code:          row.Code,
+		Action:        firstNonEmpty(action, disposition),
+		CreatedAt:     createdAt,
+		Path:          row.Path,
+		Method:        row.Method,
+		Target:        row.Target,
+		Category:      row.Category,
+		Score:         row.Score,
+		MatchedSample: storage.SanitizePolicyEventMatchedSample(row.MatchedSample),
+		RequestID:     row.RequestID,
+		AgentID:       row.AgentID,
 	}
 }
 
@@ -939,17 +967,39 @@ func projectPluginHostPolicyEvent(row storage.AuditEventRow, request pluginsdk.E
 	if !row.CreatedAt.IsZero() {
 		createdAt = row.CreatedAt.UTC().Format(time.RFC3339)
 	}
+	var score uint32
+	if rawScore, ok := metadata["score"]; ok {
+		switch typed := rawScore.(type) {
+		case float64:
+			if typed > 0 && typed <= float64(^uint32(0)) {
+				score = uint32(typed)
+			}
+		case int:
+			if typed > 0 {
+				score = uint32(typed)
+			}
+		}
+	}
 	return pluginsdk.PolicyEvent{
-		Site:        metaString("site"),
-		RuleID:      metaString("rule_id", "ruleId"),
-		Digest:      metaString("digest"),
-		Disposition: disposition,
-		Reason:      metaString("reason"),
-		Code:        code,
-		Action:      firstNonEmpty(action, disposition),
-		CreatedAt:   createdAt,
-		Path:        path,
-		AgentID:     agentID,
+		EventID:       metaString("event_id", "eventId"),
+		SourceAddress: metaString("source_address", "sourceAddress"),
+		Site:          metaString("site"),
+		RuleID:        metaString("rule_id", "ruleId"),
+		RuleIDs:       metaString("rule_ids", "ruleIds"),
+		Digest:        metaString("digest"),
+		Disposition:   disposition,
+		Reason:        metaString("reason"),
+		Code:          code,
+		Action:        firstNonEmpty(action, disposition),
+		CreatedAt:     createdAt,
+		Path:          path,
+		Method:        strings.ToUpper(metaString("method")),
+		Target:        metaString("target"),
+		Category:      metaString("category"),
+		Score:         score,
+		MatchedSample: storage.SanitizePolicyEventMatchedSample(metaString("matched_sample", "matchedSample")),
+		RequestID:     metaString("request_id", "requestId"),
+		AgentID:       agentID,
 	}, true
 }
 
@@ -1218,6 +1268,173 @@ func (manager *PluginCapabilityManager) pluginHostPluginCall(ctx context.Context
 		encoded = []byte("null")
 	}
 	return json.RawMessage(encoded), nil
+}
+
+type pluginHostInstanceLookupStore interface {
+	GetPluginInstance(context.Context, string) (storage.PluginInstanceRow, bool, error)
+}
+
+func (manager *PluginCapabilityManager) verifyPolicyStateCallerOwnership(ctx context.Context, candidate pluginhost.Candidate, agentID string) (string, error) {
+	instanceID := strings.TrimSpace(candidate.InstanceID)
+	if instanceID == "" || pluginsdk.ValidatePolicyIdentity(instanceID) != nil {
+		return "", errPluginHostDenied
+	}
+	store, ok := manager.store.(pluginHostInstanceLookupStore)
+	if !ok {
+		return "", errPluginHostUnavailable
+	}
+	instance, found, err := store.GetPluginInstance(ctx, instanceID)
+	if err != nil {
+		return "", err
+	}
+	if !found || strings.TrimSpace(instance.ID) == "" {
+		return "", errPluginHostUnavailable
+	}
+	if instance.PluginID != candidate.Identity.PluginID {
+		return "", errPluginHostDenied
+	}
+	if strings.TrimSpace(instance.ResourceGroupID) != "" && strings.TrimSpace(candidate.ResourceGroupID) != "" && instance.ResourceGroupID != candidate.ResourceGroupID {
+		return "", errPluginHostDenied
+	}
+	if manager.store != nil {
+		binding, bound, err := manager.store.PluginCapabilityTargetBinding(ctx, "agent", agentID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
+		if err == nil && bound && strings.TrimSpace(binding.ResourceGroupID) != "" && strings.TrimSpace(candidate.ResourceGroupID) != "" && binding.ResourceGroupID != candidate.ResourceGroupID {
+			return "", errPluginHostDenied
+		}
+	}
+	return instance.ID, nil
+}
+
+func (manager *PluginCapabilityManager) pluginHostPolicyStateManage(ctx context.Context, candidate pluginhost.Candidate, raw json.RawMessage) (pluginsdk.PolicyStateManageResponse, error) {
+	var input pluginsdk.PolicyStateManageRequest
+	if decodePluginHostPayload(raw, &input) != nil || input.Validate() != nil {
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+	}
+	instanceID, err := manager.verifyPolicyStateCallerOwnership(ctx, candidate, input.AgentID)
+	if err != nil {
+		return pluginsdk.PolicyStateManageResponse{}, err
+	}
+	tasks := pluginHostState(manager).taskDispatcher()
+	if tasks == nil {
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+	}
+	sessionWaiter, hasSessionWaiter := tasks.(interface {
+		WaitForSession(context.Context, string, time.Duration) bool
+	})
+	if !tasks.HasSession(input.AgentID) {
+		if !hasSessionWaiter || !sessionWaiter.WaitForSession(ctx, input.AgentID, 2*time.Second) {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostAgentOffline
+		}
+	}
+
+	var taskType string
+	var payload map[string]any
+	switch input.Action {
+	case pluginsdk.PolicyStateManageActionList:
+		if !strings.HasPrefix(input.Prefix, pluginsdk.PolicyStateManageAllowedKeyPrefix) {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+		}
+		limit := input.Limit
+		if limit <= 0 {
+			limit = pluginsdk.PolicyStateManageMaxListLimit
+		}
+		if limit > pluginsdk.PolicyStateManageMaxListLimit {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+		}
+		taskType = TaskTypePolicyStateList
+		payload = map[string]any{
+			"instance_id": instanceID,
+			"prefix":      input.Prefix,
+			"limit":       limit,
+		}
+	case pluginsdk.PolicyStateManageActionDelete:
+		if !strings.HasPrefix(input.Key, pluginsdk.PolicyStateManageAllowedKeyPrefix) || len(input.Key) == len(pluginsdk.PolicyStateManageAllowedKeyPrefix) {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+		}
+		taskType = TaskTypePolicyStateDelete
+		payload = map[string]any{
+			"instance_id": instanceID,
+			"key":         input.Key,
+		}
+	default:
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+	}
+
+	record, err := tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{
+		AgentID: input.AgentID,
+		Type:    taskType,
+		Payload: payload,
+	})
+	if err != nil && errors.Is(err, errTaskSessionUnavailable) && hasSessionWaiter && sessionWaiter.WaitForSession(ctx, input.AgentID, 2*time.Second) {
+		record, err = tasks.CreateAndDispatchContext(ctx, TaskCreateRequest{
+			AgentID: input.AgentID,
+			Type:    taskType,
+			Payload: payload,
+		})
+	}
+	if err != nil {
+		if errors.Is(err, errTaskSessionUnavailable) {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostAgentOffline
+		}
+		return pluginsdk.PolicyStateManageResponse{}, err
+	}
+	record, err = tasks.WaitForTask(ctx, record.ID)
+	if err != nil {
+		reason := "task_failed"
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			reason = "deadline_exceeded"
+		case errors.Is(err, context.Canceled):
+			reason = "canceled"
+		case errors.Is(err, ErrTaskNotFound):
+			reason = "task_not_found"
+		}
+		detail := strings.TrimSpace(record.Error)
+		if len(detail) > 200 {
+			detail = detail[:200]
+		}
+		log.Printf("[policy.state.manage] task failed plugin=%q instance=%q agent=%q type=%q task=%q reason=%q detail=%q", candidate.Identity.PluginID, instanceID, input.AgentID, taskType, record.ID, reason, detail)
+		return pluginsdk.PolicyStateManageResponse{}, errors.Join(err, errPluginHostUnavailable)
+	}
+	if record.Result == nil {
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+	}
+	return decodePolicyStateManageResult(record.Result, input.Action, input.Prefix)
+}
+
+func decodePolicyStateManageResult(raw map[string]any, action, prefix string) (pluginsdk.PolicyStateManageResponse, error) {
+	encoded, err := json.Marshal(raw)
+	if err != nil || len(encoded) > pluginsdk.PluginHostPayloadMaxBytes {
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+	}
+	var response pluginsdk.PolicyStateManageResponse
+	if err := json.Unmarshal(encoded, &response); err != nil {
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+	}
+	switch action {
+	case pluginsdk.PolicyStateManageActionList:
+		response.Deleted = false
+		if err := response.Validate(); err != nil {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+		}
+		for _, entry := range response.Entries {
+			if !strings.HasPrefix(entry.Key, prefix) {
+				return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+			}
+		}
+	case pluginsdk.PolicyStateManageActionDelete:
+		response.Entries = nil
+		response.Truncated = false
+		if err := response.Validate(); err != nil {
+			return pluginsdk.PolicyStateManageResponse{}, errPluginHostUnavailable
+		}
+	default:
+		return pluginsdk.PolicyStateManageResponse{}, errPluginHostInvalid
+	}
+	return response, nil
 }
 
 func (manager *PluginCapabilityManager) authorizePluginCallCaller(ctx context.Context, candidate pluginhost.Candidate) error {

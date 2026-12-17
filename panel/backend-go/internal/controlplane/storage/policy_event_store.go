@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,8 +24,23 @@ const (
 	pluginPolicyEventMaxBatch           = 128
 	pluginPolicyEventRetentionPerPlugin = 1500
 	pluginPolicyEventRetentionAge       = DefaultLogRetentionAge
-	pluginPolicyEventPathMaxBytes       = 512
-	pluginPolicyEventSiteMaxBytes       = 256
+	pluginPolicyEventPathMaxBytes          = 512
+	pluginPolicyEventSiteMaxBytes          = 256
+	pluginPolicyEventMethodMaxBytes        = 16
+	pluginPolicyEventTargetMaxBytes        = 32
+	pluginPolicyEventCategoryMaxBytes      = 32
+	pluginPolicyEventMatchedSampleMaxBytes = 160
+	pluginPolicyEventRequestIDMaxBytes     = 64
+	pluginPolicyEventRuleIDsMaxBytes       = 256
+	pluginPolicyEventMatchedSampleScanMax  = 4096
+)
+
+var (
+	policyEventJSONSecretPattern   = regexp.MustCompile(`(?i)("[a-z0-9_.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|authorization|cookie|session[_-]?id|sid)[a-z0-9_.-]*"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	policyEventHeaderSecretPattern = regexp.MustCompile(`(?i)((?:^|[\r\n\s])(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)\s*:\s*)([^\r\n]+)`)
+	policyEventBearerSecretPattern = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s\r\n,;"]+`)
+	policyEventBasicSecretPattern  = regexp.MustCompile(`(?i)\b(basic)\s+[A-Za-z0-9+/]{8,}={0,2}\b`)
+	policyEventKVSecretPattern     = regexp.MustCompile(`(?i)((?:^|[?&;,\s])(?:[a-z0-9_.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|authorization|cookie|session[_-]?id|sid))[a-z0-9_.-]*\s*=\s*)(?:"[^"]*"|'[^']*'|[^&\s;,'"<>}\r\n]+)`)
 )
 
 var (
@@ -223,6 +240,12 @@ func normalizePluginPolicyEventReport(agentID string, report PluginPolicyEventRe
 		EntryID:             sanitizePolicyEventToken(report.EntryID, 128),
 		Site:                site,
 		Path:                path,
+		Method:              sanitizePolicyEventMethod(report.Method),
+		Target:              sanitizePolicyEventString(report.Target, pluginPolicyEventTargetMaxBytes),
+		Category:            sanitizePolicyEventString(report.Category, pluginPolicyEventCategoryMaxBytes),
+		Score:               report.Score,
+		MatchedSample:       SanitizePolicyEventMatchedSample(report.MatchedSample),
+		RequestID:           sanitizePolicyEventString(report.RequestID, pluginPolicyEventRequestIDMaxBytes),
 		SourceAddress:       sanitizePolicyEventString(report.SourceAddress, 64),
 		Code:                code,
 		Action:              action,
@@ -230,6 +253,7 @@ func normalizePluginPolicyEventReport(agentID string, report PluginPolicyEventRe
 		Reason:              sanitizePolicyEventString(report.Reason, 128),
 		DomainSource:        sanitizePolicyEventToken(report.DomainSource, 32),
 		RuleID:              ruleID,
+		RuleIDs:             sanitizePolicyEventString(report.RuleIDs, pluginPolicyEventRuleIDsMaxBytes),
 		RuleIndex:           report.RuleIndex,
 		Digest:              sanitizePolicyEventString(report.Digest, 128),
 		DatasetIndex:        report.DatasetIndex,
@@ -281,10 +305,86 @@ func sanitizePolicyEventString(raw string, maxBytes int) string {
 		}
 		return r
 	}, strings.TrimSpace(raw))
-	if maxBytes > 0 && len(value) > maxBytes {
-		value = value[:maxBytes]
+	return truncatePolicyEventUTF8(value, maxBytes)
+}
+
+func sanitizePolicyEventMethod(raw string) string {
+	return strings.ToUpper(sanitizePolicyEventToken(raw, pluginPolicyEventMethodMaxBytes))
+}
+
+// SanitizePolicyEventMatchedSample strips control characters, redacts sensitive
+// headers/tokens/credentials, and truncates to the bounded matched_sample column
+// limit so credential plaintext is never persisted or projected.
+func SanitizePolicyEventMatchedSample(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
 	}
-	return value
+	if len(value) > pluginPolicyEventMatchedSampleScanMax {
+		value = truncatePolicyEventUTF8(value, pluginPolicyEventMatchedSampleScanMax)
+	}
+	value = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, value)
+	value = policyEventJSONSecretPattern.ReplaceAllString(value, `${1}"[REDACTED]"`)
+	value = redactPolicyEventHeaders(value)
+	value = policyEventBearerSecretPattern.ReplaceAllString(value, `${1} [REDACTED]`)
+	value = policyEventBasicSecretPattern.ReplaceAllString(value, `${1} [REDACTED]`)
+	value = policyEventKVSecretPattern.ReplaceAllString(value, `${1}[REDACTED]`)
+	value = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, value)
+	value = strings.TrimSpace(value)
+	return truncatePolicyEventUTF8(value, pluginPolicyEventMatchedSampleMaxBytes)
+}
+
+func redactPolicyEventHeaders(value string) string {
+	const marker = "[REDACTED]"
+	var out strings.Builder
+	for len(value) > 0 {
+		loc := policyEventHeaderSecretPattern.FindStringSubmatchIndex(value)
+		if loc == nil {
+			out.WriteString(value)
+			break
+		}
+		out.WriteString(value[:loc[2]])
+		out.WriteString(value[loc[2]:loc[3]])
+		headerValue := value[loc[4]:loc[5]]
+		if strings.HasPrefix(headerValue, marker) {
+			out.WriteString(marker)
+			value = value[loc[4]+len(marker):]
+			continue
+		}
+		out.WriteString(marker)
+		value = value[loc[1]:]
+	}
+	return out.String()
+}
+
+func truncatePolicyEventUTF8(value string, maxBytes int) string {
+	if maxBytes <= 0 || len(value) <= maxBytes {
+		return value
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		return ""
+	}
+	return value[:cut]
 }
 
 func escapePolicyEventLike(value string) string {
