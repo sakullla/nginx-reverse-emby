@@ -743,7 +743,7 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 		Blocked:           blocked,
 		BlockReason:       reason,
 		Aggregates:        breakdowns.aggregates,
-		Services:          breakdowns.services,
+		Services:          filterVisibleTrafficServiceRows(ctx, breakdowns.services),
 		RelayListeners:    breakdowns.relayListeners,
 		HostTotal:         breakdowns.hostTotal,
 		HostInterfaces:    breakdowns.hostInterfaces,
@@ -1788,7 +1788,7 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 	ruleMap := make(map[string]*TrafficAggregateRule)
 	serviceNames := s.trafficServiceNames(ctx)
 	addRule := func(agentID string, row TrafficSummaryBreakdown) {
-		if row.AccountedBytes == 0 {
+		if row.AccountedBytes == 0 || !trafficServiceScopeVisible(ctx, row.ScopeType, row.ScopeID) {
 			return
 		}
 		agentName := agentID

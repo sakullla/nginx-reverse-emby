@@ -52,6 +52,23 @@ func (d Dependencies) handleAgentAccessLogs(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusBadRequest, errorPayload(err.Error()))
 		return
 	}
+	// A restricted caller sees only the access log entries of its services:
+	// filtering by a hidden service is refused, and entries of hidden
+	// services are dropped from the result.
+	visibleServices, restricted, err := d.visibleServiceIDSet(r.Context())
+	if err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if restricted {
+		if serviceID, ok := payload["service_id"].(int); ok {
+			if _, visible := visibleServices[serviceID]; !visible {
+				writeJSON(w, http.StatusForbidden, errorPayloadCode("forbidden", "forbidden"))
+				return
+			}
+		}
+		r = r.WithContext(context.WithValue(r.Context(), accessLogVisibleServicesKey{}, visibleServices))
+	}
 	d.dispatchAgentLogQuery(w, r, agentID, service.TaskTypeQueryAccessLogs, payload)
 }
 
@@ -185,6 +202,14 @@ func (d Dependencies) dispatchAgentLogQuery(w http.ResponseWriter, r *http.Reque
 	}
 	if taskType == service.TaskTypeQueryAccessLogs {
 		normalizeAccessLogEntries(entries)
+		if visible, ok := r.Context().Value(accessLogVisibleServicesKey{}).(map[int]struct{}); ok {
+			kept, dropped := filterAccessLogEntries(entries, visible)
+			payloadResp["entries"] = kept
+			if total -= dropped; total < len(kept) {
+				total = len(kept)
+			}
+			payloadResp["total"] = total
+		}
 		enabled := true
 		if rawEnabled, exists := record.Result["enabled"]; exists {
 			if b, ok := rawEnabled.(bool); ok {
@@ -246,6 +271,56 @@ func logQueryServiceID(rawServiceID, rawRuleID string) (int, bool, error) {
 		return serviceID, true, nil
 	}
 	return ruleID, hasRule, nil
+}
+
+// accessLogVisibleServicesKey carries the service IDs a restricted caller may
+// see into the access log result filtering.
+type accessLogVisibleServicesKey struct{}
+
+// filterAccessLogEntries drops the entries attributed to a service outside
+// visible; entries without a service (unmatched requests) are kept.
+func filterAccessLogEntries(entries []any, visible map[int]struct{}) ([]any, int) {
+	kept := make([]any, 0, len(entries))
+	dropped := 0
+	for _, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			kept = append(kept, raw)
+			continue
+		}
+		id, has := accessLogEntryServiceID(entry["service_id"])
+		if has {
+			if _, allowed := visible[id]; !allowed {
+				dropped++
+				continue
+			}
+		}
+		kept = append(kept, raw)
+	}
+	return kept, dropped
+}
+
+// accessLogEntryServiceID reads an entry's service_id; zero or absent means
+// the request matched no service.
+func accessLogEntryServiceID(raw any) (int, bool) {
+	var id int
+	switch value := raw.(type) {
+	case float64:
+		id = int(value)
+	case int:
+		id = value
+	case int64:
+		id = int(value)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return 0, false
+		}
+		id = parsed
+	default:
+		return 0, false
+	}
+	return id, id > 0
 }
 
 // normalizeAccessLogEntries gives every access log entry a service_id:

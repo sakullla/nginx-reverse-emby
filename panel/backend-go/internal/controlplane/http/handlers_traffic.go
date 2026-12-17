@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 func (d Dependencies) handleAgentTrafficPolicy(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +58,12 @@ func (d Dependencies) handleAgentTrafficSummary(w http.ResponseWriter, r *http.R
 	if d.writeTrafficDisabledIfNeeded(w) {
 		return
 	}
-	summary, err := d.TrafficService.Summary(r.Context(), r.PathValue("agentID"))
+	ctx, err := d.withVisibleTrafficServices(r.Context())
+	if err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	summary, err := d.TrafficService.Summary(ctx, r.PathValue("agentID"))
 	if err != nil {
 		status, payload := mapServiceError(err)
 		writeJSON(w, status, payload)
@@ -82,6 +90,9 @@ func (d Dependencies) handleAgentTrafficTrend(w http.ResponseWriter, r *http.Req
 	default:
 		status, payload := mapServiceError(fmt.Errorf("%w: unsupported traffic granularity %q", service.ErrInvalidArgument, granularity))
 		writeJSON(w, status, payload)
+		return
+	}
+	if !d.trafficTrendScopeVisible(w, r, query.Get("scope_type"), query.Get("scope_id")) {
 		return
 	}
 	points, err := d.TrafficService.Trend(r.Context(), service.TrafficTrendQuery{
@@ -116,7 +127,12 @@ func (d Dependencies) handleAgentTrafficCalibration(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusBadRequest, errorPayload("invalid JSON body"))
 		return
 	}
-	summary, err := d.TrafficService.Calibrate(r.Context(), r.PathValue("agentID"), payload)
+	ctx, err := d.withVisibleTrafficServices(r.Context())
+	if err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	summary, err := d.TrafficService.Calibrate(ctx, r.PathValue("agentID"), payload)
 	if err != nil {
 		status, body := mapServiceError(err)
 		writeJSON(w, status, body)
@@ -146,6 +162,32 @@ func (d Dependencies) handleAgentTrafficCleanup(w http.ResponseWriter, r *http.R
 		"ok":     true,
 		"result": result,
 	})
+}
+
+// trafficTrendScopeVisible refuses a service-scope trend of a service the
+// caller may not see (the rule-era scope names resolve to the service
+// scope); it reports whether the request may proceed.
+func (d Dependencies) trafficTrendScopeVisible(w http.ResponseWriter, r *http.Request, scopeType, scopeID string) bool {
+	switch strings.TrimSpace(scopeType) {
+	case storage.ServiceTrafficScopeType, "http_rule", "l4_rule":
+	default:
+		return true
+	}
+	visible, restricted, err := d.visibleServiceIDSet(r.Context())
+	if err != nil {
+		writeAccessError(w, err)
+		return false
+	}
+	if !restricted {
+		return true
+	}
+	if id, convErr := strconv.Atoi(strings.TrimSpace(scopeID)); convErr == nil {
+		if _, ok := visible[id]; ok {
+			return true
+		}
+	}
+	writeAccessError(w, authz.ErrForbidden)
+	return false
 }
 
 func (d Dependencies) writeTrafficDisabledIfNeeded(w http.ResponseWriter) bool {
@@ -275,7 +317,12 @@ func (d Dependencies) handleTrafficAggregate(w http.ResponseWriter, r *http.Requ
 	for _, a := range agents {
 		agentNames[a.ID] = a.Name
 	}
-	result, err := d.TrafficService.Aggregate(r.Context(), agentFilter, granularity, agentNames)
+	ctx, err := d.withVisibleTrafficServices(r.Context())
+	if err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	result, err := d.TrafficService.Aggregate(ctx, agentFilter, granularity, agentNames)
 	if err != nil {
 		status, payload := mapServiceError(err)
 		writeJSON(w, status, payload)

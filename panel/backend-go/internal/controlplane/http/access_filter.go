@@ -136,6 +136,60 @@ func (d Dependencies) filterServiceReferences(ctx context.Context, refs []servic
 	return result, nil
 }
 
+// visibleServiceIDSet returns the IDs of the services the caller may see.
+// restricted is false when no filtering applies (unrestricted caller or no
+// service center); the set is then nil.
+func (d Dependencies) visibleServiceIDSet(ctx context.Context) (map[int]struct{}, bool, error) {
+	if !d.accessFilteringActive(ctx) || d.ServiceService == nil {
+		return nil, false, nil
+	}
+	services, err := d.dashboardServices(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	visible := make(map[int]struct{}, len(services))
+	for _, view := range services {
+		visible[view.ID] = struct{}{}
+	}
+	return visible, true, nil
+}
+
+// withVisibleTrafficServices restricts per-service traffic breakdowns to the
+// services the caller may see.
+func (d Dependencies) withVisibleTrafficServices(ctx context.Context) (context.Context, error) {
+	visible, restricted, err := d.visibleServiceIDSet(ctx)
+	if err != nil || !restricted {
+		return ctx, err
+	}
+	ids := make([]int, 0, len(visible))
+	for id := range visible {
+		ids = append(ids, id)
+	}
+	return service.WithVisibleTrafficServices(ctx, ids), nil
+}
+
+// filterAlertDeliveryServices keeps, in each delivery, only the affected
+// services the caller may see.
+func (d Dependencies) filterAlertDeliveryServices(ctx context.Context, deliveries []service.AlertDelivery) error {
+	if !d.accessFilteringActive(ctx) {
+		return nil
+	}
+	for index := range deliveries {
+		if len(deliveries[index].AffectedServices) == 0 {
+			continue
+		}
+		refs, err := d.filterServiceReferences(ctx, deliveries[index].AffectedServices)
+		if err != nil {
+			return err
+		}
+		if len(refs) == 0 {
+			refs = nil
+		}
+		deliveries[index].AffectedServices = refs
+	}
+	return nil
+}
+
 // restrictServiceReferenceError names only the services the caller may see
 // in a resource-in-use error; the others are counted. Other errors pass
 // through unchanged.

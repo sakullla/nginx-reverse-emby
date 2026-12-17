@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
 )
 
 type visibleTrafficAgentsContextKey struct{}
@@ -21,6 +25,48 @@ func WithVisibleTrafficAgents(ctx context.Context, agentIDs []string) context.Co
 func visibleTrafficAgentIDs(ctx context.Context) (map[string]struct{}, bool) {
 	visible, ok := ctx.Value(visibleTrafficAgentsContextKey{}).(map[string]struct{})
 	return visible, ok
+}
+
+type visibleTrafficServicesContextKey struct{}
+
+// WithVisibleTrafficServices restricts the per-service traffic breakdowns
+// (summary services, aggregate top rules) to the given service IDs; without
+// it every service is reported.
+func WithVisibleTrafficServices(ctx context.Context, serviceIDs []int) context.Context {
+	visible := make(map[string]struct{}, len(serviceIDs))
+	for _, id := range serviceIDs {
+		visible[strconv.Itoa(id)] = struct{}{}
+	}
+	return context.WithValue(ctx, visibleTrafficServicesContextKey{}, visible)
+}
+
+// trafficServiceScopeVisible reports whether a service-scope breakdown row
+// may be reported; other scope types are not restricted here.
+func trafficServiceScopeVisible(ctx context.Context, scopeType, scopeID string) bool {
+	if scopeType != storage.ServiceTrafficScopeType {
+		return true
+	}
+	visible, ok := ctx.Value(visibleTrafficServicesContextKey{}).(map[string]struct{})
+	if !ok {
+		return true
+	}
+	_, found := visible[strings.TrimSpace(scopeID)]
+	return found
+}
+
+// filterVisibleTrafficServiceRows drops the service rows the caller may not
+// see.
+func filterVisibleTrafficServiceRows(ctx context.Context, rows []TrafficSummaryBreakdown) []TrafficSummaryBreakdown {
+	if _, ok := ctx.Value(visibleTrafficServicesContextKey{}).(map[string]struct{}); !ok {
+		return rows
+	}
+	kept := make([]TrafficSummaryBreakdown, 0, len(rows))
+	for _, row := range rows {
+		if trafficServiceScopeVisible(ctx, row.ScopeType, row.ScopeID) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }
 
 const ErrCodeTrafficStatsDisabled = "TRAFFIC_STATS_DISABLED"

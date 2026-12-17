@@ -119,6 +119,12 @@ func (d Dependencies) handleAlertChannelTest(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, payload)
 		return
 	}
+	tested := []service.AlertDelivery{delivery}
+	if err := d.filterAlertDeliveryServices(r.Context(), tested); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	delivery = tested[0]
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"delivery": delivery,
@@ -151,6 +157,12 @@ func (d Dependencies) handleAlertDeliveries(w http.ResponseWriter, r *http.Reque
 		if err != nil {
 			status, payload := mapServiceError(err)
 			writeJSON(w, status, payload)
+			return
+		}
+		// Affected services follow the caller's scope: services in other
+		// resource groups are not named.
+		if err := d.filterAlertDeliveryServices(r.Context(), deliveries); err != nil {
+			writeAccessError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
