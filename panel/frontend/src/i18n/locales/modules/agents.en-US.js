@@ -131,10 +131,11 @@ export default {
       methodAutoTitle: 'Option 1: Automatic upgrade via version policy (Recommended)',
       methodAutoBody: 'Upload or configure the latest agent runtime package in the control plane version policy. Online agents automatically stage and activate upgrades on heartbeat before pulling new revisions.',
       methodManualTitle: 'Option 2: Manual upgrade on the host',
-      methodManualBody: 'If automatic upgrade packages are not configured, re-run the official install script on the target host to update the binary and restart the service:',
-      manualLinux: 'curl -fsSL {origin}/panel-api/public/join-agent.sh | sh -s -- --upgrade',
-      manualMacos: 'curl -fsSL {origin}/panel-api/public/join-agent.sh | sh -s -- --upgrade --install-launchd',
-      manualWindows: "& ([scriptblock]::Create((irm '{origin}/join-agent.ps1'))) -Upgrade -InstallService",
+      methodManualBody: 'If automatic upgrade packages are not configured, update the nre-agent binary on the target host and restart the service:',
+      commandLabel: 'Upgrade command',
+      manualHintLinux: 'Reads the existing /var/lib/nre-agent/agent.env, downloads and verifies the latest binary from /panel-api/public/agent-assets/, and restarts nre-agent.service without re-registering.',
+      manualHintMacos: 'Downloads the matching binary from /panel-api/public/agent-assets/ and reloads the launchd service. To reinstall with manifest verification, re-run join-agent.sh --register-token <TOKEN> --install-launchd with a valid token from Add Node.',
+      manualHintWindows: 'Run in an Administrator PowerShell to replace nre-agent.exe from /panel-api/public/agent-assets/ and restart the task or service. Alternatively, re-run {scriptUrl} with -RegisterToken <TOKEN> -InstallService using a valid token from Add Node.',
       afterUpgradeNote: 'Once the upgraded agent reconnects and reports service_snapshot_v2, the gate lifts automatically and pending revisions sync immediately.'
     },
     join: {

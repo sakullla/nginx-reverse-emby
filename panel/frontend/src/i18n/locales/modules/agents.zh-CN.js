@@ -131,10 +131,11 @@ export default {
       methodAutoTitle: '方式一：通过控制面版本策略自动升级（推荐）',
       methodAutoBody: '在控制面为目标平台配置最新版本的 Agent 运行包后，在线节点会在心跳时优先拉取并激活升级包，无需手动登录服务器。',
       methodManualTitle: '方式二：在目标主机手动升级',
-      methodManualBody: '如果未配置自动升级包，可在目标主机重新执行官方安装/升级脚本以覆盖二进制并重启服务：',
-      manualLinux: 'curl -fsSL {origin}/panel-api/public/join-agent.sh | sh -s -- --upgrade',
-      manualMacos: 'curl -fsSL {origin}/panel-api/public/join-agent.sh | sh -s -- --upgrade --install-launchd',
-      manualWindows: "& ([scriptblock]::Create((irm '{origin}/join-agent.ps1'))) -Upgrade -InstallService",
+      methodManualBody: '如果未配置自动升级包，可在目标主机更新 nre-agent 二进制并重启服务：',
+      commandLabel: '升级命令',
+      manualHintLinux: '将读取现有 /var/lib/nre-agent/agent.env，自动从 /panel-api/public/agent-assets/ 下载并校验最新二进制后重启 nre-agent.service，无需重新注册。',
+      manualHintMacos: '将从 /panel-api/public/agent-assets/ 下载对应架构的二进制并重载 launchd 服务；如需校验清单并重装，也可使用「加入节点」中的有效令牌执行 join-agent.sh --register-token <TOKEN> --install-launchd。',
+      manualHintWindows: '请以管理员身份在 PowerShell 执行，从 /panel-api/public/agent-assets/ 替换 nre-agent.exe 并重启任务/服务；也可使用「加入节点」中的有效令牌执行 {scriptUrl}（-RegisterToken <TOKEN> -InstallService）。',
       afterUpgradeNote: '升级并重启完成后，节点重新上报能力，门控会自动解除并立即同步最新配置。'
     },
     join: {

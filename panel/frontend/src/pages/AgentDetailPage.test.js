@@ -482,6 +482,56 @@ describe('AgentDetailPage', () => {
     expect(rows[2].text()).toContain('端口')
   })
 
+  it('does not duplicate the Deleting badge when a service already has deleting status', async () => {
+    mockServices = [
+      {
+        id: 88,
+        kind: 'web',
+        name: 'Retiring Portal',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://retiring.example.com' },
+        backends: [{ url: 'http://10.0.0.8:8080' }],
+        enabled: true,
+        status: 'deleting',
+        nodes: [{ agent_id: 'edge-1', roles: ['entry', 'deleting'] }],
+        tags: []
+      },
+      {
+        id: 89,
+        kind: 'web',
+        name: 'Partial Cleanup',
+        entry_agent_id: 'edge-2',
+        entry: { frontend_url: 'https://partial.example.com' },
+        backends: [{ url: 'http://10.0.0.9:8080' }],
+        enabled: true,
+        status: 'active',
+        nodes: [{ agent_id: 'edge-1', roles: ['deleting'] }],
+        tags: []
+      }
+    ]
+
+    const wrapper = await mountPage()
+    const rows = wrapper.findAll('[data-testid="detail-services-list"] .simple-list__row')
+    expect(rows.length).toBe(2)
+
+    // Deleting service shows StatusPill('deleting') once, without a redundant role badge
+    expect(rows[0].find('[data-testid="detail-service-role-entry"]').exists()).toBe(true)
+    expect(rows[0].find('[data-testid="detail-service-role-deleting"]').exists()).toBe(false)
+    expect(rows[0].text().match(/删除中/g)?.length).toBe(1)
+
+    // Active service with node-level deleting role still displays the node role badge
+    expect(rows[1].find('[data-testid="detail-service-role-deleting"]').exists()).toBe(true)
+  })
+
+  it('links empty services publish CTA directly to /services/new without ignored query params', async () => {
+    mockServices = []
+    const wrapper = await mountPage()
+    const publishLink = wrapper.findAllComponents({ name: 'RouterLink' })
+      .find((link) => link.attributes('data-testid') === 'detail-services-publish')
+    expect(publishLink).toBeTruthy()
+    expect(publishLink.props('to')).toBe('/services/new')
+  })
+
   it('navigates to service detail page when a service row is clicked', async () => {
     mockServices = [
       {

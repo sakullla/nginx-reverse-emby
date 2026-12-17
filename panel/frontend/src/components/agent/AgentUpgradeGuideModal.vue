@@ -70,10 +70,11 @@
         </div>
         <CopyField
           :value="manualCommand"
-          :label="t('agents.join.commandLabel')"
+          :label="t('agents.upgrade.commandLabel')"
           mono
           data-testid="agent-upgrade-guide-command"
         />
+        <p class="upgrade-guide__hint" data-testid="agent-upgrade-guide-hint">{{ manualHint }}</p>
       </section>
 
       <BaseCallout tone="info" compact>
@@ -136,17 +137,37 @@ const targetAgents = computed(() => {
   return Array.isArray(props.agents) ? props.agents : []
 })
 
-const panelOrigin = computed(() => (typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://panel.example.com'))
+const panelOrigin = computed(() => {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return String(window.location.origin).replace(/\/+$/, '')
+  }
+  return 'https://panel.example.com'
+})
+
+// /panel-api/public/* endpoints are served independently of PanelPublicPath
+// (window.__NRE_PANEL_BASE__), so they remain reachable behind custom panel bases.
+const publicApiBase = computed(() => `${panelOrigin.value}/panel-api/public`)
 
 const manualCommand = computed(() => {
-  const origin = panelOrigin.value
+  const apiBase = publicApiBase.value
   if (selectedPlatform.value === 'windows') {
-    return t('agents.upgrade.manualWindows', { origin })
+    return `$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }; $dir = if (Test-Path "$env:ProgramData\\nre-agent\\bin") { "$env:ProgramData\\nre-agent" } else { "$env:LOCALAPPDATA\\nre-agent" }; $bin = "$dir\\bin\\nre-agent.exe"; Invoke-WebRequest -Uri "${apiBase}/agent-assets/nre-agent-windows-$arch.exe" -OutFile "$bin.new" -UseBasicParsing; Stop-ScheduledTask -TaskName 'NRE-Agent' -ErrorAction SilentlyContinue; Stop-Service -Name 'nre-agent' -Force -ErrorAction SilentlyContinue; Stop-Process -Name 'nre-agent' -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; Move-Item -LiteralPath "$bin.new" -Destination $bin -Force; if (Get-Service -Name 'nre-agent' -ErrorAction SilentlyContinue) { Start-Service -Name 'nre-agent' } else { Start-ScheduledTask -TaskName 'NRE-Agent' }`
   }
   if (selectedPlatform.value === 'macos') {
-    return t('agents.upgrade.manualMacos', { origin })
+    return `ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') && curl -fsSL "${apiBase}/agent-assets/nre-agent-darwin-$ARCH" -o "$HOME/.nre-agent/bin/nre-agent.new" && chmod 755 "$HOME/.nre-agent/bin/nre-agent.new" && mv "$HOME/.nre-agent/bin/nre-agent.new" "$HOME/.nre-agent/bin/nre-agent" && (launchctl unload "$HOME/Library/LaunchAgents/com.nginx-reverse-emby.agent.plist" 2>/dev/null || true) && launchctl load -w "$HOME/Library/LaunchAgents/com.nginx-reverse-emby.agent.plist"`
   }
-  return t('agents.upgrade.manualLinux', { origin })
+  return `curl -fsSL '${apiBase}/join-agent.sh' | sh -s -- repair-systemd`
+})
+
+const manualHint = computed(() => {
+  const apiBase = publicApiBase.value
+  if (selectedPlatform.value === 'windows') {
+    return t('agents.upgrade.manualHintWindows', { scriptUrl: `${apiBase}/join-agent.ps1` })
+  }
+  if (selectedPlatform.value === 'macos') {
+    return t('agents.upgrade.manualHintMacos')
+  }
+  return t('agents.upgrade.manualHintLinux')
 })
 </script>
 
@@ -257,6 +278,14 @@ const manualCommand = computed(() => {
   font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--color-text-secondary);
+}
+
+.upgrade-guide__hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-text-tertiary);
+  overflow-wrap: anywhere;
 }
 
 .upgrade-guide__platforms {

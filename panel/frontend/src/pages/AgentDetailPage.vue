@@ -334,7 +334,7 @@
                   <div v-if="!agentServices.length" class="simple-list__empty-services">
                     <p class="empty-hint empty-hint--inline">{{ t('agents.detail.services.empty') }}</p>
                     <RouterLink
-                      :to="{ path: '/services/new', query: { agentId: agentId } }"
+                      to="/services/new"
                       class="simple-list__publish-link"
                       data-testid="detail-services-publish"
                     >
@@ -1786,7 +1786,7 @@ function serviceNodeRoles(service) {
   if (roles.has('retiring')) {
     result.push({ key: 'retiring', label: t('agents.detail.services.roleRetiring'), tone: 'warning' })
   }
-  if (roles.has('deleting')) {
+  if (roles.has('deleting') && serviceStatus(service) !== 'deleting') {
     result.push({ key: 'deleting', label: t('agents.detail.services.roleDeleting'), tone: 'danger' })
   }
   return result
