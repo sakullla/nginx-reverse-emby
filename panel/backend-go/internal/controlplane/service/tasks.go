@@ -39,8 +39,8 @@ const taskDeadlineExceededError = "task deadline exceeded"
 // state, then removed by the background prune loop so the in-memory tasks map
 // cannot grow without bound over the process lifetime.
 const (
-	defaultTaskRetention             = time.Hour
-	defaultTaskPruneInterval         = 10 * time.Minute
+	defaultTaskRetention               = time.Hour
+	defaultTaskPruneInterval           = 10 * time.Minute
 	defaultSessionReconnectGraceWindow = 2 * time.Minute
 )
 

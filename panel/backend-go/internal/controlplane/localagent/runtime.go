@@ -423,20 +423,20 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			PassProxyHeaders:     rule.PassProxyHeaders,
 			UserAgent:            rule.UserAgent,
 			CustomHeaders:        toEmbeddedHTTPHeaders(rule.CustomHeaders),
-			TrustedProxyRanges:  append([]string(nil), rule.TrustedProxyRanges...),
-			PolicyRef:           toEmbeddedPolicyRef(rule.PolicyRef),
-			RedirectHTTPToHTTPS: rule.RedirectHTTPToHTTPS,
-			RedirectHTTPStatus:  rule.RedirectHTTPStatus,
-			HTTP3Enabled:        copyOptionalBool(rule.HTTP3Enabled),
-			BasicAuth:           toEmbeddedHTTPBasicAuth(rule.BasicAuth),
-			ResponseHeaders:     toEmbeddedHTTPResponseHeaders(rule.ResponseHeaders),
-			SecurityHeaders:     toEmbeddedHTTPSecurityHeaders(rule.SecurityHeaders),
-			CORS:                toEmbeddedHTTPCORSConfig(rule.CORS),
-			UpstreamTLS:         toEmbeddedHTTPUpstreamTLS(rule.UpstreamTLS),
-			Timeouts:            toEmbeddedHTTPTimeouts(rule.Timeouts),
-			AccessLogEnabled:    copyOptionalBool(rule.AccessLogEnabled),
-			RelayLayers:         cloneRelayLayers(rule.RelayLayers),
-			Revision:            rule.Revision,
+			TrustedProxyRanges:   append([]string(nil), rule.TrustedProxyRanges...),
+			PolicyRef:            toEmbeddedPolicyRef(rule.PolicyRef),
+			RedirectHTTPToHTTPS:  rule.RedirectHTTPToHTTPS,
+			RedirectHTTPStatus:   rule.RedirectHTTPStatus,
+			HTTP3Enabled:         copyOptionalBool(rule.HTTP3Enabled),
+			BasicAuth:            toEmbeddedHTTPBasicAuth(rule.BasicAuth),
+			ResponseHeaders:      toEmbeddedHTTPResponseHeaders(rule.ResponseHeaders),
+			SecurityHeaders:      toEmbeddedHTTPSecurityHeaders(rule.SecurityHeaders),
+			CORS:                 toEmbeddedHTTPCORSConfig(rule.CORS),
+			UpstreamTLS:          toEmbeddedHTTPUpstreamTLS(rule.UpstreamTLS),
+			Timeouts:             toEmbeddedHTTPTimeouts(rule.Timeouts),
+			AccessLogEnabled:     copyOptionalBool(rule.AccessLogEnabled),
+			RelayLayers:          cloneRelayLayers(rule.RelayLayers),
+			Revision:             rule.Revision,
 		})
 	}
 	embedded.L4Rules = make([]goagentembedded.L4Rule, 0, len(snapshot.L4Rules))
@@ -920,4 +920,16 @@ func (r *Runtime) HandleLogTask(ctx context.Context, taskType string, payload ma
 	}
 	var fallback *goagentembedded.Runtime
 	return fallback.HandleLogTask(ctx, taskType, payload)
+}
+
+func (r *Runtime) HandlePolicyStateTask(ctx context.Context, taskType string, payload map[string]any) (map[string]any, error) {
+	if r != nil && r.runtime != nil {
+		if handler, ok := r.runtime.(interface {
+			HandlePolicyStateTask(context.Context, string, map[string]any) (map[string]any, error)
+		}); ok {
+			return handler.HandlePolicyStateTask(ctx, taskType, payload)
+		}
+	}
+	var fallback *goagentembedded.Runtime
+	return fallback.HandlePolicyStateTask(ctx, taskType, payload)
 }

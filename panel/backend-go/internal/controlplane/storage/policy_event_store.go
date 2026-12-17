@@ -19,11 +19,11 @@ import (
 )
 
 const (
-	pluginPolicyEventDefaultLimit       = 100
-	pluginPolicyEventMaxLimit           = 500
-	pluginPolicyEventMaxBatch           = 128
-	pluginPolicyEventRetentionPerPlugin = 1500
-	pluginPolicyEventRetentionAge       = DefaultLogRetentionAge
+	pluginPolicyEventDefaultLimit          = 100
+	pluginPolicyEventMaxLimit              = 500
+	pluginPolicyEventMaxBatch              = 128
+	pluginPolicyEventRetentionPerPlugin    = 1500
+	pluginPolicyEventRetentionAge          = DefaultLogRetentionAge
 	pluginPolicyEventPathMaxBytes          = 512
 	pluginPolicyEventSiteMaxBytes          = 256
 	pluginPolicyEventMethodMaxBytes        = 16
@@ -35,12 +35,17 @@ const (
 	pluginPolicyEventMatchedSampleScanMax  = 4096
 )
 
+const policyEventSecretKeyPattern = `(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_.-]?key|private[_.-]?key|session[_.-]?id|sessid|authorization|cookie|credential)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:pwd|sid)(?:[_.-][a-z0-9_.-]*)?)`
+
 var (
-	policyEventJSONSecretPattern   = regexp.MustCompile(`(?i)("[a-z0-9_.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|authorization|cookie|session[_-]?id|sid)[a-z0-9_.-]*"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	policyEventHeaderSecretPattern = regexp.MustCompile(`(?i)((?:^|[\r\n\s])(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)\s*:\s*)([^\r\n]+)`)
-	policyEventBearerSecretPattern = regexp.MustCompile(`(?i)\b(bearer)\s+[^\s\r\n,;"]+`)
-	policyEventBasicSecretPattern  = regexp.MustCompile(`(?i)\b(basic)\s+[A-Za-z0-9+/]{8,}={0,2}\b`)
-	policyEventKVSecretPattern     = regexp.MustCompile(`(?i)((?:^|[?&;,\s])(?:[a-z0-9_.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|authorization|cookie|session[_-]?id|sid))[a-z0-9_.-]*\s*=\s*)(?:"[^"]*"|'[^']*'|[^&\s;,'"<>}\r\n]+)`)
+	policyEventJSONSecretPattern             = regexp.MustCompile(`(?i)("(?:` + policyEventSecretKeyPattern + `)"\s*:\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
+	policyEventJSONSingleQuotedSecretPattern = regexp.MustCompile(`(?i)("(?:` + policyEventSecretKeyPattern + `)"\s*:\s*)'(?:\\.|[^'\\\r\n])*\\?'?`)
+	policyEventHeaderSecretPattern           = regexp.MustCompile(`(?i)((?:^|[\r\n\s;])` + policyEventSecretKeyPattern + `[ \t]*:[ \t]*)([^\r\n]+)`)
+	policyEventKVDoubleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policyEventSecretKeyPattern + `\s*=\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
+	policyEventKVSingleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policyEventSecretKeyPattern + `\s*=\s*)'(?:\\.|[^'\\\r\n])*\\?'?`)
+	policyEventKVSecretPattern               = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policyEventSecretKeyPattern + `\s*=\s*)(?:(?:bearer|basic)(?:\s+|%20|\+))?(?:\[REDACTED\]|[^&\s;"',}\]]+)`)
+	policyEventAuthSchemePattern             = regexp.MustCompile(`(?i)\b(bearer|basic)(?:\s+|%20|\+)(?:\[REDACTED\]|[^\s&;"',}\]]{3,})`)
+	policyEventJWTPattern                    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}(?:\.eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?|\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)`)
 )
 
 var (
@@ -333,10 +338,13 @@ func SanitizePolicyEventMatchedSample(raw string) string {
 		return r
 	}, value)
 	value = policyEventJSONSecretPattern.ReplaceAllString(value, `${1}"[REDACTED]"`)
+	value = policyEventJSONSingleQuotedSecretPattern.ReplaceAllString(value, `${1}'[REDACTED]'`)
 	value = redactPolicyEventHeaders(value)
-	value = policyEventBearerSecretPattern.ReplaceAllString(value, `${1} [REDACTED]`)
-	value = policyEventBasicSecretPattern.ReplaceAllString(value, `${1} [REDACTED]`)
+	value = policyEventKVDoubleQuotedSecretPattern.ReplaceAllString(value, `${1}"[REDACTED]"`)
+	value = policyEventKVSingleQuotedSecretPattern.ReplaceAllString(value, `${1}'[REDACTED]'`)
 	value = policyEventKVSecretPattern.ReplaceAllString(value, `${1}[REDACTED]`)
+	value = policyEventAuthSchemePattern.ReplaceAllString(value, `${1} [REDACTED]`)
+	value = policyEventJWTPattern.ReplaceAllString(value, `[REDACTED]`)
 	value = strings.Map(func(r rune) rune {
 		if r == '\r' || r == '\n' || r == '\t' {
 			return ' '
