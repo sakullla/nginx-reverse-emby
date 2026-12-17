@@ -38,6 +38,14 @@ var backupV1FixtureFiles = []string{
 	backupTrafficBaselinesFile,
 }
 
+// backupV1FixtureMaterials is the certificate material of the v1 fixture.
+// It is placeholder text (the material seedLegacyBackupBase stores), written
+// into the package at runtime so no PEM file is committed under testdata.
+var backupV1FixtureMaterials = map[string]string{
+	backupMaterialPath("relay.example.net", "cert.pem"): "cert-pem",
+	backupMaterialPath("relay.example.net", "key.pem"):  "key-pem",
+}
+
 var backupTestNow = time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
 
 const backupTestRelayCertificateID = 40
@@ -161,35 +169,35 @@ func seedLegacyRules(t *testing.T, ctx context.Context, store *storage.GormStore
 	}
 }
 
-// loadBackupV1Fixture packs testdata/backup_v1 into a v1 tar.gz package.
+// loadBackupV1Fixture packs testdata/backup_v1 into a v1 tar.gz package and
+// adds the placeholder certificate material entries (backupV1FixtureMaterials).
 func loadBackupV1Fixture(t *testing.T) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
 	gz := gzip.NewWriter(&buffer)
 	tw := tar.NewWriter(gz)
-	names := append([]string(nil), backupV1FixtureFiles...)
-	materials, err := filepath.Glob(filepath.Join(backupV1FixtureDir, backupMaterialPrefix, "*", "*.pem"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, material := range materials {
-		rel, err := filepath.Rel(backupV1FixtureDir, material)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, filepath.ToSlash(rel))
-	}
-	for _, name := range names {
-		content, err := os.ReadFile(filepath.Join(backupV1FixtureDir, filepath.FromSlash(name)))
-		if err != nil {
-			t.Fatalf("read fixture %s: %v", name, err)
-		}
+	writeEntry := func(name string, content []byte) {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), ModTime: backupTestNow}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tw.Write(content); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, name := range backupV1FixtureFiles {
+		content, err := os.ReadFile(filepath.Join(backupV1FixtureDir, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", name, err)
+		}
+		writeEntry(name, content)
+	}
+	materialNames := make([]string, 0, len(backupV1FixtureMaterials))
+	for name := range backupV1FixtureMaterials {
+		materialNames = append(materialNames, name)
+	}
+	sort.Strings(materialNames)
+	for _, name := range materialNames {
+		writeEntry(name, []byte(backupV1FixtureMaterials[name]))
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -270,27 +278,17 @@ func TestBackupV1FixtureIsRuleEraExport(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for name, content := range exported {
-			if !strings.HasPrefix(name, backupMaterialPrefix+"/") {
-				continue
-			}
-			target := filepath.Join(backupV1FixtureDir, filepath.FromSlash(name))
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(target, content, 0o644); err != nil {
-				t.Fatal(err)
-			}
+	}
+	// Certificate material is not stored under testdata; it must match the
+	// placeholder entries loadBackupV1Fixture writes.
+	exportedMaterials := map[string]string{}
+	for name, content := range exported {
+		if strings.HasPrefix(name, backupMaterialPrefix+"/") {
+			exportedMaterials[name] = string(content)
 		}
 	}
-	for name, content := range exported {
-		if !strings.HasPrefix(name, backupMaterialPrefix+"/") {
-			continue
-		}
-		fixture, err := os.ReadFile(filepath.Join(backupV1FixtureDir, filepath.FromSlash(name)))
-		if err != nil || !bytes.Equal(fixture, content) {
-			t.Fatalf("fixture material %s differs from the rule-era export (err=%v)", name, err)
-		}
+	if !reflect.DeepEqual(exportedMaterials, backupV1FixtureMaterials) {
+		t.Fatalf("fixture material differs from the rule-era export: got %v, want %v", exportedMaterials, backupV1FixtureMaterials)
 	}
 	for _, name := range backupV1FixtureFiles {
 		content, ok := exported[name]
@@ -414,6 +412,9 @@ func TestBackupV1ImportConvertsRulesLikeMigration(t *testing.T) {
 		}
 		if res.Summary.Imported.Services != len(expected) || res.Summary.Converted != len(expected) {
 			t.Fatalf("%s summary = %+v, want %d services converted; report=%+v", name, res.Summary, len(expected), res.Report)
+		}
+		if len(res.Report.Notes) != 1 || res.Report.Notes[0].Code != BackupImportNoteV1NoAccessServices || !strings.Contains(res.Report.Notes[0].Message, "access service") {
+			t.Fatalf("%s must note that v1 packages carry no access service grouping: %+v", name, res.Report.Notes)
 		}
 		if res.Summary.Imported.HTTPRules != 0 || res.Summary.Imported.L4Rules != 0 {
 			t.Fatalf("%s must import services, not rules: %+v", name, res.Summary.Imported)

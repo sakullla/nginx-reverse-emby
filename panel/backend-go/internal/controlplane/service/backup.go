@@ -3223,6 +3223,8 @@ func (s *backupService) planBackupServices(ctx context.Context, bundle BackupBun
 	var err error
 	switch bundle.Manifest.PackageVersion {
 	case BackupPackageVersionV1:
+		result.addNote(BackupImportNoteV1NoAccessServices,
+			"v1 backup packages carry no access service grouping, so merged services and service-managed relay listeners cannot be restored; rules are converted without that grouping")
 		candidates, err = s.planLegacyRuleServices(ctx, bundle, in, result)
 	default:
 		candidates, err = s.planBackupV2Services(ctx, bundle, in, result)

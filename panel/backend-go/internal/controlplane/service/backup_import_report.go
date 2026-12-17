@@ -33,6 +33,20 @@ type BackupImportReport struct {
 	// warnings, and v2 state that is not restored such as an in-flight cutover
 	// (preserved=false).
 	Unconvertible []BackupUnconvertibleItem `json:"unconvertible"`
+	// Notes explains package-level limits of the import that are not tied
+	// to a single item, such as what a v1 package cannot restore.
+	Notes []BackupImportNote `json:"notes"`
+}
+
+// BackupImportNoteV1NoAccessServices: a v1 package carries no access service
+// grouping, so merged services and service-managed relay listeners cannot be
+// restored from it.
+const BackupImportNoteV1NoAccessServices = "v1_no_access_services"
+
+// BackupImportNote is a package-level remark about the import.
+type BackupImportNote struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 type BackupImportItem struct {
@@ -77,6 +91,7 @@ func newBackupImportResult(manifest BackupManifest) BackupImportResult {
 			SkippedMissingMaterial: []BackupImportItem{},
 			Converted:              []BackupConvertedItem{},
 			Unconvertible:          []BackupUnconvertibleItem{},
+			Notes:                  []BackupImportNote{},
 		},
 	}
 }
@@ -109,6 +124,10 @@ func (r *BackupImportResult) addConverted(item BackupConvertedItem) {
 func (r *BackupImportResult) addUnconvertible(item BackupUnconvertibleItem) {
 	r.Report.Unconvertible = append(r.Report.Unconvertible, item)
 	r.Summary.Unconvertible++
+}
+
+func (r *BackupImportResult) addNote(code string, message string) {
+	r.Report.Notes = append(r.Report.Notes, BackupImportNote{Code: code, Message: message})
 }
 
 func (c *BackupCounts) increment(kind string) {
