@@ -30,32 +30,32 @@ describe('dev mock list search', () => {
     vi.stubEnv('DEV', true)
   })
 
-  it('filters L4 rules by protocol TCP without matching default listen_mode', async () => {
+  it('filters port services by the protocol tag without matching every entry', async () => {
     const api = await loadDevMocks()
-    const all = await api.fetchL4RulesPage({ page: 1, pageSize: 200, q: '' })
-    const tcp = await api.fetchL4RulesPage({ page: 1, pageSize: 200, q: 'TCP' })
-    const udp = await api.fetchL4RulesPage({ page: 1, pageSize: 200, q: 'UDP' })
+    const all = await api.fetchServicesPage({ kind: 'port', page: 1, pageSize: 100 })
+    const tcp = await api.fetchServicesPage({ kind: 'port', page: 1, pageSize: 100, tag: 'TCP' })
+    const udp = await api.fetchServicesPage({ kind: 'port', page: 1, pageSize: 100, tag: 'UDP' })
 
     expect(all.total).toBeGreaterThan(0)
     expect(tcp.total).toBeGreaterThan(0)
     expect(tcp.total).toBeLessThan(all.total)
-    expect(tcp.items.every((rule) => String(rule.protocol).toLowerCase() === 'tcp')).toBe(true)
+    expect(tcp.items.every((service) => service.entry.protocol === 'tcp')).toBe(true)
 
     expect(udp.total).toBeGreaterThan(0)
     expect(udp.total).toBeLessThan(all.total)
-    expect(udp.items.every((rule) => String(rule.protocol).toLowerCase() === 'udp')).toBe(true)
+    expect(udp.items.every((service) => service.entry.protocol === 'udp')).toBe(true)
   })
 
-  it('still matches L4 listen port and tags', async () => {
+  it('matches listen port, name, frontend URL and tags in the q search', async () => {
     const api = await loadDevMocks()
-    const byPort = await api.fetchL4RulesPage({ page: 1, pageSize: 50, q: '25565' })
+    const byPort = await api.fetchServicesPage({ kind: 'port', page: 1, pageSize: 50, q: '25565' })
     expect(byPort.total).toBeGreaterThan(0)
-    expect(byPort.items.some((rule) => Number(rule.listen_port) === 25565)).toBe(true)
+    expect(byPort.items.some((service) => Number(service.entry.listen_port) === 25565)).toBe(true)
 
-    const byTag = await api.fetchL4RulesPage({ page: 1, pageSize: 50, q: 'game' })
+    const byTag = await api.fetchServicesPage({ page: 1, pageSize: 50, q: 'game' })
     expect(byTag.total).toBeGreaterThan(0)
-    expect(
-      byTag.items.every((rule) => (rule.tags || []).some((tag) => String(tag).toLowerCase().includes('game')))
-    ).toBe(true)
+
+    const byURL = await api.fetchServicesPage({ kind: 'web', page: 1, pageSize: 50, q: 'media.example.com' })
+    expect(byURL.items.some((service) => service.entry.frontend_url === 'https://media.example.com')).toBe(true)
   })
 })

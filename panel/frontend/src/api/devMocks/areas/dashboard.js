@@ -3,6 +3,7 @@ import { api, isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { mockCertsByAgent } from './certs.js'
 import { ALL_MOCK_AGENTS } from './traffic.js'
+import { listMockServiceViews, mockServiceReference, mockServicesUsingDomain } from './services.js'
 
 export async function fetchDashboardAttention() {
   if (isDev) {
@@ -28,17 +29,31 @@ export async function fetchDashboardAttention() {
         const time = cert?.not_after ? new Date(cert.not_after).getTime() : NaN
         if (Number.isFinite(time) && time > now && time <= threshold) {
           seenCertIds.add(cert.id)
-          expiringItems.push({ id: cert.id, domain: cert.domain, not_after: cert.not_after })
+          expiringItems.push({ id: cert.id, domain: cert.domain, not_after: cert.not_after, affected_services: mockServicesUsingDomain(cert.domain) })
         }
       }
     }
+    // Service summary and the services affected by node problems.
+    const views = listMockServiceViews()
+    const servicesOn = (agentIds) => views
+      .filter((view) => view.nodes.some((node) => agentIds.includes(node.agent_id)))
+      .map(mockServiceReference)
+    const byStatus = {}
+    for (const view of views) byStatus[view.status] = (byStatus[view.status] || 0) + 1
     return {
       ok: true,
-      offline: { count: offlineIds.length, agent_ids: offlineIds },
-      blocked: { count: blockedIds.length, agent_ids: blockedIds },
+      offline: { count: offlineIds.length, agent_ids: offlineIds, affected_services: servicesOn(offlineIds) },
+      blocked: { count: blockedIds.length, agent_ids: blockedIds, affected_services: servicesOn(blockedIds) },
       expiring_certs: { count: expiringItems.length, items: expiringItems },
-      sync_failed: { count: syncFailedIds.length, agent_ids: syncFailedIds },
-      certs_total: allCertIds.size
+      sync_failed: { count: syncFailedIds.length, agent_ids: syncFailedIds, affected_services: servicesOn(syncFailedIds) },
+      certs_total: allCertIds.size,
+      services: {
+        total: views.length,
+        web: views.filter((view) => view.kind === 'web').length,
+        port: views.filter((view) => view.kind === 'port').length,
+        by_status: byStatus,
+        attention: views.filter((view) => ['failed', 'degraded', 'blocked'].includes(view.status)).map(mockServiceReference)
+      }
     }
   }
   const { data } = await api.get('/dashboard/attention')

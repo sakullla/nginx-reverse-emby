@@ -13,14 +13,18 @@ function pluginPath(pluginID, suffix = '') {
   return `${pluginRoot}/${identity(pluginID, 'plugin id')}${suffix}`
 }
 
+// Published entries reference the web service (service_id) that publishes
+// the plugin instance. rule_id is kept as a @deprecated alias of service_id
+// for the plugin pages until F7 moves them to services.
 function projectPublishedEntry(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
-  const ruleID = Number(entry.rule_id)
+  const serviceID = Number(entry.service_id ?? entry.rule_id)
   const agentID = String(entry.agent_id || '').trim()
   const frontendURL = String(entry.frontend_url || '').trim()
-  if (!Number.isInteger(ruleID) || ruleID <= 0 || !agentID || !frontendURL) return null
+  if (!Number.isInteger(serviceID) || serviceID <= 0 || !agentID || !frontendURL) return null
   const projected = {
-    rule_id: ruleID,
+    service_id: serviceID,
+    rule_id: serviceID,
     agent_id: agentID,
     frontend_url: frontendURL,
     enabled: entry.enabled === true,
@@ -138,6 +142,20 @@ export const enablePlugin = (pluginID) => runPluginAction(pluginID, 'enable')
 export const disablePlugin = (pluginID) => runPluginAction(pluginID, 'disable')
 export const rollbackPlugin = (pluginID, confirmedPermissions = []) => runPluginAction(pluginID, 'rollback', { confirmed_permissions: confirmedPermissions })
 export const configurePlugin = (pluginID, payload) => runPluginAction(pluginID, 'configure', payload)
+// Publish targets an existing web service by service_id; the deprecated
+// rule_id input is translated so the request never carries both.
+function withPublishServiceID(request) {
+  const { rule_id: ruleID, ...rest } = request
+  const serviceID = rest.service_id ?? ruleID
+  if (serviceID == null || serviceID === '') {
+    delete rest.service_id
+    return rest
+  }
+  const value = Number(serviceID)
+  if (!Number.isInteger(value) || value <= 0) throw new Error('service id is invalid')
+  return { ...rest, service_id: value }
+}
+
 export async function publishPlugin(pluginID, payload) {
   const request = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
   const targets = Array.isArray(request.targets)
@@ -145,7 +163,7 @@ export async function publishPlugin(pluginID, payload) {
     : []
   if (targets.length !== 1) throw new Error('exactly one target is required')
   if (!String(request.frontend_url || '').trim()) throw new Error('frontend url is required')
-  return runPluginAction(pluginID, 'publish', payload)
+  return runPluginAction(pluginID, 'publish', withPublishServiceID(request))
 }
 export async function unpublishPlugin(pluginID, payload) {
   const request = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}
@@ -153,9 +171,9 @@ export async function unpublishPlugin(pluginID, payload) {
     ? [...new Set(request.targets.map((target) => String(target || '').trim()).filter(Boolean))]
     : []
   if (targets.length !== 1) throw new Error('exactly one target is required')
-  const ruleID = Number(request.rule_id)
-  if (!Number.isInteger(ruleID) || ruleID <= 0) throw new Error('rule id is required')
-  return runPluginAction(pluginID, 'unpublish', { targets, rule_id: ruleID })
+  const serviceID = Number(request.service_id ?? request.rule_id)
+  if (!Number.isInteger(serviceID) || serviceID <= 0) throw new Error('service id is required')
+  return runPluginAction(pluginID, 'unpublish', { targets, service_id: serviceID })
 }
 export const upgradePlugin = (pluginID, selection) => runPluginAction(pluginID, 'upgrade', selection)
 export const uninstallPlugin = (pluginID) => runPluginAction(pluginID, 'uninstall', { drained: true })

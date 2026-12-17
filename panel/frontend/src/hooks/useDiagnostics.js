@@ -21,46 +21,32 @@ export function useDiagnosticTask(agentId, taskId) {
   })
 }
 
-function resolveMutationAgent(defaultAgentId, input) {
-  if (input && typeof input === 'object') {
-    const override = input.agentId ?? input.agent_id
-    if (override != null && String(override).trim()) return String(override).trim()
-  }
-  const fallback = unref(defaultAgentId)
-  if (fallback != null && String(fallback).trim()) return String(fallback).trim()
-  return null
-}
+export { useDiagnoseService } from './useServices.js'
 
-function missingAgentError() {
-  return new Error('缺少节点归属，无法执行该操作')
-}
-
-export function useDiagnoseRule(agentId) {
+// @deprecated Rule-era diagnose hooks for the pages F3b deletes
+// (RulesPage/L4RulesPage). Diagnostics run per service now
+// (POST /services/{id}/diagnose); the agent argument is ignored and the
+// response names the entry node (agent_id) that runs the task.
+function deprecatedDiagnose(failureTitle) {
   return useMutation({
     mutationFn: (input) => {
-      const ruleId = input && typeof input === 'object' ? input.id : input
-      const target = resolveMutationAgent(agentId, input)
-      if (!target) return Promise.reject(missingAgentError())
-      return api.diagnoseRule(target, ruleId)
+      const serviceId = input && typeof input === 'object' ? input.id : input
+      return api.diagnoseService(serviceId)
     },
     onError: (error) => {
-      messageStore.error(error, '启动 HTTP 诊断失败')
+      messageStore.error(error, failureTitle())
     }
   })
 }
 
-export function useDiagnoseL4Rule(agentId) {
-  return useMutation({
-    mutationFn: (input) => {
-      const ruleId = input && typeof input === 'object' ? input.id : input
-      const target = resolveMutationAgent(agentId, input)
-      if (!target) return Promise.reject(missingAgentError())
-      return api.diagnoseL4Rule(target, ruleId)
-    },
-    onError: (error) => {
-      messageStore.error(error, '启动 L4 诊断失败')
-    }
-  })
+/** @deprecated Use useDiagnoseService. Removed by F3b. */
+export function useDiagnoseRule() {
+  return deprecatedDiagnose(() => (locale.value === 'en-US' ? 'Failed to start HTTP diagnostics' : '启动 HTTP 诊断失败'))
+}
+
+/** @deprecated Use useDiagnoseService. Removed by F3b. */
+export function useDiagnoseL4Rule() {
+  return deprecatedDiagnose(() => (locale.value === 'en-US' ? 'Failed to start L4 diagnostics' : '启动 L4 诊断失败'))
 }
 
 export function diagnosticStateLabel(state) {

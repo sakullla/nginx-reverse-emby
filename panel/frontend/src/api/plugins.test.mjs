@@ -75,13 +75,16 @@ describe('plugin administration API', () => {
 })
 
 const publishedEntry = {
-  rule_id: 7,
+  service_id: 7,
   instance_id: 'official.waf-default',
   agent_id: 'edge-a',
   frontend_url: 'https://media.example.com',
   enabled: true,
   accessible: true
 }
+
+// rule_id is the @deprecated alias the projection keeps for the plugin pages.
+const projectedEntry = { ...publishedEntry, rule_id: 7 }
 
 const publishPayload = {
   instance_id: 'official.waf-default',
@@ -125,13 +128,14 @@ describe('plugin publish API', () => {
     expect(body).not.toHaveProperty('provider_id')
     expect(body).not.toHaveProperty('backends')
     expect(body).not.toHaveProperty('rule_id')
-    expect(result.published_entries).toEqual([publishedEntry])
+    expect(body).not.toHaveProperty('service_id')
+    expect(result.published_entries).toEqual([projectedEntry])
     expect(result.instance.bindings).toEqual([
       { consumer: { kind: 'http_rule', id: '7' }, target_agent_id: 'edge-a' }
     ])
   })
 
-  it('updates an existing published entry by original rule id only', async () => {
+  it('updates an existing published entry by its service id (deprecated rule_id input is translated)', async () => {
     post.mockResolvedValue({
       data: {
         result: {
@@ -148,13 +152,19 @@ describe('plugin publish API', () => {
 
     expect(post).toHaveBeenCalledTimes(1)
     expect(post.mock.calls[0][0]).toBe('/plugins/official.waf/publish')
-    expect(post.mock.calls[0][1].rule_id).toBe(7)
+    expect(post.mock.calls[0][1].service_id).toBe(7)
+    expect(post.mock.calls[0][1]).not.toHaveProperty('rule_id')
     expect(post.mock.calls[0][1].frontend_url).toBe('https://media-v2.example.com')
     expect(post.mock.calls[0][1].targets).toEqual(['edge-a'])
+
+    await plugins.publishPlugin('official.waf', { ...publishPayload, service_id: '9' })
+    expect(post.mock.calls[1][1].service_id).toBe(9)
+    await expect(plugins.publishPlugin('official.waf', { ...publishPayload, service_id: -1 }))
+      .rejects.toThrow('service id is invalid')
   })
 
   it('publishes another domain without a rule id so a separate entry can be created', async () => {
-    post.mockResolvedValue({ data: { result: { published_entries: [{ ...publishedEntry, rule_id: 8, frontend_url: 'https://alt.example.com' }] } } })
+    post.mockResolvedValue({ data: { result: { published_entries: [{ ...publishedEntry, service_id: 8, frontend_url: 'https://alt.example.com' }] } } })
 
     await plugins.publishPlugin('official.waf', {
       ...publishPayload,
@@ -163,24 +173,27 @@ describe('plugin publish API', () => {
 
     expect(post).toHaveBeenCalledTimes(1)
     expect(post.mock.calls[0][1]).not.toHaveProperty('rule_id')
+    expect(post.mock.calls[0][1]).not.toHaveProperty('service_id')
     expect(post.mock.calls[0][1].frontend_url).toBe('https://alt.example.com')
   })
 
-  it('unpublishes one published entry by original rule id and target', async () => {
+  it('unpublishes one published entry by service id and target', async () => {
     post.mockResolvedValue({ data: { result: { published_entries: [] } } })
 
-    const result = await plugins.unpublishPlugin('official.waf', { targets: ['edge-a'], rule_id: 7 })
+    const result = await plugins.unpublishPlugin('official.waf', { targets: ['edge-a'], service_id: 7 })
+    await plugins.unpublishPlugin('official.waf', { targets: ['edge-a'], rule_id: 8 })
 
-    expect(post).toHaveBeenCalledTimes(1)
-    expect(post).toHaveBeenCalledWith('/plugins/official.waf/unpublish', { targets: ['edge-a'], rule_id: 7 }, longRunningRequest)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post).toHaveBeenNthCalledWith(1, '/plugins/official.waf/unpublish', { targets: ['edge-a'], service_id: 7 }, longRunningRequest)
+    expect(post).toHaveBeenNthCalledWith(2, '/plugins/official.waf/unpublish', { targets: ['edge-a'], service_id: 8 }, longRunningRequest)
     expect(result.published_entries).toEqual([])
   })
 
-  it('rejects unpublish without exactly one target or a positive rule id', async () => {
-    await expect(plugins.unpublishPlugin('official.waf', { targets: ['edge-a', 'edge-b'], rule_id: 7 }))
+  it('rejects unpublish without exactly one target or a positive service id', async () => {
+    await expect(plugins.unpublishPlugin('official.waf', { targets: ['edge-a', 'edge-b'], service_id: 7 }))
       .rejects.toThrow('exactly one target is required')
-    await expect(plugins.unpublishPlugin('official.waf', { targets: ['edge-a'], rule_id: 0 }))
-      .rejects.toThrow('rule id is required')
+    await expect(plugins.unpublishPlugin('official.waf', { targets: ['edge-a'], service_id: 0 }))
+      .rejects.toThrow('service id is required')
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -207,7 +220,7 @@ describe('plugin publish API', () => {
     expect(post.mock.calls.some((call) => String(call[0]).includes('/rules') || String(call[0]).endsWith('/configure'))).toBe(false)
   })
 
-  it('projects published entries and http_rule bindings from plugin detail', async () => {
+  it('projects published entries (service_id, or rule_id from older control planes) and bindings from plugin detail', async () => {
     get.mockResolvedValue({
       data: {
         plugin: { plugin_id: 'team/plugin' },
@@ -230,6 +243,7 @@ describe('plugin publish API', () => {
     const detail = await plugins.fetchPluginDetail('team/plugin')
     expect(get).toHaveBeenCalledWith('/plugins/team%2Fplugin', longRunningRequest)
     expect(detail.published_entries).toEqual([{
+      service_id: 7,
       rule_id: 7,
       agent_id: 'edge-a',
       frontend_url: 'https://user:[REDACTED]@media.example.com',
@@ -251,7 +265,7 @@ describe('plugin publish API', () => {
     })
 
     const detail = await plugins.fetchPluginDetail('official.waf')
-    expect(detail.published_entries).toEqual([publishedEntry])
+    expect(detail.published_entries).toEqual([projectedEntry])
     expect(detail.instances[0].bindings).toEqual([])
   })
 })

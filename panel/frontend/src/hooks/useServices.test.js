@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { defineComponent, ref } from 'vue'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+
+const api = vi.hoisted(() => ({
+  fetchServicesPage: vi.fn(),
+  fetchAllServices: vi.fn(),
+  fetchService: vi.fn(),
+  previewService: vi.fn(),
+  createService: vi.fn(),
+  updateService: vi.fn(),
+  patchService: vi.fn(),
+  deleteService: vi.fn(),
+  retryService: vi.fn(),
+  diagnoseService: vi.fn(),
+  completeServiceCutover: vi.fn(),
+  cancelServiceCutover: vi.fn(),
+  batchServices: vi.fn(),
+  fetchAgentTask: vi.fn()
+}))
+const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
+
+vi.mock('../api', () => api)
+vi.mock('../stores/messages', () => ({ messageStore: messages }))
+
+import {
+  formatServiceMutationError,
+  serviceIsSettling,
+  useBatchServices,
+  useCancelServiceCutover,
+  useCompleteServiceCutover,
+  useCreateService,
+  useDeleteService,
+  useDiagnoseService,
+  usePatchService,
+  useRetryService,
+  useService,
+  useServicePreview,
+  useServices,
+  useUpdateService
+} from './useServices.js'
+import { useDiagnoseRule } from './useDiagnostics.js'
+
+function mountHook(setup) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  let result
+  const Harness = defineComponent({
+    setup() {
+      result = setup()
+      return () => null
+    }
+  })
+  const wrapper = mount(Harness, { global: { plugins: [[VueQueryPlugin, { queryClient }]] } })
+  return { result, wrapper, queryClient, invalidate }
+}
+
+function invalidatedKeys(invalidate) {
+  return invalidate.mock.calls.map((call) => call[0].queryKey)
+}
+
+function fieldError(status, code, fields) {
+  const error = new Error('rejected')
+  error.status = status
+  error.response = { status, data: { code, message: 'rejected', fields } }
+  return error
+}
+
+beforeEach(() => {
+  Object.values(api).forEach((fn) => fn.mockReset())
+  Object.values(messages).forEach((fn) => fn.mockReset())
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('useServices list', () => {
+  it('passes the normalized filters to the paged list and refetches when they change', async () => {
+    api.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0 } })
+    const kind = ref('web')
+    const q = ref(' emby ')
+    const { result, wrapper } = mountHook(() => useServices({ kind, agentId: ref('__all__'), q, page: 2, pageSize: 50, sort: '-name', status: 'pending', tag: 'media' }))
+    await flushPromises()
+
+    expect(api.fetchServicesPage).toHaveBeenLastCalledWith({
+      kind: 'web', agentId: undefined, status: 'pending', tag: 'media', q: 'emby', page: 2, pageSize: 50, sort: '-name'
+    })
+    expect(result.data.value.counts).toEqual({ all: 0, web: 0, port: 0 })
+
+    kind.value = 'port'
+    await flushPromises()
+    expect(api.fetchServicesPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'port' }))
+    wrapper.unmount()
+  })
+})
+
+describe('useService detail', () => {
+  it('loads one service and reports settling states', async () => {
+    api.fetchService.mockResolvedValue({ id: 7, status: 'active' })
+    const { result, wrapper } = mountHook(() => useService(ref(7)))
+    await flushPromises()
+
+    expect(api.fetchService).toHaveBeenCalledWith('7')
+    expect(result.data.value).toEqual({ id: 7, status: 'active' })
+    expect(serviceIsSettling({ status: 'active' })).toBe(false)
+    expect(serviceIsSettling({ status: 'pending' })).toBe(true)
+    expect(serviceIsSettling({ status: 'active', cutover: { mode: 'parallel' } })).toBe(true)
+    expect(serviceIsSettling({ status: 'deleting' })).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not query without an id', async () => {
+    const { wrapper } = mountHook(() => useService(ref('')))
+    await flushPromises()
+    expect(api.fetchService).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('service mutations', () => {
+  it('creates with an idempotency key and invalidates services and agents', async () => {
+    api.createService.mockResolvedValue({ service: { id: 9 }, operation: null })
+    const { result, invalidate, wrapper } = mountHook(() => useCreateService())
+
+    await result.mutateAsync({ input: { kind: 'web' }, idempotencyKey: 'k-1' })
+
+    expect(api.createService).toHaveBeenCalledWith({ kind: 'web' }, { idempotencyKey: 'k-1' })
+    expect(invalidatedKeys(invalidate)).toEqual(expect.arrayContaining([['services'], ['service', '9'], ['agents']]))
+    expect(messages.success).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('leaves field errors to the form and toasts other failures', async () => {
+    api.createService.mockRejectedValueOnce(fieldError(409, 'service_conflict', [{ field: 'entry.listen_port', message: 'in use' }]))
+    api.createService.mockRejectedValueOnce(new Error('network down'))
+    const { result, wrapper } = mountHook(() => useCreateService())
+
+    const conflict = await result.mutateAsync({ input: {} }).catch((error) => error)
+    expect(conflict).toMatchObject({ conflict: true, fieldErrors: { 'entry.listen_port': 'in use' } })
+    expect(messages.error).not.toHaveBeenCalled()
+
+    await result.mutateAsync({ input: {} }).catch(() => {})
+    expect(messages.error).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('can silence every toast', async () => {
+    api.updateService.mockRejectedValueOnce(new Error('boom'))
+    api.updateService.mockResolvedValueOnce({ service: { id: 3 } })
+    const { result, invalidate, wrapper } = mountHook(() => useUpdateService({ notify: false }))
+
+    await result.mutateAsync({ id: 3, input: {} }).catch(() => {})
+    await result.mutateAsync({ id: 3, input: { kind: 'port' }, idempotencyKey: 'u' })
+
+    expect(api.updateService).toHaveBeenLastCalledWith(3, { kind: 'port' }, { idempotencyKey: 'u' })
+    expect(invalidatedKeys(invalidate)).toEqual(expect.arrayContaining([['service', '3']]))
+    expect(messages.error).not.toHaveBeenCalled()
+    expect(messages.success).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('patches, deletes, retries and drives the cutover by id', async () => {
+    for (const fn of [api.patchService, api.deleteService, api.retryService, api.completeServiceCutover, api.cancelServiceCutover]) {
+      fn.mockResolvedValue({ service: { id: 4 } })
+    }
+    const { result, wrapper } = mountHook(() => ({
+      patch: usePatchService(),
+      remove: useDeleteService(),
+      retry: useRetryService(),
+      complete: useCompleteServiceCutover(),
+      cancel: useCancelServiceCutover()
+    }))
+
+    await result.patch.mutateAsync({ id: 4, patch: { name: 'N' } })
+    await result.remove.mutateAsync({ id: 4, idempotencyKey: 'd' })
+    await result.retry.mutateAsync(4)
+    await result.complete.mutateAsync(4)
+    await result.cancel.mutateAsync({ id: 4 })
+
+    expect(api.patchService).toHaveBeenCalledWith(4, { name: 'N' }, { idempotencyKey: undefined })
+    expect(api.deleteService).toHaveBeenCalledWith(4, { idempotencyKey: 'd' })
+    expect(api.retryService).toHaveBeenCalledWith(4, { idempotencyKey: undefined })
+    expect(api.completeServiceCutover).toHaveBeenCalledWith(4, { idempotencyKey: undefined })
+    expect(api.cancelServiceCutover).toHaveBeenCalledWith(4, { idempotencyKey: undefined })
+    wrapper.unmount()
+  })
+
+  it('previews without toasts and diagnoses by service id', async () => {
+    api.previewService.mockResolvedValue({ valid: true, errors: [], plan: {} })
+    api.diagnoseService.mockResolvedValue({ task_id: 't', agent_id: 'edge' })
+    const { result, wrapper } = mountHook(() => ({ preview: useServicePreview(), diagnose: useDiagnoseService(), legacy: useDiagnoseRule('ignored') }))
+
+    await result.preview.mutateAsync({ input: { kind: 'web' }, id: 5 })
+    await result.diagnose.mutateAsync({ id: 5 })
+    await result.legacy.mutateAsync({ id: 6, agentId: 'edge' })
+
+    expect(api.previewService).toHaveBeenCalledWith({ kind: 'web' }, { id: 5 })
+    expect(api.diagnoseService).toHaveBeenNthCalledWith(1, 5)
+    expect(api.diagnoseService).toHaveBeenNthCalledWith(2, 6)
+    wrapper.unmount()
+  })
+
+  it('reports partial batch failures', async () => {
+    api.batchServices.mockResolvedValue({ action: 'enable', items: [{ id: 1, ok: true }, { id: 2, ok: false }], succeeded: 1, failed: 1 })
+    const { result, invalidate, wrapper } = mountHook(() => useBatchServices())
+
+    await result.mutateAsync({ action: 'enable', ids: [1, 2] })
+
+    expect(api.batchServices).toHaveBeenCalledWith('enable', [1, 2], { idempotencyKey: undefined })
+    expect(invalidatedKeys(invalidate)).toEqual(expect.arrayContaining([['services'], ['service', '1'], ['service', '2']]))
+    expect(messages.warning).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
+describe('formatServiceMutationError', () => {
+  it('turns the master DNS target constraint into an actionable message', () => {
+    const error = new Error('request failed')
+    error.response = { data: { message: 'invalid argument: master_cf_dns certificates can only target the local master agent; use local_http01 for remote agents' } }
+
+    expect(formatServiceMutationError(error).message).toBe('远程节点不能使用主控 DNS 证书，请改用“节点 HTTP-01”证书，或把入口放在本地主控节点。')
+  })
+
+  it('explains forbidden services and preserves unrelated errors', () => {
+    const forbidden = new Error('forbidden')
+    forbidden.status = 403
+    expect(formatServiceMutationError(forbidden).message).toBe('没有权限操作该服务或它引用的资源')
+
+    const error = new Error('network unavailable')
+    expect(formatServiceMutationError(error)).toBe(error)
+  })
+})

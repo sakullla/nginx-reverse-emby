@@ -1,15 +1,16 @@
 // Area: agents (list, rename, update, apply, delete).
 import { api, isDev, longRunningRequest, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
-import { mockRulesByAgent } from './httpRules.js'
+import { removeMockServicesOfAgent } from './services.js'
+import { normalizeAgentList, normalizeAgentSummary } from '../../serviceReferences.js'
 
 export async function fetchAgents() {
   if (isDev) {
     await sleep()
-    return [...mockAgents]
+    return normalizeAgentList(mockAgents)
   }
   const { data } = await api.get('/agents')
-  return data.agents || []
+  return normalizeAgentList(data.agents)
 }
 
 export async function applyConfig(agentId) {
@@ -33,8 +34,9 @@ export async function deleteAgent(agentId) {
     await sleep()
     const index = mockAgents.findIndex((agent) => agent.id === agentId)
     if (index !== -1) {
-      delete mockRulesByAgent[agentId]
-      return mockAgents.splice(index, 1)[0]
+      const removed = mockAgents.splice(index, 1)[0]
+      removeMockServicesOfAgent(agentId)
+      return removed
     }
     return null
   }
@@ -67,7 +69,7 @@ export async function updateAgent(agentId, payload = {}) {
     if (Object.prototype.hasOwnProperty.call(payload, 'traffic_stats_interval')) {
       agent.traffic_stats_interval = String(payload.traffic_stats_interval || '').trim()
     }
-    return { ...agent }
+    return normalizeAgentSummary({ ...agent })
   }
   const { data } = await api.patch(`/agents/${encodeURIComponent(agentId)}`, payload)
   return data.agent

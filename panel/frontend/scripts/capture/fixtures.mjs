@@ -18,7 +18,9 @@ export const fixtureAgents = [
     status: 'online',
     desired_revision: 4,
     current_revision: 4,
-    last_apply_status: 'success'
+    last_apply_status: 'success',
+    services_count: { web: 2, port: 1 },
+    config_blocked: ''
   },
   {
     id: 'edge-hk',
@@ -26,7 +28,10 @@ export const fixtureAgents = [
     status: 'online',
     desired_revision: 4,
     current_revision: 3,
-    last_apply_status: 'failed'
+    last_apply_status: 'failed',
+    services_count: { web: 1, port: 0 },
+    // Lacks service_snapshot_v2: receives no new configuration until upgraded.
+    config_blocked: 'needs_upgrade'
   }
 ]
 

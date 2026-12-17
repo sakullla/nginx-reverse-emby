@@ -59,7 +59,7 @@ export function exactIdItems({ search, pageItems, resolvedMatch, agentFilter, en
 }
 
 /**
- * 在 fetchAllAgentsRules 返回结构中查找匹配 id 的规则
+ * @deprecated 在 fetchAllAgentsRules 返回结构中查找匹配 id 的规则（规则页面删除后移除）
  * @param {Array<{agentId: string, rules: Array}>} allRulesData
  * @param {string} id
  * @returns {{ agentId: string, record: object, type: 'rule' } | null}
@@ -76,7 +76,7 @@ function findRule(allRulesData, id) {
 }
 
 /**
- * 在 fetchAllAgentsL4Rules 返回结构中查找匹配 id 的 L4 规则
+ * @deprecated 在 fetchAllAgentsL4Rules 返回结构中查找匹配 id 的 L4 规则（规则页面删除后移除）
  */
 function findL4Rule(allL4Data, id) {
   for (const group of allL4Data || []) {
@@ -118,14 +118,32 @@ function findRelayListener(allRelayData, id) {
 }
 
 /**
+ * 在服务列表（fetchAllServices 的结果，扁平数组）中查找匹配 id 的服务；
+ * agentId 为服务入口节点。
+ */
+function findService(services, id) {
+  for (const service of services || []) {
+    if (String(service?.id) === id) {
+      return { agentId: String(service.entry_agent_id || ''), record: service, type: 'service' }
+    }
+  }
+  return null
+}
+
+/**
  * 跨所有 agent 数据按 id 查找记录
- * @param {object} allData - 包含 rules/l4Rules/certificates/relayListeners 的数据
+ * @param {object} allData - 包含 services/rules/l4Rules/certificates/relayListeners 的数据
  * @param {string} id - 要查找的记录 id
- * @param {string} [type] - 限定类型：'rule'|'l4'|'cert'|'relay'，不传则搜全部
+ * @param {string} [type] - 限定类型：'service'|'rule'|'l4'|'cert'|'relay'，不传则搜全部
  * @returns {{ agentId: string, record: object, type: string } | null}
  */
 export function findRecordInAgents(allData, id, type) {
   if (!allData || !id) return null
+
+  if (!type || type === 'service') {
+    const found = findService(allData.services, id)
+    if (found) return found
+  }
 
   if (!type || type === 'rule') {
     const found = findRule(allData.rules, id)
@@ -158,6 +176,11 @@ export function findAllMatchesInAgents(allData, id, filters = {}) {
 
   const matches = []
 
+  for (const service of allData.services || []) {
+    if (String(service?.id) === id && recordMatchesFilters(service, filters)) {
+      matches.push({ agentId: String(service.entry_agent_id || ''), record: service, type: 'service' })
+    }
+  }
   for (const group of allData.rules || []) {
     for (const rule of group.rules || []) {
       if (String(rule.id) === id && recordMatchesFilters(rule, filters)) {

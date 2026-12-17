@@ -26,8 +26,18 @@ function lastSeenAtRecencyRank(agent, nowMs) {
   return 0
 }
 
-function totalRulesCount(agent) {
-  return (agent.http_rules_count || 0) + (agent.l4_rules_count || 0)
+// services_count {web, port} replaces http_rules_count / l4_rules_count;
+// the legacy fields are read only when an agent lacks services_count.
+function webServicesCount(agent) {
+  return Number(agent?.services_count?.web ?? agent?.http_rules_count) || 0
+}
+
+function portServicesCount(agent) {
+  return Number(agent?.services_count?.port ?? agent?.l4_rules_count) || 0
+}
+
+function totalServicesCount(agent) {
+  return webServicesCount(agent) + portServicesCount(agent)
 }
 
 function arraysShallowEqual(a, b) {
@@ -173,11 +183,18 @@ export function useAgentFilters(agentsRef) {
             sensitivity: 'base'
           })
           break
-        case 'http_rules_count':
-          comparison = (a.http_rules_count || 0) - (b.http_rules_count || 0)
+        case 'services_count':
+          comparison = totalServicesCount(a) - totalServicesCount(b)
           break
+        // web/port service counts; http_rules_count / l4_rules_count are the
+        // @deprecated sort keys AgentFilterBar still sends (F5 renames them).
+        case 'web_services_count':
+        case 'http_rules_count':
+          comparison = webServicesCount(a) - webServicesCount(b)
+          break
+        case 'port_services_count':
         case 'l4_rules_count':
-          comparison = (a.l4_rules_count || 0) - (b.l4_rules_count || 0)
+          comparison = portServicesCount(a) - portServicesCount(b)
           break
         case 'last_seen_at':
         default:
@@ -187,7 +204,7 @@ export function useAgentFilters(agentsRef) {
             comparison = lastSeenAtMinuteTime(a) - lastSeenAtMinuteTime(b)
           }
           if (comparison === 0) {
-            comparison = totalRulesCount(a) - totalRulesCount(b)
+            comparison = totalServicesCount(a) - totalServicesCount(b)
           }
           break
       }

@@ -33,7 +33,7 @@ describe('plugin publish projection', () => {
       data: {
         result: {
           published_entries: [{
-            rule_id: 12,
+            service_id: 12,
             agent_id: 'edge-a',
             frontend_url: 'https://user:secret@edge.example.com',
             enabled: true,
@@ -54,6 +54,7 @@ describe('plugin publish projection', () => {
     expect(mocks.post).toHaveBeenCalledTimes(1)
     expect(mocks.post.mock.calls[0][0]).toBe('/plugins/official.waf/publish')
     expect(result.published_entries).toEqual([{
+      service_id: 12,
       rule_id: 12,
       agent_id: 'edge-a',
       frontend_url: 'https://user:[REDACTED]@edge.example.com',
@@ -66,7 +67,7 @@ describe('plugin publish projection', () => {
     mocks.get.mockResolvedValue({
       data: {
         published_entries: [{
-          rule_id: 12,
+          service_id: 12,
           agent_id: 'edge-a',
           frontend_url: 'https://edge.example.com',
           enabled: false,
@@ -80,6 +81,7 @@ describe('plugin publish projection', () => {
 
     const detail = await fetchPluginDetail('official.waf')
     expect(detail.published_entries[0]).toMatchObject({
+      service_id: 12,
       rule_id: 12,
       agent_id: 'edge-a',
       frontend_url: 'https://edge.example.com',

@@ -9,6 +9,7 @@ import {
   SYSTEM_RELAY_CA_TAG,
   SYSTEM_RELAY_TUNNEL_TAG
 } from './_shared.js'
+import { mockServicesUsingDomain } from './services.js'
 
 // Certificates (per-agent, like HTTP/L4)
 const MOCK_CERT_NOT_AFTER_FAR = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
@@ -33,6 +34,11 @@ const mockCertsByAgent = {
 }
 let mockCertIdCounter = 10
 
+// Certificates list the web services served under their domain.
+function withUsedByServices(cert) {
+  return { ...cert, used_by_services: cert.usage === 'relay_ca' || cert.usage === 'relay_tunnel' ? [] : mockServicesUsingDomain(cert.domain) }
+}
+
 function hasMockCertificateTag(certificate, tag) {
   return Array.isArray(certificate?.tags) && certificate.tags.includes(tag)
 }
@@ -46,7 +52,7 @@ function isMockSystemManagedRelayListenerPayload(payload) {
 }
 
 export async function fetchCertificates(agentId) {
-  if (isDev) { await sleep(); return [...(mockCertsByAgent[agentId] || [])] }
+  if (isDev) { await sleep(); return (mockCertsByAgent[agentId] || []).map(withUsedByServices) }
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/certificates`)
   return data.certificates || []
 }
@@ -132,7 +138,7 @@ export async function issueCertificate(agentId, id) {
 export async function fetchAllAgentsCertificates(agentIds) {
   if (isDev) {
     await sleep()
-    return agentIds.map((agentId) => ({ agentId, certificates: [...(mockCertsByAgent[agentId] || [])] }))
+    return agentIds.map((agentId) => ({ agentId, certificates: (mockCertsByAgent[agentId] || []).map(withUsedByServices) }))
   }
   const results = await Promise.allSettled(
     agentIds.map((agentId) =>
@@ -148,13 +154,13 @@ export async function fetchAllAgentsCertificates(agentIds) {
 function listMockCertificates(agentId) {
   if (agentId) {
     return (mockCertsByAgent[agentId] || []).map((cert) => ({
-      ...cert,
+      ...withUsedByServices(cert),
       agent_id: String(cert.agent_id || agentId)
     }))
   }
   return Object.entries(mockCertsByAgent).flatMap(([id, certs]) =>
     (certs || []).map((cert) => ({
-      ...cert,
+      ...withUsedByServices(cert),
       agent_id: String(cert.agent_id || id)
     }))
   )

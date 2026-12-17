@@ -1,4 +1,5 @@
 import { api } from './client'
+import { normalizeAlertDelivery } from './serviceReferences.js'
 
 export const ALERT_CHANNEL_TYPES = [
   { id: 'webhook', label: 'Webhook' },
@@ -51,7 +52,8 @@ export async function fetchAlertDeliveries(params = {}) {
   if (params.status) query.status = params.status
   if (params.limit) query.limit = params.limit
   const res = await api.get('/alerts/deliveries', { params: query })
-  return Array.isArray(res.data?.deliveries) ? res.data.deliveries : []
+  // Node, traffic and certificate events carry affected_services.
+  return Array.isArray(res.data?.deliveries) ? res.data.deliveries.map(normalizeAlertDelivery) : []
 }
 
 export async function clearAlertDeliveries() {

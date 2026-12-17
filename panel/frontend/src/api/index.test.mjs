@@ -112,6 +112,34 @@ describe('api facade', () => {
 
     expect(devRuntime.fetchTrafficAggregate).toEqual(expect.any(Function))
   })
+
+  it('exposes the service center and no rule-era writes from both runtimes', async () => {
+    const api = await import('./index.js')
+    const devRuntime = await vi.importActual('./devRuntime.js')
+    const runtime = await vi.importActual('./runtime.js')
+    const serviceFunctions = [
+      'fetchServicesPage', 'fetchAllServices', 'fetchService', 'previewService', 'createService', 'updateService',
+      'patchService', 'deleteService', 'retryService', 'diagnoseService', 'completeServiceCutover',
+      'cancelServiceCutover', 'batchServices'
+    ]
+    const removed = [
+      'createRule', 'updateRule', 'deleteRule', 'diagnoseRule', 'createL4Rule', 'updateL4Rule', 'deleteL4Rule',
+      'diagnoseL4Rule', 'fetchAccessServices', 'fetchAccessService', 'createAccessService', 'updateAccessService',
+      'correctAccessService', 'retryAccessService', 'deleteAccessService', 'confirmAccessServiceClient',
+      'retireAccessService', 'abandonAccessService'
+    ]
+
+    for (const name of serviceFunctions) {
+      expect(api[name], `facade ${name}`).toEqual(expect.any(Function))
+      expect(devRuntime[name], `dev ${name}`).toEqual(expect.any(Function))
+      expect(runtime[name], `runtime ${name}`).toEqual(expect.any(Function))
+    }
+    for (const name of removed) {
+      expect(name in api, `facade ${name}`).toBe(false)
+      expect(name in devRuntime, `dev ${name}`).toBe(false)
+      expect(name in runtime, `runtime ${name}`).toBe(false)
+    }
+  })
 })
 
 describe('runtime traffic APIs', () => {

@@ -1,0 +1,293 @@
+import { computed, unref } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import * as api from '../api'
+import { SERVICE_TRANSITIONAL_STATUSES, buildServiceListParams, normalizeServiceError } from '../api/serviceModel.js'
+import { locale } from '../i18n/index.js'
+import { messageStore } from '../stores/messages'
+
+/** Query key roots: every service list lives under ['services'], one service under ['service', id]. */
+export const SERVICES_QUERY_KEY = 'services'
+export const SERVICE_QUERY_KEY = 'service'
+/** Poll interval while a service settles (pending, deleting, cutover). */
+export const SERVICE_SETTLING_REFETCH_MS = 3000
+
+function bilingual(zh, en) {
+  return locale.value === 'en-US' ? en : zh
+}
+
+function serviceIdOf(input) {
+  if (input && typeof input === 'object') return input.id ?? input.serviceId ?? input.service_id
+  return input
+}
+
+/**
+ * Error text for a failed service write. Field errors stay with their
+ * fields (forms render error.fieldErrors); the toast summarizes them.
+ */
+export function formatServiceMutationError(error) {
+  const normalized = normalizeServiceError(error)
+  const message = normalized?.response?.data?.message || normalized?.message || ''
+  if (message.includes('master_cf_dns certificates') && message.includes('local master agent')) {
+    const friendly = new Error(bilingual(
+      '远程节点不能使用主控 DNS 证书，请改用“节点 HTTP-01”证书，或把入口放在本地主控节点。',
+      'Remote nodes cannot use the master DNS certificate. Use a node HTTP-01 certificate or place the entry on the local master node.'
+    ))
+    return Object.assign(friendly, { code: normalized.code, status: normalized.status, fields: normalized.fields, fieldErrors: normalized.fieldErrors })
+  }
+  if (normalized?.forbidden) {
+    const friendly = new Error(bilingual('没有权限操作该服务或它引用的资源', 'You do not have access to this service or a resource it uses'))
+    return Object.assign(friendly, { code: normalized.code, status: normalized.status, fields: normalized.fields || [], fieldErrors: normalized.fieldErrors || {} })
+  }
+  return normalized
+}
+
+/** True when the error is reported next to its fields rather than as a toast. */
+export function isServiceFieldError(error) {
+  return Array.isArray(error?.fields) && error.fields.length > 0
+}
+
+function reportError(error, title, notify) {
+  const formatted = formatServiceMutationError(error)
+  if (notify === false) return formatted
+  if (notify === 'auto' && isServiceFieldError(formatted)) return formatted
+  messageStore.error(formatted, title)
+  return formatted
+}
+
+function invalidateServices(qc, id) {
+  qc.invalidateQueries({ queryKey: [SERVICES_QUERY_KEY] })
+  if (id != null && id !== '') qc.invalidateQueries({ queryKey: [SERVICE_QUERY_KEY, String(id)] })
+  // Agent summaries carry services_count; traffic and dashboards list services.
+  qc.invalidateQueries({ queryKey: ['agents'] })
+}
+
+/**
+ * Paged service list (GET /services).
+ * @param {{ kind?, agentId?, status?, tag?, q?, page?, pageSize?, sort?, enabled? }} options refs or values
+ * Returns the vue-query result whose data is { items, total, page, page_size, counts }.
+ */
+export function useServices(options = {}) {
+  const params = computed(() => buildServiceListParams({
+    kind: unref(options.kind),
+    agentId: unref(options.agentId ?? options.agentFilter),
+    status: unref(options.status),
+    tag: unref(options.tag),
+    q: unref(options.q),
+    page: unref(options.page),
+    pageSize: unref(options.pageSize),
+    sort: unref(options.sort)
+  }))
+  return useQuery({
+    queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
+    queryFn: () => {
+      const value = params.value
+      return api.fetchServicesPage({
+        kind: value.kind,
+        agentId: value.agent_id,
+        status: value.status,
+        tag: value.tag,
+        q: value.q,
+        page: value.page,
+        pageSize: value.page_size,
+        sort: value.sort
+      })
+    },
+    enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
+    placeholderData: (previous) => previous,
+    refetchInterval: options.refetchInterval
+  })
+}
+
+/** Every visible service matching the filters (pickers, search, counts by node). */
+export function useAllServices(options = {}) {
+  const params = computed(() => buildServiceListParams({
+    kind: unref(options.kind),
+    agentId: unref(options.agentId ?? options.agentFilter),
+    status: unref(options.status),
+    tag: unref(options.tag),
+    q: unref(options.q),
+    sort: unref(options.sort),
+    all: true
+  }))
+  return useQuery({
+    queryKey: computed(() => [SERVICES_QUERY_KEY, 'all', params.value]),
+    queryFn: () => {
+      const value = params.value
+      return api.fetchAllServices({
+        kind: value.kind,
+        agentId: value.agent_id,
+        status: value.status,
+        tag: value.tag,
+        q: value.q,
+        sort: value.sort
+      })
+    },
+    enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled))))
+  })
+}
+
+/** True while the service changes on its own (pending, deleting, entry cutover). */
+export function serviceIsSettling(service) {
+  if (!service) return false
+  return SERVICE_TRANSITIONAL_STATUSES.includes(service.status) || Boolean(service.cutover) || service.deletion?.pending === true
+}
+
+/**
+ * One service (GET /services/{id}). Polls while the service settles so
+ * pending → active, cutover and deleting progress show without reloads.
+ */
+export function useService(id, options = {}) {
+  const serviceId = computed(() => {
+    const value = unref(id)
+    return value == null ? '' : String(value).trim()
+  })
+  return useQuery({
+    queryKey: computed(() => [SERVICE_QUERY_KEY, serviceId.value]),
+    queryFn: () => api.fetchService(serviceId.value),
+    enabled: computed(() => Boolean(serviceId.value) && (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
+    refetchInterval: (query) => (serviceIsSettling(query.state.data) ? (options.settlingInterval || SERVICE_SETTLING_REFETCH_MS) : false),
+    retry: (count, error) => !(error?.status === 404 || error?.status === 403) && count < 2
+  })
+}
+
+/** Dry run (POST /services/preview). Variables: { input, id? }. Never toasts. */
+export function useServicePreview() {
+  return useMutation({
+    mutationFn: ({ input, id } = {}) => api.previewService(input, { id }),
+    onError: (error) => formatServiceMutationError(error)
+  })
+}
+
+/**
+ * Create. Variables: { input, idempotencyKey? }. Field errors are left to
+ * the form (notify "auto"); pass { notify: false } to silence every toast.
+ */
+export function useCreateService(options = {}) {
+  const qc = useQueryClient()
+  const notify = options.notify ?? 'auto'
+  return useMutation({
+    mutationFn: ({ input, idempotencyKey } = {}) => api.createService(input, { idempotencyKey }),
+    onSuccess: (result) => {
+      invalidateServices(qc, result?.service?.id)
+      if (notify !== false) messageStore.success(bilingual('服务已保存，等待生效', 'Service saved; waiting to take effect'))
+    },
+    onError: (error) => reportError(error, bilingual('创建服务失败', 'Failed to create service'), notify)
+  })
+}
+
+/** Replace (PUT). Variables: { id, input, idempotencyKey? }. */
+export function useUpdateService(options = {}) {
+  const qc = useQueryClient()
+  const notify = options.notify ?? 'auto'
+  return useMutation({
+    mutationFn: ({ id, input, idempotencyKey } = {}) => api.updateService(id, input, { idempotencyKey }),
+    onSuccess: (result, variables) => {
+      invalidateServices(qc, variables?.id ?? result?.service?.id)
+      if (notify !== false) messageStore.success(bilingual('服务已更新，等待生效', 'Service updated; waiting to take effect'))
+    },
+    onError: (error) => reportError(error, bilingual('更新服务失败', 'Failed to update service'), notify)
+  })
+}
+
+/** Single fields (PATCH): { id, patch: { name?, tags?, enabled?, client_check? }, idempotencyKey? }. */
+export function usePatchService(options = {}) {
+  const qc = useQueryClient()
+  const notify = options.notify ?? 'auto'
+  return useMutation({
+    mutationFn: ({ id, patch, idempotencyKey } = {}) => api.patchService(id, patch, { idempotencyKey }),
+    onSuccess: (_result, variables) => invalidateServices(qc, variables?.id),
+    onError: (error) => reportError(error, bilingual('修改服务失败', 'Failed to change service'), notify)
+  })
+}
+
+function serviceActionMutation(run, failureTitle, successText, options = {}) {
+  const qc = useQueryClient()
+  const notify = options.notify ?? true
+  return useMutation({
+    mutationFn: (input) => {
+      const id = serviceIdOf(input)
+      const idempotencyKey = input && typeof input === 'object' ? input.idempotencyKey : undefined
+      return run(id, { idempotencyKey })
+    },
+    onSuccess: (_result, input) => {
+      invalidateServices(qc, serviceIdOf(input))
+      if (notify !== false && successText) messageStore.success(successText())
+    },
+    onError: (error) => reportError(error, failureTitle(), notify)
+  })
+}
+
+/** Delete: variables id or { id, idempotencyKey }. The service stays "deleting" until every node applied it. */
+export function useDeleteService(options = {}) {
+  return serviceActionMutation(
+    (id, opts) => api.deleteService(id, opts),
+    () => bilingual('删除服务失败', 'Failed to delete service'),
+    () => bilingual('已开始删除服务', 'Service deletion started'),
+    options
+  )
+}
+
+/** Retry the last failed apply / certificate issue. */
+export function useRetryService(options = {}) {
+  return serviceActionMutation(
+    (id, opts) => api.retryService(id, opts),
+    () => bilingual('重试失败', 'Retry failed'),
+    () => bilingual('已重新提交', 'Retry submitted'),
+    options
+  )
+}
+
+/** Complete a parallel entry cutover (the old entry is retired). */
+export function useCompleteServiceCutover(options = {}) {
+  return serviceActionMutation(
+    (id, opts) => api.completeServiceCutover(id, opts),
+    () => bilingual('完成切换失败', 'Failed to complete the cutover'),
+    () => bilingual('正在移除旧入口', 'Retiring the old entry'),
+    options
+  )
+}
+
+/** Cancel an entry cutover (the old entry keeps serving). */
+export function useCancelServiceCutover(options = {}) {
+  return serviceActionMutation(
+    (id, opts) => api.cancelServiceCutover(id, opts),
+    () => bilingual('取消切换失败', 'Failed to cancel the cutover'),
+    () => bilingual('已取消切换', 'Cutover cancelled'),
+    options
+  )
+}
+
+/**
+ * Diagnose (POST /services/{id}/diagnose). Resolves { task_id, agent_id, task };
+ * poll it with useDiagnosticTask(agent_id, task_id).
+ */
+export function useDiagnoseService(options = {}) {
+  const notify = options.notify ?? true
+  return useMutation({
+    mutationFn: (input) => api.diagnoseService(serviceIdOf(input)),
+    onError: (error) => reportError(error, bilingual('启动诊断失败', 'Failed to start diagnostics'), notify)
+  })
+}
+
+/** Batch enable/disable/delete: variables { action, ids }. Resolves { items, succeeded, failed }. */
+export function useBatchServices(options = {}) {
+  const qc = useQueryClient()
+  const notify = options.notify ?? true
+  return useMutation({
+    mutationFn: ({ action, ids, idempotencyKey } = {}) => api.batchServices(action, ids, { idempotencyKey }),
+    onSuccess: (result) => {
+      invalidateServices(qc)
+      for (const item of result?.items || []) qc.invalidateQueries({ queryKey: [SERVICE_QUERY_KEY, String(item.id)] })
+      if (notify === false) return
+      if (result?.failed > 0) {
+        messageStore.warning(bilingual(
+          `${result.succeeded} 个成功，${result.failed} 个失败`,
+          `${result.succeeded} succeeded, ${result.failed} failed`
+        ))
+      } else {
+        messageStore.success(bilingual(`已处理 ${result?.succeeded || 0} 个服务`, `${result?.succeeded || 0} services updated`))
+      }
+    },
+    onError: (error) => reportError(error, bilingual('批量操作失败', 'Batch operation failed'), notify)
+  })
+}

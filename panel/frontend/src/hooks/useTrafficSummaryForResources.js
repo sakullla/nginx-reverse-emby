@@ -9,12 +9,19 @@ import { summaryBucketForObject } from '../utils/trafficStats.js'
  * - Concrete agentId: one summary fetch (previous behavior).
  * - Blank / all-agents view: fetch summaries for distinct agent_id values on the
  *   current page items so card TrafficBar still renders.
+ * - Services are keyed by their entry node (entry_agent_id) and use the
+ *   "services" summary bucket (scope_type "service").
  */
+function resourceAgentId(resource) {
+  const aid = resource?.agent_id ?? resource?.entry_agent_id
+  return aid != null && String(aid).trim() ? String(aid) : null
+}
+
 export function useTrafficSummaryForResources({
   agentId,
   items,
   trafficStatsEnabled,
-  mapName,
+  mapName = 'services',
   refetchInterval = 10_000,
 } = {}) {
   const statsOn = computed(() => unref(trafficStatsEnabled) !== false)
@@ -30,8 +37,8 @@ export function useTrafficSummaryForResources({
     const list = unref(items) || []
     const ids = new Set()
     for (const item of list) {
-      const aid = item?.agent_id
-      if (aid != null && String(aid).trim()) ids.add(String(aid))
+      const aid = resourceAgentId(item)
+      if (aid) ids.add(aid)
     }
     return [...ids].sort()
   })
@@ -79,8 +86,7 @@ export function useTrafficSummaryForResources({
 
   function resolveAgentId(resource) {
     if (singleAgentId.value) return singleAgentId.value
-    const aid = resource?.agent_id
-    return aid != null && String(aid).trim() ? String(aid) : null
+    return resourceAgentId(resource)
   }
 
   function trafficFor(resource) {

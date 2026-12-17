@@ -30,8 +30,7 @@ const mockAgents = [
     is_local: true,
     outbound_proxy_url: '',
     last_seen_at: new Date().toISOString(),
-    http_rules_count: 12,
-    l4_rules_count: 3,
+    services_count: { web: 12, port: 3 },
     // revisions match + success → 所有规则显示"已生效"
     desired_revision: 5,
     current_revision: 5,
@@ -57,8 +56,7 @@ const mockAgents = [
     outbound_proxy_url: 'socks://user:xxxxx@127.0.0.1:1080',
     traffic_stats_interval: '30s',
     last_seen_at: new Date().toISOString(),
-    http_rules_count: 8,
-    l4_rules_count: 2,
+    services_count: { web: 8, port: 2 },
     // desired > current → 所有规则显示"待同步"
     desired_revision: 3,
     current_revision: 2,
@@ -83,8 +81,7 @@ const mockAgents = [
     is_local: false,
     outbound_proxy_url: '',
     last_seen_at: new Date().toISOString(),
-    http_rules_count: 5,
-    l4_rules_count: 1,
+    services_count: { web: 5, port: 1 },
     // revisions match but apply failed → 所有规则显示"应用失败"
     desired_revision: 2,
     current_revision: 2,
@@ -121,13 +118,14 @@ const mockAgents = [
         ? new Date(Date.now() - (i % 12 === 5 ? 3 * 3600 * 1000 : 2 * 86400 * 1000)).toISOString()
         : new Date().toISOString(),
       last_seen_ip: `10.0.${Math.floor(i / 10) + 1}.${(i % 10) + 10}`,
-      http_rules_count: (i % 20) + 1,
-      l4_rules_count: (i % 8) + 1,
+      services_count: { web: (i % 20) + 1, port: (i % 8) + 1 },
       desired_revision: rev,
       current_revision: isPending ? rev - 1 : rev,
       last_apply_revision: isPending ? rev - 1 : rev,
       last_apply_status: applyFailed ? 'failed' : 'success',
-      last_apply_message: applyFailed ? 'nginx config test failed' : ''
+      last_apply_message: applyFailed ? 'nginx config test failed' : '',
+      // Nodes without service_snapshot_v2 receive no new configuration.
+      ...(i % 9 === 4 ? { version: '0.9.4', config_blocked: 'needs_upgrade' } : {})
     }
   })
 ]

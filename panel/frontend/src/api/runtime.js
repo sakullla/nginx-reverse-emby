@@ -1,21 +1,32 @@
 import { api, longRunningRequest } from './client'
 import { operationFromEnvelope, preserveMutationEnvelope } from './operations'
 import { recordAcceptedOperation } from '../stores/operations'
+import { fetchAllServices, fetchServicesPage } from './services.js'
+import { groupRulesByAgent, serviceToHttpRule, serviceToL4Rule } from './serviceLegacyAdapters.js'
+import {
+  normalizeAgentList,
+  normalizeBackupCounts,
+  normalizeBackupImportResult,
+  normalizeBackupInclude,
+  normalizeCertificate,
+  normalizeTrafficSummary
+} from './serviceReferences.js'
 export { consumeAgentMonitorStream } from './agentMonitor'
 export {
-  fetchAccessServices,
-  fetchAccessService,
-  createAccessService,
-  updateAccessService,
-  correctAccessService,
-  retryAccessService,
-  deleteAccessService,
-  confirmAccessServiceClient,
-  retireAccessService,
-  abandonAccessService,
-} from './accessServices.js'
-
-const SUPPORTED_LOAD_BALANCING_STRATEGIES = new Set(['adaptive', 'round_robin', 'random'])
+  fetchServicesPage,
+  fetchAllServices,
+  fetchService,
+  previewService,
+  createService,
+  updateService,
+  patchService,
+  deleteService,
+  retryService,
+  diagnoseService,
+  completeServiceCutover,
+  cancelServiceCutover,
+  batchServices
+} from './services.js'
 
 function mutationResource(data, resourceKey, normalizer) {
   const result = preserveMutationEnvelope(data, resourceKey, normalizer)
@@ -27,68 +38,6 @@ function mutationEnvelope(data) {
   const operation = operationFromEnvelope(data)
   recordAcceptedOperation(operation)
   return operation ? { ...data, operation } : data
-}
-
-function normalizeHttpBackends(rule = {}) {
-  if (Array.isArray(rule.backends) && rule.backends.length > 0) {
-    return rule.backends
-      .map((backend) => {
-        if (backend?.kind === 'plugin_provider') {
-          const instanceId = String(backend?.plugin_provider?.instance_id || '').trim()
-          const providerId = String(backend?.plugin_provider?.provider_id || '').trim()
-          if (!instanceId || !providerId) return null
-          return {
-            kind: 'plugin_provider',
-            plugin_provider: { instance_id: instanceId, provider_id: providerId }
-          }
-        }
-        const url = String(backend?.url || '').trim()
-        return url ? { url } : null
-      })
-      .filter(Boolean)
-  }
-  return []
-}
-
-function normalizeLoadBalancingStrategy(value) {
-  const strategy = String(value || '').trim().toLowerCase()
-  return SUPPORTED_LOAD_BALANCING_STRATEGIES.has(strategy) ? strategy : 'adaptive'
-}
-
-function normalizeRelayLayers(value) {
-  if (!Array.isArray(value)) return []
-  return value
-    .map((layer) => Array.isArray(layer)
-      ? layer.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
-      : [])
-    .filter((layer) => layer.length > 0)
-}
-
-function normalizeEgressProfileID(payload = {}) {
-  const id = Number(payload.egress_profile_id)
-  return Number.isInteger(id) && id > 0 ? id : undefined
-}
-
-function normalizeExplicitEgressProfileID(payload = {}) {
-  if (!Object.prototype.hasOwnProperty.call(payload, 'egress_profile_id')) return undefined
-  if (payload.egress_profile_id === '' || payload.egress_profile_id == null) return undefined
-  const id = Number(payload.egress_profile_id)
-  return Number.isInteger(id) && id >= 0 ? id : undefined
-}
-
-function applyEgressProfileID(normalizedPayload, payload = {}) {
-  const explicitID = normalizeExplicitEgressProfileID(payload)
-  if (explicitID != null) {
-    normalizedPayload.egress_profile_id = explicitID
-    return normalizedPayload
-  }
-  const id = normalizeEgressProfileID(payload)
-  if (id) {
-    normalizedPayload.egress_profile_id = id
-  } else {
-    delete normalizedPayload.egress_profile_id
-  }
-  return normalizedPayload
 }
 
 function normalizeEgressProfilePayload(payload = {}) {
@@ -105,119 +54,6 @@ function normalizeEgressProfilePayload(payload = {}) {
     normalized.proxy_url = String(payload.proxy_url || '').trim()
   }
   return normalized
-}
-
-function normalizeHttpRule(rule = {}) {
-  const egressProfileID = normalizeEgressProfileID(rule)
-  return {
-    ...rule,
-    backends: normalizeHttpBackends(rule),
-    load_balancing: {
-      strategy: normalizeLoadBalancingStrategy(rule.load_balancing?.strategy)
-    },
-    relay_obfs: rule.relay_obfs === true,
-    egress_profile_id: egressProfileID
-  }
-}
-
-function normalizeL4Backends(rule = {}) {
-  if (Array.isArray(rule.backends) && rule.backends.length > 0) {
-    return rule.backends
-      .map((backend) => ({
-        host: String(backend?.host || '').trim(),
-        port: Number(backend?.port)
-      }))
-      .filter((backend) => backend.host && Number.isInteger(backend.port) && backend.port > 0)
-  }
-  return []
-}
-
-function normalizeL4Rule(rule = {}) {
-  const rawMode = String(rule.listen_mode || 'tcp').trim().toLowerCase()
-  const listenMode = rawMode === 'proxy'
-    ? 'proxy'
-    : (rawMode === 'tls_sni' ? 'tls_sni' : 'tcp')
-  const sniHosts = listenMode === 'tls_sni' && Array.isArray(rule.sni_hosts)
-    ? rule.sni_hosts.map((host) => String(host || '').trim()).filter(Boolean)
-    : []
-  const egressProfileID = normalizeEgressProfileID(rule)
-  return {
-    ...rule,
-    backends: normalizeL4Backends(rule),
-    load_balancing: {
-      strategy: normalizeLoadBalancingStrategy(rule.load_balancing?.strategy)
-    },
-    relay_obfs: rule.relay_obfs === true,
-    listen_mode: listenMode,
-    sni_hosts: sniHosts,
-    sni_default: listenMode === 'tls_sni' && rule.sni_default === true,
-    proxy_entry_auth: listenMode === 'proxy'
-      ? {
-          enabled: rule.proxy_entry_auth?.enabled === true,
-          username: String(rule.proxy_entry_auth?.username || ''),
-          password: String(rule.proxy_entry_auth?.password || '')
-        }
-      : { enabled: false, username: '', password: '' },
-    egress_profile_id: egressProfileID
-  }
-}
-
-function normalizeHttpRulePayloadObject(payload = {}, options = {}) {
-  const includeRelayDefaults = options.includeRelayDefaults === true
-  const { backend_url, relay_chain, ...rest } = payload
-  const normalizedPayload = {
-    ...rest,
-    frontend_url: String(payload.frontend_url || '').trim(),
-    backends: normalizeHttpBackends(payload),
-    load_balancing: {
-      strategy: normalizeLoadBalancingStrategy(payload.load_balancing?.strategy)
-    },
-    tags: payload.tags != null ? payload.tags : undefined,
-    enabled: payload.enabled !== false,
-    proxy_redirect: payload.proxy_redirect !== false,
-    pass_proxy_headers: payload.pass_proxy_headers === true,
-    user_agent: String(payload.user_agent || ''),
-    custom_headers: Array.isArray(payload.custom_headers) ? payload.custom_headers : []
-  }
-  if (Array.isArray(payload.relay_layers)) {
-    normalizedPayload.relay_layers = normalizeRelayLayers(payload.relay_layers)
-  } else if (includeRelayDefaults) {
-    normalizedPayload.relay_layers = []
-  }
-  if (payload.relay_obfs != null) {
-    normalizedPayload.relay_obfs = payload.relay_obfs === true
-  } else if (includeRelayDefaults) {
-    normalizedPayload.relay_obfs = false
-  }
-  return applyEgressProfileID(normalizedPayload, payload)
-}
-
-function normalizeL4RulePayload(payload = {}, options = {}) {
-  const includeRelayDefaults = options.includeRelayDefaults === true
-  const {
-    upstream_host,
-    upstream_port,
-    relay_chain,
-    ...rest
-  } = payload
-  const normalizedPayload = {
-    ...rest,
-    backends: normalizeL4Backends(payload),
-    load_balancing: {
-      strategy: normalizeLoadBalancingStrategy(payload.load_balancing?.strategy)
-    }
-  }
-  if (Array.isArray(payload.relay_layers)) {
-    normalizedPayload.relay_layers = normalizeRelayLayers(payload.relay_layers)
-  } else if (includeRelayDefaults) {
-    normalizedPayload.relay_layers = []
-  }
-  if (payload.relay_obfs != null) {
-    normalizedPayload.relay_obfs = payload.relay_obfs === true
-  } else if (includeRelayDefaults) {
-    normalizedPayload.relay_obfs = false
-  }
-  return applyEgressProfileID(normalizedPayload, payload)
 }
 
 function parseDownloadFilename(contentDisposition, fallback = 'nre-backup.tar.gz') {
@@ -304,18 +140,75 @@ async function fetchResourcePage(path, collectionKey, params = {}, itemNormalize
   return normalizeListPageResponse(data, collectionKey, itemNormalizer)
 }
 
-export async function fetchHttpRulesPage(params = {}) {
-  return fetchResourcePage('/http-rules', 'rules', params, normalizeHttpRule)
+// ---------------------------------------------------------------------------
+// @deprecated rule-shaped reads over /services. The rule APIs were removed;
+// these project service views into the HTTP/L4 rule shapes for the pages
+// that have not moved to services yet (see serviceLegacyAdapters.js for the
+// owning tasks). New code uses fetchServicesPage/fetchAllServices.
+// ---------------------------------------------------------------------------
+
+const LEGACY_SERVICE_STATUSES = new Set(['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting'])
+
+function legacyServicePageParams(kind, params = {}) {
+  const status = String(params.status || '').trim().toLowerCase()
+  return {
+    kind,
+    agentId: params.agentId != null ? params.agentId : params.agentFilter,
+    page: params.page,
+    pageSize: params.pageSize,
+    q: params.q,
+    status: LEGACY_SERVICE_STATUSES.has(status) ? status : undefined,
+    tags: params.tags
+  }
 }
 
+function entryServicesOf(services, agentId) {
+  const id = String(agentId || '').trim()
+  return services.filter((service) => service.entry_agent_id === id)
+}
+
+/** @deprecated Use fetchServicesPage({ kind: 'web' }). Removed by F3b. */
+export async function fetchHttpRulesPage(params = {}) {
+  const page = await fetchServicesPage(legacyServicePageParams('web', params))
+  return { ...page, items: page.items.map(serviceToHttpRule) }
+}
+
+/** @deprecated Use fetchServicesPage({ kind: 'port' }). Removed by F3b. */
 export async function fetchL4RulesPage(params = {}) {
-  return fetchResourcePage('/l4-rules', 'rules', params, normalizeL4Rule)
+  const page = await fetchServicesPage(legacyServicePageParams('port', params))
+  return { ...page, items: page.items.map(serviceToL4Rule) }
+}
+
+/** @deprecated Web services whose entry is on agentId, as HTTP rules. Removed by F5/F8. */
+export async function fetchRules(agentId) {
+  const services = await fetchAllServices({ kind: 'web', agentId })
+  return entryServicesOf(services, agentId).map(serviceToHttpRule)
+}
+
+/** @deprecated Port services whose entry is on agentId, as L4 rules. Removed by F5/F8. */
+export async function fetchL4Rules(agentId) {
+  const services = await fetchAllServices({ kind: 'port', agentId })
+  return entryServicesOf(services, agentId).map(serviceToL4Rule)
+}
+
+/** @deprecated [{ agentId, rules }] grouped by entry agent. Removed by F4/F7. */
+export async function fetchAllAgentsRules(agentIds) {
+  if (!Array.isArray(agentIds) || agentIds.length === 0) return []
+  const services = await fetchAllServices({ kind: 'web' })
+  return groupRulesByAgent(services.map(serviceToHttpRule), agentIds, 'rules')
+}
+
+/** @deprecated [{ agentId, l4Rules }] grouped by entry agent. Removed by F4. */
+export async function fetchAllAgentsL4Rules(agentIds) {
+  if (!Array.isArray(agentIds) || agentIds.length === 0) return []
+  const services = await fetchAllServices({ kind: 'port' })
+  return groupRulesByAgent(services.map(serviceToL4Rule), agentIds, 'l4Rules')
 }
 
 export async function fetchCertificatesPage(params = {}) {
   // Always include page so /certificates uses the paginated ListPage path
   // (legacy full list is only returned when no list query params are present).
-  return fetchResourcePage('/certificates', 'certificates', params)
+  return fetchResourcePage('/certificates', 'certificates', params, normalizeCertificate)
 }
 
 export async function fetchRelayListenersPage(params = {}) {
@@ -351,12 +244,12 @@ export async function importBackup(file) {
   const { data } = await api.post('/system/backup/import', formData, {
     timeout: 0
   })
-  return data
+  return normalizeBackupImportResult(data)
 }
 
 export async function fetchAgents() {
   const { data } = await api.get('/agents')
-  return data.agents || []
+  return normalizeAgentList(data.agents)
 }
 
 export async function fetchEgressProfiles() {
@@ -386,58 +279,16 @@ export async function fetchAgentStats(agentId) {
 
 export async function updateAgent(agentId, payload) {
   const { data } = await api.patch(`/agents/${encodeURIComponent(agentId)}`, payload)
-  return mutationResource(data, 'agent')
+  return mutationResource(data, 'agent', normalizeAgentSummaryValue)
 }
 
-export async function fetchRules(agentId) {
-  const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/rules`)
-  return (data.rules || []).map((rule) => normalizeHttpRule(rule))
+function normalizeAgentSummaryValue(agent) {
+  return agent && typeof agent === 'object' ? normalizeAgentList([agent])[0] : agent
 }
 
 export async function fetchHTTPBackendProviders(agentId) {
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/http-backend-providers`)
   return data.providers || []
-}
-
-export async function createRule(agentId, payloadOrFrontend) {
-  const payload = normalizeHttpRulePayloadObject(payloadOrFrontend && typeof payloadOrFrontend === 'object' && !Array.isArray(payloadOrFrontend)
-    ? payloadOrFrontend
-    : {}, { includeRelayDefaults: true })
-  const { data } = await api.post(
-    `/agents/${encodeURIComponent(agentId)}/rules`,
-    payload,
-    longRunningRequest
-  )
-  return mutationResource(data, 'rule', normalizeHttpRule)
-}
-
-export async function updateRule(agentId, id, payloadOrFrontend) {
-  const payload = normalizeHttpRulePayloadObject(payloadOrFrontend && typeof payloadOrFrontend === 'object' && !Array.isArray(payloadOrFrontend)
-    ? payloadOrFrontend
-    : {}, { includeRelayDefaults: false })
-  const { data } = await api.put(
-    `/agents/${encodeURIComponent(agentId)}/rules/${id}`,
-    payload,
-    longRunningRequest
-  )
-  return mutationResource(data, 'rule', normalizeHttpRule)
-}
-
-export async function deleteRule(agentId, id) {
-  const { data } = await api.delete(
-    `/agents/${encodeURIComponent(agentId)}/rules/${id}`,
-    longRunningRequest
-  )
-  return mutationResource(data, 'rule')
-}
-
-export async function diagnoseRule(agentId, ruleId) {
-  const { data } = await api.post(
-    `/agents/${encodeURIComponent(agentId)}/rules/${encodeURIComponent(ruleId)}/diagnose`,
-    {},
-    longRunningRequest
-  )
-  return mutationEnvelope(data)
 }
 
 export async function fetchAgentTask(agentId, taskId) {
@@ -464,89 +315,34 @@ export async function renameAgent(agentId, newName) {
   return mutationResource(data, 'agent')
 }
 
-export async function fetchAllAgentsRules(agentIds) {
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/rules`).then(({ data }) => ({
-        agentId,
-        rules: (data.rules || []).map((rule) => normalizeHttpRule(rule))
-      }))
-    )
-  )
-  return results
-    .filter((r) => r.status === 'fulfilled')
-    .map((r) => r.value)
-}
-
-export async function fetchAllAgentsL4Rules(agentIds) {
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/l4-rules`).then(({ data }) => ({
-        agentId,
-        l4Rules: (data.rules || []).map((rule) => normalizeL4Rule(rule))
-      }))
-    )
-  )
-  return results
-    .filter((r) => r.status === 'fulfilled')
-    .map((r) => r.value)
-}
-
 export async function checkHealth() {
   const { data } = await api.get('/health')
   return data
 }
 
-export async function fetchL4Rules(agentId) {
-  const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/l4-rules`)
-  return (data.rules || []).map((rule) => normalizeL4Rule(rule))
-}
-
-export async function createL4Rule(agentId, payload) {
-  const normalizedPayload = normalizeL4RulePayload(payload, { includeRelayDefaults: true })
-  const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/l4-rules`, normalizedPayload, longRunningRequest)
-  return mutationResource(data, 'rule', normalizeL4Rule)
-}
-
-export async function updateL4Rule(agentId, id, payload) {
-  const normalizedPayload = normalizeL4RulePayload(payload)
-  const { data } = await api.put(`/agents/${encodeURIComponent(agentId)}/l4-rules/${id}`, normalizedPayload, longRunningRequest)
-  return mutationResource(data, 'rule', normalizeL4Rule)
-}
-
-export async function deleteL4Rule(agentId, id) {
-  const { data } = await api.delete(`/agents/${encodeURIComponent(agentId)}/l4-rules/${id}`, longRunningRequest)
-  return mutationResource(data, 'rule')
-}
-
-export async function diagnoseL4Rule(agentId, ruleId) {
-  const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/l4-rules/${encodeURIComponent(ruleId)}/diagnose`, {}, longRunningRequest)
-  return mutationEnvelope(data)
-}
-
 export async function fetchCertificates(agentId) {
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/certificates`)
-  return data.certificates || []
+  return (data.certificates || []).map(normalizeCertificate)
 }
 
 export async function createCertificate(agentId, payload) {
   const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/certificates`, payload, longRunningRequest)
-  return mutationResource(data, 'certificate')
+  return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
 export async function updateCertificate(agentId, id, payload) {
   const { data } = await api.put(`/agents/${encodeURIComponent(agentId)}/certificates/${id}`, payload, longRunningRequest)
-  return mutationResource(data, 'certificate')
+  return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
 export async function deleteCertificate(agentId, id) {
   const { data } = await api.delete(`/agents/${encodeURIComponent(agentId)}/certificates/${id}`, longRunningRequest)
-  return mutationResource(data, 'certificate')
+  return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
 export async function issueCertificate(agentId, id) {
   const { data } = await api.post(`/agents/${encodeURIComponent(agentId)}/certificates/${id}/issue`, {}, longRunningRequest)
-  return mutationResource(data, 'certificate')
+  return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
 export async function fetchAllAgentsCertificates(agentIds) {
@@ -554,7 +350,7 @@ export async function fetchAllAgentsCertificates(agentIds) {
     agentIds.map((agentId) =>
       api.get(`/agents/${encodeURIComponent(agentId)}/certificates`).then(({ data }) => ({
         agentId,
-        certificates: data.certificates || []
+        certificates: (data.certificates || []).map(normalizeCertificate)
       }))
     )
   )
@@ -633,7 +429,7 @@ export async function deleteRelayListener(agentId, id) {
 
 export async function exportBackupSelective(include) {
   const params = new URLSearchParams()
-  params.set('include', include.join(','))
+  params.set('include', normalizeBackupInclude(include).join(','))
   const response = await api.get(`/system/backup/export?${params.toString()}`, {
     responseType: 'blob',
     timeout: 0
@@ -650,12 +446,12 @@ export async function importBackupPreview(file) {
   const { data } = await api.post('/system/backup/import/preview', formData, {
     timeout: 0
   })
-  return data
+  return normalizeBackupImportResult(data)
 }
 
 export async function fetchBackupResourceCounts() {
   const { data } = await api.get('/system/backup/counts')
-  return data
+  return { ...data, counts: normalizeBackupCounts(data?.counts) }
 }
 
 export async function fetchTrafficPolicy(agentId) {
@@ -670,7 +466,7 @@ export async function updateTrafficPolicy(agentId, patch) {
 
 export async function fetchTrafficSummary(agentId) {
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/traffic-summary`)
-  return data.summary
+  return normalizeTrafficSummary(data.summary)
 }
 
 export async function fetchTrafficTrend(agentId, params = {}) {

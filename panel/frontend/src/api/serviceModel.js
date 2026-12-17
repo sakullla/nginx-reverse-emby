@@ -1,0 +1,273 @@
+// Pure service center model helpers (no transport): list query params,
+// view/list/preview normalization, error enrichment and input building.
+// Shared by the runtime client (services.js) and the DEV mocks.
+
+export const SERVICE_KINDS = Object.freeze(['web', 'port'])
+export const SERVICE_STATUSES = Object.freeze(['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting'])
+export const SERVICE_BATCH_ACTIONS = Object.freeze(['enable', 'disable', 'delete'])
+export const SERVICE_SORT_KEYS = Object.freeze(['id', 'name', 'updated_at', 'status'])
+export const SERVICE_PATH_MODES = Object.freeze(['auto', 'direct', 'relay', 'custom'])
+export const SERVICE_CUTOVER_MODES = Object.freeze(['replace', 'parallel'])
+/** Backend clamps page_size to this value (service.MaxListPageSize). */
+export const SERVICE_LIST_MAX_PAGE_SIZE = 100
+/** Statuses that change on their own; detail views poll while they last. */
+export const SERVICE_TRANSITIONAL_STATUSES = Object.freeze(['pending', 'deleting'])
+
+const ALL_AGENT_FILTERS = new Set(['', '__all__', 'all', '*'])
+
+function text(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+function positiveInteger(value) {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? number : null
+}
+
+function arrayOf(value) {
+  return Array.isArray(value) ? value : []
+}
+
+/** Idempotency-Key value for one user intent (reuse it when retrying the same submit). */
+export function newServiceIdempotencyKey() {
+  if (globalThis.crypto?.randomUUID) return `svc:${globalThis.crypto.randomUUID()}`
+  const bytes = new Uint8Array(16)
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256)
+  }
+  return `svc:${Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')}`
+}
+
+function normalizeSort(value) {
+  const raw = text(value)
+  if (!raw) return ''
+  const key = raw.replace(/^-/, '')
+  return SERVICE_SORT_KEYS.includes(key) ? raw : ''
+}
+
+/**
+ * Query params for GET /services. Unset dimensions are omitted; kind "all"
+ * and the all-agents filter mean no filter. page_size is clamped to the
+ * backend maximum. Omitting page/page_size (all: true) lists every service.
+ */
+export function buildServiceListParams({
+  kind,
+  agentId,
+  agentFilter,
+  status,
+  tag,
+  tags,
+  q,
+  page,
+  pageSize,
+  page_size: pageSizeAlias,
+  sort,
+  all = false
+} = {}) {
+  const params = {}
+  const kindValue = text(kind).toLowerCase()
+  if (SERVICE_KINDS.includes(kindValue)) params.kind = kindValue
+  const agent = text(agentId != null ? agentId : agentFilter)
+  if (!ALL_AGENT_FILTERS.has(agent)) params.agent_id = agent
+  const statusValue = text(status).toLowerCase()
+  if (statusValue) params.status = statusValue
+  const tagValue = text(tag) || (Array.isArray(tags) ? text(tags.find((item) => text(item))) : '')
+  if (tagValue) params.tag = tagValue
+  const query = text(q)
+  if (query) params.q = query
+  const sortValue = normalizeSort(sort)
+  if (sortValue) params.sort = sortValue
+  if (!all) {
+    params.page = positiveInteger(page) || 1
+    const size = positiveInteger(pageSize != null ? pageSize : pageSizeAlias) || 20
+    params.page_size = Math.min(size, SERVICE_LIST_MAX_PAGE_SIZE)
+  }
+  return params
+}
+
+/** Normalize one service view (GET /services, /services/{id}). */
+export function normalizeServiceView(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const id = positiveInteger(raw.id)
+  return {
+    ...raw,
+    id: id || raw.id,
+    kind: text(raw.kind).toLowerCase(),
+    name: text(raw.name),
+    entry_agent_id: text(raw.entry_agent_id),
+    service_agent_id: text(raw.service_agent_id),
+    enabled: raw.enabled === true,
+    status: text(raw.status).toLowerCase(),
+    status_reason: text(raw.status_reason),
+    tags: arrayOf(raw.tags).map((tag) => text(tag)).filter(Boolean),
+    entry: raw.entry && typeof raw.entry === 'object' ? { ...raw.entry } : {},
+    backends: arrayOf(raw.backends).map((backend) => ({ ...backend })),
+    load_balancing: raw.load_balancing && typeof raw.load_balancing === 'object' ? { ...raw.load_balancing } : {},
+    routing: raw.routing && typeof raw.routing === 'object' ? { ...raw.routing } : {},
+    options: raw.options && typeof raw.options === 'object' ? { ...raw.options } : {},
+    path: raw.path && typeof raw.path === 'object' ? { ...raw.path } : { requested: '', mode: '', summary: '', determined: false },
+    nodes: arrayOf(raw.nodes).map((node) => ({ ...node, roles: arrayOf(node?.roles) })),
+    checks: arrayOf(raw.checks).map((check) => ({ ...check, stale: check?.stale === true }))
+  }
+}
+
+/** Normalize the list envelope into { items, total, page, page_size, counts }. */
+export function normalizeServiceListResponse(data = {}) {
+  const raw = Array.isArray(data?.services) ? data.services : (Array.isArray(data?.items) ? data.items : [])
+  const items = raw.map((item) => normalizeServiceView(item))
+  const total = Number(data?.total)
+  const page = Number(data?.page)
+  const pageSize = Number(data?.page_size)
+  const counts = data?.counts && typeof data.counts === 'object' ? data.counts : {}
+  return {
+    items,
+    total: Number.isFinite(total) && total >= 0 ? total : items.length,
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+    page_size: Number.isInteger(pageSize) && pageSize > 0 ? pageSize : Math.max(items.length, 1),
+    counts: {
+      all: Number(counts.all) || 0,
+      web: Number(counts.web) || 0,
+      port: Number(counts.port) || 0
+    }
+  }
+}
+
+/** Normalize the preview answer: { valid, errors[{field,message}], plan }. */
+export function normalizeServicePreview(data = {}) {
+  const preview = data?.preview && typeof data.preview === 'object' ? data.preview : data
+  return {
+    valid: preview?.valid === true,
+    errors: arrayOf(preview?.errors).map((item) => ({ field: text(item?.field), message: text(item?.message) })),
+    plan: preview?.plan && typeof preview.plan === 'object' ? preview.plan : null
+  }
+}
+
+/**
+ * Enrich a request error with the service center contract:
+ * - code: validation_failed | service_conflict | resource_in_use | quota_exceeded | ...
+ * - fields: [{ field, message }] and fieldErrors: { field: message }
+ * - conflict (409), forbidden (403), notFound (404)
+ * - services / hiddenServicesCount for resource_in_use rejections
+ * The original Error instance is returned so callers keep the message.
+ */
+export function normalizeServiceError(error) {
+  if (!error || typeof error !== 'object') return error
+  const data = error.response?.data && typeof error.response.data === 'object' ? error.response.data : {}
+  const status = Number(error.status ?? error.response?.status) || 0
+  const fields = arrayOf(data.fields).map((item) => ({ field: text(item?.field), message: text(item?.message) }))
+    .filter((item) => item.field || item.message)
+  const fieldErrors = {}
+  for (const item of fields) {
+    if (item.field && !fieldErrors[item.field]) fieldErrors[item.field] = item.message
+  }
+  error.status = status || error.status
+  error.code = text(data.code) || error.code || ''
+  error.fields = fields
+  error.fieldErrors = fieldErrors
+  error.conflict = status === 409 || error.code === 'service_conflict'
+  error.forbidden = status === 403
+  error.notFound = status === 404
+  error.services = arrayOf(data.services).map((ref) => ({ ...ref }))
+  error.hiddenServicesCount = Number(data.hidden_services_count) || 0
+  return error
+}
+
+/** Validated batch body { action, ids } (unique positive IDs). */
+export function buildServiceBatchInput(action, ids) {
+  const value = text(action).toLowerCase()
+  if (!SERVICE_BATCH_ACTIONS.includes(value)) throw new Error('service batch action is invalid')
+  const list = [...new Set(arrayOf(ids).map((id) => positiveInteger(id)).filter(Boolean))]
+  if (list.length === 0) throw new Error('service ids are required')
+  return { action: value, ids: list }
+}
+
+/**
+ * Normalize a batch answer: { action, items[{ id, ok, error, fields, service,
+ * operation }], succeeded, failed }. Item operations are service operations
+ * ({ id, kind, agents }), not revision envelopes.
+ */
+export function normalizeServiceBatchResult(batch = {}, action = '') {
+  const source = batch && typeof batch === 'object' ? batch : {}
+  const items = arrayOf(source.items).map((item) => ({
+    id: Number(item?.id) || 0,
+    ok: item?.ok === true,
+    error: text(item?.error),
+    fields: arrayOf(item?.fields),
+    service: item?.service ? normalizeServiceView(item.service) : null,
+    operation: item?.operation || null
+  }))
+  return {
+    action: text(source.action) || text(action),
+    items,
+    succeeded: items.filter((item) => item.ok).length,
+    failed: items.filter((item) => !item.ok).length
+  }
+}
+
+function cloneJSON(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value))
+}
+
+/**
+ * Build a complete PUT input from a service view (for edits that start from
+ * the stored service). Control-plane state (status, nodes, checks, state,
+ * revision, managed listener) is not part of the input. Basic auth users are
+ * sent without passwords so the stored hashes are kept.
+ */
+export function serviceInputFromView(view = {}) {
+  const options = cloneJSON(view.options || {}) || {}
+  delete options.legacy_unmapped
+  if (options.basic_auth) {
+    options.basic_auth = {
+      enabled: options.basic_auth.enabled === true,
+      realm: text(options.basic_auth.realm),
+      users: arrayOf(options.basic_auth.users).map((user) => ({ username: text(user?.username) })).filter((user) => user.username)
+    }
+  }
+  options.proxy_redirect = view.options?.proxy_redirect === true
+  options.pass_proxy_headers = view.options?.pass_proxy_headers === true
+  const routing = cloneJSON(view.routing || {}) || {}
+  delete routing.managed_listener_id
+  const input = {
+    kind: text(view.kind),
+    name: text(view.name),
+    entry_agent_id: text(view.entry_agent_id),
+    enabled: view.enabled === true,
+    tags: arrayOf(view.tags).map((tag) => text(tag)).filter(Boolean),
+    entry: cloneJSON(view.entry || {}) || {},
+    backends: cloneJSON(arrayOf(view.backends)),
+    load_balancing: cloneJSON(view.load_balancing || {}) || {},
+    routing,
+    options
+  }
+  if (text(view.service_agent_id)) input.service_agent_id = text(view.service_agent_id)
+  if (view.policy_ref) input.policy_ref = cloneJSON(view.policy_ref)
+  if (view.egress_profile_id != null) input.egress_profile_id = view.egress_profile_id
+  if (view.access_log_enabled != null) input.access_log_enabled = view.access_log_enabled === true
+  return input
+}
+
+/** Entry node plus every node that runs part of the service. */
+export function serviceAgentIds(view = {}) {
+  const ids = new Set()
+  if (text(view.entry_agent_id)) ids.add(text(view.entry_agent_id))
+  if (text(view.service_agent_id)) ids.add(text(view.service_agent_id))
+  for (const node of arrayOf(view.nodes)) {
+    if (text(node?.agent_id)) ids.add(text(node.agent_id))
+  }
+  return [...ids]
+}
+
+/** Human readable entry: frontend URL (web) or protocol host:port[-end] (port). */
+export function serviceEntryLabel(view = {}) {
+  const entry = view.entry || {}
+  if (view.kind === 'web') return text(entry.frontend_url)
+  const host = text(entry.listen_host) || '0.0.0.0'
+  const port = Number(entry.listen_port) || 0
+  const end = Number(entry.listen_port_end) || 0
+  const protocol = text(entry.protocol).toUpperCase() || 'TCP'
+  if (!port) return protocol
+  return `${protocol} ${host}:${port}${end > port ? `-${end}` : ''}`
+}

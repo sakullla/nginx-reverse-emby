@@ -678,11 +678,13 @@ describe('PluginDetailPage task-center production API projection', () => {
     await flushPromises()
 
     expect(writePaths()).toEqual(['/plugins/rpc.plugin/publish'])
+    // The plugin API sends service_id (F2); rule_id is no longer on the wire.
     expect(mocks.post.mock.calls[0][1]).toEqual(expect.objectContaining({
-      rule_id: 12,
+      service_id: 12,
       targets: ['edge-a'],
       frontend_url: 'https://media-v2.example.com'
     }))
+    expect(mocks.post.mock.calls[0][1]).not.toHaveProperty('rule_id')
     expect(writePaths().some((path) => path.includes('/rules'))).toBe(false)
   })
 
@@ -749,7 +751,7 @@ describe('PluginDetailPage task-center production API projection', () => {
     await flushPromises()
     expect(writePaths()).toEqual(['/plugins/rpc.plugin/unpublish'])
     expect(mocks.post.mock.calls[0][1]).toEqual({
-      rule_id: 12,
+      service_id: 12,
       targets: ['edge-a']
     })
     expect(writePaths().some((path) => path.includes('/rules'))).toBe(false)

@@ -17,61 +17,106 @@ vi.mock('./client', () => ({
   longRunningRequest: { timeout: 0 }
 }))
 
+vi.mock('../stores/operations', () => ({ recordAcceptedOperation: vi.fn() }))
+
 const runtime = await import('./runtime.js')
 
-describe('runtime egress profile payload normalization', () => {
-  it('keeps explicit direct HTTP egress selection on rule updates', async () => {
-    requests.put.mockResolvedValueOnce({ data: { rule: { id: 7, frontend_url: 'https://app.example.test' } } })
-
-    await runtime.updateRule('local', 7, {
-      frontend_url: 'https://app.example.test',
-      backends: [{ url: 'http://origin.example.test:8096' }],
-      egress_profile_id: 0
-    })
-
-    expect(requests.put.mock.calls[0][1]).toMatchObject({
-      egress_profile_id: 0
-    })
+describe('runtime service references', () => {
+  beforeEach(() => {
+    requests.get.mockReset()
   })
 
-  it('keeps explicit direct L4 egress selection on rule updates', async () => {
-    requests.put.mockResolvedValueOnce({ data: { rule: { id: 9, protocol: 'tcp', backends: [] } } })
+  it('normalizes agent service counts, the needs_upgrade gate and the deprecated rule count aliases', async () => {
+    requests.get.mockResolvedValueOnce({ data: { agents: [
+      { id: 'edge', services_count: { web: 3, port: 2 }, config_blocked: 'needs_upgrade' },
+      { id: 'local', services_count: { web: 1, port: 0 } }
+    ] } })
 
-    await runtime.updateL4Rule('local', 9, {
-      protocol: 'tcp',
-      listen_host: '0.0.0.0',
-      listen_port: 25565,
-      backends: [{ host: 'origin.example.test', port: 25565 }],
-      egress_profile_id: 0
-    })
+    const agents = await runtime.fetchAgents()
 
-    expect(requests.put.mock.calls[0][1]).toMatchObject({
-      egress_profile_id: 0
+    expect(requests.get).toHaveBeenCalledWith('/agents')
+    expect(agents[0]).toMatchObject({
+      services_count: { web: 3, port: 2 },
+      services_total: 5,
+      config_blocked: 'needs_upgrade',
+      needs_upgrade: true,
+      http_rules_count: 3,
+      l4_rules_count: 2
     })
+    expect(agents[1]).toMatchObject({ config_blocked: '', needs_upgrade: false, services_total: 1 })
+  })
+
+  it('keeps the per-service traffic bucket', async () => {
+    requests.get.mockResolvedValueOnce({ data: { summary: {
+      agent_id: 'edge',
+      services: [{ scope_type: 'service', scope_id: '12', rx_bytes: 1, tx_bytes: 2, accounted_bytes: 3 }]
+    } } })
+
+    const summary = await runtime.fetchTrafficSummary('edge')
+
+    expect(requests.get).toHaveBeenCalledWith('/agents/edge/traffic-summary')
+    expect(summary.services).toEqual([{ scope_type: 'service', scope_id: '12', rx_bytes: 1, tx_bytes: 2, accounted_bytes: 3 }])
+    expect(summary.relay_listeners).toEqual([])
+  })
+
+  it('lists the services a certificate is used by', async () => {
+    requests.get.mockResolvedValueOnce({ data: { certificates: [
+      { id: 4, domain: 'media.example.com', used_by_services: [{ id: 12, name: 'Emby', kind: 'web', entry_agent_id: 'edge' }, { id: 0 }] },
+      { id: 5, domain: 'other.example.com' }
+    ] } })
+
+    const certificates = await runtime.fetchCertificates('edge')
+
+    expect(certificates[0].used_by_services).toEqual([{ id: 12, name: 'Emby', kind: 'web', entry_agent_id: 'edge' }])
+    expect(certificates[1].used_by_services).toEqual([])
+  })
+
+  it('normalizes the v2 backup report sections and counts', async () => {
+    requests.get.mockResolvedValueOnce({ data: { ok: true, counts: { agents: 2, services: 7, relay_listeners: 1 } } })
+    requests.post.mockResolvedValueOnce({ data: {
+      ok: true,
+      manifest: { package_version: 1, counts: { agents: 1, http_rules: 2, l4_rules: 1 } },
+      summary: { converted: 3, unconvertible: 1 },
+      report: {
+        converted: [{ source_kind: 'http_rule', source_id: 4, service_id: 4 }],
+        notes: [{ code: 'v1_no_access_services', message: 'no grouping' }]
+      }
+    } })
+
+    const counts = await runtime.fetchBackupResourceCounts()
+    const preview = await runtime.importBackupPreview(new Blob(['x']))
+
+    expect(counts.counts).toMatchObject({ agents: 2, services: 7, relay_listeners: 1, certificates: 0 })
+    expect(preview.package_version).toBe(1)
+    expect(preview.summary).toMatchObject({ converted: 3, unconvertible: 1 })
+    expect(preview.report).toMatchObject({
+      converted: [{ source_kind: 'http_rule', source_id: 4, service_id: 4 }],
+      unconvertible: [],
+      skipped_conflict: [],
+      notes: [{ code: 'v1_no_access_services', message: 'no grouping' }]
+    })
+    expect(preview.manifest.counts).toMatchObject({ http_rules: 2, l4_rules: 1, services: 0 })
+  })
+
+  it('exports services instead of the rule-era selections', async () => {
+    requests.get.mockResolvedValueOnce({ data: new Blob(['x']), headers: { 'content-disposition': 'attachment; filename="b.tar.gz"' } })
+
+    const result = await runtime.exportBackupSelective(['agents', 'http_rules', 'l4_rules', 'certificates', 'bogus'])
+
+    expect(requests.get.mock.calls[0][0]).toBe('/system/backup/export?include=agents%2Cservices%2Ccertificates')
+    expect(result.filename).toBe('b.tar.gz')
   })
 })
 
-describe('runtime accepted mutation envelopes', () => {
-  it('keeps normalized resource fields and operation metadata', async () => {
-    requests.post.mockResolvedValueOnce({ data: {
-      rule: { id: 12, frontend_url: 'https://accepted.example.test', backends: [{ url: 'http://origin:8096' }] },
-      operation_id: 'operation-12',
-      status_url: '/panel-api/operations/operation-12',
-      agent_id: 'edge-1',
-      desired_revision: 12,
-      apply_status: 'pending'
-    } })
-
-    const result = await runtime.createRule('edge-1', {
-      frontend_url: 'https://accepted.example.test',
-      backends: [{ url: 'http://origin:8096' }]
-    })
-
-    expect(result).toMatchObject({
-      id: 12,
-      backends: [{ url: 'http://origin:8096' }],
-      operation: { operation_id: 'operation-12', ui_status: 'pending' }
-    })
+describe('runtime rule-era API removal', () => {
+  it('no longer exposes rule or access service writes', () => {
+    for (const name of [
+      'createRule', 'updateRule', 'deleteRule', 'diagnoseRule',
+      'createL4Rule', 'updateL4Rule', 'deleteL4Rule', 'diagnoseL4Rule',
+      'fetchAccessServices', 'createAccessService', 'correctAccessService', 'retireAccessService'
+    ]) {
+      expect(runtime[name], name).toBeUndefined()
+    }
   })
 })
 
@@ -163,49 +208,53 @@ describe('paginated list fetchers', () => {
     requests.get.mockReset()
   })
 
-  it('fetchHttpRulesPage sends query params and normalizes envelope', async () => {
+  it('fetchHttpRulesPage (deprecated) projects web services from /services into the rule shape', async () => {
     requests.get.mockResolvedValueOnce({
       data: {
         ok: true,
-        rules: [{
+        services: [{
           id: 1,
-          agent_id: 'edge',
-          agent_name: 'Edge',
-          frontend_url: 'https://edge.example.test',
-          backends: [{ url: 'http://origin:8096' }]
+          kind: 'web',
+          name: 'Edge',
+          entry_agent_id: 'edge',
+          enabled: true,
+          entry: { frontend_url: 'https://edge.example.test' },
+          backends: [{ url: 'http://origin:8096' }],
+          routing: { relay_layers: [[3]] }
         }],
         total: 1,
         page: 1,
-        page_size: 20
+        page_size: 20,
+        counts: { all: 4, web: 1, port: 3 }
       }
     })
 
-    const result = await runtime.fetchHttpRulesPage({ agentId: 'edge', page: 1, pageSize: 20 })
+    const result = await runtime.fetchHttpRulesPage({ agentId: 'edge', page: 1, pageSize: 20, status: 'pending' })
 
-    expect(requests.get).toHaveBeenCalledWith('/http-rules', {
-      params: { agent_id: 'edge', page: 1, page_size: 20 }
+    expect(requests.get).toHaveBeenCalledWith('/services', {
+      params: { kind: 'web', agent_id: 'edge', status: 'pending', page: 1, page_size: 20 }
     })
-    expect(result.total).toBe(1)
-    expect(result.page).toBe(1)
-    expect(result.page_size).toBe(20)
-    expect(result.items).toHaveLength(1)
+    expect(result).toMatchObject({ total: 1, page: 1, page_size: 20 })
     expect(result.items[0]).toMatchObject({
       id: 1,
+      service_id: 1,
       agent_id: 'edge',
-      agent_name: 'Edge'
+      frontend_url: 'https://edge.example.test',
+      relay_layers: [[3]],
+      enabled: true
     })
     expect(result.items[0].backends).toEqual([{ url: 'http://origin:8096' }])
   })
 
-  it('fetchHttpRulesPage omits agent_id when listing all agents', async () => {
+  it('fetchHttpRulesPage (deprecated) omits agent_id and rule-era statuses when listing all agents', async () => {
     requests.get.mockResolvedValueOnce({
-      data: { ok: true, rules: [], total: 0, page: 1, page_size: 20 }
+      data: { ok: true, services: [], total: 0, page: 1, page_size: 20 }
     })
 
-    await runtime.fetchHttpRulesPage({ agentFilter: '__all__', page: 1, pageSize: 20, q: 'emby' })
+    await runtime.fetchHttpRulesPage({ agentFilter: '__all__', page: 1, pageSize: 20, q: 'emby', status: 'synced' })
 
-    expect(requests.get).toHaveBeenCalledWith('/http-rules', {
-      params: { page: 1, page_size: 20, q: 'emby' }
+    expect(requests.get).toHaveBeenCalledWith('/services', {
+      params: { kind: 'web', page: 1, page_size: 20, q: 'emby' }
     })
   })
 
@@ -228,10 +277,10 @@ describe('paginated list fetchers', () => {
     expect(result.items[0]).toMatchObject({ id: 9, agent_id: 'local' })
   })
 
-  it('fetchL4RulesPage and relay use their collection keys', async () => {
+  it('fetchL4RulesPage (deprecated) uses port services and relay keeps its collection key', async () => {
     requests.get
       .mockResolvedValueOnce({
-        data: { ok: true, rules: [{ id: 2, agent_id: 'local', protocol: 'tcp', backends: [] }], total: 1, page: 1, page_size: 20 }
+        data: { ok: true, services: [{ id: 2, kind: 'port', entry_agent_id: 'local', entry: { protocol: 'tcp', listen_port: 22 }, backends: [] }], total: 1, page: 1, page_size: 20 }
       })
       .mockResolvedValueOnce({
         data: { ok: true, listeners: [{ id: 3, agent_id: 'edge', name: 'r1' }], total: 1, page: 1, page_size: 20 }
@@ -240,57 +289,35 @@ describe('paginated list fetchers', () => {
     const l4 = await runtime.fetchL4RulesPage({ agentId: 'local' })
     const relay = await runtime.fetchRelayListenersPage({ agentId: 'edge' })
 
-    expect(requests.get.mock.calls[0][0]).toBe('/l4-rules')
+    expect(requests.get.mock.calls[0]).toEqual(['/services', { params: { kind: 'port', agent_id: 'local', page: 1, page_size: 20 } }])
     expect(requests.get.mock.calls[1][0]).toBe('/relay-listeners')
-    expect(l4.items[0].agent_id).toBe('local')
+    expect(l4.items[0]).toMatchObject({ agent_id: 'local', protocol: 'tcp', listen_port: 22 })
     expect(relay.items[0].agent_id).toBe('edge')
   })
 
-  it('preserves tls_sni listen_mode, trimmed sni_hosts, and sni_default across L4 fetch and mutations', async () => {
+  it('preserves tls_sni listen_mode, sni_hosts and sni_default in the deprecated L4 projection', async () => {
     requests.get.mockResolvedValueOnce({
       data: {
         ok: true,
-        rules: [
+        services: [
           {
             id: 11,
-            agent_id: 'local',
-            protocol: 'tcp',
-            listen_host: '0.0.0.0',
-            listen_port: 8443,
-            listen_mode: ' TLS_SNI ',
-            sni_hosts: [' stream.example.com ', '', '  *.media.example.com  '],
-            sni_default: true,
+            kind: 'port',
+            entry_agent_id: 'local',
+            entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 8443, listen_mode: 'tls_sni', sni_hosts: ['stream.example.com', '*.media.example.com'], sni_default: true },
             backends: [{ host: '10.0.0.2', port: 443 }]
           },
           {
             id: 12,
-            agent_id: 'local',
-            protocol: 'tcp',
-            listen_host: '0.0.0.0',
-            listen_port: 25565,
-            listen_mode: 'tcp',
-            sni_hosts: ['ignored.example.com'],
-            sni_default: true,
+            kind: 'port',
+            entry_agent_id: 'local',
+            entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp', sni_hosts: ['ignored.example.com'], sni_default: true },
             backends: [{ host: '10.0.0.3', port: 25565 }]
           }
         ],
         total: 2,
         page: 1,
         page_size: 20
-      }
-    })
-    requests.post.mockResolvedValueOnce({
-      data: {
-        rule: {
-          id: 13,
-          protocol: 'tcp',
-          listen_host: '0.0.0.0',
-          listen_port: 443,
-          listen_mode: 'tls_sni',
-          sni_hosts: [' app.example.com ', '   '],
-          sni_default: false,
-          backends: [{ host: '10.0.0.4', port: 8443 }]
-        }
       }
     })
 
@@ -308,22 +335,27 @@ describe('paginated list fetchers', () => {
       sni_hosts: [],
       sni_default: false
     })
+  })
 
-    const created = await runtime.createL4Rule('local', {
-      protocol: 'tcp',
-      listen_host: '0.0.0.0',
-      listen_port: 443,
-      listen_mode: 'tls_sni',
-      sni_hosts: ['app.example.com'],
-      sni_default: false,
-      backends: [{ host: '10.0.0.4', port: 8443 }]
-    })
-    expect(created).toMatchObject({
-      id: 13,
-      listen_mode: 'tls_sni',
-      sni_hosts: ['app.example.com'],
-      sni_default: false
-    })
+  it('fetchRules and fetchAllAgentsRules (deprecated) keep only services whose entry is on the agent', async () => {
+    const services = [
+      { id: 1, kind: 'web', entry_agent_id: 'edge', entry: { frontend_url: 'https://a.test' }, backends: [] },
+      { id: 2, kind: 'web', entry_agent_id: 'local', service_agent_id: 'edge', entry: { frontend_url: 'https://b.test' }, backends: [] }
+    ]
+    requests.get
+      .mockResolvedValueOnce({ data: { services } })
+      .mockResolvedValueOnce({ data: { services } })
+
+    const rules = await runtime.fetchRules('edge')
+    const grouped = await runtime.fetchAllAgentsRules(['edge', 'local'])
+
+    expect(requests.get.mock.calls[0]).toEqual(['/services', { params: { kind: 'web', agent_id: 'edge' } }])
+    expect(rules.map((rule) => rule.id)).toEqual([1])
+    expect(grouped).toEqual([
+      { agentId: 'edge', rules: [expect.objectContaining({ id: 1 })] },
+      { agentId: 'local', rules: [expect.objectContaining({ id: 2, agent_id: 'local' })] }
+    ])
+    expect(await runtime.fetchAllAgentsRules([])).toEqual([])
   })
 })
 

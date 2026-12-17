@@ -1,15 +1,13 @@
 // Area: traffic statistics, policies, trends and aggregates.
 import { api, isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
-import { mockRulesByAgent } from './httpRules.js'
-import { mockL4RulesByAgent } from './l4Rules.js'
+import { mockServicesOnAgent } from './services.js'
 import { mockRelayListenersByAgent } from './relay.js'
 
 function getMockStats(agentId) {
   const rx = agentId === 'local' ? 4_625_219_584 : 712_441_856
   const tx = agentId === 'local' ? 9_219_637_248 : 1_284_505_600
-  const httpRules = mockRulesByAgent[agentId] || []
-  const l4Rules = mockL4RulesByAgent[agentId] || []
+  const services = mockServicesOnAgent(agentId)
   const relayListeners = mockRelayListenersByAgent[agentId] || []
   const bucketMap = (items, rxBase, txBase) => Object.fromEntries(items.map((item, index) => [
     String(item.id),
@@ -27,8 +25,7 @@ function getMockStats(agentId) {
       http: { rx_bytes: Math.floor(rx * 0.62), tx_bytes: Math.floor(tx * 0.66) },
       l4: { rx_bytes: Math.floor(rx * 0.25), tx_bytes: Math.floor(tx * 0.22) },
       relay: { rx_bytes: Math.floor(rx * 0.13), tx_bytes: Math.floor(tx * 0.12) },
-      http_rules: bucketMap(httpRules, Math.floor(rx * 0.62), Math.floor(tx * 0.66)),
-      l4_rules: bucketMap(l4Rules, Math.floor(rx * 0.25), Math.floor(tx * 0.22)),
+      services: bucketMap(services, Math.floor(rx * 0.87), Math.floor(tx * 0.88)),
       relay_listeners: bucketMap(relayListeners, Math.floor(rx * 0.13), Math.floor(tx * 0.12))
     }
   }
@@ -66,10 +63,8 @@ function trafficAccountedBytes(bucket, direction = 'both') {
 
 function scopeTypeLabel(scopeType) {
   switch (scopeType) {
-    case 'http_rule':
-      return 'HTTP'
-    case 'l4_rule':
-      return 'L4'
+    case 'service':
+      return 'Service'
     case 'relay_listener':
       return 'Relay'
     default:
@@ -129,8 +124,8 @@ function buildMockTrafficSummary(agentId) {
       { scope_type: 'l4', scope_id: 'l4', ...stats.traffic.l4, accounted_bytes: trafficAccountedBytes(stats.traffic.l4, policy.direction) },
       { scope_type: 'relay', scope_id: 'relay', ...stats.traffic.relay, accounted_bytes: trafficAccountedBytes(stats.traffic.relay, policy.direction) }
     ],
-    http_rules: toBreakdown('http_rule', stats.traffic.http_rules),
-    l4_rules: toBreakdown('l4_rule', stats.traffic.l4_rules),
+    // Per-service breakdown (scope_type "service"); replaces http_rules/l4_rules.
+    services: toBreakdown('service', stats.traffic.services),
     relay_listeners: toBreakdown('relay_listener', stats.traffic.relay_listeners)
   }
 }
@@ -343,12 +338,13 @@ export async function fetchTrafficAggregate(agentId, granularity) {
     ).map(a => ({ agent_id: a.id, name: a.name }))
     const topRules = ruleAgents.flatMap((agent) => {
       const summary = buildMockTrafficSummary(agent.agent_id)
+      const serviceNames = new Map(mockServicesOnAgent(agent.agent_id).map((service) => [String(service.id), service.name]))
       return [
-        ...(summary.http_rules || []),
-        ...(summary.l4_rules || []),
+        ...(summary.services || []),
         ...(summary.relay_listeners || [])
       ].map((rule) => {
-        const label = `${scopeTypeLabel(rule.scope_type)} #${rule.scope_id}`
+        const serviceName = rule.scope_type === 'service' ? serviceNames.get(String(rule.scope_id)) : ''
+        const label = serviceName || `${scopeTypeLabel(rule.scope_type)} #${rule.scope_id}`
         return {
           ...rule,
           key: `${agent.agent_id}:${rule.scope_type}:${rule.scope_id}`,
@@ -367,8 +363,7 @@ export async function fetchTrafficAggregate(agentId, granularity) {
         quota_bytes: agent.quota_bytes
       }))
     const categoryTrend = [
-      { category: 'http_rule', points: (overview.trend || []).map((p) => scaleTrendPoint(p, 0.55)) },
-      { category: 'l4_rule', points: (overview.trend || []).map((p) => scaleTrendPoint(p, 0.3)) },
+      { category: 'service', points: (overview.trend || []).map((p) => scaleTrendPoint(p, 0.85)) },
       { category: 'relay_listener', points: (overview.trend || []).map((p) => scaleTrendPoint(p, 0.15)) }
     ]
     return {

@@ -23,13 +23,21 @@ vi.stubGlobal('localStorage', {
   removeItem: vi.fn()
 })
 
+const REMOVED_EXPORTS = [
+  'createRule', 'updateRule', 'deleteRule', 'diagnoseRule', 'createL4Rule', 'updateL4Rule', 'deleteL4Rule',
+  'diagnoseL4Rule', 'fetchAccessServices', 'createAccessService'
+]
+
 const LEGACY_EXPORTS = [
   'verifyToken', 'fetchSystemInfo', 'exportBackup', 'importBackup', 'exportBackupSelective', 'importBackupPreview',
   'fetchBackupResourceCounts', 'fetchAgents', 'updateAgent', 'fetchAgentStats', 'fetchEgressProfiles',
-  'createEgressProfile', 'updateEgressProfile', 'deleteEgressProfile', 'fetchRules', 'fetchHTTPBackendProviders',
-  'fetchHttpRulesPage', 'createRule', 'updateRule', 'deleteRule', 'diagnoseRule', 'fetchAgentTask', 'applyConfig',
-  'deleteAgent', 'renameAgent', 'fetchAllAgentsRules', 'fetchAllAgentsL4Rules', 'checkHealth', 'fetchL4Rules',
-  'fetchL4RulesPage', 'createL4Rule', 'updateL4Rule', 'deleteL4Rule', 'diagnoseL4Rule', 'fetchCertificates',
+  'createEgressProfile', 'updateEgressProfile', 'deleteEgressProfile', 'fetchHTTPBackendProviders',
+  'fetchServicesPage', 'fetchAllServices', 'fetchService', 'previewService', 'createService', 'updateService',
+  'patchService', 'deleteService', 'retryService', 'diagnoseService', 'completeServiceCutover',
+  'cancelServiceCutover', 'batchServices', 'fetchAgentTask', 'applyConfig', 'deleteAgent', 'renameAgent',
+  // @deprecated rule-shaped reads over the mock services (removed by F3b)
+  'fetchRules', 'fetchHttpRulesPage', 'fetchAllAgentsRules', 'fetchAllAgentsL4Rules', 'fetchL4Rules', 'fetchL4RulesPage',
+  'checkHealth', 'fetchCertificates',
   'fetchCertificatesPage', 'createCertificate', 'updateCertificate', 'deleteCertificate', 'issueCertificate',
   'fetchAllAgentsCertificates', 'fetchAllAgentsRelayListeners', 'fetchRelayListeners', 'fetchRelayListenersPage',
   'fetchAllRelayListeners', 'createRelayListener', 'updateRelayListener', 'deleteRelayListener', 'fetchTrafficPolicy',
@@ -48,6 +56,7 @@ describe('dev mock areas', () => {
     const mocks = await loadIndex()
     const missing = LEGACY_EXPORTS.filter((name) => typeof mocks[name] !== 'function')
     expect(missing).toEqual([])
+    expect(REMOVED_EXPORTS.filter((name) => name in mocks)).toEqual([])
   })
 
   it('serves cross-area data from the shared fixtures', async () => {
@@ -55,11 +64,18 @@ describe('dev mock areas', () => {
     const agents = await mocks.fetchAgents()
     expect(agents.length).toBeGreaterThan(3)
     const local = agents.find((agent) => agent.id === 'local')
+    const localWeb = await mocks.fetchAllServices({ kind: 'web', agentId: 'local' })
+    const localPort = await mocks.fetchAllServices({ kind: 'port', agentId: 'local' })
+    expect(local.services_count.web).toBe(localWeb.filter((service) => service.entry_agent_id === 'local').length)
+    expect(local.services_count.port).toBe(localPort.filter((service) => service.entry_agent_id === 'local').length)
     expect(local.http_rules_count).toBe((await mocks.fetchRules('local')).length)
-    expect(local.l4_rules_count).toBe((await mocks.fetchL4Rules('local')).length)
+    expect(agents.some((agent) => agent.config_blocked === 'needs_upgrade' && agent.needs_upgrade)).toBe(true)
 
     const stats = await mocks.fetchAgentStats('local')
-    expect(Object.keys(stats.traffic.http_rules).length).toBe(local.http_rules_count)
+    expect(Object.keys(stats.traffic.services).length).toBe(local.services_total)
+    const summary = await mocks.fetchTrafficSummary('local')
+    expect(summary.services.every((bucket) => bucket.scope_type === 'service')).toBe(true)
+    expect(summary).not.toHaveProperty('http_rules')
     const listeners = await mocks.fetchAllRelayListeners()
     expect(listeners.some((listener) => listener.agent_name === local.name)).toBe(true)
     const attention = await mocks.fetchDashboardAttention()
@@ -69,8 +85,11 @@ describe('dev mock areas', () => {
     const aggregate = await mocks.fetchTrafficAggregate('local', 'day')
     expect(aggregate.top_rules.length).toBeGreaterThan(0)
 
-    const diagnose = await mocks.diagnoseRule('local', 1)
-    const task = await mocks.fetchAgentTask('local', diagnose.task_id)
+    const certs = await mocks.fetchCertificates('local')
+    expect(certs.find((cert) => cert.domain === 'media.example.com').used_by_services.length).toBeGreaterThan(0)
+
+    const diagnose = await mocks.diagnoseService(localWeb[0].id)
+    const task = await mocks.fetchAgentTask(diagnose.agent_id, diagnose.task_id)
     expect(task.ok).toBe(true)
 
     const created = await mocks.createRelayListener('local', { name: 'relay-x', listen_port: 9555 })
@@ -78,5 +97,6 @@ describe('dev mock areas', () => {
     const deleted = await mocks.deleteAgent('edge-2')
     expect(deleted.id).toBe('edge-2')
     expect(await mocks.fetchRules('edge-2')).toEqual([])
+    expect((await mocks.fetchAllServices()).some((service) => service.entry_agent_id === 'edge-2')).toBe(false)
   })
 })
