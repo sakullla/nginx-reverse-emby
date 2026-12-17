@@ -17,6 +17,74 @@ export async function verifyToken(token) {
   return data.ok
 }
 
+function mockServiceCenterMigrationRecord() {
+  return {
+    version: 1,
+    migrated_at: '2026-12-17T06:30:00Z',
+    backups: {
+      archive: '/data/backups/pre-service-center-20261217.tar.gz',
+      database: '/data/backups/pre-service-center-20261217.db'
+    },
+    traffic_scopes_rewritten: 42,
+    traffic_scopes_merged: 3,
+    report: {
+      version: 1,
+      http_rules: 3,
+      l4_rules: 2,
+      access_services: 1,
+      services: 4,
+      web_services: 2,
+      port_services: 2,
+      converted: [
+        {
+          service_id: 11,
+          kind: 'web',
+          name: 'Emby Media',
+          entry_agent_id: 'edge-hk',
+          source_kind: 'http_rule',
+          source_agent_id: 'edge-hk',
+          source_id: 11,
+          access_service_id: 'as-1',
+          path_mode: 'relay'
+        },
+        {
+          service_id: 12,
+          kind: 'port',
+          name: 'Minecraft',
+          entry_agent_id: 'local',
+          source_kind: 'l4_rule',
+          source_agent_id: 'local',
+          source_id: 12,
+          path_mode: 'direct'
+        }
+      ],
+      merged: [
+        {
+          access_service_id: 'as-1',
+          name: 'Emby Media',
+          service_id: 11,
+          rule_ids: [11, 13],
+          cutover: false,
+          managed_listener_id: 7
+        }
+      ],
+      managed_listeners: [{ listener_id: 7, service_id: 11 }],
+      reassigned: [],
+      unmapped: [
+        {
+          service_id: 12,
+          source: 'l4_rule:local:12',
+          field: 'proxy_egress_mode',
+          value: '"socks"',
+          reason: 'kept in options.legacy_unmapped'
+        }
+      ],
+      skipped: [],
+      warnings: []
+    }
+  }
+}
+
 export async function fetchSystemInfo() {
   if (isDev) {
     await sleep()
@@ -28,7 +96,8 @@ export async function fetchSystemInfo() {
       local_agent_enabled: true,
       proxy_headers_globally_disabled: false,
       traffic_stats_enabled: flags.trafficStatsEnabled === false ? false : true,
-      timezone: 'Asia/Shanghai'
+      timezone: 'Asia/Shanghai',
+      service_center_migration: flags.serviceCenterMigration === false ? null : mockServiceCenterMigrationRecord()
     }
   }
   const { data } = await api.get('/info')

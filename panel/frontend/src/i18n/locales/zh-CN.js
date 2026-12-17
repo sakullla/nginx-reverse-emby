@@ -71,7 +71,9 @@ const baseMessages = {
     confirmAction: '确认操作',
     confirmDelete: '确认删除',
     confirmDeleteMessage: '确定要删除以下项目吗？',
-    irreversibleWarning: '此操作不可撤销，请谨慎操作'
+    irreversibleWarning: '此操作不可撤销，请谨慎操作',
+    cardView: '卡片视图',
+    listView: '列表视图'
   },
   brand: {
     name: 'NRE',
@@ -323,9 +325,9 @@ const baseMessages = {
       behaviorTitle: '面板行为',
       behaviorDesc: '调整首页默认视图等本地界面偏好，仅保存在当前浏览器',
       trafficViewLabel: '首页流量默认视角',
-      trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按规则（HTTP / L4 / Relay）视角',
+      trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按服务视角',
       trafficViewNodes: '按节点',
-      trafficViewRules: '按规则'
+      trafficViewRules: '按服务'
     },
     about: {
       title: '系统关于',

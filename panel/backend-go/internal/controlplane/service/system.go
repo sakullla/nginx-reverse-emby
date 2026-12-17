@@ -24,10 +24,15 @@ type SystemInfo struct {
 	TotalAgents                  int
 	TrafficStatsEnabled          bool
 	Timezone                     string
+	ServiceCenterMigration       *storage.ServiceCenterMigrationRecord
 }
 
 type systemStore interface {
 	ListAgents(ctx context.Context) ([]storage.AgentRow, error)
+}
+
+type serviceCenterMigrationRecordStore interface {
+	LoadServiceCenterMigrationRecord(ctx context.Context) (storage.ServiceCenterMigrationRecord, bool, error)
 }
 
 type systemService struct {
@@ -81,6 +86,13 @@ func (s systemService) Info(ctx context.Context) SystemInfo {
 						info.OnlineAgents++
 					}
 				}
+			}
+		}
+		if migrationStore, ok := s.store.(serviceCenterMigrationRecordStore); ok {
+			record, marked, err := migrationStore.LoadServiceCenterMigrationRecord(ctx)
+			if err == nil && marked {
+				recordCopy := record
+				info.ServiceCenterMigration = &recordCopy
 			}
 		}
 	}

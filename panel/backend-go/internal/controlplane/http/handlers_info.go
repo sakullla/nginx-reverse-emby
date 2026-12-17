@@ -85,6 +85,9 @@ func (d Dependencies) handleInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasActor && actor.Has(authz.PermissionSystemAdmin) {
 		payload["data_dir"] = info.DataDir
+		if info.ServiceCenterMigration != nil {
+			payload["service_center_migration"] = info.ServiceCenterMigration
+		}
 	}
 	if hasActor && actor.Has(authz.PermissionAll) && d.Config.RegisterToken != "" {
 		payload["master_register_token"] = d.Config.RegisterToken

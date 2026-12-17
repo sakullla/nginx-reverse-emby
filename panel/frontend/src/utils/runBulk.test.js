@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runBulk, summarizeBulk } from './runBulk.js'
+import { setLocale } from '../i18n/index.js'
+import { CJK_RE } from '../test/zeroLeak.js'
 
 function deferred() {
   let resolve
@@ -84,11 +86,43 @@ describe('runBulk', () => {
 })
 
 describe('summarizeBulk', () => {
-  it('summarizes success and partial failure', () => {
+  beforeEach(() => {
+    setLocale('zh-CN', { persist: false })
+  })
+
+  afterEach(() => {
+    setLocale('zh-CN', { persist: false })
+  })
+
+  it('summarizes success and partial failure in zh-CN by default', () => {
+    expect(summarizeBulk({ succeeded: [1, 2], failed: [] })).toBe('已处理 2 项')
     expect(summarizeBulk({ succeeded: [1, 2], failed: [] }, '禁用')).toBe('已禁用 2 项')
     expect(summarizeBulk({ succeeded: [1], failed: [2], firstError: new Error('超时') }, '删除'))
       .toBe('已删除 1 项，失败 1 项：超时')
     expect(summarizeBulk({ succeeded: [], failed: [2], firstError: { response: { data: { message: '拒绝' } } } }, '启用'))
       .toBe('启用失败 1 项：拒绝')
+  })
+
+  it('summarizes success, partial failure, and total failure in en-US with zero Chinese leaks', () => {
+    setLocale('en-US', { persist: false })
+
+    const outputs = [
+      summarizeBulk({ succeeded: [1, 2], failed: [] }),
+      summarizeBulk({ succeeded: [1, 2], failed: [] }, 'Disable'),
+      summarizeBulk({ succeeded: [1], failed: [2], firstError: new Error('Timeout') }, 'Delete'),
+      summarizeBulk({ succeeded: [1], failed: [2] }, 'Delete'),
+      summarizeBulk({ succeeded: [], failed: [2], firstError: { response: { data: { message: 'Denied' } } } }, 'Enable'),
+      summarizeBulk({ succeeded: [], failed: [2] }, 'Enable')
+    ]
+
+    expect(outputs[0]).toBe('Process: 2 succeeded')
+    expect(outputs[1]).toBe('Disable: 2 succeeded')
+    expect(outputs[2]).toBe('Delete: 1 succeeded, 1 failed: Timeout')
+    expect(outputs[3]).toBe('Delete: 1 succeeded, 1 failed')
+    expect(outputs[4]).toBe('Enable: 1 failed: Denied')
+    expect(outputs[5]).toBe('Enable: 1 failed')
+    for (const line of outputs) {
+      expect(CJK_RE.test(line), line).toBe(false)
+    }
   })
 })

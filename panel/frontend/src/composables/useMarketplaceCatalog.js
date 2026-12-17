@@ -24,7 +24,6 @@ const downloadStepsEn = [
   { id: 'verify', label: 'Verify integrity' },
   { id: 'permissions', label: 'Read permissions' }
 ]
-const downloadSteps = downloadStepsZh
 
 export function sourceQueryValue(source) {
   if (Array.isArray(source)) return String(source[0] || '').trim()
@@ -155,6 +154,7 @@ export function useMarketplaceCatalog() {
   const packageDetailCache = new Map()
   let downloadTimer = 0
 
+  const downloadSteps = computed(() => (isEn() ? downloadStepsEn : downloadStepsZh))
   const downloadPhase = computed(() => {
     if (detailPrepared.value && !detailLoading.value) return 'ready'
     if (downloadElapsedSec.value < 2) return 'connect'
@@ -163,11 +163,12 @@ export function useMarketplaceCatalog() {
     return 'permissions'
   })
   const downloadStepIndex = computed(() => {
-    if (downloadPhase.value === 'ready') return downloadSteps.length
-    const index = downloadSteps.findIndex((step) => step.id === downloadPhase.value)
+    const steps = downloadSteps.value
+    if (downloadPhase.value === 'ready') return steps.length
+    const index = steps.findIndex((step) => step.id === downloadPhase.value)
     return index >= 0 ? index : 0
   })
-  const downloadStepStates = computed(() => (isEn() ? downloadStepsEn : downloadStepsZh).map((step, index) => ({
+  const downloadStepStates = computed(() => downloadSteps.value.map((step, index) => ({
     ...step,
     status: index < downloadStepIndex.value
       ? 'done'
@@ -340,11 +341,16 @@ export function useMarketplaceCatalog() {
         catalogSources.value.map((sourceItem) => fetchRepositoryContents(sourceItem.id))
       )
       packages.value = packagesFromContents(catalogSources.value, contentResults, packages.value)
+      const colon = isEn() ? ': ' : '：'
+      const sep = isEn() ? '; ' : '；'
+      const catalogFallback = isEn() ? 'Failed to load catalog' : '读取目录失败'
       error.value = contentResults.flatMap((result, index) => result.status === 'rejected'
-        ? [`${catalogSources.value[index].name || catalogSources.value[index].id}：${sanitizePluginText(result.reason?.message || '读取目录失败')}`]
-        : []).join('；')
+        ? [`${catalogSources.value[index].name || catalogSources.value[index].id}${colon}${sanitizePluginText(result.reason?.message || catalogFallback)}`]
+        : []).join(sep)
     } catch (cause) {
-      error.value = sanitizePluginText(cause?.message || '读取插件市场失败，请重试。')
+      error.value = sanitizePluginText(
+        cause?.message || (isEn() ? 'Failed to load plugin marketplace. Please retry.' : '读取插件市场失败，请重试。')
+      )
     } finally {
       loading.value = false
     }
@@ -361,7 +367,9 @@ export function useMarketplaceCatalog() {
           catalogSources.value = sourceList
           rememberCatalogCompletedAt(sourceList)
         } catch (cause) {
-          messageStore.error(sanitizePluginText(cause?.message || '读取仓库源失败'))
+          messageStore.error(sanitizePluginText(
+            cause?.message || (isEn() ? 'Failed to load repository sources' : '读取仓库源失败')
+          ))
           return
         }
       }
@@ -374,20 +382,24 @@ export function useMarketplaceCatalog() {
         const sourceItem = sourceList[index]
         failures.push({
           id: sourceItem?.id,
-          name: sourceItem?.name || sourceItem?.id || '仓库源',
-          message: sanitizePluginText(result.reason?.message || '刷新仓库源失败')
+          name: sourceItem?.name || sourceItem?.id || (isEn() ? 'Repository source' : '仓库源'),
+          message: sanitizePluginText(
+            result.reason?.message || (isEn() ? 'Failed to refresh repository source' : '刷新仓库源失败')
+          )
         })
       })
       await load({ silent: true })
       if (failures.length) {
-        messageStore.error(failures.map((item) => `${item.name}：${item.message}`).join('；'))
+        const colon = isEn() ? ': ' : '：'
+        const sep = isEn() ? '; ' : '；'
+        messageStore.error(failures.map((item) => `${item.name}${colon}${item.message}`).join(sep))
         return
       }
       if (error.value) {
         messageStore.error(error.value)
         return
       }
-      if (sourceList.length) messageStore.success('市场目录已更新')
+      if (sourceList.length) messageStore.success(isEn() ? 'Marketplace catalog updated' : '市场目录已更新')
     } finally {
       catalogRefreshing.value = false
     }
@@ -450,7 +462,10 @@ export function useMarketplaceCatalog() {
       detail.value = previewPackageDetail(item)
       detailPrepared.value = false
       if (!String(item?.plugin?.sha256 || '').startsWith('preview-')) {
-        actionError.value = humanLoadError(cause, '读取签名包详情失败')
+        actionError.value = humanLoadError(
+          cause,
+          isEn() ? 'Failed to load signed package details' : '读取签名包详情失败'
+        )
         if (!confirmVisible.value) messageStore.error(actionError.value)
       }
       return false
@@ -551,26 +566,47 @@ export function useMarketplaceCatalog() {
   }
 
   function humanLoadError(cause, fallback, stage = 'download') {
+    const en = isEn()
     const raw = sanitizePluginText(cause?.message || fallback)
     if (isMarketplaceBusyMessage(raw)) {
-      return '市场目录刚刷新或正在刷新。这个插件本身正常，请稍后重新点升级。'
+      return en
+        ? 'The marketplace catalog just refreshed or is refreshing. This plugin is fine—please try updating again shortly.'
+        : '市场目录刚刷新或正在刷新。这个插件本身正常，请稍后重新点升级。'
     }
     if (isPendingConflictMessage(raw) || (cause?.status === 409 && hasPendingOperation())) {
       if (isPendingSameUpgrade()) {
-        return '这个插件已有升级在进行。打开详情查看进度，不用重复提交。'
+        return en
+          ? 'An upgrade is already in progress for this plugin. Open details to check progress without submitting again.'
+          : '这个插件已有升级在进行。打开详情查看进度，不用重复提交。'
       }
       if (hasPendingOperation()) {
-        return '这个插件还有未完成的操作。请查看进度，结束后刷新状态再继续。'
+        return en
+          ? 'This plugin has an unfinished operation. Check its progress, refresh status once finished, and try again.'
+          : '这个插件还有未完成的操作。请查看进度，结束后刷新状态再继续。'
       }
-      return '服务端报告有操作尚未结束。请刷新状态后重试。'
+      return en
+        ? 'The server reported an unfinished operation. Refresh status and retry.'
+        : '服务端报告有操作尚未结束。请刷新状态后重试。'
     }
-    if (cause?.status === 409 || /plugin state conflict/i.test(raw)) return '插件状态已变化，这次没有提交成功。请刷新状态后重试。'
+    if (cause?.status === 409 || /plugin state conflict/i.test(raw)) {
+      return en
+        ? 'Plugin state changed and this submission did not complete. Refresh status and retry.'
+        : '插件状态已变化，这次没有提交成功。请刷新状态后重试。'
+    }
     if (/timeout|timed out|exceeded|econnaborted/i.test(raw)) {
-      if (stage === 'submit') return '等待提交结果超时。请刷新状态确认操作是否已提交，再决定是否重试。'
-      return '读取插件包超时。安装前需要下载并校验签名包，请检查出站网络或 HTTP 代理后重试。'
+      if (stage === 'submit') {
+        return en
+          ? 'Timed out waiting for submission result. Refresh status to check whether it succeeded before retrying.'
+          : '等待提交结果超时。请刷新状态确认操作是否已提交，再决定是否重试。'
+      }
+      return en
+        ? 'Timed out loading plugin package. Installing requires downloading and verifying the signed package—check outbound network or HTTP proxy and retry.'
+        : '读取插件包超时。安装前需要下载并校验签名包，请检查出站网络或 HTTP 代理后重试。'
     }
     if (/status code 5\d\d|network error|failed to fetch/i.test(raw)) {
-      return '暂时连不上服务，请稍后重试。'
+      return en
+        ? 'Temporarily unable to reach the server. Please retry later.'
+        : '暂时连不上服务，请稍后重试。'
     }
     return raw
   }
@@ -650,7 +686,9 @@ export function useMarketplaceCatalog() {
       }
     } catch (cause) {
       if (confirmVisible.value && packageKey(selected.value) === key) {
-        actionError.value = sanitizePluginText(cause?.message || '刷新插件状态失败，请重试。')
+        actionError.value = sanitizePluginText(
+          cause?.message || (isEn() ? 'Failed to refresh plugin status. Please retry.' : '刷新插件状态失败，请重试。')
+        )
       }
     } finally {
       statusRefreshing.value = false
@@ -702,13 +740,22 @@ export function useMarketplaceCatalog() {
       const result = shouldUpgrade ? await upgradePlugin(pluginID, selection) : await installPlugin(selection)
       confirmVisible.value = false
       actionError.value = ''
-      messageStore.success(result?.pending_operation_id ? '操作已提交，可在详情查看进度' : shouldUpgrade ? '插件已升级' : '插件已安装')
+      const en = isEn()
+      messageStore.success(
+        result?.pending_operation_id
+          ? (en ? 'Operation submitted. View progress in details.' : '操作已提交，可在详情查看进度')
+          : shouldUpgrade
+            ? (en ? 'Plugin upgraded' : '插件已升级')
+            : (en ? 'Plugin installed' : '插件已安装')
+      )
       await router.push(`/plugins/${encodeURIComponent(pluginID)}`)
     } catch (cause) {
       confirmVisible.value = true
       await refreshInstalled()
       const pending = hasPendingOperation() && (isPendingConflictMessage(cause?.message) || cause?.status === 409)
-      actionError.value = pending ? '' : humanLoadError(cause, '提交插件包失败', 'submit')
+      actionError.value = pending
+        ? ''
+        : humanLoadError(cause, isEn() ? 'Failed to submit plugin package' : '提交插件包失败', 'submit')
     } finally {
       actionBusy.value = false
     }

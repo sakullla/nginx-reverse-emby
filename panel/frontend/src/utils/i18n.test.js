@@ -39,6 +39,8 @@ import ServiceOverviewTab from '../components/service/detail/ServiceOverviewTab.
 import PkiHealthOverview from '../components/pki/PkiHealthOverview.vue'
 import PkiAuthorityPanel from '../components/pki/PkiAuthorityPanel.vue'
 import ExportPanel from '../components/settings/data-mgmt/ExportPanel.vue'
+import MigrationReportSection from '../components/settings/data-mgmt/MigrationReportSection.vue'
+import { fetchSystemInfo as fetchDevMockSystemInfo } from '../api/devMocks/areas/system.js'
 import TrafficBar from '../components/traffic/TrafficBar.vue'
 import TrafficSummaryCards from '../components/traffic/TrafficSummaryCards.vue'
 import { servicePathInfo, serviceCertificateInfo, formatTrafficDisplay } from '../components/service/list/servicePresenter.js'
@@ -54,6 +56,7 @@ import { ThemeProvider } from '../context/ThemeContext'
 import { CJK_RE, collectLeakedChinese } from '../test/zeroLeak'
 import zhCNMessages, { localeModuleNames as zhModuleNames } from '../i18n/locales/zh-CN'
 import enUSMessages, { localeModuleNames as enModuleNames } from '../i18n/locales/en-US'
+import { PREFERENCE_DEFINITIONS, normalizeTrafficView } from '../preferences/definitions'
 
 
 const routeState = reactive({
@@ -314,15 +317,6 @@ vi.mock('../hooks/useSystemInfo', () => ({
     refetch: vi.fn()
   })
 }))
-vi.mock('../hooks/useRules', () => ({
-  formatRuleMutationError: (e) => e,
-  useCreateRule: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
-  useUpdateRule: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
-}))
-vi.mock('../hooks/useL4Rules', () => ({
-  useCreateL4Rule: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
-  useUpdateL4Rule: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
-}))
 vi.mock('../hooks/useRelayListeners', () => ({
   useAllRelayListeners: () => ({ data: ref([]) }),
   useCreateRelayListener: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
@@ -431,9 +425,44 @@ describe('locale modules are merged automatically', () => {
     expect(t('routes.dashboard')).toBe('概览')
     expect(t('shell.nav.services')).toBe('服务')
     expect(t('common.confirm')).toBe('确认')
+    expect(t('settings.general.trafficViewRules')).toBe('按服务')
+    expect(t('settings.general.trafficViewDesc')).toContain('按服务')
+    expect(t('settings.general.trafficViewDesc')).not.toContain('按规则')
     setLocale('en-US', { persist: false })
     expect(t('shell.nav.advanced')).toBe('Advanced')
     expect(t('themes.accents.sakura')).toBe('Sakura')
+    expect(t('settings.general.trafficViewRules')).toBe('By Service')
+    expect(t('settings.general.trafficViewDesc')).toContain('by service')
+    expect(t('settings.general.trafficViewDesc')).not.toContain('by rule')
+
+    const trafficDef = PREFERENCE_DEFINITIONS.find((item) => item.key === 'dashboard.trafficView')
+    expect(trafficDef?.description).toContain('按服务')
+    expect(trafficDef?.options).toEqual([
+      { value: 'nodes', label: '按节点' },
+      { value: 'rules', label: '按服务' }
+    ])
+    expect(normalizeTrafficView('rules')).toBe('rules')
+    expect(normalizeTrafficView('business')).toBe('rules')
+    expect(normalizeTrafficView('services')).toBe('rules')
+    expect(normalizeTrafficView('nodes')).toBe('nodes')
+  })
+
+  it('returns service_center_migration preview data from devMocks fetchSystemInfo and renders without Chinese leaks in en-US', async () => {
+    const info = await fetchDevMockSystemInfo()
+    expect(info.service_center_migration).toBeTruthy()
+    expect(info.service_center_migration.report.services).toBeGreaterThan(0)
+    expect(info.service_center_migration.backups.archive).toContain('pre-service-center')
+
+    const zh = trackMount(MigrationReportSection, { props: { record: info.service_center_migration } })
+    await flushPromises()
+    expect(zh.find('[data-testid="migration-report-card"]').exists()).toBe(true)
+    expect(zh.text()).toContain('服务中心升级迁移报告')
+
+    setLocale('en-US', { persist: false })
+    const en = trackMount(MigrationReportSection, { props: { record: info.service_center_migration } })
+    await flushPromises()
+    await en.get('[data-testid="migration-report-toggle"]').trigger('click')
+    expect(collectLeakedChinese(en.element)).toEqual([])
   })
 })
 

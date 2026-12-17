@@ -1,3 +1,5 @@
+import { locale } from '../i18n/index.js'
+
 export const BULK_CONCURRENCY = 4
 
 /**
@@ -66,13 +68,21 @@ export async function runBulk(ids, task, options = {}) {
   return result
 }
 
-/** One-line summary for a bulk result, e.g. "已禁用 3 项，失败 1 项：权限不足". */
-export function summarizeBulk(result, actionLabel = '处理') {
+/** One-line summary for a bulk result, e.g. "已禁用 3 项，失败 1 项：权限不足" or "Disable: 3 succeeded, 1 failed: Permission denied". */
+export function summarizeBulk(result, actionLabel) {
   const ok = result?.succeeded?.length ?? 0
   const bad = result?.failed?.length ?? 0
-  if (!bad) return `已${actionLabel} ${ok} 项`
+  const en = locale.value === 'en-US'
+  const label = actionLabel ?? (en ? 'Process' : '处理')
+  if (en) {
+    if (!bad) return `${label}: ${ok} succeeded`
+    const reason = errorMessage(result.firstError)
+    const head = ok ? `${label}: ${ok} succeeded, ${bad} failed` : `${label}: ${bad} failed`
+    return reason ? `${head}: ${reason}` : head
+  }
+  if (!bad) return `已${label} ${ok} 项`
   const reason = errorMessage(result.firstError)
-  const head = ok ? `已${actionLabel} ${ok} 项，失败 ${bad} 项` : `${actionLabel}失败 ${bad} 项`
+  const head = ok ? `已${label} ${ok} 项，失败 ${bad} 项` : `${label}失败 ${bad} 项`
   return reason ? `${head}：${reason}` : head
 }
 

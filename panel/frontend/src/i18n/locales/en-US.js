@@ -71,7 +71,9 @@ const baseMessages = {
     confirmAction: 'Confirm Action',
     confirmDelete: 'Confirm Delete',
     confirmDeleteMessage: 'Are you sure you want to delete this item?',
-    irreversibleWarning: 'This action cannot be undone. Proceed with caution.'
+    irreversibleWarning: 'This action cannot be undone. Proceed with caution.',
+    cardView: 'Card View',
+    listView: 'List View'
   },
   brand: {
     name: 'NRE',
@@ -323,9 +325,9 @@ const baseMessages = {
       behaviorTitle: 'Panel Behavior',
       behaviorDesc: 'Adjust local interface defaults such as dashboard view; stored in this browser only',
       trafficViewLabel: 'Default Dashboard Traffic View',
-      trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by rule (HTTP / L4 / Relay)',
+      trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by service',
       trafficViewNodes: 'By Node',
-      trafficViewRules: 'By Rule'
+      trafficViewRules: 'By Service'
     },
     about: {
       title: 'About',
