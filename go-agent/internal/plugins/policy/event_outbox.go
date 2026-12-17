@@ -30,7 +30,7 @@ const (
 	maxPolicyEventBlockMessageBytes  = 256
 )
 
-const policySecretKeyPattern = `(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|session[_-]?id|sessid|authorization|cookie|credential)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:pwd|sid)(?:[_.-][a-z0-9_.-]*)?)`
+const policySecretKeyPattern = `(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_.-]?key|private[_.-]?key|session[_.-]?id|sessid|authorization|cookie|credential)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:pwd|sid)(?:[_.-][a-z0-9_.-]*)?)`
 
 var (
 	policyJSONSecretPattern             = regexp.MustCompile(`(?i)("(?:` + policySecretKeyPattern + `)"\s*:\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
@@ -39,7 +39,7 @@ var (
 	policyAuthSchemePattern             = regexp.MustCompile(`(?i)\b(bearer|basic)(?:\s+|%20|\+)[^\s&;"',}\]]{3,}`)
 	policyKVDoubleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)"(?:\\.|[^"\\\r\n])*\\?"?`)
 	policyKVSingleQuotedSecretPattern   = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)'(?:\\.|[^'\\\r\n])*\\?'?`)
-	policyKVSecretPattern               = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)[^&\s;"',}\]]+`)
+	policyKVSecretPattern               = regexp.MustCompile(`(?i)((?:^|[^a-z0-9_.-])` + policySecretKeyPattern + `\s*=\s*)(?:(?:bearer|basic)(?:\s+|%20|\+))?[^&\s;"',}\]]+`)
 	policyJWTPattern                    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}(?:\.eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?|\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+)`)
 )
 

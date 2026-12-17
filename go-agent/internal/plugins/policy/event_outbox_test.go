@@ -454,9 +454,15 @@ func TestSanitizePolicyEventMatchedSampleEdgeCases(t *testing.T) {
 		},
 		{
 			name:           "dot-separated-cookie-and-kv-keys",
-			input:          `connect.sid=express_session_secret_999&auth.token=dot_tok_secret_999&q=ok`,
-			mustNotContain: []string{"express_session_secret_999", "dot_tok_secret_999"},
-			mustContain:    []string{"connect.sid=[REDACTED]", "auth.token=[REDACTED]", "q=ok"},
+			input:          `connect.sid=express_session_secret_999&auth.token=dot_tok_secret_999&api.key=secret_123&private.key=priv_123&session.id=sess_123&q=ok`,
+			mustNotContain: []string{"express_session_secret_999", "dot_tok_secret_999", "secret_123", "priv_123", "sess_123"},
+			mustContain:    []string{"connect.sid=[REDACTED]", "auth.token=[REDACTED]", "api.key=[REDACTED]", "private.key=[REDACTED]", "session.id=[REDACTED]", "q=ok"},
+		},
+		{
+			name:           "unquoted-space-separated-kv-auth-credentials",
+			input:          `authorization=Bearer my_secret_token_123&q=select authorization=Basic dXNlcjpwYXNz&r=ok token=Bearer sk_live_secret_999&q=1`,
+			mustNotContain: []string{"my_secret_token_123", "dXNlcjpwYXNz", "sk_live_secret_999"},
+			mustContain:    []string{"authorization=[REDACTED]&q=select", "authorization=[REDACTED]&r=ok", "token=[REDACTED]&q=1"},
 		},
 	}
 
