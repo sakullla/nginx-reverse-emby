@@ -1838,7 +1838,14 @@ func (s *PluginService) CompleteTrustedRevisionOperation(ctx context.Context, op
 	}
 	if installed.PendingOperationID != operation.ID {
 		replacementID := strings.TrimSpace(installed.LastOperationID)
-		if replacementID != "" && replacementID != operation.ID {
+		if replacementID == "" || replacementID == operation.ID {
+			if installed.PendingOperationID == "" {
+				replacementID = "cleared-pending"
+			} else {
+				replacementID = ""
+			}
+		}
+		if replacementID != "" {
 			if superseder, ok := s.store.(interface {
 				SupersedePluginOperation(context.Context, string, string, string, time.Time) error
 			}); ok {

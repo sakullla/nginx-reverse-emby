@@ -271,10 +271,49 @@ func (s *PluginRuntimeHost) Activate(ctx context.Context, candidate pluginhost.C
 	return instance, nil
 }
 
+func (s *PluginRuntimeHost) lockInstances(instanceIDs []string) []*sync.Mutex {
+	locks := make([]*sync.Mutex, 0, len(instanceIDs))
+	for _, instanceID := range instanceIDs {
+		value, _ := s.locks.LoadOrStore(instanceID, &sync.Mutex{})
+		lock := value.(*sync.Mutex)
+		lock.Lock()
+		locks = append(locks, lock)
+	}
+	return locks
+}
+
+func unlockInstances(locks []*sync.Mutex) {
+	for index := len(locks) - 1; index >= 0; index-- {
+		locks[index].Unlock()
+	}
+}
+
+func normalizeBatchCandidates(candidates []pluginhost.Candidate) ([]pluginhost.Candidate, error) {
+	if len(candidates) == 0 {
+		return nil, errors.New("plugin runtime candidate batch is empty")
+	}
+	ordered := append([]pluginhost.Candidate(nil), candidates...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].InstanceID < ordered[j].InstanceID })
+	for index, candidate := range ordered {
+		if candidate.InstanceID == "" || candidate.Identity.Generation == "" || (index > 0 && ordered[index-1].InstanceID == candidate.InstanceID) {
+			return nil, errors.New("plugin runtime batch candidate identities must be unique and complete")
+		}
+	}
+	return ordered, nil
+}
+
 // PrepareBatch stages and starts every candidate without publishing any of
 // them. A failure aborts all prepared candidates and leaves every old active
 // generation untouched.
 func (s *PluginRuntimeHost) PrepareBatch(ctx context.Context, candidates []pluginhost.Candidate) (*PluginRuntimeBatch, error) {
+	ordered, err := normalizeBatchCandidates(candidates)
+	if err != nil {
+		return nil, err
+	}
+	return s.prepareBatch(ctx, ordered)
+}
+
+func (s *PluginRuntimeHost) prepareBatch(ctx context.Context, ordered []pluginhost.Candidate) (*PluginRuntimeBatch, error) {
 	operationCtx, done, err := s.beginOperation(ctx)
 	if err != nil {
 		return nil, err
@@ -289,17 +328,9 @@ func (s *PluginRuntimeHost) PrepareBatch(ctx context.Context, candidates []plugi
 	if !ok {
 		return nil, errors.New("plugin runtime repository does not support atomic batches")
 	}
-	if len(candidates) == 0 {
-		return nil, errors.New("plugin runtime candidate batch is empty")
-	}
-	ordered := append([]pluginhost.Candidate(nil), candidates...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].InstanceID < ordered[j].InstanceID })
 	rows := make([]storage.PluginRuntimeInstanceRow, 0, len(ordered))
 	batch := &PluginRuntimeBatch{state: "preparing", entries: make([]pluginRuntimeBatchEntry, 0, len(ordered)), operationDone: done}
-	for index, candidate := range ordered {
-		if candidate.InstanceID == "" || candidate.Identity.Generation == "" || (index > 0 && ordered[index-1].InstanceID == candidate.InstanceID) {
-			return nil, errors.New("plugin runtime batch candidate identities must be unique and complete")
-		}
+	for _, candidate := range ordered {
 		previous, _ := s.ActiveGeneration(candidate.InstanceID)
 		batch.entries = append(batch.entries, pluginRuntimeBatchEntry{candidate: candidate, previousGeneration: previous})
 		rows = append(rows, storage.PluginRuntimeInstanceRow{InstanceID: candidate.InstanceID, PluginID: candidate.Identity.PluginID, HostScope: "control-plane", CandidateGeneration: candidate.Identity.Generation, CandidatePackageDigest: candidate.Identity.PackageDigest, CandidateArtifactDigest: candidate.Artifact.SHA256, CandidateOperationID: candidate.OperationID, CandidateResourceGroupID: candidate.ResourceGroupID, CandidateRevision: candidate.Revision})
@@ -326,6 +357,10 @@ func (s *PluginRuntimeHost) PrepareBatch(ctx context.Context, candidates []plugi
 // publishes the already-ready instances. Instance locks fence concurrent
 // single-generation activation and stop operations.
 func (s *PluginRuntimeHost) CommitBatch(ctx context.Context, batch *PluginRuntimeBatch) error {
+	return s.commitBatch(ctx, batch, false)
+}
+
+func (s *PluginRuntimeHost) commitBatch(ctx context.Context, batch *PluginRuntimeBatch, alreadyLocked bool) error {
 	if batch == nil || ctx == nil {
 		return errors.New("plugin runtime batch is required")
 	}
@@ -346,18 +381,14 @@ func (s *PluginRuntimeHost) CommitBatch(ctx context.Context, batch *PluginRuntim
 		cause := errors.Join(errors.New("plugin runtime batch commit canceled"), err)
 		return errors.Join(cause, s.abortPreparedBatch(context.Background(), batch, cause, repository))
 	}
-	locks := make([]*sync.Mutex, 0, len(batch.entries))
-	for _, entry := range batch.entries {
-		value, _ := s.locks.LoadOrStore(entry.candidate.InstanceID, &sync.Mutex{})
-		lock := value.(*sync.Mutex)
-		lock.Lock()
-		locks = append(locks, lock)
-	}
-	defer func() {
-		for index := len(locks) - 1; index >= 0; index-- {
-			locks[index].Unlock()
+	if !alreadyLocked {
+		instanceIDs := make([]string, 0, len(batch.entries))
+		for _, entry := range batch.entries {
+			instanceIDs = append(instanceIDs, entry.candidate.InstanceID)
 		}
-	}()
+		locks := s.lockInstances(instanceIDs)
+		defer unlockInstances(locks)
+	}
 	for _, entry := range batch.entries {
 		active, _ := s.ActiveGeneration(entry.candidate.InstanceID)
 		if active != entry.previousGeneration {
@@ -404,16 +435,46 @@ func (s *PluginRuntimeHost) AbortBatch(ctx context.Context, batch *PluginRuntime
 }
 
 func (s *PluginRuntimeHost) ActivateBatch(ctx context.Context, candidates []pluginhost.Candidate) ([]*pluginhost.Instance, error) {
-	batch, err := s.PrepareBatch(ctx, candidates)
+	if ctx == nil {
+		return nil, errors.New("plugin runtime operation context is required")
+	}
+	ordered, err := normalizeBatchCandidates(candidates)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.CommitBatch(ctx, batch); err != nil {
-		return nil, err
+	instanceIDs := make([]string, 0, len(ordered))
+	for _, candidate := range ordered {
+		instanceIDs = append(instanceIDs, candidate.InstanceID)
 	}
-	instances := make([]*pluginhost.Instance, 0, len(batch.entries))
-	for _, entry := range batch.entries {
-		instances = append(instances, entry.instance)
+	locks := s.lockInstances(instanceIDs)
+	defer unlockInstances(locks)
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(errors.New("plugin runtime activation canceled"), err)
+	}
+	resolved := make(map[string]*pluginhost.Instance, len(ordered))
+	pending := make([]pluginhost.Candidate, 0, len(ordered))
+	for _, candidate := range ordered {
+		if active, ok := s.host.Active(candidate.InstanceID); ok && active != nil && active.Generation == candidate.Identity.Generation {
+			resolved[candidate.InstanceID] = active
+			continue
+		}
+		pending = append(pending, candidate)
+	}
+	if len(pending) > 0 {
+		batch, err := s.prepareBatch(ctx, pending)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.commitBatch(ctx, batch, true); err != nil {
+			return nil, err
+		}
+		for _, entry := range batch.entries {
+			resolved[entry.candidate.InstanceID] = entry.instance
+		}
+	}
+	instances := make([]*pluginhost.Instance, 0, len(ordered))
+	for _, candidate := range ordered {
+		instances = append(instances, resolved[candidate.InstanceID])
 	}
 	return instances, nil
 }
