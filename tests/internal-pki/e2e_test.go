@@ -386,7 +386,6 @@ func (h *testHarness) startControlWithOverrides(dataDir string, extraEnvironment
 		"NRE_HTTP3_ENABLED":                                "false",
 		"NRE_INTEGRATION_PKI_AUTHORITY_HEARTBEAT_INTERVAL": "250ms",
 		"NRE_INTEGRATION_PKI_DISPATCH_RETRY_INTERVAL":      "500ms",
-		"NRE_INTEGRATION_PKI_LEASE_TTL":                    "6s",
 		"NRE_INTEGRATION_CONTROL_MIGRATION_INTERVAL":       "200ms",
 	}
 	for name, value := range extraEnvironment {

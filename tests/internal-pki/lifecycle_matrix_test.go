@@ -379,7 +379,7 @@ func TestInternalPKIForceRotateAndBlockedCAOverlap(t *testing.T) {
 func TestInternalPKIRestoreCrashSelectsOnlyCompleteGeneration(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	h := newTestHarness(t, ctx)
 
 	source := h.startControl(filepath.Join(h.tempRoot, "restore-source"))
@@ -396,22 +396,25 @@ func TestInternalPKIRestoreCrashSelectsOnlyCompleteGeneration(t *testing.T) {
 		{point: "after_swap", exitCode: 86, wantSourceData: false},
 		{point: "after_commit", exitCode: 86, wantSourceData: true},
 	} {
+		test := test
 		t.Run(test.point, func(t *testing.T) {
-			dataDir := filepath.Join(h.tempRoot, "restore-"+test.point)
-			target := h.startControlWithOverrides(dataDir, map[string]string{
+			t.Parallel()
+			sh := newTestHarness(t, ctx)
+			dataDir := filepath.Join(sh.tempRoot, "restore-"+test.point)
+			target := sh.startControlWithOverrides(dataDir, map[string]string{
 				integrationRestoreCrashPointEnv: test.point,
 			})
-			targetBefore := h.waitForPKI(target)
-			h.createPKIRelayListener(target, reserveLoopbackPort(t))
-			targetBefore = h.waitForPKI(target)
+			targetBefore := sh.waitForPKI(target)
+			sh.createPKIRelayListener(target, reserveLoopbackPort(t))
+			targetBefore = sh.waitForPKI(target)
 			if targetBefore.Overview.PKIDomainID == sourceOverview.Overview.PKIDomainID {
 				t.Fatal("independent restore target unexpectedly reused the source PKI domain")
 			}
-			h.importProtectedBackupExpectCrash(target, archive, true)
+			sh.importProtectedBackupExpectCrash(target, archive, true)
 			waitForProcessExitCode(t, target.process, test.exitCode, processTimeout)
 
-			restarted := h.startControl(dataDir)
-			after := h.waitForPKI(restarted)
+			restarted := sh.startControl(dataDir)
+			after := sh.waitForPKI(restarted)
 			if test.wantSourceData {
 				if after.Overview.PKIDomainID != sourceOverview.Overview.PKIDomainID || after.Overview.PKIEpoch <= targetBefore.Overview.PKIEpoch {
 					t.Fatalf("committed restore did not select the complete imported generation: source=%+v target=%+v after=%+v", sourceOverview.Overview, targetBefore.Overview, after.Overview)
@@ -432,7 +435,11 @@ func TestInternalPKIMigrationEpochFenceAndSingleActive(t *testing.T) {
 
 	sourceData := filepath.Join(h.tempRoot, "migration-source")
 	controlOverrides := map[string]string{"NRE_ENABLE_LOCAL_AGENT": "false"}
-	owner := h.startControlWithOverrides(sourceData, controlOverrides)
+	ownerOverrides := map[string]string{
+		"NRE_ENABLE_LOCAL_AGENT":        "false",
+		"NRE_INTEGRATION_PKI_LEASE_TTL": "6s",
+	}
+	owner := h.startControlWithOverrides(sourceData, ownerOverrides)
 	sourceOverview := h.waitForPKI(owner)
 	agentData := filepath.Join(h.tempRoot, "migration-agent")
 	agentID, agentToken := h.joinAndReplayRemoteAgent(owner, agentData)
