@@ -20,6 +20,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_status: 301,
       rillight_acceleration: true,
       proxy_redirect: true,
+      pass_proxy_headers: false,
       web_backends: [{ url: 'http://127.0.0.1:8096' }],
       tags_text: 'media'
     }
@@ -32,6 +33,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_to_https: true,
       redirect_http_status: 301,
       rillight_acceleration: false,
+      pass_proxy_headers: false,
       web_backends: [{ url: 'http://127.0.0.1:5000' }],
       tags_text: 'nas'
     }
@@ -44,6 +46,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_to_https: true,
       redirect_http_status: 301,
       rillight_acceleration: false,
+      pass_proxy_headers: false,
       web_backends: [{ url: 'http://127.0.0.1:8080' }],
       tags_text: 'web'
     }
@@ -56,6 +59,7 @@ export const WIZARD_TEMPLATES = Object.freeze([
       redirect_http_to_https: true,
       redirect_http_status: 301,
       rillight_acceleration: false,
+      pass_proxy_headers: false,
       web_backends: [{ url: '' }],
       tags_text: ''
     }

@@ -569,6 +569,7 @@ defineExpose({
   display: grid;
   gap: var(--space-4);
   min-width: 0;
+  overflow-anchor: none;
 }
 
 .svc-editor__header {
@@ -635,6 +636,7 @@ defineExpose({
   display: grid;
   gap: var(--space-3);
   min-width: 0;
+  overflow-anchor: none;
 }
 
 .svc-divider {

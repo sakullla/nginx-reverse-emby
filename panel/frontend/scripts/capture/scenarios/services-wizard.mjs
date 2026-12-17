@@ -133,7 +133,61 @@ export const steps = [
       await page.locator('[data-testid="wizard-step-path-https"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="wizard-toggle-advanced"]').click()
       await page.locator('[data-test="editor-section-access-security"] .workbench-section__trigger').click()
-      await page.locator('[data-test="editor-section-headers-cors"] .workbench-section__trigger').click()
+      await page.locator('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').click()
+      const passProxyBtn = page.locator('[data-testid="pass-proxy-headers-switch"] button[role="switch"]')
+      const initialPassProxy = await passProxyBtn.getAttribute('aria-checked')
+      if (initialPassProxy !== 'false') {
+        throw new Error(`expected pass-proxy-headers-switch aria-checked="false", got ${initialPassProxy}`)
+      }
+      // Scroll tuning switches into view inside the real scrollable container and verify toggling causes zero scroll-jump.
+      const scrollBefore = await page.evaluate(() => {
+        const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
+        let node = target?.parentElement
+        let scroller = document.scrollingElement || document.documentElement
+        while (node && node !== document.body) {
+          const style = getComputedStyle(node)
+          if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+            scroller = node
+            break
+          }
+          node = node.parentElement
+        }
+        target?.scrollIntoView({ block: 'center', behavior: 'instant' })
+        return scroller.scrollTop
+      })
+      for (const testId of ['rillight-switch', 'proxy-redirect-switch', 'pass-proxy-headers-switch']) {
+        await page.locator(`[data-testid="${testId}"] button[role="switch"]`).click()
+        await page.locator(`[data-testid="${testId}"] .base-switch__label`).click()
+      }
+      const scrollAfter = await page.evaluate(() => {
+        const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
+        let node = target?.parentElement
+        let scroller = document.scrollingElement || document.documentElement
+        while (node && node !== document.body) {
+          const style = getComputedStyle(node)
+          if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+            scroller = node
+            break
+          }
+          node = node.parentElement
+        }
+        return scroller.scrollTop
+      })
+      if (Math.abs(scrollAfter - scrollBefore) > 1) {
+        throw new Error(`scroll jumped when toggling tuning switches: before=${scrollBefore} after=${scrollAfter}`)
+      }
+      await page.evaluate(() => {
+        const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
+        let node = target?.parentElement
+        while (node && node !== document.body) {
+          const style = getComputedStyle(node)
+          if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+            node.scrollTop = 0
+            break
+          }
+          node = node.parentElement
+        }
+      })
       await capture('services-wizard-step4-path-editor')
 
       await page.locator('[data-testid="wizard-next-btn"]').click()

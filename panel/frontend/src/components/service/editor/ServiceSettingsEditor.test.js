@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ServiceSettingsEditor from './ServiceSettingsEditor.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
@@ -16,7 +16,7 @@ const BASE_WEB_SERVICE = {
   routing: { path_mode: 'auto' },
   options: {
     proxy_redirect: true,
-    pass_proxy_headers: true,
+    pass_proxy_headers: false,
     legacy_unmapped: { custom_legacy: true }
   }
 }
@@ -102,12 +102,15 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     expect(wrapper.get('[data-test="editor-section-headers-cors"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
     // 3. Protocol & Perf: redirect, HTTP/3, rillight, proxy_redirect, pass_proxy_headers, user_agent
+    expect(wrapper.get('[data-test="editor-section-protocol-perf"]').find('[data-test="workbench-section-configured"]').exists()).toBe(false)
     await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.get('[data-testid="pass-proxy-headers-switch"] button').attributes('aria-checked')).toBe('false')
     await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
     await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
     await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
     await wrapper.get('[data-testid="proxy-redirect-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pass-proxy-headers-switch"] button').trigger('click')
+    expect(wrapper.get('[data-testid="pass-proxy-headers-switch"] button').attributes('aria-checked')).toBe('true')
     await wrapper.get('[data-testid="user-agent-input"] input').setValue('Emby/4.8.0')
     expect(wrapper.get('[data-test="editor-section-protocol-perf"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
@@ -184,7 +187,7 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     expect(saved.input.options.timeouts).toEqual({ dial_ms: 4000, tls_handshake_ms: 5000, response_header_ms: 15000 })
     expect(saved.input.options.rillight_acceleration).toBe(true)
     expect(saved.input.options.proxy_redirect).toBe(false)
-    expect(saved.input.options.pass_proxy_headers).toBe(false)
+    expect(saved.input.options.pass_proxy_headers).toBe(true)
     expect(saved.input.options.user_agent).toBe('Emby/4.8.0')
     expect(saved.input.options.trusted_proxy_ranges).toEqual(['10.0.0.0/8', '192.168.0.0/16'])
     expect(saved.input.options.legacy_unmapped).toEqual({ custom_legacy: true })
@@ -376,6 +379,51 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     const obfsBtn = wrapper.get('[data-testid="relay-obfs-switch"] button')
     expect(obfsBtn.attributes('disabled')).toBeDefined()
     wrapper.unmount()
+  })
+
+  it('uses inline BaseSwitch buttons (no hidden checkbox inputs) and causes zero container scroll-jump when toggling tuning switches', async () => {
+    const scrollContainer = document.createElement('div')
+    scrollContainer.style.overflowY = 'auto'
+    scrollContainer.style.height = '240px'
+    document.body.appendChild(scrollContainer)
+
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: scrollContainer,
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        relayListeners: RELAY_LISTENERS,
+        egressProfiles: EGRESS_PROFILES
+      }
+    })
+
+    await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
+
+    // Zero hidden checkbox inputs anywhere inside the editor (root cause of legacy drawer scroll-jump)
+    expect(wrapper.findAll('input[type="checkbox"]').length).toBe(0)
+
+    const scrollIntoViewSpy = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      scrollContainer.scrollTop = 320
+      const switches = ['rillight-switch', 'proxy-redirect-switch', 'pass-proxy-headers-switch']
+      for (const testId of switches) {
+        const sw = wrapper.get(`[data-testid="${testId}"]`)
+        const btn = sw.get('button[role="switch"]')
+        expect(btn.attributes('type')).toBe('button')
+        await btn.trigger('click')
+        expect(scrollContainer.scrollTop).toBe(320)
+        await sw.get('.base-switch__label').trigger('click')
+        expect(scrollContainer.scrollTop).toBe(320)
+      }
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled()
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+      wrapper.unmount()
+      scrollContainer.remove()
+    }
   })
 })
 

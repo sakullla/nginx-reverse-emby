@@ -9,6 +9,7 @@ import {
   hasInvalidPolicyOverlay,
   parsePolicyOverlay
 } from './serviceFormModel'
+import { WIZARD_TEMPLATES, applyWizardTemplate } from '../wizard/wizardTemplates'
 
 describe('serviceFormModel', () => {
   it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {
@@ -149,5 +150,35 @@ describe('serviceFormModel', () => {
     draft.relay_layers = [[1]]
     expect(canUseRelayObfs(draft)).toBe(true)
     expect(draftToServiceInput(draft).routing.relay_obfs).toBe(true)
+  })
+
+  it('defaults pass_proxy_headers to false across createEmptyDraft and all web templates, serializes false explicitly, and only counts true as customized', () => {
+    const pristine = createEmptyDraft('web', { entryAgentId: 'local' })
+    expect(pristine.pass_proxy_headers).toBe(false)
+    expect(computeEditorCustomizations(pristine).protocolPerf).toBe(0)
+
+    const pristineInput = draftToServiceInput(pristine)
+    expect(pristineInput.options.pass_proxy_headers).toBe(false)
+
+    // Checking pass_proxy_headers marks protocolPerf customized and serializes true
+    pristine.pass_proxy_headers = true
+    expect(computeEditorCustomizations(pristine).protocolPerf).toBe(1)
+    expect(draftToServiceInput(pristine).options.pass_proxy_headers).toBe(true)
+
+    // draftFromServiceView preserves false/omitted as false and true as true
+    expect(draftFromServiceView({ kind: 'web', options: {} }).pass_proxy_headers).toBe(false)
+    expect(draftFromServiceView({ kind: 'web', options: { pass_proxy_headers: false } }).pass_proxy_headers).toBe(false)
+    expect(draftFromServiceView({ kind: 'web', options: { pass_proxy_headers: true } }).pass_proxy_headers).toBe(true)
+
+    // Every web wizard template (including Emby) keeps pass_proxy_headers unchecked by default
+    const webTemplates = WIZARD_TEMPLATES.filter((tpl) => tpl.kind === 'web')
+    expect(webTemplates.length).toBeGreaterThan(0)
+    for (const tpl of webTemplates) {
+      const draft = createEmptyDraft('web', { entryAgentId: 'local' })
+      draft.pass_proxy_headers = true // ensure applyWizardTemplate resets it back to false
+      applyWizardTemplate(draft, tpl.id)
+      expect(draft.pass_proxy_headers, tpl.id).toBe(false)
+      expect(draftToServiceInput(draft).options.pass_proxy_headers, tpl.id).toBe(false)
+    }
   })
 })

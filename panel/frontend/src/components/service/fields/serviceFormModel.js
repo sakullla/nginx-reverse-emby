@@ -186,7 +186,7 @@ export function createEmptyDraft(kind = 'web', { entryAgentId = '' } = {}) {
       tls_handshake_ms: '',
       response_header_ms: ''
     },
-    pass_proxy_headers: true,
+    pass_proxy_headers: false,
     proxy_redirect: true,
     rillight_acceleration: false,
     user_agent: '',
@@ -333,7 +333,7 @@ export function draftFromServiceView(view = {}) {
       response_header_ms: options.timeouts.response_header_ms ? String(options.timeouts.response_header_ms) : ''
     }
   }
-  draft.pass_proxy_headers = options.pass_proxy_headers !== false
+  draft.pass_proxy_headers = options.pass_proxy_headers === true
   draft.proxy_redirect = options.proxy_redirect !== false
   draft.rillight_acceleration = options.rillight_acceleration === true
   draft.user_agent = text(options.user_agent)
@@ -456,7 +456,7 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
 
     const options = {
       proxy_redirect: draft.proxy_redirect !== false,
-      pass_proxy_headers: draft.pass_proxy_headers !== false
+      pass_proxy_headers: draft.pass_proxy_headers === true
     }
     if (draft.rillight_acceleration) options.rillight_acceleration = true
     if (text(draft.user_agent)) options.user_agent = text(draft.user_agent)
@@ -671,7 +671,7 @@ export function computeEditorCustomizations(draft) {
       (draft.http3_mode !== 'inherit' ? 1 : 0) +
       (draft.rillight_acceleration ? 1 : 0) +
       (draft.proxy_redirect === false ? 1 : 0) +
-      (draft.pass_proxy_headers === false ? 1 : 0) +
+      (draft.pass_proxy_headers === true ? 1 : 0) +
       (text(draft.user_agent) ? 1 : 0)
 
     const multiBackends = draft.web_backend_mode === 'plugin_provider' ||

@@ -129,8 +129,11 @@ describe('ServiceCreatePage wizard', () => {
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
     await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
 
-    // Step 4: path & HTTPS
+    // Step 4: path & HTTPS (verify pass_proxy_headers defaults unchecked in advanced settings)
     expect(wrapper.find('[data-testid="wizard-step-path-https"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="wizard-toggle-advanced"]').trigger('click')
+    await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.get('[data-testid="pass-proxy-headers-switch"] button').attributes('aria-checked')).toBe('false')
     await wrapper.get('[data-testid="wizard-next-btn"]').trigger('click')
     await flushPromises()
 
@@ -151,6 +154,7 @@ describe('ServiceCreatePage wizard', () => {
     expect(sentInput.entry_agent_id).toBe('local')
     expect(sentInput.entry.frontend_url).toBe('https://media.example.com')
     expect(sentInput.entry.redirect_http_to_https).toBe(true)
+    expect(sentInput.options.pass_proxy_headers).toBe(false)
     expect(sentInput.backends).toEqual([{ url: 'http://127.0.0.1:8096' }])
     expect(wrapper.find('[data-testid="wizard-step-progress"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('#42')

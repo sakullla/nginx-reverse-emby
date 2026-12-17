@@ -163,6 +163,7 @@ function applyUaPreset(id) {
   display: grid;
   gap: var(--space-3-5);
   min-width: 0;
+  overflow-anchor: none;
 }
 
 .svc-subcard {
