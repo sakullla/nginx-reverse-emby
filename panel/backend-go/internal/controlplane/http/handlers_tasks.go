@@ -455,6 +455,7 @@ type sseTaskSession struct {
 	cancel       context.CancelFunc
 	authorize    func() error
 	closed       bool
+	closeDone    chan struct{}
 }
 
 const taskSessionWriteTimeout = 15 * time.Second
@@ -543,22 +544,29 @@ func (s *sseTaskSession) CloseContext(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	s.stateMu.Lock()
-	if !s.closed {
+	firstClose := !s.closed
+	var cancel context.CancelFunc
+	if firstClose {
 		s.closed = true
+		s.closeDone = make(chan struct{})
+		cancel = s.cancel
+		if s.writer != nil {
+			_ = http.NewResponseController(s.writer).SetWriteDeadline(time.Now())
+		}
 	}
-	cancel := s.cancel
-	_ = http.NewResponseController(s.writer).SetWriteDeadline(time.Now())
+	done := s.closeDone
 	s.stateMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if firstClose {
+		if cancel != nil {
+			cancel()
+		}
+		go func() {
+			s.activeWrites.Wait()
+			close(done)
+		}()
 	}
-	drained := make(chan struct{})
-	go func() {
-		s.activeWrites.Wait()
-		close(drained)
-	}()
 	select {
-	case <-drained:
+	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -567,9 +575,8 @@ func (s *sseTaskSession) CloseContext(ctx context.Context) error {
 
 func (s *sseTaskSession) clearWriteDeadline(controller *http.ResponseController) {
 	s.stateMu.Lock()
-	closed := s.closed
-	s.stateMu.Unlock()
-	if !closed {
+	defer s.stateMu.Unlock()
+	if !s.closed {
 		_ = controller.SetWriteDeadline(time.Time{})
 	}
 }
@@ -584,6 +591,8 @@ type ndjsonTaskSession struct {
 	authorize    func() error
 	body         io.Closer
 	closed       bool
+	closeDone    chan struct{}
+	closeErr     error
 }
 
 func newNDJSONTaskSession(writer http.ResponseWriter, flusher http.Flusher, cancel context.CancelFunc, body io.Closer) *ndjsonTaskSession {
@@ -677,28 +686,37 @@ func (s *ndjsonTaskSession) CloseContext(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	s.stateMu.Lock()
-	if !s.closed {
+	firstClose := !s.closed
+	var cancel context.CancelFunc
+	var body io.Closer
+	if firstClose {
 		s.closed = true
-	}
-	cancel := s.cancel
-	body := s.body
-	_ = http.NewResponseController(s.writer).SetWriteDeadline(time.Now())
-	s.stateMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	drained := make(chan error, 1)
-	go func() {
-		var bodyErr error
-		if body != nil {
-			bodyErr = body.Close()
+		s.closeDone = make(chan struct{})
+		cancel = s.cancel
+		body = s.body
+		if s.writer != nil {
+			_ = http.NewResponseController(s.writer).SetWriteDeadline(time.Now())
 		}
-		s.activeWrites.Wait()
-		drained <- bodyErr
-	}()
+	}
+	done := s.closeDone
+	s.stateMu.Unlock()
+	if firstClose {
+		if cancel != nil {
+			cancel()
+		}
+		go func() {
+			var bodyErr error
+			if body != nil {
+				bodyErr = body.Close()
+			}
+			s.activeWrites.Wait()
+			s.closeErr = bodyErr
+			close(done)
+		}()
+	}
 	select {
-	case err := <-drained:
-		return err
+	case <-done:
+		return s.closeErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -706,9 +724,8 @@ func (s *ndjsonTaskSession) CloseContext(ctx context.Context) error {
 
 func (s *ndjsonTaskSession) clearWriteDeadline(controller *http.ResponseController) {
 	s.stateMu.Lock()
-	closed := s.closed
-	s.stateMu.Unlock()
-	if !closed {
+	defer s.stateMu.Unlock()
+	if !s.closed {
 		_ = controller.SetWriteDeadline(time.Time{})
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/modules/traffic"
 )
@@ -32,7 +33,7 @@ func copyResponseWithHeaders(w http.ResponseWriter, resp *http.Response, recorde
 	w.WriteHeader(resp.StatusCode)
 	if proxyResponseNeedsImmediateFlush(resp) {
 		if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return 0, err
+			return 0, &downstreamWriteError{err: err}
 		}
 	}
 	var written int64
@@ -42,6 +43,9 @@ func copyResponseWithHeaders(w http.ResponseWriter, resp *http.Response, recorde
 		written = n
 		trafficWriter.FlushTraffic()
 		if err != nil {
+			if trafficWriter.lastWriteErr != nil {
+				return written, &downstreamWriteError{err: err}
+			}
 			return written, err
 		}
 	}
@@ -81,6 +85,51 @@ func isBenignStreamingResponseTermination(resp *http.Response, err error) bool {
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe)
+}
+
+type downstreamWriteError struct {
+	err error
+}
+
+func (e *downstreamWriteError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *downstreamWriteError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func isDownstreamWriteDisconnect(err error) bool {
+	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNABORTED)
+}
+
+func isClientDisconnectError(req *http.Request, err error) bool {
+	if err == nil {
+		return false
+	}
+	if req != nil && errors.Is(req.Context().Err(), context.Canceled) {
+		return true
+	}
+	var resumeErr *resumeTransferError
+	if errors.As(err, &resumeErr) && resumeErr.stage == "downstream_write" {
+		return isDownstreamWriteDisconnect(resumeErr.err)
+	}
+	var writeErr *downstreamWriteError
+	if errors.As(err, &writeErr) {
+		return isDownstreamWriteDisconnect(writeErr.err)
+	}
+	return false
 }
 
 func handleUpgradeResponse(w http.ResponseWriter, req *http.Request, resp *http.Response, recorder *traffic.Recorder) error {
@@ -348,10 +397,11 @@ func newHTTPStreamingResponseWriterWithThreshold(dst http.ResponseWriter, record
 
 type httpStreamingResponseWriter struct {
 	http.ResponseWriter
-	flusher   *httpResponseTrafficFlusher
-	threshold uint64
-	pending   uint64
-	flushed   bool
+	flusher      *httpResponseTrafficFlusher
+	threshold    uint64
+	pending      uint64
+	flushed      bool
+	lastWriteErr error
 }
 
 // ReadFrom reuses the shared copy buffer for network response bodies. Keep
@@ -365,6 +415,9 @@ func (w *httpStreamingResponseWriter) Write(p []byte) (int, error) {
 	// codeql[go/reflected-xss]
 	// HTTP reverse proxy response bodies are streamed verbatim from the configured upstream.
 	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		w.lastWriteErr = err
+	}
 	if n > 0 {
 		w.pending += uint64(n)
 		w.flusher.Add(uint64(n), w.threshold)
