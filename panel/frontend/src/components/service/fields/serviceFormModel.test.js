@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest'
+import {
+  computeEditorCustomizations,
+  countExpandedRelayPaths,
+  createEmptyDraft,
+  draftFromServiceView,
+  draftToServiceInput,
+  parsePolicyOverlay
+} from './serviceFormModel'
+
+describe('serviceFormModel', () => {
+  it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {
+    const view = {
+      id: 1,
+      kind: 'web',
+      name: 'Plugin Media',
+      entry_agent_id: 'local',
+      enabled: true,
+      tags: ['plugin'],
+      entry: { frontend_url: 'https://plugin.example.com', redirect_http_to_https: true, redirect_http_status: 308, http3_enabled: false },
+      backends: [{ kind: 'plugin_provider', plugin_provider: { instance_id: 'inst-1', provider_id: 'prov-a' } }],
+      load_balancing: { strategy: 'round_robin' },
+      routing: { path_mode: 'direct' },
+      options: {
+        basic_auth: { enabled: true, realm: 'Private', users: [{ username: 'alice' }] },
+        proxy_redirect: true,
+        pass_proxy_headers: true
+      }
+    }
+
+    const draft = draftFromServiceView(view)
+    expect(draft.web_backend_mode).toBe('plugin_provider')
+    expect(draft.plugin_provider).toEqual({ instance_id: 'inst-1', provider_id: 'prov-a' })
+    expect(draft.basic_auth.users[0]).toEqual({ username: 'alice', password: '', existing: true })
+
+    const input = draftToServiceInput(draft)
+    expect(input.backends).toEqual([{ kind: 'plugin_provider', plugin_provider: { instance_id: 'inst-1', provider_id: 'prov-a' } }])
+    expect(input.entry.redirect_http_status).toBe(308)
+    expect(input.entry.http3_enabled).toBe(false)
+    expect(input.options.basic_auth).toEqual({ enabled: true, realm: 'Private', users: [{ username: 'alice' }] })
+  })
+
+  it('drops PROXY Protocol and relay_obfs for UDP port services', () => {
+    const draft = createEmptyDraft('port', { entryAgentId: 'local' })
+    draft.protocol = 'udp'
+    draft.listen_port = '51820'
+    draft.port_backends = [{ host: '10.0.0.2', port: '51820' }]
+    draft.proxy_protocol = { decode: true, send: true, trusted_peers_text: '10.0.0.0/8' }
+    draft.path_mode = 'custom'
+    draft.relay_layers = [[1]]
+    draft.relay_obfs = true
+
+    const input = draftToServiceInput(draft)
+    expect(input.options.tuning).toBeUndefined()
+    expect(input.routing.relay_obfs).toBeUndefined()
+  })
+
+  it('round-trips port tls_sni and proxy_entry_auth cleanly', () => {
+    const sniView = {
+      id: 2,
+      kind: 'port',
+      name: 'TLS Mux',
+      entry_agent_id: 'local',
+      enabled: true,
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 443, listen_mode: 'tls_sni', sni_hosts: ['a.example.com', '*.b.example.com'], sni_default: true },
+      backends: [{ host: '127.0.0.1', port: 8443 }],
+      load_balancing: { strategy: 'adaptive' },
+      routing: { path_mode: 'auto' },
+      options: {}
+    }
+    const sniInput = draftToServiceInput(draftFromServiceView(sniView))
+    expect(sniInput.entry.listen_mode).toBe('tls_sni')
+    expect(sniInput.entry.sni_hosts).toEqual(['a.example.com', '*.b.example.com'])
+    expect(sniInput.entry.sni_default).toBe(true)
+
+    const proxyView = {
+      id: 3,
+      kind: 'port',
+      name: 'Socks Entry',
+      entry_agent_id: 'local',
+      enabled: true,
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 1080, listen_mode: 'proxy', proxy_entry_auth: { enabled: true, username: 'ops' } },
+      backends: [],
+      load_balancing: { strategy: 'adaptive' },
+      routing: { path_mode: 'direct' },
+      options: {}
+    }
+    const proxyInput = draftToServiceInput(draftFromServiceView(proxyView))
+    expect(proxyInput.entry.listen_mode).toBe('proxy')
+    expect(proxyInput.backends).toEqual([])
+    expect(proxyInput.entry.proxy_entry_auth).toEqual({ enabled: true, username: 'ops' })
+  })
+
+  it('counts expanded relay paths, parses policy overlay JSON, and reports zero customizations on pristine drafts', () => {
+    expect(countExpandedRelayPaths([[1, 2], [3, 4, 5]])).toBe(6)
+    expect(countExpandedRelayPaths([])).toBe(0)
+    expect(parsePolicyOverlay('{"mode":"block"}')).toEqual({ ok: true, value: { mode: 'block' } })
+    expect(parsePolicyOverlay('{bad json').ok).toBe(false)
+
+    const webCustom = computeEditorCustomizations(createEmptyDraft('web'))
+    expect(Object.values(webCustom).every((count) => count === 0)).toBe(true)
+
+    const portCustom = computeEditorCustomizations(createEmptyDraft('port'))
+    expect(Object.values(portCustom).every((count) => count === 0)).toBe(true)
+  })
+})

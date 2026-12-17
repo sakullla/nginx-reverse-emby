@@ -1,11 +1,148 @@
-// Capture scenario: service creation wizard.
+// Capture scenario: service creation wizard (all steps + expanded advanced editor groups).
+export function createFixtureState() {
+  return {
+    createdService: null
+  }
+}
+
+export function handleApi({ route, request, pathname, method, json, state }) {
+  if (pathname === '/relay-listeners' && method === 'GET') {
+    return json(route, {
+      listeners: [
+        { id: 1, name: 'hk-relay-1', agent_id: 'edge-hk', listen_port: 40001, public_host: 'hk.nodes.example.com', public_port: 40001, enabled: true },
+        { id: 2, name: 'local-relay-1', agent_id: 'local', listen_port: 40002, public_host: 'home.example.com', public_port: 40002, enabled: true }
+      ]
+    })
+  }
+  if (pathname === '/egress-profiles' && method === 'GET') {
+    return json(route, {
+      profiles: [
+        { id: 1, name: 'Default SOCKS5', type: 'socks', enabled: true }
+      ]
+    })
+  }
+  if (pathname === '/services/preview' && method === 'POST') {
+    let body = {}
+    try {
+      body = request.postDataJSON() || {}
+    } catch {
+      body = {}
+    }
+    const entryAgent = body.entry_agent_id || 'local'
+    const serviceAgent = body.service_agent_id || entryAgent
+    const isRelay = entryAgent !== serviceAgent || body.routing?.path_mode === 'relay'
+    const frontendUrl = body.entry?.frontend_url || 'https://media.example.com'
+    const domain = frontendUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '')
+    return json(route, {
+      preview: {
+        valid: true,
+        errors: [],
+        plan: {
+          service: body,
+          path: {
+            requested: body.routing?.path_mode || 'auto',
+            mode: isRelay ? 'relay' : 'direct',
+            determined: true,
+            summary: isRelay ? `${entryAgent} → relay(${serviceAgent}) → backend` : `${entryAgent} → backend`,
+            entry_agent_id: entryAgent,
+            service_agent_id: serviceAgent,
+            dial_agent_id: serviceAgent
+          },
+          listener: isRelay
+            ? {
+              action: 'create',
+              agent_id: serviceAgent,
+              name: 'svc-new-relay',
+              listen_port: 40008,
+              public_host: `${serviceAgent}.nodes.example.com`,
+              shared: false
+            }
+            : null,
+          certificate: body.kind === 'web' && frontendUrl.startsWith('https://')
+            ? { action: 'issue', domain, issuer_mode: 'local_http01', state: 'pending' }
+            : null,
+          probes: [],
+          warnings: []
+        }
+      }
+    })
+  }
+  if (pathname === '/services' && method === 'POST') {
+    let body = {}
+    try {
+      body = request.postDataJSON() || {}
+    } catch {
+      body = {}
+    }
+    const created = {
+      id: 108,
+      kind: body.kind || 'web',
+      name: body.name || 'media.example.com',
+      entry_agent_id: body.entry_agent_id || 'local',
+      service_agent_id: body.service_agent_id || '',
+      enabled: true,
+      status: 'pending',
+      status_reason: 'waiting for nodes to apply',
+      tags: body.tags || ['media'],
+      entry: body.entry || { frontend_url: 'https://media.example.com' },
+      backends: body.backends || [{ url: 'http://127.0.0.1:8096' }],
+      load_balancing: body.load_balancing || { strategy: 'adaptive' },
+      routing: body.routing || { path_mode: 'auto' },
+      options: body.options || {},
+      nodes: [
+        { agent_id: body.entry_agent_id || 'local', name: '本机 Agent', roles: ['entry'], state: 'pending', online: true }
+      ],
+      checks: []
+    }
+    state.createdService = created
+    return json(route, {
+      service: created,
+      service_operation: {
+        id: 'op-108',
+        kind: 'service',
+        status: 'pending',
+        agents: [{ agent_id: created.entry_agent_id, desired_revision: 5 }]
+      }
+    }, 202)
+  }
+  if (pathname === '/services/108' && method === 'GET' && state.createdService) {
+    return json(route, { service: state.createdService })
+  }
+  return undefined
+}
+
 export const steps = [
   {
     name: 'services-wizard',
     order: 310,
-    async run({ L, capture, open }) {
-      await open('/services/new', L('向导即将开放', 'Wizard coming soon'))
-      await capture('services-create')
+    async run({ page, L, capture, open }) {
+      await open('/services/new', L('发布新服务', 'Publish New Service'))
+      await page.locator('[data-testid="wizard-template-webEmby"]').click()
+      await capture('services-wizard-step1-type')
+
+      await page.locator('[data-testid="wizard-next-btn"]').click()
+      await page.locator('[data-testid="wizard-step-backend"]').waitFor({ timeout: 5000 })
+      await capture('services-wizard-step2-backend')
+
+      await page.locator('[data-testid="wizard-next-btn"]').click()
+      await page.locator('[data-testid="wizard-step-entry"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
+      await capture('services-wizard-step3-entry')
+
+      await page.locator('[data-testid="wizard-next-btn"]').click()
+      await page.locator('[data-testid="wizard-step-path-https"]').waitFor({ timeout: 5000 })
+      await page.locator('[data-testid="wizard-toggle-advanced"]').click()
+      await page.locator('[data-test="editor-section-access-security"] .workbench-section__trigger').click()
+      await page.locator('[data-test="editor-section-headers-cors"] .workbench-section__trigger').click()
+      await capture('services-wizard-step4-path-editor')
+
+      await page.locator('[data-testid="wizard-next-btn"]').click()
+      await page.locator('[data-testid="wizard-preview-ready"]').waitFor({ timeout: 5000 })
+      await capture('services-wizard-step5-confirm')
+
+      await page.locator('[data-testid="wizard-submit-btn"]').click()
+      await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 5000 })
+      await capture('services-wizard-step6-progress')
     }
   }
 ]

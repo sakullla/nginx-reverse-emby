@@ -1,0 +1,283 @@
+<template>
+  <div class="svc-field-stack" data-testid="service-port-entry-field">
+    <div class="svc-grid-2">
+      <BaseField
+        :label="t('serviceFields.portEntry.protocolLabel')"
+        :description="t('serviceFields.portEntry.protocolDesc')"
+        :error="errors['entry.protocol']"
+        required
+      >
+        <BaseSegmented
+          v-model="draft.protocol"
+          :options="protocolOptions"
+          :aria-label="t('serviceFields.portEntry.protocolLabel')"
+          data-testid="port-protocol-segmented"
+        />
+      </BaseField>
+
+      <BaseField
+        v-if="showListenMode"
+        :label="t('serviceFields.portEntry.listenModeLabel')"
+        :error="errors['entry.listen_mode']"
+        :learn-more-href="SERVICE_DOC_LINKS.port"
+      >
+        <BaseSelect
+          v-model="draft.listen_mode"
+          :options="listenModeOptions"
+          :aria-label="t('serviceFields.portEntry.listenModeLabel')"
+          name="listen-mode"
+          data-testid="port-listen-mode-select"
+        />
+      </BaseField>
+    </div>
+
+    <div class="svc-grid-3">
+      <BaseField
+        :label="t('serviceFields.portEntry.listenHostLabel')"
+        :description="t('serviceFields.portEntry.listenHostDesc')"
+        :error="errors['entry.listen_host']"
+      >
+        <BaseInput
+          v-model="draft.listen_host"
+          mono
+          :placeholder="t('serviceFields.portEntry.listenHostPlaceholder')"
+          data-testid="port-listen-host-input"
+        />
+      </BaseField>
+
+      <BaseField
+        :label="draft.port_range_enabled && draft.listen_mode === 'tcp'
+          ? t('serviceFields.portEntry.listenPortStartLabel')
+          : t('serviceFields.portEntry.listenPortLabel')"
+        :error="errors['entry.listen_port']"
+        required
+      >
+        <BaseInput
+          v-model="draft.listen_port"
+          input-type="number"
+          inputmode="numeric"
+          mono
+          placeholder="25565"
+          :invalid="Boolean(errors['entry.listen_port'])"
+          data-testid="port-listen-port-input"
+        />
+      </BaseField>
+
+      <BaseField
+        v-if="draft.listen_mode === 'tcp' && draft.port_range_enabled"
+        :label="t('serviceFields.portEntry.listenPortEndLabel')"
+        :description="t('serviceFields.portEntry.listenPortRangeDesc')"
+        :error="errors['entry.listen_port_end']"
+        required
+      >
+        <BaseInput
+          v-model="draft.listen_port_end"
+          input-type="number"
+          inputmode="numeric"
+          mono
+          placeholder="30100"
+          :invalid="Boolean(errors['entry.listen_port_end'])"
+          data-testid="port-listen-port-end-input"
+        />
+      </BaseField>
+    </div>
+
+    <template v-if="draft.listen_mode === 'tcp'">
+      <BaseSwitch
+        v-if="showRangeToggle"
+        v-model="draft.port_range_enabled"
+        :label="t('serviceFields.portEntry.rangeToggle')"
+        :description="t('serviceFields.portEntry.listenPortRangeDesc')"
+        data-testid="port-range-switch"
+      />
+
+      <BaseField
+        v-if="draft.port_range_enabled"
+        :label="t('serviceFields.portEntry.backendPortModeLabel')"
+        :description="t('serviceFields.portEntry.backendPortModeDesc')"
+        :error="errors['entry.backend_port_mode']"
+      >
+        <BaseSelect
+          v-model="draft.backend_port_mode"
+          :options="backendPortModeOptions"
+          :aria-label="t('serviceFields.portEntry.backendPortModeLabel')"
+          name="backend-port-mode"
+          data-testid="backend-port-mode-select"
+        />
+      </BaseField>
+    </template>
+
+    <template v-if="draft.listen_mode === 'tls_sni'">
+      <BaseField
+        :label="t('serviceFields.portEntry.sniHostsLabel')"
+        :description="t('serviceFields.portEntry.sniHostsDesc')"
+        :error="errors['entry.sni_hosts']"
+        :learn-more-href="SERVICE_DOC_LINKS.port"
+      >
+        <template #default="{ id, describedBy, invalid }">
+          <textarea
+            :id="id"
+            v-model="draft.sni_hosts_text"
+            class="svc-textarea"
+            rows="3"
+            :placeholder="t('serviceFields.portEntry.sniHostsPlaceholder')"
+            :aria-invalid="invalid ? 'true' : undefined"
+            :aria-describedby="describedBy"
+            data-testid="sni-hosts-textarea"
+          />
+        </template>
+      </BaseField>
+
+      <BaseSwitch
+        v-model="draft.sni_default"
+        :label="t('serviceFields.portEntry.sniDefaultLabel')"
+        :description="t('serviceFields.portEntry.sniDefaultDesc')"
+        data-testid="sni-default-switch"
+      />
+    </template>
+
+    <template v-if="draft.listen_mode === 'proxy'">
+      <BaseCallout v-if="draft.protocol === 'udp'" tone="warning" compact>
+        {{ t('serviceFields.portEntry.udpProxyNotice') }}
+      </BaseCallout>
+
+      <div class="svc-subcard" data-testid="proxy-entry-auth-card">
+        <BaseSwitch
+          v-model="draft.proxy_entry_auth.enabled"
+          :label="t('serviceFields.portEntry.proxyAuthEnable')"
+          :description="t('serviceFields.portEntry.proxyAuthDesc')"
+          data-testid="proxy-auth-switch"
+        />
+        <div v-if="draft.proxy_entry_auth.enabled" class="svc-grid-2">
+          <BaseField
+            :label="t('serviceFields.portEntry.proxyAuthUsername')"
+            :error="errors['entry.proxy_entry_auth.username']"
+            required
+          >
+            <BaseInput
+              v-model="draft.proxy_entry_auth.username"
+              autocomplete="off"
+              data-testid="proxy-auth-username"
+            />
+          </BaseField>
+          <BaseField
+            :label="t('serviceFields.portEntry.proxyAuthPassword')"
+            :error="errors['entry.proxy_entry_auth.password']"
+          >
+            <BaseInput
+              v-model="draft.proxy_entry_auth.password"
+              input-type="password"
+              autocomplete="new-password"
+              :placeholder="isEdit
+                ? t('serviceFields.portEntry.proxyAuthPasswordEditPlaceholder')
+                : t('serviceFields.portEntry.proxyAuthPasswordNewPlaceholder')"
+              data-testid="proxy-auth-password"
+            />
+          </BaseField>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { BaseCallout, BaseField, BaseInput, BaseSegmented, BaseSelect, BaseSwitch } from '../../base'
+import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
+import { useI18n } from '../../../i18n'
+
+const props = defineProps({
+  draft: { type: Object, required: true },
+  errors: { type: Object, default: () => ({}) },
+  showListenMode: { type: Boolean, default: true },
+  showRangeToggle: { type: Boolean, default: true },
+  isEdit: { type: Boolean, default: false }
+})
+
+const { t } = useI18n()
+
+const protocolOptions = [
+  { value: 'tcp', label: 'TCP' },
+  { value: 'udp', label: 'UDP' }
+]
+
+const listenModeOptions = computed(() => [
+  { value: 'tcp', label: t('serviceFields.portEntry.listenModeTcp') },
+  { value: 'tls_sni', label: t('serviceFields.portEntry.listenModeTlsSni'), disabled: props.draft.protocol === 'udp' },
+  { value: 'proxy', label: t('serviceFields.portEntry.listenModeProxy') }
+])
+
+const backendPortModeOptions = computed(() => [
+  { value: 'offset', label: t('serviceFields.portEntry.backendPortModeOffset') },
+  { value: 'fixed', label: t('serviceFields.portEntry.backendPortModeFixed') }
+])
+</script>
+
+<style scoped>
+.svc-field-stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.svc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.svc-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.svc-subcard {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  min-width: 0;
+}
+
+.svc-textarea {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.svc-textarea:focus {
+  outline: none;
+  border-color: var(--color-border-focus);
+  box-shadow: var(--shadow-focus);
+}
+
+.svc-textarea[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+@media (max-width: 760px) {
+  .svc-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .svc-grid-2,
+  .svc-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

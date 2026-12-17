@@ -1,0 +1,296 @@
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import ServiceSettingsEditor from './ServiceSettingsEditor.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
+
+const BASE_WEB_SERVICE = {
+  id: 10,
+  kind: 'web',
+  name: 'Emby',
+  entry_agent_id: 'local',
+  enabled: true,
+  tags: [],
+  entry: { frontend_url: 'https://media.example.com' },
+  backends: [{ url: 'http://127.0.0.1:8096' }],
+  load_balancing: { strategy: 'adaptive' },
+  routing: { path_mode: 'auto' },
+  options: {
+    proxy_redirect: true,
+    pass_proxy_headers: true,
+    legacy_unmapped: { custom_legacy: true }
+  }
+}
+
+const BASE_PORT_SERVICE = {
+  id: 20,
+  kind: 'port',
+  name: 'Game TCP',
+  entry_agent_id: 'local',
+  enabled: true,
+  tags: [],
+  entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' },
+  backends: [{ host: '127.0.0.1', port: 25565 }],
+  load_balancing: { strategy: 'adaptive' },
+  routing: { path_mode: 'auto' },
+  options: {}
+}
+
+const RELAY_LISTENERS = [
+  { id: 1, name: 'hk-1', agent_id: 'edge-1', listen_port: 40001, public_host: 'hk.example.com', enabled: true },
+  { id: 2, name: 'jp-2', agent_id: 'edge-2', listen_port: 40002, public_host: 'jp.example.com', enabled: true }
+]
+
+const EGRESS_PROFILES = [
+  { id: 5, name: 'Socks Out', type: 'socks', enabled: true }
+]
+
+describe('ServiceSettingsEditor — R6 capability coverage', () => {
+  it('collapses all sections by default and covers every web advanced capability with customized badges', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        relayListeners: RELAY_LISTENERS,
+        egressProfiles: EGRESS_PROFILES
+      }
+    })
+
+    // All sections start collapsed
+    const triggers = wrapper.findAll('.workbench-section__trigger')
+    expect(triggers.length).toBe(6)
+    for (const trigger of triggers) {
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+    }
+
+    // 1. Access & Security: Basic Auth, Security Headers, Trusted Proxy Ranges, WASM Policy Ref
+    await wrapper.get('[data-test="editor-section-access-security"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="basic-auth-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="basic-auth-realm"] input').setValue('Ops Area')
+    await wrapper.get('[data-testid="add-basic-auth-user"]').trigger('click')
+    await wrapper.get('[data-testid="basic-auth-user-0"] input').setValue('admin')
+    await wrapper.get('[data-testid="basic-auth-pass-0"] input').setValue('secret123')
+    await wrapper.get('[data-testid="sec-preset-strict"]').trigger('click')
+    await wrapper.get('[data-testid="trusted-proxy-ranges"]').setValue('10.0.0.0/8\n192.168.0.0/16')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
+    expect(wrapper.get('[data-test="editor-section-access-security"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // 2. Headers & CORS: custom request headers, response headers, CORS
+    await wrapper.get('[data-test="editor-section-headers-cors"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="add-request-header"]').trigger('click')
+    await wrapper.get('[data-testid="custom-header-name-0"] input').setValue('X-Tenant')
+    await wrapper.get('[data-testid="custom-header-value-0"] input').setValue('alpha')
+    await wrapper.get('[data-testid="add-response-header"]').trigger('click')
+    await wrapper.get('[data-testid="response-header-name-0"] input').setValue('X-Powered-By')
+    await wrapper.get('[data-testid="response-header-value-0"] input').setValue('NRE')
+    await wrapper.get('[data-testid="cors-enable-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="cors-allow-origins"]').setValue('https://app.example.com')
+    await wrapper.get('[data-testid="cors-allow-credentials"] button').trigger('click')
+    expect(wrapper.get('[data-test="editor-section-headers-cors"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // 3. Protocol & Perf: redirect, HTTP/3, rillight, proxy_redirect, pass_proxy_headers, user_agent
+    await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
+    await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="proxy-redirect-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="pass-proxy-headers-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="user-agent-input"] input').setValue('Emby/4.8.0')
+    expect(wrapper.get('[data-test="editor-section-protocol-perf"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // 4. Upstream & Timeouts: multi-backends, upstream TLS, timeouts
+    await wrapper.get('[data-test="editor-section-upstream-timeouts"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="add-web-backend"]').trigger('click')
+    await wrapper.get('[data-testid="web-backend-url-1"] input').setValue('http://127.0.0.2:8096')
+    await wrapper.get('[data-testid="upstream-tls-insecure-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="upstream-tls-server-name"] input').setValue('origin.internal')
+    await wrapper.get('[data-testid="timeout-dial-ms"] input').setValue('4000')
+    await wrapper.get('[data-testid="timeout-tls-ms"] input').setValue('5000')
+    await wrapper.get('[data-testid="timeout-response-header-ms"] input').setValue('15000')
+    expect(wrapper.get('[data-test="editor-section-upstream-timeouts"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // 5. Routing & Relay: custom multi-hop relay layers, obfs, egress profile
+    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
+    await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
+    await wrapper.get('[data-testid="relay-layer-manual-0"] input').setValue('1')
+    await wrapper.get('[data-testid="relay-layer-add-btn-0"]').trigger('click')
+    await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
+    await wrapper.get('[data-testid="relay-layer-manual-1"] input').setValue('2')
+    await wrapper.get('[data-testid="relay-layer-add-btn-1"]').trigger('click')
+    await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
+    // Egress profile
+    wrapper.vm.draft.egress_profile_id = '5'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-test="editor-section-routing-relay"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // 6. Logging & Meta: access log, tags, preserved legacy_unmapped
+    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="access-log-segmented"] [data-value="off"]').trigger('click')
+    await wrapper.get('[data-testid="service-tags-input"] input').setValue('media, prod')
+    expect(wrapper.find('[data-testid="legacy-unmapped-callout"]').exists()).toBe(true)
+
+    // Open diff modal and verify diff table + cutover option, then confirm save
+    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+    const diffTable = document.body.querySelector('[data-testid="service-diff-table"]')
+    expect(diffTable).toBeTruthy()
+    expect(diffTable.textContent).toContain('options.basic_auth')
+    expect(diffTable.textContent).toContain('options.cors')
+    expect(diffTable.textContent).toContain('routing')
+
+    // Choose parallel cutover since entry (redirect/http3) changed
+    const parallelRadio = document.body.querySelector('[data-testid="cutover-parallel-radio"]')
+    expect(parallelRadio).toBeTruthy()
+    parallelRadio.click()
+    await wrapper.vm.$nextTick()
+
+    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    await wrapper.vm.$nextTick()
+
+    const saved = wrapper.emitted('save')?.[0]?.[0]
+    expect(saved).toBeTruthy()
+    expect(saved.input.cutover_mode).toBe('parallel')
+    expect(saved.input.entry.redirect_http_to_https).toBe(true)
+    expect(saved.input.entry.http3_enabled).toBe(true)
+    expect(saved.input.backends).toEqual([{ url: 'http://127.0.0.1:8096' }, { url: 'http://127.0.0.2:8096' }])
+    expect(saved.input.options.basic_auth).toEqual({
+      enabled: true,
+      realm: 'Ops Area',
+      users: [{ username: 'admin', password: 'secret123' }]
+    })
+    expect(saved.input.options.security_headers).toMatchObject({
+      hsts: true,
+      hsts_preload: true,
+      x_frame_options: 'DENY',
+      referrer_policy: 'no-referrer'
+    })
+    expect(saved.input.options.cors).toMatchObject({
+      enabled: true,
+      allow_origins: ['https://app.example.com'],
+      allow_credentials: true
+    })
+    expect(saved.input.options.custom_headers).toEqual([{ name: 'X-Tenant', value: 'alpha' }])
+    expect(saved.input.options.response_headers).toEqual([{ name: 'X-Powered-By', value: 'NRE', operation: 'set' }])
+    expect(saved.input.options.upstream_tls).toEqual({ insecure_skip_verify: true, server_name: 'origin.internal' })
+    expect(saved.input.options.timeouts).toEqual({ dial_ms: 4000, tls_handshake_ms: 5000, response_header_ms: 15000 })
+    expect(saved.input.options.rillight_acceleration).toBe(true)
+    expect(saved.input.options.proxy_redirect).toBe(false)
+    expect(saved.input.options.pass_proxy_headers).toBe(false)
+    expect(saved.input.options.user_agent).toBe('Emby/4.8.0')
+    expect(saved.input.options.trusted_proxy_ranges).toEqual(['10.0.0.0/8', '192.168.0.0/16'])
+    expect(saved.input.options.legacy_unmapped).toEqual({ custom_legacy: true })
+    expect(saved.input.policy_ref).toEqual({ id: 'policy:official.waf:default', overlay: { mode: 'block' } })
+    expect(saved.input.routing.path_mode).toBe('custom')
+    expect(saved.input.routing.relay_layers).toEqual([[1], [2]])
+    expect(saved.input.routing.relay_obfs).toBe(true)
+    expect(saved.input.egress_profile_id).toBe(5)
+    expect(saved.input.access_log_enabled).toBe(false)
+    expect(saved.input.tags).toEqual(['media', 'prod'])
+    wrapper.unmount()
+  })
+
+  it('covers every port advanced capability (multi-backend, port range, SNI, proxy auth, PROXY Protocol, relay, egress, policy, logging)', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_PORT_SERVICE,
+        relayListeners: RELAY_LISTENERS,
+        egressProfiles: EGRESS_PROFILES
+      }
+    })
+
+    // Port range & backends
+    await wrapper.get('[data-test="editor-section-port-entry-mode"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="port-range-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="port-listen-port-end-input"] input').setValue('25600')
+
+    await wrapper.get('[data-test="editor-section-port-backends"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="add-port-backend"]').trigger('click')
+    await wrapper.get('[data-testid="port-backend-host-1"] input').setValue('10.0.0.9')
+    await wrapper.get('[data-testid="port-backend-port-1"] input').setValue('25565')
+
+    // PROXY Protocol
+    await wrapper.get('[data-test="editor-section-proxy-protocol"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="pp-decode-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="pp-send-switch"] button').trigger('click')
+    await wrapper.get('[data-testid="pp-trusted-peers"]').setValue('10.0.0.0/8')
+    expect(wrapper.get('[data-test="editor-section-proxy-protocol"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+
+    // Policy & logging
+    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.ip:default')
+    await wrapper.get('[data-testid="access-log-segmented"] [data-value="on"]').trigger('click')
+
+    // Relay & egress
+    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
+    await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
+    await wrapper.get('[data-testid="relay-layer-manual-0"] input').setValue('1')
+    await wrapper.get('[data-testid="relay-layer-add-btn-0"]').trigger('click')
+    await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
+    wrapper.vm.draft.egress_profile_id = '5'
+    await wrapper.vm.$nextTick()
+
+    const input = wrapper.vm.getInput()
+    expect(input.entry.listen_port_end).toBe(25600)
+    expect(input.entry.backend_port_mode).toBe('offset')
+    expect(input.backends).toEqual([{ host: '127.0.0.1', port: 25565 }, { host: '10.0.0.9', port: 25565 }])
+    expect(input.options.tuning).toEqual({
+      proxy_protocol: { decode: true, send: true, trusted_peers: ['10.0.0.0/8'] }
+    })
+    expect(input.policy_ref).toEqual({ id: 'policy:official.ip:default' })
+    expect(input.access_log_enabled).toBe(true)
+    expect(input.routing.relay_layers).toEqual([[1]])
+    expect(input.routing.relay_obfs).toBe(true)
+    expect(input.egress_profile_id).toBe(5)
+
+    wrapper.unmount()
+  })
+
+  it('flags meta-only edits (tags only) in diff modal without entry cutover picker', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE
+      }
+    })
+
+    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="service-tags-input"] input').setValue('media')
+    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+
+    expect(document.body.querySelector('[data-testid="diff-meta-only-notice"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
+
+    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    await wrapper.vm.$nextTick()
+    const saved = wrapper.emitted('save')?.[0]?.[0]
+    expect(saved.isMetaOnly).toBe(true)
+    expect(saved.patch).toEqual({ name: 'Emby', tags: ['media'] })
+    wrapper.unmount()
+  })
+})
+
+describe('ServiceSettingsEditor en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders web and port editors and diff modal without Chinese leaks', async () => {
+    const web = mount(ServiceSettingsEditor, {
+      props: { mode: 'edit', service: BASE_WEB_SERVICE, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
+    })
+    for (const trigger of web.findAll('.workbench-section__trigger')) {
+      await trigger.trigger('click')
+    }
+    expect(collectLeakedChinese(web.element)).toEqual([])
+    web.unmount()
+
+    const port = mount(ServiceSettingsEditor, {
+      props: { mode: 'edit', service: BASE_PORT_SERVICE, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
+    })
+    for (const trigger of port.findAll('.workbench-section__trigger')) {
+      await trigger.trigger('click')
+    }
+    expect(collectLeakedChinese(port.element)).toEqual([])
+    port.unmount()
+  })
+})

@@ -10,3 +10,18 @@ export const DOC_LINKS = {
   agents: `${DOCS_BASE}/guides/agents`,
   relay: `${DOCS_BASE}/guides/relay`
 }
+
+// Service-center field & wizard help links (every route exists in docs-site sidebar).
+export const SERVICE_DOC_LINKS = Object.freeze({
+  services: `${DOCS_BASE}/guides/services`,
+  web: `${DOCS_BASE}/guides/http-rules`,
+  port: `${DOCS_BASE}/guides/l4-rules`,
+  emby: `${DOCS_BASE}/guides/emby-jellyfin`,
+  certificates: `${DOCS_BASE}/guides/certificates`,
+  agents: `${DOCS_BASE}/guides/agents`,
+  relay: `${DOCS_BASE}/guides/relay`,
+  egress: `${DOCS_BASE}/guides/egress-profiles`,
+  plugins: `${DOCS_BASE}/guides/plugins`,
+  observability: `${DOCS_BASE}/guides/observability`,
+  troubleshooting: `${DOCS_BASE}/operations/troubleshooting`
+})
