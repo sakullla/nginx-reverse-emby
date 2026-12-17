@@ -160,7 +160,7 @@ NRE_DATABASE_DSN=nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4
 | `NRE_DATA_DIR` | `/var/lib/nre-agent` | Agent 存储本地数据的目录。 |
 | `NRE_HEARTBEAT_INTERVAL` | `10s` | Agent 向控制面发送心跳/同步请求的频率。 |
 | `NRE_DDNS_IP_PROBE_INTERVAL` | `5m` | 探测 DDNS 公网 IP 的最小间隔；实际探测在心跳同步时触发。 |
-| `NRE_HTTP3_ENABLED` | `false` | 启用 HTTP/3（QUIC）作为节点默认入站协议（可在单条 HTTP 规则上覆盖）。 |
-| `NRE_ACCESS_LOG_ENABLED` | `true` | 控制节点本地 HTTP/L4 访问日志的全局默认开关（可在单条 HTTP/L4 规则上通过 `access_log_enabled` 单独覆盖）。 |
+| `NRE_HTTP3_ENABLED` | `false` | 启用 HTTP/3（QUIC）作为节点默认入站协议（可在单个 HTTPS 网站服务上覆盖）。 |
+| `NRE_ACCESS_LOG_ENABLED` | `true` | 控制节点本地 HTTP/L4 访问日志的全局默认开关（可在单个网站/端口服务上通过 `access_log_enabled` 单独覆盖）。 |
 | `NRE_TRAFFIC_STATS_ENABLED` | `true` | 在 Agent 端启用流量采集。 |
 | `NRE_PPROF_ADDR` | 空 | pprof 调试端点的地址。需要调试构建。 |

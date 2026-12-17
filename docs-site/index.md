@@ -3,51 +3,51 @@ layout: home
 
 hero:
   name: Nginx-Reverse-Emby
-  text: 通用 HTTP/HTTPS 反代 + L4 TCP/UDP 转发控制面板
-  tagline: 纯 Go 实现，不依赖 Nginx。支持自动 HTTPS、HTTP/3、L4 端口段与 TLS SNI 透传、跨平台 Agent、10 款官方插件、多 DNS、告警中心与 Prometheus 监控。
+  text: 以服务中心为核心的纯 Go 反代与端口转发控制面板
+  tagline: 不依赖 Nginx。从“发布网站”或“转发端口”出发，自动完成直连/Relay 路径规划与 HTTPS 证书准备，同时保留完整高级能力、10 款官方插件、多 DNS、告警与可观测性。
   actions:
     - theme: brand
       text: 快速开始
       link: /getting-started/quickstart
     - theme: alt
-      text: 官方插件生态
-      link: /guides/plugins
+      text: 服务中心总览
+      link: /guides/services
+    - theme: alt
+      text: 升级与迁移指南
+      link: /operations/upgrade-service-center
     - theme: alt
       text: English Docs
       link: /en/
-    - theme: alt
-      text: GitHub
-      link: https://github.com/sakullla/nginx-reverse-emby
 
 features:
+  - icon: 🧭
+    title: 统一服务中心（网站 + 端口）
+    details: 用同一套“服务”模型管理 HTTP/HTTPS 网站与 TCP/UDP 端口转发。按场景向导 1 分钟发布，自动规划直连或单跳 Relay，高级设置按主题渐进展开且能力零丢失。
+    link: /guides/services
+    linkText: 服务中心总览
+  - icon: 🌐
+    title: 网站服务（HTTP / HTTPS）
+    details: 自动复用或签发 ACME 证书，默认开启 HTTP→HTTPS 跳转，支持单服务 HTTP/3 (QUIC)、Basic Auth、响应头与安全预设、CORS、上游 TLS/SNI/超时、Rillight 播放加速与 WASM 安全策略。
+    link: /guides/services-web
+    linkText: 网站服务指南
+  - icon: 🔌
+    title: 端口服务（TCP / UDP）
+    details: 支持单端口、连续端口段（最多 1000 个，offset/fixed 映射）、TCP TLS SNI 共享 443 透传、SOCKS/HTTP 代理入口与鉴权、PROXY Protocol（含 trusted_peers）与多跳 Relay。
+    link: /guides/services-port
+    linkText: 端口服务指南
   - icon: 🚀
-    title: 开箱即用与 Web 初始化向导
-    details: 一键部署或 Bridge 端口映射 Compose；空数据目录留空令牌即可进入一次性安装码保护的 Web 初始化向导，内置 local Agent。
+    title: 开箱即用与跨平台节点
+    details: 一键脚本或 Bridge Compose + 一次性安装码 Web 初始化向导，内置 local 节点；Linux / macOS / Windows 远程节点主动连接控制面，NAT 内网无需公网 IP。
     link: /getting-started/deploy
     linkText: 部署指南
-  - icon: 🌐
-    title: 全功能 HTTP / HTTPS 反向代理
-    details: 支持自动 ACME 证书、单规则 HTTP/3 (QUIC)、HTTP→HTTPS 跳转、Basic Auth、响应头 / 安全预设 / CORS 与上游 TLS/SNI/超时。
-    link: /guides/http-rules
-    linkText: HTTP 反向代理
-  - icon: 🔌
-    title: 增强 L4 转发与 TLS SNI 透传
-    details: TCP/UDP 端口段转发（offset/fixed，最多 1000 端口）、TCP TLS SNI 透传、PROXY Protocol（trusted_peers）与加密 Relay 隧道。
-    link: /guides/l4-rules
-    linkText: L4 端口转发
   - icon: 🧩
     title: 10 款官方签名插件
-    details: 涵盖 WAF、IP 策略、速率限制、多 DNS 凭证中心、Docker 应用、四层反向穿透、Shadowsocks 服务、WebDAV、DoH 与资源加速。
+    details: 涵盖 WAF、IP 策略、速率限制、多 DNS 凭证中心（10 种服务商）、Docker 应用、四层反向穿透、Shadowsocks 服务、WebDAV、DoH 与资源加速，策略直接绑定到服务。
     link: /guides/plugins
     linkText: 官方插件生态
   - icon: 🔔
-    title: 告警通知与日志监控
-    details: Vault 加密的 Webhook / Telegram / SMTP / Bark 告警中心；按需拉取访问日志与 Agent 运行日志，全局审计日志与 Prometheus 业务指标。
+    title: 告警通知与全链路可观测性
+    details: Secret Vault 加密的 Webhook / Telegram / SMTP / Bark 告警中心；按 service_id 检索访问日志与审计日志，提供带只读 NRE_METRICS_TOKEN 的 Prometheus 业务指标。
     link: /guides/observability
     linkText: 日志与监控
-  - icon: 🖥️
-    title: Linux / macOS / Windows 节点
-    details: 节点主动连接控制面，NAT 后无需公网 IP；Windows 原生 PowerShell 一键加入与计划任务/服务托管，支持多 DNS DDNS 与流量额度。
-    link: /guides/agents
-    linkText: Agent 节点管理
 ---

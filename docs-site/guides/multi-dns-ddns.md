@@ -50,8 +50,8 @@ description: 通过多 DNS 凭证中心（cloudflare-dns 插件）与内置 DDNS
 
 ### 配置步骤
 
-1. 安装并启用官方 `cloudflare-dns` 插件，在 **基础设施 → 多 DNS 凭证** 为你的根域名后缀添加服务商映射（或仅使用 Cloudflare 环境变量 `CF_TOKEN`）。
-2. 进入 **节点管理 → 目标节点 → DDNS 配置**，填写需要更新的域名（例如 `home-node.example.com`）并启用 IPv4 / IPv6 更新。
+1. 在 **扩展 → 市场** 安装并启用官方 `cloudflare-dns` 插件，在插件页面为你的根域名后缀添加服务商映射（或仅使用 Cloudflare 环境变量 `CF_TOKEN`）。
+2. 进入 **节点 → 目标节点 → DDNS 配置**，填写需要更新的域名（例如 `home-node.example.com`）并启用 IPv4 / IPv6 更新。
 3. 保存后可在节点详情中查看最新的 DDNS 同步状态、已写入 IP 与更新时间。
 
 ### 相关环境变量

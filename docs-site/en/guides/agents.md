@@ -4,13 +4,19 @@ description: Join and manage remote Linux, macOS, and Windows Agent nodes — in
 
 # Agent Nodes (Linux / macOS / Windows)
 
-Agents execute HTTP/HTTPS rules, L4 rules, Relay listeners, and Agent-scoped plugins. Each control-plane container includes an embedded `local` Agent; to scale across additional servers, join remote Agents from **Agents → Join Agent**.
+Agents execute Web Services, Port Services, Relay listeners, and Agent-scoped plugins. Each control-plane container includes an embedded `local` Agent; to scale across additional servers, join remote Agents from **Nodes → Join Agent**.
+
+The **Nodes** list displays each node's online status, `services_count` (Web / Port services), and upgrade status; clicking a node opens its detail page showing **Services on this node** (entry and service-side roles), runtime logs, DDNS, and metrics.
+
+::: warning Agent Protocol v2 Version Gate (`needs_upgrade`)
+Remote Agents must report the `service_snapshot_v2` capability to receive Service Center snapshots. Older Agents show a **Needs upgrade** (`config_blocked: "needs_upgrade"`) badge: the control plane holds new revisions while the node continues running its last applied config. Upgrading the Agent clears the gate immediately.
+:::
 
 Agents always initiate outbound connections to the control plane, so servers behind NAT or strict inbound firewalls require zero open management ports.
 
 ## Linux (`amd64` / `arm64`)
 
-Copy the command with a one-time enrollment token from **Agents → Join Agent → Linux**:
+Copy the command with a one-time enrollment token from **Nodes → Join Agent → Linux**:
 
 ```bash
 curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
@@ -42,7 +48,7 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
 
 The Docker image prebuilds `nre-agent.exe` (`windows/amd64` and `windows/arm64`) along with `.manifest.json` integrity manifests into `panel/public/agent-assets/`, and the control plane serves `/join-agent.ps1` (also reachable at `/panel-api/public/join-agent.ps1` and `/api/public/join-agent.ps1`).
 
-Open **Agents → Join Agent → Windows** to copy the ready-to-run PowerShell command (compatible with Windows PowerShell 5.1 and PowerShell 7+):
+Open **Nodes → Join Agent → Windows** to copy the ready-to-run PowerShell command (compatible with Windows PowerShell 5.1 and PowerShell 7+):
 
 ```powershell
 & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
@@ -89,11 +95,24 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
   --install-systemd
 ```
 
-To recover an existing Agent's PKI identity, mint a bound re-enrollment token in **Certificate Center → Internal PKI** and run the join script against the original data directory with `--force-pki-reenroll` (Linux/macOS) or `-ForcePkiReenroll` (Windows).
+To recover an existing Agent's PKI identity, mint a bound re-enrollment token in **Advanced → Internal PKI** and run the join script against the original data directory with `--force-pki-reenroll` (Linux/macOS) or `-ForcePkiReenroll` (Windows).
+
+## Upgrading Remote Agents {#upgrading-remote-agents}
+
+When a remote node shows **Needs upgrade** (`config_blocked: "needs_upgrade"`) or you want to roll out a newer Agent build:
+
+- **Linux (`systemd`)**: Run the repair/upgrade command to update the binary in place while keeping the existing data directory and node identity:
+  ```bash
+  curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- repair-systemd
+  ```
+  Linux `amd64`/`arm64` nodes also support zero-downtime upgrades via Version Policies — see [Standalone Agent Hot Upgrade](../operations/agent-hot-upgrade.md).
+- **macOS / Windows**: Download the latest platform binary and `.manifest.json` from `/panel-api/public/agent-assets/`, verify SHA-256, replace `nre-agent` / `nre-agent.exe`, and restart the launchd / Windows service or scheduled task.
+
+Once upgraded, the Agent advertises `service_snapshot_v2` on its next heartbeat and immediately syncs pending Service Center revisions.
 
 ## Bulk Actions & Uninstallation
 
-The **Agents** page supports multi-select bulk actions (with per-node partial-failure reporting).
+The **Nodes** page supports multi-select bulk actions (with per-node partial-failure reporting).
 
 - **Linux / macOS uninstall**:
   ```bash

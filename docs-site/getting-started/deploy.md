@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 1. **面板域名**：DNS 已指向本机则填入；直接回车 = 临时 HTTP（生成随机 `NRE_PANEL_PUBLIC_PATH`）。
 2. **Cloudflare API Token**（可选）：粘贴后启用 DNS-01 并在线校验；直接回车跳过，改用 HTTP-01（需 80/443 公网可达）。
 
-有域名时脚本会写入 `NRE_PUBLIC_URL=https://面板域名`，并尽量创建 `https://面板域名 -> http://127.0.0.1:8080` 的自代理规则。Cloudflare Token 权限需要：`区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`；不要用 Global API Key。随机路径不能替代 token 和 HTTPS，只适合临时部署。
+有域名时脚本会写入 `NRE_PUBLIC_URL=https://面板域名`，并尽量创建一个 `https://面板域名 -> http://127.0.0.1:8080` 的网站自代理服务。Cloudflare Token 权限需要：`区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`；不要用 Global API Key。随机路径不能替代 token 和 HTTPS，只适合临时部署。
 
 可选参数：
 
@@ -44,9 +44,9 @@ docker compose -f docker-compose.bridge.yaml up -d
 
 Bridge 模板的关键特性：
 
-- 默认映射面板端口 `${PANEL_PORT:-8080}:8080`、HTTP `${HTTP_PORT:-80}:80`、HTTPS `${HTTPS_PORT:-443}:443/tcp` 以及 HTTP/3 QUIC `${HTTPS_PORT:-443}:443/udp`（如需额外的 L4 / Relay 端口，可在 `ports` 中按需补充，例如 `"10000-10010:10000-10010/tcp"`）。
+- 默认映射面板端口 `${PANEL_PORT:-8080}:8080`、HTTP `${HTTP_PORT:-80}:80`、HTTPS `${HTTPS_PORT:-443}:443/tcp` 以及 HTTP/3 QUIC `${HTTPS_PORT:-443}:443/udp`（如需额外的端口服务或 Relay 监听端口，可在 `ports` 中按需补充，例如 `"10000-10010:10000-10010/tcp"`）。
 - 容器内设置 `PANEL_BACKEND_HOST: 0.0.0.0`，使端口映射生效；生产暴露时建议将宿主映射改为 `127.0.0.1:8080:8080` 或经 HTTPS 反代访问。
-- 内置 `extra_hosts: ["host.docker.internal:host-gateway"]`，规则后端可直接填写 `http://host.docker.internal:<端口>` 访问宿主机服务。
+- 内置 `extra_hosts: ["host.docker.internal:host-gateway"]`，服务后端可直接填写 `http://host.docker.internal:<端口>` 访问宿主机服务。
 
 ### 首次启动 Web 初始化向导（Setup Mode）
 
@@ -151,16 +151,15 @@ ssh -L 8080:127.0.0.1:8080 root@<VPS IP>
 
 ## 给面板自身启用 HTTPS
 
-面板可以给自己提供 HTTPS。首次通过 SSH 隧道登录后，在 **流量管理 → HTTP 规则** 添加一条规则：
+面板可以给自己提供 HTTPS。首次通过 SSH 隧道登录后，进入 **服务 → 发布服务**，选择 **发布网站（HTTP / HTTPS）**：
 
 | 字段 | 示例 |
 | --- | --- |
-| Agent | `local` |
-| 入口域名 | `https://panel.example.com` |
+| 入口节点 | `local` |
 | 后端地址 | `http://127.0.0.1:8080` |
-| 启用规则 | 开 |
+| 访问地址 | `https://panel.example.com` |
 
-确认 DNS 已把 `panel.example.com` 指向 VPS，且防火墙放行 80/443。规则同步后，local Agent 会申请证书并把公网 HTTPS 流量转回本机控制面。
+确认 DNS 已把 `panel.example.com` 指向 VPS，且防火墙放行 80/443。服务生效后，local Agent 会自动申请证书并把公网 HTTPS 流量转回本机控制面。
 
 完成后建议在 `docker-compose.yaml` 中设置：
 
@@ -191,15 +190,15 @@ environment:
   CF_TOKEN: <Cloudflare API Token>
 ```
 
-创建 HTTPS 规则时会优先使用 DNS-01 申请证书，不要求 80 端口先能完成 HTTP-01 校验。Token 建议只授予 `区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`，并限制到当前域名。
+创建 HTTPS 网站服务时会优先使用 DNS-01 申请证书，不要求 80 端口先能完成 HTTP-01 校验。Token 建议只授予 `区域 / 区域 / 读取`、`区域 / DNS / 读取`、`区域 / DNS / 编辑`，并限制到当前域名。
 
 ## 为什么默认推荐 host 网络？何时选 bridge？
 
-- **`docker-compose.yaml`（`network_mode: host`）**：你在面板里随时新增任意端口的 L4 规则或 Relay 监听器时，Agent 可直接监听宿主机端口，无需重启容器改端口映射。
+- **`docker-compose.yaml`（`network_mode: host`）**：你在服务中心随时新增任意端口的端口服务或 Relay 监听器时，Agent 可直接监听宿主机端口，无需重启容器改端口映射。
 - **`docker-compose.bridge.yaml`（bridge 端口映射）**：适合 Docker Desktop（macOS/Windows）、无法使用 host 网络或只开放固定端口（80/443/指定端口段）的环境。
 
 ::: warning
-Host 模式下规则里填的端口会直接占用宿主机端口；Bridge 模式下所有对外监听端口都必须在 `ports:` 中显式映射，并在宿主机/云防火墙放行。
+Host 模式下服务中配置的端口会直接占用宿主机端口；Bridge 模式下所有对外监听端口都必须在 `ports:` 中显式映射，并在宿主机/云防火墙放行。
 :::
 
 ## 数据目录
@@ -241,7 +240,8 @@ environment:
 
 ## 下一步
 
-- [HTTP 反向代理](../guides/http-rules.md)
-- [L4 端口转发](../guides/l4-rules.md)
+- [服务中心总览](../guides/services.md)
+- [网站服务（HTTP / HTTPS）](../guides/services-web.md)
+- [端口服务（TCP / UDP）](../guides/services-port.md)
 - [证书与 HTTPS](../guides/certificates.md)
-- [Agent 节点管理](../guides/agents.md)
+- [节点管理（Agent）](../guides/agents.md)

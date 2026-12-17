@@ -1,49 +1,68 @@
 ---
-description: Build encrypted TLS/TCP and QUIC Relay tunnels between Agents with Internal PKI mutual TLS and multi-hop forwarding.
+description: "Advanced guide to Relay tunnels: how the Service Center auto-manages dedicated Relay listeners, plus manual shared listeners, multi-hop chains, and Internal PKI mTLS under Advanced → Relay Listeners."
 ---
 
-# Relay Tunnels
+# Relay Tunnels (Advanced)
 
-Relay tunnels establish encrypted mutual-TLS (mTLS) channels between Agent nodes so traffic can traverse one or more intermediate relays before reaching the upstream backend.
+Relay tunnels establish encrypted Internal PKI mutual-TLS (mTLS) links between Agent nodes.
 
-## Prerequisites
+::: tip Most Users Never Need to Configure Relay Listeners Manually
+When publishing a cross-node Web or Port Service via **Services → Publish Service**, leaving **Path Mode = Auto (`auto`)** (or selecting **Auto Single-Hop Relay (`relay`)**) automatically reuses a matching shared listener or creates a dedicated listener (`managed_by_service_id`) on the Service Node — and cleans it up automatically when the service is deleted and unreferenced.
 
-- Control plane deployed and healthy
-- At least two Agent nodes (an entry node and a relay/exit node)
-- Relay listen port open in firewalls on the relay node
+Use **Advanced → Relay Listeners** only when you need **multi-hop chains (A → B → C → Backend)**, **per-hop high availability**, **custom QUIC / multi-connection acceleration**, or **centrally managed shared listeners**.
+:::
 
-## Step 1: Create a Relay Listener
+## Where to Manage Listeners
 
-Open **Infrastructure → Relay Listeners**, select the relay Agent, and click **New Listener**:
+Expand **Advanced** (collapsed by default) in the left sidebar and open **Relay Listeners** (`/relay-listeners`):
+
+- **Managed-by-Service Badge**: Dedicated listeners created by the Service Center are labeled with their owning service (`managed_by_service_id`).
+- **Reference Protection**: Every listener displays the list of services referencing it. Disabling or deleting a listener still referenced by any service is rejected with the referencing service names listed.
+- **Shared Listeners Are Never Mutated**: When the Service Center reuses a shared listener, it only attaches a reference and never modifies the listener's port or transport settings.
+
+![Relay Listeners](/screenshots/panel-relay-listener.png)
+
+## Creating a Shared or Multi-Hop Relay Listener
+
+Prerequisites: at least two online Agent nodes, with the relay listening port open in the relay node's firewall.
+
+Open **Advanced → Relay Listeners** and click **New Listener**:
 
 | Field | Example | Notes |
 | --- | --- | --- |
-| **Name** | `relay-transit-01` | Friendly identifier |
-| **Certificate Source** | Internal PKI tunnel identity | Production Relay mTLS uses Internal PKI identities (managed under **Certificate Center → Internal PKI**) |
-| **Bind Address** | `0.0.0.0` | Listen address on the relay node |
-| **Listen Port** | `7443` | Actual listening port |
-| **Public Endpoint** | `relay.example.com:7443` | Address upstream Agents dial to reach this listener |
-| **Transport** | `TLS/TCP` or `QUIC` | Start with `TLS/TCP`; try `QUIC` on lossy links |
-| **Multi-Connection Acceleration** | Off / On | Optional: allows up to 4 parallel connections per TCP stream across this hop (requires v1.5.34+ on both ends) |
+| Name | `relay-fast-vps` | Friendly name for multi-hop selection |
+| Certificate Source | Internal PKI identity | Issued automatically once Internal PKI is active |
+| Bind Hosts | `0.0.0.0` | Local bind address(es) on the relay node |
+| Listen Port | `7443` | Local listening port on the relay node |
+| Public Endpoint | `relay.example.com:7443` | Address upstream nodes dial to reach this relay |
+| Multi-Connection Acceleration | Off | Allows up to 4 concurrent TCP connections per stream (both ends v1.5.34+) |
+| Transport | `TLS/TCP` | Default `TLS/TCP`; optional `QUIC` over UDP |
 
-Save the listener and confirm it shows as enabled.
+![Create Relay Listener](/screenshots/panel-relay-form.png)
 
-## Step 2: Attach Relay Layers to HTTP or L4 Rules
+For production deployments, activate [Internal PKI](../operations/internal-pki.md) so both TLS/TCP and QUIC enforce full mutual TLS across PKI domain, identity, EKU, expiry, and revocation checks.
 
-When creating or editing an [HTTP rule](./http-rules.md) or [L4 rule](./l4-rules.md), open the **Relay Configuration** section and click **Add Relay Layer**:
+## Using Custom Multi-Hop Relay in a Service
+
+Open a service's **Settings → Routing & Relay**:
+
+1. Set **Path Mode** to **Custom Multi-Hop Relay (`custom`)**.
+2. Configure `relay_layers`:
+   - **Multiple listeners in one hop**: Parallel HA candidates with failover.
+   - **Multiple hops**: Sequential chain (`Entry → Hop 1 → Hop 2 → Backend`).
+   - Total expanded paths across all layers must not exceed **32**.
+3. Optionally enable **Relay Traffic Obfs (`relay_obfs`)** for Web or TCP Port services.
 
 ```text
-Client → Entry Agent → Relay Tunnel (Layer 1) → [Optional Layer 2] → Backend
+Client → Entry Node ──(Hop 1 Relay)──→ Transit Node ──(Hop 2 Relay)──→ Service Node → Backend
 ```
 
-- Multiple listeners in **one layer** act as parallel candidates.
-- Multiple **layers** execute sequentially hop by hop.
-- Start with a single layer and single listener to verify end-to-end connectivity before adding multi-hop chains.
+## Choosing the Right Path Mode
 
-## Internal PKI Security Model
+| Scenario | Recommended Setup |
+| --- | --- |
+| Single host or entry reaches backend directly | Keep `auto` (direct, zero listeners created) |
+| Private backend reachable only from Service Node (2 nodes) | Pick the Service Node and keep `auto` or `relay` (auto-managed listener) |
+| Multi-hop chain, per-hop HA, or custom QUIC / acceleration | Create listeners in **Advanced → Relay Listeners** and use `custom` `relay_layers` |
 
-Production Relay tunnels enforce **strict mutual TLS (mTLS)** backed by **Certificate Center → Internal PKI**:
-
-- Both peers present certificates issued under the active PKI domain with verified identity, EKU, validity window, and revocation status.
-- If Internal PKI is degraded or a certificate is expired/revoked, the Relay data plane **fails closed** while keeping Agent heartbeat/revision control channels operational.
-- Multi-select bulk operations are available on the Relay Listeners page for faster fleet maintenance.
+See [Relay Protocol Internals](../reference/relay-internals.md) and [Egress Profiles (Advanced)](./egress-profiles.md) for deeper details.

@@ -19,7 +19,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       title: 'Nginx-Reverse-Emby',
-      description: '通用 HTTP/HTTPS 反代 + L4 TCP/UDP 转发控制面板：自动证书、官方插件生态、多 DNS、告警与可观测性。',
+      description: '以服务中心为核心的纯 Go 反代与端口转发控制面板：网站与端口统一发布、自动 HTTPS 与 Relay、官方插件生态、多 DNS、告警与可观测性。',
       themeConfig: {
         outline: {
           label: '本页目录'
@@ -36,9 +36,9 @@ export default defineConfig({
         langMenuLabel: '切换语言',
         nav: [
           { text: '新手入门', link: '/getting-started/quickstart' },
-          { text: '操作指南', link: '/guides/http-rules' },
-          { text: '插件与运维', link: '/guides/plugins' },
-          { text: '参考', link: '/reference/architecture' },
+          { text: '服务中心', link: '/guides/services' },
+          { text: '升级与运维', link: '/operations/upgrade-service-center' },
+          { text: 'API 与参考', link: '/reference/api' },
           { text: 'GitHub', link: 'https://github.com/sakullla/nginx-reverse-emby' }
         ],
         sidebar: [
@@ -51,23 +51,24 @@ export default defineConfig({
             ]
           },
           {
-            text: '代理与服务',
+            text: '服务中心',
             items: [
-              { text: '统一服务（Services）', link: '/guides/services' },
-              { text: 'HTTP / HTTPS 反向代理', link: '/guides/http-rules' },
-              { text: 'L4 端口转发与 SNI', link: '/guides/l4-rules' },
-              { text: 'Emby / Jellyfin 反代', link: '/guides/emby-jellyfin' },
-              { text: '出口 Profile 与 Relay', link: '/guides/egress-profiles' },
-              { text: 'Relay 隧道', link: '/guides/relay' }
+              { text: '服务中心总览', link: '/guides/services' },
+              { text: '网站服务（HTTP / HTTPS）', link: '/guides/services-web' },
+              { text: '端口服务（TCP / UDP）', link: '/guides/services-port' },
+              { text: '高级设置与字段参考', link: '/guides/services-advanced' },
+              { text: 'Emby / Jellyfin 媒体服务', link: '/guides/emby-jellyfin' }
             ]
           },
           {
-            text: '证书、DNS 与节点',
+            text: '节点、证书与基础设施',
             items: [
+              { text: '节点管理（Agent）', link: '/guides/agents' },
               { text: '证书与 HTTPS', link: '/guides/certificates' },
               { text: '多 DNS 与 DDNS', link: '/guides/multi-dns-ddns' },
-              { text: 'Agent 节点管理', link: '/guides/agents' },
-              { text: '流量额度', link: '/guides/traffic-quota' }
+              { text: 'Relay 隧道（高级）', link: '/guides/relay' },
+              { text: '出口 Profile（高级）', link: '/guides/egress-profiles' },
+              { text: '流量统计与额度', link: '/guides/traffic-quota' }
             ]
           },
           {
@@ -81,9 +82,10 @@ export default defineConfig({
           {
             text: '参考',
             items: [
+              { text: '服务与控制面 API', link: '/reference/api' },
               { text: '架构与设计', link: '/reference/architecture' },
               { text: '环境变量速查', link: '/reference/environment-variables' },
-              { text: 'Agent revision API', link: '/reference/agent-revisions' },
+              { text: 'Agent 同步协议与 Revision', link: '/reference/agent-revisions' },
               { text: 'Relay 协议内幕', link: '/reference/relay-internals' },
               { text: '流量统计原理', link: '/reference/traffic-accounting' },
               { text: '安全最佳实践', link: '/reference/security' },
@@ -91,13 +93,14 @@ export default defineConfig({
             ]
           },
           {
-            text: '运维',
+            text: '运维与升级',
             items: [
-              { text: '内部 PKI 升级', link: '/operations/internal-pki' },
+              { text: '服务中心升级与迁移指南', link: '/operations/upgrade-service-center' },
               { text: '备份与恢复', link: '/operations/backup-restore' },
-              { text: '数据迁移', link: '/operations/migration' },
-              { text: 'Agent generation', link: '/operations/agent-generation' },
-              { text: 'Agent 热升级', link: '/operations/agent-hot-upgrade' },
+              { text: '存储与节点迁移', link: '/operations/migration' },
+              { text: '内部 PKI 运维', link: '/operations/internal-pki' },
+              { text: 'Agent Generation 运维', link: '/operations/agent-generation' },
+              { text: '独立 Agent 热升级', link: '/operations/agent-hot-upgrade' },
               { text: '排障指南', link: '/operations/troubleshooting' }
             ]
           }
@@ -113,7 +116,7 @@ export default defineConfig({
       lang: 'en-US',
       link: '/en/',
       title: 'Nginx-Reverse-Emby',
-      description: 'General-purpose HTTP/HTTPS reverse proxy & L4 TCP/UDP forwarding control plane: auto HTTPS, official plugins, Multi-DNS, alerts, and observability.',
+      description: 'Service-centered pure Go reverse proxy & TCP/UDP port forwarding control plane: unified Web & Port publishing, automatic HTTPS & Relay, official plugins, Multi-DNS, alerts, and observability.',
       themeConfig: {
         outline: {
           label: 'On this page'
@@ -130,9 +133,9 @@ export default defineConfig({
         langMenuLabel: 'Change language',
         nav: [
           { text: 'Getting Started', link: '/en/getting-started/quickstart' },
-          { text: 'Guides', link: '/en/guides/http-rules' },
-          { text: 'Plugins & Ops', link: '/en/guides/plugins' },
-          { text: 'Reference', link: '/en/reference/environment-variables' },
+          { text: 'Services', link: '/en/guides/services' },
+          { text: 'Upgrade & Ops', link: '/en/operations/upgrade-service-center' },
+          { text: 'API & Reference', link: '/en/reference/api' },
           { text: 'GitHub', link: 'https://github.com/sakullla/nginx-reverse-emby' }
         ],
         sidebar: [
@@ -145,21 +148,23 @@ export default defineConfig({
             ]
           },
           {
-            text: 'Proxy & Services',
+            text: 'Service Center',
             items: [
-              { text: 'Unified Services', link: '/en/guides/services' },
-              { text: 'HTTP / HTTPS Reverse Proxy', link: '/en/guides/http-rules' },
-              { text: 'L4 Forwarding & TLS SNI', link: '/en/guides/l4-rules' },
-              { text: 'Egress Profiles & Relay Mesh', link: '/en/guides/egress-profiles' },
-              { text: 'Relay Tunnels', link: '/en/guides/relay' }
+              { text: 'Service Center Overview', link: '/en/guides/services' },
+              { text: 'Web Services (HTTP / HTTPS)', link: '/en/guides/services-web' },
+              { text: 'Port Services (TCP / UDP)', link: '/en/guides/services-port' },
+              { text: 'Advanced Settings & Field Reference', link: '/en/guides/services-advanced' },
+              { text: 'Emby / Jellyfin Media Services', link: '/en/guides/emby-jellyfin' }
             ]
           },
           {
-            text: 'Certificates, DNS & Nodes',
+            text: 'Nodes, Certificates & Infrastructure',
             items: [
+              { text: 'Agent Nodes (Linux / macOS / Windows)', link: '/en/guides/agents' },
               { text: 'Certificates & ACME HTTPS', link: '/en/guides/certificates' },
               { text: 'Multi-DNS & DDNS', link: '/en/guides/multi-dns-ddns' },
-              { text: 'Agent Nodes (Linux / macOS / Windows)', link: '/en/guides/agents' },
+              { text: 'Relay Tunnels (Advanced)', link: '/en/guides/relay' },
+              { text: 'Egress Profiles (Advanced)', link: '/en/guides/egress-profiles' },
               { text: 'Traffic Accounting & Quotas', link: '/en/guides/traffic-quota' }
             ]
           },
@@ -172,10 +177,28 @@ export default defineConfig({
             ]
           },
           {
-            text: 'Reference & Operations',
+            text: 'Reference',
             items: [
+              { text: 'Service & Control Plane API', link: '/en/reference/api' },
+              { text: 'Architecture & Design', link: '/en/reference/architecture' },
               { text: 'Environment Variables', link: '/en/reference/environment-variables' },
-              { text: 'Backup, Security & Troubleshooting', link: '/en/operations/troubleshooting' }
+              { text: 'Agent Sync Protocol & Revisions', link: '/en/reference/agent-revisions' },
+              { text: 'Relay Protocol Internals', link: '/en/reference/relay-internals' },
+              { text: 'Traffic Accounting Internals', link: '/en/reference/traffic-accounting' },
+              { text: 'Security Best Practices', link: '/en/reference/security' },
+              { text: 'Development & Build', link: '/en/reference/development' }
+            ]
+          },
+          {
+            text: 'Operations & Upgrade',
+            items: [
+              { text: 'Service Center Upgrade & Migration', link: '/en/operations/upgrade-service-center' },
+              { text: 'Backup & Restore', link: '/en/operations/backup-restore' },
+              { text: 'Storage & Agent Migration', link: '/en/operations/migration' },
+              { text: 'Internal PKI Operations', link: '/en/operations/internal-pki' },
+              { text: 'Agent Generation Operations', link: '/en/operations/agent-generation' },
+              { text: 'Standalone Agent Hot Upgrade', link: '/en/operations/agent-hot-upgrade' },
+              { text: 'Troubleshooting', link: '/en/operations/troubleshooting' }
             ]
           }
         ],

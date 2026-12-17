@@ -1,53 +1,75 @@
 ---
-description: Orchestrate end-to-end service publishing with Unified Services — reachability probes, direct vs. Relay path selection, certificate readiness, cutover confirmation, and safe old-entry retirement.
+description: "Learn the unified Service Center: managing Web and Port services together, status semantics, detail tabs, entry cutovers (replace / parallel), and shared-resource protection on delete."
 ---
 
-# Unified Services
+# Service Center Overview
 
-**Unified Services** provide a service-centric orchestration layer on top of HTTP rules, Relay listeners, certificates, reachability probes, and traffic metrics. Instead of manually coordinating resources across multiple pages when publishing or migrating a service across nodes, you declare the service once and let the control plane track every step.
+The **Service Center (`/services`)** is the single business configuration entry point in the panel, unifying **Web Services (HTTP / HTTPS)** and **Port Services (TCP / UDP)**. Each Service is the control plane's sole source of truth: agent snapshots, managed Relay listeners, HTTPS certificates, traffic accounting, access log filters, and plugin policies all reference Services directly.
 
-You can still manage fine-grained rules directly under [HTTP / HTTPS Reverse Proxy](./http-rules.md) and [L4 Forwarding & TLS SNI](./l4-rules.md) whenever you prefer low-level control.
+- Publish websites & HTTP/HTTPS apps: [Web Services (HTTP / HTTPS)](./services-web.md)
+- Forward TCP/UDP ports, port ranges, TLS SNI, and proxy entries: [Port Services (TCP / UDP)](./services-port.md)
+- Full field list, defaults, and validation rules: [Advanced Settings & Field Reference](./services-advanced.md)
 
-## Core Service Model
+## List View & Daily Operations
 
-When creating or updating a service (`POST /api/services`), you declare:
+Open **Services** in the left sidebar (or **Services** in the mobile bottom bar):
 
-| Field | Description |
-| --- | --- |
-| **Service Name (`name`)** | Human-readable service name |
-| **Backend URL (`backend_url`)** | Real upstream endpoint with scheme and port |
-| **Service Agent (`service_agent_id`)** | The node that can directly reach the backend (e.g., an internal or origin-side Agent) |
-| **Entry Agent (`entry_agent_id`)** | The public-facing node accepting client connections |
-| **Entry URL (`entry_url`)** | Public HTTP/HTTPS frontend URL |
-| **Relay Listen Port / Public Host (optional)** | `relay_listen_port` and `relay_public_host` when the entry node reaches the service node through a Relay listener |
+- **Kind Segments**: Switch between **All / Web / Port** with total counts independent of active filters.
+- **Search & Filters**: Search by name, domain, port, backend, or Service ID; filter by **Node**, **Status**, and **Tag**, and sort by last updated, ID, name, or status.
+- **Card / Table Toggle & Pagination**: Card view surfaces entry URL, path summary, status, certificate expiry, and traffic at a glance; Table view scales to dense fleets.
+- **Batch Mode**: Multi-select services to **Enable**, **Disable**, or **Delete** in one action (`POST /api/services/batch`).
+- **Guided Empty State**: Fresh workspaces show example cards for both **Publish a Website** and **Forward a Port** that launch the wizard pre-selected.
 
-### Automated Orchestration Lifecycle
+::: tip Legacy Bookmarks
+Legacy bookmarks `/rules` and `/l4` automatically redirect to `/services?kind=web` and `/services?kind=port`.
+:::
 
-1. **Reachability Probes (`probes`)**: The control plane dispatches `probe_backend_reachability` tasks to the relevant nodes and records reachability status, HTTP status code, and timestamps.
-2. **Direct vs. Relay Path (`path.mode`)**:
-   - `direct` when the entry agent can reach the backend directly;
-   - `relay` when the entry agent routes through a Relay listener hosted on the service agent.
-3. **Certificate & HTTPS Readiness (`certificate` / `https_ready`)**: Tracks ACME issuance, expiry (`not_after`), and errors inline on the service card.
-4. **Safe Cutover & Retirement (`switch_phase`)**: When changing the entry domain or entry node, the service progresses through structured phases:
-   - **Prepare New Entry** → provisions the pending HTTP rule and any required Relay listener;
-   - **Wait for New Entry** → tracks revision apply status and certificate readiness;
-   - **Client Confirmation (`POST /api/services/{id}/client-confirmation`)** → lets an operator confirm real client traffic works before tearing down the previous entry;
-   - **Retire Old Entry (`POST /api/services/{id}/retire`)** → removes the old entry safely (or use `POST /api/services/{id}/abandon` to cancel an in-progress cutover).
+## Service Status Semantics
 
-## Operational Actions & Bulk Management
+The Service Center strictly separates "saved", "applied on nodes", "certificate/probe health", and "external client reachability":
 
-The Services page supports both single-item and multi-select bulk actions:
+| Status (`status`) | UI Label | Meaning |
+| --- | --- | --- |
+| `active` | Active | Every involved node applied the required revision and the HTTPS certificate (when applicable) is ready |
+| `pending` | Pending | Configuration is saved and a revision was created; waiting for nodes to apply or for ACME certificate issuance |
+| `degraded` | Degraded | Partially applied or a dependency/probe needs attention (e.g., in-flight cutover, failed probe, or certificate preparing) |
+| `failed` | Failed | Apply failed on a node or a critical dependency errored; last-known-good config stays running and **Retry** is available |
+| `disabled` | Disabled | Service is disabled; agents do not serve its entry |
+| `blocked` | Needs upgrade | One or more remote nodes lack the `service_snapshot_v2` capability or are offline; changes are held while the node keeps its last applied config |
+| `deleting` | Deleting | Removal was dispatched and is waiting for all involved nodes to apply (offline nodes keep the service visible as Deleting) |
 
-- **Corrections (`POST /api/services/{id}/corrections`)**: Fix misconfigured URLs or node assignments and re-run orchestration in place.
-- **Retry (`POST /api/services/{id}/retry`)**: Resume pending apply/probe steps after a node comes online or DNS propagates.
-- **Client Confirmation / Retire / Abandon**: Complete or roll back entry migrations without blind downtime.
-- **Safe Deletion (`DELETE /api/services/{id}`)**: Tracks required agent revisions, reports stopped entries and deleted listeners, and explicitly lists shared resources retained (`retained`) because another rule still references them.
+## Service Detail Tabs
 
-## When to Use Services vs. Direct Rules
+Open any service (`/services/:id`) to access six focused tabs:
 
-| Use Case | Recommended Feature |
-| --- | --- |
-| Publish or migrate a web service across nodes with automatic direct/Relay selection and safe retirement | **Unified Services** |
-| Fine-tune per-rule HTTP/3, Basic Auth, CORS, custom response headers, upstream TLS/SNI, or WASM policies | [HTTP / HTTPS Reverse Proxy](./http-rules.md) |
-| Forward TCP/UDP ports, port ranges, or TCP TLS SNI streams | [L4 Forwarding & TLS SNI](./l4-rules.md) |
-| Expose internal/NAT TCP or UDP ports over a reverse channel | [`reverse-l4` Plugin](./plugins.md#reverse-l4) |
+1. **Overview**:
+   - **Topology Diagram**: Visualizes Client → Entry Node → (optional Relay / Service Node) → Backend(s).
+   - **Access Address & Verification**: Open or copy the public URL, or copy client verification commands (`nc` / client hints) for Port Services.
+   - **Node Apply Progress**: Per-node `required_revision` vs. `applied_revision` and role (`entry`, `previous_entry`, `relay`, `retiring`).
+   - **System Checks**: Apply, certificate, reachability probe, path, and cutover checks — each with check **location** and **timestamp**. Probes are marked **Stale** when a node goes offline or the configuration changes.
+   - **Client Access Confirmation (`client_check`)**: Record your own real-client verification separately from node-side system probes; automatically flagged as stale after config edits.
+2. **Settings**:
+   - Collapsible topic groups (Basic & Nodes, Access & Security, Request & Response, Performance & Protocol, Upstream & Timeouts, Routing & Relay, Policy & Logging).
+   - Groups diverging from defaults display a **Customized** badge and summary. Clicking **Review Diff & Save** opens a structured change diff before committing.
+3. **Traffic**: Displays `service`-scoped traffic trends with clear scope labeling; unknown/disabled collection is shown explicitly rather than faking `0`.
+4. **Logs**: Reuses the Logs Center component pre-filtered to this `service_id`.
+5. **Diagnostics**: Dispatches live diagnostics (`POST /api/services/{id}/diagnose`) to the entry node for Web services and TCP Port services.
+6. **Related**: Lists linked nodes, certificates, managed/shared Relay listeners, Egress Profile, and bound WASM plugin policies with direct links.
+
+## Editing & Entry Cutover
+
+- **Zero-disruption metadata edits**: Updating `name`, `tags`, or `client_check` never allocates a revision, reloads listeners, or re-issues certificates.
+- **Same-node entry edits**: Changing domain, port, or protocol on the same entry node applies atomically in one revision.
+- **Cross-node entry moves**: Changing `entry_agent_id` supports two `cutover_mode` strategies:
+  - **Automatic Replace (`replace`, default)**: Deploys the new entry on the target node first (and waits for HTTPS certificate readiness). Once live, the old entry is automatically retired. If the new entry fails, the old entry keeps serving.
+  - **Smooth Cutover (`parallel`, advanced option)**: Keeps old and new entries running simultaneously while you move DNS and verify from clients. Click **Complete Cutover** (`POST /api/services/{id}/cutover/complete`) to retire the old entry, or **Cancel Cutover** (`POST /api/services/{id}/cutover/cancel`) to revert.
+
+## Safe Deletion & Shared Resource Protection
+
+Before deleting, the confirmation dialog explicitly lists:
+
+1. **Entries to Stop**: Public domains or ports that will close.
+2. **Dedicated Resources to Clean Up**: Service-managed Relay listeners (`managed_by_service_id`) that are no longer referenced by any other service.
+3. **Shared Resources Retained**: Shared Relay listeners, certificates, and nodes are always preserved with clear reasons so other services are unaffected.
+
+Once confirmed, the service enters `deleting` until every involved node applies the removal. If a node is offline, the service stays `deleting` (with Retry available) rather than vanishing prematurely.

@@ -1,19 +1,49 @@
-# Agent revision API
+---
+description: Agent 同步协议 v2（Snapshot schema_version=2 与 service_snapshot_v2 版本门控）及配置异步生效（202 revision 信封、幂等、重试与回退）参考。
+---
 
-配置写接口在静态校验和持久化成功后返回 `202 Accepted`。返回 202 表示配置已保存并创建了不可变 revision，不表示 runtime 已经生效。Panel 请求使用 `X-Panel-Token`；远端 Agent 协议使用该 Agent 自己的 `X-Agent-Token`。
+# Agent 同步协议与 Revision
 
-`/panel-api` 与兼容前缀 `/api` 暴露相同契约。以下示例使用 `/panel-api`。
+配置写接口（`/api/services`、Relay 监听器、证书、出口 Profile、节点设置、版本策略与备份导入等）在静态校验和持久化成功后返回 `202 Accepted`。返回 202 表示配置已保存并创建了不可变 revision，不代表节点 runtime 已经完成生效。
 
-## 写入与 202 envelope
+面板请求使用 `X-Panel-Token`；远端 Agent 协议使用对应节点的 `X-Agent-Token`。`/panel-api` 与 `/api` 两个前缀完全等价。
 
-现有 HTTP、L4、Relay、证书、出口、Agent 设置、版本策略和备份导入写端点原地采用异步契约，没有第二套 v2 API。建议所有可重试写请求携带不超过 256 字节的 `Idempotency-Key`。
+## Snapshot v2 与版本门控
+
+自服务中心重构起，Agent 同步快照升级为 **v2**：
+
+- `schema_version: 2`
+- `services: []ServiceEntry`（取代旧版 `rules` / `l4_rules` 字段）：每条 `ServiceEntry` 包含 `id`、`kind`（`"http"` | `"l4"`）、`revision`、`enabled`、`tags` 以及对应的 `http` 或 `l4` 规范体。
+- `relay_listeners`、`egress_profiles`、`certificates` 等字段保持不变。
+- `go-agent` 在入口处将 v2 `services[]` 投影为内部运行期结构，并向控制面上报能力 **`service_snapshot_v2`**；访问日志与 Prometheus 业务指标统一输出 `service_id`。
+
+### 远程节点版本门控行为
+
+控制面能力白名单包含 `service_snapshot_v2`。当远程 Agent 尚未上报该能力时：
+
+1. 节点被标记为 `config_blocked = "needs_upgrade"`，关联服务状态显示 `blocked`（需升级）。
+2. 控制面**不为该节点推进新的 `desired_revision`**，心跳响应 `has_update = false`，Agent 继续运行最后已应用的配置。
+3. 版本策略与升级包下发不受门控阻断，节点仍可通过热升级或手工升级完成更新。
+4. 节点升级并上报 `service_snapshot_v2` 后，门控自动解除并立即生成最新 revision。
+
+内置 `local` Agent 随控制面同版本发布，直接运行进程内 Snapshot v2 投影，不受门控影响。
+
+## 写入与 202 Revision 信封
+
+建议所有可重试写请求携带不超过 256 字节的 `Idempotency-Key`：
 
 ```bash
-curl -i -X POST http://127.0.0.1:8080/panel-api/agents/local/rules \
+curl -i -X POST http://127.0.0.1:8080/panel-api/services \
   -H 'X-Panel-Token: <panel-token>' \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: rule-create-20260716-01' \
-  --data '{"frontend_url":"http://127.0.0.1:18080","backends":[{"url":"http://127.0.0.1:8096"}]}'
+  -H 'Idempotency-Key: service-create-20261217-01' \
+  --data '{
+    "kind": "web",
+    "entry_agent_id": "local",
+    "entry": { "frontend_url": "http://127.0.0.1:18080" },
+    "backends": [{ "url": "http://127.0.0.1:8096" }],
+    "routing": { "path_mode": "auto" }
+  }'
 ```
 
 典型响应：
@@ -38,15 +68,16 @@ curl -i -X POST http://127.0.0.1:8080/panel-api/agents/local/rules \
       "no_op": false
     }
   ],
-  "rule": {}
+  "service": {}
 }
 ```
 
-响应同时设置 `Location` 为 operation `status_url`。同一个 key 和等价请求返回原 operation/revision，并设置 `Idempotency-Replayed: true`；同 key 配不同 method/path/query/body 返回 `409 Conflict`。未提供 key 时，最终状态与资源等价性仍避免无意义 apply，但调用方不能依赖首次 envelope 被重放。
+- 响应头 `Location` 指向 `status_url`。
+- 相同 `Idempotency-Key` 与等价请求返回原响应并设置 `Idempotency-Replayed: true`；同 key 配不同方法/路径/载荷返回 `409 Conflict`。
+- 仅修改服务的 `name`、`tags` 或 `client_check`（`PATCH /api/services/{id}`）不产生新 revision，直接返回 `200 OK`。
+- 静态校验、引用或冲突失败返回 4xx 且不创建 revision。保存后若节点 apply 失败，`desired_revision` 保留，旧的 last-known-good generation 继续服务。
 
-静态字段、引用、能力或冲突校验失败会返回 4xx，且不会创建 revision。配置已保存后即使 apply 失败，desired revision 仍保留，last-known-good generation 继续服务。
-
-## 查询状态
+## 查询状态与事件
 
 ```text
 GET /panel-api/operations/{operation_id}
@@ -54,17 +85,9 @@ GET /panel-api/agents/{agent_id}/revisions/{revision}
 GET /panel-api/revision-events?after={cursor}&limit={1..500}&operation_id={id}&agent_id={id}
 ```
 
-operation 响应位于 `operation` 字段，包含 `operation_id`、`kind`、`apply_status`、`primary_agent_id`、`no_op`、`degraded`、`agents`、错误和时间字段。单 Agent revision 响应位于 `revision` 字段，包含：
-
-- `desired_revision`、`applied_revision`、`last_known_good_revision`
-- `apply_status`、`drain_status`、`blocked_by`、`no_op`
-- `retry_cycle`、`attempt_count`、`next_attempt_at`
-- `generation_id`、`attempts`、`generations`
-- `error_code`、`error_message` 和创建/更新/生效/失败时间
-
-`apply_status` 使用 `pending`、`applying`、`applied`、`failed`、`superseded`；跨 Agent 依赖部分失败时 operation 可为 `degraded`。`drain_status` 独立使用 `draining`、`drained`、`forced`。因此 `applied + draining` 是正常状态：新连接已经进入新 generation，旧会话仍在排空；不能把它显示为未生效。
-
-事件接口按递增 `id` 返回 `events`、`next_cursor`、`has_more`。客户端应先消费事件或 panel monitor stream，再用 operation `status_url` 轮询兜底；所有状态响应都带 `Cache-Control: no-store`。
+- `apply_status`：`pending`、`applying`、`applied`、`failed`、`superseded`；跨节点部分失败时 operation 为 `degraded`。
+- `drain_status`：`draining`、`drained`、`forced`。`applied + draining` 是正常状态（新连接已进入新 generation，旧会话正在排空）。
+- 所有状态响应均设置 `Cache-Control: no-store`。
 
 ## 重试与回退
 
@@ -73,11 +96,9 @@ POST /panel-api/agents/{agent_id}/revisions/{failed_revision}/retry
 POST /panel-api/agents/{agent_id}/revisions/rollback
 ```
 
-两者都接受 `Idempotency-Key` 并返回 202 envelope。retry 仅重新调度 failed revision；每个 retry cycle 的 attempt 重新从 1 开始。rollback 不改写历史，而是把 last-known-good snapshot 复制成新的最高 desired revision。对 applied revision 调用 retry 返回冲突。
+两者均支持 `Idempotency-Key` 并返回 202 信封。`retry` 仅重新调度失败 revision；`rollback` 将 last-known-good snapshot 复制成新的最高 `desired_revision`，不改写历史。服务层也可直接调用 `POST /api/services/{id}/retry`。
 
-自动 apply 每次 attempt 默认 60 秒，最多 5 次，采用 1 秒基数、30 秒上限的 full-jitter 指数退避。Agent 离线等待和尚未确认 `start` 的 lease 不消耗 attempt；更高 revision 可将旧 pending/applying 工作标记为 `superseded`。
-
-## 远端 Agent 协议
+## 远端 Agent 拉取与上报协议
 
 ```text
 POST /panel-api/agent-revisions/pull
@@ -85,8 +106,8 @@ POST /panel-api/agent-revisions/{revision}/start
 POST /panel-api/agent-revisions/{revision}/report
 ```
 
-pull 返回最高可执行 desired revision、不可变 snapshot、digest、目标 version，以及绑定 `agent_id/revision/retry_cycle/attempt/lease_id` 的 lease。lease 还包含已固化的 `apply_timeout_seconds`、`drain_timeout_seconds` 和 deadline。Agent 完成 prepare 后用 start 提交 generation ID，随后只按单调状态报告 applied/failed/drained/forced。旧 lease、旧 attempt、Agent ID 不匹配或倒退报告被拒绝且不改变事实。
+`pull` 返回最高可执行 `desired_revision`、不可变 Snapshot v2、digest、目标 version 以及绑定 `agent_id/revision/retry_cycle/attempt/lease_id` 的 lease。Agent 完成 prepare 后通过 `start` 上报 generation ID，随后按单调状态上报 `applied` / `failed` / `drained` / `forced`。
 
-## Retention
+## Revision 保留策略（Retention）
 
-Control plane 启动后立即执行一次 revision retention，并每 24 小时重跑。每个 Agent 保留最近 30 天且最多 500 个 revision；当前 desired/applied、last-known-good、active/draining generation 引用永久 pin。`Idempotency-Key` 记录保留 24 小时；无引用 generation artifact 同批清理。单次清理失败只记录日志，不会停止 HTTP 服务，后续周期继续重试。
+控制面启动后立即运行一次 retention 并每 24 小时重跑：每个节点保留最近 30 天且最多 500 个 revision，并永久固定当前 desired/applied、last-known-good 以及 active/draining generation 引用；`Idempotency-Key` 记录保留 24 小时。

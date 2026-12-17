@@ -10,8 +10,8 @@ Nginx-Reverse-Emby ships as a single **pure Go** Docker image containing the con
 
 | Mode | Compose File | Best For | Port Behavior |
 | --- | --- | --- | --- |
-| **Host networking** | `docker-compose.yaml` | Dedicated Linux VPS where you dynamically add L4 ports and Relay listeners from the UI | Shares the host network stack; new rule ports bind directly without restarting the container |
-| **Bridge port-mapping** | `docker-compose.bridge.yaml` | macOS / Windows Docker Desktop, managed container hosts, or locked-down environments | Explicitly maps `8080`, `80`, `443/tcp`, `443/udp` (plus any custom L4 ports you add) and injects `host.docker.internal` |
+| **Host networking** | `docker-compose.yaml` | Dedicated Linux VPS where you dynamically add Port Services and Relay listeners from the UI | Shares the host network stack; new service ports bind directly without restarting the container |
+| **Bridge port-mapping** | `docker-compose.bridge.yaml` | macOS / Windows Docker Desktop, managed container hosts, or locked-down environments | Explicitly maps `8080`, `80`, `443/tcp`, `443/udp` (plus any custom service ports you add) and injects `host.docker.internal` |
 
 ## Option 1: One-Line Installer (Linux VPS)
 
@@ -42,9 +42,9 @@ docker compose -f docker-compose.bridge.yaml up -d
 ```
 
 Highlights of `docker-compose.bridge.yaml`:
-- Maps `${PANEL_PORT:-8080}:8080`, `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443/tcp`, and `${HTTPS_PORT:-443}:443/udp` (for HTTP/3 QUIC). Add extra port ranges under `ports:` if you run L4 or Relay listeners on `local`.
+- Maps `${PANEL_PORT:-8080}:8080`, `${HTTP_PORT:-80}:80`, `${HTTPS_PORT:-443}:443/tcp`, and `${HTTPS_PORT:-443}:443/udp` (for HTTP/3 QUIC). Add extra port ranges under `ports:` if you run Port Services or Relay listeners on `local`.
 - Sets `PANEL_BACKEND_HOST: 0.0.0.0` inside the container so Docker port forwarding reaches the control plane. For public servers, bind `${PANEL_PORT:-8080}:8080` to `127.0.0.1:8080:8080` and expose the panel via HTTPS.
-- Adds `extra_hosts: ["host.docker.internal:host-gateway"]` so HTTP/L4 rules can target services running on the host via `host.docker.internal`.
+- Adds `extra_hosts: ["host.docker.internal:host-gateway"]` so Web and Port Services can target services running on the host via `host.docker.internal`.
 
 ### How First-Run Setup Mode Works
 
@@ -93,7 +93,7 @@ Health check endpoint: `http://127.0.0.1:8080/panel-api/health` (or `/healthz`).
 
 ## Securing the Panel with HTTPS Self-Proxy
 
-1. Sign in and add an HTTP rule on `local`:
+1. Sign in, open **Services → Publish Service**, and create a **Web Service** on `local`:
    - **Frontend URL**: `https://panel.example.com`
    - **Backend URL**: `http://127.0.0.1:8080`
 2. Once the certificate is active, update your Compose environment and run `docker compose up -d`:

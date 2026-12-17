@@ -63,7 +63,7 @@ Durations use Go duration syntax (e.g., `500ms`, `5s`, `2m`, `24h`). Most `NRE_*
 | Variable | Default | Description |
 | --- | --- | --- |
 | `NRE_HTTP2_ENABLED` | `true` | Enable HTTP/2 to upstream backends (`false` forces HTTP/1.1 upstream; does not disable client HTTP/2). |
-| `NRE_HTTP_DIAL_TIMEOUT` / `NRE_HTTP_TLS_HANDSHAKE_TIMEOUT` / `NRE_HTTP_RESPONSE_HEADER_TIMEOUT` | `30s` / `10s` / `30s` | Default upstream HTTP timeouts (overridable per rule). |
+| `NRE_HTTP_DIAL_TIMEOUT` / `NRE_HTTP_TLS_HANDSHAKE_TIMEOUT` / `NRE_HTTP_RESPONSE_HEADER_TIMEOUT` | `30s` / `10s` / `30s` | Default upstream HTTP timeouts (overridable per Web Service). |
 | `NRE_HTTP_IDLE_CONN_TIMEOUT` / `NRE_HTTP_KEEP_ALIVE` / `NRE_HTTP_MAX_CONNS_PER_HOST` | `90s` / `30s` / `64` | Upstream connection pool tuning. |
 | `NRE_HTTP_STREAM_RESUME_ENABLED` / `NRE_HTTP_STREAM_RESUME_MAX_ATTEMPTS` / `NRE_HTTP_SAME_BACKEND_RETRY_ATTEMPTS` | `true` / `2` / `1` | Interrupted download/stream resume and idempotent retry settings. |
 | `NRE_BACKEND_FAILURE_BACKOFF_BASE` / `NRE_BACKEND_FAILURE_BACKOFF_LIMIT` | `1s` / `15s` | Exponential backoff bounds after backend failures. |
@@ -76,7 +76,7 @@ Durations use Go duration syntax (e.g., `500ms`, `5s`, `2m`, `24h`). Most `NRE_*
 | `NRE_TRAFFIC_STATS_ENABLED` | `true` | Enable or disable traffic accounting and quota enforcement. |
 | `NRE_TRAFFIC_CLEANUP_INTERVAL` | `24h` | Traffic history cleanup cadence (`0`/`off`/`disabled` to disable). |
 | `NRE_TRAFFIC_INTERFACES` | *(empty = all)* | Comma-separated interface names to monitor on the Agent. |
-| `NRE_ACCESS_LOG_ENABLED` | `true` | Global Agent default for bounded local HTTP/L4 access logs (overridable per rule). |
-| `NRE_HTTP3_ENABLED` | `false` | Global Agent default for HTTP/3 (QUIC) ingress (overridable per HTTP rule). |
+| `NRE_ACCESS_LOG_ENABLED` | `true` | Global Agent default for bounded local HTTP/L4 access logs (overridable per Service). |
+| `NRE_HTTP3_ENABLED` | `false` | Global Agent default for HTTP/3 (QUIC) ingress (overridable per HTTPS Web Service). |
 | `NRE_AGENT_ID` / `NRE_AGENT_NAME` / `NRE_AGENT_TOKEN` / `NRE_MASTER_URL` / `NRE_DATA_DIR` | *(set by join script)* | Standalone Agent identity, control-plane URL, and data directory (`/var/lib/nre-agent` on Linux; `%ProgramData%\nre-agent` or `%LOCALAPPDATA%\nre-agent` on Windows). |
 | `NRE_HEARTBEAT_INTERVAL` (Agent) | `10s` | Agent heartbeat sync cadence. |

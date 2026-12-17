@@ -48,8 +48,8 @@ For residential ISPs or nodes with dynamic public IPv4/IPv6 addresses, enable DD
 
 ### Quick Setup
 
-1. Install and enable the `cloudflare-dns` plugin from the panel marketplace, then add a domain suffix mapping in **Infrastructure → Multi-DNS Credentials** (or configure `CF_TOKEN` for Cloudflare fallback).
-2. Open **Agents → Select Agent → DDNS Settings**, enter the target hostname (e.g., `home-edge.example.com`), and enable IPv4 and/or IPv6 updates.
+1. Install and enable the `cloudflare-dns` plugin from **Extend → Marketplace**, then add a domain suffix mapping in the plugin's Multi-DNS Credentials view (or configure `CF_TOKEN` for Cloudflare fallback).
+2. Open **Nodes → Select Node → DDNS Settings**, enter the target hostname (e.g., `home-edge.example.com`), and enable IPv4 and/or IPv6 updates.
 3. Save and check the Agent's DDNS status card for the synced IP and last reconcile timestamp.
 
 ### DDNS Environment Variables

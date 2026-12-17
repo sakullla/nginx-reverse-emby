@@ -1,45 +1,39 @@
 ---
-description: Combine Egress Profiles (direct, SOCKS, HTTP) with multi-hop encrypted Relay Mesh tunnels to control outbound routing for HTTP and L4 rules.
+description: Configure Direct, SOCKS, and HTTP Egress Profiles under Advanced → Egress Profiles and combine them with Web/Port Services and encrypted Relay tunnels.
 ---
 
-# Egress Profiles & Relay Mesh
+# Egress Profiles (Advanced)
 
-In multi-node topologies, you have two complementary tools to control how traffic reaches an upstream backend: **Egress Profiles** and **Relay Tunnels (Relay Mesh)**.
+Services can combine two outbound routing mechanisms in complex networks: **Egress Profiles** and **Relay Tunnels**.
 
 ## Egress Profiles
 
-Egress Profiles are control-plane-managed outbound proxy definitions (`/api/egress-profiles`) that can be attached to any **HTTP rule** or **L4 rule** via `egress_profile_id`.
+Manage global outbound proxy profiles under **Advanced → Egress Profiles** (`/egress-profiles`, API: `/api/egress-profiles`), then attach them to any **Web Service** or **Port Service** via **Settings → Routing & Relay** (`egress_profile_id`).
 
 ### Supported Profile Types
 
-| Type (`type`) | `proxy_url` Example | Behavior |
+| Type (`type`) | `proxy_url` Example | Description |
 | --- | --- | --- |
-| `direct` | *(empty)* | Connects directly from the Agent's host network interface |
-| `socks` | `socks5://user:pass@127.0.0.1:1080` | Dials upstreams through a SOCKS proxy (`socks://`, `socks5://`, or `socks5h://`, with optional credentials) |
-| `http` | `http://user:pass@127.0.0.1:8080` | Dials upstreams through an HTTP proxy (`http://` scheme only, using `CONNECT` tunneling with optional credentials) |
+| `direct` | *(empty)* | Dial upstream directly from the node's network interface |
+| `socks` | `socks5://user:pass@127.0.0.1:1080` | Dial through a SOCKS proxy (`socks://`, `socks5://`, `socks5h://`, optional credentials) |
+| `http` | `http://user:pass@127.0.0.1:8080` | Dial through an HTTP `CONNECT` proxy (`http://`, optional credentials) |
 
-::: tip Credential Redaction & Dependency Sync
-- Passwords embedded in `proxy_url` are redacted as `xxxxx` in API responses and UI reads; editing non-URL fields preserves the existing password automatically.
-- Updating an Egress Profile automatically computes all dependent Agents (including indirect Relay chain participants) and rolls out the change via coordinated revisions.
-- Profiles currently referenced by active rules cannot be silently deleted or disabled without updating referencing rules first.
+::: tip Secret Masking & Reference Protection
+- Passwords inside `proxy_url` are masked as `xxxxx` on API/UI read; editing only name or description preserves the stored password.
+- Updating an Egress Profile automatically computes all dependent nodes (including nodes reached through Relay chains) and rolls out consistent revisions.
+- An Egress Profile cannot be deleted or disabled while still referenced by any service.
 :::
 
-## Combining Egress Profiles with Relay Mesh
+## Combining Egress Profiles with Relay Tunnels
 
-| Aspect | Egress Profile | Relay Tunnel |
+| Dimension | Egress Profile | Relay Tunnel |
 | --- | --- | --- |
-| **Target** | External SOCKS or HTTP proxy | Another NRE Agent running a Relay Listener |
-| **Security** | External proxy protocol | Control-plane Internal PKI mutual TLS (mTLS) over TLS/TCP or QUIC |
-| **Use Cases** | Route through a local proxy client or upstream proxy pool | Multi-hop routing (`A → B → C → Origin`), optimized transit VPS, or bridging isolated networks |
-
-### Example Topology
+| Target | Agent → external SOCKS / HTTP proxy | Agent → Relay listener on another NRE Agent |
+| Security | Depends on the external proxy protocol | Enforced Internal PKI mutual TLS (TLS/TCP or QUIC) |
+| Typical Topology | Local proxy client or upstream proxy pool | Multi-host relay into private networks or cross-region routing |
 
 ```text
-Client → Entry Agent A ──(Relay mTLS Tunnel)──→ Exit Agent B ──(Egress Profile / Direct)──→ Upstream
+Client → Entry Node A ──(Relay mTLS)──→ Service Node B ──(Egress Profile / Direct)──→ Backend
 ```
 
-- **Parallel candidates within a layer**: Adding multiple Relay listeners to the same layer provides failover / selection across parallel relays.
-- **Sequential multi-hop layers (`relay_layers`)**: Adding multiple layers chains hops in order (`Entry → Layer 1 → Layer 2 → Upstream`).
-- **Multi-connection acceleration**: Enabling multi-connection acceleration on a Relay listener allows up to 4 concurrent connections per TCP stream across high-BDP hops (both endpoints require v1.5.34+).
-
-See [Relay Tunnels](./relay.md) for step-by-step Relay listener configuration.
+See [Relay Tunnels (Advanced)](./relay.md) and [Relay Protocol Internals](../reference/relay-internals.md) for multi-hop setup.

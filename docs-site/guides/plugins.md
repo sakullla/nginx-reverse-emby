@@ -8,10 +8,10 @@ Nginx-Reverse-Emby 内置插件市场与沙箱运行时，所有官方插件均�
 
 - **Agent WASM 策略（`nre:policy/v1`）**：嵌入 Agent 请求/连接热路径执行（超时 20ms、内存 16 MiB 预算、故障默认 fail-closed），零外部进程开销。
 - **控制面 / Agent RPC 服务（`nre:rpc/v1`）**：提供专用 Web 管理页（`ui.route`）或节点执行面（Docker Compose、Shadowsocks、受管网络等）。
-- **HTTP 后端提供商（`http.backend-provider`）**：安装后直接在 HTTP 规则后端选择「插件提供商」，由宿主管理私有通信套接字与公网 HTTPS 入口，无需手填本地端口。
+- **HTTP 后端提供商（`http.backend-provider`）**：安装后直接在 **网站服务** 的后端类型中选择「插件提供者」，由宿主管理私有通信套接字与公网 HTTPS 入口，无需手填本地端口。
 
-::: tip 规则与证书表单内联快捷入口
-在创建或编辑 HTTP 规则、L4 规则、证书或节点 DDNS 时，表单内会展示相关官方插件（`waf`、`ip-policy`、`rate-limit`、`cloudflare-dns`）的当前状态，支持一键跳转安装/启用或直接绑定，无需离开当前配置流程。
+::: tip 服务与证书内联快捷入口
+在 **扩展 → 插件 / 市场** 管理全部插件；部署策略插件（`waf`、`ip-policy`、`rate-limit`）时可直接选择目标 **服务（`service_id`）** 并写入 `service.policy_ref`，同时在服务高级设置、证书与节点 DDNS 中也能快速查看和绑定相关官方插件。
 :::
 
 ## 官方插件总览（全部 10 款）
@@ -35,15 +35,15 @@ Nginx-Reverse-Emby 内置插件市场与沙箱运行时，所有官方插件均�
 
 ### 1. `waf`（Web 防火墙） {#waf}
 
-双执行面官方包：控制面 RPC 进程提供专用管理页（**安全 → Web 防火墙**），Agent 端运行 `nre:policy/v1` WASM 策略。
+双执行面官方包：控制面 RPC 进程提供专用管理页（**扩展 → 插件 → Web 防火墙**），Agent 端运行 `nre:policy/v1` WASM 策略。
 
 - **模式控制**：默认观察模式（`observe`，仅记录不拦截），可按入口或全局切换为拦截模式（`deny`）。
 - **规则引擎**：内置构建期编译的有界字节码托管规则（覆盖路径遍历、注入、XSS 等常见攻击特征），并支持字面量 ASCII 自定义规则与按路径前缀排除（Exclusion）。
-- **安全事件与误报排除**：通过心跳有界上报并入库，事件页面展示**发生时间（`created_at`）**、**请求路径（`path`）**、节点、命中规则与处置动作，并支持按时间/路径筛选；点击误报排除时会自动预填 `rule_id` 与 `path_prefix`。
+- **安全事件与误报排除**：通过心跳有界上报并入库，事件页面展示**发生时间（`created_at`）**、**请求路径（`path`）**、节点、命中规则与处置动作，并支持按时间/路径筛选；点击误报排除时会自动预填 WAF 命中规则 ID 与 `path_prefix`。策略发布与覆盖绑定到对应网站服务的 `service_id`。
 
 ### 2. `ip-policy`（IP 策略） {#ip-policy}
 
-双执行面官方包：控制面 RPC 管理页（**安全 → IP 策略**）+ Agent 端 `nre:policy/v1` WASM 策略，对 **HTTP、TCP、UDP 与受管插件入口** 执行统一不可变策略，不改动宿主机防火墙。
+双执行面官方包：控制面 RPC 管理页（**扩展 → 插件 → IP 策略**）+ Agent 端 `nre:policy/v1` WASM 策略，对 **HTTP、TCP、UDP 与受管插件入口** 执行统一不可变策略，不改动宿主机防火墙。
 
 - **多维选择器**：支持单 IP、CIDR、GeoIP 国家代码（V2Fly / Loyalsoldier GeoIP）以及基于 DB-IP City Lite 的**中国大陆 31 省白名单**（`cn-11` 至 `cn-65`）。
 - **分层评估**：全局规则（最多 256 条）与入口专属叠加规则（最多 64 条）合并评估，拒绝优先于放行；配置省份白名单后成为放行前的硬门槛。
@@ -63,13 +63,13 @@ Nginx-Reverse-Emby 内置插件市场与沙箱运行时，所有官方插件均�
 
 ### 4. `cloudflare-dns`（多 DNS 凭证中心） {#cloudflare-dns}
 
-控制面 RPC 插件（**基础设施 → 多 DNS 凭证**），保留 `cloudflare-dns` 插件 ID 与既有 Vault 映射兼容性，支持 10 种 DNS 服务商（`cloudflare`、`aliyun`、`dnspod-cn`、`dnspod-com`、`tencent-dns`、`route53`、`digitalocean`、`hetzner`、`porkbun`、`webhook`）。
+控制面 RPC 插件（**扩展 → 插件 → 多 DNS 凭证**），保留 `cloudflare-dns` 插件 ID 与既有 Vault 映射兼容性，支持 10 种 DNS 服务商（`cloudflare`、`aliyun`、`dnspod-cn`、`dnspod-com`、`tencent-dns`、`route53`、`digitalocean`、`hetzner`、`porkbun`、`webhook`）。
 
 凭据全部加密存储在宿主 Secret Vault，统一服务于 ACME DNS-01 证书签发续期与节点 DDNS。完整配置说明见 [多 DNS 与 DDNS](./multi-dns-ddns.md)。
 
 ### 5. `docker-app`（Docker 应用） {#docker-app}
 
-控制面 + Agent 双面 RPC 插件（**基础设施 → Docker 应用**），通过 Agent 私有白名单 Compose 代理直接管理远程节点上的 Docker Compose 应用，无需暴露远程 Docker Socket：
+控制面 + Agent 双面 RPC 插件（**扩展 → 插件 → Docker 应用**），通过 Agent 私有白名单 Compose 代理直接管理远程节点上的 Docker Compose 应用，无需暴露远程 Docker Socket：
 
 - **Compose 与 `.env` 编排**：内置 `docker run` 转 `compose.yaml` + `.env` 转换器（自动提取敏感变量）、原始文本/键值表格双模式 `.env` 编辑器、离线入门模板、保存前 Diff 与高风险权限确认。
 - **跨节点舰队视图与实时状态**：多节点部署时支持「全部节点」聚合视图、单次批量容器探针与批量启停/安全更新；探针短暂超时时保留上次已知运行状态并显示中性提示，不会误报停止。
@@ -78,15 +78,15 @@ Nginx-Reverse-Emby 内置插件市场与沙箱运行时，所有官方插件均�
 
 ### 6. `reverse-l4`（四层反向穿透） {#reverse-l4}
 
-控制面 RPC 插件（**网络 → 四层反向穿透**），把位于 NAT 或内网、只能出站连接的目标机器上的 TCP/UDP 服务发布到公网入口节点：
+控制面 RPC 插件（**扩展 → 插件 → 四层反向穿透**），把位于 NAT 或内网、只能出站连接的目标机器上的 TCP/UDP 服务发布到公网入口节点：
 
-- 入口侧自动通过 `l4.rule` 能力在公网入口 Agent 创建标准 L4 规则（保留宿主 L4 全部特性）；
+- 入口侧自动通过宿主管控能力在公网入口节点创建对应的端口转发入口（保留宿主端口转发全部特性）；
 - 出口侧通过 `channel.reverse` 能力由内网 Agent 主动向入口 Agent 发起受宿主内部 PKI 加密认证的反向通道（无明文选项），并可选经过用户管理的 Relay 监听器链路；
 - 管理页实时展示每条映射的通道连通状态（`online` / `offline` / `unknown`），支持一键启停与幂等清理。
 
 ### 7. `shadowsocks-server`（Shadowsocks 服务） {#shadowsocks-server}
 
-控制面 + Agent 双面 RPC 插件（**网络 → Shadowsocks 账号**），使用宿主受管网络运行时承载 TCP/UDP 监听与出站：
+控制面 + Agent 双面 RPC 插件（**扩展 → 插件 → Shadowsocks 账号**），使用宿主受管网络运行时承载 TCP/UDP 监听与出站：
 
 - **协议支持**：内置 Go 标准库实现的 `aes-128-gcm`、`aes-256-gcm`、`2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm`，支持多用户管理、密钥轮换、自动/自定义分享主机以及 SIP002 URI 与二维码导出。
 - **数据集路由**：支持配置最多 16 个出站上游（凭据存于作用域密钥库）与 64 条有序分流规则，按宿主托管的 GeoSite（含 `category-ai-!cn` 等分类）、GeoIP、CIDR 与自定义远程 HTTPS 规则集执行 `direct` / `reject` / 指定上游分流；支持 TCP TLS SNI / HTTP Host 嗅探、在线上游连通性测试以及配置导入导出。
@@ -95,7 +95,7 @@ Nginx-Reverse-Emby 内置插件市场与沙箱运行时，所有官方插件均�
 
 ## HTTP 后端提供商类插件
 
-以下三款插件均运行于 Agent 端并声明 `http.backend-provider`，部署后在 **HTTP 规则** 的后端类型中选择 **插件提供商** 即可发布到自有 HTTPS 域名，无需暴露本地监听端口：
+以下三款插件均运行于 Agent 端并声明 `http.backend-provider`，部署后在 [网站服务](./services-web.md) 的后端来源中选择 **插件提供者** 即可发布到自有 HTTPS 域名，无需暴露本地监听端口：
 
 ### 8. `webdav`（文件共享） {#webdav}
 

@@ -52,7 +52,7 @@ docker build -t nginx-reverse-emby .
 docker compose up -d
 ```
 
-Dockerfile 用多阶段构建，在 AMD64 和 ARM64 上为 Linux 和 macOS 交叉编译 Go Agent。Windows Agent 通过 GitHub Releases 分发。
+Dockerfile 用多阶段构建，在 AMD64 和 ARM64 上为 Linux、macOS 与 Windows 交叉编译 Go Agent 并内置到公共资产目录。
 
 ## 版本更新
 
@@ -91,5 +91,6 @@ docker build -t nginx-reverse-emby:pure-go --target control-plane-runtime .
 |--------|------|
 | `/panel-api/health` | 2xx |
 | `/panel-api/info` | 2xx |
-| `/panel-api/agents` | 2xx，包含 `local` 且 `is_local=true` |
+| `/panel-api/agents` | 2xx，包含 `local` 且 `is_local=true`，含 `services_count` |
+| `/panel-api/services` | 2xx，返回 `services` 数组与 `counts` |
 | `join-agent.sh` | 可从公共资源路由下载 |

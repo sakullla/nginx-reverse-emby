@@ -1,18 +1,22 @@
-# Agent 节点管理
+# 节点管理（Agent）
 
-Agent 是执行代理规则的工作单元。每台 VPS 上运行一个 Agent，它们通过心跳主动连接控制面拉取配置。
+Agent 是实际执行网站服务、端口服务、Relay 监听器与节点插件的工作节点。每台服务器运行一个 Agent，通过心跳主动连接控制面拉取 Snapshot v2 配置。
 
-Docker Compose 默认自带一个 `local` Agent。单机使用时所有规则选 `local` 即可。
+Docker Compose 默认自带一个内置 `local` 节点。单机使用时，所有服务选择 `local` 即可。
 
-## 节点列表
+## 节点列表与详情
 
-进入 **节点管理**，能看到所有已注册的 Agent 节点及其在线状态。
+进入左侧导航 **节点**（`/agents`），可查看所有已注册节点的在线状态、服务数量（`services_count`：网站服务数 / 端口服务数）、流量与监控指标；点击任意节点进入详情页可查看 **该节点上的服务**（包含入口角色与服务侧角色）、运行日志、DDNS 与监控。
+
+::: warning 节点版本门控（需升级）
+远程 Agent 必须支持协议 v2 并上报 `service_snapshot_v2` 能力。旧版 Agent 接入控制面后，节点列表、详情页及关联服务会展示 **需升级（`config_blocked: "needs_upgrade"`）** 徽标：控制面暂停向其下发新配置，节点继续运行最后已生效配置；升级 Agent 后门控自动解除并同步最新服务。
+:::
 
 ![节点管理列表](/screenshots/panel-agents.png)
 
 ## 加入新节点
 
-在 **节点管理** 页面点击 **加入节点**，获取对应平台的安装命令和一次性登记令牌。使用专用 TLS 入口时，按下文给安装命令补齐控制地址和 CA 指纹。
+在 **节点** 页面点击 **加入节点**，获取对应平台的安装命令和一次性登记令牌。使用专用 TLS 入口时，按下文给安装命令补齐控制地址和 CA 指纹。
 
 ![加入节点](/screenshots/panel-join-agent.png)
 
@@ -80,7 +84,7 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 
 脚本和安装包仍从面板入口获取。登记、心跳、修订和任务通过专用 TLS 入口。迁移期间可使用相同命令并将 `--control-transport-mode` 设为 `compat`。macOS 安装去掉 `sudo`，将 `--install-systemd` 改为 `--install-launchd`。
 
-恢复现有 Agent 时，在 **证书中心 → 内部 PKI** 生成绑定原 Agent ID 的一次性重登记令牌。沿用原数据目录，替换上例的令牌并加上 `--data-dir` 和 `--force-pki-reenroll`。
+恢复现有 Agent 时，在 **高级 → 内部 PKI** 生成绑定原 Agent ID 的一次性重登记令牌。沿用原数据目录，替换上例的令牌并加上 `--data-dir` 和 `--force-pki-reenroll`。
 
 ## join-agent.sh 参数
 
@@ -103,7 +107,7 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 
 镜像内置编译了 `windows/amd64` 与 `windows/arm64` 的 `nre-agent.exe` 及 `.manifest.json` 校验清单，控制面直接托管 `/join-agent.ps1`（同时兼容 `/panel-api/public/join-agent.ps1` 与 `/api/public/join-agent.ps1`）。
 
-在 **节点管理 → 加入节点** 切换到 **Windows** 标签页，可直接复制附带一次性登记令牌的 PowerShell 一键命令（支持 Windows PowerShell 5.1 与 PowerShell 7+）：
+在 **节点 → 加入节点** 切换到 **Windows** 标签页，可直接复制附带一次性登记令牌的 PowerShell 一键命令（支持 Windows PowerShell 5.1 与 PowerShell 7+）：
 
 ```powershell
 & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
@@ -138,6 +142,19 @@ curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s
 ```powershell
 .\join-agent.ps1 -Uninstall
 ```
+
+## 升级远程 Agent {#升级远程-agent}
+
+当节点显示 **需升级**（未上报 `service_snapshot_v2` 能力）或希望升级到最新 Agent 版本时：
+
+- **Linux（systemd 推荐）**：执行一键修复/升级命令，保留原有数据目录与节点身份：
+  ```bash
+  curl -fsSL https://<面板地址>/panel-api/public/join-agent.sh | sudo sh -s -- repair-systemd
+  ```
+  也可通过控制面版本策略推送无停机热升级，详见 [独立 Agent 热升级](../operations/agent-hot-upgrade.md)。
+- **macOS / Windows**：从控制面 `/panel-api/public/agent-assets/` 下载对应平台的最新二进制与 `.manifest.json`（核对 SHA-256），替换现有 `nre-agent` / `nre-agent.exe` 并重启 launchd / Windows 服务或计划任务。
+
+升级后节点会在下次心跳上报 `service_snapshot_v2`，门控立即解除并应用最新服务配置。
 
 ## 从旧版 Agent 迁移
 

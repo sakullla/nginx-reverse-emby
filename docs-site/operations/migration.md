@@ -1,6 +1,10 @@
-# 数据迁移
+# 存储与节点迁移
 
-控制面支持两类迁移：换数据库（SQLite → PostgreSQL/MySQL）、从旧版 Agent 升级。
+控制面支持三类迁移：
+
+- **旧版规则体系升级到服务中心**：控制面首次启动时自动先备份、再转换并自检；完整步骤见 [服务中心升级与迁移指南](./upgrade-service-center.md)。
+- **切换数据库存储后端**：SQLite → PostgreSQL / MySQL（使用 `migrate-storage`）。
+- **从旧版轻量 Agent 升级到当前 Go Agent**。
 
 ## 存储后端迁移
 
@@ -23,9 +27,13 @@ nre-control-plane migrate-storage \
 | `--to-dsn` | 目标数据库连接串 |
 | `--to-data-root` | 目标证书材料目录 |
 
-**迁移内容：** Agent 信息、HTTP/L4 规则、证书材料、Relay 监听器、版本策略、流量策略与校准基线。
+**迁移内容：** Agent 信息、**服务（`services` 表）**、证书材料、Relay 监听器（保留 `managed_by_service_id`）、出口 Profile、版本策略、流量策略与校准基线。
 
 **不迁移：** 高容量流量历史（小时/日/月明细）。
+
+::: tip 从未迁移旧库执行 `migrate-storage`
+如果源库仍包含旧版规则表且目标库已完成服务中心迁移，控制面在启动时不会静默丢弃残余旧行，而是会先自动备份，再以受保护的增量转换将其并入 `services`（冲突 ID 自动重分配并记入迁移报告）。
+:::
 
 ### 执行环境
 
@@ -48,11 +56,11 @@ nre-control-plane migrate-storage \
 
 ## 搬迁已启用内部 PKI 的控制面
 
-数据库迁移或普通配置导入不会自行完成内部 PKI 的安全交接。应用不设置独立 PKI 侧栏菜单，相关操作从 **证书管理 → 内部 PKI** 进入。
+数据库迁移或普通配置导入不会自行完成内部 PKI 的安全交接。内部 PKI 相关操作从 **高级 → 内部 PKI** 进入。
 
 ### File-backed SQLite
 
-受保护 archive、页面普通恢复和 panel-token `force=true` API **只支持 file-backed SQLite**。archive 内是 sanitized 的完整 SQLite 数据库快照和 CA 私钥，恢复会覆盖目标的 Agent、规则及其他面板状态，并要求目标 schema fingerprint 与源端完全相同。按[内部 PKI 升级与运维](./internal-pki.md#计划迁移)执行时：
+受保护 archive、页面普通恢复和 panel-token `force=true` API **只支持 file-backed SQLite**。archive 内是 sanitized 的完整 SQLite 数据库快照和 CA 私钥，恢复会覆盖目标的 Agent、服务及其他面板状态，并要求目标 schema fingerprint 与源端完全相同。按 [内部 PKI 运维](./internal-pki.md#计划迁移) 执行时：
 
 - 源实例和目标实例不能同时签发；迁移前停止并隔离源实例，协作式 instance lease 不能替代外部单活编排。
 - 记录源端 release/image digest，在目标先部署相同版本；停机后把目标 SQLite 数据库、`dataRoot/pki` 和外置 master-key 私有目录保存为同一时点的回滚包，再只启动一个目标实例。受保护恢复必须早于任何普通配置导入，恢复确认后再升级。
@@ -66,11 +74,11 @@ PostgreSQL/MySQL 调用受保护导出/导入会返回不支持，不能使用�
 
 如果是有计划地切换数据库后端，应在源控制面停机、目标 PKI 状态为空且版本一致时运行本页前述 `migrate-storage`，并显式提供可访问的 `--from-data-root`/`--to-data-root`。该命令复制 canonical PKI 图和默认 data root 下的 vault；若 master key 通过 `NRE_PKI_MASTER_KEY_FILE` 位于 data root 外，仍须把其私有目录作为同一次迁移操作安全复制或在目标挂载同一受控目录。先用生产副本做影子验证，不要把跨后端迁移与灾难恢复合并执行。
 
-完成任一路径后，把每个 Agent 的 `NRE_MASTER_URL` 改到新面板地址。使用专用 TLS 的节点还要更新 `NRE_AGENT_CONTROL_URL`，确认目标地址、服务端证书和引导 CA 指纹。沿用稳定 Agent ID、tunnel identity、control token 和规则/listener 关联。离线节点依赖最后验证的安全状态，撤销会在重连同步后收敛；安全敏感时同时从网络层隔离该节点。
+完成任一路径后，把每个 Agent 的 `NRE_MASTER_URL` 改到新面板地址。使用专用 TLS 的节点还要更新 `NRE_AGENT_CONTROL_URL`，确认目标地址、服务端证书和引导 CA 指纹。沿用稳定 Agent ID、tunnel identity、control token 和服务/listener 关联。离线节点依赖最后验证的安全状态，撤销会在重连同步后收敛；安全敏感时同时从网络层隔离该节点。
 
 ## 从旧版 Agent 迁移
 
-在兼容模式下，将旧版轻量 Agent 升级到当前 Go Agent。随后可在 **证书中心 → 内部 PKI** 启用后量子自动迁移。Agent 沿用原面板地址。 [远程 Agent 后量子切换](./internal-pki.md#远程-agent-后量子切换)
+在兼容模式下，将旧版轻量 Agent 升级到当前 Go Agent。随后可在 **高级 → 内部 PKI** 启用后量子自动迁移。Agent 沿用原面板地址。 [远程 Agent 后量子切换](./internal-pki.md#远程-agent-后量子切换)
 
 **1. 导出旧控制面备份** — 登录旧面板，全选资源导出
 

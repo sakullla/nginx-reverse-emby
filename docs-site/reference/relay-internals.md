@@ -1,6 +1,6 @@
 # Relay 协议内幕
 
-Relay 隧道在 Agent 之间传输流量。配合 HTTP 或 L4 规则使用：规则定义入口和后端，Relay 监听器定义 Agent 之间的中间路径。
+Relay 隧道在 Agent 之间传输流量。配合网站服务或端口服务使用：服务定义入口与后端，Relay 监听器定义 Agent 之间的加密中继节点。由服务中心自动创建的专用监听器带有 `managed_by_service_id` 标记。
 
 ## 传输方式
 
@@ -38,13 +38,13 @@ Relay 隧道在 Agent 之间传输流量。配合 HTTP 或 L4 规则使用：规
 
 ## Relay 层
 
-HTTP 和 L4 规则用 `relay_layers` 描述隧道路径。每层可包含多个 Relay 监听器作为并行候选，层按顺序处理：
+网站服务与端口服务通过 `routing.relay_layers` 描述中继路径。每层可包含多个 Relay 监听器作为并行候选，层间按顺序逐跳转发（所有层展开后的总路径数不超过 32 条）：
 
 ```text
 客户端 → 第 1 层 → 第 2 层 → 后端
 ```
 
-旧的 `relay_chain` 字段仅用于向后兼容，新配置用 `relay_layers`。
+自动路径（`path_mode=auto` / `relay`）会由控制面自动解析单层 `relay_layers`；自定义多跳时在服务的 **设置 → 路由与 Relay** 中配置。
 
 ## 超时变量
 

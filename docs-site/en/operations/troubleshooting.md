@@ -1,55 +1,80 @@
 ---
-description: Backup & restore best practices, security checklist, and common troubleshooting steps for Nginx-Reverse-Emby.
+description: "Troubleshooting guide for Nginx-Reverse-Emby Service Center: unreachable Web/Port services, needs_upgrade nodes, pending/deleting states, ACME certificate errors, Relay/localhost semantics, redirect rewriting, and connectivity checks."
 ---
 
-# Backup, Security & Troubleshooting
+# Troubleshooting
 
-## Backup & Restore
+Match your symptom below. Most issues can be pinpointed quickly using the service detail **Overview**, **Diagnostics**, and **Logs** tabs.
 
-- **Configuration Backup**: Export JSON backups (full or selective) from **Settings → Backup & Restore** (`GET /api/system/backup/export`), and preview before importing (`POST /api/system/backup/import/preview`).
-- **Full Disaster Recovery**: Back up `./data` (SQLite database, `bootstrap.json`, Internal PKI files) together with your `.env` / `PANEL_VAULT_MASTER_KEY` and any external `NRE_PKI_MASTER_KEY_FILE` as a single encrypted recovery point.
-- **Internal PKI Protected Backup**: Use **Certificate Center → Internal PKI → Protected Export/Import** when migrating or rotating PKI authorities.
+## Read-Only Connectivity Check {#read-only-connectivity-check}
 
-::: warning Protect Sensitive Data
-Never commit `./data`, `.env`, `bootstrap.json`, private keys, or API tokens to Git repositories or public cloud storage.
-:::
+Run the read-only script on the **entry node** (your VPS in single-host deployments):
 
-## Security Checklist
+```bash
+curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/check-proxy.sh -o check-proxy.sh
+sh check-proxy.sh --upstream https://origin.example.net --frontend https://app.example.com
+```
 
-1. Use distinct 32+ character random strings for `API_TOKEN` and `MASTER_REGISTER_TOKEN`.
-2. Enable HTTPS for the panel promptly and set `NRE_PUBLIC_URL`.
-3. Use a dedicated read-only `NRE_METRICS_TOKEN` for Prometheus scraping rather than `API_TOKEN`.
-4. Set an explicit `PANEL_VAULT_MASTER_KEY` if you intend to rotate `API_TOKEN` in the future.
-5. Configure least-privilege scoped API tokens for Multi-DNS providers and restrict `trusted_peers` when decoding PROXY Protocol.
+The script sends `HEAD` requests only, never follows redirects, never downloads media, and never modifies configuration. It tests **direct connectivity from the current host** (it does not simulate Egress Profiles, Relay, plugin backends, or custom headers).
 
-## Troubleshooting
+You can also dispatch live diagnostics directly from the service's **Diagnostics** tab (supported for Web Services and TCP Port Services).
 
-### Proxy Rule Is Unreachable
+## Service Shows "Needs upgrade (`blocked`)"
 
-Check in order:
-1. **DNS**: Does the frontend domain resolve to the Agent node's public IP?
-2. **Firewalls & Port Mapping**: Are TCP `80` / `443` (and UDP `443` for HTTP/3, or custom L4 ports) open in both cloud security groups and host firewall? If using `docker-compose.bridge.yaml`, confirm the ports are mapped under `ports:`.
-3. **Upstream Reachability**: Run `curl -I <backend_url>` from the Agent node itself. In Bridge mode, use `host.docker.internal:<port>` rather than `127.0.0.1` to reach services on the Docker host.
-4. **Rule & Agent State**: Confirm the rule is enabled, assigned to the right Agent, and that the latest revision applied cleanly.
-5. **Read-Only Probe**:
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/check-proxy.sh -o check-proxy.sh
-   sh check-proxy.sh --upstream https://origin.example.net --frontend https://app.example.com
-   ```
-6. **Live Logs**: Open **Logs → Access Logs** and **Agents → Agent Detail → Runtime Logs** to inspect exact upstream or TLS errors without SSH.
+**Cause**: One or more remote Agents are running an older binary that does not advertise `service_snapshot_v2` (the node also shows `config_blocked: "needs_upgrade"`).
 
-### First-Run Setup Wizard Does Not Appear
+**Resolution**:
+- Existing forwarding on that node **continues running on its last applied config**.
+- Upgrade the remote Agent via [Service Center Upgrade Guide — Upgrading Remote Agents](./upgrade-service-center.md#upgrading-remote-agents) (`join-agent.sh repair-systemd` or Version Policy hot upgrade on Linux; replace binaries from `/panel-api/public/agent-assets/` on macOS/Windows).
+- Once upgraded, pending service revisions sync automatically on the next heartbeat.
 
-- Setup Mode activates **only** when both `API_TOKEN` (`NRE_PANEL_TOKEN`) and `MASTER_REGISTER_TOKEN` (`NRE_REGISTER_TOKEN`) are unset **and** `./data` contains neither `bootstrap.json` nor an existing database.
-- If you see `refusing to enter first-run setup mode`, existing control-plane state was detected in `./data`; supply your existing tokens via environment variables or restore `bootstrap.json`.
-- Too many wrong `setup_code` attempts return `429 Too Many Requests` (5 per minute per client IP, 20 globally); wait for the `Retry-After` window and check the exact code in `docker compose logs`.
+## Service Stuck in "Pending" or "Deleting"
 
-### ACME Certificate Issuance Fails
+1. Check **Overview → Node Apply Progress** to see which node lags behind (`required_revision` vs. `applied_revision`).
+2. If the node is **Offline**, restore host connectivity / restart the Agent; it will converge automatically (or click **Retry**).
+3. If the node is online with a failed apply, inspect **System Checks** or **Observe → Logs → Runtime Logs** for `error_code` / `error_message` (commonly a host port already in use).
 
-- **HTTP-01**: Verify TCP `80` is reachable from the public internet and not blocked by a CDN proxy or ISP.
-- **DNS-01**: Verify the domain suffix is mapped in **Infrastructure → Multi-DNS Credentials** (`cloudflare-dns` plugin) or that `ACME_DNS_PROVIDER=cf` and a valid `CF_TOKEN` are set.
-- Check **Infrastructure → Certificate Center** for the detailed last error, and configure [Alert Notifications](../guides/alerts.md) for `cert.renewal_failed`.
+## Website Domain Times Out
 
-### Access Logs or Runtime Logs Return `agent_offline`
+1. **DNS**: Run `nslookup app.example.com` locally and confirm it resolves to your entry node.
+2. **Firewall & Port Mapping**: Open TCP `80` / `443` (plus UDP `443` for HTTP/3). In Bridge Compose, verify `ports:`.
+3. **Service Enabled & Active**: Disabled or pending services do not serve traffic.
+4. **Correct Entry Node**: Confirm `entry_agent_id` matches the node your DNS points to.
 
-On-demand log queries require an active bidirectional task stream between the control plane and the target Agent. Confirm the Agent is online in **Agents** and check network connectivity from the Agent to `NRE_PUBLIC_URL` (or `NRE_AGENT_CONTROL_LISTEN`).
+## Service Is Active but Returns 502 / Connection Refused
+
+1. **Service Node & Localhost Semantics**: `127.0.0.1` and private IPs resolve on the **Service Node**. Verify the Service Node can reach the backend (`curl -I <backend-url>`).
+2. **Relay Path**: Inspect **Overview → Topology Diagram** and confirm Relay listener ports are open and Internal PKI is healthy.
+3. **Backend Scheme & Headers**: Check `http://` vs. `https://`, port, whether the backend expects `X-Forwarded-*` (Web Services default to `pass_proxy_headers: false`; toggle on under **Settings → Upstream & Timeouts**), or self-signed TLS (`upstream_tls.insecure_skip_verify`).
+
+## HTTPS Certificate Issuance Failed
+
+Web Services **never silently downgrade to HTTP** when certificate issuance fails:
+
+1. **HTTP-01**: Confirm DNS points to the entry node and TCP `80` is publicly reachable.
+2. **DNS-01**: When port `80` is unavailable or you need wildcards, configure the `cloudflare-dns` Multi-DNS Credential Center or Cloudflare env vars (see [Certificates & ACME HTTPS](../guides/certificates.md)).
+3. Click **Retry** on the service detail or **Certificates** page after fixing DNS/ports.
+
+## Port Service Errors or Connection Refused
+
+- **Range limit / conflict**: Maximum 1,000 ports per service; overlapping ranges on the same node, protocol, and listen host are rejected.
+- **UDP + TLS SNI or PROXY Protocol**: Both `tls_sni` and `proxy_protocol` are **TCP only**.
+- **UDP Proxy Entry**: Requires an existing TCP proxy entry on the same node, listen host, and port.
+- **UDP Auto Path**: UDP cannot be auto-probed and defaults to direct with an explicit notice; switch Path Mode to `relay` manually for private cross-node backends.
+- **Firewall**: An Active status does not prove your cloud firewall allows inbound traffic — test externally with `nc -vz <ip> <port>`.
+
+## When to Disable 302/307 Redirect Rewriting {#when-to-disable-302-307-redirect-rewriting}
+
+Web Services enable `proxy_redirect` by default to rewrite upstream redirect URLs to your public domain. Turn it off under **Settings → Upstream & Timeouts** for:
+
+- CDN origins that must preserve original redirect targets
+- OAuth / SSO callbacks requiring verbatim redirect headers
+- Multi-hop redirects where clients must hit intermediate URLs directly
+
+## Why Are Probes or Client Checks Marked "Stale"?
+
+The Service Center never presents outdated checks as current proof. Whenever a node goes offline or the service configuration changes, previous probes and `client_check` entries remain visible with their timestamp and a **Stale** badge so you know to re-verify.
+
+## Startup Migration Failure
+
+The one-time Service Center migration executes in a single transaction with an equivalence self-check and rolls back cleanly on failure, leaving pre-migration backups in `data/backups/`. See [Service Center Upgrade & Migration Guide](./upgrade-service-center.md#rollback-recovery-steps).

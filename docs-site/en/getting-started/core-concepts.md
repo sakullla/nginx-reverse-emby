@@ -1,48 +1,79 @@
 ---
-description: "Understand the building blocks of Nginx-Reverse-Emby: Control Plane, Agents, HTTP & L4 Rules, Services, Egress Profiles, Relay Tunnels, Certificates, and Plugins."
+description: "Understand the building blocks of Nginx-Reverse-Emby: Control Plane, Agents, Unified Services (Web & Port), Entry vs. Service Nodes, Auto Paths & Relay, Certificates & Internal PKI, Protocol v2 gating, and Plugins."
 ---
 
 # Core Concepts
 
-A five-minute overview of how Nginx-Reverse-Emby works.
+This page explains the mental model behind Nginx-Reverse-Emby in plain language. Spending five minutes here makes publishing services, diagnosing issues, and upgrading much smoother.
 
-## Control Plane & Agent Nodes
+## Control Plane and Agent Nodes
 
-Nginx-Reverse-Emby splits management from traffic execution into two roles:
+The system runs as two pure-Go components with zero Nginx dependency:
 
-| Role | What It Is | Responsibilities |
+| Component | Where It Runs | Responsibility |
 | --- | --- | --- |
-| **Control Plane** | The container started by Docker Compose | Stores rules, certificates, Vault secrets, audit logs, and alert rules; serves the Web UI, API, and `/api/metrics`; runs control-plane RPC plugins |
-| **Agent Node** | A lightweight Go binary (`nre-agent`) running on each proxy server | Listens on configured HTTP/HTTPS and L4 ports, forwards traffic, runs WASM/Agent plugins, captures bounded local access logs, and reports traffic & business metrics |
+| **Control Plane** | Primary Docker container | Stores the single source of truth (`services` and related tables), serves the Web UI and REST API, manages ACME certificates, orchestrates revisions, and aggregates observability |
+| **Agent Nodes** | Embedded `local` node or standalone remote binaries | Pull Snapshot v2 configuration outbound from the control plane, bind public listeners, proxy traffic, run reachability probes & diagnostics, and report metrics/logs |
 
-Every control-plane container embeds a ready-to-use **`local` Agent**. For single-server use, you do not need to install any remote agent.
+- **Ready on one host**: The control-plane container embeds a `local` Agent by default. On a single VPS, select `local` for every service.
+- **No inbound management ports**: Remote Agents (Linux / macOS / Windows) always dial **outbound** to the control plane, so nodes behind home NAT or private firewalls work without opening inbound management ports.
 
-When you add remote Linux, macOS, or Windows servers, each Agent **dials outbound** to the control plane over heartbeat and task streams. The control plane never initiates connections to Agents, which means Agents work seamlessly behind NAT or private firewalls.
+## Services: The Single Source of Truth
 
-## Rules vs. Unified Services
+In the Service Center model, a **Service** is the sole business configuration object — HTTP rules, L4 rules, and separate access-orchestration layers are unified into one resource:
 
-- **HTTP Rules** route traffic by domain and HTTP metadata (TLS, HTTP/3, redirects, Basic Auth, headers, CORS, WASM policies). Ideal for web apps, APIs, and media servers.
-- **L4 Rules** forward raw TCP/UDP ports, bounded port ranges (`offset`/`fixed`), or TCP TLS SNI streams without terminating TLS. Ideal for databases, SSH, game servers, and non-HTTP services.
-- **Unified Services** provide a higher-level, service-centric workflow that orchestrates entry URLs, reachability probes, certificate status, direct vs. Relay path selection, and safe cutover/retirement in one place.
+| Service Kind (`kind`) | Purpose | Key Capabilities |
+| --- | --- | --- |
+| **Web Service (`web`)** | Browser & HTTP/HTTPS apps (Emby / Jellyfin, NAS, blogs, APIs) | Domain routing, automatic ACME HTTPS, HTTP→HTTPS redirect, HTTP/3, Basic Auth, response/security header presets, CORS, upstream TLS/SNI/timeouts, Rillight acceleration, WASM policies |
+| **Port Service (`port`)** | TCP / UDP non-Web traffic (SSH, game servers, databases, TLS passthrough, proxy entry) | Single port or bounded port range (up to 1,000 ports, `offset`/`fixed`), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol, WASM policies |
 
-## Certificates, Multi-DNS & DDNS
+Lists, detail views, global search, traffic accounting, access logs, audit events, certificate usage, Relay references, and plugin policy attachments all share the same numeric **Service ID**.
 
-- **Public Certificates** secure HTTPS frontends via automatic Let's Encrypt ACME (**HTTP-01** or **DNS-01**) or manual PEM upload, with automatic 24-hour renewal checks.
-- **Internal PKI** is a separate security domain inside **Certificate Center → Internal PKI** that issues mutual TLS (mTLS) tunnel identities for Relay listeners and encrypted Agent control channels.
-- **Multi-DNS (`cloudflare-dns` plugin)** binds domain suffixes to any of 10 DNS providers (Cloudflare, AliDNS, DNSPod, Tencent Cloud DNS, Route 53, DigitalOcean, Hetzner, Porkbun, Webhook) and feeds both ACME DNS-01 and Agent DDNS.
+## Entry Node vs. Service Node
 
-## Egress Profiles & Relay Tunnels
+Every service separates two node roles:
 
-- **Egress Profiles** attach an outbound `direct`, `socks`, or `http` proxy to any HTTP or L4 rule.
-- **Relay Tunnels** build encrypted mTLS channels (TLS/TCP or QUIC) between Agents so traffic can hop across one or more intermediate nodes (`Client → Entry Agent → Relay Layer(s) → Exit Agent → Backend`).
+- **Entry Node (`entry_agent_id`)**: The public-facing node clients connect to (binds the domain or public port).
+- **Service Node (`service_agent_id`)**: The node that actually dials your backend. Leave blank on a single host (same as Entry Node).
 
-## Sandboxed Official Plugins
+```text
+Single-host direct: Client → Entry Node (local) ──→ Backend
+Cross-node Relay:   Client → Entry Node A ──(Relay mTLS)──→ Service Node B ──→ Private Backend
+```
 
-Optional features — WAF, IP/GeoIP Policy, GCRA Rate Limit, Multi-DNS, Docker Compose App Management, Reverse L4 Tunneling, Shadowsocks Server, WebDAV, DoH, and Resource Acceleration — are delivered as Ed25519-signed plugins with explicit permission grants and resource budgets. Core proxy stability is preserved even if an optional plugin fails.
+**Localhost and private IP semantics**: Addresses like `127.0.0.1`, `localhost`, or `192.168.x.x` are always interpreted in the **Service Node's** network — never accidentally dialed on the Entry Node itself.
+
+## Automatic Paths and Managed Relay Listeners
+
+Services support four path modes (`routing.path_mode`):
+
+1. **Auto (`auto`, recommended default)**:
+   - Loopback/private backends: direct when Entry Node == Service Node, automatic single-hop Relay otherwise.
+   - Public backends: HTTP probe for Web services and TCP connect probe for TCP Port services; direct when the entry node reaches the backend (no listener created), automatic single-hop Relay when only the service node reaches it.
+   - UDP Port services cannot be reliably probed, so they default to direct with an explicit "undetermined" notice; you can switch to Relay manually.
+2. **Direct (`direct`)**: Entry node connects directly to the backend without Relay.
+3. **Auto Single-Hop Relay (`relay`)**: Routes through the Service Node; the control plane reuses a dedicated listener, reuses a matching shared listener, or creates a dedicated listener automatically — and never mutates shared listeners.
+4. **Custom Multi-Hop Relay (`custom`)**: Advanced mode allowing hand-authored `relay_layers` (up to 32 expanded paths).
+
+Standalone Relay listener management lives under **Advanced → Relay Listeners** (collapsed by default). Service-created listeners carry `managed_by_service_id` and are cleaned up automatically when the owning service is deleted and no other service references them.
+
+## Configuration State vs. Real-World Availability
+
+Saving a service does not immediately prove clients can reach it. The Service Center separates four layers of truth:
+
+1. **Saved (Revision Created)**: Write APIs return `202 Accepted` once persisted into an immutable revision.
+2. **Applied on Nodes (`applied`)**: Every involved node has applied its required revision. Remote nodes running older binaries without the `service_snapshot_v2` capability are gated as **Needs Upgrade (`blocked`)** and keep running their last applied configuration until upgraded.
+3. **Certificates & System Probes**: Live HTTPS certificate status plus node-side reachability checks with location and timestamp; probes are marked **Stale** when a node goes offline or configuration changes.
+4. **Client Access Confirmation (`client_check`)**: A separate user-recorded check confirming access from a real external client — never conflated with node-side probes.
+
+## Certificates, Internal PKI, and Panel Navigation
+
+- **Public Certificates (Sidebar: Certificates)**: Automated ACME (HTTP-01 / DNS-01) or manual PEM upload for Web Services, showing which services use each certificate.
+- **Internal PKI (Sidebar: Advanced → Internal PKI)**: Dedicated to Agent control tunnels and Relay mTLS data plane, strictly isolated from public website certificates.
+- **Task-oriented navigation**: **Overview · Services · Nodes · Certificates · Observe (Logs / Notifications) · Extend (Plugins / Marketplace) · Advanced (Relay Listeners / Egress Profiles / Internal PKI) · Settings**. Mobile bottom bar: **Overview · Services · Nodes · More**.
 
 ## Next Steps
 
-- [Quick Start](./quickstart.md)
-- [HTTP / HTTPS Reverse Proxy](../guides/http-rules.md)
-- [L4 Forwarding & TLS SNI](../guides/l4-rules.md)
-- [Official Plugin Ecosystem](../guides/plugins.md)
+- [Quick Start](./quickstart.md) — Publish your first Web and Port services in 5 minutes
+- [Service Center Overview](../guides/services.md) — List management, detail tabs, entry cutover, and safe deletion
+- [Architecture & Design](../reference/architecture.md) — Full data flow from `/api/services` to Snapshot v2

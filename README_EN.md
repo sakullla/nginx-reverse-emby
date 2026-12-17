@@ -8,14 +8,17 @@
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](./LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/sakullla/nginx-reverse-emby?style=social)](https://github.com/sakullla/nginx-reverse-emby/stargazers)
 
-**General-purpose HTTP/HTTPS reverse proxy + L4 TCP/UDP forwarding control plane (pure Go, zero Nginx dependency) — manage multi-node proxies, automatic HTTPS, official plugins, Multi-DNS, alerts, and observability from a single Web panel with no hand-written config files.**
+**Service-centered pure Go reverse proxy & TCP/UDP port forwarding control plane (zero Nginx dependency) — publish websites (HTTP/HTTPS) and ports (TCP/UDP) from a single modern Web panel with automatic direct/Relay path planning, automatic HTTPS, multi-node Agents, official plugins, Multi-DNS, alerts, and observability.**
 
-* **Full-Featured HTTP/HTTPS Proxy** → Automatic ACME certificates (HTTP-01 & Multi-DNS DNS-01), per-rule HTTP/3 (QUIC + `Alt-Svc`), HTTP-to-HTTPS redirects (`301`/`308`), bcrypt Basic Auth, custom response headers / security presets / CORS preflight, per-rule upstream TLS/SNI/timeouts, and interrupted stream resume.
-* **Advanced L4 TCP/UDP Forwarding** → Single ports or bounded port ranges (`offset`/`fixed`, up to 1,000 ports per rule), TCP TLS SNI passthrough (`tls_sni` without terminating TLS), multi-backend load balancing, PROXY Protocol (with `trusted_peers`), proxy entry mode, and encrypted multi-hop Relay tunnels.
-* **Zero-Friction Onboarding & Cross-Platform Agents** → Ready-to-run Bridge Compose (`docker-compose.bridge.yaml`), first-run Web Setup Wizard guarded by a one-time `setup_code`, built-in `local` agent, and one-line join installers for Linux, macOS, and Windows (`/join-agent.ps1`).
-* **Official Plugin Ecosystem, Alerting & Observability** → 10 signed official plugins (`waf`, `ip-policy`, `rate-limit`, `cloudflare-dns` Multi-DNS, `docker-app`, `reverse-l4`, `shadowsocks-server`, `webdav`, `doh`, `accelerator-sources`), Secret Vault-backed Alert Center (Webhook/Telegram/SMTP/Bark), on-demand Access & Agent Runtime Logs, Global Audit Logs, and Prometheus business metrics (`NRE_METRICS_TOKEN`).
+* **Unified Service Center (Web + Port)** → Start from "Publish a Website" or "Forward a Port" with guided wizards and live dry-run plan previews; automatic direct vs. single-hop encrypted Relay and ACME TLS; collapsible advanced settings with zero capability loss.
+* **Full-Featured Web Services (HTTP / HTTPS)** → Automatic HTTPS certificates (never silently downgrades to HTTP), HTTP-to-HTTPS redirects (`301`/`308`, enabled by default), per-service HTTP/3 (QUIC), bcrypt Basic Auth, custom request/response headers, security presets, CORS preflight, upstream TLS/SNI/timeouts, Rillight playback acceleration, and stream resume.
+* **Full-Featured Port Services (TCP / UDP)** → Single ports or bounded port ranges (`offset`/`fixed`, up to 1,000 ports per service), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol (`decode`/`send`/`trusted_peers`), multi-backend load balancing, and multi-hop encrypted Relay.
+* **Zero-Friction Onboarding & Cross-Platform Agents** → One-line Host installer or Bridge Compose (`docker-compose.bridge.yaml`) + one-time `setup_code` Web Setup Wizard; embedded `local` Agent plus outbound-only remote Agents for Linux, macOS, and Windows (`/join-agent.ps1`).
+* **Official Plugin Ecosystem, Alerting & Observability** → 10 signed official plugins (`waf`, `ip-policy`, `rate-limit`, `cloudflare-dns` Multi-DNS, `docker-app`, `reverse-l4`, `shadowsocks-server`, `webdav`, `doh`, `accelerator-sources`), Secret Vault-backed Alert Center, `service_id`-scoped Access/Runtime/Audit Logs, and Prometheus business metrics (`NRE_METRICS_TOKEN`).
 
-*Media servers like Emby / Jellyfin are just one common use case — the rule and service model works for any HTTP/HTTPS web application and TCP/UDP service.*
+*Media servers like Emby / Jellyfin are just one common use case — the Service model works for any HTTP/HTTPS web application and TCP/UDP port.*
+
+> ⚠️ **Upgrading from a previous release?** This release performs an automatic one-time migration from the legacy rule tables to the unified Service Center (with mandatory pre-migration backups and equivalence self-checks) and upgrades the Agent sync protocol to v2. Read the [**Service Center Upgrade & Migration Guide**](https://sakullla.github.io/nginx-reverse-emby/en/operations/upgrade-service-center) first.
 
 ### One-Line Install (Linux VPS)
 
@@ -23,16 +26,16 @@
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-📖 [English Docs](https://sakullla.github.io/nginx-reverse-emby/en/) · 🇨🇳 [中文文档](https://sakullla.github.io/nginx-reverse-emby/) · 🚀 [Quick Start](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/quickstart) · 🐳 [Docker Hub](https://hub.docker.com/r/sakullla/nginx-reverse-emby) · ⭐ [Star on GitHub](https://github.com/sakullla/nginx-reverse-emby)
+📖 [English Docs](https://sakullla.github.io/nginx-reverse-emby/en/) · 🇨🇳 [中文文档](https://sakullla.github.io/nginx-reverse-emby/) · 🚀 [Quick Start](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/quickstart) · 🔄 [Upgrade Guide](https://sakullla.github.io/nginx-reverse-emby/en/operations/upgrade-service-center) · 🐳 [Docker Hub](https://hub.docker.com/r/sakullla/nginx-reverse-emby) · ⭐ [Star on GitHub](https://github.com/sakullla/nginx-reverse-emby)
 
 ***
 
 ## Table of Contents
 
 * [Core Capabilities](#core-capabilities)
-* [Quick Start](#quick-start)
+* [5-Minute Quick Start](#5-minute-quick-start)
 * [Manual Deployment & Web Setup Wizard](#manual-deployment--web-setup-wizard)
-* [Joining Remote Agents (Linux / macOS / Windows)](#joining-remote-agents-linux--macos--windows)
+* [Joining & Upgrading Remote Agents](#joining--upgrading-remote-agents)
 * [Official Plugin Ecosystem](#official-plugin-ecosystem)
 * [Alerts & Observability](#alerts--observability)
 * [Security Notes](#security-notes)
@@ -44,82 +47,62 @@ curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/sc
 
 | Capability | Details |
 | --- | --- |
-| **HTTP / HTTPS Reverse Proxy** | Domain-based routing with automatic ACME TLS, per-rule HTTP/3 (QUIC + `Alt-Svc`), HTTP→HTTPS redirect synthesis (`301`/`308`), bcrypt Basic Auth (runs after WASM policy evaluation), custom response headers (`set`/`add`/`delete`), security header presets (HSTS, `X-Frame-Options`, `Referrer-Policy`), CORS preflight, per-rule upstream TLS/SNI/timeouts, and stream resume |
-| **L4 TCP / UDP Forwarding** | Single port or bounded port range forwarding (`offset` / `fixed` backend mapping, up to 1,000 ports per rule), shared-listener TCP TLS SNI passthrough (`tls_sni`), multi-backend load balancing, PROXY Protocol decode/send with `trusted_peers`, and SOCKS/HTTP proxy entry |
-| **Unified Services** | Service-centric workflow orchestrating entry URL, reachability probes, certificate readiness, direct vs. Relay path transitions, and safe old-entry retirement |
-| **Multi-Node Agents** | Embedded `local` agent out of the box; remote agents on Linux (`amd64`/`arm64`), macOS, and Windows (`amd64`/`arm64`) connect outbound to the control plane — works behind NAT without public IPs |
-| **Egress Profiles & Relay Mesh** | Attach `direct`, `socks`, or `http` Egress Profiles per rule, or chain encrypted mTLS Relay listeners (TLS/TCP and QUIC) across multiple hops |
-| **Multi-DNS, DDNS & Certificates** | HTTP-01, Cloudflare env fallback, and the `cloudflare-dns` Multi-DNS Credential Center (Cloudflare, AliDNS, DNSPod CN/Com, Tencent Cloud DNS, AWS Route 53, DigitalOcean, Hetzner, Porkbun, and SSRF-guarded HTTPS Webhook) for ACME DNS-01 and Agent DDNS |
-| **Official Plugin Ecosystem** | 10 Ed25519-signed official plugins running in sandboxed control-plane RPC or Agent WASM/RPC runtimes |
-| **Alert Notification Center** | Secret Vault-backed Webhook, Telegram, SMTP, and Bark channels covering node offline/recovery, traffic quota warning/block/recovery, certificate expiry/renewal failure, and internal PKI alerts with cooldown deduplication, retries, and delivery history |
-| **Logs & Prometheus Metrics** | Bounded Agent HTTP/L4 access logs and process logs fetched on demand over the task stream, filterable control-plane CRUD audit logs, and `/api/metrics` Prometheus business metrics with dedicated read-only `NRE_METRICS_TOKEN` |
-| **Traffic Accounting & Quotas** | Interface-level inbound/outbound/total accounting with monthly quotas, enforcement blocking, billing cycles, and calibration |
+| **Unified Service Center** | Single business entry point (**Services**) for Web and Port services with full-screen creation wizards, dry-run previews, topology diagrams, checks + real-client confirmation, automatic/parallel entry cutovers, and shared-resource protection on delete |
+| **Web Services (HTTP / HTTPS)** | Domain routing with automatic ACME TLS, HTTP→HTTPS redirects (`301`/`308`), per-service HTTP/3 (QUIC + `Alt-Svc`), bcrypt Basic Auth (runs after WASM policies), custom request/response headers, security header presets, CORS preflight, upstream TLS/SNI/timeouts, Rillight acceleration, and stream resume |
+| **Port Services (TCP / UDP)** | Single ports or bounded port ranges (`offset`/`fixed`, up to 1,000 ports), shared-443 TCP TLS SNI passthrough, SOCKS/HTTP proxy entry with auth, PROXY Protocol (`decode`/`send`/`trusted_peers`), and multi-backend load balancing |
+| **Automatic Paths & Relay (Advanced)** | Automatically picks direct vs. single-hop Relay based on node topology and reachability (`127.0.0.1`/private IPs always resolve on the Service Node); dedicated Relay listeners are auto-managed, while multi-hop mTLS tunnels and Egress Profiles live under **Advanced** |
+| **Multi-Node Agents** | Embedded `local` Agent out of the box; remote Agents on Linux (`amd64`/`arm64`), macOS, and Windows (`amd64`/`arm64`) connect outbound; Protocol v2 version gate keeps legacy nodes serving until upgraded |
+| **Multi-DNS, DDNS & Certificates** | HTTP-01, Cloudflare env fallback, and `cloudflare-dns` Multi-DNS Credential Center (10 providers) for ACME DNS-01 and Agent DDNS; certificates list referencing Services |
+| **Official Plugin Ecosystem** | 10 Ed25519-signed official plugins running in sandboxed control-plane RPC or Agent WASM/RPC runtimes; policies attach directly to `service_id` |
+| **Alert Center & Observability** | Secret Vault-backed Webhook, Telegram, SMTP, and Bark alerts (listing affected Services); bounded on-demand access logs (`service_id`), runtime logs, audit logs, and `/api/metrics` Prometheus business metrics (`service_id` label, read-only `NRE_METRICS_TOKEN`) |
+| **Traffic Accounting & Quotas** | Interface-level monthly node quotas + `service`-scoped traffic trends with billing cycles and calibration |
 
 The default runtime is a **pure Go control-plane container** with an embedded `local` Go Agent — **Nginx is no longer required** (the repository keeps its historical name).
 
 On Linux, the plugin sandbox automatically sets `GOMEMLIMIT` to 75% of each plugin's memory budget (e.g., 384 MiB for a 512 MiB budget) with no user configuration needed. See [TESTING.md](TESTING.md) for isolated capacity verification commands.
 
-## Quick Start
+## 5-Minute Quick Start
 
-### Prerequisites
-
-1. A host running Docker and Docker Compose
-2. (Recommended) A domain with DNS pointing to your host, with TCP `80` / `443` (and UDP `443` for HTTP/3) open
-3. An upstream service reachable from the proxy host (e.g., `https://origin.example.net` or `http://192.168.1.100:8096`)
-
-Verify upstream reachability from the host first:
-
-```bash
-curl -I https://origin.example.net
-```
-
-### Option 1: One-Line Install Script (Linux VPS, Host Networking)
+### Option 1: One-Line Installer (Linux VPS, Host Networking)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | sh
 ```
 
-The script creates the deployment directory, generates random tokens, and starts the stack. Interactive prompts are minimal:
-
-1. **Panel domain**: enter a domain pointing to this host, or press Enter for temporary HTTP access.
-2. **Cloudflare API Token** (optional): enables DNS-01 verification; skip to use HTTP-01.
-
-Save the printed **panel URL** and **Panel token** at the end.
-
-For non-interactive / CI deployments:
+Save the printed **panel URL** and **Panel token**, then sign in. For non-interactive / CI deployments:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/deploy-compose.sh | \
   sh -s -- --domain panel.example.com --cf-token YOUR_CF_TOKEN --yes --non-interactive
 ```
 
-### Option 2: Bridge Port-Mapping Compose + First-Run Web Setup Wizard
+### Option 2: Bridge Compose + First-Run Web Setup Wizard
 
-Ideal for Docker Desktop (macOS/Windows), restricted containers, or any host where `network_mode: host` is undesirable. [`docker-compose.bridge.yaml`](docker-compose.bridge.yaml) maps panel port `8080`, HTTP `80`, HTTPS `443/tcp`, and HTTP/3 `443/udp`, and injects `host.docker.internal:host-gateway` so rules can proxy host services cleanly:
+Ideal for Docker Desktop (macOS/Windows) or hosts where `network_mode: host` is undesirable:
 
 ```bash
 mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
 curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.bridge.yaml
 mkdir -p data
 docker compose -f docker-compose.bridge.yaml up -d
-```
-
-When `./data` is empty and both `API_TOKEN` and `MASTER_REGISTER_TOKEN` are unset, the control plane starts in **First-Run Setup Mode** and prints a one-time setup code to the container logs:
-
-```bash
 docker compose -f docker-compose.bridge.yaml logs | grep "One-time Setup Code"
 ```
 
-Open `http://<host>:8080` in your browser, enter the one-time `setup_code`, and either auto-generate or supply custom `panel_token` and `register_token` values (minimum 16 characters, non-placeholder). Completing the wizard atomically writes `./data/bootstrap.json` (`0600`), initializes the Secret Vault master key, and permanently locks Setup Mode.
+Open `http://<host>:8080`, enter the one-time `setup_code`, and complete token and Secret Vault initialization.
 
-### Create Your First HTTPS Reverse Proxy Rule
+### Publish Your First Web Service (HTTP / HTTPS)
 
-1. Open **Traffic Management → HTTP Rules**, select the `local` node, and click **Add Rule**.
-2. Set **Frontend URL** to `https://app.example.com` and **Backend URL** to `https://origin.example.net` (or `http://host.docker.internal:8096` in Bridge mode).
-3. Optional toggles right in the rule form: **HTTP→HTTPS Redirect** (`301`/`308`), **HTTP/3 (QUIC)**, **Basic Auth**, **Security Headers / CORS**, and **Access Log**.
-4. Save and enable the rule. The `local` agent syncs automatically and issues an ACME certificate.
+1. Open **Services → Publish Service** (`/services/new`) and choose **Publish a Website (HTTP / HTTPS)**.
+2. Select Entry Node = `local` and enter Backend = `http://127.0.0.1:8096` (or `http://host.docker.internal:8096` in Bridge mode).
+3. Set Frontend URL = `https://app.example.com`.
+4. Keep **Path Mode = Auto** (automatic HTTPS certificate and HTTP→HTTPS redirect are enabled by default; `pass_proxy_headers` defaults to `false` and can be toggled in Advanced Settings).
+5. Click **Preview Plan & Continue**, review the dry-run summary, and click **Confirm & Publish Service**.
 
-Run a read-only connectivity check from the proxy node if needed:
+### Publish Your First Port Service (TCP / UDP)
+
+Open **Services → Publish Service** and choose **Forward a Port (TCP / UDP)**: pick a template (SSH, Game Server, Port Range, Shared-443 TLS SNI, or Proxy Entry), enter Entry Node, public port, and backend `host:port`, preview the plan, and publish. Ensure your firewall allows the port and test externally (e.g. `nc -vz <host-ip> 25565`).
+
+Run a read-only connectivity check for a Web Service from the entry node if needed:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/scripts/check-proxy.sh -o check-proxy.sh
@@ -128,94 +111,69 @@ sh check-proxy.sh --upstream https://origin.example.net --frontend https://app.e
 
 ## Manual Deployment & Web Setup Wizard
 
-For host-network manual Compose deployment:
-
 ```bash
 mkdir -p nginx-reverse-emby && cd nginx-reverse-emby
 curl -O https://raw.githubusercontent.com/sakullla/nginx-reverse-emby/main/docker-compose.yaml
 mkdir -p data
 ```
 
-Configure `.env` (see [`.env.example`](.env.example), `chmod 600 .env`) with distinct 32+ character random tokens — `docker-compose.yaml` enforces required `${API_TOKEN:?...}` and `${MASTER_REGISTER_TOKEN:?...}` interpolation. If you want zero-env startup into the First-Run Web Setup Wizard, use [`docker-compose.bridge.yaml`](docker-compose.bridge.yaml) (or change `:?` to `:-` in your copy of `docker-compose.yaml`):
+Configure `.env` (see [`.env.example`](.env.example), `chmod 600 .env`) with distinct 32+ character `API_TOKEN` and `MASTER_REGISTER_TOKEN`, then run `docker compose up -d`. Host Compose listens on `127.0.0.1:8080` by default — open an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 root@<SERVER_IP>`), publish a self-proxy **Web Service** (`https://panel.example.com` → `http://127.0.0.1:8080`) on `local`, and set `NRE_PUBLIC_URL=https://panel.example.com` + `NRE_TRUST_FORWARDED_HEADERS="true"`.
 
-```yaml
-environment:
-  API_TOKEN: <panel-login-token>
-  MASTER_REGISTER_TOKEN: <remote-agent-register-token>
-  NRE_TIMEZONE: UTC
-```
+## Joining & Upgrading Remote Agents
 
-Start the stack:
+Open **Nodes → Join Agent** to generate a one-time enrollment token and copy the platform command:
 
-```bash
-docker compose up -d
-```
-
-Host Compose binds the panel to `127.0.0.1:8080` by default. Open an SSH tunnel for first-time login:
-
-```bash
-ssh -L 8080:127.0.0.1:8080 root@<SERVER_IP>
-```
-
-Then configure a self-proxy rule (`https://panel.example.com` → `http://127.0.0.1:8080`) on `local` and set `NRE_PUBLIC_URL=https://panel.example.com` and `NRE_TRUST_FORWARDED_HEADERS="true"`.
-
-## Joining Remote Agents (Linux / macOS / Windows)
-
-Open **Agents → Join Agent** in the panel to generate a one-time enrollment token and copy the platform command:
-
-* **Linux (systemd)** — `amd64` / `arm64`:
+* **Linux (`systemd`)** — `amd64` / `arm64`:
   ```bash
   curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
     --register-token '<TOKEN>' \
     --install-systemd
   ```
-* **macOS (launchd)** — `amd64` / `arm64`:
+* **macOS (`launchd`)** — `amd64` / `arm64`:
   ```bash
   curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sh -s -- \
     --register-token '<TOKEN>' \
     --install-launchd
   ```
-* **Windows (PowerShell)** — `amd64` / `arm64` (verifies `.manifest.json` SHA-256 & size, applies restricted Windows ACLs, and installs a background Scheduled Task / Service):
+* **Windows (PowerShell)** — `amd64` / `arm64`:
   ```powershell
   & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
   ```
-  Uninstall on Windows: `.\join-agent.ps1 -Uninstall`.
 
-Because Agents always dial outbound to the control plane, nodes behind NAT or private networks work without opening inbound management ports.
+When upgrading an existing remote Agent showing **Needs upgrade** (`service_snapshot_v2`):
+* **Linux**: Run `curl -fsSL https://panel.example.com/panel-api/public/join-agent.sh | sudo sh -s -- repair-systemd` or push a zero-downtime hot upgrade via Version Policies.
+* **macOS / Windows**: Download the latest platform binary from `/panel-api/public/agent-assets/`, replace the binary, and restart the service.
 
 ## Official Plugin Ecosystem
 
-Install signed official plugins directly from the panel's **Plugins / Marketplace** view:
+Install signed official plugins directly from **Extend → Marketplace**:
 
 | Plugin ID | Name | Runtime / Scope | What It Provides |
 | --- | --- | --- | --- |
-| `waf` | Web Application Firewall | Control-plane RPC + Agent WASM (`nre:policy/v1`) | HTTP request inspection (observe/deny), compiled managed rules, literal custom rules, exclusions, and security events with timestamp & path |
-| `ip-policy` | IP Policy | Control-plane RPC + Agent WASM (`nre:policy/v1`) | CIDR, GeoIP country, and China province whitelist/allow/deny enforcement across HTTP, TCP, UDP, and managed plugin entries |
-| `rate-limit` | Rate Limit | Agent WASM (`nre:policy/v1`) | Fixed-capacity GCRA per-source and rule-global HTTP (429) & L4 new-connection rate limiting powered by `policy.monotonic-clock` and `policy.atomic-state` |
-| `cloudflare-dns` | Multi-DNS Credential Center | Control-plane RPC (`dns.provider`) | Per-domain-suffix Vault-backed DNS credentials for Cloudflare, AliDNS, DNSPod CN/Com, Tencent Cloud DNS, AWS Route 53, DigitalOcean, Hetzner, Porkbun, and SSRF-guarded HTTPS Webhook |
-| `docker-app` | Docker App | Control-plane + Agent RPC | Compose YAML & `.env` authoring (`docker run` converter), fleet view, live runtime probes, workspace file manager, log diagnostics, and S3 Backup Center |
-| `reverse-l4` | Reverse L4 Tunnel | Control-plane RPC | Publish private/NAT TCP & UDP services to public entry nodes via host-managed PKI reverse channels |
-| `shadowsocks-server` | Shadowsocks Server | Control-plane + Agent RPC | Host-managed TCP/UDP Shadowsocks & SS2022 (`aes-128/256-gcm`, `2022-blake3-aes-128/256-gcm`) accounts, SIP002/QR sharing, and GeoSite/GeoIP/CIDR dataset routing |
-| `webdav` | File Sharing (WebDAV) | Agent RPC (`http.backend-provider`) | Web file manager and `/dav/` WebDAV endpoint with HTTP Basic per-user isolation or Bearer shared access |
-| `doh` | DNS over HTTPS | Agent RPC (`http.backend-provider`) | Zero-config RFC 8484 DNS over HTTPS at `/dns-query` with customizable upstream resolvers |
-| `accelerator-sources` | Resource Accelerator | Agent RPC (`http.backend-provider`) | Zero-config Docker Registry, GitHub, Hugging Face, and npm registry proxy with offline Docker image pack export |
+| `waf` | Web Application Firewall | Control-plane RPC + Agent WASM (`nre:policy/v1`) | HTTP inspection (observe/deny), managed & custom rules, exclusions, and security events attached per `service_id` |
+| `ip-policy` | IP Policy | Control-plane RPC + Agent WASM (`nre:policy/v1`) | CIDR, GeoIP country, and China 31-province whitelist/allow/deny across HTTP, TCP, UDP, and managed plugins |
+| `rate-limit` | Rate Limit | Agent WASM (`nre:policy/v1`) | Fixed-capacity GCRA per-source and service-global HTTP (429) & L4 new-connection rate limiting |
+| `cloudflare-dns` | Multi-DNS Credential Center | Control-plane RPC (`dns.provider`) | Per-domain-suffix Vault-backed DNS credentials for 10 providers feeding ACME DNS-01 and Agent DDNS |
+| `docker-app` | Docker App | Control-plane + Agent RPC | Compose YAML & `.env` authoring (`docker run` converter), fleet view, workspace files, logs, and S3 Backup Center |
+| `reverse-l4` | Reverse L4 Tunnel | Control-plane RPC | Publish private/NAT TCP & UDP services to public entry nodes via host-PKI reverse channels |
+| `shadowsocks-server` | Shadowsocks Server | Control-plane + Agent RPC | Managed TCP/UDP Shadowsocks & SS2022 accounts, SIP002/QR sharing, and GeoSite/GeoIP/CIDR dataset routing |
+| `webdav` | File Sharing (WebDAV) | Agent RPC (`http.backend-provider`) | Web file manager and `/dav/` WebDAV endpoint with per-user Basic isolation or Bearer shared access |
+| `doh` | DNS over HTTPS | Agent RPC (`http.backend-provider`) | Zero-config RFC 8484 DNS over HTTPS at `/dns-query` |
+| `accelerator-sources` | Resource Accelerator | Agent RPC (`http.backend-provider`) | Zero-config Docker Registry, GitHub, Hugging Face, and npm proxy with offline Docker image pack export |
 
 ## Alerts & Observability
 
-* **Alert Notification Center** (**Settings → Alerts**): Configure **Webhook** (with optional HMAC `secret` / `bearer_token` & SSRF guard), **Telegram**, **SMTP** (TLS/STARTTLS), and **Bark** channels. Secrets are encrypted in Secret Vault and never echoed on read. Supports test delivery, cooldown deduplication, retries, and delivery history across `node.offline`, `node.recovered`, `traffic.quota_warning`, `traffic.quota_blocked`, `traffic.quota_recovered`, `cert.expiring`, `cert.renewal_failed`, and `pki.alert`.
-* **Access, Runtime & Audit Logs**:
-  * Bounded, redacted HTTP/L4 access logs stored locally on each Agent (`NRE_ACCESS_LOG_ENABLED=true` by default, overridable per rule) and queried on demand over the task stream (`/api/agents/{agentID}/access-logs`).
-  * Live Agent process logs queried on demand from Agent detail pages (`/api/agents/{agentID}/logs`).
-  * Redacted global control-plane CRUD audit logs queryable in **Logs** (`/api/audit-logs`).
-* **Prometheus Metrics** (`GET /api/metrics` or `/panel-api/metrics`): Exports control-plane metrics plus per-agent, per-rule business metrics (`nre_http_requests_total`, `nre_http_active_requests`, `nre_http_request_duration_seconds`, `nre_l4_active_connections`, `nre_l4_connections_total`). Set a dedicated read-only `NRE_METRICS_TOKEN` (sent via `Authorization: Bearer <token>` or `X-Metrics-Token`) — it is accepted only on `GET`/`HEAD` metrics endpoints and strictly rejected on all management APIs.
+* **Alert Notification Center** (**Settings → Alerts** / **Observe → Notifications**): Secret Vault-backed **Webhook**, **Telegram**, **SMTP**, and **Bark** channels covering node, quota, certificate, and PKI events with linked affected Services.
+* **Access, Runtime & Audit Logs** (**Observe → Logs**): Bounded on-demand Agent HTTP/L4 access logs filtered by `service_id` (`/api/agents/{agentID}/access-logs`), live runtime logs (`/api/agents/{agentID}/logs`), and global CRUD audit logs (`/api/audit-logs`).
+* **Prometheus Metrics** (`GET /api/metrics` or `/panel-api/metrics`): Exports control-plane metrics plus per-agent, per-service business metrics (`nre_http_requests_total`, `nre_http_active_requests`, `nre_http_request_duration_seconds`, `nre_l4_active_connections`, `nre_l4_connections_total`) labeled with `service_id`. Configure a dedicated read-only `NRE_METRICS_TOKEN`.
 
 ## Security Notes
 
 * Use distinct, random 32+ character strings for `API_TOKEN` and `MASTER_REGISTER_TOKEN`.
-* Enable HTTPS for the panel promptly; temporary HTTP random paths (`NRE_PANEL_PUBLIC_PATH`) do not replace TLS.
+* Enable HTTPS for the panel promptly; temporary HTTP random paths do not replace TLS.
 * Never commit `.env`, `./data`, `bootstrap.json`, certificates, or private keys to Git or public storage.
-* Set an explicit `PANEL_VAULT_MASTER_KEY` (e.g., `openssl rand -hex 32`) if you plan to rotate `API_TOKEN` later.
-* Use least-privilege scoped API tokens for DNS providers rather than global account keys.
+* Set an explicit `PANEL_VAULT_MASTER_KEY` (`openssl rand -hex 32`) if you plan to rotate `API_TOKEN` later.
+* Use least-privilege scoped API tokens for DNS providers and a read-only `NRE_METRICS_TOKEN` for Prometheus.
 
 ## Documentation
 
@@ -223,19 +181,20 @@ Full English Documentation: **<https://sakullla.github.io/nginx-reverse-emby/en/
 
 | Goal | Guide |
 | --- | --- |
-| Deploy & run your first proxy | [Quick Start](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/quickstart) |
-| Bridge vs. Host Compose & Web Setup Wizard | [Deployment Guide](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/deploy) |
-| Service-centric orchestration | [Unified Services](https://sakullla.github.io/nginx-reverse-emby/en/guides/services) |
-| HTTP/3, Redirects, Basic Auth, Headers & CORS | [HTTP/HTTPS Reverse Proxy](https://sakullla.github.io/nginx-reverse-emby/en/guides/http-rules) |
-| Port ranges & TCP TLS SNI passthrough | [L4 TCP/UDP Forwarding](https://sakullla.github.io/nginx-reverse-emby/en/guides/l4-rules) |
+| Deploy & publish your first Web & Port services | [Quick Start](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/quickstart) |
+| Host vs. Bridge Compose & Web Setup Wizard | [Deployment Guide](https://sakullla.github.io/nginx-reverse-emby/en/getting-started/deploy) |
+| Service Center overview & lifecycle | [Service Center Overview](https://sakullla.github.io/nginx-reverse-emby/en/guides/services) |
+| Web Services (HTTPS, HTTP/3, Auth, Headers, CORS) | [Web Services Guide](https://sakullla.github.io/nginx-reverse-emby/en/guides/services-web) |
+| Port Services (Ranges, TLS SNI, Proxy, PROXY Protocol) | [Port Services Guide](https://sakullla.github.io/nginx-reverse-emby/en/guides/services-port) |
+| Full advanced settings & constraints | [Advanced Settings & Field Reference](https://sakullla.github.io/nginx-reverse-emby/en/guides/services-advanced) |
+| Upgrading from legacy releases & breaking changes | [Service Center Upgrade Guide](https://sakullla.github.io/nginx-reverse-emby/en/operations/upgrade-service-center) |
+| Complete REST API reference | [Service & Control Plane API](https://sakullla.github.io/nginx-reverse-emby/en/reference/api) |
 | All 10 official plugins | [Official Plugin Ecosystem](https://sakullla.github.io/nginx-reverse-emby/en/guides/plugins) |
-| Egress proxies & multi-hop Relay | [Egress Profiles & Relay](https://sakullla.github.io/nginx-reverse-emby/en/guides/egress-profiles) |
-| Multi-DNS, DDNS & ACME HTTPS | [Multi-DNS & DDNS](https://sakullla.github.io/nginx-reverse-emby/en/guides/multi-dns-ddns) / [Certificates](https://sakullla.github.io/nginx-reverse-emby/en/guides/certificates) |
+| Relay tunnels & Egress Profiles (Advanced) | [Relay Tunnels](https://sakullla.github.io/nginx-reverse-emby/en/guides/relay) / [Egress Profiles](https://sakullla.github.io/nginx-reverse-emby/en/guides/egress-profiles) |
+| Multi-DNS, DDNS & Certificates | [Multi-DNS & DDNS](https://sakullla.github.io/nginx-reverse-emby/en/guides/multi-dns-ddns) / [Certificates](https://sakullla.github.io/nginx-reverse-emby/en/guides/certificates) |
 | Linux, macOS & Windows Agents | [Agent Nodes](https://sakullla.github.io/nginx-reverse-emby/en/guides/agents) |
-| Webhook, Telegram, SMTP & Bark alerts | [Alert Notification Center](https://sakullla.github.io/nginx-reverse-emby/en/guides/alerts) |
-| Access/Audit/Runtime Logs & Prometheus | [Observability](https://sakullla.github.io/nginx-reverse-emby/en/guides/observability) |
-| Full environment variables table | [Environment Variables](https://sakullla.github.io/nginx-reverse-emby/en/reference/environment-variables) |
-| Backup, security & troubleshooting | [Troubleshooting](https://sakullla.github.io/nginx-reverse-emby/en/operations/troubleshooting) |
+| Alerts, Logs & Prometheus | [Alert Center](https://sakullla.github.io/nginx-reverse-emby/en/guides/alerts) / [Observability](https://sakullla.github.io/nginx-reverse-emby/en/guides/observability) |
+| Backup, restore & troubleshooting | [Backup & Restore](https://sakullla.github.io/nginx-reverse-emby/en/operations/backup-restore) / [Troubleshooting](https://sakullla.github.io/nginx-reverse-emby/en/operations/troubleshooting) |
 
 ## Local Development
 
@@ -244,10 +203,10 @@ Full English Documentation: **<https://sakullla.github.io/nginx-reverse-emby/en/
 cd panel/frontend && npm ci && npm run dev
 
 # Control plane
-cd panel/backend-go && go test ./... && go run ./cmd/nre-control-plane
+cd panel/backend-go && go test -short ./... && go run ./cmd/nre-control-plane
 
 # Go Agent
-cd go-agent && go test ./...
+cd go-agent && go test -short ./...
 
 # Docker image
 docker build -t nginx-reverse-emby .

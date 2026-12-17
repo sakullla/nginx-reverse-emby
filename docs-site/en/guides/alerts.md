@@ -4,7 +4,7 @@ description: Configure the Secret Vault-backed Alert Notification Center (Webhoo
 
 # Alert Notification Center
 
-The control plane includes a non-blocking **Alert Notification Center** (**Settings → Alerts**) that monitors node availability, traffic quotas, certificate expiration/renewal, and Internal PKI health, delivering notifications to Webhook, Telegram, SMTP, or Bark channels.
+The control plane includes a non-blocking **Alert Notification Center** (configure channels under **Settings → Alerts**, browse events and deliveries under **Observe → Notifications**) that monitors node availability, traffic quotas, certificate expiration/renewal, and Internal PKI health, delivering notifications to Webhook, Telegram, SMTP, or Bark channels. Alert events automatically surface **affected Services** (matched by node or certificate domain) with direct links.
 
 ## Supported Channels (4 Types)
 

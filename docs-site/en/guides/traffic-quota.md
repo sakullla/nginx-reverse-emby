@@ -4,7 +4,12 @@ description: Track per-node inbound, outbound, and total network traffic, config
 
 # Traffic Accounting & Quotas
 
-Nginx-Reverse-Emby collects interface-level traffic counters from every Agent and evaluates per-node monthly quotas, billing cycles, and optional automatic enforcement.
+Nginx-Reverse-Emby collects interface-level traffic counters from every Agent for per-node monthly quotas and also tracks `service`-scoped traffic trends (automatically cascade-cleaned when a service is deleted).
+
+## Viewing Traffic
+
+- **Overview**: Shows aggregate usage, quota utilization, blocked nodes, and top services (clicking any row jumps to the service detail page).
+- **Service Detail → Traffic**: Shows service-scoped traffic trends with explicit scope labeling; disabled or missing data is rendered explicitly rather than faking `0`.
 
 ## How Traffic Is Accounted
 
@@ -14,7 +19,7 @@ Nginx-Reverse-Emby collects interface-level traffic counters from every Agent an
 
 ## Configuring a Node Traffic Policy
 
-Open **Traffic Management → Traffic Quota** (or the target Agent's **Traffic Policy** tab):
+Open **Nodes → Select Node → Traffic Policy**:
 
 - **Accounting Direction**: Choose inbound (`rx`), outbound (`tx`), or bidirectional (`total`) depending on your VPS provider's billing model.
 - **Monthly Quota & Billing Reset Day**: Set the byte limit and monthly reset day.

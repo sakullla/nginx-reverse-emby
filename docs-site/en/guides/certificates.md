@@ -6,12 +6,11 @@ description: Issue, renew, and manage HTTPS TLS certificates via ACME HTTP-01, M
 
 Nginx-Reverse-Emby automates Let's Encrypt ACME issuance and renewal for HTTPS frontends while also supporting manual PEM uploads.
 
-## Certificate Center Security Domains
+## Certificate Center & Internal PKI Separation
 
-Navigate to **Infrastructure → Certificate Center**. The page cleanly separates two security domains:
+Open **Certificates** (`/certs`) in the left sidebar to manage public HTTPS / ACME and manually uploaded PEM certificates. Each certificate lists the **Services** currently referencing it, and shared certificates are always preserved when one service is deleted.
 
-- **Public Certificates**: HTTPS / ACME certificates and manually uploaded PEM certificates for public web rules. Supports multi-select bulk actions.
-- **Internal PKI**: Tunnel identities, internal CA rotation, revocation, one-time enrollment tokens, and protected PKI backups used by Relay mTLS and authenticated Agent control channels.
+Internal tunnel identities, CA rotation, revocation, one-time enrollment tokens, and protected SQLite PKI backups live in a separate security domain under **Advanced → Internal PKI** (`/pki`), strictly isolated from public website certificates.
 
 ## Three Public Certificate Sources
 
@@ -23,7 +22,7 @@ Navigate to **Infrastructure → Certificate Center**. The page cleanly separate
 
 ## ACME HTTP-01 (Zero-Config Default)
 
-Creating an HTTP rule with an `https://` frontend URL automatically requests a Let's Encrypt certificate (Go issuance defaults to RSA 3072 keys). Requirements:
+Creating a [Web Service](./services-web.md) with an `https://` frontend URL automatically reuses a matching valid certificate or requests a Let's Encrypt certificate (Go issuance defaults to RSA 3072 keys) without silently downgrading to HTTP on failure. Requirements:
 
 1. Domain DNS points to the Agent node.
 2. External traffic can reach TCP `80` (for HTTP-01 challenge) and TCP `443` (for HTTPS).
@@ -54,4 +53,4 @@ Manually uploaded certificates are not auto-renewed. Let's Encrypt ACME certific
 
 ## HTTP/3 (QUIC)
 
-Enable HTTP/3 either **per HTTPS rule** (`http3_enabled` in [HTTP Rules](./http-rules.md)) or as a node-wide default via `NRE_HTTP3_ENABLED=true`. Active rules advertise `Alt-Svc` and accept QUIC on UDP `443` alongside HTTP/1.1 and HTTP/2.
+Enable HTTP/3 either **per HTTPS Web Service** (`http3_enabled` in [Web Services](./services-web.md)) or as a node-wide default via `NRE_HTTP3_ENABLED=true`. Active services advertise `Alt-Svc` and accept QUIC on UDP `443` alongside HTTP/1.1 and HTTP/2.

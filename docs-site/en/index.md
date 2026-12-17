@@ -3,51 +3,51 @@ layout: home
 
 hero:
   name: Nginx-Reverse-Emby
-  text: General-Purpose HTTP/HTTPS Proxy & L4 TCP/UDP Control Plane
-  tagline: Pure Go with zero Nginx dependency. Automatic HTTPS, HTTP/3, L4 port ranges & TLS SNI passthrough, cross-platform Agents, 10 official plugins, Multi-DNS, alerts, and Prometheus observability.
+  text: Service-Centered Pure Go Reverse Proxy & Port Forwarding Control Plane
+  tagline: Zero Nginx dependency. Start from "Publish a Website" or "Forward a Port" with automatic direct/Relay path planning and HTTPS certificates, plus full advanced settings, 10 official plugins, Multi-DNS, alerts, and observability.
   actions:
     - theme: brand
       text: Quick Start
       link: /en/getting-started/quickstart
     - theme: alt
-      text: Official Plugins
-      link: /en/guides/plugins
+      text: Service Center
+      link: /en/guides/services
+    - theme: alt
+      text: Upgrade Guide
+      link: /en/operations/upgrade-service-center
     - theme: alt
       text: 中文文档
       link: /
-    - theme: alt
-      text: GitHub
-      link: https://github.com/sakullla/nginx-reverse-emby
 
 features:
+  - icon: 🧭
+    title: Unified Service Center (Web + Port)
+    details: Manage HTTP/HTTPS websites and TCP/UDP port forwards in one unified Service model. Publish in minutes with guided wizards, automatic direct or Relay path planning, and collapsible advanced settings with zero capability loss.
+    link: /en/guides/services
+    linkText: Service Center Overview
+  - icon: 🌐
+    title: Web Services (HTTP / HTTPS)
+    details: Automatic ACME certificate reuse or issuance, HTTP-to-HTTPS redirect enabled by default, per-service HTTP/3 (QUIC), Basic Auth, response & security header presets, CORS, upstream TLS/SNI/timeouts, Rillight acceleration, and WASM policies.
+    link: /en/guides/services-web
+    linkText: Web Services Guide
+  - icon: 🔌
+    title: Port Services (TCP / UDP)
+    details: Single ports, bounded port ranges (up to 1,000 ports with offset/fixed mapping), TCP TLS SNI passthrough sharing 443, SOCKS/HTTP proxy entry with auth, PROXY Protocol (trusted_peers), and multi-hop Relay.
+    link: /en/guides/services-port
+    linkText: Port Services Guide
   - icon: 🚀
-    title: Bridge Compose & Web Setup Wizard
-    details: Deploy with one command or docker-compose.bridge.yaml. Starting with an empty data dir and unset tokens opens a setup-code-guarded first-run Web Setup Wizard with an embedded local Agent.
+    title: Zero-Friction Deploy & Cross-Platform Agents
+    details: One-line Host install or Bridge Compose + setup-code-guarded Web Setup Wizard with an embedded local node. Remote Linux, macOS, and Windows Agents dial outbound — no public IP needed behind NAT.
     link: /en/getting-started/deploy
     linkText: Deployment Guide
-  - icon: 🌐
-    title: Full-Featured HTTP / HTTPS Proxy
-    details: Automatic ACME TLS, per-rule HTTP/3 (QUIC + Alt-Svc), HTTP-to-HTTPS redirect (301/308), bcrypt Basic Auth, response headers / security presets / CORS, and per-rule upstream TLS/SNI/timeouts.
-    link: /en/guides/http-rules
-    linkText: HTTP Proxy Guide
-  - icon: 🔌
-    title: L4 Port Ranges & TLS SNI Passthrough
-    details: Forward single ports or ranges (up to 1,000 ports with offset/fixed mapping), route TCP TLS by ClientHello SNI without terminating TLS, PROXY Protocol (trusted_peers), and Relay tunnels.
-    link: /en/guides/l4-rules
-    linkText: L4 Forwarding Guide
   - icon: 🧩
     title: 10 Signed Official Plugins
-    details: WAF, IP Policy, Rate Limit (GCRA), Multi-DNS Credential Center (10 providers), Docker App, Reverse L4, Shadowsocks Server, WebDAV, DoH, and Resource Accelerator.
+    details: WAF, IP Policy, Rate Limit (GCRA), Multi-DNS Credential Center (10 providers), Docker App, Reverse L4, Shadowsocks Server, WebDAV, DoH, and Resource Accelerator — policies attach directly to services.
     link: /en/guides/plugins
-    linkText: Explore Plugins
+    linkText: Official Plugins
   - icon: 🔔
-    title: Alert Center & Observability
-    details: Secret Vault-backed Webhook, Telegram, SMTP, and Bark alerts; on-demand Agent access & runtime logs, global CRUD audit logs, and Prometheus business metrics with NRE_METRICS_TOKEN.
+    title: Alert Center & Full Observability
+    details: Secret Vault-backed Webhook, Telegram, SMTP, and Bark alerts; on-demand access logs filtered by service_id, global CRUD audit logs, and Prometheus business metrics with read-only NRE_METRICS_TOKEN.
     link: /en/guides/observability
     linkText: Logs & Prometheus
-  - icon: 🖥️
-    title: Linux, macOS & Windows Agents
-    details: Agents dial outbound to the control plane so NAT nodes need no public IP. Includes one-line PowerShell Windows join (/join-agent.ps1), Multi-DNS DDNS, and traffic quotas.
-    link: /en/guides/agents
-    linkText: Agent Management
 ---

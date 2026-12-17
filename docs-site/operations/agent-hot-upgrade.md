@@ -9,6 +9,10 @@
 
 非 Linux、其他 architecture 或未声明对应 package/capability 的 Agent 会在 preflight 显式拒绝，不会降级为有停机的进程替换。
 
+::: tip 解除服务中心 `needs_upgrade` 版本门控
+远程节点处于 `config_blocked: "needs_upgrade"` 门控状态期间，版本策略与升级包下发不受阻断，仍可通过本热升级流程无停机升级；也可以在 Linux 上执行 `join-agent.sh repair-systemd`，或在 macOS / Windows 上从 `/panel-api/public/agent-assets/` 替换二进制并重启服务。详见 [服务中心升级与迁移指南](./upgrade-service-center.md#升级远程-agent-的方式)。
+:::
+
 ## Package 与 generation
 
 默认镜像在 public Agent assets 目录随附受支持平台的 `nre-agent-<platform>`。Version policy 设置目标版本；`packages` 留空时，control plane 按 Agent 报告的平台选择 bundled binary，并生成包含 URL、SHA-256、platform、filename、size 的完整 `version_package_meta`：

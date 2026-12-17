@@ -10,10 +10,10 @@ Plugins fall into three execution models:
 
 - **Agent WASM Policy (`nre:policy/v1`)**: Runs directly inside the Agent request/connection hot path (20 ms timeout, 16 MiB memory budget, fail-closed on error/budget exhaustion) with zero external process overhead.
 - **Control-Plane / Agent RPC Service (`nre:rpc/v1`)**: Provides dedicated management pages (`ui.route`) and/or Agent execution faces (Docker Compose, Shadowsocks, managed networking).
-- **HTTP Backend Provider (`http.backend-provider`)**: Selectable directly as a backend in HTTP rules — the host owns the private socket and public HTTPS listener so you never expose local plugin ports.
+- **HTTP Backend Provider (`http.backend-provider`)**: Selectable directly as a **Plugin Provider** backend inside any [Web Service](./services-web.md) — the host owns the private socket and public HTTPS listener so you never expose local plugin ports.
 
-::: tip Inline Capability Shortcuts
-HTTP Rule, L4 Rule, Certificate, and Agent DDNS forms surface inline capability cards for `waf`, `ip-policy`, `rate-limit`, and `cloudflare-dns` so you can install, enable, or bind official plugins without leaving your workflow.
+::: tip Service-Centered Plugin Management
+Manage plugins under **Extend → Plugins / Marketplace**. Deploying policy plugins (`waf`, `ip-policy`, `rate-limit`) targets **Services** directly via `service_id` (writing `service.policy_ref`), and inline shortcuts surface inside Service, Certificate, and Agent DDNS views.
 :::
 
 ## All 10 Official Plugins
@@ -37,15 +37,15 @@ HTTP Rule, L4 Rule, Certificate, and Agent DDNS forms surface inline capability 
 
 ### 1. `waf` (Web Application Firewall) {#waf}
 
-Dual-face package combining a control-plane RPC management page (**Security → Web Firewall**) with an Agent `nre:policy/v1` WASM guest (`http.request`):
+Dual-face package combining a control-plane RPC management page (**Extend → Plugins → Web Firewall**) with an Agent `nre:policy/v1` WASM guest (`http.request`):
 
 - **Observe & Deny Modes**: Defaults to `observe` (log without blocking); switch globally or per HTTP entry to `deny`.
 - **Bounded Rule Engine**: Build-time compiled managed rules covering path traversal, injection, XSS, and dangerous request traits, plus literal ASCII custom rules and path-prefix exclusions.
-- **Security Events**: Heartbeat-ingested bounded events display **timestamp (`created_at`)**, **request path (`path`)**, node, rule ID, and disposition with filtering; clicking exclude from a false positive prefills both `rule_id` and `path_prefix`.
+- **Security Events**: Heartbeat-ingested bounded events display **timestamp (`created_at`)**, **request path (`path`)**, node, matched WAF rule, and disposition with filtering; false-positive exclusions prefill the matched WAF rule and `path_prefix`. Policy attachment targets Web Services via `service_id`.
 
 ### 2. `ip-policy` (IP & GeoIP Policy) {#ip-policy}
 
-Dual-face package (**Security → IP Policy** + Agent WASM `http.request` & `l4.accept`) enforcing uniform immutable access policies across HTTP, TCP, UDP, and managed plugin entrypoints without touching host firewalls:
+Dual-face package (**Extend → Plugins → IP Policy** + Agent WASM `http.request` & `l4.accept`) enforcing uniform immutable access policies across HTTP, TCP, UDP, and managed plugin entrypoints without touching host firewalls:
 
 - **Selectors**: Canonical IPv4/IPv6 addresses, masked CIDRs, GeoIP country datasets (V2Fly / Loyalsoldier GeoIP), and a **China 31-province whitelist** (`cn-11` through `cn-65`, backed by DB-IP City Lite).
 - **Layered Evaluation**: Up to 256 global rules plus up to 64 per-entry overlay rules; deny rules always take precedence over allow rules, and configured province whitelists act as a hard gate before allow rules.
@@ -65,11 +65,11 @@ Pure Agent `nre:policy/v1` WASM guest powered by the host's public `nre_host_mon
 
 ### 4. `cloudflare-dns` (Multi-DNS Credential Center) {#cloudflare-dns}
 
-Control-plane RPC plugin (**Infrastructure → Multi-DNS Credentials**) keeping its canonical ID (`cloudflare-dns`) and Vault schema while supporting **10 DNS providers**: `cloudflare`, `aliyun`, `dnspod-cn`, `dnspod-com`, `tencent-dns`, `route53`, `digitalocean`, `hetzner`, `porkbun`, and SSRF-guarded HTTPS `webhook`. See [Multi-DNS & DDNS](./multi-dns-ddns.md) for full details.
+Control-plane RPC plugin (**Extend → Plugins → Multi-DNS Credentials**) keeping its canonical ID (`cloudflare-dns`) and Vault schema while supporting **10 DNS providers**: `cloudflare`, `aliyun`, `dnspod-cn`, `dnspod-com`, `tencent-dns`, `route53`, `digitalocean`, `hetzner`, `porkbun`, and SSRF-guarded HTTPS `webhook`. See [Multi-DNS & DDNS](./multi-dns-ddns.md) for full details.
 
 ### 5. `docker-app` (Docker Compose Management) {#docker-app}
 
-Control-plane + Agent RPC plugin (**Infrastructure → Docker App**) managing Docker Compose stacks via the Agent's allowlisted local Compose proxy (no remote Docker socket exposure required):
+Control-plane + Agent RPC plugin (**Extend → Plugins → Docker App**) managing Docker Compose stacks via the Agent's allowlisted local Compose proxy (no remote Docker socket exposure required):
 
 - **Authoring & Conversion**: Built-in `docker run` → `compose.yaml` + `.env` converter (auto-extracting sensitive keys), dual-mode `.env` editor (Raw Text / Key-Value Table with `${VAR}` inspection), offline starter templates, pre-save Compose/`.env` diffs, and high-risk permission confirmation dialogs.
 - **Fleet View & High-Latency Resilience**: Cross-node **All Nodes** fleet view, batch lifecycle actions, safe batch updates, visual 4-category disk cleanup (`docker system df`), and single-command batch runtime probing that preserves last-known running state with a neutral indicator if a transient probe times out.
@@ -78,15 +78,15 @@ Control-plane + Agent RPC plugin (**Infrastructure → Docker App**) managing Do
 
 ### 6. `reverse-l4` (Reverse L4 Tunnel) {#reverse-l4}
 
-Control-plane RPC plugin (**Network → Reverse L4**) publishing internal TCP or UDP services behind NAT onto public entry nodes:
+Control-plane RPC plugin (**Extend → Plugins → Reverse L4**) publishing internal TCP or UDP services behind NAT onto public entry nodes:
 
-- Automatically provisions an ordinary host L4 rule (`l4.rule`) on the public entry Agent and a host-managed encrypted reverse channel (`channel.reverse`) dialed outbound by the private exit Agent using Internal PKI (no plaintext option).
+- Automatically provisions a host-managed port forwarding entry on the public entry Agent alongside an encrypted reverse channel (`channel.reverse`) dialed outbound by the private exit Agent using Internal PKI (no plaintext option).
 - Optionally routes the reverse channel through user-managed Relay listeners.
 - Management UI displays live channel health (`online`, `offline`, `unknown`) and handles idempotent create, toggle, update, and delete.
 
 ### 7. `shadowsocks-server` {#shadowsocks-server}
 
-Control-plane + Agent RPC plugin (**Network → Shadowsocks Accounts**) running on the host's managed network runtime:
+Control-plane + Agent RPC plugin (**Extend → Plugins → Shadowsocks Accounts**) running on the host's managed network runtime:
 
 - **Protocols & Accounts**: Pure Go standard-library `aes-128-gcm`, `aes-256-gcm`, `2022-blake3-aes-128-gcm`, and `2022-blake3-aes-256-gcm`; per-user enable/disable/key rotation, automatic or custom share host, and SIP002 URI + QR sharing.
 - **Dataset Routing**: Up to 16 scoped-secret upstreams and 64 ordered routing rules matching Host-managed GeoSite (including `category-ai-!cn`), GeoIP, CIDR, and custom HTTPS remote datasets to `direct`, `reject`, or an upstream. Includes TCP TLS SNI / HTTP `Host` sniffing, live upstream handshake testing, and secret-free JSON export/import.
@@ -95,7 +95,7 @@ Control-plane + Agent RPC plugin (**Network → Shadowsocks Accounts**) running 
 
 ## HTTP Backend Provider Plugins
 
-Deploy any of the three plugins below to an Agent, then pick **Plugin Provider** as the backend inside an [HTTP Rule](./http-rules.md) to publish it on your HTTPS domain with zero local port exposure:
+Deploy any of the three plugins below to an Agent, then pick **Plugin Provider** as the backend inside a [Web Service](./services-web.md) to publish it on your HTTPS domain with zero local port exposure:
 
 ### 8. `webdav` (File Sharing) {#webdav}
 
