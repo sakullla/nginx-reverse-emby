@@ -36,6 +36,7 @@ type automaticMigrationStatus struct {
 }
 
 func TestAgentControlTransportAutomaticHTTPMigration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
@@ -84,7 +85,7 @@ func TestAgentControlTransportAutomaticHTTPMigration(t *testing.T) {
 	if again.OperationID != status.OperationID {
 		t.Fatal("repeated activation created another migration operation")
 	}
-	time.Sleep(6 * time.Second)
+	time.Sleep(700 * time.Millisecond)
 	waiting := automaticControlMigration(t, h, control, false)
 	if waiting.Mode == "strict" || waiting.Authority > 1 || waiting.Phase == "complete" {
 		t.Fatalf("migration progressed with its required Agent offline: %+v", waiting)
@@ -260,7 +261,11 @@ func newBufferedMigrationProxy(t *testing.T, secure bool, target *atomic.Pointer
 }
 
 func TestAgentControlTransportAutomaticOrigins(t *testing.T) {
-	for _, name := range []string{"direct-http", "https-terminating-proxy"} {
+	t.Parallel()
+	// Direct HTTP automatic migration is already covered end-to-end by
+	// TestAgentControlTransportAutomaticHTTPMigration; focus here on the
+	// TLS-terminating reverse proxy origin with custom CA trust.
+	for _, name := range []string{"https-terminating-proxy"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)

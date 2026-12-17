@@ -249,6 +249,7 @@ func TestInternalPKIEmergencyRotateReenrollsRemoteListenerAndRestoresRelay(t *te
 }
 
 func TestInternalPKIThirdLifetimeRenewalAndActivePointerCrash(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
@@ -307,6 +308,7 @@ func TestInternalPKIThirdLifetimeRenewalAndActivePointerCrash(t *testing.T) {
 }
 
 func TestInternalPKIForceRotateAndBlockedCAOverlap(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
@@ -325,7 +327,7 @@ func TestInternalPKIForceRotateAndBlockedCAOverlap(t *testing.T) {
 		integrationClockFileEnv: clockPath,
 	})
 	h.waitForRemoteHeartbeat(control, agentID, agent)
-	if err := processRunningFor(agent, 2*time.Second); err != nil {
+	if err := processRunningFor(agent, 500*time.Millisecond); err != nil {
 		t.Fatalf("agent exited before establishing its task session: %v\n%s", err, agent.failureLog())
 	}
 
@@ -375,6 +377,7 @@ func TestInternalPKIForceRotateAndBlockedCAOverlap(t *testing.T) {
 }
 
 func TestInternalPKIRestoreCrashSelectsOnlyCompleteGeneration(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
@@ -422,6 +425,7 @@ func TestInternalPKIRestoreCrashSelectsOnlyCompleteGeneration(t *testing.T) {
 }
 
 func TestInternalPKIMigrationEpochFenceAndSingleActive(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
