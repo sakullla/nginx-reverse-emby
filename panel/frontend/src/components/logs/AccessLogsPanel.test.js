@@ -17,6 +17,8 @@ const mockRouter = {
   resolve: vi.fn((path) => ({ href: path }))
 }
 
+const fetchAgentsMock = vi.fn(async () => [])
+const fetchAllServicesMock = vi.fn(async () => [])
 const fetchAgentAccessLogsMock = vi.fn()
 
 vi.mock('vue-router', () => ({
@@ -24,8 +26,8 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../../api', () => ({
-  fetchAgents: vi.fn(async () => []),
-  fetchAllServices: vi.fn(async () => [])
+  fetchAgents: (...args) => fetchAgentsMock(...args),
+  fetchAllServices: (...args) => fetchAllServicesMock(...args)
 }))
 
 vi.mock('../../api/logs', () => ({
@@ -71,6 +73,8 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     setLocale('zh-CN', { persist: false })
+    fetchAgentsMock.mockResolvedValue([])
+    fetchAllServicesMock.mockResolvedValue([])
     fetchAgentAccessLogsMock.mockResolvedValue({
       agent_id: 'local',
       enabled: true,
@@ -179,5 +183,120 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
       expect.objectContaining({ service_id: '18' })
     )
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+
+  it('re-targets the service node automatically when props.service resolves asynchronously in embedded mode', async () => {
+    fetchAgentsMock.mockResolvedValue([
+      { id: 'local', name: 'Local Node', is_local: true, status: 'online' },
+      { id: 'edge-1', name: 'Edge HK', is_local: false, status: 'online' }
+    ])
+
+    const wrapper = trackMount({
+      serviceId: 18,
+      service: null,
+      embedded: true
+    })
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '18' })
+    )
+
+    await wrapper.setProps({
+      service: {
+        id: 18,
+        kind: 'web',
+        name: 'Edge Jellyfin',
+        entry_agent_id: 'edge-1',
+        nodes: [{ agent_id: 'edge-1', name: 'Edge HK', online: true }]
+      }
+    })
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'edge-1',
+      expect.objectContaining({ service_id: '18' })
+    )
+    expect(wrapper.find('[data-testid="access-filter-agent"]').exists()).toBe(false)
+  })
+
+  it('resets stale manual node selection when switching embedded AccessLogsPanel to another service on a different node', async () => {
+    const serviceA = {
+      id: 18,
+      kind: 'web',
+      name: 'Edge Jellyfin',
+      entry_agent_id: 'edge-1',
+      nodes: [
+        { agent_id: 'edge-1', name: 'Edge HK', online: true },
+        { agent_id: 'local', name: 'Local Node', online: true }
+      ]
+    }
+    const serviceB = {
+      id: 25,
+      kind: 'web',
+      name: 'Tokyo Media',
+      entry_agent_id: 'edge-2',
+      nodes: [{ agent_id: 'edge-2', name: 'Edge Tokyo', online: true }]
+    }
+    const serviceC = {
+      id: 26,
+      kind: 'web',
+      name: 'Hybrid Media',
+      entry_agent_id: 'edge-2',
+      nodes: [
+        { agent_id: 'edge-2', name: 'Edge Tokyo', online: true },
+        { agent_id: 'local', name: 'Local Node', online: true }
+      ]
+    }
+
+    const wrapper = trackMount({
+      serviceId: 18,
+      service: serviceA,
+      embedded: true
+    })
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'edge-1',
+      expect.objectContaining({ service_id: '18' })
+    )
+
+    // User manually picks 'local' node on multi-node service A
+    const selectRoot = wrapper.get('[data-testid="access-filter-agent"]')
+    await selectRoot.get('.base-select__trigger').trigger('click')
+    await nextTick()
+    const listId = selectRoot.get('.base-select__trigger').attributes('aria-controls')
+    const listEl = document.getElementById(listId)
+    listEl.querySelector('.base-select__option[data-value="local"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '18' })
+    )
+
+    // Switch to service B (only on edge-2): must query edge-2 once, never stale 'local'
+    const callsBeforeB = fetchAgentAccessLogsMock.mock.calls.length
+    await wrapper.setProps({ serviceId: 25, service: serviceB })
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock.mock.calls.length).toBe(callsBeforeB + 1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'edge-2',
+      expect.objectContaining({ service_id: '25' })
+    )
+
+    // Switch to service C (entry edge-2, also includes local): resets to service C's entry_agent_id
+    const callsBeforeC = fetchAgentAccessLogsMock.mock.calls.length
+    await wrapper.setProps({ serviceId: 26, service: serviceC })
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock.mock.calls.length).toBe(callsBeforeC + 1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'edge-2',
+      expect.objectContaining({ service_id: '26' })
+    )
   })
 })

@@ -1,46 +1,6 @@
 // Capture scenario: logs center (access, runtime, audit) and detail drawers.
-import { L } from '../config.mjs'
-
-function createLogFixtureServices() {
-  return [
-    {
-      id: 1,
-      kind: 'web',
-      name: L('Emby 家庭影院', 'Emby Home Theater'),
-      entry_agent_id: 'local',
-      enabled: true,
-      status: 'active',
-      entry: { frontend_url: 'https://local.jellyfin.staging.proxy.services.internal.company.io' }
-    },
-    {
-      id: 2,
-      kind: 'web',
-      name: L('Plex 媒体库', 'Plex Media'),
-      entry_agent_id: 'local',
-      enabled: true,
-      status: 'active',
-      entry: { frontend_url: 'https://local.plex.dev.proxy.infra.production.aws.cloud' }
-    },
-    {
-      id: 3,
-      kind: 'web',
-      name: L('Navidrome 音乐', 'Navidrome Music'),
-      entry_agent_id: 'local',
-      enabled: true,
-      status: 'degraded',
-      entry: { frontend_url: 'https://local.navidrome.test.proxy.apps.staging.devops.net' }
-    },
-    {
-      id: 5,
-      kind: 'port',
-      name: L('Minecraft 服务器', 'Minecraft Server'),
-      entry_agent_id: 'local',
-      enabled: true,
-      status: 'active',
-      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' }
-    }
-  ]
-}
+// Service IDs align with the shared devMocks/areas/services.js seeds:
+// #1 Emby 家庭影院, #5 Minecraft 服务器, #11 plex, #12 navidrome.
 
 const logFixtureAccessEntries = [
   {
@@ -49,9 +9,9 @@ const logFixtureAccessEntries = [
     service_id: 1,
     client_ip: '203.0.113.42',
     method: 'GET',
-    host: 'local.jellyfin.staging.proxy.services.internal.company.io',
+    host: 'media.example.com',
     path: '/Videos/4821/stream.mkv',
-    upstream: 'http://192.168.1.11:8096',
+    upstream: 'http://127.0.0.1:8096',
     status: 200,
     outcome: 'ok',
     duration_ms: 48,
@@ -66,10 +26,10 @@ const logFixtureAccessEntries = [
   {
     timestamp: '2026-12-16T09:49:44Z',
     protocol: 'https',
-    service_id: 2,
+    service_id: 11,
     client_ip: '198.51.100.18',
     method: 'GET',
-    host: 'local.plex.dev.proxy.infra.production.aws.cloud',
+    host: 'local.plex.proxy.infra.production.aws.cloud',
     path: '/Items/1092/Images/Primary',
     upstream: 'http://192.168.1.12:32400',
     status: 304,
@@ -81,10 +41,10 @@ const logFixtureAccessEntries = [
   {
     timestamp: '2026-12-16T09:47:19Z',
     protocol: 'https',
-    service_id: 2,
+    service_id: 11,
     client_ip: '198.51.100.99',
     method: 'POST',
-    host: 'local.plex.dev.proxy.infra.production.aws.cloud',
+    host: 'local.plex.proxy.infra.production.aws.cloud',
     path: '/Users/AuthenticateByName',
     upstream: 'http://192.168.1.12:32400',
     status: 401,
@@ -97,10 +57,10 @@ const logFixtureAccessEntries = [
   {
     timestamp: '2026-12-16T09:44:05Z',
     protocol: 'https',
-    service_id: 3,
+    service_id: 12,
     client_ip: '203.0.113.88',
     method: 'GET',
-    host: 'local.navidrome.test.proxy.apps.staging.devops.net',
+    host: 'local.navidrome.proxy.apps.staging.devops.net',
     path: '/rest/ping.view',
     upstream: 'http://192.168.1.13:4533',
     status: 502,
@@ -130,7 +90,7 @@ const logFixtureRuntimeEntries = [
     timestamp: '2026-12-16T09:50:12Z',
     level: 'error',
     source: 'http-proxy',
-    message: 'upstream dial tcp 192.168.1.13:4533: i/o timeout (service_id=3, host=local.navidrome.test.proxy.apps.staging.devops.net)'
+    message: 'upstream dial tcp 192.168.1.13:4533: i/o timeout (service_id=12, host=local.navidrome.proxy.apps.staging.devops.net)'
   },
   {
     timestamp: '2026-12-16T09:48:30Z',
@@ -165,7 +125,7 @@ function createLogFixtureAuditEvents() {
       result: 'succeeded',
       metadata: {
         entry_agent_id: 'local',
-        frontend_url: 'https://local.jellyfin.staging.proxy.services.internal.company.io',
+        frontend_url: 'https://media.example.com',
         changed_fields: ['options.security_headers', 'entry.http3_enabled']
       }
     },
@@ -175,12 +135,12 @@ function createLogFixtureAuditEvents() {
       actor_id: 'admin',
       action: 'http_rule.update',
       target_kind: 'http_rule',
-      target_id: 'local:2',
-      service_id: 2,
+      target_id: 'local:11',
+      service_id: 11,
       result: 'succeeded',
       metadata: {
         agent_id: 'local',
-        frontend_url: 'https://local.plex.dev.proxy.infra.production.aws.cloud',
+        frontend_url: 'https://local.plex.proxy.infra.production.aws.cloud',
         basic_auth_enabled: true,
         http3_enabled: true,
         changed_fields: ['basic_auth', 'cors', 'http3_enabled']
@@ -232,30 +192,11 @@ function createLogFixtureAuditEvents() {
 
 export function createFixtureState() {
   return {
-    auditEvents: createLogFixtureAuditEvents(),
-    services: createLogFixtureServices()
+    auditEvents: createLogFixtureAuditEvents()
   }
 }
 
-export function handleApi({ route, request, url, pathname, method, state, json }) {
-  // Scope /services lookup strictly to /logs so we never shadow other scenarios (e.g. /services).
-  if (pathname === '/services' && method === 'GET') {
-    const referer = request?.headers?.()?.referer || ''
-    if (/\/logs(?:[?#]|$)/.test(referer)) {
-      const items = state.services || []
-      return json(route, {
-        services: items,
-        total: items.length,
-        page: 1,
-        page_size: items.length,
-        counts: {
-          all: items.length,
-          web: items.filter((s) => s.kind === 'web').length,
-          port: items.filter((s) => s.kind === 'port').length
-        }
-      })
-    }
-  }
+export function handleApi({ route, url, pathname, method, state, json }) {
   const accessLogsMatch = pathname.match(/^\/agents\/([^/]+)\/access-logs$/)
   if (accessLogsMatch && method === 'GET') {
     const agentId = decodeURIComponent(accessLogsMatch[1])

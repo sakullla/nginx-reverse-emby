@@ -265,8 +265,8 @@
             :title="t('logs.inspectHint')"
             data-testid="audit-log-row"
             @click="handleInspect(ev)"
-            @keydown.enter.prevent="handleInspect(ev)"
-            @keydown.space.prevent="handleInspect(ev)"
+            @keydown.enter="handleRowKeydown($event, ev)"
+            @keydown.space="handleRowKeydown($event, ev)"
           >
             <td class="logs-mono logs-time-cell logs-ellipsis" :title="formatLogTime(ev.created_at, locale)">
               {{ formatLogTime(ev.created_at, locale) }}
@@ -337,8 +337,8 @@
         tabindex="0"
         data-testid="audit-log-card"
         @click="handleInspect(ev)"
-        @keydown.enter.prevent="handleInspect(ev)"
-        @keydown.space.prevent="handleInspect(ev)"
+        @keydown.enter="handleRowKeydown($event, ev)"
+        @keydown.space="handleRowKeydown($event, ev)"
       >
         <div class="logs-card__top">
           <div class="logs-card__badges">
@@ -364,9 +364,9 @@
           <span v-else class="logs-mono">{{ formatAuditTarget(ev) }}</span>
           <span v-if="isLegacyRuleAuditTarget(ev)" class="logs-subtext logs-mono">{{ formatAuditTarget(ev) }}</span>
         </div>
-        <code v-if="ev.metadata && Object.keys(ev.metadata).length" class="logs-meta-code logs-card__meta-code">
-          {{ formatMetadataPreview(ev.metadata) }}
-        </code>
+        <div v-if="ev.metadata && Object.keys(ev.metadata).length" class="logs-card__meta-box">
+          <code class="logs-meta-code">{{ formatMetadataPreview(ev.metadata) }}</code>
+        </div>
       </article>
     </div>
 
@@ -430,6 +430,7 @@ import {
   formatAuditTarget,
   formatLogTime,
   formatMetadataPreview,
+  isInteractiveEventTarget,
   isLegacyRuleAuditTarget,
   navigateToService,
   resolveAuditServiceId,
@@ -559,6 +560,12 @@ const localDrawerServiceLabel = computed(() => {
 
 function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
+}
+
+function handleRowKeydown(event, ev) {
+  if (isInteractiveEventTarget(event?.target)) return
+  event?.preventDefault?.()
+  handleInspect(ev)
 }
 
 function handleInspect(ev) {

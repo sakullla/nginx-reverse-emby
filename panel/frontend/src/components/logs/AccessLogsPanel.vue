@@ -278,8 +278,8 @@
             :title="t('logs.inspectHint')"
             data-testid="access-log-row"
             @click="handleInspect(entry)"
-            @keydown.enter.prevent="handleInspect(entry)"
-            @keydown.space.prevent="handleInspect(entry)"
+            @keydown.enter="handleRowKeydown($event, entry)"
+            @keydown.space="handleRowKeydown($event, entry)"
           >
             <td class="logs-time-stack">
               <div class="logs-mono logs-time-cell logs-ellipsis" :title="formatLogTime(entry.timestamp, locale)">
@@ -382,8 +382,8 @@
         tabindex="0"
         data-testid="access-log-card"
         @click="handleInspect(entry)"
-        @keydown.enter.prevent="handleInspect(entry)"
-        @keydown.space.prevent="handleInspect(entry)"
+        @keydown.enter="handleRowKeydown($event, entry)"
+        @keydown.space="handleRowKeydown($event, entry)"
       >
         <div class="logs-card__top">
           <div class="logs-card__badges">
@@ -499,6 +499,7 @@ import {
   isAccessErrorEntry,
   isAgentOnline,
   isAgentReachable,
+  isInteractiveEventTarget,
   latencyClass,
   methodClass,
   navigateToService,
@@ -548,6 +549,7 @@ const ownServices = ref([])
 const internalAgentId = ref('')
 
 const lockedServiceId = computed(() => positiveIntString(props.serviceId || props.service?.id))
+const normalizedInitialServiceId = computed(() => positiveIntString(props.initialServiceId))
 
 const derivedServiceAgents = computed(() => {
   if (!props.service) return []
@@ -583,10 +585,24 @@ const effectiveAgents = computed(() => {
 
 const currentAgentId = computed(() => {
   if (parentOwnsAgents.value) return String(props.agentId || '')
-  if (internalAgentId.value) return internalAgentId.value
-  if (props.agentId) return String(props.agentId)
-  if (props.service?.entry_agent_id) return String(props.service.entry_agent_id)
-  return effectiveAgents.value[0]?.id || ''
+  const agents = effectiveAgents.value
+  const isValid = (id) => Boolean(id) && (!agents.length || agents.some((a) => a.id === id))
+  if (isValid(internalAgentId.value)) return internalAgentId.value
+  const propAgent = String(props.agentId || '').trim()
+  if (isValid(propAgent)) return propAgent
+  const entryAgent = String(props.service?.entry_agent_id || '').trim()
+  if (isValid(entryAgent)) return entryAgent
+  if (derivedServiceAgents.value.length) {
+    const preferred =
+      derivedServiceAgents.value.find((a) => isAgentOnline(a)) ||
+      derivedServiceAgents.value[0]
+    return preferred?.id || ''
+  }
+  const preferred =
+    ownAgents.value.find((a) => a.is_local) ||
+    ownAgents.value.find((a) => isAgentOnline(a)) ||
+    ownAgents.value[0]
+  return preferred?.id || ''
 })
 
 const selectedAgent = computed(() => effectiveAgents.value.find((a) => a.id === currentAgentId.value) || null)
@@ -631,7 +647,7 @@ const accessFilter = reactive({
   timeRange: '',
   since: '',
   until: '',
-  serviceId: positiveIntString(props.initialServiceId),
+  serviceId: normalizedInitialServiceId.value,
   q: ''
 })
 
@@ -809,6 +825,12 @@ function handleServiceLinkClick(event, serviceId) {
   navigateToService(router, event, serviceId)
 }
 
+function handleRowKeydown(event, entry) {
+  if (isInteractiveEventTarget(event?.target)) return
+  event?.preventDefault?.()
+  handleInspect(entry)
+}
+
 function handleInspect(entry) {
   const serviceLabel = resolveServiceName(entry)
   if (props.manageDrawer) {
@@ -833,7 +855,6 @@ function handleAgentChange(nextId) {
     emit('update:agentId', val)
   } else {
     internalAgentId.value = val
-    loadAccessLogs()
   }
 }
 
@@ -887,10 +908,14 @@ function resetAccessFilters() {
   loadAccessLogs()
 }
 
-function handleRetry() {
+async function handleRetry() {
   if (props.agentsError && parentOwnsAgents.value) {
     emit('retry-agents')
     return
+  }
+  if (!parentOwnsAgents.value && !currentAgentId.value) {
+    await ensureStandaloneContext()
+    if (currentAgentId.value) return
   }
   loadAccessLogs()
 }
@@ -903,13 +928,6 @@ async function ensureStandaloneContext() {
       try {
         const list = await fetchAgentsFn()
         ownAgents.value = Array.isArray(list) ? list : []
-        if (ownAgents.value.length) {
-          const preferred =
-            ownAgents.value.find((a) => a.is_local) ||
-            ownAgents.value.find((a) => isAgentOnline(a)) ||
-            ownAgents.value[0]
-          internalAgentId.value = preferred?.id || ''
-        }
       } catch (err) {
         ownAgentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')
       }
@@ -936,15 +954,11 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
   accessLogEnabled.value = true
 
   if (!currentAgentId.value) {
-    await ensureStandaloneContext()
-    if (seq !== accessRequestSeq) return
-    if (!currentAgentId.value) {
-      accessEntries.value = []
-      accessTruncated.value = false
-      accessLoading.value = false
-      if (effectiveAgentsError.value) emit('poll-pause')
-      return
-    }
+    accessEntries.value = []
+    accessTruncated.value = false
+    accessLoading.value = false
+    if (effectiveAgentsError.value) emit('poll-pause')
+    return
   }
 
   const selected = selectedAgent.value
@@ -993,21 +1007,60 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
 }
 
 watch(
-  () => [props.agentId, lockedServiceId.value],
-  ([nextAgent, nextService], [prevAgent, prevService]) => {
-    if (nextAgent !== prevAgent && !lockedServiceId.value) {
-      accessFilter.serviceId = ''
+  lockedServiceId,
+  () => {
+    internalAgentId.value = ''
+  },
+  { flush: 'sync' }
+)
+
+watch(
+  () => [currentAgentId.value, lockedServiceId.value, normalizedInitialServiceId.value],
+  ([nextAgent, nextLockedService, nextInitialService], [prevAgent, prevLockedService, prevInitialService]) => {
+    if (
+      internalAgentId.value &&
+      effectiveAgents.value.length > 0 &&
+      !effectiveAgents.value.some((a) => a.id === internalAgentId.value)
+    ) {
+      internalAgentId.value = ''
     }
-    if (nextAgent !== prevAgent || nextService !== prevService) {
-      if (currentAgentId.value) {
+
+    const agentChanged = nextAgent !== prevAgent
+    const lockedServiceChanged = nextLockedService !== prevLockedService
+    const initialServiceChanged = nextInitialService !== prevInitialService
+
+    if (!nextLockedService) {
+      if (initialServiceChanged) {
+        accessFilter.serviceId = nextInitialService
+      } else if (prevAgent && agentChanged) {
+        const activeId = String(accessFilter.serviceId || '').trim()
+        const keepExplicitInitial = Boolean(nextInitialService) && activeId === nextInitialService
+        if (!keepExplicitInitial) {
+          accessFilter.serviceId = ''
+        }
+      }
+    }
+
+    if (agentChanged || lockedServiceChanged || (!nextLockedService && initialServiceChanged)) {
+      if (nextAgent) {
         loadAccessLogs()
       }
     }
   }
 )
 
-onMounted(() => {
-  if (currentAgentId.value || !parentOwnsAgents.value) {
+onMounted(async () => {
+  if (!parentOwnsAgents.value) {
+    const hadAgent = Boolean(currentAgentId.value)
+    await ensureStandaloneContext()
+    if (hadAgent && currentAgentId.value) {
+      loadAccessLogs()
+    } else if (!currentAgentId.value && effectiveAgentsError.value) {
+      emit('poll-pause')
+    }
+    return
+  }
+  if (currentAgentId.value) {
     loadAccessLogs()
   }
 })

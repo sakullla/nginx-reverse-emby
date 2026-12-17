@@ -238,8 +238,8 @@
             :title="t('logs.inspectHint')"
             data-testid="runtime-log-row"
             @click="handleInspect(entry)"
-            @keydown.enter.prevent="handleInspect(entry)"
-            @keydown.space.prevent="handleInspect(entry)"
+            @keydown.enter="handleRowKeydown($event, entry)"
+            @keydown.space="handleRowKeydown($event, entry)"
           >
             <td class="logs-mono logs-time-cell logs-ellipsis" :title="formatLogTime(entry.timestamp, locale)">
               {{ formatLogTime(entry.timestamp, locale) }}
@@ -287,8 +287,8 @@
         tabindex="0"
         data-testid="runtime-log-card"
         @click="handleInspect(entry)"
-        @keydown.enter.prevent="handleInspect(entry)"
-        @keydown.space.prevent="handleInspect(entry)"
+        @keydown.enter="handleRowKeydown($event, entry)"
+        @keydown.space="handleRowKeydown($event, entry)"
       >
         <div class="logs-card__top">
           <div class="logs-card__badges">
@@ -361,6 +361,7 @@ import {
   formatLogTime,
   isAgentOnline,
   isAgentReachable,
+  isInteractiveEventTarget,
   resolveTimeWindow,
   runtimeLevelTone,
   safeApiFn
@@ -469,6 +470,12 @@ function handleInspect(entry) {
       agentName: detailAgentName.value
     })
   }
+}
+
+function handleRowKeydown(event, entry) {
+  if (isInteractiveEventTarget(event?.target)) return
+  event?.preventDefault?.()
+  handleInspect(entry)
 }
 
 function handleAgentChange(nextId) {

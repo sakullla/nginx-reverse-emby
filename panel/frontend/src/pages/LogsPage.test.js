@@ -989,4 +989,159 @@ describe('LogsPage', () => {
     expect(metricsText).toContain('1 / 1')
     expect(metricsText).not.toContain('2 / 1')
   })
+
+  it('preserves initial /logs?service_id=12 deep link, selects remote entry agent, and reacts to in-place route query updates', async () => {
+    fetchAgentsMock.mockResolvedValue([
+      { id: 'local', name: 'Local Node', is_local: true, status: 'online' },
+      { id: 'edge-1', name: 'Edge HK', is_local: false, status: 'online' },
+      { id: 'edge-offline', name: 'Edge Offline', is_local: false, status: 'offline' }
+    ])
+    fetchAllServicesMock.mockResolvedValue([
+      {
+        id: 12,
+        kind: 'web',
+        name: 'Media Theater',
+        entry_agent_id: 'local',
+        entry: { frontend_url: 'https://media.example.com' }
+      },
+      {
+        id: 18,
+        kind: 'web',
+        name: 'Edge Jellyfin',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://edge.example.com' }
+      }
+    ])
+
+    // 1) Initial deep-link to local service_id=12 must NOT be wiped when selectedAgentId initializes
+    mockRoute.query = { service_id: '12' }
+    const wrapper = trackMount()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '12', limit: 200 })
+    )
+    expect(wrapper.get('[data-testid="access-filter-service"] .base-select__trigger').text()).toContain('Media Theater')
+
+    // 2) In-place route query change to remote-node service_id=18 targets edge-1 with service_id='18'
+    mockRoute.query = { service_id: '18' }
+    await nextTick()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'edge-1',
+      expect.objectContaining({ service_id: '18', limit: 200 })
+    )
+
+    // 3) Explicit agent_id query overrides entry_agent_id
+    mockRoute.query = { service_id: '18', agent_id: 'local' }
+    await nextTick()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '18', limit: 200 })
+    )
+
+    // 4) Clearing service_id in route query resets service filter and reloads
+    mockRoute.query = {}
+    await nextTick()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
+      'local',
+      expect.objectContaining({ service_id: '', limit: 200 })
+    )
+  })
+
+  it('targets remote entry_agent_id on initial /logs?service_id=18 mount', async () => {
+    fetchAgentsMock.mockResolvedValue([
+      { id: 'local', name: 'Local Node', is_local: true, status: 'online' },
+      { id: 'edge-1', name: 'Edge HK', is_local: false, status: 'online' }
+    ])
+    fetchAllServicesMock.mockResolvedValue([
+      {
+        id: 18,
+        kind: 'web',
+        name: 'Edge Jellyfin',
+        entry_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://edge.example.com' }
+      }
+    ])
+
+    mockRoute.query = { service_id: '18' }
+    trackMount()
+    await flushPromises()
+
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(1)
+    expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith(
+      'edge-1',
+      expect.objectContaining({ service_id: '18', limit: 200 })
+    )
+  })
+
+  it('does not hijack Enter/Space on nested service links while keeping row/card keyboard inspection working', async () => {
+    const wrapper = trackMount()
+    await flushPromises()
+
+    // Access table link: Enter and Space must NOT call preventDefault or open drawer
+    const accessTableLink = wrapper.get('[data-testid="access-service-link"]').element
+    const accessEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    accessTableLink.dispatchEvent(accessEnter)
+    await nextTick()
+    expect(accessEnter.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    const accessSpace = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    accessTableLink.dispatchEvent(accessSpace)
+    await nextTick()
+    expect(accessSpace.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    // Access mobile card link: Enter must NOT be hijacked either
+    const accessCardLink = wrapper.get('[data-testid="access-card-service-link"]').element
+    const accessCardEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    accessCardLink.dispatchEvent(accessCardEnter)
+    await nextTick()
+    expect(accessCardEnter.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    // Pressing Enter directly on the Access table row DOES preventDefault and open drawer
+    const accessRow = wrapper.get('[data-testid="access-log-row"]').element
+    const rowEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    accessRow.dispatchEvent(rowEnter)
+    await nextTick()
+    expect(rowEnter.defaultPrevented).toBe(true)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).not.toBeNull()
+    document.querySelector('[data-testid="log-detail-close"]').click()
+    await nextTick()
+
+    // Switch to Audit tab and verify nested service links (table & card) are not hijacked
+    await wrapper.get('[data-testid="logs-tab-audit"]').trigger('click')
+    await flushPromises()
+
+    const auditTableLink = wrapper.get('[data-testid="audit-service-link"]').element
+    const auditEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    auditTableLink.dispatchEvent(auditEnter)
+    await nextTick()
+    expect(auditEnter.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    const auditCardLink = wrapper.get('[data-testid="audit-card-service-link"]').element
+    const auditCardEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    auditCardLink.dispatchEvent(auditCardEnter)
+    await nextTick()
+    expect(auditCardEnter.defaultPrevented).toBe(false)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
+
+    // Pressing Enter directly on the Audit row DOES open drawer
+    const auditRow = wrapper.get('[data-testid="audit-log-row"]').element
+    const auditRowEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    auditRow.dispatchEvent(auditRowEnter)
+    await nextTick()
+    expect(auditRowEnter.defaultPrevented).toBe(true)
+    expect(document.querySelector('[data-testid="log-detail-drawer"]')).not.toBeNull()
+  })
 })

@@ -322,6 +322,10 @@ export function resolveServiceHref(router, serviceId) {
   }
 }
 
+export function isInteractiveEventTarget(target) {
+  return Boolean(target?.closest?.('a, button, input, select, textarea, [role="button"], [role="link"]'))
+}
+
 export function navigateToService(router, event, serviceId) {
   const id = positiveIntString(serviceId)
   if (!id) return false

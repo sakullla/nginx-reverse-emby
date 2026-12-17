@@ -596,6 +596,7 @@
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
+  line-height: 1.45;
   color: var(--color-text-secondary);
   word-break: break-all;
 }
@@ -693,11 +694,12 @@
   margin-top: 0;
 }
 
-.logs-card__meta-code {
+.logs-card__meta-box {
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--color-bg-surface);
   border: 1px solid var(--color-border-subtle);
+  min-width: 0;
 }
 
 /* Pagination */

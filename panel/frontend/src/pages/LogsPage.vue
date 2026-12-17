@@ -106,7 +106,8 @@ import {
   buildServiceLookupMap,
   isAgentOnline,
   positiveIntString,
-  safeApiFn
+  safeApiFn,
+  serviceMatchesAgent
 } from '../components/logs'
 import * as panelApi from '../api'
 import { useI18n } from '../i18n'
@@ -127,6 +128,10 @@ const activeTab = ref(normalizeTab(route.query?.tab))
 const initialServiceId = computed(() => {
   const raw = Array.isArray(route.query?.service_id) ? route.query.service_id[0] : route.query?.service_id
   return positiveIntString(raw)
+})
+const routeAgentId = computed(() => {
+  const raw = Array.isArray(route.query?.agent_id) ? route.query.agent_id[0] : route.query?.agent_id
+  return String(raw || '').trim()
 })
 
 const tabItems = computed(() => [
@@ -268,17 +273,62 @@ function handleAgentChange(nextId) {
   selectedAgentId.value = String(nextId || '')
 }
 
-async function loadAgents() {
+function resolveServiceTargetAgentId(serviceId) {
+  if (!serviceId || !agents.value.length) return ''
+  const record = serviceMap.value.get(serviceId)
+  const raw = record?.raw
+  if (!raw) return ''
+  const entryId = String(raw.entry_agent_id || '').trim()
+  if (entryId) {
+    const entryAgent = agents.value.find((a) => a.id === entryId)
+    if (entryAgent) return entryAgent.id
+  }
+  const matchedNode = agents.value.find((a) => serviceMatchesAgent(raw, a.id))
+  return matchedNode?.id || ''
+}
+
+function resolvePreferredAgentId() {
+  if (!agents.value.length) return ''
+  if (routeAgentId.value) {
+    const matched = agents.value.find((a) => a.id === routeAgentId.value)
+    if (matched) return matched.id
+  }
+  const serviceAgent = resolveServiceTargetAgentId(initialServiceId.value)
+  if (serviceAgent) return serviceAgent
+  const preferred =
+    agents.value.find((a) => a.is_local) ||
+    agents.value.find((a) => isAgentOnline(a)) ||
+    agents.value[0]
+  return preferred?.id || ''
+}
+
+watch(
+  () => [routeAgentId.value, initialServiceId.value],
+  ([nextRouteAgent, nextServiceId], [prevRouteAgent, prevServiceId]) => {
+    if (!agents.value.length) return
+    if (nextRouteAgent && nextRouteAgent !== prevRouteAgent) {
+      const matched = agents.value.find((a) => a.id === nextRouteAgent)
+      if (matched) {
+        selectedAgentId.value = matched.id
+        return
+      }
+    }
+    if (nextServiceId && nextServiceId !== prevServiceId && !nextRouteAgent) {
+      const targetAgent = resolveServiceTargetAgentId(nextServiceId)
+      if (targetAgent) {
+        selectedAgentId.value = targetAgent
+      }
+    }
+  }
+)
+
+async function loadAgents({ selectInitial = true } = {}) {
   agentsError.value = ''
   try {
     const list = await panelApi.fetchAgents()
     agents.value = Array.isArray(list) ? list : []
-    if (!selectedAgentId.value && agents.value.length > 0) {
-      const preferred =
-        agents.value.find((a) => a.is_local) ||
-        agents.value.find((a) => isAgentOnline(a)) ||
-        agents.value[0]
-      selectedAgentId.value = preferred?.id || ''
+    if (selectInitial && !selectedAgentId.value && agents.value.length > 0) {
+      selectedAgentId.value = resolvePreferredAgentId()
     }
     return true
   } catch (err) {
@@ -308,7 +358,13 @@ async function handleRetryAgents() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadAgents(), loadServicesLookup()])
+  const [agentsOk] = await Promise.all([
+    loadAgents({ selectInitial: false }),
+    loadServicesLookup()
+  ])
+  if (agentsOk && !selectedAgentId.value && agents.value.length > 0) {
+    selectedAgentId.value = resolvePreferredAgentId()
+  }
 })
 
 onUnmounted(() => {
