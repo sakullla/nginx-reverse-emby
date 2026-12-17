@@ -1,0 +1,328 @@
+<template>
+  <div class="svc-resources" data-testid="service-resources-tab">
+    <!-- Nodes -->
+    <section class="svc-resources__card" data-testid="resources-nodes-section">
+      <div class="svc-resources__head">
+        <h4 class="svc-resources__title">{{ t('serviceCenter.resources.nodesTitle') }}</h4>
+        <RouterLink class="svc-resources__manage-link" to="/agents">
+          {{ t('serviceCenter.resources.openNodesPage') }}
+        </RouterLink>
+      </div>
+      <div class="svc-resources__list">
+        <div v-for="node in nodeItems" :key="node.agent_id" class="svc-resources__row">
+          <div class="svc-resources__row-main">
+            <RouterLink class="svc-resources__link" :to="`/agents/${encodeURIComponent(node.agent_id)}`">
+              {{ node.name }}
+            </RouterLink>
+            <div class="svc-resources__badges">
+              <BaseBadge v-for="role in node.roles" :key="role" tone="neutral" size="sm">
+                {{ roleLabel(role) }}
+              </BaseBadge>
+              <BaseBadge v-if="node.needsUpgrade" tone="warning" size="sm">
+                {{ t('serviceCenter.nodeState.needsUpgrade') }}
+              </BaseBadge>
+            </div>
+          </div>
+          <StatusPill :status="node.online ? 'online' : 'offline'" :label="node.online ? t('common.online') : t('common.offline')" size="sm" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Certificate (only for HTTPS web services — R5) -->
+    <section v-if="certInfo.applicable" class="svc-resources__card" data-testid="resources-cert-section">
+      <div class="svc-resources__head">
+        <h4 class="svc-resources__title">{{ t('serviceCenter.resources.certificateTitle') }}</h4>
+        <RouterLink class="svc-resources__manage-link" to="/certs">
+          {{ t('serviceCenter.resources.openCertsPage') }}
+        </RouterLink>
+      </div>
+      <div class="svc-resources__row">
+        <div class="svc-resources__row-main">
+          <code class="svc-resources__mono">{{ certDomain || '—' }}</code>
+          <span v-if="certInfo.detail && certInfo.state === 'error'" class="svc-resources__error">
+            {{ certInfo.detail }}
+          </span>
+        </div>
+        <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
+      </div>
+    </section>
+
+    <!-- Relay Listeners (R4, R9) -->
+    <section class="svc-resources__card" data-testid="resources-relay-section">
+      <div class="svc-resources__head">
+        <h4 class="svc-resources__title">{{ t('serviceCenter.resources.relayTitle') }}</h4>
+        <RouterLink class="svc-resources__manage-link" to="/relay-listeners">
+          {{ t('serviceCenter.resources.openRelayPage') }}
+        </RouterLink>
+      </div>
+      <div v-if="listenerItems.length" class="svc-resources__list">
+        <div v-for="item in listenerItems" :key="item.id" class="svc-resources__row">
+          <div class="svc-resources__row-main">
+            <strong class="svc-resources__label">{{ item.name }}</strong>
+            <span class="svc-resources__sub">{{ item.endpoint }} · {{ item.agentName }}</span>
+          </div>
+          <BaseBadge :tone="item.managed ? 'primary' : 'neutral'" size="sm">
+            {{ item.managed ? t('serviceCenter.resources.managedByService') : t('serviceCenter.resources.sharedListener') }}
+          </BaseBadge>
+        </div>
+      </div>
+      <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noRelayListeners') }}</p>
+    </section>
+
+    <!-- Egress Profile & Policy -->
+    <div class="svc-resources__pair">
+      <section class="svc-resources__card" data-testid="resources-egress-section">
+        <div class="svc-resources__head">
+          <h4 class="svc-resources__title">{{ t('serviceCenter.resources.egressTitle') }}</h4>
+          <RouterLink class="svc-resources__manage-link" to="/egress-profiles">
+            {{ t('serviceCenter.resources.openEgressPage') }}
+          </RouterLink>
+        </div>
+        <div v-if="egressProfile" class="svc-resources__row">
+          <strong class="svc-resources__label">{{ egressProfile.name }}</strong>
+          <BaseBadge tone="neutral" size="sm" mono>#{{ egressProfile.id }}</BaseBadge>
+        </div>
+        <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.egressDirect') }}</p>
+      </section>
+
+      <section class="svc-resources__card" data-testid="resources-policy-section">
+        <div class="svc-resources__head">
+          <h4 class="svc-resources__title">{{ t('serviceCenter.resources.policyTitle') }}</h4>
+          <RouterLink class="svc-resources__manage-link" to="/plugins">
+            {{ t('serviceCenter.resources.openPluginsPage') }}
+          </RouterLink>
+        </div>
+        <div v-if="policyId" class="svc-resources__row">
+          <code class="svc-resources__mono">{{ policyId }}</code>
+          <BaseBadge tone="primary" size="sm">{{ t('serviceCenter.resources.policyBound') }}</BaseBadge>
+        </div>
+        <p v-else class="svc-resources__empty">{{ t('serviceCenter.resources.noPolicy') }}</p>
+      </section>
+    </div>
+
+    <!-- Observability Links (Logs & Alerts filtered by service_id — R10) -->
+    <section class="svc-resources__card" data-testid="resources-observability-section">
+      <div class="svc-resources__head">
+        <h4 class="svc-resources__title">{{ t('serviceCenter.resources.observabilityTitle') }}</h4>
+      </div>
+      <div class="svc-resources__links-row">
+        <RouterLink
+          class="btn btn--secondary btn--sm"
+          :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+          data-testid="resources-logs-link"
+        >
+          {{ t('serviceCenter.links.viewAccessLogs') }}
+        </RouterLink>
+        <RouterLink
+          class="btn btn--secondary btn--sm"
+          :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
+          data-testid="resources-alerts-link"
+        >
+          {{ t('serviceCenter.links.viewAlerts') }}
+        </RouterLink>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { BaseBadge, StatusPill } from '../../base'
+import { useI18n } from '../../../i18n'
+import {
+  findAgentName,
+  serviceCertificateInfo,
+  serviceRelayListenerIds
+} from '../list/servicePresenter.js'
+
+const props = defineProps({
+  service: { type: Object, required: true },
+  agents: { type: Array, default: () => [] },
+  relayListeners: { type: Array, default: () => [] },
+  egressProfiles: { type: Array, default: () => [] }
+})
+
+const { t } = useI18n()
+
+const nodeItems = computed(() => {
+  const fromNodes = Array.isArray(props.service?.nodes) ? props.service.nodes : []
+  if (fromNodes.length) {
+    return fromNodes.map((node) => ({
+      agent_id: node.agent_id,
+      name: node.name || findAgentName(node.agent_id, props.agents),
+      roles: Array.isArray(node.roles) ? node.roles : [],
+      online: node.online !== false,
+      needsUpgrade: node.state === 'blocked' || node.blocked === 'needs_upgrade'
+    }))
+  }
+  const fallback = []
+  if (props.service?.entry_agent_id) {
+    fallback.push({
+      agent_id: props.service.entry_agent_id,
+      name: findAgentName(props.service.entry_agent_id, props.agents),
+      roles: ['entry'],
+      online: true,
+      needsUpgrade: false
+    })
+  }
+  return fallback
+})
+
+const certInfo = computed(() => serviceCertificateInfo(props.service, t))
+const certDomain = computed(() => props.service?.certificate?.domain || props.service?.state?.certificate?.domain || '')
+
+const listenerItems = computed(() => {
+  const ids = serviceRelayListenerIds(props.service)
+  const managedId = Number(props.service?.routing?.managed_listener_id) || 0
+  return ids.map((id) => {
+    const found = (props.relayListeners || []).find((item) => Number(item?.id) === id)
+    return {
+      id,
+      name: found?.name || t('serviceCenter.resources.listenerFallback', { id }),
+      endpoint: found ? `${found.public_host || found.listen_host || '0.0.0.0'}:${found.listen_port || ''}` : `#${id}`,
+      agentName: found?.agent_id ? findAgentName(found.agent_id, props.agents) : '—',
+      managed: (managedId > 0 && id === managedId) || Number(found?.managed_by_service_id) === Number(props.service?.id)
+    }
+  })
+})
+
+const egressProfile = computed(() => {
+  const id = Number(props.service?.egress_profile_id) || 0
+  if (id <= 0) return null
+  const found = (props.egressProfiles || []).find((item) => Number(item?.id) === id)
+  return found || { id, name: `#${id}` }
+})
+
+const policyId = computed(() => {
+  const ref = props.service?.policy_ref
+  if (!ref) return ''
+  if (typeof ref === 'string') return ref
+  return ref.policy_id || ref.id || ''
+})
+
+function roleLabel(role) {
+  const key = `serviceCenter.nodeRoles.${role}`
+  const translated = t(key)
+  return translated === key ? role : translated
+}
+</script>
+
+<style scoped>
+.svc-resources {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.svc-resources__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.svc-resources__card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-card);
+  background: var(--color-bg-surface);
+  min-width: 0;
+}
+
+.svc-resources__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.svc-resources__title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.svc-resources__manage-link {
+  font-size: var(--text-xs);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.svc-resources__manage-link:hover {
+  text-decoration: underline;
+}
+
+.svc-resources__list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.svc-resources__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+
+.svc-resources__row-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.svc-resources__link {
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+  text-decoration: none;
+}
+
+.svc-resources__link:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.svc-resources__badges,
+.svc-resources__links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.svc-resources__label {
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+}
+
+.svc-resources__sub,
+.svc-resources__empty {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.svc-resources__mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.svc-resources__error {
+  font-size: var(--text-xs);
+  color: var(--color-danger);
+}
+
+@media (max-width: 760px) {
+  .svc-resources__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

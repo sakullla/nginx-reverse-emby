@@ -1,0 +1,403 @@
+// Pure presentation helpers for the Service Center list and detail views.
+// Keeps formatting, traffic no-data rules, delete-impact computation and
+// connectivity hints deterministic and testable without Vue or transport.
+import { serviceEntryLabel } from '../../../api/serviceModel.js'
+import { formatBytes } from '../../../utils/trafficStats.js'
+
+function text(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+export function isHttpUrl(value) {
+  try {
+    const url = new URL(text(value))
+    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+export function safeHttpHref(value) {
+  const raw = text(value)
+  return isHttpUrl(raw) ? raw : ''
+}
+
+export function serviceDisplayName(service = {}, t) {
+  const name = text(service?.name)
+  if (name) return name
+  const entry = serviceEntryLabel(service)
+  if (entry) return entry
+  if (service?.id != null && service.id !== '') {
+    return t ? t('serviceShell.detail.title', { id: service.id }) : `#${service.id}`
+  }
+  return t ? t('serviceCenter.common.unnamed') : 'Service'
+}
+
+export function serviceKindLabel(service = {}, t) {
+  const kind = text(service?.kind).toLowerCase()
+  if (kind === 'port') return t('serviceCenter.kinds.port')
+  return t('serviceCenter.kinds.web')
+}
+
+export function servicePortModeLabel(service = {}, t) {
+  if (service?.kind !== 'port') return ''
+  const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
+  const proto = text(service?.entry?.protocol).toUpperCase() || 'TCP'
+  if (mode === 'tls_sni') return t('serviceCenter.portModes.tlsSni')
+  if (mode === 'proxy') return t('serviceCenter.portModes.proxy')
+  const start = Number(service?.entry?.listen_port) || 0
+  const end = Number(service?.entry?.listen_port_end) || 0
+  if (end > start) return t('serviceCenter.portModes.range', { proto })
+  return proto
+}
+
+export function serviceEntrySummary(service = {}) {
+  const label = serviceEntryLabel(service)
+  if (service?.kind === 'port' && service?.entry?.listen_mode === 'tls_sni') {
+    const hosts = Array.isArray(service.entry.sni_hosts) ? service.entry.sni_hosts.filter(Boolean) : []
+    if (hosts.length) {
+      return `${label} (${hosts.slice(0, 2).join(', ')}${hosts.length > 2 ? ` +${hosts.length - 2}` : ''})`
+    }
+  }
+  return label
+}
+
+export function serviceBackendLabels(service = {}, t) {
+  const backends = Array.isArray(service?.backends) ? service.backends : []
+  return backends.map((backend) => {
+    if (!backend || typeof backend !== 'object') return ''
+    if (backend.kind === 'plugin_provider' || backend.plugin_provider) {
+      const provider = backend.plugin_provider || {}
+      const name = text(provider.provider_id) || (t ? t('serviceCenter.common.pluginBackend') : 'Plugin')
+      const instance = text(provider.instance_id)
+      return instance ? `${name} · ${instance}` : name
+    }
+    if (text(backend.url)) return text(backend.url)
+    if (text(backend.host)) {
+      return backend.port ? `${text(backend.host)}:${backend.port}` : text(backend.host)
+    }
+    return ''
+  }).filter(Boolean)
+}
+
+export function serviceBackendsSummary(service = {}, t) {
+  if (service?.kind === 'port' && service?.entry?.listen_mode === 'proxy') {
+    return t('serviceCenter.common.proxyEntryNoBackend')
+  }
+  const labels = serviceBackendLabels(service, t)
+  if (!labels.length) return t('serviceCenter.common.noBackend')
+  if (labels.length === 1) return labels[0]
+  return t('serviceCenter.common.multipleBackends', { first: labels[0], count: labels.length })
+}
+
+export function findAgentName(agentId, agents = []) {
+  const id = text(agentId)
+  if (!id) return ''
+  const found = (Array.isArray(agents) ? agents : []).find((agent) => text(agent?.id) === id)
+  return text(found?.name) || id
+}
+
+export function servicePathInfo(service = {}, t) {
+  const path = service?.path || {}
+  const mode = text(path.mode || service?.routing?.path_mode || 'auto').toLowerCase()
+  const keyMap = {
+    direct: 'serviceCenter.path.direct',
+    relay: 'serviceCenter.path.relay',
+    custom: 'serviceCenter.path.custom',
+    auto: 'serviceCenter.path.auto'
+  }
+  const label = t(keyMap[mode] || 'serviceCenter.path.auto')
+  const determined = path.determined !== false
+  const tone = mode === 'relay' || mode === 'custom' ? 'primary' : (determined ? 'neutral' : 'warning')
+  return {
+    mode,
+    label,
+    determined,
+    reason: text(path.reason),
+    summary: text(path.summary),
+    tone
+  }
+}
+
+export function isHttpsWebService(service = {}) {
+  return service?.kind === 'web' && text(service?.entry?.frontend_url).toLowerCase().startsWith('https://')
+}
+
+export function serviceCertificateInfo(service = {}, t) {
+  if (!isHttpsWebService(service)) {
+    return { applicable: false, state: 'none', label: '', detail: '', tone: 'neutral', expiry: '' }
+  }
+  const cert = service?.certificate || service?.state?.certificate || null
+  const state = text(cert?.state).toLowerCase() || 'pending'
+  const expiry = text(cert?.not_after)
+  if (state === 'ready') {
+    return {
+      applicable: true,
+      state: 'ready',
+      label: expiry ? t('serviceCenter.certificate.expiresAt', { date: formatShortDate(expiry) }) : t('serviceCenter.certificate.ready'),
+      detail: text(cert?.domain),
+      tone: 'success',
+      expiry
+    }
+  }
+  if (state === 'error' || state === 'failed') {
+    return {
+      applicable: true,
+      state: 'error',
+      label: t('serviceCenter.certificate.failed'),
+      detail: text(cert?.last_error),
+      tone: 'danger',
+      expiry
+    }
+  }
+  if (state === 'issuing' || state === 'pending') {
+    return {
+      applicable: true,
+      state: 'pending',
+      label: t('serviceCenter.certificate.preparing'),
+      detail: text(cert?.domain),
+      tone: 'primary',
+      expiry
+    }
+  }
+  return {
+    applicable: true,
+    state: 'unknown',
+    label: t('serviceCenter.certificate.notReady'),
+    detail: text(cert?.domain),
+    tone: 'warning',
+    expiry
+  }
+}
+
+export function formatShortDate(iso) {
+  const raw = text(iso)
+  if (!raw) return ''
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})/)
+  return match ? match[1] : raw
+}
+
+export function formatServiceTimestamp(iso, localeValue = 'zh-CN') {
+  const raw = text(iso)
+  if (!raw) return '—'
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return raw
+  try {
+    return new Intl.DateTimeFormat(localeValue === 'en-US' ? 'en-US' : 'zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).format(date)
+  } catch {
+    return raw
+  }
+}
+
+/**
+ * Strictly distinguish missing/disabled traffic from a real 0-byte bucket (R10).
+ * Returns null when traffic stats are globally disabled.
+ */
+export function resolveServiceTrafficState(rawSummary, serviceId, { enabled = true } = {}) {
+  if (!enabled) return { state: 'disabled', bucket: null, nodeTotal: 0 }
+  if (!rawSummary || typeof rawSummary !== 'object') {
+    return { state: 'no_data', bucket: null, nodeTotal: 0 }
+  }
+  const buckets = Array.isArray(rawSummary.services) ? rawSummary.services : []
+  const found = buckets.find((item) => String(item?.scope_id) === String(serviceId))
+  if (!found) {
+    return { state: 'no_data', bucket: null, nodeTotal: Number(rawSummary.used_bytes) || 0 }
+  }
+  const rx = Number(found.rx_bytes)
+  const tx = Number(found.tx_bytes)
+  const accounted = Number(found.accounted_bytes)
+  const hasAny = Number.isFinite(accounted) || Number.isFinite(rx) || Number.isFinite(tx)
+  if (!hasAny) {
+    return { state: 'no_data', bucket: null, nodeTotal: Number(rawSummary.used_bytes) || 0 }
+  }
+  const rxBytes = Number.isFinite(rx) ? Math.max(0, rx) : 0
+  const txBytes = Number.isFinite(tx) ? Math.max(0, tx) : 0
+  const accountedBytes = Number.isFinite(accounted) ? Math.max(0, accounted) : rxBytes + txBytes
+  return {
+    state: 'ready',
+    bucket: { rx_bytes: rxBytes, tx_bytes: txBytes, accounted_bytes: accountedBytes },
+    nodeTotal: Number(rawSummary.used_bytes) || 0
+  }
+}
+
+export function formatTrafficDisplay(trafficState, t) {
+  if (!trafficState || trafficState.state === 'disabled') return ''
+  if (trafficState.state !== 'ready' || !trafficState.bucket) return t('serviceCenter.traffic.noData')
+  return formatBytes(trafficState.bucket.accounted_bytes)
+}
+
+export function serviceHasNeedsUpgrade(service = {}) {
+  if (service?.status === 'blocked') return true
+  const nodes = Array.isArray(service?.nodes) ? service.nodes : []
+  return nodes.some((node) => node?.state === 'blocked' || node?.blocked === 'needs_upgrade')
+}
+
+export function serviceNeedsUpgradeNodes(service = {}) {
+  const nodes = Array.isArray(service?.nodes) ? service.nodes : []
+  return nodes.filter((node) => node?.state === 'blocked' || node?.blocked === 'needs_upgrade')
+}
+
+export function serviceCanRetry(service = {}) {
+  if (!service) return false
+  if (['failed', 'degraded', 'pending', 'deleting'].includes(service.status)) return true
+  if (service.certificate?.state === 'error' || service.state?.certificate?.state === 'error') return true
+  if (service.cutover?.last_error) return true
+  return false
+}
+
+export function serviceCheckTone(check = {}) {
+  if (check?.stale) return 'warning'
+  const status = text(check?.status).toLowerCase()
+  if (status === 'ok' || status === 'connected' || status === 'ready') return 'success'
+  if (status === 'failed' || status === 'error') return 'danger'
+  if (status === 'blocked') return 'warning'
+  if (status === 'pending' || status === 'http_status') return 'primary'
+  return 'neutral'
+}
+
+export function serviceConnectivityCommand(service = {}, agents = []) {
+  if (service?.kind === 'web') {
+    const url = safeHttpHref(service?.entry?.frontend_url)
+    return url ? `curl -I ${url}` : ''
+  }
+  const proto = text(service?.entry?.protocol).toLowerCase() || 'tcp'
+  const port = Number(service?.entry?.listen_port) || 0
+  if (!port) return ''
+  const entryHost = text(service?.entry?.listen_host)
+  const agent = (Array.isArray(agents) ? agents : []).find((item) => text(item?.id) === text(service?.entry_agent_id))
+  const host = (entryHost && entryHost !== '0.0.0.0' && entryHost !== '::')
+    ? entryHost
+    : (text(agent?.public_host) || text(service?.routing?.relay_public_host) || '<entry-host>')
+  if (proto === 'udp') return `nc -zvu ${host} ${port}`
+  if (service?.entry?.listen_mode === 'tls_sni') {
+    const sni = Array.isArray(service.entry.sni_hosts) ? service.entry.sni_hosts[0] : ''
+    if (sni) return `openssl s_client -connect ${host}:${port} -servername ${sni}`
+  }
+  return `nc -zv ${host} ${port}`
+}
+
+export function serviceRelayListenerIds(service = {}) {
+  const ids = new Set()
+  const managed = Number(service?.routing?.managed_listener_id)
+  if (Number.isInteger(managed) && managed > 0) ids.add(managed)
+  const layers = Array.isArray(service?.routing?.relay_layers) ? service.routing.relay_layers : []
+  for (const layer of layers) {
+    if (!Array.isArray(layer)) continue
+    for (const id of layer) {
+      const num = Number(id)
+      if (Number.isInteger(num) && num > 0) ids.add(num)
+    }
+  }
+  return [...ids]
+}
+
+/**
+ * Compute deletion impact for single or batch service delete confirmation (R9):
+ * - stopped: entries that will stop accepting traffic
+ * - cleaned: service-dedicated resources (e.g. managed Relay listener not shared)
+ * - retained: shared resources kept intact with clear reasons
+ */
+export function computeDeleteImpact(servicesInput, { agents = [], relayListeners = [], t } = {}) {
+  const services = Array.isArray(servicesInput) ? servicesInput.filter(Boolean) : (servicesInput ? [servicesInput] : [])
+  const stopped = []
+  const cleaned = []
+  const retained = []
+  const seenRetained = new Set()
+
+  const addRetained = (item) => {
+    const key = `${item.kind}:${item.id || ''}:${item.reason}`
+    if (seenRetained.has(key)) return
+    seenRetained.add(key)
+    retained.push(item)
+  }
+
+  for (const service of services) {
+    stopped.push({
+      serviceId: service.id,
+      serviceName: serviceDisplayName(service, t),
+      entry: serviceEntryLabel(service) || serviceDisplayName(service, t),
+      agentId: service.entry_agent_id,
+      agentName: findAgentName(service.entry_agent_id, agents)
+    })
+
+    if (service.cutover?.from_agent_id && service.cutover.from_agent_id !== service.entry_agent_id) {
+      stopped.push({
+        serviceId: service.id,
+        serviceName: serviceDisplayName(service, t),
+        entry: serviceEntryLabel(service),
+        agentId: service.cutover.from_agent_id,
+        agentName: findAgentName(service.cutover.from_agent_id, agents)
+      })
+    }
+
+    // If the control plane already computed deletion impact (status=deleting), prefer it.
+    if (Array.isArray(service.deletion?.retained) && service.deletion.retained.length) {
+      for (const item of service.deletion.retained) {
+        addRetained({
+          kind: text(item?.kind) || 'resource',
+          id: text(item?.id),
+          reason: text(item?.reason) || t('serviceCenter.delete.retainedGeneric')
+        })
+      }
+      continue
+    }
+
+    const managedId = Number(service?.routing?.managed_listener_id) || 0
+    const allListenerIds = serviceRelayListenerIds(service)
+
+    for (const lid of allListenerIds) {
+      const listener = (Array.isArray(relayListeners) ? relayListeners : []).find((item) => Number(item?.id) === lid)
+      const isDedicated = managedId > 0 && lid === managedId && (!listener || Number(listener.managed_by_service_id) === Number(service.id))
+      const refServices = Array.isArray(listener?.referenced_by_services) ? listener.referenced_by_services : []
+      const otherRefs = refServices.filter((ref) => Number(ref?.id ?? ref) !== Number(service.id))
+
+      if (isDedicated && otherRefs.length === 0) {
+        cleaned.push({
+          kind: 'relay_listener',
+          id: String(lid),
+          label: listener?.name ? `${listener.name} (#${lid})` : `#${lid}`,
+          reason: t('serviceCenter.delete.cleanedDedicatedListener')
+        })
+      } else {
+        addRetained({
+          kind: 'relay_listener',
+          id: listener?.name ? `${listener.name} (#${lid})` : `#${lid}`,
+          reason: t('serviceCenter.delete.retainedSharedListener')
+        })
+      }
+    }
+
+    if (isHttpsWebService(service)) {
+      const domain = text(service.certificate?.domain || service.state?.certificate?.domain)
+      addRetained({
+        kind: 'certificate',
+        id: domain,
+        reason: t('serviceCenter.delete.retainedSharedCertificate')
+      })
+    }
+  }
+
+  addRetained({
+    kind: 'agent',
+    id: '',
+    reason: t('serviceCenter.delete.retainedNodes')
+  })
+
+  if (!retained.some((item) => item.kind === 'relay_listener') && services.some((s) => s?.routing?.path_mode === 'relay' || s?.routing?.path_mode === 'custom')) {
+    addRetained({
+      kind: 'relay_listener',
+      id: '',
+      reason: t('serviceCenter.delete.retainedSharedListener')
+    })
+  }
+
+  return { stopped, cleaned, retained }
+}

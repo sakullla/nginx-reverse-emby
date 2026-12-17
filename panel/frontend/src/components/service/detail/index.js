@@ -1,0 +1,5 @@
+export { default as ServiceTopologyDiagram } from './ServiceTopologyDiagram.vue'
+export { default as ServiceOverviewTab } from './ServiceOverviewTab.vue'
+export { default as ServiceTrafficTab } from './ServiceTrafficTab.vue'
+export { default as ServiceDiagnosticsTab } from './ServiceDiagnosticsTab.vue'
+export { default as ServiceResourcesTab } from './ServiceResourcesTab.vue'
