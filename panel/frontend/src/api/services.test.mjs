@@ -250,7 +250,7 @@ describe('service error mapping', () => {
 })
 
 describe('service model helpers', () => {
-  it('builds a PUT input from a view without control-plane state or password hashes', () => {
+  it('builds a PUT input from a view without control-plane state or password hashes while preserving legacy_unmapped', () => {
     const input = services.serviceInputFromView(webView)
 
     expect(input).toEqual({
@@ -266,9 +266,27 @@ describe('service model helpers', () => {
       options: {
         proxy_redirect: true,
         pass_proxy_headers: false,
-        basic_auth: { enabled: true, realm: 'R', users: [{ username: 'ops' }] }
+        basic_auth: { enabled: true, realm: 'R', users: [{ username: 'ops' }] },
+        legacy_unmapped: { a: 1 }
       }
     })
+    expect(input.options.legacy_unmapped).not.toBe(webView.options.legacy_unmapped)
+
+    const withoutLegacy = services.serviceInputFromView({ ...webView, options: { proxy_redirect: false } })
+    expect('legacy_unmapped' in withoutLegacy.options).toBe(false)
+
+    const portInput = services.serviceInputFromView({
+      kind: 'port',
+      name: 'Game',
+      entry_agent_id: 'local',
+      enabled: true,
+      entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' },
+      backends: [{ host: '10.0.0.2', port: 25565 }],
+      routing: { path_mode: 'auto' },
+      options: { tuning: { proxy_protocol: { decode: true } }, legacy_unmapped: { proxy_egress_mode: 'socks' } }
+    })
+    expect(portInput.options.legacy_unmapped).toEqual({ proxy_egress_mode: 'socks' })
+    expect(portInput.options.tuning).toEqual({ proxy_protocol: { decode: true } })
   })
 
   it('labels entries and lists the nodes a service runs on', () => {

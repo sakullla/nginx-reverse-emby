@@ -214,11 +214,11 @@ function cloneJSON(value) {
  * Build a complete PUT input from a service view (for edits that start from
  * the stored service). Control-plane state (status, nodes, checks, state,
  * revision, managed listener) is not part of the input. Basic auth users are
- * sent without passwords so the stored hashes are kept.
+ * sent without passwords so the stored hashes are kept, and rule-era values
+ * in options.legacy_unmapped are preserved verbatim.
  */
 export function serviceInputFromView(view = {}) {
   const options = cloneJSON(view.options || {}) || {}
-  delete options.legacy_unmapped
   if (options.basic_auth) {
     options.basic_auth = {
       enabled: options.basic_auth.enabled === true,

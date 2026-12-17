@@ -138,7 +138,11 @@ describe('dev mock service center', () => {
 
   it('moves an entry with a parallel cutover that waits for completion', async () => {
     const created = await mocks.createService({
-      kind: 'web', entry_agent_id: 'local', entry: { frontend_url: 'http://move.example.com' }, backends: [{ url: 'http://127.0.0.1:2' }]
+      kind: 'web',
+      entry_agent_id: 'local',
+      entry: { frontend_url: 'http://move.example.com' },
+      backends: [{ url: 'http://127.0.0.1:2' }],
+      options: { legacy_unmapped: { custom_flag: 'preserved' } }
     })
     settle()
     const view = await mocks.fetchService(created.service.id)
@@ -147,8 +151,10 @@ describe('dev mock service center', () => {
 
     expect(updated.plan.cutover).toMatchObject({ mode: 'parallel', from_agent_id: 'local', to_agent_id: 'edge-1' })
     expect(updated.service.cutover).toMatchObject({ awaiting_completion: true })
+    expect(updated.service.options.legacy_unmapped).toEqual({ custom_flag: 'preserved' })
     settle()
     expect((await mocks.fetchService(view.id)).cutover).toBeTruthy()
+    expect((await mocks.fetchService(view.id)).options.legacy_unmapped).toEqual({ custom_flag: 'preserved' })
     await mocks.completeServiceCutover(view.id)
     settle()
     expect((await mocks.fetchService(view.id)).cutover).toBeUndefined()
