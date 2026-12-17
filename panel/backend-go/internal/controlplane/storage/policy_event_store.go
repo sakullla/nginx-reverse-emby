@@ -19,9 +19,9 @@ import (
 const (
 	pluginPolicyEventDefaultLimit       = 100
 	pluginPolicyEventMaxLimit           = 500
-	pluginPolicyEventMaxBatch           = 256
-	pluginPolicyEventRetentionPerPlugin = 5000
-	pluginPolicyEventRetentionAge       = 30 * 24 * time.Hour
+	pluginPolicyEventMaxBatch           = 128
+	pluginPolicyEventRetentionPerPlugin = 1500
+	pluginPolicyEventRetentionAge       = DefaultLogRetentionAge
 	pluginPolicyEventPathMaxBytes       = 512
 	pluginPolicyEventSiteMaxBytes       = 256
 )

@@ -3,8 +3,8 @@ package model
 import "time"
 
 const (
-	MaxPendingPolicyEvents      = 512
-	MaxPolicyEventsPerHeartbeat = 128
+	MaxPendingPolicyEvents      = 256
+	MaxPolicyEventsPerHeartbeat = 64
 	MaxPolicyEventPathBytes     = 512
 	MaxPolicyEventSiteBytes     = 256
 )
