@@ -15,7 +15,7 @@ func TestPluginPolicyEventStoreRecordListFilterPaginateAndPrune(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	base := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
 	reports := []PluginPolicyEventReport{
 		{
 			EventID:       "evt-1",
