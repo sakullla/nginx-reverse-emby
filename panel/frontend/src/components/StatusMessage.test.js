@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import StatusMessage from './StatusMessage.vue'
 import { messageStore } from '../stores/messages'
+import { setLocale } from '../i18n'
+import { installDocumentI18n } from '../i18n/domTranslator.js'
 
 let wrapper
 
@@ -12,6 +14,7 @@ afterEach(() => {
   messageStore.clearAll()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  setLocale('zh-CN', { persist: false })
 })
 
 describe('StatusMessage', () => {
@@ -48,5 +51,25 @@ describe('StatusMessage', () => {
     closeBtn.click()
     await nextTick()
     expect(messageStore.state.messages).toHaveLength(0)
+  })
+
+  it('translates the default toast titles in English mode through the document translator', async () => {
+    setLocale('en-US', { persist: false })
+    wrapper = mount(StatusMessage, { attachTo: document.body })
+    const stop = installDocumentI18n(document.body)
+    try {
+      messageStore.success('ok')
+      messageStore.error('bad')
+      messageStore.info('note')
+      messageStore.warning('careful')
+      await nextTick()
+      // MutationObserver callbacks run as microtasks.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const titles = Array.from(document.body.querySelectorAll('.status-message__title')).map((el) => el.textContent.trim())
+      expect(titles).toEqual(['Success', 'Operation failed', 'Notice', 'Warning'])
+      expect(titles.join(' ')).not.toMatch(/[\u4e00-\u9fff]/)
+    } finally {
+      stop()
+    }
   })
 })

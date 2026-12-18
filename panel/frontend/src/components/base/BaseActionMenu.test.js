@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
+import { setLocale } from '../../i18n'
 import BaseActionMenu from './BaseActionMenu.vue'
 
 const items = [
@@ -60,6 +61,28 @@ describe('BaseActionMenu keyboard support', () => {
     expect(trigger.attributes('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(trigger.element)
 
+    wrapper.unmount()
+  })
+
+  it('localizes the trigger title and accessible name (no Chinese in English mode)', () => {
+    setLocale('en-US', { persist: false })
+    try {
+      const wrapper = mount(BaseActionMenu, { props: { items }, attachTo: document.body })
+      const trigger = wrapper.get('.base-action-menu__trigger')
+      expect(trigger.attributes('title')).toBe('More actions')
+      expect(trigger.attributes('aria-label')).toBe('More actions')
+      wrapper.unmount()
+    } finally {
+      setLocale('zh-CN', { persist: false })
+    }
+    const zh = mount(BaseActionMenu, { props: { items }, attachTo: document.body })
+    expect(zh.get('.base-action-menu__trigger').attributes('aria-label')).toBe('更多操作')
+    zh.unmount()
+  })
+
+  it('accepts an explicit trigger label', () => {
+    const wrapper = mount(BaseActionMenu, { props: { items, label: 'Row actions' }, attachTo: document.body })
+    expect(wrapper.get('.base-action-menu__trigger').attributes('aria-label')).toBe('Row actions')
     wrapper.unmount()
   })
 })

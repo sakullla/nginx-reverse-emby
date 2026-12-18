@@ -8,7 +8,10 @@
       'resource-row--selectable': selectable,
       'resource-row--has-leading': Boolean($slots.leading),
     }"
+    :tabindex="clickable ? 0 : null"
     @click="onRowClick"
+    @keydown.enter.self="onRowKey"
+    @keydown.space.self.prevent="onRowKey"
   >
     <span v-if="selectable" class="resource-row__select">
       <input
@@ -78,7 +81,8 @@ const props = defineProps({
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
   selectLabel: { type: String, default: '' },
-  // Whole-row click (emits `open`) for rows without a title link.
+  // Whole-row click (emits `open`) for rows without a title link. Clickable
+  // rows are also focusable; Enter/Space on the row itself emit `open`.
   clickable: { type: Boolean, default: false },
   // Disabled / paused resources render quieter.
   muted: { type: Boolean, default: false },
@@ -107,6 +111,13 @@ function onRowClick(event) {
   if (event.target instanceof Element && event.target.closest(INTERACTIVE)) return
   emit('open', event)
 }
+
+// Keyboard activation only when the row itself has focus (`.self`), so
+// Enter/Space inside buttons, menus or the checkbox keep their own meaning.
+function onRowKey(event) {
+  if (!props.clickable) return
+  emit('open', event)
+}
 </script>
 
 <style scoped>
@@ -130,6 +141,13 @@ function onRowClick(event) {
 
 .resource-row--clickable {
   cursor: pointer;
+}
+
+/* Inset ring so the list container's rounded clip never hides it. */
+.resource-row--clickable:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--shadow-focus-color);
+  background: var(--color-bg-subtle);
 }
 
 .resource-row--selected,

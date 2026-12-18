@@ -58,6 +58,9 @@ export const ZH_TO_EN_EXACT = Object.freeze({
   '正常': 'Healthy',
   '异常': 'Error',
   '警告': 'Warning',
+  // Default toast titles (stores/messages.js getDefaultTitle).
+  '操作成功': 'Success',
+  '提示': 'Notice',
   '严重': 'Critical',
   '健康': 'Healthy',
   '降级': 'Degraded',

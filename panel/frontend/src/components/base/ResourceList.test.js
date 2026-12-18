@@ -38,7 +38,7 @@ function mountList(rows = []) {
         </ResourceRow>
       </ResourceList>
     `,
-  }, { global: { components: { RouterLink: RouterLinkStub } } })
+  }, { attachTo: document.body, global: { components: { RouterLink: RouterLinkStub } } })
   return wrapper
 }
 
@@ -85,6 +85,35 @@ describe('ResourceList / ResourceRow', () => {
     await row.get('.row-menu').trigger('click')
     await row.get('[data-testid="resource-row-select"]').trigger('click')
     expect(wrapper.emitted('open-row')).toHaveLength(1)
+  })
+
+  it('makes clickable rows keyboard operable: focusable, Enter/Space on the row emit open', async () => {
+    mountList([{ id: 6, meta: '', props: { title: 'Relay A', clickable: true, selectable: true } }])
+    const row = wrapper.get('[data-testid="row-6"]')
+    expect(row.attributes('tabindex')).toBe('0')
+
+    row.element.focus()
+    expect(document.activeElement).toBe(row.element)
+    await row.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('open-row')).toEqual([[6]])
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    row.element.dispatchEvent(space)
+    expect(space.defaultPrevented).toBe(true)
+    expect(wrapper.emitted('open-row')).toEqual([[6], [6]])
+
+    // Enter/Space inside row controls keep their own meaning.
+    await row.get('.row-menu').trigger('keydown', { key: 'Enter' })
+    await row.get('.row-menu').trigger('keydown', { key: ' ' })
+    await row.get('[data-testid="resource-row-select"]').trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('open-row')).toHaveLength(2)
+  })
+
+  it('keeps non-clickable rows out of the tab order and ignores Enter', async () => {
+    mountList([{ id: 9, meta: '', props: { title: 'Static' } }])
+    const row = wrapper.get('[data-testid="row-9"]')
+    expect(row.attributes('tabindex')).toBeUndefined()
+    await row.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('open-row')).toBeUndefined()
   })
 
   it('does not emit open when the row is not clickable', async () => {

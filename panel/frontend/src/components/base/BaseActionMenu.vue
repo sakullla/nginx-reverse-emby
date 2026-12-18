@@ -8,7 +8,7 @@
     <BaseIconButton
       ref="triggerRef"
       class="base-action-menu__trigger"
-      title="更多操作"
+      :title="triggerLabel"
       :aria-expanded="open ? 'true' : 'false'"
       aria-haspopup="menu"
       @click="toggle"
@@ -52,6 +52,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from '../../i18n'
 import BaseIconButton from './BaseIconButton.vue'
 
 const props = defineProps({
@@ -68,9 +69,14 @@ const props = defineProps({
           typeof item.label === 'string',
       ),
   },
+  // Trigger title / accessible name; defaults to the localized "More actions".
+  label: { type: String, default: '' },
 })
 
 const emit = defineEmits(['select'])
+
+const { t } = useI18n()
+const triggerLabel = computed(() => props.label || t('common.moreActions'))
 
 const open = ref(false)
 const rootRef = ref(null)
