@@ -39,16 +39,17 @@ type PKIAuthorityKeyDestroyer interface {
 }
 
 type PKIAuthorityRuntimeOptions struct {
-	Store             pkiAuthorityRuntimeStore
-	Lease             PKILeaseGate
-	Generator         PKIAuthorityGenerator
-	SnapshotSigner    PKIProjectedSecuritySnapshotSigner
-	SnapshotPublisher PKISecuritySnapshotPublisher
-	Tasks             *TaskService
-	KeyDestroyer      PKIAuthorityKeyDestroyer
-	RelayGate         PKIEmergencyRuntimeRelayGate
-	Clock             func() time.Time
-	HeartbeatInterval time.Duration
+	Store                 pkiAuthorityRuntimeStore
+	Lease                 PKILeaseGate
+	Generator             PKIAuthorityGenerator
+	SnapshotSigner        PKIProjectedSecuritySnapshotSigner
+	SnapshotPublisher     PKISecuritySnapshotPublisher
+	Tasks                 *TaskService
+	KeyDestroyer          PKIAuthorityKeyDestroyer
+	RelayGate             PKIEmergencyRuntimeRelayGate
+	Clock                 func() time.Time
+	HeartbeatInterval     time.Duration
+	DispatchRetryInterval time.Duration
 }
 
 // PKIAuthorityRuntime is the production, restart-safe executor behind the
@@ -56,17 +57,18 @@ type PKIAuthorityRuntimeOptions struct {
 // phase mutation here is lease-fenced and persists job/runtime/snapshot/event
 // together before any best-effort control-channel delivery.
 type PKIAuthorityRuntime struct {
-	store             pkiAuthorityRuntimeStore
-	lease             PKILeaseGate
-	generator         PKIAuthorityGenerator
-	snapshotSigner    PKIProjectedSecuritySnapshotSigner
-	snapshotPublisher PKISecuritySnapshotPublisher
-	tasks             *TaskService
-	keyDestroyer      PKIAuthorityKeyDestroyer
-	relayGate         PKIEmergencyRuntimeRelayGate
-	clock             func() time.Time
-	heartbeatInterval time.Duration
-	rotationDispatch  sync.Mutex
+	store                 pkiAuthorityRuntimeStore
+	lease                 PKILeaseGate
+	generator             PKIAuthorityGenerator
+	snapshotSigner        PKIProjectedSecuritySnapshotSigner
+	snapshotPublisher     PKISecuritySnapshotPublisher
+	tasks                 *TaskService
+	keyDestroyer          PKIAuthorityKeyDestroyer
+	relayGate             PKIEmergencyRuntimeRelayGate
+	clock                 func() time.Time
+	heartbeatInterval     time.Duration
+	dispatchRetryInterval time.Duration
+	rotationDispatch      sync.Mutex
 }
 
 type PKIEmergencyRelayRevisionController interface {
@@ -158,11 +160,18 @@ func NewPKIAuthorityRuntime(options PKIAuthorityRuntimeOptions) (*PKIAuthorityRu
 	if options.HeartbeatInterval <= 0 {
 		return nil, fmt.Errorf("%w: authority heartbeat interval must be positive", ErrPKILifecycleInvalid)
 	}
+	if options.DispatchRetryInterval == 0 {
+		options.DispatchRetryInterval = pkiRotationDispatchRetryInterval
+	}
+	if options.DispatchRetryInterval <= 0 {
+		return nil, fmt.Errorf("%w: authority dispatch retry interval must be positive", ErrPKILifecycleInvalid)
+	}
 	return &PKIAuthorityRuntime{
 		store: options.Store, lease: options.Lease, generator: options.Generator,
 		snapshotSigner: options.SnapshotSigner, snapshotPublisher: options.SnapshotPublisher,
 		tasks: options.Tasks, keyDestroyer: options.KeyDestroyer, relayGate: options.RelayGate,
 		clock: options.Clock, heartbeatInterval: options.HeartbeatInterval,
+		dispatchRetryInterval: options.DispatchRetryInterval,
 	}, nil
 }
 
@@ -1187,7 +1196,10 @@ func (r *PKIAuthorityRuntime) recordNormalRotationDispatchOutcome(
 		}
 		next := previous
 		if cause != nil {
-			retryDelay := pkiRotationDispatchRetryInterval
+			retryDelay := r.dispatchRetryInterval
+			if retryDelay <= 0 {
+				retryDelay = pkiRotationDispatchRetryInterval
+			}
 			if r.heartbeatInterval > retryDelay {
 				retryDelay = r.heartbeatInterval
 			}
@@ -1319,7 +1331,11 @@ func (r *PKIAuthorityRuntime) retryNormal(ctx context.Context, row storage.PKILi
 		return err
 	}
 	now := r.clock().UTC()
-	retryAt := now.Add(time.Minute)
+	retryDelay := r.dispatchRetryInterval
+	if retryDelay <= 0 {
+		retryDelay = time.Minute
+	}
+	retryAt := now.Add(retryDelay)
 	return r.store.WithPKITransaction(ctx, func(tx *storage.PKITransaction) error {
 		if err := requirePKIAuthorityLeaseFence(ctx, tx, grant); err != nil {
 			return err

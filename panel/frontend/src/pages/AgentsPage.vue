@@ -842,8 +842,6 @@ function powershellArgument(value) {
   return "'" + String(value).replaceAll("'", "''") + "'"
 }
 
-const joinCommandModeFlag = computed(() => (useOneTimeToken.value ? '' : '--fixed-register-token'))
-
 const joinInstallFlag = computed(() => {
   if (selectedPlatform.value === 'macos') return '--install-launchd'
   if (selectedPlatform.value === 'linux') return '--install-systemd'
@@ -860,7 +858,7 @@ const displayJoinCommand = computed(() => {
   if (joinCommandState.value === 'loading') return t('agents.join.creatingToken')
   if (!activeJoinToken.value) return t('agents.join.tokenNotReady')
   if (selectedPlatform.value === 'windows') {
-    const modeFlag = useOneTimeToken.value ? '' : ' -FixedRegisterToken'
+    const modeFlag = useOneTimeToken.value ? '' : ` -FixedRegisterToken -MasterUrl ${powershellArgument(window.location.origin)}`
     const flags = `-RegisterToken ${powershellArgument(activeJoinToken.value)}${modeFlag} -InstallService`
     if (!joinCAFingerprint.value) {
       return `& ([scriptblock]::Create((irm ${powershellArgument(joinPowerShellScriptUrl.value)}))) ${flags}`
@@ -875,7 +873,7 @@ const displayJoinCommand = computed(() => {
     const assetBaseUrl = `${master}/panel-api/public/agent-assets`
     return `& ([scriptblock]::Create((irm ${powershellArgument(scriptUrl)}))) ${trustedFlags} -AssetBaseUrl ${powershellArgument(assetBaseUrl)}`
   }
-  const modeFlag = joinCommandModeFlag.value ? ` ${joinCommandModeFlag.value}` : ''
+  const modeFlag = useOneTimeToken.value ? '' : ` --fixed-register-token --master-url ${shellArgument(window.location.origin)}`
   const flags = `--register-token ${shellArgument(activeJoinToken.value)}${modeFlag} ${joinInstallFlag.value}`
   if (!joinCAFingerprint.value) return `curl -fsSL ${joinScriptUrl.value} | sh -s -- ${flags}`
 

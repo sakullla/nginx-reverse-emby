@@ -23,6 +23,7 @@ type GenerationEvaluator struct {
 	state             *generationState
 	clock             *hostapi.MonotonicClock
 	capabilityAuditor hostapi.Auditor
+	eventOutbox       *PolicyEventOutbox
 }
 
 func NewGenerationEvaluator(generationID string, definitions []model.PluginPolicy, modules ModuleEvaluator, observer observability.Observer) (*GenerationEvaluator, error) {
@@ -115,6 +116,8 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 			stage:             stage,
 			state:             e.state,
 			observer:          e.observer,
+			eventOutbox:       e.eventOutbox,
+			bufferEvents:      true,
 			clock:             e.clock,
 			capabilityAuditor: e.capabilityAuditor,
 		}
@@ -154,6 +157,11 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 			})
 		}
 		cancel()
+		var payloadToFlush []byte
+		if err == nil && len(response.Payload) > 0 {
+			payloadToFlush = response.Payload
+		}
+		detail, hasDetail, emittedEventID := requestHost.flushPolicyEvents(payloadToFlush)
 		duration := time.Since(started)
 		if typed {
 			check := pluginsdk.PolicyCheckResult{Outcome: pluginsdk.PolicyCheckAllow}
@@ -188,8 +196,12 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 					status = unavailableStatus(decision)
 					reason = applied.Failure
 				}
+				result := Decision{Action: ActionDeny, StatusCode: status, Stage: stage.Kind, PolicyID: policyID, Reason: reason, Observed: decision.Observed, Degraded: decision.Degraded}
+				if !applied.CheckFailed {
+					applyPolicyDecisionMeta(&result, input.extensionPoint, detail, hasDetail, emittedEventID, input.requestID)
+				}
 				e.observe(ctx, observability.PolicyRejection, "denied", stage, policyID, reason, duration)
-				return Decision{Action: ActionDeny, StatusCode: status, Stage: stage.Kind, PolicyID: policyID, Reason: reason, Observed: decision.Observed, Degraded: decision.Degraded}
+				return result
 			}
 			continue
 		}
@@ -216,8 +228,10 @@ func (e *GenerationEvaluator) Evaluate(ctx context.Context, ref *model.PolicyRef
 		switch response.Action {
 		case ActionDeny:
 			status := denyStatus(input.extensionPoint, stage.Kind)
+			result := Decision{Action: ActionDeny, StatusCode: status, Stage: stage.Kind, PolicyID: definition.ID, Reason: "policy-deny", Observed: decision.Observed, Degraded: decision.Degraded}
+			applyPolicyDecisionMeta(&result, input.extensionPoint, detail, hasDetail, emittedEventID, input.requestID)
 			e.observe(ctx, observability.PolicyRejection, "denied", stage, definition.ID, "policy-deny", duration)
-			return Decision{Action: ActionDeny, StatusCode: status, Stage: stage.Kind, PolicyID: definition.ID, Reason: "policy-deny", Observed: decision.Observed, Degraded: decision.Degraded}
+			return result
 		case ActionObserve:
 			decision.Observed = true
 		}
@@ -426,6 +440,89 @@ func denyStatus(extensionPoint string, kind model.PolicyKind) int {
 }
 
 func unavailableStatus(Decision) int { return 503 }
+
+func applyPolicyDecisionMeta(decision *Decision, extensionPoint string, detail policyEventPayloadDetail, hasDetail bool, emittedEventID, requestID string) {
+	if decision == nil {
+		return
+	}
+	if emittedEventID != "" {
+		decision.EventID = emittedEventID
+	} else if trimmed := strings.TrimSpace(requestID); trimmed != "" {
+		decision.EventID = trimmed
+	}
+	if !hasDetail || extensionPoint != ExtensionHTTP {
+		return
+	}
+	if isAllowedPolicyDenyStatus(detail.StatusCode) {
+		decision.StatusCode = detail.StatusCode
+	}
+	if detail.RetryAfter > 0 && (decision.StatusCode == 429 || decision.StatusCode == 503) {
+		retryAfter := detail.RetryAfter
+		const maxRetryAfterSeconds = 365 * 24 * 3600
+		if retryAfter > maxRetryAfterSeconds {
+			retryAfter = maxRetryAfterSeconds
+		}
+		decision.RetryAfterSec = retryAfter
+	}
+	if msg := sanitizePolicyEventField(detail.BlockMessage, maxPolicyEventBlockMessageBytes); msg != "" {
+		decision.ResponseMessage = msg
+	}
+}
+
+func isAllowedPolicyDenyStatus(code int) bool {
+	switch code {
+	case 400, 403, 406, 429, 451:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *GenerationEvaluator) ListPolicyState(instanceID, prefix string, limit int) ([]hostapi.AtomicStateEntry, bool, error) {
+	if e == nil || e.state == nil {
+		return nil, false, errors.New("policy generation state is unavailable")
+	}
+	if err := pluginsdk.ValidatePolicyIdentity(instanceID); err != nil {
+		return nil, false, fmt.Errorf("policy state instance id: %w", err)
+	}
+	if err := validatePolicyStateKey(prefix, true); err != nil {
+		return nil, false, fmt.Errorf("policy state list prefix: %w", err)
+	}
+	if limit <= 0 {
+		limit = pluginsdk.PolicyStateManageMaxListLimit
+	}
+	if limit > pluginsdk.PolicyStateManageMaxListLimit {
+		return nil, false, fmt.Errorf("policy state list limit must be within 1..%d", pluginsdk.PolicyStateManageMaxListLimit)
+	}
+	entries, truncated := e.state.listByPrefix(instanceID, prefix, limit)
+	return entries, truncated, nil
+}
+
+func (e *GenerationEvaluator) DeletePolicyState(instanceID, key string) (bool, error) {
+	if e == nil || e.state == nil {
+		return false, errors.New("policy generation state is unavailable")
+	}
+	if err := pluginsdk.ValidatePolicyIdentity(instanceID); err != nil {
+		return false, fmt.Errorf("policy state instance id: %w", err)
+	}
+	if err := validatePolicyStateKey(key, false); err != nil {
+		return false, fmt.Errorf("policy state delete key: %w", err)
+	}
+	return e.state.delete(instanceID, key), nil
+}
+
+func validatePolicyStateKey(value string, allowBarePrefix bool) error {
+	if value == "" || value != strings.TrimSpace(value) || len(value) > pluginsdk.PolicyStateManageMaxKeyBytes || strings.ContainsAny(value, " \t\r\n\x00") {
+		return errors.New("key is invalid")
+	}
+	if !strings.HasPrefix(value, pluginsdk.PolicyStateManageAllowedKeyPrefix) {
+		return fmt.Errorf("key must start with %q", pluginsdk.PolicyStateManageAllowedKeyPrefix)
+	}
+	if !allowBarePrefix && len(value) == len(pluginsdk.PolicyStateManageAllowedKeyPrefix) {
+		return errors.New("key must include a suffix after the allowed prefix")
+	}
+	return nil
+}
 
 var _ Evaluator = (*GenerationEvaluator)(nil)
 

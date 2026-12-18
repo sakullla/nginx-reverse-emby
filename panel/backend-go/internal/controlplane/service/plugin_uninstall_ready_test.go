@@ -95,6 +95,20 @@ func TestCompleteTrustedRevisionOperationClosesOrphanedSupersededOperation(t *te
 	if store.supersededOperationID != operation.ID || store.replacementOperationID != "operation-new" || !store.supersededAt.Equal(now) {
 		t.Fatalf("superseded operation = %q by %q at %v", store.supersededOperationID, store.replacementOperationID, store.supersededAt)
 	}
+
+	// Startup normalization can clear PendingOperationID while LastOperationID
+	// still names the orphaned operation. Reporting its revision must close it
+	// cleanly instead of looping HTTP 500 on ErrPluginConflict.
+	sameLastStore := &orphanedPluginOperationStore{installed: storage.InstalledPluginRow{
+		PluginID: "official.example", PendingOperationID: "", LastOperationID: operation.ID,
+	}}
+	sameLastService := &PluginService{store: sameLastStore, now: func() time.Time { return now }}
+	if err := sameLastService.CompleteTrustedRevisionOperation(t.Context(), operation, true, map[string]any{}); err != nil {
+		t.Fatalf("CompleteTrustedRevisionOperation(cleared pending) error = %v", err)
+	}
+	if sameLastStore.supersededOperationID != operation.ID || sameLastStore.replacementOperationID != "cleared-pending" {
+		t.Fatalf("cleared-pending supersede = %q by %q", sameLastStore.supersededOperationID, sameLastStore.replacementOperationID)
+	}
 }
 
 type orphanedPluginOperationStore struct {

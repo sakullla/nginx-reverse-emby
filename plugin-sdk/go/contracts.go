@@ -27,13 +27,17 @@ const (
 // minimum input is the six-byte smallest EvaluateRequest with non-empty
 // extension_point and request_id; the minimum output is the four-byte smallest
 // EvaluateResponse success envelope with a valid non-zero action.
+// PolicyV1MaxInputFrameBytes remains the hot-path EvaluateRequest frame ceiling
+// (128 KiB), while PolicyV1MaxInitFrameBytes governs InitRequest admission
+// (1 MiB) so large rule configurations do not widen per-request frame budgets.
 const (
 	PolicyV1MaxTimeoutMilliseconds int64 = 20
 	PolicyV1MinMemoryBytes         int64 = 1 << 16
-	PolicyV1MaxMemoryBytes         int64 = 16 << 20
+	PolicyV1MaxMemoryBytes         int64 = 32 << 20
 	PolicyV1MaxConcurrency               = 64
 	PolicyV1MinInputFrameBytes     int64 = 6
 	PolicyV1MaxInputFrameBytes     int64 = 128 << 10
+	PolicyV1MaxInitFrameBytes      int64 = 1 << 20
 	PolicyV1MinOutputFrameBytes    int64 = 4
 	PolicyV1MaxOutputFrameBytes    int64 = 4 << 10
 )
@@ -389,6 +393,7 @@ type PolicyNormalizedHTTP struct {
 	TrustedSourceAuthenticated bool
 	BodyWindowComplete         bool
 	BodyWindowLength           uint32
+	Method                     []byte
 }
 
 // PolicyNormalizedHTTPHost is optional for policy/v1 hosts so existing hosts

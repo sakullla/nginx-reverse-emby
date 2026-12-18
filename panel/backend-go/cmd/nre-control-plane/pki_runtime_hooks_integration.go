@@ -12,10 +12,13 @@ import (
 )
 
 const (
-	integrationPKIClockFileEnv          = "NRE_INTEGRATION_PKI_CLOCK_FILE"
-	integrationPKIAuthorityHeartbeatEnv = "NRE_INTEGRATION_PKI_AUTHORITY_HEARTBEAT_INTERVAL"
-	integrationPKIRestoreCrashPointEnv  = "NRE_INTEGRATION_PKI_RESTORE_CRASH_POINT"
-	integrationPKIRestoreCrashExitCode  = 86
+	integrationPKIClockFileEnv             = "NRE_INTEGRATION_PKI_CLOCK_FILE"
+	integrationPKIAuthorityHeartbeatEnv    = "NRE_INTEGRATION_PKI_AUTHORITY_HEARTBEAT_INTERVAL"
+	integrationPKIDispatchRetryIntervalEnv = "NRE_INTEGRATION_PKI_DISPATCH_RETRY_INTERVAL"
+	integrationPKILeaseTTLEnv              = "NRE_INTEGRATION_PKI_LEASE_TTL"
+	integrationControlMigrationIntervalEnv = "NRE_INTEGRATION_CONTROL_MIGRATION_INTERVAL"
+	integrationPKIRestoreCrashPointEnv     = "NRE_INTEGRATION_PKI_RESTORE_CRASH_POINT"
+	integrationPKIRestoreCrashExitCode     = 86
 )
 
 var controlPlaneIntegrationPKIClock struct {
@@ -23,12 +26,28 @@ var controlPlaneIntegrationPKIClock struct {
 	last time.Time
 }
 
-func controlPlanePKIAuthorityHeartbeatInterval() time.Duration {
-	value, err := time.ParseDuration(strings.TrimSpace(os.Getenv(integrationPKIAuthorityHeartbeatEnv)))
+func parsePositiveEnvDuration(name string) time.Duration {
+	value, err := time.ParseDuration(strings.TrimSpace(os.Getenv(name)))
 	if err != nil || value <= 0 {
 		return 0
 	}
 	return value
+}
+
+func controlPlanePKIAuthorityHeartbeatInterval() time.Duration {
+	return parsePositiveEnvDuration(integrationPKIAuthorityHeartbeatEnv)
+}
+
+func controlPlanePKIAuthorityDispatchRetryInterval() time.Duration {
+	return parsePositiveEnvDuration(integrationPKIDispatchRetryIntervalEnv)
+}
+
+func controlPlanePKILeaseTTL() time.Duration {
+	return parsePositiveEnvDuration(integrationPKILeaseTTLEnv)
+}
+
+func controlPlaneControlMigrationInterval() time.Duration {
+	return parsePositiveEnvDuration(integrationControlMigrationIntervalEnv)
 }
 
 // controlPlanePKIRuntimeClock reloads the file on every observation so an

@@ -14,7 +14,7 @@ symlink_data_root="$tmp/symlink-ancestor-data"
 symlink_external_root="$tmp/symlink-ancestor-external"
 
 cleanup() {
-    rm -f "$functions_file" "$curl_log" "$curl_timeout_log" \
+    rm -f "$functions_file" "$curl_log" "$curl_timeout_log" "$tmp/retry.env" \
         "$uninstall_log" "$uninstall_output" "$tmp/stage.out" "$tmp/register-replay.out" \
         "$tmp/active-force-reenrollment.out" \
         "$tmp/explicit-agent" "$tmp/explicit-agent.manifest.json" \
@@ -101,6 +101,61 @@ assert_eq "boolean extractor ignores a key-shaped mention inside an earlier valu
 assert_eq "object extractor ignores a key-shaped mention inside an earlier value" \
     "$(extract_json_object '{"note":"blob \"credential","flag":{},"credential":{"certificate_id":"c1"}}' credential)" \
     '{"certificate_id":"c1"}'
+
+(
+    COMMAND=join
+    FIXED_REGISTER_TOKEN=1
+    DEFAULT_MASTER_URL="http://192.0.2.1:48377"
+    saved_url="https://old.example"
+    printf 'NRE_MASTER_URL=%s\nNRE_AGENT_ID=\nNRE_AGENT_TOKEN=retry-token\n' "$saved_url" >"$tmp/retry.env"
+    check_join_url() (
+        MASTER_URL="$1"
+        AGENT_NAME="" AGENT_URL="" AGENT_VERSION="" AGENT_TAGS="" AGENT_CAPABILITIES=""
+        AGENT_ID="" PKI_DOMAIN_ID="" CONTROL_URL="" CONTROL_CA_SHA256="" CONTROL_TRANSPORT_MODE=""
+        load_existing_agent_env_if_present "$tmp/retry.env"
+        assert_eq "$2" "${MASTER_URL:-$DEFAULT_MASTER_URL}" "$3"
+        assert_eq "preserve retry credential" "$AGENT_TOKEN" "retry-token"
+    )
+    check_join_url "" "retry after failed fixed-token join" "$DEFAULT_MASTER_URL"
+    check_join_url "https://explicit.example" "explicit master" "https://explicit.example"
+    DEFAULT_MASTER_URL="" check_join_url "" "local script fallback" "$saved_url"
+    FIXED_REGISTER_TOKEN=0 check_join_url "" "PKI replay" "$saved_url"
+    COMMAND=repair-systemd check_join_url "" "systemd repair" "$saved_url"
+    printf 'NRE_AGENT_ID=registered\n' >>"$tmp/retry.env"
+    check_join_url "" "registered agent" "$saved_url"
+)
+
+(
+    MASTER_URL="https://panel.example"
+    FIXED_REGISTER_TOKEN=1
+    REGISTER_TOKEN="register-secret"
+    AGENT_TOKEN="control-secret"
+    build_register_payload() { printf '{}'; }
+    curl() {
+        printf '%s:%s' "$body" "$status"
+    }
+    check_register_error() {
+        status="$1"
+        body="$2"
+        if output="$(register_agent 2>&1)"; then
+            echo "Unexpected registration success for HTTP $status" >&2
+            exit 1
+        fi
+        case "$output" in
+            *secret*) echo "Registration error leaked private data" >&2; exit 1 ;;
+            *"HTTP $status"*"$3"*) ;;
+            *) echo "Missing registration diagnostic for HTTP $status ($3)" >&2; exit 1 ;;
+        esac
+    }
+    check_register_error 301 '{"agent":{"id":"decoy"}}' '--master-url'
+    check_register_error 200 '  <html>login-secret</html>' 'HTML'
+    check_register_error 204 '' 'empty'
+    check_register_error 200 '{"ok":true,"agent":{"name":"node-secret"}}' 'agent.id'
+    status=200
+    body='{"agent":{"id":"agent-1","name":"host:port"},"ok":true}'
+    register_agent >/dev/null
+    assert_eq "fixed-token registration" "$AGENT_ID" "agent-1"
+)
 
 assert_eq "plain companion URL" \
     "$(companion_manifest_url 'https://downloads.example/nre-agent')" \
@@ -468,7 +523,7 @@ AGENT_CONTROL_TOKEN_PERSISTED="0"
 prepare_tunnel_enrollment
 assert_eq "staged response without durable token requires replay" "$PKI_STAGED_REGISTRATION_PRESENT" "0"
 curl() {
-    printf '%s' "$registration_replay_response"
+    printf '%s:200' "$registration_replay_response"
 }
 register_agent >"$tmp/register-replay.out"
 assert_eq "registration replay restored stable agent id" "$AGENT_ID" "agent-1"

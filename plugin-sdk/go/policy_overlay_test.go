@@ -162,6 +162,83 @@ func TestPolicyOverlayLegacyWAFMigrationIsExplicitAndIsolated(t *testing.T) {
 	}
 }
 
+func TestPolicyOverlayStructuredWAFAnd32KiBBudget(t *testing.T) {
+	if PolicyStageOverlayMaxBytes != 32<<10 || PolicyOverlayMaxBytes != 64<<10 {
+		t.Fatalf("unexpected overlay budgets: stage=%d envelope=%d", PolicyStageOverlayMaxBytes, PolicyOverlayMaxBytes)
+	}
+	validPayloads := []string{
+		`{"mode":"observe"}`,
+		`{"mode":"deny"}`,
+		`{"profile":"strict","anomaly_threshold":10}`,
+		`{"mode":"deny","profile":"balanced","anomaly_threshold":5,"truncated_body_action":"allow_silent","disabled_groups":["xss","sqli"],"rule_overrides":{"sqli-001":"observe"},"exclusions":[{"rule_id":"xss-001","path_prefix":"/api/articles"}],"rate_rules":[{"id":"login","path_prefix":"/api/login","qps":2,"burst":2}],"block_response":{"status_code":403,"message":"Blocked"}}`,
+		`{"profile":"relaxed","truncated_body_action":"observe_skip","rule_overrides":[{"id":"rce-001","action":"observe"}]}`,
+		`{"truncated_body_action":"deny"}`,
+	}
+	for _, raw := range validPayloads {
+		if err := ValidateWAFPolicyOverlay(json.RawMessage(raw)); err != nil {
+			t.Fatalf("ValidateWAFPolicyOverlay(%s): %v", raw, err)
+		}
+		envelope, err := DecodePolicyOverlay(json.RawMessage(raw), PolicyOverlayDecodeContext{Format: PolicyOverlayFormatLegacyWAF, LegacyPolicyID: "waf-instance"})
+		if err != nil {
+			t.Fatalf("DecodePolicyOverlay(%s): %v", raw, err)
+		}
+		selected, err := SelectPolicyStageOverlay(envelope, PolicyOverlayStageWAF, "waf-instance")
+		if err != nil || string(selected) != raw {
+			t.Fatalf("SelectPolicyStageOverlay(%s) = %s, %v", raw, selected, err)
+		}
+	}
+	for _, absent := range []string{"", "  ", "null"} {
+		if err := ValidateWAFPolicyOverlay(json.RawMessage(absent)); err != nil {
+			t.Fatalf("ValidateWAFPolicyOverlay(%q): %v", absent, err)
+		}
+	}
+	exactWAF := json.RawMessage(`{"mode":"deny","block_response":{"message":"` + strings.Repeat("a", PolicyStageOverlayMaxBytes-len(`{"mode":"deny","block_response":{"message":""}}`)) + `"}}`)
+	if len(exactWAF) != PolicyStageOverlayMaxBytes {
+		t.Fatalf("exactWAF len = %d, want %d", len(exactWAF), PolicyStageOverlayMaxBytes)
+	}
+	if err := ValidateWAFPolicyOverlay(exactWAF); err != nil {
+		t.Fatalf("exact 32 KiB WAF overlay rejected: %v", err)
+	}
+	if err := ValidateWAFPolicyOverlay(append(exactWAF, ' ')); err == nil {
+		t.Fatal("over-32 KiB WAF overlay accepted")
+	}
+	invalidPayloads := []string{
+		`{}`,
+		`{"mode":"block"}`,
+		`{"mode":null}`,
+		`{"profile":"ultra"}`,
+		`{"profile":null}`,
+		`{"anomaly_threshold":0}`,
+		`{"anomaly_threshold":-5}`,
+		`{"anomaly_threshold":1.5}`,
+		`{"anomaly_threshold":"5"}`,
+		`{"truncated_body_action":"drop"}`,
+		`{"disabled_groups":null}`,
+		`{"disabled_groups":[""]}`,
+		`{"disabled_groups":[123]}`,
+		`{"disabled_groups":"xss"}`,
+		`{"rule_overrides":null}`,
+		`{"rule_overrides":"bad"}`,
+		`{"exclusions":{}}`,
+		`{"exclusions":["bad"]}`,
+		`{"rate_rules":{}}`,
+		`{"rate_rules":[1]}`,
+		`{"block_response":[]}`,
+		`{"block_response":null}`,
+		`{"mode":"deny","unknown_field":true}`,
+		`{"mode":"deny","mode":"observe"}`,
+		`{"mode":"deny"} {}`,
+	}
+	for _, raw := range invalidPayloads {
+		if err := ValidateWAFPolicyOverlay(json.RawMessage(raw)); err == nil {
+			t.Fatalf("ValidateWAFPolicyOverlay accepted invalid payload %s", raw)
+		}
+		if _, err := DecodePolicyOverlay(json.RawMessage(raw), PolicyOverlayDecodeContext{Format: PolicyOverlayFormatLegacyWAF, LegacyPolicyID: "waf-instance"}); err == nil {
+			t.Fatalf("DecodePolicyOverlay accepted invalid WAF payload %s", raw)
+		}
+	}
+}
+
 func TestPolicyOverlayLegacyIPAndRatePreserveOpaqueBusinessConfig(t *testing.T) {
 	for _, entry := range []struct{ format, kind, raw string }{
 		{PolicyOverlayFormatLegacyIP, "ip", ` {"schema":"plugin-config-v3","mmdb_handle":"old-source","failure_policy":"allow","rules":[{"deny":"192.0.2.0/24"}]} `},

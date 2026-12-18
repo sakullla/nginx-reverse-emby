@@ -6,8 +6,8 @@ import (
 )
 
 const (
-	MaxPendingPolicyEvents      = 512
-	MaxPolicyEventsPerHeartbeat = 128
+	MaxPendingPolicyEvents      = 256
+	MaxPolicyEventsPerHeartbeat = 64
 	MaxPolicyEventPathBytes     = 512
 	MaxPolicyEventSiteBytes     = 256
 )
@@ -24,6 +24,7 @@ type PluginPolicyEventReport struct {
 	EntryID             string    `json:"entry_id,omitempty"`
 	Site                string    `json:"site,omitempty"`
 	Path                string    `json:"path,omitempty"`
+	Method              string    `json:"method,omitempty"`
 	SourceAddress       string    `json:"source_address,omitempty"`
 	Code                string    `json:"code"`
 	Action              string    `json:"action"`
@@ -32,7 +33,13 @@ type PluginPolicyEventReport struct {
 	DomainSource        string    `json:"domain_source,omitempty"`
 	RuleIndex           uint32    `json:"rule_index,omitempty"`
 	RuleID              string    `json:"rule_id,omitempty"`
+	RuleIDs             string    `json:"rule_ids,omitempty"`
 	Digest              string    `json:"digest,omitempty"`
+	Target              string    `json:"target,omitempty"`
+	Category            string    `json:"category,omitempty"`
+	Score               uint32    `json:"score,omitempty"`
+	MatchedSample       string    `json:"matched_sample,omitempty"`
+	RequestID           string    `json:"request_id,omitempty"`
 	DatasetIndex        uint32    `json:"dataset_index,omitempty"`
 	ClassificationIndex uint32    `json:"classification_index,omitempty"`
 	OutboundIndex       uint32    `json:"outbound_index,omitempty"`

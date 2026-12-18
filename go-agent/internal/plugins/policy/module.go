@@ -8,13 +8,53 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/module"
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/observability"
+	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/hostapi"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 const ProviderEvaluator = module.ProviderPolicyEvaluator
+
+var activePolicyEvaluator atomic.Pointer[GenerationEvaluator]
+
+type ActivePolicyStateManager struct{}
+
+func DefaultPolicyStateManager() ActivePolicyStateManager { return ActivePolicyStateManager{} }
+
+func (ActivePolicyStateManager) ListPolicyState(instanceID, prefix string, limit int) ([]hostapi.AtomicStateEntry, bool, error) {
+	evaluator := activePolicyEvaluator.Load()
+	if evaluator == nil {
+		if err := pluginsdk.ValidatePolicyIdentity(instanceID); err != nil {
+			return nil, false, fmt.Errorf("policy state instance id: %w", err)
+		}
+		if err := validatePolicyStateKey(prefix, true); err != nil {
+			return nil, false, fmt.Errorf("policy state list prefix: %w", err)
+		}
+		if limit < 0 || limit > pluginsdk.PolicyStateManageMaxListLimit {
+			return nil, false, fmt.Errorf("policy state list limit must be within 0..%d", pluginsdk.PolicyStateManageMaxListLimit)
+		}
+		return nil, false, nil
+	}
+	return evaluator.ListPolicyState(instanceID, prefix, limit)
+}
+
+func (ActivePolicyStateManager) DeletePolicyState(instanceID, key string) (bool, error) {
+	evaluator := activePolicyEvaluator.Load()
+	if evaluator == nil {
+		if err := pluginsdk.ValidatePolicyIdentity(instanceID); err != nil {
+			return false, fmt.Errorf("policy state instance id: %w", err)
+		}
+		if err := validatePolicyStateKey(key, false); err != nil {
+			return false, fmt.Errorf("policy state delete key: %w", err)
+		}
+		return false, nil
+	}
+	return evaluator.DeletePolicyState(instanceID, key)
+}
 
 type GenerationSpec struct {
 	ID                string
@@ -228,9 +268,26 @@ func (transaction *transaction) Commit() error {
 	transaction.previous = transaction.module.standalone
 	transaction.module.standalone = transaction
 	transaction.committed = true
+	evaluator := transaction.evaluator
 	transaction.module.mu.Unlock()
 	transaction.mu.Unlock()
+	if evaluator != nil {
+		activePolicyEvaluator.Store(evaluator)
+	}
 	return nil
+}
+
+func (transaction *transaction) FinalizeGenerationPublication() {
+	if transaction == nil {
+		return
+	}
+	transaction.mu.Lock()
+	evaluator := transaction.evaluator
+	closed := transaction.closed
+	transaction.mu.Unlock()
+	if !closed && evaluator != nil {
+		activePolicyEvaluator.Store(evaluator)
+	}
 }
 
 func (transaction *transaction) Rollback() error {
@@ -238,15 +295,23 @@ func (transaction *transaction) Rollback() error {
 		return nil
 	}
 	transaction.mu.Lock()
+	var prevEvaluator *GenerationEvaluator
+	currEvaluator := transaction.evaluator
 	if transaction.committed && transaction.module != nil {
 		transaction.module.mu.Lock()
 		if transaction.module.standalone == transaction {
 			transaction.module.standalone = transaction.previous
+			if transaction.previous != nil {
+				prevEvaluator = transaction.previous.evaluator
+			}
 		}
 		transaction.module.mu.Unlock()
 		transaction.committed = false
 	}
 	transaction.mu.Unlock()
+	if currEvaluator != nil {
+		activePolicyEvaluator.CompareAndSwap(currEvaluator, prevEvaluator)
+	}
 	return transaction.Destroy(context.Background())
 }
 
@@ -274,10 +339,14 @@ func (transaction *transaction) Destroy(ctx context.Context) error {
 	}
 	transaction.closed = true
 	runtime := transaction.runtime
+	evaluator := transaction.evaluator
 	transaction.runtime = nil
 	transaction.evaluator = nil
 	datasets := transaction.datasets
 	transaction.mu.Unlock()
+	if evaluator != nil {
+		activePolicyEvaluator.CompareAndSwap(evaluator, nil)
+	}
 	datasets.Close()
 	if runtime != nil {
 		return runtime.Close(ctx)

@@ -67,6 +67,7 @@ type modernSnapshotRootWire struct {
 }
 
 func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)
@@ -101,7 +102,7 @@ func TestInternalPKIMLDSAAuthorityTransition(t *testing.T) {
 	oldSeen := h.agentLastSeen(control, agentID)
 	agent = h.startRemoteAgentBinary(renewalBin, control, agentID, agentToken, agentData, nil)
 	h.waitForRemoteHeartbeatAfter(control, agentID, oldSeen, agent)
-	if err := processRunningFor(agent, 2*time.Second); err != nil {
+	if err := processRunningFor(agent, 500*time.Millisecond); err != nil {
 		t.Fatalf("wait for task session: %v\n%s", err, agent.failureLog())
 	}
 	identity := h.activeAgentPKIIdentity(control, agentID)

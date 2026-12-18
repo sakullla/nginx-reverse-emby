@@ -1,6 +1,7 @@
 package dockerproxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -41,7 +42,14 @@ const (
 	credentialHeader         = "X-NRE-Docker-Proxy-Credential"
 	maxPayloadBytes          = 3 << 20
 	maxOutputBytes           = 1 << 20
+	maxStreamChunkBytes      = 32 << 10
+	maxStreamBodyBytes       = 4 << 20
 	maxLogSnapshotBytes      = 256 << 10
+	streamContentType        = "application/x-ndjson"
+	defaultComposeLogTail    = "200"
+	minComposeLogTail        = 1
+	maxComposeLogTail        = 5000
+	maxComposeLogSinceLen    = 64
 	workspaceTombstonePrefix = "-workspace-gc-"
 )
 
@@ -54,12 +62,158 @@ type Runner interface {
 	Run(context.Context, string, ...string) ([]byte, error)
 }
 
+type StreamingRunner interface {
+	RunStream(ctx context.Context, dir string, output io.Writer, args ...string) error
+}
+
+type streamFrame struct {
+	Chunk    []byte `json:"chunk,omitempty"`
+	Done     bool   `json:"done,omitempty"`
+	ExitCode int    `json:"exit_code,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, "/usr/bin/docker", args...)
 	command.Dir = dir
+	if supportsStream(args) {
+		command.Env = composeProgressEnv(os.Environ())
+	}
 	return command.CombinedOutput()
+}
+
+func (ExecRunner) RunStream(ctx context.Context, dir string, output io.Writer, args ...string) error {
+	command := exec.CommandContext(ctx, "/usr/bin/docker", args...)
+	command.Dir = dir
+	if supportsStream(args) {
+		command.Env = composeProgressEnv(os.Environ())
+	}
+	syncWriter := &lockedWriter{dst: output}
+	command.Stdout = syncWriter
+	command.Stderr = syncWriter
+	return command.Run()
+}
+
+type lockedWriter struct {
+	mu  sync.Mutex
+	dst io.Writer
+}
+
+func (writer *lockedWriter) Write(payload []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.dst.Write(payload)
+}
+
+func supportsStream(args []string) bool {
+	return len(args) >= 2 && args[0] == "compose" && (args[1] == "up" || args[1] == "pull")
+}
+
+func composeProgressEnv(base []string) []string {
+	env := append([]string(nil), base...)
+	return append(env,
+		"COMPOSE_PROGRESS=plain",
+		"COMPOSE_ANSI=never",
+		"BUILDKIT_PROGRESS=plain",
+	)
+}
+
+func acceptsStream(header string) bool {
+	for _, part := range strings.Split(header, ",") {
+		mediaType, _, _ := strings.Cut(part, ";")
+		if strings.EqualFold(strings.TrimSpace(mediaType), streamContentType) {
+			return true
+		}
+	}
+	return false
+}
+
+type streamChunkWriter struct {
+	mu        sync.Mutex
+	writer    http.ResponseWriter
+	flusher   http.Flusher
+	limit     int
+	written   int
+	truncated bool
+	writeErr  error
+}
+
+func newStreamChunkWriter(writer http.ResponseWriter, flusher http.Flusher, limit int) *streamChunkWriter {
+	return &streamChunkWriter{
+		writer:  writer,
+		flusher: flusher,
+		limit:   limit,
+	}
+}
+
+func (writer *streamChunkWriter) Write(payload []byte) (int, error) {
+	if len(payload) == 0 {
+		return 0, nil
+	}
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.writeErr != nil {
+		return 0, writer.writeErr
+	}
+	remaining := writer.limit - writer.written
+	if remaining <= 0 {
+		writer.truncated = true
+		return len(payload), nil
+	}
+	chunk := payload
+	if len(chunk) > remaining {
+		chunk = chunk[:remaining]
+		writer.truncated = true
+	}
+	for len(chunk) > 0 {
+		size := len(chunk)
+		if size > maxStreamChunkBytes {
+			size = maxStreamChunkBytes
+		}
+		if err := writer.writeFrameLocked(streamFrame{Chunk: chunk[:size]}); err != nil {
+			writer.writeErr = err
+			return 0, err
+		}
+		writer.written += size
+		chunk = chunk[size:]
+	}
+	return len(payload), nil
+}
+
+func (writer *streamChunkWriter) wasTruncated() bool {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.truncated
+}
+
+func (writer *streamChunkWriter) writeFinal(frame streamFrame) error {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.writeErr != nil {
+		return writer.writeErr
+	}
+	if err := writer.writeFrameLocked(frame); err != nil {
+		writer.writeErr = err
+		return err
+	}
+	return nil
+}
+
+func (writer *streamChunkWriter) writeFrameLocked(frame streamFrame) error {
+	encoded, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	if _, err := writer.writer.Write(encoded); err != nil {
+		return err
+	}
+	if writer.flusher != nil {
+		writer.flusher.Flush()
+	}
+	return nil
 }
 
 type Config struct {
@@ -228,16 +382,46 @@ func (handler *handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 		writeResponse(writer, http.StatusOK, response)
 		return
 	}
+	if containerInspectSafeRequest(input.Args) {
+		response, err := handler.inspectSafeOp(request.Context(), input)
+		if err != nil {
+			writeResponse(writer, http.StatusBadRequest, Response{Error: err.Error()})
+			return
+		}
+		writeResponse(writer, http.StatusOK, response)
+		return
+	}
 	dir, err := handler.prepare(input)
 	if err != nil {
 		writeResponse(writer, http.StatusBadRequest, Response{Error: err.Error()})
 		return
 	}
 	args := input.Args
-	logs := len(args) >= 3 && args[0] == "compose" && args[1] == "logs"
+	logs := len(args) >= 2 && args[0] == "compose" && args[1] == "logs"
 	if logs {
 		// The UI polls snapshots. Never read a container's entire log history.
-		args = append(append([]string(nil), args[:3]...), append([]string{"--tail", "200"}, args[3:]...)...)
+		args = normalizeComposeLogsArgs(args)
+	}
+	if streamRunner, ok := handler.runner.(StreamingRunner); ok && supportsStream(args) && acceptsStream(request.Header.Get("Accept")) {
+		writer.Header().Set("Content-Type", streamContentType)
+		writer.Header().Set("X-Content-Type-Options", "nosniff")
+		writer.WriteHeader(http.StatusOK)
+		flusher, _ := writer.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		chunkWriter := newStreamChunkWriter(writer, flusher, maxOutputBytes)
+		runErr := streamRunner.RunStream(request.Context(), dir, chunkWriter, args...)
+		if chunkWriter.wasTruncated() && runErr == nil {
+			runErr = errors.New("Docker command output exceeds the limit")
+		}
+		finalFrame := streamFrame{Done: true}
+		if runErr != nil {
+			finalFrame.ExitCode = 1
+			finalFrame.Error = boundedError(runErr)
+		}
+		_ = chunkWriter.writeFinal(finalFrame)
+		return
 	}
 	output, runErr := handler.runner.Run(request.Context(), dir, args...)
 	if logs && len(output) > maxLogSnapshotBytes {
@@ -451,7 +635,13 @@ func (handler *handler) prepare(input Request) (string, error) {
 }
 
 func validateArgs(args []string) error {
-	if len(args) == 0 || len(args) > 134 || (len(args) > 8 && args[0] != "compose") {
+	maxArgs := 8
+	if len(args) > 0 && args[0] == "compose" {
+		maxArgs = 134
+	} else if containerInspectSafeRequest(args) {
+		maxArgs = maxInspectTargets + 2
+	}
+	if len(args) == 0 || len(args) > maxArgs {
 		return errors.New("Docker command arguments are invalid")
 	}
 	for index, arg := range args {
@@ -474,35 +664,50 @@ func validateArgs(args []string) error {
 		if len(args) == 4 && args[1] == "--all" && args[2] == "--format" && args[3] == "{{json .}}" {
 			return nil
 		}
+	case "stats":
+		// Read-only non-streaming container resource snapshot.
+		if len(args) == 5 && args[1] == "--no-stream" && args[2] == "--no-trunc" && args[3] == "--format" && args[4] == "{{json .}}" {
+			return nil
+		}
 	case "compose":
 		if len(args) == 2 {
 			switch args[1] {
-			case "start", "stop", "restart", "down", "pull", "ps":
+			case "start", "stop", "restart", "down", "pull", "ps", "logs":
 				return nil
 			}
 		}
 		if len(args) == 3 && (args[1] == "up" && args[2] == "-d" || args[1] == "rm" && args[2] == "-f") {
 			return nil
 		}
-		if len(args) == 3 && args[1] == "logs" && args[2] == "--no-color" {
-			return nil
+		if len(args) >= 2 && args[1] == "logs" {
+			if _, ok := parseComposeLogsArgs(args); ok {
+				return nil
+			}
 		}
-		if len(args) == 4 && args[1] == "logs" && args[2] == "--no-color" && validIdentity(args[3]) {
-			return nil
-		}
-		if len(args) > 2 && args[1] == "pull" && validComposeServices(args[2:]) {
+		if len(args) > 2 && (args[1] == "start" || args[1] == "stop" || args[1] == "restart" || args[1] == "pull") && validComposeServices(args[2:]) {
 			return nil
 		}
 		if composeImageQuery(args) && validIdentity(args[len(args)-1]) {
 			return nil
 		}
-		if len(args) > 5 && args[1] == "up" && args[2] == "-d" && args[3] == "--no-deps" && args[4] == "--wait" {
-			services := args[5:]
-			if services[0] == "--pull=never" {
-				services = services[1:]
-			}
-			if validComposeServices(services) {
-				return nil
+		if len(args) > 5 && args[1] == "up" && args[2] == "-d" && args[3] == "--no-deps" {
+			switch args[4] {
+			case "--wait":
+				services := args[5:]
+				if services[0] == "--pull=never" {
+					services = services[1:]
+				}
+				if validComposeServices(services) {
+					return nil
+				}
+			case "--force-recreate":
+				services := args[5:]
+				if services[0] == "--wait" {
+					services = services[1:]
+				}
+				if validComposeServices(services) {
+					return nil
+				}
 			}
 		}
 	case "workspace":
@@ -513,12 +718,32 @@ func validateArgs(args []string) error {
 		if volumeRequest(args) && validIdentity(args[2]) {
 			return nil
 		}
+		if len(args) == 4 && args[1] == "ls" && args[2] == "--format" && args[3] == "{{json .}}" {
+			return nil
+		}
+	case "network":
+		if len(args) == 4 && args[1] == "ls" && args[2] == "--format" && args[3] == "{{json .}}" {
+			return nil
+		}
+	case "container":
+		if len(args) == 3 && args[1] == "stop" && validContainerID(args[2]) {
+			return nil
+		}
+		if containerInspectSafeRequest(args) && validContainerTargets(args[2:]) {
+			return nil
+		}
 	case "system":
 		// Read-only disk usage preview used by docker-app cleanup.
 		if len(args) == 2 && args[1] == "df" {
 			return nil
 		}
 	case "image":
+		if len(args) == 4 && args[1] == "ls" && args[2] == "--format" && args[3] == "{{json .}}" {
+			return nil
+		}
+		if len(args) == 3 && args[1] == "rm" && validImage(args[2]) {
+			return nil
+		}
 		if len(args) == 3 && args[1] == "pull" && validImage(args[2]) {
 			name, digest, found := strings.Cut(args[2], "@sha256:")
 			if found && name != "" && !strings.Contains(name, "@") && len(digest) == 64 {
@@ -573,6 +798,118 @@ func validateArgs(args []string) error {
 func composeImageQuery(args []string) bool {
 	return len(args) == 4 && args[1] == "images" && args[2] == "--format=json" ||
 		len(args) == 5 && args[1] == "ps" && args[2] == "--all" && args[3] == "--format=json"
+}
+
+type composeLogsSpec struct {
+	hasNoColor    bool
+	hasTimestamps bool
+	hasTail       bool
+	hasSince      bool
+	hasService    bool
+}
+
+func parseComposeLogsArgs(args []string) (composeLogsSpec, bool) {
+	if len(args) < 2 || args[0] != "compose" || args[1] != "logs" {
+		return composeLogsSpec{}, false
+	}
+	var spec composeLogsSpec
+	for i := 2; i < len(args); i++ {
+		switch args[i] {
+		case "--no-color":
+			if spec.hasNoColor {
+				return composeLogsSpec{}, false
+			}
+			spec.hasNoColor = true
+		case "--timestamps":
+			if spec.hasTimestamps {
+				return composeLogsSpec{}, false
+			}
+			spec.hasTimestamps = true
+		case "--tail":
+			if spec.hasTail || i+1 >= len(args) {
+				return composeLogsSpec{}, false
+			}
+			i++
+			if !validLogTail(args[i]) {
+				return composeLogsSpec{}, false
+			}
+			spec.hasTail = true
+		case "--since":
+			if spec.hasSince || i+1 >= len(args) {
+				return composeLogsSpec{}, false
+			}
+			i++
+			if !validLogSince(args[i]) {
+				return composeLogsSpec{}, false
+			}
+			spec.hasSince = true
+		default:
+			if i != len(args)-1 || !validIdentity(args[i]) {
+				return composeLogsSpec{}, false
+			}
+			spec.hasService = true
+		}
+	}
+	return spec, true
+}
+
+func normalizeComposeLogsArgs(args []string) []string {
+	spec, ok := parseComposeLogsArgs(args)
+	if !ok || spec.hasTail {
+		return args
+	}
+	out := make([]string, 0, len(args)+2)
+	if spec.hasService {
+		out = append(out, args[:len(args)-1]...)
+		out = append(out, "--tail", defaultComposeLogTail, args[len(args)-1])
+		return out
+	}
+	out = append(out, args...)
+	out = append(out, "--tail", defaultComposeLogTail)
+	return out
+}
+
+func validLogTail(value string) bool {
+	if value == "" || len(value) > 4 || value[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(value)
+	return err == nil && n >= minComposeLogTail && n <= maxComposeLogTail
+}
+
+func validLogSince(value string) bool {
+	if value == "" || len(value) > maxComposeLogSinceLen || value != strings.TrimSpace(value) {
+		return false
+	}
+	if validLogDuration(value) {
+		return true
+	}
+	if strings.ContainsAny(value, "\x00\r\n\t ") {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, value)
+	return err == nil
+}
+
+func validLogDuration(value string) bool {
+	if len(value) < 2 || len(value) > 5 {
+		return false
+	}
+	unit := value[len(value)-1]
+	if unit != 's' && unit != 'm' && unit != 'h' && unit != 'd' {
+		return false
+	}
+	for i := 0; i < len(value)-1; i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func validComposeServices(services []string) bool {
@@ -764,7 +1101,7 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	request := Request{Args: append([]string(nil), args...)}
-	if len(args) > 0 && (args[0] == "compose" || args[0] == "workspace" || args[0] == "volume") {
+	if len(args) > 0 && (args[0] == "compose" || args[0] == "workspace" || volumeRequest(args)) {
 		cwd, err := os.Getwd()
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
@@ -804,6 +1141,7 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	transport := &http.Transport{DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(dialCtx, "unix", strings.TrimPrefix(endpoint, "unix:"))
 	}}
+	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker-proxy"+proxyPath, bytes.NewReader(payload))
 	if err != nil {
@@ -811,6 +1149,9 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
+	if supportsStream(args) {
+		httpRequest.Header.Set("Accept", streamContentType+", application/json")
+	}
 	httpRequest.Header.Set(credentialHeader, string(cookie))
 	response, err := client.Do(httpRequest)
 	if err != nil {
@@ -818,6 +1159,9 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer response.Body.Close()
+	if isStreamResponse(response.Header.Get("Content-Type")) {
+		return consumeStreamResponse(response, stdout, stderr)
+	}
 	var result Response
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maxPayloadBytes))
 	if err := decoder.Decode(&result); err != nil {
@@ -834,6 +1178,80 @@ func RunCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func isStreamResponse(contentType string) bool {
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	return strings.EqualFold(strings.TrimSpace(mediaType), streamContentType)
+}
+
+func consumeStreamResponse(response *http.Response, stdout, stderr io.Writer) int {
+	reader := bufio.NewReaderSize(io.LimitReader(response.Body, maxStreamBodyBytes), 64<<10)
+	wroteOutput := false
+	sawDone := false
+	finalExitCode := 0
+	finalError := ""
+	for {
+		line, err := readStreamLine(reader, maxPayloadBytes)
+		if len(bytes.TrimSpace(line)) > 0 {
+			var frame streamFrame
+			if unmarshalErr := json.Unmarshal(line, &frame); unmarshalErr != nil {
+				_, _ = fmt.Fprintln(stderr, unmarshalErr)
+				return 1
+			}
+			if len(frame.Chunk) > 0 {
+				wroteOutput = true
+				_, _ = stdout.Write(frame.Chunk)
+			}
+			if frame.Done {
+				sawDone = true
+				finalExitCode = frame.ExitCode
+				finalError = frame.Error
+				break
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	if !sawDone {
+		if !wroteOutput {
+			_, _ = io.WriteString(stderr, "docker proxy stream ended unexpectedly\n")
+		}
+		return 1
+	}
+	if finalError != "" && !wroteOutput {
+		_, _ = io.WriteString(stderr, finalError+"\n")
+	}
+	if response.StatusCode != http.StatusOK || finalExitCode != 0 || finalError != "" {
+		return 1
+	}
+	return 0
+}
+
+func readStreamLine(reader *bufio.Reader, limit int) ([]byte, error) {
+	var line []byte
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if len(line)+len(fragment) > limit {
+			return nil, errors.New("docker proxy stream frame exceeds the limit")
+		}
+		line = append(line, fragment...)
+		if err == nil {
+			return line, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) && len(line) > 0 {
+			return line, io.EOF
+		}
+		return nil, err
+	}
 }
 
 func writeResponse(writer http.ResponseWriter, status int, response Response) {

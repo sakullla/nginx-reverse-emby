@@ -28,6 +28,7 @@ type agentControlStatus struct {
 }
 
 func TestAgentControlTransportCompatibilityAndStrictCutover(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	h := newTestHarness(t, ctx)

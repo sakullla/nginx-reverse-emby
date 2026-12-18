@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -241,6 +243,84 @@ func (state *AtomicState) Get(namespace, key string) ([]byte, bool) {
 		return nil, false
 	}
 	return append([]byte(nil), value...), true
+}
+
+type AtomicStateEntry struct {
+	Key   string
+	Value []byte
+	TTLMs uint64
+}
+
+func (state *AtomicState) ListByPrefix(namespace, prefix string, limit int) ([]AtomicStateEntry, bool) {
+	if state == nil || namespace == "" || limit <= 0 {
+		return nil, false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	values := state.values[namespace]
+	if len(values) == 0 {
+		return nil, false
+	}
+	now := state.nowNS()
+	var expired []string
+	matched := make([]string, 0, min(len(values), limit+1))
+	for key := range values {
+		if prefix != "" && !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if state.isExpiredLocked(namespace, key, now) {
+			expired = append(expired, key)
+			continue
+		}
+		matched = append(matched, key)
+	}
+	for _, key := range expired {
+		state.deleteLocked(namespace, key)
+	}
+	if len(matched) == 0 {
+		return nil, false
+	}
+	sort.Strings(matched)
+	truncated := len(matched) > limit
+	if truncated {
+		matched = matched[:limit]
+	}
+	nsExpires := state.expires[namespace]
+	entries := make([]AtomicStateEntry, 0, len(matched))
+	const msNS = uint64(time.Millisecond)
+	for _, key := range matched {
+		var ttlMs uint64
+		if nsExpires != nil {
+			if deadline, ok := nsExpires[key]; ok && deadline > now {
+				remainingNS := uint64(deadline - now)
+				ttlMs = (remainingNS + msNS - 1) / msNS
+			}
+		}
+		entries = append(entries, AtomicStateEntry{
+			Key:   key,
+			Value: append([]byte(nil), values[key]...),
+			TTLMs: ttlMs,
+		})
+	}
+	return entries, truncated
+}
+
+func (state *AtomicState) Delete(namespace, key string) bool {
+	if state == nil || namespace == "" || key == "" {
+		return false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	values := state.values[namespace]
+	if values == nil {
+		return false
+	}
+	if _, exists := values[key]; !exists {
+		return false
+	}
+	expired := state.isExpiredLocked(namespace, key, state.nowNS())
+	state.deleteLocked(namespace, key)
+	return !expired
 }
 
 func (state *AtomicState) Put(namespace, key string, value []byte) error {

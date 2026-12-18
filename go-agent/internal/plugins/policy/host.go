@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	maxGenerationStateEntries = 65536
-	maxGenerationStateBytes   = 16 << 20
-	maxInstanceStateEntries   = 4096
-	maxInstanceStateBytes     = 1 << 20
+	maxGenerationStateEntries = 131072
+	maxGenerationStateBytes   = 32 << 20
+	maxInstanceStateEntries   = 32768
+	maxInstanceStateBytes     = 8 << 20
 	maxStateKeyBytes          = 256
 	maxStateValueBytes        = 4096
 )
@@ -53,6 +53,20 @@ func (state *generationState) get(instanceID, key string) ([]byte, bool) {
 		return nil, false
 	}
 	return state.atomic.Get(instanceID, key)
+}
+
+func (state *generationState) listByPrefix(instanceID, prefix string, limit int) ([]hostapi.AtomicStateEntry, bool) {
+	if state == nil || state.atomic == nil {
+		return nil, false
+	}
+	return state.atomic.ListByPrefix(instanceID, prefix, limit)
+}
+
+func (state *generationState) delete(instanceID, key string) bool {
+	if state == nil || state.atomic == nil {
+		return false
+	}
+	return state.atomic.Delete(instanceID, key)
 }
 
 func (state *generationState) put(instanceID, key string, value []byte) error {
@@ -109,6 +123,9 @@ type requestHost struct {
 	state             *generationState
 	observer          observability.Observer
 	eventOutbox       *PolicyEventOutbox
+	bufferEvents      bool
+	pendingEvents     []model.PluginPolicyEventReport
+	emittedEventIDs   []string
 	clock             *hostapi.MonotonicClock
 	authorizer        *hostapi.Authorizer
 	capabilityAuditor hostapi.Auditor
@@ -198,6 +215,7 @@ func (host *requestHost) ReadNormalizedHTTP(ctx context.Context) (pluginsdk.Poli
 		TrustedSourceAuthenticated: host.input.metadata.authorized,
 		BodyWindowComplete:         host.input.body.complete,
 		BodyWindowLength:           uint32(len(host.input.body.prefix)),
+		Method:                     clonePresentBytes(host.input.fields[FieldRequestMethod]),
 	}, nil
 }
 
@@ -357,7 +375,7 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 		sourceAddr = host.input.metadata.source.Addr().Unmap().String()
 	}
 	action := event.Action.String()
-	outbox.Enqueue(model.PluginPolicyEventReport{
+	report := model.PluginPolicyEventReport{
 		PluginID:            host.stage.PluginID,
 		InstanceID:          host.instanceID,
 		GenerationID:        host.generationID,
@@ -365,6 +383,7 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 		EntryID:             host.input.entryID,
 		Site:                string(host.input.fields[FieldRequestHost]),
 		Path:                string(host.input.fields[FieldRequestPath]),
+		Method:              string(host.input.fields[FieldRequestMethod]),
 		SourceAddress:       sourceAddr,
 		Code:                event.Code.String(),
 		Action:              action,
@@ -373,11 +392,61 @@ func (host *requestHost) recordPolicyEvent(event pluginsdk.PolicySecurityEvent) 
 		DomainSource:        domainSource,
 		RuleIndex:           event.RuleIndex,
 		RuleID:              ruleID,
+		RequestID:           host.input.requestID,
 		DatasetIndex:        event.DatasetIndex,
 		ClassificationIndex: event.ClassificationIndex,
 		OutboundIndex:       event.OutboundIndex,
 		CreatedAt:           time.Now().UTC(),
-	})
+	}
+	if host.bufferEvents {
+		host.pendingEvents = append(host.pendingEvents, report)
+		return
+	}
+	eventID := outbox.Enqueue(report)
+	if eventID != "" {
+		host.emittedEventIDs = append(host.emittedEventIDs, eventID)
+	}
+}
+
+func (host *requestHost) flushPolicyEvents(payload []byte) (policyEventPayloadDetail, bool, string) {
+	var (
+		detail    policyEventPayloadDetail
+		hasDetail bool
+	)
+	if len(payload) > 0 {
+		detail, hasDetail = parsePolicyEventPayload(payload)
+	}
+	if host == nil {
+		return detail, hasDetail, ""
+	}
+	outbox := host.eventOutbox
+	if outbox == nil {
+		outbox = defaultPolicyEventOutbox
+	}
+	if len(host.pendingEvents) > 0 {
+		pending := host.pendingEvents
+		host.pendingEvents = nil
+		for index := range pending {
+			if hasDetail {
+				applyPolicyEventDetail(&pending[index], detail)
+			}
+			eventID := outbox.Enqueue(pending[index])
+			if eventID != "" {
+				host.emittedEventIDs = append(host.emittedEventIDs, eventID)
+			}
+		}
+	} else if !host.bufferEvents && hasDetail && len(host.emittedEventIDs) > 0 {
+		outbox.Enrich(host.emittedEventIDs, detail)
+	}
+	firstEventID := ""
+	if len(host.emittedEventIDs) > 0 {
+		firstEventID = host.emittedEventIDs[0]
+	}
+	return detail, hasDetail, firstEventID
+}
+
+func (host *requestHost) enrichPolicyEvents(payload []byte) {
+	_, _, _ = host.flushPolicyEvents(payload)
 }
 
 func (host *requestHost) AddMetric(ctx context.Context, name string, delta int64) error {

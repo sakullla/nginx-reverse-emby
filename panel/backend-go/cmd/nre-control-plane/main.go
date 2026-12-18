@@ -1102,7 +1102,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	var runLocalAgent func(context.Context) error
 	migrationOptions := service.ControlMigrationOptions{
 		Store: serviceStore, Policy: transportPolicy, Runtime: pkiSupervisor.migrationRuntime, Signer: pkiSupervisor,
-		LocalID: cfg.LocalAgentID, LocalEnabled: cfg.EnableLocalAgent, Logger: logger,
+		LocalID: cfg.LocalAgentID, LocalEnabled: cfg.EnableLocalAgent, Interval: controlPlaneControlMigrationInterval(), Logger: logger,
 		HostReadiness:     rpcProcessHost.StrictRPCReadiness,
 		LockHostReadiness: rpcProcessHost.LockStrictRPCReadiness,
 		ActivateHost:      rpcProcessHost.ActivateStrictRPC,
@@ -1528,12 +1528,21 @@ func newControlPlanePKIRuntime(
 	if err != nil {
 		return fail(err)
 	}
-	lease, err = service.NewPKILeaseService(service.PKILeaseServiceOptions{
+	leaseOptions := service.PKILeaseServiceOptions{
 		// The integration lifecycle clock may jump by hours. Lease fencing stays
 		// on real/database time so those jumps cannot manufacture split-brain or
 		// invalidate an otherwise live production lease.
 		Repository: leaseRepository, InstanceID: instanceID, Clock: time.Now,
-	})
+	}
+	if ttl := controlPlanePKILeaseTTL(); ttl > 0 {
+		leaseOptions.TTL = ttl
+		if renew := ttl / 3; renew > 0 {
+			leaseOptions.RenewInterval = renew
+		} else {
+			leaseOptions.RenewInterval = ttl / 2
+		}
+	}
+	lease, err = service.NewPKILeaseService(leaseOptions)
 	if err != nil {
 		return fail(err)
 	}
@@ -1622,6 +1631,7 @@ func newControlPlanePKIRuntime(
 		SnapshotSigner: snapshotSigner, SnapshotPublisher: publisher,
 		Tasks: tasks, KeyDestroyer: vault, RelayGate: emergencyRelayGate,
 		Clock: pkiClock, HeartbeatInterval: controlPlanePKIAuthorityHeartbeatInterval(),
+		DispatchRetryInterval: controlPlanePKIAuthorityDispatchRetryInterval(),
 	})
 	if err != nil {
 		return fail(err)

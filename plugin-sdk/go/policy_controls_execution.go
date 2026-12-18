@@ -1,6 +1,7 @@
 package pluginsdk
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 )
@@ -101,11 +102,14 @@ func ApplyPolicyMode(projection PolicyStageModeProjection, result PolicyCheckRes
 // PolicyOverlayForMode preserves the existing envelope contract and stage
 // isolation. Raw-decision guests receive only their opaque rule overlay and
 // MUST NOT turn denies into allows based on private mode fields. The explicit
-// legacy-WAF bridge always requests the publicly defined deny-mode overlay,
-// including for typed observe. Otherwise the old guest returns Observe rather
-// than a raw deny hit and Host could lose would-deny evidence. ApplyPolicyMode
-// alone turns that raw deny into observation. Other legacy payloads/configs
-// are not guessed or rewritten; absent typed settings keep their old behavior.
+// legacy-WAF bridge always requests the publicly defined deny mode, including
+// for typed observe, while preserving any validated structured WAF overlay
+// fields (profile, anomaly_threshold, truncated_body_action, disabled_groups,
+// rule_overrides, exclusions, rate_rules, block_response). Otherwise the guest
+// could return Observe rather than a raw deny hit and Host could lose
+// would-deny evidence. ApplyPolicyMode alone turns that raw deny into
+// observation. Other legacy payloads/configs are not guessed or rewritten;
+// absent typed settings keep their old behavior.
 func PolicyOverlayForMode(envelope PolicyOverlayEnvelope, projection PolicyStageModeProjection) (json.RawMessage, error) {
 	if err := projection.Validate(); err != nil {
 		return nil, err
@@ -120,7 +124,24 @@ func PolicyOverlayForMode(envelope PolicyOverlayEnvelope, projection PolicyStage
 	if _, err := DecodePolicyOverlay(payload, PolicyOverlayDecodeContext{Format: PolicyOverlayFormatLegacyWAF, LegacyPolicyID: projection.Stage.PolicyID}); err != nil {
 		return nil, err
 	}
-	return json.Marshal(struct {
-		Mode string `json:"mode"`
-	}{Mode: "deny"})
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return json.RawMessage(`{"mode":"deny"}`), nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
+		return nil, err
+	}
+	fields["mode"] = json.RawMessage(`"deny"`)
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(fields); err != nil {
+		return nil, err
+	}
+	rewritten := bytes.TrimSuffix(encoded.Bytes(), []byte("\n"))
+	if err := ValidateWAFPolicyOverlay(rewritten); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(rewritten), nil
 }

@@ -13,6 +13,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+var ErrOfficialPackageImmutable = errors.New("official package differs from its immutable publication")
+
 func officialSnapshotEvidence(row MarketSnapshotRow) (*marketplace.OfficialSnapshotEvidence, error) {
 	if row.OfficialEvidenceJSON == "" {
 		return nil, nil
@@ -119,7 +121,7 @@ func validateOfficialAcquisitionSnapshot(tx *gorm.DB, acquisition PluginPackageA
 			return err
 		}
 		if publication.BlobDigest != entry.BlobSHA256 {
-			return errors.New("official acquisition blob differs from its immutable publication")
+			return fmt.Errorf("official acquisition blob: %w", ErrOfficialPackageImmutable)
 		}
 		if acquisition.SourceKind == trust.SourceKind && acquisition.SignatureKeyID == trust.KeyID &&
 			acquisition.SignaturePublicKey == trust.PublicKey && acquisition.SignatureFingerprint == trust.Fingerprint &&
@@ -192,7 +194,7 @@ func retainOfficialPackageVersion(tx *gorm.DB, row OfficialPackageVersionRow) er
 		return err
 	}
 	if existing != row {
-		return fmt.Errorf("official package %s %s differs from its immutable publication", row.PluginID, row.Version)
+		return fmt.Errorf("%w: %s %s", ErrOfficialPackageImmutable, row.PluginID, row.Version)
 	}
 	return nil
 }
@@ -213,7 +215,7 @@ func loadOfficialPackageVersion(db *gorm.DB, id, version, digest, keyID string) 
 		return OfficialPackageVersionRow{}, fmt.Errorf("official package publication record: %w", err)
 	}
 	if row.PackageDigest != digest || row.SignerKeyID != keyID {
-		return OfficialPackageVersionRow{}, errors.New("official package differs from its immutable publication")
+		return OfficialPackageVersionRow{}, fmt.Errorf("%w: %s %s", ErrOfficialPackageImmutable, id, version)
 	}
 	return row, nil
 }

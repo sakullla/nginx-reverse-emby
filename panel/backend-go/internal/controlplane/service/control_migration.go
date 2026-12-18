@@ -72,6 +72,7 @@ type ControlMigrationOptions struct {
 	LockHostReadiness func([]ControlMigrationRPCProof) (func(), bool)
 	ActivateHost      func(context.Context) error
 	FenceControl      func()
+	Interval          time.Duration
 	Logger            *log.Logger
 }
 
@@ -325,7 +326,11 @@ func (m *ControlMigration) Notice(ctx context.Context, agentID string, snapshot 
 }
 
 func (m *ControlMigration) Run(ctx context.Context) {
-	ticker := time.NewTicker(controlMigrationInterval)
+	interval := m.options.Interval
+	if interval <= 0 {
+		interval = controlMigrationInterval
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)

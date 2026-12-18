@@ -758,3 +758,25 @@ func TestRevisionStartBindsActualRuntimeIdentityBeforePrepare(t *testing.T) {
 		t.Fatal("denied binding published candidate")
 	}
 }
+
+func TestRevisionSyncPendingPluginArtifactStagingDoesNotErrorOrStart(t *testing.T) {
+	events := []string{}
+	store := newRevisionTestStore(&events)
+	runtime := newManagedRevisionRuntime(t)
+	client := &revisionClientStub{events: &events, pullErr: control.ErrPluginArtifactStaging}
+	controller := &SyncController{Store: store, Runtime: runtime, SyncClient: client}
+
+	if err := controller.PerformSync(t.Context(), control.SyncRequest{}); err != nil {
+		t.Fatalf("PerformSync() during plugin artifact staging error = %v, want nil", err)
+	}
+	if len(client.starts) != 0 {
+		t.Fatalf("StartRevision called %d times while staging, want 0", len(client.starts))
+	}
+	state, err := store.LoadRuntimeState()
+	if err != nil {
+		t.Fatalf("LoadRuntimeState() error = %v", err)
+	}
+	if state.Metadata["last_sync_error"] != "" {
+		t.Fatalf("last_sync_error = %q, want empty while staging", state.Metadata["last_sync_error"])
+	}
+}

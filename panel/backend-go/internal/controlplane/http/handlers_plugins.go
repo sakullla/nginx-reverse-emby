@@ -1186,7 +1186,7 @@ func writePluginError(w http.ResponseWriter, err error) {
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrPluginUninstallBlocked), errors.Is(err, storage.ErrQuotaExceeded), errors.Is(err, storage.ErrPluginDependencyConsumerInUse):
 		status = http.StatusConflict
-	case errors.Is(err, service.ErrMarketplaceSourceExists), errors.Is(err, storage.ErrPluginAlreadyInstalled), errors.Is(err, storage.ErrPluginConflict):
+	case errors.Is(err, service.ErrMarketplaceSourceExists), errors.Is(err, storage.ErrPluginAlreadyInstalled), errors.Is(err, storage.ErrPluginConflict), errors.Is(err, storage.ErrOfficialPackageImmutable):
 		status = http.StatusConflict
 	case errors.Is(err, marketplace.ErrRefreshLeaseHeld):
 		status = http.StatusConflict

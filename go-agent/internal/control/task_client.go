@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	pluginpolicy "github.com/sakullla/nginx-reverse-emby/go-agent/internal/plugins/policy"
 )
 
 const (
@@ -46,6 +48,7 @@ type TaskClientConfig struct {
 	HTTPClient                *http.Client
 	Handler                   TaskHandler
 	PluginCaller              PluginCaller
+	PolicyStateManager        PolicyStateManager
 }
 
 type TaskHandler interface {
@@ -126,6 +129,27 @@ func (c *TaskClient) PluginCaller() PluginCaller {
 		return nil
 	}
 	return c.cfg.PluginCaller
+}
+
+func (c *TaskClient) SetPolicyStateManager(manager PolicyStateManager) {
+	if c == nil {
+		return
+	}
+	c.cfg.PolicyStateManager = manager
+}
+
+func (c *TaskClient) PolicyStateManager() PolicyStateManager {
+	if c == nil {
+		return nil
+	}
+	return c.cfg.PolicyStateManager
+}
+
+func (c *TaskClient) resolvedPolicyStateManager() PolicyStateManager {
+	if c != nil && c.cfg.PolicyStateManager != nil {
+		return c.cfg.PolicyStateManager
+	}
+	return pluginpolicy.DefaultPolicyStateManager()
 }
 
 func (c *TaskClient) Run(ctx context.Context) error {
@@ -632,6 +656,8 @@ func (c *TaskClient) handleTaskMessage(ctx context.Context, task TaskMessage, up
 		result, err = HandlePluginGenerationRevokeTask(taskCtx, revoker, task)
 	} else if taskType == TaskTypePluginCall {
 		result, err = HandlePluginCallTask(taskCtx, c.cfg.PluginCaller, task)
+	} else if taskType == TaskTypePolicyStateList || taskType == TaskTypePolicyStateDelete {
+		result, err = HandlePolicyStateTask(taskCtx, c.resolvedPolicyStateManager(), task)
 	} else if c.cfg.Handler == nil {
 		return update(ctx, task.TaskID, map[string]any{
 			"state": "failed",

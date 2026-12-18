@@ -99,6 +99,16 @@ func TestPluginHostMutationsRequireDurableOperationID(t *testing.T) {
 	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimeEventList, Payload: eventListPayload}) {
 		t.Fatal("event.list unexpectedly required a mutation operation id")
 	}
+	policyStatePayload, err := json.Marshal(pluginsdk.PolicyStateManageRequest{Action: pluginsdk.PolicyStateManageActionList, AgentID: "edge-a", Prefix: pluginsdk.PolicyStateManageAllowedKeyPrefix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimePolicyStateManage, Payload: policyStatePayload}) {
+		t.Fatal("policy.state.manage unexpectedly required a mutation operation id")
+	}
+	if pluginHostOperationPermission(pluginsdk.HostRuntimePolicyStateManage) != pluginsdk.PermissionStorageWrite {
+		t.Fatal("policy.state.manage permission mapping changed")
+	}
 	if pluginHostCallRequiresOperation(pluginsdk.HostRuntimeCall{Operation: pluginsdk.HostRuntimePublicCertificate, Payload: []byte(`{"agent_id":"edge-a"}`)}) {
 		t.Fatal("certificate.public unexpectedly required a mutation operation id")
 	}
@@ -859,7 +869,7 @@ func TestPluginHostEventListQueriesDedicatedPolicyEventsFromHeartbeat(t *testing
 		t.Fatal(err)
 	}
 	agentSvc := NewAgentService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
-	eventTime := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	eventTime := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	if _, err := agentSvc.Heartbeat(t.Context(), HeartbeatRequest{
 		AgentID: "edge-a",
 		Name:    "edge-a",

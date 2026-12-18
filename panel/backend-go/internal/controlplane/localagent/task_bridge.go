@@ -186,6 +186,8 @@ func (s *LocalTaskSession) handleTask(ctx context.Context, envelope service.Task
 		result, taskErr = probeLocalBackendReachability(ctx, s.agentID, envelope.Payload)
 	case service.TaskTypeQueryAccessLogs, service.TaskTypeQueryAgentLogs:
 		result, taskErr = s.handleLogTask(ctx, envelope)
+	case service.TaskTypePolicyStateList, service.TaskTypePolicyStateDelete:
+		result, taskErr = s.handlePolicyStateTask(ctx, envelope)
 	default:
 		taskErr = fmt.Errorf("unsupported task type %q", envelope.Type)
 	}
@@ -219,6 +221,16 @@ func (s *LocalTaskSession) handleLogTask(ctx context.Context, envelope service.T
 	}
 	var fallback *goagentembedded.Runtime
 	return fallback.HandleLogTask(ctx, envelope.Type, envelope.Payload)
+}
+
+func (s *LocalTaskSession) handlePolicyStateTask(ctx context.Context, envelope service.TaskEnvelope) (map[string]any, error) {
+	if runner, ok := s.diagnostics.(interface {
+		HandlePolicyStateTask(context.Context, string, map[string]any) (map[string]any, error)
+	}); ok && runner != nil {
+		return runner.HandlePolicyStateTask(ctx, envelope.Type, envelope.Payload)
+	}
+	var fallback *goagentembedded.Runtime
+	return fallback.HandlePolicyStateTask(ctx, envelope.Type, envelope.Payload)
 }
 
 func (s *LocalTaskSession) handlePluginGenerationRevoke(ctx context.Context, envelope service.TaskEnvelope) (map[string]any, error) {

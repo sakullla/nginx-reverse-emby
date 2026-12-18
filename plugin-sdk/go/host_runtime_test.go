@@ -34,11 +34,25 @@ func (call hostRuntimeRoundTripFunc) RoundTrip(request *http.Request) (*http.Res
 	return call(request)
 }
 
+func shortUnixSocketDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if len(filepath.Join(dir, "host.sock")) < 100 {
+		return dir
+	}
+	shortDir, err := os.MkdirTemp("/tmp", "nre-hr-*")
+	if err != nil {
+		return dir
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	return shortDir
+}
+
 func TestHostRuntimeClientUsesPrivateEndpointAndCredential(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix sockets are exercised by the packaged Linux runtime")
 	}
-	directory := t.TempDir()
+	directory := shortUnixSocketDir(t)
 	socket := filepath.Join(directory, "host.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -245,13 +259,23 @@ func TestPluginCallAndHTTPRuleRequestsValidateWithoutInterpretingActionNames(t *
 	}
 	eventResp := EventListResponse{
 		Events: []PolicyEvent{{
-			Site:        "app.example.com",
-			Path:        "/login",
-			AgentID:     "edge-a",
-			CreatedAt:   "2026-12-15T12:00:00Z",
-			Disposition: "deny",
-			Code:        "waf.rule_match",
-			Action:      "deny",
+			EventID:       "evt-123",
+			SourceAddress: "203.0.113.10",
+			Site:          "app.example.com",
+			Path:          "/login",
+			Method:        "POST",
+			Target:        "body",
+			Category:      "sqli",
+			Score:         15,
+			MatchedSample: "user=admin' OR 1=1--",
+			RequestID:     "req-456",
+			RuleID:        "sqli-001",
+			RuleIDs:       "sqli-001,sqli-002",
+			AgentID:       "edge-a",
+			CreatedAt:     "2026-12-15T12:00:00Z",
+			Disposition:   "deny",
+			Code:          "waf.rule_match",
+			Action:        "deny",
 		}},
 		NextCursor: "cursor-1",
 	}
@@ -263,7 +287,20 @@ func TestPluginCallAndHTTPRuleRequestsValidateWithoutInterpretingActionNames(t *
 	if err := json.Unmarshal(encodedEvents, &decodedEvents); err != nil {
 		t.Fatal(err)
 	}
-	if len(decodedEvents.Events) != 1 || decodedEvents.Events[0].CreatedAt != "2026-12-15T12:00:00Z" || decodedEvents.Events[0].Path != "/login" || decodedEvents.Events[0].AgentID != "edge-a" || decodedEvents.NextCursor != "cursor-1" {
+	if len(decodedEvents.Events) != 1 ||
+		decodedEvents.Events[0].EventID != "evt-123" ||
+		decodedEvents.Events[0].SourceAddress != "203.0.113.10" ||
+		decodedEvents.Events[0].Method != "POST" ||
+		decodedEvents.Events[0].Target != "body" ||
+		decodedEvents.Events[0].Category != "sqli" ||
+		decodedEvents.Events[0].Score != 15 ||
+		decodedEvents.Events[0].MatchedSample != "user=admin' OR 1=1--" ||
+		decodedEvents.Events[0].RequestID != "req-456" ||
+		decodedEvents.Events[0].RuleIDs != "sqli-001,sqli-002" ||
+		decodedEvents.Events[0].CreatedAt != "2026-12-15T12:00:00Z" ||
+		decodedEvents.Events[0].Path != "/login" ||
+		decodedEvents.Events[0].AgentID != "edge-a" ||
+		decodedEvents.NextCursor != "cursor-1" {
 		t.Fatalf("event.list response round-trip = %+v", decodedEvents)
 	}
 	if err := (HostRuntimeCall{Operation: HostRuntimeHTTPRule}).Validate(); err != nil {
@@ -425,5 +462,117 @@ func TestChannelReverseRequestLifecycleAndStatus(t *testing.T) {
 	}
 	if err := (HostRuntimeCall{Operation: HostRuntimeChannelReverse, Payload: encoded}).Validate(); err != nil {
 		t.Fatalf("channel.reverse host operation: %v", err)
+	}
+}
+
+func TestPolicyStateManageRequestAndResponseContract(t *testing.T) {
+	listReq := PolicyStateManageRequest{
+		Action:  PolicyStateManageActionList,
+		AgentID: "edge-a",
+		Prefix:  PolicyStateManageAllowedKeyPrefix,
+		Limit:   PolicyStateManageMaxListLimit,
+	}
+	if err := listReq.Validate(); err != nil {
+		t.Fatalf("policy.state.manage list: %v", err)
+	}
+	if err := (PolicyStateManageRequest{
+		Action:  PolicyStateManageActionList,
+		AgentID: "edge-a",
+		Prefix:  "waf:ban:entry-1:",
+	}).Validate(); err != nil {
+		t.Fatalf("policy.state.manage narrowed list: %v", err)
+	}
+	deleteReq := PolicyStateManageRequest{
+		Action:  PolicyStateManageActionDelete,
+		AgentID: "edge-a",
+		Key:     "waf:ban:entry-1:203.0.113.10",
+	}
+	if err := deleteReq.Validate(); err != nil {
+		t.Fatalf("policy.state.manage delete: %v", err)
+	}
+	for _, invalid := range []PolicyStateManageRequest{
+		{Action: PolicyStateManageActionList, Prefix: "waf:ban:"},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: ""},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: "waf:"},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: "rl:ban:"},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: "waf:ban:", Key: "waf:ban:1"},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: "waf:ban:", Limit: -1},
+		{Action: PolicyStateManageActionList, AgentID: "edge-a", Prefix: "waf:ban:", Limit: PolicyStateManageMaxListLimit + 1},
+		{Action: PolicyStateManageActionDelete, AgentID: "edge-a", Key: "waf:ban:"},
+		{Action: PolicyStateManageActionDelete, AgentID: "edge-a", Key: "waf:q:s:1"},
+		{Action: PolicyStateManageActionDelete, AgentID: "edge-a", Key: "waf:ban:bad\nkey"},
+		{Action: PolicyStateManageActionDelete, AgentID: "edge-a", Key: "waf:ban:1", Prefix: "waf:ban:"},
+		{Action: PolicyStateManageActionDelete, AgentID: "edge-a", Key: "waf:ban:1", Limit: 1},
+		{Action: "clear", AgentID: "edge-a", Prefix: "waf:ban:"},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("policy.state.manage accepted invalid request %+v", invalid)
+		}
+	}
+
+	validResp := PolicyStateManageResponse{
+		Entries: []PolicyStateEntry{{
+			Key:   "waf:ban:entry-1:203.0.113.10",
+			Value: []byte(`{"level":2,"reason":"qps_burst"}`),
+			TTLMs: 45000,
+		}},
+		Truncated: false,
+	}
+	if err := validResp.Validate(); err != nil {
+		t.Fatalf("policy.state.manage response: %v", err)
+	}
+	oversizedResp := PolicyStateManageResponse{Entries: make([]PolicyStateEntry, PolicyStateManageMaxListLimit+1)}
+	for i := range oversizedResp.Entries {
+		oversizedResp.Entries[i] = PolicyStateEntry{Key: "waf:ban:k"}
+	}
+	if err := oversizedResp.Validate(); err == nil {
+		t.Fatal("policy.state.manage accepted >200 entries")
+	}
+	if err := (PolicyStateManageResponse{Entries: []PolicyStateEntry{{Key: "rl:1"}}}).Validate(); err == nil {
+		t.Fatal("policy.state.manage accepted non-waf:ban: entry")
+	}
+	if err := (PolicyStateManageResponse{Entries: []PolicyStateEntry{{Key: "waf:ban:1", Value: make([]byte, PolicyStateManageMaxValueBytes+1)}}}).Validate(); err == nil {
+		t.Fatal("policy.state.manage accepted oversized entry value")
+	}
+
+	encodedReq, err := json.Marshal(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (HostRuntimeCall{Operation: HostRuntimePolicyStateManage, Payload: encodedReq}).Validate(); err != nil {
+		t.Fatalf("policy.state.manage host operation: %v", err)
+	}
+
+	client := &HostRuntimeClient{
+		client: &http.Client{Transport: hostRuntimeRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var call HostRuntimeCall
+			if err := json.NewDecoder(req.Body).Decode(&call); err != nil {
+				return nil, err
+			}
+			if call.Operation != HostRuntimePolicyStateManage {
+				t.Fatalf("unexpected operation %q", call.Operation)
+			}
+			respPayload, err := json.Marshal(validResp)
+			if err != nil {
+				return nil, err
+			}
+			envelope, err := json.Marshal(HostRuntimeResponse{Payload: respPayload})
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(string(envelope))),
+			}, nil
+		})},
+		credential: "attempt-cookie",
+	}
+	got, err := client.ManagePolicyState(t.Context(), listReq)
+	if err != nil {
+		t.Fatalf("ManagePolicyState: %v", err)
+	}
+	if len(got.Entries) != 1 || got.Entries[0].Key != "waf:ban:entry-1:203.0.113.10" || got.Entries[0].TTLMs != 45000 {
+		t.Fatalf("ManagePolicyState response = %+v", got)
 	}
 }

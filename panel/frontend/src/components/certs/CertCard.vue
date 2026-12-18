@@ -109,10 +109,17 @@
       />
     </div>
 
-    <p v-if="cert.last_error" class="cert-card__error">
-      <span class="cert-card__error-reason">{{ cert.last_error }}</span>
-      <span v-if="nextRetryLabel" class="cert-card__retry">· {{ nextRetryLabel }}</span>
-    </p>
+    <div v-if="cert.last_error" class="cert-card__error">
+      <div class="cert-card__error-text">
+        <span class="cert-card__error-reason">{{ cert.last_error }}</span>
+        <span v-if="nextRetryLabel" class="cert-card__retry">{{ nextRetryLabel }}</span>
+      </div>
+      <CopyButton
+        :value="cert.last_error"
+        :label="locale === 'en-US' ? 'Copy error' : '复制错误信息'"
+        data-testid="cert-copy-error"
+      />
+    </div>
 
     <template v-if="hasFooter" #footer>
       <BaseBadge v-if="isSystemRelayCA(cert)" tone="primary">{{ t('infra.certs.systemRelayCaBadge') }}</BaseBadge>
@@ -383,21 +390,31 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
 }
 
 .cert-card__error {
-  font-size: 0.6875rem;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: 0.75rem;
   color: var(--color-danger);
   background: var(--color-danger-50);
-  padding: 0.25rem 0.45rem;
+  padding: 0.375rem 0.5rem;
   border-radius: var(--radius-sm);
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.35;
+  line-height: 1.5;
+}
+
+.cert-card__error-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cert-card__error-reason {
+  white-space: pre-wrap;
 }
 
 .cert-card__retry {
-  margin-left: 0.25rem;
-  color: var(--color-text-tertiary);
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
 }
 
 .cert-card__spin {

@@ -157,6 +157,9 @@ func normalizedHTTPResponseSize(value pluginsdk.PolicyNormalizedHTTP) uint64 {
 	if value.BodyWindowLength != 0 {
 		size += protowire.SizeTag(7) + protowire.SizeVarint(uint64(value.BodyWindowLength))
 	}
+	if len(value.Method) != 0 {
+		size += protowire.SizeTag(8) + protowire.SizeBytes(len(value.Method))
+	}
 	return uint64(size)
 }
 
@@ -181,6 +184,10 @@ func appendNormalizedHTTPResponse(encoded []byte, value pluginsdk.PolicyNormaliz
 	if value.BodyWindowLength != 0 {
 		encoded = protowire.AppendTag(encoded, 7, protowire.VarintType)
 		encoded = protowire.AppendVarint(encoded, uint64(value.BodyWindowLength))
+	}
+	if len(value.Method) != 0 {
+		encoded = protowire.AppendTag(encoded, 8, protowire.BytesType)
+		encoded = protowire.AppendBytes(encoded, value.Method)
 	}
 	return encoded
 }
@@ -317,35 +324,7 @@ func encodeNormalizedHTTPResponse(value pluginsdk.PolicyNormalizedHTTP, hostErr 
 	if hostErr != nil {
 		return nil, statusForHostError(hostErr), budgetDimensionForHostError(hostErr)
 	}
-	encoded := make([]byte, 0, len(value.Path)+len(value.Query)+len(value.Headers)+len(value.TrustedSource)+24)
-	if len(value.Path) != 0 {
-		encoded = protowire.AppendTag(encoded, 1, protowire.BytesType)
-		encoded = protowire.AppendBytes(encoded, value.Path)
-	}
-	if len(value.Query) != 0 {
-		encoded = protowire.AppendTag(encoded, 2, protowire.BytesType)
-		encoded = protowire.AppendBytes(encoded, value.Query)
-	}
-	if len(value.Headers) != 0 {
-		encoded = protowire.AppendTag(encoded, 3, protowire.BytesType)
-		encoded = protowire.AppendBytes(encoded, value.Headers)
-	}
-	if len(value.TrustedSource) != 0 {
-		encoded = protowire.AppendTag(encoded, 4, protowire.BytesType)
-		encoded = protowire.AppendBytes(encoded, value.TrustedSource)
-	}
-	if value.TrustedSourceAuthenticated {
-		encoded = protowire.AppendTag(encoded, 5, protowire.VarintType)
-		encoded = protowire.AppendVarint(encoded, 1)
-	}
-	if value.BodyWindowComplete {
-		encoded = protowire.AppendTag(encoded, 6, protowire.VarintType)
-		encoded = protowire.AppendVarint(encoded, 1)
-	}
-	if value.BodyWindowLength != 0 {
-		encoded = protowire.AppendTag(encoded, 7, protowire.VarintType)
-		encoded = protowire.AppendVarint(encoded, uint64(value.BodyWindowLength))
-	}
+	encoded := appendNormalizedHTTPResponse(make([]byte, 0, normalizedHTTPResponseSize(value)), value)
 	return encoded, pluginsdk.PolicyStatusOK, ""
 }
 

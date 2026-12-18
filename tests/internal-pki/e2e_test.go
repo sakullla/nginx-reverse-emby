@@ -176,6 +176,13 @@ func TestInternalPKIMultiProcessLifecycle(t *testing.T) {
 	h.createRelayedHTTPRule(primary, frontendURL, backendURL, listenerID)
 	h.waitForHTTPBody(primary, frontendURL, "internal-pki-relay-ok")
 
+	quicListenerID := h.createPKIRelayListenerForAgentWithTransport(
+		primary, localAgentID, "pki-e2e-quic", reserveLoopbackUDPPort(t), "quic",
+	)
+	quicFrontendURL := fmt.Sprintf("http://127.0.0.1:%d", reserveLoopbackPort(t))
+	h.createRelayedHTTPRule(primary, quicFrontendURL, backendURL, quicListenerID)
+	h.waitForHTTPBody(primary, quicFrontendURL, "internal-pki-relay-ok")
+
 	peerRelayPort := reserveLoopbackPort(t)
 	peerFrontendPort := reserveLoopbackPort(t)
 	peerListenerID, peerMutation := h.createPKIRelayListenerRequest(primary, remoteID, "pki-e2e-peer-identity", peerRelayPort)
@@ -183,6 +190,28 @@ func TestInternalPKIMultiProcessLifecycle(t *testing.T) {
 	peerFrontendURL := fmt.Sprintf("http://127.0.0.1:%d", peerFrontendPort)
 	h.createRelayedHTTPRule(primary, peerFrontendURL, backendURL, peerListenerID)
 	h.waitForHTTPBody(primary, peerFrontendURL, "internal-pki-relay-ok")
+
+	peerEndpoint := fmt.Sprintf("%s/panel-api/agents/%s/relay-listeners/%d", primary.baseURL, url.PathEscape(remoteID), peerListenerID)
+	peerStorageIdentity := fmt.Sprintf("listener-%d", peerListenerID)
+	previousPeerCert := loadActiveCertificate(t, remoteData, peerStorageIdentity).Leaf
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		response := h.mustJSON(http.MethodPut, peerEndpoint, map[string]any{"public_host": host}, map[string]string{
+			"X-Panel-Token": h.panelToken, "Idempotency-Key": randomSecret(t, "rename"),
+		})
+		if response.Status != http.StatusAccepted {
+			t.Fatalf("change public host to %s: %d %s", host, response.Status, response.Body)
+		}
+		h.waitForMutation(primary, response, "change listener certificate endpoint")
+		h.waitForHTTPBody(primary, peerFrontendURL, "internal-pki-relay-ok")
+		current := loadActiveCertificate(t, remoteData, peerStorageIdentity).Leaf
+		if current.Equal(previousPeerCert) || current.VerifyHostname(host) != nil {
+			t.Fatalf("expected a replacement certificate for %s, got DNS %v and IP %v", host, current.DNSNames, current.IPAddresses)
+		}
+		if host != "localhost" && current.VerifyHostname("localhost") == nil {
+			t.Fatal("replacement certificate still covers the removed public DNS name")
+		}
+		previousPeerCert = current
+	}
 
 	revokedData := filepath.Join(h.tempRoot, "revoked-agent")
 	revokedAgentID, revokedAgentToken := h.joinAndReplayRemoteAgent(primary, revokedData)
@@ -216,68 +245,6 @@ func TestInternalPKIMultiProcessLifecycle(t *testing.T) {
 
 	h.revokeListenerAndWaitForFence(restarted, listenerID, frontendURL)
 	h.assertTokenControlBoundary(restarted, remoteID, agentToken)
-}
-
-func TestInternalPKIQUICRelayRoundTrip(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
-
-	h := newTestHarness(t, ctx)
-	control := h.startControl(filepath.Join(h.tempRoot, "quic-control"))
-	h.waitForPKI(control)
-	backendURL, backendStop := startLoopbackHTTPServer(t, "internal-pki-quic-ok")
-	defer backendStop()
-	listenerID := h.createPKIRelayListenerForAgentWithTransport(
-		control, localAgentID, "pki-e2e-quic", reserveLoopbackUDPPort(t), "quic",
-	)
-	frontendURL := fmt.Sprintf("http://127.0.0.1:%d", reserveLoopbackPort(t))
-	h.createRelayedHTTPRule(control, frontendURL, backendURL, listenerID)
-	h.waitForHTTPBody(control, frontendURL, "internal-pki-quic-ok")
-}
-
-func TestInternalPKIRenameRemoteRelayEndpoint(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
-	h := newTestHarness(t, ctx)
-	control := h.startControl(filepath.Join(h.tempRoot, "control"))
-	h.waitForPKI(control)
-	data := filepath.Join(h.tempRoot, "agent")
-	agentID, token := h.joinAndReplayRemoteAgent(control, data)
-	agent := h.startRemoteAgent(control, agentID, token, data)
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("listener renewal agent log:\n%s", agent.failureLog())
-		}
-	})
-	h.waitForRemoteHeartbeat(control, agentID, agent)
-	port := reserveLoopbackPort(t)
-	id := h.createPKIRelayListenerForAgent(control, agentID, "renamed-relay", port)
-	backend, stop := startLoopbackHTTPServer(t, "relay-reachable")
-	defer stop()
-	frontend := fmt.Sprintf("http://127.0.0.1:%d", reserveLoopbackPort(t))
-	h.createRelayedHTTPRule(control, frontend, backend, id)
-	h.waitForHTTPBody(control, frontend, "relay-reachable")
-	endpoint := fmt.Sprintf("%s/panel-api/agents/%s/relay-listeners/%d", control.baseURL, url.PathEscape(agentID), id)
-	storageIdentity := fmt.Sprintf("listener-%d", id)
-	previous := loadActiveCertificate(t, data, storageIdentity).Leaf
-	for _, host := range []string{"localhost", "127.0.0.1"} {
-		response := h.mustJSON(http.MethodPut, endpoint, map[string]any{"public_host": host}, map[string]string{
-			"X-Panel-Token": h.panelToken, "Idempotency-Key": randomSecret(t, "rename"),
-		})
-		if response.Status != http.StatusAccepted {
-			t.Fatalf("change public host to %s: %d %s", host, response.Status, response.Body)
-		}
-		h.waitForMutation(control, response, "change listener certificate endpoint")
-		h.waitForHTTPBody(control, frontend, "relay-reachable")
-		current := loadActiveCertificate(t, data, storageIdentity).Leaf
-		if current.Equal(previous) || current.VerifyHostname(host) != nil {
-			t.Fatalf("expected a replacement certificate for %s, got DNS %v and IP %v", host, current.DNSNames, current.IPAddresses)
-		}
-		if host != "localhost" && current.VerifyHostname("localhost") == nil {
-			t.Fatal("replacement certificate still covers the removed public DNS name")
-		}
-		previous = current
-	}
 }
 
 func newTestHarness(t *testing.T, ctx context.Context) *testHarness {
@@ -402,21 +369,24 @@ func (h *testHarness) startControlWithOverrides(dataDir string, extraEnvironment
 	port := reserveLoopbackPort(h.t)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	environment := map[string]string{
-		"NRE_CONTROL_PLANE_ADDR":      fmt.Sprintf("127.0.0.1:%d", port),
-		"NRE_CONTROL_PLANE_DATA_DIR":  dataDir,
-		"NRE_PANEL_TOKEN":             h.panelToken,
-		"NRE_REGISTER_TOKEN":          h.registerToken,
-		"NRE_PUBLIC_URL":              baseURL,
-		"NRE_FRONTEND_DIST_DIR":       frontendDir,
-		"NRE_PUBLIC_AGENT_ASSETS_DIR": assetsDir,
-		"NRE_ENABLE_LOCAL_AGENT":      "true",
-		"NRE_LOCAL_AGENT_ID":          localAgentID,
-		"NRE_LOCAL_AGENT_NAME":        "embedded-e2e",
-		"NRE_HEARTBEAT_INTERVAL":      "250ms",
-		"NRE_REVISION_APPLY_TIMEOUT":  "15s",
-		"NRE_REVISION_DRAIN_TIMEOUT":  "5s",
-		"NRE_TRAFFIC_STATS_ENABLED":   "false",
-		"NRE_HTTP3_ENABLED":           "false",
+		"NRE_CONTROL_PLANE_ADDR":                           fmt.Sprintf("127.0.0.1:%d", port),
+		"NRE_CONTROL_PLANE_DATA_DIR":                       dataDir,
+		"NRE_PANEL_TOKEN":                                  h.panelToken,
+		"NRE_REGISTER_TOKEN":                               h.registerToken,
+		"NRE_PUBLIC_URL":                                   baseURL,
+		"NRE_FRONTEND_DIST_DIR":                            frontendDir,
+		"NRE_PUBLIC_AGENT_ASSETS_DIR":                      assetsDir,
+		"NRE_ENABLE_LOCAL_AGENT":                           "true",
+		"NRE_LOCAL_AGENT_ID":                               localAgentID,
+		"NRE_LOCAL_AGENT_NAME":                             "embedded-e2e",
+		"NRE_HEARTBEAT_INTERVAL":                           "250ms",
+		"NRE_REVISION_APPLY_TIMEOUT":                       "15s",
+		"NRE_REVISION_DRAIN_TIMEOUT":                       "5s",
+		"NRE_TRAFFIC_STATS_ENABLED":                        "false",
+		"NRE_HTTP3_ENABLED":                                "false",
+		"NRE_INTEGRATION_PKI_AUTHORITY_HEARTBEAT_INTERVAL": "250ms",
+		"NRE_INTEGRATION_PKI_DISPATCH_RETRY_INTERVAL":      "500ms",
+		"NRE_INTEGRATION_CONTROL_MIGRATION_INTERVAL":       "200ms",
 	}
 	for name, value := range extraEnvironment {
 		environment[name] = value

@@ -19,13 +19,14 @@ import (
 
 type clientConn struct {
 	net.Conn
-	wire     net.Conn
-	client   *http.Client
-	endpoint string
-	id       string
-	ctx      context.Context
-	cancel   context.CancelFunc
-	once     sync.Once
+	wire        net.Conn
+	client      *http.Client
+	endpoint    string
+	id          string
+	maxFragment int
+	ctx         context.Context
+	cancel      context.CancelFunc
+	once        sync.Once
 
 	writeMu       sync.Mutex
 	writeSeq      uint64
@@ -63,6 +64,7 @@ func DialContext(ctx context.Context, endpoint string, transport http.RoundTripp
 		return nil, err
 	}
 	id := reply.Header.Get(sessionHeader)
+	negotiated := negotiatedFragmentLimit(reply.Header.Get(maxFragmentHeader))
 	status := reply.StatusCode
 	_ = reply.Body.Close()
 	decoded, err := base64.RawURLEncoding.DecodeString(id)
@@ -70,6 +72,7 @@ func DialContext(ctx context.Context, endpoint string, transport http.RoundTripp
 		return nil, fmt.Errorf("Agent tunnel open returned status %d or invalid routing data", status)
 	}
 	c.id = id
+	c.maxFragment = negotiated
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.Conn, c.wire = net.Pipe()
 	if err := ctx.Err(); err != nil {
@@ -98,6 +101,13 @@ func (c *clientConn) closeRemote() {
 	}
 }
 
+func (c *clientConn) fragmentLimit() int {
+	if c.maxFragment <= 0 {
+		return maxFragment
+	}
+	return c.maxFragment
+}
+
 func (c *clientConn) exchange(ctx context.Context, op string, seq uint64, data []byte) (*http.Response, error) {
 	var body io.Reader = http.NoBody
 	if len(data) != 0 {
@@ -115,8 +125,16 @@ func (c *clientConn) exchange(ctx context.Context, op string, seq uint64, data [
 	if c.id != "" {
 		req.Header.Set(sessionHeader, c.id)
 	}
+	if op == openOperation {
+		req.Header.Set(maxFragmentHeader, strconv.Itoa(maxNegotiatedFragment))
+	}
 	if op == readOperation || op == writeOperation {
 		req.Header.Set(sequenceHeader, strconv.FormatUint(seq, 10))
+	}
+	if op == readOperation {
+		if limit := c.fragmentLimit(); limit > maxFragment {
+			req.Header.Set(maxFragmentHeader, strconv.Itoa(limit))
+		}
 	}
 	if len(data) != 0 {
 		req.Header.Set("Content-Type", "application/octet-stream")
@@ -143,12 +161,13 @@ func (c *clientConn) Write(p []byte) (int, error) {
 		c.deadlineMu.Unlock()
 		cancel(nil)
 	}()
+	limit := c.fragmentLimit()
 	written := 0
 	for len(p) != 0 {
 		if err := context.Cause(ctx); err != nil {
 			return written, err
 		}
-		n := min(len(p), maxFragment)
+		n := min(len(p), limit)
 		reply, err := c.exchange(ctx, writeOperation, c.writeSeq, p[:n])
 		if err != nil {
 			// Once the request is in flight, a timeout or network failure
@@ -245,9 +264,10 @@ func (c *clientConn) receive() {
 			_ = reply.Body.Close()
 			return
 		}
-		chunk, err := io.ReadAll(io.LimitReader(reply.Body, maxFragment+1))
+		limit := c.fragmentLimit()
+		chunk, err := io.ReadAll(io.LimitReader(reply.Body, int64(limit)+1))
 		_ = reply.Body.Close()
-		if err != nil || len(chunk) == 0 || len(chunk) > maxFragment {
+		if err != nil || len(chunk) == 0 || len(chunk) > limit {
 			return
 		}
 		n, err := c.wire.Write(chunk)

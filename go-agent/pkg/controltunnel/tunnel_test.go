@@ -695,12 +695,134 @@ func strictTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	}
 	const name = "agent-control.nre.invalid"
 	return &tls.Config{
-			MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-			ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
-			Certificates: []tls.Certificate{newLeaf(2, name, x509.ExtKeyUsageServerAuth)},
-		}, &tls.Config{
-			MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-			RootCAs: roots, ServerName: name,
-			Certificates: []tls.Certificate{newLeaf(3, "agent", x509.ExtKeyUsageClientAuth)},
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
+		Certificates: []tls.Certificate{newLeaf(2, name, x509.ExtKeyUsageServerAuth)},
+	}, &tls.Config{
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		RootCAs: roots, ServerName: name,
+		Certificates: []tls.Certificate{newLeaf(3, "agent", x509.ExtKeyUsageClientAuth)},
+	}
+}
+
+func TestNegotiatedFragmentCoalescesBulkReads(t *testing.T) {
+	l := NewListener()
+	defer l.Close()
+	var readExchanges atomic.Int64
+	var maxResponseBytes atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(operationHeader) == readOperation {
+			readExchanges.Add(1)
+			rec := &countingResponseWriter{ResponseWriter: w}
+			l.ServeHTTP(rec, r)
+			for {
+				prev := maxResponseBytes.Load()
+				if rec.bytes <= prev || maxResponseBytes.CompareAndSwap(prev, rec.bytes) {
+					break
+				}
+			}
+			return
 		}
+		l.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+
+	const totalBytes = 1 << 20 // 1 MiB across 64 x 16 KiB records
+	const recordSize = 16 << 10
+	want := bytes.Repeat([]byte("0123456789abcdef"), totalBytes/16)
+
+	serverErr := make(chan error, 1)
+	go func() {
+		endpoint, err := l.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer endpoint.Close()
+		for off := 0; off < len(want); off += recordSize {
+			if _, err := endpoint.Write(want[off : off+recordSize]); err != nil {
+				serverErr <- err
+				return
+			}
+		}
+		serverErr <- nil
+	}()
+
+	conn, err := DialContext(t.Context(), server.URL+testPath, server.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	got := make([]byte, totalBytes)
+	if _, err := io.ReadFull(conn, got); err != nil {
+		t.Fatalf("read bulk payload: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("bulk payload corrupted")
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+	if maxResponseBytes.Load() <= maxFragment {
+		t.Fatalf("max read fragment = %d, want > legacy %d", maxResponseBytes.Load(), maxFragment)
+	}
+	// 1 MiB with 512 KiB negotiated fragments should need far fewer than 64 round-trips.
+	if reads := readExchanges.Load(); reads > 16 {
+		t.Fatalf("read exchanges = %d, want coalesced <= 16", reads)
+	}
+}
+
+func TestLegacyClientRespectsDefaultFragmentCeiling(t *testing.T) {
+	l := NewListener()
+	defer l.Close()
+	id, conn := openInProcess(t, l)
+	defer conn.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		chunk := bytes.Repeat([]byte("a"), 16<<10)
+		for range 4 {
+			if _, err := conn.Write(chunk); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+
+	rec := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
+	res := <-serveExchange(l, readOperation, id, 0, nil, rec)
+	if res.Code != http.StatusOK {
+		t.Fatalf("legacy read status = %d, want 200", res.Code)
+	}
+	if res.Body.Len() > maxFragment {
+		t.Fatalf("legacy read length = %d, exceeds %d", res.Body.Len(), maxFragment)
+	}
+	if res.Body.Len() != maxFragment {
+		t.Fatalf("legacy read did not coalesce two 16 KiB records: got %d, want %d", res.Body.Len(), maxFragment)
+	}
+	// Drain the remaining 32 KiB so the writer goroutine finishes cleanly.
+	rec2 := &tunnelRecorder{ResponseRecorder: httptest.NewRecorder()}
+	res2 := <-serveExchange(l, readOperation, id, 1, nil, rec2)
+	if res2.Code != http.StatusOK || res2.Body.Len() != maxFragment {
+		t.Fatalf("second legacy read: status=%d len=%d", res2.Code, res2.Body.Len())
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("writer error: %v", err)
+	}
+}
+
+type countingResponseWriter struct {
+	http.ResponseWriter
+	bytes int64
+}
+
+func (w *countingResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *countingResponseWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += int64(n)
+	return n, err
 }

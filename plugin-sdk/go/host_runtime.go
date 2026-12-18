@@ -26,10 +26,11 @@ const (
 	HostRuntimeHTTPBackendOffer = "http.backend-offer"
 	HostRuntimeL4Rule           = "l4.rule"
 	HostRuntimeChannelReverse   = "channel.reverse"
-	HostRuntimeEventEmit        = "event.emit"
-	HostRuntimeInstanceConfig   = "instance.config"
-	HostRuntimeEventList        = "event.list"
-	HTTPBackendOfferCatalogKey  = "http.backend-offers"
+	HostRuntimeEventEmit         = "event.emit"
+	HostRuntimeInstanceConfig    = "instance.config"
+	HostRuntimeEventList         = "event.list"
+	HostRuntimePolicyStateManage = "policy.state.manage"
+	HTTPBackendOfferCatalogKey   = "http.backend-offers"
 )
 
 type HostRuntimeCall struct {
@@ -409,23 +410,153 @@ func (request EventListRequest) Validate() error {
 
 // PolicyEvent is one projected waf.rule_match (or similar) host policy/audit event.
 type PolicyEvent struct {
-	Context     *PolicyDiagnosticContext `json:"context,omitempty"`
-	Site        string                   `json:"site,omitempty"`
-	RuleID      string                   `json:"rule_id,omitempty"`
-	Digest      string                   `json:"digest,omitempty"`
-	Disposition string                   `json:"disposition,omitempty"`
-	Reason      string                   `json:"reason,omitempty"`
-	Code        string                   `json:"code,omitempty"`
-	Action      string                   `json:"action,omitempty"`
-	CreatedAt   string                   `json:"created_at,omitempty"`
-	Path        string                   `json:"path,omitempty"`
-	AgentID     string                   `json:"agent_id,omitempty"`
+	Context       *PolicyDiagnosticContext `json:"context,omitempty"`
+	EventID       string                   `json:"event_id,omitempty"`
+	SourceAddress string                   `json:"source_address,omitempty"`
+	Site          string                   `json:"site,omitempty"`
+	RuleID        string                   `json:"rule_id,omitempty"`
+	RuleIDs       string                   `json:"rule_ids,omitempty"`
+	Digest        string                   `json:"digest,omitempty"`
+	Disposition   string                   `json:"disposition,omitempty"`
+	Reason        string                   `json:"reason,omitempty"`
+	Code          string                   `json:"code,omitempty"`
+	Action        string                   `json:"action,omitempty"`
+	CreatedAt     string                   `json:"created_at,omitempty"`
+	Path          string                   `json:"path,omitempty"`
+	Method        string                   `json:"method,omitempty"`
+	Target        string                   `json:"target,omitempty"`
+	Category      string                   `json:"category,omitempty"`
+	Score         uint32                   `json:"score,omitempty"`
+	MatchedSample string                   `json:"matched_sample,omitempty"`
+	RequestID     string                   `json:"request_id,omitempty"`
+	AgentID       string                   `json:"agent_id,omitempty"`
 }
 
 // EventListResponse is the event.list payload.
 type EventListResponse struct {
 	Events     []PolicyEvent `json:"events"`
 	NextCursor string        `json:"next_cursor,omitempty"`
+}
+
+const (
+	PolicyStateManageActionList   = "list"
+	PolicyStateManageActionDelete = "delete"
+
+	PolicyStateManageAllowedKeyPrefix = "waf:ban:"
+	PolicyStateManageMaxListLimit     = 200
+	PolicyStateManageMaxKeyBytes      = 256
+	PolicyStateManageMaxValueBytes    = 4096
+)
+
+// PolicyStateManageRequest inspects or removes live bounded atomic-state keys
+// owned by the calling plugin instance on one target Agent. Hosts must enforce
+// instance-namespace isolation and only permit keys/prefixes starting with
+// PolicyStateManageAllowedKeyPrefix ("waf:ban:").
+type PolicyStateManageRequest struct {
+	Action  string `json:"action"`
+	AgentID string `json:"agent_id"`
+	Prefix  string `json:"prefix,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+func (request PolicyStateManageRequest) Validate() error {
+	if err := ValidatePolicyIdentity(request.AgentID); err != nil {
+		return fmt.Errorf("policy.state.manage agent id: %w", err)
+	}
+	switch request.Action {
+	case PolicyStateManageActionList:
+		if err := validatePolicyStateManageKey(request.Prefix, true); err != nil {
+			return fmt.Errorf("policy.state.manage list prefix: %w", err)
+		}
+		if request.Key != "" {
+			return errors.New("policy.state.manage list does not accept key")
+		}
+		if request.Limit < 0 || request.Limit > PolicyStateManageMaxListLimit {
+			return fmt.Errorf("policy.state.manage list limit must be within 0..%d", PolicyStateManageMaxListLimit)
+		}
+		return nil
+	case PolicyStateManageActionDelete:
+		if err := validatePolicyStateManageKey(request.Key, false); err != nil {
+			return fmt.Errorf("policy.state.manage delete key: %w", err)
+		}
+		if request.Prefix != "" || request.Limit != 0 {
+			return errors.New("policy.state.manage delete does not accept prefix or limit")
+		}
+		return nil
+	default:
+		return fmt.Errorf("policy.state.manage action %q is unsupported", request.Action)
+	}
+}
+
+// PolicyStateEntry is one live atomic-state entry returned by policy.state.manage list.
+type PolicyStateEntry struct {
+	Key   string `json:"key"`
+	Value []byte `json:"value,omitempty"`
+	TTLMs uint64 `json:"ttl_ms"`
+}
+
+func (entry PolicyStateEntry) Validate() error {
+	if err := validatePolicyStateManageKey(entry.Key, false); err != nil {
+		return fmt.Errorf("policy.state.manage entry key: %w", err)
+	}
+	if len(entry.Value) > PolicyStateManageMaxValueBytes {
+		return errors.New("policy.state.manage entry value exceeds the canonical bound")
+	}
+	return nil
+}
+
+// PolicyStateManageResponse is the policy.state.manage payload.
+type PolicyStateManageResponse struct {
+	Entries   []PolicyStateEntry `json:"entries,omitempty"`
+	Truncated bool               `json:"truncated,omitempty"`
+	Deleted   bool               `json:"deleted,omitempty"`
+}
+
+func (response PolicyStateManageResponse) Validate() error {
+	if len(response.Entries) > PolicyStateManageMaxListLimit {
+		return errors.New("policy.state.manage entries exceed the canonical bound")
+	}
+	for _, entry := range response.Entries {
+		if err := entry.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (client *HostRuntimeClient) ManagePolicyState(ctx context.Context, request PolicyStateManageRequest) (PolicyStateManageResponse, error) {
+	if err := request.Validate(); err != nil {
+		return PolicyStateManageResponse{}, err
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return PolicyStateManageResponse{}, err
+	}
+	var response PolicyStateManageResponse
+	if err := client.Call(ctx, HostRuntimeCall{
+		Operation: HostRuntimePolicyStateManage,
+		Payload:   payload,
+	}, &response); err != nil {
+		return PolicyStateManageResponse{}, err
+	}
+	if err := response.Validate(); err != nil {
+		return PolicyStateManageResponse{}, err
+	}
+	return response, nil
+}
+
+func validatePolicyStateManageKey(value string, allowBarePrefix bool) error {
+	if value == "" || value != strings.TrimSpace(value) || len(value) > PolicyStateManageMaxKeyBytes || strings.ContainsAny(value, " \t\r\n\x00") {
+		return errors.New("key is invalid")
+	}
+	if !strings.HasPrefix(value, PolicyStateManageAllowedKeyPrefix) {
+		return fmt.Errorf("key must start with %q", PolicyStateManageAllowedKeyPrefix)
+	}
+	if !allowBarePrefix && len(value) == len(PolicyStateManageAllowedKeyPrefix) {
+		return errors.New("key must include a suffix after the allowed prefix")
+	}
+	return nil
 }
 
 func validateHostRuntimeRawJSON(field string, raw json.RawMessage, required bool) error {

@@ -4897,7 +4897,7 @@ func validatePackageAcquisitionTx(tx *gorm.DB, sourceID, digest string, candidat
 				return fmt.Errorf("official package publication record: %w", err)
 			}
 			if release.PackageDigest != digest || release.SignerKeyID != acquisition.SignatureKeyID {
-				return errors.New("official acquisition differs from its immutable publication")
+				return fmt.Errorf("official acquisition %s %s: %w", candidate.PluginID, candidate.Version, ErrOfficialPackageImmutable)
 			}
 		}
 	}

@@ -421,7 +421,7 @@ describe('CertsPage toolbar & boundary states', () => {
   })
 })
 
-describe('CertCard domain copy', () => {
+describe('CertCard copy actions', () => {
   let writeText
 
   beforeEach(() => {
@@ -457,6 +457,29 @@ describe('CertCard domain copy', () => {
     mountedWrappers.push(wrapper)
 
     expect(wrapper.find('[data-testid="cert-copy-domain"]').exists()).toBe(false)
+  })
+
+  it('keeps the full issuance error separate from retry details and copies it without activating the card', async () => {
+    const lastError = 'acme cloudflare_zone_lookup: challenge operation failed\n' + 'detail'.repeat(30)
+    const cert = {
+      id: 9, domain: 'media.example.com', enabled: true, status: 'error',
+      last_error: lastError, next_retry_at_unix: 1800000000, retry_count: 2
+    }
+    const wrapper = mount(CertCard, {
+      props: { cert, agent: { id: 1, name: 'master' }, selectable: true }
+    })
+    mountedWrappers.push(wrapper)
+
+    expect(wrapper.get('.cert-card__error-reason').text()).toBe(lastError)
+    expect(wrapper.get('.cert-card__retry').text()).toContain('下次重试')
+    await wrapper.get('[data-testid="cert-copy-error"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(lastError)
+    expect(wrapper.emitted('select')).toBeUndefined()
+    expect(wrapper.emitted('edit')).toBeUndefined()
+
+    await wrapper.setProps({ cert: { ...cert, status: 'active', last_error: '', next_retry_at_unix: 0 } })
+    expect(wrapper.find('.cert-card__error').exists()).toBe(false)
   })
 })
 

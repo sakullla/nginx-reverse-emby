@@ -72,7 +72,7 @@ func TestWASMHostNormalizedHTTPSnapshotUsesOneFixedResponse(t *testing.T) {
 	host := &normalizedHTTPPolicyHost{snapshot: pluginsdk.PolicyNormalizedHTTP{
 		Path: []byte("/items"), Query: []byte("q=1"), Headers: []byte("user-agent:test"),
 		TrustedSource: []byte("198.51.100.10"), TrustedSourceAuthenticated: true, BodyWindowComplete: true,
-		BodyWindowLength: 17,
+		BodyWindowLength: 17, Method: []byte("DELETE"),
 	}}
 	encoded, status, _ := dispatchHost(t.Context(), host, pluginsdk.PolicyHostReadNormalizedHTTP, nil)
 	if status != pluginsdk.PolicyStatusOK || host.calls != 1 {
@@ -87,6 +87,12 @@ func TestWASMHostNormalizedHTTPSnapshotUsesOneFixedResponse(t *testing.T) {
 	}
 	if got := string(messageBytes(message, "headers")); got != "user-agent:test" {
 		t.Fatalf("snapshot headers = %q", got)
+	}
+	if got := string(messageBytes(message, "method")); got != "DELETE" {
+		t.Fatalf("snapshot method = %q, want DELETE", got)
+	}
+	if uint64(len(encoded)) != normalizedHTTPResponseSize(host.snapshot) {
+		t.Fatalf("encoded size = %d, normalizedHTTPResponseSize = %d", len(encoded), normalizedHTTPResponseSize(host.snapshot))
 	}
 	if !messageBool(message, "trusted_source_authenticated") || !messageBool(message, "body_window_complete") {
 		t.Fatal("snapshot booleans were not preserved")

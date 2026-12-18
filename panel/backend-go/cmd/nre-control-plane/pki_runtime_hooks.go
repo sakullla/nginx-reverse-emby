@@ -16,6 +16,18 @@ func controlPlanePKIAuthorityHeartbeatInterval() time.Duration {
 	return 0
 }
 
+func controlPlanePKIAuthorityDispatchRetryInterval() time.Duration {
+	return 0
+}
+
+func controlPlanePKILeaseTTL() time.Duration {
+	return 0
+}
+
+func controlPlaneControlMigrationInterval() time.Duration {
+	return 0
+}
+
 func controlPlanePKIRestoreHooks() storage.PKISQLiteRestoreHooks {
 	return storage.PKISQLiteRestoreHooks{}
 }

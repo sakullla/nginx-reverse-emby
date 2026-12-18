@@ -1839,7 +1839,14 @@ func (s *PluginService) CompleteTrustedRevisionOperation(ctx context.Context, op
 	}
 	if installed.PendingOperationID != operation.ID {
 		replacementID := strings.TrimSpace(installed.LastOperationID)
-		if replacementID != "" && replacementID != operation.ID {
+		if replacementID == "" || replacementID == operation.ID {
+			if installed.PendingOperationID == "" {
+				replacementID = "cleared-pending"
+			} else {
+				replacementID = ""
+			}
+		}
+		if replacementID != "" {
 			if superseder, ok := s.store.(interface {
 				SupersedePluginOperation(context.Context, string, string, string, time.Time) error
 			}); ok {
@@ -3898,7 +3905,15 @@ func (s *PluginService) CompleteUpgrade(ctx context.Context, applyResult PluginA
 		mutation.ReplaceGrants = grants
 	}
 	err = s.store.ApplyPluginMutation(ctx, mutation)
-	return installed, err
+	if err != nil {
+		return installed, err
+	}
+	if applyResult.Applied && installed.DesiredLifecycle == "enabled" {
+		if err := s.attachOfficialWAFHTTPPolicyRefs(ctx, installed.PluginID, instances); err != nil {
+			return installed, err
+		}
+	}
+	return installed, nil
 }
 
 func (s *PluginService) Rollback(ctx context.Context, request PluginRollbackRequest) (storage.InstalledPluginRow, error) {
@@ -4096,7 +4111,15 @@ func (s *PluginService) CompleteRollback(ctx context.Context, applyResult Plugin
 		mutation.ReplaceGrants = grants
 	}
 	err = s.store.ApplyPluginMutation(ctx, mutation)
-	return installed, err
+	if err != nil {
+		return installed, err
+	}
+	if applyResult.Applied && installed.DesiredLifecycle == "enabled" {
+		if err := s.attachOfficialWAFHTTPPolicyRefs(ctx, installed.PluginID, instances); err != nil {
+			return installed, err
+		}
+	}
+	return installed, nil
 }
 
 func (s *PluginService) Uninstall(ctx context.Context, request PluginUninstallRequest) error {

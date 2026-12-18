@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -75,12 +76,18 @@ type SyncClientConfig struct {
 	// BusinessMetricsReporter supplies per-rule HTTP/L4 business metrics snapshots
 	// for heartbeat reporting. When nil, Sync falls back to the process default.
 	BusinessMetricsReporter BusinessMetricsReporter
+	// ArtifactInlineWait bounds how long PullRevision waits inline for plugin
+	// artifact downloads before continuing them in the background so heartbeats
+	// remain periodic on slow links. Defaults to 5s when non-positive.
+	ArtifactInlineWait time.Duration
 }
 
 type SyncClient struct {
-	cfg       SyncClientConfig
-	client    *http.Client
-	transport *http.Transport
+	cfg             SyncClientConfig
+	client          *http.Client
+	transport       *http.Transport
+	artifactStageMu sync.Mutex
+	artifactStage   *stagedRevisionArtifacts
 }
 
 type SyncRequest struct {
@@ -388,6 +395,9 @@ func (c *SyncClient) syncHeartbeat(ctx context.Context, request SyncRequest) (Sn
 		return Snapshot{}, err
 	}
 
+	if request.RevisionMode && snapshot.Revision > 0 {
+		c.cancelStaleArtifactStage(int64(snapshot.Revision))
+	}
 	return snapshot, nil
 }
 
@@ -418,6 +428,9 @@ func acknowledgePolicyEvents(request SyncRequest) error {
 }
 
 func (c *SyncClient) PullRevision(ctx context.Context) (model.RevisionPull, error) {
+	if pull, handled, err := c.pollStagedRevisionArtifacts(ctx); handled {
+		return pull, err
+	}
 	var envelope struct {
 		Revision struct {
 			HasUpdate       bool                 `json:"has_update"`
@@ -464,15 +477,7 @@ func (c *SyncClient) PullRevision(ctx context.Context) (model.RevisionPull, erro
 	// requires an absolute URL, while the verified digest must remain the digest
 	// issued by the control plane for the root-relative snapshot value.
 	resolveRevisionPackageURL(c.cfg.PublicMasterURL, snapshot.VersionPackage)
-	if err := c.preparePluginArtifacts(ctx, &snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest); err != nil {
-		return model.RevisionPull{}, err
-	}
-	if err := c.prepareDatasetArtifacts(ctx, &snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest); err != nil {
-		return model.RevisionPull{}, errors.Join(err, c.reportDatasetPreparationFailure(ctx, *pull.Lease))
-	}
-	pull.Snapshot = &snapshot
-	pull.VerifiedSnapshotDigest = digest
-	return pull, nil
+	return c.stageRevisionArtifacts(ctx, pull, snapshot, digest)
 }
 
 func resolveRevisionPackageURL(masterURL string, pkg *model.VersionPackage) {

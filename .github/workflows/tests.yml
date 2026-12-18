@@ -225,10 +225,7 @@ jobs:
           discovered="$(go test -tags=integration -list '^TestInternalPKI' ./...)"
           printf '%s\n' "$discovered"
           printf '%s\n' "$discovered" | grep -Eq '^TestInternalPKI'
-      - name: Run canonical internal PKI E2E command
-        working-directory: tests/internal-pki
-        run: go test -tags=integration -count=1 ./...
-      - name: Verify POSIX thin wrapper
+      - name: Run internal PKI E2E suite
         run: sh scripts/test-internal-pki-e2e.sh
 
   frontend-full:
