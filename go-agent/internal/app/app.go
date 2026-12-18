@@ -498,6 +498,10 @@ func New(cfg Config) (*App, error) {
 		controlTLS = directTLS()
 	}
 	capabilities := core.CapabilityNames(appCapabilitySource{cfg: cfg, registry: modules.registry})
+	artifactInlineWait := 5 * time.Second
+	if cfg.HeartbeatInterval > 0 && cfg.HeartbeatInterval/2 < artifactInlineWait {
+		artifactInlineWait = max(cfg.HeartbeatInterval/2, time.Millisecond)
+	}
 	client := control.NewSyncClient(control.SyncClientConfig{
 		MasterURL:       masterURL,
 		PublicMasterURL: cfg.MasterURL,
@@ -519,6 +523,7 @@ func New(cfg Config) (*App, error) {
 		AgentTransport:      syncTransport,
 		DDNSReporter:        modules.ddns,
 		PKIHeartbeatHandler: pkiHeartbeatHandler,
+		ArtifactInlineWait:  artifactInlineWait,
 	}, nil)
 	taskHandler := newRemoteAgentTaskHandler(modules.diagnostics, pkiHeartbeatHandler)
 	taskClient := control.NewTaskClient(control.TaskClientConfig{
@@ -1231,6 +1236,9 @@ func (a *App) GenerationDrainSnapshot() model.GenerationDrainSnapshot {
 }
 
 func (a *App) closeLocalRuntimes() error {
+	if canceler, ok := a.syncClient.(interface{ CancelArtifactStage() }); ok {
+		canceler.CancelArtifactStage()
+	}
 	if a.packageStages != nil {
 		a.packageStages.Close()
 		a.packageStages = nil

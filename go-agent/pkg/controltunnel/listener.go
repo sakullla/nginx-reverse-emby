@@ -39,15 +39,23 @@ const (
 )
 
 type session struct {
-	id     string
-	inner  net.Conn
-	wire   net.Conn
-	done   chan struct{}
-	timer  *time.Timer
-	idleAt time.Time
-	closed bool
+	id          string
+	inner       net.Conn
+	wire        net.Conn
+	done        chan struct{}
+	timer       *time.Timer
+	idleAt      time.Time
+	closed      bool
+	maxFragment int
 
 	read, write sequence
+}
+
+func (s *session) fragmentLimit() int {
+	if s.maxFragment <= 0 {
+		return maxFragment
+	}
+	return s.maxFragment
 }
 
 type acceptedConn struct {
@@ -63,7 +71,10 @@ func (c *acceptedConn) Close() error {
 
 func (c *acceptedConn) RemoteAddr() net.Addr { return c.remote }
 
-var readBuffers = sync.Pool{New: func() any { return new([maxFragment]byte) }}
+var (
+	readBuffers      = sync.Pool{New: func() any { return new([maxFragment]byte) }}
+	largeReadBuffers = sync.Pool{New: func() any { return new([maxNegotiatedFragment]byte) }}
+)
 
 // NewListener allocates a bounded carrier. Close it when the inner server stops.
 func NewListener() *Listener {
@@ -200,7 +211,8 @@ func (l *Listener) open(w http.ResponseWriter, r *http.Request, controller *http
 		return
 	}
 	inner, wire := net.Pipe()
-	s := &session{id: id, inner: inner, wire: wire, done: make(chan struct{}), idleAt: time.Now().Add(handshakeIdle)}
+	limit := negotiatedFragmentLimit(r.Header.Get(maxFragmentHeader))
+	s := &session{id: id, inner: inner, wire: wire, done: make(chan struct{}), idleAt: time.Now().Add(handshakeIdle), maxFragment: limit}
 	s.timer = time.AfterFunc(handshakeIdle, func() { l.expire(s) })
 	l.sessions[id] = s
 	l.mu.Unlock()
@@ -211,6 +223,9 @@ func (l *Listener) open(w http.ResponseWriter, r *http.Request, controller *http
 	select {
 	case l.incoming <- conn:
 		w.Header().Set(sessionHeader, id)
+		if limit > maxFragment {
+			w.Header().Set(maxFragmentHeader, strconv.Itoa(limit))
+		}
 		w.Header().Set("Content-Length", "0")
 		w.WriteHeader(http.StatusCreated)
 		if err := controller.Flush(); err != nil {
@@ -339,7 +354,7 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, controller *
 	if op == writeOperation {
 		result = l.receive(w, r, s, deadline)
 	} else {
-		result = l.transmit(w, s, deadline)
+		result = l.transmit(w, r, s, deadline)
 	}
 	if result == exchangeDelivered && controller.Flush() != nil {
 		result = exchangeFailed
@@ -347,7 +362,7 @@ func (l *Listener) exchange(w http.ResponseWriter, r *http.Request, controller *
 }
 
 func (l *Listener) receive(w http.ResponseWriter, r *http.Request, s *session, deadline time.Time) exchangeResult {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFragment))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(s.fragmentLimit())))
 	if err != nil || len(body) == 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return exchangeFailed
@@ -366,11 +381,20 @@ func (l *Listener) receive(w http.ResponseWriter, r *http.Request, s *session, d
 	return exchangeDelivered
 }
 
-func (l *Listener) transmit(w http.ResponseWriter, s *session, deadline time.Time) exchangeResult {
-	buf := readBuffers.Get().(*[maxFragment]byte)
-	defer readBuffers.Put(buf)
+func (l *Listener) transmit(w http.ResponseWriter, r *http.Request, s *session, deadline time.Time) exchangeResult {
+	limit := min(s.fragmentLimit(), negotiatedFragmentLimit(r.Header.Get(maxFragmentHeader)))
+	var buf []byte
+	if limit <= maxFragment {
+		pooled := readBuffers.Get().(*[maxFragment]byte)
+		defer readBuffers.Put(pooled)
+		buf = pooled[:limit]
+	} else {
+		pooled := largeReadBuffers.Get().(*[maxNegotiatedFragment]byte)
+		defer largeReadBuffers.Put(pooled)
+		buf = pooled[:limit]
+	}
 	_ = s.wire.SetReadDeadline(earlier(deadline, time.Now().Add(pollTimeout)))
-	n, err := s.wire.Read(buf[:])
+	n, err := s.wire.Read(buf)
 	if (n == 0 && err != nil && !errors.Is(err, os.ErrDeadlineExceeded)) || !l.progress(s, n != 0) {
 		w.WriteHeader(http.StatusGone)
 		return exchangeFailed
@@ -379,10 +403,23 @@ func (l *Listener) transmit(w http.ResponseWriter, s *session, deadline time.Tim
 		w.WriteHeader(http.StatusNoContent)
 		return exchangeDelivered
 	}
+	total := n
+	for total < len(buf) && err == nil {
+		coalesceDeadline := earlier(deadline, time.Now().Add(readCoalesceTimeout))
+		if !time.Now().Before(coalesceDeadline) {
+			break
+		}
+		_ = s.wire.SetReadDeadline(coalesceDeadline)
+		more, readErr := s.wire.Read(buf[total:])
+		total += more
+		if readErr != nil {
+			break
+		}
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.Itoa(n))
-	written, err := w.Write(buf[:n])
-	if err != nil || written != n {
+	w.Header().Set("Content-Length", strconv.Itoa(total))
+	written, err := w.Write(buf[:total])
+	if err != nil || written != total {
 		return exchangeFailed
 	}
 	return exchangeDelivered

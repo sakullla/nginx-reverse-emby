@@ -83,6 +83,12 @@ func (c *SyncController) performRevisionSyncPlan(
 	}
 	pull, err := client.PullRevision(ctx)
 	if err != nil {
+		if errors.Is(err, control.ErrPluginArtifactStaging) {
+			if acknowledgementErr != nil {
+				return c.recordRuntimeError(acknowledgementErr)
+			}
+			return c.clearLastSyncErrorAfterSuccessfulSync()
+		}
 		return c.recordSyncError(errors.Join(acknowledgementErr, err))
 	}
 	if !pull.HasUpdate {

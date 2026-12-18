@@ -21,6 +21,11 @@ import (
 	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
+// ErrPluginArtifactStaging indicates that a plugin artifact is still being
+// downloaded in the background so the control loop should return promptly and
+// keep periodic heartbeats running until the artifact is verified in cache.
+var ErrPluginArtifactStaging = errors.New("plugin artifact staging is pending")
+
 const maxPluginArtifactIdentityBytes = 256
 
 const (
@@ -28,8 +33,18 @@ const (
 	maximumPluginArtifactDownloadTimeout = 30 * time.Minute
 	minimumPluginArtifactBytesPerSecond  = 16 << 10
 	pluginArtifactResponseAllowance      = 30 * time.Second
-	pluginArtifactAttemptTimeout         = 45 * time.Second
+	defaultPluginArtifactInlineWait      = 5 * time.Second
+	pluginArtifactLeaseMargin            = 10 * time.Second
 )
+
+type stagedRevisionArtifacts struct {
+	pull     model.RevisionPull
+	snapshot model.Snapshot
+	digest   string
+	cancel   context.CancelFunc
+	done     chan struct{}
+	err      error
+}
 
 var pluginArtifactMaterializeLocks [64]sync.Mutex
 
@@ -200,7 +215,7 @@ func (c *SyncClient) materializePluginArtifactSource(ctx context.Context, cacheD
 	if _, err := temporary.Seek(info.Size(), io.SeekStart); err != nil {
 		return "", fmt.Errorf("seek artifact partial append: %w", err)
 	}
-	if err := c.downloadPluginArtifactRange(ctx, endpoint, io.MultiWriter(temporary, hash), info.Size(), sizeBytes, accept, pluginArtifactAttemptTimeout); err != nil {
+	if err := c.downloadPluginArtifactRange(ctx, endpoint, io.MultiWriter(temporary, hash), info.Size(), sizeBytes, accept, pluginArtifactDownloadTimeout(sizeBytes-info.Size())); err != nil {
 		return "", err
 	}
 	if !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), digest) {
@@ -381,4 +396,134 @@ func validSHA256Hex(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+func (c *SyncClient) artifactInlineWait() time.Duration {
+	if c != nil && c.cfg.ArtifactInlineWait > 0 {
+		return c.cfg.ArtifactInlineWait
+	}
+	return defaultPluginArtifactInlineWait
+}
+
+// CancelArtifactStage stops any in-flight background plugin artifact download.
+func (c *SyncClient) CancelArtifactStage() {
+	if c == nil {
+		return
+	}
+	c.artifactStageMu.Lock()
+	stage := c.artifactStage
+	c.artifactStage = nil
+	c.artifactStageMu.Unlock()
+	if stage != nil {
+		stage.cancel()
+	}
+}
+
+func (c *SyncClient) cancelStaleArtifactStage(desiredRevision int64) {
+	if c == nil || desiredRevision <= 0 {
+		return
+	}
+	c.artifactStageMu.Lock()
+	stage := c.artifactStage
+	if stage != nil && stage.pull.Lease != nil && desiredRevision > stage.pull.Lease.Revision {
+		c.artifactStage = nil
+	} else {
+		stage = nil
+	}
+	c.artifactStageMu.Unlock()
+	if stage != nil {
+		stage.cancel()
+	}
+}
+
+func (c *SyncClient) pollStagedRevisionArtifacts(ctx context.Context) (model.RevisionPull, bool, error) {
+	c.artifactStageMu.Lock()
+	stage := c.artifactStage
+	c.artifactStageMu.Unlock()
+	if stage == nil {
+		return model.RevisionPull{}, false, nil
+	}
+	if err := ctx.Err(); err != nil {
+		c.CancelArtifactStage()
+		return model.RevisionPull{}, true, err
+	}
+	select {
+	case <-stage.done:
+	default:
+		return model.RevisionPull{}, true, ErrPluginArtifactStaging
+	}
+	c.artifactStageMu.Lock()
+	if c.artifactStage == stage {
+		c.artifactStage = nil
+	}
+	c.artifactStageMu.Unlock()
+	stage.cancel()
+	if stage.err != nil {
+		return model.RevisionPull{}, true, stage.err
+	}
+	if stage.pull.Lease == nil || !time.Now().UTC().Add(pluginArtifactLeaseMargin).Before(stage.pull.Lease.DeadlineAt) {
+		// Artifacts are now verified in the immutable local cache; pull a fresh
+		// lease so apply starts with a full apply budget.
+		return model.RevisionPull{}, false, nil
+	}
+	if err := c.prepareDatasetArtifacts(ctx, &stage.snapshot, stage.pull.Lease.Revision, stage.pull.Lease.SnapshotDigest); err != nil {
+		return model.RevisionPull{}, true, errors.Join(err, c.reportDatasetPreparationFailure(ctx, *stage.pull.Lease))
+	}
+	pull := stage.pull
+	snapshot := stage.snapshot
+	pull.Snapshot = &snapshot
+	pull.VerifiedSnapshotDigest = stage.digest
+	return pull, true, nil
+}
+
+func (c *SyncClient) stageRevisionArtifacts(ctx context.Context, pull model.RevisionPull, snapshot model.Snapshot, digest string) (model.RevisionPull, error) {
+	if len(snapshot.PluginGenerations) == 0 && len(snapshot.PluginPolicies) == 0 {
+		if err := c.prepareDatasetArtifacts(ctx, &snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest); err != nil {
+			return model.RevisionPull{}, errors.Join(err, c.reportDatasetPreparationFailure(ctx, *pull.Lease))
+		}
+		pull.Snapshot = &snapshot
+		pull.VerifiedSnapshotDigest = digest
+		return pull, nil
+	}
+	stageCtx, cancel := context.WithCancel(ctx)
+	staged := &stagedRevisionArtifacts{
+		pull:     pull,
+		snapshot: snapshot,
+		digest:   digest,
+		cancel:   cancel,
+		done:     make(chan struct{}),
+	}
+	go func() {
+		defer close(staged.done)
+		staged.err = c.preparePluginArtifacts(stageCtx, &staged.snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest)
+	}()
+
+	timer := time.NewTimer(c.artifactInlineWait())
+	defer timer.Stop()
+	select {
+	case <-staged.done:
+		cancel()
+		if staged.err != nil {
+			return model.RevisionPull{}, staged.err
+		}
+		if err := c.prepareDatasetArtifacts(ctx, &staged.snapshot, pull.Lease.Revision, pull.Lease.SnapshotDigest); err != nil {
+			return model.RevisionPull{}, errors.Join(err, c.reportDatasetPreparationFailure(ctx, *pull.Lease))
+		}
+		pull.Snapshot = &staged.snapshot
+		pull.VerifiedSnapshotDigest = digest
+		return pull, nil
+	case <-ctx.Done():
+		cancel()
+		<-staged.done
+		return model.RevisionPull{}, ctx.Err()
+	case <-timer.C:
+		c.artifactStageMu.Lock()
+		prev := c.artifactStage
+		c.artifactStage = staged
+		c.artifactStageMu.Unlock()
+		if prev != nil {
+			prev.cancel()
+		}
+		return model.RevisionPull{}, ErrPluginArtifactStaging
+	}
 }
