@@ -522,7 +522,8 @@ const listTotal = computed(() => listenersPage.value?.total ?? 0)
 
 const subtitleText = computed(() => {
   if (!hasAgentFilter.value) return t('infra.relay.subtitleNoAgents')
-  return t('infra.relay.autoManageNote')
+  const count = t('infra.relay.subtitleCount', { total: listTotal.value, page: listeners.value.length })
+  return `${count} · ${t('infra.relay.autoManageNote')}`
 })
 
 const serviceLinksByListener = computed(() => {

@@ -75,13 +75,19 @@
       <template #subtitle>
         <span class="relay-list__sub">
           <span class="relay-list__id">#{{ listener.id }}</span>
-          <span class="relay-list__endpoint" :title="formatPublicEndpoint(listener)">{{ formatPublicEndpoint(listener) }}</span>
-          <span>{{ tlsLabel(listener) }}</span>
+          <span class="relay-list__endpoint relay-list__wide-only" :title="formatPublicEndpoint(listener)">{{ formatPublicEndpoint(listener) }}</span>
+          <span class="relay-list__wide-only">{{ tlsLabel(listener) }}</span>
           <span v-if="showAgentColumn" class="relay-list__agent"><AgentBadge :item="listener" :agent="agent" /></span>
         </span>
       </template>
 
       <template #meta>
+        <!-- Phone widths: the endpoint and trust mode get the full-width
+             metadata line so the host and port are never clipped. -->
+        <span class="relay-list__phone-endpoint" data-testid="relay-row-phone-endpoint">
+          <span class="relay-list__endpoint">{{ formatPublicEndpoint(listener) }}</span>
+          <span>{{ tlsLabel(listener) }}</span>
+        </span>
         <div class="relay-list__services" @click.stop>
           <ServiceRefLinks
             v-if="linksFor(listener).referencedBy.length"
@@ -329,6 +335,16 @@ function formatPublicEndpoint(l) {
   vertical-align: middle;
 }
 
+.relay-list__phone-endpoint {
+  display: none;
+}
+
+.relay-list__phone-endpoint > span + span::before {
+  content: '·';
+  margin: 0 var(--space-1-5);
+  color: var(--color-text-tertiary);
+}
+
 .relay-list__services {
   display: flex;
   align-items: center;
@@ -371,6 +387,30 @@ function formatPublicEndpoint(l) {
 
   .relay-list__services {
     max-width: 100%;
+  }
+
+  /* Phone widths: the endpoint, trust mode and node wrap instead of being
+     clipped, and the endpoint starts its own line so the port stays visible. */
+  .relay-list :deep(.resource-row__subtitle) {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .relay-list__title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .relay-list .relay-list__wide-only {
+    display: none;
+  }
+
+  .relay-list .relay-list__phone-endpoint {
+    display: block;
+    flex: 1 0 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 }
 </style>

@@ -5,6 +5,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import CertsPage from './CertsPage.vue'
 import CertCard from '../components/certs/CertCard.vue'
 import CertTable from '../components/certs/CertTable.vue'
+import certTableSource from '../components/certs/CertTable.vue?raw'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -731,6 +732,35 @@ describe('CertTable compact rows', () => {
     menus[0].vm.$emit('select', { id: 'delete' })
     expect(wrapper.emitted('issue')[0][0]).toMatchObject({ id: 2 })
     expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 1 })
+  })
+
+  it('keeps the failure reason, retry time and issue/expiry dates on their own lines', async () => {
+    const failing = {
+      id: 9, agent_id: 'local', domain: 'very-long-subdomain.failing.example.com', enabled: true, status: 'error',
+      last_error: 'acme: dns-01 challenge timed out waiting for TXT record',
+      next_retry_at_unix: 1800000000, retry_count: 2,
+      last_issue_at: '2026-01-02T03:04:05Z', not_after: '2027-01-02T03:04:05Z',
+      usage: 'https', certificate_type: 'acme'
+    }
+    const wrapper = mount(CertTable, { props: { certificates: [failing], agent: null } })
+    mountedWrappers.push(wrapper)
+
+    const row = wrapper.get('[data-testid="cert-row"]')
+    const problem = row.get('[data-testid="cert-row-problem"]')
+    expect(problem.text()).toContain('dns-01 challenge timed out')
+    expect(problem.text()).toContain('下次重试')
+    // The problem line is separate from the id/usage/source/node line.
+    expect(row.get('.cert-list__sub').text()).not.toContain('dns-01')
+    const dates = row.get('[data-testid="cert-row-dates"]')
+    expect(dates.text()).toContain('签发')
+    expect(dates.text()).toContain('到期')
+
+    // Phone widths unclamp the subtitle and let the title and problem wrap.
+    const phone = certTableSource.slice(certTableSource.indexOf('@media (max-width: 640px)'))
+    expect(phone).toMatch(/:deep\(\.resource-row__subtitle\)\s*{[^}]*-webkit-line-clamp:\s*unset/)
+    expect(phone).toMatch(/\.cert-list__problem\s*{[^}]*white-space:\s*normal/)
+    expect(phone).toMatch(/\.cert-list__title\s*{[^}]*white-space:\s*normal/)
+    expect(phone).toMatch(/\.cert-list__dates\s*{[^}]*display:\s*inline/)
   })
 
   it('selects rows instead of editing in bulk mode and exposes select-all', async () => {

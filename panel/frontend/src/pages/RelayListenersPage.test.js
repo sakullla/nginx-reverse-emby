@@ -5,6 +5,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import RelayListenersPage from './RelayListenersPage.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import RelayTable from '../components/relay/RelayTable.vue'
+import relayTableSource from '../components/relay/RelayTable.vue?raw'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
@@ -189,6 +190,24 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     await flushPromises()
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
     localStorage.removeItem('view:relay')
+  })
+
+  it('shows the total and per-page counts in the page description', async () => {
+    listenersPageData = {
+      items: [
+        { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443 },
+        { id: 2, name: 'relay-eu', agent_id: 1, enabled: true, listen_port: 9443 }
+      ],
+      total: 27,
+      page: 1,
+      page_size: 20
+    }
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const description = wrapper.get('.relay-page__header').text()
+    expect(description).toContain('共 27 个 · 本页 2 个')
+    expect(description).toContain('自动创建监听器')
   })
 
   it('opens the traffic trend modal and toggles listeners from compact rows', async () => {
@@ -691,6 +710,25 @@ describe('RelayTable compact rows', () => {
     expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 2 })
     await rows[1].trigger('click')
     expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 2 })
+  })
+
+  it('lets the endpoint, trust mode and node wrap at phone widths instead of clipping them', () => {
+    const phone = relayTableSource.slice(relayTableSource.indexOf('@media (max-width: 640px)'))
+    expect(phone).toMatch(/:deep\(\.resource-row__subtitle\)\s*{[^}]*-webkit-line-clamp:\s*unset/)
+    expect(phone).toMatch(/\.relay-list__title\s*{[^}]*white-space:\s*normal/)
+    expect(phone).toMatch(/\.relay-list__wide-only\s*{[^}]*display:\s*none/)
+    expect(phone).toMatch(/\.relay-list__phone-endpoint\s*{[^}]*display:\s*block[^}]*flex:\s*1 0 100%/)
+
+    const wrapper = mount(RelayTable, {
+      props: { listeners, agent: null },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(wrapper)
+    // The phone metadata line carries the full endpoint and trust mode.
+    const phoneLine = wrapper.findAll('[data-testid="relay-row-phone-endpoint"]')
+    expect(phoneLine[0].text()).toContain('r1.example.com:7443')
+    expect(phoneLine[1].text()).toContain('10.0.0.2:8443')
+    expect(phoneLine[0].text()).toContain('兼容')
   })
 
   it('folds traffic, edit and delete into the row menu while keeping the switch', async () => {

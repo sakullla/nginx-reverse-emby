@@ -12,7 +12,7 @@ function buildFixtureCertificates() {
       issuer_mode: 'master_cf_dns',
       enabled: true,
       status: 'active',
-      issued_at: '2026-10-01T08:00:00Z',
+      last_issue_at: '2026-10-01T08:00:00Z',
       not_after: '2027-06-01T00:00:00Z',
       tags: ['media', 'https'],
       used_by_services: [
@@ -30,7 +30,7 @@ function buildFixtureCertificates() {
       enabled: true,
       status: 'error',
       last_error: 'ACME DNS challenge failed',
-      next_retry_at: '2026-12-17T10:30:00Z',
+      next_retry_at_unix: Math.floor(Date.parse('2026-12-17T10:30:00Z') / 1000),
       retry_count: 2,
       tags: ['edge'],
       used_by_services: [
@@ -46,7 +46,7 @@ function buildFixtureCertificates() {
       certificate_type: 'uploaded',
       enabled: true,
       status: 'active',
-      issued_at: '2026-11-15T06:00:00Z',
+      last_issue_at: '2026-11-15T06:00:00Z',
       not_after: '2027-11-15T06:00:00Z',
       tags: ['staging'],
       used_by_services: []
@@ -373,7 +373,14 @@ export const steps = [
       await page.getByText(L('正在验证链路', 'Verifying Links'), { exact: true }).waitFor()
       await capture('pki-automatic-migration')
 
-      await page.locator('[data-test="identity-row"]').first().click()
+      const firstIdentity = page.locator('[data-test="identity-row"]').first()
+      await firstIdentity.scrollIntoViewIfNeeded()
+      await capture('pki-identities')
+
+      // Open the details modal from the keyboard via the row's Details button.
+      const details = firstIdentity.locator('[data-test="identity-details"]')
+      await details.focus()
+      await page.keyboard.press('Enter')
       await page.locator('[data-test="identity-inspect"]').getByRole('dialog').or(page.getByRole('dialog')).first().waitFor()
       await capture('pki-identity-inspect')
       await closeDialog()

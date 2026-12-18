@@ -358,10 +358,52 @@ describe('PkiPage behavior boundary', () => {
     await flushPromises()
     const inspect = findInPage('[data-test="identity-inspect"]')
     expect(inspect?.textContent).toContain('client_auth')
-    expect(inspect?.textContent).toContain('CA generation 2')
+    expect(inspect?.textContent).toContain('第 2 代')
+    expect(inspect?.textContent).not.toContain('CA generation')
     expect(inspect?.textContent).toContain('01ab')
     expect(inspect?.textContent).toContain('cert-fingerprint')
     expect(inspect?.textContent).toContain('renew at one-third lifetime')
+  })
+
+  it('opens the identity details modal from a keyboard-focusable Details button', async () => {
+    pki.identities.mockResolvedValue([{
+      id: 'identity-1', kind: 'agent', agent_id: 'agent-1', state: 'active', current_certificate_id: 'cert-1', rotation_phase: 'idle'
+    }])
+    pki.certificates.mockResolvedValue([{
+      id: 'cert-1', identity_id: 'identity-1', purpose: 'client_auth', ca_generation: 3,
+      serial_hex: '01ab', public_key_fingerprint_sha256: 'cert-fingerprint', status: 'active',
+      not_before: '2026-08-01T00:00:00Z', not_after: '2026-11-01T00:00:00Z', next_action: 'renew later'
+    }])
+
+    const wrapper = await mountPage()
+    await flushPromises()
+
+    const details = wrapper.get('[data-test="identity-row"] [data-test="identity-details"]')
+    const el = details.element
+    // A native, enabled <button> outside any tabindex=-1 is in the tab order and
+    // activates on Enter/Space.
+    expect(el.tagName).toBe('BUTTON')
+    expect(el.disabled).toBe(false)
+    expect(el.getAttribute('tabindex')).not.toBe('-1')
+    expect(el.getAttribute('aria-label')).toContain('香港边缘节点')
+    el.focus()
+    expect(document.activeElement).toBe(el)
+    expect(findInPage('[data-test="identity-inspect"]')).toBeNull()
+
+    // Browsers turn Enter on a focused button into a click; jsdom does not, so
+    // dispatch the keydown followed by the activation click it produces.
+    await details.trigger('keydown', { key: 'Enter' })
+    await details.trigger('click')
+    await flushPromises()
+
+    const inspect = findInPage('[data-test="identity-inspect"]')
+    expect(inspect).not.toBeNull()
+    expect(inspect.textContent).toContain('第 3 代')
+    expect(inspect.textContent).toContain('cert-fingerprint')
+    // The Details button opens the modal only; it does not rotate or revoke.
+    expect(pki.confirmation).not.toHaveBeenCalled()
+    expect(pki.forceRotate).not.toHaveBeenCalled()
+    expect(pki.revoke).not.toHaveBeenCalled()
   })
 
   it('sorts status-sensitive resources and limits every non-CA list to five rows per page', async () => {

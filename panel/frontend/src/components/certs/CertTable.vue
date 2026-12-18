@@ -61,7 +61,14 @@
           <span>{{ usageLabel(cert.usage) }}</span>
           <span>{{ sourceLabel(cert.certificate_type) }}</span>
           <span v-if="showAgentColumn" class="cert-list__agent"><AgentBadge :item="cert" :agent="agent" /></span>
-          <span v-if="cert.last_error" class="cert-list__error" :title="cert.last_error">{{ cert.last_error }}</span>
+        </span>
+        <span
+          v-if="cert.last_error || nextRetryLabel(cert)"
+          class="cert-list__problem"
+          data-testid="cert-row-problem"
+          :title="[cert.last_error, nextRetryLabel(cert)].filter(Boolean).join(' · ')"
+        >
+          <span v-if="cert.last_error" class="cert-list__error">{{ cert.last_error }}</span>
           <span v-if="nextRetryLabel(cert)" class="cert-list__retry">{{ nextRetryLabel(cert) }}</span>
         </span>
       </template>
@@ -76,6 +83,14 @@
           />
           <span v-else class="cert-list__muted">{{ t('infra.certs.noLinkedServices') }}</span>
         </div>
+        <span
+          v-if="issuedLabel(cert) || expiryInfoFor(cert)"
+          class="cert-list__dates"
+          data-testid="cert-row-dates"
+        >
+          <span v-if="issuedLabel(cert)" :title="t('infra.certs.issuedAtTitle', { time: issuedLabel(cert) })">{{ t('infra.certs.issuedAtLabel', { time: issuedLabel(cert) }) }}</span>
+          <span v-if="expiryInfoFor(cert)" :title="t('infra.certs.expiresAtTitle', { time: expiryInfoFor(cert).dateLabel })">{{ t('infra.certs.expiresAtLabel', { time: expiryInfoFor(cert).dateLabel }) }}</span>
+        </span>
         <span v-if="expiryInfoFor(cert)" class="cert-list__expiry" :title="t('infra.certs.expiresAtTitle', { time: expiryInfoFor(cert).dateLabel })">
           <BaseBadge :tone="expiryInfoFor(cert).tone" size="sm">{{ expiryInfoFor(cert).remainingLabel }}</BaseBadge>
         </span>
@@ -241,6 +256,22 @@ function expiryInfoFor(cert) {
   return certExpiryInfo(cert?.not_after)
 }
 
+function issuedLabel(cert) {
+  const value = cert?.last_issue_at
+  if (!value) return ''
+  const ts = Date.parse(value)
+  if (Number.isNaN(ts)) return ''
+  try {
+    return new Date(ts).toLocaleString(locale.value, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
 function nextRetryLabel(cert) {
   const ts = Number(cert?.next_retry_at_unix)
   if (!ts || ts <= 0) return ''
@@ -322,16 +353,47 @@ function nextRetryLabel(cert) {
   vertical-align: middle;
 }
 
-.cert-list__error {
-  max-width: 24rem;
+.cert-list__problem {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cert-list__problem > span + span::before {
+  content: '·';
+  margin: 0 var(--space-1-5);
+  color: var(--color-text-tertiary);
+}
+
+.cert-list__error {
   color: var(--color-danger-text, var(--color-danger));
 }
 
 .cert-list__retry {
   color: var(--color-text-tertiary);
+}
+
+.cert-list__dates {
+  display: none;
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cert-list__dates > span + span::before {
+  content: '·';
+  margin: 0 var(--space-1-5);
+}
+
+/* Wide screens have room for the issued and expiry dates inline. */
+@media (min-width: 1280px) {
+  .cert-list__dates {
+    display: inline;
+  }
 }
 
 .cert-list__services {
@@ -375,8 +437,29 @@ function nextRetryLabel(cert) {
     display: none;
   }
 
-  .cert-list__error {
-    max-width: 100%;
+  /* Phone widths: nothing in the secondary text is clipped. The failure
+     reason and retry time get their own wrapping line, and the dates move
+     into the metadata line. */
+  .cert-list :deep(.resource-row__subtitle) {
+    display: grid;
+    gap: 2px;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .cert-list__title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cert-list__problem {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cert-list__dates {
+    display: inline;
+    white-space: normal;
   }
 
   .cert-list__services {

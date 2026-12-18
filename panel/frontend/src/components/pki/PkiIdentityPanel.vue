@@ -47,6 +47,15 @@
           <BaseButton
             variant="ghost"
             size="sm"
+            data-test="identity-details"
+            :aria-label="t('infra.pki.identityDetailsAria', { name: row.ownerTitle || row.owner || '—' })"
+            @click="inspect(row)"
+          >
+            {{ t('infra.pki.identityDetailsBtn') }}
+          </BaseButton>
+          <BaseButton
+            variant="ghost"
+            size="sm"
             data-test="identity-force-rotate"
             :disabled="!row.canRotate"
             @click="emit('force-rotate', row)"
@@ -108,7 +117,7 @@
             </div>
             <div>
               <dt>{{ t('infra.pki.identityTechCaGen') }}</dt>
-              <dd>CA generation {{ inspected.caGeneration }}</dd>
+              <dd>{{ t('infra.pki.identityTechCaGenValue', { n: inspected.caGeneration }) }}</dd>
             </div>
             <div>
               <dt>{{ t('infra.pki.identityTechSerial') }}</dt>
@@ -305,6 +314,32 @@ function runInspectAction(kind) {
 
 .mono {
   font-family: var(--font-mono);
+}
+
+/* Phone widths: the purpose, validity, next action and revocation reason
+   wrap instead of being clipped. */
+@media (max-width: 640px) {
+  .identity-catalog :deep(.resource-row__subtitle) {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+  }
+
+  .identity-card__title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Details / rotate / revoke move to their own line so the title and
+     secondary text keep the full row width. */
+  .identity-catalog :deep(.resource-row__actions) {
+    order: 11;
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    margin-left: var(--row-indent, 0px);
+    max-width: calc(100% - var(--row-indent, 0px));
+  }
 }
 
 .danger-text {

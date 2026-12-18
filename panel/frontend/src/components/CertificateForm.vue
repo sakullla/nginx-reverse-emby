@@ -645,7 +645,10 @@ async function handleSubmit() {
 .template-card--active:hover {
   box-shadow: inset 0 0 0 1.5px var(--color-primary);
   background: var(--color-primary-50);
-  box-shadow: var(--shadow-focus);
+}
+
+.template-card--active:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-focus);
 }
 
 .form-group {
