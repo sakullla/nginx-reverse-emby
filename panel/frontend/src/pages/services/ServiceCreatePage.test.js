@@ -372,6 +372,17 @@ describe('ServiceCreatePage single-page publisher', () => {
     expect(wrapper.get('[data-composer-section="target"]').text()).toContain('media.example.com is already published on local')
     expect(wrapper.get('[data-testid="wizard-service-name-input"] input').element.value).toBe('My Emby')
     expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://127.0.0.1:8096')
+    // The stale valid preview is replaced by the rejection: no resubmit
+    // without a fresh preview.
+    expect(wrapper.find('[data-testid="wizard-preview-ready"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="wizard-preview-errors"]').text()).toContain('media.example.com is already published on local')
+    expect(wrapper.find('[data-testid="fix-error-entry.frontend_url"]').exists()).toBe(true)
+    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+    const previewCalls = mockPreviewMutateAsync.mock.calls.length
+    await settlePreview()
+    expect(mockPreviewMutateAsync.mock.calls.length).toBe(previewCalls)
+    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     // A new idempotency key for the next attempt
     mockCreateMutateAsync.mockResolvedValueOnce({ service: { id: 5, kind: 'web', status: 'pending', entry: { frontend_url: 'https://other.example.com' }, nodes: [] } })
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('other.example.com')
@@ -572,6 +583,34 @@ describe('ServiceCreatePage single-page publisher', () => {
     expect(wrapper.get('[data-testid="sni-hosts-textarea"]').element.value).toBe('')
     await wrapper.get('[data-testid="wizard-port-mode-proxy"]').trigger('click')
     expect(wrapper.find('[data-testid="proxy-auth-username"]').exists()).toBe(false)
+  })
+
+  it('keeps what the user typed when switching template or type', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('media.example.com')
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://10.0.0.5:8096')
+    await openMore(wrapper)
+    await wrapper.get('[data-testid="wizard-service-name-input"] input').setValue('My Emby')
+
+    // A template after input: the domain, name and backend stay, presets apply.
+    await wrapper.get('[data-testid="wizard-template-webEmby"]').trigger('click')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
+    expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://10.0.0.5:8096')
+    expect(wrapper.get('[data-testid="wizard-service-name-input"] input').element.value).toBe('My Emby')
+    expect(wrapper.get('[data-testid="wizard-template-webEmby"]').attributes('aria-pressed')).toBe('true')
+
+    // Switching type and back keeps the web input; the name carries over.
+    await wrapper.get('[data-testid="wizard-kind-port"]').trigger('click')
+    expect(wrapper.get('[data-testid="wizard-service-name-input"] input').element.value).toBe('My Emby')
+    await wrapper.get('[data-testid="port-listen-port-input"] input').setValue('2200')
+    await wrapper.get('[data-testid="wizard-template-portSsh"]').trigger('click')
+    expect(wrapper.get('[data-testid="port-listen-port-input"] input').element.value).toBe('2200')
+    expect(wrapper.get('[data-testid="port-backend-port-0"] input').element.value).toBe('22')
+
+    await wrapper.get('[data-testid="wizard-kind-web"]').trigger('click')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('media.example.com')
+    expect(wrapper.get('[data-testid="web-backend-url-0"] input').element.value).toBe('http://10.0.0.5:8096')
+    expect(wrapper.get('[data-testid="wizard-service-name-input"] input').element.value).toBe('My Emby')
   })
 
   it('hides the node choice with a single node and keeps path options reachable', async () => {

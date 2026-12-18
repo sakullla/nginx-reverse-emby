@@ -158,16 +158,81 @@ export const WIZARD_TEMPLATES = Object.freeze([
   }
 ])
 
-export function applyWizardTemplate(draft, templateId) {
-  const template = WIZARD_TEMPLATES.find((item) => item.id === templateId)
-  if (!template) return false
-  const fresh = createEmptyDraft(template.kind, { entryAgentId: draft.entry_agent_id })
-  fresh.service_agent_id = draft.service_agent_id || ''
-  Object.assign(draft, fresh)
+// Template fields that carry what the user typed (backends, ports, hosts,
+// tags). A template fills them only while they are empty and never replaces
+// user input. The other template fields are presets (protocol, access mode,
+// redirect, tuning switches) that the template sets.
+const TEMPLATE_CONTENT_KEYS = Object.freeze(['web_backends', 'port_backends', 'listen_port', 'sni_hosts_text', 'tags_text'])
+
+function cloneValue(value) {
+  return value != null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value
+}
+
+function sameValue(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function hasUserContent(key, value) {
+  if (key === 'web_backends') return (value || []).some((item) => String(item?.url || '').trim())
+  if (key === 'port_backends') {
+    return (value || []).some((item) => String(item?.host || '').trim() || String(item?.port ?? '').trim())
+  }
+  return String(value ?? '').trim() !== ''
+}
+
+export function findWizardTemplate(templateId) {
+  return WIZARD_TEMPLATES.find((item) => item.id === templateId) || null
+}
+
+/**
+ * Undo the values a template wrote that the user has not changed since, so
+ * leaving a template (another template or another type) does not carry its
+ * presets along. Values the user edited stay.
+ */
+export function revertWizardTemplate(draft, templateId) {
+  const template = findWizardTemplate(templateId)
+  if (!template || !draft) return false
+  const defaults = createEmptyDraft(template.kind)
   for (const [key, value] of Object.entries(template.patch)) {
-    draft[key] = value != null && typeof value === 'object'
-      ? JSON.parse(JSON.stringify(value))
-      : value
+    if (sameValue(draft[key], value)) draft[key] = cloneValue(defaults[key])
+  }
+  return true
+}
+
+/**
+ * Apply a scenario template on top of the current draft without discarding
+ * input: fields the template does not cover (domain, name, nodes, advanced
+ * options) are untouched, and content the user already typed (backends,
+ * port, SNI hosts, tags) wins over the template's example values. Presets of
+ * `previousTemplateId` that the user did not change are reverted first.
+ */
+export function applyWizardTemplate(draft, templateId, { previousTemplateId = '' } = {}) {
+  const template = findWizardTemplate(templateId)
+  if (!template) return false
+  if (previousTemplateId) revertWizardTemplate(draft, previousTemplateId)
+  draft.kind = template.kind
+  let keptListenPort = false
+  for (const [key, value] of Object.entries(template.patch)) {
+    if (TEMPLATE_CONTENT_KEYS.includes(key) && hasUserContent(key, draft[key])) {
+      if (key === 'listen_port') keptListenPort = true
+      continue
+    }
+    if (key === 'proxy_entry_auth') {
+      const current = draft.proxy_entry_auth || {}
+      draft.proxy_entry_auth = {
+        ...cloneValue(value),
+        username: String(current.username || '') || value.username,
+        password: String(current.password || '') || value.password
+      }
+      continue
+    }
+    draft[key] = cloneValue(value)
+  }
+  // A range template on top of a typed start port keeps the template's width.
+  if (keptListenPort && template.patch.port_range_enabled) {
+    const start = Number(draft.listen_port)
+    const width = Number(template.patch.listen_port_end) - Number(template.patch.listen_port)
+    if (Number.isInteger(start) && start >= 1) draft.listen_port_end = String(Math.min(65535, start + width))
   }
   return true
 }

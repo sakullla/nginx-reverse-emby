@@ -894,6 +894,42 @@ defineExpose({
   overflow-anchor: none;
 }
 
+/* Embedded in the publisher's More options (already inside a page card):
+   the advanced sections render flat, separated by dividers, so no bordered
+   card sits inside another card. */
+.svc-editor--embedded .svc-editor__sections {
+  gap: 0;
+}
+
+.svc-editor--embedded :deep(.workbench-section),
+.svc-editor--embedded :deep(.workbench-section--open),
+.svc-editor--embedded :deep(.workbench-section--configured),
+.svc-editor--embedded :deep(.workbench-section--error) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.svc-editor--embedded :deep(.workbench-section + .workbench-section) {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.svc-editor--embedded :deep(.workbench-section__trigger) {
+  padding: var(--space-3) var(--space-1);
+  border-radius: var(--radius-control);
+}
+
+.svc-editor--embedded :deep(.workbench-section__body) {
+  border-top: 0;
+  background: transparent;
+}
+
+.svc-editor--embedded :deep(.workbench-section__content) {
+  padding: var(--space-1) var(--space-1) var(--space-4);
+}
+
 .svc-divider {
   height: 1px;
   background: var(--color-border-subtle);

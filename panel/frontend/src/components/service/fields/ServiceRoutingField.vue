@@ -321,13 +321,14 @@ function commitManualListener(layerIdx) {
   min-width: 0;
 }
 
+/* Grouped options inside a page card: tinted, without a border, so no
+   bordered card sits inside another card. */
 .svc-subcard {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 
@@ -341,9 +342,8 @@ function commitManualListener(layerIdx) {
   display: grid;
   gap: var(--space-2-5);
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
 }
 
 .svc-layer-card__head {

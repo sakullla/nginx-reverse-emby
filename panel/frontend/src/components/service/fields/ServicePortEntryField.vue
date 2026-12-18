@@ -222,6 +222,7 @@ const backendPortModeOptions = computed(() => [
 
 .svc-grid-2 {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
   min-width: 0;
@@ -229,18 +230,20 @@ const backendPortModeOptions = computed(() => [
 
 .svc-grid-3 {
   display: grid;
+  align-items: start;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   min-width: 0;
 }
 
+/* Grouped options inside a page card: tinted, without a border, so no
+   bordered card sits inside another card. */
 .svc-subcard {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 

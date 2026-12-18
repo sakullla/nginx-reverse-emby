@@ -9,7 +9,7 @@ import {
   hasInvalidPolicyOverlay,
   parsePolicyOverlay
 } from './serviceFormModel'
-import { WIZARD_TEMPLATES, applyWizardTemplate } from '../composer/serviceTemplates'
+import { WIZARD_TEMPLATES, applyWizardTemplate, revertWizardTemplate } from '../composer/serviceTemplates'
 
 describe('serviceFormModel', () => {
   it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {
@@ -180,5 +180,51 @@ describe('serviceFormModel', () => {
       expect(draft.pass_proxy_headers, tpl.id).toBe(false)
       expect(draftToServiceInput(draft).options.pass_proxy_headers, tpl.id).toBe(false)
     }
+  })
+
+  it('applies a template without discarding typed input and undoes only untouched presets', () => {
+    const draft = createEmptyDraft('web', { entryAgentId: 'local' })
+    draft.name = 'Home media'
+    draft.frontend_host = 'media.example.com'
+    draft.web_backends = [{ url: 'http://10.0.0.5:8096' }]
+    draft.basic_auth.enabled = true
+
+    applyWizardTemplate(draft, 'webEmby')
+    expect(draft.name).toBe('Home media')
+    expect(draft.frontend_host).toBe('media.example.com')
+    expect(draft.web_backends).toEqual([{ url: 'http://10.0.0.5:8096' }])
+    expect(draft.basic_auth.enabled).toBe(true)
+    expect(draft.entry_agent_id).toBe('local')
+    expect(draft.rillight_acceleration).toBe(true)
+    expect(draft.tags_text).toBe('media')
+
+    // Another template: the previous presets the user kept are undone.
+    applyWizardTemplate(draft, 'webNas', { previousTemplateId: 'webEmby' })
+    expect(draft.rillight_acceleration).toBe(false)
+    expect(draft.tags_text).toBe('nas')
+    expect(draft.web_backends).toEqual([{ url: 'http://10.0.0.5:8096' }])
+
+    // Changing a preset value keeps it when leaving the template.
+    draft.tags_text = 'nas, family'
+    revertWizardTemplate(draft, 'webNas')
+    expect(draft.tags_text).toBe('nas, family')
+    expect(draft.frontend_host).toBe('media.example.com')
+  })
+
+  it('fills only empty port fields from a template and keeps the range width for a typed start port', () => {
+    const draft = createEmptyDraft('port', { entryAgentId: 'local' })
+    draft.listen_port = '40000'
+    applyWizardTemplate(draft, 'portRange')
+    expect(draft.listen_port).toBe('40000')
+    expect(draft.port_range_enabled).toBe(true)
+    expect(draft.listen_port_end).toBe('40050')
+    expect(draft.port_backends).toEqual([{ host: '127.0.0.1', port: '30000' }])
+
+    draft.proxy_entry_auth.username = 'ops'
+    applyWizardTemplate(draft, 'portProxy', { previousTemplateId: 'portRange' })
+    expect(draft.listen_mode).toBe('proxy')
+    expect(draft.port_range_enabled).toBe(false)
+    expect(draft.proxy_entry_auth).toEqual({ enabled: true, username: 'ops', password: '' })
+    expect(draft.listen_port).toBe('40000')
   })
 })

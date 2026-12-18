@@ -154,6 +154,7 @@ import {
   applyWizardTemplate,
   pickDefaultEntryAgent,
   rememberEntryAgent,
+  revertWizardTemplate,
   sectionForFieldError,
   validateComposerDraft
 } from '../../components/service/composer'
@@ -363,19 +364,19 @@ watch([inputKey, readyForPreview], () => {
 
 // ---- Type and templates ----
 
+// Switching type or template keeps what the user typed: the draft holds the
+// fields of both types, so only the type changes, and only the unchanged
+// presets of the previous template are undone.
 function handleSelectKind(kind) {
   if (draft.kind === kind) return
-  const fresh = createEmptyDraft(kind, { entryAgentId: draft.entry_agent_id })
-  fresh.service_agent_id = draft.service_agent_id || ''
-  Object.assign(draft, fresh)
+  if (selectedTemplate.value) revertWizardTemplate(draft, selectedTemplate.value)
+  draft.kind = kind === 'port' ? 'port' : 'web'
   selectedTemplate.value = ''
   fieldErrors.value = {}
 }
 
 function handleSelectTemplate(templateId) {
-  const entryAgentId = draft.entry_agent_id
-  applyWizardTemplate(draft, templateId)
-  if (!draft.entry_agent_id && entryAgentId) draft.entry_agent_id = entryAgentId
+  if (!applyWizardTemplate(draft, templateId, { previousTemplateId: selectedTemplate.value })) return
   selectedTemplate.value = templateId
   fieldErrors.value = {}
 }
@@ -424,9 +425,16 @@ async function handleSubmit() {
     submitted.value = true
     rememberEntryAgent(draft.entry_agent_id)
   } catch (error) {
-    // Field errors return to the form with every other input intact.
+    // Field errors return to the form with every other input intact. The
+    // earlier valid preview no longer holds: it is replaced by the rejection,
+    // so publishing stays disabled until the input changes (which re-runs the
+    // preview) or the preview is recalculated.
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
       phase.value = 'compose'
+      previewSeq += 1
+      previewLoading.value = false
+      previewRequestError.value = ''
+      previewData.value = { valid: false, errors: rejectionErrors(error), plan: null }
       fieldErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
       const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
@@ -437,6 +445,12 @@ async function handleSubmit() {
   } finally {
     createLoading.value = false
   }
+}
+
+function rejectionErrors(error) {
+  const fields = Array.isArray(error?.fields) ? error.fields.filter((item) => item?.field) : []
+  if (fields.length) return fields.map((item) => ({ field: item.field, message: item.message || error.fieldErrors?.[item.field] || '' }))
+  return Object.entries(error?.fieldErrors || {}).map(([field, message]) => ({ field, message }))
 }
 
 // ---- Leaving ----
