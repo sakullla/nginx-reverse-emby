@@ -155,6 +155,8 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.text()).toContain('Community')
     expect(mocks.push).not.toHaveBeenCalled()
     expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
+    // The repository name button is the single Tab stop for each row.
+    expect(wrapper.get('.repository-card').attributes('tabindex')).toBe('-1')
     await wrapper.find('.repository-card').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="repository-source-inspect"]').exists()).toBe(true)
@@ -808,6 +810,8 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.get('[data-test="marketplace-confirm-modal"]').find('.modal-title').text()).toBe('确认安装插件')
     expect(mocks.push).not.toHaveBeenCalled()
     await buttonByText(wrapper, '取消').trigger('click')
+    // The title button is the single Tab stop; the clickable row stays out of the tab order.
+    expect(table.get(`[data-test="marketplace-package-${entry.id}"]`).attributes('tabindex')).toBe('-1')
     await table.get(`[data-test="marketplace-package-${entry.id}"]`).trigger('click')
     await flushPromises()
     expect(wrapper.find('h1').text()).toBe('插件市场')

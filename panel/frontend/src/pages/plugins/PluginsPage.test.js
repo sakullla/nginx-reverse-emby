@@ -492,6 +492,8 @@ describe('PluginsPage', () => {
     const title = wrapper.get('[data-test="installed-plugins-table"] [data-testid="resource-row-title"]')
     expect(title.element.tagName).toBe('A')
     expect(title.attributes('href')).toBe('/plugins/ready')
+    // The title link is the single Tab stop; the clickable row itself stays out of the tab order.
+    expect(wrapper.get('[data-test="plugin-row"]').attributes('tabindex')).toBe('-1')
     await wrapper.get('[data-test="plugin-row"]').trigger('click')
     expect(mocks.push).toHaveBeenCalledWith('/plugins/ready')
   })

@@ -630,6 +630,7 @@ function openDetail(item) {
           :title="item.name"
           :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
           clickable
+          tabindex="-1"
           :muted="pluginTaskStatus(item) === 'disabled'"
           data-test="plugin-row"
           @open="openDetail(item)"

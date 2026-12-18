@@ -164,6 +164,7 @@
             :key="source.id"
             class="repository-card"
             clickable
+            tabindex="-1"
             :data-status="statusBadgeTone(source)"
             @open="openSource(source)"
           >

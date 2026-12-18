@@ -419,6 +419,7 @@ function onRepositoriesUpdated() {
             v-for="item in pagedPackages"
             :key="packageKey(item)"
             clickable
+            tabindex="-1"
             :selected="isSelected(item)"
             :data-test="`marketplace-package-${item.plugin.id}`"
             @open="openMarketplaceInspect(item)"
