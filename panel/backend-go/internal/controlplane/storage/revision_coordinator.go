@@ -1266,7 +1266,7 @@ func (s *GormStore) CopyLastKnownGoodCoordinatorRevision(ctx context.Context, re
 			return err
 		}
 		newRevision := maxRevisionInt64(maxRevision, pointer.DesiredRevision) + 1
-		payload, digest, err := s.transactionView(tx).copyCoordinatorSnapshotPayload(ctx, request.AgentID, artifact.Payload, source.Revision, newRevision)
+		payload, digest, snapshot, err := s.transactionView(tx).copyCoordinatorSnapshotPayload(ctx, request.AgentID, artifact.Payload, source.Revision, newRevision)
 		if err != nil {
 			return err
 		}
@@ -1300,6 +1300,9 @@ func (s *GormStore) CopyLastKnownGoodCoordinatorRevision(ctx context.Context, re
 			AgentID: request.AgentID, Revision: newRevision, ArtifactID: newArtifact.ID,
 			Role: revisionSnapshotArtifactRole, CreatedAt: request.Now,
 		}).Error; err != nil {
+			return err
+		}
+		if err := copyCoordinatorRevisionArtifactRefsTx(tx, request.AgentID, source.Revision, newRevision, snapshot, request.Now); err != nil {
 			return err
 		}
 		pointer.DesiredRevision = newRevision
@@ -2043,25 +2046,97 @@ func appendCoordinatorEventTx(tx *gorm.DB, revision AgentRevisionRow, eventType 
 	}).Error
 }
 
-func (s *GormStore) copyCoordinatorSnapshotPayload(ctx context.Context, agent string, payload []byte, sourceRevision, targetRevision int64) ([]byte, string, error) {
+func (s *GormStore) copyCoordinatorSnapshotPayload(ctx context.Context, agent string, payload []byte, sourceRevision, targetRevision int64) ([]byte, string, Snapshot, error) {
 	var snapshot Snapshot
 	if err := json.Unmarshal(payload, &snapshot); err != nil {
-		return nil, "", fmt.Errorf("decode last-known-good snapshot: %w", err)
+		return nil, "", Snapshot{}, fmt.Errorf("decode last-known-good snapshot: %w", err)
 	}
 	if snapshot.Revision != sourceRevision {
-		return nil, "", coordinatorStateConflict("last-known-good snapshot revision is %d, want %d", snapshot.Revision, sourceRevision)
+		return nil, "", Snapshot{}, coordinatorStateConflict("last-known-good snapshot revision is %d, want %d", snapshot.Revision, sourceRevision)
 	}
 	if err := s.validateRollbackListenerCertificates(ctx, agent, snapshot.Certificates); err != nil {
-		return nil, "", err
+		return nil, "", Snapshot{}, err
 	}
 	snapshot, _ = FilterSupportedSnapshotResources(snapshot)
 	snapshot.Revision = targetRevision
+	for index := range snapshot.PluginGenerations {
+		snapshot.PluginGenerations[index].Revision = targetRevision
+	}
 	copyPayload, err := json.Marshal(snapshot)
 	if err != nil {
-		return nil, "", fmt.Errorf("encode rollback snapshot: %w", err)
+		return nil, "", Snapshot{}, fmt.Errorf("encode rollback snapshot: %w", err)
 	}
 	digest := sha256.Sum256(copyPayload)
-	return copyPayload, hex.EncodeToString(digest[:]), nil
+	return copyPayload, hex.EncodeToString(digest[:]), snapshot, nil
+}
+
+func copyCoordinatorRevisionArtifactRefsTx(
+	tx *gorm.DB,
+	agentID string,
+	sourceRevision, targetRevision int64,
+	snapshot Snapshot,
+	now time.Time,
+) error {
+	wantedRoles := snapshotRequiredArtifactRoles(snapshot)
+	if len(wantedRoles) == 0 {
+		return nil
+	}
+	var sourceRefs []AgentRevisionArtifactRow
+	if err := tx.Where("agent_id = ? AND revision = ? AND role IN ?", agentID, sourceRevision, wantedRoles).
+		Order("role, artifact_id").
+		Find(&sourceRefs).Error; err != nil {
+		return err
+	}
+	if len(sourceRefs) == 0 {
+		return nil
+	}
+	copied := make([]AgentRevisionArtifactRow, 0, len(sourceRefs))
+	for _, ref := range sourceRefs {
+		copied = append(copied, AgentRevisionArtifactRow{
+			AgentID:    agentID,
+			Revision:   targetRevision,
+			ArtifactID: ref.ArtifactID,
+			Role:       ref.Role,
+			CreatedAt:  now,
+		})
+	}
+	return createRevisionArtifactRefs(tx, copied)
+}
+
+func snapshotRequiredArtifactRoles(snapshot Snapshot) []string {
+	seen := make(map[string]struct{})
+	add := func(role string) {
+		if role == "" {
+			return
+		}
+		seen[role] = struct{}{}
+	}
+	for _, policy := range snapshot.PluginPolicies {
+		for _, stage := range policy.Stages {
+			if artifactID := strings.TrimSpace(stage.ArtifactSource.ArtifactID); artifactID != "" {
+				add(revisionPolicyArtifactRole(artifactID))
+			}
+		}
+	}
+	for _, generation := range snapshot.PluginGenerations {
+		if artifactID := strings.TrimSpace(generation.Artifact.ArtifactID); artifactID != "" {
+			add(revisionRuntimeArtifactRole(artifactID))
+		}
+	}
+	for _, dataset := range snapshot.Datasets {
+		if artifactID := strings.TrimSpace(dataset.Artifact.ID); artifactID != "" {
+			add(revisionDatasetArtifactRolePrefix + artifactID)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	roles := make([]string, 0, len(seen))
+	for role := range seen {
+		roles = append(roles, role)
+	}
+	sort.Strings(roles)
+	return roles
 }
 
 // coordinatorRetryDelay implements uniform(0, min(limit, base*2^(attempt-1))).
