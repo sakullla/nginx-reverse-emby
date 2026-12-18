@@ -4,6 +4,10 @@
  * automatically. Each module exports `steps` ([{ name, order, run(ctx) }]) and
  * may export `createFixtureState()` / `handleApi(ctx)` for its /panel-api
  * fixtures. Shared page helpers are in scripts/capture/helpers.mjs.
+ *
+ * After the scenarios of each theme/width, the first-screen service metric
+ * (scripts/capture/metrics.mjs) is measured and written to report.json under
+ * `metrics.serviceFirstScreen`. Run it alone with NRE_CAPTURE_STEPS=service-first-screen.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -12,6 +16,7 @@ import { chromium } from 'playwright'
 import { baseURL, captureLocale, onlySteps, outDir, resolveTheme, themes, widths } from './capture/config.mjs'
 import { createFixtureState, fulfillPanelApi } from './capture/fixtures.mjs'
 import { createHelpers } from './capture/helpers.mjs'
+import { measureServiceFirstScreen, serviceFirstScreenProblems } from './capture/metrics.mjs'
 
 const scenarioDir = fileURLToPath(new URL('./capture/scenarios/', import.meta.url))
 
@@ -44,7 +49,9 @@ const steps = scenarioModules
   .flatMap((module) => (module.steps || []).map((step) => ({ ...step, scenario: module.name })))
   .sort((left, right) => (left.order ?? 500) - (right.order ?? 500) || left.name.localeCompare(right.name))
 
+const METRIC_STEP = 'service-first-screen'
 const failures = []
+const serviceFirstScreen = []
 const browser = await launchBrowser()
 
 try {
@@ -76,6 +83,19 @@ try {
         }
       }
 
+      if (!onlySteps.size || onlySteps.has(METRIC_STEP)) {
+        try {
+          const metric = await measureServiceFirstScreen(page)
+          const problems = serviceFirstScreenProblems(metric, width)
+          serviceFirstScreen.push({ theme: theme.slug, width, ...metric, ok: problems.length === 0 })
+          console.log(`service first screen @${theme.slug} ${width}: ${metric.visibleRows} complete rows, first row top=${metric.firstRowTop}`)
+          if (problems.length) failures.push({ name: METRIC_STEP, theme: theme.slug, width, message: problems.join('; ') })
+        } catch (error) {
+          failures.push({ name: METRIC_STEP, theme: theme.slug, width, message: error.message })
+          console.error(`FAIL ${METRIC_STEP} ${theme.slug} ${width}: ${error.message}`)
+        }
+      }
+
       await context.close()
     }
   }
@@ -89,6 +109,7 @@ fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({
   themes,
   widths,
   steps: steps.map((step) => `${step.scenario}:${step.name}`),
+  metrics: { serviceFirstScreen },
   failures
 }, null, 2))
 console.log(JSON.stringify({ failures }, null, 2))

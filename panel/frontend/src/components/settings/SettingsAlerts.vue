@@ -1872,15 +1872,13 @@ onUnmounted(() => {
   gap: var(--space-1);
 }
 
-/* Channel list: compact rows separated by hairlines (no nested cards) */
+/* Channel list: compact rows separated by hairlines. The SectionCard is the
+   only container, so the list draws no frame of its own. */
 .alerts-channel-grid {
   display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
-  border-radius: var(--radius-lg);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
-  overflow: hidden;
 }
 
 .alert-channel-card {
@@ -2235,9 +2233,6 @@ onUnmounted(() => {
 .alerts-delivery-list {
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
-  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
-  overflow: hidden;
 }
 
 .alert-delivery-row {

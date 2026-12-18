@@ -181,18 +181,20 @@
       </div>
     </div>
 
-    <HelpDrawer v-model="helpOpen" />
+    <HelpDrawer v-model="helpOpen" :completed-steps="onboardingCompletedSteps" />
   </header>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { fetchAgents, fetchAllServices } from '../../api'
 import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../../context/ThemeContext'
 import BrandMark from '../base/BrandMark.vue'
 import HelpDrawer from '../help/HelpDrawer.vue'
+import { normalizeOnboardingState, useOnboardingPreference } from '../dashboard/onboardingState'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
@@ -261,6 +263,54 @@ const crumbs = computed(() => {
 })
 
 const helpOpen = ref(false)
+
+// Onboarding progress for the help drawer ("2/3 done"), counted like the
+// overview checklist: an online node, a published service, confirmed access.
+// Loaded each time the drawer opens; on failure the drawer simply omits it.
+const onboardingPref = useOnboardingPreference()
+const onboardingFacts = ref(null)
+let onboardingLoadSeq = 0
+
+function agentServiceCount(agent) {
+  if (agent?.services_count && typeof agent.services_count === 'object') {
+    return (Number(agent.services_count.web) || 0) + (Number(agent.services_count.port) || 0)
+  }
+  return (Number(agent?.http_rules_count) || 0) + (Number(agent?.l4_rules_count) || 0)
+}
+
+function serviceAccessConfirmed(service) {
+  return service?.client_check?.confirmed === true ||
+    service?.state?.client_check?.confirmed === true ||
+    (Array.isArray(service?.checks) && service.checks.some((check) => check?.kind === 'client_check' && check?.status === 'ok'))
+}
+
+async function loadOnboardingFacts() {
+  const seq = ++onboardingLoadSeq
+  try {
+    const [agents, services] = await Promise.all([fetchAgents(), fetchAllServices()])
+    if (seq !== onboardingLoadSeq) return
+    const agentList = Array.isArray(agents) ? agents : []
+    const serviceList = Array.isArray(services) ? services : []
+    onboardingFacts.value = {
+      hasOnlineAgent: agentList.some((agent) => agent?.status === 'online'),
+      hasServices: serviceList.length > 0 || agentList.some((agent) => agentServiceCount(agent) > 0),
+      accessConfirmed: serviceList.some(serviceAccessConfirmed)
+    }
+  } catch {
+    if (seq === onboardingLoadSeq) onboardingFacts.value = null
+  }
+}
+
+watch(helpOpen, (open) => {
+  if (open) loadOnboardingFacts()
+})
+
+const onboardingCompletedSteps = computed(() => {
+  const facts = onboardingFacts.value
+  if (!facts) return null
+  const verified = facts.hasServices && (facts.accessConfirmed || normalizeOnboardingState(onboardingPref.value).verifyDone)
+  return (facts.hasOnlineAgent ? 1 : 0) + (facts.hasServices ? 1 : 0) + (verified ? 1 : 0)
+})
 const accountMenuRef = ref(null)
 const accountTriggerRef = ref(null)
 const accountMenuOpen = ref(false)

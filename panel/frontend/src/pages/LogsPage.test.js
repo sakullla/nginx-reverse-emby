@@ -629,6 +629,70 @@ describe('LogsPage', () => {
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledTimes(callsBeforeUnmount)
   })
 
+  // Keyword search on every tab: 400ms debounce, trimmed q, and clearing
+  // (including whitespace-only input) queries immediately and drops any
+  // pending debounced search.
+  it.each([
+    {
+      tab: 'access',
+      mock: () => fetchAgentAccessLogsMock,
+      lastParams: (calls) => calls.at(-1)[1]
+    },
+    {
+      tab: 'runtime',
+      mock: () => fetchAgentRuntimeLogsMock,
+      lastParams: (calls) => calls.at(-1)[1]
+    },
+    {
+      tab: 'audit',
+      mock: () => fetchAuditEventsPageMock,
+      lastParams: (calls) => calls.at(-1)[0]
+    }
+  ])('debounces the $tab keyword search by 400ms, trims q and queries immediately when cleared', async ({ tab, mock, lastParams }) => {
+    vi.useFakeTimers()
+    const wrapper = trackMount()
+    await flushPromises()
+    if (tab !== 'access') {
+      await wrapper.get(`[data-testid="logs-tab-${tab}"]`).trigger('click')
+      await flushPromises()
+    }
+    const fetchMock = mock()
+    const search = wrapper.get(`[data-testid="logs-panel-${tab}"] [data-testid="filter-toolbar-search"]`)
+    const baseline = fetchMock.mock.calls.length
+    expect(baseline).toBeGreaterThan(0)
+
+    // Typing quickly coalesces into one request fired 400ms after the last keystroke.
+    await search.setValue('  em')
+    await vi.advanceTimersByTimeAsync(200)
+    await search.setValue('  emby  ')
+    await vi.advanceTimersByTimeAsync(399)
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline)
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline + 1)
+    expect(lastParams(fetchMock.mock.calls).q).toBe('emby')
+
+    // Clearing queries right away and cancels a pending debounced search.
+    await search.setValue('jelly')
+    await search.setValue('')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline + 2)
+    expect(lastParams(fetchMock.mock.calls).q).toBe('')
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline + 2)
+
+    // Whitespace-only input counts as cleared.
+    await search.setValue('   ')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline + 3)
+    expect(lastParams(fetchMock.mock.calls).q).toBe('')
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(baseline + 3)
+  })
+
   it('renders all 3 tabs and LogDetailDrawer in en-US with zero Chinese leaks (text and attributes)', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = trackMount()

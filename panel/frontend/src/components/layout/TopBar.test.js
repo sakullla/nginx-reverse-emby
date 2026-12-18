@@ -16,7 +16,16 @@ vi.mock('vue-router', async (importOriginal) => ({
   RouterLink: { props: ['to'], template: '<a :href="typeof to === \'string\' ? to : to?.path"><slot /></a>' }
 }))
 
-vi.mock('../../api', () => ({ verifyToken: vi.fn() }))
+const apiMocks = vi.hoisted(() => ({
+  fetchAgents: vi.fn(async () => []),
+  fetchAllServices: vi.fn(async () => [])
+}))
+
+vi.mock('../../api', () => ({
+  verifyToken: vi.fn(),
+  fetchAgents: (...args) => apiMocks.fetchAgents(...args),
+  fetchAllServices: (...args) => apiMocks.fetchAllServices(...args)
+}))
 vi.mock('../../api/access', () => ({ logout: vi.fn(async () => undefined) }))
 vi.mock('../../context/useAccessControl', () => ({
   useAccessControl: () => ({ actor: ref({ username: 'admin' }) })
@@ -159,6 +168,37 @@ describe('TopBar actions', () => {
     await flushPromises()
     expect(help.attributes('aria-expanded')).toBe('true')
     expect(document.body.querySelector('[data-testid="help-drawer"]')).toBeTruthy()
+  })
+
+  it('shows onboarding progress in the help drawer, loaded when it opens', async () => {
+    apiMocks.fetchAgents.mockResolvedValueOnce([{ id: 'local', status: 'online' }])
+    apiMocks.fetchAllServices.mockResolvedValueOnce([{ id: 1, kind: 'web', client_check: { confirmed: false } }])
+    const wrapper = mountTopBar()
+    expect(apiMocks.fetchAgents).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await flushPromises()
+    expect(apiMocks.fetchAgents).toHaveBeenCalledTimes(1)
+    const section = document.body.querySelector('[data-testid="help-onboarding-section"]')
+    expect(section.textContent).toContain('已完成 2/3')
+  })
+
+  it('counts confirmed access as the third onboarding step', async () => {
+    apiMocks.fetchAgents.mockResolvedValueOnce([{ id: 'local', status: 'online' }])
+    apiMocks.fetchAllServices.mockResolvedValueOnce([{ id: 1, kind: 'web', client_check: { confirmed: true } }])
+    const wrapper = mountTopBar()
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="help-onboarding-section"]').textContent).toContain('已完成 3/3')
+  })
+
+  it('omits onboarding progress when it cannot be loaded', async () => {
+    apiMocks.fetchAgents.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountTopBar()
+    await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
+    await flushPromises()
+    const section = document.body.querySelector('[data-testid="help-onboarding-section"]')
+    expect(section).toBeTruthy()
+    expect(section.textContent).not.toContain('/3')
   })
 })
 

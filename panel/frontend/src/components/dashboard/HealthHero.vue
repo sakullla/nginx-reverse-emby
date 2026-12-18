@@ -30,7 +30,11 @@
               {{ stat.label }}
             </span>
             <span class="health-stat__value">{{ stat.value }}</span>
-            <span class="health-stat__detail">{{ stat.detail }}</span>
+            <!-- Each "label value" part stays on one line; narrow cells wrap only between parts. -->
+            <span class="health-stat__detail" data-testid="health-stat-detail"><template
+              v-for="(part, index) in stat.detailParts"
+              :key="index"
+            ><template v-if="index"> · </template><span :class="{ 'health-stat__detail-part': stat.detailParts.length > 1 }">{{ part }}</span></template></span>
           </RouterLink>
         </li>
       </ul>
@@ -94,11 +98,18 @@ const headline = computed(() => {
 
 const subline = computed(() => t(`overview.health.${props.state}Sub`))
 
+// Split "网站 420 · 端口 139" into its parts so a part never breaks inside.
+function detailParts(detail) {
+  return String(detail || '').split(' · ').filter(Boolean)
+}
+
 function known(value) {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-const stats = computed(() => {
+const stats = computed(() => baseStats.value.map((stat) => ({ ...stat, detailParts: detailParts(stat.detail) })))
+
+const baseStats = computed(() => {
   const unknown = t('overview.health.unknown')
   const servicesTotal = props.services?.total
   const nodesTotal = props.nodes?.total
@@ -342,6 +353,10 @@ const stats = computed(() => {
 
   .health-stat__detail {
     white-space: normal;
+  }
+
+  .health-stat__detail-part {
+    white-space: nowrap;
   }
 }
 </style>

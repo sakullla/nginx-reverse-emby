@@ -74,6 +74,23 @@ describe('HealthHero', () => {
     expect(wrapper.get('[data-testid="health-stat-certs"]').text()).toContain('均在有效期内')
   })
 
+  it('keeps each part of a multi-part detail on one line so narrow cells never break inside "网站 420"', () => {
+    const wrapper = mountHero({ state: 'clear', services: { total: 559, web: 420, port: 139 } })
+    const detail = wrapper.get('[data-testid="health-stat-services"] [data-testid="health-stat-detail"]')
+    expect(detail.text()).toBe('网站 420 · 端口 139')
+    const parts = detail.findAll('.health-stat__detail-part')
+    expect(parts.map((part) => part.text())).toEqual(['网站 420', '端口 139'])
+
+    // Single-part details keep normal wrapping (no nowrap part).
+    const certs = wrapper.get('[data-testid="health-stat-certs"] [data-testid="health-stat-detail"]')
+    expect(certs.findAll('.health-stat__detail-part')).toHaveLength(0)
+
+    setLocale('en-US', { persist: false })
+    const en = mountHero({ state: 'clear', services: { total: 559, web: 420, port: 139 } })
+    const enParts = en.get('[data-testid="health-stat-services"]').findAll('.health-stat__detail-part')
+    expect(enParts.map((part) => part.text())).toEqual(['Web 420', 'Port 139'])
+  })
+
   it('renders the attention list slot under the summary', () => {
     const wrapper = mountHero({ state: 'attention', attentionCount: 1 }, { default: '<ul data-testid="slot-list"></ul>' })
     expect(wrapper.find('.health-hero__body [data-testid="slot-list"]').exists()).toBe(true)

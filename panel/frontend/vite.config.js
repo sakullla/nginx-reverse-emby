@@ -26,7 +26,7 @@ export default defineConfig({
       'src/utils/__tests__/scrollHighlight.test.js'
     ],
     include: [
-      'src/components/**/*.test.js',
+      'src/components/**/*.test.{js,mjs}',
       'src/pages/**/*.test.js',
       'src/api/**/*.test.{js,mjs}',
       'src/composables/**/*.test.js',
