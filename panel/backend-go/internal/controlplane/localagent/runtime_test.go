@@ -202,7 +202,7 @@ func TestLocalAgentSyncSourcePersistsAndAcknowledgesPolicyEvents(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	eventTime := time.Date(2026, 12, 15, 13, 0, 0, 0, time.UTC)
+	eventTime := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	acked := 0
 	embeddedReq := goagentembedded.SyncRequest{
 		CurrentRevision: 1,

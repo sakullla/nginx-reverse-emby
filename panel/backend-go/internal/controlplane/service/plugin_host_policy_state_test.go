@@ -128,7 +128,7 @@ func TestPluginHostEventListProjectsEnrichedPolicyEventFieldsAndRedacts(t *testi
 		t.Fatal(err)
 	}
 	agentSvc := NewAgentService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, store)
-	eventTime := time.Date(2026, 12, 17, 14, 0, 0, 0, time.UTC)
+	eventTime := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	if _, err := agentSvc.Heartbeat(t.Context(), HeartbeatRequest{
 		AgentID: "edge-a",
 		Name:    "edge-a",
