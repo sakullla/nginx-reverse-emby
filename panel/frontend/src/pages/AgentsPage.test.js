@@ -42,7 +42,7 @@ vi.mock('../hooks/useAgentMonitorStream', () => ({
 vi.mock('../hooks/useAgentFilters', async (importOriginal) => {
   const actual = await importOriginal()
   return {
-    useAgentFilters: (agents) => actual.useAgentFilters(agents)
+    useAgentFilters: (...args) => actual.useAgentFilters(...args)
   }
 })
 
@@ -88,7 +88,7 @@ async function setSearch(wrapper, value) {
   await nextTick()
 }
 
-describe('AgentsPage join modal', () => {
+describe('AgentsPage header, join and states', () => {
   beforeEach(() => {
     localStorage.clear()
     routeQuery = {}
@@ -103,139 +103,34 @@ describe('AgentsPage join modal', () => {
   })
 
   it('links the page header to the nodes documentation', () => {
-    const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+    const wrapper = mount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub, OperationStatusList: true, AgentJoinModal: true, AgentEditModal: true } }
     })
 
-    const link = wrapper.get('.agents-page__docs-link')
+    const link = wrapper.get('a.agents-page__docs-link')
     expect(link.attributes('href')).toBe(DOC_LINKS.agents)
     expect(link.attributes('target')).toBe('_blank')
     expect(link.attributes('rel')).toBe('noopener')
   })
 
-  it('can close while an enrollment-token request is still pending', async () => {
+  it('opens and closes the shared join modal from the header', async () => {
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
+      global: { stubs: { BaseButton: BaseButtonStub, PageHeader: false } }
     })
 
-    const joinButton = wrapper.get('[data-testid="agents-join-btn"]')
-    await joinButton.trigger('click')
+    const modal = wrapper.findComponent({ name: 'AgentJoinModal' })
+    expect(modal.props('modelValue')).toBe(false)
 
-    const modal = wrapper.findComponent(BaseModalStub)
+    await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
     expect(modal.props('modelValue')).toBe(true)
-    expect(modal.props('closeOnClickModal')).toBe(true)
-    expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(1)
 
     modal.vm.$emit('update:modelValue', false)
-    await wrapper.vm.$nextTick()
+    await nextTick()
     expect(modal.props('modelValue')).toBe(false)
   })
 
-  it.each([
-    ['http://panel.example:8080/edge', true],
-    ['https://panel.example/edge', false]
-  ])('uses the full trusted Agent address %s in the join command', async (master, localInstall) => {
-    const fingerprint = 'a'.repeat(64)
-    createPkiEnrollmentToken.mockResolvedValue({
-      token: 'one-time-token',
-      control_ca_sha256: fingerprint,
-      control_master_url: master,
-      expires_at: '2030-01-01T00:00:00Z'
-    })
-    const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
-    })
-
-    try {
-      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
-      await flushPromises()
-      const command = wrapper.get('.join-command-line').text()
-      expect(command).toContain("--master-url '" + master + "'")
-      expect(command).toContain("--control-ca-sha256 '" + fingerprint + "'")
-      if (localInstall) {
-        expect(command).toMatch(/^sh \.\/join-agent\.sh /)
-      } else {
-        expect(command).toContain("--proto '=https' --proto-redir '=https'")
-        expect(command).toContain("--asset-base-url '" + master + "/panel-api/public/agent-assets'")
-      }
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it.each([
-    ['https://panel.example/edge', false],
-    ['http://panel.example:8080/edge', true]
-  ])('renders a one-line PowerShell join command on the Windows tab for %s', async (master, localInstall) => {
-    const fingerprint = 'c'.repeat(64)
-    createPkiEnrollmentToken.mockResolvedValue({
-      token: "win-one-time'token",
-      control_ca_sha256: fingerprint,
-      control_master_url: master,
-      expires_at: '2030-01-01T00:00:00Z'
-    })
-    const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
-    })
-
-    try {
-      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
-      await flushPromises()
-      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
-      expect(windowsTab).toBeTruthy()
-      await windowsTab.trigger('click')
-      await nextTick()
-
-      const command = wrapper.get('.join-command-line').text()
-      expect(command).toContain(`-MasterUrl '${master}'`)
-      expect(command).toContain(`-ControlCaSha256 '${fingerprint}'`)
-      expect(command).toContain("-RegisterToken 'win-one-time''token'")
-      expect(command).toContain('-InstallService')
-      expect(wrapper.text()).toContain('复制命令')
-      expect(wrapper.text()).not.toContain('复制令牌')
-
-      if (localInstall) {
-        expect(command).toMatch(/^\.\\join-agent\.ps1 /)
-      } else {
-        expect(command).toContain(`& ([scriptblock]::Create((irm '${master}/join-agent.ps1')))`)
-        expect(command).toContain(`-AssetBaseUrl '${master}/panel-api/public/agent-assets'`)
-      }
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('registers with the script download origin when using a fixed token', async () => {
-    const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, BaseButton: BaseButtonStub } }
-    })
-
-    try {
-      await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
-      await flushPromises()
-      const checkbox = wrapper.get('.join-token-card__checkbox')
-      await checkbox.setValue(false)
-      await nextTick()
-
-      const linuxCommand = wrapper.get('.join-command-line').text()
-      expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)
-      expect(linuxCommand).toContain(`--master-url '${window.location.origin}'`)
-      expect(linuxCommand).toContain("--register-token 'fixed-token' --fixed-register-token")
-
-      const windowsTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('Windows'))
-      await windowsTab.trigger('click')
-      const command = wrapper.get('.join-command-line').text()
-      expect(command).toContain("/join-agent.ps1')))")
-      expect(command).toContain(`-MasterUrl '${window.location.origin}'`)
-      expect(command).toContain("-RegisterToken 'fixed-token'")
-      expect(command).toContain('-FixedRegisterToken')
-      expect(command).toContain('-InstallService')
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
   it('does not overlay a stale package snapshot after the monitor stream disconnects', async () => {
+    routeQuery = { view: 'monitor' }
     const running = 'b'.repeat(64)
     agentsData.value = [{
       id: 'edge-1',
@@ -266,6 +161,7 @@ describe('AgentsPage join modal', () => {
   })
 
   it('keeps realtime liveness overlays while the monitor stream is active', async () => {
+    routeQuery = { view: 'monitor' }
     agentsData.value = [{ id: 'edge-1', status: 'offline' }]
     monitorData.value = [{ id: 'edge-1', status: 'online' }]
     monitorActive.value = true
@@ -305,14 +201,28 @@ describe('AgentsPage join modal', () => {
     expect(cta.exists()).toBe(true)
 
     await cta.trigger('click')
-    expect(wrapper.findComponent(BaseModalStub).props('modelValue')).toBe(true)
-    expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent({ name: 'AgentJoinModal' }).props('modelValue')).toBe(true)
+  })
+
+  it('defaults to compact rows and keeps the card grid as the optional view', async () => {
+    agentsData.value = [{ id: 'edge-1', name: 'edge-1', status: 'online' }]
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    expect(wrapper.findComponent({ name: 'AgentTable' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'AgentMonitorCard' }).exists()).toBe(false)
+
+    wrapper.findComponent({ name: 'AgentFilterBar' }).vm.$emit('update:view', 'monitor')
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'AgentTable' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'AgentMonitorCard' }).exists()).toBe(true)
+    expect(localStorage.getItem('agent-list-view')).toBe('monitor')
   })
 
   it('triggers a manual refresh from the header', async () => {
     agentsData.value = [{ id: 'edge-1', status: 'online' }]
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub, EmptyState: EmptyStateStub } }
+      global: { stubs: { BaseModal: BaseModalStub, EmptyState: EmptyStateStub, PageHeader: false } }
     })
 
     await wrapper.find('[data-testid="agents-refresh"]').trigger('click')
@@ -340,7 +250,7 @@ describe('AgentsPage list UX', () => {
       { id: 'core-1', name: 'core-1', status: 'online', last_seen_at: new Date().toISOString() }
     ]
     const wrapper = shallowMount(AgentsPage, {
-      global: { stubs: { BaseModal: BaseModalStub } }
+      global: { stubs: { BaseModal: BaseModalStub, PageHeader: false } }
     })
 
     expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('2 个节点')
@@ -363,10 +273,11 @@ describe('AgentsPage list UX', () => {
     const bar = wrapper.findComponent({ name: 'AgentFilterBar' })
     expect(bar.exists()).toBe(true)
     expect(bar.props('searchQuery')).toBe('')
-    expect(wrapper.find('.agents-page__header input').exists()).toBe(false)
+    expect(wrapper.find('.page-header input').exists()).toBe(false)
   })
 
   it('applies status filters emitted by the filter bar', async () => {
+    routeQuery = { view: 'monitor' }
     agentsData.value = [
       { id: 'edge-1', name: 'edge-1', status: 'online', last_seen_at: new Date().toISOString() },
       { id: 'core-1', name: 'core-1', status: 'offline', last_seen_at: new Date().toISOString() }
@@ -411,6 +322,7 @@ describe('AgentsPage list UX', () => {
   })
 
   it('caps the monitor grid at the same page size', async () => {
+    routeQuery = { view: 'monitor' }
     agentsData.value = Array.from({ length: 22 }, (_, i) => ({
       id: `a${i}`,
       name: `agent-${i}`,
@@ -756,6 +668,7 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
   })
 
   it('displays services_count in subtitle and table, and shows needs_upgrade banner with upgrade guide', async () => {
+    routeQuery = { view: 'monitor' }
     const wrapper = mount(AgentsPage, {
       global: {
         stubs: {

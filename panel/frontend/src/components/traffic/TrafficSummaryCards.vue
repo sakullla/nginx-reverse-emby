@@ -12,7 +12,7 @@
     <div v-else class="traffic-summary-cards__grid">
       <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="10"/>
             <path d="M12 2a10 10 0 0 1 10 10H12V2z"/>
           </svg>
@@ -32,7 +32,7 @@
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--primary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2v4"/>
             <path d="M12 18v4"/>
             <path d="M4.93 4.93l2.83 2.83"/>
@@ -58,7 +58,7 @@
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary" data-testid="traffic-summary-updown">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="17 11 21 7 17 3"/>
             <line x1="21" y1="7" x2="9" y2="7"/>
             <polyline points="7 21 3 17 7 13"/>
@@ -73,7 +73,7 @@
       </div>
       <div class="traffic-summary-card__metric traffic-summary-card__metric--secondary">
         <div class="traffic-summary-card__header">
-          <svg class="traffic-summary-card__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <svg class="traffic-summary-card__icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
           </svg>
           <span class="traffic-summary-card__label">{{ t('overview.traffic.summary.currentRate') }}</span>
@@ -164,174 +164,138 @@ const rateRows = computed(() => {
 </script>
 
 <style scoped>
+/* Sits inside a SectionCard: tinted tiles, no extra bordered container. */
 .traffic-summary-cards {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  padding: 0.875rem 1rem;
-  height: auto;
   min-height: 0;
 }
 .traffic-summary-cards__loading {
-  min-height: 4.5rem;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 4.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-.traffic-summary-cards--loading {
-  opacity: 0.92;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 .traffic-summary-cards__grid {
   display: grid;
-  /* 与详情页信息网格一致的 4 等分列:总流量/剩余/上行下行/当前速率 */
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.375rem 0.625rem;
-  align-items: start;
-  align-content: start;
-  grid-auto-rows: min-content;
-  min-height: 0;
-  height: auto;
+  gap: var(--space-3);
+  align-items: stretch;
 }
 .traffic-summary-card__metric {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
   min-width: 0;
-  min-height: 0;
-  height: auto;
-  text-align: left;
-  padding: 0.375rem 0.5rem;
-  border-radius: var(--radius-md);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.traffic-summary-card__metric:hover {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-}
-.traffic-summary-card__metric--primary {
-  padding: 0.5rem 0.625rem;
-}
-.traffic-summary-card__metric--secondary {
-  padding: 0.25rem 0.375rem;
-  opacity: 0.88;
-}
-.traffic-summary-card__metric--secondary:hover {
-  opacity: 1;
-  background: transparent;
+  text-align: left;
 }
 .traffic-summary-card__header {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
-  margin-bottom: 0.2rem;
-}
-.traffic-summary-card__action {
-  margin-left: auto;
-  border: 0;
-  background: transparent;
-  color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.2;
-  padding: 0.125rem 0.25rem;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  flex-shrink: 0;
-  opacity: 0.85;
-}
-.traffic-summary-card__action:hover:not(:disabled) {
-  opacity: 1;
-  background: var(--color-bg-subtle);
-}
-.traffic-summary-card__action:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-  color: var(--color-text-muted);
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 .traffic-summary-card__icon {
-  color: var(--color-text-tertiary);
   flex-shrink: 0;
+  color: var(--color-text-tertiary);
 }
 .traffic-summary-card__metric--primary .traffic-summary-card__icon {
   color: var(--color-primary);
 }
-.traffic-summary-card__metric--secondary .traffic-summary-card__icon {
-  color: var(--color-text-muted);
-  width: 13px;
-  height: 13px;
-  opacity: 0.85;
-}
 .traffic-summary-card__label {
-  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-tertiary);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
-.traffic-summary-card__metric--secondary .traffic-summary-card__label {
+.traffic-summary-card__action {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.2;
+  cursor: pointer;
+}
+.traffic-summary-card__action:hover:not(:disabled) {
+  background: var(--color-primary-50);
+}
+.traffic-summary-card__action:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.traffic-summary-card__action:disabled {
   color: var(--color-text-muted);
-  font-weight: 400;
-  font-size: 0.6875rem;
+  cursor: not-allowed;
 }
 .traffic-summary-card__value {
   display: block;
   color: var(--color-text-primary);
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
 }
 .traffic-summary-card__metric--primary .traffic-summary-card__value {
-  font-size: 1.1875rem;
-  color: var(--color-text-primary);
+  font-size: var(--text-xl);
 }
 .traffic-summary-card__metric--secondary .traffic-summary-card__value {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 .traffic-summary-card__sub {
   display: block;
-  font-size: 0.6875rem;
-  color: var(--color-text-muted);
-  margin-top: 0.2rem;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
   line-height: 1.35;
 }
 .traffic-summary-card__value--rates {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  font-size: 0.8125rem;
+  display: grid;
+  gap: 2px;
 }
 .traffic-summary-card__rate-row {
   display: flex;
   align-items: baseline;
-  gap: 0.25rem;
+  gap: var(--space-1);
   min-width: 0;
 }
 .traffic-summary-card__rate-arrow {
-  font-weight: var(--font-bold);
-  color: var(--color-text-tertiary);
   flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-weight: var(--font-bold);
 }
 .traffic-summary-card__rate-value {
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .traffic-summary-cards__grid {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 420px) {
   .traffic-summary-cards__grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-2);
   }
-}
-@media (max-width: 480px) {
-  .traffic-summary-cards__grid {
-    grid-template-columns: 1fr;
+  .traffic-summary-card__metric {
+    padding: var(--space-2-5);
   }
 }
 </style>

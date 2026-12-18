@@ -26,7 +26,11 @@
       :key="rowKey(row)"
       class="traffic-breakdown__row"
       :class="{ 'traffic-breakdown__row--clickable': clickable }"
+      :role="clickable ? 'button' : undefined"
+      :tabindex="clickable ? 0 : undefined"
       @click="clickable && $emit('click-row', row)"
+      @keydown.enter.prevent="clickable && $emit('click-row', row)"
+      @keydown.space.prevent="clickable && $emit('click-row', row)"
     >
       <span class="traffic-breakdown__name">{{ rowLabel(row) }}</span>
       <span class="traffic-breakdown__value">{{ formatBytes(row.accounted_bytes) }}</span>
@@ -219,22 +223,24 @@ function rowPercentWidth(row) {
   flex-wrap: wrap;
 }
 .traffic-breakdown__tab {
-  padding: 0.35rem 0.7rem;
-  font-size: 0.8125rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  min-height: 2rem;
+  padding: 0 0.8rem;
+  font: inherit;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
-.traffic-breakdown__tab:hover { background: var(--color-bg-hover); }
-.traffic-breakdown__tab--active {
-  background: var(--color-primary-50);
-  border-color: var(--color-primary-100);
+.traffic-breakdown__tab:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
+.traffic-breakdown__tab:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.traffic-breakdown__tab--active,
+.traffic-breakdown__tab--active:hover {
+  background: var(--color-primary-100);
   color: var(--color-primary);
-  font-weight: 600;
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-primary) 35%, transparent);
+  font-weight: var(--font-semibold);
 }
 .traffic-breakdown__tab-count {
   margin-left: 0.25rem;
@@ -279,17 +285,18 @@ function rowPercentWidth(row) {
   gap: 0.85rem;
   align-items: center;
   padding: 0.65rem 0.7rem;
-  background: var(--color-bg-subtle);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.8125rem;
-  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  background: transparent;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 .traffic-breakdown__row--clickable { cursor: pointer; }
 .traffic-breakdown__row--clickable:hover {
-  background: var(--color-bg-hover);
-  border-color: color-mix(in srgb, var(--color-border-default) 70%, transparent);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-bg-subtle);
+}
+.traffic-breakdown__row--clickable:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-primary);
 }
 .traffic-breakdown__name {
   min-width: 0;
@@ -326,13 +333,13 @@ function rowPercentWidth(row) {
   width: 100%;
   height: 0.35rem;
   border-radius: var(--radius-full);
-  background: var(--color-border-muted, var(--color-border-default));
+  background: var(--color-bg-subtle);
   overflow: hidden;
 }
 .traffic-breakdown__share-bar {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--color-primary-100, #c7d7fe), var(--color-primary, #3b82f6));
+  background: linear-gradient(90deg, var(--color-primary-200, var(--color-primary-100)), var(--color-primary));
   min-width: 0;
   transition: width 0.2s ease;
 }
@@ -367,9 +374,8 @@ function rowPercentWidth(row) {
   padding: 1.75rem 1rem;
   font-size: 0.875rem;
   margin: 0.15rem 0 0;
-  border: 1px dashed color-mix(in srgb, var(--color-border-default) 85%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-bg-subtle) 70%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 .traffic-breakdown__pagination {
   display: flex;
@@ -378,8 +384,7 @@ function rowPercentWidth(row) {
   gap: 0.45rem;
   margin-top: 0.15rem;
   padding: 0.55rem 0.7rem 0.15rem;
-  border-top: 1px solid color-mix(in srgb, var(--color-border-default) 75%, transparent);
-  font-size: 0.8125rem;
+  font-size: var(--text-sm);
 }
 .traffic-breakdown__page-btn {
   min-width: 2rem;

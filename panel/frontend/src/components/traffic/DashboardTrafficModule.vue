@@ -374,14 +374,15 @@ function navigateToTopService(item) {
   navigateToAgent(item)
 }
 
+// Theme chart tokens (themes.css), so ranks and bars follow light/dark.
 const DISTRIBUTION_COLORS = [
-  'var(--color-chart-1, #5b57e8)',
-  'var(--color-chart-2, #0e9fbb)',
-  'var(--color-chart-3, #16a34a)',
-  'var(--color-chart-4, #d97706)',
-  'var(--color-chart-5, #e11d48)',
-  'var(--color-chart-6, #8b5cf6)',
-  'var(--color-chart-7, #2563eb)'
+  'var(--color-chart-1)',
+  'var(--color-chart-2)',
+  'var(--color-chart-3)',
+  'var(--color-chart-4)',
+  'var(--color-chart-5)',
+  'var(--color-chart-6)',
+  'var(--color-chart-7)'
 ]
 
 function rankStyle(index) {
@@ -467,11 +468,11 @@ function scalePoints(points, factor) {
 }
 
 .dt-cell {
-  background: var(--color-bg-panel, var(--color-bg-surface));
-  border: 1px solid var(--color-border-default);
+  /* Single-level soft surface (no visible border), like SectionCard. */
+  background: var(--color-bg-surface);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-xs);
-  padding: var(--space-4) var(--space-5);
+  box-shadow: var(--shadow-surface);
+  padding: var(--space-5);
   min-width: 0;
 }
 
@@ -490,7 +491,8 @@ function scalePoints(points, factor) {
 }
 
 .dt-cell__title {
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
+  letter-spacing: -0.01em;
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   margin: 0;
@@ -579,8 +581,8 @@ function scalePoints(points, factor) {
 }
 
 .dt-kpi__badge--success {
-  background: color-mix(in srgb, var(--color-success, #34d399) 14%, transparent);
-  color: color-mix(in srgb, var(--color-success, #34d399) 75%, var(--color-text-primary));
+  background: var(--color-success-50);
+  color: var(--color-success-text, var(--color-success));
 }
 
 .dt-kpi__meta {
@@ -599,8 +601,8 @@ function scalePoints(points, factor) {
 .dt-kpi__value {
   display: block;
   color: var(--color-text-primary);
-  font-size: 1.25rem;
-  font-weight: var(--font-bold);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
   animation: dt-kpi-pop 0.45s var(--ease-default, ease) both;
@@ -621,10 +623,9 @@ function scalePoints(points, factor) {
 .dt-top-mode {
   display: inline-flex;
   align-items: center;
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--radius-md);
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-tertiary);
   font-size: 0.75rem;
   font-weight: var(--font-semibold);
@@ -734,8 +735,8 @@ function scalePoints(points, factor) {
 }
 .dt-top-rule__bar {
   display: block;
-  height: 5px;
-  background: var(--color-border-default);
+  height: 6px;
+  background: var(--color-bg-subtle);
   border-radius: var(--radius-full);
   overflow: hidden;
 }
@@ -755,11 +756,10 @@ function scalePoints(points, factor) {
 .dashboard-traffic__controls {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-0-5);
-  padding: var(--space-0-5);
+  gap: 2px;
+  padding: 3px;
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
 }
 
 .dashboard-traffic__controls-divider {
@@ -778,13 +778,14 @@ function scalePoints(points, factor) {
 
 .dashboard-traffic__view-btn,
 .dashboard-traffic__granularity-btn {
-  padding: 0.3rem 0.55rem;
+  min-height: 1.75rem;
+  padding: 0 0.65rem;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--color-text-tertiary);
-  font-size: 0.75rem;
-  font-weight: var(--font-semibold);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   cursor: pointer;
   font-family: inherit;
   white-space: nowrap;
@@ -796,7 +797,20 @@ function scalePoints(points, factor) {
 .dashboard-traffic__granularity-btn--active {
   background: var(--color-bg-surface);
   color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
+}
+
+.dashboard-traffic__view-btn:focus-visible,
+.dashboard-traffic__granularity-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-kpi__value,
+  .dt-top-rule__fill {
+    animation: none;
+  }
 }
 
 .dashboard-traffic__agent-picker {

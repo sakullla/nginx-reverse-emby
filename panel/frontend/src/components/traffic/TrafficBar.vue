@@ -77,17 +77,16 @@ const compactTitle = computed(() => {
 </script>
 
 <style scoped>
+/* Tinted block without a border: it sits inside service / relay cards. */
 .traffic-bar {
-  background: color-mix(in srgb, var(--color-bg-subtle) 82%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-border-subtle) 85%, transparent);
+  background: var(--color-bg-subtle);
   border-radius: var(--radius-lg);
   padding: 0.45rem 0.6rem;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 .traffic-bar:hover {
   background: var(--color-bg-hover);
-  border-color: var(--color-border-default);
 }
 .traffic-bar__header {
   display: flex;
@@ -113,8 +112,8 @@ const compactTitle = computed(() => {
 .traffic-bar__percent--warning { color: var(--color-warning); }
 .traffic-bar__percent--danger { color: var(--color-danger); }
 .traffic-bar__track {
-  height: 3px;
-  background: var(--color-border-default);
+  height: 4px;
+  background: var(--color-border-subtle);
   border-radius: var(--radius-full);
   overflow: hidden;
 }

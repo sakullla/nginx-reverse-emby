@@ -4,10 +4,13 @@ import { getAgentStatus } from '../utils/agentHelpers.js'
 
 const STORAGE_KEY = 'agent-list-view'
 
-function normalizeAgentView(value) {
+const AGENT_VIEWS = new Set(['list', 'monitor'])
+
+// Unknown or missing values fall back to the caller's default view.
+function normalizeAgentView(value, fallback = 'monitor') {
   const raw = Array.isArray(value) ? value[0] : value
   const normalized = String(raw || '').trim().toLowerCase()
-  return normalized === 'list' ? 'list' : 'monitor'
+  return AGENT_VIEWS.has(normalized) ? normalized : fallback
 }
 
 function lastSeenAtMinuteTime(agent) {
@@ -49,14 +52,18 @@ function arraysShallowEqual(a, b) {
   return true
 }
 
-export function useAgentFilters(agentsRef) {
+// `defaultView` picks the view for first visits and unknown values: the nodes
+// page passes 'list' (compact rows) and keeps the card grid ('monitor') as the
+// optional view.
+export function useAgentFilters(agentsRef, { defaultView = 'monitor' } = {}) {
   const route = useRoute()
   const router = useRouter()
+  const fallbackView = AGENT_VIEWS.has(defaultView) ? defaultView : 'monitor'
 
-  // View preference (monitor/list) with legacy card fallback.
-  const view = ref(normalizeAgentView(route.query.view || localStorage.getItem(STORAGE_KEY)))
+  // View preference (monitor/list) from the URL, then the stored choice.
+  const view = ref(normalizeAgentView(route.query.view || localStorage.getItem(STORAGE_KEY), fallbackView))
   watch(view, (v) => {
-    const normalized = normalizeAgentView(v)
+    const normalized = normalizeAgentView(v, fallbackView)
     if (normalized !== v) {
       view.value = normalized
       return

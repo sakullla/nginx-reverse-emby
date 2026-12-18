@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import AgentJoinModal from './AgentJoinModal.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+
+const createPkiEnrollmentToken = vi.fn()
+const fetchSystemInfo = vi.fn()
+
+vi.mock('../../api', () => ({
+  fetchSystemInfo: (...args) => fetchSystemInfo(...args)
+}))
+
+vi.mock('../../api/pki', () => ({
+  createPkiEnrollmentToken: (...args) => createPkiEnrollmentToken(...args)
+}))
+
+vi.mock('../../stores/messages', () => ({
+  messageStore: { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
+}))
+
+const BaseModalStub = {
+  name: 'BaseModal',
+  props: ['modelValue', 'title', 'subtitle', 'closeOnClickModal'],
+  emits: ['update:modelValue'],
+  template: '<div v-if="modelValue" class="modal-stub"><div class="modal-title">{{ title }}</div><div class="modal-sub">{{ subtitle }}</div><slot /></div>'
+}
+
+const mounted = []
+
+function mountModal(props = {}) {
+  const wrapper = mount(AgentJoinModal, {
+    props: { modelValue: false, ...props },
+    global: { stubs: { BaseModal: BaseModalStub } }
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+async function open(wrapper) {
+  await wrapper.setProps({ modelValue: true })
+  await flushPromises()
+}
+
+function platformTab(wrapper, label) {
+  return wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes(label))
+}
+
+beforeEach(() => {
+  createPkiEnrollmentToken.mockReset()
+  createPkiEnrollmentToken.mockReturnValue(new Promise(() => {}))
+  fetchSystemInfo.mockReset()
+  fetchSystemInfo.mockResolvedValue({ master_register_token: 'fixed-token' })
+})
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+})
+
+describe('AgentJoinModal', () => {
+  it('issues a one-time token on open and can close while the request is pending', async () => {
+    const wrapper = mountModal()
+    expect(createPkiEnrollmentToken).not.toHaveBeenCalled()
+
+    await open(wrapper)
+    const modal = wrapper.findComponent(BaseModalStub)
+    expect(modal.props('closeOnClickModal')).toBe(true)
+    expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(1)
+    expect(createPkiEnrollmentToken).toHaveBeenCalledWith({ scope: 'new_agent' })
+    expect(wrapper.get('[data-testid="agents-join-command"]').text()).toContain('正在创建令牌')
+
+    modal.vm.$emit('update:modelValue', false)
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+  })
+
+  it.each([
+    ['http://panel.example:8080/edge', true],
+    ['https://panel.example/edge', false]
+  ])('uses the full trusted Agent address %s in the join command', async (master, localInstall) => {
+    const fingerprint = 'a'.repeat(64)
+    createPkiEnrollmentToken.mockResolvedValue({
+      token: 'one-time-token',
+      control_ca_sha256: fingerprint,
+      control_master_url: master,
+      expires_at: '2030-01-01T00:00:00Z'
+    })
+    const wrapper = mountModal()
+    await open(wrapper)
+
+    const command = wrapper.get('.join-command-line').text()
+    expect(command).toContain("--master-url '" + master + "'")
+    expect(command).toContain("--control-ca-sha256 '" + fingerprint + "'")
+    expect(command).toContain('--install-systemd')
+    if (localInstall) {
+      expect(command).toMatch(/^sh \.\/join-agent\.sh /)
+      expect(wrapper.text()).toContain('受信管理通道')
+    } else {
+      expect(command).toContain("--proto '=https' --proto-redir '=https'")
+      expect(command).toContain("--asset-base-url '" + master + "/panel-api/public/agent-assets'")
+    }
+    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('一次性令牌可用')
+  })
+
+  it.each([
+    ['https://panel.example/edge', false],
+    ['http://panel.example:8080/edge', true]
+  ])('renders a one-line PowerShell join command on the Windows tab for %s', async (master, localInstall) => {
+    const fingerprint = 'c'.repeat(64)
+    createPkiEnrollmentToken.mockResolvedValue({
+      token: "win-one-time'token",
+      control_ca_sha256: fingerprint,
+      control_master_url: master,
+      expires_at: '2030-01-01T00:00:00Z'
+    })
+    const wrapper = mountModal()
+    await open(wrapper)
+
+    const windowsTab = platformTab(wrapper, 'Windows')
+    expect(windowsTab).toBeTruthy()
+    await windowsTab.trigger('click')
+    await nextTick()
+    expect(windowsTab.attributes('aria-selected')).toBe('true')
+
+    const command = wrapper.get('.join-command-line').text()
+    expect(command).toContain(`-MasterUrl '${master}'`)
+    expect(command).toContain(`-ControlCaSha256 '${fingerprint}'`)
+    expect(command).toContain("-RegisterToken 'win-one-time''token'")
+    expect(command).toContain('-InstallService')
+    expect(wrapper.text()).toContain('复制命令')
+    expect(wrapper.text()).not.toContain('复制令牌')
+
+    if (localInstall) {
+      expect(command).toMatch(/^\.\\join-agent\.ps1 /)
+    } else {
+      expect(command).toContain(`& ([scriptblock]::Create((irm '${master}/join-agent.ps1')))`)
+      expect(command).toContain(`-AssetBaseUrl '${master}/panel-api/public/agent-assets'`)
+    }
+  })
+
+  it('uses launchd on the macOS tab', async () => {
+    createPkiEnrollmentToken.mockResolvedValue({ token: 'mac-token', expires_at: '2030-01-01T00:00:00Z' })
+    const wrapper = mountModal()
+    await open(wrapper)
+    await platformTab(wrapper, 'macOS').trigger('click')
+    expect(wrapper.get('.join-command-line').text()).toContain('--install-launchd')
+    expect(wrapper.findAll('.join-steps li')).toHaveLength(3)
+  })
+
+  it('registers with the script download origin when using a fixed token', async () => {
+    const wrapper = mountModal()
+    await open(wrapper)
+
+    await wrapper.get('.join-token-card__checkbox').setValue(false)
+    await nextTick()
+
+    const linuxCommand = wrapper.get('.join-command-line').text()
+    expect(linuxCommand).toContain(`${window.location.origin}/panel-api/public/join-agent.sh`)
+    expect(linuxCommand).toContain(`--master-url '${window.location.origin}'`)
+    expect(linuxCommand).toContain("--register-token 'fixed-token' --fixed-register-token")
+    expect(wrapper.find('[data-testid="agents-join-regenerate"]').exists()).toBe(false)
+
+    await platformTab(wrapper, 'Windows').trigger('click')
+    const command = wrapper.get('.join-command-line').text()
+    expect(command).toContain("/join-agent.ps1')))")
+    expect(command).toContain(`-MasterUrl '${window.location.origin}'`)
+    expect(command).toContain("-RegisterToken 'fixed-token'")
+    expect(command).toContain('-FixedRegisterToken')
+    expect(command).toContain('-InstallService')
+  })
+
+  it('shows token errors and regenerates on demand', async () => {
+    createPkiEnrollmentToken.mockRejectedValueOnce(new Error('内部 PKI 不可用'))
+    const wrapper = mountModal()
+    await open(wrapper)
+
+    expect(wrapper.get('[data-testid="agents-join-status"]').text()).toContain('内部 PKI 不可用')
+    expect(wrapper.get('[data-testid="agents-join-copy"]').attributes('disabled')).toBeDefined()
+
+    createPkiEnrollmentToken.mockResolvedValueOnce({ token: 'retry-token', expires_at: '2030-01-01T00:00:00Z' })
+    await wrapper.get('[data-testid="agents-join-regenerate"]').trigger('click')
+    await flushPromises()
+    expect(createPkiEnrollmentToken).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.join-command-line').text()).toContain("--register-token 'retry-token'")
+  })
+})
+
+describe('AgentJoinModal en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders the join flow without Chinese', async () => {
+    createPkiEnrollmentToken.mockResolvedValue({ token: 'tok', expires_at: '2030-01-01T00:00:00Z' })
+    const wrapper = mountModal()
+    await open(wrapper)
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    await platformTab(wrapper, 'Windows').trigger('click')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+})

@@ -121,7 +121,35 @@ function syncObservedHeight() {
   }
 }
 
+// Series colours come from the theme chart tokens; re-read them when the
+// theme or accent changes (ApexCharts needs concrete colour values).
+const themeTick = ref(0)
+let themeObserver = null
+let themeSignature = ''
+
+function readThemeSignature() {
+  const el = document.documentElement
+  return `${el.dataset.theme || ''}|${el.dataset.accent || ''}|${el.className || ''}`
+}
+
+function tokenColor(token, fallback) {
+  void themeTick.value
+  if (!token || typeof window === 'undefined' || typeof getComputedStyle !== 'function') return fallback
+  const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim()
+  return value || fallback
+}
+
 onMounted(() => {
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    themeSignature = readThemeSignature()
+    themeObserver = new MutationObserver(() => {
+      const next = readThemeSignature()
+      if (next === themeSignature) return
+      themeSignature = next
+      themeTick.value += 1
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-accent', 'class'] })
+  }
   if (!canRender.value) {
     visibilityObserver = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
@@ -140,6 +168,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  themeObserver?.disconnect()
+  themeObserver = null
   visibilityObserver?.disconnect()
   if (resizeObserver) {
     resizeObserver.disconnect()
@@ -209,7 +239,8 @@ const chartKey = computed(() => {
   // the chart. vue3-apexcharts crashes ("null.destroy") when a prop update
   // reaches it before its async mount finishes — e.g. the ResizeObserver
   // reporting the modal host height right after open — leaving a blank chart.
-  return `${props.granularity}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
+  // themeTick remounts the chart with the new theme colours (see above).
+  return `${themeTick.value}-${props.granularity}-${props.quotaBytes ?? ''}-${props.budgetBytes ?? ''}-${props.refreshKey}-${dataVersion.value}-${apexHeight.value}-${pointSignature}-${categorySignature}-${prevSignature}`
 })
 
 function localDateParts(value) {
@@ -375,26 +406,30 @@ const series = computed(() => {
   return datasets
 })
 
+// `token` is the theme chart colour; `color` is the fallback outside a themed document.
 const seriesStyles = {
-  '用量': { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  Usage: { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  RX: { color: '#22b8cf', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  TX: { color: '#34c38f', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  '上期': { color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
-  Previous: { color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
-  '日均预算': { color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Daily Budget': { color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  '月额度': { color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Monthly Quota': { color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  HTTP: { color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  L4: { color: '#22b8cf', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  Relay: { color: '#34c38f', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }
+  '用量': { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  Usage: { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  RX: { token: '--color-chart-2', color: '#22b8cf', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
+  TX: { token: '--color-chart-3', color: '#34c38f', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
+  '上期': { token: '--color-chart-6', color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  Previous: { token: '--color-chart-6', color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  '日均预算': { token: '--color-chart-4', color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Daily Budget': { token: '--color-chart-4', color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  '月额度': { token: '--color-chart-5', color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Monthly Quota': { token: '--color-chart-5', color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  HTTP: { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
+  L4: { token: '--color-chart-2', color: '#22b8cf', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
+  Relay: { token: '--color-chart-3', color: '#34c38f', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }
 }
 
-const fallbackSeriesStyle = { color: '#9ca3af', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
+const fallbackSeriesStyle = { token: '--color-text-muted', color: '#9ca3af', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
 
 const chartSeriesStyles = computed(() => {
-  return series.value.map((item) => seriesStyles[item.name] || fallbackSeriesStyle)
+  return series.value.map((item) => {
+    const style = seriesStyles[item.name] || fallbackSeriesStyle
+    return { ...style, color: tokenColor(style.token, style.color) }
+  })
 })
 
 const chartOptions = computed(() => {

@@ -154,21 +154,17 @@ const ringDashOffset = computed(() => {
   gap: var(--space-1-5);
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-dashboard-tile-border);
-  border-radius: var(--radius-md);
-  background: var(--color-dashboard-tile-bg);
-  box-shadow: var(--color-dashboard-tile-shadow);
-  transition: background-color var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+  /* Tinted tile, no border: tiles live inside a card or section surface. */
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
 .agent-metric-tile__header {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--color-dashboard-tile-header-bg);
+  padding-bottom: var(--space-0-5);
 }
 
 .agent-metric-tile__icon {

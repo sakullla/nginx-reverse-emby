@@ -289,7 +289,7 @@ const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
   flex-shrink: 0;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-full, 999px);
-  background: color-mix(in srgb, var(--color-primary, #3b82f6) 10%, transparent);
+  background: var(--color-primary-50);
   color: var(--color-text-secondary);
   font-size: var(--text-2xs);
   line-height: 1.5;
@@ -301,9 +301,8 @@ const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-2-5);
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 26%, transparent);
   background: var(--color-warning-50);
-  color: var(--color-warning);
+  color: var(--color-warning-text, var(--color-warning));
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   line-height: 1.35;
@@ -334,7 +333,6 @@ const hasFooter = computed(() => showServicesSummary.value || hasTags.value)
   gap: var(--space-2-5);
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius-lg);
-  border: var(--border-width-thin, 1px) dashed var(--color-border-default);
   background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
 }

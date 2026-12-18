@@ -4,7 +4,6 @@ import { nextTick } from 'vue'
 import AgentFilterBar from './AgentFilterBar.vue'
 import AgentPicker from './AgentPicker.vue'
 import QuickAgentSelect from './QuickAgentSelect.vue'
-import { selectOption } from '../test/selectHelpers'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 vi.mock('../context/AgentContext.js', () => ({
@@ -33,9 +32,9 @@ function mountBar(props = {}) {
 }
 
 async function openPanel(w) {
-  await w.get('.resource-list-filter-bar__filter-trigger').trigger('click')
+  await w.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
   await nextTick()
-  return document.body.querySelector('.resource-list-filter-bar__panel')
+  return document.body.querySelector('[data-testid="filter-toolbar-panel"]')
 }
 
 function fieldButton(panel, key, value) {
@@ -49,14 +48,14 @@ afterEach(() => {
 })
 
 describe('AgentFilterBar', () => {
-  it('renders search first without an agent selector and emits search updates', async () => {
+  it('renders the shared filter toolbar search first and emits search updates', async () => {
     const w = mountBar({ availableTags: [] })
 
-    const fields = w.findAll('.resource-list-filter-bar__toolbar > .resource-list-filter-bar__field')
-    expect(fields[0].classes()).toContain('resource-list-filter-bar__field--search')
-    expect(w.find('.resource-list-filter-bar__field--agent').exists()).toBe(false)
+    expect(w.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
+    const search = w.get('[data-testid="filter-toolbar-search"]')
+    expect(search.attributes('placeholder')).toContain('搜索节点')
 
-    await w.get('input[type="search"]').setValue('edge')
+    await search.setValue('edge')
     expect(w.emitted('update:searchQuery')?.at(-1)).toEqual(['edge'])
   })
 
@@ -75,18 +74,25 @@ describe('AgentFilterBar', () => {
     expect(w.emitted('update:tagFilter')?.at(-1)).toEqual(['hk'])
   })
 
-  it('shows active filters as removable condition chips', async () => {
+  it('marks the active option with aria-pressed', async () => {
+    const w = mountBar({ statusFilter: 'online' })
+    const panel = await openPanel(w)
+    expect(fieldButton(panel, 'status', 'online').getAttribute('aria-pressed')).toBe('true')
+    expect(fieldButton(panel, 'status', '').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('shows active filters as removable chips and clears them all', async () => {
     const w = mountBar({ statusFilter: 'online', tagFilter: 'edge' })
 
-    const conditions = w.findAll('.resource-list-filter-bar__condition')
-    expect(conditions.map((c) => c.text())).toEqual(['状态: 在线', '标签: edge'])
-    expect(w.get('.resource-list-filter-bar__filter-badge').text()).toBe('2')
+    const chips = w.findAll('.filter-toolbar__chip')
+    expect(chips.map((c) => c.find('.filter-toolbar__chip-label').text())).toEqual(['状态: 在线', '标签: edge'])
+    expect(w.get('.filter-toolbar__count').text()).toBe('2')
 
-    await conditions[0].trigger('click')
+    await w.get('[data-testid="filter-chip-status"] button').trigger('click')
     expect(w.emitted('update:statusFilter')?.at(-1)).toEqual([''])
 
-    await w.get('.resource-list-filter-bar__reset--inline').trigger('click')
-    expect(w.emitted('update:tagFilter')?.at(-1)).toEqual([''])
+    await w.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
+    expect(w.emitted('clear-filters')).toHaveLength(1)
   })
 
   it('omits the tag field when no tags exist', async () => {
@@ -98,41 +104,52 @@ describe('AgentFilterBar', () => {
 
   it('keeps sort field, sort direction and view toggle controls', async () => {
     const w = mountBar()
+    const panel = await openPanel(w)
 
-    await selectOption(w, 'button[aria-label="排序字段"]', '名称')
+    fieldButton(panel, 'sort', 'name').click()
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['name'])
 
-    await w.get('.sort-order-btn').trigger('click')
+    panel.querySelector('.sort-order-btn').click()
     expect(w.emitted('toggle-sort-order')).toHaveLength(1)
 
     await w.get('button[aria-label="列表视图"]').trigger('click')
     expect(w.emitted('update:view')?.at(-1)).toEqual(['list'])
+    await w.get('button[aria-label="卡片视图"]').trigger('click')
+    expect(w.emitted('update:view')?.at(-1)).toEqual(['monitor'])
   })
 
   it('offers service-count sort options instead of legacy rule counts', async () => {
     const w = mountBar()
+    const panel = await openPanel(w)
 
-    await selectOption(w, 'button[aria-label="排序字段"]', '服务总数')
+    fieldButton(panel, 'sort', 'services_count').click()
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['services_count'])
-
-    await selectOption(w, 'button[aria-label="排序字段"]', '网站服务')
+    fieldButton(panel, 'sort', 'web_services_count').click()
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['web_services_count'])
-
-    await selectOption(w, 'button[aria-label="排序字段"]', '端口服务')
+    fieldButton(panel, 'sort', 'port_services_count').click()
     expect(w.emitted('update:sortField')?.at(-1)).toEqual(['port_services_count'])
+    expect(fieldButton(panel, 'sort', 'http_rules_count')).toBeNull()
+  })
+
+  it('renders an extra actions slot next to the view toggle', () => {
+    wrapper = mount(AgentFilterBar, {
+      props: baseProps,
+      slots: { actions: '<button data-testid="extra-action">bulk</button>' },
+      attachTo: document.body
+    })
+    expect(wrapper.find('[data-testid="extra-action"]').exists()).toBe(true)
   })
 })
 
 describe('AgentFilterBar en-US zero-leak', () => {
   useEnglishLocale()
 
-  it('renders sort and view controls without leaking Chinese', async () => {
+  it('renders the toolbar, chips, filter panel and view controls without leaking Chinese', async () => {
     const w = mountBar({ statusFilter: 'online', modeFilter: 'pull', tagFilter: 'hk' })
-    const sortControl = w.get('.sort-control')
-    const viewToggle = w.get('.view-toggle')
-    expect(collectLeakedChinese(sortControl.element)).toEqual([])
-    expect(collectLeakedChinese(viewToggle.element)).toEqual([])
+    expect(collectLeakedChinese(w.element)).toEqual([])
     expect(w.get('input[type="search"]').attributes('placeholder')).toContain('Search node')
+    const panel = await openPanel(w)
+    expect(collectLeakedChinese(panel)).toEqual([])
   })
 
   it('renders AgentPicker and QuickAgentSelect without leaking Chinese', async () => {

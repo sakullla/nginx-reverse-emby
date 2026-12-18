@@ -19,6 +19,7 @@ export default {
       loadErrorTitle: '节点列表加载失败',
       loadErrorMessage: '请检查控制面连接后重试',
       filterEmptyTitle: '没有符合筛选条件的节点',
+      filterEmptyHint: '换个关键词，或清除筛选条件后再试。',
       clearFilters: '清除筛选',
       emptyTitle: '暂无节点',
       emptyDescription: '加入第一台 Agent 节点，开始发布和管理服务。',
@@ -50,12 +51,15 @@ export default {
     },
     filter: {
       searchPlaceholder: '搜索节点名称 / IP / 标签 / #id=...',
+      searchLabel: '搜索节点',
+      sortLabel: '排序',
+      viewAria: '视图',
       sortFieldAria: '排序字段',
       sortAscTitle: '切换为降序',
       sortDescTitle: '切换为升序',
       sortAscAria: '当前升序，切换为降序',
       sortDescAria: '当前降序，切换为升序',
-      viewMonitor: '监控视图',
+      viewMonitor: '卡片视图',
       viewList: '列表视图',
       statusLabel: '状态',
       modeLabel: '模式',
@@ -83,6 +87,7 @@ export default {
       upgradeHint: '需升级 Agent 以接收新服务配置'
     },
     table: {
+      listAria: '节点列表',
       colNode: '节点',
       colStatus: '状态',
       colMode: '模式',
@@ -121,6 +126,7 @@ export default {
       bannerMoreNodes: '{names} 等 {count} 个节点',
       detailBannerTitle: '该节点需要升级才能接收新配置',
       detailBannerBody: '当前节点版本（{version}）不支持服务中心 v2 快照协议（service_snapshot_v2）。升级前会继续保留最后一次生效的配置，在此节点上保存的新服务变更将在升级完成后自动下发。',
+      detailBannerShort: '当前版本 {version} 暂不能接收新配置，已生效的配置会继续运行。',
       openGuide: '查看升级指引',
       viewNode: '查看节点',
       openDocs: '阅读升级文档',
@@ -218,6 +224,7 @@ export default {
       applySuccess: '配置推送已发起',
       applyError: '推送配置失败',
       editAction: '编辑节点',
+      editShort: '编辑',
       deleteAction: '删除节点',
       localNodeProtected: '本地节点不可删除',
       collapseSummary: '折叠节点信息',
@@ -225,6 +232,18 @@ export default {
       deleteTitle: '确认删除节点',
       deleteMessage: '删除节点「{name}」将同时注销其身份，此操作不可撤销。',
       deleteConfirm: '删除',
+      tabs: {
+        aria: '节点详情',
+        overview: '概览',
+        related: '关联资源',
+        traffic: '流量',
+        system: '系统'
+      },
+      overview: {
+        resourcesTitle: '资源使用',
+        viewTraffic: '流量详情',
+        relatedTitle: '关联资源'
+      },
       zones: {
         overview: '概览',
         traffic: '流量'
@@ -290,6 +309,7 @@ export default {
       },
       sync: {
         failedTitle: '同步失败',
+        viewEvents: '查看同步事件',
         status: '同步状态',
         message: '同步消息',
         time: '同步时间',
@@ -331,7 +351,9 @@ export default {
         emptyIdle: '点击“拉取运行日志”通过任务通道实时查看节点最近运行与错误日志'
       },
       traffic: {
+        summaryTitle: '用量概况',
         trendTitle: '流量趋势',
+        trendEmpty: '暂无流量数据',
         granularityAria: '趋势粒度',
         granularityHour: '小时',
         granularityDay: '日',
@@ -364,8 +386,10 @@ export default {
         remainingLabel: '当前剩余',
         managementGuide: '查看当前剩余额度与阻断状态，按需调整下方策略',
         policySectionTitle: '额度与策略',
+        policySectionLead: '保存后立即生效',
         policySectionDesc: '配置月额度、超额阻断、计费周期与数据保留策略，保存后立即生效',
         historySectionTitle: '历史与维护',
+        historySectionLead: '校准用量或清理过期的历史数据',
         historySectionDesc: '查看保留策略摘要，按需执行用量校准或清理过期历史数据；危险操作仍需确认',
         validationCycleDay: '月周期起始日必须是 1 到 28 的整数',
         validationMonthlyQuota: '月额度必须为空或非负数字',
@@ -378,6 +402,61 @@ export default {
         cleanupTitle: '确认清理过期数据',
         cleanupMessage: '将按当前保留策略清理过期历史数据。此操作不可撤销，请确认保留窗口后再继续。',
         cleanupConfirm: '确认清理'
+      }
+    },
+    trafficTools: {
+      forever: '永久保留',
+      policy: {
+        quotaTitle: '额度与计费',
+        quotaLead: '设置月额度、超额阻断、计费方向和周期',
+        monthlyQuota: '月额度',
+        quotaPlaceholder: '留空表示无限制',
+        quotaUnitAria: '月额度单位',
+        blockLabel: '超额阻断',
+        blockOn: '超限后阻断',
+        blockOff: '超限不阻断',
+        direction: '计费方向',
+        directionBoth: '双向',
+        directionRx: '入站',
+        directionTx: '出站',
+        directionMax: '取最大值',
+        cycleDay: '月周期起始日',
+        retentionTitle: '数据保留',
+        hourlyRetention: '小时粒度保留',
+        dailyRetention: '日汇总保留',
+        monthlyRetention: '月汇总保留',
+        unitDays: '天',
+        unitMonths: '月',
+        monthlyRetentionPlaceholder: '留空表示永久',
+        advancedTitle: '高级设置',
+        interval: '流量统计上报周期',
+        intervalPlaceholder: '例如 30s、1m、5m；留空表示随心跳上报',
+        save: '保存'
+      },
+      history: {
+        title: '当前保留策略',
+        hourly: '小时 {count} 天',
+        daily: '日 {count} 个月',
+        monthly: '月 {value}',
+        monthsValue: '{count} 个月',
+        routineLabel: '常规维护',
+        calibrate: '校准为指定值',
+        calibrateZero: '从现在归零',
+        dangerLabel: '危险操作 · 需确认',
+        dangerHint: '点击后需二次确认，误清不可撤销',
+        cleanup: '清理过期数据'
+      },
+      calibrate: {
+        title: '校准当前周期已用流量',
+        hint: '手动调整当前计费周期的已用流量基准值。校准后系统将从原始统计数据中扣除基准值，用于额度计算。',
+        cycle: '当前计费周期',
+        raw: '当前原始统计',
+        fieldLabel: '校准后已用流量',
+        placeholder: '输入流量值，如 1.5 或 1.5 GiB',
+        unitAria: '流量单位',
+        fieldHint: '支持直接输入字节数，或带单位如 "1.5 GiB"',
+        cancel: '取消',
+        confirm: '确认校准'
       }
     },
     ddns: {

@@ -1,0 +1,160 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, ref } from 'vue'
+import AgentEditModal from './AgentEditModal.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+
+const mutateAsync = vi.fn()
+
+vi.mock('../../hooks/useAgents', () => ({
+  useUpdateAgent: () => ({ mutateAsync: (...args) => mutateAsync(...args), isPending: ref(false) })
+}))
+
+const BaseModalStub = {
+  name: 'BaseModal',
+  props: ['modelValue', 'title', 'subtitle', 'showFooter', 'beforeClose', 'preventClose', 'dataTest', 'size'],
+  emits: ['update:modelValue', 'confirm'],
+  template: '<div v-if="modelValue" class="modal-stub" :data-test="dataTest"><div class="modal-title">{{ title }}</div><slot /><div v-if="showFooter"><slot name="footer" /></div></div>'
+}
+
+const mounted = []
+
+function mountModal(agent, testidPrefix = 'agents-edit') {
+  const wrapper = mount(AgentEditModal, {
+    props: { agent, testidPrefix },
+    global: { stubs: { BaseModal: BaseModalStub } },
+    attachTo: document.body
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+const remote = () => ({
+  id: 'edge-1',
+  name: 'Edge 1',
+  is_local: false,
+  outbound_proxy_url: 'socks://user:xxxxx@127.0.0.1:1080',
+  tags: ['edge']
+})
+
+beforeEach(() => {
+  mutateAsync.mockReset()
+  mutateAsync.mockResolvedValue({})
+})
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  document.body.innerHTML = ''
+})
+
+describe('AgentEditModal', () => {
+  it('stays closed without an agent and uses the given test id prefix', () => {
+    const closed = mountModal(null)
+    expect(closed.find('.modal-stub').exists()).toBe(false)
+
+    const open = mountModal(remote(), 'detail-edit')
+    expect(open.find('[data-test="detail-edit-modal"]').exists()).toBe(true)
+    expect(open.find('[data-testid="detail-edit-modal-body"]').exists()).toBe(true)
+    expect(open.get('[data-testid="detail-edit-name"]').element.value).toBe('Edge 1')
+  })
+
+  it('hides outbound proxy and tags for the local node and saves only the name', async () => {
+    const wrapper = mountModal({ id: 'local', name: 'Local', is_local: true, tags: ['x'] })
+    expect(wrapper.find('[data-testid="agents-edit-outbound"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agents-edit-tag-input"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Local 2')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledWith({ agentId: 'local', payload: { name: 'Local 2' } })
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('adds and removes tags, then submits name, proxy and tags', async () => {
+    const wrapper = mountModal(remote())
+    const tagInput = wrapper.get('[data-testid="agents-edit-tag-input"]')
+    await tagInput.setValue('hk')
+    await tagInput.trigger('keydown.enter')
+    await tagInput.setValue('hk')
+    await tagInput.trigger('keydown.enter')
+    expect(wrapper.findAll('.agent-edit__tag')).toHaveLength(2)
+
+    await wrapper.get('.agent-edit__tag-remove').trigger('click')
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Edge One')
+    await wrapper.get('[data-testid="agents-edit-outbound"]').setValue('http://proxy.example:8080')
+    await tagInput.setValue('sg')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      agentId: 'edge-1',
+      payload: expect.objectContaining({
+        name: 'Edge One',
+        outbound_proxy_url: 'http://proxy.example:8080',
+        tags: ['hk', 'sg']
+      })
+    })
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('closes without a request when nothing changed', async () => {
+    const wrapper = mountModal(remote())
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('validates inline and keeps the draft open when the update fails', async () => {
+    const wrapper = mountModal(remote())
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('  ')
+    await wrapper.get('[data-testid="agents-edit-outbound"]').setValue('ftp://bad:21')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="agents-edit-name-error"]').text()).toContain('节点名称不能为空')
+    expect(wrapper.get('[data-testid="agents-edit-outbound-error"]').text()).toContain('仅支持')
+    expect(wrapper.get('[data-testid="agents-edit-name"]').attributes('aria-invalid')).toBe('true')
+
+    mutateAsync.mockRejectedValueOnce(new Error('rejected'))
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Renamed')
+    await wrapper.get('[data-testid="agents-edit-outbound"]').setValue('')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(mutateAsync).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.get('[data-testid="agents-edit-name"]').element.value).toBe('Renamed')
+  })
+
+  it('asks before discarding a dirty draft', async () => {
+    const wrapper = mountModal(remote())
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('Draft')
+    await wrapper.get('[data-testid="agents-edit-cancel"]').trigger('click')
+    await nextTick()
+
+    const confirm = wrapper.find('[data-test="agents-edit-unsaved-confirm"]')
+    expect(confirm.exists()).toBe(true)
+    await confirm.get('[data-test="confirm-dialog-cancel"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    await wrapper.get('[data-testid="agents-edit-cancel"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-test="agents-edit-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+})
+
+describe('AgentEditModal en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders labels, hints and errors without Chinese', async () => {
+    const wrapper = mountModal(remote())
+    await wrapper.get('[data-testid="agents-edit-name"]').setValue('')
+    await wrapper.get('[data-testid="agents-edit-save"]').trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+})

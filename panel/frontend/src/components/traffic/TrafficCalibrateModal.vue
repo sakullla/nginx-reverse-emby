@@ -1,61 +1,63 @@
 <template>
   <BaseModal
     :model-value="visible"
-    title="校准当前周期已用流量"
+    :title="t('agents.trafficTools.calibrate.title')"
     size="md"
     @update:model-value="$emit('update:visible', $event)"
   >
     <div class="traffic-calibrate-modal">
-      <p class="traffic-calibrate-modal__hint">
-        手动调整当前计费周期的已用流量基准值。校准后系统将从原始统计数据中扣除基准值，用于额度计算。
-      </p>
+      <p class="traffic-calibrate-modal__hint">{{ t('agents.trafficTools.calibrate.hint') }}</p>
 
-      <div class="traffic-calibrate-modal__info">
+      <dl class="traffic-calibrate-modal__info">
         <div class="traffic-calibrate-modal__info-row">
-          <span class="traffic-calibrate-modal__info-label">当前计费周期</span>
-          <span class="traffic-calibrate-modal__info-value">{{ cycleRangeLabel }}</span>
+          <dt class="traffic-calibrate-modal__info-label">{{ t('agents.trafficTools.calibrate.cycle') }}</dt>
+          <dd class="traffic-calibrate-modal__info-value">{{ cycleRangeLabel }}</dd>
         </div>
         <div class="traffic-calibrate-modal__info-row">
-          <span class="traffic-calibrate-modal__info-label">当前原始统计</span>
-          <span class="traffic-calibrate-modal__info-value">{{ formatBytes(currentUsedBytes) }}</span>
+          <dt class="traffic-calibrate-modal__info-label">{{ t('agents.trafficTools.calibrate.raw') }}</dt>
+          <dd class="traffic-calibrate-modal__info-value">{{ formatBytes(currentUsedBytes) }}</dd>
         </div>
-      </div>
+      </dl>
 
       <div class="traffic-calibrate-modal__field">
-        <label for="traffic-calibrate-input" class="traffic-calibrate-modal__field-label">校准后已用流量</label>
+        <label :for="inputId" class="traffic-calibrate-modal__field-label">{{ t('agents.trafficTools.calibrate.fieldLabel') }}</label>
         <div class="traffic-calibrate-modal__field-inputs">
           <input
-            id="traffic-calibrate-input"
+            :id="inputId"
             v-model="inputValue"
-            class="traffic-calibrate-modal__input"
+            class="input-base traffic-calibrate-modal__input"
             type="text"
-            placeholder="输入流量值，如 1.5 或 1.5 GiB"
+            inputmode="decimal"
+            :placeholder="t('agents.trafficTools.calibrate.placeholder')"
+            :aria-describedby="`${inputId}-hint`"
           >
           <BaseSelect
             v-model="inputUnit"
             :options="unitOptions"
-            aria-label="流量单位"
+            :aria-label="t('agents.trafficTools.calibrate.unitAria')"
             class="traffic-calibrate-modal__unit"
           />
         </div>
-        <span class="traffic-calibrate-modal__field-hint">
-          支持直接输入字节数，或带单位如 "1.5 GiB"
-        </span>
+        <span :id="`${inputId}-hint`" class="traffic-calibrate-modal__field-hint">{{ t('agents.trafficTools.calibrate.fieldHint') }}</span>
       </div>
 
       <div class="traffic-calibrate-modal__actions">
-        <button type="button" class="btn btn-secondary traffic-calibrate-modal__cancel" @click="onCancel">取消</button>
-        <button type="button" class="btn btn-primary traffic-calibrate-modal__confirm" @click="onConfirm">确认校准</button>
+        <button type="button" class="btn btn--secondary traffic-calibrate-modal__cancel" @click="onCancel">{{ t('agents.trafficTools.calibrate.cancel') }}</button>
+        <button type="button" class="btn btn--primary traffic-calibrate-modal__confirm" @click="onConfirm">{{ t('agents.trafficTools.calibrate.confirm') }}</button>
       </div>
     </div>
   </BaseModal>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, useId } from 'vue'
 import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import { formatBytes } from '../../utils/trafficStats.js'
+import { useI18n } from '../../i18n/index.js'
+
+const { t } = useI18n()
+const inputId = `traffic-calibrate-input-${useId()}`
 
 const unitOptions = [
   { value: 'B', label: 'B' },
@@ -136,17 +138,17 @@ function normalizeUnit(u) {
 </script>
 
 <style scoped>
-.traffic-calibrate-modal { padding: 0.5rem 0; }
-.traffic-calibrate-modal__hint { font-size: 0.8125rem; color: var(--color-text-secondary); margin: 0 0 1rem; line-height: 1.5; }
-.traffic-calibrate-modal__info { background: var(--color-bg-subtle); border-radius: var(--radius-lg); padding: 0.75rem; margin-bottom: 1rem; }
-.traffic-calibrate-modal__info-row { display: flex; justify-content: space-between; font-size: 0.8125rem; padding: 0.35rem 0; }
+.traffic-calibrate-modal { display: grid; gap: var(--space-4); }
+.traffic-calibrate-modal__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
+.traffic-calibrate-modal__info { display: grid; gap: var(--space-1); margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-subtle); }
+.traffic-calibrate-modal__info-row { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--text-sm); }
 .traffic-calibrate-modal__info-label { color: var(--color-text-tertiary); }
-.traffic-calibrate-modal__info-value { color: var(--color-text-primary); font-weight: 500; }
-.traffic-calibrate-modal__field { display: block; margin-bottom: 1rem; }
-.traffic-calibrate-modal__field-label { display: block; font-size: 0.8125rem; font-weight: 500; color: var(--color-text-primary); margin-bottom: 0.5rem; }
-.traffic-calibrate-modal__field-inputs { display: flex; gap: 0.5rem; }
-.traffic-calibrate-modal__input { flex: 1; padding: 0.5rem 0.75rem; border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); font-size: 0.875rem; }
-.traffic-calibrate-modal__unit { width: 6rem; flex-shrink: 0; }
-.traffic-calibrate-modal__field-hint { display: block; font-size: 0.75rem; color: var(--color-text-muted); margin-top: 0.25rem; }
-.traffic-calibrate-modal__actions { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+.traffic-calibrate-modal__info-value { margin: 0; color: var(--color-text-primary); font-weight: var(--font-medium); font-variant-numeric: tabular-nums; }
+.traffic-calibrate-modal__field { display: grid; gap: var(--space-1-5); }
+.traffic-calibrate-modal__field-label { color: var(--color-text-primary); font-size: var(--text-sm); font-weight: var(--font-medium); }
+.traffic-calibrate-modal__field-inputs { display: flex; gap: var(--space-2); }
+.traffic-calibrate-modal__input { flex: 1; min-width: 0; }
+.traffic-calibrate-modal__unit { width: 6.5rem; flex-shrink: 0; }
+.traffic-calibrate-modal__field-hint { color: var(--color-text-tertiary); font-size: var(--text-xs); }
+.traffic-calibrate-modal__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 </style>

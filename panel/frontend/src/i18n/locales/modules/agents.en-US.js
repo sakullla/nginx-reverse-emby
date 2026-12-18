@@ -19,6 +19,7 @@ export default {
       loadErrorTitle: 'Failed to load nodes',
       loadErrorMessage: 'Check your control plane connection and try again.',
       filterEmptyTitle: 'No matching nodes',
+      filterEmptyHint: 'Try another keyword or clear the filters.',
       clearFilters: 'Clear filters',
       emptyTitle: 'No nodes yet',
       emptyDescription: 'Add your first agent node to start publishing and managing services.',
@@ -50,12 +51,15 @@ export default {
     },
     filter: {
       searchPlaceholder: 'Search node name / IP / tag / #id=...',
+      searchLabel: 'Search nodes',
+      sortLabel: 'Sort',
+      viewAria: 'View',
       sortFieldAria: 'Sort field',
       sortAscTitle: 'Switch to descending',
       sortDescTitle: 'Switch to ascending',
       sortAscAria: 'Currently ascending, switch to descending',
       sortDescAria: 'Currently descending, switch to ascending',
-      viewMonitor: 'Monitor View',
+      viewMonitor: 'Card View',
       viewList: 'List View',
       statusLabel: 'Status',
       modeLabel: 'Mode',
@@ -83,6 +87,7 @@ export default {
       upgradeHint: 'Upgrade agent to receive new service config'
     },
     table: {
+      listAria: 'Nodes',
       colNode: 'Node',
       colStatus: 'Status',
       colMode: 'Mode',
@@ -121,6 +126,7 @@ export default {
       bannerMoreNodes: '{names} and {count} total',
       detailBannerTitle: 'This node needs an upgrade to receive new configuration',
       detailBannerBody: 'The running agent version ({version}) does not support the service-center v2 snapshot protocol (service_snapshot_v2). Its last applied configuration remains active; new service changes saved for this node will apply once upgraded.',
+      detailBannerShort: 'Version {version} cannot receive new configuration yet; the applied configuration keeps running.',
       openGuide: 'Upgrade guide',
       viewNode: 'View node',
       openDocs: 'Upgrade documentation',
@@ -218,6 +224,7 @@ export default {
       applySuccess: 'Config push triggered',
       applyError: 'Failed to push config',
       editAction: 'Edit node',
+      editShort: 'Edit',
       deleteAction: 'Delete node',
       localNodeProtected: 'Local node cannot be deleted',
       collapseSummary: 'Collapse node summary',
@@ -225,6 +232,18 @@ export default {
       deleteTitle: 'Delete node',
       deleteMessage: 'Deleting node "{name}" also revokes its identity. This action cannot be undone.',
       deleteConfirm: 'Delete',
+      tabs: {
+        aria: 'Node details',
+        overview: 'Overview',
+        related: 'Related',
+        traffic: 'Traffic',
+        system: 'System'
+      },
+      overview: {
+        resourcesTitle: 'Resource usage',
+        viewTraffic: 'Traffic details',
+        relatedTitle: 'Related resources'
+      },
       zones: {
         overview: 'Overview',
         traffic: 'Traffic'
@@ -290,6 +309,7 @@ export default {
       },
       sync: {
         failedTitle: 'Sync failed',
+        viewEvents: 'View sync events',
         status: 'Sync status',
         message: 'Message',
         time: 'Time',
@@ -331,7 +351,9 @@ export default {
         emptyIdle: 'Click "Fetch runtime logs" to inspect recent node logs over the task channel.'
       },
       traffic: {
+        summaryTitle: 'Usage summary',
         trendTitle: 'Traffic Trend',
+        trendEmpty: 'No traffic data yet',
         granularityAria: 'Trend granularity',
         granularityHour: 'Hour',
         granularityDay: 'Day',
@@ -364,8 +386,10 @@ export default {
         remainingLabel: 'Remaining',
         managementGuide: 'Review remaining quota and blocking state, then adjust policy below.',
         policySectionTitle: 'Quota & Policy',
+        policySectionLead: 'Changes apply as soon as you save.',
         policySectionDesc: 'Configure monthly quota, blocking, billing cycle, and retention. Changes apply immediately.',
         historySectionTitle: 'History & Maintenance',
+        historySectionLead: 'Calibrate usage or clean up expired history.',
         historySectionDesc: 'Review retention summary, calibrate usage, or clean expired history. Destructive actions require confirmation.',
         validationCycleDay: 'Billing cycle start day must be an integer between 1 and 28',
         validationMonthlyQuota: 'Monthly quota must be blank or a non-negative number',
@@ -378,6 +402,61 @@ export default {
         cleanupTitle: 'Clean expired history',
         cleanupMessage: 'Clean expired traffic history according to current retention settings. This action cannot be undone.',
         cleanupConfirm: 'Clean up'
+      }
+    },
+    trafficTools: {
+      forever: 'Keep forever',
+      policy: {
+        quotaTitle: 'Quota & billing',
+        quotaLead: 'Set the monthly quota, over-quota blocking, billing direction and cycle',
+        monthlyQuota: 'Monthly quota',
+        quotaPlaceholder: 'Leave empty for unlimited',
+        quotaUnitAria: 'Monthly quota unit',
+        blockLabel: 'Block when exceeded',
+        blockOn: 'Block traffic over quota',
+        blockOff: 'Do not block over quota',
+        direction: 'Billing direction',
+        directionBoth: 'Both',
+        directionRx: 'Inbound',
+        directionTx: 'Outbound',
+        directionMax: 'Max of both',
+        cycleDay: 'Cycle start day',
+        retentionTitle: 'Data retention',
+        hourlyRetention: 'Hourly data',
+        dailyRetention: 'Daily totals',
+        monthlyRetention: 'Monthly totals',
+        unitDays: 'days',
+        unitMonths: 'months',
+        monthlyRetentionPlaceholder: 'Leave empty to keep forever',
+        advancedTitle: 'Advanced',
+        interval: 'Traffic report interval',
+        intervalPlaceholder: 'e.g. 30s, 1m, 5m; empty reports with each heartbeat',
+        save: 'Save'
+      },
+      history: {
+        title: 'Current retention',
+        hourly: 'Hourly {count} days',
+        daily: 'Daily {count} months',
+        monthly: 'Monthly {value}',
+        monthsValue: '{count} months',
+        routineLabel: 'Maintenance',
+        calibrate: 'Calibrate usage',
+        calibrateZero: 'Reset to zero now',
+        dangerLabel: 'Destructive · confirmation required',
+        dangerHint: 'You will be asked to confirm; deleted history cannot be restored.',
+        cleanup: 'Clean up expired data'
+      },
+      calibrate: {
+        title: 'Calibrate usage for this cycle',
+        hint: 'Set the used-traffic baseline for the current billing cycle. The baseline is subtracted from the raw statistics for quota calculations.',
+        cycle: 'Current billing cycle',
+        raw: 'Raw usage',
+        fieldLabel: 'Used traffic after calibration',
+        placeholder: 'Enter a value, e.g. 1.5 or 1.5 GiB',
+        unitAria: 'Traffic unit',
+        fieldHint: 'Enter bytes, or a value with a unit such as "1.5 GiB"',
+        cancel: 'Cancel',
+        confirm: 'Calibrate'
       }
     },
     ddns: {
