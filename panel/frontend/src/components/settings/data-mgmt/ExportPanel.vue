@@ -1,5 +1,5 @@
 <template>
-  <section class="export-panel">
+  <div class="export-panel">
     <div class="export-panel__toolbar-row">
       <div class="export-toolbar">
         <div class="export-toolbar__actions">
@@ -15,11 +15,7 @@
         data-testid="backup-export-btn"
         @click="handleExport"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" y1="15" x2="12" y2="3" />
-        </svg>
+        <span class="i-ph-download-simple" aria-hidden="true"></span>
         <span>{{ exportButtonText }}</span>
       </BaseButton>
     </div>
@@ -37,14 +33,7 @@
           type="checkbox"
           class="resource-list__checkbox"
         >
-        <span class="resource-list__icon" aria-hidden="true">
-          <svg v-if="item.key === 'agents'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
-          <svg v-else-if="item.key === 'services'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /><circle cx="7" cy="7" r="1" fill="currentColor" /><circle cx="7" cy="17" r="1" fill="currentColor" /></svg>
-          <svg v-else-if="item.key === 'egress_profiles'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg>
-          <svg v-else-if="item.key === 'relay_listeners'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2" /><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" /></svg>
-          <svg v-else-if="item.key === 'certificates'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z" /><path d="m9 12 2 2 4-4" /></svg>
-          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /><rect x="9" y="3" width="6" height="4" rx="1" /><path d="M9 12h6M9 16h4" /></svg>
-        </span>
+        <span class="resource-list__icon" aria-hidden="true"><span :class="resourceIcon(item.key)"></span></span>
         <span class="resource-list__name">{{ item.label }}</span>
         <BaseBadge :tone="exportSelection[item.key] ? 'primary' : 'neutral'" mono size="sm">
           {{ resourceCount(item.key) }}
@@ -53,7 +42,7 @@
     </div>
 
     <p v-if="!hasAnySelection" class="export-hint">{{ t('settings.backup.selectAtLeastOne') }}</p>
-  </section>
+  </div>
 </template>
 
 <script setup>
@@ -87,6 +76,19 @@ const exportSelection = ref({
   version_policies: true
 })
 const exporting = ref(false)
+
+const RESOURCE_ICONS = Object.freeze({
+  agents: 'i-ph-hard-drives',
+  services: 'i-ph-stack',
+  egress_profiles: 'i-ph-arrow-square-out',
+  relay_listeners: 'i-ph-plugs-connected',
+  certificates: 'i-ph-shield-check',
+  version_policies: 'i-ph-list-checks'
+})
+
+function resourceIcon(key) {
+  return RESOURCE_ICONS[key] || 'i-ph-list-checks'
+}
 
 const exportItems = computed(() => EXPORT_KEYS.map((key) => ({
   key,
@@ -193,6 +195,12 @@ async function handleExport() {
   text-decoration: underline;
 }
 
+.text-button:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-focus);
+}
+
 .export-toolbar__count {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
@@ -209,22 +217,24 @@ async function handleExport() {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-2-5) var(--space-3-5);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
-              background-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .resource-list__item:hover {
-  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+
+.resource-list__item:focus-within {
+  box-shadow: var(--shadow-focus);
 }
 
 .resource-list__item.active {
-  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-default));
-  background: var(--color-primary-50);
+  background: var(--color-primary-subtle);
 }
 
 .resource-list__checkbox {
@@ -239,6 +249,7 @@ async function handleExport() {
   display: inline-flex;
   align-items: center;
   color: var(--color-text-tertiary);
+  font-size: 1rem;
   flex-shrink: 0;
 }
 

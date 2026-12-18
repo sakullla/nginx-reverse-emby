@@ -1,27 +1,24 @@
 <template>
-  <section
-    class="settings-section migration-report"
+  <SectionCard
+    class="migration-report"
+    :title="t('settings.backup.migration.title')"
+    :description="t('settings.backup.migration.desc')"
     :data-testid="record ? 'migration-report-card' : 'migration-report-empty'"
   >
-    <div class="settings-section__header">
-      <div class="settings-section__header-text">
-        <h3 class="settings-section__title">{{ t('settings.backup.migration.title') }}</h3>
-        <p class="settings-section__desc">{{ t('settings.backup.migration.desc') }}</p>
-      </div>
+    <template #actions>
       <StatusPill
         :status="record ? 'success' : 'neutral'"
         :label="record ? t('settings.backup.migration.statusCompleted') : t('settings.backup.migration.statusNone')"
         size="sm"
       />
+    </template>
+
+    <div v-if="!record" class="migration-empty-state">
+      <p class="migration-empty-state__title">{{ t('settings.backup.migration.emptyTitle') }}</p>
+      <p class="migration-empty-state__desc">{{ t('settings.backup.migration.emptyDesc') }}</p>
     </div>
 
-    <div v-if="!record" class="settings-section__body">
-      <BaseCallout tone="neutral" compact :title="t('settings.backup.migration.emptyTitle')">
-        {{ t('settings.backup.migration.emptyDesc') }}
-      </BaseCallout>
-    </div>
-
-    <div v-else class="settings-section__body">
+    <div v-else class="migration-body">
       <div class="migration-stats">
         <div class="migration-stat">
           <span class="migration-stat__label">{{ t('settings.backup.migration.summarySourceRules') }}</span>
@@ -267,12 +264,12 @@
         </div>
       </div>
     </div>
-  </section>
+  </SectionCard>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { BaseBadge, BaseButton, BaseCallout, BaseKeyValue, StatusPill } from '../../base'
+import { BaseBadge, BaseButton, BaseKeyValue, SectionCard, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
@@ -356,6 +353,33 @@ function formatTimestamp(value) {
 </script>
 
 <style scoped>
+.migration-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.migration-empty-state {
+  padding: var(--space-3-5) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+
+.migration-empty-state__title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
+}
+
+.migration-empty-state__desc {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.6;
+}
+
 .migration-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -367,7 +391,6 @@ function formatTimestamp(value) {
   flex-direction: column;
   gap: 2px;
   padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   min-width: 0;
@@ -390,7 +413,7 @@ function formatTimestamp(value) {
 }
 
 .migration-stat__value--warn {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 
 .migration-traffic-note {
@@ -410,10 +433,10 @@ function formatTimestamp(value) {
   gap: var(--space-3);
 }
 
+/* Quiet tinted groups — no bordered cards inside the section card. */
 .migration-block {
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   overflow: hidden;
 }
 
@@ -422,9 +445,7 @@ function formatTimestamp(value) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3-5);
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: var(--space-2-5) var(--space-3-5) 0;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
@@ -484,7 +505,7 @@ function formatTimestamp(value) {
   font-family: var(--font-mono);
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   word-break: break-all;
 }

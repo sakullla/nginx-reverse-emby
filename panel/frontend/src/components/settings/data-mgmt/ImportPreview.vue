@@ -47,14 +47,7 @@
         :data-preview-resource="section.key"
       >
         <div class="preview-list__main">
-          <span class="preview-list__icon" aria-hidden="true">
-            <svg v-if="section.key === 'agents'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
-            <svg v-else-if="section.key === 'services' || section.key === 'http_rules' || section.key === 'l4_rules'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /></svg>
-            <svg v-else-if="section.key === 'egress_profiles'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg>
-            <svg v-else-if="section.key === 'relay_listeners'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2" /><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49" /></svg>
-            <svg v-else-if="section.key === 'certificates'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z" /></svg>
-            <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /><rect x="9" y="3" width="6" height="4" rx="1" /></svg>
-          </span>
+          <span class="preview-list__icon" aria-hidden="true"><span :class="resourceIcon(section.key)"></span></span>
           <div class="preview-list__info">
             <span class="preview-list__name">{{ section.label }}</span>
             <span class="preview-list__count">{{ t('settings.backup.preview.itemCount', { count: section.total }) }}</span>
@@ -160,6 +153,20 @@ const convertedCount = computed(() => Number(props.previewResult?.summary?.conve
 const unconvertibleCount = computed(() => Number(props.previewResult?.summary?.unconvertible) || unconvertibleItems.value.length)
 const showConversionSummary = computed(() => isV1.value || convertedCount.value > 0 || unconvertibleCount.value > 0)
 
+const RESOURCE_ICONS = Object.freeze({
+  agents: 'i-ph-hard-drives',
+  services: 'i-ph-stack',
+  http_rules: 'i-ph-stack',
+  l4_rules: 'i-ph-stack',
+  egress_profiles: 'i-ph-arrow-square-out',
+  relay_listeners: 'i-ph-plugs-connected',
+  certificates: 'i-ph-shield-check'
+})
+
+function resourceIcon(key) {
+  return RESOURCE_ICONS[key] || 'i-ph-list-checks'
+}
+
 function kindLabel(kind) {
   const key = String(kind || '').trim().toLowerCase()
   const translated = t(`settings.backup.kinds.${key}`)
@@ -226,14 +233,13 @@ function formatTimestamp(value) {
 }
 
 .preview-meta__item {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  padding: var(--space-3) var(--space-3-5);
-  background: var(--color-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+  padding: var(--space-3) var(--space-3-5);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 
 .info-label {
@@ -253,10 +259,10 @@ function formatTimestamp(value) {
   font-size: var(--text-xs);
 }
 
+/* One divider list instead of a stack of bordered rows. */
 .preview-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
 }
 
 .preview-list__item {
@@ -264,15 +270,12 @@ function formatTimestamp(value) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  padding: var(--space-2-5) 0;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
-.preview-list__item--ok {
-  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border-default));
-  background: var(--color-primary-50);
+.preview-list__item:first-child {
+  border-top: none;
 }
 
 .preview-list__main {
@@ -285,11 +288,18 @@ function formatTimestamp(value) {
 .preview-list__icon {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
+  font-size: 1rem;
   flex-shrink: 0;
 }
 
 .preview-list__item--ok .preview-list__icon {
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
@@ -312,7 +322,7 @@ function formatTimestamp(value) {
 }
 
 .preview-status--ok {
-  color: var(--color-success);
+  color: var(--color-success-text);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   text-align: right;
@@ -330,10 +340,10 @@ function formatTimestamp(value) {
   gap: var(--space-3);
 }
 
+/* Quiet tinted group — no border inside the surrounding card. */
 .conversion-block {
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   overflow: hidden;
 }
 
@@ -342,9 +352,7 @@ function formatTimestamp(value) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3-5);
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: var(--space-2-5) var(--space-3-5) 0;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);

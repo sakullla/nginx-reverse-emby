@@ -1,24 +1,17 @@
 <template>
-  <div class="settings-backup">
-    <header class="task-header">
-      <div>
-        <h2 class="task-header__title">{{ t('settings.backup.title') }}</h2>
-        <p class="task-header__desc">{{ t('settings.backup.desc') }}</p>
-      </div>
-      <div v-if="totalResources > 0" class="task-header__meta">
-        <span class="task-header__meta-label">{{ t('settings.backup.totalResources') }}</span>
-        <strong class="task-header__meta-value">{{ totalResources }}</strong>
-      </div>
-    </header>
+  <div class="settings-panel settings-backup">
+    <SectionCard
+      :title="t('settings.backup.title')"
+      :description="t('settings.backup.desc')"
+      class="config-io-card"
+      data-testid="backup-card"
+    >
+      <template v-if="totalResources > 0" #actions>
+        <BaseBadge tone="neutral" size="md" data-testid="backup-total-resources">
+          {{ t('settings.backup.totalResources') }} · {{ totalResources }}
+        </BaseBadge>
+      </template>
 
-    <BaseCallout tone="neutral" compact class="pki-backup-boundary">
-      <span>{{ t('settings.backup.pkiBoundaryPrefix') }}</span>
-      <a :href="pkiHref" class="pki-backup-boundary__link" @click="goToPki">
-        {{ t('settings.backup.pkiBoundaryLink') }}
-      </a>
-    </BaseCallout>
-
-    <section class="settings-section config-io-card">
       <div class="config-io-tabs" role="tablist" :aria-label="t('settings.backup.tabsAria')">
         <button
           id="tab-export"
@@ -27,14 +20,12 @@
           :class="{ active: activeTab === 'export' }"
           role="tab"
           :aria-selected="activeTab === 'export'"
+          :tabindex="activeTab === 'export' ? 0 : -1"
           aria-controls="panel-export"
           @click="activeTab = 'export'"
+          @keydown="handleTabKeydown"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
+          <span class="i-ph-download-simple" aria-hidden="true"></span>
           {{ t('settings.backup.tabExport') }}
         </button>
         <button
@@ -44,14 +35,12 @@
           :class="{ active: activeTab === 'import' }"
           role="tab"
           :aria-selected="activeTab === 'import'"
+          :tabindex="activeTab === 'import' ? 0 : -1"
           aria-controls="panel-import"
           @click="activeTab = 'import'"
+          @keydown="handleTabKeydown"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="17 8 12 3 7 8" />
-            <line x1="12" y1="3" x2="12" y2="15" />
-          </svg>
+          <span class="i-ph-upload-simple" aria-hidden="true"></span>
           {{ t('settings.backup.tabImport') }}
         </button>
       </div>
@@ -76,7 +65,17 @@
         <p class="config-io-hint">{{ t('settings.backup.importHint') }}</p>
         <ImportWizard @imported="refreshCounts" />
       </div>
-    </section>
+
+      <p class="pki-backup-boundary">
+        <span class="pki-backup-boundary__icon i-ph-info" aria-hidden="true"></span>
+        <span>
+          {{ t('settings.backup.pkiBoundaryPrefix') }}
+          <a :href="pkiHref" class="pki-backup-boundary__link" @click="goToPki">
+            {{ t('settings.backup.pkiBoundaryLink') }}
+          </a>
+        </span>
+      </p>
+    </SectionCard>
 
     <MigrationReportSection :record="resolvedMigrationRecord" />
   </div>
@@ -85,7 +84,7 @@
 <script setup>
 import { computed, inject, onMounted, ref } from 'vue'
 import { routerKey } from 'vue-router'
-import { BaseCallout } from '../base'
+import { BaseBadge, SectionCard } from '../base'
 import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
 import MigrationReportSection from './data-mgmt/MigrationReportSection.vue'
@@ -135,6 +134,16 @@ function goToPki(event) {
   router.push('/pki')
 }
 
+function handleTabKeydown(event) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  activeTab.value = activeTab.value === 'export' ? 'import' : 'export'
+  if (event.key === 'Home') activeTab.value = 'export'
+  if (event.key === 'End') activeTab.value = 'import'
+  const target = event.currentTarget?.parentElement?.querySelector(`#tab-${activeTab.value}`)
+  target?.focus?.()
+}
+
 const totalResources = computed(() => {
   const c = counts.value || {}
   return Object.values(c).reduce((sum, n) => sum + (Number(n) || 0), 0)
@@ -169,101 +178,38 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.settings-backup {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-}
-
-.task-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.task-header__title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.015em;
-  color: var(--color-text-primary);
-}
-
-.task-header__desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-}
-
-.task-header__meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  padding: var(--space-2) var(--space-3-5);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-}
-
-.task-header__meta-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-
-.task-header__meta-value {
-  font-size: var(--text-lg);
-  font-weight: var(--font-bold);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-primary);
-}
-
-.pki-backup-boundary__link {
-  margin-left: var(--space-2);
-  color: var(--color-primary);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-}
-
-.pki-backup-boundary__link:hover {
-  text-decoration: underline;
-}
-
-.config-io-card {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-
 .config-io-tabs {
-  display: flex;
-  gap: var(--space-1);
-  padding: var(--space-2-5) var(--space-3);
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  display: inline-flex;
+  justify-self: start;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control-lg);
+  background: var(--color-bg-hover);
+  max-width: 100%;
 }
 
 .config-io-tab {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3-5);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  gap: var(--space-1-5);
+  min-height: calc(var(--control-height-md) - 8px);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
+  font-family: inherit;
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
+  white-space: nowrap;
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-default);
-  font-family: inherit;
+  transition: background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.config-io-tab:hover {
-  background: var(--color-bg-hover);
+.config-io-tab:hover:not(.active) {
   color: var(--color-text-primary);
 }
 
@@ -274,14 +220,9 @@ onMounted(() => {
 
 .config-io-tab.active {
   background: var(--color-bg-surface);
-  border-color: var(--color-border-default);
   color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: var(--shadow-xs);
-}
-
-.config-io-panel {
-  padding: var(--space-5);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border-subtle);
 }
 
 .config-io-panel[hidden] {
@@ -291,17 +232,48 @@ onMounted(() => {
 .config-io-hint {
   margin: 0 0 var(--space-4);
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.55;
 }
 
-@media (max-width: 640px) {
+.pki-backup-boundary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.6;
+}
+
+.pki-backup-boundary__icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-info);
+}
+
+.pki-backup-boundary__link {
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
+
+.pki-backup-boundary__link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 480px) {
   .config-io-tabs {
-    flex-direction: column;
+    display: flex;
+    justify-self: stretch;
+    align-self: stretch;
   }
 
-  .task-header__meta {
-    align-items: flex-start;
+  .config-io-tab {
+    flex: 1;
+    justify-content: center;
   }
 }
 </style>

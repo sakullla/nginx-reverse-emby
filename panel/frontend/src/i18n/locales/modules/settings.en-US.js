@@ -9,12 +9,21 @@ export default {
     featureCerts: 'Automated HTTPS certificate issuance & renewal',
     featureAgents: 'Multi-node delivery, version gating & live monitoring'
   },
+  setup: {
+    progressAria: 'Setup steps',
+    progressCode: 'Verify setup code',
+    progressTokens: 'Set tokens',
+    progressEnter: 'Open console',
+    modeLegend: 'Access tokens'
+  },
   settings: {
-    pageDesc: 'Manage appearance preferences, backup & migration, network egress, alert notifications, and system info',
+    pageDesc: 'Appearance, backup & restore, network egress, alerts, and system info',
     general: {
-      themeDesc: 'Choose a colour mode and accent palette; "Follow System" tracks your OS light and dark appearance automatically',
+      themeDesc: 'Light, dark, or follow your system',
       accentTitle: 'Accent Colour',
-      accentDesc: 'Personalize primary buttons, active states, and highlights',
+      accentDesc: 'Used for buttons, selection, and highlights',
+      languageDesc: 'Applies instantly and is saved in this browser',
+      behaviorDesc: 'Local interface defaults, saved in this browser only',
       trafficViewDesc: 'Show traffic trends and top rankings grouped by node or by service',
       trafficViewRules: 'By Service'
     },
@@ -27,15 +36,15 @@ export default {
     },
     backup: {
       title: 'Backup & Restore',
-      desc: 'Export current configuration or import v1 / v2 backup archives; inspect startup migration reports',
+      desc: 'Export the current configuration, or restore from a v1 / v2 backup',
       totalResources: 'Resources',
       pkiBoundaryPrefix: 'Standard configuration backups do not replace encrypted Internal PKI backups and never store backup passphrases.',
       pkiBoundaryLink: 'Open Internal PKI Protected Backup',
       tabsAria: 'Backup and restore actions',
       tabExport: 'Export Backup',
       tabImport: 'Import & Restore',
-      exportHint: 'Download a v2 archive containing nodes, services, egress profiles, relay listeners, certificates, and version policies.',
-      importHint: 'Supports both v2 backups and legacy v1 rule archives (automatically converted into services). Preview changes and conversions before applying.',
+      exportHint: 'Choose the resources to include and download a v2 archive for migration or disaster recovery.',
+      importHint: 'Accepts v2 backups and legacy v1 rule archives (converted into services). Preview first, then confirm.',
       selectAll: 'Select all',
       deselectAll: 'Deselect all',
       selectedSummary: 'Selected {selected} / {total} items',
@@ -132,7 +141,7 @@ export default {
       },
       migration: {
         title: 'Service Center Upgrade Migration Report',
-        desc: 'Summary of the one-time startup migration from legacy rules to the unified service model (persisted in control-plane metadata)',
+        desc: 'Result of the one-time migration to the service center on first upgrade',
         statusCompleted: 'Migrated',
         statusNone: 'Not Required',
         emptyTitle: 'No legacy rule migration recorded',

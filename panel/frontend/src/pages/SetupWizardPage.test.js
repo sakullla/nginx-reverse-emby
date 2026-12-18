@@ -4,6 +4,8 @@ import SetupWizardPage from './SetupWizardPage.vue'
 import LoginPage from './LoginPage.vue'
 import { setLocale } from '../i18n'
 import { collectLeakedChinese } from '../test/zeroLeak'
+import loginSource from './LoginPage.vue?raw'
+import setupSource from './SetupWizardPage.vue?raw'
 
 const routerPush = vi.fn()
 const routerReplace = vi.fn()
@@ -244,5 +246,53 @@ describe('LoginPage', () => {
 
     expect(wrapper.text()).toContain('Sign in to NRE')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
+  })
+})
+
+describe('Login and setup visual contract', () => {
+  beforeEach(() => {
+    setLocale('zh-CN', { persist: false })
+    fetchSetupStatus.mockReset().mockResolvedValue({ ok: true, setup_required: true, completed: false })
+  })
+
+  it('uses design tokens only: no hard-coded hex or rgb colours in login and setup styles', () => {
+    for (const source of [loginSource, setupSource]) {
+      const style = source.slice(source.indexOf('<style'))
+      expect(style).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+      expect(style).not.toMatch(/\brgba?\(/)
+    }
+  })
+
+  it('renders login as a centered card with a decorative illustration and keeps the token help link', async () => {
+    const wrapper = mount(LoginPage)
+    expect(wrapper.find('.login-hero').exists()).toBe(false)
+    const art = wrapper.get('.login-card .login-card__art')
+    expect(art.attributes('aria-hidden')).toBe('true')
+    expect(art.find('svg').exists()).toBe(true)
+    expect(wrapper.get('.login-card h1').text()).toContain('NRE')
+
+    const reveal = wrapper.get('.reveal-btn')
+    expect(reveal.attributes('aria-label')).toBe('显示访问令牌')
+    await reveal.trigger('click')
+    expect(wrapper.get('#token-input').attributes('type')).toBe('text')
+    expect(wrapper.get('.reveal-btn').attributes('aria-label')).toBe('隐藏访问令牌')
+  })
+
+  it('renders setup in the same card style with a step indicator and labelled token mode group', async () => {
+    const wrapper = mount(SetupWizardPage)
+    await flushPromises()
+    expect(wrapper.find('.setup-hero').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="setup-form-card"] .setup-card__art').attributes('aria-hidden')).toBe('true')
+    const steps = wrapper.findAll('.setup-progress__step')
+    expect(steps).toHaveLength(3)
+    expect(steps[2].text()).toContain('进入控制台')
+    expect(wrapper.get('fieldset.setup-mode legend').text()).toBe('访问令牌')
+
+    await wrapper.get('[data-testid="setup-mode-custom"]').setValue('custom')
+    const reveal = wrapper.get('[data-testid="setup-custom-fields"] .reveal-btn')
+    expect(reveal.attributes('aria-label')).toBe('显示')
+    await reveal.trigger('click')
+    expect(wrapper.get('[data-testid="setup-panel-token-input"]').attributes('type')).toBe('text')
+    expect(wrapper.get('[data-testid="setup-register-token-input"]').attributes('type')).toBe('text')
   })
 })

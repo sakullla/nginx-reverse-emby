@@ -1,22 +1,116 @@
 /* =============================================
-   Settings v2 surface & section styles
-   Driven by design system v2 tokens (--color-*, --radius-*, --space-*,
-   --text-*, --font-*, --shadow-*, --duration-*, --ease-*) so light/dark
-   modes and every accent palette stay consistent.
+   Settings surfaces (design system v3).
+   Settings panels are built from <SectionCard>. The legacy
+   `.settings-section*` classes below stay for components that still use the
+   markup (e.g. the notifications center) and render exactly like a
+   SectionCard: one soft white surface, no visible border, so a page never
+   shows a bordered card inside a bordered card.
    ============================================= */
 
-.settings-section {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  overflow: hidden;
-  box-shadow: var(--shadow-xs);
-  transition: border-color var(--duration-normal) var(--ease-default),
-              box-shadow var(--duration-normal) var(--ease-default);
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
 }
 
-.settings-section:hover {
-  border-color: var(--color-border-strong);
+/* Divider list used inside a SectionCard instead of bordered sub-cards. */
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border-subtle);
+  min-width: 0;
+}
+
+.settings-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.settings-row:last-child {
+  padding-bottom: 0;
+}
+
+.settings-row__text {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.settings-row__label {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  color: var(--color-text-primary);
+}
+
+.settings-row__desc {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+  line-height: 1.5;
+}
+
+/* Segmented choice (language, panel behaviour). */
+.settings-choice {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-control-lg);
+  background: var(--color-bg-hover);
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.settings-choice__option {
+  min-width: 4.5rem;
+  min-height: calc(var(--control-height-md) - 8px);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default),
+              color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.settings-choice__option:hover:not(.settings-choice__option--active) {
+  color: var(--color-text-primary);
+}
+
+.settings-choice__option:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.settings-choice__option--active {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-weight: var(--font-semibold);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border-subtle);
+}
+
+/* Legacy section markup — visually identical to SectionCard. */
+.settings-section {
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: var(--shadow-surface);
 }
 
 .settings-section__header {
@@ -24,8 +118,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: var(--space-5) var(--space-5) 0;
 }
 
 .settings-section__header-text {
@@ -33,23 +126,34 @@
 }
 
 .settings-section__title {
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   letter-spacing: -0.01em;
-  margin: 0 0 var(--space-1);
+  line-height: var(--leading-tight);
+  margin: 0 0 2px;
   color: var(--color-text-primary);
 }
 
 .settings-section__desc {
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.5;
   margin: 0;
 }
 
 .settings-section__body {
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .settings-section__header {
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .settings-section__body {
+    padding: var(--space-3) var(--space-4) var(--space-4);
+  }
 }

@@ -30,17 +30,12 @@
             @change="handleFileChange"
           >
           <div v-if="!selectedFileName" class="dropzone__placeholder">
-            <span class="dropzone__icon" aria-hidden="true">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
-            </span>
+            <span class="dropzone__icon" aria-hidden="true"><span class="i-ph-file-arrow-up"></span></span>
             <p class="dropzone__text">{{ t('settings.backup.wizard.dropPrompt') }}</p>
             <p class="dropzone__hint">{{ t('settings.backup.wizard.dropHint') }}</p>
           </div>
           <div v-else class="dropzone__file">
+            <span class="dropzone__file-icon i-ph-file-archive" aria-hidden="true"></span>
             <span class="dropzone__filename" data-testid="backup-selected-file">{{ selectedFileName }}</span>
             <button type="button" class="text-button" @click.stop="clearFile">
               {{ t('settings.backup.wizard.removeFile') }}
@@ -202,8 +197,8 @@ function resetImport() {
 
 .dropzone {
   border: 1.5px dashed var(--color-border-strong);
-  border-radius: var(--radius-xl);
-  padding: var(--space-8) var(--space-5);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6) var(--space-5);
   text-align: center;
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-default),
@@ -237,8 +232,9 @@ function resetImport() {
   height: 44px;
   border-radius: var(--radius-full);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  color: var(--color-text-secondary);
+  box-shadow: var(--shadow-xs);
+  color: var(--color-primary);
+  font-size: 1.25rem;
 }
 
 .dropzone__text {
@@ -257,11 +253,19 @@ function resetImport() {
 .dropzone__file {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3);
+  text-align: left;
+}
+
+.dropzone__file-icon {
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-size: 1.25rem;
 }
 
 .dropzone__filename {
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   color: var(--color-text-primary);

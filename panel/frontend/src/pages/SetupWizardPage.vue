@@ -1,46 +1,47 @@
 <template>
   <div class="setup-page">
-    <aside class="setup-hero" aria-hidden="true">
-      <div class="setup-hero__grid"></div>
-      <div class="setup-hero__glow"></div>
-      <div class="setup-hero__inner">
-        <div class="setup-hero__brand">
-          <span class="setup-hero__logo"><BrandMark /></span>
-          <span class="setup-hero__name">{{ BRAND_NAME }}</span>
-        </div>
-        <div class="setup-hero__copy">
-          <p class="setup-hero__headline">{{ t('setup.heroHeadlineLine1') }}<br>{{ t('setup.heroHeadlineLine2') }}</p>
-          <p class="setup-hero__lede">{{ t('setup.heroLede') }}</p>
-        </div>
-        <ol class="setup-hero__steps">
-          <li>
-            <span class="setup-hero__step-num">1</span>
-            <span>{{ t('setup.step1') }}</span>
-          </li>
-          <li>
-            <span class="setup-hero__step-num">2</span>
-            <span>{{ t('setup.step2') }}</span>
-          </li>
-          <li>
-            <span class="setup-hero__step-num">3</span>
-            <span>{{ t('setup.step3') }}</span>
-          </li>
-        </ol>
-      </div>
-    </aside>
+    <div class="setup-backdrop" aria-hidden="true">
+      <span class="setup-backdrop__glow setup-backdrop__glow--a"></span>
+      <span class="setup-backdrop__glow setup-backdrop__glow--b"></span>
+    </div>
+
+    <div class="setup-toolbar">
+      <LanguageSwitcher compact />
+      <ThemeSelector v-if="themeContext" />
+    </div>
 
     <main class="setup-main">
-      <div class="setup-toolbar">
-        <LanguageSwitcher compact />
-        <ThemeSelector v-if="themeContext" />
-      </div>
-
       <div v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
+        <div class="setup-card__art" aria-hidden="true">
+          <svg class="setup-art" viewBox="0 0 280 96" fill="none" focusable="false">
+            <path class="setup-art__link" d="M62 48H112M168 48H218" />
+            <rect class="setup-art__plate" x="18" y="26" width="44" height="44" rx="12" />
+            <path class="setup-art__ring" d="M30 42l6 6-6 6M40 56h12" />
+            <rect class="setup-art__node" x="218" y="24" width="44" height="48" rx="12" />
+            <rect class="setup-art__key" x="232" y="44" width="16" height="14" rx="3" />
+            <path class="setup-art__ring" d="M235 44v-4a5 5 0 0 1 10 0v4" />
+            <circle class="setup-art__spark" cx="96" cy="22" r="3" />
+            <circle class="setup-art__spark" cx="190" cy="80" r="2" />
+          </svg>
+          <span class="setup-card__mark"><BrandMark /></span>
+        </div>
+
         <div class="setup-card__header">
-          <div class="setup-card__mark"><BrandMark /></div>
           <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
           <p class="setup-card__subtitle">{{ t('setup.subtitle') }}</p>
         </div>
+
+        <ol class="setup-progress" :aria-label="t('setup.progressAria')">
+          <li
+            v-for="(step, index) in progressSteps"
+            :key="step.id"
+            class="setup-progress__step"
+            :class="{ 'setup-progress__step--active': index < 2 }"
+          >
+            <span class="setup-progress__num">{{ index + 1 }}</span>
+            <span class="setup-progress__label">{{ step.label }}</span>
+          </li>
+        </ol>
 
         <form class="setup-form" @submit.prevent="handleSubmit">
           <div class="form-group">
@@ -65,7 +66,8 @@
             </p>
           </div>
 
-          <div class="setup-mode">
+          <fieldset class="setup-mode">
+            <legend class="setup-label setup-mode__legend">{{ t('setup.modeLegend') }}</legend>
             <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'auto' }">
               <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto">
               <span>
@@ -80,7 +82,7 @@
                 <small>{{ t('setup.modeCustomDesc') }}</small>
               </span>
             </label>
-          </div>
+          </fieldset>
 
           <div v-if="tokenMode === 'custom'" class="setup-custom-fields" data-testid="setup-custom-fields">
             <div class="form-group">
@@ -99,9 +101,12 @@
                 <button
                   type="button"
                   class="reveal-btn"
+                  :aria-pressed="revealCustom"
+                  :aria-label="revealCustom ? t('common.hide') : t('common.show')"
+                  :title="revealCustom ? t('common.hide') : t('common.show')"
                   @click="revealCustom = !revealCustom"
                 >
-                  {{ revealCustom ? t('common.hide') : t('common.show') }}
+                  <span :class="revealCustom ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
                 </button>
               </div>
             </div>
@@ -138,13 +143,26 @@
       <div v-else class="setup-card setup-card--done" data-testid="setup-complete-card">
         <div class="setup-card__header">
           <div class="setup-done-badge" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+            <span class="i-ph-check-bold"></span>
           </div>
           <h1 class="setup-card__title">{{ t('setup.doneTitle') }}</h1>
           <p class="setup-card__subtitle">{{ t('setup.doneSubtitlePrefix') }}<code>bootstrap.json</code>{{ t('setup.doneSubtitleSuffix') }}</p>
         </div>
+
+        <ol class="setup-progress" :aria-label="t('setup.progressAria')">
+          <li
+            v-for="(step, index) in progressSteps"
+            :key="step.id"
+            class="setup-progress__step"
+            :class="{ 'setup-progress__step--done': step.done, 'setup-progress__step--active': step.current }"
+          >
+            <span class="setup-progress__num">
+              <span v-if="step.done" class="i-ph-check-bold" aria-hidden="true"></span>
+              <template v-else>{{ index + 1 }}</template>
+            </span>
+            <span class="setup-progress__label">{{ step.label }}</span>
+          </li>
+        </ol>
 
         <BaseCallout tone="warning" compact role="alert" class="setup-warning">
           {{ t('setup.doneWarning') }}
@@ -160,6 +178,7 @@
                 data-testid="copy-panel-token"
                 @click="copyTokenValue('panel', completedTokens.panel_token)"
               >
+                <span :class="copiedKey === 'panel' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
                 {{ copiedKey === 'panel' ? t('common.copied') : t('common.copy') }}
               </BaseButton>
             </div>
@@ -175,6 +194,7 @@
                 data-testid="copy-register-token"
                 @click="copyTokenValue('register', completedTokens.register_token)"
               >
+                <span :class="copiedKey === 'register' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
                 {{ copiedKey === 'register' ? t('common.copied') : t('common.copy') }}
               </BaseButton>
             </div>
@@ -197,7 +217,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { completeSetup, fetchSetupStatus } from '../api/setup'
 import { markSetupCompleted } from '../router'
@@ -226,6 +246,11 @@ const submitting = ref(false)
 const error = ref('')
 const completedTokens = ref(null)
 const copiedKey = ref('')
+const progressSteps = computed(() => [
+  { id: 'code', label: t('setup.progressCode'), done: Boolean(completedTokens.value) },
+  { id: 'tokens', label: t('setup.progressTokens'), done: Boolean(completedTokens.value) },
+  { id: 'enter', label: t('setup.progressEnter'), done: false, current: Boolean(completedTokens.value) }
+])
 let copyResetTimer = null
 
 onBeforeUnmount(() => {
@@ -318,137 +343,46 @@ async function enterPanel() {
 </script>
 
 <style scoped>
+/* Same look as the login page: a centered card on a soft brand gradient,
+   colours taken only from tokens. */
 .setup-page {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  background: var(--color-bg-canvas);
-}
-
-.setup-hero {
   position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-canvas)) 0%, var(--color-bg-canvas) 55%, color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-canvas)) 100%);
   overflow: hidden;
-  margin: var(--space-3);
-  border-radius: var(--radius-3xl);
-  background: #0b0d14;
-  border: 1px solid rgb(255 255 255 / 0.08);
-  color: #f4f5f8;
   isolation: isolate;
 }
 
-.setup-hero__grid {
+.setup-backdrop {
   position: absolute;
   inset: 0;
-  background-image:
-    linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px);
-  background-size: 40px 40px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
-  mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   z-index: -1;
+  pointer-events: none;
 }
 
-.setup-hero__glow {
+.setup-backdrop__glow {
   position: absolute;
-  inset: -18% -10% auto auto;
-  width: 78%;
-  height: 86%;
-  background:
-    radial-gradient(closest-side, color-mix(in srgb, var(--color-primary) 52%, transparent), transparent),
-    radial-gradient(closest-side at 72% 72%, rgb(34 184 207 / 0.28), transparent);
-  filter: blur(44px);
-  z-index: -1;
-}
-
-.setup-hero__inner {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-10);
-  height: 100%;
-  padding: clamp(2rem, 4vw, 3.5rem);
-  box-sizing: border-box;
-}
-
-.setup-hero__brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.setup-hero__logo {
-  display: flex;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-lg);
-  background: var(--color-brand-bg);
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 8px 24px -6px color-mix(in srgb, var(--color-primary) 65%, transparent);
-}
-
-.setup-hero__name {
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
-}
-
-.setup-hero__headline {
-  margin: 0;
-  font-size: clamp(1.9rem, 3.2vw, 2.75rem);
-  font-weight: var(--font-bold);
-  line-height: 1.15;
-  letter-spacing: -0.035em;
-  background: linear-gradient(180deg, #ffffff 35%, rgb(255 255 255 / 0.64));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.setup-hero__lede {
-  max-width: 28rem;
-  margin: var(--space-4) 0 0;
-  color: rgb(244 245 248 / 0.68);
-  font-size: var(--text-base);
-  line-height: 1.65;
-}
-
-.setup-hero__steps {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: rgb(244 245 248 / 0.85);
-  font-size: var(--text-sm);
-}
-
-.setup-hero__steps li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.setup-hero__step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
   border-radius: var(--radius-full);
-  background: rgb(255 255 255 / 0.1);
-  border: 1px solid rgb(255 255 255 / 0.14);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
-  color: #c7d2fe;
+  filter: blur(64px);
 }
 
-.setup-main {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-8) var(--space-4);
+.setup-backdrop__glow--a {
+  top: -12rem;
+  left: -10rem;
+  width: 34rem;
+  height: 34rem;
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+
+.setup-backdrop__glow--b {
+  right: -12rem;
+  bottom: -14rem;
+  width: 38rem;
+  height: 38rem;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 .setup-toolbar {
@@ -461,59 +395,121 @@ async function enterPanel() {
   gap: var(--space-2);
 }
 
+.setup-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-16) var(--space-4) var(--space-8);
+}
+
 .setup-card {
   width: 100%;
   max-width: 460px;
-  padding: var(--space-8);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-2xl);
+  padding: var(--space-6) var(--space-8) var(--space-8);
+  border-radius: var(--radius-container-lg);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-lg);
   box-sizing: border-box;
+}
+
+.setup-card--done {
+  padding-top: var(--space-8);
+}
+
+.setup-card__art {
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-4);
+}
+
+.setup-card__art > * {
+  grid-area: 1 / 1;
+}
+
+.setup-art {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+}
+
+.setup-art__link {
+  stroke: var(--illus-line);
+  stroke-width: 2;
+  stroke-dasharray: 4 5;
+  stroke-linecap: round;
+}
+
+.setup-art__plate {
+  fill: var(--illus-accent-soft);
+}
+
+.setup-art__ring {
+  stroke: var(--illus-accent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.setup-art__node {
+  fill: var(--illus-surface);
+  stroke: var(--illus-line);
+  stroke-width: 1.5;
+}
+
+.setup-art__key {
+  fill: var(--illus-accent);
+}
+
+.setup-art__spark {
+  fill: var(--illus-accent-soft);
+}
+
+.setup-card__mark {
+  display: flex;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-xl);
+  background: var(--color-brand-bg);
+  color: var(--color-brand-ink);
+  box-shadow: var(--shadow-md);
 }
 
 .setup-card__header {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-1-5);
-  margin-bottom: var(--space-6);
-}
-
-.setup-card__mark {
-  display: none;
-  width: 42px;
-  height: 42px;
-  margin-bottom: var(--space-2);
-  border-radius: var(--radius-lg);
-  background: var(--color-brand-bg);
-  color: #fff;
+  margin-bottom: var(--space-5);
+  text-align: center;
 }
 
 .setup-done-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-full);
-  background: var(--color-success-50);
-  color: var(--color-success);
+  width: 48px;
+  height: 48px;
   margin-bottom: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+  font-size: 1.5rem;
 }
 
 .setup-card__title {
   margin: 0;
   font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  letter-spacing: -0.03em;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.02em;
   color: var(--color-text-primary);
 }
 
 .setup-card__subtitle {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -524,8 +520,55 @@ async function enterPanel() {
   padding: 0 0.3em;
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
+}
+
+.setup-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  list-style: none;
+}
+
+.setup-progress__step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.setup-progress__num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-hover);
+  color: var(--color-text-secondary);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-semibold);
+  flex-shrink: 0;
+}
+
+.setup-progress__step--active {
+  color: var(--color-text-primary);
+}
+
+.setup-progress__step--active .setup-progress__num {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.setup-progress__step--done .setup-progress__num {
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .setup-form {
@@ -562,15 +605,24 @@ async function enterPanel() {
   height: var(--control-height-lg);
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-canvas);
-  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
 }
 
 .input--mono {
@@ -578,7 +630,7 @@ async function enterPanel() {
 }
 
 .input--with-action {
-  padding-right: 4.25rem;
+  padding-right: 3rem;
 }
 
 .input:focus {
@@ -586,9 +638,19 @@ async function enterPanel() {
   box-shadow: var(--shadow-focus);
 }
 
+.input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .input--error,
-.input--error:focus {
+.input--error:focus,
+.input--error:hover:not(:disabled) {
   border-color: var(--color-danger);
+}
+
+.input--error:focus {
+  box-shadow: var(--shadow-focus-danger);
 }
 
 .reveal-btn {
@@ -596,14 +658,16 @@ async function enterPanel() {
   top: 50%;
   right: var(--space-1-5);
   transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-tertiary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  font-size: 1rem;
   cursor: pointer;
 }
 
@@ -612,26 +676,50 @@ async function enterPanel() {
   background: var(--color-bg-hover);
 }
 
+.reveal-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .setup-mode {
   display: grid;
   gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
 
+.setup-mode__legend {
+  padding: 0;
+  margin-bottom: var(--space-1-5);
+}
+
+/* Choice tiles: tinted and borderless; the selected one gets an accent ring. */
 .setup-mode__option {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-canvas);
+  background: var(--color-bg-subtle);
   cursor: pointer;
-  transition: border-color var(--duration-fast), background-color var(--duration-fast);
+  transition: background-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.setup-mode__option--active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-50);
+.setup-mode__option:hover {
+  background: var(--color-bg-hover);
+}
+
+.setup-mode__option:focus-within {
+  box-shadow: var(--shadow-focus);
+}
+
+.setup-mode__option--active,
+.setup-mode__option--active:hover {
+  background: var(--color-primary-subtle);
+  box-shadow: inset 0 0 0 1.5px var(--color-primary);
 }
 
 .setup-mode__option input {
@@ -642,6 +730,7 @@ async function enterPanel() {
 .setup-mode__option strong {
   display: block;
   font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
@@ -659,19 +748,17 @@ async function enterPanel() {
   gap: var(--space-3);
   padding: var(--space-3-5);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
 }
 
 .setup-error {
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-danger);
-  background: var(--color-danger-50);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  margin: 0;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 
 .setup-warning {
@@ -686,13 +773,12 @@ async function enterPanel() {
 }
 
 .token-card {
-  padding: var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 
 .token-card__head {
@@ -709,13 +795,12 @@ async function enterPanel() {
 }
 
 .token-card__value {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-primary);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   word-break: break-all;
   user-select: all;
 }
@@ -724,26 +809,18 @@ async function enterPanel() {
   width: 100%;
 }
 
-@media (max-width: 900px) {
-  .setup-page {
-    grid-template-columns: 1fr;
-    background: var(--color-bg-canvas);
-  }
-
-  .setup-hero {
-    display: none;
-  }
-
+@media (max-width: 640px) {
   .setup-main {
-    padding-top: var(--space-16);
+    justify-content: flex-start;
+    padding: calc(var(--space-16) + var(--space-2)) var(--space-4) var(--space-6);
   }
 
   .setup-card {
-    padding: var(--space-5);
+    padding: var(--space-5) var(--space-5) var(--space-6);
   }
 
-  .setup-card__mark {
-    display: flex;
+  .setup-card__title {
+    font-size: var(--text-xl);
   }
 }
 </style>

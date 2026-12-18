@@ -79,13 +79,24 @@ describe('SettingsAbout 定位与入口', () => {
     expect(link.attributes('rel')).toContain('noopener')
   })
 
-  it('项目入口统一使用内联 SVG 图标', () => {
+  it('项目入口统一使用 Phosphor 图标并在新窗口打开', () => {
     const wrapper = mountAbout()
-    const icons = wrapper.findAll('.project-link__icon')
-    expect(icons).toHaveLength(3)
-    for (const icon of icons) {
-      expect(icon.find('svg').exists()).toBe(true)
+    const links = wrapper.findAll('.project-link')
+    expect(links).toHaveLength(3)
+    for (const link of links) {
+      expect(link.attributes('target')).toBe('_blank')
+      const icon = link.get('.project-link__icon [class^="i-ph-"]')
+      expect(icon.exists()).toBe(true)
     }
+  })
+
+  it('版本与运行状态合并在同一张卡片中，不再嵌套带边框的子卡片', () => {
+    const wrapper = mountAbout()
+    const card = wrapper.get('[data-testid="about-system"]')
+    expect(card.text()).toContain('1.2.3')
+    expect(card.text()).toContain('/data')
+    expect(card.findAll('.settings-section')).toHaveLength(0)
+    expect(wrapper.get('[data-testid="about-onboarding"]').text()).toContain('上手引导')
   })
 
   it('重新打开上手引导通过 reopenOnboardingChecklist 持久化 reopened=true 并跳转首页', async () => {
@@ -131,7 +142,7 @@ describe('SettingsAbout 定位与入口', () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountAbout()
 
-    expect(wrapper.text()).toContain('About')
+    expect(wrapper.get('[data-testid="about-system"]').attributes('aria-label')).toBe('About')
     expect(wrapper.text()).toContain('Reopen Onboarding Guide')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
   })

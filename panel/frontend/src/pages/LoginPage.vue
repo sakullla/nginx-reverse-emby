@@ -1,58 +1,45 @@
 <template>
   <div class="login-page">
-    <aside class="login-hero" aria-hidden="true">
-      <div class="login-hero__grid"></div>
-      <div class="login-hero__glow"></div>
-      <div class="login-hero__inner">
-        <div class="login-hero__brand">
-          <span class="login-hero__logo"><BrandMark /></span>
-          <span class="login-hero__name">{{ BRAND_NAME }}</span>
-        </div>
-        <div class="login-hero__copy">
-          <p class="login-hero__headline">{{ t('login.heroHeadlineLine1') }}<br>{{ t('login.heroHeadlineLine2') }}</p>
-          <p class="login-hero__lede">{{ t('login.heroLede') }}</p>
-        </div>
-        <ul class="login-hero__features">
-          <li>
-            <span class="login-hero__feature-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
-            </span>
-            <span>{{ t('login.featureRules') }}</span>
-          </li>
-          <li>
-            <span class="login-hero__feature-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6L12 3z" /><path d="m9 12 2 2 4-4" /></svg>
-            </span>
-            <span>{{ t('login.featureCerts') }}</span>
-          </li>
-          <li>
-            <span class="login-hero__feature-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
-            </span>
-            <span>{{ t('login.featureAgents') }}</span>
-          </li>
-        </ul>
-      </div>
-    </aside>
+    <div class="login-backdrop" aria-hidden="true">
+      <span class="login-backdrop__glow login-backdrop__glow--a"></span>
+      <span class="login-backdrop__glow login-backdrop__glow--b"></span>
+    </div>
+
+    <div class="login-toolbar">
+      <LanguageSwitcher compact />
+      <ThemeSelector v-if="themeContext" />
+    </div>
 
     <main class="login-main">
-      <div class="login-toolbar">
-        <LanguageSwitcher compact />
-        <ThemeSelector v-if="themeContext" />
-      </div>
       <div class="login-card">
+        <div class="login-card__art" aria-hidden="true">
+          <svg class="login-art" viewBox="0 0 280 96" fill="none" focusable="false">
+            <path class="login-art__link" d="M58 48H112M168 48c24 0 30-20 54-20M168 48c24 0 30 20 54 20" />
+            <circle class="login-art__plate" cx="40" cy="48" r="22" />
+            <circle class="login-art__ring" cx="40" cy="48" r="12" />
+            <path class="login-art__ring" d="M28 48h24M40 36c5 4 5 20 0 24M40 36c-5 4-5 20 0 24" />
+            <rect class="login-art__node" x="222" y="14" width="40" height="28" rx="8" />
+            <rect class="login-art__node" x="222" y="54" width="40" height="28" rx="8" />
+            <rect class="login-art__bar" x="230" y="24" width="18" height="4" rx="2" />
+            <rect class="login-art__bar" x="230" y="64" width="18" height="4" rx="2" />
+            <circle class="login-art__dot" cx="254" cy="26" r="2.5" />
+            <circle class="login-art__dot login-art__dot--alt" cx="254" cy="66" r="2.5" />
+            <circle class="login-art__spark" cx="92" cy="22" r="3" />
+            <circle class="login-art__spark" cx="196" cy="86" r="2" />
+          </svg>
+          <span class="login-card__mark"><BrandMark /></span>
+        </div>
+
         <div class="login-card__header">
-          <div class="login-card__mark"><BrandMark /></div>
           <h1 class="login-card__title">{{ t('login.title', { brand: BRAND_NAME }) }}</h1>
           <p class="login-card__subtitle">{{ t('login.subtitle') }}</p>
         </div>
+
         <form class="login-form" @submit.prevent="handleLogin">
           <div class="form-group">
             <label for="token-input" class="login-label">{{ t('login.tokenLabel') }}</label>
             <div class="input-wrap">
-              <svg class="input-wrap__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="7.5" cy="15.5" r="4.5" /><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2" />
-              </svg>
+              <span class="input-wrap__icon i-ph-key" aria-hidden="true"></span>
               <input
                 id="token-input"
                 v-model="tokenInput"
@@ -71,9 +58,10 @@
                 class="reveal-btn"
                 :aria-pressed="revealToken"
                 :aria-label="revealToken ? t('login.hideAria') : t('login.revealAria')"
+                :title="revealToken ? t('common.hide') : t('common.show')"
                 @click="revealToken = !revealToken"
               >
-                {{ revealToken ? t('common.hide') : t('common.show') }}
+                <span :class="revealToken ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
               </button>
             </div>
           </div>
@@ -88,6 +76,7 @@
             {{ t('login.submit') }}
           </BaseButton>
         </form>
+
         <div class="token-help">
           <button
             type="button"
@@ -96,10 +85,9 @@
             aria-controls="token-help-panel"
             @click="showTokenHelp = !showTokenHelp"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
+            <span class="i-ph-question" aria-hidden="true"></span>
             <span>{{ t('login.helpToggle') }}</span>
+            <span class="token-help__caret i-ph-caret-down" :class="{ 'token-help__caret--open': showTokenHelp }" aria-hidden="true"></span>
           </button>
           <div v-if="showTokenHelp" id="token-help-panel" class="token-help__panel">
             <ul>
@@ -110,6 +98,8 @@
           </div>
         </div>
       </div>
+
+      <p class="login-tagline">{{ BRAND_NAME }} · {{ t('brand.tagline') }}</p>
     </main>
   </div>
 </template>
@@ -181,135 +171,46 @@ async function handleLogin() {
 </script>
 
 <style scoped>
+/* Centered card on a soft brand gradient. Every colour comes from tokens so
+   light/dark schemes and all four accents work without overrides. */
 .login-page {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  background: var(--color-bg-canvas);
-}
-
-.login-hero {
   position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(160deg, color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-canvas)) 0%, var(--color-bg-canvas) 55%, color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-canvas)) 100%);
   overflow: hidden;
-  margin: var(--space-3);
-  border-radius: var(--radius-3xl);
-  background: #0b0d14;
-  border: 1px solid rgb(255 255 255 / 0.08);
-  color: #f4f5f8;
   isolation: isolate;
 }
 
-.login-hero__grid {
+.login-backdrop {
   position: absolute;
   inset: 0;
-  background-image:
-    linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px);
-  background-size: 40px 40px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
-  mask-image: radial-gradient(ellipse 80% 70% at 30% 40%, #000 20%, transparent 75%);
   z-index: -1;
+  pointer-events: none;
 }
 
-.login-hero__glow {
+.login-backdrop__glow {
   position: absolute;
-  inset: -18% -10% auto auto;
-  width: 78%;
-  height: 86%;
-  background:
-    radial-gradient(closest-side, color-mix(in srgb, var(--color-primary) 52%, transparent), transparent),
-    radial-gradient(closest-side at 72% 72%, rgb(34 184 207 / 0.28), transparent);
-  filter: blur(44px);
-  z-index: -1;
+  border-radius: var(--radius-full);
+  filter: blur(64px);
 }
 
-.login-hero__inner {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-10);
-  height: 100%;
-  padding: clamp(2rem, 4vw, 3.5rem);
-  box-sizing: border-box;
+.login-backdrop__glow--a {
+  top: -12rem;
+  left: -10rem;
+  width: 34rem;
+  height: 34rem;
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
-.login-hero__brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.login-hero__logo {
-  display: flex;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-lg);
-  background: var(--color-brand-bg);
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 8px 24px -6px color-mix(in srgb, var(--color-primary) 65%, transparent);
-}
-
-.login-hero__name {
-  font-size: var(--text-lg);
-  font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
-}
-
-.login-hero__headline {
-  margin: 0;
-  font-size: clamp(1.9rem, 3.2vw, 2.75rem);
-  font-weight: var(--font-bold);
-  line-height: 1.15;
-  letter-spacing: -0.035em;
-  background: linear-gradient(180deg, #ffffff 35%, rgb(255 255 255 / 0.64));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.login-hero__lede {
-  max-width: 28rem;
-  margin: var(--space-4) 0 0;
-  color: rgb(244 245 248 / 0.68);
-  font-size: var(--text-base);
-  line-height: 1.65;
-}
-
-.login-hero__features {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: rgb(244 245 248 / 0.85);
-  font-size: var(--text-sm);
-}
-
-.login-hero__features li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.login-hero__feature-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  background: rgb(255 255 255 / 0.06);
-  border: 1px solid rgb(255 255 255 / 0.1);
-  color: #c7d2fe;
-  flex-shrink: 0;
-}
-
-.login-main {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-8) var(--space-4);
+.login-backdrop__glow--b {
+  right: -12rem;
+  bottom: -14rem;
+  width: 38rem;
+  height: 38rem;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
 .login-toolbar {
@@ -322,48 +223,112 @@ async function handleLogin() {
   gap: var(--space-2);
 }
 
+.login-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  padding: var(--space-16) var(--space-4) var(--space-8);
+}
+
 .login-card {
   width: 100%;
   max-width: 400px;
-  padding: var(--space-8);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-2xl);
+  padding: var(--space-6) var(--space-8) var(--space-8);
+  border-radius: var(--radius-container-lg);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-lg);
   box-sizing: border-box;
+}
+
+.login-card__art {
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--space-4);
+}
+
+.login-card__art > * {
+  grid-area: 1 / 1;
+}
+
+.login-art {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+}
+
+.login-art__link {
+  stroke: var(--illus-line);
+  stroke-width: 2;
+  stroke-dasharray: 4 5;
+  stroke-linecap: round;
+}
+
+.login-art__plate {
+  fill: var(--illus-accent-soft);
+}
+
+.login-art__ring {
+  stroke: var(--illus-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.login-art__node {
+  fill: var(--illus-surface);
+  stroke: var(--illus-line);
+  stroke-width: 1.5;
+}
+
+.login-art__bar {
+  fill: var(--illus-muted);
+}
+
+.login-art__dot {
+  fill: var(--illus-accent);
+}
+
+.login-art__dot--alt {
+  fill: var(--illus-secondary);
+}
+
+.login-art__spark {
+  fill: var(--illus-accent-soft);
+}
+
+.login-card__mark {
+  display: flex;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-xl);
+  background: var(--color-brand-bg);
+  color: var(--color-brand-ink);
+  box-shadow: var(--shadow-md);
 }
 
 .login-card__header {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-1-5);
   margin-bottom: var(--space-6);
-}
-
-.login-card__mark {
-  display: none;
-  width: 42px;
-  height: 42px;
-  margin-bottom: var(--space-2);
-  border-radius: var(--radius-lg);
-  background: var(--color-brand-bg);
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-sm);
+  text-align: center;
 }
 
 .login-card__title {
   margin: 0;
   font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  letter-spacing: -0.03em;
+  font-weight: var(--font-semibold);
+  letter-spacing: -0.02em;
   color: var(--color-text-primary);
 }
 
 .login-card__subtitle {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -395,23 +360,28 @@ async function handleLogin() {
   left: var(--space-3);
   transform: translateY(-50%);
   color: var(--color-text-muted);
+  font-size: 1rem;
   pointer-events: none;
 }
 
 .input {
   width: 100%;
   height: var(--control-height-lg);
-  padding: 0 4.25rem 0 2.5rem;
+  padding: 0 3rem 0 2.5rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-canvas);
-  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: border-color var(--duration-fast) var(--ease-default),
+              box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
 }
 
 .input:focus {
@@ -424,19 +394,36 @@ async function handleLogin() {
   opacity: 1;
 }
 
+.input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.input--error,
+.input--error:focus,
+.input--error:hover:not(:disabled) {
+  border-color: var(--color-danger);
+}
+
+.input--error:focus {
+  box-shadow: var(--shadow-focus-danger);
+}
+
 .reveal-btn {
   position: absolute;
   top: 50%;
   right: var(--space-1-5);
   transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-tertiary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  font-size: 1rem;
   cursor: pointer;
 }
 
@@ -445,29 +432,19 @@ async function handleLogin() {
   background: var(--color-bg-hover);
 }
 
-.input:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.input--error,
-.input--error:focus {
-  border-color: var(--color-danger);
-}
-
-.input--error:focus {
-  box-shadow: var(--shadow-focus-danger);
+.reveal-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .login-error {
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--color-danger);
-  background: var(--color-danger-50);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
-  margin: 0;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
 }
 
 .btn--full {
@@ -483,11 +460,12 @@ async function handleLogin() {
 .token-help__toggle {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0;
+  gap: var(--space-1-5);
+  padding: var(--space-1) 0;
   border: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -498,14 +476,22 @@ async function handleLogin() {
   color: var(--color-text-primary);
 }
 
-.token-help__toggle svg {
-  flex-shrink: 0;
+.token-help__toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.token-help__caret {
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.token-help__caret--open {
+  transform: rotate(180deg);
 }
 
 .token-help__panel {
   margin-top: var(--space-3);
   padding: var(--space-3) var(--space-3-5);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
@@ -527,7 +513,6 @@ async function handleLogin() {
   padding: 0 0.3em;
   border-radius: var(--radius-xs);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
   color: var(--color-text-primary);
 }
 
@@ -543,31 +528,27 @@ async function handleLogin() {
   text-decoration: underline;
 }
 
-@media (max-width: 900px) {
-  .login-page {
-    grid-template-columns: 1fr;
-    background: var(--color-bg-canvas);
-  }
+.login-tagline {
+  max-width: 400px;
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  text-align: center;
+  line-height: 1.5;
+}
 
-  .login-hero {
-    display: none;
-  }
-
+@media (max-width: 640px) {
   .login-main {
-    padding-top: var(--space-16);
+    justify-content: flex-start;
+    padding: calc(var(--space-16) + var(--space-2)) var(--space-4) var(--space-6);
   }
 
   .login-card {
-    padding: var(--space-6);
+    padding: var(--space-5) var(--space-5) var(--space-6);
   }
 
-  .login-card__header {
-    align-items: center;
-    text-align: center;
-  }
-
-  .login-card__mark {
-    display: flex;
+  .login-card__title {
+    font-size: var(--text-xl);
   }
 }
 </style>

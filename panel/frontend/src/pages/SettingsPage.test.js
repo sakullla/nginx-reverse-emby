@@ -99,6 +99,26 @@ describe('SettingsPage', () => {
     expect(navButtons[0].attributes('aria-current')).toBe('page')
   })
 
+  it('renders section navigation with Phosphor icons and switches the content column', async () => {
+    const { wrapper } = await mountSettingsPage('/settings?tab=backup')
+
+    const nav = wrapper.get('nav.settings-nav')
+    expect(nav.attributes('aria-label')).toBe('设置')
+    const items = nav.findAll('.settings-nav__item')
+    expect(items.map((item) => item.attributes('data-testid'))).toEqual([
+      'settings-nav-preferences',
+      'settings-nav-backup',
+      'settings-nav-egress',
+      'settings-nav-alerts',
+      'settings-nav-about'
+    ])
+    for (const item of items) {
+      expect(item.find('.settings-nav__icon [class^="i-ph-"]').exists()).toBe(true)
+    }
+    expect(wrapper.get('.settings-content').attributes('data-settings-tab')).toBe('backup')
+    expect(wrapper.get('[data-testid="settings-nav-backup"]').attributes('aria-current')).toBe('page')
+  })
+
   it('initializes activeTab from route.query.tab including alerts and falls back on unknown values', async () => {
     const { wrapper } = await mountSettingsPage('/settings?tab=egress')
     expect(wrapper.find('[data-testid="panel-egress"]').exists()).toBe(true)
@@ -139,6 +159,23 @@ describe('SettingsPage', () => {
     expect(wrapper.text()).not.toContain('可扩展本地偏好')
     expect(wrapper.text()).not.toContain('挂载到此区')
     expect(wrapper.text()).toContain('本地界面偏好')
+  })
+
+  it('builds SettingsGeneral from single-level SectionCards without nested bordered sub-cards', () => {
+    const Host = defineComponent({
+      setup() {
+        return () => h(ThemeProvider, null, { default: () => h(SettingsGeneral) })
+      }
+    })
+    const wrapper = mount(Host)
+
+    expect(wrapper.findAll('.section-block')).toHaveLength(2)
+    expect(wrapper.find('.settings-section').exists()).toBe(false)
+    expect(wrapper.find('.section-block .section-block').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="pref-theme"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pref-accent"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pref-language"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="pref-dashboard.trafficView"]').exists()).toBe(true)
   })
 
   it('renders SettingsAlerts channels with Vault redaction, test send, and delivery history', async () => {

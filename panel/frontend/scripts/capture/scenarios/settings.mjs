@@ -119,6 +119,10 @@ export const steps = [
       await page.goto(`${baseURL}/setup`, { waitUntil: 'domcontentloaded' })
       await page.locator('[data-testid="setup-form-card"]').waitFor({ timeout: 20000 })
       await capture('setup')
+      await page.locator('[data-testid="setup-mode-custom"]').check()
+      await page.locator('[data-testid="setup-custom-fields"]').waitFor({ timeout: 4000 })
+      await capture('setup-custom')
+      await page.locator('[data-testid="setup-mode-auto"]').check()
       await page.locator('[data-testid="setup-code-input"]').fill('0123456789abcdef0123456789abcdef')
       await page.locator('[data-testid="setup-submit"]').click()
       await page.locator('[data-testid="setup-complete-card"]').waitFor({ timeout: 10000 })
@@ -141,6 +145,10 @@ export const steps = [
       await page.reload({ waitUntil: 'domcontentloaded' })
       await page.getByRole('heading', { name: /NRE/ }).waitFor()
       await capture('login')
+      await page.locator('.token-help__toggle').click()
+      await page.locator('#token-help-panel').waitFor({ timeout: 4000 })
+      await capture('login-help')
+      await page.locator('.token-help__toggle').click()
       await page.getByRole('button', { name: L('连接', 'Connect') }).click()
       await page.getByRole('alert').waitFor()
       await capture('login-error')
@@ -161,13 +169,15 @@ export const steps = [
         window.__NRE_CAPTURE_MIGRATION_RECORD__ = record
       }, sampleMigrationRecord)
       await capture('settings')
+      // Section navigation: vertical list on desktop, wrapping segments below 768px.
       for (const tab of [
-        { slug: '备份恢复', label: L('备份恢复', 'Backup & Restore') },
-        { slug: '网络出口', label: L('网络出口', 'Network Egress') },
-        { slug: '告警通知', label: L('告警通知', 'Alert Notifications') },
-        { slug: '系统关于', label: L('系统关于', 'About') }
+        { slug: '备份恢复', id: 'backup' },
+        { slug: '网络出口', id: 'egress' },
+        { slug: '告警通知', id: 'alerts' },
+        { slug: '系统关于', id: 'about' }
       ]) {
-        await page.getByRole('button', { name: tab.label }).click()
+        await page.locator(`[data-testid="settings-nav-${tab.id}"]`).click()
+        await page.locator(`.settings-content[data-settings-tab="${tab.id}"]`).waitFor({ timeout: 4000 })
         await capture(`settings-${tab.slug}`)
         if (tab.slug === '备份恢复') {
           const toggle = page.locator('[data-testid="migration-report-toggle"]')

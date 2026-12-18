@@ -273,7 +273,6 @@ function formatTimestamp(value) {
 }
 
 .result-card {
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   padding: var(--space-3-5);
@@ -296,7 +295,7 @@ function formatTimestamp(value) {
 }
 
 .result-card__value--ok {
-  color: var(--color-success);
+  color: var(--color-success-text);
 }
 
 .result-card__value--primary {
@@ -308,10 +307,8 @@ function formatTimestamp(value) {
 }
 
 .report-meta {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  padding: 0 var(--space-4);
-  background: var(--color-bg-surface);
+  display: flex;
+  flex-direction: column;
 }
 
 .info-row {
@@ -349,10 +346,10 @@ function formatTimestamp(value) {
   gap: var(--space-2);
 }
 
+/* Quiet tinted group — no border inside the surrounding card. */
 .conversion-card {
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   overflow: hidden;
 }
 
@@ -362,9 +359,7 @@ function formatTimestamp(value) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
+  padding: var(--space-3) var(--space-4) var(--space-1);
 }
 
 .conversion-card__title {
@@ -434,26 +429,30 @@ function formatTimestamp(value) {
   font-family: var(--font-mono);
   padding: 1px var(--space-1-5);
   border-radius: var(--radius-xs);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-primary);
   word-break: break-all;
 }
 
 .report-details {
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
 }
 
 .report-details__summary {
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-3) var(--space-4);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
   cursor: pointer;
-  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   list-style: none;
+  border-radius: var(--radius-lg);
+}
+
+.report-details__summary:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .report-details__summary::-webkit-details-marker {
@@ -464,6 +463,7 @@ function formatTimestamp(value) {
   content: '▸';
   margin-right: var(--space-2);
   display: inline-block;
+  color: var(--color-text-tertiary);
   transition: transform var(--duration-fast);
 }
 

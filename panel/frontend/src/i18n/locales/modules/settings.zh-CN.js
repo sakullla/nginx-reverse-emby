@@ -9,12 +9,21 @@ export default {
     featureCerts: 'HTTPS 证书自动签发与续期',
     featureAgents: '多节点统一下发、门控与实时监控'
   },
+  setup: {
+    progressAria: '初始化步骤',
+    progressCode: '验证初始化码',
+    progressTokens: '设置令牌',
+    progressEnter: '进入控制台',
+    modeLegend: '访问令牌'
+  },
   settings: {
-    pageDesc: '按任务管理外观偏好、备份与迁移、网络出口、告警通知与系统信息',
+    pageDesc: '外观偏好、备份恢复、网络出口、告警与系统信息',
     general: {
-      themeDesc: '选择外观模式与强调色；“跟随系统”会自动匹配系统浅色或深色模式',
+      themeDesc: '浅色、深色或跟随系统',
       accentTitle: '强调色',
-      accentDesc: '调整按钮、激活态与高亮元素的品牌配色',
+      accentDesc: '用于按钮、选中态与高亮',
+      languageDesc: '立即生效，保存在当前浏览器',
+      behaviorDesc: '本地界面偏好，仅保存在当前浏览器',
       trafficViewDesc: '流量趋势与 TOP 默认展示节点视角，或按服务视角',
       trafficViewRules: '按服务'
     },
@@ -27,15 +36,15 @@ export default {
     },
     backup: {
       title: '备份恢复',
-      desc: '导出当前配置做备份，或导入 v1 / v2 备份完成恢复；同时可查看升级迁移报告',
+      desc: '导出当前配置做备份，或从 v1 / v2 备份恢复',
       totalResources: '当前资源',
       pkiBoundaryPrefix: '普通配置备份不替代内部 PKI 的可恢复备份，也不会保存备份口令。',
       pkiBoundaryLink: '前往内部 PKI 受保护备份',
       tabsAria: '备份恢复操作',
       tabExport: '导出备份',
       tabImport: '导入恢复',
-      exportHint: '下载包含节点、服务、出口 Profile、中继监听、证书与版本策略的 v2 备份文件，用于迁移或灾备。',
-      importHint: '支持导入 v2 备份以及旧版 v1 规则备份（自动转换为服务模型）。上传后先预览变更与转换详情，确认再写入。',
+      exportHint: '选择要包含的资源，下载 v2 备份文件，用于迁移或灾备。',
+      importHint: '支持 v2 备份与旧版 v1 规则备份（自动转换为服务），先预览再确认写入。',
       selectAll: '全选',
       deselectAll: '取消全选',
       selectedSummary: '已选 {selected} / 共 {total} 项',
@@ -132,7 +141,7 @@ export default {
       },
       migration: {
         title: '服务中心升级迁移报告',
-        desc: '展示控制面首次升级到服务中心模型时自动执行的一次性迁移结果（来自控制面元数据）',
+        desc: '首次升级到服务中心时自动执行的一次性迁移结果',
         statusCompleted: '已完成迁移',
         statusNone: '无需迁移',
         emptyTitle: '当前实例未记录旧版规则迁移',
