@@ -6,19 +6,17 @@
       :subtitle="publicSubtitle"
     >
       <template #actions>
-        <a
-          :title="t('infra.common.docs')"
-          class="btn btn--secondary docs-link cert-center__docs-link"
+        <BaseButton
+          variant="ghost"
+          class="certs-page__docs"
           :href="DOC_LINKS.certificates"
           target="_blank"
           rel="noopener"
+          :title="t('infra.common.docs')"
+          :aria-label="t('infra.common.docs')"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-          </svg>
-          <span class="btn-text">{{ t('infra.common.docs') }}</span>
-        </a>
+          <span class="i-ph-book-open-text" aria-hidden="true"></span>
+        </BaseButton>
         <BaseButton
           v-if="canBulk"
           variant="secondary"
@@ -29,12 +27,7 @@
           data-testid="certs-bulk-toggle"
           @click="toggleBulkMode"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
-            <line x1="13" y1="6.5" x2="21" y2="6.5"/>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
-            <line x1="13" y1="17.5" x2="21" y2="17.5"/>
-          </svg>
+          <span class="i-ph-checks" aria-hidden="true"></span>
           <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
         </BaseButton>
         <BaseButton
@@ -44,10 +37,7 @@
           :aria-label="t('infra.certs.createBtn')"
           @click="startCreate"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+          <span class="i-ph-plus-bold" aria-hidden="true"></span>
           <span class="btn-text">{{ t('infra.certs.createBtn') }}</span>
         </BaseButton>
       </template>
@@ -55,36 +45,31 @@
 
     <OperationStatusList />
 
-    <ResourceListFilterBar
-      :agent-id="agentFilter || ALL_AGENTS_FILTER"
-      :agent-baseline="ALL_AGENTS_FILTER"
-      :agents="allAgents"
-      :q="searchQuery"
+    <InfraListToolbar
+      v-if="allAgents.length"
+      :search="searchQuery"
       :search-placeholder="t('infra.certs.searchPlaceholder')"
-      :filter-fields="filterFields"
-      :filter-values="filterValues"
-      @update:agent-id="handleAgentSelect"
-      @update:q="searchQuery = $event"
+      :fields="filterFields"
+      :values="filterValues"
+      :agent-id="agentFilter || ALL_AGENTS_FILTER"
+      :agents="allAgents"
+      :show-view-toggle="showViewToggle"
+      :view="view"
+      @update:search="searchQuery = $event"
       @update:filter="onFilterUpdate"
-    >
-      <template v-if="showViewToggle" #trailing>
-        <ViewToggle v-model:view="view" />
-      </template>
-    </ResourceListFilterBar>
+      @update:agent-id="handleAgentSelect"
+      @update:view="view = $event"
+      @clear-filters="clearFilterFields"
+    />
 
     <EmptyState
       v-if="!allAgents.length"
+      illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
       :description="t('infra.certs.noNodesDesc')"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-        </svg>
-      </template>
       <template #action>
-        <RouterLink to="/agents" class="btn btn--primary">{{ t('infra.common.addNodeCta') }}</RouterLink>
+        <BaseButton variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
       </template>
     </EmptyState>
 
@@ -100,15 +85,10 @@
 
     <EmptyState
       v-else-if="showNoMatch"
+      illustration="search"
       :title="t('infra.certs.noMatchTitle')"
       :description="activeFilterDescription"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
-      </template>
       <template #action>
         <BaseButton variant="secondary" data-testid="certs-clear-filters" @click="clearAllFilters">
           {{ t('infra.common.clearFilters') }}
@@ -118,15 +98,10 @@
 
     <EmptyState
       v-else-if="hasAgentFilter && !certificates.length && !exactCertMatch && !_crossSearching"
+      illustration="certs"
       :title="t('infra.certs.emptyTitle')"
-      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : ''"
+      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.certs.emptyHint')"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-        </svg>
-      </template>
       <template v-if="canCreate" #action>
         <BaseButton variant="primary" @click="startCreate">{{ t('infra.certs.emptyCreateCta') }}</BaseButton>
       </template>
@@ -159,6 +134,7 @@
       @select-all="bulk.toggleAll()"
       @edit="startEdit"
       @delete="startDelete"
+      @issue="issueCert"
     />
 
     <ListPagination
@@ -266,7 +242,6 @@ import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
-import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
@@ -275,13 +250,13 @@ import { certExpiryInfo } from '../utils/certExpiry.js'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import CertCard from '../components/certs/CertCard.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
-import ViewToggle from '../components/common/ViewToggle.vue'
+import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
 import ListPagination from '../components/common/ListPagination.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import CertTable from '../components/certs/CertTable.vue'
-import { useViewToggle } from '../composables/useViewToggle'
+import { useListFirstView } from '../components/certs/infraFilters.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import { DOC_LINKS } from '../constants/docLinks'
 import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
@@ -303,7 +278,7 @@ import { formatResourceInUseError } from '../components/relay/serviceReferences.
 const route = useRoute()
 const router = useRouter()
 const { locale, t } = useI18n()
-const { view } = useViewToggle('certs')
+const { view } = useListFirstView('certs')
 const agentContext = useAgent()
 const systemInfo = agentContext.systemInfo || ref(null)
 const { selectedAgentId } = agentContext
@@ -689,6 +664,13 @@ const activeFilterDescription = computed(() => {
   return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
 
+function clearFilterFields() {
+  const keys = ['enabled', 'status', 'tags', 'referenced', 'expiring']
+  keys.forEach((key, index) => {
+    setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
+  })
+}
+
 function clearAllFilters() {
   const keys = ['search', 'enabled', 'status', 'tags', 'referenced', 'expiring']
   keys.forEach((key, index) => {
@@ -903,10 +885,15 @@ async function confirmBulkDelete() {
   padding-bottom: 4.5rem;
 }
 
+.certs-page__docs {
+  width: var(--control-height-md);
+  padding: 0;
+}
+
 .cert-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 @media (min-width: 1280px) {
@@ -918,8 +905,8 @@ async function confirmBulkDelete() {
 }
 
 .cert-grid,
-.certs-page :deep(.rule-table) {
-  animation: viewToggleIn 200ms var(--ease-default) both;
+.certs-page :deep(.cert-list) {
+  animation: viewToggleIn var(--duration-normal) var(--ease-default) both;
 }
 @keyframes viewToggleIn {
   from { opacity: 0; transform: translateY(4px); }
@@ -927,7 +914,7 @@ async function confirmBulkDelete() {
 }
 @media (prefers-reduced-motion: reduce) {
   .cert-grid,
-  .certs-page :deep(.rule-table) {
+  .certs-page :deep(.cert-list) {
     animation: none;
   }
 }

@@ -1,102 +1,84 @@
 <template>
   <div class="relay-page" :class="{ 'relay-page--bulk-active': bulkBarVisible }">
     <PageHeader
-      :eyebrow="t('infra.relay.eyebrow')"
       :title="t('infra.relay.title')"
       :description="subtitleText"
-      compact
-      class="relay-page__header-v2"
+      class="relay-page__header"
     >
+      <template #badge>
+        <InfoTip
+          :label="t('infra.relay.autoManageBannerTitle')"
+          :content="t('infra.relay.autoManageBannerBody')"
+          :learn-more-href="DOC_LINKS.relay"
+          placement="bottom"
+          data-testid="relay-auto-manage-callout"
+        />
+      </template>
       <template #actions>
-        <div class="relay-page__header-right">
-          <a
-            :title="t('infra.common.docs')"
-            class="btn btn--secondary docs-link relay-page__docs-link"
-            :href="DOC_LINKS.relay"
-            target="_blank"
-            rel="noopener"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-            </svg>
-            <span class="btn-text">{{ t('infra.common.docs') }}</span>
-          </a>
-          <BaseButton
-            v-if="canBulk"
-            variant="secondary"
-            class="relay-page__bulk-toggle"
-            :class="{ 'is-active': bulkMode }"
-            :aria-pressed="bulkMode ? 'true' : 'false'"
-            :title="t('infra.common.bulkTitle')"
-            data-testid="relay-bulk-toggle"
-            @click="toggleBulkMode"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="m5 6.5 1.2 1.2L8.5 5"/>
-              <line x1="13" y1="6.5" x2="21" y2="6.5"/>
-              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
-              <line x1="13" y1="17.5" x2="21" y2="17.5"/>
-            </svg>
-            <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
-          </BaseButton>
-          <BaseButton
-            v-if="canCreate"
-            variant="primary"
-            :title="t('infra.relay.createBtn')"
-            :aria-label="t('infra.relay.createBtn')"
-            @click="startCreate"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-            <span class="btn-text">{{ t('infra.relay.createBtn') }}</span>
-          </BaseButton>
-        </div>
+        <BaseButton
+          variant="ghost"
+          class="relay-page__docs"
+          :href="DOC_LINKS.relay"
+          target="_blank"
+          rel="noopener"
+          :title="t('infra.common.docs')"
+          :aria-label="t('infra.common.docs')"
+        >
+          <span class="i-ph-book-open-text" aria-hidden="true"></span>
+        </BaseButton>
+        <BaseButton
+          v-if="canBulk"
+          variant="secondary"
+          class="relay-page__bulk-toggle"
+          :class="{ 'is-active': bulkMode }"
+          :aria-pressed="bulkMode ? 'true' : 'false'"
+          :title="t('infra.common.bulkTitle')"
+          data-testid="relay-bulk-toggle"
+          @click="toggleBulkMode"
+        >
+          <span class="i-ph-checks" aria-hidden="true"></span>
+          <span class="btn-text">{{ bulkMode ? t('infra.common.exitBulk') : t('infra.common.bulk') }}</span>
+        </BaseButton>
+        <BaseButton
+          v-if="canCreate"
+          variant="primary"
+          :title="t('infra.relay.createBtn')"
+          :aria-label="t('infra.relay.createBtn')"
+          @click="startCreate"
+        >
+          <span class="i-ph-plus-bold" aria-hidden="true"></span>
+          <span class="btn-text">{{ t('infra.relay.createBtn') }}</span>
+        </BaseButton>
       </template>
     </PageHeader>
 
-    <BaseCallout
-      tone="info"
-      compact
-      :title="t('infra.relay.autoManageBannerTitle')"
-      class="relay-page__callout"
-      data-testid="relay-auto-manage-callout"
-    >
-      <p>{{ t('infra.relay.autoManageBannerBody') }}</p>
-    </BaseCallout>
-
     <OperationStatusList />
 
-    <ResourceListFilterBar
-      :agent-id="agentFilter || ALL_AGENTS_FILTER"
-      :agent-baseline="ALL_AGENTS_FILTER"
-      :agents="allAgents"
-      :q="searchQuery"
+    <InfraListToolbar
+      v-if="allAgents.length"
+      :search="searchQuery"
       :search-placeholder="t('infra.relay.searchPlaceholder')"
-      :filter-fields="filterFields"
-      :filter-values="filterValues"
-      @update:agent-id="handleAgentSelect"
-      @update:q="searchQuery = $event"
+      :fields="filterFields"
+      :values="filterValues"
+      :agent-id="agentFilter || ALL_AGENTS_FILTER"
+      :agents="allAgents"
+      :show-view-toggle="showViewToggle"
+      :view="view"
+      @update:search="searchQuery = $event"
       @update:filter="onFilterUpdate"
-    >
-      <template v-if="showViewToggle" #trailing>
-        <ViewToggle v-model:view="view" />
-      </template>
-    </ResourceListFilterBar>
+      @update:agent-id="handleAgentSelect"
+      @update:view="view = $event"
+      @clear-filters="clearFilterFields"
+    />
 
     <EmptyState
       v-if="!allAgents.length"
+      illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
       :description="t('infra.relay.noNodesDesc')"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M8 12h8"/><path d="M6 8h12"/><path d="M10 16h4"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>
-        </svg>
-      </template>
       <template #action>
-        <RouterLink to="/agents" class="btn btn--primary">{{ t('infra.common.addNodeCta') }}</RouterLink>
+        <BaseButton variant="primary" to="/agents">{{ t('infra.common.addNodeCta') }}</BaseButton>
       </template>
     </EmptyState>
 
@@ -112,14 +94,10 @@
 
     <EmptyState
       v-else-if="showNoMatch"
+      illustration="search"
       :title="t('infra.relay.noMatchTitle')"
       :description="activeFilterDescription"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-        </svg>
-      </template>
       <template #action>
         <BaseButton variant="secondary" data-testid="relay-clear-filters" @click="clearAllFilters">
           {{ t('infra.common.clearFilters') }}
@@ -129,14 +107,10 @@
 
     <EmptyState
       v-else-if="hasAgentFilter && !listeners.length && !exactRelayMatch && !_crossSearching"
+      illustration="generic"
       :title="t('infra.relay.emptyTitle')"
-      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : ''"
+      :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.relay.emptyHint')"
     >
-      <template #icon>
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M8 12h8"/><path d="M6 8h12"/><path d="M10 16h4"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/>
-        </svg>
-      </template>
       <template v-if="canCreate" #action>
         <BaseButton variant="primary" @click="startCreate">{{ t('infra.relay.emptyCreateCta') }}</BaseButton>
       </template>
@@ -176,6 +150,7 @@
       @edit="startEdit"
       @toggle="toggleListener"
       @delete="startDelete"
+      @traffic-click="openTrendModal"
     />
 
     <ListPagination
@@ -294,24 +269,23 @@ import IdCandidateModal from '../components/IdCandidateModal.vue'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
-import BaseCallout from '../components/base/BaseCallout.vue'
+import InfoTip from '../components/base/InfoTip.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import PageHeader from '../components/base/PageHeader.vue'
-import ResourceListFilterBar from '../components/common/ResourceListFilterBar.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
 import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
-import ViewToggle from '../components/common/ViewToggle.vue'
+import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
 import ListPagination from '../components/common/ListPagination.vue'
 import RelayTable from '../components/relay/RelayTable.vue'
-import { useViewToggle } from '../composables/useViewToggle'
+import { useListFirstView } from '../components/certs/infraFilters.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
@@ -325,7 +299,7 @@ import { formatResourceInUseError, resolveListenerServiceLinks } from '../compon
 const route = useRoute()
 const router = useRouter()
 const { locale, t } = useI18n()
-const { view } = useViewToggle('relay')
+const { view } = useListFirstView('relay')
 const agentContext = useAgent()
 const { selectedAgentId } = agentContext
 const systemInfo = agentContext.systemInfo || ref(null)
@@ -548,7 +522,7 @@ const listTotal = computed(() => listenersPage.value?.total ?? 0)
 
 const subtitleText = computed(() => {
   if (!hasAgentFilter.value) return t('infra.relay.subtitleNoAgents')
-  return t('infra.relay.subtitleSummary', { total: listTotal.value, page: listeners.value.length })
+  return t('infra.relay.autoManageNote')
 })
 
 const serviceLinksByListener = computed(() => {
@@ -692,6 +666,13 @@ const activeFilterDescription = computed(() => {
   }
   return parts.length ? t('infra.common.activeFiltersPrefix', { parts: parts.join(joiner) }) : ''
 })
+
+function clearFilterFields() {
+  const keys = ['enabled', 'ownership', 'sync', 'tags', 'certificate_id']
+  keys.forEach((key, index) => {
+    setUrlFilter(key, key === 'tags' ? [] : '', { immediate: index === keys.length - 1 })
+  })
+}
 
 function clearAllFilters() {
   const keys = ['search', 'enabled', 'ownership', 'sync', 'tags', 'certificate_id']
@@ -963,25 +944,19 @@ async function confirmBulkDelete() {
   padding-bottom: 4.5rem;
 }
 
-.relay-page__header-v2 {
-  margin-bottom: var(--space-3);
-}
-
-.relay-page__header-right {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.relay-page__callout {
+.relay-page__header {
   margin-bottom: var(--space-4);
+}
+
+.relay-page__docs {
+  width: var(--control-height-md);
+  padding: 0;
 }
 
 .relay-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 0.75rem;
+  gap: var(--space-3);
 }
 
 @media (min-width: 1280px) {
@@ -992,21 +967,11 @@ async function confirmBulkDelete() {
   .relay-grid {
     grid-template-columns: 1fr;
   }
-  .relay-page__header-right {
-    width: 100%;
-    justify-content: stretch;
-  }
-  .relay-page__header-right :deep(.btn),
-  .relay-page__header-right .btn {
-    flex: 1 1 auto;
-    min-width: 0;
-    justify-content: center;
-  }
 }
 
 .relay-grid,
-.relay-page :deep(.rule-table) {
-  animation: viewToggleIn 200ms var(--ease-default) both;
+.relay-page :deep(.relay-list) {
+  animation: viewToggleIn var(--duration-normal) var(--ease-default) both;
 }
 @keyframes viewToggleIn {
   from { opacity: 0; transform: translateY(4px); }
@@ -1014,7 +979,7 @@ async function confirmBulkDelete() {
 }
 @media (prefers-reduced-motion: reduce) {
   .relay-grid,
-  .relay-page :deep(.rule-table) {
+  .relay-page :deep(.relay-list) {
     animation: none;
   }
 }

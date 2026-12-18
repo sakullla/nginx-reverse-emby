@@ -944,10 +944,8 @@ async function handleSubmit() {
   min-width: 8.5rem;
   min-height: 2.35rem;
   padding: 0.55rem 1.15rem;
-  border-radius: var(--radius-lg);
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-control);
+  font-weight: var(--font-semibold);
 }
 
 .settings-card {
@@ -955,9 +953,8 @@ async function handleSubmit() {
   flex-direction: column;
   gap: 0.65rem;
   padding: var(--space-4);
-  background: var(--color-bg-panel, var(--color-bg-surface));
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
 }
 
 .settings-card--compact {
@@ -981,8 +978,8 @@ async function handleSubmit() {
 
 .section-title {
   margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 650;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -990,8 +987,8 @@ async function handleSubmit() {
 
 .section-description {
   margin: 0;
-  font-size: 0.6875rem;
-  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
   line-height: 1.35;
 }
 
@@ -1091,8 +1088,7 @@ async function handleSubmit() {
   gap: 0.5rem;
   padding: 0.55rem 0.7rem;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 14%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-primary-subtle) 55%, var(--color-bg-surface));
+  background: var(--color-primary-50);
   font-size: 0.75rem;
   color: var(--color-text-secondary);
   line-height: 1.4;
@@ -1241,7 +1237,7 @@ async function handleSubmit() {
   width: 18px;
   height: 18px;
   border-radius: var(--radius-full);
-  background: white;
+  background: var(--color-on-primary);
   transition: transform var(--duration-fast) var(--ease-default);
   box-shadow: var(--shadow-sm);
 }

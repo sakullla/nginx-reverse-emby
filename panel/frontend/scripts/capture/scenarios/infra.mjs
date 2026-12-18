@@ -118,6 +118,12 @@ function buildFixtureEgressProfiles() {
   ]
 }
 
+function matchesQuery(url, values) {
+  const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+  if (!q) return true
+  return values.some((value) => String(value || '').toLowerCase().includes(q))
+}
+
 export function createFixtureState() {
   return {
     migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 },
@@ -130,9 +136,11 @@ export function createFixtureState() {
 export function handleApi({ route, url, pathname, method, state, json }) {
   if (pathname === '/certificates' && method === 'GET') {
     const agentId = (url.searchParams.get('agent_id') || '').trim()
-    const items = agentId
-      ? state.certificates.filter((cert) => cert.agent_id === agentId)
-      : state.certificates
+    const status = (url.searchParams.get('status') || '').trim()
+    const items = state.certificates
+      .filter((cert) => !agentId || cert.agent_id === agentId)
+      .filter((cert) => !status || cert.status === status)
+      .filter((cert) => matchesQuery(url, [cert.domain, ...(cert.tags || [])]))
     return json(route, { certificates: items, total: items.length, page: 1, page_size: 20 })
   }
   const agentCertsMatch = pathname.match(/^\/agents\/([^/]+)\/certificates$/)
@@ -142,9 +150,9 @@ export function handleApi({ route, url, pathname, method, state, json }) {
   }
   if (pathname === '/relay-listeners' && method === 'GET') {
     const agentId = (url.searchParams.get('agent_id') || '').trim()
-    const items = agentId
-      ? state.listeners.filter((item) => item.agent_id === agentId)
-      : state.listeners
+    const items = state.listeners
+      .filter((item) => !agentId || item.agent_id === agentId)
+      .filter((item) => matchesQuery(url, [item.name, String(item.listen_port), ...(item.tags || [])]))
     return json(route, { listeners: items, total: items.length, page: 1, page_size: 20 })
   }
   const agentRelaysMatch = pathname.match(/^\/agents\/([^/]+)\/relay-listeners$/)
@@ -219,24 +227,144 @@ export function handleApi({ route, url, pathname, method, state, json }) {
   return undefined
 }
 
+// Node scope picker in the list toolbar (scoped so hidden dialogs with their
+// own node pickers never match). `local` picks the local agent, otherwise all.
+async function chooseToolbarAgent(page, L, isEnglishLocale, which) {
+  const trigger = page.locator('.infra-toolbar .agent-search-select__trigger').first()
+  await trigger.waitFor({ timeout: 8000 })
+  const label = which === 'local'
+    ? (isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/)
+    : L('全部节点', 'All Nodes')
+  const text = (await trigger.textContent()) || ''
+  if (which === 'local' ? label.test(text) : text.includes(label)) return
+  await trigger.click()
+  await page.getByRole('option', { name: label }).first().click()
+  await page.waitForTimeout(300)
+}
+
+// Bulk mode with one or two selected rows (the dev fixtures may hold a single row).
+async function captureRowsBulk(page, L, capture, name, toggleTestId, checkboxSelector) {
+  await page.locator(`[data-testid="${toggleTestId}"]`).click()
+  const boxes = page.locator(checkboxSelector)
+  await boxes.first().waitFor({ timeout: 4000 })
+  await boxes.nth(0).check()
+  if ((await boxes.count()) > 1) await boxes.nth(1).check()
+  const toolbar = page.getByRole('toolbar', { name: L('批量操作', 'Bulk actions') })
+  await toolbar.waitFor({ timeout: 4000 })
+  await capture(name)
+  await toolbar.locator('[data-bulk-action="cancel"]').click()
+  await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
+}
+
+// Row action: wide screens show icon buttons, phones fold them into the row
+// "more" menu. `buttonSelector` targets the wide button inside the row.
+async function rowAction(page, row, buttonSelector, menuItemId, capture, menuCaptureName = '') {
+  const button = row.locator(buttonSelector).first()
+  if (await button.isVisible().catch(() => false)) {
+    await button.click()
+    return
+  }
+  const trigger = row.locator('.base-action-menu__trigger').first()
+  const item = page.locator(`[data-testid="base-action-menu-item-${menuItemId}"]:visible`).first()
+  await trigger.click()
+  await item.waitFor({ timeout: 4000 })
+  if (menuCaptureName) {
+    await capture(menuCaptureName)
+    // capture() scrolls the page for the "-end" shot, which leaves the
+    // fixed-position menu stale; reopen it before choosing the item.
+    await page.keyboard.press('Escape')
+    await item.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
+    await trigger.click()
+    await item.waitFor({ timeout: 4000 })
+  }
+  await item.click()
+}
+
+// Opens the list Filters panel (popover on wide screens, bottom drawer on phones).
+async function openFilters(page) {
+  await page.locator('[data-testid="filter-toolbar-trigger"]').first().click()
+  await page.locator('[data-testid="filter-toolbar-panel"], [data-testid="filter-toolbar-drawer"]').filter({ visible: true }).first().waitFor({ timeout: 4000 })
+}
+
+async function closeFilters(page) {
+  const done = page.locator('[data-testid="filter-toolbar-done"]').filter({ visible: true }).first()
+  try {
+    await done.click({ timeout: 5000 })
+  } catch {
+    // The phone drawer may still be animating; Escape closes either mode.
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('[data-testid="filter-toolbar-panel"]').waitFor({ state: 'detached', timeout: 4000 }).catch(() => {})
+  await page.locator('[data-testid="filter-toolbar-drawer"]').filter({ visible: true }).first().waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
+}
+
+async function closeDeleteDialog(page) {
+  await page.locator('.delete-dialog__btn--cancel').click()
+  await page.locator('.delete-dialog').waitFor({ state: 'detached', timeout: 4000 })
+}
+
+async function openInfoTip(page, scope) {
+  await page.locator(`${scope} [data-testid="info-tip-trigger"]`).first().click()
+  await page.locator('[data-testid="info-tip-bubble"]').first().waitFor({ timeout: 4000 })
+}
+
+async function closeInfoTip(page) {
+  await page.keyboard.press('Escape')
+  await page.locator('[data-testid="info-tip-bubble"]').first().waitFor({ state: 'detached', timeout: 2000 }).catch(() => {})
+}
+
 export const steps = [
   {
     name: 'certs',
     order: 600,
-    async run({ page, L, capture, open, chooseLocalAgent, closeDialog }) {
+    async run({ page, L, isEnglishLocale, capture, open, closeDialog }) {
       await open('/certs', L('公网证书', 'Public Certificates'))
+      await chooseToolbarAgent(page, L, isEnglishLocale, 'all')
+      await page.locator('[data-testid="cert-row"]').first().waitFor()
       await capture('certs')
-      await chooseLocalAgent()
+
+      await openInfoTip(page, '.cert-center')
+      await capture('certs-domain-tip')
+      await closeInfoTip(page)
+
+      await openFilters(page)
+      await capture('certs-filter')
+      await page.locator('[data-group="status"] [data-value="error"]').filter({ visible: true }).first().click()
+      await closeFilters(page)
+      await page.locator('[data-testid="filter-chip-status"]').waitFor()
+      await page.locator('[data-testid="cert-row"]').first().waitFor()
+      await capture('certs-filtered')
+      await page.locator('[data-testid="filter-chip-status"] button').click()
+      await page.locator('[data-testid="filter-chip-status"]').waitFor({ state: 'detached' })
+
+      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+      await page.locator('.cert-grid .base-list-card').first().waitFor()
+      await capture('certs-cards')
+      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+      await page.locator('[data-testid="cert-row"]').first().waitFor()
+
+      await captureRowsBulk(page, L, capture, 'certs-bulk', 'certs-bulk-toggle', '[data-testid="cert-row"] [data-testid="resource-row-select"]')
+
+      await rowAction(page, page.locator('[data-testid="cert-row"]').first(), '[data-testid="cert-row-delete"]', 'delete', capture, 'certs-row-menu')
+      await page.locator('.delete-dialog').waitFor()
+      await capture('certs-delete')
+      await closeDeleteDialog(page)
+
+      await open('/certs?agentId=local', L('公网证书', 'Public Certificates'))
+      await page.locator('[data-testid="cert-row"]').first().waitFor()
       await page.getByRole('button', { name: L('新建证书', 'New Certificate') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('certs-create')
       await closeDialog()
+
+      await open('/certs?search=no-such-domain', L('没有匹配的证书', 'No matching certificates'))
+      await capture('certs-no-match')
     }
   },
   {
     name: 'pki',
     order: 610,
-    async run({ page, L, capture, open }) {
+    async run({ page, L, capture, open, closeDialog }) {
       await open('/pki', L('内部 PKI', 'Internal PKI'))
       const enableMigration = page.getByRole('button', { name: L('启用自动迁移', 'Enable Auto Migration') })
       await enableMigration.waitFor()
@@ -244,29 +372,87 @@ export const steps = [
       await enableMigration.click()
       await page.getByText(L('正在验证链路', 'Verifying Links'), { exact: true }).waitFor()
       await capture('pki-automatic-migration')
+
+      await page.locator('[data-test="identity-row"]').first().click()
+      await page.locator('[data-test="identity-inspect"]').getByRole('dialog').or(page.getByRole('dialog')).first().waitFor()
+      await capture('pki-identity-inspect')
+      await closeDialog()
+
+      await page.locator('[data-test="identity-revoke"]').first().click()
+      await page.locator('[data-test="action-reason"]').waitFor()
+      await capture('pki-action-dialog')
+      await closeDialog()
     }
   },
   {
     name: 'relays',
     order: 620,
-    async run({ page, L, capture, open, chooseLocalAgent, closeDialog }) {
+    async run({ page, L, isEnglishLocale, capture, open, closeDialog }) {
       await open('/relay-listeners', L('Relay 监听器', 'Relay Listeners'))
+      await chooseToolbarAgent(page, L, isEnglishLocale, 'all')
+      await page.locator('[data-testid="relay-row"]').first().waitFor()
       await capture('relays')
-      await chooseLocalAgent()
+
+      await openInfoTip(page, '.page-header')
+      await capture('relays-auto-manage-tip')
+      await closeInfoTip(page)
+
+      await openFilters(page)
+      await capture('relays-filter')
+      await closeFilters(page)
+
+      await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()
+      await page.locator('.relay-grid .base-list-card').first().waitFor()
+      await capture('relays-cards')
+      await page.getByRole('button', { name: L('列表视图', 'List View') }).click()
+      await page.locator('[data-testid="relay-row"]').first().waitFor()
+
+      await captureRowsBulk(page, L, capture, 'relays-bulk', 'relay-bulk-toggle', '[data-testid="relay-row"] [data-testid="resource-row-select"]')
+
+      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), '[data-testid="relay-row-traffic"]', 'traffic', capture, 'relays-row-menu')
+      await page.getByRole('dialog').waitFor()
+      await capture('relays-traffic')
+      await closeDialog()
+
+      await rowAction(page, page.locator('[data-testid="relay-row"]').first(), '[data-testid="relay-row-delete"]', 'delete', capture)
+      await page.locator('.delete-dialog').waitFor()
+      await capture('relays-delete')
+      await closeDeleteDialog(page)
+
+      await open('/relay-listeners?agentId=local', L('Relay 监听器', 'Relay Listeners'))
+      await page.locator('[data-testid="relay-row"]').first().waitFor()
       await page.getByRole('button', { name: L('新建监听器', 'New Listener') }).click()
       await page.getByRole('dialog').waitFor()
       await capture('relays-create')
       await page.getByText(L('监听证书来源', 'Listener Certificate Source'), { exact: true }).scrollIntoViewIfNeeded()
       await capture('relays-transport')
       await closeDialog()
+
+      await open('/relay-listeners?search=no-such-listener', L('没有匹配的 Relay 监听器', 'No matching Relay listeners'))
+      await capture('relays-no-match')
     }
   },
   {
     name: 'egress',
     order: 630,
-    async run({ L, capture, open }) {
+    async run({ page, L, capture, open, closeDialog }) {
       await open('/egress-profiles', L('出口', 'Egress'))
+      await page.locator('[data-testid="egress-card"]').first().waitFor()
       await capture('egress')
+
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '.settings-egress__btn:not(.settings-egress__btn--danger)', 'edit', capture, 'egress-row-menu')
+      await page.getByRole('dialog').waitFor()
+      await capture('egress-edit')
+      await closeDialog()
+
+      await rowAction(page, page.locator('[data-testid="egress-card"]').first(), '.settings-egress__btn--danger', 'delete', capture)
+      await page.locator('.delete-dialog').waitFor()
+      await capture('egress-delete')
+      await closeDeleteDialog(page)
+
+      await page.locator('[data-testid="filter-toolbar-search"]').fill('no-such-profile')
+      await page.locator('[data-testid="egress-clear-filters"]').waitFor()
+      await capture('egress-no-match')
     }
   }
 ]

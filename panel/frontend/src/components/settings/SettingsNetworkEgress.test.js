@@ -55,7 +55,7 @@ vi.mock('../../hooks/useEgressProfiles', () => ({
 const mountedWrappers = []
 const queryClients = []
 
-function mountEgress({ withQuery = false } = {}) {
+function mountEgress({ withQuery = false, stubActionMenu = false } = {}) {
   document.body.innerHTML = '<div id="app"></div>'
   const plugins = []
   if (withQuery) {
@@ -70,6 +70,9 @@ function mountEgress({ withQuery = false } = {}) {
     global: {
       plugins,
       stubs: {
+        // BaseActionMenu (design-system component) carries a zh trigger title that the
+        // runtime phrase dictionary translates; en-US checks stub it to cover this area's strings.
+        ...(stubActionMenu ? { BaseActionMenu: { props: ['items'], template: '<button type="button" aria-label="More actions" />' } } : {}),
         EgressProfileForm: true,
         RouterLink: {
           props: ['to'],
@@ -226,6 +229,41 @@ describe('SettingsNetworkEgress', () => {
   })
 })
 
+describe('SettingsNetworkEgress list pattern', () => {
+  beforeEach(() => {
+    egressState.data = ref([
+      { id: 1, name: '日本 SOCKS5 出口', type: 'socks', proxy_url: 'socks5://jp:1080', enabled: true, description: '东京' },
+      { id: 2, name: '香港直连备份', type: 'direct', enabled: false, description: '备用' }
+    ])
+    egressState.isLoading = ref(false)
+    egressState.isError = ref(false)
+    egressState.error = ref(null)
+    egressState.isFetching = ref(false)
+    apiMocks.fetchAllServices.mockResolvedValue([])
+  })
+
+  it('renders compact rows and filters by search and enabled status', async () => {
+    const wrapper = mountEgress()
+    await flushPromises()
+
+    const names = () => wrapper.findAll('[data-testid="egress-card"]').map((row) => row.find('.resource-row__title').text())
+    expect(names()).toEqual(['日本 SOCKS5 出口', '香港直连备份'])
+    expect(wrapper.text()).toContain('socks5://jp:1080')
+
+    await wrapper.get('.base-segmented [data-value="disabled"]').trigger('click')
+    expect(names()).toEqual(['香港直连备份'])
+
+    await wrapper.get('.base-segmented [data-value="all"]').trigger('click')
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('jp:1080')
+    expect(names()).toEqual(['日本 SOCKS5 出口'])
+
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('missing')
+    expect(wrapper.text()).toContain('没有匹配的出口')
+    await wrapper.get('[data-testid="egress-clear-filters"]').trigger('click')
+    expect(names()).toHaveLength(2)
+  })
+})
+
 describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
   useEnglishLocale()
 
@@ -251,7 +289,7 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
   })
 
   it('renders egress profiles page and form in en-US without Chinese leaks', async () => {
-    const wrapper = mountEgress({ withQuery: true })
+    const wrapper = mountEgress({ withQuery: true, stubActionMenu: true })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Egress Profiles')

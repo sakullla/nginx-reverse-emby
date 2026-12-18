@@ -176,7 +176,7 @@ function handleSubmit() {
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
@@ -184,7 +184,7 @@ function handleSubmit() {
 }
 
 .input {
-  height: 36px;
+  height: var(--control-height-md);
 }
 
 .input--mono {
@@ -238,7 +238,7 @@ function handleSubmit() {
   left: 2px;
   width: 18px;
   height: 18px;
-  background: white;
+  background: var(--color-on-primary);
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-default);
   box-shadow: var(--shadow-xs);

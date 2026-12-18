@@ -53,12 +53,25 @@ export default {
       unsavedCancel: '继续编辑'
     },
 
+    idCandidate: {
+      title: 'ID {id} 存在于多个节点',
+      subtitle: '多个节点上都有该 ID，请选择要跳转的节点。',
+      nodeLabel: '节点',
+      types: {
+        rule: 'HTTP 规则',
+        l4: 'L4 规则',
+        cert: '证书',
+        relay: 'Relay 监听器'
+      }
+    },
+
     certCenter: {
       eyebrow: '证书中心',
       publicTab: '公网证书',
       internalTab: '内部 PKI',
       publicHint: '当前为公网证书 · 给网站服务签发 HTTPS。节点之间的内部证书请切换到「内部 PKI」。',
-      internalHint: '当前为内部 PKI 域 · 给节点签发内部证书。网站 HTTPS 请切换到「公网证书」。'
+      internalHint: '当前为内部 PKI 域 · 给节点签发内部证书。网站 HTTPS 请切换到「公网证书」。',
+      hintLabel: '公网证书与内部 PKI 的区别'
     },
 
     certs: {
@@ -134,7 +147,11 @@ export default {
       colExpiresAt: '到期时间',
       colNode: '节点',
       colTags: '标签',
-      colActions: '操作'
+      colActions: '操作',
+      listAria: '证书列表',
+      noLinkedServices: '未关联服务',
+      copyErrorLabel: '复制错误信息',
+      emptyHint: '为网站服务签发或上传 HTTPS 证书。'
     },
 
     certForm: {
@@ -583,7 +600,10 @@ export default {
       colTls: 'TLS',
       colNode: '节点',
       colTags: '标签',
-      colActions: '操作'
+      colActions: '操作',
+      listAria: 'Relay 监听器列表',
+      autoManageNote: '发布需要中继的服务时会自动创建监听器，此页用于高级管理。',
+      emptyHint: '需要手动搭建多跳中继链路时再创建监听器。'
     },
 
     relayForm: {
@@ -691,7 +711,7 @@ export default {
     egress: {
       eyebrow: '高级',
       title: '出口 Profile',
-      description: '管理出站网络出口配置，供网站与端口服务在高级设置中引用',
+      description: '服务访问后端时使用的出站路径。',
       statsAria: '出口统计',
       statTotalLabel: '出口',
       statEnabledLabel: '启用',
@@ -720,7 +740,13 @@ export default {
         http: 'HTTP 代理',
         https: 'HTTPS 代理',
         unknown: '未知类型'
-      }
+      },
+      helpLabel: '出口 Profile 说明',
+      helpBody: '出口 Profile 定义服务访问后端时使用的出站路径（直连或代理），在服务的高级设置中引用。',
+      searchPlaceholder: '搜索名称 / 代理地址 / 说明',
+      statusFilterLabel: '按启用状态筛选',
+      noMatchTitle: '没有匹配的出口',
+      listAria: '出口 Profile 列表'
     },
 
     egressForm: {

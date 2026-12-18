@@ -754,11 +754,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.25rem;
   padding: 0.75rem 1rem;
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
   overflow-x: auto;
-  box-shadow: var(--shadow-sm);
 }
 
 .relay-editor__flow-node {
@@ -831,10 +829,9 @@ onUnmounted(() => {
 }
 
 .relay-editor__layer {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 
 .relay-editor__layer-header {
@@ -842,8 +839,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 0.625rem 0.875rem;
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .relay-editor__layer-title {
@@ -1067,11 +1063,9 @@ onUnmounted(() => {
 
 /* Path preview */
 .relay-editor__preview {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: var(--shadow-sm);
 }
 
 .relay-editor__preview-toggle {

@@ -2,106 +2,77 @@
   <PkiSection
     :title="t('infra.pki.identitiesTitle')"
     :description="t('infra.pki.identitiesDesc')"
-    :eyebrow="t('infra.pki.identitiesEyebrow')"
     :aria-label="t('infra.pki.identitiesAria')"
     collapsible
     storage-key="nre.pki.section.identity"
   >
-    <template #actions>
-      <div class="search-wrapper identity-search" @click="focusSearch">
-        <svg class="search-icon-btn" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
-        <input
-          ref="searchInputRef"
-          :value="query"
-          class="search-input"
-          type="search"
-          :placeholder="t('infra.pki.identitiesSearchPlaceholder')"
-          :aria-label="t('infra.pki.identitiesSearchAria')"
-          @input="emit('update:query', $event.target.value)"
-          @keydown.esc.prevent="emit('update:query', '')"
-        >
-        <button
-          v-if="query.trim()"
-          type="button"
-          class="clear-btn"
-          :aria-label="t('infra.pki.identitiesClearSearchAria')"
-          @click.stop="emit('update:query', '')"
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-    </template>
+    <FilterToolbar
+      class="identity-search"
+      :search="query"
+      :search-placeholder="t('infra.pki.identitiesSearchPlaceholder')"
+      :search-label="t('infra.pki.identitiesSearchAria')"
+      @update:search="emit('update:query', $event)"
+    />
 
-    <div class="identity-catalog">
-      <BaseListCard
+    <ResourceList v-if="identities.length" class="identity-catalog" :aria-label="t('infra.pki.identitiesTitle')">
+      <ResourceRow
         v-for="row in identities"
         :key="row.id"
         data-test="identity-row"
-        :status="row.revoked ? 'danger' : (row.canRotate ? 'success' : 'warning')"
         clickable
         class="identity-card"
-        @click="inspect(row)"
+        @open="inspect(row)"
       >
-        <template #header-left>
+        <template #leading>
+          <span :class="row.ownerKind === t('infra.pki.kinds.listener') ? 'i-ph-plugs-connected' : 'i-ph-hard-drives'" class="identity-card__icon"></span>
+        </template>
+        <template #title>
           <span class="identity-card__title" :title="row.ownerTitle">{{ row.ownerTitle || row.owner || '—' }}</span>
+        </template>
+        <template #badges>
           <PkiStatusBadge
             :status="identityBadge(row).status"
             :label="identityBadge(row).label"
             dot
           />
+          <BaseBadge tone="neutral" subtone="secondary" size="sm">{{ row.ownerKind || t('infra.pki.kinds.agent') }}</BaseBadge>
         </template>
-        <template #header-right>
-          <BaseBadge tone="neutral" subtone="secondary">{{ row.ownerKind || t('infra.pki.kinds.agent') }}</BaseBadge>
-        </template>
-
-        <p v-if="readablePurpose(row)" class="identity-card__purpose">{{ readablePurpose(row) }}</p>
-        <p class="identity-card__meta">
+        <template #subtitle>
+          <span v-if="readablePurpose(row)">{{ readablePurpose(row) }} · </span>
           <span>{{ rowValidityText(row) }}</span>
-          <span v-if="row.nextActionLabel && row.nextActionLabel !== t('infra.pki.nextAction.none')">{{ row.nextActionLabel }}</span>
-        </p>
-
-        <template #footer>
-          <div class="identity-card__footer" @click.stop>
-            <span
-              class="identity-card__revocation"
-              :class="{ 'danger-text': row.revoked }"
-              :title="row.revoked ? identityFooter(row) : ''"
-            >{{ row.revoked ? identityFooter(row) : '' }}</span>
-            <div class="identity-card__actions">
-              <BaseButton
-                variant="secondary"
-                size="sm"
-                data-test="identity-force-rotate"
-                :disabled="!row.canRotate"
-                @click="emit('force-rotate', row)"
-              >
-                {{ t('infra.pki.identityRotateBtn') }}
-              </BaseButton>
-              <BaseButton
-                variant="danger-soft"
-                size="sm"
-                data-test="identity-revoke"
-                :disabled="!row.canRevoke"
-                @click="emit('revoke', row)"
-              >
-                {{ t('infra.pki.identityRevokeBtn') }}
-              </BaseButton>
-            </div>
-          </div>
+          <span v-if="row.nextActionLabel && row.nextActionLabel !== t('infra.pki.nextAction.none')"> · {{ row.nextActionLabel }}</span>
+          <span v-if="row.revoked" class="danger-text" :title="identityFooter(row)"> · {{ identityFooter(row) }}</span>
         </template>
-      </BaseListCard>
+        <template #actions>
+          <BaseButton
+            variant="ghost"
+            size="sm"
+            data-test="identity-force-rotate"
+            :disabled="!row.canRotate"
+            @click="emit('force-rotate', row)"
+          >
+            {{ t('infra.pki.identityRotateBtn') }}
+          </BaseButton>
+          <BaseButton
+            variant="danger-soft"
+            size="sm"
+            data-test="identity-revoke"
+            :disabled="!row.canRevoke"
+            @click="emit('revoke', row)"
+          >
+            {{ t('infra.pki.identityRevokeBtn') }}
+          </BaseButton>
+        </template>
+      </ResourceRow>
+    </ResourceList>
 
-      <div v-if="!identities.length" class="pki-empty">
-        <div class="pki-empty__icon" aria-hidden="true">∅</div>
-        <p>{{ query.trim() ? t('infra.pki.identitiesEmptySearch') : t('infra.pki.identitiesEmpty') }}</p>
-      </div>
-    </div>
+    <EmptyState
+      v-else
+      compact
+      :illustration="query.trim() ? 'search' : 'certs'"
+      :title="query.trim() ? t('infra.pki.identitiesEmptySearch') : t('infra.pki.identitiesEmpty')"
+      description=""
+    />
 
     <ListPagination
       v-if="total > pageSize"
@@ -179,7 +150,10 @@
 import { ref } from 'vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
-import BaseListCard from '../base/BaseListCard.vue'
+import EmptyState from '../base/EmptyState.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import ResourceList from '../base/ResourceList.vue'
+import ResourceRow from '../base/ResourceRow.vue'
 import BaseModal from '../base/BaseModal.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiSection from './PkiSection.vue'
@@ -199,7 +173,6 @@ const props = defineProps({
 const emit = defineEmits(['force-rotate', 'revoke', 'update:page', 'update:query'])
 const { t } = useI18n()
 
-const searchInputRef = ref(null)
 const inspected = ref(null)
 
 function stateLabel(value) {
@@ -243,10 +216,6 @@ function readablePurpose(row = {}) {
   return label
 }
 
-function focusSearch() {
-  searchInputRef.value?.focus?.()
-}
-
 function inspect(row) {
   inspected.value = row
 }
@@ -264,40 +233,9 @@ function runInspectAction(kind) {
 </script>
 
 <style scoped>
-.identity-search {
-  flex: 1 1 12rem;
-  min-width: 0;
-  max-width: 22rem;
-}
-
-.identity-search :deep(.search-input),
-.identity-search .search-input {
-  width: 100%;
-  min-width: 0;
-}
-
-.identity-search .search-input::-webkit-search-decoration,
-.identity-search .search-input::-webkit-search-cancel-button {
-  appearance: none;
-}
-
-.identity-catalog {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(17.5rem, 1fr));
-  gap: 0.75rem;
-  padding: var(--space-1);
-  margin: calc(-1 * var(--space-1));
-}
-
-.identity-card :deep(.base-list-card__header-left) {
-  flex-wrap: nowrap;
-  min-width: 0;
-  flex: 1;
-}
-
-.identity-card :deep(.base-list-card__footer) {
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--color-border-subtle);
+.identity-card__icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .identity-card__title {
@@ -305,61 +243,9 @@ function runInspectAction(kind) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.9375rem;
-  font-weight: 700;
   color: var(--color-text-primary);
-  letter-spacing: -0.02em;
-}
-
-.identity-card__purpose,
-.identity-card__meta {
-  margin: 0;
-  min-width: 0;
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
-}
-
-.identity-card__purpose {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.identity-card__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.identity-card__meta span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.identity-card__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  width: 100%;
-  min-width: 0;
-}
-
-.identity-card__revocation {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-}
-
-.identity-card__actions {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex-shrink: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
 }
 
 .identity-inspect {
@@ -381,10 +267,9 @@ function runInspectAction(kind) {
 
 .identity-inspect__tech {
   min-width: 0;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-3) var(--space-3-5, 0.875rem);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-bg-subtle) 55%, var(--color-bg-surface));
+  background: var(--color-bg-subtle);
 }
 
 .identity-inspect__tech summary {
@@ -418,88 +303,12 @@ function runInspectAction(kind) {
   word-break: break-all;
 }
 
-.pki-empty {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-8) var(--space-4);
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-
-.pki-empty__icon {
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-full);
-  display: grid;
-  place-items: center;
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
-  font-weight: 700;
-}
-
-.pki-empty p {
-  margin: 0;
-  font-size: var(--text-sm);
-}
-
 .mono {
   font-family: var(--font-mono);
 }
 
 .danger-text {
-  color: var(--color-danger) !important;
+  color: var(--color-danger-text) !important;
   margin: 0;
-}
-
-@media (max-width: 640px) {
-  .identity-search {
-    flex: 1 1 100%;
-    max-width: none;
-    width: 100%;
-    height: auto;
-    border: 0;
-    background: transparent;
-    justify-content: stretch;
-    cursor: default;
-  }
-
-  .identity-search .search-icon-btn {
-    display: none;
-  }
-
-  .identity-search .search-input {
-    position: static;
-    width: 100%;
-    height: auto;
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .identity-search .clear-btn {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .identity-catalog {
-    grid-template-columns: 1fr;
-  }
-
-  .identity-card__footer {
-    flex-wrap: wrap;
-  }
-
-  .identity-card__actions {
-    width: 100%;
-  }
-
-  .identity-card__actions :deep(.btn) {
-    flex: 1 1 calc(50% - 0.2rem);
-    min-height: 2.25rem;
-    justify-content: center;
-  }
 }
 </style>

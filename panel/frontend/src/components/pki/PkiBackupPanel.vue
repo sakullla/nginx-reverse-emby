@@ -10,11 +10,7 @@
       <form class="backup-card" @submit.prevent="$emit('export')">
         <div class="backup-card__head">
           <div class="backup-card__icon backup-card__icon--export" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
+            <span class="i-ph-download-simple"></span>
           </div>
           <div class="backup-card__titles">
             <strong>{{ t('infra.pki.backupExportTitle') }}</strong>
@@ -59,11 +55,7 @@
       <form class="backup-card backup-card--import" @submit.prevent="$emit('import')">
         <div class="backup-card__head">
           <div class="backup-card__icon backup-card__icon--import" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="17 8 12 3 7 8"/>
-              <line x1="12" y1="3" x2="12" y2="15"/>
-            </svg>
+            <span class="i-ph-upload-simple"></span>
           </div>
           <div class="backup-card__titles">
             <strong>{{ t('infra.pki.backupImportTitle') }}</strong>
@@ -210,11 +202,9 @@ defineExpose({
 }
 
 .backup-panel__eyebrow {
-  color: var(--color-primary);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   margin-bottom: 0.2rem;
 }
 
@@ -244,17 +234,9 @@ defineExpose({
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-5);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-}
-
-.backup-card--import {
-  border-color: color-mix(in srgb, var(--color-danger) 22%, var(--color-border-default));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-danger) 4%, var(--color-bg-surface)), var(--color-bg-surface));
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 
 .backup-card__head {
@@ -296,8 +278,13 @@ defineExpose({
 }
 
 .backup-card__icon--import {
-  background: var(--color-danger-50);
-  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+}
+
+.backup-card__icon span {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .backup-card__body {
@@ -332,7 +319,7 @@ defineExpose({
   box-sizing: border-box;
   min-height: 2.5rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   padding: 0.55rem 0.75rem;
@@ -359,8 +346,8 @@ defineExpose({
   min-height: 2.5rem;
   padding: 0.3rem;
   border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-bg-subtle) 55%, var(--color-bg-surface));
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
 }
 
 .file-picker--filled {
@@ -441,8 +428,8 @@ defineExpose({
   font-size: var(--text-sm);
 }
 
-.danger-text { color: var(--color-danger) !important; }
-.success-text { color: var(--color-success) !important; }
+.danger-text { color: var(--color-danger-text) !important; }
+.success-text { color: var(--color-success-text, var(--color-success)) !important; }
 
 @media (max-width: 1100px) {
   .backup-panel__cards {

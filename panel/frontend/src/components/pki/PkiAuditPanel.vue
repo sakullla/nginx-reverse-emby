@@ -53,32 +53,40 @@
       </div>
     </form>
 
-    <div class="audit-list">
-      <article v-for="event in events" :key="event.id" data-test="event-row" class="audit-row">
-        <div class="audit-row__main">
-          <div class="audit-row__title">
-            <strong>{{ eventTypeLabel(event.type) }}</strong>
-            <PkiStatusBadge
-              :status="event.result === 'failed' || event.result === 'rejected' ? 'failed' : 'succeeded'"
-              :label="eventResultLabel(event.result)"
-            />
-          </div>
-          <span class="audit-row__object" :title="event.object_label || ''">
-            {{ event.object_label || event.object_type_label || '—' }}
-          </span>
-          <span v-if="reasonLabel(event.reason)" class="audit-row__reason">{{ reasonLabel(event.reason) }}</span>
-        </div>
-        <div class="audit-row__meta">
-          <span>{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
-          <time>{{ formatDate(event.occurred_at) }}</time>
-        </div>
-      </article>
+    <ResourceList v-if="events.length" class="audit-list" :aria-label="t('infra.pki.auditSectionAria')">
+      <ResourceRow
+        v-for="event in events"
+        :key="event.id"
+        data-test="event-row"
+        class="audit-row"
+      >
+        <template #title>
+          <strong class="audit-row__title">{{ eventTypeLabel(event.type) }}</strong>
+        </template>
+        <template #badges>
+          <PkiStatusBadge
+            :status="event.result === 'failed' || event.result === 'rejected' ? 'failed' : 'succeeded'"
+            :label="eventResultLabel(event.result)"
+          />
+        </template>
+        <template #subtitle>
+          <span class="audit-row__object" :title="event.object_label || ''">{{ event.object_label || event.object_type_label || '—' }}</span>
+          <span v-if="reasonLabel(event.reason)" class="audit-row__reason"> · {{ reasonLabel(event.reason) }}</span>
+        </template>
+        <template #meta>
+          <span class="audit-row__source">{{ sourceLabel(event.source) }}<template v-if="event.operator_id"> · {{ event.operator_id }}</template></span>
+          <time class="audit-row__time">{{ formatDate(event.occurred_at) }}</time>
+        </template>
+      </ResourceRow>
+    </ResourceList>
 
-      <div v-if="!events.length" class="pki-empty">
-        <div class="pki-empty__icon" aria-hidden="true">∅</div>
-        <p>{{ t('infra.pki.auditEmpty') }}</p>
-      </div>
-    </div>
+    <EmptyState
+      v-else
+      compact
+      illustration="logs"
+      :title="t('infra.pki.auditEmpty')"
+      description=""
+    />
 
     <ListPagination
       v-if="total > pageSize"
@@ -93,6 +101,9 @@
 
 <script setup>
 import BaseButton from '../base/BaseButton.vue'
+import EmptyState from '../base/EmptyState.vue'
+import ResourceList from '../base/ResourceList.vue'
+import ResourceRow from '../base/ResourceRow.vue'
 import ListPagination from '../common/ListPagination.vue'
 import PkiStatusBadge from './PkiStatusBadge.vue'
 import { useI18n } from '../../i18n'
@@ -133,11 +144,9 @@ function clearFilters() {
 }
 
 .audit-panel__eyebrow {
-  color: var(--color-primary);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   margin-bottom: 0.2rem;
 }
 
@@ -152,13 +161,6 @@ function clearFilters() {
   color: var(--color-text-tertiary);
   font-size: var(--text-sm);
   line-height: 1.5;
-}
-
-.audit-toolbar {
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-bg-subtle) 45%, var(--color-bg-surface));
 }
 
 .audit-toolbar__grid {
@@ -176,10 +178,9 @@ function clearFilters() {
 }
 
 .audit-field__label {
-  color: var(--color-text-tertiary);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .audit-field__input {
@@ -187,7 +188,7 @@ function clearFilters() {
   box-sizing: border-box;
   min-height: 2.5rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   padding: 0.5rem 0.75rem;
@@ -215,110 +216,24 @@ function clearFilters() {
   padding-bottom: 1px;
 }
 
-.audit-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.audit-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-}
-
-.audit-row__main,
-.audit-row__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 0;
-}
-
 .audit-row__title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.audit-row__title strong {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.audit-row__object,
-.audit-row__meta span,
-.audit-row__meta time {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.audit-row__object {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.audit-row__reason {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.audit-row__meta {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.35rem 0.75rem;
-}
-
-.pki-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: var(--space-8) var(--space-4);
-  color: var(--color-text-tertiary);
-  text-align: center;
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-bg-subtle) 55%, var(--color-bg-surface));
-}
-
-.pki-empty__icon {
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-md);
-  display: grid;
-  place-items: center;
-  background: var(--color-bg-subtle);
-  font-weight: 700;
-}
-
-.pki-empty p {
-  margin: 0;
+  color: var(--color-text-primary);
   font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.audit-row__source,
+.audit-row__time {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 @media (max-width: 680px) {
-  .audit-toolbar {
-    padding: var(--space-3);
-  }
-
   .audit-toolbar__grid {
     grid-template-columns: 1fr;
   }
@@ -331,10 +246,6 @@ function clearFilters() {
     flex: 1 1 auto;
     min-height: 2.35rem;
     justify-content: center;
-  }
-
-  .audit-row {
-    padding: var(--space-3);
   }
 }
 </style>

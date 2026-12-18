@@ -82,17 +82,13 @@ function mountPage() {
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
         CertificateCenterChrome: { template: '<header class="cert-chrome-stub"><slot name="actions" /></header>' },
         OperationStatusList: true,
-        ResourceListFilterBar: {
-          name: 'ResourceListFilterBar',
-          props: ['agentId', 'agentBaseline', 'agents', 'q', 'searchPlaceholder', 'filterFields', 'filterValues'],
-          template: '<div class="filter-bar-stub"><div class="filter-bar-stub__trailing"><slot name="trailing" /></div></div>'
+        InfraListToolbar: {
+          name: 'InfraListToolbar',
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'agents', 'showViewToggle', 'view'],
+          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
+          template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
-        ViewToggle: {
-          name: 'ViewToggle',
-          props: ['view'],
-          template: '<div class="view-toggle-stub" />'
-        },
         ListPagination: true,
         IdCandidateModal: true,
         CreateAgentPicker: true,
@@ -254,7 +250,8 @@ describe('CertsPage toolbar & boundary states', () => {
     deleteMutateAsync = vi.fn()
   })
 
-  it('places ViewToggle inside ResourceListFilterBar #trailing instead of header actions', async () => {
+  it('keeps the view switch in the list toolbar and defaults to the compact list', async () => {
+    localStorage.removeItem('view:certs')
     certsPageData = {
       items: [{ id: 1, domain: 'a.example.com', agent_id: 1, enabled: true, status: 'active' }],
       total: 1,
@@ -265,7 +262,40 @@ describe('CertsPage toolbar & boundary states', () => {
     await flushPromises()
 
     expect(wrapper.find('.cert-chrome-stub .view-toggle-stub').exists()).toBe(false)
-    expect(wrapper.find('.filter-bar-stub__trailing .view-toggle-stub').exists()).toBe(true)
+    expect(wrapper.get('.filter-bar-stub .view-toggle-stub').attributes('data-view')).toBe('list')
+    expect(localStorage.getItem('view:certs')).toBe('list')
+    expect(wrapper.find('.cert-table-stub').isVisible()).toBe(true)
+
+    // A stored card choice is respected.
+    localStorage.setItem('view:certs', 'card')
+    const cards = mountPage()
+    await flushPromises()
+    expect(cards.get('.filter-bar-stub .view-toggle-stub').attributes('data-view')).toBe('card')
+    localStorage.removeItem('view:certs')
+  })
+
+  it('maps toolbar filter events to URL query updates and clears panel fields at once', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    expect(toolbar.props('fields').map((field) => field.key)).toEqual(['enabled', 'status', 'tags', 'referenced', 'expiring'])
+
+    toolbar.vm.$emit('update:filter', { key: 'status', value: 'error' })
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1', status: 'error' } })
+    expect(wrapper.findComponent({ name: 'InfraListToolbar' }).props('values').status).toBe('error')
+
+    toolbar.vm.$emit('update:filter', { key: 'tags', value: ['media'] })
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1', status: 'error', tags: 'media' } })
+
+    toolbar.vm.$emit('clear-filters')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
+
+    toolbar.vm.$emit('update:agentId', '__all__')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '__all__' } })
   })
 
   it('shows ErrorState when the list fails with no data and retries via refetch', async () => {
@@ -374,9 +404,8 @@ describe('CertsPage toolbar & boundary states', () => {
           RouterLink: { props: ['to'], template: '<a><slot /></a>' },
           CertificateCenterChrome: { template: '<header class="cert-chrome-stub"><slot name="actions" /></header>' },
           OperationStatusList: true,
-          ResourceListFilterBar: true,
+          InfraListToolbar: true,
           SkeletonList: true,
-          ViewToggle: true,
           ListPagination: true,
           IdCandidateModal: true,
           CreateAgentPicker: true,
@@ -602,6 +631,10 @@ describe('Certificate service usage references', () => {
   })
 })
 
+// BaseActionMenu (design-system component) carries a zh trigger title that the
+// runtime phrase dictionary translates; stub it so these checks cover this area's strings.
+const actionMenuStub = { name: 'BaseActionMenu', props: ['items'], template: '<button type="button" aria-label="More actions" />' }
+
 describe('Certificates en-US zero-leak rendering', () => {
   useEnglishLocale()
 
@@ -637,13 +670,84 @@ describe('Certificates en-US zero-leak rendering', () => {
     expect(card.text()).toContain('Emby Media')
     expect(collectLeakedChinese(card.element)).toEqual([])
 
-    const table = mount(CertTable, { props: { certificates: [cert], agent: { id: 'local', name: 'Local Agent' } } })
+    const table = mount(CertTable, { props: { certificates: [cert], agent: { id: 'local', name: 'Local Agent' } }, global: { stubs: { BaseActionMenu: actionMenuStub } } })
     mountedWrappers.push(table)
-    expect(table.text()).toContain('Linked Services')
+    expect(table.text()).toContain('Emby Media')
+    expect(table.text()).toContain('Auto ACME')
     expect(collectLeakedChinese(table.element)).toEqual([])
+
+    const idle = mount(CertTable, { props: { certificates: [{ ...cert, id: 2, used_by_services: [] }], agent: null, selectable: true }, global: { stubs: { BaseActionMenu: actionMenuStub } } })
+    mountedWrappers.push(idle)
+    expect(idle.text()).toContain('No linked services')
+    expect(collectLeakedChinese(idle.element)).toEqual([])
 
     const page = mountPage()
     await flushPromises()
     expect(collectLeakedChinese(page.element)).toEqual([])
+  })
+})
+
+describe('CertTable compact rows', () => {
+  const certs = [
+    { id: 1, agent_id: 'local', domain: 'ok.example.com', enabled: true, status: 'active', usage: 'https', certificate_type: 'acme', tags: ['a', 'b', 'c'] },
+    { id: 2, agent_id: 'local', domain: 'bad.example.com', enabled: true, status: 'error', last_error: 'dns timeout', usage: 'https', certificate_type: 'acme' },
+    { id: 3, agent_id: 'local', domain: 'relay-ca', enabled: true, status: 'active', usage: 'relay_ca', tags: ['system:relay-ca'] }
+  ]
+
+  it('renders one row per certificate with status, error, tag overflow and guarded actions', async () => {
+    const wrapper = mount(CertTable, { props: { certificates: certs, agent: { id: 'local', name: 'Local' } } })
+    mountedWrappers.push(wrapper)
+
+    const rows = wrapper.findAll('[data-testid="cert-row"]')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].text()).toContain('生效中')
+    expect(rows[0].text()).toContain('+1')
+    expect(rows[1].text()).toContain('签发失败')
+    expect(rows[1].text()).toContain('dns timeout')
+    expect(rows[0].find('[data-testid="cert-row-issue"]').exists()).toBe(false)
+    expect(rows[2].find('[data-testid="cert-row-delete"]').exists()).toBe(false)
+
+    await rows[1].get('[data-testid="cert-row-issue"]').trigger('click')
+    expect(wrapper.emitted('issue')[0][0]).toMatchObject({ id: 2 })
+    await rows[0].get('[data-testid="cert-row-delete"]').trigger('click')
+    expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 1 })
+
+    await rows[0].trigger('click')
+    expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 1 })
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('folds row actions into one menu for phone widths', async () => {
+    const wrapper = mount(CertTable, { props: { certificates: certs, agent: { id: 'local', name: 'Local' } } })
+    mountedWrappers.push(wrapper)
+
+    const menus = wrapper.findAllComponents({ name: 'BaseActionMenu' })
+    expect(menus).toHaveLength(3)
+    expect(menus[0].props('items').map((item) => item.id)).toEqual(['edit', 'delete'])
+    expect(menus[1].props('items').map((item) => item.id)).toEqual(['issue', 'edit', 'delete'])
+    expect(menus[2].props('items').map((item) => item.id)).toEqual(['edit'])
+
+    menus[1].vm.$emit('select', { id: 'issue' })
+    menus[0].vm.$emit('select', { id: 'delete' })
+    expect(wrapper.emitted('issue')[0][0]).toMatchObject({ id: 2 })
+    expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 1 })
+  })
+
+  it('selects rows instead of editing in bulk mode and exposes select-all', async () => {
+    const wrapper = mount(CertTable, {
+      props: { certificates: certs, agent: null, selectable: true, selectedKeys: new Set(['local:1']) }
+    })
+    mountedWrappers.push(wrapper)
+
+    const rows = wrapper.findAll('[data-testid="cert-row"]')
+    expect(rows[0].get('[data-testid="resource-row-select"]').element.checked).toBe(true)
+    expect(rows[0].get('[data-testid="cert-row-edit"]').attributes('disabled')).toBeDefined()
+
+    await rows[1].trigger('click')
+    expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 2 })
+    expect(wrapper.emitted('edit')).toBeUndefined()
+
+    await wrapper.get('[data-testid="cert-table-select-all"]').trigger('change')
+    expect(wrapper.emitted('select-all')).toHaveLength(1)
   })
 })

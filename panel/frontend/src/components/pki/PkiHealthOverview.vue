@@ -7,9 +7,7 @@
       :sub-label="domainSub"
     >
       <template #icon>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-        </svg>
+        <span class="i-ph-shield-check pki-health__icon" aria-hidden="true"></span>
       </template>
     </StatCard>
 
@@ -20,10 +18,7 @@
       :sub-label="t('infra.pki.statVersionSub')"
     >
       <template #icon>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="23 4 23 10 17 10"/>
-          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-        </svg>
+        <span class="i-ph-arrows-clockwise pki-health__icon" aria-hidden="true"></span>
       </template>
     </StatCard>
 
@@ -34,12 +29,7 @@
       :sub-label="countsSub"
     >
       <template #icon>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-          <circle cx="9" cy="7" r="4"/>
-          <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
-          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-        </svg>
+        <span class="i-ph-identification-badge pki-health__icon" aria-hidden="true"></span>
       </template>
     </StatCard>
 
@@ -50,9 +40,7 @@
       :sub-label="t('infra.pki.statRuntimeSub')"
     >
       <template #icon>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
-        </svg>
+        <span class="i-ph-pulse pki-health__icon" aria-hidden="true"></span>
       </template>
     </StatCard>
   </section>
@@ -103,6 +91,11 @@ const runtimeTone = computed(() => {
 
 .pki-health :deep(.stat-card) {
   min-width: 0;
+}
+
+.pki-health__icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 .pki-health :deep(.stat-card__value) {

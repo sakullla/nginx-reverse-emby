@@ -1,150 +1,174 @@
 <template>
-  <div class="rule-table">
-    <table class="rules-table" :class="{ 'rules-table--selectable': selectable }">
-      <thead>
-        <tr>
-          <th v-if="selectable" class="rules-table__col-select">
-            <input
-              type="checkbox"
-              class="rules-table__checkbox"
-              :aria-label="t('infra.common.selectAllPage')"
-              :checked="allSelected"
-              :indeterminate.prop="indeterminate"
-              :disabled="!listeners.length"
-              data-testid="relay-table-select-all"
-              @change="$emit('select-all')"
-            />
-          </th>
-          <th class="rules-table__col-toggle"></th>
-          <th class="rules-table__col-status">{{ t('infra.relay.colStatus') }}</th>
-          <th>{{ t('infra.relay.colName') }}</th>
-          <th>{{ t('infra.relay.colEndpoint') }}</th>
-          <th>{{ t('infra.relay.colServices') }}</th>
-          <th>{{ t('infra.relay.colTransport') }}</th>
-          <th>{{ t('infra.relay.colTls') }}</th>
-          <th v-if="showAgentColumn">{{ t('infra.relay.colNode') }}</th>
-          <th>{{ t('infra.relay.colTags') }}</th>
-          <th class="rules-table__col-actions">{{ t('infra.relay.colActions') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="listener in listeners"
-          :key="itemKey(listener)"
-          class="rules-table__row"
-          :class="{
-            'rules-table__row--disabled': !listener.enabled,
-            'rules-table__row--selected': selectable && isSelected(listener)
-          }"
-          @click="onRowClick(listener)"
+  <ResourceList class="relay-list" :aria-label="t('infra.relay.listAria')" data-testid="relay-list">
+    <template v-if="selectable" #header>
+      <label class="relay-list__select-all">
+        <input
+          type="checkbox"
+          class="relay-list__checkbox"
+          :aria-label="t('infra.common.selectAllPage')"
+          :checked="allSelected"
+          :indeterminate.prop="indeterminate"
+          :disabled="!listeners.length"
+          data-testid="relay-table-select-all"
+          @change="$emit('select-all')"
+        />
+        <span>{{ t('infra.common.selectAllPage') }}</span>
+      </label>
+    </template>
+
+    <ResourceRow
+      v-for="listener in listeners"
+      :key="itemKey(listener)"
+      :title="listener.name || `#${listener.id}`"
+      :selectable="selectable"
+      :selected="selectable && isSelected(listener)"
+      :select-label="t('infra.relay.selectListenerAria', { id: listener.id })"
+      :muted="!listener.enabled"
+      clickable
+      data-testid="relay-row"
+      @update:selected="$emit('select', listener)"
+      @open="onRowOpen(listener)"
+    >
+      <template #leading>
+        <span class="i-ph-arrows-left-right relay-list__icon"></span>
+      </template>
+
+      <template #title>
+        <span class="relay-list__title" :title="listener.name || `#${listener.id}`">{{ listener.name || `#${listener.id}` }}</span>
+      </template>
+
+      <template #badges>
+        <BaseBadge shape="square" mono size="sm" :tone="listener.transport_mode === 'quic' ? 'primary' : 'neutral'">
+          {{ listener.transport_mode === 'quic' ? 'QUIC' : 'TLS/TCP' }}
+        </BaseBadge>
+        <RouterLink
+          v-if="linksFor(listener).managedBy"
+          :to="`/services/${linksFor(listener).managedBy.id}`"
+          class="relay-list__managed"
+          :title="t('infra.relay.managedByTitle', { name: managedName(linksFor(listener).managedBy) })"
+          data-testid="relay-table-managed-badge"
+          @click.stop
         >
-          <td v-if="selectable" class="rules-table__cell-select" @click.stop>
-            <input
-              type="checkbox"
-              class="rules-table__checkbox"
-              :aria-label="t('infra.relay.selectListenerAria', { id: listener.id })"
-              :checked="isSelected(listener)"
-              @change="$emit('select', listener)"
-            />
-          </td>
-          <td @click.stop>
-            <button
-              type="button"
-              class="toggle"
-              :class="{ 'toggle--on': listener.enabled }"
-              :aria-label="listener.enabled ? t('infra.relay.toggleDisableAria') : t('infra.relay.toggleEnableAria')"
-              :title="listener.enabled ? t('infra.common.disabled') : t('infra.common.enabled')"
-              :disabled="selectable"
-              @click="$emit('toggle', listener)"
-            >
-              <span class="toggle__knob"></span>
-            </button>
-          </td>
-          <td>
-            <BaseBadge :tone="listener.enabled ? 'success' : 'neutral'" dot>
-              {{ listener.enabled ? t('infra.common.active') : t('infra.common.inactive') }}
-            </BaseBadge>
-          </td>
-          <td>
-            <div class="rules-table__url-cell">
-              <span class="rules-table__id">#{{ listener.id }}</span>
-              <span class="rules-table__url" :title="listener.name || `#${listener.id}`">
-                {{ listener.name || `#${listener.id}` }}
-              </span>
-              <RouterLink
-                v-if="linksFor(listener).managedBy"
-                :to="`/services/${linksFor(listener).managedBy.id}`"
-                class="relay-table__managed"
-                data-testid="relay-table-managed-badge"
-                @click.stop
-              >
-                {{ t('infra.relay.managedByBadge', { name: managedName(linksFor(listener).managedBy) }) }}
-              </RouterLink>
-            </div>
-          </td>
-          <td>
-            <span class="rules-table__url rules-table__url--backend" :title="formatPublicEndpoint(listener)">
-              {{ formatPublicEndpoint(listener) }}
-            </span>
-          </td>
-          <td @click.stop>
-            <ServiceRefLinks
-              v-if="linksFor(listener).referencedBy.length"
-              :services="linksFor(listener).referencedBy"
-              :max-visible="2"
-              compact
-            />
-            <span v-else class="rules-table__empty-cell">—</span>
-          </td>
-          <td>
-            <BaseBadge shape="square" mono :tone="listener.transport_mode === 'quic' ? 'primary' : 'warning'">
-              {{ listener.transport_mode === 'quic' ? 'QUIC' : 'TLS/TCP' }}
-            </BaseBadge>
-          </td>
-          <td class="rules-table__mono">{{ tlsLabel(listener) }}</td>
-          <td v-if="showAgentColumn">
-            <AgentBadge :item="listener" :agent="agent" />
-          </td>
-          <td>
-            <div class="rules-table__tags">
-              <span v-for="tag in (listener.tags || [])" :key="tag" class="tag">{{ tag }}</span>
-              <span v-if="!(listener.tags || []).length" class="rules-table__empty-cell">—</span>
-            </div>
-          </td>
-          <td @click.stop>
-            <div class="rules-table__actions">
-              <button type="button" class="btn-icon" :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', listener)">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                </svg>
-              </button>
-              <button type="button" class="btn-icon btn-icon--danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', listener)">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="3 6 5 6 21 6"/>
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-                </svg>
-              </button>
-            </div>
-          </td>
-        </tr>
-        <tr v-if="!listeners.length" class="empty-state-row">
-          <td :colspan="emptyColspan" class="empty-state">{{ t('infra.common.noData') }}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
+          <span class="i-ph-sparkle" aria-hidden="true"></span>
+          <span class="relay-list__managed-text">{{ t('infra.relay.managedByBadge', { name: managedName(linksFor(listener).managedBy) }) }}</span>
+        </RouterLink>
+        <BaseBadge
+          v-if="listener.allow_self_signed"
+          tone="warning"
+          size="sm"
+          :title="t('infra.relay.selfSignedTitle')"
+        >{{ t('infra.relay.selfSignedLabel') }}</BaseBadge>
+        <BaseBadge
+          v-for="tag in (listener.tags || []).slice(0, 2)"
+          :key="tag"
+          tone="neutral"
+          subtone="secondary"
+          size="sm"
+        >{{ tag }}</BaseBadge>
+        <span
+          v-if="(listener.tags || []).length > 2"
+          class="relay-list__more"
+          :title="listener.tags.slice(2).join(', ')"
+        >+{{ listener.tags.length - 2 }}</span>
+      </template>
+
+      <template #subtitle>
+        <span class="relay-list__sub">
+          <span class="relay-list__id">#{{ listener.id }}</span>
+          <span class="relay-list__endpoint" :title="formatPublicEndpoint(listener)">{{ formatPublicEndpoint(listener) }}</span>
+          <span>{{ tlsLabel(listener) }}</span>
+          <span v-if="showAgentColumn" class="relay-list__agent"><AgentBadge :item="listener" :agent="agent" /></span>
+        </span>
+      </template>
+
+      <template #meta>
+        <div class="relay-list__services" @click.stop>
+          <ServiceRefLinks
+            v-if="linksFor(listener).referencedBy.length"
+            :services="linksFor(listener).referencedBy"
+            :max-visible="2"
+            compact
+          />
+          <span v-else class="relay-list__muted">{{ t('infra.relay.unreferencedLabel') }}</span>
+        </div>
+      </template>
+
+      <template #status>
+        <StatusPill
+          :status="listener.enabled ? 'active' : 'disabled'"
+          :label="listener.enabled ? t('infra.common.active') : t('infra.common.inactive')"
+          size="sm"
+        />
+      </template>
+
+      <template #actions>
+        <BaseSwitch
+          size="sm"
+          class="relay-list__switch"
+          :model-value="Boolean(listener.enabled)"
+          :aria-label="listener.enabled ? t('infra.relay.toggleDisableAria') : t('infra.relay.toggleEnableAria')"
+          :disabled="selectable"
+          data-testid="relay-row-toggle"
+          @update:model-value="$emit('toggle', listener)"
+        />
+        <BaseActionMenu
+          class="relay-list__menu"
+          :items="menuItems"
+          data-testid="relay-row-menu"
+          @select="onMenuSelect(listener, $event)"
+        />
+        <BaseIconButton
+          class="relay-list__wide-action"
+          :title="t('infra.relay.actionTraffic')"
+          :disabled="selectable"
+          data-testid="relay-row-traffic"
+          @click="$emit('traffic-click', listener)"
+        >
+          <span class="i-ph-chart-line-up" aria-hidden="true"></span>
+        </BaseIconButton>
+        <BaseIconButton
+          class="relay-list__wide-action"
+          :title="t('infra.common.edit')"
+          :disabled="selectable"
+          data-testid="relay-row-edit"
+          @click="$emit('edit', listener)"
+        >
+          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+        </BaseIconButton>
+        <BaseIconButton
+          class="relay-list__wide-action"
+          tone="danger"
+          :title="t('infra.common.delete')"
+          :disabled="selectable"
+          data-testid="relay-row-delete"
+          @click="$emit('delete', listener)"
+        >
+          <span class="i-ph-trash" aria-hidden="true"></span>
+        </BaseIconButton>
+      </template>
+    </ResourceRow>
+
+    <li v-if="!listeners.length" class="relay-list__empty">{{ t('infra.common.noData') }}</li>
+  </ResourceList>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
+import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseIconButton from '../base/BaseIconButton.vue'
+import BaseSwitch from '../base/BaseSwitch.vue'
+import ResourceList from '../base/ResourceList.vue'
+import ResourceRow from '../base/ResourceRow.vue'
+import StatusPill from '../base/StatusPill.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
 import { formatServiceDisplayName, resolveListenerServiceLinks } from './serviceReferences.js'
 
+// Default compact Relay listener list: name, transport, public endpoint,
+// trust mode, owner/referencing services, enable switch and row actions.
 const props = defineProps({
   listeners: { type: Array, default: () => [] },
   agent: { type: Object, default: null },
@@ -154,11 +178,10 @@ const props = defineProps({
   allSelected: { type: Boolean, default: false },
   indeterminate: { type: Boolean, default: false },
 })
-const emit = defineEmits(['toggle', 'edit', 'delete', 'select', 'select-all'])
+const emit = defineEmits(['toggle', 'edit', 'delete', 'select', 'select-all', 'traffic-click'])
 const { t } = useI18n()
 
 const showAgentColumn = computed(() => !props.agent)
-const emptyColspan = computed(() => (showAgentColumn.value ? 10 : 9) + (props.selectable ? 1 : 0))
 
 function itemKey(listener) {
   return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
@@ -171,10 +194,22 @@ function isSelected(listener) {
   return false
 }
 
-function onRowClick(listener) {
-  if (props.selectable) {
-    emit('select', listener)
-  }
+// Phone widths fold the row actions (except the switch) into one menu.
+const menuItems = computed(() => (props.selectable ? [] : [
+  { id: 'traffic', label: t('infra.relay.actionTraffic') },
+  { id: 'edit', label: t('infra.common.edit') },
+  { id: 'delete', label: t('infra.common.delete'), tone: 'danger' },
+]))
+
+function onMenuSelect(listener, item) {
+  if (item?.id === 'traffic') emit('traffic-click', listener)
+  else if (item?.id === 'edit') emit('edit', listener)
+  else if (item?.id === 'delete') emit('delete', listener)
+}
+
+function onRowOpen(listener) {
+  if (props.selectable) emit('select', listener)
+  else emit('edit', listener)
 }
 
 function linksFor(listener) {
@@ -187,10 +222,11 @@ function managedName(owner) {
 }
 
 function tlsLabel(l) {
-  if (l.tls_mode === 'pin_and_ca') return 'Pin + CA'
+  if (l.trust_mode_source === 'auto') return t('infra.relay.trustAutoLabel')
+  if (l.tls_mode === 'pin_and_ca') return t('infra.relay.trustPinCaLabel')
   if (l.tls_mode === 'pin_only') return t('infra.relay.trustPinOnlyLabel')
   if (l.tls_mode === 'ca_only') return t('infra.relay.trustCaOnlyLabel')
-  return '—'
+  return t('infra.relay.trustCompatLabel')
 }
 
 function formatPublicEndpoint(l) {
@@ -201,220 +237,140 @@ function formatPublicEndpoint(l) {
 </script>
 
 <style scoped>
-.rule-table {
-  overflow-x: auto;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-panel, var(--color-bg-surface));
-  box-shadow: var(--shadow-xs);
+.relay-list__select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
 }
 
-.rules-table {
-  width: 100%;
-  border-collapse: collapse;
-  min-width: 860px;
-}
-
-.rules-table th {
-  text-align: left;
-  padding: 0.7rem 1rem;
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  color: var(--color-text-muted);
-  border-bottom: 1px solid var(--color-border-subtle);
-  white-space: nowrap;
-}
-
-.rules-table__col-select { width: 2.5rem; }
-.rules-table__col-toggle { width: 3rem; }
-.rules-table__col-status { width: 6.5rem; }
-.rules-table__col-actions { width: 5.25rem; }
-
-.rules-table__checkbox {
-  width: 16px;
-  height: 16px;
+.relay-list__checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
   accent-color: var(--color-primary);
   cursor: pointer;
 }
 
-.rules-table__row--selected {
-  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+.relay-list__icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
-.rules-table__row {
-  border-bottom: 1px solid var(--color-border-subtle);
-  transition: background-color var(--duration-fast) var(--ease-default);
-}
-
-.rules-table__row:last-child {
-  border-bottom: none;
-}
-
-.rules-table__row:hover {
-  background: var(--color-bg-hover);
-}
-
-.rules-table__row--disabled {
-  opacity: 0.62;
-}
-
-.rules-table td {
-  padding: 0.75rem 1rem;
-  vertical-align: middle;
-}
-
-.rules-table__url-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+.relay-list__title {
   min-width: 0;
-  max-width: 18rem;
-}
-
-.rules-table__id {
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: 650;
-  line-height: 1.2;
-}
-
-.rules-table__url {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--color-text-primary);
-  line-height: 1.35;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
 }
 
-.rules-table__url--backend {
-  max-width: 16rem;
-  color: var(--color-text-secondary);
-}
-
-.relay-table__managed {
+.relay-list__managed {
   display: inline-flex;
   align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  padding: 0.1rem 0.42rem;
-  border-radius: var(--radius-sm);
+  gap: var(--space-1);
+  max-width: 16rem;
+  height: 1.375rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
   background: var(--color-primary-50);
   color: var(--color-primary);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.relay-table__managed:hover {
-  text-decoration: underline;
-}
-
-.rules-table__mono {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-
-.rules-table__tags {
-  display: flex;
-  gap: 0.25rem;
-  flex-wrap: wrap;
-  max-width: 12rem;
-}
-
-.rules-table__empty-cell {
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
-}
-
-.rules-table__actions {
-  display: flex;
-  gap: 0.2rem;
-}
-
-.rules-table__actions .btn-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-default);
-}
-
-.rules-table__actions .btn-icon:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-primary);
-}
-
-.rules-table__actions .btn-icon--danger:hover {
-  background: var(--color-danger-50);
-  color: var(--color-danger);
-}
-
-.toggle {
-  width: 36px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  border: none;
-  background: var(--color-bg-subtle);
-  cursor: pointer;
-  position: relative;
-  transition: background var(--duration-normal) var(--ease-default);
-  padding: 0;
-}
-
-.toggle--on { background: var(--color-primary); }
-
-.toggle__knob {
-  position: absolute;
-  top: var(--space-0-5);
-  left: var(--space-0-5);
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--color-text-inverse);
-  transition: transform var(--duration-normal) var(--ease-default);
-  box-shadow: var(--shadow-xs);
-}
-
-.toggle--on .toggle__knob { transform: translateX(16px); }
-
-.tag {
-  display: inline-flex;
-  align-items: center;
-  height: 1.25rem;
-  font-size: var(--text-2xs);
-  padding: 0 var(--space-1-5);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
-  color: var(--color-text-secondary);
-  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  white-space: nowrap;
+  text-decoration: none;
   box-sizing: border-box;
 }
 
-tbody tr.empty-state-row:hover { background: transparent; }
+.relay-list__managed:hover {
+  background: var(--color-primary-100);
+}
 
-.empty-state {
-  text-align: center;
-  padding: 2rem 1rem;
+.relay-list__managed:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.relay-list__managed-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.relay-list__more {
   color: var(--color-text-tertiary);
-  font-size: 0.875rem;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.relay-list__sub {
+  display: inline;
+  min-width: 0;
+}
+
+.relay-list__sub > span + span::before {
+  content: '·';
+  margin: 0 var(--space-1-5);
+  color: var(--color-text-tertiary);
+}
+
+.relay-list__id,
+.relay-list__endpoint {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.relay-list__agent {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.relay-list__services {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 22rem;
+}
+
+.relay-list__muted {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.relay-list__switch {
+  margin-right: var(--space-1);
+}
+
+.relay-list .relay-list__menu {
+  display: none;
+}
+
+.relay-list__empty {
+  padding: var(--space-8) var(--space-4);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .relay-list :deep(.resource-row__badges) {
+    flex: 1 1 100%;
+  }
+
+  .relay-list .relay-list__menu {
+    display: inline-flex;
+  }
+
+  .relay-list .relay-list__wide-action {
+    display: none;
+  }
+
+  .relay-list__services {
+    max-width: 100%;
+  }
 }
 </style>

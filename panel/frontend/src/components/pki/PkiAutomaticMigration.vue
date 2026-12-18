@@ -165,7 +165,6 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px 14px;
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
   font-size: var(--text-sm);
@@ -180,7 +179,7 @@ onUnmounted(() => {
 }
 
 .migration-error {
-  color: var(--color-danger);
+  color: var(--color-danger-text);
   font-size: var(--text-sm);
 }
 

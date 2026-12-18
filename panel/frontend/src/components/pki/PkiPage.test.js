@@ -341,7 +341,10 @@ describe('PkiPage behavior boundary', () => {
     const wrapper = await mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('当前为内部 PKI 域')
+    // The domain explanation moved behind the certificate-center InfoTip.
+    expect(wrapper.text()).not.toContain('当前为内部 PKI 域')
+    await wrapper.get('.cert-center [data-testid="info-tip-trigger"]').trigger('click')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('当前为内部 PKI 域')
     expect(wrapper.text()).toContain('内部 PKI')
     expect(wrapper.text()).toContain('香港边缘节点')
     expect(wrapper.text()).toContain('本机 Agent')

@@ -1,48 +1,40 @@
 <template>
   <BaseModal
     :model-value="visible"
-    :title="`ID ${id} 存在于多个节点`"
-    subtitle="该 ID 在多个 agent 上均有匹配，请选择要跳转的节点"
+    :title="t('infra.idCandidate.title', { id })"
+    :subtitle="t('infra.idCandidate.subtitle')"
     size="md"
+    show-footer
     @update:model-value="$emit('update:visible', $event)"
   >
-    <div class="candidate-list">
-      <button
-        v-for="(candidate, index) in candidates"
-        :key="index"
-        class="candidate-item"
-        @click="handleSelect(candidate)"
-      >
-        <div class="candidate-item__agent">
-          <span class="candidate-item__label">节点</span>
-          <span class="candidate-item__value">{{ candidate.agentId }}</span>
-        </div>
-        <div class="candidate-item__detail">
-          <span class="candidate-item__label">类型</span>
-          <span class="candidate-item__value">{{ typeLabel(candidate.type) }}</span>
-        </div>
-        <div v-if="candidate.record.name || candidate.record.domain" class="candidate-item__detail">
-          <span class="candidate-item__label">名称</span>
-          <span class="candidate-item__value">{{ candidate.record.name || candidate.record.domain }}</span>
-        </div>
-      </button>
-    </div>
+    <ul class="candidate-list">
+      <li v-for="(candidate, index) in candidates" :key="index">
+        <button
+          type="button"
+          class="candidate-item"
+          data-testid="id-candidate"
+          @click="handleSelect(candidate)"
+        >
+          <span class="candidate-item__icon i-ph-hard-drives" aria-hidden="true"></span>
+          <span class="candidate-item__main">
+            <span class="candidate-item__value">{{ candidate.record?.name || candidate.record?.domain || `#${id}` }}</span>
+            <span class="candidate-item__meta">{{ t('infra.idCandidate.nodeLabel') }} {{ candidate.agentId }} · {{ typeLabel(candidate.type) }}</span>
+          </span>
+          <span class="candidate-item__go i-ph-caret-right" aria-hidden="true"></span>
+        </button>
+      </li>
+    </ul>
 
     <template #footer>
-      <button class="btn btn--secondary" @click="$emit('update:visible', false)">取消</button>
+      <BaseButton variant="secondary" @click="$emit('update:visible', false)">{{ t('infra.common.cancel') }}</BaseButton>
     </template>
   </BaseModal>
 </template>
 
 <script setup>
+import BaseButton from './base/BaseButton.vue'
 import BaseModal from './base/BaseModal.vue'
-
-const TYPE_LABELS = {
-  rule: 'HTTP 规则',
-  l4: 'L4 规则',
-  cert: '证书',
-  relay: 'Relay 监听器'
-}
+import { useI18n } from '../i18n'
 
 defineProps({
   visible: { type: Boolean, default: false },
@@ -51,9 +43,12 @@ defineProps({
 })
 
 const emit = defineEmits(['update:visible', 'select'])
+const { t } = useI18n()
 
 function typeLabel(type) {
-  return TYPE_LABELS[type] || type
+  const key = `infra.idCandidate.types.${type}`
+  const translated = t(key)
+  return translated === key ? type : translated
 }
 
 function handleSelect(candidate) {
@@ -64,47 +59,68 @@ function handleSelect(candidate) {
 
 <style scoped>
 .candidate-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .candidate-item {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: var(--border-width-thin) solid var(--color-border-default);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-surface);
-  cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default);
-  text-align: left;
+  gap: var(--space-3);
   width: 100%;
+  padding: var(--space-2-5) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-default);
 }
 
 .candidate-item:hover {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-primary-50);
 }
 
-.candidate-item__agent,
-.candidate-item__detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
+.candidate-item:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
-.candidate-item__label {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+.candidate-item__icon {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--color-primary);
+}
+
+.candidate-item__main {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 
 .candidate-item__value {
-  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-primary);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
+}
+
+.candidate-item__meta {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.candidate-item__go {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
 }
 </style>

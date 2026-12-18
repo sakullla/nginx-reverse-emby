@@ -578,9 +578,8 @@ async function handleSubmit() {
   flex-direction: column;
   gap: 0.65rem;
   padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-panel, var(--color-bg-surface));
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 
 .form-section--compact {
@@ -611,12 +610,14 @@ async function handleSubmit() {
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-xs);
+  font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default),
+  transition: box-shadow var(--duration-fast) var(--ease-default),
               background-color var(--duration-fast) var(--ease-default);
 }
 
@@ -632,11 +633,17 @@ async function handleSubmit() {
 }
 
 .template-card:hover {
-  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
 }
 
-.template-card--active {
-  border-color: var(--color-primary);
+.template-card:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.template-card--active,
+.template-card--active:hover {
+  box-shadow: inset 0 0 0 1.5px var(--color-primary);
   background: var(--color-primary-50);
   box-shadow: var(--shadow-focus);
 }
@@ -708,19 +715,16 @@ async function handleSubmit() {
   border-radius: var(--radius-md);
   font-size: var(--text-xs);
   line-height: 1.55;
-  border: 1px solid transparent;
 }
 
 .cert-banner--warn {
-  background: var(--color-warning-50);
-  border-color: color-mix(in srgb, var(--color-warning) 20%, transparent);
-  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .cert-banner--info {
   background: var(--color-primary-50);
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
-  color: var(--color-primary);
+  color: var(--color-text-secondary);
 }
 
 .tag-input {
@@ -800,7 +804,7 @@ async function handleSubmit() {
   left: 2px;
   width: 18px;
   height: 18px;
-  background: white;
+  background: var(--color-on-primary);
   border-radius: var(--radius-full);
   transition: transform var(--duration-fast) var(--ease-default);
   box-shadow: var(--shadow-xs);

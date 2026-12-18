@@ -44,25 +44,14 @@
         :disabled="selectable"
         @click="$emit('toggle', listener)"
       >
-        <svg v-if="listener.enabled" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <rect x="6" y="4" width="4" height="16" rx="1"/>
-          <rect x="14" y="4" width="4" height="16" rx="1"/>
-        </svg>
-        <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-          <polygon points="5 3 19 12 5 21 5 3"/>
-        </svg>
+        <span v-if="listener.enabled" class="i-ph-pause-fill" aria-hidden="true"></span>
+        <span v-else class="i-ph-play-fill" aria-hidden="true"></span>
       </BaseIconButton>
       <BaseIconButton :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', listener)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-        </svg>
+        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
       </BaseIconButton>
       <BaseIconButton tone="danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', listener)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"/>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-        </svg>
+        <span class="i-ph-trash" aria-hidden="true"></span>
       </BaseIconButton>
     </template>
 
@@ -73,9 +62,7 @@
         :title="t('infra.relay.managedByTitle', { name: managedByName })"
         data-testid="relay-managed-badge"
       >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-          <path d="M12 2L15 8l6 1-4.5 4.2L17.8 20 12 16.8 6.2 20l1.3-6.8L3 9l6-1 3-6z"/>
-        </svg>
+        <span class="i-ph-sparkle" aria-hidden="true"></span>
         <span>{{ t('infra.relay.managedByBadge', { name: managedByName }) }}</span>
       </RouterLink>
     </div>
@@ -297,8 +284,7 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
 
 <style scoped>
 .relay-card--selected {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 35%, transparent);
+  box-shadow: 0 0 0 2px var(--color-primary), var(--shadow-surface);
 }
 
 .relay-card__select {
@@ -315,8 +301,8 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
   max-width: min(18rem, 100%);
   margin-right: 0.1rem;
   font-family: var(--font-mono);
-  font-size: 0.9375rem;
-  font-weight: 700;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   line-height: 1.2;
   letter-spacing: -0.02em;
@@ -341,13 +327,12 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
   align-items: center;
   gap: 0.35rem;
   max-width: 100%;
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, transparent);
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
   background: var(--color-primary-50);
   color: var(--color-primary);
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
   text-decoration: none;
   line-height: 1.3;
   transition: border-color var(--duration-fast) var(--ease-default),
@@ -362,7 +347,7 @@ const hasTags = computed(() => Array.isArray(props.listener.tags) && props.liste
 }
 
 .relay-card__managed-link:hover {
-  border-color: var(--color-primary);
+  background: var(--color-primary-100);
 }
 
 .relay-card__mapping {

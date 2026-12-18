@@ -8,6 +8,7 @@ import RelayTable from '../components/relay/RelayTable.vue'
 import { messageStore } from '../stores/messages'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
+const updateListenerMutate = vi.fn()
 let route
 let routerReplace
 let selectedAgentId
@@ -51,7 +52,7 @@ vi.mock('../hooks/useRelayListeners', () => ({
     mutateAsync: (...args) => deleteListenerMutateAsync(...args),
     isPending: ref(false)
   }),
-  useUpdateRelayListener: () => ({ mutate: vi.fn() })
+  useUpdateRelayListener: () => ({ mutate: (...args) => updateListenerMutate(...args) })
 }))
 
 vi.mock('../hooks/useTrafficSummaryForResources', () => ({
@@ -88,20 +89,20 @@ function mountPage() {
       stubs: {
         RouterLink: { props: ['to'], template: '<a><slot /></a>' },
         OperationStatusList: true,
-        ResourceListFilterBar: {
-          name: 'ResourceListFilterBar',
-          props: ['agentId', 'agentBaseline', 'agents', 'q', 'searchPlaceholder', 'filterFields', 'filterValues'],
-          template: '<div class="filter-bar-stub"><div class="filter-bar-stub__trailing"><slot name="trailing" /></div></div>'
+        InfraListToolbar: {
+          name: 'InfraListToolbar',
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'agents', 'showViewToggle', 'view'],
+          emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
+          template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
-        ViewToggle: {
-          name: 'ViewToggle',
-          props: ['view'],
-          template: '<div class="view-toggle-stub" />'
-        },
         ListPagination: true,
         IdCandidateModal: true,
-        TrafficTrendModal: true,
+        TrafficTrendModal: {
+          name: 'TrafficTrendModal',
+          props: ['visible', 'agentId', 'scopeType', 'scopeId', 'scopeLabel', 'direction'],
+          template: '<div class="trend-stub" />'
+        },
         CreateAgentPicker: true,
         BaseModal: true,
         RelayListenerForm: true,
@@ -123,7 +124,7 @@ function mountPage() {
         RelayTable: {
           name: 'RelayTable',
           props: ['listeners', 'agent', 'serviceLinksByListener', 'selectable', 'selectedKeys', 'allSelected', 'indeterminate'],
-          emits: ['select', 'select-all', 'delete'],
+          emits: ['select', 'select-all', 'delete', 'toggle', 'traffic-click'],
           template: '<div class="relay-table-stub" />'
         }
       }
@@ -164,7 +165,8 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     listenersPageData = { items: [], total: 0, page: 1, page_size: 20 }
   })
 
-  it('places ViewToggle inside ResourceListFilterBar #trailing instead of header actions', async () => {
+  it('keeps the view switch in the list toolbar, defaults to compact rows and maps filter events', async () => {
+    localStorage.removeItem('view:relay')
     listenersPageData = {
       items: [{ id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_host: '0.0.0.0', listen_port: 8443 }],
       total: 1,
@@ -174,8 +176,38 @@ describe('RelayListenersPage toolbar & boundary states', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.find('.relay-page__header-right .view-toggle-stub').exists()).toBe(false)
-    expect(wrapper.find('.filter-bar-stub__trailing .view-toggle-stub').exists()).toBe(true)
+    expect(wrapper.find('.page-header .view-toggle-stub').exists()).toBe(false)
+    expect(wrapper.get('.filter-bar-stub .view-toggle-stub').attributes('data-view')).toBe('list')
+    expect(wrapper.find('.relay-table-stub').isVisible()).toBe(true)
+
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    expect(toolbar.props('fields').map((field) => field.key)).toEqual(['enabled', 'ownership', 'tags', 'certificate_id', 'sync'])
+    toolbar.vm.$emit('update:filter', { key: 'sync', value: 'pending' })
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1', sync: 'pending' } })
+    toolbar.vm.$emit('clear-filters')
+    await flushPromises()
+    expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
+    localStorage.removeItem('view:relay')
+  })
+
+  it('opens the traffic trend modal and toggles listeners from compact rows', async () => {
+    const listener = { id: 1, name: 'relay-us', agent_id: 1, enabled: true, listen_port: 8443 }
+    listenersPageData = { items: [listener], total: 1, page: 1, page_size: 20 }
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const table = wrapper.findComponent({ name: 'RelayTable' })
+    table.vm.$emit('traffic-click', listener)
+    await flushPromises()
+    const trend = wrapper.findComponent({ name: 'TrafficTrendModal' })
+    expect(trend.props('visible')).toBe(true)
+    expect(trend.props('scopeType')).toBe('relay_listener')
+    expect(trend.props('scopeId')).toBe('1')
+
+    table.vm.$emit('toggle', listener)
+    await flushPromises()
+    expect(updateListenerMutate).toHaveBeenCalledWith({ id: 1, enabled: false, agentId: '1' })
   })
 
   it('shows ErrorState when the list fails with no data and retries via refetch', async () => {
@@ -331,9 +363,8 @@ describe('RelayListenersPage single root and dirty guard', () => {
         stubs: {
           RouterLink: { props: ['to'], template: '<a><slot /></a>' },
           OperationStatusList: true,
-          ResourceListFilterBar: true,
+          InfraListToolbar: true,
           SkeletonList: true,
-          ViewToggle: true,
           ListPagination: true,
           IdCandidateModal: true,
           TrafficTrendModal: true,
@@ -563,6 +594,10 @@ describe('Relay listener managed ownership and service references', () => {
   })
 })
 
+// BaseActionMenu (design-system component) carries a zh trigger title that the
+// runtime phrase dictionary translates; stub it so these checks cover this area's strings.
+const actionMenuStub = { name: 'BaseActionMenu', props: ['items'], template: '<button type="button" aria-label="More actions" />' }
+
 describe('Relay listeners en-US zero-leak rendering', () => {
   useEnglishLocale()
 
@@ -603,6 +638,7 @@ describe('Relay listeners en-US zero-leak rendering', () => {
     expect(collectLeakedChinese(card.element)).toEqual([])
 
     const table = mount(RelayTable, {
+      global: { stubs: { BaseActionMenu: actionMenuStub } },
       props: {
         listeners: [listener],
         agent: { id: 'local', name: 'Local Agent' },
@@ -615,11 +651,73 @@ describe('Relay listeners en-US zero-leak rendering', () => {
       }
     })
     mountedWrappers.push(table)
-    expect(table.text()).toContain('Linked Services')
+    expect(table.text()).toContain('Auto-managed by Jellyfin Portal')
+    expect(table.text()).toContain('Auto Trust')
     expect(collectLeakedChinese(table.element)).toEqual([])
 
     const page = mountPage()
     await flushPromises()
     expect(collectLeakedChinese(page.element)).toEqual([])
+  })
+})
+
+describe('RelayTable compact rows', () => {
+  const listeners = [
+    { id: 1, agent_id: 'local', name: 'relay-a', enabled: true, public_host: 'r1.example.com', public_port: 7443, transport_mode: 'quic', tags: ['a', 'b', 'c'] },
+    { id: 2, agent_id: 'local', name: 'relay-b', enabled: false, bind_hosts: ['10.0.0.2'], listen_port: 8443, transport_mode: 'tls_tcp' }
+  ]
+
+  it('shows endpoint, transport, status and emits row actions', async () => {
+    const wrapper = mount(RelayTable, {
+      props: { listeners, agent: { id: 'local', name: 'Local' } },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(wrapper)
+
+    const rows = wrapper.findAll('[data-testid="relay-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('r1.example.com:7443')
+    expect(rows[0].text()).toContain('QUIC')
+    expect(rows[0].text()).toContain('+1')
+    expect(rows[1].text()).toContain('10.0.0.2:8443')
+    expect(rows[1].text()).toContain('TLS/TCP')
+    expect(rows[1].text()).toContain('已禁用')
+
+    await rows[0].get('[data-testid="relay-row-toggle"] [role="switch"]').trigger('click')
+    expect(wrapper.emitted('toggle')[0][0]).toMatchObject({ id: 1 })
+    await rows[0].get('[data-testid="relay-row-traffic"]').trigger('click')
+    expect(wrapper.emitted('traffic-click')[0][0]).toMatchObject({ id: 1 })
+    await rows[1].get('[data-testid="relay-row-delete"]').trigger('click')
+    expect(wrapper.emitted('delete')[0][0]).toMatchObject({ id: 2 })
+    await rows[1].trigger('click')
+    expect(wrapper.emitted('edit')[0][0]).toMatchObject({ id: 2 })
+  })
+
+  it('folds traffic, edit and delete into the row menu while keeping the switch', async () => {
+    const wrapper = mount(RelayTable, {
+      props: { listeners, agent: null },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(wrapper)
+
+    const menu = wrapper.findAllComponents({ name: 'BaseActionMenu' })[0]
+    expect(menu.props('items').map((item) => item.id)).toEqual(['traffic', 'edit', 'delete'])
+    menu.vm.$emit('select', { id: 'traffic' })
+    expect(wrapper.emitted('traffic-click')[0][0]).toMatchObject({ id: 1 })
+  })
+
+  it('selects rows in bulk mode and disables row actions', async () => {
+    const wrapper = mount(RelayTable, {
+      props: { listeners, agent: null, selectable: true, selectedKeys: ['local:2'] },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(wrapper)
+
+    const rows = wrapper.findAll('[data-testid="relay-row"]')
+    expect(rows[1].get('[data-testid="resource-row-select"]').element.checked).toBe(true)
+    expect(rows[0].get('[data-testid="relay-row-edit"]').attributes('disabled')).toBeDefined()
+    await rows[0].trigger('click')
+    expect(wrapper.emitted('select')[0][0]).toMatchObject({ id: 1 })
+    expect(wrapper.emitted('edit')).toBeUndefined()
   })
 })

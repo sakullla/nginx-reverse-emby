@@ -53,12 +53,25 @@ export default {
       unsavedCancel: 'Keep Editing'
     },
 
+    idCandidate: {
+      title: 'ID {id} exists on several nodes',
+      subtitle: 'Several nodes have this ID. Choose the node to open.',
+      nodeLabel: 'Node',
+      types: {
+        rule: 'HTTP rule',
+        l4: 'L4 rule',
+        cert: 'Certificate',
+        relay: 'Relay listener'
+      }
+    },
+
     certCenter: {
       eyebrow: 'Certificate Center',
       publicTab: 'Public Certificates',
       internalTab: 'Internal PKI',
       publicHint: 'Public certificates issue HTTPS certs for web services. Switch to Internal PKI for node-to-node certificates.',
-      internalHint: 'Internal PKI domain issues mutual-TLS certificates between nodes. Switch to Public Certificates for website HTTPS.'
+      internalHint: 'Internal PKI domain issues mutual-TLS certificates between nodes. Switch to Public Certificates for website HTTPS.',
+      hintLabel: 'Public certificates vs. internal PKI'
     },
 
     certs: {
@@ -134,7 +147,11 @@ export default {
       colExpiresAt: 'Expires',
       colNode: 'Node',
       colTags: 'Tags',
-      colActions: 'Actions'
+      colActions: 'Actions',
+      listAria: 'Certificate list',
+      noLinkedServices: 'No linked services',
+      copyErrorLabel: 'Copy error',
+      emptyHint: 'Issue or upload HTTPS certificates for web services.'
     },
 
     certForm: {
@@ -583,7 +600,10 @@ export default {
       colTls: 'TLS',
       colNode: 'Node',
       colTags: 'Tags',
-      colActions: 'Actions'
+      colActions: 'Actions',
+      listAria: 'Relay listener list',
+      autoManageNote: 'Services that need a relay create listeners automatically; use this page for advanced management.',
+      emptyHint: 'Create a listener only when you build a multi-hop relay chain by hand.'
     },
 
     relayForm: {
@@ -691,7 +711,7 @@ export default {
     egress: {
       eyebrow: 'Advanced',
       title: 'Egress Profiles',
-      description: 'Manage outbound proxy profiles referenced by web and port services in advanced settings',
+      description: 'Outbound paths services use to reach their backends.',
       statsAria: 'Egress profile statistics',
       statTotalLabel: 'Profiles',
       statEnabledLabel: 'Enabled',
@@ -720,7 +740,13 @@ export default {
         http: 'HTTP Proxy',
         https: 'HTTPS Proxy',
         unknown: 'Unknown Type'
-      }
+      },
+      helpLabel: 'About egress profiles',
+      helpBody: 'An egress profile defines the outbound path (direct or proxy) a service uses to reach its backend. Reference it in the service advanced settings.',
+      searchPlaceholder: 'Search name / proxy URL / description',
+      statusFilterLabel: 'Filter by status',
+      noMatchTitle: 'No matching egress profiles',
+      listAria: 'Egress profile list'
     },
 
     egressForm: {

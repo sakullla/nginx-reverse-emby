@@ -7,10 +7,7 @@
     >
       <template #actions>
         <BaseButton variant="secondary" :disabled="loading" :loading="loading" @click="loadAll">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <polyline points="23 4 23 10 17 10"/>
-            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-          </svg>
+          <span class="i-ph-arrows-clockwise" aria-hidden="true"></span>
           {{ t('infra.common.refresh') }}
         </BaseButton>
       </template>
@@ -121,7 +118,6 @@
       <PkiSection
         :title="t('infra.pki.backupSectionTitle')"
         :description="t('infra.pki.backupSectionDesc')"
-        :eyebrow="t('infra.pki.backupSectionEyebrow')"
         :aria-label="t('infra.pki.backupSectionAria')"
         collapsible
         storage-key="nre.pki.section.backup"
@@ -149,7 +145,6 @@
       <PkiSection
         :title="t('infra.pki.auditSectionTitle')"
         :description="t('infra.pki.auditSectionDesc')"
-        :eyebrow="t('infra.pki.auditSectionEyebrow')"
         :aria-label="t('infra.pki.auditSectionAria')"
         collapsible
         storage-key="nre.pki.section.audit"
@@ -1037,10 +1032,14 @@ onMounted(loadAll)
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
   padding-bottom: var(--space-8);
   animation: fadeIn var(--duration-normal) var(--ease-default) both;
   min-width: 0;
+}
+
+.pki-page > .cert-center {
+  margin-bottom: 0;
 }
 
 .pki-dialog-form {
@@ -1053,18 +1052,15 @@ onMounted(loadAll)
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  padding: 0.7rem 0.85rem;
+  padding: var(--space-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-subtle);
-  background: color-mix(in srgb, var(--color-bg-subtle) 70%, var(--color-bg-surface));
+  background: var(--color-bg-subtle);
 }
 
 .pki-target-chip__label {
   color: var(--color-text-tertiary);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .pki-target-chip code {
@@ -1097,7 +1093,7 @@ onMounted(loadAll)
   box-sizing: border-box;
   min-height: 2.5rem;
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
   padding: 0.55rem 0.75rem;

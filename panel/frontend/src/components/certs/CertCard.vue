@@ -50,9 +50,7 @@
         :title="t('infra.certs.statusIssuing')"
         disabled
       >
-        <svg class="cert-card__spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-        </svg>
+        <span class="i-ph-circle-notch cert-card__spin" aria-hidden="true"></span>
       </BaseIconButton>
       <BaseIconButton
         v-else-if="cert.status === 'pending' || cert.status === 'error'"
@@ -61,21 +59,13 @@
         :disabled="selectable"
         @click="$emit('issue', cert)"
       >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-        </svg>
+        <span class="i-ph-seal-check" aria-hidden="true"></span>
       </BaseIconButton>
       <BaseIconButton :title="t('infra.common.edit')" :disabled="selectable" @click="$emit('edit', cert)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-        </svg>
+        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
       </BaseIconButton>
       <BaseIconButton v-if="canDelete" tone="danger" :title="t('infra.common.delete')" :disabled="selectable" @click="$emit('delete', cert)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="3 6 5 6 21 6"/>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-        </svg>
+        <span class="i-ph-trash" aria-hidden="true"></span>
       </BaseIconButton>
     </template>
 
@@ -116,7 +106,7 @@
       </div>
       <CopyButton
         :value="cert.last_error"
-        :label="locale === 'en-US' ? 'Copy error' : '复制错误信息'"
+        :label="t('infra.certs.copyErrorLabel')"
         data-testid="cert-copy-error"
       />
     </div>
@@ -305,8 +295,7 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
 
 <style scoped>
 .cert-card--selected {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 35%, transparent);
+  box-shadow: 0 0 0 2px var(--color-primary), var(--shadow-surface);
 }
 
 .cert-card__select {
@@ -331,8 +320,8 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
   max-width: min(18rem, 100%);
   margin-right: 0.1rem;
   font-family: var(--font-mono);
-  font-size: 0.9375rem;
-  font-weight: 700;
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   line-height: 1.25;
   letter-spacing: -0.02em;
@@ -394,10 +383,10 @@ const canDelete = computed(() => !isSystemRelayCA(props.cert))
   align-items: flex-start;
   gap: var(--space-1);
   font-size: 0.75rem;
-  color: var(--color-danger);
-  background: var(--color-danger-50);
-  padding: 0.375rem 0.5rem;
-  border-radius: var(--radius-sm);
+  color: var(--color-danger-text);
+  background: var(--color-danger-soft);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
   line-height: 1.5;
 }
 

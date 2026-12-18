@@ -1,10 +1,8 @@
 <template>
   <header class="cert-center">
     <PageHeader
-      :eyebrow="t('infra.certCenter.eyebrow')"
       :title="title"
       :description="subtitle"
-      compact
       class="cert-center__header"
     >
       <template v-if="$slots.actions" #actions>
@@ -19,13 +17,12 @@
         :model-value="activeDomain"
         @update:model-value="onDomainChange"
       />
-      <BaseCallout
-        class="cert-center__callout"
-        tone="neutral"
-        compact
-      >
-        {{ activeDomain === 'public' ? t('infra.certCenter.publicHint') : t('infra.certCenter.internalHint') }}
-      </BaseCallout>
+      <InfoTip
+        class="cert-center__hint"
+        :label="t('infra.certCenter.hintLabel')"
+        :content="activeDomain === 'public' ? t('infra.certCenter.publicHint') : t('infra.certCenter.internalHint')"
+        placement="bottom"
+      />
     </div>
   </header>
 </template>
@@ -33,11 +30,13 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import BaseCallout from '../base/BaseCallout.vue'
 import BaseTabs from '../base/BaseTabs.vue'
+import InfoTip from '../base/InfoTip.vue'
 import PageHeader from '../base/PageHeader.vue'
 import { useI18n } from '../../i18n'
 
+// Certificate center page chrome: one compact header plus the public /
+// internal domain tabs. The domain explanation lives behind an InfoTip.
 const props = defineProps({
   domain: {
     type: String,
@@ -84,15 +83,18 @@ function onDomainChange(next) {
 
 .cert-center__nav {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .cert-center__tabs {
+  flex: 1 1 auto;
   margin: 0;
+  min-width: 0;
 }
 
-.cert-center__callout {
-  margin: 0;
+.cert-center__hint {
+  flex-shrink: 0;
 }
 </style>
