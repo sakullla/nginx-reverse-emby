@@ -7,12 +7,13 @@
       </RouterLink>
       <nav v-else-if="crumbs.title" class="topbar__crumbs" :aria-label="t('nav.breadcrumbAria')">
         <template v-if="crumbs.section">
-          <component
-            :is="crumbs.sectionTo ? 'RouterLink' : 'span'"
+          <RouterLink
+            v-if="crumbs.sectionTo"
             :to="crumbs.sectionTo"
             class="topbar__crumb topbar__crumb--muted"
-          >{{ crumbs.section }}</component>
-          <svg class="topbar__crumb-sep" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          >{{ crumbs.section }}</RouterLink>
+          <span v-else class="topbar__crumb topbar__crumb--muted">{{ crumbs.section }}</span>
+          <span class="topbar__crumb-sep i-ph-caret-right" aria-hidden="true"></span>
         </template>
         <span class="topbar__crumb" aria-current="page">{{ crumbs.title }}</span>
       </nav>
@@ -20,23 +21,31 @@
 
     <div class="topbar__actions">
       <button
+        type="button"
         class="topbar__search"
         :aria-label="t('topbar.globalSearch')"
-        aria-keyshortcuts="Control+K"
+        aria-keyshortcuts="Control+K Meta+K /"
         :title="t('topbar.globalSearchTitle')"
+        data-testid="topbar-search"
         @click="$emit('open-search')"
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7"/>
-          <path d="m20 20-3.5-3.5"/>
-        </svg>
+        <span class="topbar__search-icon i-ph-magnifying-glass" aria-hidden="true"></span>
         <span class="topbar__search-label">{{ t('topbar.searchPlaceholder') }}</span>
-        <kbd class="topbar__search-kbd">Ctrl K</kbd>
+        <kbd class="topbar__search-kbd" aria-hidden="true">{{ shortcutLabel }}</kbd>
       </button>
 
-      <LanguageSwitcher :compact="compact" />
-
-      <ThemeSelector />
+      <button
+        type="button"
+        class="topbar__icon-btn"
+        :aria-label="t('help.buttonLabel')"
+        :title="t('help.buttonLabel')"
+        aria-haspopup="dialog"
+        :aria-expanded="helpOpen ? 'true' : 'false'"
+        data-testid="help-entry-btn"
+        @click="helpOpen = true"
+      >
+        <span class="i-ph-question" aria-hidden="true"></span>
+      </button>
 
       <div ref="accountMenuRef" class="topbar__account">
         <button
@@ -49,15 +58,13 @@
           aria-haspopup="menu"
           :aria-expanded="accountMenuOpen ? 'true' : 'false'"
           aria-controls="topbar-account-menu"
+          data-testid="topbar-account"
           @click="toggleAccountMenu"
           @keydown.arrow-down.prevent="openAccountMenu(false)"
           @keydown.arrow-up.prevent="openAccountMenu(true)"
         >
           <span v-if="accountInitial" aria-hidden="true">{{ accountInitial }}</span>
-          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-            <circle cx="12" cy="7" r="4"/>
-          </svg>
+          <span v-else class="i-ph-user" aria-hidden="true"></span>
         </button>
 
         <Transition name="dropdown">
@@ -67,6 +74,7 @@
             class="topbar__menu"
             role="menu"
             :aria-label="t('topbar.account')"
+            data-testid="topbar-account-menu"
             @keydown="onMenuKeydown"
           >
             <div v-if="accountLabel" class="topbar__menu-identity" role="none">
@@ -76,36 +84,104 @@
                 <span class="topbar__menu-identity-label">{{ t('topbar.currentAccount') }}</span>
               </span>
             </div>
-            <div v-if="accountLabel" class="topbar__menu-sep" role="separator"></div>
+
+            <template v-if="themeContext">
+              <div class="topbar__menu-sep" role="separator"></div>
+              <div class="topbar__menu-group" role="group" :aria-label="t('themes.modeGroup')">
+                <div class="topbar__menu-heading" aria-hidden="true">{{ t('themes.modeGroup') }}</div>
+                <div class="topbar__segment">
+                  <button
+                    v-for="mode in themeModes"
+                    :key="mode.id"
+                    type="button"
+                    role="menuitemradio"
+                    class="topbar__segment-item"
+                    :class="{ 'topbar__segment-item--active': currentThemeId === mode.id }"
+                    :aria-checked="currentThemeId === mode.id ? 'true' : 'false'"
+                    :data-theme-option="mode.id"
+                    tabindex="-1"
+                    @click="themeContext.setTheme(mode.id)"
+                  >
+                    <span :class="mode.icon" aria-hidden="true"></span>
+                    <span>{{ t(`themes.${mode.id}`) }}</span>
+                  </button>
+                </div>
+              </div>
+              <div class="topbar__menu-group" role="group" :aria-label="t('themes.accentGroup')">
+                <div class="topbar__menu-heading" aria-hidden="true">{{ t('themes.accentGroup') }}</div>
+                <div class="topbar__swatches">
+                  <button
+                    v-for="accent in accents"
+                    :key="accent.id"
+                    type="button"
+                    role="menuitemradio"
+                    class="topbar__swatch-btn"
+                    :class="{ 'topbar__swatch-btn--active': currentAccent === accent.id }"
+                    :aria-checked="currentAccent === accent.id ? 'true' : 'false'"
+                    :aria-label="t(`themes.accents.${accent.id}`)"
+                    :title="t(`themes.accents.${accent.id}`)"
+                    :data-accent-option="accent.id"
+                    tabindex="-1"
+                    @click="themeContext.setAccent?.(accent.id)"
+                  >
+                    <span class="topbar__swatch" :data-theme="resolvedScheme" :data-accent="accent.id" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <div class="topbar__menu-sep" role="separator"></div>
+            <div class="topbar__menu-group" role="group" :aria-label="t('language.label')" data-testid="language-switcher">
+              <div class="topbar__menu-heading" aria-hidden="true">{{ t('language.label') }}</div>
+              <div class="topbar__segment">
+                <button
+                  v-for="option in localeOptions"
+                  :key="option.value"
+                  type="button"
+                  role="menuitemradio"
+                  class="topbar__segment-item"
+                  :class="{ 'topbar__segment-item--active': locale === option.value }"
+                  :aria-checked="locale === option.value ? 'true' : 'false'"
+                  :data-locale="option.value"
+                  :data-testid="`lang-option-${option.value}`"
+                  :lang="option.value"
+                  tabindex="-1"
+                  @click="setLocale(option.value)"
+                >
+                  {{ option.fullLabel }}
+                </button>
+              </div>
+            </div>
+
+            <div class="topbar__menu-sep" role="separator"></div>
             <RouterLink
               to="/settings"
               class="topbar__menu-item"
               role="menuitem"
+              tabindex="-1"
+              data-testid="topbar-settings"
               @click="closeAccountMenu()"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>
-              </svg>
+              <span class="i-ph-gear-six" aria-hidden="true"></span>
               {{ t('topbar.settings') }}
             </RouterLink>
             <button
               type="button"
               class="topbar__menu-item topbar__menu-item--danger"
               role="menuitem"
+              tabindex="-1"
+              data-testid="topbar-logout"
               @click="handleLogout"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-                <polyline points="16 17 21 12 16 7"/>
-                <line x1="21" y1="12" x2="9" y2="12"/>
-              </svg>
+              <span class="i-ph-sign-out" aria-hidden="true"></span>
               {{ t('topbar.logout') }}
             </button>
           </div>
         </Transition>
       </div>
     </div>
+
+    <HelpDrawer v-model="helpOpen" />
   </header>
 </template>
 
@@ -114,12 +190,13 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
-import ThemeSelector from '../base/ThemeSelector.vue'
+import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../../context/ThemeContext'
 import BrandMark from '../base/BrandMark.vue'
-import LanguageSwitcher from '../base/LanguageSwitcher.vue'
+import HelpDrawer from '../help/HelpDrawer.vue'
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
+import { navBreadcrumbSection } from './navigation'
 
 defineProps({
   compact: { type: Boolean, default: false }
@@ -129,7 +206,20 @@ defineEmits(['open-search'])
 const router = useRouter()
 const route = useRoute()
 const { actor } = useAccessControl()
-const { locale, t } = useI18n()
+const { locale, localeOptions, setLocale, t } = useI18n()
+const themeContext = useOptionalTheme()
+
+const themeModes = [
+  { id: 'system', icon: 'i-ph-circle-half' },
+  { id: 'light', icon: 'i-ph-sun' },
+  { id: 'dark', icon: 'i-ph-moon' }
+]
+const currentThemeId = computed(() => themeContext?.currentThemeId?.value ?? 'system')
+const currentAccent = computed(() => themeContext?.currentAccent?.value ?? DEFAULT_ACCENT)
+const resolvedScheme = computed(() => themeContext?.resolvedScheme?.value ?? 'light')
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')
+const shortcutLabel = isMac ? '⌘K' : 'Ctrl K'
 
 const ROUTE_TITLE_KEYS = {
   setup: 'routes.setup',
@@ -155,26 +245,9 @@ const ROUTE_TITLE_KEYS = {
   'design-system': 'routes.designSystem'
 }
 
-// Breadcrumb section per route, mirroring the sidebar groups.
-const SECTIONS = computed(() => ({
-  'service-create': { label: t('shell.nav.services'), to: '/services' },
-  'service-detail': { label: t('shell.nav.services'), to: '/services' },
-  'agent-detail': { label: t('shell.nav.nodes'), to: '/agents' },
-  logs: t('shell.nav.observe'),
-  notifications: t('shell.nav.observe'),
-  plugins: t('shell.nav.extend'),
-  'plugin-marketplace': t('shell.nav.extend'),
-  'plugin-repositories': t('shell.nav.extend'),
-  'plugin-detail': { label: t('shell.nav.plugins'), to: '/plugins' },
-  'plugin-marketplace-detail': { label: t('shell.nav.marketplace'), to: '/plugins/marketplace' },
-  'relay-listeners': t('shell.nav.advanced'),
-  'egress-profiles': t('shell.nav.advanced'),
-  pki: t('shell.nav.advanced')
-}))
-
 const crumbs = computed(() => {
-  const section = SECTIONS.value[route.name]
-  // 桌面端品牌只在 Sidebar 显示；缺少路由标题时不回落为品牌名。
+  const section = navBreadcrumbSection(route.name, t)
+  // The desktop brand lives in the Sidebar; a route without a title shows no crumbs.
   let rawTitle = ''
   if (route.meta?.titleKey) {
     rawTitle = t(route.meta.titleKey)
@@ -184,32 +257,19 @@ const crumbs = computed(() => {
   }
   const title = String(rawTitle || '').split(' · ')[0]
   if (!section) return { section: '', sectionTo: null, title }
-  if (typeof section === 'string') return { section, sectionTo: null, title }
   return { section: section.label, sectionTo: section.to, title }
 })
 
+const helpOpen = ref(false)
 const accountMenuRef = ref(null)
 const accountTriggerRef = ref(null)
 const accountMenuOpen = ref(false)
 
-const accountLabel = computed(() => {
-  const name = String(actor.value?.display_name || actor.value?.username || '').trim()
-  return name
-})
-
+const accountLabel = computed(() => String(actor.value?.display_name || actor.value?.username || '').trim())
 const accountInitial = computed(() => Array.from(accountLabel.value)[0]?.toUpperCase() || '')
 
-function toggleAccountMenu() {
-  accountMenuOpen.value = !accountMenuOpen.value
-}
-
-function closeAccountMenu(restoreFocus = false) {
-  accountMenuOpen.value = false
-  if (restoreFocus) accountTriggerRef.value?.focus()
-}
-
 function menuItems() {
-  return [...(accountMenuRef.value?.querySelectorAll('[role="menuitem"]') || [])]
+  return [...(accountMenuRef.value?.querySelectorAll('[role="menuitem"], [role="menuitemradio"]') || [])]
 }
 
 async function openAccountMenu(focusLast = false) {
@@ -217,6 +277,16 @@ async function openAccountMenu(focusLast = false) {
   await nextTick()
   const items = menuItems()
   items[focusLast ? items.length - 1 : 0]?.focus()
+}
+
+function closeAccountMenu(restoreFocus = false) {
+  accountMenuOpen.value = false
+  if (restoreFocus) accountTriggerRef.value?.focus()
+}
+
+function toggleAccountMenu() {
+  if (accountMenuOpen.value) closeAccountMenu()
+  else openAccountMenu(false)
 }
 
 function onMenuKeydown(event) {
@@ -227,24 +297,33 @@ function onMenuKeydown(event) {
     closeAccountMenu(true)
     return
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  if (event.key === 'Tab') {
+    closeAccountMenu()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
   const items = menuItems()
   if (!items.length) return
   const current = items.indexOf(document.activeElement)
-  const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-    : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+  let index
+  if (event.key === 'Home') index = 0
+  else if (event.key === 'End') index = items.length - 1
+  else {
+    const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1
+    index = (current + step + items.length) % items.length
+  }
   items[index]?.focus()
 }
 
 function onDocumentClick(event) {
-  if (accountMenuRef.value && !accountMenuRef.value.contains(event.target)) {
+  if (accountMenuOpen.value && accountMenuRef.value && !accountMenuRef.value.contains(event.target)) {
     closeAccountMenu()
   }
 }
 
 function onDocumentKeydown(event) {
-  if (event.key === 'Escape') closeAccountMenu()
+  if (event.key === 'Escape' && accountMenuOpen.value) closeAccountMenu(true)
 }
 
 onMounted(() => {
@@ -281,6 +360,7 @@ async function handleLogout() {
   top: 0;
   z-index: var(--z-sticky);
   flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .topbar--compact {
@@ -297,6 +377,7 @@ async function handleLogout() {
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
+  min-width: 0;
   color: var(--color-text-primary);
   text-decoration: none;
 }
@@ -305,17 +386,18 @@ async function handleLogout() {
   display: flex;
   width: 30px;
   height: 30px;
-  border-radius: var(--radius-md);
-  background: var(--color-brand-bg);
+  border-radius: var(--radius-control);
+  background: var(--gradient-accent, var(--color-brand-bg));
   color: var(--color-brand-ink);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), var(--shadow-sm);
+  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
 }
 
 .topbar__name {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .topbar__crumbs {
@@ -328,7 +410,7 @@ async function handleLogout() {
 
 .topbar__crumb {
   color: var(--color-text-primary);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,7 +419,7 @@ async function handleLogout() {
 
 .topbar__crumb--muted {
   color: var(--color-text-tertiary);
-  font-weight: var(--font-normal);
+  font-weight: var(--font-medium);
 }
 
 a.topbar__crumb--muted:hover {
@@ -345,8 +427,9 @@ a.topbar__crumb--muted:hover {
 }
 
 .topbar__crumb-sep {
+  width: 0.875rem;
+  height: 0.875rem;
   color: var(--color-text-muted);
-  opacity: 0.6;
   flex-shrink: 0;
 }
 
@@ -354,6 +437,7 @@ a.topbar__crumb--muted:hover {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  flex-shrink: 0;
 }
 
 .topbar__search {
@@ -363,20 +447,26 @@ a.topbar__crumb--muted:hover {
   width: clamp(14rem, 24vw, 20rem);
   height: var(--control-height-icon);
   padding: 0 var(--space-1-5) 0 var(--space-3);
-  margin-right: var(--space-2);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  margin-right: var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
   color: var(--color-text-muted);
   font: inherit;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default);
 }
 
 .topbar__search:hover {
   color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
+  border-color: var(--color-border-default);
+  background: var(--color-bg-surface);
+}
+
+.topbar__search-icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
 }
 
 .topbar__search-label {
@@ -394,10 +484,34 @@ a.topbar__crumb--muted:hover {
   font-size: var(--text-2xs);
   font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xs);
-  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-pill);
+  padding: 1px var(--space-2);
+}
+
+.topbar__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-icon);
+  height: var(--control-height-icon);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.topbar__icon-btn > span {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.topbar__icon-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
 }
 
 .topbar__account {
@@ -408,12 +522,12 @@ a.topbar__crumb--muted:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   margin-left: var(--space-1);
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: linear-gradient(135deg, var(--color-primary-100), var(--color-accent-subtle));
+  border: 0;
+  background: var(--gradient-accent-soft, var(--color-primary-subtle));
   color: var(--color-primary);
   font: inherit;
   font-size: var(--text-xs);
@@ -432,12 +546,16 @@ a.topbar__crumb--muted:hover {
   top: calc(100% + var(--space-2));
   right: 0;
   z-index: var(--z-dropdown);
-  min-width: 13rem;
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
+  width: 16rem;
+  max-width: calc(100vw - var(--space-6));
+  max-height: calc(100dvh - var(--header-height) - var(--space-4));
+  overflow-y: auto;
+  padding: var(--space-1-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-container);
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-popover, var(--shadow-lg));
+  box-sizing: border-box;
 }
 
 .topbar__menu-identity {
@@ -445,17 +563,17 @@ a.topbar__crumb--muted:hover {
   align-items: center;
   gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-2) var(--space-2);
 }
 
 .topbar__menu-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--color-primary-100), var(--color-accent-subtle));
+  background: var(--gradient-accent-soft, var(--color-primary-subtle));
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -482,15 +600,102 @@ a.topbar__crumb--muted:hover {
   font-weight: var(--font-semibold);
 }
 
+.topbar__menu-group {
+  padding: var(--space-1) var(--space-1) var(--space-1-5);
+}
+
+.topbar__menu-heading {
+  padding: var(--space-1) var(--space-1) var(--space-1-5);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.topbar__segment {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+}
+
+.topbar__segment-item {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 1.875rem;
+  padding: 0 var(--space-1-5);
+  border: 0;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.topbar__segment-item:hover {
+  color: var(--color-text-primary);
+}
+
+.topbar__segment-item--active {
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.topbar__swatches {
+  display: flex;
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
+}
+
+.topbar__swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  cursor: pointer;
+}
+
+.topbar__swatch {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-bg-surface-raised);
+}
+
+.topbar__swatch-btn--active .topbar__swatch,
+.topbar__swatch-btn:hover .topbar__swatch {
+  box-shadow: 0 0 0 2px var(--color-bg-surface-raised), 0 0 0 4px var(--color-border-strong);
+}
+
+.topbar__swatch-btn--active .topbar__swatch {
+  box-shadow: 0 0 0 2px var(--color-bg-surface-raised), 0 0 0 4px var(--color-text-primary);
+}
+
 .topbar__menu-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 2rem;
-  padding: 0 var(--space-2-5);
+  min-height: 2.25rem;
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -501,16 +706,21 @@ a.topbar__crumb--muted:hover {
   box-sizing: border-box;
 }
 
+.topbar__menu-item > span {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
 .topbar__menu-item:hover,
 .topbar__menu-item:focus-visible {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
-  outline: none;
 }
 
 .topbar__menu-item--danger:hover,
 .topbar__menu-item--danger:focus-visible {
-  color: var(--color-danger);
+  color: var(--color-danger-text, var(--color-danger));
   background: var(--color-danger-50);
 }
 
@@ -549,14 +759,26 @@ a.topbar__crumb--muted:hover {
     margin-right: 0;
     justify-content: center;
     border-color: transparent;
+    border-radius: var(--radius-control);
     background: transparent;
-    box-shadow: none;
     color: var(--color-text-secondary);
+  }
+
+  .topbar__search-icon {
+    width: 1.25rem;
+    height: 1.25rem;
   }
 
   .topbar__search:hover {
     background: var(--color-bg-hover);
     border-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dropdown-enter-active,
+  .dropdown-leave-active {
+    transition: none;
   }
 }
 </style>

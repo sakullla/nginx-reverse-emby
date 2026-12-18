@@ -22,12 +22,21 @@ export default {
       notifications: '通知',
       extend: '扩展',
       plugins: '插件',
-      marketplace: '市场',
+      marketplace: '插件市场',
       advanced: '高级',
       relayListeners: 'Relay 监听器',
       egressProfiles: '出口 Profile',
       pki: '内部 PKI',
-      settings: '设置'
+      settings: '设置',
+      withHint: '{label}，{hint}'
+    },
+    more: {
+      title: '全部入口',
+      groups: {
+        primary: '常用',
+        secondary: '工具',
+        system: '系统'
+      }
     }
   },
   themes: {

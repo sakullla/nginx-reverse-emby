@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { nextTick, reactive, ref } from 'vue'
+import { h, nextTick, reactive, ref } from 'vue'
 import {
   DEFAULT_LOCALE,
   LOCALE_STORAGE_KEY,
@@ -517,34 +517,36 @@ describe('Sidebar group persistence & language toggles', () => {
     const sidebar = trackMount(Sidebar)
     await flushPromises()
 
-    const advancedBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('高级'))
-    const observeBtn = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('观测'))
+    const headers = sidebar.findAll('button.nav-group__header')
+    expect(headers).toHaveLength(1)
+    const advancedBtn = headers[0]
+    expect(advancedBtn.text()).toContain('高级')
     expect(advancedBtn.attributes('aria-expanded')).toBe('false')
-    expect(observeBtn.attributes('aria-expanded')).toBe('true')
 
-    await observeBtn.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced', 'observe'])
+    await advancedBtn.trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
 
     setLocale('en-US')
     await nextTick()
-    const enAdvanced = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Advanced'))
-    const enObserve = sidebar.findAll('button.nav-group__header').find((b) => b.text().includes('Observe'))
-    expect(enAdvanced.attributes('aria-expanded')).toBe('false')
-    expect(enObserve.attributes('aria-expanded')).toBe('false')
+    const enAdvanced = sidebar.get('button.nav-group__header')
+    expect(enAdvanced.text()).toContain('Advanced')
+    expect(enAdvanced.attributes('aria-expanded')).toBe('true')
 
     await enAdvanced.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe'])
-    await enObserve.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
+    expect(enAdvanced.attributes('aria-expanded')).toBe('false')
   })
 
-  it('switches language via TopBar language switcher', async () => {
-    const wrapper = trackMount(TopBar, {
-      props: { compact: true },
-      global: { stubs: { ThemeSelector: true, BrandMark: true } }
+  it('switches language via the TopBar account menu', async () => {
+    const wrapper = trackMount(ThemeProvider, {
+      slots: { default: () => h(TopBar, { compact: true }) },
+      attachTo: document.body,
+      global: { stubs: { BrandMark: true } }
     })
 
     expect(wrapper.find('.topbar__name').text()).toBe('NRE')
+    await wrapper.get('[data-testid="topbar-account"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="lang-option-en-US"]').trigger('click')
     await nextTick()
 

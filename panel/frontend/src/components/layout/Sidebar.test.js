@@ -21,14 +21,17 @@ vi.mock('../../context/useAccessControl', () => ({
 
 const mounted = []
 function mountSidebar() {
-  const wrapper = mount(Sidebar)
+  const wrapper = mount(Sidebar, { attachTo: document.body })
   mounted.push(wrapper)
   return wrapper
 }
 
-function group(wrapper, label) {
-  return wrapper.findAll('.nav-group').find((item) => item.find('.nav-group__header').text().includes(label))
-}
+const expandedNav = (wrapper) => wrapper.get('.sidebar__nav:not(.sidebar__nav--collapsed)')
+const sectionHrefs = (wrapper, key) => expandedNav(wrapper)
+  .get(`[data-nav-section="${key}"]`)
+  .findAll('a')
+  .map((a) => a.attributes('href'))
+const advancedHeader = (wrapper) => expandedNav(wrapper).get('.nav-group__header')
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
@@ -37,26 +40,27 @@ afterEach(() => {
   pluginRoutes.value = []
   localStorage.removeItem('sidebar_collapsed')
   localStorage.removeItem('sidebar_collapsed_groups')
+  document.body.innerHTML = ''
 })
 
-describe('Sidebar task-oriented navigation', () => {
-  it('lists 概览 · 服务 · 节点 · 证书 · 观测 · 扩展 · 高级 · 设置 in order', () => {
+describe('Sidebar navigation (navigation.js)', () => {
+  it('keeps the four everyday tasks on top, then a flat secondary area, Advanced and Settings', () => {
     const sidebar = mountSidebar()
-    const expanded = sidebar.get('.sidebar__nav:not(.sidebar__nav--collapsed)')
-    const entries = expanded.element.querySelectorAll(':scope > .sidebar__nav-item, :scope > .nav-group > .nav-group__header')
-    expect([...entries].map((el) => el.textContent.trim())).toEqual([
-      '概览', '服务', '节点', '证书', '观测', '扩展', '高级', '设置'
-    ])
-    const topHrefs = [...expanded.element.querySelectorAll(':scope > a.sidebar__nav-item')].map((a) => a.getAttribute('href'))
-    expect(topHrefs).toEqual(['/', '/services', '/agents', '/certs', '/settings'])
+    expect(sectionHrefs(sidebar, 'primary')).toEqual(['/', '/services', '/agents', '/certs'])
+    expect(sectionHrefs(sidebar, 'secondary')).toEqual(['/logs', '/notifications', '/plugins'])
+    expect(sectionHrefs(sidebar, 'advanced')).toEqual(['/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace'])
+    expect(sidebar.get('.sidebar__footer').find('a').attributes('href')).toBe('/settings')
+
+    const primaryLabels = expandedNav(sidebar).get('[data-nav-section="primary"]').findAll('a').map((a) => a.text())
+    expect(primaryLabels).toEqual(['概览', '服务', '节点', '证书'])
   })
 
-  it('places logs/notifications, plugins/marketplace and relay/egress/PKI in their groups', () => {
+  it('has a single group heading (Advanced); the secondary area has no heading', () => {
     const sidebar = mountSidebar()
-    const hrefs = (label) => group(sidebar, label).findAll('a').map((a) => a.attributes('href'))
-    expect(hrefs('观测')).toEqual(['/logs', '/notifications'])
-    expect(hrefs('扩展')).toEqual(['/plugins', '/plugins/marketplace'])
-    expect(hrefs('高级')).toEqual(['/relay-listeners', '/egress-profiles', '/pki'])
+    const headers = expandedNav(sidebar).findAll('.nav-group__header')
+    expect(headers).toHaveLength(1)
+    expect(headers[0].text()).toBe('高级')
+    expect(expandedNav(sidebar).get('[data-nav-section="secondary"]').find('.nav-group__header').exists()).toBe(false)
   })
 
   it('no longer offers HTTP rules or L4 rules entries', () => {
@@ -64,8 +68,6 @@ describe('Sidebar task-oriented navigation', () => {
     const hrefs = sidebar.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).not.toContain('/rules')
     expect(hrefs).not.toContain('/l4')
-    expect(sidebar.text()).not.toContain('HTTP 规则')
-    expect(sidebar.text()).not.toContain('L4 规则')
   })
 
   it('marks the services item active on list, create and detail routes', async () => {
@@ -74,106 +76,101 @@ describe('Sidebar task-oriented navigation', () => {
       route.path = path
       const sidebar = mountSidebar()
       await flushPromises()
-      const link = sidebar.findAll('a.sidebar__nav-item').find((a) => a.attributes('href') === '/services')
+      const link = expandedNav(sidebar).findAll('a').find((a) => a.attributes('href') === '/services')
       expect(link.attributes('aria-current'), name).toBe('page')
+      expect(link.classes()).toContain('sidebar__nav-item--active')
       sidebar.unmount()
       mounted.pop()
     }
-  })
-
-  it('marks the active child and its group header', async () => {
-    route.name = 'pki'
-    route.path = '/pki'
-    const sidebar = mountSidebar()
-    await flushPromises()
-    const advanced = group(sidebar, '高级')
-    const pkiLink = advanced.findAll('a').find((a) => a.attributes('href') === '/pki')
-    expect(pkiLink.classes()).toContain('sidebar__nav-item--child-active')
-    expect(pkiLink.attributes('aria-current')).toBe('page')
-    expect(advanced.get('.nav-group__header').classes()).toContain('nav-group__header--active')
   })
 
   it.each([
     ['plugin-marketplace', '/plugins/marketplace'],
     ['plugin-marketplace-detail', '/plugins/marketplace/demo.plugin'],
     ['plugin-repositories', '/plugins/repositories'],
-  ])('keeps 市场 active on %s without activating 插件', async (routeName, routePath) => {
+  ])('keeps the marketplace active on %s without activating Plugins', async (routeName, routePath) => {
     route.name = routeName
     route.path = routePath
     const sidebar = mountSidebar()
     await flushPromises()
-    const marketplace = sidebar.findAll('a.sidebar__nav-item--child').find((a) => a.attributes('href') === '/plugins/marketplace')
-    const installed = sidebar.findAll('a.sidebar__nav-item--child').find((a) => a.attributes('href') === '/plugins')
-    expect(marketplace.attributes('aria-current')).toBe('page')
-    expect(installed.attributes('aria-current')).toBeUndefined()
+    const links = expandedNav(sidebar).findAll('a')
+    expect(links.find((a) => a.attributes('href') === '/plugins/marketplace').attributes('aria-current')).toBe('page')
+    expect(links.find((a) => a.attributes('href') === '/plugins').attributes('aria-current')).toBeUndefined()
+    expect(advancedHeader(sidebar).attributes('aria-expanded')).toBe('true')
   })
 
-  it('renders declared plugin UI routes inside the extend group', async () => {
-    pluginRoutes.value = [{ id: 'cloudflare-dns', label: '域名 Token', group: '基础设施', href: '/panel-api/plugins/cloudflare-dns/' }]
+  it('renders declared plugin UI pages in the secondary area', async () => {
+    pluginRoutes.value = [{ id: 'cloudflare-dns', label: '域名 Token', href: '/panel-api/plugins/cloudflare-dns/' }]
     const sidebar = mountSidebar()
     await flushPromises()
-    const link = group(sidebar, '扩展').findAll('a').find((a) => a.attributes('href') === '/panel-api/plugins/cloudflare-dns/')
-    expect(link.text()).toContain('域名 Token')
+    expect(sectionHrefs(sidebar, 'secondary')).toContain('/panel-api/plugins/cloudflare-dns/')
+    expect(expandedNav(sidebar).text()).toContain('域名 Token')
   })
 
-  it('defaults the advanced group to collapsed while everyday groups start expanded', () => {
+  it('starts with Advanced collapsed and persists the manual toggle', async () => {
     const sidebar = mountSidebar()
-    expect(group(sidebar, '观测').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
-    expect(group(sidebar, '扩展').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
-    expect(group(sidebar, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('false')
-  })
+    const header = advancedHeader(sidebar)
+    expect(header.attributes('aria-expanded')).toBe('false')
+    expect(header.attributes('aria-controls')).toBe('sidebar-group-advanced')
 
-  it('toggles groups with aria-expanded and persists manual preferences', async () => {
-    const sidebar = mountSidebar()
-    const advancedHeader = group(sidebar, '高级').get('.nav-group__header')
-    expect(advancedHeader.attributes('aria-expanded')).toBe('false')
-
-    await advancedHeader.trigger('click')
-    expect(advancedHeader.attributes('aria-expanded')).toBe('true')
+    await header.trigger('click')
+    expect(header.attributes('aria-expanded')).toBe('true')
     expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
 
-    const expandedRemount = mountSidebar()
-    expect(group(expandedRemount, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    const remount = mountSidebar()
+    expect(advancedHeader(remount).attributes('aria-expanded')).toBe('true')
 
-    const observeHeader = group(expandedRemount, '观测').get('.nav-group__header')
-    await observeHeader.trigger('click')
-    expect(observeHeader.attributes('aria-expanded')).toBe('false')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['observe'])
-
-    const persistedRemount = mountSidebar()
-    expect(group(persistedRemount, '观测').get('.nav-group__header').attributes('aria-expanded')).toBe('false')
-    expect(group(persistedRemount, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    await advancedHeader(remount).trigger('click')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
   })
 
-  it('automatically expands the advanced group when an advanced route is active', async () => {
+  it('applies sidebar_collapsed_groups only to Advanced and ignores legacy group keys', () => {
+    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['observe', 'extend']))
+    const sidebar = mountSidebar()
+    expect(advancedHeader(sidebar).attributes('aria-expanded')).toBe('true')
+    expect(sectionHrefs(sidebar, 'secondary')).toEqual(['/logs', '/notifications', '/plugins'])
+  })
+
+  it('automatically expands Advanced when one of its pages is active', async () => {
     route.name = 'pki'
     route.path = '/pki'
     const sidebar = mountSidebar()
     await flushPromises()
-    expect(group(sidebar, '高级').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    expect(advancedHeader(sidebar).attributes('aria-expanded')).toBe('true')
+    expect(advancedHeader(sidebar).classes()).toContain('nav-group__header--active')
+    const pki = expandedNav(sidebar).findAll('a').find((a) => a.attributes('href') === '/pki')
+    expect(pki.attributes('aria-current')).toBe('page')
   })
 
-  it('expands a collapsed group when it holds the current page', async () => {
-    localStorage.setItem('sidebar_collapsed_groups', JSON.stringify(['observe']))
-    route.name = 'logs'
-    route.path = '/logs'
+  it('collapses with sidebar_collapsed and keeps every entry reachable as labelled icons', async () => {
     const sidebar = mountSidebar()
-    await flushPromises()
-    expect(group(sidebar, '观测').get('.nav-group__header').attributes('aria-expanded')).toBe('true')
+    await sidebar.get('.sidebar__collapse-btn').trigger('click')
+    expect(localStorage.getItem('sidebar_collapsed')).toBe('true')
+    expect(sidebar.classes()).toContain('sidebar--collapsed')
+
+    const collapsedNav = sidebar.get('.sidebar__nav--collapsed')
+    const iconLinks = collapsedNav.findAll('a.sidebar__nav-icon')
+    expect(iconLinks.map((a) => a.attributes('href'))).toEqual(['/', '/services', '/agents', '/certs', '/logs', '/notifications', '/plugins'])
+    expect(iconLinks.map((a) => a.attributes('aria-label'))).toEqual(['概览', '服务', '节点', '证书', '日志', '通知', '插件'])
+    expect(sidebar.get('.sidebar__footer a.sidebar__nav-icon').attributes('aria-label')).toBe('设置')
+
+    const remount = mountSidebar()
+    expect(remount.classes()).toContain('sidebar--collapsed')
   })
 
-  it('renders collapsed group icons as buttons that pin and release their popup', async () => {
+  it('opens the Advanced popup from the collapsed rail and releases it with Escape', async () => {
     localStorage.setItem('sidebar_collapsed', 'true')
     const sidebar = mountSidebar()
-    const button = sidebar.findAll('button.sidebar__nav-icon').find((b) => b.attributes('aria-label') === '高级')
+    const button = sidebar.get('button.sidebar__nav-icon[aria-label="高级"]')
     expect(button.attributes('aria-expanded')).toBe('false')
-    const wrap = button.element.closest('.sidebar__nav-icon-wrap')
     await button.trigger('click')
     expect(button.attributes('aria-expanded')).toBe('true')
-    expect(wrap.classList.contains('sidebar__nav-icon-wrap--pinned')).toBe(true)
+    expect(button.element.closest('.sidebar__nav-icon-wrap').classList.contains('sidebar__nav-icon-wrap--pinned')).toBe(true)
+    const popupHrefs = sidebar.findAll('a.sidebar__hover-popup__item').map((a) => a.attributes('href'))
+    expect(popupHrefs).toEqual(['/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace'])
+
     await button.trigger('keydown', { key: 'Escape' })
     expect(button.attributes('aria-expanded')).toBe('false')
-    const relay = sidebar.findAll('a.sidebar__hover-popup__item').find((a) => a.attributes('href') === '/relay-listeners')
-    expect(relay.text()).toContain('Relay 监听器')
+    expect(document.activeElement).toBe(button.element)
   })
 })

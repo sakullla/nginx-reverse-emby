@@ -63,20 +63,29 @@ afterEach(() => {
 describe('en-US shell, theme menu and service placeholders render with zero leaked Chinese', () => {
   useEnglishLocale()
 
-  it('renders the sidebar, top bar, theme menu and mobile More menu', async () => {
+  it('renders the sidebar, top bar avatar menu, help drawer, theme menu and mobile More drawer', async () => {
     const sidebar = track(Sidebar)
-    const topbar = track(TopBar, { global: { stubs: { BrandMark: true, ThemeSelector: true } } })
+    const topbar = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(TopBar) }) }), { global: { stubs: { BrandMark: true } } })
+    await topbar.get('[data-testid="help-entry-btn"]').trigger('click')
     const bottom = track(BottomNav)
-    await bottom.get('.nav-item--dropdown').trigger('click')
+    await bottom.get('[data-testid="bottom-nav-more"]').trigger('click')
     const themed = track(defineComponent({ setup: () => () => h(ThemeProvider, null, { default: () => h(ThemeSelector) }) }))
     await themed.get('.theme-trigger').trigger('click')
     await flushPromises()
+    expect(themed.text()).toContain('Accent')
+    expect(collectLeakedChinese(themed.element)).toEqual([])
+    await topbar.get('[data-testid="topbar-account"]').trigger('click')
+    await flushPromises()
 
     expect(sidebar.text()).toContain('Overview')
-    expect(themed.text()).toContain('Accent')
-    for (const wrapper of [sidebar, topbar, bottom, themed]) {
+    expect(topbar.text()).toContain('Accent')
+    expect(topbar.text()).toContain('Sign out')
+    expect(document.body.querySelector('[data-testid="more-drawer"]').textContent).toContain('Relay Listeners')
+    expect(document.body.querySelector('[data-testid="help-drawer"]')).toBeTruthy()
+    for (const wrapper of [sidebar, topbar, bottom]) {
       expect(collectLeakedChinese(wrapper.element)).toEqual([])
     }
+    expect(collectLeakedChinese(document.body)).toEqual([])
   })
 
   it('renders the service list, wizard and detail pages with zero leaked Chinese', async () => {

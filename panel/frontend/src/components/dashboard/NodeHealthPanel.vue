@@ -1,0 +1,143 @@
+<template>
+  <SectionCard
+    class="node-health"
+    :title="t('overview.nodesTitle')"
+    data-testid="dashboard-nodes"
+    padding="sm"
+  >
+    <template #actions>
+      <BaseButton
+        to="/agents"
+        variant="ghost"
+        size="sm"
+        data-testid="dashboard-view-all-nodes"
+      >
+        {{ t('overview.viewAllNodes') }}
+        <span class="i-ph-arrow-right node-health__arrow" aria-hidden="true"></span>
+      </BaseButton>
+    </template>
+
+    <SkeletonList v-if="loading" variant="rows" :count="3" :label="t('overview.loadingLabel')" />
+
+    <ErrorState
+      v-else-if="error"
+      compact
+      data-testid="dashboard-agents-error"
+      :title="t('overview.agentsErrorTitle')"
+      :message="errorMessage || t('overview.agentsErrorFallback')"
+      :retry-label="t('common.retry')"
+      :retrying="retrying"
+      @retry="emit('retry')"
+    />
+
+    <EmptyState
+      v-else-if="!agents.length"
+      compact
+      illustration="nodes"
+      data-testid="dashboard-empty-nodes"
+      :title="t('overview.emptyNodesTitle')"
+      :description="t('overview.emptyNodesDesc')"
+    >
+      <template #action>
+        <BaseButton to="/agents" size="sm">{{ t('overview.emptyNodesAction') }}</BaseButton>
+      </template>
+    </EmptyState>
+
+    <div v-else-if="!attentionAgents.length" class="node-health__ok" data-testid="dashboard-nodes-healthy">
+      <span class="node-health__ok-icon i-ph-check-circle" aria-hidden="true"></span>
+      <span>{{ t('overview.nodes.healthy', { count: agents.length }) }}</span>
+    </div>
+
+    <div v-else :aria-label="t('overview.nodes.ariaLabel')" role="group">
+      <AgentStatusTiles :agents="shownAgents" :detailed="false" />
+      <p v-if="hiddenCount > 0" class="node-health__more" data-testid="dashboard-nodes-more">
+        <RouterLink to="/agents">{{ t('overview.nodes.moreAttention', { count: hiddenCount }) }}</RouterLink>
+      </p>
+    </div>
+  </SectionCard>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useI18n } from '../../i18n'
+import BaseButton from '../base/BaseButton.vue'
+import EmptyState from '../base/EmptyState.vue'
+import ErrorState from '../base/ErrorState.vue'
+import SectionCard from '../base/SectionCard.vue'
+import SkeletonList from '../base/SkeletonList.vue'
+import AgentStatusTiles from './AgentStatusTiles.vue'
+import { getAgentSyncStatus } from '../../utils/syncStatus'
+import { agentNeedsUpgrade } from './attentionItems'
+
+const MAX_ATTENTION_NODES = 6
+
+const props = defineProps({
+  agents: { type: Array, default: () => [] },
+  loading: { type: Boolean, default: false },
+  error: { type: Boolean, default: false },
+  errorMessage: { type: String, default: '' },
+  retrying: { type: Boolean, default: false }
+})
+
+const emit = defineEmits(['retry'])
+const { t } = useI18n()
+
+// Offline first, then sync failures, then nodes that only need an upgrade.
+function attentionRank(agent) {
+  const status = getAgentSyncStatus(agent)
+  if (status === 'offline') return 0
+  if (status === 'failed') return 1
+  if (agentNeedsUpgrade(agent)) return 2
+  return -1
+}
+
+const attentionAgents = computed(() =>
+  (Array.isArray(props.agents) ? props.agents : [])
+    .map((agent, index) => ({ agent, index, rank: attentionRank(agent) }))
+    .filter((entry) => entry.rank >= 0)
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.agent)
+)
+
+const shownAgents = computed(() => attentionAgents.value.slice(0, MAX_ATTENTION_NODES))
+const hiddenCount = computed(() => Math.max(0, attentionAgents.value.length - MAX_ATTENTION_NODES))
+</script>
+
+<style scoped>
+.node-health__arrow {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.node-health__ok {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  color: var(--color-text-secondary);
+}
+
+.node-health__ok-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--color-success-text, var(--color-success));
+}
+
+.node-health__more {
+  margin: var(--space-2) var(--space-3) 0;
+  font-size: var(--text-sm);
+}
+
+.node-health__more a {
+  color: var(--color-primary);
+  text-decoration: none;
+  font-weight: var(--font-medium);
+}
+
+.node-health__more a:hover {
+  text-decoration: underline;
+}
+</style>

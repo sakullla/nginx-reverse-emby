@@ -28,6 +28,16 @@ describe('service-center route table', () => {
     expect(redirect({ query: { q: 'emby' } })).toEqual({ path: '/services', query: { q: 'emby', kind } })
   })
 
+  it.each([
+    ['/resource-groups', 'plugins'],
+    ['/access', 'dashboard'],
+    ['/access/users', 'dashboard'],
+    ['/access/resource-groups', 'dashboard'],
+  ])('keeps the legacy %s bookmark redirect to %s', (path, name) => {
+    expect(recordFor(path).redirect).toEqual({ name })
+    expect(router.resolve(path).name).toBeUndefined()
+  })
+
   it('routes the advanced destinations used by the navigation', () => {
     for (const [path, name] of [
       ['/relay-listeners', 'relay-listeners'],
@@ -37,6 +47,7 @@ describe('service-center route table', () => {
       ['/logs', 'logs'],
       ['/notifications', 'notifications'],
       ['/plugins/marketplace', 'plugin-marketplace'],
+      ['/plugins/repositories', 'plugin-repositories'],
       ['/design-system', 'design-system'],
     ]) {
       expect(router.resolve(path).name, path).toBe(name)

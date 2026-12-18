@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { reactive, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import BottomNav from './BottomNav.vue'
 
 const route = reactive({ path: '/', fullPath: '/', name: 'dashboard' })
@@ -20,15 +20,25 @@ vi.mock('../../context/useAccessControl', () => ({
 let wrapper
 afterEach(() => {
   wrapper?.unmount()
+  wrapper = null
   route.path = '/'
   route.fullPath = '/'
   route.name = 'dashboard'
   pluginRoutes.value = []
+  document.body.innerHTML = ''
 })
 
 function render() {
   wrapper = mount(BottomNav, { attachTo: document.body })
-  return wrapper.get('button[aria-label="更多"]')
+  return wrapper.get('[data-testid="bottom-nav-more"]')
+}
+
+const drawer = () => document.body.querySelector('[data-testid="more-drawer"]')
+const drawerLinks = () => [...document.body.querySelectorAll('[data-testid="more-drawer"] .more-sheet__item')]
+
+async function openDrawer(trigger) {
+  await trigger.trigger('click')
+  await flushPromises()
 }
 
 async function goTo(path, name) {
@@ -38,65 +48,93 @@ async function goTo(path, name) {
   await flushPromises()
 }
 
-describe('mobile navigation', () => {
-  it('shows 概览、服务、节点、更多 as the fixed items', () => {
+describe('mobile bottom navigation', () => {
+  it('shows Overview, Services, Nodes and More', () => {
     render()
-    const labels = wrapper.findAll('.bottom-nav > .nav-item, .nav-more > .nav-item').map((item) => item.text())
+    const labels = wrapper.findAll('.nav-item').map((item) => item.text())
     expect(labels).toEqual(['概览', '服务', '节点', '更多'])
-    expect(wrapper.findAll('.bottom-nav > a').map((a) => a.attributes('href'))).toEqual(['/', '/services', '/agents'])
-    expect(wrapper.find('a[href="/rules"]').exists()).toBe(false)
+    expect(wrapper.findAll('a.nav-item').map((a) => a.attributes('href'))).toEqual(['/', '/services', '/agents'])
   })
 
-  it('moves through menu items and restores trigger focus with Escape', async () => {
+  it('opens a bottom drawer listing every entry grouped like the sidebar', async () => {
     const trigger = render()
-    trigger.element.focus()
-    await trigger.trigger('keydown', { key: 'ArrowDown' })
-    await flushPromises()
-    const items = wrapper.findAll('[role="menuitem"]')
-    expect(document.activeElement).toBe(items[0].element)
-    await items[0].trigger('keydown', { key: 'End' })
-    expect(document.activeElement).toBe(items.at(-1).element)
-    await items.at(-1).trigger('keydown', { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(items[0].element)
-    await items[0].trigger('keydown', { key: 'Escape' })
-    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(trigger.element)
-    expect(trigger.attributes('aria-expanded')).toBe('false')
-  })
+    expect(trigger.attributes('aria-haspopup')).toBe('dialog')
+    await openDrawer(trigger)
+    expect(trigger.attributes('aria-expanded')).toBe('true')
 
-  it('lists certificates, observe, extend, advanced and settings destinations under More', async () => {
-    const trigger = render()
-    await trigger.trigger('click')
-    await flushPromises()
-    const hrefs = wrapper.findAll('[role="menuitem"]').map((item) => item.attributes('href'))
-    expect(hrefs).toEqual([
-      '/certs', '/logs', '/notifications', '/plugins', '/plugins/marketplace',
-      '/relay-listeners', '/egress-profiles', '/pki', '/settings'
+    const dialog = drawer()
+    expect(dialog.getAttribute('role')).toBe('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    const groups = [...dialog.querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
+    expect(groups).toEqual(['primary', 'secondary', 'advanced', 'system'])
+    expect(drawerLinks().map((a) => a.getAttribute('href'))).toEqual([
+      '/', '/services', '/agents', '/certs',
+      '/logs', '/notifications', '/plugins',
+      '/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace',
+      '/settings'
     ])
-    expect(hrefs).not.toContain('/l4')
+    expect(dialog.textContent).not.toContain('/l4')
   })
 
-  it('closes on keyboard focus leaving the menu and on navigation', async () => {
+  it('focuses the current entry, moves with arrow keys and closes with Escape back to the trigger', async () => {
     const trigger = render()
-    await trigger.trigger('click')
+    await openDrawer(trigger)
+    const links = drawerLinks()
+    expect(document.activeElement).toBe(links[0])
+
+    links[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement).toBe(links[1])
+    links[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+    expect(document.activeElement).toBe(links.at(-1))
+    links.at(-1).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement).toBe(links[0])
+
+    links[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
-    wrapper.get('a[href="/agents"]').element.focus()
-    await flushPromises()
-    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
-    await trigger.trigger('click')
-    await goTo('/certs', 'certs')
-    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+    await nextTick()
+    expect(drawer()).toBeNull()
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger.element)
   })
 
-  it('includes plugin links in keyboard navigation', async () => {
+  it('traps Tab inside the drawer', async () => {
+    const trigger = render()
+    await openDrawer(trigger)
+    const close = document.body.querySelector('[data-testid="more-drawer-close"]')
+    const last = drawerLinks().at(-1)
+    last.focus()
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    expect(document.activeElement).toBe(close)
+    close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
+    expect(document.activeElement).toBe(last)
+  })
+
+  it('closes from the close button, the backdrop and on navigation', async () => {
+    const trigger = render()
+    await openDrawer(trigger)
+    document.body.querySelector('[data-testid="more-drawer-close"]').click()
+    await flushPromises()
+    expect(drawer()).toBeNull()
+
+    await openDrawer(trigger)
+    document.body.querySelector('[data-testid="more-sheet-backdrop"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flushPromises()
+    expect(drawer()).toBeNull()
+
+    await openDrawer(trigger)
+    await goTo('/certs', 'certs')
+    expect(drawer()).toBeNull()
+  })
+
+  it('includes declared plugin pages and closes after following one', async () => {
     pluginRoutes.value = [{ id: 'plugin-preview', label: '插件页面', href: '/plugin-ui/preview' }]
     const trigger = render()
-    await trigger.trigger('click')
+    await openDrawer(trigger)
+    const link = drawerLinks().find((a) => a.getAttribute('href') === '/plugin-ui/preview')
+    expect(link.textContent).toContain('插件页面')
+    link.click()
     await flushPromises()
-    const link = wrapper.get('a[href="/plugin-ui/preview"]')
-    expect(link.attributes('role')).toBe('menuitem')
-    await link.trigger('click')
-    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+    expect(drawer()).toBeNull()
   })
 })
 
@@ -110,22 +148,28 @@ describe('mobile navigation state semantics', () => {
     expect(wrapper.get('a[href="/agents"]').attributes('aria-current')).toBe('page')
   })
 
-  it('highlights More and the current item for pages inside the menu', async () => {
+  it('highlights More and the current entry for pages inside the drawer', async () => {
     const trigger = render()
     await goTo('/pki', 'pki')
-    expect(trigger.attributes('class')).toContain('active')
-    await trigger.trigger('click')
-    await flushPromises()
-    expect(wrapper.get('a[href="/pki"]').attributes('aria-current')).toBe('page')
-    expect(wrapper.get('a[href="/certs"]').attributes('aria-current')).toBeUndefined()
+    expect(trigger.classes()).toContain('active')
+    await openDrawer(trigger)
+    const pki = drawerLinks().find((a) => a.getAttribute('href') === '/pki')
+    expect(pki.getAttribute('aria-current')).toBe('page')
+    expect(document.activeElement).toBe(pki)
   })
 
-  it('keeps the marketplace item active on the repositories page', async () => {
+  it('keeps the marketplace entry active on the repositories page', async () => {
     const trigger = render()
     await goTo('/plugins/repositories', 'plugin-repositories')
-    await trigger.trigger('click')
-    await flushPromises()
-    expect(wrapper.get('a[href="/plugins/marketplace"]').attributes('aria-current')).toBe('page')
-    expect(wrapper.get('a[href="/plugins"]').attributes('aria-current')).toBeUndefined()
+    await openDrawer(trigger)
+    const find = (href) => drawerLinks().find((a) => a.getAttribute('href') === href)
+    expect(find('/plugins/marketplace').getAttribute('aria-current')).toBe('page')
+    expect(find('/plugins').getAttribute('aria-current')).toBeNull()
+  })
+
+  it('does not highlight More when the page is on the bar', async () => {
+    const trigger = render()
+    await goTo('/services', 'services')
+    expect(trigger.classes()).not.toContain('active')
   })
 })

@@ -6,6 +6,7 @@
     :aria-label="t('overview.onboarding.ariaLabel')"
   >
     <header class="onboarding__header">
+      <span class="onboarding__badge" aria-hidden="true"><span class="i-ph-rocket-launch"></span></span>
       <div class="onboarding__heading">
         <div class="onboarding__title-row">
           <h2 class="onboarding__title">{{ t('overview.onboarding.title') }}</h2>
@@ -15,24 +16,20 @@
         </div>
         <p class="onboarding__desc">{{ t('overview.onboarding.desc') }}</p>
       </div>
-      <div class="onboarding__header-actions">
-        <button
-          type="button"
-          class="btn btn--ghost btn--sm onboarding__skip"
-          data-testid="onboarding-dismiss"
-          :aria-label="allDone ? t('overview.onboarding.close') : t('overview.onboarding.skip')"
-          @click="dismiss"
-        >
-          {{ allDone ? t('overview.onboarding.close') : t('overview.onboarding.skip') }}
-        </button>
-      </div>
+      <BaseButton
+        variant="ghost"
+        size="sm"
+        class="onboarding__skip"
+        data-testid="onboarding-dismiss"
+        :aria-label="allDone ? t('overview.onboarding.close') : t('overview.onboarding.skip')"
+        @click="dismiss"
+      >
+        {{ allDone ? t('overview.onboarding.close') : t('overview.onboarding.skip') }}
+      </BaseButton>
     </header>
 
     <div v-if="allDone" class="onboarding__completed" data-testid="onboarding-completed-banner" role="status">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="m8.5 12 2.5 2.5 4.5-5" />
-      </svg>
+      <span class="i-ph-check-circle" aria-hidden="true"></span>
       <span>{{ t('overview.onboarding.completedBanner') }}</span>
     </div>
 
@@ -40,63 +37,63 @@
       <!-- Step 1: Online node -->
       <li
         class="onboarding__step"
-        :class="{ 'onboarding__step--done': hasOnlineAgent }"
+        :class="{ 'onboarding__step--done': hasOnlineAgent, 'onboarding__step--current': currentStep === 1 }"
         data-testid="onboarding-step-node"
       >
         <span class="onboarding__marker" aria-hidden="true">
-          <svg v-if="hasOnlineAgent" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+          <span v-if="hasOnlineAgent" class="i-ph-check-bold"></span>
           <template v-else>1</template>
         </span>
         <div class="onboarding__body">
           <p class="onboarding__step-title">{{ t('overview.onboarding.stepNodeTitle') }}</p>
           <p class="onboarding__step-hint">{{ t('overview.onboarding.stepNodeHint') }}</p>
+        </div>
+        <div class="onboarding__actions">
           <p v-if="hasOnlineAgent" class="onboarding__done" data-testid="onboarding-node-done">
             {{ t('overview.onboarding.stepNodeReady', { count: onlineAgentCount }) }}
           </p>
-          <div v-else class="onboarding__actions">
-            <RouterLink to="/agents" class="btn btn--primary btn--sm" data-testid="onboarding-add-node">
-              {{ t('overview.onboarding.stepNodeAction') }}
-            </RouterLink>
-          </div>
+          <BaseButton v-else to="/agents" size="sm" data-testid="onboarding-add-node">
+            {{ t('overview.onboarding.stepNodeAction') }}
+          </BaseButton>
         </div>
       </li>
 
       <!-- Step 2: Publish first service (strictly data-driven) -->
       <li
         class="onboarding__step"
-        :class="{ 'onboarding__step--done': hasServices }"
+        :class="{ 'onboarding__step--done': hasServices, 'onboarding__step--current': currentStep === 2 }"
         data-testid="onboarding-step-service"
       >
         <span class="onboarding__marker" aria-hidden="true">
-          <svg v-if="hasServices" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+          <span v-if="hasServices" class="i-ph-check-bold"></span>
           <template v-else>2</template>
         </span>
         <div class="onboarding__body">
           <p class="onboarding__step-title">{{ t('overview.onboarding.stepServiceTitle') }}</p>
           <p class="onboarding__step-hint">{{ t('overview.onboarding.stepServiceHint') }}</p>
+        </div>
+        <div class="onboarding__actions">
           <p v-if="hasServices" class="onboarding__done" data-testid="onboarding-service-done">
             {{ t('overview.onboarding.stepServiceReady', { count: serviceCount }) }}
           </p>
-          <div v-else class="onboarding__actions">
-            <RouterLink
+          <template v-else>
+            <BaseButton
               :to="{ path: '/services/new', query: { kind: 'web' } }"
-              class="btn btn--primary btn--sm"
+              :variant="currentStep === 2 ? 'primary' : 'secondary'"
+              size="sm"
               data-testid="onboarding-add-web"
             >
               {{ t('overview.onboarding.stepServiceWeb') }}
-            </RouterLink>
-            <RouterLink
+            </BaseButton>
+            <BaseButton
               :to="{ path: '/services/new', query: { kind: 'port' } }"
-              class="btn btn--secondary btn--sm"
+              variant="secondary"
+              size="sm"
               data-testid="onboarding-add-port"
             >
               {{ t('overview.onboarding.stepServicePort') }}
-            </RouterLink>
-          </div>
+            </BaseButton>
+          </template>
         </div>
       </li>
 
@@ -105,53 +102,56 @@
         class="onboarding__step"
         :class="{
           'onboarding__step--done': verifyCompleted,
+          'onboarding__step--current': currentStep === 3,
           'onboarding__step--locked': !hasServices
         }"
         data-testid="onboarding-step-verify"
       >
         <span class="onboarding__marker" aria-hidden="true">
-          <svg v-if="verifyCompleted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
+          <span v-if="verifyCompleted" class="i-ph-check-bold"></span>
           <template v-else>3</template>
         </span>
         <div class="onboarding__body">
           <p class="onboarding__step-title">{{ t('overview.onboarding.stepVerifyTitle') }}</p>
           <p class="onboarding__step-hint">{{ t('overview.onboarding.stepVerifyHint') }}</p>
+        </div>
+        <div class="onboarding__actions">
           <p v-if="verifyCompleted" class="onboarding__done" data-testid="onboarding-verify-check">
             {{ hasConfirmedService ? t('overview.onboarding.stepVerifyConfirmed') : t('overview.onboarding.done') }}
           </p>
           <p v-else-if="!hasServices" class="onboarding__waiting" data-testid="onboarding-verify-waiting">
             {{ t('overview.onboarding.stepVerifyWaiting') }}
           </p>
-          <div v-else class="onboarding__actions">
-            <a
+          <template v-else>
+            <BaseButton
               v-if="firstWebUrl"
               :href="firstWebUrl"
               target="_blank"
               rel="noopener"
-              class="btn btn--secondary btn--sm"
+              variant="secondary"
+              size="sm"
               data-testid="onboarding-open-entry"
             >
-              {{ t('overview.onboarding.stepVerifyOpen') }} ↗
-            </a>
-            <RouterLink
+              {{ t('overview.onboarding.stepVerifyOpen') }}
+              <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+            </BaseButton>
+            <BaseButton
               v-else-if="firstServiceId"
               :to="`/services/${encodeURIComponent(firstServiceId)}`"
-              class="btn btn--secondary btn--sm"
+              variant="secondary"
+              size="sm"
               data-testid="onboarding-inspect-service"
             >
               {{ t('overview.onboarding.stepVerifyInspect') }}
-            </RouterLink>
-            <button
-              type="button"
-              class="btn btn--primary btn--sm"
+            </BaseButton>
+            <BaseButton
+              size="sm"
               data-testid="onboarding-verify-done"
               @click="markVerifyDone"
             >
               {{ t('overview.onboarding.stepVerifyConfirm') }}
-            </button>
-          </div>
+            </BaseButton>
+          </template>
         </div>
       </li>
     </ol>
@@ -160,8 +160,8 @@
 
 <script setup>
 import { computed, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import { useI18n } from '../../i18n'
+import BaseButton from '../base/BaseButton.vue'
 import {
   dismissOnboardingChecklist,
   normalizeOnboardingState,
@@ -230,6 +230,14 @@ const completedSteps = computed(() =>
 
 const allDone = computed(() => completedSteps.value === 3)
 
+// The first unfinished step is highlighted and carries the primary action.
+const currentStep = computed(() => {
+  if (!hasOnlineAgent.value) return 1
+  if (!hasServices.value) return 2
+  if (!verifyCompleted.value) return 3
+  return 0
+})
+
 const visible = computed(() => {
   if (!state.value.started || state.value.dismissed) return false
   if (allDone.value && !state.value.reopened) return false
@@ -263,22 +271,42 @@ function markVerifyDone() {
 
 <style scoped>
 .onboarding {
-  background: var(--color-bg-panel, var(--color-bg-surface));
-  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border-default));
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-xs);
-  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-container-lg, var(--radius-container));
+  background:
+    linear-gradient(135deg, var(--color-primary-subtle), transparent 60%),
+    var(--color-bg-surface);
+  box-shadow: var(--shadow-surface, var(--shadow-sm));
+  padding: var(--space-5) var(--space-6);
 }
 
 .onboarding__header {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
 
+.onboarding__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-container);
+  background: var(--gradient-accent, var(--color-primary));
+  color: var(--color-on-primary, #fff);
+  box-shadow: var(--shadow-sm);
+}
+
+.onboarding__badge > span {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .onboarding__heading {
+  flex: 1;
   min-width: 0;
 }
 
@@ -287,37 +315,34 @@ function markVerifyDone() {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-bottom: 0.25rem;
 }
 
 .onboarding__title {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  letter-spacing: -0.01em;
 }
 
 .onboarding__progress {
   display: inline-flex;
   align-items: center;
   padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-subtle);
   color: var(--color-primary);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
 }
 
 .onboarding__desc {
-  margin: 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
   color: var(--color-text-tertiary);
-  line-height: 1.5;
 }
 
-.onboarding__header-actions {
+.onboarding__skip {
   flex-shrink: 0;
 }
 
@@ -327,18 +352,23 @@ function markVerifyDone() {
   gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
   margin-bottom: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-success-50);
-  border: 1px solid color-mix(in srgb, var(--color-success) 24%, transparent);
-  color: var(--color-success);
-  font-size: var(--text-xs);
+  border-radius: var(--radius-control);
+  background: var(--color-success-soft, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
 }
 
+.onboarding__completed > span:first-child {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex-shrink: 0;
+}
+
 .onboarding__steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -346,47 +376,54 @@ function markVerifyDone() {
 
 .onboarding__step {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-3-5, var(--space-3));
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  transition: border-color var(--duration-fast) var(--ease-default);
+  padding: var(--space-3) var(--space-3);
+  border-radius: var(--radius-container);
 }
 
-.onboarding__step--done {
-  border-color: color-mix(in srgb, var(--color-success) 28%, var(--color-border-subtle));
-  background: color-mix(in srgb, var(--color-success-50) 65%, var(--color-bg-surface));
+.onboarding__step--current {
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .onboarding__step--locked {
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .onboarding__marker {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 2rem;
+  height: 2rem;
   flex-shrink: 0;
-  margin-top: 1px;
   border-radius: var(--radius-full);
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-size: var(--text-xs);
-  font-weight: var(--font-bold);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
+
+.onboarding__marker > span {
+  width: 1rem;
+  height: 1rem;
+}
+
+.onboarding__step--current .onboarding__marker {
+  background: var(--color-primary);
+  color: var(--color-on-primary, #fff);
 }
 
 .onboarding__step--done .onboarding__marker {
-  background: var(--color-success-subtle);
-  color: var(--color-success);
+  background: var(--color-success-soft, var(--color-success-subtle));
+  color: var(--color-success-text, var(--color-success));
 }
 
 .onboarding__body {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
 }
 
 .onboarding__step-title {
@@ -396,50 +433,60 @@ function markVerifyDone() {
   color: var(--color-text-primary);
 }
 
+.onboarding__step--done .onboarding__step-title {
+  color: var(--color-text-secondary);
+}
+
 .onboarding__step-hint {
-  margin: 0.2rem 0 0;
+  margin: 2px 0 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  line-height: 1.45;
 }
 
 .onboarding__actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-2-5);
+  flex-shrink: 0;
 }
 
 .onboarding__done {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  margin: var(--space-2-5) 0 0;
+  margin: 0;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  color: var(--color-success);
+  color: var(--color-success-text, var(--color-success));
 }
 
 .onboarding__waiting {
-  margin: var(--space-2-5) 0 0;
+  margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
 }
 
-@media (max-width: 860px) {
-  .onboarding__steps {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .onboarding {
     padding: var(--space-4);
   }
 
-  .onboarding__header {
-    flex-direction: column;
-    align-items: stretch;
+  .onboarding__badge {
+    display: none;
+  }
+
+  .onboarding__step {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .onboarding__body {
+    flex-basis: calc(100% - 3rem);
+  }
+
+  .onboarding__actions {
+    justify-content: flex-start;
+    margin-left: calc(2rem + var(--space-3));
   }
 }
 </style>

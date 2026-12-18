@@ -9,9 +9,10 @@
   >
     <div class="help-drawer">
       <!-- Onboarding section -->
-      <section class="help-section" data-testid="help-onboarding-section">
+      <section class="help-section help-section--hero" data-testid="help-onboarding-section">
         <div class="help-section__head">
-          <div>
+          <span class="help-section__icon" aria-hidden="true"><span class="i-ph-rocket-launch"></span></span>
+          <div class="help-section__heading">
             <h3 class="help-section__title">{{ t('help.onboardingTitle') }}</h3>
             <p class="help-section__desc">{{ t('help.onboardingDesc') }}</p>
           </div>
@@ -31,21 +32,23 @@
           >
             {{ t('help.reopenOnboarding') }}
           </BaseButton>
-          <RouterLink
+          <BaseButton
             to="/services/new"
-            class="btn btn--secondary btn--sm"
+            variant="secondary"
+            size="sm"
             data-testid="help-publish-service"
             @click="closeDrawer"
           >
             {{ t('help.publishService') }}
-          </RouterLink>
+          </BaseButton>
         </div>
       </section>
 
       <!-- Common troubleshooting guides -->
       <section class="help-section" data-testid="help-troubleshooting-section">
         <div class="help-section__head">
-          <div>
+          <span class="help-section__icon" aria-hidden="true"><span class="i-ph-first-aid-kit"></span></span>
+          <div class="help-section__heading">
             <h3 class="help-section__title">{{ t('help.troubleshootingTitle') }}</h3>
             <p class="help-section__desc">{{ t('help.troubleshootingDesc') }}</p>
           </div>
@@ -61,9 +64,7 @@
           >
             <summary class="help-guide__summary">
               <span class="help-guide__title">{{ guide.title }}</span>
-              <svg class="help-guide__chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
+              <span class="help-guide__chevron i-ph-caret-down" aria-hidden="true"></span>
             </summary>
             <div class="help-guide__body">
               <p class="help-guide__desc">{{ guide.summary }}</p>
@@ -77,7 +78,8 @@
                   class="help-guide__link"
                   @click="closeDrawer"
                 >
-                  {{ guide.action.label }} →
+                  {{ guide.action.label }}
+                  <span class="i-ph-arrow-right" aria-hidden="true"></span>
                 </RouterLink>
                 <a
                   :href="guide.docUrl"
@@ -85,7 +87,8 @@
                   rel="noopener"
                   class="help-guide__link help-guide__link--muted"
                 >
-                  {{ t('ui.field.learnMore') }} ↗
+                  {{ t('ui.field.learnMore') }}
+                  <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
                 </a>
               </div>
             </div>
@@ -96,7 +99,8 @@
       <!-- Quick links & docs -->
       <section class="help-section" data-testid="help-docs-section">
         <div class="help-section__head">
-          <div>
+          <span class="help-section__icon" aria-hidden="true"><span class="i-ph-book-open"></span></span>
+          <div class="help-section__heading">
             <h3 class="help-section__title">{{ t('help.quickLinksTitle') }}</h3>
           </div>
         </div>
@@ -106,16 +110,22 @@
             class="help-link-card"
             @click="closeDrawer"
           >
-            <strong class="help-link-card__title">{{ t('help.linkWebTitle') }}</strong>
-            <span class="help-link-card__desc">{{ t('help.linkWebDesc') }}</span>
+            <span class="help-link-card__icon i-ph-globe" aria-hidden="true"></span>
+            <span class="help-link-card__text">
+              <strong class="help-link-card__title">{{ t('help.linkWebTitle') }}</strong>
+              <span class="help-link-card__desc">{{ t('help.linkWebDesc') }}</span>
+            </span>
           </RouterLink>
           <RouterLink
             :to="{ path: '/services/new', query: { kind: 'port' } }"
             class="help-link-card"
             @click="closeDrawer"
           >
-            <strong class="help-link-card__title">{{ t('help.linkPortTitle') }}</strong>
-            <span class="help-link-card__desc">{{ t('help.linkPortDesc') }}</span>
+            <span class="help-link-card__icon i-ph-arrows-left-right" aria-hidden="true"></span>
+            <span class="help-link-card__text">
+              <strong class="help-link-card__title">{{ t('help.linkPortTitle') }}</strong>
+              <span class="help-link-card__desc">{{ t('help.linkPortDesc') }}</span>
+            </span>
           </RouterLink>
           <a
             :href="docsUrl"
@@ -124,8 +134,12 @@
             class="help-link-card"
             data-testid="help-docs-link"
           >
-            <strong class="help-link-card__title">{{ t('help.linkDocsTitle') }} ↗</strong>
-            <span class="help-link-card__desc">{{ t('help.linkDocsDesc') }}</span>
+            <span class="help-link-card__icon i-ph-book-open" aria-hidden="true"></span>
+            <span class="help-link-card__text">
+              <strong class="help-link-card__title">{{ t('help.linkDocsTitle') }}</strong>
+              <span class="help-link-card__desc">{{ t('help.linkDocsDesc') }}</span>
+            </span>
+            <span class="help-link-card__external i-ph-arrow-square-out" aria-hidden="true"></span>
           </a>
         </div>
       </section>
@@ -182,39 +196,63 @@ function handleReopenOnboarding() {
 .help-drawer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 
 .help-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
-.help-section:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
+.help-section--hero {
+  padding: var(--space-4);
+  border-radius: var(--radius-container);
+  background: linear-gradient(135deg, var(--color-primary-subtle), var(--color-bg-subtle));
 }
 
 .help-section__head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: var(--space-3);
 }
 
+.help-section__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.help-section--hero .help-section__icon {
+  background: var(--color-bg-surface);
+}
+
+.help-section__icon > span {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.help-section__heading {
+  flex: 1;
+  min-width: 0;
+}
+
 .help-section__title {
-  margin: 0 0 0.2rem;
-  font-size: var(--text-sm);
+  margin: 0;
+  font-size: var(--text-base);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
 .help-section__desc {
-  margin: 0;
-  font-size: var(--text-xs);
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
   color: var(--color-text-tertiary);
   line-height: 1.5;
 }
@@ -223,24 +261,23 @@ function handleReopenOnboarding() {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+  padding-left: calc(2rem + var(--space-3));
 }
 
 .help-guides {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 2px;
 }
 
 .help-guide {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  overflow: hidden;
+  border-radius: var(--radius-container);
+  background: transparent;
+  transition: background var(--duration-fast) var(--ease-default);
 }
 
 .help-guide[open] {
-  background: var(--color-bg-surface);
-  border-color: var(--color-border-strong);
+  background: var(--color-bg-subtle);
 }
 
 .help-guide__summary {
@@ -248,7 +285,9 @@ function handleReopenOnboarding() {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-container);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   color: var(--color-text-primary);
@@ -256,11 +295,17 @@ function handleReopenOnboarding() {
   list-style: none;
 }
 
+.help-guide__summary:hover {
+  background: var(--color-bg-hover);
+}
+
 .help-guide__summary::-webkit-details-marker {
   display: none;
 }
 
 .help-guide__chevron {
+  width: 1rem;
+  height: 1rem;
   flex-shrink: 0;
   color: var(--color-text-muted);
   transition: transform var(--duration-fast) var(--ease-default);
@@ -272,14 +317,13 @@ function handleReopenOnboarding() {
 
 .help-guide__body {
   padding: 0 var(--space-3) var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .help-guide__desc {
-  margin: var(--space-2-5) 0 var(--space-2);
-  font-size: var(--text-xs);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .help-guide__steps {
@@ -288,24 +332,32 @@ function handleReopenOnboarding() {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .help-guide__footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-2-5);
+  gap: var(--space-4);
+  margin-top: var(--space-3);
 }
 
 .help-guide__link {
-  font-size: var(--text-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
   color: var(--color-primary);
   text-decoration: none;
+}
+
+.help-guide__link > span {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .help-guide__link:hover {
@@ -318,35 +370,59 @@ function handleReopenOnboarding() {
 
 .help-links {
   display: grid;
-  gap: var(--space-2);
+  gap: 2px;
 }
 
 .help-link-card {
   display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-container);
   text-decoration: none;
-  transition: border-color var(--duration-fast) var(--ease-default),
-    background var(--duration-fast) var(--ease-default);
+  transition: background var(--duration-fast) var(--ease-default);
 }
 
 .help-link-card:hover {
-  border-color: var(--color-primary);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
+}
+
+.help-link-card__icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+
+.help-link-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 
 .help-link-card__title {
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
 }
 
 .help-link-card__desc {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
+}
+
+.help-link-card__external {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 640px) {
+  .help-section__actions {
+    padding-left: 0;
+  }
 }
 </style>

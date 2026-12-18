@@ -178,6 +178,7 @@ const quickNavItems = computed(() => [
   { id: 'notifications', label: t('globalSearch.quickNav.notifications'), description: t('globalSearch.quickNav.notificationsDesc'), to: '/notifications' },
   { id: 'plugins', label: t('globalSearch.quickNav.plugins'), description: t('globalSearch.quickNav.pluginsDesc'), to: '/plugins' },
   { id: 'marketplace', label: t('globalSearch.quickNav.marketplace'), description: t('globalSearch.quickNav.marketplaceDesc'), to: '/plugins/marketplace' },
+  { id: 'plugin-repositories', label: t('globalSearch.quickNav.pluginRepositories'), description: t('globalSearch.quickNav.pluginRepositoriesDesc'), to: '/plugins/repositories' },
   { id: 'relay-listeners', label: t('globalSearch.quickNav.relayListeners'), description: t('globalSearch.quickNav.relayListenersDesc'), to: '/relay-listeners' },
   { id: 'egress-profiles', label: t('globalSearch.quickNav.egressProfiles'), description: t('globalSearch.quickNav.egressProfilesDesc'), to: '/egress-profiles' },
   { id: 'pki', label: t('globalSearch.quickNav.pki'), description: t('globalSearch.quickNav.pkiDesc'), to: '/pki' },

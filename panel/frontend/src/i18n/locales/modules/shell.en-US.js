@@ -22,12 +22,21 @@ export default {
       notifications: 'Notifications',
       extend: 'Extend',
       plugins: 'Plugins',
-      marketplace: 'Marketplace',
+      marketplace: 'Plugin Marketplace',
       advanced: 'Advanced',
       relayListeners: 'Relay Listeners',
       egressProfiles: 'Egress Profiles',
       pki: 'Internal PKI',
-      settings: 'Settings'
+      settings: 'Settings',
+      withHint: '{label}, {hint}'
+    },
+    more: {
+      title: 'All pages',
+      groups: {
+        primary: 'Everyday',
+        secondary: 'Tools',
+        system: 'System'
+      }
     }
   },
   themes: {

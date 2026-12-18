@@ -2,50 +2,94 @@
 // troubleshooting guidance, and service-centric traffic modules.
 export default {
   overview: {
-    title: '集群概览',
-    subtitle: '查看服务运行状况、节点健康与流量趋势',
+    title: '概览',
+    subtitle: '服务、节点和证书是否正常，以及需要你处理的事。',
     publishService: '发布服务',
     loadingLabel: '概览加载中',
     agentsErrorTitle: '节点列表加载失败',
     agentsErrorFallback: '请检查控制面连接后重试',
     emptyNodesTitle: '还没有节点',
-    emptyNodesDesc: '先加入一台 Agent 节点，这里会显示服务、节点在线状态与流量趋势。',
-    emptyNodesAction: '去加入节点',
-    emptyServicesTitle: '还没有发布任何服务',
-    emptyServicesDesc: '选择一个类型开始，向导会自动处理转发路径与 HTTPS 证书。',
-    emptyServicesWeb: '发布网站服务',
-    emptyServicesPort: '转发端口服务',
-    nodesTitle: '节点状态',
-    viewAllNodes: '查看全部',
-    attention: {
-      label: '需关注',
-      allClear: '一切正常，没有需要关注的异常',
-      error: '集群状态获取失败',
-      retry: '重试',
-      loading: '检查集群状态…',
-      servicesAttention: '个服务需关注',
-      nodesNeedUpgrade: '个节点需升级',
-      nodesOffline: '个节点离线',
-      nodesBlocked: '个节点流量阻断',
-      certsExpiring: '个证书即将过期',
-      nodesSyncFailed: '个节点同步失败',
-      affectedServicesHint: '影响 {count} 个服务'
-    },
-    metrics: {
-      title: '服务与集群指标',
-      nodesOnline: '节点在线',
-      allOnline: '全部在线',
-      offlineCount: '{count} 个离线',
-      upgradeCount: '{count} 个需升级',
-      webServices: '网站服务',
-      portServices: '端口服务',
+    emptyNodesDesc: '加入一台节点后，就可以在它上面发布服务。',
+    emptyNodesAction: '加入节点',
+    emptyServicesTitle: '还没有发布服务',
+    emptyServicesDesc: '例如把 http://127.0.0.1:8096 发布为 https://media.example.com，HTTPS 证书会自动处理。',
+    emptyServicesWeb: '发布网站',
+    emptyServicesPort: '转发端口',
+    nodesTitle: '节点',
+    viewAllNodes: '查看全部节点',
+    health: {
+      ariaLabel: '整体运行状况',
+      loading: '正在检查运行状况…',
+      loadingSub: '马上就好。',
+      error: '暂时无法获取运行状况',
+      errorSub: '其余信息不受影响，可以稍后重试。',
+      attention: '有 {count} 件事需要处理',
+      attentionSub: '按严重程度排列，先处理最上面的一项。',
+      clear: '一切正常',
+      clearSub: '服务、节点和证书都运行正常。',
+      empty: '还没有发布服务',
+      emptySub: '发布第一个网站或端口后，这里会显示它的运行状况。',
+      statsAria: '关键数字',
+      services: '服务',
+      servicesDetail: '网站 {web} · 端口 {port}',
+      nodes: '节点在线',
+      nodesAllOnline: '全部在线',
+      nodesOffline: '{count} 个离线',
       certs: '证书',
       certsExpiring: '{count} 个即将过期',
-      certsHealthy: '证书正常',
-      otherNodes: '其他',
-      statusActive: '{count} 运行中',
-      statusPending: '{count} 待生效',
-      statusIssue: '{count} 异常'
+      certsHealthy: '均在有效期内',
+      unknown: '—'
+    },
+    attentionList: {
+      ariaLabel: '需要处理的事项',
+      loading: '正在检查需要处理的事项',
+      error: '无法获取集群状态',
+      errorHint: '服务、节点和证书的异常暂时无法汇总。',
+      retry: '重试',
+      severity: {
+        danger: '严重',
+        warning: '注意',
+        info: '提示'
+      },
+      severityPrefix: '{label}：',
+      affects: '影响 {count} 个服务',
+      items: {
+        offline: {
+          title: '{count} 个节点离线',
+          hint: '这些节点上的服务暂时无法访问',
+          action: '查看节点'
+        },
+        blocked: {
+          title: '{count} 个节点的流量被阻断',
+          hint: '流量额度或策略已暂停这些节点的转发',
+          action: '查看节点'
+        },
+        sync: {
+          title: '{count} 个节点同步失败',
+          hint: '最新配置没有在这些节点上生效',
+          action: '查看节点'
+        },
+        services: {
+          title: '{count} 个服务运行异常',
+          hint: '失败、部分生效或等待节点升级',
+          action: '查看服务'
+        },
+        upgrade: {
+          title: '{count} 个节点需要升级',
+          hint: '升级前会继续运行上次生效的配置',
+          action: '升级指引'
+        },
+        certs: {
+          title: '{count} 个证书即将过期',
+          hint: '30 天内到期，请确认自动续期正常',
+          action: '查看证书'
+        }
+      }
+    },
+    nodes: {
+      ariaLabel: '需要关注的节点',
+      healthy: '{count} 个节点全部在线并已同步',
+      moreAttention: '还有 {count} 个需要关注的节点'
     },
     tiles: {
       synced: '已同步',
@@ -60,7 +104,7 @@ export default {
     onboarding: {
       ariaLabel: '新手上手清单',
       title: '三步发布你的第一个服务',
-      desc: '清单进度根据当前真实数据自动更新，可随时跳过或从帮助入口重新打开。',
+      desc: '进度会根据真实数据自动更新，随时可以从“帮助”重新打开。',
       progress: '{done} / {total}',
       skip: '跳过引导',
       close: '收起清单',
@@ -217,6 +261,8 @@ export default {
       pluginsDesc: '管理已安装插件及运行状态',
       marketplace: '插件市场',
       marketplaceDesc: '浏览与安装扩展插件',
+      pluginRepositories: '插件仓库',
+      pluginRepositoriesDesc: '管理插件来源仓库与刷新索引',
       relayListeners: 'Relay 监听器',
       relayListenersDesc: '查看服务托管与自定义中继监听器',
       egressProfiles: '出口 Profile',

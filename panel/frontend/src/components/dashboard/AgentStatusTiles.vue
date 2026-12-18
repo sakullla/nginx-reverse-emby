@@ -90,10 +90,11 @@ function tileClass(agent) {
 </script>
 
 <style scoped>
+/* Compact rows without per-row borders: the parent section is the only container. */
 .agent-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 2px var(--space-2);
   align-content: start;
 }
 
@@ -101,8 +102,20 @@ function tileClass(agent) {
   grid-template-columns: 1fr;
 }
 
-.agent-tiles--detailed .agent-tile {
-  padding: var(--space-3) var(--space-4);
+.agent-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 3rem;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-container);
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease-default);
+}
+
+.agent-tile:hover {
+  background: var(--color-bg-subtle);
 }
 
 .agent-tile__counts {
@@ -117,44 +130,24 @@ function tileClass(agent) {
   flex-shrink: 0;
 }
 
-.agent-tile {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2-5) var(--space-3);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  text-decoration: none;
-  min-width: 0;
-  transition: background var(--duration-fast) var(--ease-default),
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.agent-tile:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-sm);
-}
-
 .agent-tile__dot {
-  width: var(--space-2);
-  height: var(--space-2);
+  width: 0.5rem;
+  height: 0.5rem;
   border-radius: 50%;
-  background: var(--color-success, #34d399);
-  box-shadow: 0 0 0 3px var(--color-success-subtle);
+  background: var(--color-success-solid, var(--color-success));
+  box-shadow: 0 0 0 3px var(--color-success-soft, var(--color-success-subtle));
   flex-shrink: 0;
 }
 
 .agent-tile--pending .agent-tile__dot,
 .agent-tile--upgrade .agent-tile__dot {
-  background: var(--color-warning, #fbbf24);
-  box-shadow: 0 0 0 3px var(--color-warning-subtle);
+  background: var(--color-warning-solid, var(--color-warning));
+  box-shadow: 0 0 0 3px var(--color-warning-soft, var(--color-warning-subtle));
 }
 
 .agent-tile--failed .agent-tile__dot {
-  background: var(--color-danger, #ef4444);
-  box-shadow: 0 0 0 3px var(--color-danger-subtle);
+  background: var(--color-danger-solid, var(--color-danger));
+  box-shadow: 0 0 0 3px var(--color-danger-soft, var(--color-danger-subtle));
 }
 
 .agent-tile--offline .agent-tile__dot {
@@ -165,7 +158,7 @@ function tileClass(agent) {
 .agent-tile__body {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
@@ -189,13 +182,12 @@ function tileClass(agent) {
 .agent-tile__upgrade {
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--space-1-5);
-  height: 1.125rem;
-  border-radius: var(--radius-full);
-  background: var(--color-warning-50);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 22%, transparent);
-  color: var(--color-warning);
-  font-size: var(--text-2xs);
+  padding: 0 var(--space-2);
+  height: 1.25rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-warning-soft, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+  font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   white-space: nowrap;
   flex-shrink: 0;
@@ -226,11 +218,11 @@ function tileClass(agent) {
 
 .agent-tile--offline .agent-tile__status,
 .agent-tile--failed .agent-tile__status {
-  color: var(--color-danger, #ef4444);
+  color: var(--color-danger-text, var(--color-danger));
   font-weight: var(--font-semibold);
 }
 
 .agent-tile--pending .agent-tile__status {
-  color: var(--color-warning, #d97706);
+  color: var(--color-warning-text, var(--color-warning));
 }
 </style>

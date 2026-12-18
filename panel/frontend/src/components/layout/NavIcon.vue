@@ -1,0 +1,41 @@
+<template>
+  <span class="nav-icon-glyph" :class="iconClass" aria-hidden="true"></span>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+
+// Phosphor icons for the navigation config (navigation.js). Class names are
+// spelled out here so UnoCSS picks them up from this file.
+const ICONS = {
+  overview: 'i-ph-squares-four',
+  services: 'i-ph-stack',
+  nodes: 'i-ph-hard-drives',
+  certificates: 'i-ph-shield-check',
+  logs: 'i-ph-file-text',
+  notifications: 'i-ph-bell',
+  plugins: 'i-ph-puzzle-piece',
+  pluginPage: 'i-ph-arrow-square-out',
+  relay: 'i-ph-arrows-left-right',
+  egress: 'i-ph-globe',
+  pki: 'i-ph-key',
+  marketplace: 'i-ph-storefront',
+  settings: 'i-ph-gear-six',
+  advanced: 'i-ph-sliders-horizontal',
+  more: 'i-ph-dots-three-outline'
+}
+
+const props = defineProps({
+  name: { type: String, required: true }
+})
+
+const iconClass = computed(() => ICONS[props.name] || ICONS.overview)
+</script>
+
+<style scoped>
+.nav-icon-glyph {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+</style>

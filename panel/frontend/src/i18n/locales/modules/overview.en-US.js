@@ -2,50 +2,94 @@
 // troubleshooting guidance, and service-centric traffic modules.
 export default {
   overview: {
-    title: 'Cluster Overview',
-    subtitle: 'Monitor services, node health, and traffic trends',
+    title: 'Overview',
+    subtitle: 'Whether services, nodes and certificates are healthy, and what needs you.',
     publishService: 'Publish Service',
     loadingLabel: 'Loading overview',
     agentsErrorTitle: 'Failed to load nodes',
     agentsErrorFallback: 'Check your control-plane connection and retry',
     emptyNodesTitle: 'No nodes yet',
-    emptyNodesDesc: 'Add your first Agent node to see service status, node health, and traffic trends here.',
+    emptyNodesDesc: 'Add a node, then publish services on it.',
     emptyNodesAction: 'Add Node',
     emptyServicesTitle: 'No services published yet',
-    emptyServicesDesc: 'Choose a service type to start. The wizard handles routing paths and HTTPS certificates automatically.',
+    emptyServicesDesc: 'For example, publish http://127.0.0.1:8096 as https://media.example.com. HTTPS certificates are handled for you.',
     emptyServicesWeb: 'Publish Website',
     emptyServicesPort: 'Forward Port',
-    nodesTitle: 'Node Status',
-    viewAllNodes: 'View all',
-    attention: {
-      label: 'Needs Attention',
-      allClear: 'All systems healthy — nothing needs attention',
-      error: 'Failed to load cluster status',
-      retry: 'Retry',
-      loading: 'Checking cluster status…',
-      servicesAttention: 'service(s) need attention',
-      nodesNeedUpgrade: 'node(s) need upgrade',
-      nodesOffline: 'node(s) offline',
-      nodesBlocked: 'node(s) traffic blocked',
-      certsExpiring: 'certificate(s) expiring soon',
-      nodesSyncFailed: 'node(s) sync failed',
-      affectedServicesHint: 'Affects {count} service(s)'
-    },
-    metrics: {
-      title: 'Services & Cluster Metrics',
-      nodesOnline: 'Nodes Online',
-      allOnline: 'All online',
-      offlineCount: '{count} offline',
-      upgradeCount: '{count} need upgrade',
-      webServices: 'Web Services',
-      portServices: 'Port Services',
+    nodesTitle: 'Nodes',
+    viewAllNodes: 'View all nodes',
+    health: {
+      ariaLabel: 'Overall health',
+      loading: 'Checking health…',
+      loadingSub: 'This only takes a moment.',
+      error: "Couldn't check health right now",
+      errorSub: 'Everything else still works. Try again in a moment.',
+      attention: '{count} thing(s) need attention',
+      attentionSub: 'Sorted by severity. Start with the top one.',
+      clear: 'All clear',
+      clearSub: 'Services, nodes and certificates are all healthy.',
+      empty: 'No services yet',
+      emptySub: 'Publish your first website or port and its health shows up here.',
+      statsAria: 'Key numbers',
+      services: 'Services',
+      servicesDetail: 'Web {web} · Port {port}',
+      nodes: 'Nodes online',
+      nodesAllOnline: 'All online',
+      nodesOffline: '{count} offline',
       certs: 'Certificates',
       certsExpiring: '{count} expiring soon',
-      certsHealthy: 'All healthy',
-      otherNodes: 'Other',
-      statusActive: '{count} active',
-      statusPending: '{count} pending',
-      statusIssue: '{count} attention'
+      certsHealthy: 'All valid',
+      unknown: '—'
+    },
+    attentionList: {
+      ariaLabel: 'Things that need attention',
+      loading: 'Checking what needs attention',
+      error: 'Failed to load cluster status',
+      errorHint: 'Service, node and certificate problems cannot be summarized right now.',
+      retry: 'Retry',
+      severity: {
+        danger: 'Critical',
+        warning: 'Warning',
+        info: 'Info'
+      },
+      severityPrefix: '{label}: ',
+      affects: 'affects {count} service(s)',
+      items: {
+        offline: {
+          title: '{count} node(s) offline',
+          hint: 'Services on these nodes are unreachable for now',
+          action: 'View nodes'
+        },
+        blocked: {
+          title: 'Traffic blocked on {count} node(s)',
+          hint: 'A traffic quota or policy paused forwarding on these nodes',
+          action: 'View nodes'
+        },
+        sync: {
+          title: '{count} node(s) failed to sync',
+          hint: 'The latest configuration is not applied on these nodes',
+          action: 'View nodes'
+        },
+        services: {
+          title: '{count} service(s) have problems',
+          hint: 'Failed, partly applied or waiting for a node upgrade',
+          action: 'View services'
+        },
+        upgrade: {
+          title: '{count} node(s) need an upgrade',
+          hint: 'They keep running the last applied configuration until upgraded',
+          action: 'Upgrade guide'
+        },
+        certs: {
+          title: '{count} certificate(s) expiring soon',
+          hint: 'Expiring within 30 days. Check that auto-renewal works',
+          action: 'View certificates'
+        }
+      }
+    },
+    nodes: {
+      ariaLabel: 'Nodes that need attention',
+      healthy: 'All {count} node(s) online and synced',
+      moreAttention: '{count} more node(s) need attention'
     },
     tiles: {
       synced: 'Synced',
@@ -60,11 +104,11 @@ export default {
     onboarding: {
       ariaLabel: 'Getting started checklist',
       title: 'Publish your first service in 3 steps',
-      desc: 'Progress updates automatically from live cluster data. You can skip this checklist or reopen it anytime from Help.',
+      desc: 'Progress updates automatically from live data. Reopen it anytime from Help.',
       progress: '{done} / {total}',
       skip: 'Skip guide',
       close: 'Dismiss',
-      completedBanner: 'All steps completed. You can reopen this checklist anytime from the Help button.',
+      completedBanner: 'All done! You can reopen this checklist anytime from Help at the top right.',
       done: 'Done',
       stepNodeTitle: 'Check an online node',
       stepNodeHint: 'At least one online node is required to receive service configuration',
@@ -217,6 +261,8 @@ export default {
       pluginsDesc: 'Manage installed plugins and runtime status',
       marketplace: 'Marketplace',
       marketplaceDesc: 'Browse and install extension plugins',
+      pluginRepositories: 'Plugin Repositories',
+      pluginRepositoriesDesc: 'Manage plugin source repositories and refresh their index',
       relayListeners: 'Relay Listeners',
       relayListenersDesc: 'Inspect managed and custom relay listeners',
       egressProfiles: 'Egress Profiles',

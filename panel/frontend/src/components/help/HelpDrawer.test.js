@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
-import { nextTick } from 'vue'
-import HelpMenuButton from './HelpMenuButton.vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
+import HelpDrawer from './HelpDrawer.vue'
 import { __resetPreferenceCacheForTests } from '../../hooks/usePreference'
 import { ONBOARDING_CHECKLIST_KEY } from '../dashboard/onboardingState'
 import { setLocale } from '../../i18n'
@@ -20,6 +20,24 @@ vi.mock('vue-router', () => ({
 
 let wrapper = null
 
+// Mirrors the TopBar help button: a trigger that opens the drawer.
+const HelpHarness = defineComponent({
+  props: { completedSteps: { type: Number, default: null } },
+  emits: ['reopen-onboarding'],
+  setup(props, { emit }) {
+    const open = ref(false)
+    return () => [
+      h('button', { 'data-testid': 'help-entry-btn', onClick: () => { open.value = true } }, 'help'),
+      h(HelpDrawer, {
+        modelValue: open.value,
+        completedSteps: props.completedSteps,
+        'onUpdate:modelValue': (value) => { open.value = value },
+        onReopenOnboarding: () => emit('reopen-onboarding')
+      })
+    ]
+  }
+})
+
 beforeEach(() => {
   localStorage.clear()
   __resetPreferenceCacheForTests()
@@ -35,7 +53,7 @@ afterEach(() => {
   setLocale('zh-CN', { persist: false })
 })
 
-describe('HelpMenuButton & HelpDrawer', () => {
+describe('HelpDrawer', () => {
   it('opens the help drawer, lists common troubleshooting guides, and reopens onboarding', async () => {
     localStorage.setItem(`pref:${ONBOARDING_CHECKLIST_KEY}`, JSON.stringify({
       started: true,
@@ -46,7 +64,7 @@ describe('HelpMenuButton & HelpDrawer', () => {
     }))
     __resetPreferenceCacheForTests()
 
-    wrapper = mount(HelpMenuButton, {
+    wrapper = mount(HelpHarness, {
       props: { completedSteps: 1 },
       attachTo: document.body,
       global: { stubs: { RouterLink: RouterLinkStub } }
@@ -75,7 +93,7 @@ describe('HelpMenuButton & HelpDrawer', () => {
 
   it('navigates back to overview when reopening onboarding from another route', async () => {
     mocks.routePath = '/services'
-    wrapper = mount(HelpMenuButton, {
+    wrapper = mount(HelpHarness, {
       attachTo: document.body,
       global: { stubs: { RouterLink: RouterLinkStub } }
     })
@@ -90,7 +108,7 @@ describe('HelpMenuButton & HelpDrawer', () => {
 
   it('renders cleanly in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
-    wrapper = mount(HelpMenuButton, {
+    wrapper = mount(HelpHarness, {
       props: { completedSteps: 2 },
       attachTo: document.body,
       global: { stubs: { RouterLink: RouterLinkStub } }
