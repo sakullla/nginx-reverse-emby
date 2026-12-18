@@ -88,7 +88,7 @@ try {
           const metric = await measureServiceFirstScreen(page)
           const problems = serviceFirstScreenProblems(metric, width)
           serviceFirstScreen.push({ theme: theme.slug, width, ...metric, ok: problems.length === 0 })
-          console.log(`service first screen @${theme.slug} ${width}: ${metric.visibleRows} complete rows, first row top=${metric.firstRowTop}`)
+          console.log(`service first screen @${theme.slug} ${width}: ${metric.visibleRows} complete rows, first row top=${metric.firstRowTop} bottom=${metric.firstRowBottom}`)
           if (problems.length) failures.push({ name: METRIC_STEP, theme: theme.slug, width, message: problems.join('; ') })
         } catch (error) {
           failures.push({ name: METRIC_STEP, theme: theme.slug, width, message: error.message })

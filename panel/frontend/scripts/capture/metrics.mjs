@@ -2,18 +2,24 @@
 //
 // serviceFirstScreen: opens /services with the default fixtures and the
 // default (list) view, then counts the service rows that are completely inside
-// the viewport and records where the first row starts. Targets (ADR-5):
-// at least 10 complete rows at 1360x1000, and at 390px the first service row
-// starts inside the viewport.
-import { baseURL, DEV_MOCK_FLAGS_KEY } from './config.mjs'
+// the viewport and records where the first row starts and ends. Targets (ADR-5):
+// at least 10 complete rows at 1360x1000, and at 390px the first service row is
+// completely visible - not just its top edge - within the viewport and within
+// a real phone screen height (844px, iPhone 12-15) even though the capture
+// viewport is taller.
+//
+// config.mjs is imported lazily so serviceFirstScreenProblems stays a pure
+// function that unit tests can import without capture side effects.
 
 export const SERVICE_ROWS_MIN_DESKTOP = 10
 export const SERVICE_ROWS_DESKTOP_WIDTH = 1360
 export const SERVICE_FIRST_ROW_MOBILE_WIDTH = 390
+export const PHONE_VIEWPORT_HEIGHT = 844
 
 const ROW_SELECTOR = '[data-testid="services-data-table"] [data-testid^="service-row-"]'
 
 export async function measureServiceFirstScreen(page) {
+  const { baseURL, DEV_MOCK_FLAGS_KEY } = await import('./config.mjs')
   await page.goto(`${baseURL}/services`, { waitUntil: 'domcontentloaded' })
   // Default fixtures and the default list view, regardless of earlier steps.
   const reset = await page.evaluate(({ flagsKey }) => {
@@ -42,7 +48,8 @@ export async function measureServiceFirstScreen(page) {
       visibleRows: visible.length,
       firstRowTop: first ? Math.round(first.top) : null,
       firstRowBottom: first ? Math.round(first.bottom) : null,
-      firstRowInViewport: Boolean(first && first.top >= 0 && first.top < viewportHeight)
+      firstRowInViewport: Boolean(first && first.top >= 0 && first.top < viewportHeight),
+      firstRowFullyVisible: Boolean(first && first.height > 0 && first.top >= 0 && first.bottom <= viewportHeight)
     }
   }, ROW_SELECTOR)
 }
@@ -53,8 +60,16 @@ export function serviceFirstScreenProblems(metric, width) {
   if (width >= SERVICE_ROWS_DESKTOP_WIDTH && metric.visibleRows < SERVICE_ROWS_MIN_DESKTOP) {
     problems.push(`expected >= ${SERVICE_ROWS_MIN_DESKTOP} complete service rows at ${width}px, got ${metric.visibleRows}`)
   }
-  if (width <= SERVICE_FIRST_ROW_MOBILE_WIDTH && !metric.firstRowInViewport) {
-    problems.push(`first service row is not inside the viewport at ${width}px (top=${metric.firstRowTop})`)
+  if (width <= SERVICE_FIRST_ROW_MOBILE_WIDTH) {
+    const top = metric.firstRowTop
+    const bottom = metric.firstRowBottom
+    const viewportHeight = Number(metric.viewport?.height) || PHONE_VIEWPORT_HEIGHT
+    const limit = Math.min(viewportHeight, PHONE_VIEWPORT_HEIGHT)
+    if (top == null || bottom == null) {
+      problems.push(`no service row rendered at ${width}px`)
+    } else if (top < 0 || bottom > limit || bottom <= top) {
+      problems.push(`first service row is not completely visible within ${limit}px at ${width}px (top=${top}, bottom=${bottom})`)
+    }
   }
   return problems
 }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import TopBar from './TopBar.vue'
+import HelpDrawer from '../help/HelpDrawer.vue'
 import { BRAND_NAME } from '../../constants/brand'
 import { ThemeProvider } from '../../context/ThemeContext'
 import { locale, setLocale } from '../../i18n'
@@ -70,6 +71,9 @@ afterEach(() => {
   localStorage.removeItem('theme_accent')
   document.body.innerHTML = ''
   replace.mockClear()
+  apiMocks.fetchAgents.mockReset().mockImplementation(async () => [])
+  apiMocks.fetchAllServices.mockReset().mockImplementation(async () => [])
+  vi.restoreAllMocks()
 })
 
 describe('TopBar title and breadcrumb', () => {
@@ -199,6 +203,94 @@ describe('TopBar actions', () => {
     const section = document.body.querySelector('[data-testid="help-onboarding-section"]')
     expect(section).toBeTruthy()
     expect(section.textContent).not.toContain('/3')
+  })
+})
+
+describe('TopBar onboarding progress cache', () => {
+  const agentsWith = (web) => [{ id: 'local', status: 'online', services_count: { web, port: 0 } }]
+
+  async function toggleHelp(wrapper) {
+    const help = wrapper.get('[data-testid="help-entry-btn"]')
+    if (help.attributes('aria-expanded') === 'true') {
+      wrapper.findComponent(HelpDrawer).vm.$emit('update:modelValue', false)
+      await flushPromises()
+      expect(help.attributes('aria-expanded')).toBe('false')
+    }
+    await help.trigger('click')
+    await flushPromises()
+  }
+
+  function progressText() {
+    return document.body.querySelector('[data-testid="help-onboarding-section"]').textContent
+  }
+
+  it('reuses the service scan when the drawer reopens with unchanged service totals', async () => {
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: true } }])
+    const wrapper = mountTopBar()
+    await toggleHelp(wrapper)
+    expect(progressText()).toContain('3/3')
+    await toggleHelp(wrapper)
+    await toggleHelp(wrapper)
+    expect(apiMocks.fetchAgents).toHaveBeenCalledTimes(3)
+    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(1)
+    expect(progressText()).toContain('3/3')
+  })
+
+  it('rescans services when the per-agent service total changes', async () => {
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
+    const wrapper = mountTopBar()
+    await toggleHelp(wrapper)
+    expect(progressText()).toContain('2/3')
+
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(2))
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1 }, { id: 2, client_check: { confirmed: true } }])
+    await toggleHelp(wrapper)
+    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
+    expect(progressText()).toContain('3/3')
+  })
+
+  it('rescans services once the cached scan is stale', async () => {
+    let now = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
+    const wrapper = mountTopBar()
+    await toggleHelp(wrapper)
+    expect(progressText()).toContain('2/3')
+
+    // Access confirmed without changing the service count: picked up after the TTL.
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: true } }])
+    now += 10_000
+    await toggleHelp(wrapper)
+    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(1)
+    expect(progressText()).toContain('2/3')
+    now += 30_000
+    await toggleHelp(wrapper)
+    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
+    expect(progressText()).toContain('3/3')
+  })
+
+  it('does not cache a failed service scan', async () => {
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
+    apiMocks.fetchAllServices.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountTopBar()
+    await toggleHelp(wrapper)
+    expect(progressText()).not.toContain('/3')
+
+    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
+    await toggleHelp(wrapper)
+    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
+    expect(progressText()).toContain('2/3')
+  })
+
+  it('still counts services from agent totals when the scan returns none', async () => {
+    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(3))
+    apiMocks.fetchAllServices.mockImplementation(async () => [])
+    const wrapper = mountTopBar()
+    await toggleHelp(wrapper)
+    expect(progressText()).toContain('2/3')
   })
 })
 

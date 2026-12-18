@@ -34,7 +34,8 @@ export default defineConfig({
       'src/context/**/*.test.mjs',
       'src/hooks/**/*.{test,spec}.{js,mjs}',
       'src/stores/**/*.test.js',
-      'src/utils/**/*.{test,spec}.{js,mjs}'
+      'src/utils/**/*.{test,spec}.{js,mjs}',
+      'scripts/capture/**/*.test.mjs'
     ]
   },
   build: {

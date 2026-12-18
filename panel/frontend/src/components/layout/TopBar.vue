@@ -266,10 +266,15 @@ const helpOpen = ref(false)
 
 // Onboarding progress for the help drawer ("2/3 done"), counted like the
 // overview checklist: an online node, a published service, confirmed access.
-// Loaded each time the drawer opens; on failure the drawer simply omits it.
+// Agents are fetched each time the drawer opens; the full service scan (only
+// needed for the count and the access confirmation) is cached and repeated
+// only when it is older than SERVICE_FACTS_TTL_MS or the per-agent service
+// totals changed. On failure the drawer simply omits the progress.
+const SERVICE_FACTS_TTL_MS = 30000
 const onboardingPref = useOnboardingPreference()
 const onboardingFacts = ref(null)
 let onboardingLoadSeq = 0
+let serviceFactsCache = null
 
 function agentServiceCount(agent) {
   if (agent?.services_count && typeof agent.services_count === 'object') {
@@ -284,17 +289,35 @@ function serviceAccessConfirmed(service) {
     (Array.isArray(service?.checks) && service.checks.some((check) => check?.kind === 'client_check' && check?.status === 'ok'))
 }
 
+async function loadServiceFacts(agentServiceTotal) {
+  const cached = serviceFactsCache
+  if (cached && cached.agentServiceTotal === agentServiceTotal && Date.now() - cached.loadedAt < SERVICE_FACTS_TTL_MS) {
+    return cached
+  }
+  const services = await fetchAllServices()
+  const serviceList = Array.isArray(services) ? services : []
+  serviceFactsCache = {
+    loadedAt: Date.now(),
+    agentServiceTotal,
+    serviceCount: serviceList.length,
+    accessConfirmed: serviceList.some(serviceAccessConfirmed)
+  }
+  return serviceFactsCache
+}
+
 async function loadOnboardingFacts() {
   const seq = ++onboardingLoadSeq
   try {
-    const [agents, services] = await Promise.all([fetchAgents(), fetchAllServices()])
+    const agents = await fetchAgents()
     if (seq !== onboardingLoadSeq) return
     const agentList = Array.isArray(agents) ? agents : []
-    const serviceList = Array.isArray(services) ? services : []
+    const agentServiceTotal = agentList.reduce((sum, agent) => sum + agentServiceCount(agent), 0)
+    const serviceFacts = await loadServiceFacts(agentServiceTotal)
+    if (seq !== onboardingLoadSeq) return
     onboardingFacts.value = {
       hasOnlineAgent: agentList.some((agent) => agent?.status === 'online'),
-      hasServices: serviceList.length > 0 || agentList.some((agent) => agentServiceCount(agent) > 0),
-      accessConfirmed: serviceList.some(serviceAccessConfirmed)
+      hasServices: serviceFacts.serviceCount > 0 || agentServiceTotal > 0,
+      accessConfirmed: serviceFacts.accessConfirmed
     }
   } catch {
     if (seq === onboardingLoadSeq) onboardingFacts.value = null
