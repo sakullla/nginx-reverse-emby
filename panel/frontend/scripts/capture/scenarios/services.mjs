@@ -286,6 +286,16 @@ export const steps = [
         await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
         await capture('service-detail-settings')
 
+        // 8b. Settings: expand an advanced section with subcards (upstream TLS +
+        // timeouts) to check the flat, single-level hierarchy in both themes.
+        const upstreamSection = page.locator('[data-editor-section="upstream-timeouts"]')
+        await upstreamSection.locator('.workbench-section__trigger').first().click()
+        await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="upstream-tls-section"]').scrollIntoViewIfNeeded()
+        await page.waitForTimeout(300)
+        await capture('service-detail-settings-advanced')
+        await page.evaluate(() => window.scrollTo(0, 0))
+
         // 9. Delete Confirmation Modal (danger zone)
         await page.locator('[data-testid="detail-delete-btn"]').click()
         await page.locator('[data-testid="service-delete-content"]').waitFor({ timeout: 4000 })
