@@ -66,8 +66,9 @@ const resolvedLabel = computed(() => {
 /* Row variant — resembles a list table wrapped in a surface card */
 .skeleton-list--rows {
   background: var(--color-bg-surface);
-  border: var(--border-width-thin) solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 0;
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
@@ -133,8 +134,9 @@ const resolvedLabel = computed(() => {
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5) var(--space-5);
   background: var(--color-bg-surface);
-  border: var(--border-width-thin) solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
+  border: 0;
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-card);
   animation: fadeInUp var(--duration-normal) var(--ease-default) both;
 }
 

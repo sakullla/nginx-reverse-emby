@@ -65,7 +65,7 @@ const displayLabel = computed(() => {
   align-items: center;
   gap: 0.375rem;
   height: 1.375rem;
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-2-5) 0 var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
@@ -76,9 +76,9 @@ const displayLabel = computed(() => {
 }
 
 .status-pill--sm {
-  height: 1.125rem;
-  padding: 0 var(--space-1-5);
-  font-size: var(--text-2xs);
+  height: 1.25rem;
+  padding: 0 var(--space-2) 0 var(--space-1-5);
+  font-size: var(--text-xs);
 }
 
 .status-pill__dot {
@@ -101,33 +101,28 @@ const displayLabel = computed(() => {
 }
 
 .status-pill--success {
-  color: var(--color-success);
-  background: var(--color-success-50);
-  border-color: color-mix(in srgb, var(--color-success) 18%, transparent);
+  color: var(--color-success-solid);
+  background: var(--color-success-soft);
 }
 
 .status-pill--info {
-  color: var(--color-primary);
-  background: var(--color-primary-50);
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
+  color: var(--color-info-solid);
+  background: var(--color-info-soft);
 }
 
 .status-pill--warning {
-  color: var(--color-warning);
-  background: var(--color-warning-50);
-  border-color: color-mix(in srgb, var(--color-warning) 20%, transparent);
+  color: var(--color-warning-solid);
+  background: var(--color-warning-soft);
 }
 
 .status-pill--danger {
-  color: var(--color-danger);
-  background: var(--color-danger-50);
-  border-color: color-mix(in srgb, var(--color-danger) 18%, transparent);
+  color: var(--color-danger-solid);
+  background: var(--color-danger-soft);
 }
 
 .status-pill--neutral {
-  color: var(--color-text-tertiary);
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
+  color: var(--color-text-muted);
+  background: var(--color-bg-hover);
 }
 
 .status-pill__label {

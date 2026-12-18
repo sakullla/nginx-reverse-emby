@@ -528,6 +528,115 @@ const baseMessages = {
     feedbackEnableFailed: '{name} 启用失败：{error}（不影响保存当前配置）',
     feedbackEnableDetailHint: '请前往插件详情检查'
   },
+  ui: {
+    infoTip: {
+      label: '查看说明'
+    },
+    filter: {
+      searchLabel: '搜索',
+      searchPlaceholder: '搜索…',
+      clearSearch: '清除搜索',
+      button: '筛选',
+      title: '筛选条件',
+      clearAll: '清除全部',
+      done: '完成',
+      removeChip: '移除筛选：{label}',
+      activeCount: '{count} 个筛选条件生效',
+      activeLabel: '已生效的筛选条件'
+    },
+    split: {
+      summary: '摘要',
+      showSummary: '展开摘要',
+      hideSummary: '收起摘要'
+    }
+  },
+  designSystem: {
+    intro: '柔和亲和风格的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次、状态与对比度。',
+    groups: {
+      surfaces: '色彩与表面',
+      status: '状态色（三档）',
+      type: '字号阶梯',
+      shape: '圆角与阴影',
+      spacing: '间距',
+      motion: '动效',
+      compare: '明暗对照',
+      states: '组件状态',
+      lists: '筛选与紧凑列表',
+      layout: '页面布局'
+    },
+    swatches: {
+      gradient: '强调渐变'
+    },
+    toneSoft: '柔和底色',
+    toneText: '正文色',
+    toneSolid: '实心色',
+    motionNote: '悬停、展开和抽屉使用 150–200ms 缓动；系统开启“减少动态效果”时动画关闭。',
+    focusNote: '用键盘聚焦时显示强调色焦点环；悬停与聚焦列为静态示意。',
+    states: {
+      default: '默认',
+      hover: '悬停',
+      focus: '聚焦',
+      disabled: '禁用',
+      loading: '加载中',
+      error: '错误'
+    },
+    variants: {
+      primary: '主操作',
+      secondary: '次要',
+      ghost: '幽灵',
+      dangerSoft: '柔和危险',
+      danger: '危险'
+    },
+    radius: {
+      control: '控件 10px',
+      controlLg: '大控件 12px',
+      container: '容器 16px',
+      dialog: '弹窗 20px',
+      pill: '胶囊'
+    },
+    shadow: {
+      surface: '内容面',
+      popover: '浮层',
+      modal: '弹窗',
+      focus: '焦点环'
+    },
+    badges: {
+      primary: '推荐',
+      success: '已生效',
+      warning: '需升级',
+      danger: '失败',
+      neutral: '已停用'
+    },
+    infoTip: '后端地址是入口节点能访问到的地址，例如 http://127.0.0.1:8096。',
+    infoTipLabel: '后端地址说明',
+    linkButton: '链接按钮',
+    filterKind: '服务类型',
+    filterSearch: '搜索名称、域名或后端',
+    filterAny: '不限',
+    chipNode: '节点：{name}',
+    chipStatus: '状态：{status}',
+    sectionCardTitle: '访问方式',
+    sectionCardDesc: '页面内容只用一层容器，内部分组使用浅色块。',
+    nestedTitle: '分组示例',
+    nestedBody: '嵌套的分区不再画边框和阴影，只保留浅色底。',
+    splitTitle: '发布摘要',
+    splitCompact: '经本机直连 · 可以发布',
+    splitCertValue: '自动申请 Let’s Encrypt 证书',
+    splitReady: '试算通过，可以发布。',
+    illustrations: {
+      services: '服务',
+      nodes: '节点',
+      certs: '证书',
+      logs: '日志',
+      search: '搜索',
+      plugins: '插件',
+      generic: '通用'
+    },
+    emptyServicesTitle: '还没有服务',
+    emptyServicesBody: '发布第一个网站，例如把 http://127.0.0.1:8096 发布为 https://media.example.com。',
+    errorTitle: '加载失败',
+    errorBody: '暂时连不上控制面，请检查网络后重试。'
+  },
   drawer: {
     closeAria: '关闭抽屉'
   },

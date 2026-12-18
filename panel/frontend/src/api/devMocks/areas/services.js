@@ -4,6 +4,7 @@
 // blocked by needs_upgrade, parallel cutover, deleting).
 import { isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
+import { makeServiceHealthy, readMockScenario } from './_scenarios.js'
 import { buildMockDiagnosticResult, queueMockDiagnosticCompletion } from './tasks.js'
 import {
   SERVICE_KINDS,
@@ -326,8 +327,23 @@ const mockServices = (() => {
     const port = portCount(agent)
     for (let index = 0; index < port; index += 1) services.push(portSeed(index, agent, nextId()))
   }
-  return services
+  return applyServiceScenario(services)
 })()
+
+// Scenario flags (panel_dev_mock_flags): emptyServices clears the list,
+// singleNode keeps services whose nodes all still exist, allHealthy settles
+// every service into the active state.
+function applyServiceScenario(services) {
+  const scenario = readMockScenario()
+  if (scenario.emptyServices) return []
+  let result = services
+  if (scenario.singleNode) {
+    const agentIds = new Set(mockAgents.map((agent) => agent.id))
+    result = result.filter((service) => serviceNodeIds(service).every((id) => agentIds.has(id)))
+  }
+  if (scenario.allHealthy) result.forEach(makeServiceHealthy)
+  return result
+}
 
 let mockServiceIdCounter = mockServices.reduce((max, service) => Math.max(max, service.id), 0)
 const mockIdempotentResults = new Map()

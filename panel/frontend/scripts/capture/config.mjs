@@ -14,6 +14,8 @@ export const widths = (process.env.NRE_CAPTURE_WIDTHS ?? '1360,900,390').split('
 export const captureLocale = (process.env.NRE_CAPTURE_LOCALE ?? 'zh-CN').trim() || 'zh-CN'
 export const isEnglishLocale = captureLocale.toLowerCase().startsWith('en')
 export const L = (zh, en) => (isEnglishLocale ? en : zh)
+// localStorage key holding the DEV mock scenario flags (see helpers.setMockFlags).
+export const DEV_MOCK_FLAGS_KEY = 'panel_dev_mock_flags'
 export const onlySteps = new Set(
   (process.env.NRE_CAPTURE_STEPS ?? '').split(',').map((item) => item.trim()).filter(Boolean)
 )

@@ -231,11 +231,11 @@ onUnmounted(() => {
 <style>
 .base-action-menu__panel {
   min-width: 8.5rem;
-  padding: var(--space-1);
-  background: var(--color-bg-surface);
-  border: var(--border-width-thin) solid var(--color-border-default);
+  padding: var(--space-1-5);
+  background: var(--color-bg-surface-raised);
+  border: 0;
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
@@ -252,7 +252,7 @@ onUnmounted(() => {
   font-size: var(--text-sm);
   line-height: 1.35;
   padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }

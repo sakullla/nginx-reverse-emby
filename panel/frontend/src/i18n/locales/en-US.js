@@ -528,6 +528,115 @@ const baseMessages = {
     feedbackEnableFailed: 'Failed to enable {name}: {error} (saving this form is not affected)',
     feedbackEnableDetailHint: 'Please inspect in Plugin Details'
   },
+  ui: {
+    infoTip: {
+      label: 'More info'
+    },
+    filter: {
+      searchLabel: 'Search',
+      searchPlaceholder: 'Search…',
+      clearSearch: 'Clear search',
+      button: 'Filters',
+      title: 'Filters',
+      clearAll: 'Clear all',
+      done: 'Done',
+      removeChip: 'Remove filter: {label}',
+      activeCount: '{count} active filters',
+      activeLabel: 'Active filters'
+    },
+    split: {
+      summary: 'Summary',
+      showSummary: 'Show summary',
+      hideSummary: 'Hide summary'
+    }
+  },
+  designSystem: {
+    intro: 'Tokens and components of the soft, friendly design system. Switch mode and accent to check hierarchy, states and contrast in light and dark.',
+    groups: {
+      surfaces: 'Colour and surfaces',
+      status: 'Status colours (three tones)',
+      type: 'Type scale',
+      shape: 'Radius and shadow',
+      spacing: 'Spacing',
+      motion: 'Motion',
+      compare: 'Light and dark side by side',
+      states: 'Component states',
+      lists: 'Filters and compact lists',
+      layout: 'Page layout'
+    },
+    swatches: {
+      gradient: 'Accent gradient'
+    },
+    toneSoft: 'Soft',
+    toneText: 'Text',
+    toneSolid: 'Solid',
+    motionNote: 'Hover, expand and drawers ease over 150–200ms; animations stop when the system asks for reduced motion.',
+    focusNote: 'Keyboard focus shows an accent focus ring; the hover and focus columns are static samples.',
+    states: {
+      default: 'Default',
+      hover: 'Hover',
+      focus: 'Focus',
+      disabled: 'Disabled',
+      loading: 'Loading',
+      error: 'Error'
+    },
+    variants: {
+      primary: 'Primary',
+      secondary: 'Secondary',
+      ghost: 'Ghost',
+      dangerSoft: 'Soft danger',
+      danger: 'Danger'
+    },
+    radius: {
+      control: 'Control 10px',
+      controlLg: 'Large control 12px',
+      container: 'Container 16px',
+      dialog: 'Dialog 20px',
+      pill: 'Pill'
+    },
+    shadow: {
+      surface: 'Surface',
+      popover: 'Popover',
+      modal: 'Dialog',
+      focus: 'Focus ring'
+    },
+    badges: {
+      primary: 'Recommended',
+      success: 'Applied',
+      warning: 'Needs upgrade',
+      danger: 'Failed',
+      neutral: 'Disabled'
+    },
+    infoTip: 'The backend address is where the entry node reaches your service, for example http://127.0.0.1:8096.',
+    infoTipLabel: 'About the backend address',
+    linkButton: 'Link button',
+    filterKind: 'Service type',
+    filterSearch: 'Search name, domain or backend',
+    filterAny: 'Any',
+    chipNode: 'Node: {name}',
+    chipStatus: 'Status: {status}',
+    sectionCardTitle: 'Access',
+    sectionCardDesc: 'Page content uses a single container level; groups inside use a tinted block.',
+    nestedTitle: 'Group example',
+    nestedBody: 'Nested sections drop their border and shadow and keep only a tinted background.',
+    splitTitle: 'Publish summary',
+    splitCompact: 'Direct via Local · Ready to publish',
+    splitCertValue: "Automatic Let's Encrypt certificate",
+    splitReady: 'Preview passed. Ready to publish.',
+    illustrations: {
+      services: 'Services',
+      nodes: 'Nodes',
+      certs: 'Certificates',
+      logs: 'Logs',
+      search: 'Search',
+      plugins: 'Plugins',
+      generic: 'Generic'
+    },
+    emptyServicesTitle: 'No services yet',
+    emptyServicesBody: 'Publish your first website, for example http://127.0.0.1:8096 as https://media.example.com.',
+    errorTitle: 'Failed to load',
+    errorBody: 'The control plane is unreachable right now. Check the network and retry.'
+  },
   drawer: {
     closeAria: 'Close drawer'
   },

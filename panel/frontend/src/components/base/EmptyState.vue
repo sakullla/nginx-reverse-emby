@@ -1,10 +1,19 @@
 <template>
   <div
     class="empty-state-container"
-    :class="{ 'empty-state-container--compact': compact }"
+    :class="{
+      'empty-state-container--compact': compact,
+      'empty-state-container--illustrated': Boolean(illustration),
+    }"
     role="status"
   >
-    <div class="empty-state-icon" aria-hidden="true">
+    <EmptyIllustration
+      v-if="illustration"
+      class="empty-state-illustration"
+      :name="illustration"
+      :size="compact ? 'sm' : 'md'"
+    />
+    <div v-else class="empty-state-icon" aria-hidden="true">
       <slot name="icon">{{ icon }}</slot>
     </div>
     <h3 class="empty-state-title">{{ title || t('ui.empty.title') }}</h3>
@@ -25,11 +34,18 @@
 <script setup>
 import { computed } from 'vue'
 import { useI18n } from '../../i18n'
+import EmptyIllustration from './EmptyIllustration.vue'
 
 const props = defineProps({
   icon: {
     type: String,
     default: '📋'
+  },
+  // Token-coloured scene instead of the icon tile: services, nodes, certs,
+  // logs, search, plugins or generic. Empty keeps the icon / #icon slot.
+  illustration: {
+    type: String,
+    default: ''
   },
   // Empty string falls back to the generic localized title.
   title: {
@@ -61,9 +77,12 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
 
 <style scoped>
 .empty-state-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  padding: var(--space-16) var(--space-6);
-  animation: fadeIn 0.5s ease-out;
+  padding: var(--space-12) var(--space-6);
+  animation: fadeIn var(--duration-slow) var(--ease-default);
 }
 
 .empty-state-container--compact {
@@ -76,13 +95,11 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   justify-content: center;
   width: 64px;
   height: 64px;
-  margin-bottom: var(--space-5);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs), 0 0 0 6px var(--color-bg-subtle);
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-2xl);
+  background: var(--gradient-accent-soft);
   font-size: var(--text-3xl);
-  color: var(--color-text-tertiary);
+  color: var(--color-primary);
 }
 
 .empty-state-icon :deep(svg) {
@@ -90,16 +107,27 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   height: 28px;
 }
 
+.empty-state-illustration {
+  margin-bottom: var(--space-4);
+}
+
 .empty-state-container--compact .empty-state-icon {
+  width: 52px;
+  height: 52px;
+  margin-bottom: var(--space-3);
+  font-size: var(--text-2xl);
+}
+
+.empty-state-container--compact .empty-state-illustration {
   margin-bottom: var(--space-3);
 }
 
 .empty-state-title {
+  margin: 0 0 var(--space-1-5);
   font-size: var(--text-lg);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  margin-bottom: var(--space-2);
 }
 
 .empty-state-container--compact .empty-state-title {
@@ -107,18 +135,11 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
 }
 
 .empty-state-description {
+  margin: 0 auto;
+  max-width: 26rem;
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-  margin-bottom: var(--space-6);
-  max-width: 400px;
-  margin-left: auto;
-  margin-right: auto;
-  line-height: 1.625;
-}
-
-.empty-state-container--compact .empty-state-description {
-  font-size: var(--text-sm);
-  margin-bottom: var(--space-4);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
 }
 
 .empty-state-action {
@@ -127,12 +148,13 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  margin-top: var(--space-6);
+  margin-top: var(--space-5);
 }
 
 .empty-state-learn {
   color: var(--color-primary);
   font-size: var(--text-sm);
+  font-weight: var(--font-medium);
   text-decoration: none;
 }
 
@@ -146,19 +168,7 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
 
 @media (max-width: 768px) {
   .empty-state-container {
-    padding: var(--space-12) var(--space-4);
-  }
-
-  .empty-state-icon {
-    font-size: var(--text-2xl);
-  }
-
-  .empty-state-title {
-    font-size: var(--text-lg);
-  }
-
-  .empty-state-description {
-    font-size: var(--text-sm);
+    padding: var(--space-10) var(--space-4);
   }
 }
 

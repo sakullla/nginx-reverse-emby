@@ -205,9 +205,17 @@ function onRowClick(row, event) {
 .data-table {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--color-border-default);
+  border: 0;
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
+}
+
+/* Single-level rule: inside a SectionCard the table drops its own surface. */
+:global(.section-block) .data-table {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  border-radius: var(--radius-lg);
 }
 
 .data-table__table {
@@ -219,8 +227,8 @@ function onRowClick(row, event) {
 .data-table__table th {
   height: 2.375rem;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--color-border-default);
-  background: var(--color-bg-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: transparent;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -346,9 +354,12 @@ function onRowClick(row, event) {
 
 /* Narrow screens: rows fold into cards with inline labels. */
 @media (max-width: 720px) {
-  .data-table--stack {
+  .data-table--stack,
+  :global(.section-block) .data-table--stack {
     border: 0;
+    border-radius: 0;
     background: transparent;
+    box-shadow: none;
     overflow: visible;
   }
 
@@ -370,9 +381,10 @@ function onRowClick(row, event) {
     gap: var(--space-1-5);
     margin-bottom: var(--space-2);
     padding: var(--space-3);
-    border: 1px solid var(--color-border-default);
+    border: 0;
     border-radius: var(--radius-card);
     background: var(--color-bg-surface);
+    box-shadow: var(--shadow-surface);
   }
 
   .data-table--stack .data-table__table td {
@@ -403,9 +415,10 @@ function onRowClick(row, event) {
   }
 
   .data-table--stack .data-table__empty {
-    border: 1px solid var(--color-border-default);
+    border: 0;
     border-radius: var(--radius-card);
     background: var(--color-bg-surface);
+    box-shadow: var(--shadow-surface);
   }
 }
 </style>

@@ -10,6 +10,7 @@ import {
   SYSTEM_RELAY_TUNNEL_TAG
 } from './_shared.js'
 import { mockServicesUsingDomain } from './services.js'
+import { LOCAL_AGENT_ID, makeCertificateHealthy, readMockScenario } from './_scenarios.js'
 
 // Certificates (per-agent, like HTTP/L4)
 const MOCK_CERT_NOT_AFTER_FAR = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
@@ -33,6 +34,22 @@ const mockCertsByAgent = {
   ]
 }
 let mockCertIdCounter = 10
+
+// Scenario flags (panel_dev_mock_flags): singleNode keeps the local node's
+// certificates; allHealthy makes every certificate issued and far from expiry.
+{
+  const scenario = readMockScenario()
+  if (scenario.singleNode) {
+    for (const agentId of Object.keys(mockCertsByAgent)) {
+      if (agentId !== LOCAL_AGENT_ID) delete mockCertsByAgent[agentId]
+    }
+  }
+  if (scenario.allHealthy) {
+    for (const certs of Object.values(mockCertsByAgent)) {
+      certs.forEach((certificate) => makeCertificateHealthy(certificate, MOCK_CERT_NOT_AFTER_FAR))
+    }
+  }
+}
 
 // Certificates list the web services served under their domain.
 function withUsedByServices(cert) {

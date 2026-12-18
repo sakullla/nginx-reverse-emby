@@ -1,4 +1,8 @@
-/* Global utilities — used across pages. */
+/* Global utilities — used across pages.
+   Legacy class names (.btn*, .page-header, .tag, .empty-state, .modal*,
+   .input-base, .search-field …) are kept for pages that have not moved to the
+   base components yet; every rule maps onto the v3 tokens so those pages
+   render with the same soft look as restyled ones. */
 
 /* ----- Buttons ----- */
 /* Compatible with both legacy (`btn-primary`) and modern (`btn--primary`) class names. */
@@ -104,30 +108,32 @@
   transform: scale(0.98);
 }
 
-/* Primary — solid accent with a fine inner highlight */
+/* Primary — accent with a light gradient and a soft coloured lift */
 .btn,
 .btn-primary,
 .btn--primary {
-  background: var(--color-button-bg);
-  color: var(--color-text-inverse);
-  border-color: color-mix(in srgb, var(--color-primary) 85%, black 15%);
+  background: var(--gradient-accent);
+  background-color: var(--color-button-bg);
+  color: var(--color-on-primary);
+  border-color: transparent;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 1px 2px rgb(var(--shadow-color) / 0.10),
-    0 2px 8px -2px color-mix(in srgb, var(--color-primary) 40%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 1px 2px rgb(var(--shadow-color) / 0.08),
+    0 4px 12px -4px color-mix(in srgb, var(--color-primary) 45%, transparent);
 }
 
 .btn:hover:not(:disabled),
 .btn-primary:hover:not(:disabled),
 .btn--primary:hover:not(:disabled) {
-  background: var(--color-button-hover-bg);
+  background: var(--gradient-accent-hover);
+  background-color: var(--color-button-hover-bg);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.2),
-    0 1px 2px rgb(var(--shadow-color) / 0.12),
-    0 4px 14px -4px color-mix(in srgb, var(--color-primary) 55%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    0 1px 2px rgb(var(--shadow-color) / 0.1),
+    0 6px 16px -6px color-mix(in srgb, var(--color-primary) 55%, transparent);
 }
 
-/* Secondary — quiet surface button */
+/* Secondary — quiet white surface with a faint hairline */
 .btn-secondary,
 .btn--secondary {
   background: var(--color-bg-surface);
@@ -146,31 +152,32 @@
 /* Danger solid */
 .btn-danger,
 .btn--danger {
-  background: var(--color-danger);
-  color: #ffffff;
-  border-color: color-mix(in srgb, var(--color-danger) 85%, black 15%);
+  background: var(--color-danger-solid);
+  color: var(--color-danger-on-solid);
+  border-color: transparent;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 1px 2px rgb(var(--shadow-color) / 0.10);
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 1px 2px rgb(var(--shadow-color) / 0.1),
+    0 4px 12px -4px color-mix(in srgb, var(--color-danger-solid) 40%, transparent);
 }
 
 .btn-danger:hover:not(:disabled),
 .btn--danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger) 88%, black);
+  background: color-mix(in srgb, var(--color-danger-solid) 88%, black);
 }
 
 /* Soft danger (list/card actions) */
 .btn--danger-soft {
-  background: var(--color-danger-50);
-  color: var(--color-danger);
-  border-color: color-mix(in srgb, var(--color-danger) 18%, transparent);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
+  border-color: transparent;
   box-shadow: none;
 }
 
 .btn--danger-soft:hover:not(:disabled) {
-  background: var(--color-danger-subtle);
-  border-color: color-mix(in srgb, var(--color-danger) 32%, transparent);
-  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-danger) 22%, transparent);
+  color: var(--color-danger-text);
 }
 
 /* Ghost */
@@ -209,7 +216,7 @@
   padding: 0 var(--space-2-5);
   font-size: var(--text-xs);
   gap: var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .btn-sm > svg,
@@ -269,7 +276,7 @@
   .btn--danger-ghost {
     min-height: 2.5rem;
     padding-inline: var(--space-4);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-control-lg);
   }
 
   .btn-sm,
@@ -358,16 +365,22 @@
   gap: var(--space-1-5);
   min-width: 0;
   width: 100%;
-  min-height: 2.5rem;
+  min-height: var(--control-height-md);
   padding: 0 var(--space-2) 0 var(--space-3);
   border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-canvas);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
   box-sizing: border-box;
+  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.search-field:hover {
+  border-color: var(--color-border-strong);
 }
 
 .search-field:focus-within {
   border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
 }
 
 .search-field__icon {
@@ -431,7 +444,7 @@
   min-width: 0;
   padding: var(--space-2-5) var(--space-4);
   padding-right: var(--space-8);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-control);
   border: var(--border-width-thick) solid var(--color-border-default);
   background: var(--color-bg-surface);
   font-size: var(--text-sm);
@@ -501,29 +514,29 @@
   .btn-text { display: inline; font-size: 0.8125rem; }
 }
 
-/* ----- Tag — capsule ----- */
+/* ----- Tag — pill ----- */
 .tag {
   display: inline-flex;
   align-items: center;
-  height: 1.25rem;
-  font-size: var(--text-2xs);
-  padding: 0 var(--space-1-5);
+  height: 1.375rem;
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   color: var(--color-text-secondary);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   font-weight: var(--font-medium);
   white-space: nowrap;
   box-sizing: border-box;
 }
 
-/* ----- Page headers (shared) ----- */
+/* ----- Page headers (shared) — compact: title, one-line description, actions ----- */
 .page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
-  margin-bottom: 1.5rem;
-  gap: 1rem;
+  margin-bottom: var(--space-5);
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 
@@ -535,7 +548,7 @@
 .page-header__right {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-2);
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -577,9 +590,10 @@
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border: 0;
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
+  box-shadow: var(--shadow-surface);
 }
 
 .plugin-catalog-table {
@@ -598,9 +612,9 @@
 
 .plugin-catalog-table th {
   font-size: var(--text-xs);
-  font-weight: 650;
+  font-weight: var(--font-semibold);
   color: var(--color-text-muted);
-  background: var(--color-bg-subtle);
+  background: transparent;
   white-space: nowrap;
 }
 
@@ -749,51 +763,60 @@
 
 .page-title {
   font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
+  font-weight: var(--font-semibold);
   color: var(--color-text-primary);
-  margin: 0 0 0.25rem;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
+  margin: 0 0 var(--space-1);
+  letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
 }
 
 .page-subtitle {
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   margin: 0;
-  line-height: 1.45;
+  max-width: 48rem;
+  line-height: 1.5;
   text-wrap: pretty;
 }
 
-/* ----- Empty state — Enhanced ----- */
+/* ----- Empty state (legacy markup; new code uses <EmptyState>) ----- */
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-3);
-  padding: var(--space-16) var(--space-8);
+  gap: var(--space-2-5);
+  padding: var(--space-12) var(--space-6);
   color: var(--color-text-muted);
   text-align: center;
   animation: fadeIn var(--duration-slow) var(--ease-default) both;
 }
 
 .empty-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 4rem;
+  height: 4rem;
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-2xl);
+  background: var(--gradient-accent-soft);
   color: var(--color-primary);
-  opacity: 0.4;
-  margin-bottom: var(--space-1);
 }
 
 .empty-state__title {
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   margin: 0;
 }
 
 .empty-state__hint {
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
+  max-width: 26rem;
   margin: 0;
+  line-height: 1.55;
 }
 
 /* ----- Card grid (shared) ----- */
@@ -828,8 +851,8 @@
 
 .modal {
   background: var(--color-bg-surface-raised);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-3xl);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-container-lg);
   box-shadow: var(--shadow-modal-deep);
   width: min(var(--modal-width-md), 92vw);
   /* dvh tracks the visible viewport on mobile (collapsible URL/tool bars); vh is the fallback. */
@@ -856,8 +879,8 @@
 .modal__header {
   padding: var(--modal-pad-block) var(--modal-pad-inline);
   font-weight: var(--font-semibold);
-  font-size: var(--text-base);
-  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-lg);
+  border-bottom: 1px solid transparent;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -923,7 +946,7 @@
   gap: var(--space-2);
   border-top: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface-raised);
 }
 
 @media (max-width: 640px) {
@@ -967,7 +990,7 @@
   width: 100%;
   min-height: var(--control-height-md);
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   border: var(--border-width-thick) solid var(--color-border-default);
   background: var(--color-bg-surface);
   font-size: var(--text-sm);
@@ -977,6 +1000,10 @@
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
               box-shadow var(--duration-fast) var(--ease-default);
+}
+
+.input-base:hover:not(:focus) {
+  border-color: var(--color-border-strong);
 }
 
 .input-base:focus {
@@ -990,6 +1017,7 @@
 
 .input-base.input-error {
   border-color: var(--color-danger);
+  background: var(--color-danger-50);
 }
 
 .input-base.input-error:focus {

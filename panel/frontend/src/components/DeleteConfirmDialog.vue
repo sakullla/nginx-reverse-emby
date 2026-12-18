@@ -238,10 +238,10 @@ onUnmounted(() => {
 
 /* 对话框 */
 .delete-dialog {
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-2xl);
-  box-shadow: var(--shadow-2xl);
-  border: var(--border-width-thin) solid var(--color-border-default);
+  background: var(--color-bg-surface-raised);
+  border-radius: var(--radius-container-lg);
+  box-shadow: var(--shadow-modal-deep);
+  border: var(--border-width-thin) solid var(--color-border-subtle);
   width: min(420px, 90vw);
   max-width: 100%;
   padding: var(--space-6);
@@ -382,8 +382,8 @@ onUnmounted(() => {
 
 /* 取消按钮 */
 .delete-dialog__btn--cancel {
-  background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
   border: var(--border-width-thin) solid var(--color-border-default);
 }
 
@@ -395,13 +395,13 @@ onUnmounted(() => {
 
 /* 确认删除按钮 - 使用 danger 色系 */
 .delete-dialog__btn--confirm {
-  background: var(--color-danger);
-  color: var(--color-text-inverse);
+  background: var(--color-danger-solid);
+  color: var(--color-danger-on-solid);
   box-shadow: var(--shadow-sm);
 }
 
 .delete-dialog__btn--confirm:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-danger) 90%, black);
+  background: color-mix(in srgb, var(--color-danger-solid) 90%, black);
   transform: translateY(-1px);
   box-shadow: var(--shadow-md);
 }
@@ -420,8 +420,8 @@ onUnmounted(() => {
   position: absolute;
   width: 18px;
   height: 18px;
-  border: 2px solid color-mix(in srgb, var(--color-text-inverse) 30%, transparent);
-  border-top-color: var(--color-text-inverse);
+  border: 2px solid color-mix(in srgb, var(--color-danger-on-solid) 30%, transparent);
+  border-top-color: var(--color-danger-on-solid);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }

@@ -10,6 +10,7 @@ import {
 import { mockAgents } from './_agentFixtures.js'
 import { fetchAgents } from './agents.js'
 import { isMockSystemRelayCA, mockCertsByAgent } from './certs.js'
+import { LOCAL_AGENT_ID, readMockScenario } from './_scenarios.js'
 
 export async function fetchAllAgentsRelayListeners(agentIds) {
   if (isDev) {
@@ -101,6 +102,13 @@ const mockRelayListenersByAgent = {
       revision: 1
     }
   ]
+}
+
+// Scenario flag singleNode (panel_dev_mock_flags): only the local listeners.
+if (readMockScenario().singleNode) {
+  for (const agentId of Object.keys(mockRelayListenersByAgent)) {
+    if (agentId !== LOCAL_AGENT_ID) delete mockRelayListenersByAgent[agentId]
+  }
 }
 
 let mockRelayListenerIdCounter = 5

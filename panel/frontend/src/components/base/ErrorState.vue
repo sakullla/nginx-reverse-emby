@@ -65,10 +65,9 @@ defineEmits(['retry'])
   height: 64px;
   margin-bottom: var(--space-5);
   border-radius: var(--radius-2xl);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 30%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-surface));
-  box-shadow: var(--shadow-sm);
-  color: var(--color-danger);
+  border: 0;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .error-state-container--compact .error-state-icon {
@@ -89,7 +88,7 @@ defineEmits(['retry'])
 
 .error-state-message {
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   max-width: 440px;
   margin: 0 auto;
   line-height: 1.625;

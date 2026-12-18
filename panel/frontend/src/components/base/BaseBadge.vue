@@ -65,32 +65,27 @@ defineProps({
 }
 
 .base-badge--success {
-  background: var(--color-success-50);
-  border-color: color-mix(in srgb, var(--color-success) 16%, transparent);
-  color: var(--color-success);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .base-badge--warning {
-  background: var(--color-warning-50);
-  border-color: color-mix(in srgb, var(--color-warning) 18%, transparent);
-  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .base-badge--danger {
-  background: var(--color-danger-50);
-  border-color: color-mix(in srgb, var(--color-danger) 16%, transparent);
-  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .base-badge--primary {
-  background: var(--color-primary-50);
-  border-color: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  background: var(--color-primary-100);
   color: var(--color-primary);
 }
 
 .base-badge--neutral {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-default);
+  background: var(--color-bg-hover);
 }
 
 .base-badge--neutral.base-badge--muted {
@@ -111,8 +106,8 @@ defineProps({
 
 .base-badge--sm {
   height: 1.25rem;
-  font-size: var(--text-2xs);
-  padding: 0 var(--space-1-5);
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
 }
 
 .base-badge--md {
@@ -128,6 +123,6 @@ defineProps({
 }
 
 .base-badge.tag-badge {
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
 }
 </style>

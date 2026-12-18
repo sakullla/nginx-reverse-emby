@@ -1,6 +1,6 @@
 // Page helpers shared by every scenario. One helper set per browser context.
 import path from 'node:path'
-import { baseURL, isEnglishLocale, L, outDir } from './config.mjs'
+import { baseURL, DEV_MOCK_FLAGS_KEY, isEnglishLocale, L, outDir } from './config.mjs'
 import { json } from './fixtures.mjs'
 
 export function createHelpers({ page, theme, width, failures }) {
@@ -106,6 +106,40 @@ export function createHelpers({ page, theme, width, failures }) {
     await boxes.first().waitFor({ state: 'detached', timeout: 4000 })
   }
 
+  // DEV mock scenario switches (src/api/devMocks/areas/_scenarios.js):
+  // emptyServices, allHealthy, singleNode. The fixtures read the flags once
+  // when they are built, so the page is reloaded (or `urlPath` opened) after
+  // writing them. Pass {} to restore the default fixtures. Flags persist in
+  // this browser context until changed, so scenarios should reset them;
+  // prefer withMockFlags() which always does.
+  async function setMockFlags(flags = {}, { reload = true, urlPath = '' } = {}) {
+    const active = Object.fromEntries(Object.entries(flags || {}).filter(([, value]) => value != null && value !== false))
+    await page.evaluate(({ key, value }) => {
+      if (value) localStorage.setItem(key, value)
+      else localStorage.removeItem(key)
+    }, { key: DEV_MOCK_FLAGS_KEY, value: Object.keys(active).length ? JSON.stringify(active) : '' })
+    if (urlPath) {
+      await page.goto(`${baseURL}${urlPath}`, { waitUntil: 'domcontentloaded' })
+    } else if (reload) {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+    }
+  }
+
+  async function clearMockFlags(options = {}) {
+    await setMockFlags({}, options)
+  }
+
+  // Run `fn` with the given flags, then restore the default fixtures (without
+  // a reload: the next open() navigates anyway).
+  async function withMockFlags(flags, fn, { urlPath = '' } = {}) {
+    await setMockFlags(flags, { urlPath })
+    try {
+      return await fn()
+    } finally {
+      await setMockFlags({}, { reload: false })
+    }
+  }
+
   async function closeDialog() {
     const dialog = page.getByRole('dialog').last()
     if (!(await dialog.isVisible().catch(() => false))) return
@@ -140,6 +174,9 @@ export function createHelpers({ page, theme, width, failures }) {
     openFirstMoreMenu,
     closeMenu,
     captureBulk,
-    closeDialog
+    closeDialog,
+    setMockFlags,
+    clearMockFlags,
+    withMockFlags
   }
 }

@@ -42,10 +42,10 @@ defineProps({
 <style scoped>
 .card {
   background: var(--color-bg-panel, var(--color-bg-surface));
-  border: var(--border-width-thin) solid var(--color-border-default);
+  border: var(--border-width-thin) solid transparent;
   border-radius: var(--radius-card);
   padding: var(--space-5);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
   transition: box-shadow var(--duration-normal) var(--ease-default),
               border-color var(--duration-normal) var(--ease-default);
   position: relative;
@@ -55,24 +55,21 @@ defineProps({
 .card--pad-sm { padding: var(--space-3); }
 .card--pad-lg { padding: var(--space-6); }
 
-/* v2: hover is a quiet border/shadow lift, never a jump. */
+/* Hover is a quiet shadow lift, never a jump. */
 .card-hover:hover {
-  box-shadow: var(--shadow-sm);
-  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .card-glass {
   background: var(--color-bg-surface);
-  border-color: var(--color-border-default);
 }
 
 .card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
   margin-bottom: var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: var(--border-width-thin) solid var(--color-border-subtle);
 }
 
 .card-title {
@@ -96,7 +93,7 @@ defineProps({
 
 .card-footer {
   margin-top: var(--space-4);
-  padding-top: var(--space-3);
+  padding-top: var(--space-4);
   border-top: var(--border-width-thin) solid var(--color-border-subtle);
 }
 </style>

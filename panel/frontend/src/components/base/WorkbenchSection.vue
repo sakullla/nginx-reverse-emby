@@ -194,8 +194,8 @@ defineExpose({
 
 <style scoped>
 .workbench-section {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   overflow: hidden;
   transition:
@@ -204,8 +204,8 @@ defineExpose({
 }
 
 .workbench-section--open {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-xs);
+  border-color: var(--color-border-default);
+  box-shadow: var(--shadow-sm);
 }
 
 .workbench-section--configured:not(.workbench-section--error) {
@@ -257,7 +257,7 @@ defineExpose({
   height: 2rem;
   border-radius: var(--radius-md);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid transparent;
   color: var(--color-text-secondary);
   flex-shrink: 0;
 }

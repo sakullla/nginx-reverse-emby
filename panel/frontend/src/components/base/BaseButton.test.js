@@ -41,6 +41,58 @@ describe('BaseButton', () => {
     wrapper.unmount()
   })
 
+  it('renders a RouterLink with the button look when `to` is set', async () => {
+    const RouterLinkStub = {
+      props: ['to'],
+      emits: ['click'],
+      template: '<a :href="typeof to === \'string\' ? to : to.path" data-router-link @click.prevent="$emit(\'click\', $event)"><slot /></a>'
+    }
+    const wrapper = mount(BaseButton, {
+      props: { to: '/services/new', variant: 'secondary' },
+      slots: { default: '发布服务' },
+      global: { components: { RouterLink: RouterLinkStub } }
+    })
+
+    const link = wrapper.get('a[data-router-link]')
+    expect(link.attributes('href')).toBe('/services/new')
+    expect(link.classes()).toEqual(expect.arrayContaining(['btn', 'btn--secondary', 'btn--link']))
+    expect(link.attributes('type')).toBeUndefined()
+    await link.trigger('click')
+    expect(wrapper.emitted('click')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('renders an anchor for `href` and adds safe rel for new tabs', () => {
+    const wrapper = mount(BaseButton, {
+      props: { href: 'https://example.com/docs', target: '_blank', variant: 'ghost' },
+      slots: { default: 'Docs' }
+    })
+
+    const link = wrapper.get('a')
+    expect(link.attributes('href')).toBe('https://example.com/docs')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(link.classes()).toEqual(expect.arrayContaining(['btn', 'btn--ghost']))
+    wrapper.unmount()
+  })
+
+  it('falls back to a disabled button when a link is disabled or loading', async () => {
+    const wrapper = mount(BaseButton, {
+      props: { href: '/logs', disabled: true },
+      slots: { default: 'Logs' }
+    })
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.get('button').attributes('disabled')).toBeDefined()
+
+    await wrapper.setProps({ disabled: false, loading: true })
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.get('button').attributes('aria-busy')).toBe('true')
+
+    await wrapper.setProps({ loading: false })
+    expect(wrapper.get('a').attributes('href')).toBe('/logs')
+    wrapper.unmount()
+  })
+
   it('defines explicit visible spinner colors instead of relying on transparent currentColor', () => {
     const { descriptor } = parse(baseButtonSource)
     const css = descriptor.styles.map((s) => s.content).join('\n')

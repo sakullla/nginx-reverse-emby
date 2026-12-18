@@ -1,4 +1,6 @@
 // Mock agent fleet shared by every DEV mock area.
+import { keepOnlyLocalAgent, makeAgentHealthy, readMockScenario } from './_scenarios.js'
+
 const mockAgentRegions = [
   { prefix: 'hk', name: '香港', domain: 'hk.nodes.example.com' },
   { prefix: 'sg', name: '新加坡', domain: 'sg.nodes.example.com' },
@@ -129,6 +131,12 @@ const mockAgents = [
     }
   })
 ]
+
+// Scenario flags (panel_dev_mock_flags) reshape the fleet before anything
+// derives from it; without flags the fixtures stay as declared above.
+const mockScenario = readMockScenario()
+if (mockScenario.singleNode) keepOnlyLocalAgent(mockAgents)
+if (mockScenario.allHealthy) mockAgents.forEach(makeAgentHealthy)
 
 mockAgents.forEach((agent, index) => {
   const rxBytes = 1024 * 1024 * (120 + index * 17)

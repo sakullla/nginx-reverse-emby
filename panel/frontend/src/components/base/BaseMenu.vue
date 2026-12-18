@@ -237,11 +237,11 @@ defineExpose({ open: openMenu, close: closeMenu })
   z-index: var(--z-dropdown);
   min-width: 11rem;
   max-width: min(20rem, calc(100vw - var(--space-6)));
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-1-5);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-popover);
 }
 
 .base-menu__panel--end { right: 0; }

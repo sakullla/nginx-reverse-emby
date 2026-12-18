@@ -410,12 +410,11 @@ onUnmounted(() => {
   min-height: var(--control-height-sm, 30px);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2-5);
   font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .base-select__trigger:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  background: var(--color-bg-hover);
+  border-color: var(--color-border-strong);
 }
 
 .base-select__trigger:focus-visible,
@@ -505,9 +504,9 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--color-bg-surface-raised);
-  border: var(--border-width-thick) solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xl);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
   box-sizing: border-box;
   outline: none;
 }
@@ -531,7 +530,7 @@ onUnmounted(() => {
   gap: var(--space-2);
   min-height: 34px;
   padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   white-space: nowrap;

@@ -44,10 +44,10 @@ defineProps({
 <style scoped>
 .stat-card {
   background: var(--color-bg-surface);
-  border: var(--border-width-thin) solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
+  border: var(--border-width-thin) solid transparent;
+  border-radius: var(--radius-card);
   padding: var(--space-5);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
   transition: box-shadow var(--duration-normal) var(--ease-default),
     border-color var(--duration-normal) var(--ease-default),
     transform var(--duration-normal) var(--ease-default);
@@ -56,8 +56,7 @@ defineProps({
 }
 
 .stat-card:hover {
-  box-shadow: var(--shadow-md);
-  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .stat-card--linked:hover {

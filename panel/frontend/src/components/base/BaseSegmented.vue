@@ -98,10 +98,10 @@ function handleKeydown(event) {
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control-lg);
+  background: var(--color-bg-hover);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -121,10 +121,10 @@ function handleKeydown(event) {
   align-items: center;
   justify-content: center;
   gap: var(--space-1-5);
-  min-height: calc(var(--control-height-md) - 6px);
+  min-height: calc(var(--control-height-md) - 8px);
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-md) - 2px);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -136,7 +136,7 @@ function handleKeydown(event) {
 }
 
 .base-segmented--sm .base-segmented__item {
-  min-height: calc(var(--control-height-sm) - 6px);
+  min-height: calc(var(--control-height-sm) - 8px);
   padding: 0 var(--space-2-5);
   font-size: var(--text-xs);
 }
@@ -148,7 +148,7 @@ function handleKeydown(event) {
 .base-segmented__item--active {
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
-  box-shadow: var(--shadow-xs), 0 0 0 1px var(--color-border-subtle);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--color-border-subtle);
 }
 
 .base-segmented__item:focus-visible {

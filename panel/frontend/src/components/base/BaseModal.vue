@@ -225,7 +225,7 @@ onUnmounted(() => {
 }
 
 .modal__title {
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   margin: 0;

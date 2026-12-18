@@ -156,13 +156,18 @@ input {
   font-size: var(--text-xs);
 }
 
+input:hover:not(:focus):not(:disabled) {
+  border-color: var(--color-border-strong);
+}
+
 input:focus {
-  border-color: var(--color-border-focus);
+  border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
 
 input[aria-invalid='true'] {
   border-color: var(--color-danger);
+  background: var(--color-danger-50);
 }
 
 input[aria-invalid='true']:focus {

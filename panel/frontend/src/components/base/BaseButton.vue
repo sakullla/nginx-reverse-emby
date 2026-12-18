@@ -1,25 +1,45 @@
 <template>
-  <button
-    :type="type"
-    :disabled="disabled || loading"
+  <component
+    :is="tag"
+    v-bind="elementAttrs"
     :aria-busy="loading ? 'true' : undefined"
     class="btn"
     :class="[
       variantClass,
       sizeClass,
-      { 'is-loading': loading }
+      { 'is-loading': loading, 'btn--link': isLink }
     ]"
     @click="handleClick"
   >
     <span v-if="loading" class="spinner-mini" aria-hidden="true"></span>
     <slot />
-  </button>
+  </component>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, resolveComponent } from 'vue'
 
+// Renders a <button> by default. `to` renders a RouterLink and `href` a plain
+// anchor with the same button look, replacing legacy `.btn` classes on links.
+// A disabled or loading link falls back to a disabled <button> so it cannot
+// navigate and is announced as unavailable.
 const props = defineProps({
+  to: {
+    type: [String, Object],
+    default: null
+  },
+  href: {
+    type: String,
+    default: ''
+  },
+  target: {
+    type: String,
+    default: ''
+  },
+  rel: {
+    type: String,
+    default: ''
+  },
   type: {
     type: String,
     default: 'button',
@@ -47,6 +67,30 @@ const props = defineProps({
 
 const emit = defineEmits(['click'])
 
+const interactive = computed(() => !props.disabled && !props.loading)
+const isRouterLink = computed(() => Boolean(props.to) && interactive.value)
+const isAnchor = computed(() => !props.to && Boolean(props.href) && interactive.value)
+const isLink = computed(() => isRouterLink.value || isAnchor.value)
+
+const tag = computed(() => {
+  if (isRouterLink.value) return resolveComponent('RouterLink')
+  if (isAnchor.value) return 'a'
+  return 'button'
+})
+
+const elementAttrs = computed(() => {
+  if (isRouterLink.value) return { to: props.to }
+  if (isAnchor.value) {
+    const external = props.target === '_blank'
+    return {
+      href: props.href,
+      target: props.target || undefined,
+      rel: props.rel || (external ? 'noopener noreferrer' : undefined)
+    }
+  }
+  return { type: props.type, disabled: props.disabled || props.loading }
+})
+
 const variantClass = computed(() => {
   switch (props.variant) {
     case 'secondary':
@@ -71,12 +115,16 @@ const sizeClass = computed(() => {
 })
 
 const handleClick = (event) => {
-  if (props.disabled || props.loading) return
+  if (!interactive.value) return
   emit('click', event)
 }
 </script>
 
 <style scoped>
+.btn--link {
+  text-decoration: none;
+}
+
 .btn.is-loading {
   color: transparent !important;
   pointer-events: none;
@@ -108,8 +156,8 @@ const handleClick = (event) => {
 }
 
 .btn--danger .spinner-mini {
-  border-color: color-mix(in srgb, #ffffff 32%, transparent);
-  border-top-color: #ffffff;
+  border-color: color-mix(in srgb, var(--color-danger-on-solid, #ffffff) 32%, transparent);
+  border-top-color: var(--color-danger-on-solid, #ffffff);
 }
 
 .btn--secondary .spinner-mini,
@@ -124,14 +172,14 @@ const handleClick = (event) => {
 }
 
 .base-button--success {
-  background: var(--color-success) !important;
-  border-color: var(--color-success) !important;
+  background: var(--color-success-solid) !important;
+  border-color: transparent !important;
+  color: var(--color-success-on-solid) !important;
   box-shadow: none !important;
 }
 
 .base-button--success:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-success) 92%, black) !important;
-  border-color: color-mix(in srgb, var(--color-success) 92%, black) !important;
+  background: color-mix(in srgb, var(--color-success-solid) 90%, black) !important;
 }
 
 @keyframes button-spin {

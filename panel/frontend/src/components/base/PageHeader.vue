@@ -9,7 +9,9 @@
         <h1 class="page-header__title">{{ title }}</h1>
         <slot name="badge" />
       </div>
-      <p v-if="description" class="page-header__description">{{ description }}</p>
+      <p v-if="$slots.description || description" class="page-header__description">
+        <slot name="description">{{ description }}</slot>
+      </p>
       <div v-if="$slots.meta" class="page-header__meta"><slot name="meta" /></div>
     </div>
     <div v-if="$slots.actions" class="page-header__actions"><slot name="actions" /></div>
@@ -17,6 +19,8 @@
 </template>
 
 <script setup>
+// Compact page header: title, an optional one-sentence description and the
+// primary actions. Longer explanations belong in an InfoTip or help link.
 defineProps({
   title: { type: String, required: true },
   description: { type: String, default: '' },
@@ -31,7 +35,7 @@ defineProps({
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-5);
 }
 
 .page-header--compact {
@@ -40,7 +44,7 @@ defineProps({
 
 .page-header__main {
   display: grid;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -76,10 +80,10 @@ defineProps({
 
 .page-header__description {
   margin: 0;
-  max-width: 48rem;
+  max-width: 44rem;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .page-header__meta {
@@ -87,6 +91,7 @@ defineProps({
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .page-header__actions {

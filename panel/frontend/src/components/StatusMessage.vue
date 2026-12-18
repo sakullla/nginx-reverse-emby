@@ -141,9 +141,9 @@ const handleFocusOut = (id, event) => {
   background: color-mix(in srgb, var(--color-bg-surface-raised) 94%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  border: var(--border-width-thin) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-popover);
+  border: 0;
   pointer-events: auto;
   min-width: 320px;
   max-width: 420px;
@@ -192,15 +192,18 @@ const handleFocusOut = (id, event) => {
 }
 
 .status-message--success .status-message__icon-wrapper {
-  background: var(--color-success-subtle);
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
 }
 
 .status-message--error .status-message__icon-wrapper {
-  background: var(--color-danger-subtle);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-text);
 }
 
 .status-message--warning .status-message__icon-wrapper {
-  background: var(--color-warning-subtle);
+  background: var(--color-warning-soft);
+  color: var(--color-warning-text);
 }
 
 .status-message--info .status-message__icon-wrapper {

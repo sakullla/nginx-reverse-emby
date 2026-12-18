@@ -129,7 +129,7 @@ function handleKeydown(event, currentIndex) {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
   padding: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -145,7 +145,7 @@ function handleKeydown(event, currentIndex) {
   align-items: center;
   justify-content: center;
   gap: var(--space-1-5);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   color: var(--color-text-tertiary);
@@ -171,10 +171,10 @@ function handleKeydown(event, currentIndex) {
   content: '';
   position: absolute;
   bottom: 0;
-  left: 0;
-  right: 0;
+  left: var(--space-2);
+  right: var(--space-2);
   height: 2px;
-  background: var(--color-text-primary);
+  background: var(--color-primary);
   border-radius: var(--radius-full) var(--radius-full) 0 0;
 }
 
@@ -209,9 +209,8 @@ function handleKeydown(event, currentIndex) {
 }
 
 .base-tabs__badge--neutral {
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-hover);
   color: var(--color-text-secondary);
-  border: 1px solid var(--color-border-subtle);
 }
 
 .base-tabs__badge--primary {

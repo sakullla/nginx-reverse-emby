@@ -3,6 +3,7 @@ import { api, isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { mockServicesOnAgent } from './services.js'
 import { mockRelayListenersByAgent } from './relay.js'
+import { readMockScenario } from './_scenarios.js'
 
 function getMockStats(agentId) {
   const rx = agentId === 'local' ? 4_625_219_584 : 712_441_856
@@ -269,6 +270,12 @@ const ALL_MOCK_AGENTS = [
   { agent_id: 'mock-2', name: '节点-B', used_bytes: 536870912, quota_bytes: 1073741824, remaining_bytes: 536870912, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: false },
   { agent_id: 'mock-3', name: '节点-C', used_bytes: 3221225472, quota_bytes: 3221225472, remaining_bytes: 0, direction: 'both', cycle_start: '2026-05-01', cycle_end: '2026-06-01', blocked: true }
 ]
+
+// Scenario flags (panel_dev_mock_flags): allHealthy has no node blocked by
+// its traffic quota.
+if (readMockScenario().allHealthy) {
+  for (const agent of ALL_MOCK_AGENTS) agent.blocked = false
+}
 
 export async function fetchTrafficOverview(agentId, granularity) {
   if (isDev) {

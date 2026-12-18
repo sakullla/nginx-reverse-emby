@@ -36,7 +36,9 @@ export default defineConfig({
     },
     borderRadius: {
       card: 'var(--radius-card)',
-      control: 'var(--radius-control)'
+      container: 'var(--radius-container)',
+      control: 'var(--radius-control)',
+      pill: 'var(--radius-pill)'
     },
     fontFamily: {
       sans: 'var(--font-sans)',
