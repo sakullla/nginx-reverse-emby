@@ -17,7 +17,7 @@ func TestPluginPolicyEventStoreRecordListFilterPaginateAndPrune(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	base := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second).Add(-30 * time.Minute)
 	reports := []PluginPolicyEventReport{
 		{
 			EventID:       "evt-1",
@@ -190,7 +190,7 @@ func TestPluginPolicyEventStoreExtendedFieldsSanitizeAndRedact(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	base := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second).Add(-30 * time.Minute)
 	longUTF8Sample := strings.Repeat("攻击", 60) + " ' OR 1=1--"
 	reports := []PluginPolicyEventReport{
 		{
