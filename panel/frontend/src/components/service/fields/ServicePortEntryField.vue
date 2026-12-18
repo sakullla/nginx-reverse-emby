@@ -26,6 +26,7 @@
           :options="listenModeOptions"
           :aria-label="t('serviceFields.portEntry.listenModeLabel')"
           name="listen-mode"
+          class="svc-select-fill"
           data-testid="port-listen-mode-select"
         />
       </BaseField>
@@ -102,6 +103,7 @@
           :options="backendPortModeOptions"
           :aria-label="t('serviceFields.portEntry.backendPortModeLabel')"
           name="backend-port-mode"
+          class="svc-select-fill"
           data-testid="backend-port-mode-select"
         />
       </BaseField>
@@ -238,6 +240,16 @@ const backendPortModeOptions = computed(() => [
 
 /* Grouped options inside a page card: tinted, without a border, so no
    bordered card sits inside another card. */
+/* BaseSelect is inline-flex and would size to its longest label (long
+   English option text overflows at 390px); fill the field instead so the
+   value truncates with an ellipsis. */
+.svc-select-fill {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .svc-subcard {
   display: grid;
   gap: var(--space-3);

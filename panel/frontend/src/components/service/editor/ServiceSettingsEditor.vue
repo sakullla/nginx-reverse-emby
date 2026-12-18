@@ -658,11 +658,10 @@ function configuredLabel(count) {
     : t('serviceFields.common.customizedCount', { count })
 }
 
-function sectionSummary(sectionKey, fallbackDesc) {
-  const count = customizations.value[sectionKey] || 0
-  if (count > 0) {
-    return `${t('serviceFields.common.customizedCount', { count })} · ${fallbackDesc}`
-  }
+// The customized count is shown by the section badge (configured-text); keeping
+// it out of the summary keeps the header height stable when a setting is
+// toggled back to its default (no layout jump, especially with longer English).
+function sectionSummary(_sectionKey, fallbackDesc) {
   return fallbackDesc
 }
 
@@ -892,6 +891,19 @@ defineExpose({
   gap: var(--space-2-5);
   min-width: 0;
   overflow-anchor: none;
+}
+
+/* Reserve room for the "Customized" badge next to the chevron so the section
+   summary wraps the same whether or not the badge is shown; otherwise toggling
+   a setting back to its default shortens the header and shifts the page. */
+.svc-editor :deep(.workbench-section__meta) {
+  min-width: 9rem;
+}
+
+@media (max-width: 640px) {
+  .svc-editor :deep(.workbench-section__meta) {
+    min-width: 0;
+  }
 }
 
 /* Embedded in the publisher's More options (already inside a page card):
