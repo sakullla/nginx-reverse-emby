@@ -133,16 +133,31 @@ async function mountPage() {
 describe('PluginRepositoriesPage', () => {
   it('renders the shared page header with a back link and Nova BEM primary action', async () => {
     await mountPage()
-    expect(wrapper.find('.page-title').text()).toBe('插件仓库')
+    expect(wrapper.find('h1').text()).toBe('插件仓库')
     expect(wrapper.find('.repository-advanced-label').text()).toContain('高级入口')
-    expect(wrapper.find('.page-subtitle').text()).toContain('最近刷新')
-    expect(wrapper.find('.page-subtitle').text()).toContain('不是安装或发布的起点')
+    expect(wrapper.find('.page-header__description').text()).toContain('最近刷新')
+    expect(wrapper.find('.page-header__description').text()).toContain('不是安装或发布的起点')
     expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins/marketplace')
-    expect(wrapper.find('.page-header__right a').attributes('href')).toBe('/plugins/marketplace')
-    expect(wrapper.find('.page-header__right a').text()).toContain('去市场安装')
-    expect(wrapper.find('.page-header__right a').classes()).toContain('btn--secondary')
+    const goMarket = wrapper.get('.page-header__actions [data-test="repositories-go-marketplace"]')
+    expect(goMarket.attributes('href')).toBe('/plugins/marketplace')
+    expect(goMarket.text()).toContain('去市场安装')
+    expect(goMarket.classes()).toContain('btn--secondary')
+    expect(wrapper.find('[data-testid="filter-toolbar"]').exists()).toBe(true)
     expect(buttonByText('新增仓库源').classes()).toContain('btn--primary')
     expect(wrapper.find('.btn-primary, .btn-secondary, .btn-ghost, .btn-sm').exists()).toBe(false)
+  })
+
+  it('lists sources as compact rows and filters them by name', async () => {
+    await mountPage()
+    expect(wrapper.findAll('.repository-card')).toHaveLength(2)
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('official market')
+    expect(wrapper.findAll('.repository-card')).toHaveLength(1)
+    expect(wrapper.get('.repository-card').text()).toContain('Official Market')
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('no-such-source')
+    expect(wrapper.find('.repository-card').exists()).toBe(false)
+    expect(wrapper.find('[data-test="repository-search-empty"]').exists()).toBe(true)
+    await wrapper.get('[data-test="repository-search-empty"] button').trigger('click')
+    expect(wrapper.findAll('.repository-card')).toHaveLength(2)
   })
 
   it('uses next-step empty copy and keeps the market as the install path', async () => {

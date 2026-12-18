@@ -1,6 +1,8 @@
 export default {
   logs: {
-    desc: '按需观测节点代理访问日志、节点实时运行日志与控制面全局操作审计记录',
+    desc: '查看节点的访问日志、运行日志和面板操作审计。',
+    filtersTitle: '筛选日志',
+    filterChip: '{label}：{value}',
     tabRuntime: '节点运行日志',
     levelLabel: '日志级别',
     allLevels: '全部级别',

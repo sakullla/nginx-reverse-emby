@@ -1,49 +1,55 @@
 <template>
   <div class="settings-alerts" :class="{ 'settings-alerts--standalone': !embedded }">
-    <header class="alerts-hero" :class="{ 'alerts-hero--compact': embedded }">
+    <PageHeader
+      v-if="!embedded"
+      class="alerts-page-header"
+      :title="t('settings.alerts.pageTitle')"
+      :description="t('settings.alerts.pageDesc')"
+    >
+      <template #actions>
+        <BaseButton variant="primary" data-testid="alert-create-btn" @click="openCreate">
+          <span class="i-ph-plus-bold" aria-hidden="true"></span>
+          <span>{{ t('settings.alerts.addChannelBtn') }}</span>
+        </BaseButton>
+      </template>
+    </PageHeader>
+
+    <header v-else class="alerts-hero alerts-hero--compact">
       <div class="alerts-hero__text">
-        <h1 v-if="!embedded" class="alerts-hero__title">{{ t('settings.alerts.pageTitle') }}</h1>
-        <h2 v-else class="alerts-hero__title alerts-hero__title--embedded">{{ t('settings.alerts.title') }}</h2>
-        <p class="alerts-hero__desc">{{ t('settings.alerts.desc') }}</p>
+        <h2 class="alerts-hero__title alerts-hero__title--embedded">{{ t('settings.alerts.title') }}</h2>
+        <p class="alerts-hero__desc">{{ t('settings.alerts.pageDesc') }}</p>
       </div>
       <div class="alerts-hero__actions">
-        <button type="button" class="btn btn--primary" data-testid="alert-create-btn" @click="openCreate">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+        <BaseButton variant="primary" data-testid="alert-create-btn" @click="openCreate">
+          <span class="i-ph-plus-bold" aria-hidden="true"></span>
           <span>{{ t('settings.alerts.addChannelBtn') }}</span>
-        </button>
+        </BaseButton>
       </div>
     </header>
 
-    <div
+    <dl
       v-if="!loadingChannels && !channelsError"
-      class="alerts-stats-grid"
+      class="alerts-stats"
       :aria-label="t('settings.alerts.statsAria')"
       data-testid="alerts-stats-grid"
     >
-      <div class="alerts-stat-card">
-        <span class="alerts-stat-card__label">{{ t('settings.alerts.statChannels') }}</span>
-        <strong class="alerts-stat-card__value">{{ channels.length }}</strong>
+      <div class="alerts-stat">
+        <dt class="alerts-stat__label">{{ t('settings.alerts.statChannels') }}</dt>
+        <dd class="alerts-stat__value">{{ channels.length }}</dd>
       </div>
-      <div class="alerts-stat-card">
-        <span class="alerts-stat-card__label">{{ t('settings.alerts.statEnabled') }}</span>
-        <strong class="alerts-stat-card__value" :class="{ 'alerts-stat-card__value--success': enabledCount > 0 }">
-          {{ enabledCount }}
-        </strong>
+      <div class="alerts-stat">
+        <dt class="alerts-stat__label">{{ t('settings.alerts.statEnabled') }}</dt>
+        <dd class="alerts-stat__value" :class="{ 'alerts-stat__value--success': enabledCount > 0 }">{{ enabledCount }}</dd>
       </div>
-      <div class="alerts-stat-card">
-        <span class="alerts-stat-card__label">{{ t('settings.alerts.statSent') }}</span>
-        <strong class="alerts-stat-card__value alerts-stat-card__value--success">{{ recentSentCount }}</strong>
+      <div class="alerts-stat">
+        <dt class="alerts-stat__label">{{ t('settings.alerts.statSent') }}</dt>
+        <dd class="alerts-stat__value alerts-stat__value--success">{{ recentSentCount }}</dd>
       </div>
-      <div class="alerts-stat-card">
-        <span class="alerts-stat-card__label">{{ t('settings.alerts.statFailed') }}</span>
-        <strong class="alerts-stat-card__value" :class="{ 'alerts-stat-card__value--danger': recentFailedCount > 0 }">
-          {{ recentFailedCount }}
-        </strong>
+      <div class="alerts-stat">
+        <dt class="alerts-stat__label">{{ t('settings.alerts.statFailed') }}</dt>
+        <dd class="alerts-stat__value" :class="{ 'alerts-stat__value--danger': recentFailedCount > 0 }">{{ recentFailedCount }}</dd>
       </div>
-    </div>
+    </dl>
 
     <div
       v-if="feedbackBanner"
@@ -67,15 +73,13 @@
     </div>
 
     <!-- Channels Section -->
-    <section class="settings-section alerts-panel">
-      <div class="settings-section__header alerts-panel__header">
-        <div class="alerts-panel__heading">
-          <h3 class="settings-section__title">{{ t('settings.alerts.channelsTitle') }}</h3>
-          <p class="settings-section__desc">{{ t('settings.alerts.channelsDesc') }}</p>
-        </div>
-      </div>
-
-      <div class="settings-section__body">
+    <SectionCard class="alerts-panel" :title="t('settings.alerts.channelsTitle')" :heading-tag="embedded ? 'h3' : 'h2'">
+      <template #description>
+        <span class="alerts-section-desc">
+          {{ t('settings.alerts.channelsHint') }}
+          <InfoTip :label="t('settings.alerts.channelsTitle')" :content="t('settings.alerts.channelsDesc')" placement="bottom" />
+        </span>
+      </template>
         <SkeletonList
           v-if="loadingChannels"
           variant="rows"
@@ -94,20 +98,22 @@
           @retry="loadAll"
         />
 
-        <div v-else-if="!channels.length" class="alerts-empty" data-testid="alerts-empty">
-          <div class="alerts-empty__icon" aria-hidden="true">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-            </svg>
-          </div>
-          <p class="alerts-empty__title">{{ t('settings.alerts.emptyTitle') }}</p>
-          <p class="alerts-empty__desc">{{ t('settings.alerts.emptyDesc') }}</p>
-          <button type="button" class="btn btn--primary" @click="openCreate">{{ t('settings.alerts.emptyCreateBtn') }}</button>
-        </div>
+        <EmptyState
+          v-else-if="!channels.length"
+          class="alerts-empty"
+          illustration="generic"
+          compact
+          :title="t('settings.alerts.emptyTitle')"
+          :description="t('settings.alerts.emptyDesc')"
+          data-testid="alerts-empty"
+        >
+          <template #action>
+            <BaseButton variant="primary" @click="openCreate">{{ t('settings.alerts.emptyCreateBtn') }}</BaseButton>
+          </template>
+        </EmptyState>
 
-        <div v-else class="alerts-channel-grid">
-          <article
+        <ul v-else class="alerts-channel-grid" role="list">
+          <li
             v-for="channel in channels"
             :key="channel.id"
             class="alert-channel-card"
@@ -206,7 +212,7 @@
             <div class="alert-channel-card__footer">
               <button
                 type="button"
-                class="btn btn--secondary btn--sm"
+                class="btn btn--ghost btn--sm"
                 :disabled="testingChannelId === channel.id"
                 data-testid="alert-test-btn"
                 @click="handleTest(channel)"
@@ -215,7 +221,7 @@
               </button>
               <button
                 type="button"
-                class="btn btn--secondary btn--sm"
+                class="btn btn--ghost btn--sm"
                 data-testid="alert-edit-btn"
                 @click="openEdit(channel)"
               >
@@ -223,29 +229,30 @@
               </button>
               <button
                 type="button"
-                class="btn btn--danger-soft btn--sm"
+                class="btn btn--ghost btn--sm alert-channel-card__delete"
                 data-testid="alert-delete-btn"
                 @click="confirmDelete(channel)"
               >
                 {{ t('common.delete') }}
               </button>
             </div>
-          </article>
-        </div>
-      </div>
-    </section>
+          </li>
+        </ul>
+    </SectionCard>
 
     <!-- Delivery History Section -->
-    <section class="settings-section alerts-panel">
-      <div class="settings-section__header alerts-history-header">
-        <div class="alerts-panel__heading">
-          <h3 class="settings-section__title">{{ t('settings.alerts.historyTitle') }}</h3>
-          <p class="settings-section__desc">{{ t('settings.alerts.historyDesc') }}</p>
-        </div>
+    <SectionCard class="alerts-panel" :title="t('settings.alerts.historyTitle')" :heading-tag="embedded ? 'h3' : 'h2'">
+      <template #description>
+        <span class="alerts-section-desc">
+          {{ t('settings.alerts.historyHint') }}
+          <InfoTip :label="t('settings.alerts.historyTitle')" :content="t('settings.alerts.historyDesc')" placement="bottom" />
+        </span>
+      </template>
+      <template #actions>
         <div class="alerts-history-actions">
           <button
             type="button"
-            class="btn btn--secondary btn--sm"
+            class="btn btn--ghost btn--sm"
             :disabled="loadingDeliveries"
             data-testid="delivery-refresh-btn"
             @click="loadDeliveries"
@@ -262,7 +269,7 @@
             {{ clearingDeliveries ? t('settings.alerts.clearingHistory') : t('settings.alerts.clearHistoryBtn') }}
           </button>
         </div>
-      </div>
+      </template>
 
       <div class="alerts-filter-bar">
         <div
@@ -316,7 +323,7 @@
         </div>
       </div>
 
-      <div class="settings-section__body">
+      <div class="alerts-history-body">
         <SkeletonList
           v-if="loadingDeliveries && !deliveries.length"
           variant="rows"
@@ -402,7 +409,7 @@
           </div>
         </div>
       </div>
-    </section>
+    </SectionCard>
 
     <!-- Channel Create / Edit Drawer -->
     <BaseDrawer
@@ -1011,11 +1018,16 @@ import {
   updateAlertChannel
 } from '../../api/alerts'
 import BaseBadge from '../base/BaseBadge.vue'
+import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseDrawer from '../base/BaseDrawer.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
+import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
+import InfoTip from '../base/InfoTip.vue'
+import PageHeader from '../base/PageHeader.vue'
+import SectionCard from '../base/SectionCard.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import { getTroubleshootingGuide } from '../../utils/troubleshooting'
@@ -1722,22 +1734,21 @@ onUnmounted(() => {
 .settings-alerts {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
   min-width: 0;
 }
 
-/* Header */
+.settings-alerts :deep(.page-header) {
+  margin-bottom: 0;
+}
+
+/* Embedded header (inside Settings) */
 .alerts-hero {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
   flex-wrap: wrap;
-}
-
-.settings-alerts--standalone .alerts-hero {
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .alerts-hero__text {
@@ -1747,22 +1758,17 @@ onUnmounted(() => {
 
 .alerts-hero__title {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  color: var(--color-text-primary);
-  letter-spacing: -0.03em;
-  line-height: 1.25;
-}
-
-.alerts-hero__title--embedded {
   font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
   letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .alerts-hero__desc {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   line-height: 1.5;
 }
 
@@ -1773,46 +1779,45 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-/* Stats Overview Strip */
-.alerts-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
+/* Condensed stats: one quiet line of numbers */
+.alerts-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-6);
+  margin: 0;
+  padding: 0 var(--space-1);
 }
 
-.alerts-stat-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3-5, 0.875rem) var(--space-4);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-xs);
+.alerts-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
   min-width: 0;
 }
 
-.alerts-stat-card__label {
-  font-size: var(--text-xs);
+.alerts-stat__label {
   color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
   font-weight: var(--font-medium);
+  white-space: nowrap;
 }
 
-.alerts-stat-card__value {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
+.alerts-stat__value {
+  margin: 0;
   color: var(--color-text-primary);
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
-.alerts-stat-card__value--success {
-  color: var(--color-success);
+.alerts-stat__value--success {
+  color: var(--color-success-text, var(--color-success));
 }
 
-.alerts-stat-card__value--danger {
-  color: var(--color-danger);
+.alerts-stat__value--danger {
+  color: var(--color-danger-text, var(--color-danger));
 }
 
 /* Feedback Banner */
@@ -1824,19 +1829,16 @@ onUnmounted(() => {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-lg);
   font-size: var(--text-sm);
-  border: 1px solid transparent;
 }
 
 .alerts-banner--ok {
   background: var(--color-success-50);
-  border-color: color-mix(in srgb, var(--color-success) 28%, transparent);
   color: var(--color-text-primary);
 }
 
 .alerts-banner--err {
   background: var(--color-danger-50);
-  border-color: color-mix(in srgb, var(--color-danger) 28%, transparent);
-  color: var(--color-danger);
+  color: var(--color-danger-text, var(--color-danger));
 }
 
 .alerts-banner__close {
@@ -1858,99 +1860,68 @@ onUnmounted(() => {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-/* Section Card (self-contained fallback if design-language.css is not loaded) */
-.alerts-panel {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-xs);
+.alerts-banner__close:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.alerts-section-desc {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* Channel list: compact rows separated by hairlines (no nested cards) */
+.alerts-channel-grid {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
   overflow: hidden;
 }
 
-.alerts-panel__heading {
-  min-width: 0;
-  flex: 1 1 14rem;
-}
-
-/* Empty state */
-.alerts-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: var(--space-8) var(--space-4);
-  background: var(--color-bg-subtle);
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-xl);
-}
-
-.alerts-empty__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: var(--space-3);
-  border-radius: var(--radius-full);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
-}
-
-.alerts-empty__title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.alerts-empty__desc {
-  margin: 0 0 var(--space-4);
-  max-width: 30rem;
-  font-size: var(--text-sm);
-  color: var(--color-text-tertiary);
-}
-
-/* Channel Cards Grid */
-.alerts-channel-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
-  gap: var(--space-3-5, 0.875rem);
-}
-
 .alert-channel-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-subtle);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "top footer"
+    "meta footer"
+    "events footer";
+  align-items: center;
+  gap: var(--space-1-5) var(--space-4);
+  padding: var(--space-3) var(--space-4);
   min-width: 0;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    opacity var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+.alert-channel-card + .alert-channel-card {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .alert-channel-card:hover {
-  border-color: var(--color-border-default);
-  box-shadow: var(--shadow-xs);
+  background: var(--color-bg-subtle);
 }
 
-.alert-channel-card--disabled {
-  opacity: 0.72;
+.alert-channel-card--disabled .alert-channel-card__name,
+.alert-channel-card--disabled .alert-channel-card__target {
+  color: var(--color-text-tertiary);
 }
 
 .alert-channel-card__top {
+  grid-area: top;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  min-width: 0;
 }
 
 .alert-channel-card__brand {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
   min-width: 0;
   flex: 1;
@@ -1960,43 +1931,39 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: var(--radius-lg);
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-md);
   flex-shrink: 0;
-  border: 1px solid transparent;
 }
 
 .alert-type-icon--webhook {
   background: var(--color-primary-50);
   color: var(--color-primary);
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
 }
 
 .alert-type-icon--telegram {
   background: color-mix(in srgb, var(--color-chart-2, #0ea5e9) 14%, transparent);
   color: var(--color-chart-2, #0284c7);
-  border-color: color-mix(in srgb, var(--color-chart-2, #0ea5e9) 24%, transparent);
 }
 
 .alert-type-icon--smtp {
   background: var(--color-warning-50);
-  color: var(--color-warning);
-  border-color: color-mix(in srgb, var(--color-warning) 24%, transparent);
+  color: var(--color-warning-text, var(--color-warning));
 }
 
 .alert-type-icon--bark {
   background: var(--color-success-50);
-  color: var(--color-success);
-  border-color: color-mix(in srgb, var(--color-success) 22%, transparent);
+  color: var(--color-success-text, var(--color-success));
 }
 
 .alert-channel-card__identity {
   min-width: 0;
   flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
 }
 
 .alert-channel-card__title-row {
@@ -2025,37 +1992,32 @@ onUnmounted(() => {
 .alert-type-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-xs);
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
   font-size: var(--text-2xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.01em;
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
 }
 
 .alert-type-pill--webhook {
   color: var(--color-primary);
-  border-color: color-mix(in srgb, var(--color-primary) 24%, transparent);
   background: var(--color-primary-50);
 }
 
 .alert-type-pill--telegram {
   color: var(--color-chart-2, #0284c7);
-  border-color: color-mix(in srgb, var(--color-chart-2, #0ea5e9) 24%, transparent);
   background: color-mix(in srgb, var(--color-chart-2, #0ea5e9) 12%, transparent);
 }
 
 .alert-type-pill--smtp {
-  color: var(--color-warning);
-  border-color: color-mix(in srgb, var(--color-warning) 24%, transparent);
+  color: var(--color-warning-text, var(--color-warning));
   background: var(--color-warning-50);
 }
 
 .alert-type-pill--bark {
-  color: var(--color-success);
-  border-color: color-mix(in srgb, var(--color-success) 22%, transparent);
+  color: var(--color-success-text, var(--color-success));
   background: var(--color-success-50);
 }
 
@@ -2067,9 +2029,9 @@ onUnmounted(() => {
   width: 40px;
   height: 22px;
   padding: 2px;
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: var(--color-bg-canvas);
+  background: var(--color-border-strong, var(--color-border-default));
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -2107,15 +2069,13 @@ onUnmounted(() => {
 }
 
 .alert-channel-card__meta {
+  grid-area: meta;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-3);
   flex-wrap: wrap;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
+  min-width: 0;
+  padding-left: calc(2rem + var(--space-3));
   font-size: var(--text-xs);
 }
 
@@ -2136,36 +2096,39 @@ onUnmounted(() => {
 }
 
 .alert-channel-card__events {
+  grid-area: events;
   display: flex;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   flex-wrap: wrap;
+  min-width: 0;
+  padding-left: calc(2rem + var(--space-3));
 }
 
 .alert-event-chip {
   font-size: var(--text-2xs);
-  padding: 0.15rem 0.5rem;
+  padding: 0.125rem 0.5rem;
   border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
 }
 
 .alert-event-chip--all {
   background: var(--color-primary-50);
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
   color: var(--color-primary);
   font-weight: var(--font-medium);
 }
 
 .alert-channel-card__footer {
+  grid-area: footer;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-1);
   flex-wrap: wrap;
-  margin-top: auto;
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--color-border-subtle);
+}
+
+.alert-channel-card__delete {
+  color: var(--color-danger-text, var(--color-danger));
 }
 
 /* Delivery History Controls */
@@ -2190,9 +2153,6 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding: var(--space-3) var(--space-5);
-  background: var(--color-bg-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
 }
 
 .alerts-status-pills {
@@ -2209,8 +2169,8 @@ onUnmounted(() => {
   min-height: 30px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  border: 0;
+  background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-family: inherit;
   font-size: var(--text-xs);
@@ -2223,7 +2183,7 @@ onUnmounted(() => {
 }
 
 .alerts-pill:hover {
-  border-color: var(--color-primary);
+  background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
 
@@ -2232,9 +2192,9 @@ onUnmounted(() => {
   box-shadow: var(--shadow-focus);
 }
 
-.alerts-pill--active {
-  background: var(--color-primary-50);
-  border-color: var(--color-primary);
+.alerts-pill--active,
+.alerts-pill--active:hover {
+  background: var(--color-primary-100, var(--color-primary-50));
   color: var(--color-primary);
   font-weight: var(--font-semibold);
 }
@@ -2275,7 +2235,9 @@ onUnmounted(() => {
 .alerts-delivery-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  overflow: hidden;
 }
 
 .alert-delivery-row {
@@ -2283,25 +2245,28 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-3-5, 0.875rem);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  padding: var(--space-3) var(--space-4);
+  background: transparent;
   cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    background-color var(--duration-fast) var(--ease-default);
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.alert-delivery-row:hover,
+.alert-delivery-row + .alert-delivery-row {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.alert-delivery-row:hover {
+  background: var(--color-bg-subtle);
+}
+
 .alert-delivery-row:focus-visible {
   outline: none;
-  border-color: var(--color-primary);
-  background: var(--color-bg-hover);
+  background: var(--color-bg-subtle);
+  box-shadow: inset var(--shadow-focus);
 }
 
 .alert-delivery-row--failed {
-  border-left: 3px solid var(--color-danger);
+  box-shadow: inset 3px 0 0 var(--color-danger);
 }
 
 .alert-delivery-row__main {
@@ -2367,10 +2332,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.125rem 0.45rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
-  background: var(--color-bg-surface);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font-size: var(--text-2xs);
   font-weight: var(--font-medium);
@@ -2380,7 +2344,7 @@ onUnmounted(() => {
 }
 
 .alert-service-chip:hover {
-  border-color: var(--color-primary);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
@@ -2947,12 +2911,32 @@ onUnmounted(() => {
 
 /* Responsive */
 @media (max-width: 767px) {
-  .alerts-stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .alerts-stats {
+    gap: var(--space-1) var(--space-4);
   }
 
-  .alerts-filter-bar {
-    padding: var(--space-3) var(--space-4);
+  .alert-channel-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "top"
+      "meta"
+      "events"
+      "footer";
+  }
+
+  .alert-channel-card__meta,
+  .alert-channel-card__events {
+    padding-left: 0;
+  }
+
+  .alert-channel-card__footer {
+    justify-content: flex-start;
+    margin-left: calc(-1 * var(--space-2-5));
+  }
+
+  .alert-channel-card__target {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .alerts-filter-selects {

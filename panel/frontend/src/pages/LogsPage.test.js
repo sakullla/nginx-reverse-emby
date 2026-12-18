@@ -51,8 +51,17 @@ function trackMount(options = {}) {
   return wrapper
 }
 
+// Secondary log filters live in the FilterToolbar panel; open it on demand.
+async function filterControl(wrapper, selector) {
+  const found = wrapper.find(selector)
+  if (found.exists()) return found
+  await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+  await nextTick()
+  return wrapper.get(selector)
+}
+
 async function selectBaseOption(wrapper, testId, value) {
-  const selectRoot = wrapper.get(`[data-testid="${testId}"]`)
+  const selectRoot = await filterControl(wrapper, `[data-testid="${testId}"]`)
   await selectRoot.get('.base-select__trigger').trigger('click')
   await nextTick()
   const listId = selectRoot.get('.base-select__trigger').attributes('aria-controls')
@@ -270,14 +279,14 @@ describe('LogsPage', () => {
     const wrapper = trackMount()
     await flushPromises()
 
-    await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-status-pill-4xx"]')).trigger('click')
     await flushPromises()
     expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
       'local',
       expect.objectContaining({ status_class: '4xx' })
     )
 
-    await wrapper.get('[data-testid="access-status-pill-errors"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-status-pill-errors"]')).trigger('click')
     await flushPromises()
     expect(fetchAgentAccessLogsMock).toHaveBeenLastCalledWith(
       'local',
@@ -325,17 +334,17 @@ describe('LogsPage', () => {
     const wrapper = trackMount()
     await flushPromises()
 
-    await wrapper.get('[data-testid="access-time-pill-1h"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-time-pill-1h"]')).trigger('click')
     await flushPromises()
     const presetCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
     expect(presetCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
     expect(presetCall.until).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
 
-    await wrapper.get('[data-testid="access-time-pill-custom"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-time-pill-custom"]')).trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
-    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
-    await wrapper.get('form').trigger('submit')
+    await (await filterControl(wrapper, '[data-testid="access-filter-since"]')).setValue('2026-12-15T10:00')
+    await (await filterControl(wrapper, '[data-testid="access-filter-until"]')).setValue('2026-12-15T12:00')
+    await (await filterControl(wrapper, 'form.logs-custom-time')).trigger('submit')
     await flushPromises()
 
     const customCall = fetchAgentAccessLogsMock.mock.calls.at(-1)[1]
@@ -357,14 +366,14 @@ describe('LogsPage', () => {
     expect(runtimeTable).toContain('upstream TLS handshake failed')
     expect(runtimeTable).toContain('ERROR')
 
-    await wrapper.get('[data-testid="runtime-level-pill-error"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="runtime-level-pill-error"]')).trigger('click')
     await flushPromises()
     expect(fetchAgentRuntimeLogsMock).toHaveBeenLastCalledWith(
       'local',
       expect.objectContaining({ level: 'error', limit: 200 })
     )
 
-    await wrapper.get('[data-testid="runtime-time-pill-6h"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="runtime-time-pill-6h"]')).trigger('click')
     await flushPromises()
     const runtimeTimeCall = fetchAgentRuntimeLogsMock.mock.calls.at(-1)[1]
     expect(runtimeTimeCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
@@ -404,13 +413,13 @@ describe('LogsPage', () => {
     expect(mockRouter.push).toHaveBeenCalledWith('/services/5')
     expect(document.querySelector('[data-testid="log-detail-drawer"]')).toBeNull()
 
-    await wrapper.get('[data-testid="audit-result-pill-failed"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="audit-result-pill-failed"]')).trigger('click')
     await flushPromises()
     expect(fetchAuditEventsPageMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ result: 'failed', page: 1 })
     )
 
-    await wrapper.get('[data-testid="audit-time-pill-24h"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="audit-time-pill-24h"]')).trigger('click')
     await flushPromises()
     const auditTimeCall = fetchAuditEventsPageMock.mock.calls.at(-1)[0]
     expect(auditTimeCall.since).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
@@ -674,7 +683,7 @@ describe('LogsPage', () => {
       total: 0,
       truncated: false
     })
-    await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-status-pill-4xx"]')).trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="access-empty-clear-filters-btn"]').exists()).toBe(true)
@@ -709,7 +718,7 @@ describe('LogsPage', () => {
       total: 0,
       truncated: false
     })
-    await wrapper.get('[data-testid="runtime-level-pill-error"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="runtime-level-pill-error"]')).trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="runtime-reset-filters-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="runtime-empty-clear-filters-btn"]').exists()).toBe(true)
@@ -744,7 +753,7 @@ describe('LogsPage', () => {
       limit: 50,
       total_pages: 0
     })
-    await wrapper.get('[data-testid="audit-result-pill-denied"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="audit-result-pill-denied"]')).trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="audit-reset-filters-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="audit-empty-clear-filters-btn"]').exists()).toBe(true)
@@ -810,7 +819,7 @@ describe('LogsPage', () => {
       'local',
       expect.objectContaining({ service_id: '99' })
     )
-    const serviceTrigger = wrapper.get('[data-testid="access-filter-service"] .base-select__trigger')
+    const serviceTrigger = (await filterControl(wrapper, '[data-testid="access-filter-service"] .base-select__trigger'))
     expect(serviceTrigger.text()).toContain('#99')
 
     // Switching protocol to l4 clears stale serviceId so it is not sent
@@ -951,10 +960,10 @@ describe('LogsPage', () => {
     const wrapper = trackMount()
     await flushPromises()
 
-    await wrapper.get('[data-testid="access-time-pill-custom"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-time-pill-custom"]')).trigger('click')
     await nextTick()
-    await wrapper.get('[data-testid="access-filter-since"]').setValue('2026-12-15T10:00')
-    await wrapper.get('[data-testid="access-filter-until"]').setValue('2026-12-15T12:00')
+    await (await filterControl(wrapper, '[data-testid="access-filter-since"]')).setValue('2026-12-15T10:00')
+    await (await filterControl(wrapper, '[data-testid="access-filter-until"]')).setValue('2026-12-15T12:00')
     expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
 
     fetchAgentAccessLogsMock.mockResolvedValueOnce({
@@ -964,7 +973,7 @@ describe('LogsPage', () => {
       total: 0,
       truncated: false
     })
-    await wrapper.get('[data-testid="access-time-pill-all"]').trigger('click')
+    await (await filterControl(wrapper, '[data-testid="access-time-pill-all"]')).trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(false)
@@ -1023,7 +1032,7 @@ describe('LogsPage', () => {
       'local',
       expect.objectContaining({ service_id: '12', limit: 200 })
     )
-    expect(wrapper.get('[data-testid="access-filter-service"] .base-select__trigger').text()).toContain('Media Theater')
+    expect((await filterControl(wrapper, '[data-testid="access-filter-service"] .base-select__trigger')).text()).toContain('Media Theater')
 
     // 2) In-place route query change to remote-node service_id=18 targets edge-1 with service_id='18'
     mockRoute.query = { service_id: '18' }

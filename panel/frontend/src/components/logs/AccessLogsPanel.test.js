@@ -136,10 +136,16 @@ describe('AccessLogsPanel (reusable Service Detail Logs tab mode)', () => {
       expect.objectContaining({ service_id: '12', protocol: '', limit: 200 })
     )
 
+    // Protocol and service filters stay hidden inside the filter panel too.
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+    expect(wrapper.find('[data-testid="access-filter-service"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="access-filter-protocol"]').exists()).toBe(false)
+
     // Apply a status filter, then reset -> locked service_id must remain '12'
     await wrapper.get('[data-testid="access-status-pill-4xx"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="access-reset-filters-btn"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('4xx')
 
     await wrapper.get('[data-testid="access-reset-filters-btn"]').trigger('click')
     await flushPromises()

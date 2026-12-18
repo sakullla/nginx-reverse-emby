@@ -80,6 +80,24 @@ function buttonByText(wrapper, text) {
   return wrapper.findAll('button').find((button) => button.text().includes(text))
 }
 
+function statusSegment(wrapper, value) {
+  return wrapper.get(`.filter-toolbar__segments [data-value="${value}"]`)
+}
+
+function statusCount(wrapper, value) {
+  return statusSegment(wrapper, value).get('.base-segmented__count').text()
+}
+
+async function openFilters(wrapper) {
+  if (!wrapper.find('[data-testid="filter-toolbar-panel"]').exists()) {
+    await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+  }
+}
+
+function packageItems(wrapper) {
+  return wrapper.findAll('.resource-row, .marketplace-card')
+}
+
 function detailHref() {
   return `/plugins/marketplace/${encodeURIComponent(entry.id)}?source=${encodeURIComponent(source.id)}`
 }
@@ -111,15 +129,15 @@ describe('PluginMarketplacePage', () => {
   it('renders the shared page header with a back link and repository action', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.find('.page-title').text()).toBe('插件市场')
-    expect(wrapper.find('.page-subtitle').text()).toContain('部署')
-    expect(wrapper.find('.page-subtitle').text()).toContain('下一步')
-    expect(wrapper.find('.page-subtitle').text()).toContain('发布')
+    expect(wrapper.find('h1').text()).toBe('插件市场')
+    expect(wrapper.find('.page-header__description').text()).toContain('部署')
+    expect(wrapper.find('.page-header__description').text()).toContain('发布')
     expect(wrapper.find('.back-link').attributes('href')).toBe('/plugins')
     expect(wrapper.find('a[href="/plugins/repositories"]').exists()).toBe(false)
     const repoButton = wrapper.get('[data-test="marketplace-repositories"]')
     expect(repoButton.element.tagName).toBe('BUTTON')
     expect(repoButton.text()).toBe('插件仓库')
+    expect(wrapper.find('.page-header__actions [data-test="marketplace-repositories"]').exists()).toBe(true)
     expect(repoButton.classes()).toContain('btn--secondary')
     expect(wrapper.get('[data-test="marketplace-catalog-refresh"]').text()).toBe('更新')
     expect(wrapper.get('[data-test="marketplace-catalog-updated-at"]').text()).toBe('尚未更新')
@@ -131,7 +149,7 @@ describe('PluginMarketplacePage', () => {
     const contentsCalls = mocks.fetchRepositoryContents.mock.calls.length
     await wrapper.get('[data-test="marketplace-repositories"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.page-title').text()).toBe('插件市场')
+    expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(wrapper.get('[data-test="plugin-repositories-modal"]').exists()).toBe(true)
     expect(wrapper.find('.modal-title').text()).toBe('插件仓库')
     expect(wrapper.text()).toContain('Community')
@@ -209,7 +227,7 @@ describe('PluginMarketplacePage', () => {
     })
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.get('.marketplace-card__name').text()).toBe('Cloudflare DNS')
+    expect(wrapper.get('.marketplace-name-button').text()).toBe('Cloudflare DNS')
     expect(wrapper.text()).not.toContain('未命名插件')
     expect(wrapper.text()).not.toContain('cloudflare-dns')
   })
@@ -221,7 +239,7 @@ describe('PluginMarketplacePage', () => {
     })
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.get('.marketplace-card__name').text()).toBe('accelerator-sources')
+    expect(wrapper.get('.marketplace-name-button').text()).toBe('accelerator-sources')
     expect(wrapper.text()).not.toContain('未命名插件')
   })
 
@@ -231,7 +249,7 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.find(`a[href="${detailHref()}"]`).exists()).toBe(false)
     await wrapper.get(`[data-test="marketplace-package-${entry.id}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.find('.page-title').text()).toBe('插件市场')
+    expect(wrapper.find('h1').text()).toBe('插件市场')
     const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
     expect(inspect.find('.modal-title').text()).toBe('WAF')
     expect(inspect.get('[data-test="marketplace-inspect-version"]').text()).toBe('1.2.0')
@@ -253,7 +271,7 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
     expect(confirm.text()).toContain('http.inspect')
     expect(confirm.text()).toContain('确认即同意授予上列能力')
-    expect(wrapper.find('.page-title').text()).toBe('插件市场')
+    expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
@@ -694,16 +712,16 @@ describe('PluginMarketplacePage', () => {
     mocks.fetchPlugins.mockResolvedValue([{ plugin_id: entry.id, active_version: '1.0.0' }])
     const wrapper = mountPage()
     await flushPromises()
-    await wrapper.get('[data-test="marketplace-filter-updates"]').trigger('click')
+    await statusSegment(wrapper, 'updates').trigger('click')
     expect(wrapper.find(`[data-test="marketplace-package-${entry.id}"]`).exists()).toBe(true)
     expect(wrapper.find('[data-test="marketplace-package-other"]').exists()).toBe(false)
     await wrapper.get('input[type="search"]').setValue('Other')
     expect(wrapper.find('[data-test="marketplace-filter-empty"].empty-state-container').exists()).toBe(true)
     expect(wrapper.text()).toContain('没有匹配的插件')
     await wrapper.get('[data-test="marketplace-clear-filters"]').trigger('click')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(2)
-    await wrapper.get('[data-test="marketplace-filter-installed"]').trigger('click')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(packageItems(wrapper)).toHaveLength(2)
+    await statusSegment(wrapper, 'installed').trigger('click')
+    expect(packageItems(wrapper)).toHaveLength(1)
   })
 
   it('opens an installation completed elsewhere without downloading or resubmitting', async () => {
@@ -770,12 +788,11 @@ describe('PluginMarketplacePage', () => {
     expect(mocks.installPlugin).toHaveBeenCalledWith(expect.objectContaining({ confirmed_permissions: ['http.outbound', 'secret.use', 'vendor.custom'] }))
   })
 
-  it('switches the catalog to a list table with a visible install action and a name link', async () => {
+  it('shows compact rows by default with a visible install action and switches to cards', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.find('.plugin-marketplace-catalog').exists()).toBe(true)
-    await wrapper.get('button[title="列表视图"]').trigger('click')
     expect(wrapper.find('.plugin-marketplace-catalog').exists()).toBe(false)
+    expect(localStorage.getItem('view:plugin-marketplace')).toBe('list')
     const table = wrapper.get('[data-test="marketplace-table"]')
     expect(table.text()).toContain('WAF')
     expect(table.text()).toContain('安装')
@@ -791,9 +808,9 @@ describe('PluginMarketplacePage', () => {
     expect(wrapper.get('[data-test="marketplace-confirm-modal"]').find('.modal-title').text()).toBe('确认安装插件')
     expect(mocks.push).not.toHaveBeenCalled()
     await buttonByText(wrapper, '取消').trigger('click')
-    await table.get('tbody tr').trigger('click')
+    await table.get(`[data-test="marketplace-package-${entry.id}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.find('.page-title').text()).toBe('插件市场')
+    expect(wrapper.find('h1').text()).toBe('插件市场')
     expect(mocks.push).not.toHaveBeenCalled()
     const inspect = wrapper.get('[data-test="marketplace-inspect-modal"]')
     expect(inspect.find('.modal-title').text()).toBe('WAF')
@@ -801,9 +818,14 @@ describe('PluginMarketplacePage', () => {
     expect(inspect.get('[data-test="marketplace-inspect-detail-link"]').attributes('href')).toBe(detailHref())
     await inspect.get('[data-test="marketplace-inspect-close"]').trigger('click')
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(false)
+
+    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    expect(wrapper.find('.plugin-marketplace-catalog').exists()).toBe(true)
+    expect(wrapper.find('[data-test="marketplace-table"]').exists()).toBe(false)
+    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
   })
 
-  it('places ViewToggle in toolbar trailing slot, supports keyboard table rows, and paginates large catalogs', async () => {
+  it('places ViewToggle in the filter toolbar, opens rows from the keyboard, and paginates large catalogs', async () => {
     const many = Array.from({ length: 23 }, (_, idx) => ({
       ...entry,
       id: `official.pkg-${String(idx + 1).padStart(2, '0')}`,
@@ -814,18 +836,18 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.find('.marketplace-toolbar__trailing .view-toggle').exists()).toBe(true)
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(20)
+    expect(wrapper.find('[data-testid="filter-toolbar"] .view-toggle').exists()).toBe(true)
+    expect(packageItems(wrapper)).toHaveLength(20)
     expect(wrapper.text()).toContain('第 1 / 2 页')
 
     await wrapper.findAll('.list-pagination__btn').find((btn) => btn.text() === '下一页').trigger('click')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(3)
+    expect(packageItems(wrapper)).toHaveLength(3)
     expect(wrapper.text()).toContain('第 2 / 2 页')
 
-    await wrapper.get('button[title="列表视图"]').trigger('click')
-    const firstRow = wrapper.get('[data-test="marketplace-table"] tbody tr')
-    expect(firstRow.attributes('tabindex')).toBe('0')
-    await firstRow.trigger('keydown', { key: 'Enter' })
+    // Each row name is a real button, so Tab + Enter opens the inspect modal.
+    const nameButton = wrapper.get('[data-test="marketplace-table"] .marketplace-name-button')
+    expect(nameButton.element.tagName).toBe('BUTTON')
+    await nameButton.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-test="marketplace-inspect-modal"]').exists()).toBe(true)
   })
@@ -852,41 +874,49 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('3')
-    expect(wrapper.get('[data-test="marketplace-filter-count-installed"]').text()).toBe('2')
-    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('1')
+    expect(statusCount(wrapper, 'all')).toBe('3')
+    expect(statusCount(wrapper, 'installed')).toBe('2')
+    expect(statusCount(wrapper, 'updates')).toBe('1')
 
+    await openFilters(wrapper)
     await wrapper.get('[data-test="marketplace-source-filter"]').setValue('official')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(packageItems(wrapper)).toHaveLength(1)
     expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
-    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('1')
-    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('1')
+    expect(statusCount(wrapper, 'all')).toBe('1')
+    expect(statusCount(wrapper, 'updates')).toBe('1')
     expect(routeState.query).toEqual({ source: 'official' })
+    expect(wrapper.get('[data-testid="filter-chip-source"]').text()).toContain('来源：官方来源')
 
     await wrapper.get('[data-test="marketplace-source-filter"]').setValue('custom')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(2)
-    expect(wrapper.get('[data-test="marketplace-filter-count-all"]').text()).toBe('2')
-    expect(wrapper.get('[data-test="marketplace-filter-count-installed"]').text()).toBe('1')
-    expect(wrapper.get('[data-test="marketplace-filter-count-updates"]').text()).toBe('0')
+    expect(packageItems(wrapper)).toHaveLength(2)
+    expect(statusCount(wrapper, 'all')).toBe('2')
+    expect(statusCount(wrapper, 'installed')).toBe('1')
+    expect(statusCount(wrapper, 'updates')).toBe('0')
     expect(routeState.query).toEqual({ source: 'custom' })
 
     await wrapper.get('[data-test="marketplace-source-filter"]').setValue('source:mirror')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(packageItems(wrapper)).toHaveLength(1)
     expect(wrapper.find(`[data-test="marketplace-package-${mirrorPkg.id}"]`).exists()).toBe(true)
     expect(routeState.query).toEqual({ source: 'source:mirror' })
+    expect(wrapper.get('[data-testid="filter-chip-source"]').text()).toContain('内网镜像')
 
-    await wrapper.get('[data-test="marketplace-filter-updates"]').trigger('click')
+    await statusSegment(wrapper, 'updates').trigger('click')
     expect(routeState.query).toEqual({ status: 'updates', source: 'source:mirror' })
     expect(wrapper.find('[data-test="marketplace-filter-empty"]').exists()).toBe(true)
 
     await wrapper.get('[data-test="marketplace-clear-filters"]').trigger('click')
     expect(routeState.query).toEqual({})
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(3)
+    expect(packageItems(wrapper)).toHaveLength(3)
 
     await wrapper.get('input[type="search"]').setValue('镜像')
     await vi.advanceTimersByTimeAsync(350)
     expect(routeState.query).toEqual({ q: '镜像' })
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(packageItems(wrapper)).toHaveLength(1)
+
+    await openFilters(wrapper)
+    await wrapper.get('[data-test="marketplace-source-filter"]').setValue('official')
+    await wrapper.get('[data-testid="filter-chip-source"] button').trigger('click')
+    expect(routeState.query).toEqual({ q: '镜像' })
 
     vi.useRealTimers()
     wrapper.unmount()
@@ -908,9 +938,10 @@ describe('PluginMarketplacePage', () => {
     await flushPromises()
 
     expect(wrapper.get('input[type="search"]').element.value).toBe('核心')
-    expect(wrapper.get('[data-test="marketplace-filter-updates"]').attributes('aria-pressed')).toBe('true')
+    expect(statusSegment(wrapper, 'updates').attributes('aria-checked')).toBe('true')
+    await openFilters(wrapper)
     expect(wrapper.get('[data-test="marketplace-source-filter"]').element.value).toBe('official')
-    expect(wrapper.findAll('.marketplace-card')).toHaveLength(1)
+    expect(packageItems(wrapper)).toHaveLength(1)
     expect(wrapper.find(`[data-test="marketplace-package-${officialPkg.id}"]`).exists()).toBe(true)
   })
 
@@ -922,16 +953,16 @@ describe('PluginMarketplacePage', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    const card = wrapper.get(`[data-test="marketplace-package-${entry.id}"]`)
-    expect(card.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
-    expect(card.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
-    expect(card.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
-
-    await wrapper.get('button[title="列表视图"]').trigger('click')
     const table = wrapper.get('[data-test="marketplace-table"]')
     expect(table.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
     expect(table.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
     expect(table.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
+
+    await wrapper.get('button[title="卡片视图"]').trigger('click')
+    const card = wrapper.get(`[data-test="marketplace-package-${entry.id}"]`)
+    expect(card.get('[data-test="marketplace-version-diff"]').text()).toBe('v1.0.0 → v1.2.0')
+    expect(card.get('[data-test="marketplace-source-name"]').text()).toBe('Community')
+    expect(card.get('[data-test="marketplace-package-size"]').text()).toBe('2.5 MB')
   })
 
   it('shows upgrade version diff and highlighted Chinese permission_diff in confirm modal without legacy btn-* classes', async () => {

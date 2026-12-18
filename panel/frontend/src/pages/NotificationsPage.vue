@@ -12,7 +12,6 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SettingsAlerts from '../components/settings/SettingsAlerts.vue'
-import '../components/settings/design-language.css'
 
 const route = useRoute()
 const router = useRouter()

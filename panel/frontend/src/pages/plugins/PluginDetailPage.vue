@@ -33,6 +33,7 @@ import BaseCallout from '../../components/base/BaseCallout.vue'
 import BaseTabs from '../../components/base/BaseTabs.vue'
 import DeleteConfirmDialog from '../../components/DeleteConfirmDialog.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
+import PageHeader from '../../components/base/PageHeader.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import PluginAgentStatusTable from '../../components/plugins/PluginAgentStatusTable.vue'
 import PluginDeployModal from '../../components/plugins/PluginDeployModal.vue'
@@ -971,23 +972,24 @@ async function retryAgent(status) {
       <template #action>
         <div class="plugin-detail-empty-actions">
           <BaseButton variant="secondary" size="sm" @click="load()">{{ t('plugins.common.retry') }}</BaseButton>
-          <RouterLink class="btn btn--secondary btn--sm" to="/plugins">{{ t('plugins.detail.backToListBtn') }}</RouterLink>
+          <BaseButton variant="secondary" size="sm" to="/plugins">{{ t('plugins.detail.backToListBtn') }}</BaseButton>
         </div>
       </template>
     </ErrorState>
 
     <template v-else-if="detail">
-      <nav class="plugin-detail-nav">
-        <RouterLink to="/plugins" class="back-link">{{ t('plugins.detail.backToList') }}</RouterLink>
-      </nav>
-
-      <header class="page-header plugin-detail-header">
-        <div class="page-header__left">
-          <div class="plugin-detail-title-row">
-            <h1 class="page-title">{{ pluginName }}</h1>
-            <BaseBadge :tone="lifecycleTone" size="sm" dot>{{ lifecycleLabel }}</BaseBadge>
-          </div>
-          <div class="page-subtitle plugin-detail-summary">
+      <PageHeader class="plugin-detail-header" :title="pluginName">
+        <template #eyebrow>
+          <RouterLink to="/plugins" class="back-link">{{ t('plugins.detail.backToList') }}</RouterLink>
+        </template>
+        <template #leading>
+          <span class="plugin-detail-icon" aria-hidden="true"><span class="i-ph-puzzle-piece"></span></span>
+        </template>
+        <template #badge>
+          <BaseBadge :tone="lifecycleTone" size="sm" dot>{{ lifecycleLabel }}</BaseBadge>
+        </template>
+        <template #meta>
+          <div class="plugin-detail-summary">
             <span v-if="pluginVersion" class="plugin-detail-summary__version">{{ pluginVersion }}</span>
             <span>{{ sourceLabel }}</span>
             <span>{{ deploymentStatusLabel }}</span>
@@ -1000,44 +1002,47 @@ async function retryAgent(status) {
               {{ t('plugins.common.updateToArrow', { version: formatVersionTag(availableUpdate.version) }) }}
             </RouterLink>
           </div>
-        </div>
-        <div class="page-header__right plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            data-test="plugin-detail-refresh"
-            :loading="manualRefreshing"
-            :disabled="manualRefreshing"
-            @click="handleManualRefresh"
-          >
-            {{ t('plugins.common.refresh') }}
-          </BaseButton>
-          <template v-if="admin">
+        </template>
+        <template #actions>
+          <div class="plugin-lifecycle-controls" data-test="plugin-lifecycle-controls">
             <BaseButton
               variant="secondary"
               size="sm"
-              data-test="plugin-lifecycle-enable"
-              :loading="busy === 'enable'"
-              :disabled="Boolean(busy) || isAlreadyEnabled"
-              :title="isAlreadyEnabled ? t('plugins.detail.alreadyEnabledTitle') : t('plugins.detail.enableTitle')"
-              @click="handleLifecycleAction('enable')"
+              data-test="plugin-detail-refresh"
+              :loading="manualRefreshing"
+              :disabled="manualRefreshing"
+              @click="handleManualRefresh"
             >
-              {{ t('plugins.common.enable') }}
+              <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+              <span>{{ t('plugins.common.refresh') }}</span>
             </BaseButton>
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              data-test="plugin-lifecycle-disable"
-              :loading="busy === 'disable'"
-              :disabled="Boolean(busy) || isAlreadyDisabled"
-              :title="isAlreadyDisabled ? t('plugins.detail.alreadyDisabledTitle') : t('plugins.detail.disableTitle')"
-              @click="handleLifecycleAction('disable')"
-            >
-              {{ t('plugins.common.disable') }}
-            </BaseButton>
-          </template>
-        </div>
-      </header>
+            <template v-if="admin">
+              <BaseButton
+                variant="secondary"
+                size="sm"
+                data-test="plugin-lifecycle-enable"
+                :loading="busy === 'enable'"
+                :disabled="Boolean(busy) || isAlreadyEnabled"
+                :title="isAlreadyEnabled ? t('plugins.detail.alreadyEnabledTitle') : t('plugins.detail.enableTitle')"
+                @click="handleLifecycleAction('enable')"
+              >
+                {{ t('plugins.common.enable') }}
+              </BaseButton>
+              <BaseButton
+                variant="secondary"
+                size="sm"
+                data-test="plugin-lifecycle-disable"
+                :loading="busy === 'disable'"
+                :disabled="Boolean(busy) || isAlreadyDisabled"
+                :title="isAlreadyDisabled ? t('plugins.detail.alreadyDisabledTitle') : t('plugins.detail.disableTitle')"
+                @click="handleLifecycleAction('disable')"
+              >
+                {{ t('plugins.common.disable') }}
+              </BaseButton>
+            </template>
+          </div>
+        </template>
+      </PageHeader>
 
       <BaseCallout
         v-if="pollError"
@@ -1561,39 +1566,36 @@ async function retryAgent(status) {
 </template>
 
 <style scoped>
-.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-4); margin: 0 auto; }
+.plugin-detail-page { max-width: var(--page-max-width); display: grid; gap: var(--space-4); margin: 0 auto; min-width: 0; }
 
-.plugin-detail-nav {
-  display: flex;
-  align-items: center;
-}
-
-.plugin-detail-header {
+.plugin-detail-page :deep(.page-header) {
   margin-bottom: 0;
 }
 
-.page-header__left {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.plugin-detail-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+.plugin-detail-icon {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background: var(--gradient-accent-soft, var(--color-primary-50));
+  color: var(--color-primary);
+  font-size: 1.375rem;
 }
 
 .plugin-detail-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.65rem;
+  gap: var(--space-1) var(--space-2-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
 }
 
 .plugin-detail-summary > span:not(:last-of-type)::after {
   content: '·';
-  margin-left: 0.65rem;
+  margin-left: var(--space-2-5);
   color: var(--color-text-muted);
 }
 
@@ -1605,8 +1607,8 @@ async function retryAgent(status) {
 .plugin-upgrade-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.15rem 0.55rem;
-  border-radius: var(--radius-full);
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-pill);
   background: var(--color-primary-50);
   color: var(--color-primary);
   font-size: var(--text-xs);
@@ -1615,7 +1617,14 @@ async function retryAgent(status) {
 }
 
 .plugin-upgrade-pill:hover {
-  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  background: var(--color-primary-100);
+}
+
+.plugin-upgrade-pill:focus-visible,
+.back-link:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
 }
 
 .plugin-lifecycle-controls {
@@ -1633,7 +1642,7 @@ async function retryAgent(status) {
 
 .plugin-workbench__panel {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -1642,7 +1651,6 @@ async function retryAgent(status) {
   flex-wrap: wrap;
   gap: 0.25rem;
   padding: 0.2rem;
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
 }
@@ -1671,10 +1679,6 @@ async function retryAgent(status) {
   box-shadow: var(--shadow-focus);
 }
 
-@media (max-width: 390px) {
-  .page-header__left { flex: none; }
-}
-
 .plugin-detail-empty-actions {
   display: flex;
   justify-content: center;
@@ -1697,9 +1701,8 @@ async function retryAgent(status) {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
 }
 
 .plugin-rollback-preview strong {
@@ -1742,10 +1745,9 @@ async function retryAgent(status) {
 
 .plugin-status-section {
   padding: var(--space-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
 }
 
 .plugin-danger-zone {
@@ -1755,9 +1757,8 @@ async function retryAgent(status) {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, var(--color-border-subtle));
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-danger-50, var(--color-danger)) 45%, var(--color-bg-surface));
+  background: var(--color-danger-50);
 }
 
 .plugin-danger-zone__copy {
@@ -1767,7 +1768,7 @@ async function retryAgent(status) {
 }
 
 .plugin-danger-zone__copy strong {
-  color: var(--color-danger);
+  color: var(--color-danger-text, var(--color-danger));
   font-size: var(--text-sm);
 }
 
@@ -1779,14 +1780,13 @@ async function retryAgent(status) {
 
 .plugin-ops-panel {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
   min-width: 0;
   overflow: hidden;
-  padding: 1rem 1.1rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
+  padding: var(--space-5);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
 }
 .plugin-ops-panel__head {
   display: flex;
@@ -1797,14 +1797,16 @@ async function retryAgent(status) {
 }
 .plugin-ops-panel__head h2 {
   margin: 0;
-  font-size: 0.9375rem;
+  color: var(--color-text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--font-semibold);
   letter-spacing: -0.01em;
 }
 .plugin-ops-panel__head p {
   margin: 0.2rem 0 0;
-  color: var(--color-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.45;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 .plugin-config-empty { margin: 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 
@@ -1812,10 +1814,9 @@ async function retryAgent(status) {
   display: grid;
   gap: var(--space-4);
   padding: var(--space-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
 }
 .plugin-task__head {
   display: flex;
@@ -1824,7 +1825,7 @@ async function retryAgent(status) {
   gap: var(--space-3);
 }
 .plugin-task__purpose,
-.plugin-task__hint { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.plugin-task__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); line-height: 1.5; }
 .plugin-task__status { margin: 0; flex-shrink: 0; }
 .plugin-task__cta {
   display: flex;
@@ -1852,10 +1853,9 @@ async function retryAgent(status) {
 }
 .plugin-http-entries__head h2 {
   margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--color-text-secondary);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
 }
 .plugin-http-entries__head p {
   margin: 0.2rem 0 0;
@@ -1871,20 +1871,22 @@ async function retryAgent(status) {
 }
 .plugin-http-entries__list {
   display: grid;
-  gap: 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+  overflow: hidden;
 }
 .plugin-http-entry {
   display: flex;
   align-items: center;
   gap: 0.75rem 1rem;
   min-width: 0;
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: color-mix(in srgb, var(--color-bg-canvas) 72%, var(--color-bg-surface));
+  padding: var(--space-3) var(--space-4);
+}
+.plugin-http-entry + .plugin-http-entry {
+  border-top: 1px solid var(--color-border-subtle);
 }
 .plugin-http-entry__main {
   display: grid;
@@ -1919,7 +1921,6 @@ a.plugin-http-entry__url:hover {
   display: inline-flex;
   align-items: center;
   padding: 0.1rem 0.45rem;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, var(--color-border-subtle));
   border-radius: var(--radius-full);
   background: var(--color-primary-50);
   color: var(--color-primary);
@@ -1929,7 +1930,7 @@ a.plugin-http-entry__url:hover {
   text-decoration: none;
 }
 .plugin-http-entry__service-link:hover {
-  border-color: var(--color-primary);
+  background: var(--color-primary-100);
 }
 .plugin-http-entry__actions {
   display: flex;
@@ -1945,8 +1946,8 @@ a.plugin-http-entry__url:hover {
   width: 100%;
   min-height: 2.5rem;
   padding: 0.55rem 1rem;
-  border: 1px dashed color-mix(in srgb, var(--color-border-default) 80%, var(--color-primary) 20%);
-  border-radius: var(--radius-xl);
+  border: 1px dashed var(--color-border-default);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -1967,19 +1968,17 @@ a.plugin-http-entry__url:hover {
 .plugin-section { display: grid; gap: var(--space-4); }
 .plugin-instances {
   padding: var(--space-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-2xl);
+  border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-surface);
 }
 .plugin-section h2 { margin: 0; font-size: var(--text-lg); }
 .plugin-section-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); }
 .plugin-section-heading > div { display: grid; gap: var(--space-1); }
-.plugin-section-heading p { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+.plugin-section-heading p { margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
 .instance-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); }
 .instance-facts__bindings {
   padding: 0.14rem 0.55rem;
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-full);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
@@ -1992,9 +1991,8 @@ a.plugin-http-entry__url:hover {
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
 }
 .plugin-face__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .plugin-face__heading > div { display: grid; gap: 0.15rem; min-width: 0; }
@@ -2014,15 +2012,14 @@ a.plugin-http-entry__url:hover {
   .plugin-workbench__tabs :deep(.base-tabs__tab) {
     min-width: 0;
     padding: 0.5rem 0.55rem;
-    border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-lg);
     background: var(--color-bg-surface);
+    box-shadow: var(--shadow-xs);
     font-size: var(--text-xs);
     white-space: normal;
     line-height: 1.3;
   }
   .plugin-workbench__tabs :deep(.base-tabs__tab--active) {
-    border-color: var(--color-primary);
     background: var(--color-primary-50);
     color: var(--color-primary);
   }
@@ -2035,7 +2032,12 @@ a.plugin-http-entry__url:hover {
   .plugin-section-heading { align-items: stretch; flex-direction: column; }
   .plugin-section-heading .btn { width: 100%; }
   .instance-actions { margin-left: 0; }
-  .plugin-ops-panel { padding: 0.85rem 0.9rem; }
+  .plugin-ops-panel,
+  .plugin-task,
+  .plugin-instances,
+  .plugin-status-section { padding: var(--space-4); }
+  .plugin-lifecycle-controls { width: 100%; }
+  .plugin-lifecycle-controls .btn { flex: 1 1 auto; }
   .plugin-detail-actions .btn { flex: 1 1 auto; }
   .plugin-http-entry { align-items: stretch; flex-direction: column; }
   .plugin-http-entry__main { flex: 0 0 auto; width: 100%; }

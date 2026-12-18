@@ -12,6 +12,9 @@ export default {
   settings: {
     alerts: {
       pageTitle: 'Notification Center',
+      pageDesc: 'Get notified through your own channels when nodes go offline, traffic runs over or certificates fail.',
+      channelsHint: 'Channels that receive alerts; test or pause them any time.',
+      historyHint: 'Recent deliveries; open one for details.',
       statSent: 'Recent Sent',
       statFailed: 'Recent Failed',
       addChannelBtn: 'Add Channel',

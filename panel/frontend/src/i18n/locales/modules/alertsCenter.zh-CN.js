@@ -12,6 +12,9 @@ export default {
   settings: {
     alerts: {
       pageTitle: '通知中心',
+      pageDesc: '出现节点离线、流量超额或证书问题时，通过你设置的渠道收到通知。',
+      channelsHint: '接收告警的渠道，可随时测试或停用。',
+      historyHint: '最近的投递记录，点开查看详情。',
       statSent: '近期成功',
       statFailed: '近期失败',
       addChannelBtn: '添加通知渠道',

@@ -377,7 +377,7 @@ describe('PluginDetailPage', () => {
     const wrapper = await mountPage(undeployedDetail())
     expect(wrapper.find('main').exists()).toBe(false)
     expect(wrapper.find('.page-header').exists()).toBe(true)
-    expect(wrapper.find('.page-title').text()).toBe('WAF')
+    expect(wrapper.find('h1').text()).toBe('WAF')
     expect(wrapper.get('[data-test="plugin-task-status"]').text()).toBe('还没部署')
     expect(wrapper.get('.plugin-task__purpose').text()).toContain('把插件部署到所选节点后即可在这些节点上使用')
     expect(pagePrimaryButtons(wrapper).map((button) => button.text())).toEqual(['开始部署'])

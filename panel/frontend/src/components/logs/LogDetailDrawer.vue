@@ -111,10 +111,13 @@
         </section>
 
         <!-- Raw JSON Record -->
-        <section class="log-detail__section" data-testid="log-detail-raw-json">
-          <h4 class="log-detail__section-title">{{ t('logs.detailRawJson') }}</h4>
+        <details class="log-detail__section log-detail__raw" data-testid="log-detail-raw-json">
+          <summary class="log-detail__section-title log-detail__raw-summary">
+            <span>{{ t('logs.detailRawJson') }}</span>
+            <span class="log-detail__raw-chevron i-ph-caret-down" aria-hidden="true"></span>
+          </summary>
           <pre class="log-detail__pre log-detail__pre--json">{{ prettyRawJson }}</pre>
-        </section>
+        </details>
       </div>
     </template>
 
@@ -465,10 +468,9 @@ function handleCopyJson() {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-3-5, 0.875rem);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-default);
 }
 
 .log-detail__badges {
@@ -540,21 +542,50 @@ function handleCopyJson() {
 
 .log-detail__section-title {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--color-text-primary);
+}
+
+.log-detail__raw-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.log-detail__raw-summary::-webkit-details-marker {
+  display: none;
+}
+
+.log-detail__raw-summary:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
+}
+
+.log-detail__raw-chevron {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.log-detail__raw[open] .log-detail__raw-chevron {
+  transform: rotate(180deg);
 }
 
 .log-detail__section-title--error {
-  color: var(--color-danger);
+  color: var(--color-danger-text, var(--color-danger));
 }
 
 .log-detail__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
+  column-gap: var(--space-4);
   margin: 0;
 }
 
@@ -562,10 +593,8 @@ function handleCopyJson() {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-subtle);
   min-width: 0;
 }
 
@@ -574,7 +603,7 @@ function handleCopyJson() {
 }
 
 .log-detail__label {
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.3;
 }
@@ -618,8 +647,7 @@ function handleCopyJson() {
   align-items: center;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font-size: var(--text-2xs);
   font-weight: var(--font-medium);
@@ -630,7 +658,6 @@ function handleCopyJson() {
   margin: 0;
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
   font-family: var(--font-mono);
@@ -650,8 +677,7 @@ function handleCopyJson() {
 
 .log-detail__pre--error {
   background: var(--color-danger-50);
-  border-color: color-mix(in srgb, var(--color-danger) 28%, transparent);
-  color: var(--color-danger);
+  color: var(--color-danger-text, var(--color-danger));
 }
 
 .log-detail__pre--json {

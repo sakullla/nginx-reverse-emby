@@ -1,6 +1,8 @@
 export default {
   logs: {
-    desc: 'Observe on-demand node proxy access logs, live node runtime logs, and control-plane global audit events',
+    desc: 'Browse node access logs, runtime logs and panel audit events.',
+    filtersTitle: 'Filter logs',
+    filterChip: '{label}: {value}',
     tabRuntime: 'Node Runtime Logs',
     levelLabel: 'Log Level',
     allLevels: 'All levels',

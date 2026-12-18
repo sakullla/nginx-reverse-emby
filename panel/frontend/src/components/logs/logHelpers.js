@@ -338,3 +338,8 @@ export function navigateToService(router, event, serviceId) {
   router?.push?.(serviceDetailPath(id))?.catch?.(() => {})
   return true
 }
+
+// Removable filter chip shown under the logs FilterToolbar ("Status: 4xx").
+export function logFilterChip(t, key, label, value) {
+  return { key, label: t('logs.filterChip', { label, value }) }
+}

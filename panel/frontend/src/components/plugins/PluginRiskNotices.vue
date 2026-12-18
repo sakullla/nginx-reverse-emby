@@ -37,9 +37,8 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 .plugin-risks {
   min-width: 0;
   padding: var(--space-3-5, 0.875rem) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 32%, var(--color-border-default));
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-warning) 7%, var(--color-bg-surface));
+  background: var(--color-warning-50, color-mix(in srgb, var(--color-warning) 8%, var(--color-bg-surface)));
 }
 
 .plugin-risks__head {
@@ -74,7 +73,7 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 
 .plugin-risks ul {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
@@ -82,10 +81,7 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 
 .plugin-risks li {
   position: relative;
-  padding: 0.45rem 0.65rem 0.45rem 1.35rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-surface);
+  padding: 0.25rem 0 0.25rem 1.1rem;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   line-height: 1.5;
@@ -95,8 +91,8 @@ const notices = computed(() => pluginRiskNotices(props.packageDetail, props.sour
 .plugin-risks li::before {
   content: '';
   position: absolute;
-  left: 0.55rem;
-  top: 0.85rem;
+  left: 0.25rem;
+  top: 0.7rem;
   width: 0.35rem;
   height: 0.35rem;
   border-radius: var(--radius-full);

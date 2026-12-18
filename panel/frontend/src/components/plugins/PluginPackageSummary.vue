@@ -164,7 +164,6 @@ p {
   gap: 0.35rem;
   min-width: 0;
   padding: var(--space-3) var(--space-3-5, 0.875rem);
-  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
@@ -195,9 +194,8 @@ p {
 .package-summary__section {
   min-width: 0;
   padding: var(--space-3-5, 0.875rem) var(--space-4);
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
 }
 
 .package-summary__group h3,
@@ -302,15 +300,13 @@ dd {
 }
 
 .permission-added {
-  color: var(--color-danger);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 24%, transparent);
-  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-subtle));
+  color: var(--color-danger-text, var(--color-danger));
+  background: var(--color-danger-50, color-mix(in srgb, var(--color-danger) 8%, var(--color-bg-subtle)));
 }
 
 .permission-removed {
-  color: var(--color-success);
-  border: 1px solid color-mix(in srgb, var(--color-success) 24%, transparent);
-  background: color-mix(in srgb, var(--color-success) 8%, var(--color-bg-subtle));
+  color: var(--color-success-text, var(--color-success));
+  background: var(--color-success-50, color-mix(in srgb, var(--color-success) 8%, var(--color-bg-subtle)));
 }
 
 @media (max-width: 760px) {

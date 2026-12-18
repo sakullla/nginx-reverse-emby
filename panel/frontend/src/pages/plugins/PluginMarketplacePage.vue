@@ -8,13 +8,17 @@ import BaseListCard from '../../components/base/BaseListCard.vue'
 import PluginMarketplaceConfirmModal from '../../components/plugins/PluginMarketplaceConfirmModal.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
+import FilterToolbar from '../../components/base/FilterToolbar.vue'
+import PageHeader from '../../components/base/PageHeader.vue'
+import ResourceList from '../../components/base/ResourceList.vue'
+import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import PluginMarketplaceInspectModal from '../../components/plugins/PluginMarketplaceInspectModal.vue'
 import PluginRepositoriesModal from '../../components/plugins/PluginRepositoriesModal.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
+import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
-import { useViewToggle } from '../../composables/useViewToggle'
 import { useMarketplaceCatalog } from '../../composables/useMarketplaceCatalog'
 import { useI18n } from '../../i18n/index.js'
 
@@ -23,7 +27,7 @@ const PAGE_SIZE = 20
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { view } = useViewToggle('plugin-marketplace')
+const { view } = usePluginListView('plugin-marketplace')
 
 const urlRouter = {
   replace: (location) => {
@@ -59,7 +63,6 @@ const sourceFilter = computed({
 })
 
 const page = ref(1)
-const searchInputRef = ref(null)
 const repoModalOpen = ref(false)
 const inspectVisible = ref(false)
 
@@ -231,8 +234,23 @@ function clearFilters() {
   page.value = 1
 }
 
-function focusSearch() {
-  searchInputRef.value?.focus?.()
+const sourceChipLabel = computed(() => {
+  const value = sourceSelectValue.value
+  if (!value || value === 'all') return ''
+  if (value === 'official') return t('plugins.common.officialSource')
+  if (value === 'custom') return t('plugins.common.customSource')
+  const id = value.startsWith('source:') ? value.slice('source:'.length) : value
+  return specificSourceOptions.value.find((option) => option.id === id)?.label || id
+})
+
+const filterChips = computed(() => (
+  sourceChipLabel.value
+    ? [{ key: 'source', label: t('plugins.marketplace.sourceChip', { label: sourceChipLabel.value }) }]
+    : []
+))
+
+function removeChip(key) {
+  if (key === 'source') sourceFilter.value = 'all'
 }
 
 function openMarketplaceInspect(item) {
@@ -261,108 +279,78 @@ function onRepositoriesUpdated() {
 
 <template>
   <div class="plugin-marketplace-page">
-    <nav class="marketplace-nav">
-      <RouterLink to="/plugins" class="back-link">{{ t('plugins.marketplace.backToInstalled') }}</RouterLink>
-    </nav>
-
-    <header class="page-header marketplace-header">
-      <div class="page-header__left">
-        <h1 class="page-title">{{ t('plugins.marketplace.title') }}</h1>
-        <p class="page-subtitle">{{ t('plugins.marketplace.subtitle') }}</p>
-      </div>
-      <div class="page-header__right">
-        <div class="catalog-sync">
-          <BaseButton
-            variant="secondary"
-            data-test="marketplace-catalog-refresh"
-            :loading="catalogRefreshing"
-            :disabled="catalogRefreshing || loading"
-            @click="refreshCatalog"
-          >
-            {{ catalogRefreshing ? t('plugins.marketplace.updatingCatalog') : t('plugins.marketplace.updateCatalog') }}
-          </BaseButton>
-          <span class="catalog-sync__time" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
-        </div>
+    <PageHeader :title="t('plugins.marketplace.title')" :description="t('plugins.marketplace.subtitle')">
+      <template #eyebrow>
+        <RouterLink to="/plugins" class="back-link">{{ t('plugins.marketplace.backToInstalled') }}</RouterLink>
+      </template>
+      <template #actions>
+        <span class="catalog-sync__time" data-test="marketplace-catalog-updated-at">{{ catalogUpdatedLabel }}</span>
+        <BaseButton
+          variant="secondary"
+          data-test="marketplace-catalog-refresh"
+          :loading="catalogRefreshing"
+          :disabled="catalogRefreshing || loading"
+          @click="refreshCatalog"
+        >
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+          <span>{{ catalogRefreshing ? t('plugins.marketplace.updatingCatalog') : t('plugins.marketplace.updateCatalog') }}</span>
+        </BaseButton>
         <BaseButton
           variant="secondary"
           data-test="marketplace-repositories"
           @click="openRepositories"
         >
-          {{ t('plugins.marketplace.repositoriesBtn') }}
+          <span class="i-ph-git-branch" aria-hidden="true"></span>
+          <span>{{ t('plugins.marketplace.repositoriesBtn') }}</span>
         </BaseButton>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <section v-if="packages.length" class="marketplace-toolbar" :aria-label="t('plugins.marketplace.toolbarAria')">
-      <div class="search-field" @click="focusSearch">
-        <svg class="search-field__icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M20 20l-3.5-3.5" />
-        </svg>
-        <input
-          ref="searchInputRef"
-          v-model="query"
-          class="search-field__input"
-          type="search"
-          :placeholder="t('plugins.marketplace.searchPlaceholder')"
-          :aria-label="t('plugins.marketplace.searchAria')"
-          @keydown.esc.prevent="query = ''"
-        >
-        <button
-          v-if="query.trim()"
-          type="button"
-          class="search-field__clear"
-          :aria-label="t('plugins.common.clearSearch')"
-          @click.stop="query = ''"
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-      <div class="marketplace-filters" :aria-label="t('plugins.marketplace.statusFilterAria')">
-        <button
-          v-for="filter in statusFilterOptions"
-          :key="filter.value"
-          type="button"
-          :aria-pressed="statusFilter === filter.value"
-          :data-test="`marketplace-filter-${filter.value}`"
-          @click="statusFilter = filter.value"
-        >
-          <span>{{ filter.label }}</span>
-          <span
-            class="marketplace-filters__count"
-            :data-test="`marketplace-filter-count-${filter.value}`"
-          >{{ filter.count }}</span>
-        </button>
-      </div>
-      <div class="marketplace-source-filter">
-        <select
-          v-model="sourceSelectValue"
-          class="marketplace-source-select"
-          :aria-label="t('plugins.marketplace.sourceFilterAria')"
-          data-test="marketplace-source-filter"
-        >
-          <option value="all">{{ t('plugins.marketplace.sourceAll', { count: sourceCounts.all }) }}</option>
-          <option value="official">{{ t('plugins.marketplace.sourceOfficial', { count: sourceCounts.official }) }}</option>
-          <option value="custom">{{ t('plugins.marketplace.sourceCustom', { count: sourceCounts.custom }) }}</option>
-          <optgroup v-if="specificSourceOptions.length" :label="t('plugins.marketplace.sourceGroupSpecific')">
-            <option
-              v-for="src in specificSourceOptions"
-              :key="src.value"
-              :value="src.value"
-            >
-              {{ t('plugins.marketplace.sourceOption', { label: src.label, count: src.count }) }}
-            </option>
-          </optgroup>
-        </select>
-      </div>
-      <div class="marketplace-toolbar__trailing">
+    <FilterToolbar
+      v-if="packages.length"
+      class="marketplace-toolbar"
+      :search="query"
+      :search-placeholder="t('plugins.marketplace.searchPlaceholder')"
+      :search-label="t('plugins.marketplace.searchAria')"
+      :segments="statusFilterOptions"
+      :segment="statusFilter"
+      :segment-label="t('plugins.marketplace.statusFilterAria')"
+      :chips="filterChips"
+      :filter-title="t('plugins.marketplace.filtersTitle')"
+      @update:search="query = $event"
+      @update:segment="statusFilter = $event"
+      @remove-chip="removeChip"
+      @clear-all="clearFilters"
+    >
+      <template #filters>
+        <label class="marketplace-source-filter">
+          <span class="marketplace-source-filter__label">{{ t('plugins.marketplace.sourceFilterAria') }}</span>
+          <select
+            v-model="sourceSelectValue"
+            class="marketplace-source-select"
+            :aria-label="t('plugins.marketplace.sourceFilterAria')"
+            data-test="marketplace-source-filter"
+          >
+            <option value="all">{{ t('plugins.marketplace.sourceAll', { count: sourceCounts.all }) }}</option>
+            <option value="official">{{ t('plugins.marketplace.sourceOfficial', { count: sourceCounts.official }) }}</option>
+            <option value="custom">{{ t('plugins.marketplace.sourceCustom', { count: sourceCounts.custom }) }}</option>
+            <optgroup v-if="specificSourceOptions.length" :label="t('plugins.marketplace.sourceGroupSpecific')">
+              <option
+                v-for="src in specificSourceOptions"
+                :key="src.value"
+                :value="src.value"
+              >
+                {{ t('plugins.marketplace.sourceOption', { label: src.label, count: src.count }) }}
+              </option>
+            </optgroup>
+          </select>
+        </label>
+      </template>
+      <template #actions>
         <span class="marketplace-count" role="status">{{ t('plugins.marketplace.pluginsCount', { count: filteredPackages.length }) }}</span>
-        <ViewToggle v-if="packages.length" v-model:view="view" />
-      </div>
-    </section>
+        <ViewToggle v-model:view="view" />
+      </template>
+    </FilterToolbar>
 
     <SkeletonList
       v-if="loading"
@@ -380,14 +368,10 @@ function onRepositoriesUpdated() {
 
     <EmptyState
       v-else-if="!packages.length"
+      illustration="plugins"
       :title="t('plugins.marketplace.emptyTitle')"
       :description="t('plugins.marketplace.emptyDesc')"
     >
-      <template #icon>
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <path d="M10 3.5a1.5 1.5 0 0 1 3 0V5h1.6A2.4 2.4 0 0 1 17 7.4V9h1.5a1.5 1.5 0 0 1 0 3H17v3.6a2.4 2.4 0 0 1-2.4 2.4H13v1.5a1.5 1.5 0 0 1-3 0V18H8.4A2.4 2.4 0 0 1 6 15.6V13H4.5a1.5 1.5 0 0 1 0-3H6V7.4A2.4 2.4 0 0 1 8.4 5H10V3.5z" />
-        </svg>
-      </template>
       <template #action>
         <BaseButton variant="secondary" data-test="marketplace-repositories-empty" @click="openRepositories">
           {{ t('plugins.marketplace.repositoriesBtn') }}
@@ -411,6 +395,8 @@ function onRepositoriesUpdated() {
 
       <EmptyState
         v-if="!filteredPackages.length"
+        illustration="search"
+        compact
         :title="t('plugins.marketplace.filterEmptyTitle')"
         :description="t('plugins.marketplace.filterEmptyDesc')"
         data-test="marketplace-filter-empty"
@@ -423,7 +409,74 @@ function onRepositoriesUpdated() {
       </EmptyState>
 
       <template v-else>
-        <section v-if="view === 'card'" class="plugin-marketplace-catalog" :aria-label="t('plugins.marketplace.catalogAria')">
+        <ResourceList
+          v-if="view === 'list'"
+          class="marketplace-rows"
+          :aria-label="t('plugins.marketplace.catalogAria')"
+          data-test="marketplace-table"
+        >
+          <ResourceRow
+            v-for="item in pagedPackages"
+            :key="packageKey(item)"
+            clickable
+            :selected="isSelected(item)"
+            :data-test="`marketplace-package-${item.plugin.id}`"
+            @open="openMarketplaceInspect(item)"
+          >
+            <template #leading>
+              <span class="i-ph-puzzle-piece" aria-hidden="true"></span>
+            </template>
+            <template #title>
+              <button
+                class="marketplace-name-button"
+                type="button"
+                :title="pluginTitle(item)"
+                :aria-label="t('plugins.marketplace.viewDetailsAria', { name: pluginTitle(item) })"
+                @click="openMarketplaceInspect(item)"
+              >{{ pluginTitle(item) }}</button>
+            </template>
+            <template #badges>
+              <BaseBadge :tone="statusTone(item)" size="sm" dot>{{ installedStatus(item) }}</BaseBadge>
+            </template>
+            <template v-if="pluginBlurb(item)" #subtitle>{{ pluginBlurb(item) }}</template>
+            <template #meta>
+              <span
+                class="marketplace-version"
+                :class="{ 'marketplace-version--upgrade': hasUpgradeVersionDiff(item) }"
+                :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
+              >{{ versionComparisonLabel(item) }}</span>
+              <span
+                v-if="packageSizeLabel(item)"
+                class="marketplace-size"
+                data-test="marketplace-package-size"
+              >{{ packageSizeLabel(item) }}</span>
+              <span class="marketplace-source">
+                <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'" size="sm">
+                  {{ sourceKindLabel(item.source.kind) }}
+                </BaseBadge>
+                <span
+                  v-if="sourceName(item.source)"
+                  class="marketplace-source__name"
+                  data-test="marketplace-source-name"
+                  :title="sourceName(item.source)"
+                >{{ sourceName(item.source) }}</span>
+              </span>
+            </template>
+            <template #actions>
+              <button
+                type="button"
+                :class="tableActionClass(item)"
+                :data-test="`marketplace-card-action-${item.plugin.id}`"
+                :disabled="actionBusy || detailLoading"
+                @click="startCardAction(item)"
+              >
+                {{ detailLoading && isSelected(item) ? t('plugins.common.downloading') : cardActionLabel(item) }}
+              </button>
+            </template>
+          </ResourceRow>
+        </ResourceList>
+
+        <section v-else class="plugin-marketplace-catalog" :aria-label="t('plugins.marketplace.catalogAria')">
           <BaseListCard
             v-for="item in pagedPackages"
             :key="packageKey(item)"
@@ -435,39 +488,36 @@ function onRepositoriesUpdated() {
           >
             <template #header-left>
               <span class="marketplace-card__icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <rect x="4" y="4" width="16" height="16" rx="5" />
-                  <path d="M9 8v8M15 8v8M8 12h8" />
-                </svg>
+                <span class="i-ph-puzzle-piece"></span>
               </span>
               <span class="marketplace-card__heading">
                 <span class="marketplace-card__name" :title="pluginTitle(item)">{{ pluginTitle(item) }}</span>
                 <span class="marketplace-card__meta">
                   <span
-                    class="marketplace-card__version"
-                    :class="{ 'marketplace-card__version--upgrade': hasUpgradeVersionDiff(item) }"
+                    class="marketplace-version"
+                    :class="{ 'marketplace-version--upgrade': hasUpgradeVersionDiff(item) }"
                     :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
                   >{{ versionComparisonLabel(item) }}</span>
                   <span
                     v-if="packageSizeLabel(item)"
-                    class="marketplace-card__size"
+                    class="marketplace-size"
                     data-test="marketplace-package-size"
                   >{{ packageSizeLabel(item) }}</span>
                 </span>
               </span>
             </template>
             <template #header-right>
-              <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
+              <BaseBadge :tone="statusTone(item)" size="sm" dot>{{ installedStatus(item) }}</BaseBadge>
             </template>
             <p v-if="pluginBlurb(item)" class="marketplace-card__blurb">{{ pluginBlurb(item) }}</p>
             <template #footer>
-              <div class="marketplace-card__source">
-                <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
+              <div class="marketplace-source">
+                <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'" size="sm">
                   {{ sourceKindLabel(item.source.kind) }}
                 </BaseBadge>
                 <span
                   v-if="sourceName(item.source)"
-                  class="marketplace-card__source-name"
+                  class="marketplace-source__name"
                   data-test="marketplace-source-name"
                   :title="sourceName(item.source)"
                 >{{ sourceName(item.source) }}</span>
@@ -494,92 +544,6 @@ function onRepositoriesUpdated() {
             </template>
           </BaseListCard>
         </section>
-
-        <div v-else class="plugin-catalog-table-wrap" data-test="marketplace-table">
-          <table class="plugin-catalog-table" :aria-label="t('plugins.marketplace.catalogAria')">
-            <thead>
-              <tr>
-                <th>{{ t('plugins.marketplace.columns.plugin') }}</th>
-                <th class="plugin-catalog-table__col-status">{{ t('plugins.marketplace.columns.status') }}</th>
-                <th class="plugin-catalog-table__col-version">{{ t('plugins.marketplace.columns.version') }}</th>
-                <th class="plugin-catalog-table__col-source">{{ t('plugins.marketplace.columns.source') }}</th>
-                <th class="plugin-catalog-table__col-actions">{{ t('plugins.marketplace.columns.actions') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="item in pagedPackages"
-                :key="packageKey(item)"
-                tabindex="0"
-                :class="{ 'plugin-catalog-table__row--active': isSelected(item) }"
-                :data-test="`marketplace-package-${item.plugin.id}`"
-                @click="openMarketplaceInspect(item)"
-                @keydown.enter.prevent="openMarketplaceInspect(item)"
-                @keydown.space.prevent="openMarketplaceInspect(item)"
-              >
-                <td>
-                  <div class="plugin-catalog-table__name">
-                    <button
-                      class="marketplace-name-button"
-                      type="button"
-                      @click.stop="openMarketplaceInspect(item)"
-                      @keydown.enter.stop
-                      @keydown.space.stop
-                    >{{ pluginTitle(item) }}</button>
-                    <small v-if="pluginBlurb(item)">{{ pluginBlurb(item) }}</small>
-                  </div>
-                </td>
-                <td class="plugin-catalog-table__cell--status" :data-label="t('plugins.marketplace.columns.status')">
-                  <BaseBadge :tone="statusTone(item)" dot>{{ installedStatus(item) }}</BaseBadge>
-                </td>
-                <td class="plugin-catalog-table__cell--version" :data-label="t('plugins.marketplace.columns.version')">
-                  <div class="plugin-catalog-table__version-cell">
-                    <span
-                      class="plugin-catalog-table__version"
-                      :class="{ 'plugin-catalog-table__version--upgrade': hasUpgradeVersionDiff(item) }"
-                      :data-test="hasUpgradeVersionDiff(item) ? 'marketplace-version-diff' : undefined"
-                    >{{ versionComparisonLabel(item) }}</span>
-                    <small
-                      v-if="packageSizeLabel(item)"
-                      class="plugin-catalog-table__size"
-                      data-test="marketplace-package-size"
-                    >{{ packageSizeLabel(item) }}</small>
-                  </div>
-                </td>
-                <td class="plugin-catalog-table__cell--source" :data-label="t('plugins.marketplace.columns.source')">
-                  <div class="plugin-catalog-table__source">
-                    <BaseBadge :tone="item.source.kind === 'official' ? 'success' : 'warning'">
-                      {{ sourceKindLabel(item.source.kind) }}
-                    </BaseBadge>
-                    <span
-                      v-if="sourceName(item.source)"
-                      class="plugin-catalog-table__source-name"
-                      data-test="marketplace-source-name"
-                    >{{ sourceName(item.source) }}</span>
-                  </div>
-                </td>
-                <td class="plugin-catalog-table__col-actions">
-                  <div
-                    class="plugin-catalog-table__actions"
-                    @click.stop
-                    @keydown.enter.stop
-                    @keydown.space.stop
-                  >
-                    <button
-                      type="button"
-                      :class="tableActionClass(item)"
-                      :data-test="`marketplace-card-action-${item.plugin.id}`"
-                      :disabled="actionBusy || detailLoading"
-                      @click.stop="startCardAction(item)"
-                    >
-                      {{ detailLoading && isSelected(item) ? t('plugins.common.downloading') : cardActionLabel(item) }}
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
 
         <ListPagination
           v-model:page="page"
@@ -627,52 +591,13 @@ function onRepositoriesUpdated() {
 .plugin-marketplace-page {
   max-width: var(--page-max-width);
   margin: 0 auto;
-}
-
-.marketplace-nav {
-  display: flex;
-  align-items: center;
-  margin-bottom: var(--space-2);
-}
-
-.marketplace-header {
-  flex-wrap: nowrap;
-  align-items: center;
-}
-
-.page-header__left {
-  flex: 1 1 auto;
+  display: grid;
+  gap: var(--space-4);
   min-width: 0;
 }
 
-.page-subtitle {
-  max-width: 38rem;
-  line-height: 1.65;
-}
-
-.page-header__right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.catalog-sync {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.catalog-sync__time {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  text-align: left;
+.plugin-marketplace-page :deep(.page-header) {
+  margin-bottom: 0;
 }
 
 .back-link {
@@ -687,57 +612,152 @@ function onRepositoriesUpdated() {
   color: var(--color-primary);
 }
 
+.back-link:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
+}
+
+.catalog-sync__time {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.marketplace-source-filter {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.marketplace-source-filter__label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.marketplace-source-select {
+  width: 100%;
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.marketplace-source-select:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.marketplace-count {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.marketplace-load-error {
+  margin: 0;
+}
+
+.marketplace-name-button {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.marketplace-name-button:hover {
+  color: var(--color-primary);
+}
+
+.marketplace-name-button:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs, 4px);
+  box-shadow: var(--shadow-focus);
+}
+
+.marketplace-version,
+.marketplace-size {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.marketplace-version--upgrade {
+  color: var(--color-warning-text, var(--color-warning));
+  font-weight: var(--font-semibold);
+}
+
+.marketplace-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.marketplace-source__name {
+  min-width: 0;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
 .plugin-marketplace-catalog {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
   gap: var(--space-4);
-  padding: var(--space-1) var(--space-1) var(--space-3);
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-1)) calc(-1 * var(--space-1));
   align-items: stretch;
 }
 
 .marketplace-card {
-  padding: 1.2rem;
-  gap: 0.9rem;
+  min-width: 0;
 }
 
-.marketplace-card:hover {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
+.marketplace-card--active {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 45%, transparent), var(--shadow-surface);
 }
 
 .marketplace-card :deep(.base-list-card__header-left) {
   flex-wrap: nowrap;
-  min-width: 0;
   flex: 1;
-  gap: 0.65rem;
-}
-
-.marketplace-card :deep(.base-list-card__header-right) {
-  margin-left: 0;
-}
-
-.marketplace-card--active {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-md);
+  min-width: 0;
+  gap: var(--space-2-5);
 }
 
 .marketplace-card__icon {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 2.5rem;
+  height: 2.5rem;
   flex-shrink: 0;
-  border-radius: var(--radius-lg);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-50);
   color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  font-size: 1.25rem;
 }
 
 .marketplace-card__heading {
   display: grid;
-  gap: 0.2rem;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -746,405 +766,56 @@ function onRepositoriesUpdated() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.9375rem;
-  font-weight: 700;
   color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
 }
 
 .marketplace-card__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.5rem;
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
-}
-
-.marketplace-card__version {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--color-text-muted);
-}
-
-.marketplace-card__version--upgrade {
-  color: var(--color-warning);
-  font-weight: 600;
-}
-
-.marketplace-card__size {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--color-text-muted);
-}
-
-.marketplace-card__source {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.marketplace-card__source-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-}
-
-.plugin-catalog-table__version-cell {
-  display: grid;
-  gap: 0.15rem;
-}
-
-.plugin-catalog-table__version--upgrade {
-  color: var(--color-warning);
-  font-weight: 600;
-}
-
-.plugin-catalog-table__size {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--color-text-muted);
-}
-
-.plugin-catalog-table__source {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.plugin-catalog-table__source-name {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
 }
 
 .marketplace-card__blurb {
   margin: 0;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: var(--color-text-secondary);
-  font-size: 0.875rem;
-  line-height: 1.65;
-  min-height: 2.9em;
+  font-size: var(--text-sm);
+  line-height: 1.6;
 }
 
 .marketplace-card :deep(.base-list-card__footer) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--color-border-subtle);
-}
-
-.marketplace-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-bottom: var(--space-5);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-}
-
-.marketplace-toolbar .search-field {
-  flex: 1 1 15rem;
-  max-width: 26rem;
-  min-width: 0;
-  height: 40px;
-}
-
-.marketplace-filters {
-  display: flex;
-  gap: 0.25rem;
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-}
-
-.marketplace-filters button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  border: 0;
-  padding: 0.4rem 0.75rem;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default);
-}
-
-.marketplace-filters button:hover {
-  color: var(--color-text-primary);
-}
-
-.marketplace-filters__count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.25rem;
-  height: 1.15rem;
-  padding: 0 0.35rem;
-  border-radius: var(--radius-full, 999px);
-  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  line-height: 1;
-}
-
-.marketplace-filters button[aria-pressed="true"] {
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  font-weight: var(--font-medium);
-  box-shadow: var(--shadow-xs);
-}
-
-.marketplace-filters button[aria-pressed="true"] .marketplace-filters__count {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.marketplace-source-filter {
-  min-width: 0;
-}
-
-.marketplace-source-select {
-  height: 40px;
-  max-width: 100%;
-  padding: 0 2rem 0 0.75rem;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.marketplace-source-select:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.marketplace-toolbar__trailing {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.marketplace-count {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
+  gap: var(--space-2);
 }
 
 .marketplace-card__actions {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-}
-
-.marketplace-card__actions .btn {
-  min-height: 36px;
-  min-width: 54px;
-}
-
-.marketplace-name-button {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  text-align: left;
-  font-size: var(--text-sm);
-  font-weight: 650;
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-
-.marketplace-name-button:hover {
-  color: var(--color-primary);
-}
-
-.marketplace-load-error {
-  margin-bottom: var(--space-4);
-}
-
-@media (max-width: 800px) {
-  .marketplace-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 1rem;
-  }
-
-  .page-header__left {
-    flex: none;
-    min-width: 0;
-  }
-
-  .page-header__right {
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-  }
-
-  .page-header__right > .btn {
-    flex: none;
-    min-height: 44px;
-  }
-
-  .catalog-sync {
-    flex-wrap: nowrap;
-    flex: 1;
-  }
-
-  .catalog-sync__time {
-    width: auto;
-    text-align: left;
-    white-space: normal;
-  }
-
-  .marketplace-toolbar .search-field {
-    flex: 1 1 calc(100% - 5rem);
-    max-width: none;
-  }
-
-  .marketplace-toolbar :deep(.view-toggle) {
-    margin-left: auto;
-  }
-
-  .marketplace-toolbar :deep(.view-toggle__btn) {
-    width: 38px;
-    height: 38px;
-  }
-
-  .marketplace-filters button {
-    min-height: 38px;
-  }
-
-  .marketplace-source-filter {
-    flex: 1 1 auto;
-  }
-
-  .marketplace-source-select {
-    width: 100%;
-    min-height: 40px;
-  }
+  gap: var(--space-1);
 }
 
 @media (max-width: 640px) {
-  .marketplace-toolbar {
-    padding: var(--space-2-5);
+  .catalog-sync__time {
+    flex-basis: 100%;
+    order: 10;
   }
 
-  .plugin-marketplace-catalog {
-    grid-template-columns: 1fr;
-  }
-
-  .marketplace-card :deep(.base-list-card__header) {
-    flex-wrap: nowrap;
-  }
-
-  .marketplace-card__actions .btn {
-    min-height: 44px;
-  }
-
-  .plugin-catalog-table-wrap {
-    border: 0;
-    background: transparent;
-    overflow: visible;
-  }
-
-  .plugin-catalog-table, .plugin-catalog-table tbody {
-    display: block;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .plugin-catalog-table thead {
+  .marketplace-count {
     display: none;
   }
 
-  .plugin-catalog-table tbody {
-    display: grid;
-    gap: 0.75rem;
-  }
-
-  .plugin-catalog-table tbody tr {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    padding: 1rem;
-    border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-xl);
-    background: var(--color-bg-surface);
-  }
-
-  .plugin-catalog-table td {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: auto;
-    padding: 0.35rem 0;
-    border: 0;
-  }
-
-  .plugin-catalog-table td[data-label]::before {
-    content: attr(data-label);
-    flex-shrink: 0;
-    color: var(--color-text-muted);
-    font-size: var(--text-xs);
-  }
-
-  .plugin-catalog-table td:first-child {
-    grid-column: 1 / -1;
-    width: auto;
-    padding: 0 0 0.5rem;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--status {
-    grid-column: 2;
-    grid-row: 2;
-    justify-content: flex-end;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--version {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--source {
-    grid-column: 1;
-    grid-row: 3;
-  }
-
-  .plugin-catalog-table td:last-child {
-    grid-column: 2;
-    grid-row: 3;
-    justify-content: flex-end;
-  }
-
-  .plugin-catalog-table__name small {
-    white-space: normal;
-    line-height: 1.6;
-  }
-
-  .plugin-catalog-table__actions .btn {
-    min-height: 44px;
+  .marketplace-rows .marketplace-source__name {
+    max-width: 8rem;
   }
 }
 </style>

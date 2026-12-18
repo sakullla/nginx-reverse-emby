@@ -4,87 +4,32 @@
     :class="{ 'logs-panel--embedded': embedded }"
     data-testid="logs-panel-audit"
   >
-    <!-- Summary Metrics Strip -->
-    <div class="logs-metrics" data-testid="logs-metrics-strip">
-      <div class="logs-metric">
-        <span class="logs-metric__label">{{ t('logs.metricTotal') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ auditTotal }}</strong>
-      </div>
-      <div class="logs-metric logs-metric--success">
-        <span class="logs-metric__label">{{ t('logs.metricSucceeded') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ auditSucceededCount }}</strong>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--danger': auditFailureCount > 0 }">
-        <span class="logs-metric__label">{{ t('logs.metricErrors') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ auditFailureCount }}</strong>
-      </div>
-      <div class="logs-metric">
-        <span class="logs-metric__label">{{ t('logs.metricPage') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ auditPage }} / {{ auditTotalPages }}</strong>
-      </div>
-    </div>
-
-    <!-- Audit Toolbar -->
-    <form class="logs-toolbar" @submit.prevent="loadAuditLogs(1)">
-      <div class="logs-toolbar__row">
-        <div class="logs-field logs-field--compact">
+    <!-- Filter Toolbar -->
+    <FilterToolbar
+      class="logs-filter-toolbar"
+      :search="auditFilter.q"
+      :search-placeholder="t('logs.auditKeywordPlaceholder')"
+      :search-label="t('logs.auditKeywordLabel')"
+      :chips="auditChips"
+      :filter-title="t('logs.filtersTitle')"
+      @update:search="handleAuditSearch"
+      @remove-chip="removeAuditChip"
+      @clear-all="resetAuditFilters"
+    >
+      <template #filters>
+        <div class="logs-filter-field">
           <span class="logs-field__label">{{ t('logs.resourceKindLabel') }}</span>
           <BaseSelect
             :model-value="auditFilter.targetKind"
             :options="auditKindOptions"
             :aria-label="t('logs.resourceKindLabel')"
             :placeholder="t('logs.allResources')"
+            :teleport="false"
             data-testid="audit-filter-kind"
             @update:model-value="handleAuditKindChange"
           />
         </div>
 
-        <label class="logs-field logs-field--grow">
-          <span class="logs-field__label">{{ t('logs.auditKeywordLabel') }}</span>
-          <input
-            v-model.trim="auditFilter.q"
-            type="search"
-            class="logs-text-input"
-            :placeholder="t('logs.auditKeywordPlaceholder')"
-            data-testid="audit-filter-q"
-          />
-        </label>
-
-        <div class="logs-toolbar__actions">
-          <BaseButton
-            v-if="hasAuditFilters"
-            type="button"
-            variant="secondary"
-            size="md"
-            :disabled="auditLoading"
-            data-testid="audit-reset-filters-btn"
-            @click="resetAuditFilters"
-          >
-            {{ t('logs.resetFilters') }}
-          </BaseButton>
-          <BaseButton
-            type="submit"
-            variant="primary"
-            size="md"
-            :loading="auditLoading"
-            data-testid="audit-refresh-btn"
-          >
-            {{ auditLoading ? t('common.querying') : t('common.refresh') }}
-          </BaseButton>
-          <BaseButton
-            type="button"
-            variant="danger-soft"
-            size="md"
-            :disabled="auditLoading || auditClearing || auditTotal === 0"
-            data-testid="audit-clear-btn"
-            @click="confirmClearAudit = true"
-          >
-            {{ auditClearing ? t('logs.clearingAudit') : t('logs.clearAuditBtn') }}
-          </BaseButton>
-        </div>
-      </div>
-
-      <div class="logs-toolbar__pills">
         <div class="logs-pill-group" role="group" :aria-label="t('logs.resultLabel')" data-testid="audit-filter-result">
           <span class="logs-pill-group__label">{{ t('logs.resultLabel') }}</span>
           <div class="logs-pill-group__items">
@@ -123,32 +68,85 @@
             </button>
           </div>
         </div>
-      </div>
 
-      <div v-if="auditFilter.timeRange === 'custom'" class="logs-custom-time">
-        <label class="logs-field">
-          <span class="logs-field__label">{{ t('logs.startTime') }}</span>
-          <input
-            v-model="auditFilter.since"
-            type="datetime-local"
-            class="logs-text-input"
-            data-testid="audit-filter-since"
-          />
-        </label>
-        <label class="logs-field">
-          <span class="logs-field__label">{{ t('logs.endTime') }}</span>
-          <input
-            v-model="auditFilter.until"
-            type="datetime-local"
-            class="logs-text-input"
-            data-testid="audit-filter-until"
-          />
-        </label>
-        <BaseButton type="submit" variant="secondary" size="sm" :disabled="auditLoading">
-          {{ t('logs.applyCustomTime') }}
+        <form v-if="auditFilter.timeRange === 'custom'" class="logs-custom-time" @submit.prevent="loadAuditLogs(1)">
+          <label class="logs-filter-field">
+            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
+            <input
+              v-model="auditFilter.since"
+              type="datetime-local"
+              class="logs-text-input"
+              data-testid="audit-filter-since"
+            />
+          </label>
+          <label class="logs-filter-field">
+            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
+            <input
+              v-model="auditFilter.until"
+              type="datetime-local"
+              class="logs-text-input"
+              data-testid="audit-filter-until"
+            />
+          </label>
+          <BaseButton type="submit" variant="secondary" size="sm" :disabled="auditLoading">
+            {{ t('logs.applyCustomTime') }}
+          </BaseButton>
+        </form>
+      </template>
+
+      <template #actions>
+        <BaseButton
+          v-if="hasAuditFilters"
+          type="button"
+          variant="ghost"
+          :disabled="auditLoading"
+          data-testid="audit-reset-filters-btn"
+          @click="resetAuditFilters"
+        >
+          {{ t('logs.resetFilters') }}
         </BaseButton>
+        <BaseButton
+          type="button"
+          variant="danger-soft"
+          :disabled="auditLoading || auditClearing || auditTotal === 0"
+          data-testid="audit-clear-btn"
+          @click="confirmClearAudit = true"
+        >
+          {{ auditClearing ? t('logs.clearingAudit') : t('logs.clearAuditBtn') }}
+        </BaseButton>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          :loading="auditLoading"
+          :aria-label="t('common.refresh')"
+          :title="t('common.refresh')"
+          data-testid="audit-refresh-btn"
+          @click="loadAuditLogs(1)"
+        >
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+    </FilterToolbar>
+
+    <!-- Summary Metrics -->
+    <dl class="logs-metrics" data-testid="logs-metrics-strip">
+      <div class="logs-metric">
+        <dt class="logs-metric__label">{{ t('logs.metricTotal') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ auditTotal }}</dd>
       </div>
-    </form>
+      <div class="logs-metric logs-metric--success">
+        <dt class="logs-metric__label">{{ t('logs.metricSucceeded') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ auditSucceededCount }}</dd>
+      </div>
+      <div class="logs-metric" :class="{ 'logs-metric--danger': auditFailureCount > 0 }">
+        <dt class="logs-metric__label">{{ t('logs.metricErrors') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ auditFailureCount }}</dd>
+      </div>
+      <div class="logs-metric">
+        <dt class="logs-metric__label">{{ t('logs.metricPage') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ auditPage }} / {{ auditTotalPages }}</dd>
+      </div>
+    </dl>
 
     <!-- Audit Confirm Clear Banner -->
     <BaseCallout
@@ -414,12 +412,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
 import { clearAuditEvents, fetchAuditEventsPage } from '../../api/access'
 import { useI18n } from '../../i18n'
@@ -432,6 +431,7 @@ import {
   formatMetadataPreview,
   isInteractiveEventTarget,
   isLegacyRuleAuditTarget,
+  logFilterChip,
   navigateToService,
   resolveAuditServiceId,
   resolveServiceHref,
@@ -603,6 +603,52 @@ function selectAuditTimeRange(nextVal) {
   }
 }
 
+const auditChips = computed(() => {
+  const chips = []
+  if (auditFilter.targetKind) {
+    const option = auditKindOptions.value.find((item) => item.value === auditFilter.targetKind)
+    chips.push(logFilterChip(t, 'kind', t('logs.resourceKindLabel'), option?.label || auditFilter.targetKind))
+  }
+  if (auditFilter.result) {
+    const pill = auditResultPills.value.find((item) => item.value === auditFilter.result)
+    chips.push(logFilterChip(t, 'result', t('logs.resultLabel'), pill?.label || auditFilter.result))
+  }
+  if (auditFilter.timeRange) {
+    const pill = timeRangePills.value.find((item) => item.value === auditFilter.timeRange)
+    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), pill?.label || auditFilter.timeRange))
+  }
+  return chips
+})
+
+let searchTimer = null
+
+function clearSearchTimer() {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+}
+
+// Keyword search applies after a short pause (or immediately when cleared).
+function handleAuditSearch(value) {
+  auditFilter.q = String(value || '').trim() ? String(value) : ''
+  clearSearchTimer()
+  if (!auditFilter.q) {
+    loadAuditLogs(1)
+    return
+  }
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    loadAuditLogs(1)
+  }, 400)
+}
+
+function removeAuditChip(key) {
+  if (key === 'kind') handleAuditKindChange('')
+  else if (key === 'result') selectAuditResult('')
+  else if (key === 'time') selectAuditTimeRange('')
+}
+
 function handleAuditPageSizeChange(val) {
   auditPageSize.value = Number(val) || 50
   loadAuditLogs(1)
@@ -619,6 +665,7 @@ function resetAuditFilters() {
 }
 
 async function loadAuditLogs(targetPage = 1, { fromPoll = false } = {}) {
+  clearSearchTimer()
   const seq = ++auditRequestSeq
   const nextPage = Number.isFinite(Number(targetPage)) && Number(targetPage) >= 1 ? Math.floor(Number(targetPage)) : 1
   auditLoading.value = true
@@ -628,7 +675,7 @@ async function loadAuditLogs(targetPage = 1, { fromPoll = false } = {}) {
     const page = await fetchAuditEventsPage({
       target_kind: auditFilter.targetKind,
       result: auditFilter.result,
-      q: auditFilter.q,
+      q: String(auditFilter.q || '').trim(),
       since,
       until,
       limit: auditPageSize.value,
@@ -677,6 +724,8 @@ async function handleClearAuditLogs() {
 onMounted(() => {
   loadAuditLogs(1)
 })
+
+onBeforeUnmount(clearSearchTimer)
 
 defineExpose({
   refresh: (options = {}) => loadAuditLogs(auditPage.value, options),

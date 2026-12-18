@@ -12,11 +12,15 @@ import BaseButton from '../../components/base/BaseButton.vue'
 import BaseCallout from '../../components/base/BaseCallout.vue'
 import EmptyState from '../../components/base/EmptyState.vue'
 import ErrorState from '../../components/base/ErrorState.vue'
+import FilterToolbar from '../../components/base/FilterToolbar.vue'
+import PageHeader from '../../components/base/PageHeader.vue'
+import ResourceList from '../../components/base/ResourceList.vue'
+import ResourceRow from '../../components/base/ResourceRow.vue'
 import SkeletonList from '../../components/base/SkeletonList.vue'
 import ListPagination from '../../components/common/ListPagination.vue'
 import ViewToggle from '../../components/common/ViewToggle.vue'
+import { usePluginListView } from '../../components/plugins/pluginListView.js'
 import { useListFilterUrl } from '../../composables/useListFilterUrl'
-import { useViewToggle } from '../../composables/useViewToggle'
 
 const PAGE_SIZE = 20
 
@@ -24,7 +28,7 @@ const { t } = useI18n()
 const rawRoute = useRoute()
 const route = rawRoute && rawRoute.query ? rawRoute : reactive({ query: {} })
 const router = useRouter()
-const { view } = useViewToggle('installed-plugins')
+const { view } = usePluginListView('installed-plugins')
 const { actor, refreshActor } = useAccessControl()
 
 const urlRouter = {
@@ -79,10 +83,6 @@ let loadSequence = 0
 
 function setTaskFilter(value) {
   setUrlFilter('status', String(value ?? ''), { immediate: true })
-}
-
-function clearSearch() {
-  setUrlFilter('q', '', { immediate: true })
 }
 
 function clearFilters() {
@@ -374,6 +374,12 @@ const taskStatusOptionsWithCounts = computed(() => {
   }))
 })
 
+const filterChips = computed(() => {
+  const status = taskFilter.value
+  if (!status) return []
+  return [{ key: 'status', label: t('plugins.list.statusChip', { label: taskStatusLabel(status) }) }]
+})
+
 const filteredPlugins = computed(() => {
   const task = taskFilter.value
   if (!task) return searchFilteredPlugins.value
@@ -496,12 +502,8 @@ function openDetail(item) {
 
 <template>
   <div class="plugins-page">
-    <header class="page-header">
-      <div class="page-header__left">
-        <h1 class="page-title">{{ t('plugins.list.title') }}</h1>
-        <p class="page-subtitle">{{ t('plugins.list.subtitle') }}</p>
-      </div>
-      <div class="page-header__right">
+    <PageHeader :title="t('plugins.list.title')" :description="t('plugins.list.subtitle')">
+      <template #actions>
         <BaseButton
           variant="secondary"
           data-test="plugins-refresh"
@@ -509,60 +511,54 @@ function openDetail(item) {
           :disabled="loading || refreshing"
           @click="refresh"
         >
-          {{ t('plugins.common.refresh') }}
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+          <span>{{ t('plugins.common.refresh') }}</span>
         </BaseButton>
-        <RouterLink class="btn btn--primary" to="/plugins/marketplace">{{ t('plugins.list.openMarketplace') }}</RouterLink>
-      </div>
-    </header>
+        <BaseButton variant="primary" to="/plugins/marketplace" data-test="plugins-open-marketplace">
+          <span class="i-ph-storefront" aria-hidden="true"></span>
+          <span>{{ t('plugins.list.openMarketplace') }}</span>
+        </BaseButton>
+      </template>
+    </PageHeader>
 
-    <div v-if="plugins.length" class="plugins-toolbar">
-      <div class="search-field">
-        <svg class="search-field__icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M20 20l-3.5-3.5" />
-        </svg>
-        <input
-          v-model="searchQuery"
-          class="search-field__input"
-          type="search"
-          :placeholder="t('plugins.list.searchPlaceholder')"
-          :aria-label="t('plugins.list.searchAria')"
-          @keydown.esc.prevent="clearSearch"
-        >
-        <button
-          v-if="searchQuery.trim()"
-          type="button"
-          class="search-field__clear"
-          :aria-label="t('plugins.common.clearSearch')"
-          @click="clearSearch"
-        >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-      <div class="plugins-filters" :aria-label="t('plugins.list.taskStatusAria')">
-        <button
-          v-for="option in taskStatusOptionsWithCounts"
-          :key="option.value || 'all'"
-          type="button"
-          class="plugins-filter"
-          :aria-pressed="taskFilter === option.value"
-          :data-test="`plugins-filter-${option.value || 'all'}`"
-          @click="setTaskFilter(option.value)"
-        >
-          <span class="plugins-filter__label">{{ option.label }}</span>
-          <span
-            class="plugins-filter__count"
-            :data-test="`plugins-filter-count-${option.value || 'all'}`"
-          >{{ option.count }}</span>
-        </button>
-      </div>
-      <div class="plugins-toolbar__trailing">
+    <FilterToolbar
+      v-if="plugins.length"
+      class="plugins-toolbar"
+      :search="searchQuery"
+      :search-placeholder="t('plugins.list.searchPlaceholder')"
+      :search-label="t('plugins.list.searchAria')"
+      :chips="filterChips"
+      :filter-title="t('plugins.list.filtersTitle')"
+      @update:search="searchQuery = $event"
+      @remove-chip="setTaskFilter('')"
+      @clear-all="clearFilters"
+    >
+      <template #filters>
+        <div class="plugins-filter-group" role="group" :aria-label="t('plugins.list.taskStatusAria')">
+          <span class="plugins-filter-group__label">{{ t('plugins.list.statusFilterLabel') }}</span>
+          <div class="plugins-filters">
+            <button
+              v-for="option in taskStatusOptionsWithCounts"
+              :key="option.value || 'all'"
+              type="button"
+              class="plugins-filter"
+              :aria-pressed="taskFilter === option.value"
+              :data-test="`plugins-filter-${option.value || 'all'}`"
+              @click="setTaskFilter(option.value)"
+            >
+              <span class="plugins-filter__label">{{ option.label }}</span>
+              <span
+                class="plugins-filter__count"
+                :data-test="`plugins-filter-count-${option.value || 'all'}`"
+              >{{ option.count }}</span>
+            </button>
+          </div>
+        </div>
+      </template>
+      <template #actions>
         <ViewToggle v-model:view="view" />
-      </div>
-    </div>
+      </template>
+    </FilterToolbar>
 
     <BaseCallout
       v-if="!loading && detailFailureCount"
@@ -590,23 +586,26 @@ function openDetail(item) {
       <template #action>
         <div class="plugins-empty-actions">
           <BaseButton variant="secondary" size="sm" @click="load()">{{ t('plugins.common.retry') }}</BaseButton>
-          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">{{ t('plugins.list.goMarketplace') }}</RouterLink>
+          <BaseButton variant="secondary" size="sm" to="/plugins/marketplace">{{ t('plugins.list.goMarketplace') }}</BaseButton>
         </div>
       </template>
     </ErrorState>
 
     <EmptyState
       v-else-if="!plugins.length"
+      illustration="plugins"
       :title="t('plugins.list.emptyTitle')"
       :description="t('plugins.list.emptyDesc')"
     >
       <template #action>
-        <RouterLink class="btn btn--primary" to="/plugins/marketplace">{{ t('plugins.list.goMarketplaceInstall') }}</RouterLink>
+        <BaseButton variant="primary" to="/plugins/marketplace">{{ t('plugins.list.goMarketplaceInstall') }}</BaseButton>
       </template>
     </EmptyState>
 
     <EmptyState
       v-else-if="!filteredPlugins.length"
+      illustration="search"
+      compact
       :title="t('plugins.list.filterEmptyTitle')"
       :description="t('plugins.list.filterEmptyDesc')"
       data-test="plugins-filter-empty"
@@ -619,7 +618,82 @@ function openDetail(item) {
     </EmptyState>
 
     <template v-else>
-      <section v-if="view === 'card'" class="plugin-grid" :aria-label="t('plugins.list.tableAria')">
+      <ResourceList
+        v-if="view === 'list'"
+        class="plugin-rows"
+        :aria-label="t('plugins.list.tableAria')"
+        data-test="installed-plugins-table"
+      >
+        <ResourceRow
+          v-for="item in pagedPlugins"
+          :key="item.plugin_id"
+          :title="item.name"
+          :to="`/plugins/${encodeURIComponent(item.plugin_id)}`"
+          clickable
+          :muted="pluginTaskStatus(item) === 'disabled'"
+          data-test="plugin-row"
+          @open="openDetail(item)"
+        >
+          <template #leading>
+            <span class="i-ph-puzzle-piece" aria-hidden="true"></span>
+          </template>
+          <template #badges>
+            <BaseBadge
+              :tone="taskStatusTone(pluginTaskStatus(item))"
+              :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
+              size="sm"
+              dot
+            >
+              {{ taskStatusLabel(pluginTaskStatus(item)) }}
+            </BaseBadge>
+          </template>
+          <template #subtitle>
+            <span class="plugin-row__next">{{ nextStepLabel(item) }}</span>
+            <span
+              v-if="opsSummary(item)"
+              class="plugin-row__ops"
+              :class="{ 'plugin-row__ops--abnormal': opsSummary(item).hasAbnormal }"
+              data-test="plugin-ops-summary"
+            >{{ opsSummary(item).text }}</span>
+          </template>
+          <template #meta>
+            <span class="plugin-row__version">{{ item.version }}</span>
+            <RouterLink
+              v-if="item.available_update"
+              class="plugin-update-link"
+              :to="availableUpdateHref(item)"
+              data-test="plugin-available-update"
+            >
+              {{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}
+            </RouterLink>
+            <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'" size="sm">
+              {{ sourceLabel(item) }}
+            </BaseBadge>
+          </template>
+          <template v-if="item.first_published_url || manageHref(item)" #actions>
+            <a
+              v-if="item.first_published_url"
+              class="plugin-entry-link"
+              :href="publishedEntryHref(item.first_published_url)"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-test="plugin-open-entry"
+              :title="publishedEntryHref(item.first_published_url)"
+            >
+              <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
+              <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+            </a>
+            <a
+              v-else
+              class="btn btn--ghost btn--sm"
+              :href="manageHref(item)"
+              data-test="plugin-open-manage"
+            >{{ t('plugins.common.openManagePage') }}</a>
+          </template>
+        </ResourceRow>
+      </ResourceList>
+
+      <section v-else class="plugin-grid" :aria-label="t('plugins.list.tableAria')">
         <BaseListCard
           v-for="item in pagedPlugins"
           :key="item.plugin_id"
@@ -642,20 +716,21 @@ function openDetail(item) {
             <BaseBadge
               :tone="taskStatusTone(pluginTaskStatus(item))"
               :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
+              size="sm"
               dot
             >
               {{ taskStatusLabel(pluginTaskStatus(item)) }}
             </BaseBadge>
           </template>
           <template #header-right>
-            <span class="plugin-card__version">{{ item.version }}</span>
+            <span class="plugin-row__version">{{ item.version }}</span>
           </template>
           <p class="plugin-card__meta">{{ nextStepLabel(item) }}</p>
           <div v-if="opsSummary(item) || item.available_update" class="plugin-card__summary-row">
             <span
               v-if="opsSummary(item)"
-              class="plugin-card__ops"
-              :class="{ 'plugin-card__ops--abnormal': opsSummary(item).hasAbnormal }"
+              class="plugin-row__ops"
+              :class="{ 'plugin-row__ops--abnormal': opsSummary(item).hasAbnormal }"
               data-test="plugin-ops-summary"
             >
               {{ opsSummary(item).text }}
@@ -673,12 +748,12 @@ function openDetail(item) {
             </RouterLink>
           </div>
           <template #footer>
-            <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'">
+            <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'" size="sm">
               {{ sourceLabel(item) }}
             </BaseBadge>
             <a
               v-if="item.first_published_url"
-              class="plugin-card__domain"
+              class="plugin-entry-link plugin-card__end"
               :href="publishedEntryHref(item.first_published_url)"
               target="_blank"
               rel="noopener noreferrer"
@@ -687,15 +762,11 @@ function openDetail(item) {
               @click.stop
             >
               <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-                <path d="M14 5h5v5" />
-                <path d="M10 14L19 5" />
-                <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
-              </svg>
+              <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
             </a>
             <a
               v-else-if="manageHref(item)"
-              class="btn btn--ghost btn--sm plugin-card__manage"
+              class="btn btn--ghost btn--sm plugin-card__end"
               :href="manageHref(item)"
               data-test="plugin-open-manage"
               @click.stop
@@ -703,108 +774,6 @@ function openDetail(item) {
           </template>
         </BaseListCard>
       </section>
-
-      <div v-else class="plugin-catalog-table-wrap" data-test="installed-plugins-table">
-        <table class="plugin-catalog-table" :aria-label="t('plugins.list.tableAria')">
-          <thead>
-            <tr>
-              <th>{{ t('plugins.list.columns.plugin') }}</th>
-              <th class="plugin-catalog-table__col-status">{{ t('plugins.list.columns.status') }}</th>
-              <th class="plugin-catalog-table__col-version">{{ t('plugins.list.columns.version') }}</th>
-              <th class="plugin-catalog-table__col-source">{{ t('plugins.list.columns.source') }}</th>
-              <th class="plugin-catalog-table__col-actions">{{ t('plugins.list.columns.actions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="item in pagedPlugins"
-              :key="item.plugin_id"
-              tabindex="0"
-              @click="openDetail(item)"
-              @keydown.enter.prevent="openDetail(item)"
-              @keydown.space.prevent="openDetail(item)"
-            >
-              <td>
-                <div class="plugin-catalog-table__name">
-                  <strong>{{ item.name }}</strong>
-                  <small>{{ item.first_published_url ? publishedEntryLabel(item.first_published_url) : nextStepLabel(item) }}</small>
-                  <small
-                    v-if="opsSummary(item)"
-                    class="plugin-table__ops"
-                    :class="{ 'plugin-table__ops--abnormal': opsSummary(item).hasAbnormal }"
-                    data-test="plugin-ops-summary"
-                  >
-                    {{ opsSummary(item).text }}
-                  </small>
-                </div>
-              </td>
-              <td class="plugin-catalog-table__cell--status" :data-label="t('plugins.list.columns.status')">
-                <BaseBadge
-                  :tone="taskStatusTone(pluginTaskStatus(item))"
-                  :data-test="`plugin-task-status-${pluginTaskStatus(item)}`"
-                  dot
-                >
-                  {{ taskStatusLabel(pluginTaskStatus(item)) }}
-                </BaseBadge>
-              </td>
-              <td class="plugin-catalog-table__cell--version" :data-label="t('plugins.list.columns.version')">
-                <div class="plugin-catalog-table__version-cell">
-                  <span class="plugin-catalog-table__version">{{ item.version }}</span>
-                  <RouterLink
-                    v-if="item.available_update"
-                    class="plugin-update-link plugin-update-link--table"
-                    :to="availableUpdateHref(item)"
-                    data-test="plugin-available-update"
-                    @click.stop
-                    @keydown.enter.stop
-                    @keydown.space.stop
-                  >
-                    {{ t('plugins.common.updateTo', { version: formatVersionTag(item.available_update.version) }) }}
-                  </RouterLink>
-                </div>
-              </td>
-              <td class="plugin-catalog-table__cell--source" :data-label="t('plugins.list.columns.source')">
-                <BaseBadge :tone="item.active_source_kind === 'official' ? 'success' : 'warning'">
-                  {{ sourceLabel(item) }}
-                </BaseBadge>
-              </td>
-              <td class="plugin-catalog-table__col-actions">
-                <!-- Keydown must stop here: the row's Enter/Space handler would otherwise
-                     swallow the inline action's default activation and navigate to detail. -->
-                <div
-                  class="plugin-catalog-table__actions"
-                  @click.stop
-                  @keydown.enter.stop
-                  @keydown.space.stop
-                >
-                  <a
-                    v-if="item.first_published_url"
-                    class="plugin-card__domain plugin-card__domain--table"
-                    :href="publishedEntryHref(item.first_published_url)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-test="plugin-open-entry"
-                    :title="publishedEntryHref(item.first_published_url)"
-                  >
-                    <span>{{ publishedEntryLabel(item.first_published_url) }}</span>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-                      <path d="M14 5h5v5" />
-                      <path d="M10 14L19 5" />
-                      <path d="M19 12v6a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
-                    </svg>
-                  </a>
-                  <a
-                    v-else-if="manageHref(item)"
-                    class="btn btn--ghost btn--sm"
-                    :href="manageHref(item)"
-                    data-test="plugin-open-manage"
-                  >{{ t('plugins.common.openManagePage') }}</a>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
 
       <ListPagination
         v-model:page="page"
@@ -816,13 +785,16 @@ function openDetail(item) {
 </template>
 
 <style scoped>
-.plugins-page { max-width: var(--page-max-width); margin: 0 auto; }
+.plugins-page {
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
 
-.page-header__right {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.plugins-page :deep(.page-header) {
+  margin-bottom: 0;
 }
 
 .plugins-empty-actions {
@@ -832,13 +804,156 @@ function openDetail(item) {
   gap: var(--space-2);
 }
 
-.plugins-page__warning {
-  margin: 0 0 var(--space-4);
+.plugins-filter-group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.plugins-filter-group__label {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.plugins-filters {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.plugins-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.plugins-filter:hover {
+  background: var(--color-bg-hover);
+}
+
+.plugins-filter:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.plugins-filter[aria-pressed="true"] {
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-weight: var(--font-medium);
+}
+
+.plugins-filter__count {
+  min-width: 1.5rem;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.plugins-filter[aria-pressed="true"] .plugins-filter__count {
+  background: var(--color-primary-100);
+  color: var(--color-primary);
+}
+
+.plugin-row__next {
+  min-width: 0;
+}
+
+.plugin-row__ops {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.plugin-rows .plugin-row__ops::before {
+  content: '·';
+  margin: 0 var(--space-1-5);
+  color: var(--color-text-muted);
+}
+
+.plugin-row__ops--abnormal {
+  color: var(--color-danger-text, var(--color-danger));
+  font-weight: var(--font-medium);
+}
+
+.plugin-row__version {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.plugin-update-link {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.125rem var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-warning-50, var(--color-warning-subtle));
+  color: var(--color-warning-text, var(--color-warning));
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  line-height: 1.4;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.plugin-update-link:hover {
+  background: color-mix(in srgb, var(--color-warning) 18%, var(--color-bg-surface));
+}
+
+.plugin-update-link:focus-visible,
+.plugin-entry-link:focus-visible,
+.plugin-card__name:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
+}
+
+.plugin-entry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 14rem;
+  min-width: 0;
+  padding: 0.25rem var(--space-2-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.plugin-entry-link > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-entry-link:hover {
+  background: var(--color-primary-100);
 }
 
 .plugin-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(17.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--space-4);
   align-items: stretch;
 }
@@ -847,139 +962,27 @@ function openDetail(item) {
   min-width: 0;
 }
 
-.plugin-card:hover {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
-}
-
 .plugin-card__name {
   min-width: 0;
   max-width: min(16rem, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.9375rem;
-  font-weight: 700;
   color: var(--color-text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.3;
   text-decoration: none;
-  line-height: 1.2;
 }
 
 .plugin-card__name:hover {
   color: var(--color-primary);
 }
 
-.plugin-card__name:focus-visible {
-  outline: none;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
-}
-
-.plugin-card__version {
-  flex-shrink: 0;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--color-text-muted);
-}
-
-.plugins-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem 0.85rem;
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
-  box-shadow: var(--shadow-xs);
-}
-
-.plugins-toolbar .search-field {
-  flex: 0 1 19rem;
-  width: min(19rem, 100%);
-  min-width: 0;
-}
-
-.plugins-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: var(--space-1);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
-  max-width: 100%;
-}
-
-.plugins-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  border: 0;
-  padding: 0.4rem 0.7rem;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-default),
-    color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
-}
-
-.plugins-filter:hover {
-  color: var(--color-text-primary);
-}
-
-.plugins-filter:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.plugins-filter[aria-pressed="true"] {
-  background: var(--color-bg-surface);
-  color: var(--color-primary);
-  font-weight: var(--font-medium);
-  box-shadow: var(--shadow-xs);
-}
-
-.plugins-filter__count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.25rem;
-  height: 1.15rem;
-  padding: 0 0.35rem;
-  border-radius: var(--radius-full, 999px);
-  background: color-mix(in srgb, var(--color-text-muted) 14%, transparent);
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  line-height: 1;
-}
-
-.plugins-filter[aria-pressed="true"] .plugins-filter__count {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.plugins-toolbar__trailing {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-}
-
 .plugin-card__meta {
   margin: 0;
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -989,212 +992,30 @@ function openDetail(item) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem 0.55rem;
+  gap: var(--space-1-5) var(--space-2);
   min-width: 0;
-}
-
-.plugin-card__ops,
-.plugin-table__ops {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.35;
-}
-
-.plugin-card__ops--abnormal,
-.plugin-table__ops--abnormal {
-  color: var(--color-danger);
-  font-weight: var(--font-medium);
-}
-
-.plugin-update-link {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 0.16rem 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
-  border-radius: var(--radius-full, 999px);
-  background: var(--color-warning-50, var(--color-warning-subtle));
-  color: var(--color-warning);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1.3;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.plugin-update-link:hover {
-  border-color: var(--color-warning);
-  background: color-mix(in srgb, var(--color-warning) 16%, var(--color-bg-surface));
-}
-
-.plugin-update-link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
-}
-
-.plugin-catalog-table__version-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.25rem;
-}
-
-.plugin-update-link--table {
-  font-size: 0.7rem;
 }
 
 .plugin-card :deep(.base-list-card__footer) {
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.15rem;
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--color-border-subtle);
+  gap: var(--space-2);
 }
 
-.plugin-card__manage,
-.plugin-card__domain {
+.plugin-card__end {
   margin-left: auto;
 }
 
-.plugin-card__domain {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  max-width: min(14rem, 100%);
-  min-width: 0;
-  padding: 0.28rem 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border-default));
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-bg-surface));
-  color: var(--color-primary);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.2;
-  text-decoration: none;
-}
-
-.plugin-card__domain span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.plugin-card__domain svg {
-  flex-shrink: 0;
-}
-
-.plugin-card__domain:hover {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 14%, var(--color-bg-surface));
-}
-
-.plugin-card__domain:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus, 0 0 0 3px var(--color-primary-subtle));
-}
-
-.plugin-card__domain--table {
-  margin-left: 0;
-  max-width: 12.5rem;
-}
-
 @media (max-width: 640px) {
-  .plugins-toolbar {
-    padding: var(--space-2-5);
-  }
-
-  .plugins-toolbar .search-field {
-    flex: 1 1 100%;
-    width: 100%;
-  }
-
-  .plugin-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .plugin-catalog-table-wrap {
-    border: 0;
-    background: transparent;
-    overflow: visible;
-  }
-
-  .plugin-catalog-table, .plugin-catalog-table tbody {
+  .plugin-rows .plugin-row__ops {
     display: block;
-    width: 100%;
-    min-width: 0;
   }
 
-  .plugin-catalog-table thead {
-    display: none;
+  .plugin-rows .plugin-row__ops::before {
+    content: none;
   }
 
-  .plugin-catalog-table tbody {
-    display: grid;
-    gap: 0.75rem;
-  }
-
-  .plugin-catalog-table tbody tr {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    padding: 1rem;
-    border: 1px solid var(--color-border-subtle);
-    border-radius: var(--radius-xl);
-    background: var(--color-bg-surface);
-  }
-
-  .plugin-catalog-table td {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: auto;
-    padding: 0.35rem 0;
-    border: 0;
-  }
-
-  .plugin-catalog-table td[data-label]::before {
-    content: attr(data-label);
-    flex-shrink: 0;
-    color: var(--color-text-muted);
-    font-size: var(--text-xs);
-  }
-
-  .plugin-catalog-table td:first-child {
-    grid-column: 1 / -1;
-    width: auto;
-    padding: 0 0 0.5rem;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--status {
-    grid-column: 2;
-    grid-row: 2;
-    justify-content: flex-end;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--version {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .plugin-catalog-table td.plugin-catalog-table__cell--source {
-    grid-column: 1;
-    grid-row: 3;
-  }
-
-  .plugin-catalog-table td:last-child {
-    grid-column: 2;
-    grid-row: 3;
-    justify-content: flex-end;
-  }
-
-  .plugin-catalog-table__name small {
-    white-space: normal;
-    line-height: 1.6;
-  }
-
-  .plugin-catalog-table__actions .btn {
-    min-height: 44px;
+  .plugin-entry-link {
+    max-width: 11rem;
   }
 }
 </style>

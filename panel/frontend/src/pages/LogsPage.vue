@@ -1,7 +1,6 @@
 <template>
   <div class="logs-page">
-    <!-- v2 Page Header -->
-    <PageHeader :title="t('logs.title')" :description="t('logs.desc')" compact>
+    <PageHeader :title="t('logs.title')" :description="t('logs.desc')">
       <template #actions>
         <button
           type="button"
@@ -20,7 +19,7 @@
       </template>
     </PageHeader>
 
-    <!-- v2 Underline View Tabs -->
+    <!-- Log category tabs (same look as BaseTabs) -->
     <div
       class="logs-tabs"
       role="tablist"
@@ -389,14 +388,14 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: var(--control-height-sm);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3-5, 0.875rem);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: var(--font-medium);
   cursor: pointer;
   white-space: nowrap;
@@ -428,8 +427,8 @@ onUnmounted(() => {
 
 .logs-auto-refresh--active {
   background: var(--color-success-50);
-  border-color: color-mix(in srgb, var(--color-success) 32%, transparent);
-  color: var(--color-success);
+  border-color: transparent;
+  color: var(--color-success-text, var(--color-success));
 }
 
 .logs-auto-refresh--active .logs-auto-refresh__dot {
@@ -440,8 +439,8 @@ onUnmounted(() => {
 
 .logs-auto-refresh--paused {
   background: var(--color-warning-50);
-  border-color: color-mix(in srgb, var(--color-warning) 32%, transparent);
-  color: var(--color-warning);
+  border-color: transparent;
+  color: var(--color-warning-text, var(--color-warning));
 }
 
 .logs-auto-refresh--paused .logs-auto-refresh__dot {
@@ -464,7 +463,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--color-border-subtle);
   padding: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -481,7 +480,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-2) var(--space-3-5, 0.875rem);
+  padding: var(--space-2-5) var(--space-3);
   border: 0;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: transparent;
@@ -512,17 +511,28 @@ onUnmounted(() => {
   content: '';
   position: absolute;
   bottom: 0;
-  left: 0;
-  right: 0;
+  left: var(--space-2);
+  right: var(--space-2);
   height: 2px;
-  background: var(--color-text-primary);
+  background: var(--color-primary);
   border-radius: var(--radius-full) var(--radius-full) 0 0;
 }
 
 @media (max-width: 640px) {
+  /* Three equal tabs that wrap their labels instead of scrolling sideways. */
+  .logs-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    overflow-x: visible;
+  }
+
   .logs-tabs__item {
-    padding: var(--space-2) var(--space-2-5);
+    min-width: 0;
+    padding: var(--space-2) var(--space-1-5);
     font-size: var(--text-xs);
+    line-height: 1.3;
+    text-align: center;
+    white-space: normal;
   }
 }
 

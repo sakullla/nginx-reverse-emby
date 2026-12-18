@@ -17,7 +17,7 @@
       <template v-if="mode === 'page'" #action>
         <div class="repository-empty-actions">
           <BaseButton variant="secondary" size="sm" @click="loadSources()">{{ t('plugins.common.retry') }}</BaseButton>
-          <RouterLink class="btn btn--secondary btn--sm" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</RouterLink>
+          <BaseButton variant="secondary" size="sm" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</BaseButton>
         </div>
       </template>
     </ErrorState>
@@ -78,19 +78,49 @@
     <template v-else>
       <EmptyState
         v-if="!sources.length"
+        illustration="plugins"
         :title="t('plugins.repositories.emptyTitle')"
         :description="t('plugins.repositories.emptyDesc')"
       >
         <template v-if="mode === 'page'" #action>
           <div class="repository-empty-actions">
             <BaseButton variant="primary" @click="openCreate">{{ t('plugins.repositories.addSource') }}</BaseButton>
-            <RouterLink class="btn btn--secondary" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</RouterLink>
+            <BaseButton variant="secondary" to="/plugins/marketplace">{{ t('plugins.repositories.goMarketplaceInstall') }}</BaseButton>
           </div>
         </template>
       </EmptyState>
 
       <template v-else>
-        <div class="repository-catalog-bar" data-test="repository-catalog-bar">
+        <FilterToolbar
+          v-if="mode === 'page'"
+          class="repository-toolbar"
+          :search="searchQuery"
+          :search-placeholder="t('plugins.repositories.searchPlaceholder')"
+          :search-label="t('plugins.repositories.searchPlaceholder')"
+          data-test="repository-catalog-bar"
+          @update:search="searchQuery = $event"
+        >
+          <template #actions>
+            <p class="repository-catalog-bar__summary">
+              <span>{{ t('plugins.repositories.summaryCount', { count: sources.length }) }}</span>
+              <span v-if="failedCount > 0" class="repository-catalog-bar__failed">
+                {{ t('plugins.repositories.summaryFailed', { count: failedCount }) }}
+              </span>
+            </p>
+            <BaseButton
+              variant="secondary"
+              :loading="refreshingAll"
+              :disabled="refreshingAll || hasAnyRefreshing"
+              data-test="repository-refresh-all"
+              @click="refreshAll"
+            >
+              <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+              <span>{{ refreshingAll ? t('plugins.repositories.refreshingAll') : t('plugins.repositories.refreshAll') }}</span>
+            </BaseButton>
+          </template>
+        </FilterToolbar>
+
+        <div v-else class="repository-catalog-bar" data-test="repository-catalog-bar">
           <p class="repository-catalog-bar__summary">
             <span>{{ t('plugins.repositories.summaryCount', { count: sources.length }) }}</span>
             <span v-if="failedCount > 0" class="repository-catalog-bar__failed">
@@ -109,43 +139,74 @@
           </BaseButton>
         </div>
 
-        <section class="repository-catalog" :aria-label="t('plugins.repositories.catalogAria')">
-          <BaseListCard
-            v-for="source in sources"
+        <EmptyState
+          v-if="!visibleSources.length"
+          illustration="search"
+          compact
+          :title="t('plugins.repositories.searchEmptyTitle')"
+          :description="t('plugins.repositories.searchEmptyDesc')"
+          data-test="repository-search-empty"
+        >
+          <template #action>
+            <BaseButton variant="secondary" size="sm" @click="searchQuery = ''">{{ t('plugins.common.clearSearch') }}</BaseButton>
+          </template>
+        </EmptyState>
+
+        <ResourceList
+          v-else
+          class="repository-catalog"
+          :class="{ 'repository-catalog--modal': mode === 'modal' }"
+          :flush="mode === 'modal'"
+          :aria-label="t('plugins.repositories.catalogAria')"
+        >
+          <ResourceRow
+            v-for="source in visibleSources"
             :key="source.id"
             class="repository-card"
-            :status="statusBadgeTone(source)"
             clickable
-            @click="openSource(source)"
+            :data-status="statusBadgeTone(source)"
+            @open="openSource(source)"
           >
-            <template #header-left>
-              <span class="repository-card__name" :title="sourceDisplayName(source)">{{ sourceDisplayName(source) }}</span>
-              <BaseBadge :tone="statusBadgeTone(source)" dot>{{ statusOf(source).label }}</BaseBadge>
+            <template #leading>
+              <span class="i-ph-git-branch" aria-hidden="true"></span>
             </template>
-            <div class="repository-card__meta-row">
+            <template #title>
+              <button
+                type="button"
+                class="repository-card__name"
+                :title="sourceDisplayName(source)"
+                @click="openSource(source)"
+              >{{ sourceDisplayName(source) }}</button>
+            </template>
+            <template #badges>
+              <BaseBadge :tone="statusBadgeTone(source)" size="sm" dot>{{ statusOf(source).label }}</BaseBadge>
+            </template>
+            <template #subtitle>
+              <span class="repository-card__url" :title="source.url">{{ source.url }}</span>
+              <span
+                v-if="source.last_error"
+                class="repository-card__error"
+                :title="source.last_error"
+                data-test="repository-card-error"
+              >
+                {{ t('plugins.repositories.refreshFailedPrefix', { error: source.last_error }) }}
+              </span>
+            </template>
+            <template #meta>
               <BaseBadge tone="neutral" size="sm">{{ purposeLabel(source.purpose) }}</BaseBadge>
               <span v-if="source.ref_name" class="repository-card__ref">
                 {{ source.ref_kind === 'tag' ? t('plugins.repositories.refTag') : t('plugins.repositories.refBranch') }} · {{ source.ref_name }}
               </span>
-            </div>
-            <p class="repository-card__url" :title="source.url">{{ source.url }}</p>
-            <p
-              v-if="source.last_error"
-              class="repository-card__error"
-              :title="source.last_error"
-              data-test="repository-card-error"
-            >
-              {{ t('plugins.repositories.refreshFailedPrefix', { error: source.last_error }) }}
-            </p>
-            <template #footer>
               <span class="repository-card__risk">
                 <BaseBadge :tone="isOfficial(source) ? 'success' : 'warning'" size="sm">
                   {{ sourceKindLabel(source) }}
                 </BaseBadge>
                 <span class="repository-card__risk-label">{{ source.risk_label || t('plugins.common.riskUnlabeled') }}</span>
               </span>
+            </template>
+            <template #actions>
               <BaseButton
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 class="repository-card__refresh"
                 :loading="isRefreshing(source.id)"
@@ -157,8 +218,8 @@
                 {{ isRefreshing(source.id) ? t('plugins.common.refreshing') : t('plugins.common.refresh') }}
               </BaseButton>
             </template>
-          </BaseListCard>
-        </section>
+          </ResourceRow>
+        </ResourceList>
       </template>
 
       <BaseModal
@@ -292,8 +353,10 @@ import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
-import BaseListCard from '../base/BaseListCard.vue'
 import BaseModal from '../base/BaseModal.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
+import ResourceList from '../base/ResourceList.vue'
+import ResourceRow from '../base/ResourceRow.vue'
 import { repositorySourceStatus, repositoryStatusBadgeTone } from '../../utils/pluginSourceStatus'
 import { messageStore } from '../../stores/messages'
 
@@ -335,6 +398,17 @@ const selectedSource = computed(() => sources.value.find((source) => source.id =
 const hasAnyRefreshing = computed(() => Object.values(refreshingMap).some(Boolean))
 const refreshingSelected = computed(() => Boolean(selectedSource.value?.id && refreshingMap[selectedSource.value.id]))
 const failedCount = computed(() => sources.value.filter((source) => Boolean(source?.last_error)).length)
+const searchQuery = ref('')
+const visibleSources = computed(() => {
+  const needle = searchQuery.value.trim().toLowerCase()
+  if (!needle) return sources.value
+  return sources.value.filter((source) => [
+    sourceDisplayName(source),
+    source?.id,
+    source?.url,
+    source?.ref_name
+  ].join(' ').toLowerCase().includes(needle))
+})
 
 const selectedSummaryFacts = computed(() => {
   const source = selectedSource.value
@@ -668,96 +742,84 @@ defineExpose({
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-surface);
+}
+
+.repository-toolbar :deep(.filter-toolbar__tools) {
+  gap: var(--space-3);
 }
 
 .repository-catalog-bar__summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: var(--font-medium);
 }
 
 .repository-catalog-bar__failed {
-  color: var(--color-danger);
-  font-weight: var(--font-semibold);
+  color: var(--color-danger-text, var(--color-danger));
+  font-weight: var(--font-medium);
 }
 
-.repository-catalog {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-  gap: var(--space-4);
-}
-
-.repository-card :deep(.base-list-card__header-left) {
-  flex-wrap: nowrap;
-  min-width: 0;
-  flex: 1;
+.repository-catalog--modal {
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 
 .repository-card__name {
   min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.repository-card__name:hover {
+  color: var(--color-primary);
+}
+
+.repository-card__name:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-focus);
+}
+
+.repository-card__url {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.repository-card__error {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-base);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-
-.repository-card__meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+  color: var(--color-danger-text, var(--color-danger));
+  font-size: var(--text-xs);
 }
 
 .repository-card__ref {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-}
-
-.repository-card__url {
-  margin: 0;
-  min-width: 0;
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.repository-card__error {
-  margin: 0;
-  padding: var(--space-2) var(--space-2-5);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-subtle);
-  color: var(--color-danger);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 .repository-card__risk {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   min-width: 0;
-  flex: 1;
 }
 
 .repository-card__risk-label {
@@ -773,13 +835,14 @@ defineExpose({
   flex-shrink: 0;
 }
 
-.repository-card :deep(.base-list-card__footer) {
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: var(--space-2);
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--color-border-subtle);
+@media (max-width: 640px) {
+  .repository-catalog-bar__summary {
+    flex-basis: 100%;
+  }
+
+  .repository-card__error {
+    white-space: normal;
+  }
 }
 
 .repository-detail { min-width: 0; }
@@ -806,7 +869,7 @@ defineExpose({
 .repository-detail__notice a:hover { text-decoration: underline; }
 
 .repository-alert { display: flex; gap: var(--space-2); margin: var(--space-3) 0 0; padding: var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); }
-.repository-alert--error { background: var(--color-danger-subtle); color: var(--color-danger); border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent); }
+.repository-alert--error { background: var(--color-danger-subtle); color: var(--color-danger-text, var(--color-danger)); }
 
 @media (max-width: 760px) {
   .repository-detail__facts { grid-template-columns: 1fr; }

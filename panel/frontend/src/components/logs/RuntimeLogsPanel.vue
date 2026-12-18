@@ -4,87 +4,19 @@
     :class="{ 'logs-panel--embedded': embedded }"
     data-testid="logs-panel-runtime"
   >
-    <!-- Summary Metrics Strip -->
-    <div class="logs-metrics" data-testid="logs-metrics-strip">
-      <div class="logs-metric">
-        <span class="logs-metric__label">{{ t('logs.metricTotal') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ runtimeEntries.length }}</strong>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--danger': runtimeErrorCount > 0 }">
-        <span class="logs-metric__label">{{ t('logs.levelError') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ runtimeErrorCount }}</strong>
-      </div>
-      <div class="logs-metric" :class="{ 'logs-metric--warn': runtimeWarnCount > 0 }">
-        <span class="logs-metric__label">{{ t('logs.metricWarnings') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ runtimeWarnCount }}</strong>
-      </div>
-      <div class="logs-metric">
-        <span class="logs-metric__label">{{ t('logs.metricShown') }}</span>
-        <strong class="logs-metric__value logs-mono">{{ pagedRuntimeEntries.length }} / {{ runtimeEntries.length }}</strong>
-      </div>
-    </div>
-
-    <!-- Runtime Toolbar -->
-    <form class="logs-toolbar" @submit.prevent="loadRuntimeLogs()">
-      <div class="logs-toolbar__row">
-        <div class="logs-field logs-field--agent">
-          <div class="logs-field__header">
-            <span class="logs-field__label">{{ t('logs.agentLabel') }}</span>
-            <StatusPill
-              v-if="selectedAgent"
-              :status="selectedAgentOnline ? 'online' : 'offline'"
-              :label="selectedAgentOnline ? t('common.online') : t('common.offline')"
-              size="sm"
-              data-testid="runtime-agent-status"
-            />
-          </div>
-          <BaseSelect
-            :model-value="agentId"
-            :options="agentOptions"
-            :aria-label="t('logs.agentLabel')"
-            :placeholder="t('logs.noAgents')"
-            :disabled="!agents.length"
-            data-testid="runtime-filter-agent"
-            @update:model-value="handleAgentChange"
-          />
-        </div>
-
-        <label class="logs-field logs-field--grow">
-          <span class="logs-field__label">{{ t('logs.keywordLabel') }}</span>
-          <input
-            v-model.trim="runtimeFilter.q"
-            type="search"
-            class="logs-text-input"
-            :placeholder="t('logs.runtimeKeywordPlaceholder')"
-            data-testid="runtime-filter-q"
-          />
-        </label>
-
-        <div class="logs-toolbar__actions">
-          <BaseButton
-            v-if="hasRuntimeFilters"
-            type="button"
-            variant="secondary"
-            size="md"
-            :disabled="runtimeLoading"
-            data-testid="runtime-reset-filters-btn"
-            @click="resetRuntimeFilters"
-          >
-            {{ t('logs.resetFilters') }}
-          </BaseButton>
-          <BaseButton
-            type="submit"
-            variant="primary"
-            size="md"
-            :loading="runtimeLoading"
-            data-testid="runtime-refresh-btn"
-          >
-            {{ runtimeLoading ? t('common.querying') : t('common.refresh') }}
-          </BaseButton>
-        </div>
-      </div>
-
-      <div class="logs-toolbar__pills">
+    <!-- Filter Toolbar -->
+    <FilterToolbar
+      class="logs-filter-toolbar"
+      :search="runtimeFilter.q"
+      :search-placeholder="t('logs.runtimeKeywordPlaceholder')"
+      :search-label="t('logs.keywordLabel')"
+      :chips="runtimeChips"
+      :filter-title="t('logs.filtersTitle')"
+      @update:search="handleRuntimeSearch"
+      @remove-chip="removeRuntimeChip"
+      @clear-all="resetRuntimeFilters"
+    >
+      <template #filters>
         <div class="logs-pill-group" role="group" :aria-label="t('logs.levelLabel')" data-testid="runtime-filter-level">
           <span class="logs-pill-group__label">{{ t('logs.levelLabel') }}</span>
           <div class="logs-pill-group__items">
@@ -123,32 +55,94 @@
             </button>
           </div>
         </div>
-      </div>
 
-      <div v-if="runtimeFilter.timeRange === 'custom'" class="logs-custom-time">
-        <label class="logs-field">
-          <span class="logs-field__label">{{ t('logs.startTime') }}</span>
-          <input
-            v-model="runtimeFilter.since"
-            type="datetime-local"
-            class="logs-text-input"
-            data-testid="runtime-filter-since"
+        <form v-if="runtimeFilter.timeRange === 'custom'" class="logs-custom-time" @submit.prevent="loadRuntimeLogs()">
+          <label class="logs-filter-field">
+            <span class="logs-field__label">{{ t('logs.startTime') }}</span>
+            <input
+              v-model="runtimeFilter.since"
+              type="datetime-local"
+              class="logs-text-input"
+              data-testid="runtime-filter-since"
+            />
+          </label>
+          <label class="logs-filter-field">
+            <span class="logs-field__label">{{ t('logs.endTime') }}</span>
+            <input
+              v-model="runtimeFilter.until"
+              type="datetime-local"
+              class="logs-text-input"
+              data-testid="runtime-filter-until"
+            />
+          </label>
+          <BaseButton type="submit" variant="secondary" size="sm" :disabled="runtimeLoading">
+            {{ t('logs.applyCustomTime') }}
+          </BaseButton>
+        </form>
+      </template>
+
+      <template #actions>
+        <div class="logs-agent-select">
+          <BaseSelect
+            :model-value="agentId"
+            :options="agentOptions"
+            :aria-label="t('logs.agentLabel')"
+            :placeholder="t('logs.noAgents')"
+            :disabled="!agents.length"
+            data-testid="runtime-filter-agent"
+            @update:model-value="handleAgentChange"
           />
-        </label>
-        <label class="logs-field">
-          <span class="logs-field__label">{{ t('logs.endTime') }}</span>
-          <input
-            v-model="runtimeFilter.until"
-            type="datetime-local"
-            class="logs-text-input"
-            data-testid="runtime-filter-until"
+          <StatusPill
+            v-if="selectedAgent"
+            :status="selectedAgentOnline ? 'online' : 'offline'"
+            :label="selectedAgentOnline ? t('common.online') : t('common.offline')"
+            size="sm"
+            data-testid="runtime-agent-status"
           />
-        </label>
-        <BaseButton type="submit" variant="secondary" size="sm" :disabled="runtimeLoading">
-          {{ t('logs.applyCustomTime') }}
+        </div>
+        <BaseButton
+          v-if="hasRuntimeFilters"
+          type="button"
+          variant="ghost"
+          :disabled="runtimeLoading"
+          data-testid="runtime-reset-filters-btn"
+          @click="resetRuntimeFilters"
+        >
+          {{ t('logs.resetFilters') }}
         </BaseButton>
+        <BaseButton
+          type="button"
+          variant="secondary"
+          :loading="runtimeLoading"
+          :aria-label="t('common.refresh')"
+          :title="t('common.refresh')"
+          data-testid="runtime-refresh-btn"
+          @click="loadRuntimeLogs()"
+        >
+          <span class="i-ph-arrow-clockwise" aria-hidden="true"></span>
+        </BaseButton>
+      </template>
+    </FilterToolbar>
+
+    <!-- Summary Metrics -->
+    <dl class="logs-metrics" data-testid="logs-metrics-strip">
+      <div class="logs-metric">
+        <dt class="logs-metric__label">{{ t('logs.metricTotal') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ runtimeEntries.length }}</dd>
       </div>
-    </form>
+      <div class="logs-metric" :class="{ 'logs-metric--danger': runtimeErrorCount > 0 }">
+        <dt class="logs-metric__label">{{ t('logs.levelError') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ runtimeErrorCount }}</dd>
+      </div>
+      <div class="logs-metric" :class="{ 'logs-metric--warn': runtimeWarnCount > 0 }">
+        <dt class="logs-metric__label">{{ t('logs.metricWarnings') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ runtimeWarnCount }}</dd>
+      </div>
+      <div class="logs-metric">
+        <dt class="logs-metric__label">{{ t('logs.metricShown') }}</dt>
+        <dd class="logs-metric__value logs-mono">{{ pagedRuntimeEntries.length }} / {{ runtimeEntries.length }}</dd>
+      </div>
+    </dl>
 
     <!-- Runtime Banners -->
     <BaseCallout
@@ -347,11 +341,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import FilterToolbar from '../base/FilterToolbar.vue'
 import StatusPill from '../base/StatusPill.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
 import * as logsApi from '../../api/logs'
@@ -362,6 +357,7 @@ import {
   isAgentOnline,
   isAgentReachable,
   isInteractiveEventTarget,
+  logFilterChip,
   resolveTimeWindow,
   runtimeLevelTone,
   safeApiFn
@@ -497,6 +493,47 @@ function selectRuntimeTimeRange(nextVal) {
   }
 }
 
+const runtimeChips = computed(() => {
+  const chips = []
+  if (runtimeFilter.level) {
+    const pill = runtimeLevelPills.value.find((item) => item.value === runtimeFilter.level)
+    chips.push(logFilterChip(t, 'level', t('logs.levelLabel'), pill?.label || runtimeFilter.level))
+  }
+  if (runtimeFilter.timeRange) {
+    const pill = timeRangePills.value.find((item) => item.value === runtimeFilter.timeRange)
+    chips.push(logFilterChip(t, 'time', t('logs.timeRangeLabel'), pill?.label || runtimeFilter.timeRange))
+  }
+  return chips
+})
+
+let searchTimer = null
+
+function clearSearchTimer() {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+}
+
+// Keyword search applies after a short pause (or immediately when cleared).
+function handleRuntimeSearch(value) {
+  runtimeFilter.q = String(value || '').trim() ? String(value) : ''
+  clearSearchTimer()
+  if (!runtimeFilter.q) {
+    loadRuntimeLogs()
+    return
+  }
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    loadRuntimeLogs()
+  }, 400)
+}
+
+function removeRuntimeChip(key) {
+  if (key === 'level') selectRuntimeLevel('')
+  else if (key === 'time') selectRuntimeTimeRange('')
+}
+
 function handleRuntimePageSizeChange(val) {
   runtimePageSize.value = Number(val) || 50
   runtimePage.value = 1
@@ -521,6 +558,7 @@ function handleRetry() {
 }
 
 async function loadRuntimeLogs({ fromPoll = false } = {}) {
+  clearSearchTimer()
   const seq = ++runtimeRequestSeq
   runtimeLoading.value = true
   runtimeError.value = ''
@@ -556,7 +594,7 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
     const { since, until } = resolveTimeWindow(runtimeFilter)
     const res = await fetchRuntimeFn(props.agentId, {
       level: runtimeFilter.level,
-      q: runtimeFilter.q,
+      q: String(runtimeFilter.q || '').trim(),
       since,
       until,
       limit: 200
@@ -597,6 +635,8 @@ onMounted(() => {
     loadRuntimeLogs()
   }
 })
+
+onBeforeUnmount(clearSearchTimer)
 
 defineExpose({
   refresh: loadRuntimeLogs,
