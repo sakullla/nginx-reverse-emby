@@ -10,38 +10,32 @@
     :data-testid="`service-card-${service.id}`"
   >
     <div class="svc-card__head">
-      <div class="svc-card__identity">
-        <label v-if="selectable" class="svc-card__check" @click.stop>
-          <input
-            type="checkbox"
-            class="svc-card__checkbox"
-            :checked="selected"
-            :aria-label="t('ui.table.selectRow', { name: displayName })"
-            data-testid="service-card-checkbox"
-            @change="$emit('toggle-select', service.id)"
-          />
-        </label>
-
-        <BaseBadge
-          :tone="service.kind === 'web' ? 'primary' : 'neutral'"
-          size="sm"
-          data-testid="service-kind-badge"
-        >
-          {{ kindLabel }}
-        </BaseBadge>
-
-        <BaseBadge v-if="portModeLabel" tone="neutral" size="sm" mono>
-          {{ portModeLabel }}
-        </BaseBadge>
-
-        <RouterLink
-          class="svc-card__name"
-          :to="{ name: 'service-detail', params: { id: String(service.id) } }"
-          data-testid="service-card-link"
-        >
-          {{ displayName }}
-        </RouterLink>
-      </div>
+      <label v-if="selectable" class="svc-card__check" @click.stop>
+        <input
+          type="checkbox"
+          class="svc-card__checkbox"
+          :checked="selected"
+          :aria-label="t('ui.table.selectRow', { name: displayName })"
+          data-testid="service-card-checkbox"
+          @change="$emit('toggle-select', service.id)"
+        />
+      </label>
+      <span
+        class="svc-card__kind"
+        :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
+        :title="kindLabel"
+        role="img"
+        :aria-label="kindLabel"
+        data-testid="service-kind-badge"
+      ></span>
+      <RouterLink
+        class="svc-card__name"
+        :to="{ name: 'service-detail', params: { id: String(service.id) } }"
+        data-testid="service-card-link"
+      >
+        {{ displayName }}
+      </RouterLink>
+      <BaseBadge v-if="portModeLabel" tone="neutral" size="sm" mono>{{ portModeLabel }}</BaseBadge>
 
       <div class="svc-card__head-actions">
         <ServiceStatusBadge :service="service" size="sm" />
@@ -65,15 +59,14 @@
     </div>
 
     <div class="svc-card__entry-row">
-      <div class="svc-card__entry">
-        <CopyField
-          :value="entryAddress"
-          :label="t('serviceCenter.fields.entryAddress')"
-          inline
-          mono
-          data-testid="service-card-entry"
-        />
-      </div>
+      <CopyField
+        class="svc-card__entry"
+        :value="entryAddress"
+        :label="t('serviceCenter.fields.entryAddress')"
+        inline
+        mono
+        data-testid="service-card-entry"
+      />
       <a
         v-if="openHref"
         class="svc-card__open-link"
@@ -84,63 +77,38 @@
         data-testid="service-card-open"
       >
         {{ t('serviceCenter.actions.open') }}
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-          <polyline points="15 3 21 3 21 9" />
-          <line x1="10" y1="14" x2="21" y2="3" />
-        </svg>
+        <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
       </a>
     </div>
 
     <div class="svc-card__meta">
-      <div class="svc-card__meta-item">
-        <span class="svc-card__meta-label">{{ t('serviceCenter.fields.entryNode') }}</span>
-        <span class="svc-card__meta-value">
-          {{ entryAgentLabel }}
-          <template v-if="serviceAgentLabel">
-            <span class="svc-card__arrow" aria-hidden="true">→</span>
-            {{ serviceAgentLabel }}
-          </template>
-        </span>
-      </div>
-
-      <div class="svc-card__meta-item">
-        <span class="svc-card__meta-label">{{ t('serviceCenter.fields.path') }}</span>
-        <span class="svc-card__meta-value">
-          <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
-        </span>
-      </div>
-
-      <div class="svc-card__meta-item svc-card__meta-item--wide">
-        <span class="svc-card__meta-label">{{ t('serviceCenter.fields.backends') }}</span>
-        <span class="svc-card__meta-value svc-card__meta-value--mono" :title="backendsSummary">
-          {{ backendsSummary }}
-        </span>
-      </div>
-
-      <div v-if="certInfo.applicable" class="svc-card__meta-item">
-        <span class="svc-card__meta-label">{{ t('serviceCenter.fields.certificate') }}</span>
-        <span class="svc-card__meta-value">
-          <BaseBadge :tone="certInfo.tone" size="sm" :title="certInfo.detail || undefined">
-            {{ certInfo.label }}
-          </BaseBadge>
-        </span>
-      </div>
+      <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
+      <span class="svc-card__nodes" :title="t('serviceCenter.fields.entryNode')">
+        {{ entryAgentLabel }}<template v-if="serviceAgentLabel"> → {{ serviceAgentLabel }}</template>
+      </span>
+      <BaseBadge
+        v-if="certInfo.applicable"
+        :tone="certInfo.tone"
+        size="sm"
+        :title="certInfo.detail || undefined"
+      >
+        {{ certInfo.label }}
+      </BaseBadge>
+      <span class="svc-card__backend" :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`">{{ backendsSummary }}</span>
     </div>
 
     <div v-if="trafficState && trafficState.state !== 'disabled'" class="svc-card__traffic" data-testid="service-card-traffic">
+      <span class="svc-card__traffic-label">{{ t('serviceCenter.fields.traffic') }}</span>
       <TrafficBar
         v-if="trafficState.state === 'ready' && trafficState.bucket"
+        compact
         :accounted="trafficState.bucket.accounted_bytes"
         :rx="trafficState.bucket.rx_bytes"
         :tx="trafficState.bucket.tx_bytes"
         :node-total="trafficState.nodeTotal"
         @click="$emit('open-traffic', service)"
       />
-      <div v-else class="svc-card__traffic-empty" data-testid="service-card-traffic-nodata">
-        <span class="svc-card__meta-label">{{ t('serviceCenter.fields.traffic') }}</span>
-        <span class="svc-card__traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
-      </div>
+      <span v-else class="svc-card__traffic-nodata" data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
     </div>
 
     <div v-if="noticeText" class="svc-card__notice" :class="`svc-card__notice--${noticeTone}`" data-testid="service-card-notice">
@@ -295,48 +263,34 @@ function handleMenuSelect(item) {
 .svc-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
+  gap: var(--space-2-5);
+  min-width: 0;
+  padding: var(--space-3-5) var(--space-4);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
-  min-width: 0;
+  box-shadow: var(--shadow-surface);
+  transition: box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .svc-card:hover {
-  border-color: var(--color-border-strong);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-surface-hover);
 }
 
 .svc-card--selected {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary-50) 35%, var(--color-bg-surface));
+  background: var(--color-primary-50);
+  box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-surface);
 }
 
-.svc-card--disabled {
-  opacity: 0.78;
-}
-
-.svc-card--attention {
-  border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-border-default));
+.svc-card--disabled .svc-card__name,
+.svc-card--deleting {
+  opacity: 0.72;
 }
 
 .svc-card__head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
-}
-
-.svc-card__identity {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  min-width: 0;
-  flex: 1;
 }
 
 .svc-card__check {
@@ -346,22 +300,32 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__checkbox {
-  width: 15px;
-  height: 15px;
+  width: 1rem;
+  height: 1rem;
   margin: 0;
   accent-color: var(--color-primary);
-  cursor: pointer;
+}
+
+.svc-card__kind {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--color-primary);
+}
+
+.svc-card--attention .svc-card__kind {
+  color: var(--color-warning-text);
 }
 
 .svc-card__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
   text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
 }
 
 .svc-card__name:hover {
@@ -369,40 +333,34 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__head-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
+  margin-left: auto;
   flex-shrink: 0;
 }
 
 .svc-card__entry-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  border: 1px solid var(--color-border-subtle);
   min-width: 0;
 }
 
 .svc-card__entry {
+  flex: 1 1 auto;
   min-width: 0;
-  flex: 1;
-  overflow: hidden;
 }
 
 .svc-card__open-link {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-1);
+  flex-shrink: 0;
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   text-decoration: none;
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .svc-card__open-link:hover {
@@ -410,61 +368,47 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__meta {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-
-.svc-card__meta-item {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5) var(--space-2);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.svc-card__nodes {
   min-width: 0;
 }
 
-.svc-card__meta-item--wide {
-  grid-column: 1 / -1;
-}
-
-.svc-card__meta-label {
-  font-size: var(--text-2xs);
-  color: var(--color-text-tertiary);
-}
-
-.svc-card__meta-value {
-  font-size: var(--text-xs);
-  color: var(--color-text-primary);
+.svc-card__backend {
+  flex: 1 1 8rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.svc-card__meta-value--mono {
+  color: var(--color-text-tertiary);
   font-family: var(--font-mono);
 }
 
-.svc-card__arrow {
-  color: var(--color-text-muted);
-  margin: 0 2px;
-}
-
 .svc-card__traffic {
-  min-width: 0;
-}
-
-.svc-card__traffic-empty {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
+  gap: var(--space-2);
+  min-width: 0;
   font-size: var(--text-xs);
 }
 
-.svc-card__traffic-nodata {
+.svc-card__traffic :deep(.traffic-bar--compact) {
+  flex: 1 1 auto;
+}
+
+.svc-card__traffic-label {
   color: var(--color-text-tertiary);
+}
+
+.svc-card__traffic-nodata {
+  color: var(--color-text-muted);
 }
 
 .svc-card__notice {
@@ -472,29 +416,14 @@ function handleMenuSelect(item) {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2-5);
   border-radius: var(--radius-md);
   font-size: var(--text-xs);
-  line-height: 1.4;
 }
 
-.svc-card__notice--warning {
-  background: var(--color-warning-50);
-  color: var(--color-text-primary);
-  border: 1px solid color-mix(in srgb, var(--color-warning) 28%, transparent);
-}
-
-.svc-card__notice--danger {
-  background: var(--color-danger-50);
-  color: var(--color-danger);
-  border: 1px solid color-mix(in srgb, var(--color-danger) 28%, transparent);
-}
-
-.svc-card__notice--info {
-  background: var(--color-primary-50);
-  color: var(--color-text-primary);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, transparent);
-}
+.svc-card__notice--info { background: var(--color-info-50); color: var(--color-info-text); }
+.svc-card__notice--warning { background: var(--color-warning-50); color: var(--color-warning-text); }
+.svc-card__notice--danger { background: var(--color-danger-50); color: var(--color-danger-text); }
 
 .svc-card__notice-text {
   min-width: 0;
@@ -502,15 +431,9 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__notice-link {
-  color: var(--color-primary);
-  font-weight: var(--font-medium);
-  text-decoration: none;
-  white-space: nowrap;
   flex-shrink: 0;
-}
-
-.svc-card__notice-link:hover {
-  text-decoration: underline;
+  color: inherit;
+  font-weight: var(--font-semibold);
 }
 
 .svc-card__tags {
@@ -520,29 +443,24 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__tag {
-  padding: 2px var(--space-2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-full);
+  padding: 0 var(--space-1-5);
+  height: 1.25rem;
+  border: 0;
+  border-radius: var(--radius-pill);
   background: var(--color-bg-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--text-2xs);
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: var(--text-xs);
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
 .svc-card__tag:hover {
-  border-color: var(--color-primary-300);
+  background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
-@media (max-width: 640px) {
-  .svc-card__head {
-    flex-wrap: wrap;
-  }
-
-  .svc-card__head-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
+.svc-card__tag:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 </style>

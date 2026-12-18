@@ -1,5 +1,7 @@
-// Capture scenario: Service Center list (true empty, cards, table, filtered empty),
-// service detail (all 6 tabs) and delete confirmation modal.
+// Capture scenario: Service Center list (true empty, compact rows, cards, filter
+// panel, filtered empty), service detail (4 tabs) and delete confirmation modal.
+// Also checks the density target: >= 10 rows in the viewport at 1360x1000 and
+// the first row in the viewport at 390px.
 // Fixture IDs align with devMocks/areas/services.js (id=1 Emby, id=2 Jellyfin
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
@@ -126,7 +128,7 @@ export const steps = [
   {
     name: 'services',
     order: 300,
-    async run({ page, L, json, capture, open, closeDialog }) {
+    async run({ page, width, L, json, capture, open, withMockFlags }) {
       const services = buildFixtureServices()
       let returnEmptyServices = false
 
@@ -202,78 +204,111 @@ export const steps = [
       }
 
       await page.route('**/panel-api/**', routeHandler)
+      const densityProblems = []
       try {
-        // 0. True Empty State (both web & port examples)
+        // 0. True Empty State (both web & port examples). DEV builds read the
+        // in-browser mocks, preview builds the route handler above.
+        // The mock flags live in localStorage: load the app origin first.
+        await open('/services', L('发布服务', 'Publish Service'))
         returnEmptyServices = true
-        await open('/services', L('还没有服务', 'No services yet'))
-        await page.locator('[data-testid="services-example-web"]').waitFor({ timeout: 5000 })
-        await page.locator('[data-testid="services-example-port"]').waitFor({ timeout: 5000 })
-        await capture('services-empty')
+        await withMockFlags({ emptyServices: true }, async () => {
+          await page.locator('main').getByText(L('还没有服务', 'No services yet')).first().waitFor({ timeout: 20000 })
+          await page.locator('[data-testid="services-example-web"]').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="services-example-port"]').waitFor({ timeout: 5000 })
+          await capture('services-empty')
+        }, { urlPath: '/services' })
         returnEmptyServices = false
 
-        // 1. Populated List (Cards)
+        // 1. Populated list: compact rows (default view)
+        await page.evaluate(() => localStorage.removeItem('nre_services_view_mode'))
         await open('/services', 'Emby 家庭影院')
+        await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
+        const density = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll('[data-testid="services-data-table"] [data-testid]')]
+            .filter((el) => /^service-row-\d+$/.test(el.dataset.testid))
+          const fullyVisible = rows.filter((el) => {
+            const rect = el.getBoundingClientRect()
+            return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+          })
+          const first = rows[0]?.getBoundingClientRect()
+          return {
+            total: rows.length,
+            visible: fullyVisible.length,
+            firstInViewport: Boolean(first && first.top >= 0 && first.top < window.innerHeight)
+          }
+        })
+        if (width >= 1360 && density.visible < 10) {
+          densityProblems.push(`expected >= 10 service rows in the viewport at ${width}px, got ${density.visible}/${density.total}`)
+        }
+        if (width <= 390 && !density.firstInViewport) {
+          densityProblems.push(`first service row is not in the viewport at ${width}px`)
+        }
+        console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first in viewport=${density.firstInViewport}`)
         await capture('services-list')
 
-        // 2. Table View
-        await page.locator('[data-testid="services-view-table"]').click()
-        await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
-        await capture('services-table')
-        await page.locator('[data-testid="services-view-cards"]').click()
+        // 2. Filter panel (node / status / tag / sort)
+        // Popover on wide screens, drawer on narrow ones: both have the Done button.
+        const filterDone = page.locator('[data-testid="filter-toolbar-done"]:visible')
+        await page.locator('[data-testid="filter-toolbar-trigger"]').click()
+        await filterDone.first().waitFor({ timeout: 5000 })
+        await capture('services-filter-panel')
+        await filterDone.first().click()
+        await page.locator('[data-testid="filter-toolbar-done"]:visible').first().waitFor({ state: 'detached', timeout: 4000 }).catch(() => {})
+        await page.waitForTimeout(300)
 
-        // 3. Port Kind Filter
-        await page.locator('[data-testid="services-kind"] [data-value="port"]').click()
+        // 3. Card view
+        await page.locator('[data-testid="services-view-cards"]').click()
+        await page.locator('[data-testid="services-cards-grid"]').waitFor({ timeout: 5000 })
+        await capture('services-cards')
+        await page.locator('[data-testid="services-view-list"]').click()
+        await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
+
+        // 4. Port Kind Filter
+        await page.locator('[data-testid="services-filters"] .filter-toolbar__segments [data-value="port"]').click()
         await page.waitForURL(/kind=port/)
         await capture('services-port')
 
-        // 4. Filtered Empty State
+        // 5. Filtered Empty State
         await open('/services?q=nonexistent-service-xyz', L('没有匹配的服务', 'No matching services'))
         await capture('services-filtered-empty')
 
-        // 5. Legacy /rules redirect check
+        // 6. Legacy /rules redirect check
         await open('/rules', 'Emby 家庭影院')
         await page.waitForURL(/kind=web/)
 
-        // 6. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + relay topology)
+        // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + relay topology)
         await open('/services/2', 'Jellyfin 平滑切换')
         await page.locator('[data-testid="service-topology-diagram"]').waitFor({ timeout: 5000 })
         await capture('service-detail-overview')
 
-        // 7. Delete Confirmation Modal
+        // 8. Detail: Settings Tab (Common + Advanced)
+        await page.locator('[role="tab"]').nth(1).click()
+        await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
+        await capture('service-detail-settings')
+
+        // 9. Delete Confirmation Modal (danger zone)
         await page.locator('[data-testid="detail-delete-btn"]').click()
         await page.locator('[data-testid="service-delete-content"]').waitFor({ timeout: 4000 })
         await capture('service-delete-modal')
         await page.locator('[data-testid="service-delete-cancel"]').click()
         await page.locator('[data-testid="service-delete-content"]').waitFor({ state: 'hidden', timeout: 4000 })
 
-        // 8. Detail: Settings Tab (F3a Editor)
-        await page.locator('[role="tab"]').nth(1).click()
-        await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
-        await capture('service-detail-settings')
-
-        // 9. Detail: Traffic Tab
+        // 10. Detail: Traffic & Logs Tab
         await page.locator('[role="tab"]').nth(2).click()
         await page.locator('[data-testid="service-traffic-tab"]').waitFor({ timeout: 5000 })
-        await capture('service-detail-traffic')
-
-        // 10. Detail: Logs Tab
-        await page.locator('[role="tab"]').nth(3).click()
         await page.locator('[data-testid="logs-panel-access"]').waitFor({ timeout: 5000 })
-        await capture('service-detail-logs')
+        await capture('service-detail-activity')
 
-        // 11. Detail: Diagnostics Tab
-        await page.locator('[role="tab"]').nth(4).click()
+        // 11. Detail: Diagnostics Tab (diagnostics, checks, client check, resources)
+        await page.locator('[role="tab"]').nth(3).click()
         await page.locator('[data-testid="diagnostic-run-btn"]').click()
         await page.locator('[data-testid="diagnostic-conclusion"]').waitFor({ timeout: 10000 })
-        await capture('service-detail-diagnostics')
-
-        // 12. Detail: Resources Tab
-        await page.locator('[role="tab"]').nth(5).click()
         await page.locator('[data-testid="service-resources-tab"]').waitFor({ timeout: 5000 })
-        await capture('service-detail-resources')
+        await capture('service-detail-diagnostics')
       } finally {
         await page.unroute('**/panel-api/**', routeHandler)
       }
+      if (densityProblems.length) throw new Error(densityProblems.join('; '))
     }
   }
 ]

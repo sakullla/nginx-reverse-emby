@@ -1,7 +1,6 @@
 <template>
   <BaseField
     :label="t('serviceWizard.entryStep.portModeLabel')"
-    :description="t('serviceWizard.entryStep.portModeDesc')"
     :error="error"
   >
     <div class="wiz-port-modes" role="radiogroup" :aria-label="t('serviceWizard.entryStep.portModeLabel')">
@@ -88,17 +87,19 @@ function selectPortMode(id) {
 <style scoped>
 .wiz-port-modes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2-5);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 .wiz-mode-card {
   display: grid;
+  align-content: start;
   gap: 2px;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  min-width: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -107,14 +108,13 @@ function selectPortMode(id) {
 }
 
 .wiz-mode-card:hover {
-  border-color: var(--color-primary-300);
   background: var(--color-bg-hover);
 }
 
-.wiz-mode-card--active {
+.wiz-mode-card--active,
+.wiz-mode-card--active:hover {
   border-color: var(--color-primary);
   background: var(--color-primary-50);
-  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .wiz-mode-card:focus-visible {
@@ -128,15 +128,25 @@ function selectPortMode(id) {
   color: var(--color-text-primary);
 }
 
+.wiz-mode-card--active .wiz-mode-card__title {
+  color: var(--color-primary);
+}
+
 .wiz-mode-card__desc {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.4;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1279px) {
   .wiz-port-modes {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 420px) {
+  .wiz-mode-card__desc {
+    display: none;
   }
 }
 </style>

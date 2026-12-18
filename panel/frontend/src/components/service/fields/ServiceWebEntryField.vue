@@ -34,7 +34,7 @@
     </BaseField>
 
     <template v-if="showHttpsOptions && isHttps">
-      <BaseField :error="errors['entry.redirect_http_to_https']">
+      <BaseField v-if="showRedirect" :error="errors['entry.redirect_http_to_https']">
         <BaseSwitch
           v-model="draft.redirect_http_to_https"
           :label="t('serviceFields.webEntry.redirectLabel')"
@@ -45,7 +45,7 @@
 
       <div class="svc-grid-2">
         <BaseField
-          v-if="draft.redirect_http_to_https"
+          v-if="showRedirect && draft.redirect_http_to_https"
           :label="t('serviceFields.webEntry.redirectStatusLabel')"
           :error="errors['entry.redirect_http_status']"
         >
@@ -59,6 +59,7 @@
         </BaseField>
 
         <BaseField
+          v-if="showHttp3"
           :label="t('serviceFields.webEntry.http3Label')"
           :description="t('serviceFields.webEntry.http3Desc')"
           :error="errors['entry.http3_enabled']"
@@ -86,7 +87,10 @@ const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
   showFrontendUrl: { type: Boolean, default: true },
-  showHttpsOptions: { type: Boolean, default: true }
+  showHttpsOptions: { type: Boolean, default: true },
+  // Fine-grained HTTPS options (both gated by showHttpsOptions).
+  showRedirect: { type: Boolean, default: true },
+  showHttp3: { type: Boolean, default: true }
 })
 
 const { t } = useI18n()

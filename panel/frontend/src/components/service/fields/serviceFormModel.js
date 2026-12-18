@@ -666,8 +666,9 @@ export function computeEditorCustomizations(draft) {
       ((draft.response_headers || []).some((h) => text(h.name)) ? 1 : 0) +
       (draft.cors?.enabled ? 1 : 0)
 
+    // Redirect and backends live in the always-visible "Common" section;
+    // the counts below cover the advanced sections only.
     const protocolPerf =
-      (draft.redirect_http_to_https && Number(draft.redirect_http_status) === 308 ? 1 : 0) +
       (draft.http3_mode !== 'inherit' ? 1 : 0) +
       (draft.rillight_acceleration ? 1 : 0) +
       (draft.proxy_redirect === false ? 1 : 0) +
@@ -676,9 +677,10 @@ export function computeEditorCustomizations(draft) {
 
     const multiBackends = draft.web_backend_mode === 'plugin_provider' ||
       (draft.web_backends || []).filter((b) => text(b.url)).length > 1
-    const upstreamTimeouts =
+    const backendsLb =
       (multiBackends ? 1 : 0) +
-      (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0) +
+      (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0)
+    const upstreamTimeouts =
       ((draft.upstream_tls?.insecure_skip_verify || text(draft.upstream_tls?.server_name)) ? 1 : 0) +
       ((parseOptionalInt(draft.timeouts?.dial_ms) > 0 || parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 || parseOptionalInt(draft.timeouts?.response_header_ms) > 0) ? 1 : 0)
 
@@ -698,6 +700,7 @@ export function computeEditorCustomizations(draft) {
       accessSecurity,
       headersCors,
       protocolPerf,
+      backendsLb,
       upstreamTimeouts,
       routingRelay,
       loggingMeta

@@ -56,7 +56,8 @@ export default {
       traffic: 'Traffic',
       status: 'Status',
       tags: 'Tags',
-      updatedAt: 'Updated'
+      updatedAt: 'Updated',
+      nodes: 'Nodes'
     },
     actions: {
       create: 'Publish Service',
@@ -75,7 +76,7 @@ export default {
       clearFilters: 'Clear Filters',
       toggleEnabled: 'Toggle enabled state for {name}',
       viewCards: 'Card view',
-      viewTable: 'Table view',
+      viewList: 'List view',
       viewModeAria: 'Switch list layout'
     },
     filters: {
@@ -88,6 +89,8 @@ export default {
       allTags: 'All Tags',
       tagAria: 'Filter by tag',
       filterByTag: 'Filter by tag #{tag}',
+      sortLabel: 'Sort',
+      panelTitle: 'Filter services',
       sortAria: 'Sort services',
       sortUpdatedDesc: 'Recently updated',
       sortIdAsc: 'ID ascending',
@@ -103,8 +106,10 @@ export default {
       pageSizeAria: 'Items per page',
       prevPage: 'Previous',
       nextPage: 'Next',
-      upgradeBannerTitle: 'Some nodes require an upgrade',
-      upgradeBannerBody: '{count} node(s) do not support the Service Center config protocol yet. Services on those nodes show as "Upgrade needed" and hold new changes.',
+      pageDescription: 'Publish websites and ports from your private network safely.',
+      emptyDescription: 'Pick one to start: websites are reached by domain, port forwarding passes TCP/UDP ports through.',
+      upgradeNotice: '{count} node(s) need an upgrade; changes for their services are held.',
+      dismissNotice: 'Hide for this session',
       loadErrorTitle: 'Failed to load services'
     },
     needsUpgrade: {
@@ -200,13 +205,21 @@ export default {
       moreBackends: 'and {count} more'
     },
     overview: {
-      accessTitle: 'Access Address & Verification',
+      accessTitle: 'Access',
+      reachabilityLabel: 'Backend reachability',
+      howToVerify: 'How to verify',
+      moreIssues: '{count} more notice(s)',
+      fewerIssues: 'Hide other notices',
+      trafficTitle: 'Recent traffic',
+      trafficMore: 'View traffic',
+      trafficRange: 'Last {days} days',
+      trafficChartAria: 'Daily traffic for the last 7 days, {total} in total',
       verifyCommandLabel: 'Client connectivity check command',
       externalVerifyHint: 'A passing node-side probe does not prove public firewall or DNS reachability. Run the command above from an external client to verify.',
       nodesTitle: 'Node Apply Progress',
       revisionLabel: 'Config rev r{rev}',
       noNodes: 'No node status reported yet.',
-      summaryTitle: 'Service Summary',
+      summaryTitle: 'Key Information',
       failedTitle: 'Service apply failed',
       degradedTitle: 'Service partially active or dependency degraded'
     },
@@ -255,7 +268,19 @@ export default {
       metaSaved: 'Service metadata updated (no node reload triggered)',
       settingsSaved: 'Service settings saved; waiting for nodes to apply',
       clientCheckUpdated: 'Client verification updated',
-      logsOpenFull: 'Open Full Log Center'
+      logsOpenFull: 'Open Full Log Center',
+      logsTitle: 'Access Logs',
+      edit: 'Edit',
+      enabledLabel: 'Enabled',
+      disabledLabel: 'Disabled',
+      dangerTitle: 'Delete service',
+      dangerDesc: 'Stops every entry and cleans up resources dedicated to this service. The impact is listed before you confirm.',
+      tabs: {
+        overview: 'Overview',
+        settings: 'Settings',
+        activity: 'Traffic & Logs',
+        diagnostics: 'Diagnostics'
+      }
     },
     traffic: {
       title: 'Service Traffic Trend',

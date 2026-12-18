@@ -9,7 +9,7 @@ import {
   hasInvalidPolicyOverlay,
   parsePolicyOverlay
 } from './serviceFormModel'
-import { WIZARD_TEMPLATES, applyWizardTemplate } from '../wizard/wizardTemplates'
+import { WIZARD_TEMPLATES, applyWizardTemplate } from '../composer/serviceTemplates'
 
 describe('serviceFormModel', () => {
   it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {

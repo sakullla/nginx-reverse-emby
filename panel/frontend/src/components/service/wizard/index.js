@@ -1,8 +1,0 @@
-export * from './wizardTemplates'
-export { default as PortAccessModeCards } from './PortAccessModeCards.vue'
-export { default as WizardTypeStep } from './WizardTypeStep.vue'
-export { default as WizardBackendStep } from './WizardBackendStep.vue'
-export { default as WizardEntryStep } from './WizardEntryStep.vue'
-export { default as WizardPathHttpsStep } from './WizardPathHttpsStep.vue'
-export { default as WizardConfirmStep } from './WizardConfirmStep.vue'
-export { default as WizardProgressStep } from './WizardProgressStep.vue'

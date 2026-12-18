@@ -56,7 +56,8 @@ export default {
       traffic: '流量',
       status: '状态',
       tags: '标签',
-      updatedAt: '更新时间'
+      updatedAt: '更新时间',
+      nodes: '节点'
     },
     actions: {
       create: '发布服务',
@@ -75,7 +76,7 @@ export default {
       clearFilters: '清除筛选',
       toggleEnabled: '切换服务 {name} 的启用状态',
       viewCards: '卡片视图',
-      viewTable: '表格视图',
+      viewList: '列表视图',
       viewModeAria: '切换列表视图'
     },
     filters: {
@@ -88,6 +89,8 @@ export default {
       allTags: '全部标签',
       tagAria: '按标签筛选',
       filterByTag: '按标签 #{tag} 筛选',
+      sortLabel: '排序',
+      panelTitle: '筛选服务',
       sortAria: '排序方式',
       sortUpdatedDesc: '最近更新',
       sortIdAsc: 'ID 升序',
@@ -103,8 +106,10 @@ export default {
       pageSizeAria: '每页条数',
       prevPage: '上一页',
       nextPage: '下一页',
-      upgradeBannerTitle: '部分节点需要升级',
-      upgradeBannerBody: '有 {count} 个节点尚未支持服务中心配置协议，涉及这些节点的服务会显示为“需升级”并暂缓下发新配置。',
+      pageDescription: '把内网的网站和端口安全地发布出去。',
+      emptyDescription: '选择一种开始：网站通过域名访问，端口转发直接转发 TCP/UDP 端口。',
+      upgradeNotice: '{count} 个节点需要升级，涉及的服务会暂缓下发新配置。',
+      dismissNotice: '本次会话不再提示',
       loadErrorTitle: '加载服务列表失败'
     },
     needsUpgrade: {
@@ -200,13 +205,21 @@ export default {
       moreBackends: '以及另外 {count} 个后端'
     },
     overview: {
-      accessTitle: '访问地址与验证',
+      accessTitle: '访问',
+      reachabilityLabel: '后端可达性',
+      howToVerify: '如何验证',
+      moreIssues: '还有 {count} 条提示',
+      fewerIssues: '收起其余提示',
+      trafficTitle: '最近流量',
+      trafficMore: '查看流量',
+      trafficRange: '近 {days} 天',
+      trafficChartAria: '近 7 天每日流量，合计 {total}',
       verifyCommandLabel: '客户端连通性验证命令',
       externalVerifyHint: '节点侧探测成功不代表公网防火墙和 DNS 已放行，建议在真实客户端执行以上命令验证。',
       nodesTitle: '节点生效进度',
       revisionLabel: '配置版本 r{rev}',
       noNodes: '暂无关联节点状态。',
-      summaryTitle: '基础信息',
+      summaryTitle: '关键信息',
       failedTitle: '服务配置应用失败',
       degradedTitle: '服务部分生效或依赖异常'
     },
@@ -255,7 +268,19 @@ export default {
       metaSaved: '服务基础信息已更新（未触发节点重新下发）',
       settingsSaved: '服务配置已保存，正在等待节点生效',
       clientCheckUpdated: '客户端访问确认已更新',
-      logsOpenFull: '打开完整日志中心'
+      logsOpenFull: '打开完整日志中心',
+      logsTitle: '访问日志',
+      edit: '编辑',
+      enabledLabel: '已启用',
+      disabledLabel: '已停用',
+      dangerTitle: '删除服务',
+      dangerDesc: '停止所有入口并清理该服务专用的资源，删除前会列出影响。',
+      tabs: {
+        overview: '概览',
+        settings: '设置',
+        activity: '流量与日志',
+        diagnostics: '诊断'
+      }
     },
     traffic: {
       title: '服务流量趋势',

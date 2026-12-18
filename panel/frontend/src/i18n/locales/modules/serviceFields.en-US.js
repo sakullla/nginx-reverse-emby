@@ -231,8 +231,6 @@ export default {
       legacyUnmappedDesc: 'These fields were preserved verbatim during rule migration so no data is lost:'
     },
     editor: {
-      title: 'Advanced Service Settings',
-      subtitle: 'Collapsed by default for clarity. Any section modified from defaults displays a "Customized" badge.',
       basicTitle: 'Identity & Nodes',
       basicDesc: 'Renaming does not push a new revision; changing the entry node triggers cross-node entry cutover.',
       nameLabel: 'Service Name',
@@ -244,7 +242,18 @@ export default {
       nodeOffline: 'Offline',
       nodeNeedsUpgrade: 'Needs upgrade',
       validationBlocked: 'Fix highlighted validation errors before saving',
+      accessTitle: 'Address & Backend',
+      advancedTitle: 'Advanced settings',
+      advancedDesc: 'Collapsed by default. Sections changed from their defaults are marked "Customized".',
+      navAria: 'Settings sections',
+      navHasError: 'This section has errors',
+      sectionPickerLabel: 'Jump to section',
+      changedCount: '{count} unsaved change(s)',
       sections: {
+        basics: {
+          title: 'Common settings',
+          desc: 'Name, nodes, address and backend.'
+        },
         accessSecurity: {
           title: 'Access Control & Security',
           desc: 'Basic Auth, security headers, trusted proxy ranges, and WASM/WAF policy.'
@@ -254,20 +263,20 @@ export default {
           desc: 'Custom upstream request headers, response header mutations, and CORS.'
         },
         protocolPerf: {
-          title: 'Protocol, Redirects & Performance',
-          desc: 'HTTP→HTTPS redirect, HTTP/3, Rillight acceleration, 302/307 rewrite, and User-Agent.'
+          title: 'Protocol & Performance',
+          desc: 'HTTP/3, Rillight acceleration, 302/307 rewrite, proxy headers and User-Agent.'
         },
         upstreamTimeouts: {
-          title: 'Backends, Upstream TLS & Timeouts',
-          desc: 'Multi-backend load balancing, plugin providers, upstream TLS/SNI, and timeouts.'
+          title: 'Backend Mode, Upstream TLS & Timeouts',
+          desc: 'Plugin providers, load balancing, upstream TLS/SNI and timeouts.'
         },
-        portEntryMode: {
-          title: 'Entry Protocol, Port Range, TLS SNI & Proxy Auth',
-          desc: 'Listen protocol, port range offset/fixed mapping, SNI routing, and proxy credentials.'
+        upstreamTls: {
+          title: 'Upstream TLS & Timeouts',
+          desc: 'Upstream certificate verification, SNI and dial/handshake/header timeouts.'
         },
-        portBackends: {
-          title: 'Multi-Backend & Load Balancing',
-          desc: 'Configure multiple host:port backends and distribution strategy.'
+        loadBalancing: {
+          title: 'Load Balancing',
+          desc: 'How traffic is spread across several backends.'
         },
         proxyProtocol: {
           title: 'PROXY Protocol',
@@ -280,6 +289,10 @@ export default {
         loggingMeta: {
           title: 'Policy, Access Logging & Tags',
           desc: 'Policy binding, access log override, service tags, and legacy preserved fields.'
+        },
+        policyLogging: {
+          title: 'Policy & Access Logging',
+          desc: 'Policy binding, access log override and legacy preserved fields.'
         }
       },
       cutover: {

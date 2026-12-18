@@ -231,8 +231,6 @@ export default {
       legacyUnmappedDesc: '以下字段来自旧版规则迁移，系统将原样保留以避免数据丢失：'
     },
     editor: {
-      title: '服务高级设置',
-      subtitle: '默认折叠以保持简洁；任何已偏离默认值的分组都会显示「已自定义」标记。',
       basicTitle: '基本信息与节点',
       basicDesc: '修改服务名称不会重新下发；更改入口节点将触发跨节点入口切换。',
       nameLabel: '服务名称',
@@ -244,7 +242,18 @@ export default {
       nodeOffline: '离线',
       nodeNeedsUpgrade: '需升级',
       validationBlocked: '请先修正标红的配置错误后再保存',
+      accessTitle: '访问地址与后端',
+      advancedTitle: '高级设置',
+      advancedDesc: '默认折叠；改过默认值的分节会显示「已自定义」标记。',
+      navAria: '设置分节',
+      navHasError: '此分节有错误',
+      sectionPickerLabel: '跳转到分节',
+      changedCount: '{count} 项未保存的修改',
       sections: {
+        basics: {
+          title: '常用设置',
+          desc: '名称、节点、访问地址与后端。'
+        },
         accessSecurity: {
           title: '访问控制与安全',
           desc: 'Basic Auth、安全响应头、受信任代理网段与 WASM/WAF 策略。'
@@ -254,20 +263,20 @@ export default {
           desc: '自定义转发请求头、响应头改写与浏览器跨域策略。'
         },
         protocolPerf: {
-          title: '协议、重定向与加速',
-          desc: 'HTTP→HTTPS 跳转、HTTP/3、Rillight 流式加速、302/307 重写与 User-Agent。'
+          title: '协议与加速',
+          desc: 'HTTP/3、Rillight 流式加速、302/307 重写、代理请求头与 User-Agent。'
         },
         upstreamTimeouts: {
-          title: '多后端、上游 TLS 与超时',
-          desc: '多后端负载均衡、插件后端、上游证书校验/SNI 与三段超时。'
+          title: '后端模式、上游 TLS 与超时',
+          desc: '插件后端、负载均衡、上游证书校验/SNI 与三段超时。'
         },
-        portEntryMode: {
-          title: '入口协议、端口段、TLS SNI 与代理鉴权',
-          desc: '修改监听协议、端口段偏移/固定映射、SNI 分流域名与代理入口账号。'
+        upstreamTls: {
+          title: '上游 TLS 与超时',
+          desc: '上游证书校验、SNI 与连接/握手/响应头超时。'
         },
-        portBackends: {
-          title: '多后端与负载均衡',
-          desc: '配置多个后端主机端口及流量分发策略。'
+        loadBalancing: {
+          title: '负载均衡',
+          desc: '多个后端时的流量分发策略。'
         },
         proxyProtocol: {
           title: 'PROXY Protocol',
@@ -280,6 +289,10 @@ export default {
         loggingMeta: {
           title: '策略、访问日志与标签',
           desc: '策略绑定、访问日志开关、服务标签与迁移保留项。'
+        },
+        policyLogging: {
+          title: '策略与访问日志',
+          desc: '策略绑定、访问日志开关与迁移保留项。'
         }
       },
       cutover: {

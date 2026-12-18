@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ServiceSettingsEditor from './ServiceSettingsEditor.vue'
+import { createEmptyDraft } from '../fields/serviceFormModel'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
 
 const BASE_WEB_SERVICE = {
@@ -211,13 +212,13 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
       }
     })
 
-    // Port range & backends
-    await wrapper.get('[data-test="editor-section-port-entry-mode"] .workbench-section__trigger').trigger('click')
-    await wrapper.get('[data-testid="port-range-switch"] button').trigger('click')
-    await wrapper.get('[data-testid="port-listen-port-end-input"] input').setValue('25600')
-
-    await wrapper.get('[data-test="editor-section-port-backends"] .workbench-section__trigger').trigger('click')
-    await wrapper.get('[data-testid="add-port-backend"]').trigger('click')
+    // Port range & backends live in the always-visible Common section
+    const common = wrapper.get('[data-test="editor-section-basics"]')
+    expect(wrapper.find('[data-test="editor-section-port-entry-mode"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="editor-section-port-backends"]').exists()).toBe(false)
+    await common.get('[data-testid="port-range-switch"] button').trigger('click')
+    await common.get('[data-testid="port-listen-port-end-input"] input').setValue('25600')
+    await common.get('[data-testid="add-port-backend"]').trigger('click')
     await wrapper.get('[data-testid="port-backend-host-1"] input').setValue('10.0.0.9')
     await wrapper.get('[data-testid="port-backend-port-1"] input').setValue('25565')
 
@@ -424,6 +425,89 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
       wrapper.unmount()
       scrollContainer.remove()
     }
+  })
+})
+
+describe('ServiceSettingsEditor — Common + Advanced layout', () => {
+  it('shows name, nodes, address, backends, load balancing and redirect in the Common section with advanced sections collapsed', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: { mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS }
+    })
+    const common = wrapper.get('[data-test="editor-section-basics"]')
+    for (const testId of [
+      'editor-service-name-input',
+      'editor-entry-agent-select',
+      'editor-service-agent-select',
+      'frontend-host-input',
+      'redirect-http-switch',
+      'web-backend-url-0',
+      'web-backend-mode',
+      'load-balancing-select'
+    ]) {
+      expect(common.find(`[data-testid="${testId}"]`).exists(), testId).toBe(true)
+    }
+    // HTTP/3 stays in the advanced protocol section
+    expect(common.find('[data-testid="http3-mode-segmented"]').exists()).toBe(false)
+    for (const trigger of wrapper.findAll('.workbench-section__trigger')) {
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+    }
+    // Save bar is pinned at the bottom of the editor
+    expect(wrapper.get('[data-testid="editor-footer"]').classes()).toContain('svc-editor__footer')
+    wrapper.unmount()
+  })
+
+  it('offers anchor navigation and a section picker that open the target section and mark customized sections', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: { ...BASE_WEB_SERVICE, options: { ...BASE_WEB_SERVICE.options, basic_auth: { enabled: true, realm: 'Ops', users: [{ username: 'ops' }] } } },
+        agents: AGENTS
+      }
+    })
+    const nav = wrapper.get('[data-testid="editor-anchor-nav"]')
+    const ids = nav.findAll('button').map((item) => item.attributes('data-testid'))
+    expect(ids).toEqual([
+      'editor-nav-basics',
+      'editor-nav-access-security',
+      'editor-nav-headers-cors',
+      'editor-nav-protocol-perf',
+      'editor-nav-upstream-timeouts',
+      'editor-nav-routing-relay',
+      'editor-nav-logging-meta'
+    ])
+    // Customized marker in the navigation
+    expect(nav.get('[data-testid="editor-nav-access-security"]').find('.svc-editor__nav-dot').exists()).toBe(true)
+    expect(nav.get('[data-testid="editor-nav-headers-cors"]').find('.svc-editor__nav-dot').exists()).toBe(false)
+
+    await nav.get('[data-testid="editor-nav-headers-cors"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="editor-section-headers-cors"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(nav.get('[data-testid="editor-nav-headers-cors"]').attributes('aria-current')).toBe('true')
+
+    await selectBaseOption(wrapper, 'editor-section-select', 'routing-relay')
+    await flushPromises()
+    expect(wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('renders only the advanced sections in embedded (publisher) mode', async () => {
+    const draft = createEmptyDraft('web', { entryAgentId: 'local' })
+    const wrapper = mount(ServiceSettingsEditor, { props: { mode: 'embedded', draft } })
+    expect(wrapper.find('[data-test="editor-section-basics"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="editor-anchor-nav"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="editor-footer"]').exists()).toBe(false)
+    // Routing lives in the publisher's nodes section; tags in its "More options".
+    expect(wrapper.find('[data-test="editor-section-routing-relay"]').exists()).toBe(false)
+    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.find('[data-testid="service-tags-input"]').exists()).toBe(false)
+    // Backend mode and load balancing without a second backend list
+    await wrapper.get('[data-test="editor-section-upstream-timeouts"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.find('[data-testid="load-balancing-select"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="web-backend-mode"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="web-backend-url-0"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 

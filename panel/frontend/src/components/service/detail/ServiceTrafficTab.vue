@@ -180,9 +180,8 @@ const trendTotal = computed(() => trendPoints.value.reduce((acc, item) => acc + 
   display: grid;
   gap: 4px;
   padding: var(--space-3-5, 0.875rem);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 
@@ -205,10 +204,6 @@ const trendTotal = computed(() => trendPoints.value.reduce((acc, item) => acc + 
 }
 
 .svc-traffic__chart-card {
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
   min-width: 0;
 }
 

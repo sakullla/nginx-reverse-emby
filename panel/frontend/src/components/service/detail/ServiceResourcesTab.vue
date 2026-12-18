@@ -131,20 +131,22 @@
         <h4 class="svc-resources__title">{{ t('serviceCenter.resources.observabilityTitle') }}</h4>
       </div>
       <div class="svc-resources__links-row">
-        <RouterLink
-          class="btn btn--secondary btn--sm"
+        <BaseButton
+          variant="secondary"
+          size="sm"
           :to="{ path: '/logs', query: { service_id: String(service.id) } }"
           data-testid="resources-logs-link"
         >
           {{ t('serviceCenter.links.viewAccessLogs') }}
-        </RouterLink>
-        <RouterLink
-          class="btn btn--secondary btn--sm"
+        </BaseButton>
+        <BaseButton
+          variant="secondary"
+          size="sm"
           :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
           data-testid="resources-alerts-link"
         >
           {{ t('serviceCenter.links.viewAlerts') }}
-        </RouterLink>
+        </BaseButton>
       </div>
     </section>
   </div>
@@ -153,7 +155,7 @@
 <script setup>
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseBadge, StatusPill } from '../../base'
+import { BaseBadge, BaseButton, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
@@ -260,11 +262,11 @@ function roleLabel(role) {
 .svc-resources__card {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-5);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   min-width: 0;
+  box-shadow: var(--shadow-surface);
 }
 
 .svc-resources__head {
@@ -293,7 +295,6 @@ function roleLabel(role) {
 
 .svc-resources__list {
   display: grid;
-  gap: var(--space-2);
 }
 
 .svc-resources__row {
@@ -302,10 +303,13 @@ function roleLabel(role) {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  padding: var(--space-2-5) 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.svc-resources__list > .svc-resources__row + .svc-resources__row {
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-resources__row-main {

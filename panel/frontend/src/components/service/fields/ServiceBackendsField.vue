@@ -15,7 +15,7 @@
       </BaseField>
 
       <BaseField
-        v-if="draft.web_backend_mode !== 'plugin_provider'"
+        v-if="showList && draft.web_backend_mode !== 'plugin_provider'"
         :label="t('serviceFields.backends.titleWeb')"
         :description="t('serviceFields.backends.descWeb')"
         :error="backendsError"
@@ -70,7 +70,7 @@
         </div>
       </BaseField>
 
-      <div v-else class="svc-grid-2" data-testid="web-plugin-provider-fields">
+      <div v-else-if="showList" class="svc-grid-2" data-testid="web-plugin-provider-fields">
         <BaseField
           :label="t('serviceFields.backends.pluginInstanceLabel')"
           :error="backendsError"
@@ -94,7 +94,7 @@
       </div>
     </template>
 
-    <template v-else>
+    <template v-else-if="showList">
       <BaseField
         :label="t('serviceFields.backends.titlePort')"
         :description="t('serviceFields.backends.descPort')"
@@ -173,7 +173,9 @@ const props = defineProps({
   errors: { type: Object, default: () => ({}) },
   allowMultiple: { type: Boolean, default: true },
   showModeSwitch: { type: Boolean, default: false },
-  showLoadBalancing: { type: Boolean, default: false }
+  showLoadBalancing: { type: Boolean, default: false },
+  // false renders only the mode switch / load balancing (the list lives elsewhere).
+  showList: { type: Boolean, default: true }
 })
 
 const { t } = useI18n()

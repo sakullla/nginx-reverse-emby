@@ -85,7 +85,7 @@ const sampleServices = [
     enabled: true,
     status: 'active',
     status_reason: '',
-    tags: ['media', 'emby'],
+    tags: ['media', 'emby', 'home'],
     entry: { frontend_url: 'https://emby.example.com' },
     backends: [{ url: 'http://127.0.0.1:8096' }],
     routing: { path_mode: 'relay', managed_listener_id: 10, relay_layers: [[10]] },
@@ -156,6 +156,11 @@ const sampleServices = [
   }
 ]
 
+const RouterLinkStub = {
+  props: ['to'],
+  template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name || \'\')"><slot /></a>'
+}
+
 const mounted = []
 const queryClients = []
 
@@ -170,7 +175,8 @@ function mountPage() {
   const wrapper = mount(ServicesListPage, {
     attachTo: document.body,
     global: {
-      plugins: [[VueQueryPlugin, { queryClient }]]
+      plugins: [[VueQueryPlugin, { queryClient }]],
+      components: { RouterLink: RouterLinkStub }
     }
   })
   mounted.push(wrapper)
@@ -179,6 +185,7 @@ function mountPage() {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   setLocale('zh-CN', { persist: false })
   route.query = {}
   vi.clearAllMocks()
@@ -226,74 +233,142 @@ afterEach(() => {
 })
 
 describe('ServicesListPage', () => {
-  it('renders both web and port services with distinct statuses (active, pending, degraded, failed, blocked)', async () => {
+  async function openFilters(wrapper) {
+    if (!wrapper.find('[data-testid="filter-toolbar-panel"]').exists()) {
+      await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
+      await nextTick()
+    }
+  }
+
+  async function chooseFilter(wrapper, testId, value) {
+    await openFilters(wrapper)
+    await wrapper.get(`[data-testid="${testId}"] .base-select__trigger`).trigger('click')
+    await nextTick()
+    const option = document.body.querySelector(`[data-testid="${testId}"] .base-select__option[data-value="${value}"]`)
+    expect(option, `${testId}=${value}`).not.toBeNull()
+    option.click()
+    await flushPromises()
+  }
+
+  it('renders compact rows by default with type, address, path, nodes, status, switch, menu and at most two tags', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Emby Cinema')
-    expect(wrapper.text()).toContain('Minecraft Server')
-    expect(wrapper.text()).toContain('Legacy Node App')
-    expect(wrapper.text()).toContain('Broken Cert App')
-    expect(wrapper.text()).toContain('Failed SSH')
+    expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(false)
 
-    expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('运行中')
-    expect(wrapper.get('[data-testid="service-card-2"]').text()).toContain('待生效')
-    expect(wrapper.get('[data-testid="service-card-3"]').text()).toContain('需升级')
-    expect(wrapper.get('[data-testid="service-card-4"]').text()).toContain('部分生效')
-    expect(wrapper.get('[data-testid="service-card-5"]').text()).toContain('失败')
+    expect(wrapper.get('[data-testid="service-row-1"]').text()).toContain('运行中')
+    expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('待生效')
+    expect(wrapper.get('[data-testid="service-row-3"]').text()).toContain('需升级')
+    expect(wrapper.get('[data-testid="service-row-4"]').text()).toContain('部分生效')
+    expect(wrapper.get('[data-testid="service-row-5"]').text()).toContain('失败')
+
+    const row = wrapper.get('[data-testid="service-row-1"]')
+    expect(row.text()).toContain('Emby Cinema')
+    expect(row.text()).toContain('https://emby.example.com')
+    expect(row.find('[data-testid="service-row-copy"]').exists()).toBe(true)
+    expect(row.get('[data-testid="service-row-open"]').attributes('href')).toBe('https://emby.example.com')
+    expect(row.text()).toContain('Relay')
+    expect(row.text()).toContain('Local Master')
+    expect(row.find('[role="switch"]').exists()).toBe(true)
+    expect(row.find('.base-menu__trigger').exists()).toBe(true)
+    expect(row.findAll('[data-testid="service-row-tag"]')).toHaveLength(2)
+    expect(row.text()).toContain('+1')
+    // Backend column for wide screens and the certificate as an icon
+    expect(row.text()).toContain('http://127.0.0.1:8096')
+    expect(row.find('[data-testid="service-row-cert"]').exists()).toBe(true)
+    // Port services show their access mode label and listener
+    expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('TCP 0.0.0.0:25565')
+
     expect(wrapper.find('[data-testid="services-upgrade-banner"]').exists()).toBe(true)
   })
 
-  it('filters by kind, node, status, tag, and keyword search', async () => {
+  it('filters by type segment, node, status, tag and keyword with removable chips, keeping URL semantics', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    // Kind segmented -> port
-    await wrapper.findAll('[data-testid="services-kind"] [role="radio"]')[2].trigger('click')
+    // Type segments always visible, with counts
+    const segments = wrapper.get('.filter-toolbar__segments')
+    expect(segments.get('[data-value="web"]').text()).toContain('3')
+    await segments.get('[data-value="port"]').trigger('click')
     await flushPromises()
     expect(route.query.kind).toBe('port')
 
-    // Node filter -> edge-1
-    await wrapper.get('[data-testid="services-filter-agent"] .base-select__trigger').trigger('click')
-    await nextTick()
-    const agentOption = document.body.querySelector('.base-select__option[data-value="edge-1"]')
-    expect(agentOption).not.toBeNull()
-    agentOption.click()
-    await flushPromises()
+    // Node and status live under "Filter"
+    expect(wrapper.find('[data-testid="services-filter-agent"]').exists()).toBe(false)
+    await chooseFilter(wrapper, 'services-filter-agent', 'edge-1')
     expect(route.query.agent_id).toBe('edge-1')
     expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'edge-1' }))
 
-    // Status filter -> failed
-    await wrapper.get('[data-testid="services-filter-status"] .base-select__trigger').trigger('click')
-    await nextTick()
-    const statusOption = document.body.querySelector('.base-select__option[data-value="failed"]')
-    expect(statusOption).not.toBeNull()
-    statusOption.click()
-    await flushPromises()
+    await chooseFilter(wrapper, 'services-filter-status', 'failed')
     expect(route.query.status).toBe('failed')
     expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }))
 
-    // Search keyword
-    const searchInput = wrapper.get('[data-testid="services-search-input"] input')
-    await searchInput.setValue('emby')
+    await chooseFilter(wrapper, 'services-filter-sort', 'name')
+    expect(route.query.sort).toBe('name')
+
+    await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
+    await nextTick()
+
+    // Active conditions show as chips
+    expect(wrapper.get('[data-testid="filter-chip-agent_id"]').text()).toContain('Edge HK')
+    expect(wrapper.find('[data-testid="filter-chip-status"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="filter-chip-sort"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="filter-toolbar-trigger"]').text()).toContain('3')
+
+    // Keyword search
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('emby')
     await flushPromises()
     expect(route.query.q).toBe('emby')
 
-    // Tag click from card
-    await wrapper.get('[data-testid="service-card-1"] [data-testid="service-card-tag"]').trigger('click')
+    // Tag click from a row
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-tag"]').trigger('click')
     await flushPromises()
     expect(route.query.tag).toBe('media')
+    expect(wrapper.find('[data-testid="filter-chip-tag"]').exists()).toBe(true)
 
-    // Clear filters
-    await wrapper.get('[data-testid="services-clear-filters"]').trigger('click')
+    // Remove one chip
+    await wrapper.get('[data-testid="filter-chip-status"] button').trigger('click')
+    await flushPromises()
+    expect(route.query.status).toBeUndefined()
+    expect(route.query.agent_id).toBe('edge-1')
+
+    // Clear all
+    await wrapper.get('[data-testid="filter-toolbar-chips-clear"]').trigger('click')
     await flushPromises()
     expect(route.query.agent_id).toBeUndefined()
-    expect(route.query.status).toBeUndefined()
     expect(route.query.q).toBeUndefined()
     expect(route.query.tag).toBeUndefined()
+    expect(route.query.sort).toBeUndefined()
+    expect(route.query.kind).toBe('port')
+  })
+
+  it('keeps 20/50/100 pagination', async () => {
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: sampleServices,
+      total: 120,
+      page: 1,
+      page_size: 20,
+      counts: { all: 120, web: 80, port: 40 }
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.get('[data-testid="services-pagination"]').text()).toContain('1/6')
+    await wrapper.get('[data-testid="services-next-page"]').trigger('click')
+    await flushPromises()
+    expect(route.query.page).toBe('2')
+
+    await wrapper.get('[data-testid="services-page-size"] .base-select__trigger').trigger('click')
+    await nextTick()
+    document.body.querySelector('.base-select__option[data-value="50"]').click()
+    await flushPromises()
+    expect(route.query.page_size).toBe('50')
+    expect(route.query.page).toBeUndefined()
+    expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ pageSize: 50 }))
   })
 
   it('shows SkeletonList during initial unfiltered loading instead of flashing EmptyState', async () => {
@@ -328,10 +403,11 @@ describe('ServicesListPage', () => {
       await flushPromises()
       await nextTick()
 
+      expect(wrapper.find('[data-testid="resource-row-select"]').exists()).toBe(false)
       await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
       await nextTick()
 
-      const checkboxes = wrapper.findAll('[data-testid="service-card-checkbox"]')
+      const checkboxes = wrapper.findAll('[data-testid="resource-row-select"]')
       await checkboxes[0].setValue(true)
       await nextTick()
 
@@ -339,7 +415,6 @@ describe('ServicesListPage', () => {
       await nextTick()
 
       // Service #1 has dedicated managed listener #10 (no managed_by_service_id on backend listener).
-      // It should appear in cleaned and NOT trigger a contradictory retained relay listener entry.
       const cleanedText = document.body.querySelector('[data-testid="service-delete-cleaned"]')?.textContent || ''
       const retainedText = document.body.querySelector('[data-testid="service-delete-retained"]')?.textContent || ''
       expect(cleanedText).toContain('svc-1-relay (#10)')
@@ -358,21 +433,26 @@ describe('ServicesListPage', () => {
     }
   })
 
-  it('switches between card view and table view and persists choice', async () => {
+  it('switches between list and card views, persists the choice, and maps the legacy table value to the list', async () => {
+    localStorage.setItem('nre_services_view_mode', 'table')
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="services-view-table"]').trigger('click')
-    await nextTick()
-
     expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
-    expect(localStorage.getItem('nre_services_view_mode')).toBe('table')
+    expect(wrapper.get('[data-testid="services-view-list"]').attributes('aria-pressed')).toBe('true')
 
     await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="services-cards-grid"]').exists()).toBe(true)
+    expect(localStorage.getItem('nre_services_view_mode')).toBe('cards')
+    expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('运行中')
+    expect(wrapper.get('[data-testid="service-card-3"]').text()).toContain('需升级')
+
+    await wrapper.get('[data-testid="services-view-list"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="services-data-table"]').exists()).toBe(true)
+    expect(localStorage.getItem('nre_services_view_mode')).toBe('list')
   })
 
   it('supports bulk disable and bulk delete with delete impact modal', async () => {
@@ -383,21 +463,19 @@ describe('ServicesListPage', () => {
     await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
     await nextTick()
 
-    const checkboxes = wrapper.findAll('[data-testid="service-card-checkbox"]')
+    const checkboxes = wrapper.findAll('[data-testid="resource-row-select"]')
     expect(checkboxes.length).toBeGreaterThanOrEqual(2)
     await checkboxes[0].setValue(true)
     await checkboxes[1].setValue(true)
     await nextTick()
 
-    // Bulk disable
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
     await flushPromises()
     expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2], expect.any(Object))
 
-    // Re-enter bulk mode and test batch delete confirmation modal
     await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
     await nextTick()
-    const boxesAgain = wrapper.findAll('[data-testid="service-card-checkbox"]')
+    const boxesAgain = wrapper.findAll('[data-testid="resource-row-select"]')
     await boxesAgain[0].setValue(true)
     await boxesAgain[1].setValue(true)
     await nextTick()
@@ -418,22 +496,40 @@ describe('ServicesListPage', () => {
     expect(mocks.batchServices).toHaveBeenCalledWith('delete', [1, 2], expect.any(Object))
   })
 
+  it('selects cards in bulk mode in the card view too', async () => {
+    localStorage.setItem('nre_services_view_mode', 'cards')
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    await nextTick()
+    await wrapper.findAll('[data-testid="service-card-checkbox"]')[0].setValue(true)
+    await nextTick()
+    await wrapper.get('[data-bulk-action="enable"]').trigger('click')
+    await flushPromises()
+    expect(mocks.batchServices).toHaveBeenCalledWith('enable', [1], expect.any(Object))
+  })
+
   it('shows service-level traffic when present, explicit No Data when absent, and skips requests when disabled', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    // Fetches summaries for distinct entry_agent_ids on the page
     expect(mocks.fetchTrafficSummary).toHaveBeenCalledWith('local')
     expect(mocks.fetchTrafficSummary).toHaveBeenCalledWith('edge-1')
 
-    // Service #1 has recorded traffic (3.00 KiB)
+    expect(wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-traffic"]').text()).toContain('3.00 KiB')
+    expect(wrapper.get('[data-testid="service-row-2"] [data-testid="service-row-traffic"]').text()).toContain('无数据')
+
+    // Card view keeps the same data
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
     expect(wrapper.get('[data-testid="service-card-1"]').text()).toContain('3.00 KiB')
-    // Service #2 has no bucket -> displays "无数据" instead of fake 0 B
     expect(wrapper.get('[data-testid="service-card-2"] [data-testid="service-card-traffic-nodata"]').text()).toContain('无数据')
 
-    // Now test with traffic stats disabled
     wrapper.unmount()
+    mounted.pop()
+    localStorage.clear()
     vi.clearAllMocks()
     mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: false })
     const disabledWrapper = mountPage()
@@ -441,7 +537,27 @@ describe('ServicesListPage', () => {
     await nextTick()
 
     expect(mocks.fetchTrafficSummary).not.toHaveBeenCalled()
-    expect(disabledWrapper.find('[data-testid="service-card-traffic"]').exists()).toBe(false)
+    expect(disabledWrapper.find('[data-testid="service-row-traffic"]').exists()).toBe(false)
+  })
+
+  it('shows the upgrade notice as one dismissible line remembered for the session', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    const notice = wrapper.get('[data-testid="services-upgrade-banner"]')
+    expect(notice.text()).toContain('1')
+    expect(notice.get('[data-testid="services-upgrade-link"]').attributes('href')).toBe('/agents')
+    await notice.get('[data-testid="services-upgrade-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="services-upgrade-banner"]').exists()).toBe(false)
+    expect(sessionStorage.getItem('nre_services_upgrade_notice_dismissed')).toBe('1')
+
+    wrapper.unmount()
+    mounted.pop()
+    const again = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(again.find('[data-testid="services-upgrade-banner"]').exists()).toBe(false)
   })
 
   it('renders true empty state with both examples and filtered empty state with clear button', async () => {
@@ -460,8 +576,9 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-example-port"]').exists()).toBe(true)
+    // Nothing to filter yet
+    expect(wrapper.find('[data-testid="services-filters"]').exists()).toBe(false)
 
-    // Filtered empty state
     mocks.fetchServicesPage.mockResolvedValue({
       items: [],
       total: 0,
@@ -474,10 +591,13 @@ describe('ServicesListPage', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="services-filtered-empty"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="services-empty-clear-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="services-filters"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="services-empty-clear-btn"]').trigger('click')
+    await flushPromises()
+    expect(route.query.q).toBeUndefined()
   })
 
-  it('renders in en-US with zero leaked Chinese across cards, table, and delete modal', async () => {
+  it('renders in en-US with zero leaked Chinese across rows, cards, filter panel, and delete modal', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
@@ -488,15 +608,17 @@ describe('ServicesListPage', () => {
     expect(wrapper.text()).toContain('No data')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    // Switch to table view
-    await wrapper.get('[data-testid="services-view-table"]').trigger('click')
+    await openFilters(wrapper)
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
+    await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
+
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
     await nextTick()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
-    // Open delete modal via bulk mode
     await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
     await nextTick()
-    await wrapper.findAll('.data-table__checkbox')[1].setValue(true)
+    await wrapper.findAll('[data-testid="service-card-checkbox"]')[1].setValue(true)
     await nextTick()
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
     await nextTick()

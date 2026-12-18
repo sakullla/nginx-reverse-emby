@@ -446,10 +446,9 @@ defineExpose({ runDiagnostics })
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .svc-diag__hero-info {
@@ -491,8 +490,7 @@ defineExpose({ runDiagnostics })
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
 
@@ -538,9 +536,8 @@ defineExpose({ runDiagnostics })
   display: grid;
   gap: 2px;
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-subtle);
 }
 
 .svc-diag__stat-label {
@@ -565,10 +562,10 @@ defineExpose({ runDiagnostics })
 .svc-diag__section {
   display: grid;
   gap: var(--space-2-5);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-surface);
+  padding: var(--space-4) 0 0;
+  border-radius: 0;
+  background: transparent;
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-diag__section-title {
@@ -597,8 +594,7 @@ defineExpose({ runDiagnostics })
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
 
@@ -628,13 +624,12 @@ defineExpose({ runDiagnostics })
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
   font-size: var(--text-xs);
 }
 
 .svc-diag__hop-row--failed,
 .svc-diag__sample--failed {
-  border-color: color-mix(in srgb, var(--color-danger) 35%, var(--color-border-subtle));
+  box-shadow: inset 3px 0 0 var(--color-danger);
 }
 
 .svc-diag__hop-meta,

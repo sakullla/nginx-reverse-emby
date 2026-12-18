@@ -1,4 +1,6 @@
-// Capture scenario: service creation wizard (all steps + expanded advanced editor groups).
+// Capture scenario: single-page service publisher (empty form, template + domain
+// with automatic preview, node choice, More options with advanced sections,
+// result) and the port forwarding form.
 export function createFixtureState() {
   return {
     createdService: null
@@ -115,23 +117,35 @@ export const steps = [
   {
     name: 'services-wizard',
     order: 310,
-    async run({ page, L, capture, open }) {
-      await open('/services/new', L('发布新服务', 'Publish New Service'))
+    async run({ page, L, capture, open, desktop }) {
+      // Below 1024px the summary is a bottom bar; the enabled submit button is
+      // the readiness signal at every width.
+      const waitPreviewValid = () => page.locator('[data-testid="wizard-submit-btn"]:not([disabled])').waitFor({ timeout: 8000 })
+      await open('/services/new', L('发布服务', 'Publish Service'))
+      await page.locator('[data-composer-section="target"]').waitFor({ timeout: 5000 })
+      await capture('services-composer-empty')
+
+      // Template + domain: the preview runs automatically
       await page.locator('[data-testid="wizard-template-webEmby"]').click()
-      await capture('services-wizard-step1-type')
-
-      await page.locator('[data-testid="wizard-next-btn"]').click()
-      await page.locator('[data-testid="wizard-step-backend"]').waitFor({ timeout: 5000 })
-      await capture('services-wizard-step2-backend')
-
-      await page.locator('[data-testid="wizard-next-btn"]').click()
-      await page.locator('[data-testid="wizard-step-entry"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="frontend-host-input"] input').fill('cinema.example.com')
-      await capture('services-wizard-step3-entry')
+      await waitPreviewValid()
+      await capture('services-composer-ready')
+      if (!desktop) {
+        await page.locator('[data-testid="split-layout-toggle"]').click()
+        await page.locator('[data-testid="wizard-preview-ready"]').waitFor({ timeout: 5000 })
+        await capture('services-composer-summary-expanded')
+        await page.locator('[data-testid="split-layout-toggle"]').click()
+        await page.locator('[data-testid="wizard-preview-ready"]').waitFor({ state: 'hidden', timeout: 5000 })
+      }
 
-      await page.locator('[data-testid="wizard-next-btn"]').click()
-      await page.locator('[data-testid="wizard-step-path-https"]').waitFor({ timeout: 5000 })
-      await page.locator('[data-testid="wizard-toggle-advanced"]').click()
+      // Node choice
+      await page.locator('[data-testid="composer-nodes-toggle"]').click()
+      await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
+      await capture('services-composer-nodes')
+
+      // More options with advanced sections
+      await page.locator('[data-testid="composer-more-toggle"]').click()
+      await page.locator('[data-testid="wizard-advanced-panel"]').waitFor({ timeout: 5000 })
       await page.locator('[data-test="editor-section-access-security"] .workbench-section__trigger').click()
       await page.locator('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').click()
       const passProxyBtn = page.locator('[data-testid="pass-proxy-headers-switch"] button[role="switch"]')
@@ -188,15 +202,17 @@ export const steps = [
           node = node.parentElement
         }
       })
-      await capture('services-wizard-step4-path-editor')
+      await capture('services-composer-more')
 
-      await page.locator('[data-testid="wizard-next-btn"]').click()
-      await page.locator('[data-testid="wizard-preview-ready"]').waitFor({ timeout: 5000 })
-      await capture('services-wizard-step5-confirm')
-
+      await waitPreviewValid()
       await page.locator('[data-testid="wizard-submit-btn"]').click()
-      await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 5000 })
-      await capture('services-wizard-step6-progress')
+      await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 8000 })
+      await capture('services-composer-result')
+
+      // Port forwarding form
+      await open('/services/new?kind=port', L('发布服务', 'Publish Service'))
+      await page.locator('[data-testid="wizard-port-mode-range"]').waitFor({ timeout: 5000 })
+      await capture('services-composer-port')
     }
   }
 ]

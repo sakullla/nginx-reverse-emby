@@ -201,11 +201,11 @@ function nodeCardClass(node) {
 .svc-topo {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border-default);
+  padding: var(--space-5);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   min-width: 0;
+  box-shadow: var(--shadow-surface);
 }
 
 .svc-topo__header {
@@ -246,7 +246,7 @@ function nodeCardClass(node) {
   flex: 1 1 0;
   min-width: 10.5rem;
   padding: var(--space-3);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }

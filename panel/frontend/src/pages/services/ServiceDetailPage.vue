@@ -1,23 +1,55 @@
 <template>
   <div class="service-detail-page" data-testid="service-detail-page">
-    <PageHeader :title="pageTitle" :description="pageSubtitle">
+    <PageHeader :title="pageTitle" compact>
       <template #eyebrow>
         <RouterLink class="service-detail-page__back" :to="{ name: 'services' }" data-testid="service-detail-back">
-          ← {{ t('serviceShell.backToList') }}
+          <span class="i-ph-arrow-left" aria-hidden="true"></span>
+          {{ t('serviceShell.backToList') }}
         </RouterLink>
       </template>
 
+      <template v-if="service" #leading>
+        <span
+          class="service-detail-page__kind"
+          :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
+          role="img"
+          :aria-label="serviceKindLabel(service, t)"
+          :title="serviceKindLabel(service, t)"
+        ></span>
+      </template>
+
+      <template v-if="service" #badge>
+        <ServiceStatusBadge :service="service" data-testid="detail-status" />
+      </template>
+
       <template v-if="service" #meta>
-        <BaseBadge :tone="service.kind === 'web' ? 'primary' : 'neutral'" size="sm">
-          {{ serviceKindLabel(service, t) }}
-        </BaseBadge>
-        <ServiceStatusBadge :service="service" />
+        <span class="service-detail-page__address">
+          <CopyField
+            :value="entryAddress"
+            :label="t('serviceCenter.fields.entryAddress')"
+            inline
+            mono
+            data-testid="detail-entry-copy"
+          />
+          <a
+            v-if="openHref"
+            class="service-detail-page__open"
+            :href="openHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="detail-open-entry"
+          >
+            {{ t('serviceCenter.actions.open') }}
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
+        </span>
       </template>
 
       <template v-if="service" #actions>
         <BaseSwitch
           v-if="service.status !== 'deleting'"
           :model-value="service.enabled === true"
+          :label="service.enabled === true ? t('serviceCenter.detail.enabledLabel') : t('serviceCenter.detail.disabledLabel')"
           size="sm"
           :disabled="patchMutation.isPending.value"
           :aria-label="t('serviceCenter.actions.toggleEnabled', { name: pageTitle })"
@@ -25,34 +57,24 @@
           @update:model-value="handleToggleEnabled"
         />
         <BaseButton
-          v-if="canRetry"
+          v-if="service.status !== 'deleting' && activeTab !== 'settings'"
           variant="secondary"
           size="sm"
-          :loading="retryMutation.isPending.value"
-          data-testid="detail-retry-btn"
-          @click="handleRetry"
+          data-testid="detail-edit-btn"
+          @click="setTab('settings')"
         >
-          {{ t('serviceCenter.actions.retry') }}
+          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+          {{ t('serviceCenter.detail.edit') }}
         </BaseButton>
-        <a
-          v-if="openHref"
-          class="btn btn--secondary btn--sm"
-          :href="openHref"
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="detail-open-entry"
-        >
-          {{ t('serviceCenter.actions.open') }}
-        </a>
-        <BaseButton
-          v-if="service.status !== 'deleting'"
-          variant="danger-soft"
-          size="sm"
-          data-testid="detail-delete-btn"
-          @click="openDeleteModal"
-        >
-          {{ t('serviceCenter.actions.delete') }}
-        </BaseButton>
+        <span data-testid="detail-more-menu">
+          <BaseMenu
+            :items="moreItems"
+            variant="icon"
+            :aria-label="t('serviceCenter.actions.more')"
+            align="end"
+            @select="handleMoreSelect"
+          />
+        </span>
       </template>
     </PageHeader>
 
@@ -76,7 +98,7 @@
         <SkeletonList v-if="!service && serviceQuery.isFetching.value" :rows="3" />
 
         <template v-else-if="service">
-          <!-- Overview Tab -->
+          <!-- Overview: daily information -->
           <ServiceOverviewTab
             v-if="activeTab === 'overview'"
             :service="service"
@@ -84,75 +106,110 @@
             :retrying="retryMutation.isPending.value"
             :completing-cutover="completeCutoverMutation.isPending.value"
             :cancelling-cutover="cancelCutoverMutation.isPending.value"
-            :patching-client-check="patchingClientCheck"
             @retry="handleRetry"
             @complete-cutover="handleCompleteCutover"
             @cancel-cutover="handleCancelCutover"
-            @update-client-check="handleUpdateClientCheck"
             @open-tab="setTab"
-          />
+          >
+            <template v-if="trafficStatsEnabled" #traffic>
+              <ServiceTrafficMini :service="service" @open="setTab('activity')" />
+            </template>
+          </ServiceOverviewTab>
 
-          <!-- Settings Tab (embeds F3a ServiceSettingsEditor) -->
-          <ServiceSettingsEditor
-            v-else-if="activeTab === 'settings'"
-            mode="edit"
-            :service="service"
-            :agents="agents"
-            :relay-listeners="relayListeners"
-            :egress-profiles="egressProfiles"
-            :errors="settingsErrors"
-            :loading="savingSettings"
-            :submit-error="settingsSubmitError"
-            @save="handleSaveSettings"
-            @reset="clearSettingsErrors"
-          />
-
-          <!-- Traffic Tab -->
-          <ServiceTrafficTab
-            v-else-if="activeTab === 'traffic'"
-            :service="service"
-            :agents="agents"
-            :traffic-stats-enabled="trafficStatsEnabled"
-          />
-
-          <!-- Logs Tab (reuses F8 AccessLogsPanel) -->
-          <div v-else-if="activeTab === 'logs'" class="service-detail-page__logs" data-testid="service-logs-tab">
-            <div class="service-detail-page__logs-head">
-              <RouterLink
-                class="btn btn--secondary btn--sm"
-                :to="{ path: '/logs', query: { service_id: String(service.id) } }"
-                data-testid="detail-open-full-logs"
-              >
-                {{ t('serviceCenter.detail.logsOpenFull') }}
-              </RouterLink>
-            </div>
-            <AccessLogsPanel
-              v-model:agent-id="logsAgentId"
-              :service-id="service.id"
+          <!-- Settings: Common + Advanced sections -->
+          <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
+            <ServiceSettingsEditor
+              mode="edit"
               :service="service"
               :agents="agents"
-              embedded
-              manage-drawer
+              :relay-listeners="relayListeners"
+              :egress-profiles="egressProfiles"
+              :errors="settingsErrors"
+              :loading="savingSettings"
+              :submit-error="settingsSubmitError"
+              @save="handleSaveSettings"
+              @reset="clearSettingsErrors"
             />
+            <SectionCard
+              v-if="service.status !== 'deleting'"
+              :title="t('serviceCenter.detail.dangerTitle')"
+              :description="t('serviceCenter.detail.dangerDesc')"
+              heading-tag="h3"
+              class="service-detail-page__danger"
+              data-testid="detail-danger-zone"
+            >
+              <template #actions>
+                <BaseButton
+                  variant="danger-soft"
+                  size="sm"
+                  data-testid="detail-delete-btn"
+                  @click="openDeleteModal"
+                >
+                  {{ t('serviceCenter.actions.delete') }}
+                </BaseButton>
+              </template>
+            </SectionCard>
           </div>
 
-          <!-- Diagnostics Tab -->
-          <ServiceDiagnosticsTab
-            v-else-if="activeTab === 'diagnostics'"
-            :service="service"
-            :agents="agents"
-            :auto-run="autoRunDiagnostics"
-          />
+          <!-- Activity: traffic and access logs -->
+          <div v-else-if="activeTab === 'activity'" class="service-detail-page__stack" data-testid="service-activity-tab">
+            <SectionCard padding="md">
+              <ServiceTrafficTab
+                :service="service"
+                :agents="agents"
+                :traffic-stats-enabled="trafficStatsEnabled"
+              />
+            </SectionCard>
 
-          <!-- Associated Resources Tab -->
-          <ServiceResourcesTab
-            v-else-if="activeTab === 'resources'"
-            :service="service"
-            :agents="agents"
-            :relay-listeners="relayListeners"
-            :all-services="allServices"
-            :egress-profiles="egressProfiles"
-          />
+            <SectionCard
+              :title="t('serviceCenter.detail.logsTitle')"
+              heading-tag="h3"
+              data-testid="service-logs-tab"
+            >
+              <template #actions>
+                <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ path: '/logs', query: { service_id: String(service.id) } }"
+                  data-testid="detail-open-full-logs"
+                >
+                  {{ t('serviceCenter.detail.logsOpenFull') }}
+                </BaseButton>
+              </template>
+              <AccessLogsPanel
+                v-model:agent-id="logsAgentId"
+                :service-id="service.id"
+                :service="service"
+                :agents="agents"
+                embedded
+                manage-drawer
+              />
+            </SectionCard>
+          </div>
+
+          <!-- Diagnostics: run diagnostics, checks, apply progress, client confirmation, related resources -->
+          <div v-else-if="activeTab === 'diagnostics'" class="service-detail-page__stack" data-testid="service-diagnostics-panel">
+            <SectionCard padding="md">
+              <ServiceDiagnosticsTab
+                :service="service"
+                :agents="agents"
+                :auto-run="autoRunDiagnostics"
+              />
+            </SectionCard>
+            <ServiceHealthPanel
+              :service="service"
+              :agents="agents"
+              :patching-client-check="patchingClientCheck"
+              @update-client-check="handleUpdateClientCheck"
+            />
+            <ServiceResourcesTab
+              :service="service"
+              :agents="agents"
+              :relay-listeners="relayListeners"
+              :all-services="allServices"
+              :egress-profiles="egressProfiles"
+            />
+          </div>
         </template>
       </div>
     </template>
@@ -174,12 +231,14 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  BaseBadge,
   BaseButton,
+  BaseMenu,
   BaseSwitch,
   BaseTabs,
+  CopyField,
   ErrorState,
   PageHeader,
+  SectionCard,
   SkeletonList
 } from '../../components/base'
 import { ServiceSettingsEditor } from '../../components/service/editor'
@@ -194,8 +253,10 @@ import {
 } from '../../components/service/list'
 import {
   ServiceDiagnosticsTab,
+  ServiceHealthPanel,
   ServiceOverviewTab,
   ServiceResourcesTab,
+  ServiceTrafficMini,
   ServiceTrafficTab
 } from '../../components/service/detail'
 import { AccessLogsPanel } from '../../components/logs'
@@ -216,7 +277,9 @@ import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
 
-const VALID_TABS = ['overview', 'settings', 'traffic', 'logs', 'diagnostics', 'resources']
+const VALID_TABS = ['overview', 'settings', 'activity', 'diagnostics']
+// Bookmarks from the former six-tab layout.
+const LEGACY_TABS = { traffic: 'activity', logs: 'activity', resources: 'diagnostics' }
 
 const { t } = useI18n()
 const route = useRoute()
@@ -224,9 +287,14 @@ const router = useRouter()
 
 const serviceId = computed(() => String(route.params?.id || '').trim())
 
+function normalizeTab(raw) {
+  const value = LEGACY_TABS[raw] || raw
+  return VALID_TABS.includes(value) ? value : 'overview'
+}
+
 function readTabFromQuery() {
   const raw = Array.isArray(route.query?.tab) ? route.query.tab[0] : route.query?.tab
-  return VALID_TABS.includes(raw) ? raw : 'overview'
+  return normalizeTab(raw)
 }
 
 const activeTab = ref(readTabFromQuery())
@@ -245,11 +313,11 @@ const autoRunDiagnostics = computed(() => {
 
 const tabs = computed(() => VALID_TABS.map((id) => ({
   id,
-  label: t(`serviceShell.detail.tabs.${id}`)
+  label: t(`serviceCenter.detail.tabs.${id}`)
 })))
 
 function setTab(next) {
-  const target = VALID_TABS.includes(next) ? next : 'overview'
+  const target = normalizeTab(next)
   activeTab.value = target
   const query = { ...route.query }
   if (target === 'overview') delete query.tab
@@ -292,9 +360,39 @@ watch(
 const pageTitle = computed(() => (
   service.value ? serviceDisplayName(service.value, t) : t('serviceShell.detail.title', { id: serviceId.value })
 ))
-const pageSubtitle = computed(() => (service.value ? serviceEntrySummary(service.value) : ''))
+const entryAddress = computed(() => (service.value ? serviceEntrySummary(service.value) : ''))
 const openHref = computed(() => (service.value?.kind === 'web' ? safeHttpHref(service.value?.entry?.frontend_url) : ''))
 const canRetry = computed(() => serviceCanRetry(service.value))
+
+const moreItems = computed(() => {
+  const items = []
+  if (canRetry.value) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
+  items.push({
+    id: 'diagnose',
+    label: t('serviceCenter.actions.runDiagnostics'),
+    disabled: service.value?.status === 'deleting'
+  })
+  items.push({
+    id: 'delete',
+    label: t('serviceCenter.actions.delete'),
+    danger: true,
+    separatorBefore: true,
+    disabled: service.value?.status === 'deleting'
+  })
+  return items
+})
+
+function handleMoreSelect(item) {
+  const id = typeof item === 'string' ? item : item?.id
+  if (id === 'retry') handleRetry()
+  else if (id === 'diagnose') runDiagnosticsFromMenu()
+  else if (id === 'delete') openDeleteModal()
+}
+
+function runDiagnosticsFromMenu() {
+  activeTab.value = 'diagnostics'
+  router.replace({ query: { ...route.query, tab: 'diagnostics', run: '1' } })
+}
 
 // Mutations
 const patchMutation = usePatchService({ notify: false })
@@ -397,7 +495,7 @@ async function confirmDelete() {
       router.push({ name: 'services' })
     }
   } catch (err) {
-    deleteError.value = err?.message || t('common.requestFailed')
+    deleteError.value = err?.message || t('common.failed')
   }
 }
 </script>
@@ -410,7 +508,14 @@ async function confirmDelete() {
   min-width: 0;
 }
 
+.service-detail-page :deep(.page-header) {
+  margin-bottom: 0;
+}
+
 .service-detail-page__back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--color-text-tertiary);
   text-decoration: none;
 }
@@ -419,18 +524,48 @@ async function confirmDelete() {
   color: var(--color-text-primary);
 }
 
-.service-detail-page__panel {
+.service-detail-page__kind {
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  color: var(--color-primary);
+}
+
+.service-detail-page__address {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.service-detail-page__address :deep(.copy-field) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.service-detail-page__open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-medium);
+  text-decoration: none;
+}
+
+.service-detail-page__open:hover {
+  text-decoration: underline;
+}
+
+.service-detail-page__panel,
+.service-detail-page__stack {
   min-width: 0;
 }
 
-.service-detail-page__logs {
+.service-detail-page__stack {
   display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.service-detail-page__logs-head {
-  display: flex;
-  justify-content: flex-end;
+  gap: var(--space-4);
 }
 </style>

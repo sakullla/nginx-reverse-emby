@@ -146,6 +146,11 @@ const peerSharedService = {
   routing: { path_mode: 'relay', relay_layers: [[2]] }
 }
 
+const RouterLinkStub = {
+  props: ['to'],
+  template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name || \'\')"><slot /></a>'
+}
+
 const mounted = []
 const queryClients = []
 
@@ -161,6 +166,7 @@ function mountPage() {
     attachTo: document.body,
     global: {
       plugins: [[VueQueryPlugin, { queryClient }]],
+      components: { RouterLink: RouterLinkStub },
       stubs: {
         apexchart: { template: '<div data-testid="apexchart-stub" />' }
       }
@@ -254,49 +260,92 @@ afterEach(() => {
 })
 
 describe('ServiceDetailPage', () => {
-  it('renders Overview with topology, stale probes, client check action, parallel cutover buttons, and observability links', async () => {
+  async function openTab(wrapper, index) {
+    await wrapper.findAll('[role="tab"]')[index].trigger('click')
+    await flushPromises()
+    await nextTick()
+  }
+
+  it('shows four tabs and a header with type, status, copyable address, enable switch, edit and more menu', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs.map((tab) => tab.text())).toEqual(['概览', '设置', '流量与日志', '诊断'])
+
     expect(wrapper.text()).toContain('Jellyfin Cinema')
-    expect(wrapper.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-entry-copy"]').text()).toContain('https://jf.example.com')
+    expect(wrapper.get('[data-testid="detail-open-entry"]').attributes('href')).toBe('https://jf.example.com')
+    expect(wrapper.get('[data-testid="detail-enable-switch"]').text()).toContain('已启用')
+    expect(wrapper.find('[data-testid="detail-more-menu"] .base-menu__trigger').exists()).toBe(true)
 
-    // Stale probe & backend check kinds (path, cutover) + node roles (relay, previous_entry)
-    expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('已过期')
-    expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
-    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
-    expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
-
-    // Real backend stale client_check ({ confirmed: false, confirmed_at, stale: true }) shows warning stale label (R7)
-    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需复核）')
-    expect(wrapper.find('[data-testid="client-check-stale"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="client-check-confirm-btn"]').trigger('click')
+    await wrapper.get('[data-testid="detail-edit-btn"]').trigger('click')
     await flushPromises()
-    expect(mocks.patchService).toHaveBeenCalledWith(1, { client_check: { confirmed: true } }, expect.any(Object))
+    expect(route.query.tab).toBe('settings')
+    expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-edit-btn"]').exists()).toBe(false)
+  })
 
-    // Parallel cutover buttons (R8)
+  it('maps bookmarks of the former tabs to the merged tabs', async () => {
+    for (const [legacy, expected] of [['traffic', 'service-activity-tab'], ['logs', 'service-activity-tab'], ['resources', 'service-diagnostics-panel']]) {
+      route.query = { tab: legacy }
+      const wrapper = mountPage()
+      await flushPromises()
+      await nextTick()
+      expect(wrapper.find(`[data-testid="${expected}"]`).exists(), legacy).toBe(true)
+      wrapper.unmount()
+      mounted.pop()
+    }
+  })
+
+  it('renders Overview with the most important notice, access card, key information, topology and recent traffic', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    // Parallel cutover is the only notice and offers complete/cancel
+    expect(wrapper.find('[data-testid="overview-cutover-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-more-issues"]').exists()).toBe(false)
     await wrapper.get('[data-testid="cutover-complete-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.completeServiceCutover).toHaveBeenCalledWith(1, expect.any(Object))
-
     await wrapper.get('[data-testid="cutover-cancel-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.cancelServiceCutover).toHaveBeenCalledWith(1, expect.any(Object))
 
-    // Direct links to logs & notifications filtered by service_id (R10)
+    // Access card: address, reachability, how to verify
+    const access = wrapper.get('[data-testid="overview-access-card"]')
+    expect(access.text()).toContain('https://jf.example.com')
+    expect(access.find('[data-testid="overview-reachability"]').exists()).toBe(true)
+    expect(access.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
+    await access.get('[data-testid="overview-verify-toggle"]').trigger('click')
+    expect(access.get('[data-testid="overview-verify-command"]').isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="overview-verify-command"]').text()).toContain('curl -I https://jf.example.com')
+
+    expect(wrapper.find('[data-testid="overview-summary-card"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
+
+    // Recent traffic links to the activity tab
+    expect(mocks.fetchTrafficTrend).toHaveBeenCalledWith('edge-1', expect.objectContaining({ scope_type: 'service', scope_id: '1' }))
+    expect(wrapper.find('[data-testid="overview-traffic"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="overview-traffic-more"]').trigger('click')
+    await flushPromises()
+    expect(route.query.tab).toBe('activity')
+
+    route.query = {}
+    await flushPromises()
+    // Links to logs & notifications filtered by service_id
     expect(wrapper.get('[data-testid="overview-logs-link"]').attributes('href')).toContain('/logs')
     expect(wrapper.get('[data-testid="overview-alerts-link"]').attributes('href')).toContain('/notifications')
   })
 
-  it('shows needs_upgrade blocked banner and deleting banner accurately', async () => {
+  it('shows one prioritized notice at a time: needs upgrade first, deleting with retry', async () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
       status: 'blocked',
-      cutover: null,
       nodes: [{ agent_id: 'edge-old', name: 'Edge Legacy', roles: ['entry'], state: 'blocked', blocked: 'needs_upgrade', online: true }]
     })
     const blockedWrapper = mountPage()
@@ -305,7 +354,12 @@ describe('ServiceDetailPage', () => {
 
     expect(blockedWrapper.find('[data-testid="overview-needs-upgrade-banner"]').exists()).toBe(true)
     expect(blockedWrapper.get('[data-testid="overview-upgrade-link"]').attributes('href')).toContain('/agents/edge-old')
+    // The cutover notice is folded behind "more"
+    expect(blockedWrapper.find('[data-testid="overview-cutover-banner"]').exists()).toBe(false)
+    await blockedWrapper.get('[data-testid="overview-more-issues"]').trigger('click')
+    expect(blockedWrapper.find('[data-testid="overview-cutover-banner"]').exists()).toBe(true)
     blockedWrapper.unmount()
+    mounted.pop()
 
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
@@ -322,6 +376,7 @@ describe('ServiceDetailPage', () => {
 
     expect(deletingWrapper.find('[data-testid="overview-deleting-banner"]').exists()).toBe(true)
     expect(deletingWrapper.text()).toContain('shared listener is used by other services')
+    expect(deletingWrapper.find('[data-testid="detail-enable-switch"]').exists()).toBe(false)
     await deletingWrapper.get('[data-testid="overview-deleting-retry"]').trigger('click')
     await flushPromises()
     expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
@@ -334,6 +389,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
 
     expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-danger-zone"]').exists()).toBe(true)
     const nameInput = wrapper.get('[data-testid="editor-service-name-input"] input')
     await nameInput.setValue('Jellyfin Renamed')
     await nextTick()
@@ -353,31 +409,20 @@ describe('ServiceDetailPage', () => {
     expect(mocks.updateService).not.toHaveBeenCalled()
   })
 
-  it('renders Traffic, Logs, Diagnostics, and Resources tabs', async () => {
+  it('combines traffic and logs in one tab and keeps diagnostics, checks, client confirmation and resources together', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    // Traffic tab
-    await wrapper.findAll('[role="tab"]')[2].trigger('click')
-    await flushPromises()
-    await nextTick()
+    // Traffic & logs
+    await openTab(wrapper, 2)
     expect(wrapper.find('[data-testid="service-traffic-tab"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="service-traffic-accounted"]').text()).toContain('10.0 KiB')
-    expect(mocks.fetchTrafficTrend).toHaveBeenCalledWith('edge-1', expect.objectContaining({
-      scope_type: 'service',
-      scope_id: '1'
-    }))
-
-    // Logs tab (reuses AccessLogsPanel locked to service with interactive node selector)
-    await wrapper.findAll('[role="tab"]')[3].trigger('click')
-    await flushPromises()
-    await nextTick()
     expect(wrapper.find('[data-testid="service-logs-tab"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toContain('/logs')
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('edge-1', expect.objectContaining({ service_id: '1' }))
 
-    // Switch node inside Logs tab dropdown -> fetches logs for the newly selected node
     await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
     await nextTick()
     const localOption = document.body.querySelector('.base-select__option[data-value="local"]')
@@ -387,10 +432,8 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '1' }))
 
-    // Diagnostics tab
-    await wrapper.findAll('[role="tab"]')[4].trigger('click')
-    await flushPromises()
-    await nextTick()
+    // Diagnostics
+    await openTab(wrapper, 3)
     await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
     await flushPromises()
     await nextTick()
@@ -399,10 +442,22 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="diagnostic-relay-paths"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="diagnostic-backend-quality"]').text()).toContain('极佳')
 
-    // Resources tab (cross-references allServices to show shared listener referencing services)
-    await wrapper.findAll('[role="tab"]')[5].trigger('click')
+    // Checks with stale probes and node roles
+    expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('已过期')
+    expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
+    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
+    expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
+
+    // Stale client_check ({ confirmed: false, confirmed_at, stale: true })
+    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需复核）')
+    expect(wrapper.find('[data-testid="client-check-stale"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="client-check-confirm-btn"]').trigger('click')
     await flushPromises()
-    await nextTick()
+    expect(mocks.patchService).toHaveBeenCalledWith(1, { client_check: { confirmed: true } }, expect.any(Object))
+
+    // Related resources (shared listener referencing services)
     expect(wrapper.find('[data-testid="service-resources-tab"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('svc-1-relay')
     expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('由本服务自动管理')
@@ -427,34 +482,53 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     await nextTick()
 
+    expect(wrapper.find('[data-testid="service-diagnostics-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="resources-cert-section"]').exists()).toBe(false)
 
-    // Delete modal
-    await wrapper.get('[data-testid="detail-delete-btn"]').trigger('click')
+    // Delete from the more menu
+    await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+    await nextTick()
+    const deleteItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('删除'))
+    expect(deleteItem).toBeTruthy()
+    deleteItem.click()
     await nextTick()
     expect(document.body.textContent).toContain('http://plain.example.com')
     expect(document.body.textContent).toContain('shared-relay')
     expect(document.body.textContent).toContain('会保留的共享资源')
   })
 
-  it('renders all 6 tabs (including Diagnostics results) and delete modal in en-US with zero leaked Chinese', async () => {
+  it('runs diagnostics from the more menu', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+    await nextTick()
+    const diagnose = [...document.body.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('诊断'))
+    expect(diagnose).toBeTruthy()
+    diagnose.click()
+    await flushPromises()
+    await nextTick()
+    expect(route.query.tab).toBe('diagnostics')
+    expect(mocks.diagnoseService).toHaveBeenCalledWith(1)
+  })
+
+  it('renders all 4 tabs (including Diagnostics results) and delete modal in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
-
-    expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Previous Entry')
-    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay')
-    expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
-    expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
+    expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs).toHaveLength(4)
     for (let index = 0; index < tabs.length; index += 1) {
-      await tabs[index].trigger('click')
-      await flushPromises()
-      await nextTick()
-      if (index === 4) {
+      await openTab(wrapper, index)
+      if (index === 3) {
+        expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('Config changed (re-verify)')
+        expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Previous Entry')
+        expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay')
+        expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
+        expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
         await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
         await flushPromises()
         await nextTick()
@@ -463,6 +537,7 @@ describe('ServiceDetailPage', () => {
       expect(collectLeakedChinese(wrapper.element)).toEqual([])
     }
 
+    await openTab(wrapper, 1)
     await wrapper.get('[data-testid="detail-delete-btn"]').trigger('click')
     await nextTick()
     expect(collectLeakedChinese(document.body)).toEqual([])
