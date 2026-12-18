@@ -56,6 +56,7 @@ type RelayListener struct {
 	TrustedCACertificateIDs []int      `json:"trusted_ca_certificate_ids"`
 	AllowSelfSigned         bool       `json:"allow_self_signed"`
 	Tags                    []string   `json:"tags"`
+	ManagedByServiceID      *int       `json:"managed_by_service_id,omitempty"`
 	Revision                int        `json:"revision"`
 }
 
@@ -2068,6 +2069,7 @@ func normalizeRelayListenerInput(input RelayListenerInput, fallback RelayListene
 		TrustedCACertificateIDs: trustedCAIDs,
 		AllowSelfSigned:         allowSelfSigned,
 		Tags:                    tags,
+		ManagedByServiceID:      cloneIntPtr(fallback.ManagedByServiceID),
 		Revision:                fallback.Revision,
 	}, nil
 }
@@ -2703,6 +2705,7 @@ func relayListenerFromRow(row storage.RelayListenerRow) RelayListener {
 		RelayAcceleration:      row.RelayAcceleration,
 		AllowSelfSigned:        row.AllowSelfSigned,
 		Tags:                   parseStringArray(row.TagsJSON),
+		ManagedByServiceID:     cloneIntPtr(row.ManagedByServiceID),
 		Revision:               row.Revision,
 	}
 	if strings.TrimSpace(row.TransportMode) == "" {
@@ -2766,6 +2769,15 @@ func relayListenerToRow(listener RelayListener) storage.RelayListenerRow {
 		TrustedCACertificateIDs: marshalJSON(listener.TrustedCACertificateIDs, "[]"),
 		AllowSelfSigned:         listener.AllowSelfSigned,
 		TagsJSON:                marshalJSON(listener.Tags, "[]"),
+		ManagedByServiceID:      cloneIntPtr(listener.ManagedByServiceID),
 		Revision:                listener.Revision,
 	}
+}
+
+func cloneIntPtr(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
 }

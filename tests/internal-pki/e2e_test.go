@@ -565,7 +565,7 @@ func (h *testHarness) joinAndReplayRemoteAgent(control controlInstance, dataDir 
 	payload := map[string]any{
 		"name": "remote-e2e", "register_token": tokenEnvelope.EnrollmentToken.Token,
 		"version": "e2e", "platform": runtime.GOOS + "/" + runtime.GOARCH,
-		"capabilities": []string{"http_rules", "l4_rules", "relay"}, "mode": "pull",
+		"capabilities": []string{"http_rules", "l4_rules", "relay", "service_snapshot_v2"}, "mode": "pull",
 		"pki_enrollment_request_id": pending.Request.RequestID,
 		"tunnel_csr_pem":            pending.Request.CSRPEM,
 	}
@@ -629,7 +629,7 @@ func (h *testHarness) boundReenrollRemoteAgent(control controlInstance, dataDir,
 	response := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/agents/register", map[string]any{
 		"agent_id": agentID, "name": "remote-e2e", "register_token": tokenEnvelope.EnrollmentToken.Token,
 		"version": "e2e", "platform": runtime.GOOS + "/" + runtime.GOARCH,
-		"capabilities": []string{"http_rules", "l4_rules", "relay"}, "mode": "pull",
+		"capabilities": []string{"http_rules", "l4_rules", "relay", "service_snapshot_v2"}, "mode": "pull",
 		"pki_enrollment_request_id": pending.Request.RequestID, "tunnel_csr_pem": pending.Request.CSRPEM,
 	}, nil)
 	if response.Status != http.StatusOK {
@@ -984,17 +984,26 @@ func (h *testHarness) updatePKIRelayListenerEnabled(control controlInstance, age
 func (h *testHarness) createRelayedHTTPRule(control controlInstance, frontendURL, backendURL string, listenerID int) {
 	h.t.Helper()
 	payload := map[string]any{
-		"frontend_url": frontendURL, "backends": []map[string]string{{"url": backendURL}},
-		"relay_layers": [][]int{{listenerID}}, "enabled": true,
+		"kind":           "web",
+		"entry_agent_id": localAgentID,
+		"enabled":        true,
+		"entry": map[string]any{
+			"frontend_url": frontendURL,
+		},
+		"backends": []map[string]string{{"url": backendURL}},
+		"routing": map[string]any{
+			"path_mode":    "custom",
+			"relay_layers": [][]int{{listenerID}},
+		},
 	}
-	response := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/agents/"+localAgentID+"/rules", payload, map[string]string{
+	response := h.mustJSON(http.MethodPost, control.baseURL+"/panel-api/services", payload, map[string]string{
 		"X-Panel-Token":   h.panelToken,
-		"Idempotency-Key": randomSecret(h.t, "rule"),
+		"Idempotency-Key": randomSecret(h.t, "service"),
 	})
 	if response.Status != http.StatusAccepted && response.Status != http.StatusCreated {
-		h.t.Fatalf("create relayed HTTP rule status = %d: %s", response.Status, response.Body)
+		h.t.Fatalf("create relayed HTTP service status = %d: %s", response.Status, response.Body)
 	}
-	h.waitForMutation(control, response, "create relayed HTTP rule")
+	h.waitForMutation(control, response, "create relayed HTTP service")
 }
 
 func (h *testHarness) waitForMutation(control controlInstance, accepted apiResponse, label string) {
@@ -1075,8 +1084,8 @@ func (h *testHarness) waitForHTTPBody(control controlInstance, endpoint, marker 
 		return response.StatusCode == http.StatusOK && strings.Contains(string(body), marker), nil
 	})
 	if err != nil {
-		h.t.Fatalf("wait for relay round trip through %s: %v\nrules=%s\nlisteners=%s\nidentities=%s\n%s", endpoint, err,
-			h.diagnosticGET(control, "/panel-api/agents/"+localAgentID+"/rules"),
+		h.t.Fatalf("wait for relay round trip through %s: %v\nservices=%s\nlisteners=%s\nidentities=%s\n%s", endpoint, err,
+			h.diagnosticGET(control, "/panel-api/services"),
 			h.diagnosticGET(control, "/panel-api/agents/"+localAgentID+"/relay-listeners"),
 			h.diagnosticGET(control, "/panel-api/pki/identities"), control.process.failureLog())
 	}

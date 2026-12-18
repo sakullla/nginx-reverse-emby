@@ -20,7 +20,6 @@ export default defineConfig({
       'src/utils/agentMetrics.test.js',
       'src/utils/resolveResourceAgent.test.js',
       'src/utils/resourceCardStatus.test.js',
-      'src/components/egress/EgressProfileForm.test.js',
       'src/components/traffic/TrafficHistoryManager.test.js',
       'src/components/traffic/TrafficPolicyForm.test.js',
       'src/components/traffic/TrafficTrendChart.test.js',
@@ -29,7 +28,8 @@ export default defineConfig({
     include: [
       'src/components/**/*.test.js',
       'src/pages/**/*.test.js',
-      'src/api/**/*.test.mjs',
+      'src/api/**/*.test.{js,mjs}',
+      'src/composables/**/*.test.js',
       'src/constants/**/*.{test,spec}.{js,mjs}',
       'src/context/**/*.test.mjs',
       'src/hooks/**/*.{test,spec}.{js,mjs}',
