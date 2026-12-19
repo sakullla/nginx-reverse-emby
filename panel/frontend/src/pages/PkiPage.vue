@@ -273,7 +273,7 @@ import {
   revokePkiIdentity,
   rotatePkiAuthority
 } from '../api/pki'
-import { useAgents } from '../hooks/useAgents'
+import { useAgentOptionsByIds } from '../hooks/useAgentOptions'
 import { recordPkiOperation, resetPkiOperationMemory, usePkiOperations } from '../hooks/usePkiOperations'
 import { messageStore } from '../stores/messages'
 
@@ -299,7 +299,25 @@ const identityQuery = ref('')
 const eventPage = ref(1)
 const backupPanelRef = ref(null)
 
-const { data: agentsData } = useAgents()
+// Node names for the ids PKI rows mention, resolved in one
+// /agents/options?ids= lookup (never the full node list). Ids are collected
+// as rows ask for names and flushed after render.
+const nameLookupIds = ref([])
+const pendingNameIds = new Set()
+let nameFlushQueued = false
+function requestAgentName(id) {
+  if (!id || nameLookupIds.value.includes(id) || pendingNameIds.has(id)) return
+  pendingNameIds.add(id)
+  if (nameFlushQueued) return
+  nameFlushQueued = true
+  queueMicrotask(() => {
+    nameFlushQueued = false
+    const next = [...new Set([...nameLookupIds.value, ...pendingNameIds])]
+    pendingNameIds.clear()
+    if (next.length !== nameLookupIds.value.length) nameLookupIds.value = next
+  })
+}
+const { data: agentNamesData } = useAgentOptionsByIds(nameLookupIds)
 
 const {
   operations,
@@ -321,7 +339,7 @@ const headerSubtitle = computed(() => {
 
 const agents = computed(() => {
   if (mockAgents.value.length) return mockAgents.value
-  return Array.isArray(agentsData.value) ? agentsData.value : []
+  return (agentNamesData.value?.items || []).map((item) => ({ ...item, is_local: item.id === 'local' }))
 })
 
 const agentNameById = computed(() => {
@@ -352,7 +370,10 @@ function kindLabel(kind) {
 function agentDisplayName(agentID) {
   const id = String(agentID || '').trim()
   if (!id) return ''
-  return agentNameById.value.get(id) || id
+  const name = agentNameById.value.get(id)
+  if (name) return name
+  requestAgentName(id)
+  return id
 }
 
 function agentOwnerLabel(agentID) {

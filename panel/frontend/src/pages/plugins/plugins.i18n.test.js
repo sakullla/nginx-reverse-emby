@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { config } from '@vue/test-utils'
+import { shallowRef } from 'vue'
+import { createNodePickerStub, serveAgentOptions } from '../../test/nodePickerStub.js'
+
+// NodePicker (vue-query backed) is stubbed with the test fleet everywhere.
+const fleetRef = shallowRef([])
+config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak.js'
 import PluginsPage from './PluginsPage.vue'
 import PluginDetailPage from './PluginDetailPage.vue'
@@ -19,8 +26,8 @@ const mocks = vi.hoisted(() => ({
   fetchPluginOperations: vi.fn(),
   fetchPluginLogs: vi.fn(),
   fetchPluginPackageDetail: vi.fn(),
-  fetchAgents: vi.fn(),
-  fetchAllServices: vi.fn(),
+  listFleet: vi.fn(),
+  listServices: vi.fn(),
   fetchServicesPage: vi.fn(),
   fetchPluginUIRoutes: vi.fn(),
   fetchResourceGroups: vi.fn(),
@@ -53,9 +60,18 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../../api', () => ({
-  fetchAgents: mocks.fetchAgents,
-  fetchAllServices: mocks.fetchAllServices,
-  fetchServicesPage: mocks.fetchServicesPage,
+  // Nodes resolve through /agents/options over the test fleet (listFleet).
+  fetchAgentOptions: async (params) => {
+    fleetRef.value = (await mocks.listFleet()) || []
+    return serveAgentOptions(() => fleetRef.value)(params)
+  },
+  fetchAgents: () => { throw new Error('plugin pages must not load every node') },
+  // Plugin service selects read one /services page (listServices holds the rows).
+  fetchServicesPage: async (...args) => {
+    const items = (await mocks.listServices(...args)) || []
+    return { items, total: items.length, page: 1, page_size: 200 }
+  },
+  fetchAllServices: () => { throw new Error('plugins must not load every service') },
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 
@@ -102,8 +118,17 @@ vi.mock('../../api/operations', async (original) => {
   }
 })
 
+// The operations tray names nodes via /agents/options?ids= and reads
+// revisions via GET /agents/{id}; both are stubbed here.
+vi.mock('../../hooks/useAgentOptions', () => ({
+  useAgentOptionsByIds: () => ({ data: { value: { items: [{ id: 'edge-a', name: 'Edge A', status: 'online' }] } } })
+}))
+vi.mock('@tanstack/vue-query', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useQueries: () => ({ value: [] })
+}))
 vi.mock('../../hooks/useAgents', () => ({
-  useAgents: () => ({ data: { value: [{ id: 'edge-a', name: 'Edge A', status: 'online' }] } })
+  useAgents: () => { throw new Error('must not load every node') }
 }))
 
 vi.mock('../../context/useAccessControl', async (original) => {
@@ -297,10 +322,10 @@ beforeEach(() => {
     permission_diff: { added: ['http.inspect'], removed: [] },
     manifest: { id: 'official.waf', name: 'Web Firewall', description: sampleCatalogEntry.description }
   })
-  mocks.fetchAgents.mockReset().mockResolvedValue([
+  mocks.listFleet.mockReset().mockResolvedValue([
     { id: 'edge-a', name: 'Edge A', status: 'online', desired_revision: 3, current_revision: 3 }
   ])
-  mocks.fetchAllServices.mockReset().mockResolvedValue([
+  mocks.listServices.mockReset().mockResolvedValue([
     { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } }
   ])
   mocks.fetchServicesPage.mockReset().mockResolvedValue({ items: [], total: 0 })

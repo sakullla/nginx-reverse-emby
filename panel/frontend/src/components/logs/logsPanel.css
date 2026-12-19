@@ -39,6 +39,25 @@
   padding: 0 var(--space-1);
 }
 
+.logs-window-hint {
+  margin: calc(var(--space-2) * -1) 0 0;
+  padding: 0 var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.logs-agent-select__picker {
+  width: 14rem;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .logs-agent-select__picker {
+    flex: 1 1 auto;
+    width: auto;
+  }
+}
+
 .logs-metric {
   display: inline-flex;
   align-items: baseline;

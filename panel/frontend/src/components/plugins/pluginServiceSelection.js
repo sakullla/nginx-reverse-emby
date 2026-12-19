@@ -1,6 +1,6 @@
 // Shared service-selection helpers for plugin deployment and instance
 // configuration. Reads exclusively from the unified /services API
-// (fetchAllServices / fetchServicesPage) and supports both:
+// (one fetchServicesPage page) and supports both:
 //   - service_id fields (options_source: 'service'|'web_service'|'port_service' or id/binding 'service_id')
 //   - legacy rule_ref fields (options_source: 'http_rule' synthesized by pluginSecurity)
 import * as hostApi from '../../api'
@@ -368,29 +368,17 @@ function hostApiFn(name) {
   }
 }
 
+// Plugin service selects read one name-sorted /services page (never the
+// unpaged full list). PLUGIN_SERVICE_OPTIONS_LIMIT bounds the options a
+// declarative service select offers.
+export const PLUGIN_SERVICE_OPTIONS_LIMIT = 200
+
 export async function fetchVisibleServices(options = {}) {
   const kind = String(options.kind || '').trim().toLowerCase()
-  const fetchAll = hostApiFn('fetchAllServices')
-  if (fetchAll) {
-    const items = await fetchAll(kind ? { kind } : {})
-    return Array.isArray(items) ? items : []
-  }
   const fetchPage = hostApiFn('fetchServicesPage')
-  if (fetchPage) {
-    const collected = []
-    let page = 1
-    const pageSize = 100
-    while (page <= 5) {
-      const result = await fetchPage({ ...(kind ? { kind } : {}), page, pageSize })
-      const items = Array.isArray(result?.items)
-        ? result.items
-        : (Array.isArray(result?.services) ? result.services : (Array.isArray(result) ? result : []))
-      collected.push(...items)
-      const total = Number(result?.total)
-      if (!Number.isFinite(total) || collected.length >= total || items.length < pageSize) break
-      page += 1
-    }
-    return collected
-  }
-  return []
+  if (!fetchPage) return []
+  const result = await fetchPage({ ...(kind ? { kind } : {}), page: 1, pageSize: PLUGIN_SERVICE_OPTIONS_LIMIT, sort: 'name' })
+  return Array.isArray(result?.items)
+    ? result.items
+    : (Array.isArray(result?.services) ? result.services : (Array.isArray(result) ? result : []))
 }

@@ -27,6 +27,17 @@ export const exportBackupSelective = logged('exportBackupSelective')
 export const importBackupPreview = logged('importBackupPreview')
 export const fetchBackupResourceCounts = logged('fetchBackupResourceCounts')
 export const fetchAgents = logged('fetchAgents')
+// GET /agents/{id}, answered from the mock fleet.
+export const fetchAgent = withDevRequestLog('fetchAgent', async (agentId) => {
+  const agents = await mocks.fetchAgents()
+  const found = (agents || []).find((agent) => String(agent?.id) === String(agentId))
+  if (!found) {
+    const error = new Error('agent not found')
+    error.response = { status: 404, data: { message: 'agent not found' } }
+    throw error
+  }
+  return found
+})
 export const fetchAgentsPage = logged('fetchAgentsPage')
 export const fetchAgentOptions = logged('fetchAgentOptions')
 export const updateAgent = logged('updateAgent')
@@ -68,14 +79,11 @@ export const updateCertificate = logged('updateCertificate')
 export const deleteCertificate = logged('deleteCertificate')
 export const issueCertificate = logged('issueCertificate')
 /** @deprecated Per-agent fan-out; deleted by T8 once unused. */
-export const fetchAllAgentsCertificates = logged('fetchAllAgentsCertificates')
 /** @deprecated Per-agent fan-out; deleted by T8 once unused. */
-export const fetchAllAgentsRelayListeners = logged('fetchAllAgentsRelayListeners')
 export const fetchRelayListeners = logged('fetchRelayListeners')
 export const fetchRelayListenersPage = logged('fetchRelayListenersPage')
 export const fetchRelayListenerOptions = logged('fetchRelayListenerOptions')
 /** @deprecated Per-agent fan-out; deleted by T8 once unused. */
-export const fetchAllRelayListeners = logged('fetchAllRelayListeners')
 export const createRelayListener = logged('createRelayListener')
 export const updateRelayListener = logged('updateRelayListener')
 export const deleteRelayListener = logged('deleteRelayListener')

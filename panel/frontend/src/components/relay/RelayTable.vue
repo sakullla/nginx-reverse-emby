@@ -95,7 +95,7 @@
             :max-visible="2"
             compact
           />
-          <span v-else class="relay-list__muted">{{ t('infra.relay.unreferencedLabel') }}</span>
+          <LazyServiceRefs v-else :relay-listener-id="listener.id" :max-visible="2" compact />
         </div>
       </template>
 
@@ -171,6 +171,7 @@ import ResourceRow from '../base/ResourceRow.vue'
 import StatusPill from '../base/StatusPill.vue'
 import AgentBadge from '../common/AgentBadge.vue'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
+import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
 import { formatServiceDisplayName, resolveListenerServiceLinks } from './serviceReferences.js'
 
 // Default compact Relay listener list: name, transport, public endpoint,

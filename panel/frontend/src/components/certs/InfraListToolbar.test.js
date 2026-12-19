@@ -29,6 +29,13 @@ const fields = [
   }
 ]
 
+const NodePickerStub = {
+  name: 'NodePicker',
+  props: ['modelValue', 'placeholder', 'kind', 'ariaLabel'],
+  emits: ['update:modelValue'],
+  template: '<div class="node-picker-stub">{{ placeholder }}</div>'
+}
+
 const mounted = []
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
@@ -82,15 +89,20 @@ describe('InfraListToolbar', () => {
         fields,
         values: { enabled: 'false', tags: ['hk'], cert: '' },
         agentId: '__all__',
-        agents: [{ id: 'local', name: '本机 Agent' }],
         showViewToggle: true,
         view: 'list'
-      }
+      },
+      global: { stubs: { NodePicker: NodePickerStub } }
     })
     mounted.push(wrapper)
 
     expect(wrapper.get('[data-testid="filter-toolbar-search"]').element.value).toBe('media')
-    expect(wrapper.find('.agent-search-select').exists()).toBe(true)
+    const picker = wrapper.findComponent({ name: 'NodePicker' })
+    expect(picker.props('modelValue')).toBe('')
+    picker.vm.$emit('update:modelValue', 'edge-1')
+    expect(wrapper.emitted('update:agentId').at(-1)).toEqual(['edge-1'])
+    picker.vm.$emit('update:modelValue', '')
+    expect(wrapper.emitted('update:agentId').at(-1)).toEqual(['__all__'])
     expect(wrapper.find('.view-toggle').exists()).toBe(true)
     expect(wrapper.get('[data-testid="filter-toolbar-trigger"]').text()).toContain('2')
 
@@ -108,6 +120,8 @@ describe('InfraListToolbar', () => {
     await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
     await flushPromises()
     expect(document.body.querySelector('[data-testid="filter-toolbar-panel"] [data-group="tags"]')).not.toBeNull()
+    // Option lists load lazily once the panel shows the fields.
+    expect(wrapper.emitted('filters-open')).toHaveLength(1)
   })
 
   describe('en-US', () => {

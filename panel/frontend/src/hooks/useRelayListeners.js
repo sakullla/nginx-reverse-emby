@@ -18,18 +18,6 @@ export function useRelayListeners(agentId) {
 }
 
 /**
- * @deprecated Cross-agent flat list built from GET /agents plus one request
- * per agent. Use useRelayListenerOptions (pickers) or useRelayListenersList
- * (lists); deleted by T8 once no consumer remains.
- */
-export function useAllRelayListeners() {
-  return useQuery({
-    queryKey: ['relayListeners', 'all'],
-    queryFn: () => api.fetchAllRelayListeners()
-  })
-}
-
-/**
  * Paginated relay listeners list (/relay-listeners).
  * @param {{ agentFilter?: any, page?: any, pageSize?: any, q?: any, enabledFilter?: any, status?: any, filters?: any, enabled?: any }} options
  * filters also carries the server-side sort, ownership (manual |

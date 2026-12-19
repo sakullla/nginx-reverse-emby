@@ -18,15 +18,25 @@ vi.mock('vue-router', async (importOriginal) => ({
 }))
 
 const apiMocks = vi.hoisted(() => ({
-  fetchAgents: vi.fn(async () => []),
-  fetchAllServices: vi.fn(async () => [])
+  fetchAgentsPage: vi.fn(),
+  fetchDashboardAttention: vi.fn(),
+  fetchServicesPage: vi.fn()
 }))
 
 vi.mock('../../api', () => ({
   verifyToken: vi.fn(),
-  fetchAgents: (...args) => apiMocks.fetchAgents(...args),
-  fetchAllServices: (...args) => apiMocks.fetchAllServices(...args)
+  fetchAgentsPage: (...args) => apiMocks.fetchAgentsPage(...args),
+  fetchDashboardAttention: (...args) => apiMocks.fetchDashboardAttention(...args),
+  fetchServicesPage: (...args) => apiMocks.fetchServicesPage(...args)
 }))
+
+// Server answers: node counts, the attention summary and one services page.
+function serveFleet({ online = 1, services = [], servicesTotal = services.length } = {}) {
+  apiMocks.fetchAgentsPage.mockImplementation(async () => ({ items: [], total: 0, page: 1, page_size: 6, counts: { all: online, online, offline: 0 } }))
+  apiMocks.fetchDashboardAttention.mockImplementation(async () => ({ ok: true, services: { total: servicesTotal } }))
+  apiMocks.fetchServicesPage.mockImplementation(async () => ({ items: services, total: servicesTotal, page: 1, page_size: 20 }))
+}
+serveFleet({ online: 0 })
 vi.mock('../../api/access', () => ({ logout: vi.fn(async () => undefined) }))
 vi.mock('../../context/useAccessControl', () => ({
   useAccessControl: () => ({ actor: ref({ username: 'admin' }) })
@@ -71,8 +81,10 @@ afterEach(() => {
   localStorage.removeItem('theme_accent')
   document.body.innerHTML = ''
   replace.mockClear()
-  apiMocks.fetchAgents.mockReset().mockImplementation(async () => [])
-  apiMocks.fetchAllServices.mockReset().mockImplementation(async () => [])
+  apiMocks.fetchAgentsPage.mockReset()
+  apiMocks.fetchDashboardAttention.mockReset()
+  apiMocks.fetchServicesPage.mockReset()
+  serveFleet({ online: 0 })
   vi.restoreAllMocks()
 })
 
@@ -175,20 +187,20 @@ describe('TopBar actions', () => {
   })
 
   it('shows onboarding progress in the help drawer, loaded when it opens', async () => {
-    apiMocks.fetchAgents.mockResolvedValueOnce([{ id: 'local', status: 'online' }])
-    apiMocks.fetchAllServices.mockResolvedValueOnce([{ id: 1, kind: 'web', client_check: { confirmed: false } }])
+    serveFleet({ online: 1, services: [{ id: 1, kind: 'web', client_check: { confirmed: false } }] })
     const wrapper = mountTopBar()
-    expect(apiMocks.fetchAgents).not.toHaveBeenCalled()
+    expect(apiMocks.fetchAgentsPage).not.toHaveBeenCalled()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
-    expect(apiMocks.fetchAgents).toHaveBeenCalledTimes(1)
+    // Node counts from one paged request: never the full node list.
+    expect(apiMocks.fetchAgentsPage).toHaveBeenCalledTimes(1)
+    expect(apiMocks.fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 6 }))
     const section = document.body.querySelector('[data-testid="help-onboarding-section"]')
     expect(section.textContent).toContain('已完成 2/3')
   })
 
   it('counts confirmed access as the third onboarding step', async () => {
-    apiMocks.fetchAgents.mockResolvedValueOnce([{ id: 'local', status: 'online' }])
-    apiMocks.fetchAllServices.mockResolvedValueOnce([{ id: 1, kind: 'web', client_check: { confirmed: true } }])
+    serveFleet({ online: 1, services: [{ id: 1, kind: 'web', client_check: { confirmed: true } }] })
     const wrapper = mountTopBar()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
@@ -196,7 +208,7 @@ describe('TopBar actions', () => {
   })
 
   it('omits onboarding progress when it cannot be loaded', async () => {
-    apiMocks.fetchAgents.mockRejectedValueOnce(new Error('offline'))
+    apiMocks.fetchAgentsPage.mockRejectedValue(new Error('offline'))
     const wrapper = mountTopBar()
     await wrapper.get('[data-testid="help-entry-btn"]').trigger('click')
     await flushPromises()
@@ -207,8 +219,6 @@ describe('TopBar actions', () => {
 })
 
 describe('TopBar onboarding progress cache', () => {
-  const agentsWith = (web) => [{ id: 'local', status: 'online', services_count: { web, port: 0 } }]
-
   async function toggleHelp(wrapper) {
     const help = wrapper.get('[data-testid="help-entry-btn"]')
     if (help.attributes('aria-expanded') === 'true') {
@@ -224,70 +234,28 @@ describe('TopBar onboarding progress cache', () => {
     return document.body.querySelector('[data-testid="help-onboarding-section"]').textContent
   }
 
-  it('reuses the service scan when the drawer reopens with unchanged service totals', async () => {
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: true } }])
+  it('serves reopened drawers from the query cache', async () => {
+    serveFleet({ online: 1, services: [{ id: 1, client_check: { confirmed: true } }] })
     const wrapper = mountTopBar()
     await toggleHelp(wrapper)
     expect(progressText()).toContain('3/3')
     await toggleHelp(wrapper)
     await toggleHelp(wrapper)
-    expect(apiMocks.fetchAgents).toHaveBeenCalledTimes(3)
-    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(1)
+    expect(apiMocks.fetchAgentsPage).toHaveBeenCalledTimes(1)
+    expect(apiMocks.fetchServicesPage).toHaveBeenCalledTimes(1)
     expect(progressText()).toContain('3/3')
   })
 
-  it('rescans services when the per-agent service total changes', async () => {
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
+  it('skips the services page when no service exists', async () => {
+    serveFleet({ online: 1, services: [] })
     const wrapper = mountTopBar()
     await toggleHelp(wrapper)
-    expect(progressText()).toContain('2/3')
-
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(2))
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1 }, { id: 2, client_check: { confirmed: true } }])
-    await toggleHelp(wrapper)
-    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
-    expect(progressText()).toContain('3/3')
+    expect(apiMocks.fetchServicesPage).not.toHaveBeenCalled()
+    expect(progressText()).toContain('1/3')
   })
 
-  it('rescans services once the cached scan is stale', async () => {
-    let now = 1_000_000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
-    const wrapper = mountTopBar()
-    await toggleHelp(wrapper)
-    expect(progressText()).toContain('2/3')
-
-    // Access confirmed without changing the service count: picked up after the TTL.
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: true } }])
-    now += 10_000
-    await toggleHelp(wrapper)
-    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(1)
-    expect(progressText()).toContain('2/3')
-    now += 30_000
-    await toggleHelp(wrapper)
-    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
-    expect(progressText()).toContain('3/3')
-  })
-
-  it('does not cache a failed service scan', async () => {
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(1))
-    apiMocks.fetchAllServices.mockRejectedValueOnce(new Error('offline'))
-    const wrapper = mountTopBar()
-    await toggleHelp(wrapper)
-    expect(progressText()).not.toContain('/3')
-
-    apiMocks.fetchAllServices.mockImplementation(async () => [{ id: 1, client_check: { confirmed: false } }])
-    await toggleHelp(wrapper)
-    expect(apiMocks.fetchAllServices).toHaveBeenCalledTimes(2)
-    expect(progressText()).toContain('2/3')
-  })
-
-  it('still counts services from agent totals when the scan returns none', async () => {
-    apiMocks.fetchAgents.mockImplementation(async () => agentsWith(3))
-    apiMocks.fetchAllServices.mockImplementation(async () => [])
+  it('counts services from the attention summary even when the sample has none confirmed', async () => {
+    serveFleet({ online: 1, services: [{ id: 1 }], servicesTotal: 3 })
     const wrapper = mountTopBar()
     await toggleHelp(wrapper)
     expect(progressText()).toContain('2/3')

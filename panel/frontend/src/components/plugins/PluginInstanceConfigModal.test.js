@@ -2,20 +2,39 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginInstanceConfigModal from './PluginInstanceConfigModal.vue'
 import { openSelect, selectOption } from '../../test/selectHelpers.js'
+import { createNodePickerStub } from '../../test/nodePickerStub.js'
+
+// The test fleet NodePicker (stub) offers; props.agents stays a names lookup.
+let fleet = []
+const NodePickerStub = createNodePickerStub(() => fleet)
+
+function mountConfig(options = {}) {
+  fleet = options.props?.agents || []
+  return mount(PluginInstanceConfigModal, {
+    ...options,
+    global: {
+      ...(options.global || {}),
+      stubs: { NodePicker: NodePickerStub, ...(options.global?.stubs || {}) }
+    }
+  })
+}
 
 const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
   invokePluginDynamicAction: vi.fn(),
   publishPlugin: vi.fn(),
-  fetchAllServices: vi.fn(),
-  fetchServicesPage: vi.fn(),
+  listServices: vi.fn(),
   error: vi.fn(),
   success: vi.fn()
 }))
 
 vi.mock('../../api', () => ({
-  fetchAllServices: mocks.fetchAllServices,
-  fetchServicesPage: mocks.fetchServicesPage
+  // Plugin service selects read one /services page (listServices holds the rows).
+  fetchServicesPage: async (...args) => {
+    const items = (await mocks.listServices(...args)) || []
+    return { items, total: items.length, page: 1, page_size: 200 }
+  },
+  fetchAllServices: () => { throw new Error('plugins must not load every service') },
 }))
 
 vi.mock('../../api/plugins', () => ({
@@ -42,7 +61,7 @@ const PluginDeclarativeUIStub = {
 }
 
 function mountModal(targetEligibility, overrides = {}) {
-  return mount(PluginInstanceConfigModal, {
+  return mountConfig({
     props: {
       modelValue: true,
       pluginId: 'official.plugin',
@@ -215,14 +234,14 @@ describe('PluginInstanceConfigModal target authority', () => {
     expect(wrapper.get('[data-test="plugin-publish-disabled-reason"]').text()).toContain('请填写一条入口地址')
   })
 
-  it('supports search, status filters, status dots, summary, clear-filters, and select-all in the Agent execution target picker', async () => {
+  it('edits Agent execution targets with a multi NodePicker that keeps the fixed local target out', async () => {
     const wrapper = mountModal(
       { canonical_local_target_id: 'local-control', agent_targets_allowed: true },
       {
         faces: [{ face_id: 'local-management' }, { face_id: 'agent-execution' }],
         agents: [
           { id: 'edge-a', name: 'Edge Alpha', status: 'online' },
-          { id: 'edge-b', name: 'Edge Beta', status: 'offline' },
+          { id: 'local-control', name: 'Control', status: 'online' },
           { id: 'edge-c', name: 'Edge Gamma', status: 'online' }
         ],
         instance: { id: 'official.plugin-default', resource_group_id: 'default', targets: ['edge-a'], policy_chains: [], bindings: [] }
@@ -230,28 +249,15 @@ describe('PluginInstanceConfigModal target authority', () => {
     )
 
     await wrapper.get('[data-test="plugin-config-face-agent"]').trigger('click')
-    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(3)
-    expect(wrapper.findAll('.plugin-agent-picker__dot--online')).toHaveLength(2)
-    expect(wrapper.findAll('.plugin-agent-picker__dot--offline')).toHaveLength(1)
-    expect(wrapper.get('[data-test="plugin-config-agent-summary"]').text()).toContain('已选 1 / 3')
+    const picker = wrapper.getComponent({ name: 'NodePicker' })
+    expect(picker.props('multiple')).toBe(true)
+    expect(picker.props('modelValue')).toEqual(['edge-a'])
+    expect(picker.props('disabledItem')({ id: 'local-control' })).toBeTruthy()
+    expect(picker.props('disabledItem')({ id: 'edge-c' })).toBe('')
 
-    // Filter by offline status.
-    await wrapper.get('[data-test="plugin-config-agent-filter-offline"]').trigger('click')
-    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(1)
-
-    // No-match state offers one-click filter reset.
-    await wrapper.get('[data-test="plugin-config-agent-search"]').setValue('non-existent')
-    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(0)
-    await wrapper.get('[data-test="plugin-config-agent-clear-filters"]').trigger('click')
-    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(3)
-
-    // Filter back to all and search by name.
-    await wrapper.get('[data-test="plugin-config-agent-filter-all"]').trigger('click')
-    await wrapper.get('[data-test="plugin-config-agent-search"]').setValue('gamma')
-    expect(wrapper.findAll('[data-test="plugin-config-agent-target"]')).toHaveLength(1)
-
-    // Select all visible adds Edge Gamma without dropping Edge Alpha.
-    await wrapper.get('[data-test="plugin-config-agent-select-all"]').trigger('click')
+    // Select all matching (or a manual pick) adds Edge Gamma without dropping Edge Alpha.
+    picker.vm.$emit('update:modelValue', ['edge-a', 'edge-c'])
+    await flushPromises()
     await wrapper.get('[data-test="plugin-save-agent-face"]').trigger('click')
     await flushPromises()
     expect(mocks.configurePlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
@@ -348,7 +354,7 @@ describe('PluginInstanceConfigModal target authority', () => {
   })
 
   it('does not mark declarative form dirty when opening and dismissing a declarative BaseSelect without changing selection', async () => {
-    const wrapper = mount(PluginInstanceConfigModal, {
+    const wrapper = mountConfig({
       props: {
         modelValue: true,
         pluginId: 'official.plugin',
@@ -418,7 +424,7 @@ describe('PluginInstanceConfigModal target authority', () => {
   })
 
   it('does not mark dirty when toggling secret visibility and preserves unsaved guard across section tabs', async () => {
-    const wrapper = mount(PluginInstanceConfigModal, {
+    const wrapper = mountConfig({
       props: {
         modelValue: true,
         pluginId: 'official.plugin',
@@ -506,14 +512,14 @@ describe('PluginInstanceConfigModal target authority', () => {
     wrapper.unmount()
   })
 
-  it('selects services via fetchAllServices for policy config service_id and updates policy service bindings', async () => {
-    mocks.fetchAllServices.mockReset().mockResolvedValue([
+  it('selects services from one /services page for policy config service_id and updates policy service bindings', async () => {
+    mocks.listServices.mockReset().mockResolvedValue([
       { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
       { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-a', entry: { protocol: 'tcp', listen_port: 2222 } }
     ])
 
     // 1. Declarative config field with options_source: 'service' submits integer service_id.
-    const configWrapper = mount(PluginInstanceConfigModal, {
+    const configWrapper = mountConfig({
       props: {
         modelValue: true,
         pluginId: 'official.waf',
@@ -554,7 +560,7 @@ describe('PluginInstanceConfigModal target authority', () => {
     })
     await flushPromises()
 
-    expect(mocks.fetchAllServices).toHaveBeenCalled()
+    expect(mocks.listServices).toHaveBeenCalled()
     await selectOption(configWrapper, '[data-test="declarative-select"]', '18')
     await configWrapper.get('[data-test="plugin-config-submit"]').trigger('click')
     await flushPromises()
@@ -566,7 +572,7 @@ describe('PluginInstanceConfigModal target authority', () => {
 
     // 2. Agent rpc-service policy plugin without service_id field uses bound services checkboxes.
     mocks.configurePlugin.mockClear()
-    const bindWrapper = mount(PluginInstanceConfigModal, {
+    const bindWrapper = mountConfig({
       props: {
         modelValue: true,
         pluginId: 'official.waf',

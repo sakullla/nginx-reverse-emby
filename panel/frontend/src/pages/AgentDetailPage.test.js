@@ -69,6 +69,14 @@ vi.mock('../components/DeleteConfirmDialog.vue', () => ({
 }))
 
 vi.mock('../api', () => ({
+  // The operations tray resolves node names via /agents/options?ids= and
+  // revisions via GET /agents/{id}.
+  fetchAgentOptions: vi.fn(async (params = {}) => {
+    const rows = (agentsListOverride !== null ? agentsListOverride : [agentRecord])
+      .filter((item) => !Array.isArray(params.ids) || params.ids.includes(item.id))
+    return { items: rows.map((item) => ({ id: item.id, name: item.name, status: item.status })), total: rows.length }
+  }),
+  fetchAgent: vi.fn(async (id) => (agentsListOverride !== null ? agentsListOverride : [agentRecord]).find((item) => item.id === id) || null),
   fetchAgentStats: vi.fn(async () => currentAgentStats),
   fetchSystemInfo: vi.fn(async () => systemInfo),
   fetchTrafficPolicy: (...args) => apiCalls.fetchTrafficPolicy(...args),
@@ -81,16 +89,24 @@ vi.mock('../api', () => ({
   applyConfig: (...args) => apiCalls.applyConfig(...args)
 }))
 
-vi.mock('../hooks/useAgents', async () => {
-  const { ref } = await import('vue')
+// The page reads one node (GET /agents/{id}); agentsListOverride stands for
+// the server's node records.
+vi.mock('../components/agent/useAgentDetail', async () => {
+  const { computed, ref, unref } = await import('vue')
   return {
-    useAgents: () => ({
-      data: ref(agentsListOverride !== null ? agentsListOverride : [agentRecord]),
+    useAgentDetail: (idRef) => ({
+      data: computed(() => (agentsListOverride !== null ? agentsListOverride : [agentRecord]).find((item) => item.id === unref(idRef)) || null),
       isLoading: ref(agentsLoadingState),
       isError: ref(agentsErrorState),
       isFetching: ref(false),
       refetch: refetchAgentsMock
-    }),
+    })
+  }
+})
+
+vi.mock('../hooks/useAgents', async () => {
+  const { ref } = await import('vue')
+  return {
     useUpdateAgent: () => ({
       isPending: ref(false),
       mutateAsync: (...args) => apiCalls.updateAgent(...args)

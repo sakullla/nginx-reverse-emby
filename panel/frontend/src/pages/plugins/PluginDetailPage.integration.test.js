@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { config } from '@vue/test-utils'
+import { shallowRef } from 'vue'
+import { createNodePickerStub, serveAgentOptions } from '../../test/nodePickerStub.js'
+
+// NodePicker (vue-query backed) is stubbed with the test fleet everywhere.
+const fleetRef = shallowRef([])
+config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
 import PluginDetailPage from './PluginDetailPage.vue'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
@@ -15,8 +22,8 @@ afterEach(() => {
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
-  fetchAgents: vi.fn(),
-  fetchAllServices: vi.fn(),
+  listFleet: vi.fn(),
+  listServices: vi.fn(),
   fetchServicesPage: vi.fn(),
   fetchPluginUIRoutes: vi.fn(),
   refreshActor: vi.fn(),
@@ -26,9 +33,18 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../../api/client', () => ({ api: { get: mocks.get, post: mocks.post }, longRunningRequest: { timeout: 0 } }))
 vi.mock('../../api', () => ({
-  fetchAgents: mocks.fetchAgents,
-  fetchAllServices: mocks.fetchAllServices,
-  fetchServicesPage: mocks.fetchServicesPage,
+  // Nodes resolve through /agents/options over the test fleet (listFleet).
+  fetchAgentOptions: async (params) => {
+    fleetRef.value = (await mocks.listFleet()) || []
+    return serveAgentOptions(() => fleetRef.value)(params)
+  },
+  fetchAgents: () => { throw new Error('plugin pages must not load every node') },
+  // Plugin service selects read one /services page (listServices holds the rows).
+  fetchServicesPage: async (...args) => {
+    const items = (await mocks.listServices(...args)) || []
+    return { items, total: items.length, page: 1, page_size: 200 }
+  },
+  fetchAllServices: () => { throw new Error('plugins must not load every service') },
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 vi.mock('vue-router', () => ({
@@ -266,11 +282,11 @@ function stubReads(detail) {
 
 async function mountDetail(detail) {
   stubReads(detail)
-  mocks.fetchAgents.mockResolvedValue([
+  mocks.listFleet.mockResolvedValue([
     { id: 'edge-a', name: 'Edge A', status: 'online' },
     { id: 'edge-b', name: 'Edge B', status: 'online' }
   ])
-  mocks.fetchAllServices.mockResolvedValue(visibleServices())
+  mocks.listServices.mockResolvedValue(visibleServices())
   mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   mocks.fetchPluginUIRoutes.mockResolvedValue([])
   const wrapper = mount(PluginDetailPage, { global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } } })
@@ -293,20 +309,20 @@ describe('PluginDetailPage production API projection', () => {
   beforeEach(() => {
     mocks.get.mockReset()
     mocks.post.mockReset()
-    mocks.fetchAgents.mockReset()
-    mocks.fetchAllServices.mockReset()
+    mocks.listFleet.mockReset()
+    mocks.listServices.mockReset()
     mocks.fetchServicesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
     mocks.replace.mockReset()
     mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
-    mocks.fetchAllServices.mockResolvedValue(visibleServices())
+    mocks.listServices.mockResolvedValue(visibleServices())
     mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   })
 
   it('keeps schema and handle metadata through the real API adapter', async () => {
-    mocks.fetchAgents.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
+    mocks.listFleet.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
     mocks.get.mockImplementation(async (path) => {
       if (path.endsWith('/operations')) return { data: { operations: [] } }
       if (path.includes('/access/resource-groups')) return { data: { resource_groups: [{ id: 'default', name: '默认组' }, { id: 'group-a', name: '组 A' }] } }
@@ -370,7 +386,7 @@ describe('PluginDetailPage production API projection', () => {
   })
 
   it('saves a nested schema fallback form and blocks invalid configure posts', async () => {
-    mocks.fetchAgents.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
+    mocks.listFleet.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
     mocks.get.mockImplementation(async (path) => {
       if (path.endsWith('/operations')) return { data: { operations: [] } }
       if (path.includes('/access/resource-groups')) return { data: { resource_groups: [{ id: 'default', name: '默认组' }] } }
@@ -422,7 +438,7 @@ describe('PluginDetailPage production API projection', () => {
 
   it('lets a resource writer persist an existing instance through the real configure adapter', async () => {
     mocks.actor = { permissions: ['resource.write'], visible_resource_groups: ['group-a'] }
-    mocks.fetchAgents.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
+    mocks.listFleet.mockResolvedValue([{ id: 'edge-a', name: 'Edge A', status: 'online' }])
     mocks.get.mockImplementation(async (path) => {
       if (path.endsWith('/operations')) return { data: { operations: [] } }
       if (path.includes('/access/resource-groups')) return { data: { resource_groups: [{ id: 'group-a', name: '组 A' }] } }
@@ -493,15 +509,15 @@ describe('PluginDetailPage task-center production API projection', () => {
   beforeEach(() => {
     mocks.get.mockReset()
     mocks.post.mockReset()
-    mocks.fetchAgents.mockReset()
-    mocks.fetchAllServices.mockReset()
+    mocks.listFleet.mockReset()
+    mocks.listServices.mockReset()
     mocks.fetchServicesPage.mockReset()
     mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
     mocks.refreshActor.mockReset()
     mocks.replace.mockReset()
     mocks.routeQuery = {}
     mocks.actor = { permissions: ['*'], visible_resource_groups: [] }
-    mocks.fetchAllServices.mockResolvedValue(visibleServices())
+    mocks.listServices.mockResolvedValue(visibleServices())
     mocks.fetchServicesPage.mockResolvedValue({ items: visibleServices(), total: 2 })
   })
 
@@ -717,7 +733,8 @@ describe('PluginDetailPage task-center production API projection', () => {
     }))
     const extraLabel = buttonByText(wrapper, '发布另一域名') ? '发布另一域名' : '再发布一条域名'
     const guide = await openTaskGuide(wrapper, extraLabel)
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['edge-a'])
+    // Publish offers only the installed node; NodePicker disables the others.
+    expect(guide.findAll('[data-test="deployment-agent"]').filter((input) => !input.element.disabled).map((input) => input.element.value)).toEqual(['edge-a'])
     await chooseTarget(guide, 'edge-a')
     await fillPublishedEntry(guide, 'alt.example.com', true)
     await guideSubmitButton(guide).trigger('click')

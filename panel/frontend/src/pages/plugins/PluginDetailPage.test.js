@@ -1,13 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { config } from '@vue/test-utils'
+import { shallowRef } from 'vue'
+import { createNodePickerStub, enabledPickerChoices, pickStubNode, serveAgentOptions } from '../../test/nodePickerStub.js'
+
+// NodePicker (vue-query backed) is stubbed with the test fleet everywhere.
+const fleetRef = shallowRef([])
+config.global.stubs = { ...config.global.stubs, NodePicker: createNodePickerStub(() => fleetRef.value) }
 import PluginDetailPage from './PluginDetailPage.vue'
 import { messageStore } from '../../stores/messages'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
 
+// Node filter: NodePicker (stubbed over the fleet) plus a control-plane toggle.
+async function agentChoices(root) {
+  const choices = [
+    { value: '', label: root.findComponent({ name: 'NodePicker' }).props('placeholder') },
+    ...enabledPickerChoices(root, 'plugin-log-agent-option')
+  ]
+  const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
+  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: controlPlane.text() })
+  return choices
+}
+async function pickAgent(root, id) {
+  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').trigger('click')
+  else await pickStubNode(root, 'plugin-log-agent-option', id)
+}
+function agentValue(root) {
+  const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
+  if (controlPlane.exists() && controlPlane.attributes('aria-pressed') === 'true') return 'control-plane'
+  return root.findComponent({ name: 'NodePicker' }).props('modelValue') || ''
+}
+
 const mocks = vi.hoisted(() => ({
   fetchPluginDetail: vi.fn(), fetchPluginOperations: vi.fn(), configurePlugin: vi.fn(), publishPlugin: vi.fn(), unpublishPlugin: vi.fn(),
   enablePlugin: vi.fn(), disablePlugin: vi.fn(), rollbackPlugin: vi.fn(), uninstallPlugin: vi.fn(), deletePluginInstance: vi.fn(),
-  invokePluginDynamicAction: vi.fn(), fetchPluginLogs: vi.fn(), fetchAgents: vi.fn(), fetchAllServices: vi.fn(),
+  invokePluginDynamicAction: vi.fn(), fetchPluginLogs: vi.fn(), listFleet: vi.fn(), listServices: vi.fn(),
   fetchServicesPage: vi.fn(), fetchPluginUIRoutes: vi.fn(), fetchResourceGroups: vi.fn(), retryRevision: vi.fn(), push: vi.fn(), replace: vi.fn(), refreshActor: vi.fn(),
   waitForPluginOperation: vi.fn(), copyText: vi.fn(),
   routeQuery: {},
@@ -19,9 +46,18 @@ vi.mock('vue-router', () => ({
 }))
 vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
 vi.mock('../../api', () => ({
-  fetchAgents: mocks.fetchAgents,
-  fetchAllServices: mocks.fetchAllServices,
-  fetchServicesPage: mocks.fetchServicesPage,
+  // Nodes resolve through /agents/options over the test fleet (listFleet).
+  fetchAgentOptions: async (params) => {
+    fleetRef.value = (await mocks.listFleet()) || []
+    return serveAgentOptions(() => fleetRef.value)(params)
+  },
+  fetchAgents: () => { throw new Error('plugin pages must not load every node') },
+  // Plugin service selects read one /services page (listServices holds the rows).
+  fetchServicesPage: async (...args) => {
+    const items = (await mocks.listServices(...args)) || []
+    return { items, total: items.length, page: 1, page_size: 200 }
+  },
+  fetchAllServices: () => { throw new Error('plugins must not load every service') },
   fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 vi.mock('../../api/access', () => ({ fetchResourceGroups: mocks.fetchResourceGroups }))
@@ -294,7 +330,7 @@ beforeEach(() => {
   mocks.waitForPluginOperation.mockReset().mockResolvedValue({ status: 'succeeded' })
   mocks.invokePluginDynamicAction.mockReset()
   mocks.fetchPluginLogs.mockReset().mockResolvedValue({ entries: [], next_cursor: '' })
-  mocks.fetchAgents.mockReset().mockResolvedValue([
+  mocks.listFleet.mockReset().mockResolvedValue([
     { id: 'edge-a', name: 'Edge A', status: 'online', desired_revision: 1, current_revision: 1, last_apply_status: 'success' },
     { id: 'edge-b', name: 'Edge B', status: 'online', desired_revision: 2, current_revision: 2, last_apply_status: 'success' }
   ])
@@ -302,7 +338,7 @@ beforeEach(() => {
     { id: 'default', name: '默认组' },
     { id: 'team', name: '团队组' }
   ])
-  mocks.fetchAllServices.mockReset().mockResolvedValue([])
+  mocks.listServices.mockReset().mockResolvedValue([])
   mocks.fetchServicesPage.mockReset().mockResolvedValue({ items: [], total: 0 })
   mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
   mocks.retryRevision.mockReset().mockResolvedValue({})
@@ -651,7 +687,8 @@ describe('PluginDetailPage', () => {
     await buttonByText(wrapper, '再发布一条域名').trigger('click')
     await flushPromises()
     const guide = taskGuide(wrapper)
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['edge-a'])
+    // Publish offers only the installed node; NodePicker disables the others.
+    expect(guide.findAll('[data-test="deployment-agent"]').filter((input) => !input.element.disabled).map((input) => input.element.value)).toEqual(['edge-a'])
     await selectTarget(guide, 'edge-a')
     await fillDomain(guide, { host: 'alt.example.com', https: true })
     await guideSubmit(guide).trigger('click')
@@ -940,7 +977,7 @@ describe('PluginDetailPage', () => {
 
   it('blocks deploy when no visible resource group or agent is selected', async () => {
     mocks.fetchResourceGroups.mockResolvedValue([])
-    mocks.fetchAgents.mockResolvedValue([])
+    mocks.listFleet.mockResolvedValue([])
     const wrapper = await mountPage(undeployedDetail())
     const guide = await openGuide(wrapper)
     expect(guide.text()).toContain('当前身份没有可见的资源组，无法部署。')
@@ -1214,30 +1251,19 @@ describe('PluginDetailPage', () => {
     expect(guide.find('input[data-test="deployment-resource-group"]').exists()).toBe(false)
   })
 
-  it('lets the deploy modal search and filter nodes instead of showing every node as a card', async () => {
-    mocks.fetchAgents.mockResolvedValue([
-      { id: 'hangzhou', name: '阿里云-杭州', status: 'online', desired_revision: 1, current_revision: 1, last_apply_status: 'success' },
-      { id: 'core', name: 'core', status: 'offline', desired_revision: 1, current_revision: 1, last_apply_status: 'success' },
-      { id: 'debian', name: 'debian-jnp12', status: 'online', desired_revision: 1, current_revision: 1, last_apply_status: 'failed' }
+  it('lets the deploy modal search nodes server-side through NodePicker instead of loading every node', async () => {
+    mocks.listFleet.mockResolvedValue([
+      { id: 'hangzhou', name: '阿里云-杭州', status: 'online' },
+      { id: 'core', name: 'core', status: 'offline' },
+      { id: 'debian', name: 'debian-jnp12', status: 'online' }
     ])
     const wrapper = await mountPage(undeployedDetail())
     const guide = await openGuide(wrapper)
     expect(guide.find('.plugin-deployment__agent-grid').exists()).toBe(false)
-    expect(guide.find('input[aria-label="搜索节点"]').exists()).toBe(true)
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value).sort()).toEqual(['core', 'debian', 'hangzhou'])
-
-    await guide.get('input[aria-label="搜索节点"]').setValue('core')
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['core'])
-
-    await guide.get('input[aria-label="搜索节点"]').setValue('')
-    const offline = guide.findAll('button').find((button) => button.text() === '离线')
-    expect(offline).toBeTruthy()
-    await offline.trigger('click')
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['core'])
-
-    const failed = guide.findAll('button').find((button) => button.text() === '失败')
-    await failed.trigger('click')
-    expect(guide.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['debian'])
+    const picker = guide.findComponent({ name: 'NodePicker' })
+    expect(picker.exists()).toBe(true)
+    expect(picker.props('kind')).toBe('plugin_target')
+    expect(picker.props('multiple')).toBe(true)
   })
 
   it('renders rule_ref as a select of host HTTP rules and blocks an empty required value', async () => {
@@ -1253,7 +1279,7 @@ describe('PluginDetailPage', () => {
       { id: 12, kind: 'web', name: 'media', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
       { id: 13, kind: 'web', name: 'tv', entry_agent_id: 'edge-b', entry: { frontend_url: 'https://tv.example.com' } }
     ]
-    mocks.fetchAllServices.mockResolvedValue(visibleServices)
+    mocks.listServices.mockResolvedValue(visibleServices)
 
     const undeployed = await mountPage(undeployedDetail({
       package: { ...makeDetail().package, config_schema: schema }
@@ -1275,7 +1301,7 @@ describe('PluginDetailPage', () => {
       package: { ...makeDetail().package, config_schema: schema },
       instances: [makeInstance({ config: {} })]
     }))
-    mocks.fetchAllServices.mockResolvedValue([])
+    mocks.listServices.mockResolvedValue([])
     const emptyModal = await openConfigModal(empty)
     await flushPromises()
     expect(emptyModal.text()).toMatch(/当前没有可见的服务/)
@@ -1284,7 +1310,7 @@ describe('PluginDetailPage', () => {
     expect(mocks.configurePlugin).not.toHaveBeenCalled()
     empty.unmount()
 
-    mocks.fetchAllServices.mockResolvedValue(visibleServices)
+    mocks.listServices.mockResolvedValue(visibleServices)
     const wrapper = await mountPage(makeDetail({
       package: { ...makeDetail().package, config_schema: schema },
       instances: [makeInstance({ config: {} })]
@@ -1518,13 +1544,13 @@ describe('PluginDetailPage', () => {
     expect(mocks.fetchPluginLogs).not.toHaveBeenCalled()
     const logsPanel = await openTab(wrapper, 'logs')
     const logs = logsPanel.get('.plugin-log-viewer')
-    const options = await getSelectOptions(logs, '[data-test="plugin-log-agent-filter"]')
+    const options = await agentChoices(logs)
     expect(options.find((option) => option.value === 'edge-a')?.label).toBe('Edge A')
     expect(options.some((option) => option.value === 'edge-b')).toBe(false)
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
     expect(logs.get('li strong').text()).toBe('Edge A')
     expect(logs.get('li > span').text()).toBe('hello')
-    await selectOption(logs, '[data-test="plugin-log-agent-filter"]', 'edge-a')
+    await pickAgent(logs, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: 'edge-a', limit: 50 }))
   })
@@ -1538,12 +1564,12 @@ describe('PluginDetailPage', () => {
       ]
     }))
     const logsPanel = await openTab(wrapper, 'logs')
-    expect((await getSelectOptions(logsPanel, '[data-test="plugin-log-agent-filter"]')).map((option) => option.value)).toEqual(['', 'edge-a'])
+    expect((await agentChoices(logsPanel)).map((option) => option.value)).toEqual(['', 'edge-a'])
     expect(logsPanel.get('.plugin-log-viewer').text()).toContain('暂无宿主持久化运行日志。')
 
     await wrapper.get('[data-test="plugin-logs-instance-tabs"] button:last-child').trigger('click')
     await flushPromises()
-    const nextOptions = await getSelectOptions(logsPanel, '[data-test="plugin-log-agent-filter"]')
+    const nextOptions = await agentChoices(logsPanel)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(nextOptions.some((option) => option.value === 'control-plane')).toBe(false)
   })
@@ -1573,15 +1599,15 @@ describe('PluginDetailPage', () => {
       ]
     }))
     const logsPanel = await openTab(wrapper, 'logs')
-    await selectOption(logsPanel, '[data-test="plugin-log-agent-filter"]', 'edge-a')
+    await pickAgent(logsPanel, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: 'edge-a' }))
 
     await wrapper.get('[data-test="plugin-logs-instance-tabs"] button:last-child').trigger('click')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-b', expect.objectContaining({ agentID: '' }))
-    expect(getSelectValue(logsPanel, '[data-test="plugin-log-agent-filter"]')).toBe('')
-    const nextOptions = await getSelectOptions(logsPanel, '[data-test="plugin-log-agent-filter"]')
+    expect(agentValue(logsPanel)).toBe('')
+    const nextOptions = await agentChoices(logsPanel)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(nextOptions.some((option) => option.value === 'edge-a')).toBe(false)
     expect(logsPanel.get('.plugin-log-viewer').text()).toContain('from-b')
@@ -1590,7 +1616,7 @@ describe('PluginDetailPage', () => {
   })
 
   it('falls back to agent id in logs when the agent has no name', async () => {
-    mocks.fetchAgents.mockResolvedValue([{ id: 'edge-a', status: 'online' }])
+    mocks.listFleet.mockResolvedValue([{ id: 'edge-a', status: 'online' }])
     mocks.fetchPluginLogs.mockResolvedValue({
       entries: [
         { agent_id: 'edge-a', level: 'info', message: 'hello', created_at: '2026-08-02T00:00:00Z' },
@@ -1601,9 +1627,10 @@ describe('PluginDetailPage', () => {
     const wrapper = await mountPage()
     const logsPanel = await openTab(wrapper, 'logs')
     const logs = logsPanel.get('.plugin-log-viewer')
-    const options = await getSelectOptions(logs, '[data-test="plugin-log-agent-filter"]')
+    const options = await agentChoices(logs)
     expect(options.find((option) => option.value === 'edge-a')?.label).toBe('edge-a')
-    expect(options.find((option) => option.value === 'ghost')?.label).toBe('ghost')
+    // An id that is not a known node is not offered by NodePicker, yet its rows still read the id.
+    expect(options.some((option) => option.value === 'ghost')).toBe(false)
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
     expect(logs.findAll('li strong').map((node) => node.text())).toEqual(['edge-a', 'ghost'])
   })
@@ -1616,11 +1643,11 @@ describe('PluginDetailPage', () => {
     const wrapper = await mountPage()
     const logsPanel = await openTab(wrapper, 'logs')
     const logs = logsPanel.get('.plugin-log-viewer')
-    const options = await getSelectOptions(logs, '[data-test="plugin-log-agent-filter"]')
+    const options = await agentChoices(logs)
     expect(options.find((option) => option.value === 'control-plane')?.label).toBe('控制面')
     expect(options.some((option) => option.value === 'edge-b')).toBe(false)
     expect(logs.get('li strong').text()).toBe('控制面')
-    await selectOption(logs, '[data-test="plugin-log-agent-filter"]', 'control-plane')
+    await pickAgent(logs, 'control-plane')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.waf', 'waf-a', expect.objectContaining({ agentID: 'control-plane', limit: 50 }))
   })

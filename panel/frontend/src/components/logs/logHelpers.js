@@ -343,3 +343,53 @@ export function navigateToService(router, event, serviceId) {
 export function logFilterChip(t, key, label, value) {
   return { key, label: t('logs.filterChip', { label, value }) }
 }
+
+// ---------------------------------------------------------------------------
+// Node lookups without the full /agents list. The log panels pick nodes with
+// NodePicker (GET /agents/options); these helpers turn option rows into the
+// small agent shape the panels read (id, name, status, is_local) and pick
+// the node a page opens with.
+// ---------------------------------------------------------------------------
+
+/** /agents/options row → { id, name, status, is_local } for the log panels. */
+export function logNodeFromOption(option) {
+  const id = String(option?.id || '').trim()
+  if (!id) return null
+  const offline = option?.online === false || String(option?.status || '').toLowerCase() === 'offline'
+  return {
+    id,
+    name: String(option?.name || id),
+    status: offline ? 'offline' : 'online',
+    is_local: id === 'local',
+    host: option?.host || ''
+  }
+}
+
+/** Resolve node ids into log node rows (one /agents/options?ids= request). */
+export async function fetchLogNodes(api, ids = []) {
+  const wanted = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))]
+  const fetchAgentOptions = safeApiFn(api, 'fetchAgentOptions')
+  if (!wanted.length || !fetchAgentOptions) return []
+  const page = await fetchAgentOptions({ ids: wanted, pageSize: Math.min(Math.max(wanted.length, 1), 200) })
+  return (page?.items || []).map(logNodeFromOption).filter(Boolean)
+}
+
+/**
+ * The node a log view opens with: the local node, else the first online
+ * node, else the first node (by name). At most three one-row requests.
+ */
+export async function resolvePreferredLogNode(api) {
+  const fetchAgentOptions = safeApiFn(api, 'fetchAgentOptions')
+  if (!fetchAgentOptions) return null
+  const [local] = await fetchLogNodes(api, ['local'])
+  if (local) return local
+  for (const params of [{ status: 'online', page: 1, pageSize: 1 }, { page: 1, pageSize: 1 }]) {
+    const page = await fetchAgentOptions(params)
+    const row = logNodeFromOption(page?.items?.[0])
+    if (row) return row
+  }
+  return null
+}
+
+/** Rows the access log window holds; filters and metrics apply within it. */
+export const LOG_WINDOW_LIMIT = 200

@@ -226,7 +226,9 @@ export default {
     groups: {
       services: 'Services',
       agents: 'Nodes',
-      plugins: 'Installed Plugins'
+      plugins: 'Installed Plugins',
+      certs: 'Certificates',
+      relays: 'Relay Listeners'
     },
     types: {
       webService: 'Web',

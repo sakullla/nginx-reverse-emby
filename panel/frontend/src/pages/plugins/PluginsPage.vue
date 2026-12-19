@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { fetchPluginUIRoutes } from '../../api'
+import { usePluginUIRoutesLoader } from '../../components/plugins/pluginUIRoutesCache.js'
 import { fetchPluginDetail, fetchPlugins } from '../../api/plugins'
 import { useI18n } from '../../i18n/index.js'
 import { sanitizePluginText } from '../../api/pluginSecurity'
@@ -77,6 +77,7 @@ const refreshing = ref(false)
 const error = ref('')
 const plugins = ref([])
 const uiRoutes = ref([])
+const loadPluginUIRoutes = usePluginUIRoutesLoader()
 const detailFailureCount = ref(0)
 const page = ref(1)
 let loadSequence = 0
@@ -444,13 +445,10 @@ async function load({ silent = false } = {}) {
     }
     if (seq !== loadSequence) return
     plugins.value = items.filter(Boolean)
-    fetchPluginUIRoutes()
-      .then((routes) => {
-        if (seq === loadSequence) uiRoutes.value = Array.isArray(routes) ? routes : []
-      })
-      .catch(() => {
-        if (seq === loadSequence) uiRoutes.value = []
-      })
+    // Shared with the Sidebar's cached query: no duplicate request.
+    loadPluginUIRoutes().then((routes) => {
+      if (seq === loadSequence) uiRoutes.value = routes
+    })
   } catch (cause) {
     if (seq !== loadSequence) return
     const fallback = t('plugins.list.loadErrorDefault')

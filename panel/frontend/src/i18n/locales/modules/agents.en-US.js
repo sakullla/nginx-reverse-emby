@@ -3,8 +3,8 @@ export default {
   agents: {
     page: {
       title: 'Nodes',
-      subtitleTotal: '{total} nodes · {online} online · {web} web / {port} port services',
-      subtitleFiltered: '{shown} / {total} nodes · {online} online · {web} web / {port} port services',
+      subtitleTotal: '{total} nodes · {online} online',
+      subtitleFiltered: '{shown} matching nodes · {online} online',
       subtitleUpgradeSuffix: ' · {count} needs upgrade',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',

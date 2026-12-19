@@ -227,18 +227,26 @@ export function handleApi({ route, url, pathname, method, state, json }) {
   return undefined
 }
 
-// Node scope picker in the list toolbar (scoped so hidden dialogs with their
-// own node pickers never match). `local` picks the local agent, otherwise all.
+// Node scope NodePicker in the list toolbar (scoped so hidden dialogs with
+// their own node pickers never match). `local` picks the local agent through
+// the picker search; otherwise the scope is cleared to all nodes.
 async function chooseToolbarAgent(page, L, isEnglishLocale, which) {
-  const trigger = page.locator('.infra-toolbar .agent-search-select__trigger').first()
+  const picker = page.locator('.infra-toolbar [data-testid="infra-toolbar-node"]').first()
+  const trigger = picker.locator('.resource-picker__trigger').first()
   await trigger.waitFor({ timeout: 8000 })
-  const label = which === 'local'
-    ? (isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/)
-    : L('全部节点', 'All Nodes')
-  const text = (await trigger.textContent()) || ''
-  if (which === 'local' ? label.test(text) : text.includes(label)) return
+  if (which !== 'local') {
+    const clear = picker.locator('.resource-picker__clear').first()
+    if (await clear.isVisible().catch(() => false)) {
+      await clear.click()
+      await page.waitForTimeout(300)
+    }
+    return
+  }
+  const label = isEnglishLocale ? /Local Agent|本机 Agent/ : /本机 Agent/
+  if (label.test((await trigger.textContent()) || '')) return
   await trigger.click()
-  await page.getByRole('option', { name: label }).first().click()
+  await page.locator('.resource-picker__panel .resource-picker__search-input').first().fill('local')
+  await page.locator('.resource-picker__panel [role="option"]').filter({ hasText: label }).first().click()
   await page.waitForTimeout(300)
 }
 

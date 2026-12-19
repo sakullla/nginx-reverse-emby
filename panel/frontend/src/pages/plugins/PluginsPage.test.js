@@ -103,7 +103,6 @@ function mountPage() {
     global: {
       stubs: {
         RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
-        AgentSearchSelect: { props: ['modelValue', 'agents'], template: '<div />' }
       }
     }
   })

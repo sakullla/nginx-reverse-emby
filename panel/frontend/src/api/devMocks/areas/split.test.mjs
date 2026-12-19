@@ -39,8 +39,8 @@ const LEGACY_EXPORTS = [
   'fetchRules', 'fetchHttpRulesPage', 'fetchAllAgentsRules', 'fetchAllAgentsL4Rules', 'fetchL4Rules', 'fetchL4RulesPage',
   'checkHealth', 'fetchCertificates',
   'fetchCertificatesPage', 'createCertificate', 'updateCertificate', 'deleteCertificate', 'issueCertificate',
-  'fetchAllAgentsCertificates', 'fetchAllAgentsRelayListeners', 'fetchRelayListeners', 'fetchRelayListenersPage',
-  'fetchAllRelayListeners', 'createRelayListener', 'updateRelayListener', 'deleteRelayListener', 'fetchTrafficPolicy',
+  'fetchRelayListeners', 'fetchRelayListenersPage',
+  'createRelayListener', 'updateRelayListener', 'deleteRelayListener', 'fetchTrafficPolicy',
   'updateTrafficPolicy', 'fetchTrafficSummary', 'fetchTrafficTrend', 'calibrateTraffic', 'cleanupTraffic',
   'fetchTrafficOverview', 'fetchTrafficAggregate', 'fetchDashboardAttention'
 ]

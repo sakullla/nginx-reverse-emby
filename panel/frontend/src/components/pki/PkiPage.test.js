@@ -10,9 +10,7 @@ import { parse as parseSfc } from '@vue/compiler-sfc'
 import postcss from 'postcss'
 import PkiPage from '../../pages/PkiPage.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
-import agentPickerSource from '../AgentPicker.vue?raw'
 import baseModalSource from '../base/BaseModal.vue?raw'
-import createAgentPickerSource from '../common/CreateAgentPicker.vue?raw'
 import globalSearchSource from '../GlobalSearch.vue?raw'
 import indexDocumentSource from '../../../index.html?raw'
 
@@ -47,9 +45,18 @@ const agents = vi.hoisted(() => {
   return { data: ref([]) }
 })
 
-vi.mock('../../hooks/useAgents', () => ({
-  useAgents: () => ({ data: agents.data })
-}))
+// Names resolve through /agents/options?ids= for the ids rows mention.
+vi.mock('../../hooks/useAgentOptions', async () => {
+  const { computed, unref } = await import('vue')
+  return {
+    useAgentOptionsByIds: (ids) => ({
+      data: computed(() => {
+        const wanted = unref(ids) || []
+        return { items: (agents.data.value || []).filter((agent) => wanted.includes(agent.id)) }
+      })
+    })
+  }
+})
 
 vi.mock('../../api/pki', () => ({
   PKI_CONFIRMATION_ACTION: {
@@ -295,12 +302,7 @@ describe('PkiPage behavior boundary', () => {
     // Policy forms mount through BaseModal, whose mobile viewport contract is
     // asserted above, so pages no longer ship local modal CSS.
     const overlayContracts = [
-      [globalSearchSource, 'GlobalSearch.vue', '.global-search-panel', undefined, ['80vh', '80dvh']],
-      [agentPickerSource, 'AgentPicker.vue', '.agent-picker__dropdown', '(max-width: 640px)', ['70vh', '70dvh']],
-      [createAgentPickerSource, 'CreateAgentPicker.vue', '.create-agent-picker', undefined, [
-        'min(520px, calc(100vh - var(--space-8)))',
-        'min(520px, calc(100dvh - var(--space-8)))'
-      ]]
+      [globalSearchSource, 'GlobalSearch.vue', '.global-search-panel', undefined, ['80vh', '80dvh']]
     ]
     for (const [source, filename, selector, mediaQuery, expected] of overlayContracts) {
       expect(declarationsFor(stylesFromSfc(source, filename), selector, 'max-height', mediaQuery), filename)

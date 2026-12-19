@@ -60,6 +60,8 @@ export default {
     metricShown: 'Displayed',
     metricPage: 'Current Page',
     truncatedHint: 'Results truncated; showing latest {count} entries',
+    windowHint: 'Reads the node\'s latest {count} entries; counts, status filters and pages apply within them',
+    pickNode: 'Choose a node',
     loadingLogs: 'Querying logs…',
     detailDrawerTitle: 'Log Details',
     detailAccessTitle: 'Proxy Access Log Details',

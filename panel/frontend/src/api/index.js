@@ -20,6 +20,7 @@ export const exportBackup = (...args) => loadImplementation().then((m) => m.expo
 export const importBackup = (...args) => loadImplementation().then((m) => m.importBackup(...args))
 /** Full agent list. Pages use fetchAgentsPage (paged) or fetchAgentOptions (pickers). */
 export const fetchAgents = (...args) => loadImplementation().then((m) => m.fetchAgents(...args))
+export const fetchAgent = (...args) => loadImplementation().then((m) => m.fetchAgent(...args))
 export const fetchAgentsPage = (...args) => loadImplementation().then((m) => m.fetchAgentsPage(...args))
 export const fetchAgentOptions = (...args) => loadImplementation().then((m) => m.fetchAgentOptions(...args))
 export const updateAgent = (...args) => loadImplementation().then((m) => m.updateAgent(...args))
@@ -53,14 +54,11 @@ export const updateCertificate = (...args) => loadImplementation().then((m) => m
 export const deleteCertificate = (...args) => loadImplementation().then((m) => m.deleteCertificate(...args))
 export const issueCertificate = (...args) => loadImplementation().then((m) => m.issueCertificate(...args))
 /** @deprecated Per-agent fan-out; use fetchCertificatesPage. Deleted by T8 once unused. */
-export const fetchAllAgentsCertificates = (...args) => loadImplementation().then((m) => m.fetchAllAgentsCertificates(...args))
 /** @deprecated Per-agent fan-out; use fetchRelayListenersPage / fetchRelayListenerOptions. Deleted by T8 once unused. */
-export const fetchAllAgentsRelayListeners = (...args) => loadImplementation().then((m) => m.fetchAllAgentsRelayListeners(...args))
 export const fetchRelayListeners = (...args) => loadImplementation().then((m) => m.fetchRelayListeners(...args))
 export const fetchRelayListenersPage = (...args) => loadImplementation().then((m) => m.fetchRelayListenersPage(...args))
 export const fetchRelayListenerOptions = (...args) => loadImplementation().then((m) => m.fetchRelayListenerOptions(...args))
 /** @deprecated GET /agents plus one request per agent; use fetchRelayListenerOptions. Deleted by T8 once unused. */
-export const fetchAllRelayListeners = (...args) => loadImplementation().then((m) => m.fetchAllRelayListeners(...args))
 export const createRelayListener = (...args) => loadImplementation().then((m) => m.createRelayListener(...args))
 export const updateRelayListener = (...args) => loadImplementation().then((m) => m.updateRelayListener(...args))
 export const deleteRelayListener = (...args) => loadImplementation().then((m) => m.deleteRelayListener(...args))

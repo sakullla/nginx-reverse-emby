@@ -31,7 +31,7 @@
     />
 
     <EmptyState
-      v-else-if="!agents.length"
+      v-else-if="!nodeTotal"
       compact
       illustration="nodes"
       data-testid="dashboard-empty-nodes"
@@ -45,7 +45,7 @@
 
     <div v-else-if="!attentionAgents.length" class="node-health__ok" data-testid="dashboard-nodes-healthy">
       <span class="node-health__ok-icon i-ph-check-circle" aria-hidden="true"></span>
-      <span>{{ t('overview.nodes.healthy', { count: agents.length }) }}</span>
+      <span>{{ t('overview.nodes.healthy', { count: nodeTotal }) }}</span>
     </div>
 
     <div v-else :aria-label="t('overview.nodes.ariaLabel')" role="group">
@@ -72,8 +72,15 @@ import { agentNeedsUpgrade } from './attentionItems'
 
 const MAX_ATTENTION_NODES = 6
 
+// `agents` holds the candidate nodes that may need attention (the dashboard
+// asks the server only for offline / failed / upgrade nodes); `total` is the
+// number of every node and `attentionTotal` how many need attention, both
+// from server counts. Without them the list itself is counted (tests,
+// small callers).
 const props = defineProps({
   agents: { type: Array, default: () => [] },
+  total: { type: Number, default: null },
+  attentionTotal: { type: Number, default: null },
   loading: { type: Boolean, default: false },
   error: { type: Boolean, default: false },
   errorMessage: { type: String, default: '' },
@@ -100,8 +107,12 @@ const attentionAgents = computed(() =>
     .map((entry) => entry.agent)
 )
 
+const nodeTotal = computed(() => (props.total == null ? (Array.isArray(props.agents) ? props.agents.length : 0) : props.total))
 const shownAgents = computed(() => attentionAgents.value.slice(0, MAX_ATTENTION_NODES))
-const hiddenCount = computed(() => Math.max(0, attentionAgents.value.length - MAX_ATTENTION_NODES))
+const hiddenCount = computed(() => {
+  const all = props.attentionTotal == null ? attentionAgents.value.length : Math.max(props.attentionTotal, attentionAgents.value.length)
+  return Math.max(0, all - shownAgents.value.length)
+})
 </script>
 
 <style scoped>

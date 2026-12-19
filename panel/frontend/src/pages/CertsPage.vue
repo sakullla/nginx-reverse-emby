@@ -46,13 +46,13 @@
     <OperationStatusList />
 
     <InfraListToolbar
-      v-if="allAgents.length"
+      v-if="hasNodes"
       :search="searchQuery"
       :search-placeholder="t('infra.certs.searchPlaceholder')"
       :fields="filterFields"
       :values="filterValues"
-      :agent-id="agentFilter || ALL_AGENTS_FILTER"
-      :agents="allAgents"
+      :agent-id="agentFilter"
+      picker-kind="certs_scope"
       :show-view-toggle="showViewToggle"
       :view="view"
       @update:search="searchQuery = $event"
@@ -60,10 +60,11 @@
       @update:agent-id="handleAgentSelect"
       @update:view="view = $event"
       @clear-filters="clearFilterFields"
+      @filters-open="filterOptionsWanted = true"
     />
 
     <EmptyState
-      v-if="!allAgents.length"
+      v-if="!hasNodes"
       illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
       :description="t('infra.certs.noNodesDesc')"
@@ -97,7 +98,7 @@
     </EmptyState>
 
     <EmptyState
-      v-else-if="hasAgentFilter && !certificates.length && !exactCertMatch && !_crossSearching"
+      v-else-if="!certificates.length"
       illustration="certs"
       :title="t('infra.certs.emptyTitle')"
       :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.certs.emptyHint')"
@@ -107,12 +108,12 @@
       </template>
     </EmptyState>
 
-    <div v-show="hasAgentFilter && filteredCerts.length && view === 'card'" class="cert-grid">
+    <div v-show="certificates.length && view === 'card'" class="cert-grid">
       <CertCard
-        v-for="cert in filteredCerts"
+        v-for="cert in certificates"
         :key="certKey(cert)"
         :cert="cert"
-        :agent="selectedAgent"
+        :agent="listAgent"
         :selectable="bulkMode"
         :selected="bulk.isSelected(certKey(cert))"
         @select="onSelectCert"
@@ -123,9 +124,9 @@
     </div>
 
     <CertTable
-      v-show="hasAgentFilter && filteredCerts.length && view === 'list'"
-      :certificates="filteredCerts"
-      :agent="selectedAgent"
+      v-show="certificates.length && view === 'list'"
+      :certificates="certificates"
+      :agent="listAgent"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
       :all-selected="bulk.isAllSelected.value"
@@ -138,7 +139,7 @@
     />
 
     <ListPagination
-      v-if="hasAgentFilter && listTotal > 0 && !exactCertMatch"
+      v-if="hasNodes && listTotal > 0"
       :page="page"
       :page-size="pageSize"
       :total="listTotal"
@@ -212,16 +213,9 @@
       @cancel="closeBulkDelete"
     />
 
-    <IdCandidateModal
-      v-model:visible="candidateModalVisible"
-      :id="candidateModalId"
-      :candidates="candidateModalCandidates"
-      @select="handleCandidateSelect"
-    />
-
-    <CreateAgentPicker
+    <NodePickDialog
       :visible="showCreateAgentPicker"
-      :agents="allAgents"
+      kind="certs_owner"
       @select="confirmCreateAgent"
       @cancel="showCreateAgentPicker = false"
     />
@@ -234,23 +228,23 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
-import { useAgents } from '../hooks/useAgents'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
+import { useDebouncedRef } from '../hooks/useDebouncedRef'
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
 import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
+import NodePickDialog from '../components/common/NodePickDialog.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
-import { certExpiryInfo } from '../utils/certExpiry.js'
-import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import CertCard from '../components/certs/CertCard.vue'
 import CertificateCenterChrome from '../components/certs/CertificateCenterChrome.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
+import { useInfraNodeScope } from '../components/certs/useInfraNodeScope.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -259,58 +253,46 @@ import CertTable from '../components/certs/CertTable.vue'
 import { useListFirstView } from '../components/certs/infraFilters.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import { DOC_LINKS } from '../constants/docLinks'
-import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
-import { flattenAgentGroupedItems } from '../utils/flattenAgentGroupedItems.js'
-import { resolveCreateAgentId, resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
+import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
+import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { isSystemRelayCA } from '../utils/certificateTemplates'
 import {
-  fetchCertificates,
-  fetchAllAgentsCertificates,
+  fetchCertificatesPage,
   deleteCertificate as apiDeleteCertificate,
   issueCertificate as apiIssueCertificate
 } from '../api'
-import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAgentIdSearch } from '../hooks/useIdSearch'
-import IdCandidateModal from '../components/IdCandidateModal.vue'
+import { parseIdQuery } from '../hooks/useIdSearch'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
 import { messageStore } from '../stores/messages'
 import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
+
+// "Expiring soon" = expired or at most 30 days left, filtered server-side so
+// the total and the pages agree with the filter.
+const EXPIRING_WITHIN_DAYS = 30
+// Tag choices are sampled from one page of this size when the Filters panel opens.
+const TAG_SAMPLE_SIZE = 100
 
 const route = useRoute()
 const router = useRouter()
 const { locale, t } = useI18n()
 const { view } = useListFirstView('certs')
-const agentContext = useAgent()
-const systemInfo = agentContext.systemInfo || ref(null)
-const { selectedAgentId } = agentContext
-const { data: agentsData } = useAgents()
-const allAgents = computed(() => agentsData.value ?? [])
-const registeredAgentIds = computed(() => new Set((agentsData.value || []).map((agent) => String(agent.id))))
+const { selectedAgentId } = useAgent()
 
-const agentFilter = computed(() => {
-  const raw = normalizeAgentFilter(route.query.agentId || selectedAgentId.value)
-  if (!raw) return null
-  if (isAllAgentsFilter(raw)) return raw
-  return registeredAgentIds.value.has(String(raw)) ? raw : null
-})
-const agentId = computed(() => {
-  const filter = agentFilter.value
-  if (!filter || isAllAgentsFilter(filter)) return null
-  return filter
-})
-const hasAgentFilter = computed(() => Boolean(agentFilter.value) && allAgents.value.length > 0)
-const createResolve = computed(() => resolveCreateAgentId(
-  agentFilter.value,
-  allAgents.value,
-  { systemInfo: systemInfo?.value }
-))
-const formAgentId = ref(agentId.value || '')
+const formAgentId = ref('')
 const showCreateAgentPicker = ref(false)
-const canCreate = computed(() => (
-  hasAgentFilter.value
-  && (Boolean(createResolve.value.agentId) || createResolve.value.needsSelection)
-))
-const selectedAgent = computed(() => allAgents.value.find((a) => a.id === agentId.value) || null)
-const formAgent = computed(() => allAgents.value.find((a) => String(a.id) === String(formAgentId.value)) || null)
+
+// Node scope without loading every node: the list request starts at once.
+const {
+  agentFilter: scopeFilter,
+  agentId,
+  hasNodes,
+  selectedAgent,
+  agentById,
+  resolveCreateOwner
+} = useInfraNodeScope({ route, selectedAgentId, extraIds: () => [formAgentId.value] })
+
+const canCreate = computed(() => hasNodes.value)
+const formAgent = computed(() => agentById(formAgentId.value))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
   return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
@@ -336,12 +318,13 @@ const searchQuery = computed({
   get: () => urlFilters.search ?? '',
   set: (value) => setUrlFilter('search', value)
 })
-const listQ = computed(() => {
-  const raw = searchQuery.value.trim()
-  if (!raw) return ''
-  if (/^#id=\S+$/.test(raw)) return ''
-  return raw
-})
+// Search (including "#id=N") runs on the server, debounced.
+const listQ = useDebouncedRef(() => String(searchQuery.value || '').trim())
+const idSearch = computed(() => Boolean(parseIdQuery(listQ.value)))
+// An exact id is looked up on every node.
+const agentFilter = computed(() => (idSearch.value ? ALL_AGENTS_FILTER : scopeFilter.value))
+// Rows show their node unless the list is scoped to one node.
+const listAgent = computed(() => (idSearch.value ? null : selectedAgent.value))
 
 const enabledStatusValue = computed(() => urlFilters.enabled ?? '')
 const certStatusValue = computed(() => urlFilters.status ?? '')
@@ -373,17 +356,18 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
-const optionAgentIds = computed(() => allAgents.value.map((agent) => agent.id))
-const { data: certsForTags } = useQuery({
-  queryKey: computed(() => ['certs-tag-options', agentFilter.value || 'all']),
-  enabled: hasAgentFilter,
-  queryFn: () => (agentId.value
-    ? fetchCertificates(agentId.value)
-    : fetchAllAgentsCertificates(optionAgentIds.value))
+// Tag choices load once the Filters panel opens: one page of the current
+// scope (no per-node requests), plus the tags already selected.
+const filterOptionsWanted = ref(false)
+const { data: tagSample } = useQuery({
+  queryKey: computed(() => ['certificates', 'tag-options', scopeFilter.value]),
+  enabled: computed(() => filterOptionsWanted.value && hasNodes.value),
+  queryFn: () => fetchCertificatesPage({ agentId: agentId.value || undefined, page: 1, pageSize: TAG_SAMPLE_SIZE }),
+  shallow: true
 })
 const tagOptions = computed(() => {
   const collected = new Set(tagsValue.value)
-  for (const cert of flattenAgentGroupedItems(certsForTags.value, 'certificates')) {
+  for (const cert of [...(tagSample.value?.items || []), ...certificates.value]) {
     for (const tag of cert?.tags || []) collected.add(String(tag))
   }
   return [...collected].sort().map((tag) => ({ value: tag, label: tag }))
@@ -435,8 +419,7 @@ const filterFields = computed(() => [
 ])
 
 const hasActiveFilters = computed(() => (
-  Boolean(listQ.value)
-  || Boolean(String(searchQuery.value || '').trim())
+  Boolean(String(searchQuery.value || '').trim())
   || enabledStatusValue.value !== ''
   || certStatusValue.value !== ''
   || tagsValue.value.length > 0
@@ -451,7 +434,8 @@ watch(
 
 const listFilters = computed(() => ({
   tags: tagsValue.value,
-  referenced: referencedFilter.value
+  referenced: referencedFilter.value,
+  expiringWithinDays: expiringOnly.value ? EXPIRING_WITHIN_DAYS : undefined
 }))
 
 const {
@@ -469,7 +453,7 @@ const {
   enabledFilter,
   status: listStatus,
   filters: listFilters,
-  enabled: hasAgentFilter
+  enabled: hasNodes
 })
 
 function requireMutationAgent(resource, actionLabel) {
@@ -484,9 +468,7 @@ function requireMutationAgent(resource, actionLabel) {
 }
 
 function startCreate() {
-  const resolved = resolveCreateAgentId(agentFilter.value, allAgents.value, {
-    systemInfo: systemInfo?.value,
-  })
+  const resolved = resolveCreateOwner()
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
     formDirty.value = false
@@ -526,93 +508,6 @@ const formGuard = useUnsavedGuard({ isDirty: formDirty })
 const deletingCert = ref(null)
 const deleteError = ref('')
 
-function isExpiringCert(cert) {
-  const info = certExpiryInfo(cert?.not_after)
-  return Boolean(info && (info.expired || info.daysLeft <= 30))
-}
-
-const filteredCerts = computed(() => {
-  const raw = searchQuery.value.trim()
-  let items = certificates.value
-  if (raw && parseIdQuery(raw)) {
-    items = exactIdItems({
-      search: raw,
-      pageItems: certificates.value,
-      resolvedMatch: exactCertMatch.value,
-      agentFilter: agentFilter.value,
-      enabled: enabledFilter.value,
-      status: listStatus.value
-    })
-  }
-  if (expiringOnly.value) {
-    items = items.filter(isExpiringCert)
-  }
-  return items
-})
-
-const _crossSearching = ref(false)
-const lastCrossSearchKey = ref('')
-const exactCertMatch = ref(null)
-const candidateModalVisible = ref(false)
-const candidateModalCandidates = ref([])
-const candidateModalId = ref('')
-
-watch([searchQuery, agentFilter], ([search, filter]) => {
-  const idQuery = parseIdQuery(search)
-  const match = exactCertMatch.value
-  if (!idQuery) {
-    exactCertMatch.value = null
-    lastCrossSearchKey.value = ''
-    return
-  }
-  if (isAllAgentsFilter(filter)) {
-    exactCertMatch.value = null
-    lastCrossSearchKey.value = ''
-    return
-  }
-  if (match && (String(match.record?.id) !== idQuery.id ||
-    (filter && !isAllAgentsFilter(filter) && String(filter) !== String(match.agentId)))) {
-    exactCertMatch.value = null
-  }
-})
-
-watch([filteredCerts, isLoading, _crossSearching, allAgents, enabledFilter, listStatus], ([result]) => {
-  const idQuery = shouldStartCrossAgentIdSearch({
-    search: searchQuery.value,
-    currentMatches: result,
-    isLoading: isLoading.value,
-    isSearching: _crossSearching.value
-  })
-  if (!idQuery) return
-  const agentIds = allAgents.value.map(a => a.id)
-  if (!agentIds.length) return
-  const searchKey = `${idQuery.id}\u0000${agentIds.map(String).sort().join('\u0000')}\u0000enabled=${String(enabledFilter.value ?? '')}\u0000status=${listStatus.value}`
-  if (lastCrossSearchKey.value === searchKey) return
-  lastCrossSearchKey.value = searchKey
-  _crossSearching.value = true
-  candidateModalId.value = idQuery.id
-  fetchAllAgentsCertificates(agentIds).then(allData => {
-    if (parseIdQuery(searchQuery.value)?.id !== idQuery.id) return
-    const allMatches = findAllMatchesInAgents(
-      { certificates: allData },
-      idQuery.id,
-      { enabled: enabledFilter.value, status: listStatus.value }
-    )
-    if (allMatches.length === 1) {
-      exactCertMatch.value = allMatches[0]
-      router.replace({ query: { ...route.query, agentId: allMatches[0].agentId, search: searchQuery.value } })
-    } else if (allMatches.length > 1) {
-      candidateModalCandidates.value = allMatches
-      candidateModalVisible.value = true
-    }
-  }).finally(() => { _crossSearching.value = false })
-})
-
-function handleCandidateSelect(candidate) {
-  exactCertMatch.value = candidate
-  router.replace({ query: { ...route.query, agentId: candidate.agentId, search: searchQuery.value } })
-}
-
 const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
 const listErrorMessage = computed(() => {
@@ -620,23 +515,18 @@ const listErrorMessage = computed(() => {
   return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
 const showListError = computed(() => (
-  hasAgentFilter.value
-  && isListError.value
+  isListError.value
   && !certificates.value.length
   && !isLoading.value
 ))
 const showNoMatch = computed(() => (
-  hasAgentFilter.value
-  && hasActiveFilters.value
+  hasActiveFilters.value
   && !isLoading.value
-  && !_crossSearching.value
-  && (
-    (!certificates.value.length && !exactCertMatch.value)
-    || (certificates.value.length > 0 && !filteredCerts.value.length)
-  )
+  && Boolean(certsPage.value)
+  && !certificates.value.length
 ))
 const showViewToggle = computed(() => (
-  hasAgentFilter.value && (listTotal.value > 0 || Boolean(listQ.value) || Boolean(searchQuery.value))
+  listTotal.value > 0 || Boolean(searchQuery.value)
 ))
 
 function retryList() {
@@ -678,10 +568,11 @@ function clearAllFilters() {
   })
 }
 
+// Counts of the visible page only are labelled as such.
 const activeCount = computed(() => certificates.value.filter((cert) => cert.enabled && cert.status === 'active').length)
 const issuingCount = computed(() => certificates.value.filter((cert) => cert.status === 'issuing').length)
 const publicSubtitle = computed(() => {
-  if (!hasAgentFilter.value) return t('infra.certs.subtitleNoAgents')
+  if (!hasNodes.value) return t('infra.certs.subtitleNoAgents')
   let summary = t('infra.certs.subtitleSummary', {
     total: listTotal.value,
     page: certificates.value.length,
@@ -759,9 +650,9 @@ function certKey(cert) {
   return `${cert?.agent_id ?? ''}:${cert?.id ?? ''}`
 }
 
-const pageCertKeys = computed(() => filteredCerts.value.map(certKey))
+const pageCertKeys = computed(() => certificates.value.map(certKey))
 const bulk = useBulkSelection(pageCertKeys)
-const canBulk = computed(() => hasAgentFilter.value && filteredCerts.value.length > 0)
+const canBulk = computed(() => certificates.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -799,7 +690,7 @@ watch(canBulk, (available) => {
 })
 
 function selectedCerts() {
-  const byKey = new Map(filteredCerts.value.map((cert) => [certKey(cert), cert]))
+  const byKey = new Map(certificates.value.map((cert) => [certKey(cert), cert]))
   return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
 }
 

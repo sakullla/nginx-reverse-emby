@@ -1,16 +1,17 @@
 import { computed, unref } from 'vue'
-import { useQueries, useQuery } from '@tanstack/vue-query'
+import { useQuery } from '@tanstack/vue-query'
 import { fetchTrafficSummary } from '../api'
 import { summaryBucketForObject } from '../utils/trafficStats.js'
+import { useTrafficSummaries } from './useTrafficSummaries'
 
 /**
- * Shared traffic summary lookup for resource list pages.
+ * Traffic for the rows of a resource list page, without one request per node.
  *
- * - Concrete agentId: one summary fetch (previous behavior).
- * - Blank / all-agents view: fetch summaries for distinct agent_id values on the
- *   current page items so card TrafficBar still renders.
- * - Services are keyed by their entry node (entry_agent_id) and use the
- *   "services" summary bucket (scope_type "service").
+ * - Concrete agentId: one full summary of that node, so each row gets its own
+ *   bucket (for example `relay_listeners`) and the node total.
+ * - All-nodes view: one batched GET /traffic-summaries for the distinct nodes
+ *   of the visible rows. It carries node totals only, so `trafficFor` returns
+ *   null there and rows open the per-resource trend on demand.
  */
 function resourceAgentId(resource) {
   const aid = resource?.agent_id ?? resource?.entry_agent_id
@@ -22,7 +23,7 @@ export function useTrafficSummaryForResources({
   items,
   trafficStatsEnabled,
   mapName = 'services',
-  refetchInterval = 10_000,
+  refetchInterval = 30_000,
 } = {}) {
   const statsOn = computed(() => unref(trafficStatsEnabled) !== false)
 
@@ -34,9 +35,8 @@ export function useTrafficSummaryForResources({
 
   const itemAgentIds = computed(() => {
     if (singleAgentId.value) return []
-    const list = unref(items) || []
     const ids = new Set()
-    for (const item of list) {
+    for (const item of unref(items) || []) {
       const aid = resourceAgentId(item)
       if (aid) ids.add(aid)
     }
@@ -44,9 +44,6 @@ export function useTrafficSummaryForResources({
   })
 
   const singleEnabled = computed(() => Boolean(singleAgentId.value) && statsOn.value)
-  const multiEnabled = computed(
-    () => !singleAgentId.value && itemAgentIds.value.length > 0 && statsOn.value,
-  )
 
   const singleQuery = useQuery({
     queryKey: computed(() => ['traffic-summary', singleAgentId.value]),
@@ -57,31 +54,13 @@ export function useTrafficSummaryForResources({
     },
     enabled: () => singleEnabled.value,
     refetchInterval,
+    shallow: true,
   })
 
-  const multiQueries = useQueries({
-    queries: computed(() => {
-      if (!statsOn.value || singleAgentId.value) return []
-      return itemAgentIds.value.map((id) => ({
-        queryKey: ['traffic-summary', id],
-        queryFn: () => fetchTrafficSummary(id),
-        refetchInterval,
-      }))
-    }),
-  })
-
-  const summaryByAgent = computed(() => {
-    const map = new Map()
-    if (singleAgentId.value) {
-      if (singleQuery.data.value) map.set(singleAgentId.value, singleQuery.data.value)
-      return map
-    }
-    const results = multiQueries.value || []
-    itemAgentIds.value.forEach((id, index) => {
-      const data = results[index]?.data
-      if (data) map.set(id, data)
-    })
-    return map
+  const batch = useTrafficSummaries(itemAgentIds, {
+    trafficStatsEnabled: statsOn,
+    enabled: computed(() => !singleAgentId.value),
+    refetchInterval,
   })
 
   function resolveAgentId(resource) {
@@ -90,22 +69,18 @@ export function useTrafficSummaryForResources({
   }
 
   function trafficFor(resource) {
-    if (!statsOn.value) return null
-    const aid = resolveAgentId(resource)
-    if (!aid) return null
-    if (singleAgentId.value && !singleEnabled.value) return null
-    if (!singleAgentId.value && !multiEnabled.value) return null
-    return summaryBucketForObject(summaryByAgent.value.get(aid), mapName, resource?.id)
+    if (!statsOn.value || !singleEnabled.value) return null
+    return summaryBucketForObject(singleQuery.data.value, mapName, resource?.id)
   }
 
   function nodeTotalFor(resource) {
     if (!statsOn.value) return 0
     const aid = resolveAgentId(resource)
     if (!aid) return 0
-    return Number(summaryByAgent.value.get(aid)?.used_bytes) || 0
+    if (singleAgentId.value) return Number(singleQuery.data.value?.used_bytes) || 0
+    return Number(batch.summaryFor(aid)?.used_bytes) || 0
   }
 
-  // Single-agent convenience (0 under all-agents; prefer nodeTotalFor there).
   const agentNodeTotal = computed(() => {
     if (!singleAgentId.value) return 0
     return Number(singleQuery.data.value?.used_bytes) || 0

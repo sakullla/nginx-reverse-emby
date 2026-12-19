@@ -50,7 +50,18 @@ export default {
       unsavedTitle: '放弃未保存的修改？',
       unsavedMessage: '有未保存的修改，确认放弃？',
       unsavedConfirm: '放弃修改',
-      unsavedCancel: '继续编辑'
+      unsavedCancel: '继续编辑',
+      allNodes: '全部节点',
+      nodeScopeLabel: '节点范围',
+      pickOwnerTitle: '选择新建所属节点',
+      pickOwnerHint: '全部节点视图下需要指定资源归属的节点。',
+      pickOwnerConfirm: '继续',
+      showReferences: '查看引用的服务',
+      hideReferences: '收起',
+      referencesLoading: '正在查找引用…',
+      referencesEmpty: '没有服务引用',
+      referencesError: '引用加载失败',
+      referencesMore: '另有 {count} 个服务'
     },
 
     idCandidate: {
@@ -78,7 +89,7 @@ export default {
       title: '公网证书',
       createBtn: '新建证书',
       subtitleNoAgents: '暂无可用节点',
-      subtitleSummary: '共 {total} 项 · 本页 {page} 项 · {active} 生效中',
+      subtitleSummary: '共 {total} 项 · 本页 {page} 项，其中 {active} 生效中',
       subtitleIssuingSuffix: ' · {count} 签发中',
       searchPlaceholder: '搜索域名 / 标签 / #id=...',
       noNodesDesc: '请先加入节点后再管理证书',

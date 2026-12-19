@@ -50,6 +50,7 @@
       :agents="agents"
       :agents-error="agentsError"
       :agent-id="selectedAgentId"
+      node-picker
       :services="services"
       :service-map="serviceMap"
       :initial-service-id="initialServiceId"
@@ -66,6 +67,7 @@
       :agents="agents"
       :agents-error="agentsError"
       :agent-id="selectedAgentId"
+      node-picker
       :manage-drawer="false"
       @update:agent-id="handleAgentChange"
       @retry-agents="handleRetryAgents"
@@ -103,10 +105,10 @@ import {
   LogDetailDrawer,
   RuntimeLogsPanel,
   buildServiceLookupMap,
-  isAgentOnline,
+  fetchLogNodes,
   positiveIntString,
-  safeApiFn,
-  serviceMatchesAgent
+  resolvePreferredLogNode,
+  safeApiFn
 } from '../components/logs'
 import * as panelApi from '../api'
 import { useI18n } from '../i18n'
@@ -162,11 +164,23 @@ function handleTabsKeydown(event) {
   tabRefs.value[next]?.focus?.()
 }
 
-// Shared agents & services lookup
-const agents = ref([])
-const agentsError = ref('')
+// Node and service lookups. Nodes are picked with NodePicker (server-side
+// search); the page only resolves the selected node (name, status) through
+// /agents/options?ids=. Service names come from one filtered /services page
+// of the services passing through the selected node, not the full list.
+const SERVICE_LOOKUP_PAGE_SIZE = 100
 const selectedAgentId = ref('')
-const services = ref([])
+const selectedNode = ref(null)
+const agents = computed(() => (selectedNode.value ? [selectedNode.value] : []))
+const agentsError = ref('')
+const nodeServices = ref([])
+const deepLinkedService = ref(null)
+const services = computed(() => {
+  const list = [...nodeServices.value]
+  const linked = deepLinkedService.value
+  if (linked && !list.some((item) => String(item?.id) === String(linked.id))) list.push(linked)
+  return list
+})
 const serviceMap = computed(() => buildServiceLookupMap(services.value))
 
 // Panel refs for auto-refresh & retry coordination
@@ -269,101 +283,139 @@ watch(
 )
 
 function handleAgentChange(nextId) {
-  selectedAgentId.value = String(nextId || '')
+  selectAgent(String(nextId || ''))
 }
 
-function resolveServiceTargetAgentId(serviceId) {
-  if (!serviceId || !agents.value.length) return ''
-  const record = serviceMap.value.get(serviceId)
-  const raw = record?.raw
-  if (!raw) return ''
-  const entryId = String(raw.entry_agent_id || '').trim()
-  if (entryId) {
-    const entryAgent = agents.value.find((a) => a.id === entryId)
-    if (entryAgent) return entryAgent.id
+let nodeRequest = 0
+let servicesRequest = 0
+
+function agentErrorMessage(err) {
+  return err?.serverMessage || err?.message || t('logs.errorLoadAgents')
+}
+
+// Selects a node once its row (name, status) is known, so the panels never
+// query a node they would show as offline.
+async function selectAgent(id, row = null) {
+  const request = ++nodeRequest
+  if (!id) {
+    selectedNode.value = null
+    selectedAgentId.value = ''
+    return true
   }
-  const matchedNode = agents.value.find((a) => serviceMatchesAgent(raw, a.id))
-  return matchedNode?.id || ''
-}
-
-function resolvePreferredAgentId() {
-  if (!agents.value.length) return ''
-  if (routeAgentId.value) {
-    const matched = agents.value.find((a) => a.id === routeAgentId.value)
-    if (matched) return matched.id
-  }
-  const serviceAgent = resolveServiceTargetAgentId(initialServiceId.value)
-  if (serviceAgent) return serviceAgent
-  const preferred =
-    agents.value.find((a) => a.is_local) ||
-    agents.value.find((a) => isAgentOnline(a)) ||
-    agents.value[0]
-  return preferred?.id || ''
-}
-
-watch(
-  () => [routeAgentId.value, initialServiceId.value],
-  ([nextRouteAgent, nextServiceId], [prevRouteAgent, prevServiceId]) => {
-    if (!agents.value.length) return
-    if (nextRouteAgent && nextRouteAgent !== prevRouteAgent) {
-      const matched = agents.value.find((a) => a.id === nextRouteAgent)
-      if (matched) {
-        selectedAgentId.value = matched.id
-        return
-      }
-    }
-    if (nextServiceId && nextServiceId !== prevServiceId && !nextRouteAgent) {
-      const targetAgent = resolveServiceTargetAgentId(nextServiceId)
-      if (targetAgent) {
-        selectedAgentId.value = targetAgent
-      }
+  let next = row && row.id === id ? row : (selectedNode.value?.id === id ? selectedNode.value : null)
+  if (!next) {
+    try {
+      const [found] = await fetchLogNodes(panelApi, [id])
+      if (request !== nodeRequest) return false
+      next = found || { id, name: id, status: 'online', is_local: id === 'local' }
+    } catch (err) {
+      if (request !== nodeRequest) return false
+      agentsError.value = agentErrorMessage(err)
+      handlePollPause()
+      return false
     }
   }
-)
+  selectedNode.value = next
+  selectedAgentId.value = id
+  return true
+}
 
-async function loadAgents({ selectInitial = true } = {}) {
+async function loadNodeServices(agentId) {
+  const request = ++servicesRequest
+  const fetchServicesPage = safeApiFn(panelApi, 'fetchServicesPage')
+  if (!agentId || !fetchServicesPage) {
+    nodeServices.value = []
+    return
+  }
+  try {
+    const page = await fetchServicesPage({ viaAgentId: agentId, page: 1, pageSize: SERVICE_LOOKUP_PAGE_SIZE, sort: 'name' })
+    if (request !== servicesRequest) return
+    nodeServices.value = Array.isArray(page?.items) ? page.items : []
+  } catch {
+    // Non-blocking: logs remain usable with #id fallback when the lookup fails
+    if (request === servicesRequest) nodeServices.value = []
+  }
+}
+
+watch(selectedAgentId, (id) => {
+  loadNodeServices(id)
+})
+
+async function loadDeepLinkedService(serviceId) {
+  const fetchService = safeApiFn(panelApi, 'fetchService')
+  if (!serviceId || !fetchService) {
+    deepLinkedService.value = null
+    return null
+  }
+  try {
+    const service = await fetchService(serviceId)
+    deepLinkedService.value = service || null
+    return service || null
+  } catch {
+    deepLinkedService.value = null
+    return null
+  }
+}
+
+// Opening node: ?agent_id, else the deep-linked service's entry node, else
+// the local / first online / first node.
+async function resolveInitialAgent() {
   agentsError.value = ''
   try {
-    const list = await panelApi.fetchAgents()
-    agents.value = Array.isArray(list) ? list : []
-    if (selectInitial && !selectedAgentId.value && agents.value.length > 0) {
-      selectedAgentId.value = resolvePreferredAgentId()
+    if (routeAgentId.value) {
+      const [found] = await fetchLogNodes(panelApi, [routeAgentId.value])
+      if (found) return selectAgent(found.id, found)
     }
-    return true
+    if (initialServiceId.value) {
+      const service = deepLinkedService.value || await loadDeepLinkedService(initialServiceId.value)
+      const entryId = String(service?.entry_agent_id || '').trim()
+      if (entryId) {
+        const [found] = await fetchLogNodes(panelApi, [entryId])
+        if (found) return selectAgent(found.id, found)
+      }
+    }
+    const preferred = await resolvePreferredLogNode(panelApi)
+    return selectAgent(preferred?.id || '', preferred)
   } catch (err) {
-    agentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')
+    agentsError.value = agentErrorMessage(err)
     handlePollPause()
     return false
   }
 }
 
-async function loadServicesLookup() {
-  const fetchAllServicesFn = safeApiFn(panelApi, 'fetchAllServices')
-  if (!fetchAllServicesFn) return
-  try {
-    const list = await fetchAllServicesFn()
-    services.value = Array.isArray(list) ? list : []
-  } catch {
-    // Non-blocking: logs remain usable with #id fallback when service catalog lookup fails
+watch(
+  () => [routeAgentId.value, initialServiceId.value],
+  async ([nextRouteAgent, nextServiceId], [prevRouteAgent, prevServiceId]) => {
+    if (nextRouteAgent && nextRouteAgent !== prevRouteAgent) {
+      try {
+        const [found] = await fetchLogNodes(panelApi, [nextRouteAgent])
+        if (found) {
+          selectAgent(found.id, found)
+          return
+        }
+      } catch {
+        // Keep the current node.
+      }
+    }
+    if (nextServiceId && nextServiceId !== prevServiceId) {
+      const service = await loadDeepLinkedService(nextServiceId)
+      const entryId = String(service?.entry_agent_id || '').trim()
+      if (entryId && !nextRouteAgent) selectAgent(entryId)
+    }
   }
-}
+)
 
 async function handleRetryAgents() {
   const prevId = selectedAgentId.value
-  const ok = await loadAgents()
+  const ok = await resolveInitialAgent()
   if (ok && selectedAgentId.value && selectedAgentId.value === prevId) {
     activePanelRef()?.refresh?.()
   }
 }
 
 onMounted(async () => {
-  const [agentsOk] = await Promise.all([
-    loadAgents({ selectInitial: false }),
-    loadServicesLookup()
-  ])
-  if (agentsOk && !selectedAgentId.value && agents.value.length > 0) {
-    selectedAgentId.value = resolvePreferredAgentId()
-  }
+  if (initialServiceId.value) await loadDeepLinkedService(initialServiceId.value)
+  await resolveInitialAgent()
 })
 
 onUnmounted(() => {

@@ -5,6 +5,19 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PluginLogViewer from './PluginLogViewer.vue'
 import { setPanelTimeZone } from '../../utils/panelDateTime.js'
 import { getSelectOptions, getSelectValue, selectOption } from '../../test/selectHelpers.js'
+import { createNodePickerStub, enabledPickerChoices, pickStubNode } from '../../test/nodePickerStub.js'
+
+// Nodes the server knows (NodePicker stub); the viewer limits picks to its scope.
+const FLEET = [
+  { id: 'edge-a', name: 'Edge A' },
+  { id: 'edge-b', name: '' },
+  { id: 'edge-c' },
+  { id: 'edge-z' },
+  { id: 'batch-old' },
+  { id: 'ghost' },
+  { id: '903d5dedb9b03336d0b37ce394a0e31b', name: 'zouter-hk' }
+]
+const NodePickerStub = createNodePickerStub(() => FLEET)
 
 const mocks = vi.hoisted(() => ({ fetchPluginLogs: vi.fn(), copyText: vi.fn() }))
 vi.mock('../../api/plugins', () => ({ fetchPluginLogs: mocks.fetchPluginLogs }))
@@ -13,10 +26,30 @@ vi.mock('../../utils/clipboard.js', () => ({ copyText: mocks.copyText }))
 const agentFilter = () => '[data-test="plugin-log-agent-filter"]'
 const levelFilter = () => '[data-test="plugin-log-level-filter"]'
 
+// Node filter: NodePicker (stubbed over the fleet) plus a control-plane toggle.
+async function agentChoices(root) {
+  const choices = [
+    { value: '', label: root.findComponent({ name: 'NodePicker' }).props('placeholder') },
+    ...enabledPickerChoices(root, 'plugin-log-agent-option')
+  ]
+  const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
+  if (controlPlane.exists()) choices.push({ value: 'control-plane', label: controlPlane.text() })
+  return choices
+}
+async function pickAgent(root, id) {
+  if (id === 'control-plane') await root.get('[data-test="plugin-log-control-plane"]').trigger('click')
+  else await pickStubNode(root, 'plugin-log-agent-option', id)
+}
+function agentValue(root) {
+  const controlPlane = root.find('[data-test="plugin-log-control-plane"]')
+  if (controlPlane.exists() && controlPlane.attributes('aria-pressed') === 'true') return 'control-plane'
+  return root.findComponent({ name: 'NodePicker' }).props('modelValue') || ''
+}
+
 describe('PluginLogViewer', () => {
   const wrappers = []
   const mountViewer = (props) => {
-    const wrapper = mount(PluginLogViewer, { props })
+    const wrapper = mount(PluginLogViewer, { props, global: { stubs: { NodePicker: NodePickerStub } } })
     wrappers.push(wrapper)
     return wrapper
   }
@@ -54,9 +87,9 @@ describe('PluginLogViewer', () => {
     expect(wrapper.findAll('li')[0].text()).toContain('log-52')
     expect(wrapper.text()).not.toContain('token=[REDACTED]')
     expect(wrapper.text()).not.toContain('plaintext-credential')
-    const options = await getSelectOptions(wrapper, agentFilter())
+    const options = await agentChoices(wrapper)
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
-    await selectOption(wrapper, agentFilter(), 'edge-a')
+    await pickAgent(wrapper, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: 'edge-a', limit: 50 }))
   })
@@ -84,8 +117,8 @@ describe('PluginLogViewer', () => {
       agents: [{ id: 'edge-a', name: 'Edge A' }]
     })
     await flushPromises()
-    expect((await getSelectOptions(wrapper, agentFilter())).some((option) => option.value === 'batch-old')).toBe(true)
-    await selectOption(wrapper, agentFilter(), 'edge-a')
+    expect((await agentChoices(wrapper)).some((option) => option.value === 'batch-old')).toBe(true)
+    await pickAgent(wrapper, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: 'edge-a', limit: 50 }))
 
@@ -94,8 +127,8 @@ describe('PluginLogViewer', () => {
       agents: [{ id: 'edge-b', name: 'Edge B' }]
     })
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-b', expect.objectContaining({ agentID: '', limit: 50 }))
-    expect(getSelectValue(wrapper, agentFilter())).toBe('')
-    let nextOptions = await getSelectOptions(wrapper, agentFilter())
+    expect(agentValue(wrapper)).toBe('')
+    let nextOptions = await agentChoices(wrapper)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(nextOptions.some((option) => option.value === 'edge-a')).toBe(false)
     expect(nextOptions.some((option) => option.value === 'batch-old')).toBe(false)
@@ -108,8 +141,8 @@ describe('PluginLogViewer', () => {
       next_cursor: ''
     })
     await flushPromises()
-    expect(getSelectValue(wrapper, agentFilter())).toBe('')
-    nextOptions = await getSelectOptions(wrapper, agentFilter())
+    expect(agentValue(wrapper)).toBe('')
+    nextOptions = await agentChoices(wrapper)
     expect(nextOptions.map((option) => option.value)).toEqual(['', 'edge-b'])
     expect(wrapper.text()).toContain('from-b')
     expect(wrapper.get('li strong').text()).toBe('Edge B')
@@ -119,7 +152,7 @@ describe('PluginLogViewer', () => {
     let resolveFirst
     const first = new Promise((resolve) => { resolveFirst = resolve })
     mocks.fetchPluginLogs.mockReturnValueOnce(first).mockResolvedValueOnce({ entries: [{ agent_id: 'edge-b', level: 'info', message: 'current', created_at: 'now' }], next_cursor: '' })
-    const wrapper = mount(PluginLogViewer, { props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
+    const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await wrapper.setProps({ instanceId: 'rpc-b' })
     await flushPromises()
     expect(wrapper.text()).toContain('current')
@@ -143,12 +176,12 @@ describe('PluginLogViewer', () => {
       ]
     })
     await flushPromises()
-    const options = await getSelectOptions(wrapper, agentFilter())
+    const options = await agentChoices(wrapper)
     expect(options.map((option) => option.label)).toEqual(['全部可见 Agent', 'Edge A', 'edge-b', 'edge-c'])
     expect(options.map((option) => option.value)).toEqual(['', 'edge-a', 'edge-b', 'edge-c'])
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
     expect(wrapper.get('li strong').text()).toBe('Edge A')
-    await selectOption(wrapper, agentFilter(), 'edge-a')
+    await pickAgent(wrapper, 'edge-a')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: 'edge-a', limit: 50 }))
   })
@@ -165,7 +198,7 @@ describe('PluginLogViewer', () => {
     })
     await flushPromises()
     expect(wrapper.get('li strong').text()).toBe('edge-z')
-    const options = await getSelectOptions(wrapper, agentFilter())
+    const options = await agentChoices(wrapper)
     expect(options.find((option) => option.value === 'edge-z')?.label).toBe('edge-z')
     expect(options.some((option) => option.value === 'control-plane')).toBe(false)
   })
@@ -174,12 +207,12 @@ describe('PluginLogViewer', () => {
     mocks.fetchPluginLogs.mockResolvedValue({ entries: [], next_cursor: '' })
     const unrelated = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] })
     await flushPromises()
-    expect((await getSelectOptions(unrelated, agentFilter())).some((option) => option.value === 'control-plane')).toBe(false)
+    expect((await agentChoices(unrelated)).some((option) => option.value === 'control-plane')).toBe(false)
     unrelated.unmount()
 
     const asTarget = mountViewer({ pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'control-plane' }] })
     await flushPromises()
-    expect((await getSelectOptions(asTarget, agentFilter())).find((option) => option.value === 'control-plane')?.label).toBe('控制面')
+    expect((await agentChoices(asTarget)).find((option) => option.value === 'control-plane')?.label).toBe('控制面')
   })
 
   it('lets the filter select control-plane logs by name and agent id', async () => {
@@ -193,12 +226,12 @@ describe('PluginLogViewer', () => {
       agents: [{ id: '903d5dedb9b03336d0b37ce394a0e31b', name: 'zouter-hk' }]
     })
     await flushPromises()
-    const options = await getSelectOptions(wrapper, agentFilter())
+    const options = await agentChoices(wrapper)
     expect(options.find((option) => option.value === '903d5dedb9b03336d0b37ce394a0e31b')?.label).toBe('zouter-hk')
     expect(options.find((option) => option.value === 'control-plane')?.label).toBe('控制面')
     expect(wrapper.get('li strong').text()).toBe('控制面')
     expect(wrapper.get('time').text()).toBe('2026/08/24 14:55:53')
-    await selectOption(wrapper, agentFilter(), 'control-plane')
+    await pickAgent(wrapper, 'control-plane')
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenLastCalledWith('official.rpc', 'rpc-a', expect.objectContaining({ agentID: 'control-plane', limit: 50 }))
   })
@@ -210,6 +243,7 @@ describe('PluginLogViewer', () => {
       next_cursor: ''
     })
     const wrapper = mount(PluginLogViewer, {
+      global: { stubs: { NodePicker: NodePickerStub } },
       props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] }
     })
     await flushPromises()
@@ -231,6 +265,7 @@ describe('PluginLogViewer', () => {
       next_cursor: ''
     })
     const wrapper = mount(PluginLogViewer, {
+      global: { stubs: { NodePicker: NodePickerStub } },
       props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }] }
     })
     await flushPromises()
@@ -248,7 +283,7 @@ describe('PluginLogViewer', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('暂无宿主持久化运行日志。')
     expect(wrapper.find('li').exists()).toBe(false)
-    expect((await getSelectOptions(wrapper, agentFilter())).some((option) => option.value === 'control-plane')).toBe(false)
+    expect((await agentChoices(wrapper)).some((option) => option.value === 'control-plane')).toBe(false)
   })
 
   it('filters loaded entries by level group without refetching', async () => {
@@ -286,6 +321,7 @@ describe('PluginLogViewer', () => {
       next_cursor: ''
     })
     const wrapper = mount(PluginLogViewer, {
+      global: { stubs: { NodePicker: NodePickerStub } },
       props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [{ id: 'edge-a', name: 'Edge A' }, { id: 'edge-b' }] }
     })
     await flushPromises()
@@ -303,7 +339,7 @@ describe('PluginLogViewer', () => {
   it('reloads automatically while auto refresh is enabled and stops after it is turned off', async () => {
     vi.useFakeTimers()
     mocks.fetchPluginLogs.mockResolvedValue({ entries: [], next_cursor: '' })
-    const wrapper = mount(PluginLogViewer, { props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
+    const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
     await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
@@ -322,7 +358,7 @@ describe('PluginLogViewer', () => {
   it('stops auto refresh after consecutive load failures', async () => {
     vi.useFakeTimers()
     mocks.fetchPluginLogs.mockRejectedValue(new Error('log backend unreachable'))
-    const wrapper = mount(PluginLogViewer, { props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
+    const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await flushPromises()
     expect(mocks.fetchPluginLogs).toHaveBeenCalledTimes(1)
     await wrapper.get('[data-test="plugin-log-auto-refresh"]').setValue(true)
@@ -339,7 +375,7 @@ describe('PluginLogViewer', () => {
 
   it('shows a sanitized error when loading fails', async () => {
     mocks.fetchPluginLogs.mockRejectedValue(new Error('log backend unreachable'))
-    const wrapper = mount(PluginLogViewer, { props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
+    const wrapper = mount(PluginLogViewer, { global: { stubs: { NodePicker: NodePickerStub } }, props: { pluginId: 'official.rpc', instanceId: 'rpc-a', agents: [] } })
     await flushPromises()
     expect(wrapper.get('.plugin-log-viewer__error').attributes('role')).toBe('alert')
     expect(wrapper.text()).toContain('log backend unreachable')
@@ -388,7 +424,7 @@ describe('PluginLogViewer', () => {
     expect(wrapper.text()).toContain('older-entry')
     expect(wrapper.find('[data-test="plugin-log-load-more"]').exists()).toBe(false)
 
-    await selectOption(wrapper, agentFilter(), 'edge-a')
+    await pickAgent(wrapper, 'edge-a')
     await flushPromises()
     expect(wrapper.findAll('li')).toHaveLength(1)
     expect(wrapper.text()).toContain('filtered-latest')

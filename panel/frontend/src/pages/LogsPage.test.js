@@ -25,10 +25,39 @@ vi.mock('vue-router', () => ({
   useRouter: () => mockRouter
 }))
 
+// Server stand-ins over the test fleet: /agents/options (ids, status, page),
+// one /services page and GET /services/:id. fetchAgentsMock and
+// fetchAllServicesMock hold the data (and failures) of each test.
+function toOption(agent) {
+  return { id: agent.id, name: agent.name, status: agent.status, online: agent.status !== 'offline', tags: [], host: '' }
+}
+const fetchAgentOptionsMock = vi.fn(async (params = {}) => {
+  let rows = await fetchAgentsMock()
+  if (Array.isArray(params.ids)) rows = rows.filter((agent) => params.ids.includes(agent.id))
+  if (params.status === 'online') rows = rows.filter((agent) => agent.status !== 'offline')
+  return { items: rows.slice(0, params.pageSize || 50).map(toOption), total: rows.length, page: 1, page_size: params.pageSize || 50 }
+})
+const fetchServicesPageMock = vi.fn(async () => {
+  const items = await fetchAllServicesMock()
+  return { items, total: items.length, page: 1, page_size: 100 }
+})
+const fetchServiceMock = vi.fn(async (id) => (await fetchAllServicesMock()).find((item) => String(item.id) === String(id)) || null)
+
 vi.mock('../api', () => ({
-  fetchAgents: (...args) => fetchAgentsMock(...args),
-  fetchAllServices: (...args) => fetchAllServicesMock(...args)
+  fetchAgentOptions: (...args) => fetchAgentOptionsMock(...args),
+  fetchServicesPage: (...args) => fetchServicesPageMock(...args),
+  fetchService: (...args) => fetchServiceMock(...args),
+  fetchAgents: () => { throw new Error('the logs page must not load every node') },
+  fetchAllServices: () => { throw new Error('the logs page must not load every service') }
 }))
+
+const NodePickerStub = {
+  name: 'NodePicker',
+  inheritAttrs: false,
+  props: ['modelValue', 'placeholder', 'kind', 'clearable', 'disabled', 'ariaLabel'],
+  emits: ['update:modelValue'],
+  template: '<div class="node-picker-stub" :data-testid="$attrs[\'data-testid\']">{{ modelValue }}</div>'
+}
 
 vi.mock('../api/logs', () => ({
   fetchAgentAccessLogs: (...args) => fetchAgentAccessLogsMock(...args),
@@ -45,7 +74,8 @@ const mountedWrappers = []
 function trackMount(options = {}) {
   const wrapper = mount(LogsPage, {
     attachTo: document.body,
-    ...options
+    ...options,
+    global: { ...(options.global || {}), stubs: { NodePicker: NodePickerStub, ...(options.global?.stubs || {}) } }
   })
   mountedWrappers.push(wrapper)
   return wrapper
@@ -58,6 +88,15 @@ async function filterControl(wrapper, selector) {
   await wrapper.get('[data-testid="filter-toolbar-trigger"]').trigger('click')
   await nextTick()
   return wrapper.get(selector)
+}
+
+// Node selection goes through NodePicker (server-side search).
+async function pickNode(wrapper, testId, id) {
+  const picker = wrapper.findAllComponents({ name: 'NodePicker' }).find((item) => item.attributes('data-testid') === testId)
+  if (!picker) throw new Error(`NodePicker ${testId} not found`)
+  picker.vm.$emit('update:modelValue', id)
+  await nextTick()
+  await flushPromises()
 }
 
 async function selectBaseOption(wrapper, testId, value) {
@@ -225,7 +264,11 @@ describe('LogsPage', () => {
     await flushPromises()
 
     expect(wrapper.findAll('select')).toHaveLength(0)
-    expect(fetchAllServicesMock).toHaveBeenCalledTimes(1)
+    // One filtered services page (services through the selected node).
+    expect(fetchServicesPageMock).toHaveBeenCalledTimes(1)
+    expect(fetchServicesPageMock).toHaveBeenCalledWith(expect.objectContaining({ viaAgentId: 'local', pageSize: 100 }))
+    // The 200-row window is labelled.
+    expect(wrapper.get('[data-testid="access-window-hint"]').text()).toContain('200')
     expect(fetchAgentAccessLogsMock).toHaveBeenCalledWith('local', expect.objectContaining({ limit: 200, service_id: '' }))
 
     const tableText = wrapper.get('[data-testid="access-logs-table"]').text()
@@ -317,7 +360,7 @@ describe('LogsPage', () => {
     const wrapper = trackMount()
     await flushPromises()
 
-    await selectBaseOption(wrapper, 'access-filter-agent', 'edge-offline')
+    await pickNode(wrapper, 'access-filter-agent', 'edge-offline')
 
     expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-agent-offline"]').text()).toContain('离线')
@@ -906,7 +949,7 @@ describe('LogsPage', () => {
     await nextTick()
     await flushPromises()
 
-    await selectBaseOption(wrapper, 'access-filter-agent', 'edge-offline')
+    await pickNode(wrapper, 'access-filter-agent', 'edge-offline')
     expect(wrapper.find('[data-testid="logs-agent-offline"]').exists()).toBe(true)
 
     resolveSlowAccess({

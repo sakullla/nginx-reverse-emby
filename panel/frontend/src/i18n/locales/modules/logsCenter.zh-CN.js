@@ -60,6 +60,8 @@ export default {
     metricShown: '已展示',
     metricPage: '当前页',
     truncatedHint: '结果已截断，仅展示最近 {count} 条',
+    windowHint: '读取节点最近 {count} 条记录；统计、状态与分页只在这 {count} 条内进行',
+    pickNode: '选择节点',
     loadingLogs: '正在查询日志…',
     detailDrawerTitle: '日志详情',
     detailAccessTitle: '代理访问日志详情',

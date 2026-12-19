@@ -25,8 +25,18 @@ vi.mock('vue-router', () => ({
   useRouter: () => mockRouter
 }))
 
+// Standalone panels resolve their opening node through /agents/options
+// (stand-in over fetchAgentsMock); no full node or service list is loaded.
+const fetchAgentOptionsMock = vi.fn(async (params = {}) => {
+  let rows = await fetchAgentsMock()
+  if (Array.isArray(params.ids)) rows = rows.filter((agent) => params.ids.includes(agent.id))
+  if (params.status === 'online') rows = rows.filter((agent) => agent.status !== 'offline')
+  return { items: rows.slice(0, params.pageSize || 50).map((agent) => ({ id: agent.id, name: agent.name, status: agent.status, online: agent.status !== 'offline' })), total: rows.length }
+})
+
 vi.mock('../../api', () => ({
-  fetchAgents: (...args) => fetchAgentsMock(...args),
+  fetchAgentOptions: (...args) => fetchAgentOptionsMock(...args),
+  fetchAgents: () => { throw new Error('must not load every node') },
   fetchAllServices: (...args) => fetchAllServicesMock(...args)
 }))
 

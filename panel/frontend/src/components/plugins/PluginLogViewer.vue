@@ -9,6 +9,7 @@ import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 
 const { t } = useI18n()
 
@@ -70,13 +71,24 @@ const levelOptions = computed(() => [
 const agentFilterId = `plugin-log-agent-${useId()}`
 const levelFilterId = `plugin-log-level-${useId()}`
 
-const agentSelectOptions = computed(() => [
-  { value: '', label: t('plugins.logs.allVisibleAgents') },
-  ...agentOptions.value.map((agent) => ({
-    value: agent.id,
-    label: agentLabel(agent.id)
-  }))
-])
+// Nodes are picked with NodePicker (server-side search); only the instance's
+// targets and nodes seen in its logs are pickable. Control-plane logs have
+// their own toggle since the control plane is not a node.
+const scopeNodeIds = computed(() => new Set(agentOptions.value
+  .map((agent) => agent.id)
+  .filter((id) => id !== CONTROL_PLANE_AGENT_ID)))
+const showControlPlaneFilter = computed(() => agentOptions.value.some((agent) => agent.id === CONTROL_PLANE_AGENT_ID))
+const pickedNodeId = computed(() => (agentID.value === CONTROL_PLANE_AGENT_ID ? '' : agentID.value))
+function nodeOutOfScope(item) {
+  const id = String(item?.id || '').trim()
+  return scopeNodeIds.value.has(id) ? '' : t('plugins.logs.notInstanceTarget')
+}
+function pickLogNode(value) {
+  agentID.value = String(value || '')
+}
+function toggleControlPlane() {
+  agentID.value = agentID.value === CONTROL_PLANE_AGENT_ID ? '' : CONTROL_PLANE_AGENT_ID
+}
 
 function levelGroup(level) {
   const value = String(level || '').toLowerCase()
@@ -276,13 +288,31 @@ function displayMessage(value) {
     <div class="plugin-log-viewer__toolbar">
       <div class="plugin-log-viewer__filter">
         <label :for="agentFilterId">{{ t('plugins.logs.agentFilter') }}</label>
-        <BaseSelect
-          :id="agentFilterId"
-          v-model="agentID"
-          :options="agentSelectOptions"
-          :aria-label="t('plugins.logs.agentFilter')"
-          data-test="plugin-log-agent-filter"
-        />
+        <div class="plugin-log-viewer__node-filter">
+          <NodePicker
+            :id="agentFilterId"
+            :model-value="pickedNodeId"
+            kind="plugin_log_node"
+            clearable
+            :disabled-item="nodeOutOfScope"
+            :placeholder="t('plugins.logs.allVisibleAgents')"
+            :aria-label="t('plugins.logs.agentFilter')"
+            data-test="plugin-log-agent-filter"
+            data-item-test="plugin-log-agent-option"
+            @update:model-value="pickLogNode"
+          />
+          <button
+            v-if="showControlPlaneFilter"
+            type="button"
+            class="plugin-log-viewer__control-plane"
+            :class="{ 'plugin-log-viewer__control-plane--active': agentID === CONTROL_PLANE_AGENT_ID }"
+            :aria-pressed="agentID === CONTROL_PLANE_AGENT_ID ? 'true' : 'false'"
+            data-test="plugin-log-control-plane"
+            @click="toggleControlPlane"
+          >
+            {{ t('plugins.logs.controlPlane') }}
+          </button>
+        </div>
       </div>
       <div class="plugin-log-viewer__filter">
         <label :for="levelFilterId">{{ t('plugins.logs.levelFilter') }}</label>
@@ -407,10 +437,43 @@ function displayMessage(value) {
   gap: 0.65rem 0.85rem;
 }
 
+.plugin-log-viewer__node-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.plugin-log-viewer__node-filter > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plugin-log-viewer__control-plane {
+  flex: none;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.plugin-log-viewer__control-plane--active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.plugin-log-viewer__control-plane:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .plugin-log-viewer__filter {
   display: grid;
   gap: 0.35rem;
-  flex: 0 1 12rem;
+  flex: 0 1 16rem;
   min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);

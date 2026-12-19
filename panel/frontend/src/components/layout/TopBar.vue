@@ -186,9 +186,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { fetchAgents, fetchAllServices } from '../../api'
+import { fetchDashboardAttention } from '../../api'
+import { createPanelQueryClient } from '../../api/queryClient'
+import { fleetCountsQueryOptions, onboardingServicesQueryOptions, serviceAccessConfirmed } from '../dashboard/fleetQueries'
 import { logout } from '../../api/access'
 import { useAccessControl } from '../../context/useAccessControl'
 import { DEFAULT_ACCENT, accents, useOptionalTheme } from '../../context/ThemeContext'
@@ -266,58 +268,36 @@ const helpOpen = ref(false)
 
 // Onboarding progress for the help drawer ("2/3 done"), counted like the
 // overview checklist: an online node, a published service, confirmed access.
-// Agents are fetched each time the drawer opens; the full service scan (only
-// needed for the count and the access confirmation) is cached and repeated
-// only when it is older than SERVICE_FACTS_TTL_MS or the per-agent service
-// totals changed. On failure the drawer simply omits the progress.
-const SERVICE_FACTS_TTL_MS = 30000
+// It reads the overview's cached queries when the drawer opens (node counts,
+// the attention summary, one short services page) instead of loading every
+// node and service; the query cache (30s) serves repeated opens. On failure
+// the drawer simply omits the progress.
 const onboardingPref = useOnboardingPreference()
 const onboardingFacts = ref(null)
 let onboardingLoadSeq = 0
-let serviceFactsCache = null
-
-function agentServiceCount(agent) {
-  if (agent?.services_count && typeof agent.services_count === 'object') {
-    return (Number(agent.services_count.web) || 0) + (Number(agent.services_count.port) || 0)
-  }
-  return (Number(agent?.http_rules_count) || 0) + (Number(agent?.l4_rules_count) || 0)
-}
-
-function serviceAccessConfirmed(service) {
-  return service?.client_check?.confirmed === true ||
-    service?.state?.client_check?.confirmed === true ||
-    (Array.isArray(service?.checks) && service.checks.some((check) => check?.kind === 'client_check' && check?.status === 'ok'))
-}
-
-async function loadServiceFacts(agentServiceTotal) {
-  const cached = serviceFactsCache
-  if (cached && cached.agentServiceTotal === agentServiceTotal && Date.now() - cached.loadedAt < SERVICE_FACTS_TTL_MS) {
-    return cached
-  }
-  const services = await fetchAllServices()
-  const serviceList = Array.isArray(services) ? services : []
-  serviceFactsCache = {
-    loadedAt: Date.now(),
-    agentServiceTotal,
-    serviceCount: serviceList.length,
-    accessConfirmed: serviceList.some(serviceAccessConfirmed)
-  }
-  return serviceFactsCache
-}
+// The app shares one query client; mounted alone (tests) a local one keeps
+// the same caching rules.
+const queryClient = inject('VUE_QUERY_CLIENT', null) || createPanelQueryClient()
 
 async function loadOnboardingFacts() {
   const seq = ++onboardingLoadSeq
   try {
-    const agents = await fetchAgents()
+    const [fleet, attention] = await Promise.all([
+      queryClient.fetchQuery(fleetCountsQueryOptions()),
+      queryClient.fetchQuery({ queryKey: ['dashboard-attention'], queryFn: fetchDashboardAttention })
+    ])
     if (seq !== onboardingLoadSeq) return
-    const agentList = Array.isArray(agents) ? agents : []
-    const agentServiceTotal = agentList.reduce((sum, agent) => sum + agentServiceCount(agent), 0)
-    const serviceFacts = await loadServiceFacts(agentServiceTotal)
-    if (seq !== onboardingLoadSeq) return
+    const servicesTotal = Number(attention?.services?.total) || 0
+    let accessConfirmed = false
+    if (servicesTotal > 0) {
+      const sample = await queryClient.fetchQuery(onboardingServicesQueryOptions())
+      if (seq !== onboardingLoadSeq) return
+      accessConfirmed = (sample?.items || []).some(serviceAccessConfirmed)
+    }
     onboardingFacts.value = {
-      hasOnlineAgent: agentList.some((agent) => agent?.status === 'online'),
-      hasServices: serviceFacts.serviceCount > 0 || agentServiceTotal > 0,
-      accessConfirmed: serviceFacts.accessConfirmed
+      hasOnlineAgent: Number(fleet?.counts?.online) > 0,
+      hasServices: servicesTotal > 0,
+      accessConfirmed
     }
   } catch {
     if (seq === onboardingLoadSeq) onboardingFacts.value = null

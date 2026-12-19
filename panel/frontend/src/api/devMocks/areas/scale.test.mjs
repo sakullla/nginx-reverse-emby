@@ -139,10 +139,9 @@ describe('DEV request log', () => {
     expect(describeDevRequest('fetchAgentOptions', [{ q: 'hk', idsOnly: true }])[0]).toMatchObject({ path: '/agents/options', query: { q: 'hk', ids_only: '1' } })
   })
 
-  it('describes the deprecated fan-out helpers as one request per node', () => {
-    const records = describeDevRequest('fetchAllRelayListeners', [], { agentIds: ['local', 'edge-1', 'edge-2'] })
-    expect(records.map((item) => item.path)).toEqual(['/agents', '/agents/local/relay-listeners', '/agents/edge-1/relay-listeners', '/agents/edge-2/relay-listeners'])
-    expect(describeDevRequest('fetchAllAgentsCertificates', [['a', 'b']]).map((item) => item.path)).toEqual(['/agents/a/certificates', '/agents/b/certificates'])
+  it('batches traffic summaries and no longer describes the removed fan-out helpers', () => {
+    expect(describeDevRequest('fetchAllRelayListeners', [], { agentIds: ['local', 'edge-1'] })).toEqual([])
+    expect(describeDevRequest('fetchAllAgentsCertificates', [['a', 'b']])).toEqual([])
     expect(describeDevRequest('fetchTrafficSummaries', [Array.from({ length: 150 }, (_, index) => `n${index}`)])).toHaveLength(2)
     expect(describeDevRequest('unknownFunction', [])).toEqual([])
   })

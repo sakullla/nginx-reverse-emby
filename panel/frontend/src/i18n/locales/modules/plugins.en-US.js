@@ -318,6 +318,8 @@ export default {
       selectNodeAria: 'Select nodes',
       searchNodePlaceholder: 'Search nodes',
       noAgentsEmpty: 'No selectable nodes available.',
+      localFaceReason: 'Local management face is fixed automatically',
+      notInstalledReason: 'The instance is not installed on this node',
       entryLegend: 'Entry Address',
       hostLabel: 'Domain or Full URL',
       hostPlaceholder: 'e.g. media.example.com or https://doh.example.com:9998/token',
@@ -469,6 +471,7 @@ export default {
       controlPlane: 'Control Plane',
       agentFilter: 'Agent Filter',
       allVisibleAgents: 'All Visible Agents',
+      notInstanceTarget: 'Not a node of this instance',
       levelFilter: 'Level Filter',
       levels: {
         all: 'All Levels',

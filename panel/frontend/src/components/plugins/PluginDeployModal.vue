@@ -11,7 +11,8 @@ import BaseModal from '../base/BaseModal.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
-import PluginAgentPicker from './PluginAgentPicker.vue'
+import NodePicker from '../pickers/NodePicker.vue'
+import { lookupPluginNodes, probePluginNodes } from './pluginNodeTargets.js'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import {
   bindServiceOptionsToDocument,
@@ -34,7 +35,6 @@ const props = defineProps({
   modelValue: { type: Boolean, required: true },
   pluginId: { type: String, required: true },
   instances: { type: Array, default: () => [] },
-  agents: { type: Array, default: () => [] },
   resourceGroups: { type: Array, default: () => [] },
   configSchema: { type: Object, default: null },
   document: { type: Object, required: true },
@@ -68,7 +68,9 @@ const submitError = ref('')
 const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
 const declarativeUIRef = ref(null)
-const agentPickerRef = ref(null)
+// Fleet facts from small /agents/options requests (see pluginNodeTargets).
+const nodeProbe = ref({ total: null, items: [] })
+const lockedAgentRow = ref(null)
 const resourceGroupSelectId = `deployment-resource-group-${useId()}`
 const hostInputId = `deployment-host-${useId()}`
 const hostErrorId = `deployment-host-error-${useId()}`
@@ -112,25 +114,32 @@ const mode = computed(() => {
   if (props.instance?.id && hasHTTPBackend.value) return 'publish'
   return 'deploy'
 })
-const sortedAgents = computed(() => {
-  const installedTargets = new Set()
-  if (mode.value === 'publish') {
-    for (const target of props.instance?.targets || []) {
-      const id = String(target || '').trim()
-      if (id) installedTargets.add(id)
-    }
-    for (const binding of props.instance?.bindings || []) {
-      const id = String(binding?.target_agent_id || '').trim()
-      if (id) installedTargets.add(id)
-    }
-    const publishedAgentID = String(props.publishedEntry?.agent_id || '').trim()
-    if (publishedAgentID) installedTargets.add(publishedAgentID)
+// Publish offers only the nodes the instance is installed on.
+const installedTargets = computed(() => {
+  const ids = new Set()
+  if (mode.value !== 'publish') return ids
+  for (const target of props.instance?.targets || []) {
+    const id = String(target || '').trim()
+    if (id) ids.add(id)
   }
-  return props.agents
-    .filter((agent) => !dualFaceRuntime.value || String(agent?.id || '') !== canonicalLocalTargetID.value)
-    .filter((agent) => mode.value !== 'publish' || installedTargets.has(String(agent?.id || '').trim()))
-    .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id)))
+  for (const binding of props.instance?.bindings || []) {
+    const id = String(binding?.target_agent_id || '').trim()
+    if (id) ids.add(id)
+  }
+  const publishedAgentID = String(props.publishedEntry?.agent_id || '').trim()
+  if (publishedAgentID) ids.add(publishedAgentID)
+  return ids
 })
+// No selectable node: the fleet is known empty, or publish has no installed node.
+const noSelectableNodes = computed(() => (
+  mode.value === 'publish' ? installedTargets.value.size === 0 : nodeProbe.value.total === 0
+))
+function targetUnavailableReason(item) {
+  const id = String(item?.id || '').trim()
+  if (dualFaceRuntime.value && id && id === canonicalLocalTargetID.value) return t('plugins.deploy.localFaceReason')
+  if (mode.value === 'publish' && !installedTargets.value.has(id)) return t('plugins.deploy.notInstalledReason')
+  return ''
+}
 const singleAgent = computed(() => hasHTTPBackend.value)
 const selectedTargets = computed(() => {
   if (usesCanonicalLocalTarget.value) return canonicalLocalTargetID.value ? [canonicalLocalTargetID.value] : []
@@ -142,7 +151,11 @@ const selectedTargets = computed(() => {
   const ids = [...new Set((deployment.targets || []).map((id) => String(id || '').trim()).filter(Boolean))]
   return singleAgent.value ? ids.slice(0, 1) : ids
 })
-const selectedAgent = computed(() => sortedAgents.value.find((agent) => agent.id === selectedTargets.value[0]) || null)
+const selectedAgent = computed(() => {
+  const id = selectedTargets.value[0]
+  if (!id) return null
+  return lockedAgentRow.value?.id === id ? lockedAgentRow.value : { id, name: id }
+})
 const submitLabel = computed(() => {
   if (busy.value) return hasHTTPBackend.value ? t('plugins.common.publishing') : t('plugins.common.deploying')
   if (dualFaceRuntime.value) return showingAgentExecutionFace.value ? t('plugins.deploy.submitDualAgent') : t('plugins.deploy.submitDualLocal')
@@ -219,7 +232,7 @@ const showBoundServicesPicker = computed(() => (
 const persistentBlocker = computed(() => {
   if (!props.resourceGroups.length) return t('plugins.deploy.blockers.noResourceGroups')
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
-  if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && !sortedAgents.value.length) return t('plugins.deploy.blockers.noAgents')
+  if (showingAgentExecutionFace.value && !usesCanonicalLocalTarget.value && noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')
   if (needsServiceOptions.value && !servicesLoading.value && documentHasEmptyServiceSelect(submitDocument.value)) {
     return t('plugins.deploy.blockers.noServices')
   }
@@ -250,7 +263,7 @@ const resourceGroupError = computed(() => {
 const targetsError = computed(() => {
   if (localTargetAuthorityBlocker.value) return localTargetAuthorityBlocker.value
   if (!showingAgentExecutionFace.value || usesCanonicalLocalTarget.value) return ''
-  if (!sortedAgents.value.length) return t('plugins.deploy.blockers.noAgents')
+  if (noSelectableNodes.value) return t('plugins.deploy.blockers.noAgents')
   if ((targetsTouched.value || submitAttempted.value) && !selectedTargets.value.length) {
     return singleAgent.value ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')
   }
@@ -317,7 +330,29 @@ watch(() => props.modelValue, (open) => {
   }
   resetForm()
   void loadVisibleServices()
+  void loadNodeFacts()
 })
+
+let nodeFactsRequest = 0
+async function loadNodeFacts() {
+  const request = ++nodeFactsRequest
+  const pinned = lockedScope.value ? selectedTargets.value[0] : ''
+  const [probe, rows] = await Promise.all([
+    usesCanonicalLocalTarget.value || mode.value === 'publish'
+      ? Promise.resolve({ total: null, items: [] })
+      : probePluginNodes({ excludeId: dualFaceRuntime.value ? canonicalLocalTargetID.value : '' }),
+    pinned ? lookupPluginNodes([pinned]) : Promise.resolve([])
+  ])
+  if (request !== nodeFactsRequest) return
+  nodeProbe.value = probe
+  lockedAgentRow.value = rows[0] || null
+  // Exactly one node: preselect it for a fresh deployment.
+  if (!props.instance && !lockedScope.value && !usesCanonicalLocalTarget.value
+    && probe.total === 1 && probe.items[0]?.id && !(deployment.targets || []).length) {
+    deployment.targets = [String(probe.items[0].id)]
+    markClean()
+  }
+}
 
 watch(() => deployment.host, (value) => {
   if (/^https:\/\//i.test(value)) deployment.https = true
@@ -352,8 +387,12 @@ function packageDeclaresHTTPBackend(pkg) {
   return extensions.includes('http.backend-provider')
 }
 
+function setDeploymentTargets(value) {
+  deployment.targets = Array.isArray(value) ? [...value] : (value ? [String(value)] : [])
+  targetsTouched.value = true
+}
+
 function resetForm() {
-  agentPickerRef.value?.resetFilters?.()
   activeFace.value = dualFaceRuntime.value
     ? (hasHTTPBackend.value || props.initialFace === 'agent-execution' ? 'agent-execution' : 'local-management')
     : (hasAgentExecutionFace.value ? 'agent-execution' : 'local-management')
@@ -367,7 +406,7 @@ function resetForm() {
   const pinned = String(props.publishedEntry?.agent_id || '').trim()
   if (usesCanonicalLocalTarget.value) {
     deployment.targets = canonicalLocalTargetID.value ? [canonicalLocalTargetID.value] : []
-  } else if (mode.value === 'update' && sortedAgents.value.some((agent) => agent.id === pinned)) {
+  } else if (mode.value === 'update' && pinned) {
     deployment.targets = [pinned]
   } else if (instance) {
     const localID = canonicalLocalTargetID.value
@@ -375,8 +414,6 @@ function resetForm() {
     deployment.targets = [...new Set((targets || [])
       .map((id) => String(id || '').trim())
       .filter((id) => id && id !== localID))]
-  } else if (sortedAgents.value.length === 1) {
-    deployment.targets = [sortedAgents.value[0].id]
   } else {
     deployment.targets = []
   }
@@ -687,18 +724,19 @@ async function deploy(payload) {
           </div>
         </div>
         <div v-else-if="!usesCanonicalLocalTarget" class="plugin-deployment__agent">
-          <PluginAgentPicker
-            ref="agentPickerRef"
-            v-model="deployment.targets"
-            :agents="sortedAgents"
+          <NodePicker
+            :model-value="singleAgent ? (deployment.targets[0] || '') : deployment.targets"
+            kind="plugin_target"
             :multiple="!singleAgent"
-            :disabled="!canSubmit || lockedScope || busy"
-            input-name="plugin-deployment-target"
-            :list-aria-label="t('plugins.deploy.selectNodeAria')"
+            :disabled="!canSubmit || lockedScope || busy || noSelectableNodes"
+            :disabled-item="targetUnavailableReason"
+            :clearable="!singleAgent"
+            :aria-label="t('plugins.deploy.selectNodeAria')"
+            :placeholder="singleAgent ? t('plugins.deploy.blockers.chooseSingleNode') : t('plugins.deploy.blockers.chooseMultiNode')"
             :search-placeholder="t('plugins.deploy.searchNodePlaceholder')"
-            :empty-text="t('plugins.deploy.noAgentsEmpty')"
-            item-test-id="deployment-agent"
-            @change="targetsTouched = true"
+            data-test="deployment-targets"
+            data-item-test="deployment-agent"
+            @update:model-value="setDeploymentTargets"
           />
         </div>
         <FieldError v-if="targetsError" data-test="deployment-targets-error">{{ targetsError }}</FieldError>

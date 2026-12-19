@@ -58,7 +58,7 @@
 </template>
 
 <script setup>
-import { useId } from 'vue'
+import { onMounted, useId } from 'vue'
 import BaseSegmented from '../base/BaseSegmented.vue'
 import BaseSelect from '../base/BaseSelect.vue'
 import { useI18n } from '../../i18n'
@@ -72,7 +72,11 @@ const props = defineProps({
   values: { type: Object, default: () => ({}) },
 })
 
-const emit = defineEmits(['update'])
+const emit = defineEmits(['update', 'open'])
+
+// The fields render only while the Filters panel is open: owners load
+// option lists (tags, certificates) lazily on this event.
+onMounted(() => emit('open'))
 const { t } = useI18n()
 const uid = useId()
 

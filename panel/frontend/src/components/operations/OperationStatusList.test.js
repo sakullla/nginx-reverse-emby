@@ -3,11 +3,33 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const hooks = vi.hoisted(() => ({
-  agentsData: { value: [] }
+  agentsData: { value: [] },
+  namesIds: [],
+  detailIds: []
 }))
-vi.mock('../../hooks/useAgents', () => ({
-  useAgents: () => ({ data: hooks.agentsData })
-}))
+// Only the agents the operations target are looked up: names through
+// /agents/options?ids= and applied revisions through GET /agents/{id}.
+vi.mock('../../hooks/useAgentOptions', async () => {
+  const { computed, unref } = await import('vue')
+  return {
+    useAgentOptionsByIds: (ids) => ({
+      data: computed(() => {
+        hooks.namesIds = [...unref(ids)]
+        return { items: hooks.agentsData.value.filter((agent) => hooks.namesIds.includes(agent.id)) }
+      })
+    })
+  }
+})
+vi.mock('@tanstack/vue-query', async () => {
+  const { computed, unref } = await import('vue')
+  return {
+    useQueries: ({ queries }) => computed(() => {
+      const list = unref(queries)
+      hooks.detailIds = list.map((query) => query.queryKey[2])
+      return list.map((query) => ({ data: hooks.agentsData.value.find((agent) => agent.id === query.queryKey[2]) }))
+    })
+  }
+})
 
 import { recordAcceptedOperation, resetOperations, useOperationsStore } from '../../stores/operations'
 import { resetModalStack } from '../../composables/useModalStack'
@@ -108,6 +130,8 @@ describe('OperationStatusList', () => {
     expect(wrapper.text()).toContain('edge-a')
     expect(useOperationsStore().get('old-failure')).toBeNull()
     expect(JSON.parse(localStorage.getItem('nre.operations.v1')).map((item) => item.operation_id)).toEqual(['current-failure'])
+    // No full agent list: only the operation targets were looked up.
+    expect(hooks.namesIds).toEqual(['edge-a'])
     wrapper.unmount()
   })
 

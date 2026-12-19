@@ -57,11 +57,13 @@
                   </button>
                 </div>
               </div>
-              <AgentPicker
-                :agents="selectableAgents"
-                v-model:model-id="selectedAgentId"
-                :show-all-option="true"
-                :all-label="t('overview.traffic.allNodes')"
+              <!-- Empty = all nodes; any node is searchable server-side. -->
+              <NodePicker
+                v-model="selectedAgentId"
+                kind="traffic_node"
+                clearable
+                :placeholder="t('overview.traffic.allNodes')"
+                :aria-label="t('overview.traffic.allNodes')"
                 class="dashboard-traffic__agent-picker"
               />
             </div>
@@ -177,7 +179,7 @@ import { useTrafficAggregate } from '../../hooks/useTrafficAggregate.js'
 import { usePreference } from '../../hooks/usePreference.js'
 import { getPreferenceDefinition, normalizeTrafficView } from '../../preferences/definitions.js'
 import TrafficTrendChart from './TrafficTrendChart.vue'
-import AgentPicker from '../../components/AgentPicker.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 import EmptyState from '../base/EmptyState.vue'
 import ErrorState from '../base/ErrorState.vue'
 import SkeletonList from '../base/SkeletonList.vue'
@@ -226,16 +228,12 @@ const activeTrafficView = computed(() => normalizeTrafficView(trafficView.value,
 const isServicesView = computed(() => activeTrafficView.value === 'rules')
 const topModeLabel = computed(() => (isServicesView.value ? t('overview.traffic.modeService') : t('overview.traffic.modeNode')))
 
-const allAgentsQuery = useTrafficAggregate('', trafficStatsEnabled, granularity)
 const aggregateQuery = useTrafficAggregate(selectedAgentId, trafficStatsEnabled, granularity)
 const showTrafficError = computed(() => Boolean(aggregateQuery.isError?.value))
 const trafficErrorMessage = computed(() => aggregateQuery.error?.value?.message || t('overview.traffic.errorFallback'))
 const retryingTraffic = computed(() => Boolean(aggregateQuery.isFetching?.value))
 
 function retryTraffic() {
-  if (allAgentsQuery.isError?.value) {
-    allAgentsQuery.refetch?.()
-  }
   return aggregateQuery.refetch?.()
 }
 
@@ -260,11 +258,6 @@ const overviewAgents = computed(() => {
   if (agents.length) return agents
   if (!import.meta.env.DEV) return []
   return MOCK_AGENTS
-})
-
-const selectableAgents = computed(() => {
-  const agents = allAgentsQuery.data.value?.agents
-  return agents?.length ? agents : overviewAgents.value
 })
 
 function categoryLabel(category) {

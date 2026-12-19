@@ -97,7 +97,7 @@
     </AgentFilterBar>
 
     <ErrorState
-      v-if="isError && !agents.length && !isLoading"
+      v-if="isError && !hasResult && !isLoading"
       data-testid="agents-error"
       :title="t('agents.page.loadErrorTitle')"
       :message="t('agents.page.loadErrorMessage')"
@@ -106,7 +106,7 @@
     />
 
     <EmptyState
-      v-if="agents.length && !filteredAgents.length"
+      v-if="filterEmpty"
       illustration="search"
       :title="t('agents.page.filterEmptyTitle')"
       :description="t('agents.page.filterEmptyHint')"
@@ -118,7 +118,7 @@
     </EmptyState>
 
     <AgentTable
-      v-else-if="view === 'list' && filteredAgents.length"
+      v-else-if="view === 'list' && hasResult"
       :agents="pagedAgents"
       :clickable="true"
       :selectable="bulkMode"
@@ -133,7 +133,7 @@
     />
 
     <transition-group
-      v-else-if="view === 'monitor' && filteredAgents.length"
+      v-else-if="view === 'monitor' && hasResult"
       name="agent-list"
       tag="div"
       class="agent-grid"
@@ -163,10 +163,10 @@
     </transition-group>
 
     <ListPagination
-      v-if="filteredAgents.length > AGENT_PAGE_SIZE"
+      v-if="filteredTotal > AGENT_PAGE_SIZE"
       v-model:page="page"
       :page-size="AGENT_PAGE_SIZE"
-      :total="filteredAgents.length"
+      :total="filteredTotal"
     />
 
     <BulkActionBar
@@ -184,7 +184,7 @@
     />
 
     <EmptyState
-      v-if="!agents.length && !isLoading && !isError"
+      v-if="noAgentsAtAll"
       illustration="nodes"
       :title="t('agents.page.emptyTitle')"
       :description="t('agents.page.emptyDescription')"
@@ -198,7 +198,7 @@
       </template>
     </EmptyState>
 
-    <SkeletonList v-if="isLoading" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
+    <SkeletonList v-if="isLoading && !hasResult" :variant="view === 'list' ? 'rows' : 'cards'" :count="view === 'list' ? 5 : 6" />
 
     <AgentUpgradeGuideModal
       v-model="upgradeGuideOpen"
@@ -207,7 +207,8 @@
       @view-node="item => router.push(`/agents/${item.id}`)"
     />
 
-    <AgentJoinModal v-model="showJoinModal" />
+    <!-- Mounted on first use: no token or system-info request before that. -->
+    <AgentJoinModal v-if="joinModalMounted" v-model="showJoinModal" />
 
     <AgentEditModal :agent="editingAgent" testid-prefix="agents-edit" @close="editingAgent = null" />
 
@@ -239,7 +240,8 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
-import { useAgents, useDeleteAgent } from '../hooks/useAgents'
+import { useDeleteAgent } from '../hooks/useAgents'
+import { useAgentsPage } from '../hooks/useAgentsPage'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
@@ -249,11 +251,7 @@ import AgentTable from '../components/AgentTable.vue'
 import AgentEditModal from '../components/agent/AgentEditModal.vue'
 import AgentJoinModal from '../components/agent/AgentJoinModal.vue'
 import AgentUpgradeGuideModal from '../components/agent/AgentUpgradeGuideModal.vue'
-import {
-  getAgentPortServiceCount,
-  getAgentWebServiceCount,
-  isAgentNeedsUpgrade,
-} from '../components/agent/agentUpgrade.js'
+import { isAgentNeedsUpgrade } from '../components/agent/agentUpgrade.js'
 import ListPagination from '../components/common/ListPagination.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
 import BaseButton from '../components/base/BaseButton.vue'
@@ -276,19 +274,94 @@ const router = useRouter()
 const { t } = useI18n()
 const { selectedAgentId } = useAgent()
 
-const { data, isLoading, isError, isFetching, refetch } = useAgents()
+// Filters, sort and view live in the URL; the server filters, sorts and
+// pages (GET /agents in paged mode). Only the visible page polls.
+const {
+  view,
+  statusFilter,
+  modeFilter,
+  tagFilter,
+  sortField,
+  sortOrder,
+  searchQuery,
+  listParams,
+  hasActiveFilters,
+  clearFilters,
+  toggleSortOrder,
+} = useAgentFilters({ defaultView: 'list' })
+
+const AGENT_PAGE_SIZE = 20
+const page = ref(1)
+
+const { data, isLoading, isError, isFetching, refetch } = useAgentsPage({
+  page,
+  pageSize: AGENT_PAGE_SIZE,
+  q: computed(() => listParams.value.q),
+  status: computed(() => listParams.value.status),
+  mode: computed(() => listParams.value.mode),
+  tag: computed(() => listParams.value.tag),
+  sort: computed(() => listParams.value.sort),
+  refetchInterval: 10_000,
+})
 const deleteAgent = useDeleteAgent()
 
 const monitorStreamEnabled = ref(false)
 const { data: monitorAgents, active: monitorStreamActive } = useAgentMonitorStream({ enabled: monitorStreamEnabled })
 
-const agents = computed(() => mergeAgentsWithMonitor(data.value, monitorAgents.value, {
+const pageItems = computed(() => data.value?.items ?? [])
+// Rows of the current page, with the live monitor overlay in the card view.
+const pagedAgents = computed(() => mergeAgentsWithMonitor(pageItems.value, monitorAgents.value, {
   active: monitorStreamActive.value,
 }))
+const filteredTotal = computed(() => Number(data.value?.total) || 0)
+const counts = computed(() => data.value?.counts || { all: 0 })
+const hasResult = computed(() => pagedAgents.value.length > 0)
+// No node exists at all (not just none matching the filters).
+const noAgentsAtAll = computed(() => (
+  !isLoading.value && !isError.value && !hasActiveFilters.value && Boolean(data.value) && filteredTotal.value === 0
+))
+const filterEmpty = computed(() => (
+  !isLoading.value && Boolean(data.value) && hasActiveFilters.value && filteredTotal.value === 0
+))
+
+// Tag choices: tags on the visible page plus the active tag (GET /agents has
+// no tag facet; the search box also matches tags server-side).
+const availableTags = computed(() => {
+  const tags = new Set()
+  for (const agent of pageItems.value) {
+    for (const tag of agent?.tags || []) tags.add(String(tag))
+  }
+  if (tagFilter.value) tags.add(tagFilter.value)
+  return [...tags].sort()
+})
+
+watch(view, () => {
+  monitorStreamEnabled.value = view.value === 'monitor'
+}, { immediate: true })
+
+// Reset to page 1 only on user-side input changes, never on background polls.
+watch([listParams, view], () => {
+  page.value = 1
+})
+watch(() => Math.ceil(filteredTotal.value / AGENT_PAGE_SIZE), (totalPages) => {
+  if (data.value && page.value > totalPages) page.value = Math.max(1, totalPages)
+})
 
 // ---- Needs-upgrade notice (dismissible for the session per affected count) ----
+// The server counts nodes that need an upgrade; their names come from one
+// small status=upgrade page, fetched only when there is any.
+const upgradeCount = computed(() => Number(counts.value.upgrade) || 0)
+const { data: upgradeData } = useAgentsPage({
+  page: 1,
+  pageSize: 100,
+  status: 'upgrade',
+  enabled: computed(() => upgradeCount.value > 0),
+})
+const needsUpgradeAgents = computed(() => {
+  if (!upgradeCount.value) return []
+  return (upgradeData.value?.items || []).filter(isAgentNeedsUpgrade)
+})
 const UPGRADE_NOTICE_KEY = 'nre_agents_upgrade_notice_dismissed'
-const needsUpgradeAgents = computed(() => agents.value.filter(isAgentNeedsUpgrade))
 const upgradeGuideOpen = ref(false)
 const upgradeNoticeDismissedCount = ref(readDismissedCount())
 
@@ -323,41 +396,6 @@ const upgradeBannerNodesText = computed(() => {
   })
 })
 
-// ---- Filters, sort and view ----
-const {
-  view,
-  statusFilter,
-  modeFilter,
-  tagFilter,
-  sortField,
-  sortOrder,
-  searchQuery,
-  availableTags,
-  filteredAgents,
-  hasActiveFilters,
-  clearFilters,
-  toggleSortOrder,
-} = useAgentFilters(agents, { defaultView: 'list' })
-
-watch(view, () => {
-  monitorStreamEnabled.value = view.value === 'monitor'
-}, { immediate: true })
-
-// Pagination over the filtered list. Reset to page 1 only on user-side input
-// changes (search/filter/sort/view) — never on background data refreshes.
-const AGENT_PAGE_SIZE = 20
-const page = ref(1)
-const pagedAgents = computed(() => {
-  const start = (page.value - 1) * AGENT_PAGE_SIZE
-  return filteredAgents.value.slice(start, start + AGENT_PAGE_SIZE)
-})
-watch([searchQuery, statusFilter, modeFilter, tagFilter, sortField, sortOrder, view], () => {
-  page.value = 1
-})
-watch(() => Math.ceil(filteredAgents.value.length / AGENT_PAGE_SIZE), (totalPages) => {
-  if (page.value > totalPages) page.value = Math.max(1, totalPages)
-})
-
 function refreshAgents() {
   return refetch?.()
 }
@@ -374,7 +412,7 @@ const bulkActions = computed(() => [
 ])
 const pageAgentIds = computed(() => pagedAgents.value.map((agent) => String(agent.id)))
 const bulk = useBulkSelection(pageAgentIds)
-const canBulk = computed(() => filteredAgents.value.length > 0)
+const canBulk = computed(() => hasResult.value)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -395,7 +433,7 @@ function onSelectAgent(agent) {
   bulk.toggle(String(agent.id))
 }
 
-watch([searchQuery, statusFilter, modeFilter, tagFilter, sortField, sortOrder, view, page], () => {
+watch([listParams, view, page], () => {
   bulk.clear()
   bulkDeleteError.value = ''
 })
@@ -480,26 +518,18 @@ async function confirmBulkDelete() {
   messageStore.success(summary)
 }
 
-// ---- Header summary ----
-const onlineCount = computed(() => agents.value.filter((a) => a.status === 'online').length)
-const totalWebServices = computed(() => agents.value.reduce((sum, a) => sum + getAgentWebServiceCount(a), 0))
-const totalPortServices = computed(() => agents.value.reduce((sum, a) => sum + getAgentPortServiceCount(a), 0))
-
+// ---- Header summary (server counts) ----
 const subtitleText = computed(() => {
-  const total = agents.value.length
-  const shown = filteredAgents.value.length
   const params = {
-    total,
-    shown,
-    online: onlineCount.value,
-    web: totalWebServices.value,
-    port: totalPortServices.value,
+    total: Number(counts.value.all) || 0,
+    shown: filteredTotal.value,
+    online: Number(counts.value.online) || 0,
   }
-  const base = shown === total
-    ? t('agents.page.subtitleTotal', params)
-    : t('agents.page.subtitleFiltered', params)
-  if (needsUpgradeAgents.value.length > 0) {
-    return `${base}${t('agents.page.subtitleUpgradeSuffix', { count: needsUpgradeAgents.value.length })}`
+  const base = hasActiveFilters.value
+    ? t('agents.page.subtitleFiltered', params)
+    : t('agents.page.subtitleTotal', params)
+  if (upgradeCount.value > 0) {
+    return `${base}${t('agents.page.subtitleUpgradeSuffix', { count: upgradeCount.value })}`
   }
   return base
 })
@@ -515,7 +545,10 @@ onScopeDispose(() => {
   disposed = true
 })
 
+const joinModalMounted = ref(false)
+
 function openJoinModal() {
+  joinModalMounted.value = true
   showJoinModal.value = true
 }
 

@@ -83,9 +83,21 @@
 
       <template #actions>
         <div class="logs-agent-select">
-          <BaseSelect
+          <NodePicker
+            v-if="nodePicker"
+            class="logs-agent-select__picker"
+            kind="logs_node"
             :model-value="agentId"
-            :options="agentOptions"
+            :aria-label="t('logs.agentLabel')"
+            :placeholder="t('logs.pickNode')"
+            :clearable="false"
+            data-testid="runtime-filter-agent"
+            @update:model-value="handleAgentChange"
+          />
+          <BaseSelect
+            v-else
+            :model-value="agentId"
+            :options="serviceNodeOptions"
             :aria-label="t('logs.agentLabel')"
             :placeholder="t('logs.noAgents')"
             :disabled="!agents.length"
@@ -143,6 +155,10 @@
         <dd class="logs-metric__value logs-mono">{{ pagedRuntimeEntries.length }} / {{ runtimeEntries.length }}</dd>
       </div>
     </dl>
+
+    <p v-if="runtimeEntries.length" class="logs-window-hint" data-testid="runtime-window-hint">
+      {{ t('logs.windowHint', { count: LOG_WINDOW_LIMIT }) }}
+    </p>
 
     <!-- Runtime Banners -->
     <BaseCallout
@@ -346,6 +362,7 @@ import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import StatusPill from '../base/StatusPill.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
@@ -359,6 +376,7 @@ import {
   isInteractiveEventTarget,
   logFilterChip,
   resolveTimeWindow,
+  LOG_WINDOW_LIMIT,
   runtimeLevelTone,
   safeApiFn
 } from './logHelpers.js'
@@ -369,6 +387,9 @@ const props = defineProps({
   agents: { type: Array, default: () => [] },
   agentsError: { type: String, default: '' },
   agentId: { type: String, default: '' },
+  // Pick from every node with NodePicker (Logs page); otherwise `agents` is a
+  // short fixed list offered as a select.
+  nodePicker: { type: Boolean, default: false },
   embedded: { type: Boolean, default: false },
   manageDrawer: { type: Boolean, default: true }
 })
@@ -409,7 +430,7 @@ const hasRuntimeFilters = computed(() =>
   )
 )
 
-const agentOptions = computed(() =>
+const serviceNodeOptions = computed(() =>
   props.agents.map((item) => ({
     value: item.id,
     label: `${item.name || item.id} (${isAgentReachable(item) ? t('common.online') : t('common.offline')})`
@@ -597,7 +618,7 @@ async function loadRuntimeLogs({ fromPoll = false } = {}) {
       q: String(runtimeFilter.q || '').trim(),
       since,
       until,
-      limit: 200
+      limit: LOG_WINDOW_LIMIT
     })
     if (seq !== runtimeRequestSeq) return
     runtimeEntries.value = res?.entries || []

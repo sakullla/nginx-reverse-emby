@@ -3,8 +3,8 @@ export default {
   agents: {
     page: {
       title: '节点管理',
-      subtitleTotal: '{total} 个节点 · {online} 在线 · {web} 网站 / {port} 端口服务',
-      subtitleFiltered: '{shown} / {total} 个节点 · {online} 在线 · {web} 网站 / {port} 端口服务',
+      subtitleTotal: '{total} 个节点 · {online} 在线',
+      subtitleFiltered: '筛选出 {shown} 个节点 · {online} 在线',
       subtitleUpgradeSuffix: ' · {count} 需升级',
       refresh: '刷新',
       refreshing: '刷新中…',

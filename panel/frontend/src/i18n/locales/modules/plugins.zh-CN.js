@@ -318,6 +318,8 @@ export default {
       selectNodeAria: '选择节点',
       searchNodePlaceholder: '搜索节点',
       noAgentsEmpty: '当前没有可选择的节点。',
+      localFaceReason: '本地管理面已自动固定',
+      notInstalledReason: '实例未安装在该节点',
       entryLegend: '入口地址',
       hostLabel: '域名或完整 URL',
       hostPlaceholder: '例如 media.example.com 或 https://doh.example.com:9998/token',
@@ -469,6 +471,7 @@ export default {
       controlPlane: '控制面',
       agentFilter: 'Agent 过滤',
       allVisibleAgents: '全部可见 Agent',
+      notInstanceTarget: '不是该实例的节点',
       levelFilter: '级别过滤',
       levels: {
         all: '全部级别',

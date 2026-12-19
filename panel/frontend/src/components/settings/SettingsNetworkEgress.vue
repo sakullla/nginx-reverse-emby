@@ -111,7 +111,14 @@
                 compact
                 data-testid="egress-service-refs"
               />
-              <span v-else class="settings-egress__muted">{{ t('infra.egress.unusedByServices') }}</span>
+              <!-- No reference list on the row: one filtered /services page on demand. -->
+              <LazyServiceRefs
+                v-else
+                :egress-profile-id="profile.id"
+                :max-visible="2"
+                compact
+                data-testid="egress-lazy-service-refs"
+              />
             </div>
           </template>
           <template #status>
@@ -167,15 +174,13 @@
 </template>
 
 <script setup>
-import { computed, inject, ref } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { computed, ref } from 'vue'
 import {
   useEgressProfiles,
   useCreateEgressProfile,
   useUpdateEgressProfile,
   useDeleteEgressProfile
 } from '../../hooks/useEgressProfiles'
-import * as api from '../../api'
 import BaseActionMenu from '../base/BaseActionMenu.vue'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
@@ -192,6 +197,7 @@ import StatusPill from '../base/StatusPill.vue'
 import DeleteConfirmDialog from '../DeleteConfirmDialog.vue'
 import EgressProfileForm from '../egress/EgressProfileForm.vue'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
+import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
 import { formatResourceInUseError, resolveEgressServiceLinks } from '../relay/serviceReferences.js'
 import { useI18n } from '../../i18n'
 import { SERVICE_DOC_LINKS } from '../../constants/docLinks'
@@ -210,26 +216,7 @@ const createEgressProfile = useCreateEgressProfile()
 const updateEgressProfile = useUpdateEgressProfile()
 const deleteEgressProfile = useDeleteEgressProfile()
 
-// Optional query for linked services: guard when mounted in unit tests without VueQueryPlugin.
-const hasQueryClient = Boolean(inject('VUE_QUERY_CLIENT', null))
-const servicesRef = hasQueryClient
-  ? useQuery({
-      queryKey: ['services', 'all', 'egress-profile-refs'],
-      queryFn: async () => {
-        if (typeof api.fetchAllServices !== 'function') return []
-        try {
-          const items = await api.fetchAllServices()
-          return Array.isArray(items) ? items : []
-        } catch {
-          return []
-        }
-      }
-    }).data
-  : ref([])
-
 const profiles = computed(() => profilesData.value ?? [])
-const allServices = computed(() => (Array.isArray(servicesRef.value) ? servicesRef.value : []))
-const enabledCount = computed(() => profiles.value.filter((profile) => profile.enabled !== false).length)
 const isSaving = computed(() => createEgressProfile.isPending.value || updateEgressProfile.isPending.value)
 const profilesErrorMessage = computed(
   () => profilesError.value?.response?.data?.message || profilesError.value?.message || t('infra.egress.errorFallback')
@@ -237,21 +224,27 @@ const profilesErrorMessage = computed(
 
 const searchQuery = ref('')
 const statusFilter = ref('all')
-const statusSegments = computed(() => [
-  { value: 'all', label: t('infra.common.all'), count: profiles.value.length },
-  { value: 'enabled', label: t('infra.common.enabled'), count: enabledCount.value },
-  { value: 'disabled', label: t('infra.common.disabled'), count: profiles.value.length - enabledCount.value }
-])
-const visibleProfiles = computed(() => {
+function matchesSearch(profile, needle) {
+  if (!needle) return true
+  return [profile.name, profile.type, profile.proxy_url, profile.description, `#${profile.id}`]
+    .some((value) => String(value || '').toLowerCase().includes(needle))
+}
+// Segment counts follow the search, so each count matches what the segment shows.
+const searchedProfiles = computed(() => {
   const needle = searchQuery.value.trim().toLowerCase()
-  return profiles.value.filter((profile) => {
-    if (statusFilter.value === 'enabled' && profile.enabled === false) return false
-    if (statusFilter.value === 'disabled' && profile.enabled !== false) return false
-    if (!needle) return true
-    return [profile.name, profile.type, profile.proxy_url, profile.description, `#${profile.id}`]
-      .some((value) => String(value || '').toLowerCase().includes(needle))
-  })
+  return profiles.value.filter((profile) => matchesSearch(profile, needle))
 })
+const searchedEnabledCount = computed(() => searchedProfiles.value.filter((profile) => profile.enabled !== false).length)
+const statusSegments = computed(() => [
+  { value: 'all', label: t('infra.common.all'), count: searchedProfiles.value.length },
+  { value: 'enabled', label: t('infra.common.enabled'), count: searchedEnabledCount.value },
+  { value: 'disabled', label: t('infra.common.disabled'), count: searchedProfiles.value.length - searchedEnabledCount.value }
+])
+const visibleProfiles = computed(() => searchedProfiles.value.filter((profile) => {
+  if (statusFilter.value === 'enabled' && profile.enabled === false) return false
+  if (statusFilter.value === 'disabled' && profile.enabled !== false) return false
+  return true
+}))
 
 // Phone widths fold Edit / Delete into one row menu.
 const rowMenuItems = computed(() => [
@@ -283,7 +276,7 @@ function typeLabel(type) {
 }
 
 function servicesFor(profile) {
-  return resolveEgressServiceLinks(profile, allServices.value)
+  return resolveEgressServiceLinks(profile)
 }
 
 function startCreate() {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref, unref } from 'vue'
 import AgentsPage from './AgentsPage.vue'
 import { DOC_LINKS } from '../constants/docLinks'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
@@ -23,16 +23,70 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('../hooks/useAgents', () => ({
-  useAgents: () => ({
-    data: agentsData,
+  useUpdateAgent: () => ({ mutateAsync: updateAgentMutateAsync, isPending: ref(false) }),
+  useDeleteAgent: () => ({ mutateAsync: vi.fn(), isPending: ref(false) })
+}))
+
+// A tiny in-memory GET /agents (paged mode): filters, counts that ignore the
+// status filter, and pages, over the test's agentsData.
+const pageCalls = []
+function fakeStatus(agent) {
+  return agent.status === 'offline' ? 'offline' : (agent.status || 'online')
+}
+function fakeAgentsPage(options = {}) {
+  const data = computed(() => {
+    if (options.enabled !== undefined && !unref(options.enabled)) return undefined
+    const params = {
+      page: Number(unref(options.page)) || 1,
+      pageSize: Number(unref(options.pageSize)) || 20,
+      q: String(unref(options.q) || '').toLowerCase(),
+      status: unref(options.status) || '',
+      mode: unref(options.mode) || '',
+      tag: unref(options.tag) || '',
+      sort: unref(options.sort) || ''
+    }
+    pageCalls.push(params)
+    const counts = { all: 0, online: 0, offline: 0, failed: 0, pending: 0, upgrade: 0 }
+    const matched = []
+    for (const agent of agentsData.value || []) {
+      if (params.mode && agent.mode !== params.mode) continue
+      if (params.tag && !(agent.tags || []).includes(params.tag)) continue
+      if (params.q && ![agent.id, agent.name, ...(agent.tags || [])].some((value) => String(value || '').toLowerCase().includes(params.q))) continue
+      counts.all += 1
+      counts[fakeStatus(agent)] = (counts[fakeStatus(agent)] || 0) + 1
+      if (agent.config_blocked) counts.upgrade += 1
+      if (params.status === 'upgrade' ? !agent.config_blocked : (params.status && fakeStatus(agent) !== params.status)) continue
+      matched.push(agent)
+    }
+    const start = (params.page - 1) * params.pageSize
+    return { items: matched.slice(start, start + params.pageSize), total: matched.length, page: params.page, page_size: params.pageSize, counts }
+  })
+  return {
+    data,
     isLoading: ref(false),
     isError: agentsError,
     isFetching: ref(false),
     refetch: refetchAgents
-  }),
-  useUpdateAgent: () => ({ mutateAsync: updateAgentMutateAsync, isPending: ref(false) }),
-  useDeleteAgent: () => ({ mutateAsync: vi.fn(), isPending: ref(false) })
+  }
+}
+
+vi.mock('../hooks/useAgentsPage', () => ({
+  useAgentsPage: (options) => fakeAgentsPage(options)
 }))
+
+// Search reaches the list params at once in these tests (no 250ms wait).
+vi.mock('../hooks/useDebouncedRef', async () => {
+  const { ref: vueRef, watch } = await import('vue')
+  return {
+    SEARCH_DEBOUNCE_MS: 0,
+    useDebouncedRef: (source) => {
+      const read = () => (typeof source === 'function' ? source() : source.value)
+      const value = vueRef(read())
+      watch(read, (next) => { value.value = next }, { flush: 'sync' })
+      return Object.assign(value, { flush() {}, cancel() {} })
+    }
+  }
+})
 
 vi.mock('../hooks/useAgentMonitorStream', () => ({
   useAgentMonitorStream: () => ({ data: monitorData, active: monitorActive })
@@ -118,10 +172,11 @@ describe('AgentsPage header, join and states', () => {
       global: { stubs: { BaseButton: BaseButtonStub, PageHeader: false } }
     })
 
-    const modal = wrapper.findComponent({ name: 'AgentJoinModal' })
-    expect(modal.props('modelValue')).toBe(false)
+    // Mounted lazily: nothing (token, system info) loads before first use.
+    expect(wrapper.findComponent({ name: 'AgentJoinModal' }).exists()).toBe(false)
 
     await wrapper.get('[data-testid="agents-join-btn"]').trigger('click')
+    const modal = wrapper.findComponent({ name: 'AgentJoinModal' })
     expect(modal.props('modelValue')).toBe(true)
 
     modal.vm.$emit('update:modelValue', false)
@@ -262,7 +317,8 @@ describe('AgentsPage list UX', () => {
     expect(routerReplace).toHaveBeenCalledWith(expect.objectContaining({
       query: expect.objectContaining({ search: 'edge' })
     }))
-    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('1 / 2 个节点')
+    expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('筛选出 1 个节点')
+    expect(pageCalls.at(-1)).toMatchObject({ q: 'edge', page: 1, pageSize: 20 })
   })
 
   it('keeps the search in the filter toolbar even before any agent exists', () => {
@@ -685,8 +741,10 @@ describe('AgentsPage service counts and needs_upgrade gate', () => {
     await flushPromises()
 
     const subtitle = wrapper.get('[data-testid="agents-subtitle"]').text()
-    expect(subtitle).toContain('8 网站 / 3 端口服务')
+    expect(subtitle).toContain('2 个节点 · 2 在线')
     expect(subtitle).toContain('1 需升级')
+    // The banner names come from one status=upgrade page.
+    expect(pageCalls.some((call) => call.status === 'upgrade')).toBe(true)
 
     const banner = wrapper.get('[data-testid="agents-upgrade-banner"]')
     expect(banner.text()).toContain('1 个节点需要升级')

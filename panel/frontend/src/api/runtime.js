@@ -279,6 +279,12 @@ export async function fetchAgents() {
   return normalizeAgentList(data.agents)
 }
 
+/** One agent (GET /agents/{id}): detail pages and operation tracking. */
+export async function fetchAgent(agentId) {
+  const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}`)
+  return normalizeAgentSummaryValue(data?.agent)
+}
+
 /**
  * GET /agents in paged mode (any of page, page_size, q, status, mode, tag,
  * sort): { items, total, page, page_size, counts: { all, online, offline,
@@ -418,75 +424,9 @@ export async function issueCertificate(agentId, id) {
   return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
-/**
- * @deprecated Per-agent fan-out (one request per agent). Use
- * fetchCertificatesPage (server-side filters) instead; deleted by T8 once no
- * consumer remains.
- */
-export async function fetchAllAgentsCertificates(agentIds) {
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/certificates`).then(({ data }) => ({
-        agentId,
-        certificates: (data.certificates || []).map(normalizeCertificate)
-      }))
-    )
-  )
-  return results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
-}
-
-/**
- * @deprecated Per-agent fan-out (one request per agent). Use
- * fetchRelayListenersPage or fetchRelayListenerOptions; deleted by T8 once no
- * consumer remains.
- */
-export async function fetchAllAgentsRelayListeners(agentIds) {
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/relay-listeners`).then(({ data }) => ({
-        agentId,
-        listeners: data.listeners || []
-      }))
-    )
-  )
-  return results
-    .filter((r) => r.status === 'fulfilled')
-    .map((r) => r.value)
-}
-
 export async function fetchRelayListeners(agentId) {
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/relay-listeners`)
   return data.listeners || []
-}
-
-/**
- * @deprecated GET /agents plus one request per agent. Use
- * fetchRelayListenerOptions (pickers) or fetchRelayListenersPage (lists);
- * deleted by T8 once no consumer remains.
- */
-export async function fetchAllRelayListeners() {
-  const agents = await fetchAgents()
-  const activeAgents = Array.isArray(agents)
-    ? agents.filter((agent) => String(agent?.id || '').trim())
-    : []
-  const agentNameById = new Map(
-    activeAgents.map((agent) => [String(agent.id), agent.name || agent.id])
-  )
-  const results = await Promise.allSettled(
-    activeAgents.map((agent) =>
-      fetchRelayListeners(agent.id).then((listeners) =>
-        (listeners || []).map((listener) => ({
-          ...listener,
-          id: Number(listener.id),
-          agent_id: String(listener.agent_id || agent.id),
-          agent_name: agentNameById.get(String(listener.agent_id || agent.id)) || String(listener.agent_id || agent.id)
-        }))
-      )
-    )
-  )
-  return results
-    .filter((item) => item.status === 'fulfilled')
-    .flatMap((item) => item.value)
 }
 
 export async function createRelayListener(agentId, payload) {

@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { fetchAgents, fetchPluginUIRoutes } from '../../api'
+import { fetchAgentOptions } from '../../api'
+import { usePluginUIRoutesLoader } from '../../components/plugins/pluginUIRoutesCache.js'
 import { fetchResourceGroups } from '../../api/access'
 import { useI18n } from '../../i18n/index.js'
 import {
@@ -554,15 +555,8 @@ async function refreshServices() {
   }
 }
 
-async function loadPluginUIRoutes() {
-  if (typeof fetchPluginUIRoutes !== 'function') return []
-  try {
-    const routes = await fetchPluginUIRoutes()
-    return Array.isArray(routes) ? routes : []
-  } catch {
-    return []
-  }
-}
+// Shared with the Sidebar's cached ['plugin-ui-routes'] query.
+const loadPluginUIRoutes = usePluginUIRoutesLoader()
 
 async function load({ background = false, notifyOnError = false } = {}) {
   if (refreshInFlight) return
@@ -574,14 +568,18 @@ async function load({ background = false, notifyOnError = false } = {}) {
   try {
     if (!actor.value) await refreshActor()
     const pluginID = String(route.params.id || '')
-    const [nextDetail, nextOperations, nextAgents, nextGroups, nextRoutes] = await Promise.all([
+    const [nextDetail, nextOperations, nextGroups, nextRoutes] = await Promise.all([
       fetchPluginDetail(pluginID),
       fetchPluginOperations(pluginID),
-      fetchAgents(),
       fetchResourceGroups().catch(() => []),
       loadPluginUIRoutes()
     ])
-    await refreshServices()
+    // Node names and states only for the nodes this plugin mentions (one
+    // /agents/options?ids= request), never the full node list.
+    const [nextAgents] = await Promise.all([
+      loadReferencedAgents(nextDetail, nextOperations),
+      refreshServices()
+    ])
     const visibleDetail = filterPluginDetailForActor(nextDetail, actor.value)
     if (!visibleDetail) throw new Error(t('plugins.detail.noPermissionView'))
     const previousInstanceID = selectedInstanceID.value
@@ -696,6 +694,41 @@ async function copyPublishedEntry(entry) {
     messageStore.success(t('plugins.detail.entryCopied'))
   } else {
     messageStore.error(result.error || t('plugins.detail.entryCopyFailed'))
+  }
+}
+
+// Node ids the plugin's detail and operations mention.
+function referencedAgentIDs(nextDetail, nextOperations) {
+  const ids = new Set()
+  const add = (value) => {
+    const id = String(value || '').trim()
+    if (id && id !== 'control-plane') ids.add(id)
+  }
+  for (const status of nextDetail?.agent_statuses || []) add(status?.agent_id)
+  for (const instance of nextDetail?.instances || []) {
+    for (const id of instance?.targets || []) add(id)
+    for (const id of instance?.pending_targets || []) add(id)
+    for (const binding of instance?.bindings || []) add(binding?.target_agent_id)
+  }
+  for (const entry of nextDetail?.published_entries || []) add(entry?.agent_id)
+  for (const operation of Array.isArray(nextOperations) ? nextOperations : []) {
+    const results = operation?.agent_results
+    if (results && typeof results === 'object') {
+      for (const key of Object.keys(results)) add(String(key).split('/')[0])
+    }
+  }
+  return [...ids]
+}
+
+async function loadReferencedAgents(nextDetail, nextOperations) {
+  const ids = referencedAgentIDs(nextDetail, nextOperations)
+  if (!ids.length) return []
+  try {
+    const page = await fetchAgentOptions({ ids, pageSize: Math.min(ids.length, 200) })
+    return Array.isArray(page?.items) ? page.items : []
+  } catch {
+    // Names fall back to ids.
+    return agents.value
   }
 }
 
@@ -1512,7 +1545,6 @@ async function retryAgent(status) {
         :published-entry="deployPublishedEntry"
         :intent="deployIntent"
         :can-submit="admin"
-        :agents="agents"
         :services="services"
         :resource-groups="visibleResourceGroups"
         :config-schema="detail.package?.config_schema || null"

@@ -22,12 +22,7 @@ const mountedWrappers = []
 
 vi.mock('../../api', () => ({
   fetchSystemInfo: vi.fn(async () => ({ traffic_stats_enabled: trafficStatsEnabled })),
-  fetchAgents: vi.fn(async () => agents.map((agent) => ({
-    id: agent.agent_id,
-    name: agent.name,
-    status: agent.status || 'online',
-    last_seen_at: agent.last_seen_at || '2026-05-20T00:00:00Z'
-  }))),
+  fetchAgents: vi.fn(async () => { throw new Error('the traffic module must not load every node') }),
   fetchTrafficAggregate: vi.fn(async (agentId, granularity) => {
     const key = agentId || 'all'
     const aggregate = aggregateByRequest[key] ?? buildAggregate(agentId, granularity)
@@ -41,6 +36,14 @@ vi.mock('../../api', () => ({
     }
   })
 }))
+
+// NodePicker searches nodes server-side; the stub exposes its v-model.
+const NodePickerStub = {
+  name: 'NodePicker',
+  props: { modelValue: String, placeholder: String, kind: String, clearable: Boolean, ariaLabel: String },
+  emits: ['update:modelValue'],
+  template: '<div class="node-picker-stub">{{ modelValue || placeholder }}</div>'
+}
 
 const ApexChartStub = {
   name: 'apexchart',
@@ -63,7 +66,8 @@ async function mountModule() {
     global: {
       plugins: [[VueQueryPlugin, { queryClient: createQueryClient() }]],
       stubs: {
-        apexchart: ApexChartStub
+        apexchart: ApexChartStub,
+        NodePicker: NodePickerStub
       }
     }
   })
@@ -367,7 +371,7 @@ describe('DashboardTrafficModule', () => {
     const wrapper = mount(DashboardTrafficModule, {
       global: {
         plugins: [[VueQueryPlugin, { queryClient: createQueryClient() }]],
-        stubs: { apexchart: ApexChartStub }
+        stubs: { apexchart: ApexChartStub, NodePicker: NodePickerStub }
       }
     })
     mountedWrappers.push(wrapper)
@@ -396,7 +400,7 @@ describe('DashboardTrafficModule', () => {
     expect(wrapper.find('[data-testid="health-kpi-grid"]').exists()).toBe(true)
   })
 
-  it('keeps all agents available after filtering to one agent', async () => {
+  it('filters to one node through NodePicker and back to all nodes on clear', async () => {
     aggregateByRequest = {
       all: buildAggregate(),
       'edge-1': {
@@ -412,28 +416,21 @@ describe('DashboardTrafficModule', () => {
     }
     const wrapper = await mountModule()
     expect(fetchTrafficAggregate).toHaveBeenCalledWith(null, 'day')
+    const picker = wrapper.getComponent({ name: 'NodePicker' })
+    expect(picker.props('clearable')).toBe(true)
+    expect(picker.props('placeholder')).toBe('全部节点')
 
-    const trigger = wrapper.find('.agent-picker__trigger')
-    await trigger.trigger('click')
-    await nextTick()
-
-    const findItems = () => Array.from(document.body.querySelectorAll('.agent-picker__item'))
-    const edge1Item = findItems().find((item) => item.textContent.includes('edge-1'))
-    expect(edge1Item).toBeTruthy()
-    edge1Item.click()
+    picker.vm.$emit('update:modelValue', 'edge-1')
     await settleAsyncWork()
-
     expect(fetchTrafficAggregate).toHaveBeenCalledWith('edge-1', 'day')
-    await lastQueryClient.invalidateQueries({ queryKey: ['traffic-aggregate', 'edge-1', 'day'] })
+    expect(wrapper.get('[data-testid="kpi-used"]').text()).toBeTruthy()
+
+    const callsBefore = fetchTrafficAggregate.mock.calls.length
+    picker.vm.$emit('update:modelValue', '')
     await settleAsyncWork()
-
-    await trigger.trigger('click')
-    await nextTick()
-
-    const labels = findItems().map((item) => item.textContent)
-    expect(labels).toContain('全部节点')
-    expect(labels.some((l) => l.includes('edge-1'))).toBe(true)
-    expect(labels.some((l) => l.includes('edge-2'))).toBe(true)
+    expect(picker.props('modelValue')).toBe('')
+    // Back to the cached all-nodes aggregate; one aggregate query per view.
+    expect(fetchTrafficAggregate.mock.calls.length - callsBefore).toBeLessThanOrEqual(1)
   })
 
   it('shows a compact EmptyState with guidance when the TOP services list is empty', async () => {

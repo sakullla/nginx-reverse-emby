@@ -98,11 +98,12 @@
 
     <div class="relay-card__services" data-testid="relay-service-refs">
       <ServiceRefLinks
+        v-if="effectiveReferencedBy.length"
         :services="effectiveReferencedBy"
         :label="t('infra.relay.referencedByLabel')"
-        :empty-text="t('infra.relay.unreferencedLabel')"
         compact
       />
+      <LazyServiceRefs v-else :relay-listener-id="listener.id" compact />
     </div>
 
     <TrafficBar
@@ -131,6 +132,7 @@ import CopyButton from '../common/CopyButton.vue'
 import BaseIconButton from '../base/BaseIconButton.vue'
 import TrafficBar from '../traffic/TrafficBar.vue'
 import ServiceRefLinks from '../certs/ServiceRefLinks.vue'
+import LazyServiceRefs from '../certs/LazyServiceRefs.vue'
 import { normalizeTrafficSummaryBucket } from '../../utils/trafficStats.js'
 import { enabledStatusTone } from '../../utils/resourceCardStatus.js'
 import { formatServiceDisplayName, resolveListenerServiceLinks } from './serviceReferences.js'

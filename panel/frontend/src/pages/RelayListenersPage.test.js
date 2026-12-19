@@ -17,7 +17,6 @@ let agentsData
 let listenersPageData
 let apiUpdateRelayListener
 let apiDeleteRelayListener
-let apiFetchAllServices = vi.fn().mockResolvedValue([])
 let deleteListenerMutateAsync = vi.fn()
 let listState
 const mountedWrappers = []
@@ -36,12 +35,15 @@ vi.mock('../context/AgentContext', () => ({
   })
 }))
 
-vi.mock('../hooks/useAgents', () => ({
-  useAgents: () => ({ data: { value: agentsData } })
-}))
+// Node scope without /agents: a stand-in over agentsData.
+vi.mock('../components/certs/useInfraNodeScope.js', async () => {
+  const { createInfraNodeScopeStub } = await import('../test/infraNodeScopeStub.js')
+  return { useInfraNodeScope: createInfraNodeScopeStub(() => agentsData) }
+})
 
+let lastListOptions
 vi.mock('../hooks/useRelayListeners', () => ({
-  useRelayListenersList: () => ({
+  useRelayListenersList: (options) => (lastListOptions = options, {
     data: { value: listenersPageData },
     isLoading: listState.isLoading,
     isError: listState.isError,
@@ -61,11 +63,8 @@ vi.mock('../hooks/useTrafficSummaryForResources', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchRelayListeners: vi.fn().mockResolvedValue([]),
-  fetchAllAgentsRelayListeners: vi.fn().mockResolvedValue([]),
-  fetchCertificates: vi.fn().mockResolvedValue([]),
-  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([]),
-  fetchAllServices: (...args) => apiFetchAllServices(...args),
+  fetchRelayListenersPage: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100 }),
+  fetchCertificatesPage: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100 }),
   updateRelayListener: (...args) => apiUpdateRelayListener(...args),
   deleteRelayListener: (...args) => apiDeleteRelayListener(...args)
 }))
@@ -92,19 +91,18 @@ function mountPage() {
         OperationStatusList: true,
         InfraListToolbar: {
           name: 'InfraListToolbar',
-          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'agents', 'showViewToggle', 'view'],
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
           emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
           template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
         ListPagination: true,
-        IdCandidateModal: true,
         TrafficTrendModal: {
           name: 'TrafficTrendModal',
           props: ['visible', 'agentId', 'scopeType', 'scopeId', 'scopeLabel', 'direction'],
           template: '<div class="trend-stub" />'
         },
-        CreateAgentPicker: true,
+        NodePickDialog: true,
         BaseModal: true,
         RelayListenerForm: true,
         DeleteConfirmDialog: {
@@ -385,9 +383,8 @@ describe('RelayListenersPage single root and dirty guard', () => {
           InfraListToolbar: true,
           SkeletonList: true,
           ListPagination: true,
-          IdCandidateModal: true,
           TrafficTrendModal: true,
-          CreateAgentPicker: true,
+          NodePickDialog: true,
           DeleteConfirmDialog: true,
           RelayCard: true,
           RelayTable: true,
@@ -510,25 +507,9 @@ describe('Relay listener managed ownership and service references', () => {
     selectedAgentId = 'local'
     agentsData = [{ id: 'local', name: 'Local Agent' }]
     deleteListenerMutateAsync = vi.fn()
-    apiFetchAllServices = vi.fn().mockResolvedValue([
-      {
-        id: 21,
-        name: 'Jellyfin Portal',
-        kind: 'web',
-        entry_agent_id: 'edge-1',
-        routing: { path_mode: 'relay', managed_listener_id: 1, relay_layers: [[1]] }
-      },
-      {
-        id: 22,
-        name: 'Minecraft TCP',
-        kind: 'port',
-        entry_agent_id: 'edge-1',
-        routing: { path_mode: 'custom', relay_layers: [[1, 2]] }
-      }
-    ])
     listenersPageData = {
       items: [
-        { id: 1, agent_id: 'local', name: 'relay-managed', enabled: true, listen_port: 7443, public_host: 'r1.example.com', public_port: 7443 },
+        { id: 1, agent_id: 'local', name: 'relay-managed', enabled: true, listen_port: 7443, public_host: 'r1.example.com', public_port: 7443, managed_by_service_id: 21 },
         { id: 2, agent_id: 'local', name: 'relay-manual', enabled: true, listen_port: 8443, public_host: 'r2.example.com', public_port: 8443 }
       ],
       total: 2,
@@ -537,21 +518,47 @@ describe('Relay listener managed ownership and service references', () => {
     }
   })
 
-  it('resolves managed owner and referencing services from services list and filters by ownership', async () => {
+  it('loads no service list for references and sends the ownership filter to the server', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
     expect(wrapper.find('[data-testid="relay-auto-manage-callout"]').exists()).toBe(true)
-    const cards = wrapper.findAll('.relay-card-stub')
-    expect(cards).toHaveLength(2)
-    expect(cards[0].attributes('data-managed')).toBe('Jellyfin Portal')
-    expect(cards[0].attributes('data-refs')).toBe('Jellyfin Portal,Minecraft TCP')
-    expect(cards[1].attributes('data-managed')).toBe('')
-    expect(cards[1].attributes('data-refs')).toBe('Minecraft TCP')
+    expect(wrapper.findAll('.relay-card-stub')).toHaveLength(2)
+    expect(lastListOptions.filters.value.ownership).toBeUndefined()
 
     route.query = { agentId: 'local', ownership: 'managed' }
     await flushPromises()
-    expect(wrapper.findAll('.relay-card-stub').map((node) => node.text())).toEqual(['relay-managed'])
+    expect(lastListOptions.filters.value).toMatchObject({ ownership: 'managed' })
+  })
+
+  it('loads option lists only after the Filters panel opens, with one request each', async () => {
+    const api = await import('../api')
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(api.fetchRelayListenersPage).not.toHaveBeenCalled()
+    expect(api.fetchCertificatesPage).not.toHaveBeenCalled()
+
+    wrapper.findComponent({ name: 'InfraListToolbar' }).vm.$emit('filters-open')
+    await flushPromises()
+    expect(api.fetchRelayListenersPage).toHaveBeenCalledTimes(1)
+    expect(api.fetchRelayListenersPage).toHaveBeenCalledWith({ agentId: 'local', page: 1, pageSize: 100 })
+    expect(api.fetchCertificatesPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the managed owner from the listener without loading services', () => {
+    const card = mount(RelayCard, {
+      props: { listener: listenersPageData.items[0], agent: { id: 'local', name: 'Local' } },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(card)
+    expect(card.get('[data-testid="relay-managed-badge"]').text()).toContain('服务 #21')
+    const manual = mount(RelayCard, {
+      props: { listener: listenersPageData.items[1], agent: { id: 'local', name: 'Local' } },
+      global: { stubs: { RouterLink: { props: ['to'], template: '<a><slot /></a>' } } }
+    })
+    mountedWrappers.push(manual)
+    // Referencing services load on demand.
+    expect(manual.get('[data-testid="lazy-service-refs-toggle"]').text()).toContain('查看引用的服务')
   })
 
   it('displays referencing services inline when delete is rejected with resource_in_use', async () => {
@@ -625,9 +632,6 @@ describe('Relay listeners en-US zero-leak rendering', () => {
     routerReplace = vi.fn()
     selectedAgentId = 'local'
     agentsData = [{ id: 'local', name: 'Local Agent' }]
-    apiFetchAllServices = vi.fn().mockResolvedValue([
-      { id: 21, name: 'Jellyfin Portal', kind: 'web', routing: { managed_listener_id: 1, relay_layers: [[1]] } }
-    ])
     const listener = {
       id: 1,
       agent_id: 'local',

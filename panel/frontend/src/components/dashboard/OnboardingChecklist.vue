@@ -173,6 +173,8 @@ const props = defineProps({
   services: { type: Array, default: () => [] },
   // Optional total from /dashboard/attention when full service list isn't passed.
   servicesTotal: { type: Number, default: null },
+  // Online node count from server counts; when set, `agents` is not needed.
+  onlineAgentCount: { type: Number, default: null },
   loaded: { type: Boolean, default: false }
 })
 
@@ -180,9 +182,11 @@ const { t } = useI18n()
 const pref = useOnboardingPreference()
 const state = computed(() => normalizeOnboardingState(pref.value))
 
-const onlineAgentCount = computed(() =>
-  (Array.isArray(props.agents) ? props.agents : []).filter((agent) => agent?.status === 'online').length
-)
+const onlineAgentCount = computed(() => (
+  props.onlineAgentCount != null
+    ? props.onlineAgentCount
+    : (Array.isArray(props.agents) ? props.agents : []).filter((agent) => agent?.status === 'online').length
+))
 const hasOnlineAgent = computed(() => onlineAgentCount.value > 0)
 
 const agentServiceCount = computed(() =>

@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import AgentFilterBar from './AgentFilterBar.vue'
-import AgentPicker from './AgentPicker.vue'
-import QuickAgentSelect from './QuickAgentSelect.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../test/zeroLeak'
 
 vi.mock('../context/AgentContext.js', () => ({
@@ -152,32 +150,5 @@ describe('AgentFilterBar en-US zero-leak', () => {
     expect(collectLeakedChinese(panel)).toEqual([])
   })
 
-  it('renders AgentPicker and QuickAgentSelect without leaking Chinese', async () => {
-    const sampleAgents = Array.from({ length: 7 }, (_, i) => ({
-      id: `node-${i + 1}`,
-      name: `Node ${i + 1}`,
-      status: i === 0 ? 'online' : 'offline',
-      config_blocked: i === 1 ? 'needs_upgrade' : '',
-      last_seen_at: new Date().toISOString()
-    }))
 
-    const picker = mount(AgentPicker, {
-      attachTo: document.body,
-      props: { agents: sampleAgents, showAllOption: true }
-    })
-    await picker.get('.agent-picker__trigger').trigger('click')
-    await nextTick()
-    expect(collectLeakedChinese(picker.element)).toEqual([])
-    expect(collectLeakedChinese(document.body)).toEqual([])
-    picker.unmount()
-
-    const quick = mount(QuickAgentSelect, {
-      attachTo: document.body,
-      props: { agents: sampleAgents, agentId: '__all__' }
-    })
-    await quick.get('.quick-agent-select__chip--more').trigger('click')
-    await nextTick()
-    expect(collectLeakedChinese(quick.element)).toEqual([])
-    quick.unmount()
-  })
 })

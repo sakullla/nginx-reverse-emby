@@ -191,7 +191,8 @@ import { metricsAreEmpty, metricsFromAgentStats, normalizeDdnsForm } from '../co
 import { useAgentDetailTraffic } from '../components/agent/detail/useAgentDetailTraffic.js'
 import { isAgentNeedsUpgrade, localizedDdnsStatusBadge } from '../components/agent/agentUpgrade.js'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
-import { useAgents, useDeleteAgent, useUpdateAgent } from '../hooks/useAgents'
+import { useDeleteAgent, useUpdateAgent } from '../hooks/useAgents'
+import { useAgentDetail } from '../components/agent/useAgentDetail'
 import { useAllServices } from '../hooks/useServices'
 import { useCertificates } from '../hooks/useCertificates'
 import { useRelayListeners } from '../hooks/useRelayListeners'
@@ -204,17 +205,17 @@ const router = useRouter()
 const { t } = useI18n()
 const agentId = computed(() => route.params.id)
 
-// ---- Node record ----
+// ---- Node record (GET /agents/{id}; never the full node list) ----
 const {
-  data: agentsData,
+  data: agentData,
   isLoading,
   isError: agentsIsError,
   isFetching: agentsIsFetching,
   refetch: refetchAgents,
-} = useAgents()
+} = useAgentDetail(agentId)
 const isAgentsError = computed(() => Boolean(agentsIsError?.value))
 const isAgentsFetching = computed(() => Boolean(agentsIsFetching?.value))
-const agent = computed(() => agentsData.value?.find((item) => item.id === agentId.value))
+const agent = computed(() => (agentData.value?.id === agentId.value ? agentData.value : null))
 const agentNeedsUpgrade = computed(() => isAgentNeedsUpgrade(agent.value))
 const upgradeGuideOpen = ref(false)
 

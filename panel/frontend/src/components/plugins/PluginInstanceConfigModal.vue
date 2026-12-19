@@ -12,7 +12,7 @@ import BaseModal from '../base/BaseModal.vue'
 import BaseTabs from '../base/BaseTabs.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import FieldError from '../base/FieldError.vue'
-import PluginAgentPicker from './PluginAgentPicker.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 import PluginDeclarativeUI from './PluginDeclarativeUI.vue'
 import {
   bindServiceOptionsToDocument,
@@ -71,7 +71,6 @@ const publishError = ref('')
 const declarativeDirty = ref(false)
 const declarativeWrapRef = ref(null)
 const declarativeUIRef = ref(null)
-const agentPickerRef = ref(null)
 const publishHostInputId = `plugin-publish-host-${useId()}`
 const publishHostErrorId = `plugin-publish-host-error-${useId()}`
 const editableTargets = ref([...new Set((props.instance?.targets || []).map((target) => String(target || '').trim()).filter(Boolean))])
@@ -89,9 +88,13 @@ const hasAgentExecutionFace = computed(() => props.faces.some((face) => face?.fa
 const dualFaceRuntime = computed(() => hasLocalManagementFace.value && hasAgentExecutionFace.value)
 const canEditExecutionTargets = computed(() => usesAgentExecutionTargets.value && !httpBackendDeclared.value)
 const showingAgentExecutionFace = computed(() => !dualFaceRuntime.value || activeFace.value === 'agent-execution')
-const sortedAgents = computed(() => props.agents
-  .filter((agent) => !dualFaceRuntime.value || String(agent?.id || '') !== canonicalLocalTargetID.value)
-  .sort((left, right) => String(left.name || left.id).localeCompare(String(right.name || right.id))))
+// Execution targets are searched server-side (NodePicker); the canonical
+// local target of a dual-face plugin is fixed and not offered here.
+function executionTargetReason(item) {
+  const id = String(item?.id || '').trim()
+  if (dualFaceRuntime.value && id && id === canonicalLocalTargetID.value) return t('plugins.deploy.localFaceReason')
+  return ''
+}
 const targetAuthorityBlocker = computed(() => {
   if (usesCanonicalLocalTarget.value && !canonicalLocalTargetID.value) return t('plugins.deploy.blockers.localTargetMissing')
   return ''
@@ -318,7 +321,6 @@ watch(() => props.modelValue, (open) => {
     ? (props.initialFace === 'agent-execution' ? 'agent-execution' : 'local-management')
     : 'local-management'
   activeSection.value = resolveInitialSection()
-  agentPickerRef.value?.resetFilters?.()
   publishHostTouched.value = false
   saveError.value = ''
   publishError.value = ''
@@ -669,21 +671,17 @@ async function runDynamicAction({ action, target_id, confirmed }) {
           {{ t('plugins.deploy.dualFaceNote') }}
         </p>
         <p v-else class="plugin-execution-targets__hint">{{ t('plugins.instanceConfig.executionTargetsHint') }}</p>
-        <PluginAgentPicker
-          ref="agentPickerRef"
+        <NodePicker
           v-model="editableTargets"
-          :agents="sortedAgents"
-          :multiple="true"
+          kind="plugin_target"
+          multiple
           :disabled="!canWrite || busy"
-          :list-aria-label="t('plugins.instanceConfig.executionTargetsLegend')"
+          :disabled-item="executionTargetReason"
+          :aria-label="t('plugins.instanceConfig.executionTargetsLegend')"
+          :placeholder="t('plugins.deploy.blockers.chooseMultiNode')"
           :search-placeholder="t('plugins.deploy.searchNodePlaceholder')"
-          :empty-text="t('plugins.instanceConfig.noExecutionAgents')"
-          item-test-id="plugin-config-agent-target"
-          search-test-id="plugin-config-agent-search"
-          filter-test-id-prefix="plugin-config-agent-filter"
-          select-all-test-id="plugin-config-agent-select-all"
-          clear-filter-test-id="plugin-config-agent-clear-filters"
-          summary-test-id="plugin-config-agent-summary"
+          data-test="plugin-config-agent-picker"
+          data-item-test="plugin-config-agent-target"
         />
       </fieldset>
       <fieldset

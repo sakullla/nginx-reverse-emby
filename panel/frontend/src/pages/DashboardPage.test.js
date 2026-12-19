@@ -53,19 +53,32 @@ vi.mock('vue-router', () => ({
   RouterLink: RouterLinkStub
 }))
 
-vi.mock('../hooks/useAgents', () => ({
-  useAgents: () => {
-    agentsState.ref = ref(agentsState.list)
-    return {
-      data: agentsState.ref,
-      isLoading: ref(false),
-      isError: ref(agentsState.isError),
-      error: ref(agentsState.error),
-      isFetching: ref(agentsState.isFetching),
-      refetch: agentsState.refetch
-    }
+vi.mock('../context/useAuthState', async () => {
+  const { ref: vueRef } = await import('vue')
+  return { useAuthState: () => ({ hasToken: vueRef(true), credentialVersion: vueRef(0) }) }
+})
+
+// In-memory GET /agents (paged mode): counts of every status (they ignore
+// the status filter) and one page of the requested status.
+function fakeStatus(agent) {
+  if (agent.status === 'offline') return 'offline'
+  return agent.sync_status === 'failed' ? 'failed' : 'online'
+}
+const fetchAgentsPage = vi.fn(async (params = {}) => {
+  if (agentsState.isError) throw agentsState.error || new Error('failed')
+  const counts = { all: 0, online: 0, offline: 0, failed: 0, pending: 0, upgrade: 0 }
+  const matched = []
+  for (const agent of agentsState.list) {
+    counts.all += 1
+    counts[fakeStatus(agent)] += 1
+    if (agent.config_blocked) counts.upgrade += 1
+    const status = params.status || ''
+    if (status === 'upgrade' ? agent.config_blocked : (!status || fakeStatus(agent) === status)) matched.push(agent)
   }
-}))
+  const size = params.pageSize || params.page_size || 20
+  return { items: matched.slice(0, size), total: matched.length, page: 1, page_size: size, counts }
+})
+const fetchServicesPage = vi.fn(async () => ({ items: servicesState.list, total: servicesState.list.length, page: 1, page_size: 20 }))
 
 vi.mock('../hooks/useAttention', () => ({
   useAttention: () => ({
@@ -76,23 +89,16 @@ vi.mock('../hooks/useAttention', () => ({
   })
 }))
 
-vi.mock('../hooks/useServices', () => ({
-  useAllServices: () => {
-    servicesState.ref = ref(servicesState.list)
-    return {
-      data: servicesState.ref,
-      isLoading: ref(servicesState.isLoading),
-      isError: ref(false)
-    }
-  }
-}))
-
 vi.mock('../hooks/useCertificates', () => ({
   useCertificates: useCertificatesSpy.mockReturnValue({ data: ref([]) })
 }))
 
 vi.mock('../api', () => ({
-  fetchSystemInfo: vi.fn().mockResolvedValue({ traffic_stats_enabled: true })
+  fetchSystemInfo: vi.fn().mockResolvedValue({ traffic_stats_enabled: true }),
+  fetchAgentsPage: (...args) => fetchAgentsPage(...args),
+  fetchServicesPage: (...args) => fetchServicesPage(...args),
+  fetchAgents: () => { throw new Error('the overview must not load every node') },
+  fetchAllServices: () => { throw new Error('the overview must not load every service') }
 }))
 
 vi.mock('../components/traffic/DashboardTrafficModule.vue', () => ({
@@ -134,6 +140,8 @@ beforeEach(() => {
   agentsState.refetch = vi.fn()
   attentionState.error = false
   attentionState.refetch = vi.fn()
+  fetchAgentsPage.mockClear()
+  fetchServicesPage.mockClear()
   setAttention(issuesAttention)
   servicesState.list = [
     { id: 1, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }
@@ -167,6 +175,9 @@ describe('DashboardPage health overview', () => {
 
   it('shows key numbers from the attention summary without querying certificates separately', async () => {
     const wrapper = await mountPage()
+    // Node numbers come from server counts: one paged request while healthy.
+    expect(fetchAgentsPage).toHaveBeenCalledTimes(1)
+    expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'offline', page: 1, pageSize: 6 }))
     expect(wrapper.get('[data-testid="health-stat-services"]').text()).toContain('3')
     expect(wrapper.get('[data-testid="health-stat-services"]').text()).toContain('网站 2 · 端口 1')
     expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('1 / 2')
@@ -214,8 +225,10 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.get('[data-testid="health-stat-nodes"]').text()).toContain('—')
     expect(wrapper.find('[data-testid="attention-list"]').exists()).toBe(true)
 
+    const before = fetchAgentsPage.mock.calls.length
     await errorState.get('button').trigger('click')
-    expect(agentsState.refetch).toHaveBeenCalledTimes(1)
+    await flushPromises()
+    expect(fetchAgentsPage.mock.calls.length).toBeGreaterThan(before)
   })
 })
 
@@ -237,10 +250,13 @@ describe('DashboardPage with zero services', () => {
     expect(wrapper.get('[data-testid="health-hero"]').attributes('data-state')).toBe('empty')
     expect(wrapper.find('[data-testid="dashboard-empty-services"]').exists()).toBe(false)
 
-    // A real service completes step 2.
-    servicesState.ref.value = [{ id: 5, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }]
-    await nextTick()
+    // A real service completes step 2 (the attention summary counts it).
+    expect(fetchServicesPage).not.toHaveBeenCalled()
+    servicesState.list = [{ id: 5, kind: 'web', name: 'Emby', entry: { frontend_url: 'https://emby.example.com' } }]
+    attentionState.ref.value = { ...emptyAttention, services: { total: 1, web: 1, port: 0, by_status: { active: 1 }, attention: [] } }
+    await flushPromises()
     expect(wrapper.find('[data-testid="onboarding-service-done"]').exists()).toBe(true)
+    expect(fetchServicesPage).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
   })
 
   it('keeps a publish card when the checklist was skipped, and reopens the checklist on request', async () => {

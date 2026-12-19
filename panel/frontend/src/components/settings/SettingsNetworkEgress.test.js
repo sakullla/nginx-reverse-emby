@@ -9,13 +9,30 @@ import EgressProfileForm from '../egress/EgressProfileForm.vue'
 import { getSelectOptions, selectOption } from '../../test/selectHelpers'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
 
+// fetchAllServices holds each test's services; the page reads them only
+// through one filtered /services?egress_profile_id= page per opened row.
 const apiMocks = vi.hoisted(() => ({
-  fetchAllServices: vi.fn()
+  fetchAllServices: vi.fn(),
+  fetchServicesPage: vi.fn()
 }))
 
 vi.mock('../../api', () => ({
-  fetchAllServices: apiMocks.fetchAllServices
+  fetchServicesPage: apiMocks.fetchServicesPage,
+  fetchAllServices: () => { throw new Error('egress must not load every service') }
 }))
+
+function serveServicesPage() {
+  apiMocks.fetchServicesPage.mockImplementation(async (params = {}) => {
+    const all = (await apiMocks.fetchAllServices()) || []
+    const items = all.filter((svc) => String(svc?.routing?.egress_profile_id ?? svc?.egress_profile_id) === String(params.egressProfileId))
+    return { items, total: items.length, page: 1, page_size: params.pageSize || 20 }
+  })
+}
+
+async function openServiceRefs(wrapper) {
+  await wrapper.get('[data-testid="lazy-service-refs-toggle"]').trigger('click')
+  await flushPromises()
+}
 
 const egressState = vi.hoisted(() => ({
   data: null,
@@ -104,6 +121,7 @@ describe('SettingsNetworkEgress', () => {
     egressState.deleteMutate.mockReset()
     apiMocks.fetchAllServices.mockReset()
     apiMocks.fetchAllServices.mockResolvedValue([])
+    serveServicesPage()
   })
 
   it('does not mount a duplicate OperationStatusList', () => {
@@ -210,8 +228,12 @@ describe('SettingsNetworkEgress', () => {
 
     const wrapper = mountEgress({ withQuery: true })
     await flushPromises()
+    // No service request until the references are opened.
+    expect(apiMocks.fetchServicesPage).not.toHaveBeenCalled()
+    await openServiceRefs(wrapper)
+    expect(apiMocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ egressProfileId: '7', pageSize: 20 }))
 
-    const refsBlock = wrapper.find('[data-testid="egress-service-refs"]')
+    const refsBlock = wrapper.find('[data-testid="egress-lazy-service-refs"]')
     expect(refsBlock.exists()).toBe(true)
     expect(refsBlock.text()).toContain('Emby Media')
     expect(refsBlock.text()).not.toContain('Other App')
@@ -262,6 +284,19 @@ describe('SettingsNetworkEgress list pattern', () => {
     await wrapper.get('[data-testid="egress-clear-filters"]').trigger('click')
     expect(names()).toHaveLength(2)
   })
+
+  it('counts each status segment within the current search', async () => {
+    const wrapper = mountEgress()
+    await flushPromises()
+    const segmentCount = (value) => wrapper.get(`.base-segmented [data-value="${value}"]`).text()
+
+    expect(segmentCount('all')).toContain('2')
+    expect(segmentCount('disabled')).toContain('1')
+    await wrapper.get('[data-testid="filter-toolbar-search"]').setValue('jp:1080')
+    expect(segmentCount('all')).toContain('1')
+    expect(segmentCount('enabled')).toContain('1')
+    expect(segmentCount('disabled')).toContain('0')
+  })
 })
 
 describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
@@ -286,6 +321,7 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
     apiMocks.fetchAllServices.mockResolvedValue([
       { id: 21, name: 'Emby Media', kind: 'web', routing: { egress_profile_id: 7 } }
     ])
+    serveServicesPage()
   })
 
   it('renders egress profiles page and form in en-US without Chinese leaks', async () => {
@@ -294,6 +330,7 @@ describe('SettingsNetworkEgress en-US zero-leak rendering', () => {
 
     expect(wrapper.text()).toContain('Egress Profiles')
     expect(wrapper.text()).toContain('Office SOCKS')
+    await openServiceRefs(wrapper)
     expect(wrapper.text()).toContain('Emby Media')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 

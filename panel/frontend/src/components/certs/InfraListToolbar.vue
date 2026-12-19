@@ -14,15 +14,18 @@
     @clear-all="clearFields"
   >
     <template v-if="fields.length" #filters>
-      <InfraFilterFields :fields="fields" :values="values" @update="$emit('update:filter', $event)" />
+      <InfraFilterFields :fields="fields" :values="values" @update="$emit('update:filter', $event)" @open="$emit('filters-open')" />
     </template>
     <template #actions>
-      <AgentSearchSelect
+      <NodePicker
         v-if="showAgentSelect"
         class="infra-toolbar__agent"
-        :model-value="agentId"
-        :agents="agents"
-        @update:model-value="$emit('update:agentId', $event)"
+        :kind="pickerKind"
+        :model-value="pickerValue"
+        :placeholder="t('infra.common.allNodes')"
+        :aria-label="t('infra.common.nodeScopeLabel')"
+        data-testid="infra-toolbar-node"
+        @update:model-value="onNodeChange"
       />
       <ViewToggle v-if="showViewToggle" :view="view" @update:view="$emit('update:view', $event)" />
       <slot name="actions" />
@@ -33,11 +36,12 @@
 <script setup>
 import { computed } from 'vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
-import AgentSearchSelect from '../common/AgentSearchSelect.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 import ViewToggle from '../common/ViewToggle.vue'
 import InfraFilterFields from './InfraFilterFields.vue'
 import { buildFilterChips, filterBaseline, filterPunctuation } from './infraFilters.js'
 import { useI18n } from '../../i18n'
+import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../../utils/agentFilter.js'
 
 // List toolbar shared by the certificate and Relay listener pages: search,
 // node scope and view switch stay visible; the remaining conditions live in
@@ -51,14 +55,28 @@ const props = defineProps({
   fields: { type: Array, default: () => [] },
   values: { type: Object, default: () => ({}) },
   showAgentSelect: { type: Boolean, default: true },
+  // Concrete node id, or the all-nodes sentinel / empty for every node.
   agentId: { type: String, default: '' },
-  agents: { type: Array, default: () => [] },
+  // Recent picks of the node scope are kept per list (nre_picker_recent_<kind>).
+  pickerKind: { type: String, default: 'node' },
   showViewToggle: { type: Boolean, default: false },
   view: { type: String, default: 'list' },
 })
 
-const emit = defineEmits(['update:search', 'update:segment', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'])
+const emit = defineEmits(['update:search', 'update:segment', 'update:filter', 'update:agentId', 'update:view', 'clear-filters', 'filters-open'])
 const { locale, t } = useI18n()
+
+// The node scope is a NodePicker (GET /agents/options, searchable and
+// virtualized); clearing it means every node.
+const pickerValue = computed(() => {
+  const value = normalizeAgentFilter(props.agentId)
+  return value && !isAllAgentsFilter(value) ? value : ''
+})
+
+function onNodeChange(value) {
+  const next = normalizeAgentFilter(value)
+  emit('update:agentId', next || ALL_AGENTS_FILTER)
+}
 
 const chips = computed(() => buildFilterChips(props.fields, props.values, filterPunctuation(locale.value)))
 
@@ -82,13 +100,6 @@ function clearFields() {
 .infra-toolbar__agent {
   width: 13rem;
   min-width: 0;
-}
-
-.infra-toolbar__agent :deep(.agent-search-select__trigger) {
-  min-height: var(--control-height-md);
-  border-width: 1px;
-  border-radius: var(--radius-control);
-  box-shadow: var(--shadow-xs);
 }
 
 @media (max-width: 640px) {

@@ -30,7 +30,9 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useAgents } from '../../hooks/useAgents'
+import { useQueries } from '@tanstack/vue-query'
+import * as api from '../../api'
+import { useAgentOptionsByIds } from '../../hooks/useAgentOptions'
 import { useOperationsStore } from '../../stores/operations'
 import { messageStore } from '../../stores/messages'
 import { useI18n } from '../../i18n'
@@ -45,13 +47,44 @@ const props = defineProps({
 
 const store = useOperationsStore()
 const operations = store.operations
-const { data: agentsData } = useAgents()
-watch([() => agentsData.value, operations], ([agents]) => {
-  store.reconcileAppliedAgents(agents || [])
-}, { immediate: true, deep: true })
+// Agent data is only loaded for the agents the stored operations target (no
+// full /agents list): names through /agents/options?ids=, and the applied
+// revision of the targets of unfinished or failed operations (the ones a
+// banner can show) through GET /agents/{id} (bounded by MAX_OPERATIONS) to
+// drop operations a newer revision superseded.
+function operationTargetIds(list) {
+  const ids = new Set()
+  for (const operation of list || []) {
+    const own = String(operation?.agent_id || '').trim()
+    if (own) ids.add(own)
+    for (const target of operation?.agents || []) {
+      const id = String(target?.agent_id || '').trim()
+      if (id) ids.add(id)
+    }
+  }
+  return [...ids].sort()
+}
+const targetIds = computed(() => operationTargetIds(operations.value))
+const pendingTargetIds = computed(() => operationTargetIds(operations.value.filter((operation) => (
+  !operation?.terminal || ['failed', 'degraded'].includes(operation?.ui_status)
+))))
+const namesQuery = useAgentOptionsByIds(targetIds)
+const revisionQueries = useQueries({
+  queries: computed(() => pendingTargetIds.value.map((id) => ({
+    queryKey: ['agents', 'detail', id],
+    queryFn: () => api.fetchAgent(id),
+    refetchInterval: 10_000,
+    retry: false,
+    shallow: true
+  })))
+})
+const trackedAgents = computed(() => (revisionQueries.value || []).map((query) => query.data).filter(Boolean))
+watch(trackedAgents, (agents) => {
+  if (agents.length) store.reconcileAppliedAgents(agents)
+}, { immediate: true })
 const agentNameById = computed(() => {
   const names = new Map()
-  for (const agent of agentsData.value || []) {
+  for (const agent of [...(namesQuery.data.value?.items || []), ...trackedAgents.value]) {
     const id = String(agent?.id || '').trim()
     const name = String(agent?.name || '').trim()
     if (id && name) names.set(id, name)

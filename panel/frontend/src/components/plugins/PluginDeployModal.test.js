@@ -2,21 +2,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import PluginDeployModal from './PluginDeployModal.vue'
 import { openSelect, selectOption } from '../../test/selectHelpers.js'
+import { createNodePickerStub, serveAgentOptions } from '../../test/nodePickerStub.js'
+
+// The test fleet: what /agents/options serves and the NodePicker stub lists.
+let fleet = []
+const NodePickerStub = createNodePickerStub(() => fleet)
 
 const mocks = vi.hoisted(() => ({
   configurePlugin: vi.fn(),
   enablePlugin: vi.fn(),
   waitForPluginOperation: vi.fn(),
   publishPlugin: vi.fn(),
-  fetchAllServices: vi.fn(),
-  fetchServicesPage: vi.fn(),
+  listServices: vi.fn(),
+  fetchAgentOptions: vi.fn(),
   success: vi.fn(),
   error: vi.fn()
 }))
 
 vi.mock('../../api', () => ({
-  fetchAllServices: mocks.fetchAllServices,
-  fetchServicesPage: mocks.fetchServicesPage
+  // Plugin service selects read one /services page (listServices holds the rows).
+  fetchServicesPage: async (...args) => {
+    const items = (await mocks.listServices(...args)) || []
+    return { items, total: items.length, page: 1, page_size: 200 }
+  },
+  fetchAllServices: () => { throw new Error('plugins must not load every service') },
+  fetchAgentOptions: (...args) => mocks.fetchAgentOptions(...args),
+  fetchAgents: () => { throw new Error('the deploy dialog must not load every node') }
 }))
 
 vi.mock('../../api/plugins', () => ({
@@ -38,8 +49,24 @@ const BaseModalStub = {
   template: '<div v-if="modelValue" :data-test="dataTest || undefined" :data-prevent-close="String(Boolean(preventClose))"><slot /><div class="modal-footer-stub"><slot name="footer" /></div></div>'
 }
 
-function mountModal(overrides = {}) {
+// Mounts the dialog with props.agents as the test fleet (served through
+// /agents/options and listed by the NodePicker stub; not a dialog prop).
+function mountDeploy(options = {}) {
+  const { agents = [], ...props } = options.props || {}
+  fleet = agents
+  mocks.fetchAgentOptions.mockImplementation(serveAgentOptions(() => fleet))
   return mount(PluginDeployModal, {
+    ...options,
+    props,
+    global: {
+      ...(options.global || {}),
+      stubs: { NodePicker: NodePickerStub, ...(options.global?.stubs || {}) }
+    }
+  })
+}
+
+function mountModal(overrides = {}) {
+  return mountDeploy({
     props: {
       modelValue: false,
       pluginId: 'official.plugin',
@@ -314,7 +341,7 @@ describe('PluginDeployModal target authority', () => {
   })
 
   it('does not mark declarative form dirty when opening and dismissing a declarative BaseSelect without changing selection', async () => {
-    const wrapper = mount(PluginDeployModal, {
+    const wrapper = mountDeploy({
       props: {
         modelValue: false,
         pluginId: 'official.plugin',
@@ -374,43 +401,47 @@ describe('PluginDeployModal target authority', () => {
     wrapper.unmount()
   })
 
-  it('uses shared PluginAgentPicker for search, status filters, select-all, summary, and clear-filters', async () => {
+  it('picks deployment targets with a multi NodePicker (server search, select all matching) and never loads every node', async () => {
     const wrapper = mountModal({
       agents: [
         { id: 'edge-a', name: 'Edge Alpha', status: 'online' },
         { id: 'edge-b', name: 'Edge Beta', status: 'offline' },
-        { id: 'edge-c', name: 'Edge Gamma', status: 'online', last_apply_status: 'failed' }
+        { id: 'edge-c', name: 'Edge Gamma', status: 'online' }
       ]
     })
     await openModal(wrapper)
 
-    expect(wrapper.find('[data-test="plugin-agent-picker"]').exists()).toBe(true)
-    expect(wrapper.get('[data-test="plugin-agent-picker-summary"]').text()).toContain('已选 0 / 3')
-    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(3)
+    const picker = wrapper.getComponent({ name: 'NodePicker' })
+    expect(picker.props('multiple')).toBe(true)
+    expect(picker.props('kind')).toBe('plugin_target')
+    // Fleet facts come from one 2-row /agents/options page.
+    expect(mocks.fetchAgentOptions).toHaveBeenCalledWith({ page: 1, pageSize: 2 })
+    expect(wrapper.find('[data-test="deployment-targets-error"]').exists()).toBe(false)
 
-    // Filter by failed status.
-    await wrapper.get('[data-test="plugin-agent-picker-filter-failed"]').trigger('click')
-    expect(wrapper.findAll('[data-test="deployment-agent"]').map((input) => input.element.value)).toEqual(['edge-c'])
-
-    // No-match shows clear-filters action and restores full list.
-    await wrapper.get('[data-test="plugin-agent-picker-search"]').setValue('missing-node')
-    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(0)
-    await wrapper.get('[data-test="plugin-agent-picker-clear-filters"]').trigger('click')
-    expect(wrapper.findAll('[data-test="deployment-agent"]')).toHaveLength(3)
-
-    // Filter online and select all visible submits only online nodes.
-    await wrapper.get('[data-test="plugin-agent-picker-filter-online"]').trigger('click')
-    await wrapper.get('[data-test="plugin-agent-picker-select-all"]').trigger('click')
-    expect(wrapper.get('[data-test="plugin-agent-picker-summary"]').text()).toContain('已选 1 / 3')
+    // Select-all-matching in NodePicker emits the matching ids.
+    picker.vm.$emit('update:modelValue', ['edge-a', 'edge-c'])
+    await flushPromises()
     await submitButton(wrapper).trigger('click')
     await flushPromises()
     expect(mocks.configurePlugin).toHaveBeenCalledWith('official.plugin', expect.objectContaining({
-      targets: ['edge-a']
+      targets: ['edge-a', 'edge-c']
     }))
   })
 
-  it('uses single-select radio mode in PluginAgentPicker for HTTP-backed plugins and ignores secret toggle in dirty check', async () => {
-    const wrapper = mount(PluginDeployModal, {
+  it('blocks deployment when the fleet has no node and preselects the only node', async () => {
+    const empty = mountModal({ agents: [] })
+    await openModal(empty)
+    expect(empty.get('[data-test="deployment-targets-error"]').text()).toContain('当前没有可选择的节点')
+    empty.unmount()
+
+    const single = mountModal({ agents: [{ id: 'edge-a', name: 'Edge A', status: 'online' }] })
+    await openModal(single)
+    expect(single.getComponent({ name: 'NodePicker' }).props('modelValue')).toEqual(['edge-a'])
+    single.unmount()
+  })
+
+  it('uses single-select NodePicker for HTTP-backed plugins and ignores secret toggle in dirty check', async () => {
+    const wrapper = mountDeploy({
       props: {
         modelValue: false,
         pluginId: 'official.plugin',
@@ -438,7 +469,7 @@ describe('PluginDeployModal target authority', () => {
     })
     await openModal(wrapper)
 
-    expect(wrapper.find('[data-test="plugin-agent-picker-select-all"]').exists()).toBe(false)
+    expect(wrapper.getComponent({ name: 'NodePicker' }).props('multiple')).toBe(false)
     expect(wrapper.findAll('[data-test="deployment-agent"]').every((node) => node.attributes('type') === 'radio')).toBe(true)
 
     // Toggling secret visibility does not mark modal dirty.
@@ -451,11 +482,11 @@ describe('PluginDeployModal target authority', () => {
   })
 
   it('fetches unified services and submits integer service_id when deploying a policy plugin with service_id field', async () => {
-    mocks.fetchAllServices.mockReset().mockResolvedValue([
+    mocks.listServices.mockReset().mockResolvedValue([
       { id: 12, kind: 'web', name: 'Emby Web', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } },
       { id: 18, kind: 'port', name: 'SSH Tunnel', entry_agent_id: 'edge-b', entry: { protocol: 'tcp', listen_port: 2222 } }
     ])
-    const wrapper = mount(PluginDeployModal, {
+    const wrapper = mountDeploy({
       props: {
         modelValue: false,
         pluginId: 'official.waf',
@@ -487,7 +518,7 @@ describe('PluginDeployModal target authority', () => {
     })
     await openModal(wrapper)
 
-    expect(mocks.fetchAllServices).toHaveBeenCalled()
+    expect(mocks.listServices).toHaveBeenCalled()
     await wrapper.get('[data-test="deployment-agent"]').setValue(true)
     await selectOption(wrapper, '[data-test="declarative-select"]', '12')
     await submitButton(wrapper).trigger('click')
@@ -679,7 +710,7 @@ describe('PluginDeployModal target authority', () => {
   })
 
   it('derives the empty-service blocker from per-component filtered service options', async () => {
-    const wrapper = mount(PluginDeployModal, {
+    const wrapper = mountDeploy({
       props: {
         modelValue: false,
         pluginId: 'official.l4-policy',

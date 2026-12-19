@@ -50,7 +50,18 @@ export default {
       unsavedTitle: 'Discard unsaved changes?',
       unsavedMessage: 'You have unsaved changes. Discard them?',
       unsavedConfirm: 'Discard',
-      unsavedCancel: 'Keep Editing'
+      unsavedCancel: 'Keep Editing',
+      allNodes: 'All nodes',
+      nodeScopeLabel: 'Node scope',
+      pickOwnerTitle: 'Choose the owner node',
+      pickOwnerHint: 'In the all-nodes view, pick the node that will own the new resource.',
+      pickOwnerConfirm: 'Continue',
+      showReferences: 'Show services using it',
+      hideReferences: 'Hide',
+      referencesLoading: 'Looking up references…',
+      referencesEmpty: 'No service uses it',
+      referencesError: 'Could not load references',
+      referencesMore: '{count} more services'
     },
 
     idCandidate: {
@@ -78,7 +89,7 @@ export default {
       title: 'Public Certificates',
       createBtn: 'New Certificate',
       subtitleNoAgents: 'No nodes available',
-      subtitleSummary: '{total} total · {page} on page · {active} active',
+      subtitleSummary: '{total} total · {page} on this page, {active} of them active',
       subtitleIssuingSuffix: ' · {count} issuing',
       searchPlaceholder: 'Search domain / tag / #id=...',
       noNodesDesc: 'Add a node before managing certificates',

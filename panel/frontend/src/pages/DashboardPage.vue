@@ -11,9 +11,9 @@
 
     <!-- First run: online node -> publish first service -> verify access -->
     <OnboardingChecklist
-      :agents="agents || []"
       :services="servicesList"
       :services-total="attentionServicesTotal"
+      :online-agent-count="onlineCount"
       :loaded="onboardingLoaded"
     />
 
@@ -68,7 +68,9 @@
 
     <!-- Only the nodes that need attention, or a one-line summary -->
     <NodeHealthPanel
-      :agents="agents || []"
+      :agents="attentionCandidates"
+      :total="nodeTotal"
+      :attention-total="attentionNodeTotal"
       :loading="agentsLoading"
       :error="agentsLoadError"
       :error-message="agentsErrorMessage"
@@ -83,11 +85,11 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from '../i18n'
 import { useSystemInfo } from '../hooks/useSystemInfo'
-import { useAgents } from '../hooks/useAgents'
 import { useAttention } from '../hooks/useAttention'
-import { useAllServices } from '../hooks/useServices'
+import { useAuthState } from '../context/useAuthState'
 import AttentionList from '../components/dashboard/AttentionList.vue'
 import HealthHero from '../components/dashboard/HealthHero.vue'
 import NodeHealthPanel from '../components/dashboard/NodeHealthPanel.vue'
@@ -97,29 +99,71 @@ import BaseButton from '../components/base/BaseButton.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import SectionCard from '../components/base/SectionCard.vue'
-import { buildAttentionItems, topSeverity } from '../components/dashboard/attentionItems'
+import { agentNeedsUpgrade, buildAttentionItems, topSeverity } from '../components/dashboard/attentionItems'
 import { normalizeOnboardingState, useOnboardingPreference } from '../components/dashboard/onboardingState'
+import {
+  ATTENTION_NODES_PAGE_SIZE,
+  agentsPageQueryOptions,
+  fleetCountsQueryOptions,
+  onboardingServicesQueryOptions
+} from '../components/dashboard/fleetQueries'
 
 const { t } = useI18n()
+const { hasToken } = useAuthState()
+const authed = computed(() => Boolean(hasToken.value))
 
-// ---- Nodes ----
-const {
-  data: agents,
-  isLoading,
-  isError: agentsIsError,
-  error: agentsError,
-  isFetching: agentsIsFetching,
-  refetch: refetchAgents
-} = useAgents()
+// ---- Nodes: server counts plus only the nodes that need attention ----
+// One paged /agents request carries the counts of every status and the
+// first offline nodes; failed and upgrade nodes are asked for only when the
+// counts say there are any. No full node list.
+const fleet = useQuery({
+  ...fleetCountsQueryOptions(),
+  enabled: authed,
+  refetchInterval: 30_000,
+  placeholderData: (previous) => previous
+})
+const counts = computed(() => fleet.data.value?.counts || null)
+const failedNodes = useQuery({
+  ...agentsPageQueryOptions({ page: 1, pageSize: ATTENTION_NODES_PAGE_SIZE, status: 'failed' }),
+  enabled: computed(() => authed.value && Number(counts.value?.failed) > 0),
+  refetchInterval: 30_000
+})
+const upgradeNodes = useQuery({
+  ...agentsPageQueryOptions({ page: 1, pageSize: ATTENTION_NODES_PAGE_SIZE, status: 'upgrade' }),
+  enabled: computed(() => authed.value && Number(counts.value?.upgrade) > 0),
+  refetchInterval: 30_000
+})
 
-const agentsLoading = computed(() => Boolean(isLoading?.value))
-const agentsLoadError = computed(() => Boolean(agentsIsError?.value) && !(agents.value?.length))
-const agentsErrorMessage = computed(() => agentsError?.value?.message || t('overview.agentsErrorFallback'))
-const retryingAgents = computed(() => Boolean(agentsIsFetching?.value))
+const agentsLoading = computed(() => Boolean(fleet.isLoading?.value))
+const agentsLoadError = computed(() => Boolean(fleet.isError?.value) && !counts.value)
+const agentsErrorMessage = computed(() => fleet.error?.value?.message || t('overview.agentsErrorFallback'))
+const retryingAgents = computed(() => Boolean(fleet.isFetching?.value))
 
 function retryAgents() {
-  return refetchAgents?.()
+  return fleet.refetch?.()
 }
+
+const nodeTotal = computed(() => (counts.value ? Number(counts.value.all) || 0 : null))
+const onlineCount = computed(() => (counts.value ? Number(counts.value.online) || 0 : null))
+const upgradeAgents = computed(() => (Number(counts.value?.upgrade) > 0 ? (upgradeNodes.data.value?.items || []).filter(agentNeedsUpgrade) : []))
+const attentionCandidates = computed(() => {
+  const seen = new Set()
+  const out = []
+  for (const agent of [
+    ...(fleet.data.value?.items || []),
+    ...(Number(counts.value?.failed) > 0 ? failedNodes.data.value?.items || [] : []),
+    ...upgradeAgents.value
+  ]) {
+    if (!agent?.id || seen.has(agent.id)) continue
+    seen.add(agent.id)
+    out.push(agent)
+  }
+  return out
+})
+const attentionNodeTotal = computed(() => {
+  if (!counts.value) return null
+  return (Number(counts.value.offline) || 0) + (Number(counts.value.failed) || 0) + upgradeAgents.value.length
+})
 
 // ---- Attention summary ----
 const {
@@ -133,42 +177,35 @@ const attentionFailed = computed(() => !attention.value && (Boolean(attentionIsE
 const attentionLoading = computed(() => !attention.value && !attentionFailed.value)
 const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 
-const attentionItems = computed(() => buildAttentionItems(attention.value, agents.value || []))
+const attentionItems = computed(() => buildAttentionItems(attention.value, upgradeAgents.value))
 
-// ---- Services ----
-const servicesQuery = useAllServices()
-const servicesList = computed(() => (Array.isArray(servicesQuery.data?.value) ? servicesQuery.data.value : []))
-const servicesLoaded = computed(() => !servicesQuery.isLoading?.value)
-
-const { data: systemInfo } = useSystemInfo()
-const trafficEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
-
+// ---- Services (counts from /dashboard/attention) ----
 const serviceSummary = computed(() => attention.value?.services || null)
 const attentionServicesTotal = computed(() =>
   typeof serviceSummary.value?.total === 'number' ? serviceSummary.value.total : null
 )
 
-function agentKindCount(agent, kind) {
-  if (agent?.services_count && typeof agent.services_count === 'object') {
-    return Number(agent.services_count[kind]) || 0
-  }
-  return kind === 'web' ? (Number(agent?.http_rules_count) || 0) : (Number(agent?.l4_rules_count) || 0)
-}
-
-const agentServicesTotal = computed(() =>
-  (agents.value || []).reduce((sum, agent) => sum + agentKindCount(agent, 'web') + agentKindCount(agent, 'port'), 0)
-)
-
-const effectiveServiceCount = computed(() =>
-  Math.max(servicesList.value.length, attentionServicesTotal.value || 0, agentServicesTotal.value)
-)
-
-const onboardingLoaded = computed(() => !agentsLoading.value && !agentsLoadError.value && servicesLoaded.value)
-const zeroServices = computed(() => onboardingLoaded.value && effectiveServiceCount.value === 0)
-
 const onboardingPref = useOnboardingPreference()
+const onboardingState = computed(() => normalizeOnboardingState(onboardingPref.value))
+
+// The onboarding "access confirmed" step and its links look at one short
+// services page, only while the checklist can still show.
+const servicesQuery = useQuery({
+  ...onboardingServicesQueryOptions(),
+  enabled: computed(() => authed.value && !onboardingState.value.dismissed && (attentionServicesTotal.value || 0) > 0)
+})
+const servicesList = computed(() => (Array.isArray(servicesQuery.data?.value?.items) ? servicesQuery.data.value.items : []))
+
+const { data: systemInfo } = useSystemInfo()
+const trafficEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
+
+const onboardingLoaded = computed(() => (
+  !agentsLoading.value && !agentsLoadError.value && attentionServicesTotal.value != null
+))
+const zeroServices = computed(() => onboardingLoaded.value && attentionServicesTotal.value === 0)
+
 const showEmptyServicesGuide = computed(() =>
-  zeroServices.value && normalizeOnboardingState(onboardingPref.value).dismissed
+  zeroServices.value && onboardingState.value.dismissed
 )
 
 // ---- Health hero ----
@@ -189,19 +226,12 @@ const heroServices = computed(() => {
   if (summary && typeof summary.total === 'number') {
     return { total: summary.total, web: Number(summary.web) || 0, port: Number(summary.port) || 0 }
   }
-  if (!servicesLoaded.value || servicesQuery.isError?.value) return { total: null, web: 0, port: 0 }
-  const list = servicesList.value
-  return {
-    total: list.length,
-    web: list.filter((service) => service?.kind === 'web').length,
-    port: list.filter((service) => service?.kind === 'port').length
-  }
+  return { total: null, web: 0, port: 0 }
 })
 
 const heroNodes = computed(() => {
-  if (agentsLoading.value || agentsLoadError.value) return { online: null, total: null }
-  const list = agents.value || []
-  return { online: list.filter((agent) => agent?.status === 'online').length, total: list.length }
+  if (agentsLoading.value || agentsLoadError.value || !counts.value) return { online: null, total: null }
+  return { online: onlineCount.value, total: nodeTotal.value }
 })
 
 const heroCerts = computed(() => ({

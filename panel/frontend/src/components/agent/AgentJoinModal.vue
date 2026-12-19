@@ -103,9 +103,10 @@
 </template>
 
 <script setup>
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, inject, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from '../../i18n/index.js'
 import { fetchSystemInfo } from '../../api'
+import { systemInfoQuery } from '../../hooks/useSystemInfo'
 import { createPkiEnrollmentToken } from '../../api/pki'
 import { messageStore } from '../../stores/messages'
 import BaseBadge from '../base/BaseBadge.vue'
@@ -147,9 +148,24 @@ function clearCopyTimeout() {
   }
 }
 
-fetchSystemInfo().then((info) => {
-  if (!disposed) systemInfo.value = info
-}).catch(() => {})
+// System info (the shared register token) comes from the cached
+// ['system-info'] query the shell already loaded, and only once the modal
+// opens.
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+let systemInfoRequested = false
+function loadSystemInfo() {
+  if (systemInfoRequested) return
+  systemInfoRequested = true
+  const request = queryClient ? queryClient.fetchQuery(systemInfoQuery) : fetchSystemInfo()
+  Promise.resolve(request).then((info) => {
+    if (!disposed) systemInfo.value = info
+  }).catch(() => {
+    systemInfoRequested = false
+  })
+}
+watch(() => props.modelValue, (open) => {
+  if (open) loadSystemInfo()
+}, { immediate: true })
 
 const activeToken = computed(() => (useOneTimeToken.value
   ? enrollmentToken.value?.token || ''

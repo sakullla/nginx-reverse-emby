@@ -226,7 +226,9 @@ export default {
     groups: {
       services: '服务',
       agents: '节点',
-      plugins: '已安装插件'
+      plugins: '已安装插件',
+      certs: '证书',
+      relays: 'Relay 监听器'
     },
     types: {
       webService: '网站',

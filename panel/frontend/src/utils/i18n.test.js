@@ -222,9 +222,26 @@ vi.mock('vue-router', () => ({
   }
 }))
 
-vi.mock('@tanstack/vue-query', async () => {
+vi.mock('@tanstack/vue-query', async (importOriginal) => {
   const { ref: vueRef } = await import('vue')
+  const actual = await importOriginal()
+  const pageState = () => ({
+    data: vueRef({ pages: [], pageParams: [] }),
+    isLoading: vueRef(false),
+    isFetching: vueRef(false),
+    isFetchingNextPage: vueRef(false),
+    isError: vueRef(false),
+    error: vueRef(null),
+    hasNextPage: vueRef(false),
+    fetchNextPage: vi.fn(),
+    refetch: vi.fn()
+  })
   return {
+    // QueryClient stays real (TopBar's local client); hooks are inert.
+    QueryClient: actual.QueryClient,
+    useInfiniteQuery: pageState,
+    useQueries: () => vueRef([]),
+    useQueryClient: () => new actual.QueryClient(),
     useQuery: () => ({
       data: vueRef([]),
       isLoading: vueRef(false),
@@ -240,6 +257,12 @@ vi.mock('@tanstack/vue-query', async () => {
 vi.mock('../api', () => ({
   verifyToken: mocks.verifyToken,
   fetchAgents: mocks.fetchAgents,
+  // Node pickers and the logs page resolve nodes through /agents/options.
+  fetchAgentOptions: vi.fn(async (params = {}) => {
+    const rows = ((await mocks.fetchAgents()) || [])
+      .filter((agent) => !Array.isArray(params.ids) || params.ids.includes(agent.id))
+    return { items: rows.map((agent) => ({ id: agent.id, name: agent.name, status: agent.status, online: agent.status !== 'offline' })), total: rows.length }
+  }),
   fetchRules: mocks.fetchRules,
   fetchL4Rules: mocks.fetchL4Rules,
   fetchHTTPBackendProviders: vi.fn(async () => [])

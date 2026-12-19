@@ -35,12 +35,15 @@ vi.mock('../context/AgentContext', () => ({
   })
 }))
 
-vi.mock('../hooks/useAgents', () => ({
-  useAgents: () => ({ data: { value: agentsData } })
-}))
+// Node scope without /agents: a stand-in over agentsData.
+vi.mock('../components/certs/useInfraNodeScope.js', async () => {
+  const { createInfraNodeScopeStub } = await import('../test/infraNodeScopeStub.js')
+  return { useInfraNodeScope: createInfraNodeScopeStub(() => agentsData) }
+})
 
+let lastListOptions
 vi.mock('../hooks/useCertificates', () => ({
-  useCertificatesList: () => ({
+  useCertificatesList: (options) => (lastListOptions = options, {
     data: { value: certsPageData },
     isLoading: listState.isLoading,
     isError: listState.isError,
@@ -56,8 +59,7 @@ vi.mock('../hooks/useCertificates', () => ({
 }))
 
 vi.mock('../api', () => ({
-  fetchCertificates: vi.fn().mockResolvedValue([]),
-  fetchAllAgentsCertificates: vi.fn().mockResolvedValue([]),
+  fetchCertificatesPage: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100 }),
   deleteCertificate: (...args) => apiDeleteCertificate(...args),
   issueCertificate: (...args) => apiIssueCertificate(...args)
 }))
@@ -85,14 +87,13 @@ function mountPage() {
         OperationStatusList: true,
         InfraListToolbar: {
           name: 'InfraListToolbar',
-          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'agents', 'showViewToggle', 'view'],
+          props: ['search', 'searchPlaceholder', 'fields', 'values', 'agentId', 'pickerKind', 'showViewToggle', 'view'],
           emits: ['update:search', 'update:filter', 'update:agentId', 'update:view', 'clear-filters'],
           template: '<div class="filter-bar-stub"><div v-if="showViewToggle" class="view-toggle-stub" :data-view="view" /></div>'
         },
         SkeletonList: true,
         ListPagination: true,
-        IdCandidateModal: true,
-        CreateAgentPicker: true,
+        NodePickDialog: true,
         BaseModal: true,
         CertificateForm: true,
         CertCard: {
@@ -355,43 +356,34 @@ describe('CertsPage toolbar & boundary states', () => {
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
   })
 
-  it('filters expiring certificates when expiring=true query is active and clears cleanly', async () => {
-    const now = Date.now()
-    const in10Days = new Date(now + 10 * 24 * 60 * 60 * 1000).toISOString()
-    const in90Days = new Date(now + 90 * 24 * 60 * 60 * 1000).toISOString()
-    certsPageData = {
-      items: [
-        { id: 1, domain: 'soon.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in10Days },
-        { id: 2, domain: 'healthy.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in90Days }
-      ],
-      total: 2,
-      page: 1,
-      page_size: 20
-    }
+  it('sends the expiring filter to the server so total and pages follow it, and clears cleanly', async () => {
     route.query = { agentId: '1', expiring: 'true' }
+    certsPageData = { items: [], total: 0, page: 1, page_size: 20 }
 
     const wrapper = mountPage()
     await flushPromises()
 
-    const cards = wrapper.findAll('.cert-card-stub').map((node) => node.text())
-    expect(cards).toEqual(['soon.example.com'])
-
-    // When no certificates are expiring, shows no-match empty state with clear CTA
-    certsPageData = {
-      items: [
-        { id: 2, domain: 'healthy.example.com', agent_id: 1, enabled: true, status: 'active', not_after: in90Days }
-      ],
-      total: 1,
-      page: 1,
-      page_size: 20
-    }
-    const noneExpiring = mountPage()
-    await flushPromises()
-    expect(noneExpiring.text()).toContain('没有匹配的证书')
-    expect(noneExpiring.text()).toContain('即将过期')
-    await noneExpiring.get('[data-testid="certs-clear-filters"]').trigger('click')
+    expect(lastListOptions.filters.value).toMatchObject({ expiringWithinDays: 30 })
+    expect(wrapper.text()).toContain('没有匹配的证书')
+    expect(wrapper.text()).toContain('即将过期')
+    await wrapper.get('[data-testid="certs-clear-filters"]').trigger('click')
     await flushPromises()
     expect(routerReplace).toHaveBeenLastCalledWith({ query: { agentId: '1' } })
+    expect(lastListOptions.filters.value.expiringWithinDays).toBeUndefined()
+  })
+
+  it('looks up #id=N on the server across every node without per-node requests', async () => {
+    route.query = { agentId: '1', search: '#id=9' }
+    const cert = { id: 9, domain: 'x.example.com', agent_id: 'edge-2', enabled: true, status: 'active' }
+    certsPageData = { items: [cert], total: 1, page: 1, page_size: 20 }
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(lastListOptions.q.value).toBe('#id=9')
+    expect(lastListOptions.agentFilter.value).toBe('__all__')
+    // Rows from any node show their node badge.
+    expect(wrapper.findComponent({ name: 'CertCard' }).props('agent')).toBeNull()
   })
 
   it('uses a single root element and guards dirty CertificateForm modals with ConfirmDialog', async () => {
@@ -408,8 +400,7 @@ describe('CertsPage toolbar & boundary states', () => {
           InfraListToolbar: true,
           SkeletonList: true,
           ListPagination: true,
-          IdCandidateModal: true,
-          CreateAgentPicker: true,
+          NodePickDialog: true,
           DeleteConfirmDialog: true,
           CertCard: true,
           CertTable: true,

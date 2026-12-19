@@ -55,13 +55,13 @@
     <OperationStatusList />
 
     <InfraListToolbar
-      v-if="allAgents.length"
+      v-if="hasNodes"
       :search="searchQuery"
       :search-placeholder="t('infra.relay.searchPlaceholder')"
       :fields="filterFields"
       :values="filterValues"
-      :agent-id="agentFilter || ALL_AGENTS_FILTER"
-      :agents="allAgents"
+      :agent-id="agentFilter"
+      picker-kind="relay_scope"
       :show-view-toggle="showViewToggle"
       :view="view"
       @update:search="searchQuery = $event"
@@ -69,10 +69,11 @@
       @update:agent-id="handleAgentSelect"
       @update:view="view = $event"
       @clear-filters="clearFilterFields"
+      @filters-open="filterOptionsWanted = true"
     />
 
     <EmptyState
-      v-if="!allAgents.length"
+      v-if="!hasNodes"
       illustration="nodes"
       :title="t('infra.common.noNodesTitle')"
       :description="t('infra.relay.noNodesDesc')"
@@ -106,7 +107,7 @@
     </EmptyState>
 
     <EmptyState
-      v-else-if="hasAgentFilter && !listeners.length && !exactRelayMatch && !_crossSearching"
+      v-else-if="!listeners.length"
       illustration="generic"
       :title="t('infra.relay.emptyTitle')"
       :description="!canCreate ? t('infra.common.allNodesSelectFirst') : t('infra.relay.emptyHint')"
@@ -116,16 +117,14 @@
       </template>
     </EmptyState>
 
-    <div v-show="hasAgentFilter && displayListeners.length && view === 'card'" class="relay-grid">
+    <div v-show="listeners.length && view === 'card'" class="relay-grid">
       <RelayCard
-        v-for="listener in displayListeners"
+        v-for="listener in listeners"
         :key="listenerKey(listener)"
         :listener="listener"
-        :agent="selectedAgent"
+        :agent="listAgent"
         :traffic="trafficForListener(listener)"
         :agent-node-total="nodeTotalFor(listener)"
-        :managed-by="serviceLinksByListener[listener.id]?.managedBy || null"
-        :referenced-by="serviceLinksByListener[listener.id]?.referencedBy || []"
         :selectable="bulkMode"
         :selected="bulk.isSelected(listenerKey(listener))"
         @select="onSelectListener"
@@ -137,10 +136,9 @@
     </div>
 
     <RelayTable
-      v-show="hasAgentFilter && displayListeners.length && view === 'list'"
-      :listeners="displayListeners"
-      :agent="selectedAgent"
-      :service-links-by-listener="serviceLinksByListener"
+      v-show="listeners.length && view === 'list'"
+      :listeners="listeners"
+      :agent="listAgent"
       :selectable="bulkMode"
       :selected-keys="bulk.selectedIds.value"
       :all-selected="bulk.isAllSelected.value"
@@ -154,7 +152,7 @@
     />
 
     <ListPagination
-      v-if="hasAgentFilter && listTotal > 0 && !exactRelayMatch"
+      v-if="hasNodes && listTotal > 0"
       :page="page"
       :page-size="pageSize"
       :total="listTotal"
@@ -237,16 +235,9 @@
       :direction="trafficDirection"
     />
 
-    <IdCandidateModal
-      v-model:visible="candidateModalVisible"
-      :id="candidateModalId"
-      :candidates="candidateModalCandidates"
-      @select="handleCandidateSelect"
-    />
-
-    <CreateAgentPicker
+    <NodePickDialog
       :visible="showCreateAgentPicker"
-      :agents="allAgents"
+      kind="relay_owner"
       @select="confirmCreateAgent"
       @cancel="showCreateAgentPicker = false"
     />
@@ -259,13 +250,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
-import { useAgents } from '../hooks/useAgents'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
+import { useDebouncedRef } from '../hooks/useDebouncedRef'
 import * as api from '../api'
-import { exactIdItems, findAllMatchesInAgents, parseIdQuery, shouldStartCrossAgentIdSearch } from '../hooks/useIdSearch'
+import { parseIdQuery } from '../hooks/useIdSearch'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
-import IdCandidateModal from '../components/IdCandidateModal.vue'
 import RelayListenerForm from '../components/RelayListenerForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
@@ -274,12 +264,13 @@ import BaseModal from '../components/base/BaseModal.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import BulkActionBar from '../components/common/BulkActionBar.vue'
+import NodePickDialog from '../components/common/NodePickDialog.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { runBulk, summarizeBulk } from '../utils/runBulk.js'
-import CreateAgentPicker from '../components/common/CreateAgentPicker.vue'
 import RelayCard from '../components/relay/RelayCard.vue'
 import InfraListToolbar from '../components/certs/InfraListToolbar.vue'
+import { useInfraNodeScope } from '../components/certs/useInfraNodeScope.js'
 import SkeletonList from '../components/base/SkeletonList.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import ErrorState from '../components/base/ErrorState.vue'
@@ -289,12 +280,15 @@ import { useListFirstView } from '../components/certs/infraFilters.js'
 import { useListFilterUrl } from '../composables/useListFilterUrl'
 import TrafficTrendModal from '../components/traffic/TrafficTrendModal.vue'
 import OperationStatusList from '../components/operations/OperationStatusList.vue'
-import { ALL_AGENTS_FILTER, isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
-import { flattenAgentGroupedItems } from '../utils/flattenAgentGroupedItems.js'
-import { resolveCreateAgentId, resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
+import { ALL_AGENTS_FILTER } from '../utils/agentFilter.js'
+import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { DOC_LINKS } from '../constants/docLinks'
 import { messageStore } from '../stores/messages'
-import { formatResourceInUseError, resolveListenerServiceLinks } from '../components/relay/serviceReferences.js'
+import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
+
+// Tag and certificate choices are sampled from one page of this size when
+// the Filters panel opens (no per-node requests).
+const OPTION_SAMPLE_SIZE = 100
 
 const route = useRoute()
 const router = useRouter()
@@ -303,35 +297,22 @@ const { view } = useListFirstView('relay')
 const agentContext = useAgent()
 const { selectedAgentId } = agentContext
 const systemInfo = agentContext.systemInfo || ref(null)
-const { data: agentsData } = useAgents()
-const allAgents = computed(() => agentsData.value ?? [])
 
-const registeredAgentIds = computed(() => new Set((agentsData.value || []).map((agent) => String(agent.id))))
-const agentFilter = computed(() => {
-  const raw = normalizeAgentFilter(route.query.agentId || selectedAgentId.value)
-  if (!raw) return null
-  if (isAllAgentsFilter(raw)) return raw
-  return registeredAgentIds.value.has(String(raw)) ? raw : null
-})
-const agentId = computed(() => {
-  const filter = agentFilter.value
-  if (!filter || isAllAgentsFilter(filter)) return null
-  return filter
-})
-const hasAgentFilter = computed(() => Boolean(agentFilter.value) && allAgents.value.length > 0)
-const createResolve = computed(() => resolveCreateAgentId(
-  agentFilter.value,
-  allAgents.value,
-  { systemInfo: systemInfo?.value }
-))
-const formAgentId = ref(agentId.value || '')
+const formAgentId = ref('')
 const showCreateAgentPicker = ref(false)
-const canCreate = computed(() => (
-  hasAgentFilter.value
-  && (Boolean(createResolve.value.agentId) || createResolve.value.needsSelection)
-))
-const selectedAgent = computed(() => allAgents.value.find((a) => a.id === agentId.value) || null)
-const formAgent = computed(() => allAgents.value.find((a) => String(a.id) === String(formAgentId.value)) || null)
+
+// Node scope without loading every node: the list request starts at once.
+const {
+  agentFilter: scopeFilter,
+  agentId,
+  hasNodes,
+  selectedAgent,
+  agentById,
+  resolveCreateOwner
+} = useInfraNodeScope({ route, selectedAgentId, extraIds: () => [formAgentId.value] })
+
+const canCreate = computed(() => hasNodes.value)
+const formAgent = computed(() => agentById(formAgentId.value))
 const formModalSubtitle = computed(() => {
   const name = String(formAgent.value?.name || formAgentId.value || '').trim()
   return name ? t('infra.common.targetNodeSubtitle', { name }) : ''
@@ -362,12 +343,13 @@ const searchQuery = computed({
   get: () => urlFilters.search ?? '',
   set: (value) => setUrlFilter('search', value)
 })
-const listQ = computed(() => {
-  const raw = searchQuery.value.trim()
-  if (!raw) return ''
-  if (/^#id=\S+$/.test(raw)) return ''
-  return raw
-})
+// Search (including "#id=N") runs on the server, debounced; an exact id is
+// looked up on every node.
+const listQ = useDebouncedRef(() => String(searchQuery.value || '').trim())
+const idSearch = computed(() => Boolean(parseIdQuery(listQ.value)))
+const agentFilter = computed(() => (idSearch.value ? ALL_AGENTS_FILTER : scopeFilter.value))
+// Rows show their node unless the list is scoped to one node.
+const listAgent = computed(() => (idSearch.value ? null : selectedAgent.value))
 
 const enabledStatusValue = computed(() => urlFilters.enabled ?? '')
 const enabledFilter = computed(() => {
@@ -392,56 +374,42 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
-const optionAgentIds = computed(() => allAgents.value.map((agent) => agent.id))
+const filterOptionsWanted = ref(false)
+const optionsEnabled = computed(() => filterOptionsWanted.value && hasNodes.value)
 
-const { data: listenersForTags } = useQuery({
-  queryKey: computed(() => ['relay-listener-tag-options', agentFilter.value || 'all']),
-  enabled: hasAgentFilter,
-  queryFn: () => (agentId.value
-    ? api.fetchRelayListeners(agentId.value)
-    : api.fetchAllAgentsRelayListeners(optionAgentIds.value))
+const { data: listenerSample } = useQuery({
+  queryKey: computed(() => ['relayListeners', 'tag-options', scopeFilter.value]),
+  enabled: optionsEnabled,
+  queryFn: () => api.fetchRelayListenersPage({ agentId: agentId.value || undefined, page: 1, pageSize: OPTION_SAMPLE_SIZE }),
+  shallow: true
 })
 const tagOptions = computed(() => {
   const collected = new Set(tagsValue.value)
-  for (const listener of flattenAgentGroupedItems(listenersForTags.value, 'listeners')) {
+  for (const listener of [...(listenerSample.value?.items || []), ...listeners.value]) {
     for (const tag of listener?.tags || []) collected.add(String(tag))
   }
   return [...collected].sort().map((tag) => ({ value: tag, label: tag }))
 })
 
-const { data: certsForOptions } = useQuery({
-  queryKey: computed(() => ['cert-options', agentFilter.value || 'all']),
-  enabled: hasAgentFilter,
-  queryFn: () => (agentId.value
-    ? api.fetchCertificates(agentId.value)
-    : api.fetchAllAgentsCertificates(optionAgentIds.value))
+const { data: certSample } = useQuery({
+  queryKey: computed(() => ['certificates', 'relay-filter-options', scopeFilter.value]),
+  enabled: optionsEnabled,
+  queryFn: () => api.fetchCertificatesPage({ agentId: agentId.value || undefined, page: 1, pageSize: OPTION_SAMPLE_SIZE }),
+  shallow: true
 })
 const certificateOptions = computed(() => {
   const seen = new Set()
   const options = [{ value: '', label: t('infra.common.all') }]
-  for (const cert of flattenAgentGroupedItems(certsForOptions.value, 'certificates')) {
+  for (const cert of certSample.value?.items || []) {
     const id = String(cert?.id ?? '')
     if (!id || seen.has(id)) continue
     seen.add(id)
     options.push({ value: id, label: cert.domain || `#${id}` })
   }
+  const selected = String(certificateIdValue.value || '')
+  if (selected && !seen.has(selected)) options.push({ value: selected, label: `#${selected}` })
   return options
 })
-
-const { data: servicesData } = useQuery({
-  queryKey: ['services', 'all', 'relay-listener-refs'],
-  enabled: hasAgentFilter,
-  queryFn: async () => {
-    if (typeof api.fetchAllServices !== 'function') return []
-    try {
-      const items = await api.fetchAllServices()
-      return Array.isArray(items) ? items : []
-    } catch {
-      return []
-    }
-  }
-})
-const allServices = computed(() => (Array.isArray(servicesData.value) ? servicesData.value : []))
 
 const filterFields = computed(() => [
   {
@@ -479,8 +447,7 @@ const filterFields = computed(() => [
 ])
 
 const hasActiveFilters = computed(() => (
-  Boolean(listQ.value)
-  || Boolean(String(searchQuery.value || '').trim())
+  Boolean(String(searchQuery.value || '').trim())
   || enabledStatusValue.value !== ''
   || ownershipValue.value !== ''
   || syncValue.value !== ''
@@ -493,10 +460,12 @@ watch(
   () => { page.value = 1 }
 )
 
+// Ownership is filtered server-side, so the total and pages follow it.
 const listFilters = computed(() => ({
   tags: tagsValue.value,
   sync: syncValue.value || undefined,
-  certificateId: certificateIdValue.value || undefined
+  certificateId: certificateIdValue.value || undefined,
+  ownership: ownershipValue.value || undefined
 }))
 
 const {
@@ -513,7 +482,7 @@ const {
   q: listQ,
   enabledFilter,
   filters: listFilters,
-  enabled: hasAgentFilter
+  enabled: hasNodes
 })
 const deleteRelayListener = useDeleteRelayListener(agentId)
 const updateRelayListener = useUpdateRelayListener(agentId)
@@ -521,101 +490,10 @@ const listeners = computed(() => listenersPage.value?.items ?? [])
 const listTotal = computed(() => listenersPage.value?.total ?? 0)
 
 const subtitleText = computed(() => {
-  if (!hasAgentFilter.value) return t('infra.relay.subtitleNoAgents')
+  if (!hasNodes.value) return t('infra.relay.subtitleNoAgents')
   const count = t('infra.relay.subtitleCount', { total: listTotal.value, page: listeners.value.length })
   return `${count} · ${t('infra.relay.autoManageNote')}`
 })
-
-const serviceLinksByListener = computed(() => {
-  const map = {}
-  const list = allServices.value
-  for (const listener of listeners.value) {
-    map[listener.id] = resolveListenerServiceLinks(listener, list)
-  }
-  if (exactRelayMatch.value?.record?.id != null && !map[exactRelayMatch.value.record.id]) {
-    map[exactRelayMatch.value.record.id] = resolveListenerServiceLinks(exactRelayMatch.value.record, list)
-  }
-  return map
-})
-
-const _crossSearching = ref(false)
-const lastCrossSearchKey = ref('')
-const exactRelayMatch = ref(null)
-const candidateModalVisible = ref(false)
-const candidateModalCandidates = ref([])
-const candidateModalId = ref('')
-
-const displayListeners = computed(() => {
-  const idQuery = parseIdQuery(searchQuery.value)
-  let items = idQuery
-    ? exactIdItems({
-        search: searchQuery.value,
-        pageItems: listeners.value,
-        resolvedMatch: exactRelayMatch.value,
-        agentFilter: agentFilter.value,
-        enabled: enabledFilter.value
-      })
-    : listeners.value
-
-  if (ownershipValue.value === 'managed') {
-    items = items.filter((item) => Boolean(serviceLinksByListener.value[item.id]?.managedBy))
-  } else if (ownershipValue.value === 'manual') {
-    items = items.filter((item) => !serviceLinksByListener.value[item.id]?.managedBy)
-  }
-  return items
-})
-
-watch([searchQuery, agentFilter], ([search, filter]) => {
-  const idQuery = parseIdQuery(search)
-  const match = exactRelayMatch.value
-  if (!idQuery) lastCrossSearchKey.value = ''
-  if (idQuery && isAllAgentsFilter(filter)) {
-    exactRelayMatch.value = null
-    lastCrossSearchKey.value = ''
-    return
-  }
-  if (!idQuery || !match || String(match.record?.id) !== idQuery.id ||
-    (filter && !isAllAgentsFilter(filter) && String(filter) !== String(match.agentId))) {
-    exactRelayMatch.value = null
-  }
-})
-
-watch([displayListeners, isLoading, _crossSearching, allAgents, enabledFilter], ([result]) => {
-  const idQuery = shouldStartCrossAgentIdSearch({
-    search: searchQuery.value,
-    currentMatches: result,
-    isLoading: isLoading.value,
-    isSearching: _crossSearching.value
-  })
-  if (!idQuery) return
-  const agentIds = allAgents.value.map((agent) => agent.id)
-  if (!agentIds.length) return
-  const searchKey = `${idQuery.id}\u0000${agentIds.map(String).sort().join('\u0000')}\u0000enabled=${String(enabledFilter.value ?? '')}`
-  if (lastCrossSearchKey.value === searchKey) return
-  lastCrossSearchKey.value = searchKey
-  _crossSearching.value = true
-  candidateModalId.value = idQuery.id
-  api.fetchAllAgentsRelayListeners(agentIds).then((allData) => {
-    if (parseIdQuery(searchQuery.value)?.id !== idQuery.id) return
-    const allMatches = findAllMatchesInAgents(
-      { relayListeners: allData },
-      idQuery.id,
-      { enabled: enabledFilter.value }
-    )
-    if (allMatches.length === 1) {
-      exactRelayMatch.value = allMatches[0]
-      router.replace({ query: { ...route.query, agentId: allMatches[0].agentId, search: searchQuery.value } })
-    } else if (allMatches.length > 1) {
-      candidateModalCandidates.value = allMatches
-      candidateModalVisible.value = true
-    }
-  }).finally(() => { _crossSearching.value = false })
-})
-
-function handleCandidateSelect(candidate) {
-  exactRelayMatch.value = candidate
-  router.replace({ query: { ...route.query, agentId: candidate.agentId, search: searchQuery.value } })
-}
 
 const isListError = computed(() => isListErrorRef?.value === true)
 const isListFetching = computed(() => isListFetchingRef?.value === true)
@@ -624,23 +502,18 @@ const listErrorMessage = computed(() => {
   return String(error?.response?.data?.message || error?.message || '').trim() || t('infra.common.networkRetryHint')
 })
 const showListError = computed(() => (
-  hasAgentFilter.value
-  && isListError.value
+  isListError.value
   && !listeners.value.length
   && !isLoading.value
 ))
 const showNoMatch = computed(() => (
-  hasAgentFilter.value
-  && hasActiveFilters.value
+  hasActiveFilters.value
   && !isLoading.value
-  && !_crossSearching.value
-  && (
-    (!listeners.value.length && !exactRelayMatch.value)
-    || (listeners.value.length > 0 && !displayListeners.value.length)
-  )
+  && Boolean(listenersPage.value)
+  && !listeners.value.length
 ))
 const showViewToggle = computed(() => (
-  hasAgentFilter.value && (listTotal.value > 0 || Boolean(listQ.value) || Boolean(searchQuery.value))
+  listTotal.value > 0 || Boolean(searchQuery.value)
 ))
 
 function retryList() {
@@ -684,8 +557,8 @@ function clearAllFilters() {
 
 const trafficStatsEnabled = computed(() => !!systemInfo.value && systemInfo.value.traffic_stats_enabled !== false)
 const { nodeTotalFor, trafficFor: trafficForListener } = useTrafficSummaryForResources({
-  agentId,
-  items: displayListeners,
+  agentId: computed(() => (idSearch.value ? null : agentId.value)),
+  items: listeners,
   trafficStatsEnabled,
   mapName: 'relay_listeners'
 })
@@ -724,9 +597,7 @@ function requireMutationAgent(resource, actionLabel) {
 }
 
 function startCreate() {
-  const resolved = resolveCreateAgentId(agentFilter.value, allAgents.value, {
-    systemInfo: systemInfo?.value,
-  })
+  const resolved = resolveCreateOwner()
   if (resolved.agentId) {
     formAgentId.value = resolved.agentId
     formDirty.value = false
@@ -819,9 +690,9 @@ function listenerKey(listener) {
   return `${listener?.agent_id ?? ''}:${listener?.id ?? ''}`
 }
 
-const pageListenerKeys = computed(() => displayListeners.value.map(listenerKey))
+const pageListenerKeys = computed(() => listeners.value.map(listenerKey))
 const bulk = useBulkSelection(pageListenerKeys)
-const canBulk = computed(() => hasAgentFilter.value && displayListeners.value.length > 0)
+const canBulk = computed(() => listeners.value.length > 0)
 const bulkBarVisible = computed(() => bulkMode.value && canBulk.value)
 
 function toggleBulkMode() {
@@ -859,7 +730,7 @@ watch(canBulk, (available) => {
 })
 
 function selectedListeners() {
-  const byKey = new Map(displayListeners.value.map((listener) => [listenerKey(listener), listener]))
+  const byKey = new Map(listeners.value.map((listener) => [listenerKey(listener), listener]))
   return bulk.selectedList.value.map((key) => byKey.get(key)).filter(Boolean)
 }
 

@@ -109,9 +109,23 @@
 
       <template #actions>
         <div v-if="showAgentSelector" class="logs-agent-select">
-          <BaseSelect
+          <NodePicker
+            v-if="useNodePicker"
+            class="logs-agent-select__picker"
+            kind="logs_node"
             :model-value="currentAgentId"
-            :options="agentOptions"
+            :aria-label="t('logs.agentLabel')"
+            :placeholder="t('logs.pickNode')"
+            :clearable="false"
+            :disabled="lockAgent"
+            data-testid="access-filter-agent"
+            @update:model-value="handleAgentChange"
+          />
+          <!-- A service's own nodes (Service detail): a short, fixed list. -->
+          <BaseSelect
+            v-else
+            :model-value="currentAgentId"
+            :options="serviceNodeOptions"
             :aria-label="t('logs.agentLabel')"
             :placeholder="t('logs.noAgents')"
             :disabled="!effectiveAgents.length || lockAgent"
@@ -170,6 +184,10 @@
         <dd class="logs-metric__value logs-mono">{{ accessTrafficSummary }}</dd>
       </div>
     </dl>
+
+    <p v-if="accessEntries.length" class="logs-window-hint" data-testid="access-window-hint">
+      {{ t('logs.windowHint', { count: LOG_WINDOW_LIMIT }) }}
+    </p>
 
     <!-- Access Status Banners -->
     <BaseCallout
@@ -476,6 +494,7 @@ import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
 import BaseCallout from '../base/BaseCallout.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import NodePicker from '../pickers/NodePicker.vue'
 import FilterToolbar from '../base/FilterToolbar.vue'
 import StatusPill from '../base/StatusPill.vue'
 import LogDetailDrawer from './LogDetailDrawer.vue'
@@ -503,7 +522,9 @@ import {
   positiveIntString,
   resolveServiceHref,
   resolveTimeWindow,
-  safeApiFn,
+  LOG_WINDOW_LIMIT,
+  fetchLogNodes,
+  resolvePreferredLogNode,
   serviceMatchesAgent
 } from './logHelpers.js'
 
@@ -522,6 +543,9 @@ const props = defineProps({
   agentId: { type: String, default: '' },
   // Hide or disable agent selector when locked to a specific node.
   lockAgent: { type: Boolean, default: false },
+  // Pick from every node with NodePicker (Logs page). Without it a given
+  // agents list (a service's own nodes) is offered as a short select.
+  nodePicker: { type: Boolean, default: false },
   // Optional preloaded services list or lookup map from parent.
   services: { type: Array, default: null },
   serviceMap: { type: Object, default: null },
@@ -573,6 +597,9 @@ const derivedServiceAgents = computed(() => {
 })
 
 const parentOwnsAgents = computed(() => props.agents !== null)
+// Every node is searchable through NodePicker unless the choice is limited
+// to a service's own nodes.
+const useNodePicker = computed(() => props.nodePicker || (!parentOwnsAgents.value && !derivedServiceAgents.value.length))
 
 const effectiveAgents = computed(() => {
   if (parentOwnsAgents.value) return Array.isArray(props.agents) ? props.agents : []
@@ -583,7 +610,7 @@ const effectiveAgents = computed(() => {
 const currentAgentId = computed(() => {
   if (parentOwnsAgents.value) return String(props.agentId || '')
   const agents = effectiveAgents.value
-  const isValid = (id) => Boolean(id) && (!agents.length || agents.some((a) => a.id === id))
+  const isValid = (id) => Boolean(id) && (useNodePicker.value || !agents.length || agents.some((a) => a.id === id))
   if (isValid(internalAgentId.value)) return internalAgentId.value
   const propAgent = String(props.agentId || '').trim()
   if (isValid(propAgent)) return propAgent
@@ -677,7 +704,7 @@ const hasAccessFilters = computed(() =>
   )
 )
 
-const agentOptions = computed(() =>
+const serviceNodeOptions = computed(() =>
   effectiveAgents.value.map((item) => ({
     value: item.id,
     label: `${item.name || item.id} (${isAgentReachable(item) ? t('common.online') : t('common.offline')})`
@@ -873,6 +900,19 @@ function handleAgentChange(nextId) {
     emit('update:agentId', val)
   } else {
     internalAgentId.value = val
+    if (useNodePicker.value && val && !ownAgents.value.some((a) => a.id === val)) resolveOwnNode(val)
+  }
+}
+
+// Standalone with NodePicker: resolve the picked node's name and status.
+let ownNodeRequest = 0
+async function resolveOwnNode(id) {
+  const request = ++ownNodeRequest
+  try {
+    const rows = await fetchLogNodes(panelApi, [id])
+    if (request === ownNodeRequest && rows.length) ownAgents.value = [...ownAgents.value.filter((a) => a.id !== id), ...rows]
+  } catch {
+    // The picker still works; only the status pill is missing.
   }
 }
 
@@ -973,28 +1013,16 @@ async function handleRetry() {
   loadAccessLogs()
 }
 
+// Mounted alone (no agents, no service): open on the preferred node through
+// /agents/options (no full node or service list; services show as #id).
 async function ensureStandaloneContext() {
   if (!parentOwnsAgents.value && !currentAgentId.value && !derivedServiceAgents.value.length) {
     ownAgentsError.value = ''
-    const fetchAgentsFn = safeApiFn(panelApi, 'fetchAgents')
-    if (fetchAgentsFn) {
-      try {
-        const list = await fetchAgentsFn()
-        ownAgents.value = Array.isArray(list) ? list : []
-      } catch (err) {
-        ownAgentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')
-      }
-    }
-  }
-  if (!Array.isArray(props.services) && !(props.serviceMap instanceof Map) && !lockedServiceId.value && !ownServices.value.length) {
-    const fetchAllServicesFn = safeApiFn(panelApi, 'fetchAllServices')
-    if (fetchAllServicesFn) {
-      try {
-        const list = await fetchAllServicesFn()
-        ownServices.value = Array.isArray(list) ? list : []
-      } catch {
-        // Non-blocking fallback to #id
-      }
+    try {
+      const preferred = await resolvePreferredLogNode(panelApi)
+      ownAgents.value = preferred ? [preferred] : []
+    } catch (err) {
+      ownAgentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')
     }
   }
 }
@@ -1035,7 +1063,7 @@ async function loadAccessLogs({ fromPoll = false } = {}) {
       q: String(accessFilter.q || '').trim(),
       since,
       until,
-      limit: 200
+      limit: LOG_WINDOW_LIMIT
     })
     if (seq !== accessRequestSeq) return
     accessEntries.value = res?.entries || []

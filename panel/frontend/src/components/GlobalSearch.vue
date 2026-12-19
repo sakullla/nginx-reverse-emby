@@ -140,8 +140,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useAgents } from '../hooks/useAgents'
-import { serviceMatchesSearch } from '../hooks/useGlobalSearch'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useModalStack, hasOpenModal } from '../composables/useModalStack'
 import { getAgentEndpointLabel } from '../utils/agentHelpers.js'
@@ -151,6 +149,8 @@ import { fetchPlugins } from '../api/plugins'
 import { useI18n } from '../i18n'
 
 const CACHE_TTL_MS = 30_000
+// Each resource type asks its own global endpoint with q for this many rows.
+const SEARCH_LIMIT = 5
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 function makeResult(type, key, agentId, agentName, online, items) {
@@ -165,7 +165,6 @@ const emit = defineEmits(['update:open', 'select'])
 
 const router = useRouter()
 const { t } = useI18n()
-const { data: agentsData } = useAgents()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
 
 const quickNavItems = computed(() => [
@@ -328,7 +327,7 @@ function itemPrimaryText(item) {
 }
 
 function itemSecondaryText(item) {
-  if (item._type === 'agent') return getAgentEndpointLabel(item)
+  if (item._type === 'agent') return item.host || getAgentEndpointLabel(item)
   if (item._type === 'service') {
     const entry = serviceEntryLabel(item)
     const backend = formatServiceBackend(item)
@@ -342,8 +341,12 @@ function itemSecondaryText(item) {
     const parts = [pluginId, version ? `v${version}` : ''].filter(Boolean)
     return parts.join(' · ') || item.description || ''
   }
-  if (item._type === 'cert') return getCertStatus(item)
-  if (item._type === 'relay') return `${item.public_host || item.bind_hosts?.[0] || ''}:${item.public_port || item.listen_port || ''}`
+  if (item._type === 'cert') return [getCertStatus(item), item.agent_name || item.agent_id].filter(Boolean).join(' · ')
+  if (item._type === 'relay') {
+    const endpoint = `${item.host || item.public_host || item.bind_hosts?.[0] || ''}:${item.port || item.public_port || item.listen_port || ''}`
+    const node = item.agent_name || item.agent_id
+    return node ? `${endpoint} · ${node}` : endpoint
+  }
   return ''
 }
 
@@ -396,62 +399,41 @@ function refreshSearch() {
   }
 }
 
-async function loadResources(agents, { force = false } = {}) {
-  const agentIds = agents.map((a) => a.id)
-  const cacheKey = agentIds.map(String).sort().join(',')
+// Installed plugins are a short list: one request, kept for 30s.
+async function loadPlugins({ force = false } = {}) {
   const now = Date.now()
-  if (!force && searchCache && searchCache.key === cacheKey && (now - searchCache.fetchedAt) < CACHE_TTL_MS) {
-    return { data: searchCache.data, failed: false, fromCache: true }
-  }
-
-  const settled = await Promise.allSettled([
-    typeof api.fetchAllServices === 'function' ? api.fetchAllServices() : Promise.resolve([]),
-    agentIds.length && typeof api.fetchAllAgentsCertificates === 'function' ? api.fetchAllAgentsCertificates(agentIds) : Promise.resolve([]),
-    agentIds.length && typeof api.fetchAllAgentsRelayListeners === 'function' ? api.fetchAllAgentsRelayListeners(agentIds) : Promise.resolve([]),
-    typeof fetchPlugins === 'function' ? fetchPlugins() : Promise.resolve([])
-  ])
-
-  const [servicesResults, certsResults, relayResults, pluginsResults] = settled.map((entry) =>
-    entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
-  )
-
-  const certsByAgent = Object.fromEntries(certsResults.map((r) => [String(r.agentId), r.certificates || []]))
-  const relayByAgent = Object.fromEntries(relayResults.map((r) => [String(r.agentId), r.listeners || []]))
-
-  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
-  const hasMissingAgent = agentIds.length > 0 && agentIds.some((id) => {
-    const key = String(id)
-    return !hasOwn(certsByAgent, key) || !hasOwn(relayByAgent, key)
-  })
-  const failed = settled.some((entry) => entry.status === 'rejected') || hasMissingAgent
-
-  const data = {
-    services: servicesResults,
-    certsByAgent,
-    relayByAgent,
-    plugins: pluginsResults
-  }
-
-  if (!failed) {
-    searchCache = { key: cacheKey, fetchedAt: Date.now(), data }
-  } else {
-    searchCache = null
-  }
-
-  return { data, failed, fromCache: false }
+  if (!force && searchCache && (now - searchCache.fetchedAt) < CACHE_TTL_MS) return searchCache.plugins
+  const plugins = await fetchPlugins()
+  searchCache = { fetchedAt: Date.now(), plugins: Array.isArray(plugins) ? plugins : [] }
+  return searchCache.plugins
 }
 
-function matchesService(service, term, q) {
-  if (serviceMatchesSearch(service, term)) return true
-  const extra = [
-    service.entry_agent_id,
-    service.service_agent_id,
-    service.entry?.protocol,
-    service.entry?.listen_host
-  ]
-  return extra.some((val) => String(val || '').toLowerCase().includes(q))
+function itemsOf(page) {
+  return Array.isArray(page?.items) ? page.items : (Array.isArray(page) ? page : [])
 }
 
+async function fetchServiceMatches(term, idQuery) {
+  if (idQuery) {
+    try {
+      const service = await api.fetchService(idQuery.id)
+      return service ? [service] : []
+    } catch (error) {
+      if (error?.response?.status === 404 || error?.status === 404) return []
+      throw error
+    }
+  }
+  return itemsOf(await api.fetchServicesPage({ q: term, page: 1, pageSize: SEARCH_LIMIT }))
+}
+
+function matchesPlugin(plugin, q, idQuery) {
+  if (idQuery) return String(plugin.plugin_id || plugin.id) === idQuery.id
+  return String(plugin.plugin_id || plugin.id || '').toLowerCase().includes(q)
+    || String(plugin.name || plugin.manifest?.name || '').toLowerCase().includes(q)
+    || String(plugin.description || '').toLowerCase().includes(q)
+}
+
+// One request per resource type, all server-side searched (q, 5 rows each):
+// no per-node requests and no full lists.
 async function doSearch(val, { force = false } = {}) {
   const trimmed = String(val || '').trim()
   if (!trimmed) {
@@ -462,124 +444,48 @@ async function doSearch(val, { force = false } = {}) {
   }
 
   const currentSearchId = ++searchId.value
-  const agents = agentsData.value || []
-  const agentIds = agents.map((a) => a.id)
-  const cacheKey = agentIds.map(String).sort().join(',')
-  const hasWarmCache = !force && searchCache && searchCache.key === cacheKey && (Date.now() - searchCache.fetchedAt) < CACHE_TTL_MS
-
-  if (!hasWarmCache) {
-    isLoading.value = true
-  }
+  isLoading.value = true
   hasFetchFailures.value = false
+  const idQuery = parseIdQuery(trimmed)
+  const q = trimmed.toLowerCase()
 
   try {
-    const { data, failed } = await loadResources(agents, { force })
+    const settled = await Promise.allSettled([
+      fetchServiceMatches(trimmed, idQuery),
+      api.fetchAgentOptions({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf),
+      loadPlugins({ force }),
+      api.fetchCertificatesPage({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf),
+      api.fetchRelayListenerOptions({ q: trimmed, page: 1, pageSize: SEARCH_LIMIT }).then(itemsOf)
+    ])
     if (currentSearchId !== searchId.value) return
-    hasFetchFailures.value = failed
+    hasFetchFailures.value = settled.some((entry) => entry.status === 'rejected')
+    const [services, agents, plugins, certs, relays] = settled.map((entry) => (
+      entry.status === 'fulfilled' && Array.isArray(entry.value) ? entry.value : []
+    ))
 
-    const { services, certsByAgent, relayByAgent, plugins } = data
-    const q = trimmed.toLowerCase()
     const groupResults = []
-
-    // Exact #id= query branch across services, plugins, certs, and relay listeners
-    const idQuery = parseIdQuery(trimmed)
-    if (idQuery) {
-      const targetId = idQuery.id
-      const matchedServices = services
-        .filter((s) => String(s.id) === targetId)
-        .map((s) => ({ ...s, _type: 'service' }))
-      if (matchedServices.length) {
-        groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null, matchedServices))
-      }
-
-      const matchedPlugins = plugins
-        .filter((p) => String(p.plugin_id || p.id) === targetId)
-        .map((p) => ({ ...p, id: p.plugin_id || p.id, _type: 'plugin' }))
-      if (matchedPlugins.length) {
-        groupResults.push(makeResult('plugin', '__plugins', null, t('globalSearch.groups.plugins'), null, matchedPlugins))
-      }
-
-      for (const agent of agents) {
-        const agentKey = String(agent.id)
-        const certs = certsByAgent[agentKey] || []
-        const relays = relayByAgent[agentKey] || []
-        const matchedCerts = certs.filter((c) => String(c.id) === targetId).map((c) => ({ ...c, _type: 'cert' }))
-        const matchedRelays = relays.filter((r) => String(r.id) === targetId).map((r) => ({ ...r, _type: 'relay' }))
-        const items = [...matchedCerts, ...matchedRelays]
-        if (items.length) {
-          groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name || agent.id, agent.status === 'online', items))
-        }
-      }
-      if (currentSearchId === searchId.value) results.value = groupResults
-      return
+    if (services.length) {
+      groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null,
+        services.map((service) => ({ ...service, _type: 'service' }))))
     }
-
-    // Services results (primary business object: name, domain, port, ID, backend, tags)
-    const matchedServices = services
-      .filter((s) => matchesService(s, trimmed, q))
-      .map((s) => ({ ...s, _type: 'service' }))
-    if (matchedServices.length) {
-      groupResults.push(makeResult('service', '__services', null, t('globalSearch.groups.services'), null, matchedServices))
+    if (agents.length) {
+      groupResults.push(makeResult('agent', '__agents', null, t('globalSearch.groups.agents'), null,
+        agents.map((agent) => ({ ...agent, _type: 'agent' }))))
     }
-
-    // Agent results
-    const matchedAgents = agents.filter((a) =>
-      String(a.name || '').toLowerCase().includes(q) ||
-      String(a.id || '').toLowerCase().includes(q) ||
-      String(a.agent_url || '').toLowerCase().includes(q) ||
-      String(a.ddns_domain || '').toLowerCase().includes(q) ||
-      String(a.last_seen_ip || '').toLowerCase().includes(q) ||
-      (a.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
-    )
-    if (matchedAgents.length) {
-      groupResults.push(makeResult('agent', '__agents', null, t('globalSearch.groups.agents'), null, matchedAgents.map((a) => ({ ...a, _type: 'agent' }))))
-    }
-
-    // Installed Plugins results
-    const matchedPlugins = plugins.filter((p) =>
-      String(p.plugin_id || p.id || '').toLowerCase().includes(q) ||
-      String(p.name || p.manifest?.name || '').toLowerCase().includes(q) ||
-      String(p.description || '').toLowerCase().includes(q)
-    )
+    const matchedPlugins = plugins.filter((plugin) => matchesPlugin(plugin, q, idQuery)).slice(0, SEARCH_LIMIT)
     if (matchedPlugins.length) {
-      groupResults.push(
-        makeResult(
-          'plugin',
-          '__plugins',
-          null,
-          t('globalSearch.groups.plugins'),
-          null,
-          matchedPlugins.map((p) => ({ ...p, id: p.plugin_id || p.id, _type: 'plugin' }))
-        )
-      )
+      groupResults.push(makeResult('plugin', '__plugins', null, t('globalSearch.groups.plugins'), null,
+        matchedPlugins.map((plugin) => ({ ...plugin, id: plugin.plugin_id || plugin.id, _type: 'plugin' }))))
     }
-
-    // Per-agent infrastructure resources (Certificates & Relay listeners)
-    for (const agent of agents) {
-      const agentKey = String(agent.id)
-      const certs = certsByAgent[agentKey] || []
-      const relays = relayByAgent[agentKey] || []
-
-      const matchedCerts = certs.filter((c) =>
-        c.domain?.toLowerCase().includes(q) ||
-        (c.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
-      )
-      const matchedRelays = relays.filter((r) =>
-        String(r.name || '').toLowerCase().includes(q) ||
-        String(r.public_host || '').toLowerCase().includes(q) ||
-        (r.bind_hosts || []).some((h) => String(h).toLowerCase().includes(q)) ||
-        String(r.listen_port || '').includes(q) ||
-        (r.tags || []).some((tag) => String(tag).toLowerCase().includes(q))
-      )
-      const items = [
-        ...matchedCerts.map((c) => ({ ...c, _type: 'cert' })),
-        ...matchedRelays.map((r) => ({ ...r, _type: 'relay' }))
-      ]
-      if (items.length) {
-        groupResults.push(makeResult('agent-resources', `agent:${agent.id}`, agent.id, agent.name || agent.id, agent.status === 'online', items))
-      }
+    if (certs.length) {
+      groupResults.push(makeResult('cert', '__certs', null, t('globalSearch.groups.certs'), null,
+        certs.map((cert) => ({ ...cert, _type: 'cert' }))))
     }
-    if (currentSearchId === searchId.value) results.value = groupResults
+    if (relays.length) {
+      groupResults.push(makeResult('relay', '__relays', null, t('globalSearch.groups.relays'), null,
+        relays.map((listener) => ({ ...listener, _type: 'relay' }))))
+    }
+    results.value = groupResults
   } finally {
     if (currentSearchId === searchId.value) isLoading.value = false
   }
@@ -602,6 +508,10 @@ function navigateToResult(group) {
     router.push('/services')
   } else if (group.type === 'plugin') {
     router.push('/plugins')
+  } else if (group.type === 'cert') {
+    router.push('/certs')
+  } else if (group.type === 'relay') {
+    router.push('/relay-listeners')
   } else if (group.agentId) {
     router.push(`/agents/${encodeURIComponent(group.agentId)}`)
   }
@@ -618,9 +528,9 @@ function navigateToItem(agentId, item) {
     const pluginId = String(item.plugin_id || item.id || '').trim()
     if (pluginId) router.push(`/plugins/${encodeURIComponent(pluginId)}`)
   } else if (item._type === 'cert') {
-    router.push({ path: '/certs', query: { agentId, search: `#id=${item.id}` } })
+    router.push({ path: '/certs', query: { agentId: item.agent_id || agentId || '__all__', search: `#id=${item.id}` } })
   } else if (item._type === 'relay') {
-    router.push({ path: '/relay-listeners', query: { agentId, search: `#id=${item.id}` } })
+    router.push({ path: '/relay-listeners', query: { agentId: item.agent_id || agentId || '__all__', search: `#id=${item.id}` } })
   }
 }
 
