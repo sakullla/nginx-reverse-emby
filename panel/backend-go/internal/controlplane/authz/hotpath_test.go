@@ -335,7 +335,7 @@ func TestCachedSessionExpiryAndRevocationAreEnforced(t *testing.T) {
 		t.Parallel()
 		f := newHotPathFixture(t, authz.Options{})
 		actor := f.warm(t)
-		other := authz.NewManager(f.store.GormStore, authz.Options{})
+		other := authz.NewManager(f.store, authz.Options{})
 		if err := other.Logout(t.Context(), actor); err != nil {
 			t.Fatal(err)
 		}
@@ -476,6 +476,54 @@ func TestActorCacheIsClearedByEveryActorMutation(t *testing.T) {
 				t.Fatalf("authentication after %s: %v", tc.name, err)
 			}
 		})
+	}
+}
+
+// The actor cache generation is per store: mutations and explicit
+// invalidation through any Manager over the same store evict cached actors,
+// while Managers over other stores (parallel tests, other databases) do not.
+func TestActorCacheInvalidationIsScopedToTheStore(t *testing.T) {
+	t.Parallel()
+	f := newHotPathFixture(t, authz.Options{})
+	f.warm(t)
+
+	unrelated := authz.NewManager(newSecurityStore(t), authz.Options{})
+	if err := unrelated.EnsureDefaults(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	role, err := unrelated.CreateRole(t.Context(), "unrelated-role", "", []string{authz.PermissionResourceRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unrelated.CreateUser(t.Context(), "unrelated-user", "", hotPathPassword, []string{role.ID}); err != nil {
+		t.Fatal(err)
+	}
+	unrelated.InvalidateActorCache()
+	if _, err := f.manager.AuthenticateSession(t.Context(), f.login.Token); err != nil {
+		t.Fatal(err)
+	}
+	if reads := f.store.sessionReads(); reads != 0 {
+		t.Fatalf("mutations over another store evicted the cached actor: %v", f.store.calls)
+	}
+
+	sibling := authz.NewManager(f.store, authz.Options{})
+	sibling.InvalidateActorCache()
+	if _, err := f.manager.AuthenticateSession(t.Context(), f.login.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.store.get("GetSessionByTokenHash"); got != 1 {
+		t.Fatalf("explicit invalidation through a Manager over the same store kept the cached actor: %v", f.store.calls)
+	}
+
+	f.store.reset()
+	if _, err := sibling.CreateResourceGroup(t.Context(), "sibling-group", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.AuthenticateSession(t.Context(), f.login.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.store.get("GetSessionByTokenHash"); got != 1 {
+		t.Fatalf("a mutation through a Manager over the same store kept the cached actor: %v", f.store.calls)
 	}
 }
 

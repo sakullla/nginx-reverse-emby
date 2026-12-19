@@ -252,7 +252,7 @@ func NewManager(store Store, options Options) *Manager {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Manager{store: store, sessionTTL: ttl, now: now, hot: newHotPathState()}
+	return &Manager{store: store, sessionTTL: ttl, now: now, hot: newHotPathState(store)}
 }
 
 func (m *Manager) EnsureDefaults(ctx context.Context) error {
@@ -670,7 +670,10 @@ func (m *Manager) AuthenticateSession(ctx context.Context, token string) (Actor,
 			return cloneCachedActor(cached.actor), nil
 		}
 	}
-	generation := actorCacheGeneration.Load()
+	var generation uint64
+	if m.hot != nil {
+		generation = m.hot.currentGeneration()
+	}
 	session, err := m.store.GetSessionByTokenHash(ctx, digest)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return Actor{}, err

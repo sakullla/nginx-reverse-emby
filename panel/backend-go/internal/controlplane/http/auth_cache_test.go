@@ -219,6 +219,12 @@ func TestRequestResourceTreatsOptionsAsListEndpoints(t *testing.T) {
 		{path: "/panel-api/agents/edge-1", kind: "agent", id: "edge-1", ok: true},
 		{path: "/panel-api/relay-listeners/7", kind: "relay_listener", id: "7", ok: true},
 		{path: "/panel-api/agents/edge-1/relay-listeners/7", kind: "relay_listener", id: "edge-1:7", ok: true},
+		// Only the exact options paths are list endpoints: sub-paths of a
+		// resource whose ID is "options" keep the resource-group check.
+		{path: "/panel-api/agents/options/apply", kind: "agent", id: "options", ok: true},
+		{path: "/panel-api/agents/options/traffic-policy", kind: "agent", id: "options", ok: true},
+		{path: "/panel-api/relay-listeners/options/extra", kind: "relay_listener", id: "options", ok: true},
+		{path: "/panel-api/agents/edge-1/relay-listeners/options/extra", kind: "relay_listener", id: "edge-1:options", ok: true},
 	}
 	for _, tc := range cases {
 		kind, id, ok := deps.requestResource(http.MethodGet, tc.path)
