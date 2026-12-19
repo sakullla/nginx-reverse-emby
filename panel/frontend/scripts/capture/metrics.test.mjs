@@ -37,10 +37,10 @@ describe('serviceFirstScreenProblems', () => {
     expect(serviceFirstScreenProblems(metric({ firstRowTop: null, firstRowBottom: null }), 390)[0]).toContain('no service row')
   })
 
-  it('requires at least 10 complete rows at 1360px and ignores the mobile rule there', () => {
-    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 10, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
-    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 11, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
-    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 9 }), 1360)[0]).toContain('>= 10')
+  it('requires at least 14 complete rows at 1360px and ignores the mobile rule there', () => {
+    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 14, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
+    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 15, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
+    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 13 }), 1360)[0]).toContain('>= 14')
   })
 
   it('enforces the exact 844px phone-height boundary at 390px', () => {

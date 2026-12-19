@@ -2,8 +2,8 @@
 //
 // serviceFirstScreen: opens /services with the default fixtures and the
 // default (list) view, then counts the service rows that are completely inside
-// the viewport and records where the first row starts and ends. Targets (ADR-5):
-// at least 10 complete rows at 1360x1000, and at 390px the first service row is
+// the viewport and records where the first row starts and ends. Targets (ADR-5,
+// raised for R6): at least 14 complete rows at 1360x1000, and at 390px the first service row is
 // completely visible - not just its top edge - within the viewport and within
 // a real phone screen height (844px, iPhone 12-15) even though the capture
 // viewport is taller.
@@ -11,7 +11,7 @@
 // config.mjs is imported lazily so serviceFirstScreenProblems stays a pure
 // function that unit tests can import without capture side effects.
 
-export const SERVICE_ROWS_MIN_DESKTOP = 10
+export const SERVICE_ROWS_MIN_DESKTOP = 14
 export const SERVICE_ROWS_DESKTOP_WIDTH = 1360
 export const SERVICE_FIRST_ROW_MOBILE_WIDTH = 390
 export const PHONE_VIEWPORT_HEIGHT = 844

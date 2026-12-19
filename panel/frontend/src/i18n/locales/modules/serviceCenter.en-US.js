@@ -151,6 +151,7 @@ export default {
       prevPage: 'Previous',
       nextPage: 'Next',
       pageDescription: 'Publish websites and ports from your private network safely — certificates and relays are handled automatically.',
+      aboutPage: 'About the service center',
       emptyDescription: 'Pick a common scenario to publish your first service in a few steps.',
       starterTitle: 'No services yet — pick a scenario to get started',
       starterWebTitle: 'Publish a Website / Emby / NAS',

@@ -536,7 +536,7 @@ describe('ServicesListPage', () => {
     expect(route.query.agentId).toBeUndefined()
   })
 
-  it('folds the filter row behind the narrow-screen toggle, which counts the active filters', async () => {
+  it('folds the filter row behind the toggle at every width, which counts the active filters', async () => {
     route.query = { agent_id: 'edge-1', status: 'failed', sort: 'name' }
     const wrapper = mountPage()
     await settle()
@@ -546,7 +546,8 @@ describe('ServicesListPage', () => {
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(toggle.text()).toContain('筛选')
     expect(toggle.text()).toContain('3')
-    // Folded only by the narrow-screen media query; the controls stay mounted.
+    // Folded by default so the list starts right below the toolbar; the
+    // controls stay mounted.
     expect(row.classes()).toContain('services-list-page__filters--collapsed')
     expect(row.find('[data-testid="services-filter-agent"]').exists()).toBe(true)
     await toggle.trigger('click')
@@ -554,6 +555,16 @@ describe('ServicesListPage', () => {
     expect(row.classes()).not.toContain('services-list-page__filters--collapsed')
     // Active filters stay visible as chips while the row is folded.
     expect(wrapper.find('[data-testid="filter-chip-agent_id"]').exists()).toBe(true)
+  })
+
+  it('keeps the page explanation behind an InfoTip instead of a description line', async () => {
+    const wrapper = mountPage()
+    await settle()
+    expect(wrapper.find('.page-header__description').exists()).toBe(false)
+    const info = wrapper.get('[data-testid="services-page-info"] [data-testid="info-tip-trigger"]')
+    expect(info.attributes('aria-label')).toBe('关于服务中心')
+    await info.trigger('click')
+    expect(wrapper.get('[data-testid="info-tip-bubble"]').text()).toContain('把内网网站与端口安全发布到公网')
   })
 
   it('saves, applies and deletes saved views in localStorage nre_services_saved_views', async () => {

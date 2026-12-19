@@ -1,12 +1,13 @@
 // Capture scenario: Service Center list (true empty 3-card starters, dense
-// rows with path badge / cycle traffic / certificate expiry, inline filter row
-// with entry and via NodePickers, saved views, needs-attention filter,
+// rows with path badge / cycle traffic / certificate expiry, filter row behind
+// the 筛选 toggle with entry and via NodePickers, saved views, needs-attention filter,
 // slide-over workbench create/edit/clone + confirm modal, compact cards,
 // filtered empty), service detail (health strip, 4 tabs + slide-over edit,
 // intent-grouped advanced options) and delete modal.
-// Also checks the density target: >= 11 complete rows in the viewport at
-// 1360x1000 and 900x1000 (two-line rows), >= 4 at 390 with the first row
-// completely visible within 844px, and that the list
+// Also checks the density target: >= 14 complete rows in the viewport at
+// 1360x1000, >= 13 (zh-CN) / >= 12 (en-US) at 900x1000 (two-line rows),
+// >= 5 at 390 with the first row completely visible within 844px, and that
+// the list
 // never asks for /services?all, the full /agents list or per-node relay
 // listener / traffic lists (record with NRE_CAPTURE_RECORD_REQUESTS=1; the
 // services-first-load step holds only the first load of /services).
@@ -336,8 +337,11 @@ export const steps = [
             backendVisible: Boolean(firstBackend && firstBackend.width > 0 && firstBackend.height > 0)
           }
         })
-        // Baseline density (08a0c0dc): 11 complete rows at 1360 and 900, 4 at 390.
-        const minRows = width >= 900 ? 11 : width <= 390 ? 4 : 0
+        // R6 density gate (baseline 08a0c0dc: 11 at 1360 and 900, 4 at 390):
+        // >= 14 complete rows at 1360, >= 13 (zh-CN) / 12 (en-US) at 900 and
+        // >= 5 at 390. Longer en-US labels may cost a row at 900.
+        const zh = L('zh', 'en') === 'zh'
+        const minRows = width >= 1360 ? 14 : width >= 900 ? (zh ? 13 : 12) : width <= 390 ? 5 : 0
         if (minRows && density.visible < minRows) {
           densityProblems.push(`expected >= ${minRows} service rows in the viewport at ${width}px, got ${density.visible}/${density.total}`)
         }
@@ -399,8 +403,8 @@ export const steps = [
         await capture('services-workbench-clone')
         await closeWorkbenchDrawer()
 
-        // 2. Inline filters: entry node picker open, then saved views.
-        // Narrow screens fold the filter row behind the 筛选 toggle.
+        // 2. Filters: entry node picker open, then saved views.
+        // The filter row folds behind the 筛选 toggle at every width.
         const filterToggle = page.locator('[data-testid="services-filter-toggle"]')
         if (await filterToggle.isVisible().catch(() => false)) {
           await filterToggle.click()

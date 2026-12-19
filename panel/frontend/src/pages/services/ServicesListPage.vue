@@ -1,6 +1,16 @@
 <template>
   <div class="services-list-page" data-testid="services-list-page" :aria-busy="isLoading ? 'true' : undefined">
-    <PageHeader :title="t('serviceShell.list.title')" :description="t('serviceCenter.list.pageDescription')" compact>
+    <!-- One-line header: the page explanation sits behind an InfoTip so the
+         list starts higher. -->
+    <PageHeader :title="t('serviceShell.list.title')" compact>
+      <template #badge>
+        <InfoTip
+          :label="t('serviceCenter.list.aboutPage')"
+          :content="t('serviceCenter.list.pageDescription')"
+          placement="bottom"
+          data-testid="services-page-info"
+        />
+      </template>
       <template #actions>
         <BaseButton
           v-if="items.length > 0"
@@ -61,11 +71,13 @@
         @clear-all="clearFilters"
       >
         <template #actions>
-          <!-- Narrow screens: the filter row folds behind this toggle (active
-               filters stay visible as chips). Hidden on wide screens. -->
+          <!-- The filter row folds behind this toggle at every width so the
+               list starts right below the toolbar; active filters stay
+               visible as chips and as the count on the toggle. -->
           <button
             type="button"
             class="services-list-page__filter-toggle"
+            :title="t('serviceCenter.filters.panelTitle')"
             :class="{ 'services-list-page__filter-toggle--active': activeFilterCount > 0 || filtersOpen }"
             :aria-expanded="filtersOpen ? 'true' : 'false'"
             aria-controls="services-filter-row"
@@ -73,7 +85,7 @@
             @click="filtersOpen = !filtersOpen"
           >
             <span class="i-ph-funnel-simple" aria-hidden="true"></span>
-            <span>{{ t('serviceCenter.filters.toggle') }}</span>
+            <span class="services-list-page__filter-toggle-label">{{ t('serviceCenter.filters.toggle') }}</span>
             <span
               v-if="activeFilterCount > 0"
               class="services-list-page__filter-toggle-count"
@@ -131,8 +143,7 @@
         </template>
       </FilterToolbar>
 
-      <!-- Filters: server-side; always visible on wide screens, behind the
-           toggle on narrow screens -->
+      <!-- Filters: server-side; shown when the 筛选 toggle is open -->
       <div
         id="services-filter-row"
         class="services-list-page__filters"
@@ -401,6 +412,7 @@ import {
   EmptyState,
   ErrorState,
   FilterToolbar,
+  InfoTip,
   PageHeader,
   ResourceList,
   SkeletonList
@@ -654,7 +666,7 @@ watch(items, (nextItems) => {
   selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
 })
 
-// Narrow screens only (CSS): the filter row is folded until opened.
+// The filter row is folded until opened (all widths).
 const filtersOpen = ref(false)
 const activeFilterCount = computed(() => (
   [agentFilter.value, viaAgentFilter.value, statusFilter.value, tagFilter.value].filter(Boolean).length +
@@ -946,7 +958,13 @@ async function confirmDelete() {
 }
 
 .services-list-page :deep(.page-header) {
-  margin-bottom: var(--space-1);
+  margin-bottom: 0;
+}
+
+@media (min-width: 641px) {
+  .services-list-page :deep(.page-header) {
+    align-items: center;
+  }
 }
 
 .services-list-page__plus {
@@ -959,8 +977,8 @@ async function confirmDelete() {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 2.25rem;
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  min-height: 2rem;
+  padding: 2px var(--space-1) 2px var(--space-3);
   border-radius: var(--radius-control);
   background: var(--color-warning-50);
   color: var(--color-warning-text);
@@ -1015,7 +1033,12 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
-/* Inline filters: one row on desktop, two columns on phones. */
+/* Filter row (behind the toggle): one row on desktop, two columns on
+   phones. */
+.services-list-page__filters.services-list-page__filters--collapsed {
+  display: none;
+}
+
 .services-list-page__filters {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1044,9 +1067,8 @@ async function confirmDelete() {
   white-space: nowrap;
 }
 
-/* Shown only where the filter row folds (see the 1100px media query). */
 .services-list-page__filter-toggle {
-  display: none;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   min-height: var(--control-height-md);
@@ -1182,8 +1204,9 @@ async function confirmDelete() {
   min-width: 0;
 }
 
+/* Compact column header (one text line). */
 .services-list-page__list :deep(.resource-list__header) {
-  min-height: 2rem;
+  min-height: 1.75rem;
   padding: 0;
 }
 
@@ -1308,19 +1331,10 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
-/* Narrow screens: the filter row folds behind the toggle so the list starts
-   right below the toolbar; opened, it uses three columns. */
+/* Tablets: the opened filter row uses three columns. */
 @media (max-width: 1100px) {
   .services-list-page__filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .services-list-page__filters--collapsed {
-    display: none;
-  }
-
-  .services-list-page__filter-toggle {
-    display: inline-flex;
   }
 
   /* Keep search, kind segments and the tools on one line down to tablets. */
@@ -1346,6 +1360,22 @@ async function confirmDelete() {
 
   .services-list-page__filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Phones: icon-only filter and saved-view triggers (they keep their
+     accessible names) so the tools and the view switch share one line. */
+  .services-list-page__filter-toggle {
+    padding: 0 var(--space-2-5);
+  }
+
+  .services-list-page__filter-toggle-label,
+  .services-list-page :deep(.svc-views__trigger-label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   /* Phones: labels above the controls so the values stay readable. */

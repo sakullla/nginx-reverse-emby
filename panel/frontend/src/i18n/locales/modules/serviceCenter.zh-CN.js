@@ -151,6 +151,7 @@ export default {
       prevPage: '上一页',
       nextPage: '下一页',
       pageDescription: '把内网网站与端口安全发布到公网，证书与中转由系统自动打理。',
+      aboutPage: '关于服务中心',
       emptyDescription: '选一个常见场景，几步就能把服务安全发布出去。',
       starterTitle: '还没有服务，选一个常用场景快速开始',
       starterWebTitle: '发布网站 / Emby / NAS',

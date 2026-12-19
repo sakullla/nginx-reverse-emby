@@ -507,8 +507,8 @@ button.svc-row__tag:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -682,8 +682,8 @@ button.svc-row__tag:hover {
     grid-template-areas:
       "main main actions"
       "status facts actions";
-    row-gap: var(--space-1);
-    padding: var(--space-1-5) var(--space-3);
+    row-gap: 2px;
+    padding: var(--space-1) var(--space-3);
   }
 
   /* Name and address side by side; the address wraps under the name only
