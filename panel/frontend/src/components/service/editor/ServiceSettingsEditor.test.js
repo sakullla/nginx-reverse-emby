@@ -667,6 +667,21 @@ describe('ServiceSettingsEditor — Unified 5-section workbench & low-friction s
     expect(wrapper.find('[data-testid="workbench-adv-entry-agent-select"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="relay-obfs-switch"] button').attributes('disabled')).toBeDefined()
     wrapper.unmount()
+
+    // Explicit path_mode='direct' on a single-online-node environment also stays hidden on first screen
+    const directWrapper = mount(ServiceSettingsEditor, {
+      props: {
+        mode: 'edit',
+        service: { ...BASE_WEB_SERVICE, routing: { path_mode: 'direct' } },
+        agents: [
+          { id: 'local', name: 'Local Node', status: 'online', config_blocked: '' },
+          { id: 'edge-offline', name: 'Offline Node', status: 'offline', config_blocked: '' }
+        ],
+        relayListeners: RELAY_LISTENERS
+      }
+    })
+    expect(directWrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
+    directWrapper.unmount()
   })
 
   it('uses inline BaseSwitch buttons (zero hidden checkbox inputs) with zero container scroll-jump', async () => {

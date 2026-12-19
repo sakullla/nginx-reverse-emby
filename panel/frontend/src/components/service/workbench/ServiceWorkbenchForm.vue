@@ -2,7 +2,7 @@
   <div
     ref="rootRef"
     class="svc-wb"
-    :class="`svc-wb--${mode}`"
+    :class="[`svc-wb--${mode}`, { 'svc-wb--in-drawer': inDrawer }]"
     data-testid="service-workbench-form"
   >
     <BaseCallout
@@ -774,6 +774,7 @@ import {
 } from '../composer/serviceTemplates'
 import PortAccessModeCards from '../composer/PortAccessModeCards.vue'
 import { buildHumanReadableChanges, computeServiceDiff } from '../editor/serviceDiff'
+import { shouldHideRoutingOnFirstScreen } from '../list/servicePresenter'
 import ServicePathPreviewBar from './ServicePathPreviewBar.vue'
 import ServiceConfirmSaveModal from './ServiceConfirmSaveModal.vue'
 import { useI18n } from '../../../i18n'
@@ -837,7 +838,8 @@ const props = defineProps({
   submitError: { type: String, default: '' },
   preview: { type: Object, default: null },
   previewLoading: { type: Boolean, default: false },
-  hideFooter: { type: Boolean, default: false }
+  hideFooter: { type: Boolean, default: false },
+  inDrawer: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['submit', 'save', 'reset', 'cancel', 'draft-change'])
@@ -953,11 +955,7 @@ const hasCrossNodeServiceAgent = computed(() => (
   Boolean(draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id)
 ))
 
-const isSingleNodeEnv = computed(() => (
-  (props.agents || []).length <= 1 &&
-  !hasCrossNodeServiceAgent.value &&
-  draft.path_mode === 'auto'
-))
+const isSingleNodeEnv = computed(() => shouldHideRoutingOnFirstScreen(props.agents, draft))
 
 function formatAgentLabel(agent) {
   const parts = [agent.name || agent.id]
@@ -1669,13 +1667,45 @@ defineExpose({
   color: var(--color-primary);
 }
 
+.svc-wb--in-drawer {
+  padding: var(--space-5) var(--space-5) 0;
+}
+
+.svc-wb--in-drawer .svc-wb__footer {
+  margin: 0 calc(-1 * var(--space-5));
+  padding: var(--space-3-5, 0.875rem) var(--space-5);
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  background: var(--color-bg-surface);
+  backdrop-filter: none;
+  box-shadow: 0 -1px 0 var(--color-border-subtle);
+}
+
 @media (max-width: 640px) {
   .svc-wb__kind-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .svc-wb--in-drawer {
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
   .svc-wb__footer {
     padding: var(--space-2-5) var(--space-3);
+    background: var(--color-bg-surface);
+    backdrop-filter: none;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    box-shadow: 0 -2px 10px color-mix(in srgb, var(--color-text-primary) 8%, transparent), 0 18px 0 var(--color-bg-page);
+  }
+
+  .svc-wb--in-drawer .svc-wb__footer {
+    margin: 0 calc(-1 * var(--space-4));
+    padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom, 0px));
+    border-radius: 0;
+    box-shadow: 0 -1px 0 var(--color-border-subtle);
   }
 }
 </style>

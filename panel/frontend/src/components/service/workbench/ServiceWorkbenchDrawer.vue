@@ -4,6 +4,7 @@
     :title="drawerTitle"
     :subtitle="drawerSubtitle"
     size="xl"
+    :flush="phase === 'form'"
     :before-close="handleBeforeClose"
     :prevent-close="saving"
     data-test="service-workbench-drawer"
@@ -26,6 +27,7 @@
       :submit-error="submitError"
       :preview="previewData"
       :preview-loading="previewLoading"
+      in-drawer
       @draft-change="handleDraftChange"
       @submit="handleCreateSubmit"
       @save="handleEditSave"
