@@ -2543,3 +2543,202 @@ func (s *GormStore) MarkSecretUsed(ctx context.Context, id string, at time.Time)
 		return tx.Model(&SecretRow{}).Where("id = ? AND retired_at IS NULL", id).Update("last_used_at", at).Error
 	})
 }
+
+// ListResourceBindingsForResources reads the bindings of the given resources
+// of one kind in one query. Resources without a binding are absent.
+func (s *GormStore) ListResourceBindingsForResources(ctx context.Context, kind string, ids []string) ([]ResourceBindingRow, error) {
+	ids = uniqueNonEmptyStrings(ids)
+	if len(ids) == 0 {
+		return []ResourceBindingRow{}, nil
+	}
+	var rows []ResourceBindingRow
+	err := s.db.WithContext(ctx).Where("resource_kind = ? AND resource_id IN ?", kind, ids).Order("resource_id ASC").Find(&rows).Error
+	return rows, err
+}
+
+// ResourceGroupQuotaStatuses is the batch form of ResourceGroupQuotaStatus:
+// it evaluates the metric for every group with a fixed number of reads and
+// returns one decision per requested group.
+func (s *GormStore) ResourceGroupQuotaStatuses(ctx context.Context, resourceGroupIDs []string, metric string) (map[string]QuotaDecision, error) {
+	groups := uniqueNonEmptyStrings(resourceGroupIDs)
+	out := make(map[string]QuotaDecision, len(groups))
+	if len(groups) == 0 {
+		return out, nil
+	}
+	usageIDs := make([]string, 0, len(groups))
+	usageIDByGroup := make(map[string]string, len(groups))
+	for _, groupID := range groups {
+		id := quotaUsageID(quotaScope{SubjectKind: "resource_group", SubjectID: groupID, ResourceGroupID: groupID}, metric)
+		usageIDs = append(usageIDs, id)
+		usageIDByGroup[groupID] = id
+	}
+	var usages []QuotaUsageRow
+	if err := s.db.WithContext(ctx).Where("id IN ?", usageIDs).Find(&usages).Error; err != nil {
+		return nil, err
+	}
+	usageByID := make(map[string]QuotaUsageRow, len(usages))
+	for _, usage := range usages {
+		usageByID[usage.ID] = usage
+	}
+	policiesByGroup, err := s.resourceGroupPolicies(ctx, groups, metric)
+	if err != nil {
+		return nil, err
+	}
+	policyUsageByID := map[string]QuotaPolicyUsageRow{}
+	if !isCountQuotaMetric(metric) {
+		policyUsageIDs := []string{}
+		for groupID, policies := range policiesByGroup {
+			for _, policy := range policies {
+				policyUsageIDs = append(policyUsageIDs, quotaPolicyUsageID(policy.ID, groupID))
+			}
+		}
+		if len(policyUsageIDs) > 0 {
+			var policyUsages []QuotaPolicyUsageRow
+			if err := s.db.WithContext(ctx).Where("id IN ?", policyUsageIDs).Find(&policyUsages).Error; err != nil {
+				return nil, err
+			}
+			for _, usage := range policyUsages {
+				policyUsageByID[usage.ID] = usage
+			}
+		}
+	}
+	now := time.Now().UTC()
+	for _, groupID := range groups {
+		usage := usageByID[usageIDByGroup[groupID]]
+		decision := QuotaDecision{Metric: metric, ResourceGroupID: groupID, Limit: -1, Allowed: true}
+		policies := policiesByGroup[groupID]
+		bestRemaining := int64(^uint64(0) >> 1)
+		bestAction, bestPolicyID := "", ""
+		for _, policy := range policies {
+			current := usage.Current
+			if !isCountQuotaMetric(metric) {
+				current = policyUsageByID[quotaPolicyUsageID(policy.ID, groupID)].Current
+				if policy.ResetAt != nil && !now.Before(*policy.ResetAt) {
+					current = 0
+				}
+			}
+			remaining := policy.Limit - current
+			if quotaPolicyPreferred(remaining, policy, bestRemaining, bestAction, bestPolicyID) {
+				bestRemaining, bestAction, bestPolicyID = remaining, policy.ExceedAction, policy.ID
+				decision.Current = current
+				decision.Limit, decision.ExceedAction, decision.RecoveryCondition, decision.ResetAt = policy.Limit, policy.ExceedAction, policy.RecoveryCondition, policy.ResetAt
+			}
+		}
+		if len(policies) == 0 {
+			decision.Current = usage.Current
+		}
+		decision.Allowed = decision.Limit < 0 || decision.Current <= decision.Limit
+		out[groupID] = decision
+	}
+	return out, nil
+}
+
+// ResourceGroupBandwidthStatuses evaluates the bandwidth policies of each
+// group against the sum of its fresh agent contributions without writing.
+// The decision equals what RefreshResourceGroupBandwidth would return at
+// now; the persisted usage rows are refreshed by traffic ingestion and the
+// periodic RefreshAllResourceGroupBandwidth job instead of by readers.
+func (s *GormStore) ResourceGroupBandwidthStatuses(ctx context.Context, resourceGroupIDs []string, now time.Time) (map[string]QuotaDecision, error) {
+	groups := uniqueNonEmptyStrings(resourceGroupIDs)
+	out := make(map[string]QuotaDecision, len(groups))
+	if len(groups) == 0 {
+		return out, nil
+	}
+	// The freshness cut-off is applied here rather than in SQL: updated_at
+	// values are written both with explicit (UTC) times and by GORM's
+	// auto-update (local time), and SQLite compares the stored strings, so
+	// an SQL comparison is only right when the host runs in UTC.
+	var contributions []QuotaUsageRow
+	if err := s.db.WithContext(ctx).
+		Select("subject_id", "resource_group_id", "current", "updated_at").
+		Where("subject_kind = ? AND metric = ? AND resource_group_id IN ?", "agent", agentBandwidthMetric, groups).
+		Find(&contributions).Error; err != nil {
+		return nil, err
+	}
+	freshSince := now.Add(-agentBandwidthFreshness)
+	totalByGroup := make(map[string]int64, len(groups))
+	for _, contribution := range contributions {
+		if contribution.UpdatedAt.Before(freshSince) {
+			continue
+		}
+		totalByGroup[contribution.ResourceGroupID] += contribution.Current
+	}
+	policiesByGroup, err := s.resourceGroupPolicies(ctx, groups, agentBandwidthMetric)
+	if err != nil {
+		return nil, err
+	}
+	for _, groupID := range groups {
+		current := totalByGroup[groupID]
+		decision := QuotaDecision{Metric: agentBandwidthMetric, ResourceGroupID: groupID, Current: current, Limit: -1, Allowed: true}
+		bestRemaining := int64(^uint64(0) >> 1)
+		bestAction, bestPolicyID := "", ""
+		for _, policy := range policiesByGroup[groupID] {
+			if policy.ResetAt != nil && !now.Before(*policy.ResetAt) {
+				policy.ResetAt = nil
+			}
+			remaining := policy.Limit - current
+			if quotaPolicyPreferred(remaining, policy, bestRemaining, bestAction, bestPolicyID) {
+				bestRemaining, bestAction, bestPolicyID = remaining, policy.ExceedAction, policy.ID
+				decision.Limit, decision.ExceedAction, decision.RecoveryCondition, decision.ResetAt = policy.Limit, policy.ExceedAction, policy.RecoveryCondition, policy.ResetAt
+			}
+		}
+		decision.Allowed = decision.Limit < 0 || current <= decision.Limit
+		out[groupID] = decision
+	}
+	return out, nil
+}
+
+// RefreshAllResourceGroupBandwidth runs RefreshResourceGroupBandwidth for
+// every group that has bandwidth usage or a bandwidth policy, so stale agent
+// contributions expire and the persisted group usage follows them even when
+// no heartbeat arrives. It returns the number of refreshed groups.
+func (s *GormStore) RefreshAllResourceGroupBandwidth(ctx context.Context, now time.Time) (int, error) {
+	var usageGroups []string
+	if err := s.db.WithContext(ctx).Model(&QuotaUsageRow{}).
+		Where("metric = ? AND resource_group_id <> ''", agentBandwidthMetric).
+		Distinct().Pluck("resource_group_id", &usageGroups).Error; err != nil {
+		return 0, err
+	}
+	var policyGroups []string
+	if err := s.db.WithContext(ctx).Model(&QuotaPolicyRow{}).
+		Where("subject_kind = ? AND metric = ?", "resource_group", agentBandwidthMetric).
+		Distinct().Pluck("subject_id", &policyGroups).Error; err != nil {
+		return 0, err
+	}
+	groups := uniqueNonEmptyStrings(usageGroups, policyGroups)
+	sort.Strings(groups)
+	refreshed := 0
+	var refreshErr error
+	for _, groupID := range groups {
+		if err := ctx.Err(); err != nil {
+			return refreshed, err
+		}
+		// RefreshResourceGroupBandwidth compares updated_at in SQL; the rows
+		// it expires were stamped by GORM in local time, so compare in it.
+		if _, err := s.RefreshResourceGroupBandwidth(ctx, groupID, now.Local()); err != nil {
+			refreshErr = errors.Join(refreshErr, fmt.Errorf("refresh bandwidth of resource group %s: %w", groupID, err))
+			continue
+		}
+		refreshed++
+	}
+	return refreshed, refreshErr
+}
+
+// resourceGroupPolicies loads the policies of the given groups for one
+// metric (subject = the group itself), ordered by policy ID per group.
+func (s *GormStore) resourceGroupPolicies(ctx context.Context, groups []string, metric string) (map[string][]QuotaPolicyRow, error) {
+	var policies []QuotaPolicyRow
+	if err := s.db.WithContext(ctx).
+		Where("subject_kind = ? AND subject_id IN ? AND metric = ?", "resource_group", groups, metric).
+		Order("id ASC").Find(&policies).Error; err != nil {
+		return nil, err
+	}
+	byGroup := make(map[string][]QuotaPolicyRow, len(groups))
+	for _, policy := range policies {
+		if policy.ResourceGroupID != policy.SubjectID {
+			continue
+		}
+		byGroup[policy.SubjectID] = append(byGroup[policy.SubjectID], policy)
+	}
+	return byGroup, nil
+}

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -49,7 +50,8 @@ func (d Dependencies) handleCertificates(w http.ResponseWriter, r *http.Request)
 func (d Dependencies) handleGlobalCertificates(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		query := r.URL.Query()
-		if query.Has("page") || query.Has("page_size") || query.Has("q") || query.Has("agent_id") || query.Has("enabled") || query.Has("status") {
+		if query.Has("page") || query.Has("page_size") || query.Has("q") || query.Has("agent_id") || query.Has("enabled") || query.Has("status") ||
+			query.Has("sort") || query.Has("expiring_within_days") || query.Has("tags") || query.Has("referenced") {
 			d.handleCertificatesList(w, r)
 			return
 		}
@@ -57,6 +59,12 @@ func (d Dependencies) handleGlobalCertificates(w http.ResponseWriter, r *http.Re
 	r = r.Clone(r.Context())
 	r.SetPathValue("agentID", "")
 	d.handleCertificates(w, r)
+}
+
+// certificateFilteredLister returns every filtered, sorted certificate
+// without paging (certificateService.ListFiltered).
+type certificateFilteredLister interface {
+	ListFiltered(context.Context, service.ListQuery) ([]service.ManagedCertificate, error)
 }
 
 func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Request) {
@@ -69,15 +77,29 @@ func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Requ
 	var meta service.PageMeta
 	var err error
 	if d.accessFilteringActive(r.Context()) {
-		certs, meta, err = authorizedListPage(query, func(q service.ListQuery) ([]service.ManagedCertificate, service.PageMeta, error) {
-			return d.CertificateService.ListPage(r.Context(), q)
-		}, func(items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
-			return d.filterCertificates(r.Context(), "", items)
-		})
+		if filtered, ok := d.CertificateService.(certificateFilteredLister); ok {
+			// One load and one visibility pass, then one page.
+			var all []service.ManagedCertificate
+			all, err = filtered.ListFiltered(r.Context(), query)
+			if err == nil {
+				all, err = d.filterCertificates(r.Context(), "", all)
+				certs, meta = service.ApplyPage(all, query)
+			}
+		} else {
+			certs, meta, err = authorizedListPage(query, func(q service.ListQuery) ([]service.ManagedCertificate, service.PageMeta, error) {
+				return d.CertificateService.ListPage(r.Context(), q)
+			}, func(items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
+				return d.filterCertificates(r.Context(), "", items)
+			})
+		}
 	} else {
 		certs, meta, err = d.CertificateService.ListPage(r.Context(), query)
 	}
 	if err != nil {
+		if isAccessError(err) {
+			writeAccessError(w, err)
+			return
+		}
 		status, payload := mapServiceError(err)
 		writeJSON(w, status, payload)
 		return

@@ -839,71 +839,113 @@ func (s *relayService) List(ctx context.Context, agentID string) ([]RelayListene
 	if err != nil {
 		return nil, err
 	}
+	return s.listenersFromRows(ctx, rows, nil)
+}
 
+// listenersFromRows converts supported rows to listeners. The canonical PKI
+// state is loaded once for the whole list (it decides whether every
+// listener is presented in PKI mode), not once per row. names, when set,
+// fills AgentName.
+func (s *relayService) listenersFromRows(ctx context.Context, rows []storage.RelayListenerRow, names map[string]string) ([]RelayListener, error) {
 	listeners := make([]RelayListener, 0, len(rows))
+	pkiLoaded, pkiEnabled := false, false
 	for _, row := range rows {
 		if !relayListenerRowSupported(row) {
 			continue
 		}
+		if !pkiLoaded {
+			enabled, err := s.canonicalPKIEnabled(ctx)
+			if err != nil {
+				return nil, err
+			}
+			pkiLoaded, pkiEnabled = true, enabled
+		}
 		listener := relayListenerFromRow(row)
-		if pkiEnabled, pkiErr := s.canonicalPKIEnabled(ctx); pkiErr != nil {
-			return nil, pkiErr
-		} else if pkiEnabled {
+		if pkiEnabled {
 			listener = relayListenerPKIMode(listener)
+		}
+		if names != nil {
+			if strings.TrimSpace(listener.AgentID) == "" {
+				listener.AgentID = row.AgentID
+			}
+			listener.AgentName = resolveAgentDisplayName(names, listener.AgentID)
 		}
 		listeners = append(listeners, listener)
 	}
 	return listeners, nil
 }
 
+// listListenersWithNames loads the listeners of one agent (or every agent
+// when agentID is empty) with their agent display names.
+func (s *relayService) listListenersWithNames(ctx context.Context, agentID string) ([]RelayListener, error) {
+	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+	if err != nil {
+		return nil, err
+	}
+	resolvedID := ""
+	if strings.TrimSpace(agentID) != "" {
+		resolvedID, err = s.ensureAgentExists(ctx, agentID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.store.ListRelayListeners(ctx, resolvedID)
+	if err != nil {
+		return nil, err
+	}
+	return s.listenersFromRows(ctx, rows, names)
+}
+
+// relayListenerSortFields are the sort fields of GET /relay-listeners and
+// /relay-listeners/options.
+var relayListenerSortFields = map[string]func(RelayListener) any{
+	"id":          func(item RelayListener) any { return item.ID },
+	"name":        func(item RelayListener) any { return item.Name },
+	"port":        func(item RelayListener) any { return relayListenerPort(item) },
+	"listen_port": func(item RelayListener) any { return item.ListenPort },
+	"host":        func(item RelayListener) any { return relayListenerHost(item) },
+	"agent_name":  func(item RelayListener) any { return item.AgentName },
+	"agent_id":    func(item RelayListener) any { return item.AgentID },
+	"enabled":     func(item RelayListener) any { return item.Enabled },
+	"revision":    func(item RelayListener) any { return item.Revision },
+}
+
+func relayListenerID(item RelayListener) int { return item.ID }
+
+// ListPage returns one page of relay listeners. Every filter (q with the
+// "#id=N" exact form, agent_id, enabled, tags, certificate_id, sync,
+// ownership, exclude_ids) applies before sort, total and paging.
 func (s *relayService) ListPage(ctx context.Context, query ListQuery) ([]RelayListener, PageMeta, error) {
 	query = NormalizeListQuery(query)
-	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
+	filtered, err := s.ListFiltered(ctx, query)
 	if err != nil {
 		return nil, PageMeta{}, err
 	}
+	page, meta := ApplyPage(filtered, query)
+	return page, meta, nil
+}
 
-	var rows []storage.RelayListenerRow
-	if query.AgentID != "" {
-		resolvedID, err := s.ensureAgentExists(ctx, query.AgentID)
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
-		rows, err = s.store.ListRelayListeners(ctx, resolvedID)
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
-	} else {
-		rows, err = s.store.ListRelayListeners(ctx, "")
-		if err != nil {
-			return nil, PageMeta{}, err
-		}
+// ListFiltered returns every relay listener that matches the query filters,
+// sorted, without paging. Handlers that filter by visibility use it to page
+// once after the visibility filter.
+func (s *relayService) ListFiltered(ctx context.Context, query ListQuery) ([]RelayListener, error) {
+	query = NormalizeListQuery(query)
+	listeners, err := s.listListenersWithNames(ctx, query.AgentID)
+	if err != nil {
+		return nil, err
 	}
 
 	syncRevisions := map[string]int{}
 	if query.Sync != "" {
 		revisions, syncErr := agentLastApplyRevisionMap(ctx, s.cfg, s.store)
 		if syncErr != nil {
-			return nil, PageMeta{}, syncErr
+			return nil, syncErr
 		}
 		syncRevisions = revisions
 	}
 
-	filtered := make([]RelayListener, 0, len(rows))
-	for _, row := range rows {
-		if !relayListenerRowSupported(row) {
-			continue
-		}
-		listener := relayListenerFromRow(row)
-		if pkiEnabled, pkiErr := s.canonicalPKIEnabled(ctx); pkiErr != nil {
-			return nil, PageMeta{}, pkiErr
-		} else if pkiEnabled {
-			listener = relayListenerPKIMode(listener)
-		}
-		if strings.TrimSpace(listener.AgentID) == "" {
-			listener.AgentID = row.AgentID
-		}
-		listener.AgentName = resolveAgentDisplayName(names, listener.AgentID)
+	filtered := make([]RelayListener, 0, len(listeners))
+	for _, listener := range listeners {
 		searchFields := []string{listener.Name, listener.PublicHost, listener.ListenHost, strconv.Itoa(listener.ListenPort), listener.AgentID, listener.AgentName, strings.Join(listener.Tags, " ")}
 		if listener.PublicPort > 0 {
 			publicPort := strconv.Itoa(listener.PublicPort)
@@ -912,7 +954,7 @@ func (s *relayService) ListPage(ctx context.Context, query ListQuery) ([]RelayLi
 				searchFields = append(searchFields, net.JoinHostPort(listener.PublicHost, publicPort))
 			}
 		}
-		if !matchesListQuery(query.Q, searchFields...) {
+		if !matchesListSearch(query.Q, listener.ID, searchFields...) {
 			continue
 		}
 		if !matchesEnabledFilter(query.Enabled, listener.Enabled) {
@@ -924,6 +966,12 @@ func (s *relayService) ListPage(ctx context.Context, query ListQuery) ([]RelayLi
 		if !matchesOptionalIntFilter(query.CertificateID, listener.CertificateID) {
 			continue
 		}
+		if !matchesRelayOwnership(query.Ownership, listener) {
+			continue
+		}
+		if !matchesExcludedIDs(query.ExcludeIDs, listener.ID) {
+			continue
+		}
 		if query.Sync != "" {
 			lastApplyRevision, agentKnown := syncRevisions[listener.AgentID]
 			if !matchesSyncFilter(query.Sync, listener.Revision, lastApplyRevision, agentKnown) {
@@ -932,11 +980,197 @@ func (s *relayService) ListPage(ctx context.Context, query ListQuery) ([]RelayLi
 		}
 		filtered = append(filtered, listener)
 	}
-	page, meta := ApplyPage(filtered, query)
-	return page, meta, nil
+	sortListItems(filtered, query.Sort, relayListenerSortFields, relayListenerID)
+	return filtered, nil
+}
+
+// matchesRelayOwnership applies the ownership filter: service-managed
+// listeners belong to a service, manual ones do not.
+func matchesRelayOwnership(ownership string, listener RelayListener) bool {
+	managed := listener.ManagedByServiceID != nil && *listener.ManagedByServiceID > 0
+	switch ownership {
+	case ListOwnershipManual:
+		return !managed
+	case ListOwnershipServiceManaged:
+		return managed
+	default:
+		return true
+	}
+}
+
+// Relay listener picker limits (GET /relay-listeners/options).
+const (
+	DefaultRelayListenerOptionsPageSize = 50
+	MaxRelayListenerOptionsPageSize     = 200
+	MaxRelayListenerOptionIDs           = 10000
+)
+
+// RelayListenerOption is one picker row of GET /relay-listeners/options.
+type RelayListenerOption struct {
+	ID        int      `json:"id"`
+	Name      string   `json:"name"`
+	AgentID   string   `json:"agent_id"`
+	AgentName string   `json:"agent_name"`
+	Host      string   `json:"host"`
+	Port      int      `json:"port"`
+	Enabled   bool     `json:"enabled"`
+	Status    string   `json:"status"`
+	Tags      []string `json:"tags"`
+}
+
+// RelayListenerOptionsQuery selects picker rows. Visible, when set, drops
+// listeners the caller may not see before counting and paging.
+type RelayListenerOptionsQuery struct {
+	Q       string
+	AgentID string
+	Enabled *bool
+	// Tags keeps listeners carrying any of the tags (OR, exact match), as
+	// the tags filter of /relay-listeners.
+	Tags       []string
+	ExcludeIDs []int
+	IDs        []int
+	Sort       string
+	Page       int
+	PageSize   int
+	IDsOnly    bool
+	Visible    func(RelayListener) (bool, error)
+}
+
+// RelayListenerOptionsPage is one page of picker rows, or with IDsOnly every
+// matching ID (capped at MaxRelayListenerOptionIDs).
+type RelayListenerOptionsPage struct {
+	Items     []RelayListenerOption
+	IDs       []int
+	Total     int
+	Page      int
+	PageSize  int
+	Truncated bool
+}
+
+// RelayListenerOptionOf presents one listener as a picker row.
+func RelayListenerOptionOf(listener RelayListener) RelayListenerOption {
+	tags := append([]string{}, listener.Tags...)
+	status := "active"
+	if !listener.Enabled {
+		status = "disabled"
+	}
+	agentName := listener.AgentName
+	if strings.TrimSpace(agentName) == "" {
+		agentName = listener.AgentID
+	}
+	return RelayListenerOption{
+		ID: listener.ID, Name: listener.Name, AgentID: listener.AgentID, AgentName: agentName,
+		Host: relayListenerHost(listener), Port: relayListenerPort(listener),
+		Enabled: listener.Enabled, Status: status, Tags: tags,
+	}
+}
+
+func relayListenerHost(listener RelayListener) string {
+	if host := strings.TrimSpace(listener.PublicHost); host != "" {
+		return host
+	}
+	if len(listener.BindHosts) > 0 {
+		return listener.BindHosts[0]
+	}
+	return listener.ListenHost
+}
+
+func relayListenerPort(listener RelayListener) int {
+	if listener.PublicPort > 0 {
+		return listener.PublicPort
+	}
+	return listener.ListenPort
+}
+
+// relayListenerOptionMatches searches id, name, host, port, node name, node
+// ID and tags; "#id=N" matches the ID only.
+func relayListenerOptionMatches(option RelayListenerOption, q string) bool {
+	if exactID, ok := exactIDQuery(q); ok {
+		return option.ID == exactID
+	}
+	id := strconv.Itoa(option.ID)
+	parts := []string{id, "#" + id, option.Name, option.Host, strconv.Itoa(option.Port), option.AgentName, option.AgentID}
+	if option.Host != "" && option.Port > 0 {
+		parts = append(parts, net.JoinHostPort(option.Host, strconv.Itoa(option.Port)))
+	}
+	parts = append(parts, option.Tags...)
+	return matchesListQuery(q, parts...)
+}
+
+// Options serves the relay listener picker: filters (q, agent, enabled,
+// tags, exclude_ids, ids), sort (default id) and
+// paging run over one load of the listeners.
+func (s *relayService) Options(ctx context.Context, query RelayListenerOptionsQuery) (RelayListenerOptionsPage, error) {
+	query.Q = strings.TrimSpace(query.Q)
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = DefaultRelayListenerOptionsPageSize
+	}
+	if query.PageSize > MaxRelayListenerOptionsPageSize {
+		query.PageSize = MaxRelayListenerOptionsPageSize
+	}
+	listeners, err := s.listListenersWithNames(ctx, query.AgentID)
+	if err != nil {
+		return RelayListenerOptionsPage{}, err
+	}
+	var wanted map[int]struct{}
+	if len(query.IDs) > 0 {
+		wanted = make(map[int]struct{}, len(query.IDs))
+		for _, id := range query.IDs {
+			wanted[id] = struct{}{}
+		}
+	}
+	matched := make([]RelayListener, 0, len(listeners))
+	for _, listener := range listeners {
+		if wanted != nil {
+			if _, ok := wanted[listener.ID]; !ok {
+				continue
+			}
+		}
+		if !matchesExcludedIDs(query.ExcludeIDs, listener.ID) || !matchesEnabledFilter(query.Enabled, listener.Enabled) || !matchesTagsFilter(query.Tags, listener.Tags) {
+			continue
+		}
+		if !relayListenerOptionMatches(RelayListenerOptionOf(listener), query.Q) {
+			continue
+		}
+		if query.Visible != nil {
+			visible, err := query.Visible(listener)
+			if err != nil {
+				return RelayListenerOptionsPage{}, err
+			}
+			if !visible {
+				continue
+			}
+		}
+		matched = append(matched, listener)
+	}
+	sortOrder := query.Sort
+	if strings.TrimSpace(sortOrder) == "" || relayListenerSortFields[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(sortOrder), "-"))] == nil {
+		sortOrder = "id"
+	}
+	sortListItems(matched, sortOrder, relayListenerSortFields, relayListenerID)
+	result := RelayListenerOptionsPage{Total: len(matched), Page: query.Page, PageSize: query.PageSize}
+	if query.IDsOnly {
+		limit := min(len(matched), MaxRelayListenerOptionIDs)
+		result.IDs = make([]int, 0, limit)
+		for _, listener := range matched[:limit] {
+			result.IDs = append(result.IDs, listener.ID)
+		}
+		result.Truncated = len(matched) > limit
+		return result, nil
+	}
+	page := applyOptionsPage(matched, query.Page, query.PageSize)
+	result.Items = make([]RelayListenerOption, 0, len(page))
+	for _, listener := range page {
+		result.Items = append(result.Items, RelayListenerOptionOf(listener))
+	}
+	return result, nil
 }
 
 func (s *relayService) Create(ctx context.Context, agentID string, input RelayListenerInput) (RelayListener, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return RelayListener{}, err
 	}
@@ -1123,6 +1357,7 @@ func (s *relayService) allocateRelayListenerID(
 }
 
 func (s *relayService) Update(ctx context.Context, agentID string, id int, input RelayListenerInput) (RelayListener, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	var err error
 	input, err = normalizeRelayListenerUpdateInput(id, input)
 	if err != nil {
@@ -1341,6 +1576,7 @@ func (s *relayService) rejectRevokedPKIListenerOwner(ctx context.Context, agentI
 }
 
 func (s *relayService) Delete(ctx context.Context, agentID string, id int) (RelayListener, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return RelayListener{}, err
 	}
@@ -1608,17 +1844,14 @@ func (s *relayService) ensureAgentExists(ctx context.Context, agentID string) (s
 	if s.cfg.EnableLocalAgent && resolvedID == s.cfg.LocalAgentID {
 		return resolvedID, nil
 	}
-
-	rows, err := s.store.ListAgents(ctx)
+	known, err := agentIDKnown(ctx, s.store, resolvedID)
 	if err != nil {
 		return "", err
 	}
-	for _, row := range rows {
-		if row.ID == resolvedID {
-			return resolvedID, nil
-		}
+	if !known {
+		return "", ErrAgentNotFound
 	}
-	return "", ErrAgentNotFound
+	return resolvedID, nil
 }
 
 func (s *relayService) bumpRemoteDesiredRevision(ctx context.Context, agentID string, revision int) error {

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -39,7 +41,28 @@ type ListQuery struct {
 	RelayListenerID *int
 	Sync            string
 	Referenced      *bool
+
+	// Sort orders the filtered items before paging: a field name, or
+	// -field for descending order. Each list documents its fields; an
+	// unknown field keeps the default order.
+	Sort string
+	// Ownership filters relay listeners: ListOwnershipManual or
+	// ListOwnershipServiceManaged ("managed" is accepted); anything else is
+	// normalized away (no filter).
+	Ownership string
+	// ExcludeIDs drops the listed resource IDs before counting and paging.
+	ExcludeIDs []int
+	// ExpiringWithinDays keeps certificates that are expired or expire
+	// within that many whole days (nil: no filter).
+	ExpiringWithinDays *int
 }
+
+const (
+	// ListOwnershipManual selects relay listeners created by hand.
+	ListOwnershipManual = "manual"
+	// ListOwnershipServiceManaged selects relay listeners a service owns.
+	ListOwnershipServiceManaged = "service_managed"
+)
 
 const (
 	// ListSyncApplied marks resources whose revision is covered by the owning
@@ -79,6 +102,18 @@ func NormalizeListQuery(query ListQuery) ListQuery {
 		query.Sync = ListSyncPending
 	default:
 		query.Sync = ""
+	}
+	switch strings.ToLower(strings.TrimSpace(query.Ownership)) {
+	case ListOwnershipManual:
+		query.Ownership = ListOwnershipManual
+	case ListOwnershipServiceManaged, "managed":
+		query.Ownership = ListOwnershipServiceManaged
+	default:
+		query.Ownership = ""
+	}
+	query.Sort = strings.TrimSpace(query.Sort)
+	if query.ExpiringWithinDays != nil && *query.ExpiringWithinDays < 0 {
+		query.ExpiringWithinDays = nil
 	}
 	if query.Page < 1 {
 		query.Page = 1
@@ -120,6 +155,135 @@ func ApplyPage[T any](items []T, query ListQuery) ([]T, PageMeta) {
 	page := make([]T, end-start)
 	copy(page, items[start:end])
 	return page, meta
+}
+
+// exactIDQuery recognizes the "#id=N" search the panel uses to jump to one
+// resource: it matches that ID only, so total and paging stay exact.
+func exactIDQuery(q string) (int, bool) {
+	q = strings.TrimSpace(q)
+	if len(q) < 4 || !strings.EqualFold(q[:4], "#id=") {
+		return 0, false
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(q[4:]))
+	if err != nil {
+		// A malformed exact-ID query matches nothing rather than every row.
+		return -1, true
+	}
+	return id, true
+}
+
+// matchesListSearch applies q to one resource: "#id=N" compares the ID,
+// anything else is a case-insensitive substring search over parts.
+func matchesListSearch(q string, id int, parts ...string) bool {
+	if exactID, ok := exactIDQuery(q); ok {
+		return exactID == id
+	}
+	return matchesListQuery(q, parts...)
+}
+
+// matchesExcludedIDs reports whether id is not excluded.
+func matchesExcludedIDs(excluded []int, id int) bool {
+	for _, value := range excluded {
+		if value == id {
+			return false
+		}
+	}
+	return true
+}
+
+// sortListItems orders items in place by the sort parameter ("field" or
+// "-field"); ties keep ascending ID order. Unknown fields leave the order
+// unchanged and report false.
+func sortListItems[T any](items []T, order string, fields map[string]func(T) any, id func(T) int) bool {
+	order = strings.TrimSpace(order)
+	desc := strings.HasPrefix(order, "-")
+	field := fields[strings.ToLower(strings.TrimPrefix(order, "-"))]
+	if field == nil {
+		return false
+	}
+	keys := make([]any, len(items))
+	for index := range items {
+		keys[index] = field(items[index])
+	}
+	indexes := make([]int, len(items))
+	for index := range indexes {
+		indexes[index] = index
+	}
+	sort.SliceStable(indexes, func(i, j int) bool {
+		left, right := indexes[i], indexes[j]
+		compared := compareListSortValues(keys[left], keys[right])
+		if desc {
+			compared = -compared
+		}
+		if compared != 0 {
+			return compared < 0
+		}
+		return id(items[left]) < id(items[right])
+	})
+	sorted := make([]T, len(items))
+	for position, index := range indexes {
+		sorted[position] = items[index]
+	}
+	copy(items, sorted)
+	return true
+}
+
+func compareListSortValues(left, right any) int {
+	switch l := left.(type) {
+	case int:
+		r, _ := right.(int)
+		return compareOrdered(l, r)
+	case int64:
+		r, _ := right.(int64)
+		return compareOrdered(l, r)
+	case bool:
+		r, _ := right.(bool)
+		return compareOrdered(boolRank(l), boolRank(r))
+	case string:
+		r, _ := right.(string)
+		if compared := strings.Compare(strings.ToLower(l), strings.ToLower(r)); compared != 0 {
+			return compared
+		}
+		return strings.Compare(l, r)
+	default:
+		return 0
+	}
+}
+
+func compareOrdered[V int | int64](left, right V) int {
+	switch {
+	case left < right:
+		return -1
+	case left > right:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func boolRank(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+// applyOptionsPage slices one page of a picker list. Unlike ApplyPage it
+// keeps the caller's page size (pickers allow larger pages than lists).
+func applyOptionsPage[T any](items []T, page, pageSize int) []T {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || len(items) == 0 {
+		return []T{}
+	}
+	pageIndex := page - 1
+	if pageIndex > (len(items)-1)/pageSize {
+		return []T{}
+	}
+	start := pageIndex * pageSize
+	end := min(start+pageSize, len(items))
+	return append([]T(nil), items[start:end]...)
 }
 
 func matchesListQuery(q string, parts ...string) bool {
@@ -272,15 +436,40 @@ func certificateReferenceSets(ctx context.Context, cfg config.Config, store cert
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, agentID := range agentIDs {
-		rows, err := store.ListHTTPRules(ctx, agentID)
-		if err != nil {
-			return nil, nil, err
-		}
+	addHostnames := func(rows []storage.HTTPRuleRow) {
 		for _, row := range rows {
 			if _, host, ok := parseRuleFrontendTarget(row.FrontendURL); ok {
 				hostnames[host] = struct{}{}
 			}
+		}
+	}
+	if services, ok, listErr := listServicesIfSupported(ctx, store); listErr != nil {
+		return nil, nil, listErr
+	} else if ok {
+		// The HTTP runtime entries are compiled from the services: compile
+		// them once for every known agent instead of once per agent.
+		compiled, compileErr := storage.CompileServicesRows(services)
+		if compileErr != nil {
+			return nil, nil, compileErr
+		}
+		known := make(map[string]struct{}, len(agentIDs))
+		for _, agentID := range agentIDs {
+			known[agentID] = struct{}{}
+		}
+		rows := make([]storage.HTTPRuleRow, 0, len(compiled.HTTPRules))
+		for _, row := range compiled.HTTPRules {
+			if _, ok := known[strings.TrimSpace(row.AgentID)]; ok {
+				rows = append(rows, row)
+			}
+		}
+		addHostnames(rows)
+	} else {
+		for _, agentID := range agentIDs {
+			rows, err := store.ListHTTPRules(ctx, agentID)
+			if err != nil {
+				return nil, nil, err
+			}
+			addHostnames(rows)
 		}
 	}
 	listeners, err := store.ListRelayListeners(ctx, "")
@@ -354,16 +543,33 @@ func ensureKnownAgentID(ctx context.Context, cfg config.Config, store agentListe
 	if cfg.EnableLocalAgent && resolvedID == cfg.LocalAgentID {
 		return resolvedID, nil
 	}
-	rows, err := store.ListAgents(ctx)
+	known, err := agentIDKnown(ctx, store, resolvedID)
 	if err != nil {
 		return "", err
 	}
+	if !known {
+		return "", ErrAgentNotFound
+	}
+	return resolvedID, nil
+}
+
+// agentIDKnown reports whether an agent row with the ID exists. It uses the
+// store's single-row lookup when available instead of loading every agent.
+func agentIDKnown(ctx context.Context, store agentLister, agentID string) (bool, error) {
+	if getter, ok := store.(agentRowGetter); ok {
+		_, found, err := getter.GetAgent(ctx, agentID)
+		return found, err
+	}
+	rows, err := store.ListAgents(ctx)
+	if err != nil {
+		return false, err
+	}
 	for _, row := range rows {
-		if row.ID == resolvedID {
-			return resolvedID, nil
+		if row.ID == agentID {
+			return true, nil
 		}
 	}
-	return "", ErrAgentNotFound
+	return false, nil
 }
 
 // compile-time guard that storage.AgentRow stays available to this helper package surface.

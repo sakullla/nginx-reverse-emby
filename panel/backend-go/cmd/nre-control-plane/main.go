@@ -1047,6 +1047,7 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	var runtimeStore *storage.GormStore
 	var alertSvc *service.AlertService
 	var serviceReconciler *service.ServiceReconciler
+	var bandwidthRefresher *service.TrafficBandwidthRefresher
 	closeServices := func() error {
 		service.SetDefaultCertificateAlertEmitter(nil)
 		var alertErr error
@@ -1056,6 +1057,9 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 		revisionReconciler.Close()
 		if serviceReconciler != nil {
 			_ = serviceReconciler.Close()
+		}
+		if bandwidthRefresher != nil {
+			_ = bandwidthRefresher.Close()
 		}
 		ddnsSvc.Close()
 		pkiErr := pkiSupervisor.Close()
@@ -1221,6 +1225,12 @@ func newControlPlaneRuntime(cfg config.Config, logger *log.Logger, bindDNSTokenR
 	revisionReconciler.Start()
 	alertSvc.Start()
 	serviceReconciler.Start()
+	// Summary reads no longer refresh the resource-group bandwidth usage;
+	// heartbeats and this job keep it current (stale contributions expire).
+	if cfg.TrafficStatsEnabled {
+		bandwidthRefresher = service.NewTrafficBandwidthRefresher(trafficSvc, service.DefaultTrafficBandwidthRefreshInterval, logger.Printf)
+		bandwidthRefresher.Start()
+	}
 
 	if agentControlHandler != nil {
 		logger.Printf("[agent-control] TLS listener %s (%s), mode %s", cfg.AgentControlListen, cfg.AgentControlHostname, cfg.ControlTransportMode)

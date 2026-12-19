@@ -671,16 +671,7 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 	if err != nil {
 		return TrafficSummary{}, err
 	}
-	usedSigned := int64(minUint64ToInt64(stats.accounted))
-	if found {
-		deltaAccounted := accountedDeltaBytes(policy.Direction, stats.rx, stats.tx, baseline.RawRXBytes, baseline.RawTXBytes)
-		usedSigned = int64(minUint64ToInt64(deltaAccounted)) + baseline.AdjustUsedBytes
-	}
-	if usedSigned < 0 {
-		usedSigned = 0
-	}
-	used := uint64(usedSigned)
-	blocked, reason := quotaBlocked(used, policy)
+	var quota *trafficQuotaState
 	if quotaStore, ok := s.store.(trafficQuotaStore); ok {
 		groupID := "default"
 		binding, bindingErr := quotaStore.GetResourceBinding(ctx, "agent", agentID)
@@ -693,40 +684,66 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 		if quotaErr != nil {
 			return TrafficSummary{}, quotaErr
 		}
+		bandwidth, quotaErr := s.groupBandwidthStatus(ctx, quotaStore, groupID)
+		if quotaErr != nil {
+			return TrafficSummary{}, quotaErr
+		}
+		quota = &trafficQuotaState{unified: unified, bandwidth: bandwidth}
+	}
+	summary := buildTrafficSummary(agentID, policy, start, end, stats, baseline, found, quota)
+	if includeBreakdowns {
+		breakdowns, err := s.summaryBreakdowns(ctx, agentID, summary.Policy, start, end)
+		if err != nil {
+			return TrafficSummary{}, err
+		}
+		summary.Aggregates = breakdowns.aggregates
+		summary.Services = filterVisibleTrafficServiceRows(ctx, breakdowns.services)
+		summary.RelayListeners = breakdowns.relayListeners
+		summary.HostTotal = breakdowns.hostTotal
+		summary.HostInterfaces = breakdowns.hostInterfaces
+	}
+	return summary, nil
+}
+
+// trafficQuotaState is the resource-group quota input of a summary.
+type trafficQuotaState struct {
+	unified   storage.QuotaDecision
+	bandwidth storage.QuotaDecision
+}
+
+// buildTrafficSummary derives the summary (without breakdowns) from the
+// loaded inputs. The per-agent summary and the batched summaries share it so
+// both report the same numbers.
+func buildTrafficSummary(agentID string, policy TrafficPolicy, start, end time.Time, stats cycleTrafficStats, baseline storage.AgentTrafficBaselineRow, baselineFound bool, quota *trafficQuotaState) TrafficSummary {
+	usedSigned := int64(minUint64ToInt64(stats.accounted))
+	if baselineFound {
+		deltaAccounted := accountedDeltaBytes(policy.Direction, stats.rx, stats.tx, baseline.RawRXBytes, baseline.RawTXBytes)
+		usedSigned = int64(minUint64ToInt64(deltaAccounted)) + baseline.AdjustUsedBytes
+	}
+	if usedSigned < 0 {
+		usedSigned = 0
+	}
+	used := uint64(usedSigned)
+	blocked, reason := quotaBlocked(used, policy)
+	if quota != nil {
 		var unifiedBlocked bool
 		var unifiedReason string
 		used, policy, unifiedBlocked, unifiedReason = applyUnifiedTrafficQuota(used, policy, unifiedTrafficQuota{
-			Limit:             unified.Limit,
-			Allowed:           unified.Allowed,
-			ExceedAction:      unified.ExceedAction,
-			RecoveryCondition: unified.RecoveryCondition,
+			Limit:             quota.unified.Limit,
+			Allowed:           quota.unified.Allowed,
+			ExceedAction:      quota.unified.ExceedAction,
+			RecoveryCondition: quota.unified.RecoveryCondition,
 		})
 		if unifiedBlocked {
 			blocked = true
 			reason = unifiedReason
 		}
-		bandwidth, quotaErr := quotaStore.RefreshResourceGroupBandwidth(ctx, groupID, s.now().UTC())
-		if quotaErr != nil {
-			return TrafficSummary{}, quotaErr
-		}
-		if !bandwidth.Allowed && bandwidth.ExceedAction == "disable" {
+		if !quota.bandwidth.Allowed && quota.bandwidth.ExceedAction == "disable" {
 			blocked = true
-			reason = unifiedQuotaBlockReason(bandwidth)
+			reason = unifiedQuotaBlockReason(quota.bandwidth)
 		}
 	}
 	blocked = blocked || quotaOverLimit(used, policy.MonthlyQuotaBytes) && policy.BlockWhenExceeded
-	breakdowns := trafficSummaryBreakdowns{
-		aggregates:     []TrafficSummaryBreakdown{},
-		services:       []TrafficSummaryBreakdown{},
-		relayListeners: []TrafficSummaryBreakdown{},
-		hostInterfaces: []TrafficSummaryBreakdown{},
-	}
-	if includeBreakdowns {
-		breakdowns, err = s.summaryBreakdowns(ctx, agentID, policy, start, end)
-		if err != nil {
-			return TrafficSummary{}, err
-		}
-	}
 	return TrafficSummary{
 		AgentID:           agentID,
 		Policy:            policy,
@@ -742,12 +759,34 @@ func (s *trafficService) summaryWithPolicyOptions(ctx context.Context, agentID s
 		OverQuota:         quotaOverLimit(used, policy.MonthlyQuotaBytes),
 		Blocked:           blocked,
 		BlockReason:       reason,
-		Aggregates:        breakdowns.aggregates,
-		Services:          filterVisibleTrafficServiceRows(ctx, breakdowns.services),
-		RelayListeners:    breakdowns.relayListeners,
-		HostTotal:         breakdowns.hostTotal,
-		HostInterfaces:    breakdowns.hostInterfaces,
-	}, nil
+		Aggregates:        []TrafficSummaryBreakdown{},
+		Services:          []TrafficSummaryBreakdown{},
+		RelayListeners:    []TrafficSummaryBreakdown{},
+		HostInterfaces:    []TrafficSummaryBreakdown{},
+	}
+}
+
+// trafficBandwidthStatusStore evaluates bandwidth policies without writing.
+type trafficBandwidthStatusStore interface {
+	ResourceGroupBandwidthStatuses(context.Context, []string, time.Time) (map[string]storage.QuotaDecision, error)
+}
+
+// groupBandwidthStatus is the bandwidth decision of one group for a read.
+// Reads never refresh the persisted bandwidth usage: that happens on
+// traffic ingestion and in the periodic RefreshBandwidth job. Stores without
+// the read-only evaluation fall back to the refresh.
+func (s *trafficService) groupBandwidthStatus(ctx context.Context, quotaStore trafficQuotaStore, groupID string) (storage.QuotaDecision, error) {
+	if reader, ok := s.store.(trafficBandwidthStatusStore); ok {
+		statuses, err := reader.ResourceGroupBandwidthStatuses(ctx, []string{groupID}, s.now().UTC())
+		if err != nil {
+			return storage.QuotaDecision{}, err
+		}
+		if decision, ok := statuses[groupID]; ok {
+			return decision, nil
+		}
+		return storage.QuotaDecision{Metric: "bandwidth_bytes_per_second", ResourceGroupID: groupID, Limit: -1, Allowed: true}, nil
+	}
+	return quotaStore.RefreshResourceGroupBandwidth(ctx, groupID, s.now().UTC())
 }
 
 func (s *trafficService) Trend(ctx context.Context, query TrafficTrendQuery) ([]TrafficTrendPoint, error) {
@@ -1393,6 +1432,14 @@ func (s *trafficService) BlockedAgentIDs(ctx context.Context) ([]string, error) 
 		agentIDs = visibleIDs
 	}
 	blocked := make([]string, 0)
+	if summaries, batchErr := s.batchSummaries(ctx, agentIDs); batchErr == nil {
+		for _, id := range agentIDs {
+			if summary, ok := summaries[id]; ok && summary.Blocked {
+				blocked = append(blocked, id)
+			}
+		}
+		return blocked, nil
+	}
 	for _, id := range agentIDs {
 		summary, err := s.overviewSummary(ctx, id, false)
 		if err != nil {
@@ -1430,16 +1477,32 @@ func (s *trafficService) overview(ctx context.Context, agentFilter string, granu
 		granularity = "day"
 	}
 	overviewAgents := make([]TrafficOverviewAgent, 0, len(agentIDs))
-	summaries := make(map[string]TrafficSummary, len(agentIDs))
+	targetIDs := make([]string, 0, len(agentIDs))
 	for _, id := range agentIDs {
 		if agentFilter != "" && id != agentFilter {
 			continue
 		}
-		summary, err := s.overviewSummary(ctx, id, includeBreakdowns)
-		if err != nil {
+		targetIDs = append(targetIDs, id)
+	}
+	// The overview answers only need the cycle totals, so every agent is
+	// summarized with the batched reads; the per-agent full summary is the
+	// fallback for stores without them.
+	summaries, batchErr := s.batchSummaries(ctx, targetIDs)
+	if batchErr != nil {
+		summaries = make(map[string]TrafficSummary, len(targetIDs))
+		for _, id := range targetIDs {
+			summary, err := s.overviewSummary(ctx, id, includeBreakdowns)
+			if err != nil {
+				continue
+			}
+			summaries[id] = summary
+		}
+	}
+	for _, id := range targetIDs {
+		summary, ok := summaries[id]
+		if !ok {
 			continue
 		}
-		summaries[id] = summary
 		name := id
 		if n, ok := agentNames[id]; ok {
 			name = n
@@ -1500,12 +1563,14 @@ func (s *trafficService) aggregateOverviewTrend(ctx context.Context, agentIDs []
 	if granularity == "" {
 		granularity = "day"
 	}
-	if scopeType == "" {
-		if trendStore, ok := s.store.(trafficAggregateTrendStore); ok {
+	if trendStore, ok := s.store.(trafficAggregateTrendStore); ok {
+		if scopeType == "" {
 			points, err := s.aggregateTotalTrend(ctx, trendStore, agentIDs, granularity)
 			if err == nil {
 				return points
 			}
+		} else if points, err := s.batchTrend(ctx, trendStore, agentIDs, scopeType, granularity); err == nil {
+			return points
 		}
 	}
 	type bucketKey struct{ bucketStart string }
@@ -1555,6 +1620,9 @@ func (s *trafficService) aggregateOverviewTrend(ctx context.Context, agentIDs []
 
 func (s *trafficService) aggregateTotalTrend(ctx context.Context, trendStore trafficAggregateTrendStore, agentIDs []string, granularity string) ([]TrafficTrendPoint, error) {
 	if normalizeTrafficGranularity(granularity) == "month" {
+		if points, err := s.batchTrend(ctx, trendStore, agentIDs, "", granularity); err == nil {
+			return points, nil
+		}
 		return s.aggregateTotalTrendByAgent(ctx, agentIDs, granularity)
 	}
 	from, to := s.defaultTrafficTrendWindow(granularity, time.Time{}, time.Time{})
@@ -1568,13 +1636,9 @@ func (s *trafficService) aggregateTotalTrend(ctx context.Context, trendStore tra
 	if err != nil {
 		return nil, err
 	}
-	policies := make(map[string]TrafficPolicy, len(agentIDs))
-	for _, agentID := range agentIDs {
-		row, err := s.store.GetTrafficPolicy(ctx, agentID)
-		if err != nil {
-			return nil, err
-		}
-		policies[agentID] = trafficPolicyFromRow(row)
+	policies, err := s.trafficPoliciesFor(ctx, agentIDs)
+	if err != nil {
+		return nil, err
 	}
 	hostAgents := map[string]struct{}{}
 	for _, row := range rows {
@@ -1829,19 +1893,8 @@ func (s *trafficService) aggregateTopRules(ctx context.Context, overviewResult T
 			agentIDs = append(agentIDs, agentID)
 		}
 		if normalizeTrafficGranularity(granularity) == "month" {
-			breakdownStore, ok := s.store.(trafficBreakdownStore)
-			if !ok {
-				for agentID, summary := range overviewResult.Summaries {
-					for _, list := range [][]TrafficSummaryBreakdown{summary.Services, summary.RelayListeners} {
-						for _, row := range list {
-							addRule(agentID, row)
-						}
-					}
-				}
-			} else {
-				if err := s.addAggregateTopRulesFromBreakdown(ctx, breakdownStore, overviewResult, granularity, addRule); err != nil {
-					return nil, err
-				}
+			if err := s.addAggregateTopRulesBatched(ctx, aggregateStore, overviewResult, granularity, addRule); err != nil {
+				return nil, err
 			}
 		} else {
 			from, to := s.defaultTrafficTrendWindow(granularity, time.Time{}, time.Time{})
@@ -1926,15 +1979,38 @@ func (s *trafficService) addAggregateTopRulesFromBreakdown(ctx context.Context, 
 
 func (s *trafficService) aggregateTopNodes(ctx context.Context, overviewResult TrafficOverviewResult, granularity string) ([]TrafficAggregateNode, error) {
 	topNodes := make([]TrafficAggregateNode, 0, len(overviewResult.Agents))
+	var batched map[string]cycleTrafficStats
+	if trendStore, ok := s.store.(trafficAggregateTrendStore); ok {
+		requests := make([]trafficStatsRequest, 0, len(overviewResult.Agents))
+		for _, agent := range overviewResult.Agents {
+			summary, ok := overviewResult.Summaries[agent.AgentID]
+			if !ok {
+				continue
+			}
+			from, to := s.defaultTrafficTrendWindowForPolicy(granularity, summary.Policy, time.Time{}, time.Time{})
+			requests = append(requests, trafficStatsRequest{agentID: agent.AgentID, direction: summary.Policy.Direction, granularity: granularity, from: from, to: to})
+		}
+		stats, err := s.batchTotalStats(ctx, trendStore, requests)
+		if err != nil {
+			return nil, err
+		}
+		batched = stats
+	}
 	for _, agent := range overviewResult.Agents {
 		summary, ok := overviewResult.Summaries[agent.AgentID]
 		if !ok {
 			continue
 		}
-		from, to := s.defaultTrafficTrendWindowForPolicy(granularity, summary.Policy, time.Time{}, time.Time{})
-		stats, err := s.totalStatsForWindow(ctx, agent.AgentID, summary.Policy, granularity, from, to)
-		if err != nil {
-			return nil, err
+		var stats cycleTrafficStats
+		if batched != nil {
+			stats = batched[agent.AgentID]
+		} else {
+			from, to := s.defaultTrafficTrendWindowForPolicy(granularity, summary.Policy, time.Time{}, time.Time{})
+			var err error
+			stats, err = s.totalStatsForWindow(ctx, agent.AgentID, summary.Policy, granularity, from, to)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if stats.accounted == 0 {
 			continue

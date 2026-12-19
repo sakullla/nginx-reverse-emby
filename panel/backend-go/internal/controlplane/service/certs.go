@@ -667,12 +667,25 @@ func (s *certificateService) List(ctx context.Context, agentID string) ([]Manage
 // ListPage returns one filtered page of certificates with their service
 // usage.
 func (s *certificateService) ListPage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
-	certs, meta, err := s.listCertificatePage(ctx, query)
+	query = NormalizeListQuery(query)
+	filtered, err := s.listCertificatesFiltered(ctx, query)
 	if err != nil {
 		return nil, PageMeta{}, err
 	}
+	certs, meta := ApplyPage(filtered, query)
 	certs, err = s.withServiceUsage(ctx, certs)
 	return certs, meta, err
+}
+
+// ListFiltered returns every certificate matching the query filters, sorted
+// and with service usage, without paging. Handlers that filter by
+// visibility page once after that filter.
+func (s *certificateService) ListFiltered(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
+	certs, err := s.listCertificatesFiltered(ctx, NormalizeListQuery(query))
+	if err != nil {
+		return nil, err
+	}
+	return s.withServiceUsage(ctx, certs)
 }
 
 // withServiceUsage fills UsedByServices: certificate usage is shown as the
@@ -682,8 +695,10 @@ func (s *certificateService) withServiceUsage(ctx context.Context, certs []Manag
 	if err != nil || !ok {
 		return certs, err
 	}
-	for index := range certs {
-		if refs := servicesUsingCertificate(services, certs[index]); len(refs) > 0 {
+	// One host index over the services serves every certificate (O(S + C)
+	// instead of matching every certificate against every service).
+	for index, refs := range servicesUsingCertificates(services, certs) {
+		if len(refs) > 0 {
 			certs[index].UsedByServices = refs
 		}
 	}
@@ -724,16 +739,18 @@ func (s *certificateService) listCertificates(ctx context.Context, agentID strin
 	return certs, nil
 }
 
-func (s *certificateService) listCertificatePage(ctx context.Context, query ListQuery) ([]ManagedCertificate, PageMeta, error) {
-	query = NormalizeListQuery(query)
+// listCertificatesFiltered applies every list filter (q with the "#id=N"
+// exact form, agent_id, enabled, status, tags, referenced,
+// expiring_within_days, exclude_ids) and the sort, before paging.
+func (s *certificateService) listCertificatesFiltered(ctx context.Context, query ListQuery) ([]ManagedCertificate, error) {
 	names, err := agentDisplayNameMap(ctx, s.cfg, s.store)
 	if err != nil {
-		return nil, PageMeta{}, err
+		return nil, err
 	}
 
 	rows, err := s.store.ListManagedCertificates(ctx)
 	if err != nil {
-		return nil, PageMeta{}, err
+		return nil, err
 	}
 
 	var refHostnames map[string]struct{}
@@ -741,12 +758,19 @@ func (s *certificateService) listCertificatePage(ctx context.Context, query List
 	if query.Referenced != nil {
 		hostnames, certIDs, refErr := certificateReferenceSets(ctx, s.cfg, s.store)
 		if refErr != nil {
-			return nil, PageMeta{}, refErr
+			return nil, refErr
 		}
 		refHostnames, refCertIDs = hostnames, certIDs
 	}
+	now := time.Now()
 	matchesExtended := func(cert ManagedCertificate) bool {
 		if !matchesTagsFilter(query.Tags, cert.Tags) {
+			return false
+		}
+		if !matchesExpiringWithinDays(query.ExpiringWithinDays, cert.NotAfter, now) {
+			return false
+		}
+		if !matchesExcludedIDs(query.ExcludeIDs, cert.ID) {
 			return false
 		}
 		return matchesReferencedFilter(query.Referenced, certificateReferenced(cert.Domain, cert.ID, refHostnames, refCertIDs))
@@ -756,7 +780,7 @@ func (s *certificateService) listCertificatePage(ctx context.Context, query List
 	if query.AgentID != "" {
 		resolvedID, err := s.ensureAgentExists(ctx, query.AgentID)
 		if err != nil {
-			return nil, PageMeta{}, err
+			return nil, err
 		}
 		for _, row := range rows {
 			cert := managedCertificateFromRow(row)
@@ -766,7 +790,7 @@ func (s *certificateService) listCertificatePage(ctx context.Context, query List
 			cert = overlayManagedCertificateForAgent(cert, resolvedID)
 			cert.AgentID = resolvedID
 			cert.AgentName = resolveAgentDisplayName(names, resolvedID)
-			if !matchesListQuery(query.Q, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
+			if !matchesListSearch(query.Q, cert.ID, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
 				continue
 			}
 			if !matchesEnabledFilter(query.Enabled, cert.Enabled) {
@@ -787,7 +811,7 @@ func (s *certificateService) listCertificatePage(ctx context.Context, query List
 				cert.AgentID = cert.TargetAgentIDs[0]
 				cert.AgentName = resolveAgentDisplayName(names, cert.AgentID)
 			}
-			if !matchesListQuery(query.Q, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
+			if !matchesListSearch(query.Q, cert.ID, cert.Domain, cert.Status, cert.Usage, cert.AgentID, cert.AgentName, strings.Join(cert.Tags, " "), strings.Join(cert.TargetAgentIDs, " ")) {
 				continue
 			}
 			if !matchesEnabledFilter(query.Enabled, cert.Enabled) {
@@ -803,11 +827,62 @@ func (s *certificateService) listCertificatePage(ctx context.Context, query List
 		}
 	}
 
-	page, meta := ApplyPage(filtered, query)
-	return page, meta, nil
+	sortListItems(filtered, query.Sort, certificateSortFields, certificateID)
+	return filtered, nil
+}
+
+// certificateSortFields are the sort fields of GET /certificates (paged).
+var certificateSortFields = map[string]func(ManagedCertificate) any{
+	"id":            func(cert ManagedCertificate) any { return cert.ID },
+	"domain":        func(cert ManagedCertificate) any { return cert.Domain },
+	"not_after":     func(cert ManagedCertificate) any { return certificateTimeSortKey(cert.NotAfter) },
+	"status":        func(cert ManagedCertificate) any { return cert.Status },
+	"last_issue_at": func(cert ManagedCertificate) any { return certificateTimeSortKey(cert.LastIssueAt) },
+	"agent_name":    func(cert ManagedCertificate) any { return cert.AgentName },
+	"enabled":       func(cert ManagedCertificate) any { return cert.Enabled },
+}
+
+func certificateID(cert ManagedCertificate) int { return cert.ID }
+
+// certificateTimeSortKey orders RFC 3339 timestamps; missing or invalid
+// values sort first.
+func certificateTimeSortKey(value string) int64 {
+	parsed, ok := parseCertificateTime(value)
+	if !ok {
+		return 0
+	}
+	return parsed.UnixNano()
+}
+
+func parseCertificateTime(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
+}
+
+// matchesExpiringWithinDays keeps certificates that are expired or have at
+// most days whole days left (the panel's "expiring soon" rule: 30 days means
+// less than 31 days remaining). Certificates without a valid not_after never
+// match. A nil filter matches everything.
+func matchesExpiringWithinDays(days *int, notAfter string, now time.Time) bool {
+	if days == nil {
+		return true
+	}
+	expiresAt, ok := parseCertificateTime(notAfter)
+	if !ok {
+		return false
+	}
+	return expiresAt.Before(now.Add(time.Duration(*days+1) * 24 * time.Hour))
 }
 
 func (s *certificateService) Create(ctx context.Context, agentID string, input ManagedCertificateInput) (ManagedCertificate, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return ManagedCertificate{}, err
 	}
@@ -948,6 +1023,7 @@ func (s *certificateService) createLegacy(ctx context.Context, agentID string, i
 }
 
 func (s *certificateService) Update(ctx context.Context, agentID string, id int, input ManagedCertificateInput) (ManagedCertificate, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return ManagedCertificate{}, err
 	}
@@ -1108,6 +1184,7 @@ func (s *certificateService) updateLegacy(ctx context.Context, agentID string, i
 }
 
 func (s *certificateService) Delete(ctx context.Context, agentID string, id int) (ManagedCertificate, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return ManagedCertificate{}, err
 	}
@@ -1263,6 +1340,7 @@ func (s *certificateService) assertManagedCertificateNotReferencedByRelayListene
 }
 
 func (s *certificateService) Issue(ctx context.Context, agentID string, id int) (ManagedCertificate, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return ManagedCertificate{}, err
 	}
@@ -2716,17 +2794,14 @@ func (s *certificateService) ensureAgentExists(ctx context.Context, agentID stri
 	if s.cfg.EnableLocalAgent && resolvedID == s.cfg.LocalAgentID {
 		return resolvedID, nil
 	}
-
-	rows, err := s.store.ListAgents(ctx)
+	known, err := agentIDKnown(ctx, s.store, resolvedID)
 	if err != nil {
 		return "", err
 	}
-	for _, row := range rows {
-		if row.ID == resolvedID {
-			return resolvedID, nil
-		}
+	if !known {
+		return "", ErrAgentNotFound
 	}
-	return "", ErrAgentNotFound
+	return resolvedID, nil
 }
 
 func (s *certificateService) assertCertificateDistributionTargetsAllowed(ctx context.Context, cert ManagedCertificate) error {

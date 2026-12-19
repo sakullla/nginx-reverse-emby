@@ -1521,3 +1521,68 @@ func parseTrafficTime(value string) (time.Time, error) {
 func nowTrafficTimestamp() string {
 	return formatTrafficTime(time.Now())
 }
+
+// ListTrafficPoliciesForAgents returns the traffic policy of every given
+// agent in one query, keyed by the resolved agent ID. Agents without a
+// stored policy get the default policy, exactly like GetTrafficPolicy.
+func (s *GormStore) ListTrafficPoliciesForAgents(ctx context.Context, agentIDs []string) (map[string]AgentTrafficPolicyRow, error) {
+	ids := normalizeTrafficAgentIDs(s, agentIDs)
+	out := make(map[string]AgentTrafficPolicyRow, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []AgentTrafficPolicyRow
+	if err := s.db.WithContext(ctx).Where("agent_id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		normalizeTrafficPolicyRow(&row)
+		out[row.AgentID] = row
+	}
+	for _, id := range ids {
+		if _, ok := out[id]; !ok {
+			out[id] = defaultTrafficPolicy(id)
+		}
+	}
+	return out, nil
+}
+
+// TrafficBaselineKey identifies one cycle baseline of one agent.
+type TrafficBaselineKey struct {
+	AgentID    string
+	CycleStart string
+}
+
+// ListTrafficBaselinesForAgents reads the baselines of the given (agent,
+// cycle start) pairs in one query. Pairs without a baseline are absent.
+func (s *GormStore) ListTrafficBaselinesForAgents(ctx context.Context, keys []TrafficBaselineKey) (map[TrafficBaselineKey]AgentTrafficBaselineRow, error) {
+	out := make(map[TrafficBaselineKey]AgentTrafficBaselineRow, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	wanted := make(map[TrafficBaselineKey]struct{}, len(keys))
+	agentIDs := make([]string, 0, len(keys))
+	cycleStarts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		key.AgentID = s.resolveAgentID(key.AgentID)
+		wanted[key] = struct{}{}
+		agentIDs = append(agentIDs, key.AgentID)
+		cycleStarts = append(cycleStarts, key.CycleStart)
+	}
+	agentIDs = normalizeTrafficAgentIDs(s, agentIDs)
+	cycleStarts = uniqueNonEmptyStrings(cycleStarts)
+	if len(cycleStarts) == 0 {
+		return out, nil
+	}
+	var rows []AgentTrafficBaselineRow
+	if err := s.db.WithContext(ctx).Where("agent_id IN ? AND cycle_start IN ?", agentIDs, cycleStarts).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		key := TrafficBaselineKey{AgentID: row.AgentID, CycleStart: row.CycleStart}
+		if _, ok := wanted[key]; ok {
+			out[key] = row
+		}
+	}
+	return out, nil
+}

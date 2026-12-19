@@ -136,13 +136,59 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
-	writeServiceListPage(w, page)
+	writeServiceListPage(w, page, d.servicePageTraffic(r.Context(), page.Items))
 }
 
-func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage) {
-	items := page.Items
-	if items == nil {
+// serviceTrafficSource computes the current-cycle traffic of services on
+// their entry agents with batched reads (trafficService.ServiceTraffic).
+type serviceTrafficSource interface {
+	ServiceTraffic(context.Context, []service.ServiceTrafficRef) (map[int]service.ServiceTraffic, error)
+}
+
+// servicePageTraffic returns the cycle traffic of the returned page only,
+// or nil when traffic statistics are disabled or unavailable (the list is
+// still served; the items then carry no traffic field).
+func (d Dependencies) servicePageTraffic(ctx context.Context, items []service.ServiceView) map[int]service.ServiceTraffic {
+	if !d.Config.TrafficStatsEnabled || len(items) == 0 {
+		return nil
+	}
+	source, ok := d.TrafficService.(serviceTrafficSource)
+	if !ok {
+		return nil
+	}
+	refs := make([]service.ServiceTrafficRef, 0, len(items))
+	for _, item := range items {
+		refs = append(refs, service.ServiceTrafficRef{ServiceID: item.ID, EntryAgentID: item.EntryAgentID})
+	}
+	traffic, err := source.ServiceTraffic(ctx, refs)
+	if err != nil {
+		return nil
+	}
+	return traffic
+}
+
+// serviceListItem is one /services item: the presented service plus its
+// cycle traffic. The view itself is shared with the cached snapshot and is
+// never modified; the traffic lives beside it.
+type serviceListItem struct {
+	service.ServiceView
+	Traffic *service.ServiceTraffic `json:"traffic,omitempty"`
+}
+
+func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage, traffic map[int]service.ServiceTraffic) {
+	var items any = page.Items
+	if page.Items == nil {
 		items = []service.ServiceView{}
+	} else if traffic != nil {
+		withTraffic := make([]serviceListItem, 0, len(page.Items))
+		for _, view := range page.Items {
+			item := serviceListItem{ServiceView: view}
+			if usage, ok := traffic[view.ID]; ok {
+				item.Traffic = &usage
+			}
+			withTraffic = append(withTraffic, item)
+		}
+		items = withTraffic
 	}
 	payload := map[string]any{
 		"ok":        true,

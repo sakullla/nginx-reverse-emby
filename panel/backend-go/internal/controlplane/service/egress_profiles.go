@@ -125,6 +125,7 @@ func (s *egressProfileService) Get(ctx context.Context, id int) (EgressProfile, 
 }
 
 func (s *egressProfileService) Create(ctx context.Context, input EgressProfileInput) (EgressProfile, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return EgressProfile{}, err
 	}
@@ -186,6 +187,7 @@ func (s *egressProfileService) createLegacy(ctx context.Context, input EgressPro
 }
 
 func (s *egressProfileService) Update(ctx context.Context, id int, input EgressProfileInput) (EgressProfile, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return EgressProfile{}, err
 	}
@@ -329,6 +331,7 @@ func (s *egressProfileService) updateLegacy(ctx context.Context, id int, input E
 }
 
 func (s *egressProfileService) Delete(ctx context.Context, id int) (EgressProfile, error) {
+	defer DefaultInvalidationBus().Invalidate()
 	if err := requireConfigMutationStore(s.store, s.mutationExecutor, s.revisionMutation); err != nil {
 		return EgressProfile{}, err
 	}

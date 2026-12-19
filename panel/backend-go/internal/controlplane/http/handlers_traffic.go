@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -336,4 +337,103 @@ func (d Dependencies) handleTrafficAggregate(w http.ResponseWriter, r *http.Requ
 		"top_rules":      result.TopRules,
 		"top_nodes":      result.TopNodes,
 	})
+}
+
+// trafficSummaryBatcher computes lightweight summaries of many agents with
+// batched reads (trafficService.Summaries).
+type trafficSummaryBatcher interface {
+	Summaries(context.Context, []string) (service.TrafficSummaryBatch, error)
+}
+
+// handleTrafficSummaries serves GET /traffic-summaries?agent_ids=a,b,...
+// (at most 100 ids): {summaries:{agent_id:{used_bytes, quota_bytes,
+// remaining_bytes, blocked, direction, cycle_start, cycle_end}}, failed:
+// {agent_id: reason}}. Values equal the per-agent traffic summary. Agents
+// the caller may not see are left out, as the per-agent summary refuses
+// them; an agent that cannot be summarized is listed in failed while the
+// others are still answered.
+func (d Dependencies) handleTrafficSummaries(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	if d.writeTrafficDisabledIfNeeded(w) {
+		return
+	}
+	ids := uniqueTrafficAgentIDs(parseCSVQuery(r.URL.Query().Get("agent_ids")))
+	if len(ids) > service.MaxTrafficSummaryBatch {
+		writeJSON(w, http.StatusBadRequest, errorPayload(fmt.Sprintf("at most %d agent_ids are allowed", service.MaxTrafficSummaryBatch)))
+		return
+	}
+	if d.accessFilteringActive(r.Context()) {
+		visible := make([]string, 0, len(ids))
+		for _, id := range ids {
+			ok, err := d.visibleResource(r.Context(), "agent", id)
+			if err != nil {
+				writeAccessError(w, err)
+				return
+			}
+			if ok {
+				visible = append(visible, id)
+			}
+		}
+		ids = visible
+	}
+	result := service.TrafficSummaryBatch{Summaries: map[string]service.TrafficSummaryLite{}, Failed: map[string]string{}}
+	if len(ids) > 0 {
+		if batcher, ok := d.TrafficService.(trafficSummaryBatcher); ok {
+			batch, err := batcher.Summaries(r.Context(), ids)
+			if err != nil {
+				status, payload := mapServiceError(err)
+				writeJSON(w, status, payload)
+				return
+			}
+			result = batch
+		} else {
+			var firstErr error
+			for _, id := range ids {
+				summary, err := d.TrafficService.Summary(r.Context(), id)
+				if err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					result.Failed[id] = err.Error()
+					continue
+				}
+				result.Summaries[id] = service.TrafficSummaryLite{
+					UsedBytes: summary.UsedBytes, QuotaBytes: summary.MonthlyQuotaBytes, RemainingBytes: summary.RemainingBytes,
+					Blocked: summary.Blocked, Direction: summary.Policy.Direction, CycleStart: summary.CycleStart, CycleEnd: summary.CycleEnd,
+				}
+			}
+			if len(result.Summaries) == 0 && firstErr != nil {
+				status, payload := mapServiceError(firstErr)
+				writeJSON(w, status, payload)
+				return
+			}
+		}
+	}
+	if result.Summaries == nil {
+		result.Summaries = map[string]service.TrafficSummaryLite{}
+	}
+	if result.Failed == nil {
+		result.Failed = map[string]string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"summaries": result.Summaries,
+		"failed":    result.Failed,
+	})
+}
+
+func uniqueTrafficAgentIDs(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	return out
 }

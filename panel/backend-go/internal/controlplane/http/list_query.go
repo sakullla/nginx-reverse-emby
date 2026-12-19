@@ -13,19 +13,70 @@ func parseListQuery(r *http.Request) service.ListQuery {
 	page, _ := strconv.Atoi(strings.TrimSpace(q.Get("page")))
 	pageSize, _ := strconv.Atoi(strings.TrimSpace(q.Get("page_size")))
 	return service.NormalizeListQuery(service.ListQuery{
-		AgentID:         q.Get("agent_id"),
-		Page:            page,
-		PageSize:        pageSize,
-		Q:               q.Get("q"),
-		Enabled:         parseOptionalBoolQuery(q.Get("enabled")),
-		Status:          q.Get("status"),
-		Tags:            parseCSVQuery(q.Get("tags")),
-		CertificateID:   parseOptionalIntQuery(q.Get("certificate_id")),
-		EgressProfileID: parseOptionalIntQuery(q.Get("egress_profile_id")),
-		RelayListenerID: parseOptionalIntQuery(q.Get("relay_listener_id")),
-		Sync:            q.Get("sync"),
-		Referenced:      parseOptionalBoolQuery(q.Get("referenced")),
+		AgentID:            q.Get("agent_id"),
+		Page:               page,
+		PageSize:           pageSize,
+		Q:                  q.Get("q"),
+		Enabled:            parseOptionalBoolQuery(q.Get("enabled")),
+		Status:             q.Get("status"),
+		Tags:               parseCSVQuery(q.Get("tags")),
+		CertificateID:      parseOptionalIntQuery(q.Get("certificate_id")),
+		EgressProfileID:    parseOptionalIntQuery(q.Get("egress_profile_id")),
+		RelayListenerID:    parseOptionalIntQuery(q.Get("relay_listener_id")),
+		Sync:               q.Get("sync"),
+		Referenced:         parseOptionalBoolQuery(q.Get("referenced")),
+		Sort:               parseSortQuery(q.Get("sort"), q.Get("order")),
+		Ownership:          q.Get("ownership"),
+		ExcludeIDs:         parseIntCSVQuery(q.Get("exclude_ids")),
+		ExpiringWithinDays: parseOptionalNonNegativeIntQuery(q.Get("expiring_within_days")),
 	})
+}
+
+// parseSortQuery reads sort=field or sort=-field; order=desc turns a plain
+// field into its descending form.
+func parseSortQuery(sort, order string) string {
+	sort = strings.TrimSpace(sort)
+	if sort != "" && !strings.HasPrefix(sort, "-") && strings.EqualFold(strings.TrimSpace(order), "desc") {
+		return "-" + sort
+	}
+	return sort
+}
+
+// parseIntCSVQuery splits a comma-separated list of positive integers;
+// invalid items are ignored.
+func parseIntCSVQuery(raw string) []int {
+	items := parseCSVQuery(raw)
+	if len(items) == 0 {
+		return nil
+	}
+	values := make([]int, 0, len(items))
+	seen := make(map[int]struct{}, len(items))
+	for _, item := range items {
+		value, err := strconv.Atoi(item)
+		if err != nil || value <= 0 {
+			continue
+		}
+		if _, dup := seen[value]; dup {
+			continue
+		}
+		seen[value] = struct{}{}
+		values = append(values, value)
+	}
+	return values
+}
+
+// parseOptionalNonNegativeIntQuery parses a non-negative integer query
+// value; empty or invalid values yield nil (no filter).
+func parseOptionalNonNegativeIntQuery(raw string) *int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 0 {
+		return nil
+	}
+	return &value
 }
 
 // parseCSVQuery splits a comma-separated query value into trimmed non-empty items.
@@ -71,10 +122,10 @@ func parseOptionalBoolQuery(raw string) *bool {
 
 func writeListPageJSON(w http.ResponseWriter, collectionKey string, items any, meta service.PageMeta) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
+		"ok":          true,
 		collectionKey: items,
-		"total":      meta.Total,
-		"page":       meta.Page,
-		"page_size":  meta.PageSize,
+		"total":       meta.Total,
+		"page":        meta.Page,
+		"page_size":   meta.PageSize,
 	})
 }

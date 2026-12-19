@@ -1,0 +1,157 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+// newCertsListFixture seeds five certificates on two nodes (not_after
+// relative to now) and three web services using some of their hosts:
+//
+//	1 a.example        edge-a  expires in 10 days      [media]
+//	2 b.example        edge-a  expired 2 days ago      []
+//	3 *.wild.example   edge-b  expires in 30.5 days    [media]
+//	4 d.example        edge-b  expires in 31.5 days    []
+//	5 e.example        edge-b  no not_after            []
+func newCertsListFixture(t *testing.T) (*certificateService, *storage.GormStore) {
+	t.Helper()
+	store, err := newServiceSQLiteStore(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	for _, agent := range []storage.AgentRow{
+		{ID: "edge-a", Name: "Alpha node", AgentToken: "edge-a-token"},
+		{ID: "edge-b", Name: "Bravo node", AgentToken: "edge-b-token"},
+	} {
+		if err := store.SaveAgent(ctx, agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	at := func(offset time.Duration) string { return now.Add(offset).Format(time.RFC3339) }
+	cert := func(id int, domain, agentID, notAfter, tags, lastIssue string) storage.ManagedCertificateRow {
+		return storage.ManagedCertificateRow{
+			ID: id, Domain: domain, Enabled: true, Scope: "domain", IssuerMode: "local_http01",
+			TargetAgentIDs: fmt.Sprintf(`[%q]`, agentID), Status: "active", AgentReports: `{}`, ACMEInfo: `{}`,
+			Usage: "https", CertificateType: "acme", TagsJSON: tags, Revision: 1, NotAfter: notAfter, LastIssueAt: lastIssue,
+		}
+	}
+	day := 24 * time.Hour
+	if err := store.SaveManagedCertificates(ctx, []storage.ManagedCertificateRow{
+		cert(1, "a.example", "edge-a", at(10*day), `["media"]`, at(-80*day)),
+		cert(2, "b.example", "edge-a", at(-2*day), `[]`, at(-92*day)),
+		cert(3, "*.wild.example", "edge-b", at(30*day+12*time.Hour), `["media"]`, at(-60*day)),
+		cert(4, "d.example", "edge-b", at(31*day+12*time.Hour), `[]`, at(-59*day)),
+		cert(5, "e.example", "edge-b", "", `[]`, ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	web := func(id int, host, agentID string) storage.Service {
+		return storage.Service{
+			ID: id, Name: host, Kind: storage.ServiceKindWeb, EntryAgentID: agentID, Enabled: true, Revision: 1,
+			Entry:    storage.ServiceEntryPoint{FrontendURL: "https://" + host},
+			Backends: []storage.ServiceBackend{{URL: "http://127.0.0.1:8096"}},
+			Routing:  storage.ServiceRouting{PathMode: storage.ServicePathDirect},
+			Tags:     []string{}, CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+		}
+	}
+	if err := store.SaveServices(ctx, []storage.Service{
+		web(11, "a.example", "edge-a"), web(12, "media.wild.example", "edge-b"), web(13, "d.example", "edge-b"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{EnableLocalAgent: true, LocalAgentID: "local", LocalAgentName: "local"}
+	return NewCertificateService(cfg, store), store
+}
+
+func certIDs(certs []ManagedCertificate) []int {
+	ids := make([]int, 0, len(certs))
+	for _, cert := range certs {
+		ids = append(ids, cert.ID)
+	}
+	return ids
+}
+
+// Paged /certificates: sort, expiring_within_days, exclude_ids and the
+// "#id=N" search apply before total and paging.
+func TestCertificateListPageSortAndExpiringFilter(t *testing.T) {
+	svc, _ := newCertsListFixture(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		query ListQuery
+		ids   []int
+		total int
+	}{
+		{"default order", ListQuery{}, []int{1, 2, 3, 4, 5}, 5},
+		{"sort by not_after", ListQuery{Sort: "not_after"}, []int{5, 2, 1, 3, 4}, 5},
+		{"sort by not_after desc", ListQuery{Sort: "-not_after"}, []int{4, 3, 1, 2, 5}, 5},
+		{"sort by domain", ListQuery{Sort: "domain"}, []int{3, 1, 2, 4, 5}, 5},
+		{"sort by last issue desc", ListQuery{Sort: "-last_issue_at"}, []int{4, 3, 1, 2, 5}, 5},
+		// 30 days: expired, or at most 30 whole days left (the panel's rule).
+		{"expiring within 30 days", ListQuery{ExpiringWithinDays: intsPtr(30)}, []int{1, 2, 3}, 3},
+		{"expiring within 7 days", ListQuery{ExpiringWithinDays: intsPtr(7)}, []int{2}, 1},
+		{"expiring within 0 days", ListQuery{ExpiringWithinDays: intsPtr(0)}, []int{2}, 1},
+		{"expiring paged", ListQuery{ExpiringWithinDays: intsPtr(30), Sort: "-not_after", Page: 2, PageSize: 2}, []int{2}, 3},
+		{"expiring on one node", ListQuery{ExpiringWithinDays: intsPtr(30), AgentID: "edge-b"}, []int{3}, 1},
+		{"exact id", ListQuery{Q: "#id=4"}, []int{4}, 1},
+		{"exact id with other filters", ListQuery{Q: "#id=4", ExpiringWithinDays: intsPtr(30)}, []int{}, 0},
+		{"exclude ids", ListQuery{ExcludeIDs: []int{2, 4}}, []int{1, 3, 5}, 3},
+		{"tags and expiring", ListQuery{Tags: []string{"media"}, ExpiringWithinDays: intsPtr(15)}, []int{1}, 1},
+	} {
+		page, meta, err := svc.ListPage(ctx, tc.query)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := certIDs(page); !reflect.DeepEqual(got, tc.ids) || meta.Total != tc.total {
+			t.Fatalf("%s: ids %v total %d, want %v total %d", tc.name, got, meta.Total, tc.ids, tc.total)
+		}
+	}
+	all, err := svc.ListFiltered(ctx, ListQuery{ExpiringWithinDays: intsPtr(30), PageSize: 1})
+	if err != nil || !reflect.DeepEqual(certIDs(all), []int{1, 2, 3}) {
+		t.Fatalf("ListFiltered ignores paging: %v %v", certIDs(all), err)
+	}
+}
+
+// Service usage comes from one host index and equals the per-certificate
+// match.
+func TestCertificateServiceUsageUsesOneIndex(t *testing.T) {
+	svc, store := newCertsListFixture(t)
+	ctx := context.Background()
+	certs, err := svc.List(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	services, err := store.ListServices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := map[int][]int{}
+	for _, cert := range certs {
+		want := servicesUsingCertificate(services, cert)
+		if len(want) == 0 {
+			want = nil
+		}
+		if !reflect.DeepEqual(cert.UsedByServices, want) {
+			t.Fatalf("certificate %d usage = %+v, per-certificate match %+v", cert.ID, cert.UsedByServices, want)
+		}
+		for _, ref := range cert.UsedByServices {
+			usage[cert.ID] = append(usage[cert.ID], ref.ID)
+		}
+	}
+	if !reflect.DeepEqual(usage, map[int][]int{1: {11}, 3: {12}, 4: {13}}) {
+		t.Fatalf("usage = %v", usage)
+	}
+	page, _, err := svc.ListPage(ctx, ListQuery{Q: "#id=3"})
+	if err != nil || len(page) != 1 || len(page[0].UsedByServices) != 1 || page[0].UsedByServices[0].ID != 12 {
+		t.Fatalf("paged usage = %+v %v", page, err)
+	}
+}
