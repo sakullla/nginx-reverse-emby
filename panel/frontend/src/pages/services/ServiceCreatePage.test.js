@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
+import { QueryClient, VueQueryPlugin, notifyManager } from '@tanstack/vue-query'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ServiceCreatePage from './ServiceCreatePage.vue'
 import { LAST_ENTRY_AGENT_KEY, PREVIEW_DEBOUNCE_MS } from '../../components/service/composer'
 import { collectLeakedChinese, useEnglishLocale } from '../../test/zeroLeak'
+import { resetPickerStack } from '../../components/pickers/pickerStack.js'
+import { resetRecentPicksCache } from '../../components/pickers/recentPicks.js'
 
 const DEFAULT_AGENTS = [
   { id: 'local', name: 'Local Node', status: 'online', config_blocked: '' },
@@ -12,23 +15,42 @@ const DEFAULT_AGENTS = [
   { id: 'edge-old', name: 'Legacy Edge', status: 'online', config_blocked: 'needs_upgrade' }
 ]
 
-const mockAgents = ref([...DEFAULT_AGENTS])
+// The page never loads the full /agents list: node facts come from /agents/options.
+let agentRows = [...DEFAULT_AGENTS]
+const mockFetchAgentOptions = vi.fn()
+const mockFetchRelayListenerOptions = vi.fn()
+const mockFetchAgents = vi.fn()
+
+function optionRow(agent) {
+  return { id: agent.id, name: agent.name, status: agent.status, online: agent.status === 'online', host: agent.id, tags: [] }
+}
+
+function agentOptionsReply(params = {}) {
+  let rows = agentRows
+  if (params.ids) rows = rows.filter((agent) => params.ids.includes(agent.id))
+  if (params.status === 'online') rows = rows.filter((agent) => agent.status === 'online')
+  if (params.status === 'upgrade') rows = rows.filter((agent) => agent.config_blocked === 'needs_upgrade')
+  const size = params.pageSize || 50
+  return { items: rows.slice(0, size).map(optionRow), total: rows.length, page: 1, page_size: size }
+}
 const mockPreviewMutateAsync = vi.fn()
 const mockCreateMutateAsync = vi.fn()
 const mockLiveService = ref(null)
 const mockFetchPluginCapabilitiesStatus = vi.fn()
 
-vi.mock('../../hooks/useAgents', () => ({
-  useAgents: () => ({ data: mockAgents })
+vi.mock('../../context/useAuthState', () => ({
+  useAuthState: () => ({ hasToken: ref(true) })
 }))
 
-vi.mock('../../hooks/useRelayListeners', () => ({
-  useAllRelayListeners: () => ({
-    data: ref([
-      { id: 1, name: 'hk-relay', agent_id: 'edge-1', listen_port: 40001, public_host: 'hk.example.com', enabled: true }
-    ])
-  })
-}))
+vi.mock('../../api', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
+    fetchRelayListenerOptions: (...args) => mockFetchRelayListenerOptions(...args),
+    fetchAgents: (...args) => mockFetchAgents(...args)
+  }
+})
 
 vi.mock('../../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({
@@ -58,6 +80,7 @@ const DIRECT_PLAN = {
 }
 
 const mounted = []
+const queryClients = []
 
 async function mountPage(path = '/services/new') {
   const router = createRouter({
@@ -70,9 +93,11 @@ async function mountPage(path = '/services/new') {
   })
   await router.push(path)
   await router.isReady()
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queryClients.push(queryClient)
   const wrapper = mount(ServiceCreatePage, {
     attachTo: document.body,
-    global: { plugins: [router] }
+    global: { plugins: [router, [VueQueryPlugin, { queryClient }]] }
   })
   mounted.push(wrapper)
   await flushPromises()
@@ -85,10 +110,13 @@ async function settlePreview() {
   await flushPromises()
 }
 
-async function selectBaseOption(wrapper, testId, value) {
-  await wrapper.get(`[data-testid="${testId}"] .base-select__trigger`).trigger('click')
-  const option = document.body.querySelector(`.base-select__list [role="option"][data-value="${value}"]`)
-  expect(option, `option ${value} in ${testId}`).toBeTruthy()
+async function pickNode(wrapper, testId, key) {
+  await wrapper.get(`[data-testid="${testId}"] .resource-picker__trigger`).trigger('click')
+  await flushPromises()
+  await nextTick()
+  const panelId = wrapper.get(`[data-testid="${testId}"] .resource-picker__trigger`).attributes('aria-controls')
+  const option = document.getElementById(panelId).querySelector(`[role="option"][data-key="${key}"]:not([data-pinned])`)
+  expect(option, `${testId} option ${key}`).toBeTruthy()
   option.click()
   await flushPromises()
 }
@@ -97,10 +125,35 @@ function submitButton(wrapper) {
   return wrapper.get('[data-testid="wizard-submit-btn"]')
 }
 
+// Publish: the button opens a one-screen summary; confirming creates the service.
+async function publish(wrapper) {
+  await submitButton(wrapper).trigger('click')
+  await flushPromises()
+  const confirm = document.body.querySelector('[data-testid="confirm-save-btn"]')
+  if (confirm) {
+    confirm.click()
+    await flushPromises()
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  // vue-query batches notifications with setTimeout, which these tests fake.
+  notifyManager.setScheduler((cb) => queueMicrotask(cb))
   localStorage.clear()
-  mockAgents.value = [...DEFAULT_AGENTS]
+  resetPickerStack()
+  resetRecentPicksCache()
+  agentRows = [...DEFAULT_AGENTS]
+  mockFetchAgents.mockReset()
+  mockFetchAgentOptions.mockReset()
+  mockFetchAgentOptions.mockImplementation(async (params) => agentOptionsReply(params))
+  mockFetchRelayListenerOptions.mockReset()
+  mockFetchRelayListenerOptions.mockResolvedValue({
+    items: [{ id: 1, name: 'hk-relay', agent_id: 'edge-1', agent_name: 'Edge HK', host: 'hk.example.com', port: 40001, enabled: true, status: 'active', tags: [] }],
+    total: 1,
+    page: 1,
+    page_size: 50
+  })
   mockPreviewMutateAsync.mockReset()
   mockCreateMutateAsync.mockReset()
   mockLiveService.value = null
@@ -113,8 +166,10 @@ beforeEach(() => {
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
+  while (queryClients.length) queryClients.pop().clear()
   document.body.innerHTML = ''
   vi.useRealTimers()
+  notifyManager.setScheduler((cb) => setTimeout(cb, 0))
 })
 
 describe('ServiceCreatePage — unified workbench flow', () => {
@@ -168,7 +223,14 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(mockPreviewMutateAsync).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="preview-bar-cert"]').text()).toContain('media.example.com')
 
+    // Publishing shows a concise summary (address, backend, entry node) before creating.
     await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
+    expect(summary.textContent).toContain('https://media.example.com')
+    expect(summary.textContent).toContain('http://127.0.0.1:8096')
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
 
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
@@ -188,11 +250,14 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     expect(wrapper.get('[data-testid="result-details-toggle"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="result-details-panel"]').text()).toContain('#42')
     expect(localStorage.getItem(LAST_ENTRY_AGENT_KEY)).toBe('local')
+    // No full /agents list.
+    expect(mockFetchAgents).not.toHaveBeenCalled()
+    for (const [params] of mockFetchAgentOptions.mock.calls) expect(params.pageSize).toBeLessThanOrEqual(50)
   })
 
   it('hides node and Relay concepts on first screen in single-node mode and shows cross-node toggle in multi-node mode', async () => {
     // Single node
-    mockAgents.value = [{ id: 'local', name: 'Local Node', status: 'online', config_blocked: '' }]
+    agentRows = [{ id: 'local', name: 'Local Node', status: 'online', config_blocked: '' }]
     const single = await mountPage()
     expect(single.wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
     expect(single.wrapper.find('[data-testid="wizard-entry-agent-select"]').exists()).toBe(false)
@@ -201,14 +266,16 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     mounted.pop()
 
     // Multi node
-    mockAgents.value = [...DEFAULT_AGENTS]
+    agentRows = [...DEFAULT_AGENTS]
     const multi = await mountPage()
     expect(multi.wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(true)
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(false)
-    await selectBaseOption(multi.wrapper, 'wizard-entry-agent-select', 'edge-1')
+    // Default entry node: the online local node, resolved through /agents/options.
+    expect(multi.wrapper.get('[data-testid="wizard-entry-agent-select"]').text()).toContain('Local Node')
+    await pickNode(multi.wrapper, 'wizard-entry-agent-select', 'edge-1')
     await multi.wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
     expect(multi.wrapper.find('[data-testid="wizard-service-agent-select"]').exists()).toBe(true)
-    await selectBaseOption(multi.wrapper, 'wizard-service-agent-select', 'local')
+    await pickNode(multi.wrapper, 'wizard-service-agent-select', 'local')
     expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Edge HK')
     expect(multi.wrapper.get('[data-testid="preview-bar-route"]').text()).toContain('Local Node')
   })
@@ -250,8 +317,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="proxy-auth-username"] input').setValue('ops-proxy')
     await wrapper.get('[data-testid="proxy-auth-password"] input').setValue('s3cr3t!')
 
-    await submitButton(wrapper).trigger('click')
-    await flushPromises()
+    await publish(wrapper)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.listen_mode).toBe('proxy')
     expect(mockCreateMutateAsync.mock.calls[0][0].input.backends).toEqual([])
@@ -284,8 +350,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
 
     // Fix JSON and submit -> hits server conflict -> keeps inputs and rotates idempotency key
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
-    await submitButton(wrapper).trigger('click')
-    await flushPromises()
+    await publish(wrapper)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="wizard-step-progress"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('media.example.com is already published on local')
@@ -295,8 +360,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
       service: { id: 5, kind: 'web', status: 'pending', entry: { frontend_url: 'https://other.example.com' }, nodes: [] }
     })
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('other.example.com')
-    await submitButton(wrapper).trigger('click')
-    await flushPromises()
+    await publish(wrapper)
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(2)
     expect(mockCreateMutateAsync.mock.calls[1][0].idempotencyKey).not.toBe(mockCreateMutateAsync.mock.calls[0][0].idempotencyKey)
   })
@@ -351,7 +415,7 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await conflictChips[1].trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] button').element)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] .resource-picker__trigger').element)
   })
 })
 
@@ -380,6 +444,9 @@ describe('ServiceCreatePage en-US zero-leak', () => {
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
     await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
     expect(wrapper.find('[data-testid="wizard-step-progress"]').exists()).toBe(true)
     expect(collectLeakedChinese(wrapper.element)).toEqual([])

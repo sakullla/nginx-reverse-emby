@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeDeleteImpact,
+  daysUntil,
   findListenerReferencingServices,
   isSingleNodeCluster,
+  serviceCycleTraffic,
+  serviceNodeName,
+  servicePathBadge,
+  serviceRelayHopCount,
   serviceAttentionSummary,
   serviceNeedsAttention,
   shouldHideRoutingOnFirstScreen
@@ -185,7 +190,7 @@ describe('servicePresenter attention & single-node helpers', () => {
     expect(attentionPage.items.every((item) => serviceNeedsAttention(item))).toBe(true)
 
     // Verify port range seed uses valid backend_port_mode: 'offset' (never 'same')
-    const allPortServices = await devMocks.fetchAllServices({ kind: 'port' })
+    const allPortServices = (await devMocks.fetchServicesPage({ kind: 'port', page: 1, pageSize: 200 })).items
     const rangeSvc = allPortServices.find((item) => Number(item.entry?.listen_port_end) > Number(item.entry?.listen_port))
     expect(rangeSvc).toBeTruthy()
     expect(rangeSvc.entry.backend_port_mode).toBe('offset')
@@ -211,5 +216,38 @@ describe('servicePresenter attention & single-node helpers', () => {
       extensionPoint: 'l4.accept'
     })
     expect(l4Caps.capabilities[0].policies.every((p) => p.kind === 'l4.accept')).toBe(true)
+  })
+})
+
+describe('servicePresenter dense row helpers', () => {
+  const tt = (key, params) => (params ? `${key}:${JSON.stringify(params)}` : key)
+
+  it('takes node names from the service node payload, then from a known list, then the id', () => {
+    const service = { nodes: [{ agent_id: 'edge-1', name: 'Edge HK' }] }
+    expect(serviceNodeName(service, 'edge-1')).toBe('Edge HK')
+    expect(serviceNodeName(service, 'local', [{ id: 'local', name: 'Local Master' }])).toBe('Local Master')
+    expect(serviceNodeName(service, '')).toBe('')
+  })
+
+  it('counts relay hops and builds the path badge (直连 / Relay ×N / automatic)', () => {
+    expect(serviceRelayHopCount({ routing: { path_mode: 'custom', relay_layers: [[1], [2, 3], []] } })).toBe(2)
+    expect(serviceRelayHopCount({ routing: { path_mode: 'relay' } })).toBe(1)
+    expect(serviceRelayHopCount({ routing: { path_mode: 'direct' } })).toBe(0)
+
+    expect(servicePathBadge({ path: { mode: 'custom' }, routing: { relay_layers: [[1], [2]] } }, tt))
+      .toMatchObject({ label: 'serviceCenter.path.relayHops:{"count":2}', relay: true })
+    expect(servicePathBadge({ path: { mode: 'direct' } }, tt)).toMatchObject({ label: 'serviceCenter.path.direct', relay: false })
+    expect(servicePathBadge({ path: { mode: 'auto', determined: false } }, tt)).toMatchObject({ mode: 'auto', relay: false, tone: 'warning' })
+  })
+
+  it('reads cycle traffic from the list item and computes days until certificate expiry', () => {
+    expect(serviceCycleTraffic({ traffic: { used_bytes: 3072, cycle_start: 'a', cycle_end: 'b' } })).toEqual({ usedBytes: 3072, cycleStart: 'a', cycleEnd: 'b' })
+    expect(serviceCycleTraffic({})).toBeNull()
+    expect(serviceCycleTraffic({ traffic: { used_bytes: 'x' } })).toBeNull()
+
+    const now = Date.parse('2026-12-19T00:00:00Z')
+    expect(daysUntil('2026-12-29T00:00:00Z', now)).toBe(10)
+    expect(daysUntil('2026-12-18T00:00:00Z', now)).toBe(-1)
+    expect(daysUntil('', now)).toBeNull()
   })
 })

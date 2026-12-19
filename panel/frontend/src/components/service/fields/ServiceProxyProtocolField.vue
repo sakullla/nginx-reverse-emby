@@ -5,21 +5,21 @@
     </BaseCallout>
 
     <template v-else>
-      <BaseSwitch
+      <ServiceSwitch
         v-model="draft.proxy_protocol.decode"
         :label="t('serviceFields.proxyProtocol.decodeLabel')"
         :description="t('serviceFields.proxyProtocol.decodeDesc')"
         data-testid="pp-decode-switch"
       />
 
-      <BaseSwitch
+      <ServiceSwitch
         v-model="draft.proxy_protocol.send"
         :label="t('serviceFields.proxyProtocol.sendLabel')"
         :description="t('serviceFields.proxyProtocol.sendDesc')"
         data-testid="pp-send-switch"
       />
 
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.proxyProtocol.trustedPeersLabel')"
         :description="t('serviceFields.proxyProtocol.trustedPeersDesc')"
         :error="errors['options.tuning.proxy_protocol.trusted_peers']"
@@ -32,14 +32,16 @@
           :placeholder="t('serviceFields.proxyProtocol.trustedPeersPlaceholder')"
           data-testid="pp-trusted-peers"
         />
-      </BaseField>
+      </ServiceField>
     </template>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { BaseCallout, BaseField, BaseSwitch } from '../../base'
+import { BaseCallout } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
 

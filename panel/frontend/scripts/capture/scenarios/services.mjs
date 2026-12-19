@@ -1,9 +1,14 @@
-// Capture scenario: Service Center list (true empty 3-card starters, compact
-// rows, mid-width backend visibility, needs-attention filter, slide-over
-// workbench create/edit/clone + high-risk confirm modal, cards, filter panel,
-// filtered empty), service detail (4 tabs + slide-over edit) and delete modal.
+// Capture scenario: Service Center list (true empty 3-card starters, dense
+// rows with path badge / cycle traffic / certificate expiry, inline filter row
+// with entry and via NodePickers, saved views, needs-attention filter,
+// slide-over workbench create/edit/clone + confirm modal, compact cards,
+// filtered empty), service detail (health strip, 4 tabs + slide-over edit,
+// intent-grouped advanced options) and delete modal.
 // Also checks the density target: >= 10 rows in the viewport at 1360x1000 and
-// the first row completely visible within 844px at 390px.
+// the first row completely visible within 844px at 390px, and that the list
+// never asks for /services?all, the full /agents list or per-node relay
+// listener / traffic lists (record with NRE_CAPTURE_RECORD_REQUESTS=1; the
+// services-first-load step holds only the first load of /services).
 // Fixture IDs align with devMocks/areas/services.js (id=1 Emby, id=2 Jellyfin
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
@@ -36,6 +41,7 @@ function buildFixtureServices() {
       updated_at: '2026-12-16T08:00:00Z',
       path: { requested: 'auto', mode: 'direct', summary: 'local → backend', determined: true },
       certificate: { state: 'ready', domain: 'media.example.com', not_after: '2027-06-01' },
+      traffic: { used_bytes: 1024 * 1024 * 1024 * 12.4, cycle_start: '2026-12-01T00:00:00Z', cycle_end: '2027-01-01T00:00:00Z' },
       client_check: { confirmed: true, confirmed_at: '2026-12-15T10:00:00Z', stale: false },
       nodes: [
         { agent_id: 'local', name: '本机 Agent', roles: ['entry'], state: 'applied', applied_revision: 3, required_revision: 3, online: true }
@@ -64,7 +70,8 @@ function buildFixtureServices() {
       revision: 4,
       updated_at: '2026-12-16T08:00:00Z',
       path: { requested: 'relay', mode: 'relay', summary: 'edge-hk → relay → local', determined: true },
-      certificate: { state: 'ready', domain: 'jf.example.com', not_after: '2027-06-01' },
+      certificate: { state: 'ready', domain: 'jf.example.com', not_after: '2026-12-28' },
+      traffic: { used_bytes: 1024 * 1024 * 460, cycle_start: '2026-12-01T00:00:00Z', cycle_end: '2027-01-01T00:00:00Z' },
       client_check: { confirmed: false, confirmed_at: '2026-12-15T10:00:00Z', stale: true },
       cutover: {
         mode: 'parallel',
@@ -161,6 +168,18 @@ const DIAG_RESULT = {
 
 export const steps = [
   {
+    // Only the first load of the list, so the request recorder shows exactly
+    // what it costs (no /services?all, /agents, per-node relay or traffic lists).
+    name: 'services-first-load',
+    order: 299,
+    async run({ page, open }) {
+      await page.evaluate(() => localStorage.removeItem('nre_services_view_mode')).catch(() => {})
+      await open('/services', 'Emby')
+      await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 10000 })
+      await page.waitForTimeout(600)
+    }
+  },
+  {
     name: 'services',
     order: 300,
     async run({ page, width, L, json, capture, open, withMockFlags }) {
@@ -199,16 +218,19 @@ export const steps = [
             if (q && !item.name.toLowerCase().includes(q)) return false
             return true
           })
-          return json(route, { services: filtered, total: filtered.length, page: 1, page_size: 20, counts })
+          const tags = {}
+          for (const item of filtered) for (const tag of item.tags || []) tags[tag] = (tags[tag] || 0) + 1
+          const pageSize = Number(url.searchParams.get('page_size')) || 50
+          return json(route, { services: filtered, total: filtered.length, page: 1, page_size: pageSize, counts, facets: { tags } })
         }
-        const relayMatch = pathname.match(/^\/agents\/([^/]+)\/relay-listeners$/)
-        if (relayMatch && method === 'GET') {
-          const aid = decodeURIComponent(relayMatch[1])
-          const allListeners = [
-            { id: 1, name: 'jf-auto-relay', agent_id: 'local', listen_host: '0.0.0.0', listen_port: 40001, public_host: 'local.example.com', enabled: true },
-            { id: 2, name: 'hk-shared-relay', agent_id: 'edge-hk', listen_host: '0.0.0.0', listen_port: 40002, public_host: 'hk.example.com', enabled: true }
+        if (pathname === '/relay-listeners/options' && method === 'GET') {
+          const all = [
+            { id: 1, name: 'jf-auto-relay', agent_id: 'local', agent_name: '本机 Agent', host: 'local.example.com', port: 40001, enabled: true, status: 'active', tags: [] },
+            { id: 2, name: 'hk-shared-relay', agent_id: 'edge-hk', agent_name: '香港边缘节点', host: 'hk.example.com', port: 40002, enabled: true, status: 'active', tags: [] }
           ]
-          return json(route, { listeners: allListeners.filter((item) => item.agent_id === aid) })
+          const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter(Boolean)
+          const items = ids.length ? all.filter((item) => ids.includes(item.id)) : all
+          return json(route, { items, total: items.length, page: 1, page_size: 50 })
         }
         const detailMatch = pathname.match(/^\/services\/(\d+)$/)
         if (detailMatch && method === 'GET') {
@@ -333,22 +355,17 @@ export const steps = [
         await capture('services-workbench-create')
         await closeWorkbenchDrawer()
 
-        // 1d. Slide-Over Workbench Drawer: Edit + High-Risk Confirm Save Modal (entry node migration)
-        const editBtn = page.locator('[data-testid="service-row-1"] [data-testid="service-row-edit"]')
-        if (await editBtn.isVisible().catch(() => false)) {
-          await editBtn.click()
-        } else {
-          await openRowMenuAndSelect('service-row-1', 'edit')
-        }
+        // 1d. Slide-Over Workbench Drawer: Edit (⋯ menu) + Confirm Save Modal (entry node migration)
+        await openRowMenuAndSelect('service-row-1', 'edit')
         await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="editor-save-btn"]').waitFor({ timeout: 5000 })
         await capture('services-workbench-edit')
 
-        // Switch entry node to trigger high-risk cutover confirmation modal
-        const entrySelectTrigger = page.locator('[data-testid="editor-entry-agent-select"] button')
+        // Switch the entry node (NodePicker) to show the cutover choice in the confirm modal
+        const entrySelectTrigger = page.locator('[data-testid="editor-entry-agent-select"] .resource-picker__trigger')
         if (await entrySelectTrigger.isVisible().catch(() => false)) {
           await entrySelectTrigger.click()
-          const alternateOption = page.locator('.base-select__list li[role="option"]:not([aria-selected="true"])').first()
+          const alternateOption = page.locator('.resource-picker__panel [role="option"]:not([aria-selected="true"]):not([aria-disabled="true"])').first()
           await alternateOption.waitFor({ timeout: 4000 })
           await alternateOption.click()
           await page.locator('[data-testid="editor-save-btn"]:not([disabled])').waitFor({ timeout: 5000 })
@@ -370,15 +387,20 @@ export const steps = [
         await capture('services-workbench-clone')
         await closeWorkbenchDrawer()
 
-        // 2. Filter panel (node / status / tag / sort)
-        // Popover on wide screens, drawer on narrow ones: both have the Done button.
-        const filterDone = page.locator('[data-testid="filter-toolbar-done"]:visible')
-        await page.locator('[data-testid="filter-toolbar-trigger"]').click()
-        await filterDone.first().waitFor({ timeout: 5000 })
+        // 2. Inline filters: entry node picker open, then saved views
+        await page.locator('[data-testid="services-filter-row"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="services-filter-agent"] .resource-picker__trigger').click()
+        await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })
         await capture('services-filter-panel')
-        await filterDone.first().click()
-        await page.locator('[data-testid="filter-toolbar-done"]:visible').first().waitFor({ state: 'detached', timeout: 4000 }).catch(() => {})
-        await page.waitForTimeout(300)
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(200)
+
+        await page.locator('[data-testid="services-saved-views-trigger"]').click()
+        await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ timeout: 4000 })
+        await page.locator('[data-testid="services-view-name"]').fill(L('需关注的网站', 'Websites needing attention'))
+        await capture('services-saved-views')
+        await page.keyboard.press('Escape')
+        await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
 
         // 3. Card view
         await page.locator('[data-testid="services-view-cards"]').click()
@@ -402,6 +424,7 @@ export const steps = [
 
         // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + unified runtime path)
         await open('/services/2', 'Jellyfin 平滑切换')
+        await page.locator('[data-testid="service-health-strip"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="overview-runtime-card"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="service-topology-diagram"]').waitFor({ timeout: 5000 })
         await capture('service-detail-overview')
@@ -416,9 +439,8 @@ export const steps = [
         await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
         await capture('service-detail-settings')
 
-        // 8b. Settings: expand Proxy & Upstream Tuning section (upstream TLS + timeouts)
-        const upstreamSection = page.locator('[data-test="workbench-section-protocol-upstream"]')
-        await upstreamSection.locator('.workbench-section__trigger').first().click()
+        // 8b. Settings: open 后端连接 from the mini-nav (TLS, timeouts in seconds)
+        await page.locator('[data-testid="workbench-nav-backendConnection"]').click()
         await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="upstream-tls-section"]').scrollIntoViewIfNeeded()
         await page.waitForTimeout(300)

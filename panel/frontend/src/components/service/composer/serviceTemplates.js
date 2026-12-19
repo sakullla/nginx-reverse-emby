@@ -424,7 +424,7 @@ export function validateComposerDraft(draft, t) {
   return { errors, missing }
 }
 
-function readLastEntryAgent() {
+export function readLastEntryAgent() {
   try {
     return String(globalThis.localStorage?.getItem(LAST_ENTRY_AGENT_KEY) || '')
   } catch {

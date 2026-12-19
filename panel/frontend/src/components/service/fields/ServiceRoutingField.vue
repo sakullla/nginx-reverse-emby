@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-routing-field">
-    <BaseField
+    <ServiceField
       :label="t('serviceFields.routing.pathModeLabel')"
       :description="t('serviceFields.routing.pathModeDesc')"
       :error="errors['routing.path_mode']"
@@ -26,10 +26,10 @@
           {{ option.label }}
         </button>
       </div>
-    </BaseField>
+    </ServiceField>
 
     <div v-if="draft.path_mode === 'auto' || draft.path_mode === 'relay'" class="svc-grid-2">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.routing.relayPortLabel')"
         :description="t('serviceFields.routing.relayPortDesc')"
         :error="errors['routing.relay_listen_port']"
@@ -40,12 +40,12 @@
           input-type="number"
           inputmode="numeric"
           mono
-          placeholder="40001"
+          :placeholder="t('serviceFields.routing.relayPortPlaceholder')"
           data-testid="routing-relay-port"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.routing.relayHostLabel')"
         :description="t('serviceFields.routing.relayHostDesc')"
         :error="errors['routing.relay_public_host']"
@@ -57,92 +57,56 @@
           :placeholder="t('serviceFields.routing.relayHostPlaceholder')"
           data-testid="routing-relay-host"
         />
-      </BaseField>
+      </ServiceField>
     </div>
 
-    <div v-if="draft.path_mode === 'custom'" class="svc-subcard" data-testid="relay-layers-editor">
-      <BaseField
-        :label="t('serviceFields.routing.relayLayersLabel')"
-        :description="t('serviceFields.routing.relayLayersDesc')"
-        :error="errors['routing.relay_layers']"
-        :learn-more-href="SERVICE_DOC_LINKS.relay"
-      >
-        <div class="svc-layers">
-          <div
-            v-for="(layer, layerIdx) in draft.relay_layers"
-            :key="`layer-${layerIdx}`"
-            class="svc-layer-card"
-            :data-testid="`relay-layer-${layerIdx}`"
+    <ServiceField
+      v-if="draft.path_mode === 'custom'"
+      :label="t('serviceFields.routing.relayLayersLabel')"
+      :description="t('serviceFields.routing.relayLayersDesc')"
+      :error="errors['routing.relay_layers']"
+      :learn-more-href="SERVICE_DOC_LINKS.relay"
+    >
+      <ol class="svc-hops" data-testid="relay-layers-editor">
+        <li
+          v-for="(layer, layerIdx) in draft.relay_layers"
+          :key="`layer-${layerIdx}`"
+          class="svc-hop"
+          :data-testid="`relay-layer-${layerIdx}`"
+        >
+          <span class="svc-hop__index">{{ t('serviceFields.routing.layerTitle', { index: layerIdx + 1 }) }}</span>
+          <RelayListenerPicker
+            class="svc-hop__picker"
+            multiple
+            kind="service_relay_hop"
+            :model-value="layerIds(layer)"
+            :exclude-ids="usedByOtherHops(layerIdx)"
+            :placeholder="t('serviceFields.routing.listenerSelectPlaceholder')"
+            :aria-label="t('serviceFields.routing.hopPickerAria', { index: layerIdx + 1 })"
+            :max-chips="2"
+            :data-testid="`relay-layer-picker-${layerIdx}`"
+            @update:model-value="(ids) => setLayer(layerIdx, ids)"
+          />
+          <BaseIconButton
+            :title="t('serviceFields.routing.removeLayerNamed', { index: layerIdx + 1 })"
+            size="md"
+            tone="danger"
+            :data-testid="`relay-layer-remove-${layerIdx}`"
+            @click="removeLayer(layerIdx)"
           >
-            <div class="svc-layer-card__head">
-              <span class="svc-layer-card__title">{{ t('serviceFields.routing.layerTitle', { index: layerIdx + 1 }) }}</span>
-              <BaseButton variant="danger-soft" size="sm" @click="removeLayer(layerIdx)">
-                {{ t('serviceFields.routing.removeLayer') }}
-              </BaseButton>
-            </div>
-
-            <div v-if="layer.length" class="svc-chip-row">
-              <span
-                v-for="listenerId in layer"
-                :key="`l-${layerIdx}-${listenerId}`"
-                class="svc-chip"
-              >
-                <span>{{ listenerDisplayName(listenerId) }}</span>
-                <button
-                  type="button"
-                  class="svc-chip__remove"
-                  :aria-label="t('serviceFields.common.remove')"
-                  @click="removeListenerFromLayer(layerIdx, listenerId)"
-                >×</button>
-              </span>
-            </div>
-
-            <div class="svc-layer-add">
-              <BaseSelect
-                v-if="availableListenerOptions(layerIdx).length"
-                :model-value="''"
-                :options="availableListenerOptions(layerIdx)"
-                :placeholder="t('serviceFields.routing.listenerSelectPlaceholder')"
-                :aria-label="t('serviceFields.routing.listenerSelectPlaceholder')"
-                size="sm"
-                :data-testid="`relay-layer-select-${layerIdx}`"
-                @update:model-value="(val) => addListenerToLayer(layerIdx, Number(val))"
-              />
-              <div class="svc-manual-id">
-                <BaseInput
-                  v-model="manualListenerIds[layerIdx]"
-                  size="sm"
-                  input-type="number"
-                  inputmode="numeric"
-                  mono
-                  :placeholder="t('serviceFields.routing.listenerIdPlaceholder')"
-                  :data-testid="`relay-layer-manual-${layerIdx}`"
-                />
-                <BaseButton
-                  variant="secondary"
-                  size="sm"
-                  :data-testid="`relay-layer-add-btn-${layerIdx}`"
-                  @click="commitManualListener(layerIdx)"
-                >{{ t('serviceFields.routing.addListenerById') }}</BaseButton>
-              </div>
-            </div>
-          </div>
-
-          <p v-if="!relayListeners.length" class="svc-hint">
-            {{ t('serviceFields.routing.noListenersHint') }}
-          </p>
-
-          <div>
-            <BaseButton variant="secondary" size="sm" data-testid="add-relay-layer" @click="addLayer">
-              + {{ t('serviceFields.routing.addLayer') }}
-            </BaseButton>
-          </div>
-        </div>
-      </BaseField>
-    </div>
+            <span class="i-ph-trash" aria-hidden="true"></span>
+          </BaseIconButton>
+        </li>
+        <li class="svc-hops__footer">
+          <BaseButton variant="secondary" size="sm" data-testid="add-relay-layer" @click="addLayer">
+            + {{ t('serviceFields.routing.addLayer') }}
+          </BaseButton>
+        </li>
+      </ol>
+    </ServiceField>
 
     <template v-if="showAdvancedOptions">
-      <BaseSwitch
+      <ServiceSwitch
         v-model="draft.relay_obfs"
         :disabled="obfsDisabled"
         :label="t('serviceFields.routing.relayObfsLabel')"
@@ -150,7 +114,7 @@
         data-testid="relay-obfs-switch"
       />
 
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.routing.egressLabel')"
         :description="t('serviceFields.routing.egressDesc')"
         :error="errors['egress_profile_id']"
@@ -162,14 +126,17 @@
           :aria-label="t('serviceFields.routing.egressLabel')"
           data-testid="egress-profile-select"
         />
-      </BaseField>
+      </ServiceField>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive } from 'vue'
-import { BaseButton, BaseField, BaseInput, BaseSelect, BaseSwitch } from '../../base'
+import { computed } from 'vue'
+import { BaseButton, BaseIconButton, BaseInput, BaseSelect } from '../../base'
+import RelayListenerPicker from '../../pickers/RelayListenerPicker.vue'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { canUseRelayObfs } from './serviceFormModel'
 import { useI18n } from '../../../i18n'
@@ -177,13 +144,11 @@ import { useI18n } from '../../../i18n'
 const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
-  relayListeners: { type: Array, default: () => [] },
   egressProfiles: { type: Array, default: () => [] },
   showAdvancedOptions: { type: Boolean, default: true }
 })
 
 const { t } = useI18n()
-const manualListenerIds = reactive({})
 
 const pathModeOptions = computed(() => [
   { value: 'auto', label: t('serviceFields.routing.pathModes.auto') },
@@ -207,27 +172,37 @@ const egressOptions = computed(() => {
   return list
 })
 
-function usedListenerIds() {
-  const used = new Set()
-  for (const layer of props.draft.relay_layers || []) {
-    for (const id of layer) used.add(Number(id))
+function normalizeIds(list) {
+  const seen = new Set()
+  const ids = []
+  for (const raw of Array.isArray(list) ? list : []) {
+    const id = Number(raw)
+    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
   }
+  return ids
+}
+
+function layerIds(layer) {
+  return normalizeIds(layer)
+}
+
+// Listeners picked in the other hops, with their hop number, so the picker
+// shows them disabled ("已在第 N 跳使用") instead of hiding them.
+function usedByOtherHops(layerIdx) {
+  const used = []
+  ;(props.draft.relay_layers || []).forEach((layer, index) => {
+    if (index === layerIdx) return
+    for (const id of normalizeIds(layer)) used.push({ id, hop: index + 1 })
+  })
   return used
 }
 
-function availableListenerOptions() {
-  const used = usedListenerIds()
-  return (props.relayListeners || [])
-    .filter((listener) => listener && listener.enabled !== false && !used.has(Number(listener.id)))
-    .map((listener) => ({
-      value: String(listener.id),
-      label: `#${listener.id} ${listener.name || listener.agent_id} (${listener.public_host || listener.listen_host}:${listener.public_port || listener.listen_port})`
-    }))
-}
-
-function listenerDisplayName(id) {
-  const hit = (props.relayListeners || []).find((item) => Number(item.id) === Number(id))
-  return hit ? `#${hit.id} ${hit.name || hit.agent_id}` : `#${id}`
+function setLayer(layerIdx, ids) {
+  if (!Array.isArray(props.draft.relay_layers)) props.draft.relay_layers = []
+  const blocked = new Set(usedByOtherHops(layerIdx).map((entry) => entry.id))
+  props.draft.relay_layers[layerIdx] = normalizeIds(ids).filter((id) => !blocked.has(id))
 }
 
 function addLayer() {
@@ -237,28 +212,6 @@ function addLayer() {
 
 function removeLayer(index) {
   props.draft.relay_layers.splice(index, 1)
-}
-
-function addListenerToLayer(layerIdx, listenerId) {
-  if (!Number.isInteger(listenerId) || listenerId <= 0) return
-  if (usedListenerIds().has(listenerId)) return
-  if (!Array.isArray(props.draft.relay_layers[layerIdx])) props.draft.relay_layers[layerIdx] = []
-  props.draft.relay_layers[layerIdx].push(listenerId)
-}
-
-function removeListenerFromLayer(layerIdx, listenerId) {
-  const layer = props.draft.relay_layers[layerIdx]
-  if (!Array.isArray(layer)) return
-  const idx = layer.indexOf(listenerId)
-  if (idx >= 0) layer.splice(idx, 1)
-}
-
-function commitManualListener(layerIdx) {
-  const id = Number(manualListenerIds[layerIdx])
-  if (Number.isInteger(id) && id > 0) {
-    addListenerToLayer(layerIdx, id)
-    manualListenerIds[layerIdx] = ''
-  }
 }
 </script>
 
@@ -292,7 +245,7 @@ function commitManualListener(layerIdx) {
 }
 
 .svc-path-btn:hover {
-  border-color: var(--color-primary-300);
+  border-color: var(--color-border-strong);
   color: var(--color-text-primary);
 }
 
@@ -308,12 +261,6 @@ function commitManualListener(layerIdx) {
   box-shadow: var(--shadow-focus);
 }
 
-@media (max-width: 720px) {
-  .svc-path-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 .svc-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -321,97 +268,63 @@ function commitManualListener(layerIdx) {
   min-width: 0;
 }
 
-/* Grouped options inside a page card: tinted, without a border, so no
-   bordered card sits inside another card. */
-.svc-subcard {
+/* Hops: one row each (label, picker, remove), separated by hairlines; no
+   nested cards. */
+.svc-hops {
   display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3-5);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  margin: 0;
+  padding: 0;
+  list-style: none;
   min-width: 0;
 }
 
-.svc-layers {
+.svc-hop {
   display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.svc-layer-card {
-  display: grid;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
-}
-
-.svc-layer-card__head {
-  display: flex;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  min-width: 0;
 }
 
-.svc-layer-card__title {
+.svc-hop:first-child {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.svc-hop__index {
+  min-width: 3.5rem;
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
+  white-space: nowrap;
 }
 
-.svc-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
+.svc-hop__picker {
+  min-width: 0;
 }
 
-.svc-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: 2px var(--space-2);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
+.svc-hops__footer {
+  padding-top: var(--space-2-5);
 }
 
-.svc-chip__remove {
-  border: 0;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  padding: 0 2px;
-  font-size: var(--text-sm);
-  line-height: 1;
-}
-
-.svc-chip__remove:hover {
-  color: var(--color-danger);
-}
-
-.svc-layer-add {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.svc-manual-id {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.svc-hint {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
+@media (max-width: 720px) {
+  .svc-path-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
   .svc-grid-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .svc-hop {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .svc-hop__index {
+    grid-column: 1 / -1;
   }
 }
 </style>

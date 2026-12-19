@@ -16,8 +16,6 @@
         mode="create"
         :initial-kind="initialKind"
         :initial-template="initialTemplate"
-        :agents="agents"
-        :relay-listeners="relayListeners"
         :egress-profiles="egressProfiles"
         :errors="serverErrors"
         :loading="createLoading"
@@ -36,7 +34,7 @@
         :submit-error="createError"
         :result="createResult"
         :live-service="liveService"
-        :agents="agents"
+        :agents="resultAgents"
         @view-service="handleViewService"
         @create-another="handleCreateAnother"
         @back-to-list="handleBackToList"
@@ -65,8 +63,7 @@ import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
 import { ServiceWorkbenchForm } from '../../components/service/workbench'
 import { ComposerResult, PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
-import { useAgents } from '../../hooks/useAgents'
-import { useAllRelayListeners } from '../../hooks/useRelayListeners'
+import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
 import { useCreateService, useService, useServicePreview } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
@@ -75,14 +72,10 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const agentsQuery = useAgents()
-const relayListenersQuery = useAllRelayListeners()
 const egressProfilesQuery = useEgressProfiles()
 const previewMutation = useServicePreview()
 const createMutation = useCreateService({ notify: false })
 
-const agents = computed(() => (Array.isArray(agentsQuery.data?.value) ? agentsQuery.data.value : []))
-const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data?.value) ? relayListenersQuery.data.value : []))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : []))
 
 const initialKind = ref(String(route.query?.kind || '').toLowerCase() === 'port' ? 'port' : 'web')
@@ -111,6 +104,16 @@ const liveServiceQuery = useService(createdServiceId, {
   enabled: computed(() => Boolean(createdServiceId.value) && phase.value === 'result')
 })
 const liveService = computed(() => liveServiceQuery.data?.value || null)
+// Result phase: the entry node (public host for the port check command)
+// and the node names carried by the created service.
+const resultEntryLookup = useAgentLookup(
+  computed(() => [createResult.value?.service?.entry_agent_id]),
+  { enabled: computed(() => phase.value === 'result') }
+)
+const resultAgents = computed(() => mergeAgentLists(
+  resultEntryLookup.agents.value,
+  agentsFromServices(liveService.value || createResult.value?.service)
+))
 
 const dirty = computed(() => phase.value === 'compose' && !submitted.value && formDirty.value)
 

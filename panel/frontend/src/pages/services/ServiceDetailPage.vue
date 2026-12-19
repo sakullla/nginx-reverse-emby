@@ -108,6 +108,15 @@
     </ErrorState>
 
     <template v-else>
+      <ServiceHealthStrip
+        v-if="service"
+        :service="service"
+        :traffic-stats-enabled="trafficStatsEnabled"
+        :retrying="retryMutation.isPending.value"
+        @open-tab="setTab"
+        @retry="handleRetry"
+      />
+
       <BaseTabs
         :model-value="activeTab"
         :tabs="tabs"
@@ -132,11 +141,7 @@
             @complete-cutover="handleCompleteCutover"
             @cancel-cutover="handleCancelCutover"
             @open-tab="setTab"
-          >
-            <template v-if="trafficStatsEnabled" #traffic>
-              <ServiceTrafficMini :service="service" @open="setTab('activity')" />
-            </template>
-          </ServiceOverviewTab>
+          />
 
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
@@ -144,8 +149,6 @@
               ref="settingsEditorRef"
               mode="edit"
               :service="service"
-              :agents="agents"
-              :relay-listeners="relayListeners"
               :egress-profiles="egressProfiles"
               :errors="settingsErrors"
               :loading="savingSettings"
@@ -238,8 +241,6 @@
                 <ServiceResourcesTab
                   :service="service"
                   :agents="agents"
-                  :relay-listeners="relayListeners"
-                  :all-services="allServices"
                   :egress-profiles="egressProfiles"
                   :default-open="openedFromLegacyResources"
                 />
@@ -255,16 +256,12 @@
       v-model="workbenchOpen"
       :mode="workbenchMode"
       :service="service"
-      :agents="agents"
-      :relay-listeners="relayListeners"
       :egress-profiles="egressProfiles"
     />
 
     <ServiceDeleteModal
       :services="deleteOpen ? [service] : null"
       :agents="agents"
-      :relay-listeners="relayListeners"
-      :all-services="allServices"
       :submitting="deleteMutation.isPending.value"
       :error="deleteError"
       @cancel="closeDeleteModal"
@@ -315,13 +312,12 @@ import {
   ServiceDiagnosticsTab,
   ServiceHealthPanel,
   ServiceOverviewTab,
+  ServiceHealthStrip,
   ServiceResourcesTab,
-  ServiceTrafficMini,
   ServiceTrafficTab
 } from '../../components/service/detail'
 import { AccessLogsPanel } from '../../components/logs'
 import {
-  useAllServices,
   useCancelServiceCutover,
   useCompleteServiceCutover,
   useDeleteService,
@@ -330,8 +326,7 @@ import {
   useService,
   useUpdateService
 } from '../../hooks/useServices.js'
-import { useAgents } from '../../hooks/useAgents.js'
-import { useAllRelayListeners } from '../../hooks/useRelayListeners.js'
+import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../../components/service/serviceAgents.js'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { messageStore } from '../../stores/messages.js'
@@ -483,20 +478,15 @@ async function setTab(next) {
 
 // Queries
 const serviceQuery = useService(serviceId)
-const allServicesQuery = useAllServices()
-const agentsQuery = useAgents()
-const relayListenersQuery = useAllRelayListeners()
 const egressProfilesQuery = useEgressProfiles()
 const systemInfoQuery = useSystemInfo()
 
 const service = computed(() => serviceQuery.data.value || null)
-const allServices = computed(() => (
-  Array.isArray(allServicesQuery.data.value)
-    ? allServicesQuery.data.value
-    : (service.value ? [service.value] : [])
-))
-const agents = computed(() => (Array.isArray(agentsQuery.data.value) ? agentsQuery.data.value : []))
-const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data.value) ? relayListenersQuery.data.value : []))
+// Node facts come from the service payload (node names and states) plus one
+// /agents/options?ids lookup for the entry and service node (public host for
+// the connectivity command); no full /agents, /services?all or listener lists.
+const agentLookup = useAgentLookup(computed(() => [service.value?.entry_agent_id, service.value?.service_agent_id]))
+const agents = computed(() => mergeAgentLists(agentsFromServices(service.value), agentLookup.agents.value))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data.value) ? egressProfilesQuery.data.value : []))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const isNotFound = computed(() => serviceQuery.error.value?.status === 404 || serviceQuery.error.value?.notFound === true)

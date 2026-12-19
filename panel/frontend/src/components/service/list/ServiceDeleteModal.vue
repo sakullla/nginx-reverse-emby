@@ -114,6 +114,8 @@ import { computed } from 'vue'
 import { BaseBadge, BaseButton, BaseCallout, BaseModal } from '../../base'
 import { useI18n } from '../../../i18n'
 import { computeDeleteImpact, serviceDisplayName } from './servicePresenter.js'
+import { agentsFromServices, mergeAgentLists } from '../serviceAgents.js'
+import { useServiceRelayFacts } from '../serviceRelayFacts.js'
 
 const props = defineProps({
   /** Single service or array of services to delete. */
@@ -142,10 +144,23 @@ const modalTitle = computed(() => (
     : t('serviceCenter.delete.title')
 ))
 
+// Listener names and the services sharing them load only while the modal
+// is open (no /services?all or per-node listener lists).
+const relayFacts = useServiceRelayFacts(targetList, { enabled: open })
+const impactAgents = computed(() => mergeAgentLists(props.agents, agentsFromServices(targetList.value)))
+const impactListeners = computed(() => (props.relayListeners.length ? props.relayListeners : relayFacts.relayListeners.value))
+const impactServices = computed(() => {
+  const byId = new Map()
+  for (const item of [...props.allServices, ...relayFacts.referencingServices.value]) {
+    if (item?.id != null && !byId.has(item.id)) byId.set(item.id, item)
+  }
+  return [...byId.values()]
+})
+
 const impact = computed(() => computeDeleteImpact(targetList.value, {
-  agents: props.agents,
-  relayListeners: props.relayListeners,
-  allServices: props.allServices,
+  agents: impactAgents.value,
+  relayListeners: impactListeners.value,
+  allServices: impactServices.value,
   t
 }))
 

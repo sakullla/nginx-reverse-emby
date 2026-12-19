@@ -1,7 +1,7 @@
 <template>
   <div class="svc-field-stack" data-testid="service-port-entry-field">
     <div :class="showListenMode ? 'svc-grid-2' : 'svc-grid-1'">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.portEntry.protocolLabel')"
         :description="t('serviceFields.portEntry.protocolDesc')"
         :error="errors['entry.protocol']"
@@ -13,9 +13,9 @@
           :aria-label="t('serviceFields.portEntry.protocolLabel')"
           data-testid="port-protocol-segmented"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField
+      <ServiceField
         v-if="showListenMode"
         :label="t('serviceFields.portEntry.listenModeLabel')"
         :error="errors['entry.listen_mode']"
@@ -29,11 +29,11 @@
           class="svc-select-fill"
           data-testid="port-listen-mode-select"
         />
-      </BaseField>
+      </ServiceField>
     </div>
 
     <div :class="portGridClass">
-      <BaseField
+      <ServiceField
         v-if="showListenHost"
         :label="t('serviceFields.portEntry.listenHostLabel')"
         :description="t('serviceFields.portEntry.listenHostDesc')"
@@ -45,9 +45,9 @@
           :placeholder="t('serviceFields.portEntry.listenHostPlaceholder')"
           data-testid="port-listen-host-input"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField
+      <ServiceField
         :label="draft.port_range_enabled && draft.listen_mode === 'tcp'
           ? t('serviceFields.portEntry.listenPortStartLabel')
           : t('serviceFields.portEntry.listenPortLabel')"
@@ -63,9 +63,9 @@
           :invalid="Boolean(errors['entry.listen_port'])"
           data-testid="port-listen-port-input"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField
+      <ServiceField
         v-if="draft.listen_mode === 'tcp' && draft.port_range_enabled"
         :label="t('serviceFields.portEntry.listenPortEndLabel')"
         :description="t('serviceFields.portEntry.listenPortRangeDesc')"
@@ -81,11 +81,11 @@
           :invalid="Boolean(errors['entry.listen_port_end'])"
           data-testid="port-listen-port-end-input"
         />
-      </BaseField>
+      </ServiceField>
     </div>
 
     <template v-if="draft.listen_mode === 'tcp'">
-      <BaseSwitch
+      <ServiceSwitch
         v-if="showRangeToggle"
         v-model="draft.port_range_enabled"
         :label="t('serviceFields.portEntry.rangeToggle')"
@@ -93,7 +93,7 @@
         data-testid="port-range-switch"
       />
 
-      <BaseField
+      <ServiceField
         v-if="draft.port_range_enabled"
         :label="t('serviceFields.portEntry.backendPortModeLabel')"
         :description="t('serviceFields.portEntry.backendPortModeDesc')"
@@ -107,11 +107,11 @@
           class="svc-select-fill"
           data-testid="backend-port-mode-select"
         />
-      </BaseField>
+      </ServiceField>
     </template>
 
     <template v-if="draft.listen_mode === 'tls_sni'">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.portEntry.sniHostsLabel')"
         :description="t('serviceFields.portEntry.sniHostsDesc')"
         :error="errors['entry.sni_hosts']"
@@ -129,9 +129,9 @@
             data-testid="sni-hosts-textarea"
           />
         </template>
-      </BaseField>
+      </ServiceField>
 
-      <BaseSwitch
+      <ServiceSwitch
         v-model="draft.sni_default"
         :label="t('serviceFields.portEntry.sniDefaultLabel')"
         :description="t('serviceFields.portEntry.sniDefaultDesc')"
@@ -145,14 +145,14 @@
       </BaseCallout>
 
       <div class="svc-subcard" data-testid="proxy-entry-auth-card">
-        <BaseSwitch
+        <ServiceSwitch
           v-model="draft.proxy_entry_auth.enabled"
           :label="t('serviceFields.portEntry.proxyAuthEnable')"
           :description="t('serviceFields.portEntry.proxyAuthDesc')"
           data-testid="proxy-auth-switch"
         />
         <div v-if="draft.proxy_entry_auth.enabled" class="svc-grid-2">
-          <BaseField
+          <ServiceField
             :label="t('serviceFields.portEntry.proxyAuthUsername')"
             :error="errors['entry.proxy_entry_auth.username']"
             required
@@ -162,8 +162,8 @@
               autocomplete="off"
               data-testid="proxy-auth-username"
             />
-          </BaseField>
-          <BaseField
+          </ServiceField>
+          <ServiceField
             :label="t('serviceFields.portEntry.proxyAuthPassword')"
             :error="errors['entry.proxy_entry_auth.password']"
           >
@@ -176,7 +176,7 @@
                 : t('serviceFields.portEntry.proxyAuthPasswordNewPlaceholder')"
               data-testid="proxy-auth-password"
             />
-          </BaseField>
+          </ServiceField>
         </div>
       </div>
     </template>
@@ -185,7 +185,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseCallout, BaseField, BaseInput, BaseSegmented, BaseSelect, BaseSwitch } from '../../base'
+import { BaseCallout, BaseInput, BaseSegmented, BaseSelect } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
 

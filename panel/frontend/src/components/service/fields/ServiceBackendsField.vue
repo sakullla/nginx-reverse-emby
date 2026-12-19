@@ -1,7 +1,7 @@
 <template>
   <div class="svc-field-stack" data-testid="service-backends-field">
     <template v-if="draft.kind === 'web'">
-      <BaseField
+      <ServiceField
         v-if="showModeSwitch"
         :label="t('serviceFields.backends.modeLabel')"
         :learn-more-href="SERVICE_DOC_LINKS.web"
@@ -12,9 +12,9 @@
           :aria-label="t('serviceFields.backends.modeLabel')"
           data-testid="web-backend-mode"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField
+      <ServiceField
         v-if="showList && draft.web_backend_mode !== 'plugin_provider'"
         :label="t('serviceFields.backends.titleWeb')"
         :description="t('serviceFields.backends.descWeb')"
@@ -68,7 +68,7 @@
             </BaseButton>
           </div>
         </div>
-      </BaseField>
+      </ServiceField>
 
       <div v-else-if="showList" class="svc-plugin-provider" data-testid="web-plugin-provider-fields">
         <p v-if="providersLoading" class="svc-provider-hint" data-testid="plugin-provider-loading">
@@ -85,7 +85,7 @@
         </BaseCallout>
 
         <template v-if="showVisualPicker">
-          <BaseField
+          <ServiceField
             :label="t('serviceFields.backends.pluginSelectLabel')"
             :error="backendsError"
             required
@@ -100,7 +100,7 @@
               data-testid="plugin-provider-select"
               @update:model-value="handleProviderSelect"
             />
-          </BaseField>
+          </ServiceField>
 
           <div class="svc-provider-actions">
             <button
@@ -124,7 +124,7 @@
           </p>
 
           <div class="svc-grid-2">
-            <BaseField
+            <ServiceField
               :label="t('serviceFields.backends.pluginInstanceLabel')"
               :error="backendsError"
               required
@@ -135,15 +135,15 @@
                 :placeholder="t('serviceFields.backends.pluginInstancePlaceholder')"
                 data-testid="plugin-provider-instance-id"
               />
-            </BaseField>
-            <BaseField :label="t('serviceFields.backends.pluginProviderIdLabel')" required>
+            </ServiceField>
+            <ServiceField :label="t('serviceFields.backends.pluginProviderIdLabel')" required>
               <BaseInput
                 v-model="draft.plugin_provider.provider_id"
                 mono
                 :placeholder="t('serviceFields.backends.pluginProviderIdPlaceholder')"
                 data-testid="plugin-provider-id"
               />
-            </BaseField>
+            </ServiceField>
           </div>
 
           <div v-if="pluginProviders.length > 0" class="svc-provider-actions">
@@ -169,7 +169,7 @@
     </template>
 
     <template v-else-if="showList">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.backends.titlePort')"
         :description="t('serviceFields.backends.descPort')"
         :error="backendsError"
@@ -217,10 +217,10 @@
             </BaseButton>
           </div>
         </div>
-      </BaseField>
+      </ServiceField>
     </template>
 
-    <BaseField
+    <ServiceField
       v-if="showLoadBalancing"
       :label="t('serviceFields.backends.lbLabel')"
       :description="t('serviceFields.backends.lbDesc')"
@@ -232,13 +232,14 @@
         name="load-balancing-strategy"
         data-testid="load-balancing-select"
       />
-    </BaseField>
+    </ServiceField>
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseField, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
+import { BaseButton, BaseCallout, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
+import ServiceField from './ServiceField.vue'
 import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'

@@ -19,8 +19,7 @@
       :service="activeService"
       :initial-kind="activeInitialKind"
       :initial-template="activeInitialTemplate"
-      :agents="resolvedAgents"
-      :relay-listeners="resolvedRelayListeners"
+      :agents="agents"
       :egress-profiles="resolvedEgressProfiles"
       :errors="serverErrors"
       :loading="saving"
@@ -41,7 +40,7 @@
       :submit-error="submitError"
       :result="createResult"
       :live-service="liveService"
-      :agents="resolvedAgents"
+      :agents="resultAgents"
       in-drawer
       @view-service="handleViewService"
       @create-another="handleCreateAnother"
@@ -72,8 +71,7 @@ import ComposerResult from '../composer/ComposerResult.vue'
 import { PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../composer/serviceTemplates'
 import { newServiceIdempotencyKey } from '../../../api/serviceModel'
 import { serviceDisplayName, serviceEntrySummary } from '../list/servicePresenter'
-import { useAgents } from '../../../hooks/useAgents'
-import { useAllRelayListeners } from '../../../hooks/useRelayListeners'
+import { agentsFromServices, mergeAgentLists, useAgentLookup } from '../serviceAgents.js'
 import { useEgressProfiles } from '../../../hooks/useEgressProfiles'
 import {
   useCreateService,
@@ -96,7 +94,6 @@ const props = defineProps({
   initialKind: { type: String, default: 'web' },
   initialTemplate: { type: String, default: '' },
   agents: { type: Array, default: null },
-  relayListeners: { type: Array, default: null },
   egressProfiles: { type: Array, default: null }
 })
 
@@ -123,24 +120,12 @@ function resolveOptionalRouter() {
 
 const router = resolveOptionalRouter()
 
-const agentsQuery = useAgents()
-const relayListenersQuery = useAllRelayListeners()
 const egressProfilesQuery = useEgressProfiles()
 const previewMutation = useServicePreview()
 const createMutation = useCreateService({ notify: false })
 const updateMutation = useUpdateService({ notify: false })
 const patchMutation = usePatchService({ notify: false })
 
-const resolvedAgents = computed(() => (
-  Array.isArray(props.agents)
-    ? props.agents
-    : (Array.isArray(agentsQuery.data?.value) ? agentsQuery.data.value : [])
-))
-const resolvedRelayListeners = computed(() => (
-  Array.isArray(props.relayListeners)
-    ? props.relayListeners
-    : (Array.isArray(relayListenersQuery.data?.value) ? relayListenersQuery.data.value : [])
-))
 const resolvedEgressProfiles = computed(() => (
   Array.isArray(props.egressProfiles)
     ? props.egressProfiles
@@ -182,6 +167,16 @@ const liveServiceQuery = useService(createdServiceId, {
   enabled: computed(() => props.modelValue && Boolean(createdServiceId.value) && phase.value === 'result')
 })
 const liveService = computed(() => liveServiceQuery.data?.value || null)
+// Node names for the result phase come from the created service's nodes.
+const resultEntryLookup = useAgentLookup(
+  computed(() => [createResult.value?.service?.entry_agent_id]),
+  { enabled: computed(() => phase.value === 'result' && !Array.isArray(props.agents)) }
+)
+const resultAgents = computed(() => mergeAgentLists(
+  props.agents || [],
+  resultEntryLookup.agents.value,
+  agentsFromServices(liveService.value || createResult.value?.service)
+))
 
 const drawerTitle = computed(() => {
   if (activeMode.value === 'edit') return t('serviceWizard.workbench.editTitle')

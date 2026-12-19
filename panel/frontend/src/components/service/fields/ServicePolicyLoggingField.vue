@@ -34,7 +34,7 @@
         </button>
 
         <div v-show="manualOpen" class="svc-manual-policy__body" data-testid="policy-manual-override-panel">
-          <BaseField
+          <ServiceField
             :label="t('serviceFields.policyLogging.policyIdLabel')"
             :description="t('serviceFields.policyLogging.policyIdDesc')"
             :error="policyIdError"
@@ -48,9 +48,9 @@
               :placeholder="t('serviceFields.policyLogging.policyIdPlaceholder')"
               data-testid="policy-ref-id-input"
             />
-          </BaseField>
+          </ServiceField>
 
-          <BaseField
+          <ServiceField
             v-if="draft.policy_ref_id"
             :label="t('serviceFields.policyLogging.policyOverlayLabel')"
             :description="t('serviceFields.policyLogging.policyOverlayDesc')"
@@ -65,13 +65,13 @@
               :aria-invalid="(overlayError || errors['policy_ref.overlay']) ? 'true' : undefined"
               data-testid="policy-ref-overlay-textarea"
             />
-          </BaseField>
+          </ServiceField>
         </div>
       </div>
     </template>
 
     <template v-if="showAccessLog">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.policyLogging.accessLogLabel')"
         :description="t('serviceFields.policyLogging.accessLogDesc')"
         :learn-more-href="SERVICE_DOC_LINKS.observability"
@@ -82,11 +82,11 @@
           :aria-label="t('serviceFields.policyLogging.accessLogLabel')"
           data-testid="access-log-segmented"
         />
-      </BaseField>
+      </ServiceField>
     </template>
 
     <template v-if="showTags">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.policyLogging.tagsLabel')"
         :description="t('serviceFields.policyLogging.tagsDesc')"
         optional
@@ -95,7 +95,7 @@
           v-model="draft.tags_text"
           :placeholder="t('serviceFields.policyLogging.tagsInputPlaceholder')"
         />
-      </BaseField>
+      </ServiceField>
     </template>
 
     <BaseCallout
@@ -112,7 +112,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BaseCallout, BaseField, BaseInput, BaseSegmented } from '../../base'
+import { BaseCallout, BaseInput, BaseSegmented } from '../../base'
+import ServiceField from './ServiceField.vue'
 import InlinePluginCapabilityCard from '../../plugins/InlinePluginCapabilityCard.vue'
 import ServiceTagsInput from '../workbench/ServiceTagsInput.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'

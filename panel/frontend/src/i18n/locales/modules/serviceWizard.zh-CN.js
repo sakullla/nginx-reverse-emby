@@ -9,6 +9,7 @@ export default {
     exitStay: '继续填写',
     exitLeave: '确认离开',
     actions: {
+      confirmPublish: '确认发布',
       cancel: '取消',
       refreshPreview: '重新计算',
       createService: '发布',
@@ -210,6 +211,9 @@ export default {
       proxyAuthUsernameRequired: '启用代理认证时必须填写用户名'
     },
     workbench: {
+      requiredAria: '必填信息',
+      confirmCreateTitle: '确认发布',
+      confirmCreateSubtitle: '核对以下信息后发布，发布后会显示各节点的生效进度。',
       createTitle: '发布新服务',
       cloneTitle: '复制服务',
       editTitle: '编辑服务',

@@ -99,6 +99,52 @@ export function findAgentName(agentId, agents = []) {
   return text(found?.name) || id
 }
 
+/** Display name of a node of the service, from its node payload (no /agents lookup). */
+export function serviceNodeName(service = {}, agentId, agents = []) {
+  const id = text(agentId)
+  if (!id) return ''
+  const nodes = Array.isArray(service?.nodes) ? service.nodes : []
+  const node = nodes.find((item) => text(item?.agent_id) === id)
+  if (text(node?.name)) return text(node.name)
+  return findAgentName(id, agents)
+}
+
+/** Number of relay hops on the service path (custom layers, or 1 for automatic relay). */
+export function serviceRelayHopCount(service = {}) {
+  const layers = Array.isArray(service?.routing?.relay_layers) ? service.routing.relay_layers : []
+  const filled = layers.filter((layer) => Array.isArray(layer) && layer.some((id) => Number(id) > 0)).length
+  if (filled > 0) return filled
+  const mode = text(service?.path?.mode || service?.routing?.path_mode).toLowerCase()
+  return mode === 'relay' || mode === 'custom' ? 1 : 0
+}
+
+/** Short path badge for the dense list: 直连, Relay ×N, or the automatic path label. */
+export function servicePathBadge(service = {}, t) {
+  const info = servicePathInfo(service, t)
+  const hops = serviceRelayHopCount(service)
+  if (hops > 0 && (info.mode === 'relay' || info.mode === 'custom')) {
+    return { label: t('serviceCenter.path.relayHops', { count: hops }), tone: 'primary', mode: info.mode, relay: true }
+  }
+  if (info.mode === 'direct') return { label: t('serviceCenter.path.direct'), tone: 'neutral', mode: 'direct', relay: false }
+  return { label: info.label, tone: info.tone, mode: info.mode, relay: false }
+}
+
+/** Current-cycle traffic carried by GET /services items; null when absent (stats off or no data). */
+export function serviceCycleTraffic(service = {}) {
+  const traffic = service?.traffic
+  if (!traffic || typeof traffic !== 'object') return null
+  const used = Number(traffic.used_bytes)
+  if (!Number.isFinite(used)) return null
+  return { usedBytes: Math.max(0, used), cycleStart: text(traffic.cycle_start), cycleEnd: text(traffic.cycle_end) }
+}
+
+/** Whole days from now until an ISO date (negative when past); null when unknown. */
+export function daysUntil(iso, now = Date.now()) {
+  const time = Date.parse(text(iso))
+  if (!Number.isFinite(time)) return null
+  return Math.floor((time - now) / 86_400_000)
+}
+
 export function servicePathInfo(service = {}, t) {
   const path = service?.path || {}
   const mode = text(path.mode || service?.routing?.path_mode || 'auto').toLowerCase()

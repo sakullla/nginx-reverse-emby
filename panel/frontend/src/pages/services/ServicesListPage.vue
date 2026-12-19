@@ -27,7 +27,7 @@
     >
       <span class="services-list-page__notice-icon i-ph-arrow-circle-up" aria-hidden="true"></span>
       <span class="services-list-page__notice-text">
-        {{ t('serviceCenter.list.upgradeNotice', { count: upgradeBlockedAgents.length }) }}
+        {{ t('serviceCenter.list.upgradeNotice', { count: upgradeCount }) }}
       </span>
       <RouterLink class="services-list-page__notice-link" to="/agents" data-testid="services-upgrade-link">
         {{ t('serviceCenter.needsUpgrade.viewGuide') }}
@@ -44,116 +44,130 @@
       </button>
     </div>
 
-    <!-- Search + type segments always visible; attention capsule + filters + view toggle -->
-    <FilterToolbar
-      v-if="!trulyEmpty"
-      :search="searchText"
-      :search-placeholder="t('serviceCenter.filters.searchPlaceholder')"
-      :search-label="t('serviceCenter.filters.searchAria')"
-      :segment="kind"
-      :segments="kindOptions"
-      :segment-label="t('serviceShell.list.kindAria')"
-      :chips="activeChips"
-      :filter-title="t('serviceCenter.filters.panelTitle')"
-      data-testid="services-filters"
-      @update:search="handleSearchInput"
-      @update:segment="setKind"
-      @remove-chip="removeChip"
-      @clear-all="clearFilters"
-    >
-      <template #filters>
-        <BaseField v-if="agents.length > 1 || agentFilter" :label="t('serviceCenter.fields.entryNode')">
-          <BaseSelect
+    <template v-if="!trulyEmpty">
+      <!-- Search, kind segments with filter-aware counts, chips, views, attention, view mode -->
+      <FilterToolbar
+        :search="searchText"
+        :search-placeholder="t('serviceCenter.filters.searchPlaceholder')"
+        :search-label="t('serviceCenter.filters.searchAria')"
+        :segment="kind"
+        :segments="kindOptions"
+        :segment-label="t('serviceShell.list.kindAria')"
+        :chips="activeChips"
+        data-testid="services-filters"
+        @update:search="handleSearchInput"
+        @update:segment="setKind"
+        @remove-chip="removeChip"
+        @clear-all="clearFilters"
+      >
+        <template #actions>
+          <button
+            v-if="showAttentionPill"
+            type="button"
+            class="services-list-page__attention-pill"
+            :class="{ 'services-list-page__attention-pill--active': isAttentionActive }"
+            :aria-pressed="isAttentionActive ? 'true' : 'false'"
+            :aria-label="t('serviceCenter.filters.attentionAria')"
+            data-testid="services-attention-filter"
+            @click="toggleAttentionFilter"
+          >
+            <span class="services-list-page__attention-dot" aria-hidden="true"></span>
+            <span>{{ t('serviceCenter.filters.attentionPill', { count: attentionCount }) }}</span>
+          </button>
+
+          <ServiceSavedViews :query="currentViewQuery" :labels="nodeLabels" @apply="applySavedView" />
+
+          <div
+            class="services-list-page__view-toggle"
+            role="group"
+            :aria-label="t('serviceCenter.actions.viewModeAria')"
+            data-testid="services-view-toggle"
+          >
+            <button
+              type="button"
+              class="services-list-page__view-btn"
+              :class="{ 'services-list-page__view-btn--active': viewMode === 'list' }"
+              :aria-pressed="viewMode === 'list' ? 'true' : 'false'"
+              :aria-label="t('serviceCenter.actions.viewList')"
+              :title="t('serviceCenter.actions.viewList')"
+              data-testid="services-view-list"
+              @click="setViewMode('list')"
+            >
+              <span class="i-ph-list-bullets" aria-hidden="true"></span>
+            </button>
+            <button
+              type="button"
+              class="services-list-page__view-btn"
+              :class="{ 'services-list-page__view-btn--active': viewMode === 'cards' }"
+              :aria-pressed="viewMode === 'cards' ? 'true' : 'false'"
+              :aria-label="t('serviceCenter.actions.viewCards')"
+              :title="t('serviceCenter.actions.viewCards')"
+              data-testid="services-view-cards"
+              @click="setViewMode('cards')"
+            >
+              <span class="i-ph-squares-four" aria-hidden="true"></span>
+            </button>
+          </div>
+        </template>
+      </FilterToolbar>
+
+      <!-- Filters: always visible, server-side -->
+      <div class="services-list-page__filters" role="group" :aria-label="t('serviceCenter.filters.panelTitle')" data-testid="services-filter-row">
+        <div class="services-list-page__filter">
+          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
+          <NodePicker
             :model-value="agentFilter"
-            :options="agentOptions"
-            :teleport="false"
+            kind="services_filter_entry"
+            :placeholder="t('serviceCenter.filters.allNodes')"
             :aria-label="t('serviceCenter.filters.nodeAria')"
             data-testid="services-filter-agent"
             @update:model-value="setQueryFilter('agent_id', $event)"
           />
-        </BaseField>
-        <BaseField :label="t('serviceCenter.fields.status')">
+        </div>
+        <div class="services-list-page__filter">
+          <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.viaNode') }}</span>
+          <NodePicker
+            :model-value="viaAgentFilter"
+            kind="services_filter_via"
+            :placeholder="t('serviceCenter.filters.allNodes')"
+            :aria-label="t('serviceCenter.filters.viaNodeAria')"
+            data-testid="services-filter-via"
+            @update:model-value="setQueryFilter('via_agent_id', $event)"
+          />
+        </div>
+        <div class="services-list-page__filter">
+          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.status') }}</span>
           <BaseSelect
             :model-value="statusFilter"
             :options="statusOptions"
-            :teleport="false"
             :aria-label="t('serviceCenter.filters.statusAria')"
             data-testid="services-filter-status"
             @update:model-value="setQueryFilter('status', $event)"
           />
-        </BaseField>
-        <BaseField v-if="tagOptions.length > 1 || tagFilter" :label="t('serviceCenter.fields.tags')">
+        </div>
+        <div class="services-list-page__filter">
+          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.tags') }}</span>
           <BaseSelect
             :model-value="tagFilter"
             :options="tagOptions"
-            :teleport="false"
             :aria-label="t('serviceCenter.filters.tagAria')"
             data-testid="services-filter-tag"
             @update:model-value="setQueryFilter('tag', $event)"
           />
-        </BaseField>
-        <BaseField :label="t('serviceCenter.filters.sortLabel')">
+        </div>
+        <div class="services-list-page__filter">
+          <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.sortLabel') }}</span>
           <BaseSelect
             :model-value="sortKey"
             :options="sortOptions"
-            :teleport="false"
             :aria-label="t('serviceCenter.filters.sortAria')"
             data-testid="services-filter-sort"
             @update:model-value="setQueryFilter('sort', $event)"
           />
-        </BaseField>
-      </template>
-
-      <template #actions>
-        <button
-          v-if="showAttentionPill"
-          type="button"
-          class="services-list-page__attention-pill"
-          :class="{ 'services-list-page__attention-pill--active': isAttentionActive }"
-          :aria-pressed="isAttentionActive ? 'true' : 'false'"
-          :aria-label="t('serviceCenter.filters.attentionAria')"
-          data-testid="services-attention-filter"
-          @click="toggleAttentionFilter"
-        >
-          <span class="services-list-page__attention-dot" aria-hidden="true"></span>
-          <span>{{ t('serviceCenter.filters.attentionPill', { count: attentionCount }) }}</span>
-        </button>
-
-        <div
-          class="services-list-page__view-toggle"
-          role="group"
-          :aria-label="t('serviceCenter.actions.viewModeAria')"
-          data-testid="services-view-toggle"
-        >
-          <button
-            type="button"
-            class="services-list-page__view-btn"
-            :class="{ 'services-list-page__view-btn--active': viewMode === 'list' }"
-            :aria-pressed="viewMode === 'list' ? 'true' : 'false'"
-            :aria-label="t('serviceCenter.actions.viewList')"
-            :title="t('serviceCenter.actions.viewList')"
-            data-testid="services-view-list"
-            @click="setViewMode('list')"
-          >
-            <span class="i-ph-list-bullets" aria-hidden="true"></span>
-          </button>
-          <button
-            type="button"
-            class="services-list-page__view-btn"
-            :class="{ 'services-list-page__view-btn--active': viewMode === 'cards' }"
-            :aria-pressed="viewMode === 'cards' ? 'true' : 'false'"
-            :aria-label="t('serviceCenter.actions.viewCards')"
-            :title="t('serviceCenter.actions.viewCards')"
-            data-testid="services-view-cards"
-            @click="setViewMode('cards')"
-          >
-            <span class="i-ph-squares-four" aria-hidden="true"></span>
-          </button>
         </div>
-      </template>
-    </FilterToolbar>
+      </div>
+    </template>
 
-    <!-- Error State -->
     <ErrorState
       v-if="isError"
       :title="t('serviceCenter.list.loadErrorTitle')"
@@ -161,10 +175,9 @@
       @retry="refetch"
     />
 
-    <!-- Loading Skeleton -->
-    <SkeletonList v-else-if="isLoading && !items.length" :rows="6" />
+    <SkeletonList v-else-if="isLoading && !items.length" :rows="8" />
 
-    <!-- True Empty State (no services at all — 3 plain-language scenario starter cards) -->
+    <!-- No services at all: three plain-language starters -->
     <EmptyState
       v-else-if="trulyEmpty"
       illustration="services"
@@ -195,7 +208,6 @@
       </template>
     </EmptyState>
 
-    <!-- Filtered Empty State -->
     <EmptyState
       v-else-if="!items.length"
       compact
@@ -211,36 +223,55 @@
       </template>
     </EmptyState>
 
-    <!-- Service list (compact rows) / cards -->
     <template v-else>
-      <ResourceList
+      <div
         v-if="viewMode === 'list'"
-        :aria-label="t('serviceCenter.list.tableAria')"
-        class="services-list-page__list"
-        data-testid="services-data-table"
+        class="services-list-page__list-wrap"
+        :class="{ 'services-list-page__list-wrap--no-traffic': !trafficStatsEnabled }"
       >
-        <ServiceListRow
-          v-for="service in items"
-          :key="service.id"
-          :service="service"
-          :agents="agents"
-          :single-node="singleNode"
-          :traffic-state="trafficStateFor(service)"
-          :traffic-stats-enabled="trafficStatsEnabled"
-          :selectable="bulkMode"
-          :selected="selectedIds.includes(service.id)"
-          :toggling="togglingId === service.id"
-          @toggle-select="toggleSelectId"
-          @toggle-enabled="handleToggleEnabled"
-          @edit="openEditWorkbench"
-          @clone="openCloneWorkbench"
-          @diagnose="goToDiagnostics"
-          @retry="handleRetryService"
-          @delete="openSingleDelete"
-          @select-tag="setQueryFilter('tag', $event)"
-          @open-traffic="goToTraffic"
-        />
-      </ResourceList>
+        <ResourceList
+          :aria-label="t('serviceCenter.list.tableAria')"
+          class="services-list-page__list"
+          data-testid="services-data-table"
+        >
+          <template #header>
+            <div
+              class="services-list-page__columns"
+              :class="{ 'services-list-page__columns--selectable': bulkMode }"
+              aria-hidden="true"
+              data-testid="services-list-columns"
+            >
+              <span v-if="bulkMode"></span>
+              <span>{{ t('serviceCenter.fields.status') }}</span>
+              <span>{{ t('serviceCenter.list.columnService') }}</span>
+              <span>{{ t('serviceCenter.fields.backends') }}</span>
+              <span>{{ t('serviceCenter.fields.entryNode') }}</span>
+              <span v-if="trafficStatsEnabled">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+              <span>{{ t('serviceCenter.list.columnCertificate') }}</span>
+              <span></span>
+            </div>
+          </template>
+          <ServiceListRow
+            v-for="service in items"
+            :key="service.id"
+            :service="service"
+            :single-node="singleNode"
+            :traffic-stats-enabled="trafficStatsEnabled"
+            :selectable="bulkMode"
+            :selected="selectedIds.includes(service.id)"
+            :toggling="togglingId === service.id"
+            @toggle-select="toggleSelectId"
+            @toggle-enabled="handleToggleEnabled"
+            @edit="openEditWorkbench"
+            @clone="openCloneWorkbench"
+            @diagnose="goToDiagnostics"
+            @retry="handleRetryService"
+            @delete="openSingleDelete"
+            @select-tag="setQueryFilter('tag', $event)"
+            @open-traffic="goToTraffic"
+          />
+        </ResourceList>
+      </div>
 
       <div
         v-else
@@ -251,9 +282,8 @@
           v-for="service in items"
           :key="service.id"
           :service="service"
-          :agents="agents"
           :single-node="singleNode"
-          :traffic-state="trafficStateFor(service)"
+          :traffic-stats-enabled="trafficStatsEnabled"
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
           :toggling="togglingId === service.id"
@@ -269,7 +299,6 @@
         />
       </div>
 
-      <!-- Bulk Action Bar (appears once bulk mode is on) -->
       <BulkActionBar
         v-if="bulkMode || selectedIds.length > 0"
         :count="selectedIds.length"
@@ -284,7 +313,6 @@
         @cancel="exitBulkMode"
       />
 
-      <!-- Pagination -->
       <div class="services-list-page__pagination" data-testid="services-pagination">
         <span class="services-list-page__page-summary">
           {{ t('serviceCenter.list.summaryCount', { total, page, totalPages }) }}
@@ -320,19 +348,14 @@
       </div>
     </template>
 
-    <!-- Single & Batch Delete Confirmation Modal -->
     <ServiceDeleteModal
       :services="deleteTargets"
-      :agents="agents"
-      :relay-listeners="relayListeners"
-      :all-services="allServices"
       :submitting="deleteSubmitting"
       :error="deleteError"
       @cancel="closeDeleteModal"
       @confirm="confirmDelete"
     />
 
-    <!-- Unified Slide-Over Service Workbench (create / clone / edit without leaving list) -->
     <ServiceWorkbenchDrawer
       v-if="workbenchMounted"
       v-model="workbenchOpen"
@@ -340,8 +363,6 @@
       :service="workbenchService"
       :initial-kind="workbenchInitialKind"
       :initial-template="workbenchInitialTemplate"
-      :agents="agents"
-      :relay-listeners="relayListeners"
     />
   </div>
 </template>
@@ -349,10 +370,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { useQueries } from '@tanstack/vue-query'
 import {
   BaseButton,
-  BaseField,
   BaseSelect,
   EmptyState,
   ErrorState,
@@ -362,29 +381,26 @@ import {
   SkeletonList
 } from '../../components/base'
 import BulkActionBar from '../../components/common/BulkActionBar.vue'
+import NodePicker from '../../components/pickers/NodePicker.vue'
 import {
   ServiceCard,
   ServiceDeleteModal,
   ServiceListRow,
-  findAgentName,
-  isSingleNodeCluster,
-  resolveServiceTrafficState,
-  serviceNeedsAttention
+  ServiceSavedViews,
+  viewQueryFromRoute
 } from '../../components/service/list'
 import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
 import { EMPTY_STARTER_CARDS } from '../../components/service/composer/serviceTemplates.js'
+import { agentsFromServices, useAgentFleet, useAgentLookup } from '../../components/service/serviceAgents.js'
 import {
-  useAllServices,
   useBatchServices,
   useDeleteService,
   usePatchService,
   useRetryService,
   useServices
 } from '../../hooks/useServices.js'
-import { useAgents } from '../../hooks/useAgents.js'
-import { useAllRelayListeners } from '../../hooks/useRelayListeners.js'
+import { useDebouncedRef } from '../../hooks/useDebouncedRef.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
-import { fetchTrafficSummary } from '../../api'
 import { SERVICE_ATTENTION_STATUS, SERVICE_STATUSES } from '../../api/serviceModel.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
@@ -393,6 +409,8 @@ const KINDS = ['all', 'web', 'port']
 const VIEW_MODE_KEY = 'nre_services_view_mode'
 const UPGRADE_NOTICE_KEY = 'nre_services_upgrade_notice_dismissed'
 const DEFAULT_SORT = 'id'
+const DEFAULT_PAGE_SIZE = 50
+const PAGE_SIZES = [20, 50, 100]
 
 const STARTER_META = Object.freeze({
   web: {
@@ -425,11 +443,15 @@ function queryString(key) {
   return value == null ? '' : String(value).trim()
 }
 
+// ---- Filter state lives in the URL ----
+
 const kind = computed(() => {
   const raw = queryString('kind')
   return KINDS.includes(raw) ? raw : 'all'
 })
+// agent_id (and the legacy agentId) mean the entry node only.
 const agentFilter = computed(() => queryString('agent_id') || queryString('agentId'))
+const viaAgentFilter = computed(() => queryString('via_agent_id'))
 const statusFilter = computed(() => queryString('status'))
 const tagFilter = computed(() => queryString('tag'))
 const qParam = computed(() => queryString('q'))
@@ -440,15 +462,22 @@ const page = computed(() => {
 })
 const pageSize = computed(() => {
   const n = Number(queryString('page_size'))
-  return [20, 50, 100].includes(n) ? n : 20
+  return PAGE_SIZES.includes(n) ? n : DEFAULT_PAGE_SIZE
 })
+const currentViewQuery = computed(() => viewQueryFromRoute(route.query || {}))
 
+// Search: typed text updates the URL after 250ms; URL changes update the box.
 const searchText = ref(qParam.value)
+const debouncedSearch = useDebouncedRef(searchText)
+watch(debouncedSearch, (next) => {
+  const value = String(next || '').trim()
+  if (value !== qParam.value) updateQuery({ q: value })
+})
 watch(qParam, (next) => {
-  if (next !== searchText.value) searchText.value = next
+  if (next !== String(searchText.value || '').trim()) searchText.value = next
 })
 
-// 'list' (compact rows, default) or 'cards'. The former 'table' value maps to list.
+// 'list' (dense rows, default) or 'cards'. The former 'table' value maps to list.
 function readViewMode() {
   try {
     return localStorage.getItem(VIEW_MODE_KEY) === 'cards' ? 'cards' : 'list'
@@ -468,25 +497,30 @@ function setViewMode(next) {
   }
 }
 
-// Queries
+// ---- Queries: one paged /services request carries items (with cycle
+// traffic and node names), filter-aware counts and tag facets. ----
+
 const servicesQuery = useServices({
   kind: computed(() => (kind.value === 'all' ? '' : kind.value)),
   agentId: agentFilter,
+  viaAgentId: viaAgentFilter,
   status: statusFilter,
   tag: tagFilter,
   q: qParam,
   page,
   pageSize,
-  sort: sortKey
+  sort: sortKey,
+  facets: ['tags']
 })
-const allServicesQuery = useAllServices()
-const agentsQuery = useAgents()
 const systemInfoQuery = useSystemInfo()
-const relayListenersQuery = useAllRelayListeners()
+// Fleet size (single-node de-noising) and nodes needing an upgrade: two
+// one-row /agents/options pages, never the full /agents list.
+const fleet = useAgentFleet({ withUpgrade: true })
+// Names for the entry/via node chips (the pickers resolve their own).
+const filterNodes = useAgentLookup(computed(() => [agentFilter.value, viaAgentFilter.value]))
 
-const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0, attention: 0 } })
+const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: DEFAULT_PAGE_SIZE, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 const items = computed(() => listData.value.items || [])
-const allServices = computed(() => (Array.isArray(allServicesQuery.data.value) ? allServicesQuery.data.value : items.value))
 const total = computed(() => Number(listData.value.total) || 0)
 const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0, attention: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
@@ -495,17 +529,22 @@ const isError = computed(() => servicesQuery.isError.value)
 const loadErrorMessage = computed(() => servicesQuery.error.value?.message || '')
 const refetch = () => servicesQuery.refetch()
 
-const agents = computed(() => (Array.isArray(agentsQuery.data.value) ? agentsQuery.data.value : []))
-const singleNode = computed(() => isSingleNodeCluster(agents.value))
-const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data.value) ? relayListenersQuery.data.value : []))
-const upgradeBlockedAgents = computed(() => agents.value.filter((a) => a?.config_blocked === 'needs_upgrade'))
+const singleNode = computed(() => fleet.singleNode.value === true)
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
+const upgradeCount = computed(() => fleet.upgradeTotal.value)
 
-// Attention count prefers backend counts.attention (including explicit 0); falls back when omitted by legacy mocks.
+const nodeLabels = computed(() => {
+  const labels = {}
+  for (const agent of [...agentsFromServices(items.value), ...filterNodes.agents.value]) {
+    labels[agent.id] = agent.name || agent.id
+  }
+  return labels
+})
+
+// Counts follow every filter except kind (server-side).
 const attentionCount = computed(() => {
-  const raw = servicesQuery.data.value?.counts?.attention
-  if (raw != null && Number.isFinite(Number(raw))) return Math.max(0, Number(raw))
-  return allServices.value.filter((item) => serviceNeedsAttention(item)).length
+  const raw = counts.value?.attention
+  return raw != null && Number.isFinite(Number(raw)) ? Math.max(0, Number(raw)) : 0
 })
 const isAttentionActive = computed(() => statusFilter.value === SERVICE_ATTENTION_STATUS)
 const showAttentionPill = computed(() => attentionCount.value > 0 || isAttentionActive.value)
@@ -520,11 +559,11 @@ function readDismissedNotice() {
 }
 const dismissedNotice = ref(readDismissedNotice())
 const showUpgradeNotice = computed(() => (
-  upgradeBlockedAgents.value.length > 0 && dismissedNotice.value !== String(upgradeBlockedAgents.value.length)
+  upgradeCount.value > 0 && dismissedNotice.value !== String(upgradeCount.value)
 ))
 
 function dismissUpgradeNotice() {
-  dismissedNotice.value = String(upgradeBlockedAgents.value.length)
+  dismissedNotice.value = String(upgradeCount.value)
   try {
     sessionStorage.setItem(UPGRADE_NOTICE_KEY, dismissedNotice.value)
   } catch {
@@ -532,41 +571,8 @@ function dismissUpgradeNotice() {
   }
 }
 
-// Fetch raw traffic summaries per distinct entry_agent_id on the visible page (only when enabled)
-const visibleAgentIds = computed(() => {
-  if (!trafficStatsEnabled.value) return []
-  const ids = new Set()
-  for (const service of items.value) {
-    if (service?.entry_agent_id) ids.add(String(service.entry_agent_id))
-  }
-  return [...ids].sort()
-})
+// ---- Mutations & local UI state ----
 
-const trafficQueries = useQueries({
-  queries: computed(() => visibleAgentIds.value.map((id) => ({
-    queryKey: ['traffic-summary', id],
-    queryFn: () => fetchTrafficSummary(id),
-    staleTime: 10_000
-  })))
-})
-
-const trafficSummaryByAgent = computed(() => {
-  const map = new Map()
-  const results = trafficQueries.value || []
-  visibleAgentIds.value.forEach((id, index) => {
-    const data = results[index]?.data
-    if (data) map.set(id, data)
-  })
-  return map
-})
-
-function trafficStateFor(service) {
-  if (!trafficStatsEnabled.value) return { state: 'disabled', bucket: null, nodeTotal: 0 }
-  const summary = trafficSummaryByAgent.value.get(String(service?.entry_agent_id || ''))
-  return resolveServiceTrafficState(summary, service?.id, { enabled: true })
-}
-
-// Mutations
 const patchMutation = usePatchService()
 const retryMutation = useRetryService()
 const deleteMutation = useDeleteService({ notify: false })
@@ -579,7 +585,7 @@ const deleteTargets = ref(null)
 const deleteError = ref('')
 const deleteSubmitting = ref(false)
 
-// Slide-over Workbench Drawer state (lazy-mounted on first open)
+// Workbench drawer (mounted on first open)
 const workbenchMounted = ref(false)
 const workbenchOpen = ref(false)
 const workbenchMode = ref('create')
@@ -624,10 +630,10 @@ watch(items, (nextItems) => {
 })
 
 const hasActiveFilters = computed(() => Boolean(
-  agentFilter.value || statusFilter.value || tagFilter.value || qParam.value
+  agentFilter.value || viaAgentFilter.value || statusFilter.value || tagFilter.value || qParam.value
 ))
 
-// No services at all (not just none matching the current type/filters).
+// No services at all (not just none matching the current filters).
 const trulyEmpty = computed(() => (
   !isLoading.value &&
   !isError.value &&
@@ -636,14 +642,11 @@ const trulyEmpty = computed(() => (
   (kind.value === 'all' || Number(counts.value.all) === 0)
 ))
 
-const kindOptions = computed(() => KINDS.map((value) => {
-  const count = Number(counts.value[value]) || 0
-  return {
-    value,
-    label: t(`serviceShell.kinds.${value}`),
-    count: count > 0 ? count : undefined
-  }
-}))
+const kindOptions = computed(() => KINDS.map((value) => ({
+  value,
+  label: t(`serviceShell.kinds.${value}`),
+  count: Number(counts.value[value]) || 0
+})))
 
 const starterCards = computed(() => EMPTY_STARTER_CARDS.map((item) => {
   const meta = STARTER_META[item.id] || STARTER_META.web
@@ -656,14 +659,6 @@ const starterCards = computed(() => EMPTY_STARTER_CARDS.map((item) => {
   }
 }))
 
-const agentOptions = computed(() => [
-  { value: '', label: t('serviceCenter.filters.allNodes') },
-  ...agents.value.map((agent) => ({
-    value: agent.id,
-    label: agent.name || agent.id
-  }))
-])
-
 const statusOptions = computed(() => [
   { value: '', label: t('serviceCenter.filters.allStatuses') },
   { value: SERVICE_ATTENTION_STATUS, label: t('serviceCenter.status.attention') },
@@ -673,36 +668,40 @@ const statusOptions = computed(() => [
   }))
 ])
 
+// Tag options from the server facets (counts over every filter except tag).
 const tagOptions = computed(() => {
-  const tags = new Set()
-  if (tagFilter.value) tags.add(tagFilter.value)
-  for (const item of allServices.value) {
-    for (const tag of item?.tags || []) tags.add(tag)
-  }
+  const facetTags = listData.value?.facets?.tags || {}
+  const entries = Object.entries(facetTags)
+    .map(([tag, count]) => ({ tag, count: Number(count) || 0 }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag))
+  if (tagFilter.value && !entries.some((entry) => entry.tag === tagFilter.value)) entries.unshift({ tag: tagFilter.value, count: 0 })
   return [
     { value: '', label: t('serviceCenter.filters.allTags') },
-    ...[...tags].sort().map((tag) => ({ value: tag, label: `#${tag}` }))
+    ...entries.map((entry) => ({ value: entry.tag, label: entry.count ? `#${entry.tag} (${entry.count})` : `#${entry.tag}` }))
   ]
 })
 
 const sortOptions = computed(() => [
-  { value: '-updated_at', label: t('serviceCenter.filters.sortUpdatedDesc') },
   { value: 'id', label: t('serviceCenter.filters.sortIdAsc') },
   { value: '-id', label: t('serviceCenter.filters.sortIdDesc') },
+  { value: '-updated_at', label: t('serviceCenter.filters.sortUpdatedDesc') },
   { value: 'name', label: t('serviceCenter.filters.sortNameAsc') },
   { value: 'status', label: t('serviceCenter.filters.sortStatusAsc') }
 ])
 
-const pageSizeOptions = [
-  { value: '20', label: '20' },
-  { value: '50', label: '50' },
-  { value: '100', label: '100' }
-]
+const pageSizeOptions = PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))
+
+function nodeLabel(id) {
+  return nodeLabels.value[id] || id
+}
 
 const activeChips = computed(() => {
   const chips = []
   if (agentFilter.value) {
-    chips.push({ key: 'agent_id', label: `${t('serviceCenter.fields.entryNode')}: ${findAgentName(agentFilter.value, agents.value) || agentFilter.value}` })
+    chips.push({ key: 'agent_id', label: `${t('serviceCenter.fields.entryNode')}: ${nodeLabel(agentFilter.value)}` })
+  }
+  if (viaAgentFilter.value) {
+    chips.push({ key: 'via_agent_id', label: `${t('serviceCenter.filters.viaNode')}: ${nodeLabel(viaAgentFilter.value)}` })
   }
   if (statusFilter.value) {
     const key = `serviceCenter.status.${statusFilter.value}`
@@ -726,16 +725,16 @@ function updateQuery(patch, { resetPage = true } = {}) {
     else query[k] = String(v)
   }
   if (resetPage) delete query.page
-  delete query.agentId
+  // The legacy agentId alias is rewritten to agent_id (same entry-node meaning).
+  if (query.agentId) {
+    if (!query.agent_id && !('agent_id' in patch)) query.agent_id = query.agentId
+    delete query.agentId
+  }
   router.replace({ query })
 }
 
 function setKind(next) {
-  const query = { ...route.query }
-  if (next === 'all') delete query.kind
-  else query.kind = next
-  delete query.page
-  router.replace({ query })
+  updateQuery({ kind: next === 'all' ? '' : next })
 }
 
 function setQueryFilter(key, value) {
@@ -752,17 +751,25 @@ function removeChip(key) {
 
 function handleSearchInput(value) {
   searchText.value = value
-  updateQuery({ q: String(value || '').trim() })
 }
 
 function clearFilters() {
   searchText.value = ''
-  updateQuery({ agent_id: '', status: '', tag: '', q: '', sort: '' })
+  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', sort: '' })
 }
 
 function clearAllConditions() {
   searchText.value = ''
-  updateQuery({ agent_id: '', status: '', tag: '', q: '', kind: '' })
+  updateQuery({ agent_id: '', via_agent_id: '', status: '', tag: '', q: '', kind: '' })
+}
+
+function applySavedView(viewQuery) {
+  const query = {}
+  for (const [key, value] of Object.entries(viewQuery || {})) {
+    if (value) query[key] = String(value)
+  }
+  searchText.value = query.q || ''
+  router.replace({ query })
 }
 
 function setPage(next) {
@@ -772,7 +779,7 @@ function setPage(next) {
 
 function setPageSize(next) {
   const size = Number(next)
-  updateQuery({ page_size: size === 20 ? '' : size })
+  updateQuery({ page_size: size === DEFAULT_PAGE_SIZE ? '' : size })
 }
 
 // Navigation helpers
@@ -789,7 +796,7 @@ async function handleToggleEnabled(service, enabled) {
   try {
     await patchMutation.mutateAsync({ id: service.id, patch: { enabled } })
   } catch {
-    // Error toast is already surfaced by usePatchService; UI stays on previous backend state.
+    // usePatchService already shows the error; the row keeps the server state.
   } finally {
     togglingId.value = null
   }
@@ -799,7 +806,7 @@ async function handleRetryService(service) {
   try {
     await retryMutation.mutateAsync(service.id)
   } catch {
-    // Error toast is already surfaced by useRetryService.
+    // useRetryService already shows the error.
   }
 }
 
@@ -846,7 +853,7 @@ async function runBatchAction(action) {
       exitBulkMode()
     }
   } catch {
-    // Preserve current filters and selection on error so operator can retry.
+    // Keep filters and selection so the operator can retry.
   }
 }
 
@@ -976,6 +983,35 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
+/* Inline filters: one row on desktop, two columns on phones. */
+.services-list-page__filters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+/* Label beside the control, so the filter row costs one control height. */
+.services-list-page__filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.services-list-page__filter > :last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.services-list-page__filter-label {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+
 .services-list-page__attention-pill {
   display: inline-flex;
   align-items: center;
@@ -999,18 +1035,11 @@ async function confirmDelete() {
 
 .services-list-page__attention-pill:not(.services-list-page__attention-pill--active):hover {
   border-color: color-mix(in srgb, var(--color-warning-text) 55%, var(--color-border-default));
-  background: color-mix(in srgb, var(--color-warning-50) 80%, var(--color-warning-text) 10%);
 }
 
 .services-list-page__attention-pill--active {
   border-color: var(--color-warning-text);
   background: var(--color-warning-text);
-  color: var(--color-bg-surface);
-}
-
-.services-list-page__attention-pill--active:hover {
-  border-color: color-mix(in srgb, var(--color-warning-text) 88%, var(--color-text-primary));
-  background: color-mix(in srgb, var(--color-warning-text) 88%, var(--color-text-primary));
   color: var(--color-bg-surface);
 }
 
@@ -1054,14 +1083,49 @@ async function confirmDelete() {
   box-shadow: var(--shadow-xs);
 }
 
+/* Dense list: column sizes shared by the header and every row. */
+.services-list-page__list-wrap {
+  --svc-cols: 7rem minmax(13rem, 2.2fr) minmax(8rem, 1.3fr) minmax(8rem, 1.1fr) 5.5rem 6.5rem 4.75rem;
+  container: svc-list / inline-size;
+  min-width: 0;
+}
+
+.services-list-page__list-wrap--no-traffic {
+  --svc-cols: 7rem minmax(13rem, 2.2fr) minmax(8rem, 1.3fr) minmax(8rem, 1.1fr) 6.5rem 4.75rem;
+}
+
 .services-list-page__list {
   min-width: 0;
 }
 
+.services-list-page__list :deep(.resource-list__header) {
+  padding: 0;
+}
+
+.services-list-page__columns {
+  display: grid;
+  grid-template-columns: var(--svc-cols);
+  column-gap: var(--space-3);
+  align-items: center;
+  width: 100%;
+  padding: 0 var(--space-4);
+}
+
+.services-list-page__columns--selectable {
+  grid-template-columns: 1.25rem var(--svc-cols);
+}
+
+@container svc-list (max-width: 960px) {
+  .services-list-page__columns,
+  .services-list-page__list :deep(.resource-list__header) {
+    display: none;
+  }
+}
+
 .services-list-page__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-2-5);
   min-width: 0;
 }
 
@@ -1079,24 +1143,18 @@ async function confirmDelete() {
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-4);
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-surface);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default),
-    transform var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default);
 }
 
 .services-list-page__example:hover {
-  border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border-default));
-  box-shadow: var(--shadow-surface-hover);
-  transform: translateY(-1px);
+  border-color: var(--color-border-strong);
 }
 
 .services-list-page__example:focus-visible {
@@ -1165,6 +1223,12 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
+@media (max-width: 1100px) {
+  .services-list-page__filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 820px) {
   .services-list-page__examples {
     grid-template-columns: minmax(0, 1fr);
@@ -1173,6 +1237,16 @@ async function confirmDelete() {
 }
 
 @media (max-width: 640px) {
+  .services-list-page__filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Phones: labels above the controls so the values stay readable. */
+  .services-list-page__filter {
+    display: grid;
+    gap: var(--space-1);
+  }
+
   .services-list-page__notice-text {
     white-space: normal;
   }
@@ -1182,10 +1256,6 @@ async function confirmDelete() {
   .services-list-page__attention-pill,
   .services-list-page__example {
     transition: none;
-  }
-
-  .services-list-page__example:hover {
-    transform: none;
   }
 }
 </style>

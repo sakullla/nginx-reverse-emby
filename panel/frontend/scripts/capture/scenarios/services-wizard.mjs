@@ -1,10 +1,12 @@
-// Capture scenario: unified service workbench (/services/new). Web: empty form,
-// scene preset + domain with live path preview bar & non-blocking preview hints,
-// multi-node cross-node routing, 5 collapsible advanced sections (including
-// visual policy capability card & tuning switch scroll-jump regression), local
-// field error & preview conflict hint, submit result, and single-node hiding
-// (singleNode dev mock flag). Port: deduplicated 4 access mode cards + quick
-// ports with hidden 0.0.0.0 listen host, range (+ cap error), TLS SNI, proxy.
+// Capture scenario: unified service workbench (/services/new). Web: empty form
+// (required block on top, NodePicker entry node), scene preset + domain with
+// live path preview bar & non-blocking preview hints, multi-node cross-node
+// routing with RelayListenerPicker hops, intent-grouped advanced options with
+// mini-nav (policy capability card, 后端连接 timeouts in seconds, switch
+// scroll-jump regression), local field error & preview conflict hint, publish
+// summary modal, submit result, and single-node hiding (singleNode dev mock
+// flag). Port: 4 access mode cards + quick ports with hidden 0.0.0.0 listen
+// host, range (+ cap error), TLS SNI, proxy.
 export function createFixtureState() {
   return {
     createdService: null
@@ -12,13 +14,15 @@ export function createFixtureState() {
 }
 
 export function handleApi({ route, request, pathname, method, json, state }) {
-  if (pathname === '/relay-listeners' && method === 'GET') {
-    return json(route, {
-      listeners: [
-        { id: 1, name: 'hk-relay-1', agent_id: 'edge-hk', listen_port: 40001, public_host: 'hk.nodes.example.com', public_port: 40001, enabled: true },
-        { id: 2, name: 'local-relay-1', agent_id: 'local', listen_port: 40002, public_host: 'home.example.com', public_port: 40002, enabled: true }
-      ]
-    })
+  if (pathname === '/relay-listeners/options' && method === 'GET') {
+    const url = new URL(request.url())
+    const all = [
+      { id: 1, name: 'hk-relay-1', agent_id: 'edge-hk', agent_name: '香港边缘节点', host: 'hk.nodes.example.com', port: 40001, enabled: true, status: 'active', tags: [] },
+      { id: 2, name: 'local-relay-1', agent_id: 'local', agent_name: '本机 Agent', host: 'home.example.com', port: 40002, enabled: true, status: 'active', tags: [] }
+    ]
+    const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter(Boolean)
+    const items = ids.length ? all.filter((item) => ids.includes(item.id)) : all
+    return json(route, { items, total: items.length, page: 1, page_size: 50 })
   }
   if (pathname === '/egress-profiles' && method === 'GET') {
     return json(route, {
@@ -158,17 +162,29 @@ export const steps = [
       await routingTrigger.click()
       await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
       await capture('services-composer-nodes')
+
+      // Custom relay path: one RelayListenerPicker per hop
+      await page.locator('[data-testid="routing-path-mode"] [data-value="custom"]').click()
+      await page.locator('[data-testid="add-relay-layer"]').click()
+      await page.locator('[data-testid="relay-layer-picker-0"] .resource-picker__trigger').click()
+      await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })
+      await capture('services-composer-relay-hops')
+      await page.keyboard.press('Escape')
+      await page.locator('[data-testid="relay-layer-remove-0"]').click()
+      await page.locator('[data-testid="routing-path-mode"] [data-value="auto"]').click()
       await routingTrigger.click()
       if (await crossNodeBtn.isVisible().catch(() => false)) {
         await crossNodeBtn.click()
       }
 
-      // Collapsible advanced sections: Access Security (visual policy card) + Proxy & Upstream Tuning.
+      // Intent groups: 访问与安全 (visual policy card), 后端连接 and 媒体优化 via the mini-nav.
       await page.locator('[data-test="workbench-section-access-security"] .workbench-section__trigger').click()
       await page.locator('[data-test="workbench-section-access-security"] [data-testid="service-policy-logging-field"]').waitFor({ timeout: 5000 })
       // Wait for InlinePluginCapabilityCard async fetch to settle before measuring scroll stability below it.
       await page.locator('[data-test="plugin-capability-item-waf"]').waitFor({ timeout: 5000 })
-      await page.locator('[data-test="workbench-section-protocol-upstream"] .workbench-section__trigger').click()
+      await page.locator('[data-testid="workbench-nav-media"]').click()
+      await page.locator('[data-testid="workbench-nav-backendConnection"]').click()
+      await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
       const passProxyBtn = page.locator('[data-testid="pass-proxy-headers-switch"] button[role="switch"]')
       await passProxyBtn.waitFor({ timeout: 5000 })
       const initialPassProxy = await passProxyBtn.getAttribute('aria-checked')
@@ -176,9 +192,10 @@ export const steps = [
         throw new Error(`expected pass-proxy-headers-switch aria-checked="false", got ${initialPassProxy}`)
       }
 
-      // Scroll tuning switches into view inside the real scrollable container and verify toggling causes zero scroll-jump.
-      const scrollBefore = await page.evaluate(() => {
-        const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
+      // Toggling a switch (button or label) must not move the scroll position:
+      // center each switch in the real scroll container, then toggle it twice.
+      const scrollTopAround = (testId, center) => page.evaluate(({ id, doCenter }) => {
+        const target = document.querySelector(`[data-testid="${id}"]`)
         let node = target?.parentElement
         let scroller = document.scrollingElement || document.documentElement
         while (node && node !== document.body) {
@@ -189,29 +206,17 @@ export const steps = [
           }
           node = node.parentElement
         }
-        target?.scrollIntoView({ block: 'center', behavior: 'instant' })
+        if (doCenter) target?.scrollIntoView({ block: 'center', behavior: 'instant' })
         return scroller.scrollTop
-      })
+      }, { id: testId, doCenter: center })
       for (const testId of ['rillight-switch', 'proxy-redirect-switch', 'pass-proxy-headers-switch']) {
+        const scrollBefore = await scrollTopAround(testId, true)
         await page.locator(`[data-testid="${testId}"] button[role="switch"]`).click()
         await page.locator(`[data-testid="${testId}"] .base-switch__label`).click()
-      }
-      const scrollAfter = await page.evaluate(() => {
-        const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
-        let node = target?.parentElement
-        let scroller = document.scrollingElement || document.documentElement
-        while (node && node !== document.body) {
-          const style = getComputedStyle(node)
-          if ((style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
-            scroller = node
-            break
-          }
-          node = node.parentElement
+        const scrollAfter = await scrollTopAround(testId, false)
+        if (Math.abs(scrollAfter - scrollBefore) > 1) {
+          throw new Error(`scroll jumped when toggling ${testId}: before=${scrollBefore} after=${scrollAfter}`)
         }
-        return scroller.scrollTop
-      })
-      if (Math.abs(scrollAfter - scrollBefore) > 1) {
-        throw new Error(`scroll jumped when toggling tuning switches: before=${scrollBefore} after=${scrollAfter}`)
       }
       await page.evaluate(() => {
         const target = document.querySelector('[data-testid="proxy-redirect-switch"]')
@@ -246,6 +251,9 @@ export const steps = [
 
       await waitSubmitReady()
       await page.locator('[data-testid="wizard-submit-btn"]').click()
+      await page.locator('[data-testid="confirm-create-summary"]').waitFor({ timeout: 5000 })
+      await capture('services-composer-confirm')
+      await page.locator('[data-testid="confirm-save-btn"]').click()
       await page.locator('[data-testid="wizard-submit-result"]').waitFor({ timeout: 8000 })
       await capture('services-composer-result')
 
@@ -305,6 +313,7 @@ export const steps = [
         await waitSubmitReady()
         await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()
         await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="workbench-adv-entry-agent-select"]').waitFor({ timeout: 5000 })
         await capture('services-composer-single-node')
       }, { urlPath: '/services/new' })
     }

@@ -2,13 +2,26 @@
   <BaseModal
     :model-value="modelValue"
     :title="modalTitle"
-    :subtitle="t('serviceFields.editor.confirm.subtitle')"
+    :subtitle="modalSubtitle"
     size="md"
     show-footer
     data-test="service-confirm-save-modal"
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <div class="svc-confirm" data-testid="service-confirm-save-content">
+      <dl v-if="isCreate" class="svc-confirm__summary" data-testid="confirm-create-summary">
+        <div
+          v-for="item in summary"
+          :key="item.key"
+          class="svc-confirm__summary-row"
+          :data-summary-key="item.key"
+        >
+          <dt>{{ item.label }}</dt>
+          <dd>{{ item.value || '—' }}</dd>
+        </div>
+      </dl>
+
+      <template v-else>
       <BaseCallout
         v-if="diff.hasNodeMove"
         tone="warning"
@@ -19,7 +32,7 @@
       </BaseCallout>
 
       <BaseCallout
-        v-else
+        v-else-if="diff.hasEntryChange || diff.hasPublicAddressChange"
         tone="info"
         compact
         data-testid="confirm-entry-change-notice"
@@ -88,6 +101,10 @@
           </div>
         </li>
       </ul>
+      <p v-if="diff.isMetaOnly" class="svc-confirm__note" data-testid="confirm-meta-only-note">
+        {{ t('serviceFields.editor.diff.metaOnlyNotice') }}
+      </p>
+      </template>
     </div>
 
     <template #footer>
@@ -97,11 +114,11 @@
       <BaseButton
         variant="primary"
         :loading="loading"
-        :disabled="!diff.hasChanges"
+        :disabled="!isCreate && !diff.hasChanges"
         data-testid="confirm-save-btn"
         @click="$emit('confirm')"
       >
-        {{ t('serviceFields.common.confirmSave') }}
+        {{ isCreate ? t('serviceWizard.actions.confirmPublish') : t('serviceFields.common.confirmSave') }}
       </BaseButton>
     </template>
   </BaseModal>
@@ -115,6 +132,9 @@ import { useI18n } from '../../../i18n'
 
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
+  // create: what will be published (summary); edit: what changes (diff).
+  mode: { type: String, default: 'edit' },
+  summary: { type: Array, default: () => [] },
   diff: {
     type: Object,
     default: () => ({ changes: [], hasChanges: false, hasEntryChange: false, hasNodeMove: false, requiresConfirm: false, isMetaOnly: false })
@@ -129,11 +149,20 @@ defineEmits(['update:modelValue', 'update:cutoverMode', 'confirm'])
 
 const { t } = useI18n()
 
-const modalTitle = computed(() => (
-  props.diff?.hasNodeMove
-    ? t('serviceFields.editor.confirm.nodeMoveTitle')
-    : t('serviceFields.editor.confirm.title')
-))
+const isCreate = computed(() => props.mode === 'create')
+
+const modalTitle = computed(() => {
+  if (isCreate.value) return t('serviceWizard.workbench.confirmCreateTitle')
+  if (props.diff?.hasNodeMove) return t('serviceFields.editor.confirm.nodeMoveTitle')
+  if (props.diff?.hasEntryChange || props.diff?.hasPublicAddressChange) return t('serviceFields.editor.confirm.title')
+  return t('serviceFields.editor.confirm.changesTitle')
+})
+
+const modalSubtitle = computed(() => {
+  if (isCreate.value) return t('serviceWizard.workbench.confirmCreateSubtitle')
+  if (props.diff?.hasNodeMove || props.diff?.hasEntryChange || props.diff?.hasPublicAddressChange) return t('serviceFields.editor.confirm.subtitle')
+  return t('serviceFields.editor.confirm.changesSubtitle')
+})
 
 const humanChanges = computed(() => (
   buildHumanReadableChanges(props.diff, {
@@ -218,6 +247,42 @@ const humanChanges = computed(() => (
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.45;
+}
+
+.svc-confirm__summary {
+  display: grid;
+  margin: 0;
+  min-width: 0;
+}
+
+.svc-confirm__summary-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+}
+
+.svc-confirm__summary-row:last-child {
+  border-bottom: 0;
+}
+
+.svc-confirm__summary-row dt {
+  color: var(--color-text-tertiary);
+}
+
+.svc-confirm__summary-row dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
+  word-break: break-word;
+}
+
+.svc-confirm__note {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
 }
 
 .svc-confirm__list {

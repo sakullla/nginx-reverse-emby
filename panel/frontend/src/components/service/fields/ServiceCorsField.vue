@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-cors-field">
-    <BaseSwitch
+    <ServiceSwitch
       v-model="draft.cors.enabled"
       :label="t('serviceFields.cors.enableLabel')"
       :description="t('serviceFields.cors.enableDesc')"
@@ -9,7 +9,7 @@
 
     <template v-if="draft.cors.enabled">
       <div class="svc-grid-2">
-        <BaseField
+        <ServiceField
           :label="t('serviceFields.cors.allowOriginsLabel')"
           :description="t('serviceFields.common.linesHint')"
           :error="errors['options.cors']"
@@ -21,9 +21,9 @@
             :placeholder="t('serviceFields.cors.allowOriginsPlaceholder')"
             data-testid="cors-allow-origins"
           />
-        </BaseField>
+        </ServiceField>
 
-        <BaseField
+        <ServiceField
           :label="t('serviceFields.cors.allowMethodsLabel')"
           :description="t('serviceFields.common.linesHint')"
         >
@@ -34,38 +34,38 @@
             :placeholder="t('serviceFields.cors.allowMethodsPlaceholder')"
             data-testid="cors-allow-methods"
           />
-        </BaseField>
+        </ServiceField>
       </div>
 
       <div class="svc-grid-2">
-        <BaseField :label="t('serviceFields.cors.allowHeadersLabel')">
+        <ServiceField :label="t('serviceFields.cors.allowHeadersLabel')">
           <BaseInput
             v-model="draft.cors.allow_headers_text"
             mono
             :placeholder="t('serviceFields.cors.allowHeadersPlaceholder')"
             data-testid="cors-allow-headers"
           />
-        </BaseField>
+        </ServiceField>
 
-        <BaseField :label="t('serviceFields.cors.exposeHeadersLabel')">
+        <ServiceField :label="t('serviceFields.cors.exposeHeadersLabel')">
           <BaseInput
             v-model="draft.cors.expose_headers_text"
             mono
             :placeholder="t('serviceFields.cors.exposeHeadersPlaceholder')"
             data-testid="cors-expose-headers"
           />
-        </BaseField>
+        </ServiceField>
       </div>
 
       <div class="svc-grid-2">
-        <BaseSwitch
+        <ServiceSwitch
           v-model="draft.cors.allow_credentials"
           :label="t('serviceFields.cors.allowCredentialsLabel')"
           :description="t('serviceFields.cors.allowCredentialsDesc')"
           data-testid="cors-allow-credentials"
         />
 
-        <BaseField :label="t('serviceFields.cors.maxAgeLabel')">
+        <ServiceField :label="t('serviceFields.cors.maxAgeLabel')">
           <BaseInput
             v-model="draft.cors.max_age"
             input-type="number"
@@ -73,14 +73,16 @@
             mono
             data-testid="cors-max-age"
           />
-        </BaseField>
+        </ServiceField>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { BaseField, BaseInput, BaseSwitch } from '../../base'
+import { BaseInput } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { useI18n } from '../../../i18n'
 
 defineProps({

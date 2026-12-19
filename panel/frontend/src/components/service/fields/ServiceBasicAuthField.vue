@@ -1,16 +1,16 @@
 <template>
   <div class="svc-field-stack" data-testid="service-basic-auth-field">
-    <BaseField :error="errors['options.basic_auth']">
-      <BaseSwitch
+    <ServiceField :error="errors['options.basic_auth']">
+      <ServiceSwitch
         v-model="draft.basic_auth.enabled"
         :label="t('serviceFields.basicAuth.enableLabel')"
         :description="t('serviceFields.basicAuth.enableDesc')"
         data-testid="basic-auth-switch"
       />
-    </BaseField>
+    </ServiceField>
 
     <template v-if="draft.basic_auth.enabled">
-      <BaseField
+      <ServiceField
         :label="t('serviceFields.basicAuth.realmLabel')"
         :error="errors['options.basic_auth.realm']"
       >
@@ -19,9 +19,9 @@
           :placeholder="t('serviceFields.basicAuth.realmPlaceholder')"
           data-testid="basic-auth-realm"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField :label="t('serviceFields.basicAuth.usersLabel')">
+      <ServiceField :label="t('serviceFields.basicAuth.usersLabel')">
         <div class="svc-list-rows">
           <div
             v-for="(user, index) in draft.basic_auth.users"
@@ -56,13 +56,15 @@
             </BaseButton>
           </div>
         </div>
-      </BaseField>
+      </ServiceField>
     </template>
   </div>
 </template>
 
 <script setup>
-import { BaseButton, BaseField, BaseInput, BaseSwitch } from '../../base'
+import { BaseButton, BaseInput } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({

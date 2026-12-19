@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-headers-field">
-    <BaseField
+    <ServiceField
       :label="t('serviceFields.headers.requestTitle')"
       :description="t('serviceFields.headers.requestDesc')"
       :error="errors['options.custom_headers']"
@@ -36,9 +36,9 @@
           </BaseButton>
         </div>
       </div>
-    </BaseField>
+    </ServiceField>
 
-    <BaseField
+    <ServiceField
       :label="t('serviceFields.headers.responseTitle')"
       :description="t('serviceFields.headers.responseDesc')"
       :error="errors['options.response_headers']"
@@ -83,13 +83,14 @@
           </BaseButton>
         </div>
       </div>
-    </BaseField>
+    </ServiceField>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { BaseButton, BaseField, BaseInput, BaseSelect } from '../../base'
+import { BaseButton, BaseInput, BaseSelect } from '../../base'
+import ServiceField from './ServiceField.vue'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({

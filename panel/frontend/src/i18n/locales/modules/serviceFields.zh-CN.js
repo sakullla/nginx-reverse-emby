@@ -2,6 +2,7 @@
 export default {
   serviceFields: {
     common: {
+      aboutField: '关于「{field}」',
       add: '添加',
       remove: '移除',
       moveUp: '上移',
@@ -159,29 +160,33 @@ export default {
       maxAgeLabel: '预检缓存时间（Max-Age，秒）'
     },
     upstream: {
-      proxyRedirectLabel: '重写上游 302 / 307 重定向（Proxy Redirect）',
-      proxyRedirectDesc: '自动将后端返回的跳转地址改写为对外访问域名，避免跳回内网地址。',
-      passProxyHeadersLabel: '传递标准代理头（X-Forwarded-* / X-Real-IP）',
-      passProxyHeadersDesc: '将真实客户端 IP 与协议透传给上游服务。',
-      rillightLabel: 'Rillight 媒体播放与流式加速',
-      rillightDesc: '针对 Emby / Jellyfin 等大流量流式媒体播放与断点恢复进行优化。',
-      userAgentLabel: '自定义上游 User-Agent',
-      userAgentDesc: '留空则透传客户端原始 User-Agent。',
+      proxyRedirectLabel: '改写后端返回的跳转地址',
+      proxyRedirectDesc: '把后端 302/307 跳转里的内网地址换成对外访问地址，避免跳回内网。',
+      passProxyHeadersLabel: '把客户端真实 IP 和协议传给后端',
+      passProxyHeadersDesc: '附带 X-Forwarded-For、X-Forwarded-Proto 与 X-Real-IP 请求头。',
+      rillightLabel: 'Rillight 媒体播放加速',
+      rillightDesc: '针对 Emby / Jellyfin 等流媒体的大流量播放与断点续传优化。',
+      userAgentLabel: '发给后端的 User-Agent',
+      userAgentDesc: '留空时原样透传客户端的 User-Agent。',
       userAgentPresetLabel: '常用预设',
       userAgentPresetPass: '透传客户端（默认）',
       userAgentCustomPlaceholder: '自定义 User-Agent 字符串',
-      trustedProxyLabel: '受信任代理网段（Trusted Proxy Ranges）',
-      trustedProxyDesc: '仅信任来自这些 IP / CIDR 的 X-Forwarded-For 头（如 CDN 或前置反代）。',
+      trustedProxyLabel: '受信任的前置代理',
+      trustedProxyDesc: '只信任来自这些 IP 或网段的 X-Forwarded-For，例如 CDN 或前置反代。每行一项。',
       trustedProxyPlaceholder: '10.0.0.0/8\n192.168.0.0/16',
-      tlsTitle: '上游 TLS 与 SNI',
-      tlsInsecureLabel: '跳过上游自签名证书校验（Insecure Skip Verify）',
-      tlsInsecureDesc: '仅在后端使用内网自签名 HTTPS 证书时开启。',
-      tlsServerNameLabel: '上游 TLS SNI 主机名',
-      tlsServerNamePlaceholder: 'origin.internal（留空则使用后端主机名）',
-      timeoutsTitle: '上游超时（毫秒，0 表示默认）',
-      timeoutDial: '建连超时（dial_ms）',
-      timeoutTls: 'TLS 握手超时（tls_handshake_ms）',
-      timeoutRespHeader: '响应头超时（response_header_ms）'
+      tlsTitle: '后端 HTTPS',
+      tlsInsecureLabel: '不校验后端证书',
+      tlsInsecureDesc: '后端使用内网自签名 HTTPS 证书时才需要开启。',
+      tlsServerNameLabel: '后端证书域名（SNI）',
+      tlsServerNamePlaceholder: '留空使用后端地址的主机名',
+      timeoutsTitle: '超时',
+      timeoutDial: '连接超时',
+      timeoutTls: 'TLS 握手超时',
+      timeoutRespHeader: '等待响应头超时',
+      tlsServerNameDesc: '连接后端 HTTPS 时发送的域名，也用于校验后端证书。',
+      timeoutsDesc: '留空使用默认值。数值单位为秒，可填小数。',
+      timeoutDefaultPlaceholder: '默认',
+      secondsUnit: '秒'
     },
     proxyProtocol: {
       udpDisabledNotice: 'PROXY Protocol 仅适用于 TCP 协议，UDP 服务不可用。',
@@ -208,11 +213,11 @@ export default {
       relayHostDesc: '留空时优先取服务侧节点已知公网地址。',
       relayHostPlaceholder: '例如：relay.example.com 或公网 IP',
       relayLayersLabel: '多跳 Relay 层级配置',
-      relayLayersDesc: '每一跳可配置一个或多个监听器实现高可用，总展开路径不超过 32 条。',
+      relayLayersDesc: '按顺序经过每一跳；同一跳可选多个监听器做高可用。已在其他跳使用的监听器不可重复选择。',
       layerTitle: '第 {index} 跳',
       addLayer: '新增一跳',
       removeLayer: '删除此跳',
-      listenerSelectPlaceholder: '选择监听器加入此跳',
+      listenerSelectPlaceholder: '选择监听器（可多选）',
       listenerIdPlaceholder: '输入监听器 ID 并回车',
       addListenerById: '添加 ID',
       noListenersHint: '当前暂无可选 Relay 监听器，可在「高级 → Relay 监听器」中创建，或直接输入监听器 ID。',
@@ -220,7 +225,10 @@ export default {
       relayObfsDesc: '仅在使用 Relay 路径且为网站或 TCP 端口服务时可用。',
       egressLabel: '出口 Profile',
       egressDesc: '指定该服务连接上游或出网时使用的代理出口。',
-      egressDefault: '直接出网（不使用出口 Profile）'
+      egressDefault: '直接出网（不使用出口 Profile）',
+      relayPortPlaceholder: '自动分配',
+      hopPickerAria: '第 {index} 跳使用的 Relay 监听器',
+      removeLayerNamed: '删除第 {index} 跳'
     },
     policyLogging: {
       visualTitle: '安全防护插件',
@@ -244,6 +252,41 @@ export default {
       legacyUnmappedDesc: '以下字段来自旧版规则迁移，系统将原样保留以避免数据丢失：'
     },
     editor: {
+      groupChanged: '已改 {count} 项',
+      http3NeedsHttps: 'HTTP/3 需要 HTTPS 访问地址。',
+      groups: {
+        accessSecurity: {
+          title: '访问与安全',
+          desc: '访问密码、安全响应头、安全防护插件与受信任代理。',
+          descPort: '为端口服务绑定 IP 访问策略或限速插件。'
+        },
+        headersCors: {
+          title: '请求头与跨域',
+          desc: '自定义请求头、响应头与浏览器跨域（CORS）。'
+        },
+        backendConnection: {
+          title: '后端连接',
+          desc: '负载均衡、后端 HTTPS 校验与 SNI、User-Agent、真实 IP 透传、跳转改写与超时。',
+          descPort: '多个后端时的负载均衡方式。'
+        },
+        media: {
+          title: '媒体优化',
+          desc: 'Rillight 媒体播放加速。'
+        },
+        routingRelay: {
+          title: '路由与 Relay',
+          desc: '连接路径、每一跳的 Relay 监听器、流量混淆与出口。'
+        },
+        protocol: {
+          title: '协议',
+          desc: 'HTTP/3 与 HTTPS 相关设置。',
+          descPort: '监听地址与 PROXY Protocol。'
+        },
+        loggingMeta: {
+          title: '日志与标签',
+          desc: '访问日志、服务标签与历史迁移保留项。'
+        }
+      },
       basicTitle: '基本信息与节点',
       basicDesc: '修改服务名称不会重新下发；更改入口节点将触发跨节点入口切换。',
       nameLabel: '服务名称',
@@ -257,7 +300,7 @@ export default {
       validationBlocked: '请先修正标红的配置错误后再保存',
       accessTitle: '访问地址与后端',
       advancedTitle: '高级设置',
-      advancedDesc: '默认折叠；改过默认值的分节会显示「已自定义」标记。',
+      advancedDesc: '默认折叠；改过默认值的分组会显示「已改 N 项」。',
       navAria: '设置分节',
       navHasError: '此分节有错误',
       sectionPickerLabel: '跳转到分节',
@@ -334,6 +377,8 @@ export default {
         sameNodeEntryNotice: '本次在当前入口节点内修改了入口配置，将在单次 revision 中原子替换，无需跨节点切换。'
       },
       confirm: {
+        changesTitle: '确认保存修改',
+        changesSubtitle: '以下是本次修改的内容。',
         title: '确认入口地址变更',
         nodeMoveTitle: '确认迁移入口节点',
         subtitle: '以下入口或节点变更会影响客户端连接方式，请确认无误后保存。',

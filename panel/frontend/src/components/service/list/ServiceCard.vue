@@ -52,7 +52,7 @@
         <BaseMenu
           :items="menuItems"
           variant="icon"
-          :aria-label="t('serviceCenter.actions.more')"
+          :aria-label="t('serviceCenter.actions.moreFor', { name: displayName })"
           align="end"
           @select="handleMenuSelect"
         />
@@ -92,7 +92,7 @@
         <span class="svc-card__backend-text">{{ backendsSummary }}</span>
       </span>
       <template v-if="showRouteInfo">
-        <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
+        <BaseBadge :tone="pathBadge.tone" size="sm">{{ pathBadge.label }}</BaseBadge>
         <span class="svc-card__nodes" :title="t('serviceCenter.fields.entryNode')" data-testid="service-card-nodes">
           {{ entryAgentLabel }}<template v-if="serviceAgentLabel"> → {{ serviceAgentLabel }}</template>
         </span>
@@ -107,17 +107,14 @@
       </BaseBadge>
     </div>
 
-    <div v-if="trafficState && trafficState.state !== 'disabled'" class="svc-card__traffic" data-testid="service-card-traffic">
-      <span class="svc-card__traffic-label">{{ t('serviceCenter.fields.traffic') }}</span>
-      <TrafficBar
-        v-if="trafficState.state === 'ready' && trafficState.bucket"
-        compact
-        :accounted="trafficState.bucket.accounted_bytes"
-        :rx="trafficState.bucket.rx_bytes"
-        :tx="trafficState.bucket.tx_bytes"
-        :node-total="trafficState.nodeTotal"
+    <div v-if="trafficStatsEnabled" class="svc-card__traffic" data-testid="service-card-traffic">
+      <span class="svc-card__traffic-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+      <button
+        v-if="traffic"
+        type="button"
+        class="svc-card__traffic-value"
         @click="$emit('open-traffic', service)"
-      />
+      >{{ formatBytes(traffic.usedBytes) }}</button>
       <span v-else class="svc-card__traffic-nodata" data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
     </div>
 
@@ -164,10 +161,10 @@
       </BaseButton>
     </div>
 
-    <div v-if="service.tags?.length || service.status !== 'deleting'" class="svc-card__footer">
-      <div v-if="service.tags?.length" class="svc-card__tags">
+    <div v-if="service.tags?.length" class="svc-card__footer">
+      <div class="svc-card__tags">
         <button
-          v-for="tag in service.tags"
+          v-for="tag in service.tags.slice(0, 4)"
           :key="tag"
           type="button"
           class="svc-card__tag"
@@ -177,26 +174,7 @@
         >
           #{{ tag }}
         </button>
-      </div>
-      <div v-if="service.status !== 'deleting'" class="svc-card__quick-actions">
-        <button
-          type="button"
-          class="svc-card__action-btn"
-          data-testid="service-card-edit"
-          @click="$emit('edit', service)"
-        >
-          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-          <span>{{ t('serviceCenter.actions.edit') }}</span>
-        </button>
-        <button
-          type="button"
-          class="svc-card__action-btn"
-          data-testid="service-card-clone"
-          @click="$emit('clone', service)"
-        >
-          <span class="i-ph-copy-simple" aria-hidden="true"></span>
-          <span>{{ t('serviceCenter.actions.clone') }}</span>
-        </button>
+        <span v-if="service.tags.length > 4" class="svc-card__tag svc-card__tag--more">+{{ service.tags.length - 4 }}</span>
       </div>
     </div>
   </article>
@@ -206,12 +184,10 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseButton, BaseMenu, BaseSwitch, CopyField } from '../../base'
-import TrafficBar from '../../traffic/TrafficBar.vue'
+import { formatBytes } from '../../../utils/trafficStats.js'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import { useI18n } from '../../../i18n'
 import {
-  findAgentName,
-  isSingleNodeCluster,
   safeHttpHref,
   serviceAttentionSummary,
   serviceBackendsSummary,
@@ -222,16 +198,17 @@ import {
   serviceHasNeedsUpgrade,
   serviceKindLabel,
   serviceNeedsAttention,
+  serviceCycleTraffic,
   serviceNeedsUpgradeNodes,
-  servicePathInfo,
+  serviceNodeName,
+  servicePathBadge,
   servicePortModeLabel
 } from './servicePresenter.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
-  agents: { type: Array, default: () => [] },
-  singleNode: { type: Boolean, default: undefined },
-  trafficState: { type: Object, default: null },
+  singleNode: { type: Boolean, default: false },
+  trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
   toggling: { type: Boolean, default: false }
@@ -257,13 +234,14 @@ const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
 const entryAddress = computed(() => serviceEntrySummary(props.service))
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
-const entryAgentLabel = computed(() => findAgentName(props.service?.entry_agent_id, props.agents) || '—')
+const entryAgentLabel = computed(() => serviceNodeName(props.service, props.service?.entry_agent_id) || '—')
 const serviceAgentLabel = computed(() => {
   const sid = props.service?.service_agent_id
   if (!sid || sid === props.service?.entry_agent_id) return ''
-  return findAgentName(sid, props.agents)
+  return serviceNodeName(props.service, sid)
 })
-const pathInfo = computed(() => servicePathInfo(props.service, t))
+const pathBadge = computed(() => servicePathBadge(props.service, t))
+const traffic = computed(() => serviceCycleTraffic(props.service))
 const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
@@ -271,17 +249,12 @@ const canRetry = computed(() => serviceCanRetry(props.service))
 const attention = computed(() => serviceAttentionSummary(props.service, t))
 const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
 
-const isSingleNode = computed(() => (
-  props.singleNode === undefined ? isSingleNodeCluster(props.agents) : props.singleNode
-))
-
 const isSimpleDirect = computed(() => {
-  const mode = pathInfo.value.mode
   const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
-  return sameNode && (mode === 'direct' || mode === 'auto')
+  return sameNode && !pathBadge.value.relay
 })
 
-const showRouteInfo = computed(() => !(isSingleNode.value && isSimpleDirect.value))
+const showRouteInfo = computed(() => !(props.singleNode && isSimpleDirect.value))
 
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
@@ -318,9 +291,9 @@ function handleMenuSelect(item) {
 .svc-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3-5) var(--space-4);
+  padding: var(--space-3) var(--space-3-5);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
@@ -546,51 +519,38 @@ function handleMenuSelect(item) {
   color: var(--color-primary);
 }
 
-.svc-card__quick-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.svc-card__action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 1.625rem;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: var(--font-medium);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
-}
-
-.svc-card__action-btn > span:first-child {
-  width: 0.875rem;
-  height: 0.875rem;
-}
-
-.svc-card__action-btn:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-primary);
-}
-
-.svc-card__tag:focus-visible,
-.svc-card__action-btn:focus-visible {
+.svc-card__tag:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .svc-card,
-  .svc-card__action-btn {
+  .svc-card {
     transition: none;
   }
+}
+
+.svc-card__traffic-value {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.svc-card__traffic-value:hover {
+  color: var(--color-primary);
+}
+
+.svc-card__traffic-value:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.svc-card__tag--more {
+  cursor: default;
 }
 </style>

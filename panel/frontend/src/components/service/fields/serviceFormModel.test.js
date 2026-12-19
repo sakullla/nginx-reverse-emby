@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
-  WORKBENCH_SECTION_KEYS,
+  ADVANCED_GROUP_KEYS,
+  advancedGroupForField,
+  advancedGroupsForKind,
   canUseRelayObfs,
   cloneDraftFromServiceView,
-  computeEditorCustomizations,
-  computeWorkbenchCustomizations,
+  computeAdvancedGroupCustomizations,
   countExpandedRelayPaths,
   createEmptyDraft,
   draftFromServiceView,
   draftToServiceInput,
   hasInvalidPolicyOverlay,
+  msToSecondsText,
   parsePolicyOverlay,
-  workbenchSectionForFieldError
+  secondsTextToMs
 } from './serviceFormModel'
 import {
   EMPTY_STARTER_CARDS,
@@ -112,10 +114,10 @@ describe('serviceFormModel', () => {
     expect(parsePolicyOverlay('{"mode":"block"}')).toEqual({ ok: true, value: { mode: 'block' } })
     expect(parsePolicyOverlay('{bad json').ok).toBe(false)
 
-    const webCustom = computeEditorCustomizations(createEmptyDraft('web'))
+    const webCustom = computeAdvancedGroupCustomizations(createEmptyDraft('web'))
     expect(Object.values(webCustom).every((count) => count === 0)).toBe(true)
 
-    const portCustom = computeEditorCustomizations(createEmptyDraft('port'))
+    const portCustom = computeAdvancedGroupCustomizations(createEmptyDraft('port'))
     expect(Object.values(portCustom).every((count) => count === 0)).toBe(true)
   })
 
@@ -142,7 +144,7 @@ describe('serviceFormModel', () => {
     draft.relay_obfs = true
 
     expect(canUseRelayObfs(draft)).toBe(false)
-    expect(computeEditorCustomizations(draft).routingRelay).toBe(0)
+    expect(computeAdvancedGroupCustomizations(draft).routingRelay).toBe(0)
     expect(draftToServiceInput(draft).routing.relay_obfs).toBeUndefined()
 
     draft.path_mode = 'direct'
@@ -151,7 +153,7 @@ describe('serviceFormModel', () => {
 
     draft.path_mode = 'relay'
     expect(canUseRelayObfs(draft)).toBe(true)
-    expect(computeEditorCustomizations(draft).routingRelay).toBe(2) // path_mode + relay_obfs
+    expect(computeAdvancedGroupCustomizations(draft).routingRelay).toBe(2) // path_mode + relay_obfs
     expect(draftToServiceInput(draft).routing.relay_obfs).toBe(true)
 
     draft.path_mode = 'custom'
@@ -167,14 +169,14 @@ describe('serviceFormModel', () => {
   it('defaults pass_proxy_headers to false across createEmptyDraft and all web templates, serializes false explicitly, and only counts true as customized', () => {
     const pristine = createEmptyDraft('web', { entryAgentId: 'local' })
     expect(pristine.pass_proxy_headers).toBe(false)
-    expect(computeEditorCustomizations(pristine).protocolPerf).toBe(0)
+    expect(computeAdvancedGroupCustomizations(pristine).backendConnection).toBe(0)
 
     const pristineInput = draftToServiceInput(pristine)
     expect(pristineInput.options.pass_proxy_headers).toBe(false)
 
-    // Checking pass_proxy_headers marks protocolPerf customized and serializes true
+    // Checking pass_proxy_headers marks 后端连接 customized and serializes true
     pristine.pass_proxy_headers = true
-    expect(computeEditorCustomizations(pristine).protocolPerf).toBe(1)
+    expect(computeAdvancedGroupCustomizations(pristine).backendConnection).toBe(1)
     expect(draftToServiceInput(pristine).options.pass_proxy_headers).toBe(true)
 
     // draftFromServiceView preserves false/omitted as false and true as true
@@ -319,11 +321,12 @@ describe('serviceFormModel', () => {
     expect(portClone.proxy_protocol.decode).toBe(true)
   })
 
-  it('computes isomorphic 5-group workbench customization counts and maps field errors to workbench sections', () => {
-    const emptyWeb = computeWorkbenchCustomizations(createEmptyDraft('web'))
-    const emptyPort = computeWorkbenchCustomizations(createEmptyDraft('port'))
-    expect(Object.keys(emptyWeb)).toEqual([...WORKBENCH_SECTION_KEYS])
-    expect(Object.keys(emptyPort)).toEqual([...WORKBENCH_SECTION_KEYS])
+  it('counts changes per intent group (7 web groups, 5 port groups) and maps field errors to the group that holds them', () => {
+    expect(advancedGroupsForKind('web')).toEqual([...ADVANCED_GROUP_KEYS])
+    expect(advancedGroupsForKind('port')).toEqual(['accessSecurity', 'backendConnection', 'routingRelay', 'protocol', 'loggingMeta'])
+    const emptyWeb = computeAdvancedGroupCustomizations(createEmptyDraft('web'))
+    const emptyPort = computeAdvancedGroupCustomizations(createEmptyDraft('port'))
+    expect(Object.keys(emptyWeb)).toEqual([...ADVANCED_GROUP_KEYS])
     expect(Object.values(emptyWeb).every((n) => n === 0)).toBe(true)
     expect(Object.values(emptyPort).every((n) => n === 0)).toBe(true)
 
@@ -332,16 +335,22 @@ describe('serviceFormModel', () => {
     web.policy_ref_id = 'policy:official.waf:default'
     web.cors.enabled = true
     web.rillight_acceleration = true
+    web.http3_mode = 'on'
     web.upstream_tls.insecure_skip_verify = true
+    web.timeouts.dial_ms = '3000'
+    web.load_balancing_strategy = 'round_robin'
     web.service_agent_id = 'local'
     web.path_mode = 'relay'
     web.tags_text = 'media'
-    const webCounts = computeWorkbenchCustomizations(web)
-    expect(webCounts).toEqual({
+    // Backend source and extra backends live in the required block and are not counted.
+    web.web_backends = [{ url: 'http://a' }, { url: 'http://b' }]
+    expect(computeAdvancedGroupCustomizations(web)).toEqual({
       accessSecurity: 2,
       headersCors: 1,
-      protocolUpstream: 2,
+      backendConnection: 3,
+      media: 1,
       routingRelay: 2,
+      protocol: 1,
       loggingMeta: 1
     })
 
@@ -351,27 +360,59 @@ describe('serviceFormModel', () => {
     port.proxy_protocol.decode = true
     port.egress_profile_id = '3'
     port.access_log_mode = 'on'
-    const portCounts = computeWorkbenchCustomizations(port)
-    expect(portCounts).toEqual({
+    port.load_balancing_strategy = 'round_robin'
+    expect(computeAdvancedGroupCustomizations(port)).toMatchObject({
       accessSecurity: 1,
       headersCors: 0,
-      protocolUpstream: 2,
+      backendConnection: 1,
+      media: 0,
       routingRelay: 1,
+      protocol: 2,
       loggingMeta: 1
     })
 
-    // UDP drops PROXY Protocol from protocolUpstream count
+    // UDP drops PROXY protocol from the 协议 count
     port.protocol = 'udp'
-    expect(computeWorkbenchCustomizations(port).protocolUpstream).toBe(1)
+    expect(computeAdvancedGroupCustomizations(port).protocol).toBe(1)
 
-    expect(workbenchSectionForFieldError('entry.frontend_url', 'web')).toBe('core')
-    expect(workbenchSectionForFieldError('options.basic_auth.users[0]', 'web')).toBe('accessSecurity')
-    expect(workbenchSectionForFieldError('policy_ref.overlay', 'port')).toBe('accessSecurity')
-    expect(workbenchSectionForFieldError('options.cors.allow_origins', 'web')).toBe('headersCors')
-    expect(workbenchSectionForFieldError('options.timeouts.dial_ms', 'web')).toBe('protocolUpstream')
-    expect(workbenchSectionForFieldError('entry.listen_host', 'port')).toBe('protocolUpstream')
-    expect(workbenchSectionForFieldError('routing.relay_layers', 'web')).toBe('routingRelay')
-    expect(workbenchSectionForFieldError('tags', 'web')).toBe('loggingMeta')
+    expect(advancedGroupForField('entry.frontend_url', 'web')).toBe('core')
+    expect(advancedGroupForField('backends', 'web')).toBe('core')
+    expect(advancedGroupForField('options.basic_auth.users[0]', 'web')).toBe('accessSecurity')
+    expect(advancedGroupForField('policy_ref.overlay', 'port')).toBe('accessSecurity')
+    expect(advancedGroupForField('options.cors.allow_origins', 'web')).toBe('headersCors')
+    expect(advancedGroupForField('options.timeouts.dial_ms', 'web')).toBe('backendConnection')
+    expect(advancedGroupForField('options.upstream_tls.server_name', 'web')).toBe('backendConnection')
+    expect(advancedGroupForField('load_balancing.strategy', 'port')).toBe('backendConnection')
+    expect(advancedGroupForField('options.rillight_acceleration', 'web')).toBe('media')
+    expect(advancedGroupForField('entry.http3_enabled', 'web')).toBe('protocol')
+    expect(advancedGroupForField('entry.listen_host', 'port')).toBe('protocol')
+    expect(advancedGroupForField('options.tuning.proxy_protocol', 'port')).toBe('protocol')
+    expect(advancedGroupForField('routing.relay_layers', 'web')).toBe('routingRelay')
+    expect(advancedGroupForField('egress_profile_id', 'port')).toBe('routingRelay')
+    expect(advancedGroupForField('tags', 'web')).toBe('loggingMeta')
+  })
+
+  it('edits timeouts in seconds while the draft and API keep milliseconds; empty means default', () => {
+    expect(msToSecondsText('')).toBe('')
+    expect(msToSecondsText('0')).toBe('')
+    expect(msToSecondsText(3000)).toBe('3')
+    expect(msToSecondsText('1500')).toBe('1.5')
+    expect(msToSecondsText('250')).toBe('0.25')
+    expect(secondsTextToMs('')).toBe('')
+    expect(secondsTextToMs('0')).toBe('')
+    expect(secondsTextToMs('-2')).toBe('')
+    expect(secondsTextToMs('abc')).toBe('')
+    expect(secondsTextToMs('2')).toBe('2000')
+    expect(secondsTextToMs('1,5')).toBe('1500')
+    expect(secondsTextToMs('0.25')).toBe('250')
+
+    const draft = createEmptyDraft('web', { entryAgentId: 'local' })
+    draft.frontend_host = 'app.example.com'
+    draft.web_backends = [{ url: 'http://127.0.0.1:8080' }]
+    draft.timeouts.dial_ms = secondsTextToMs('4')
+    draft.timeouts.response_header_ms = secondsTextToMs('30')
+    expect(draftToServiceInput(draft).options.timeouts).toEqual({ dial_ms: 4000, response_header_ms: 30000 })
+    expect(msToSecondsText(draftFromServiceView({ kind: 'web', options: { timeouts: { dial_ms: 4000 } } }).timeouts.dial_ms)).toBe('4')
   })
 
   it('exposes 3 streamlined web scene presets, lightweight port quick presets, and 3 empty starter cards', () => {

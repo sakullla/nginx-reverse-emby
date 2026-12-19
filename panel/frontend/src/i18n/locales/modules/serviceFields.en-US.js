@@ -2,6 +2,7 @@
 export default {
   serviceFields: {
     common: {
+      aboutField: 'About “{field}”',
       add: 'Add',
       remove: 'Remove',
       moveUp: 'Move Up',
@@ -159,29 +160,33 @@ export default {
       maxAgeLabel: 'Preflight Max-Age (seconds)'
     },
     upstream: {
-      proxyRedirectLabel: 'Rewrite 302 / 307 Redirects (Proxy Redirect)',
-      proxyRedirectDesc: 'Rewrite upstream Location headers to the public entry domain instead of leaking internal hosts.',
-      passProxyHeadersLabel: 'Pass Proxy Headers (X-Forwarded-* / X-Real-IP)',
-      passProxyHeadersDesc: 'Forward client IP and original scheme headers to the backend.',
-      rillightLabel: 'Rillight Media & Streaming Acceleration',
-      rillightDesc: 'Optimize large streaming media playback and stream resume for Emby / Jellyfin.',
-      userAgentLabel: 'Custom Upstream User-Agent',
-      userAgentDesc: 'Leave empty to forward the client User-Agent unchanged.',
+      proxyRedirectLabel: 'Rewrite redirects from the backend',
+      proxyRedirectDesc: 'Replace internal addresses in backend 302/307 redirects with the public address so clients are not sent to the internal network.',
+      passProxyHeadersLabel: 'Pass the client IP and protocol to the backend',
+      passProxyHeadersDesc: 'Adds the X-Forwarded-For, X-Forwarded-Proto and X-Real-IP request headers.',
+      rillightLabel: 'Rillight media acceleration',
+      rillightDesc: 'Optimizes heavy streaming playback and resume for Emby, Jellyfin and similar media servers.',
+      userAgentLabel: 'User-Agent sent to the backend',
+      userAgentDesc: 'Leave empty to pass the client User-Agent through.',
       userAgentPresetLabel: 'Preset',
       userAgentPresetPass: 'Forward client header (default)',
       userAgentCustomPlaceholder: 'Custom User-Agent string',
-      trustedProxyLabel: 'Trusted Proxy Ranges',
-      trustedProxyDesc: 'CIDR or IP ranges trusted to supply X-Forwarded-For headers (e.g. CDN or front proxy).',
+      trustedProxyLabel: 'Trusted front proxies',
+      trustedProxyDesc: 'Only trust X-Forwarded-For from these IPs or ranges, such as a CDN or a front reverse proxy. One per line.',
       trustedProxyPlaceholder: '10.0.0.0/8\n192.168.0.0/16',
-      tlsTitle: 'Upstream TLS & SNI',
-      tlsInsecureLabel: 'Skip Upstream Certificate Verification',
-      tlsInsecureDesc: 'Enable only when the backend uses an internal self-signed HTTPS certificate.',
-      tlsServerNameLabel: 'Upstream TLS SNI Hostname',
-      tlsServerNamePlaceholder: 'origin.internal (defaults to backend host)',
-      timeoutsTitle: 'Upstream Timeouts (ms, 0 = default)',
-      timeoutDial: 'Dial Timeout (dial_ms)',
-      timeoutTls: 'TLS Handshake (tls_handshake_ms)',
-      timeoutRespHeader: 'Response Header (response_header_ms)'
+      tlsTitle: 'Backend HTTPS',
+      tlsInsecureLabel: 'Do not verify the backend certificate',
+      tlsInsecureDesc: 'Only needed when the backend uses a self-signed internal HTTPS certificate.',
+      tlsServerNameLabel: 'Backend certificate name (SNI)',
+      tlsServerNamePlaceholder: 'Empty uses the backend host name',
+      timeoutsTitle: 'Timeouts',
+      timeoutDial: 'Connect timeout',
+      timeoutTls: 'TLS handshake timeout',
+      timeoutRespHeader: 'Response header timeout',
+      tlsServerNameDesc: 'Name sent when connecting to the backend over HTTPS; also used to verify its certificate.',
+      timeoutsDesc: 'Leave empty for the default. Values are in seconds and may have decimals.',
+      timeoutDefaultPlaceholder: 'Default',
+      secondsUnit: 's'
     },
     proxyProtocol: {
       udpDisabledNotice: 'PROXY Protocol is only available for TCP services.',
@@ -208,11 +213,11 @@ export default {
       relayHostDesc: 'Defaults to the service node’s known public host when empty.',
       relayHostPlaceholder: 'e.g. relay.example.com or public IP',
       relayLayersLabel: 'Multi-Hop Relay Layers',
-      relayLayersDesc: 'Add one or more listeners per hop for failover. Expanded paths cannot exceed 32.',
+      relayLayersDesc: 'Traffic passes every hop in order; a hop can use several listeners for redundancy. A listener used in another hop cannot be chosen again.',
       layerTitle: 'Hop {index}',
       addLayer: 'Add Hop',
       removeLayer: 'Remove Hop',
-      listenerSelectPlaceholder: 'Pick a listener for this hop',
+      listenerSelectPlaceholder: 'Choose listeners (multiple allowed)',
       listenerIdPlaceholder: 'Enter listener ID',
       addListenerById: 'Add ID',
       noListenersHint: 'No relay listeners available yet. Create one under Advanced → Relay Listeners or enter a listener ID.',
@@ -220,7 +225,10 @@ export default {
       relayObfsDesc: 'Available only when using relay layers on web or TCP port services.',
       egressLabel: 'Egress Profile',
       egressDesc: 'Select an outbound proxy profile for reaching the backend.',
-      egressDefault: 'Direct outbound (no egress profile)'
+      egressDefault: 'Direct outbound (no egress profile)',
+      relayPortPlaceholder: 'Automatic',
+      hopPickerAria: 'Relay listeners for hop {index}',
+      removeLayerNamed: 'Remove hop {index}'
     },
     policyLogging: {
       visualTitle: 'Security Plugins',
@@ -244,6 +252,41 @@ export default {
       legacyUnmappedDesc: 'These fields were preserved verbatim during rule migration so no data is lost:'
     },
     editor: {
+      groupChanged: '{count} changed',
+      http3NeedsHttps: 'HTTP/3 needs an HTTPS access address.',
+      groups: {
+        accessSecurity: {
+          title: 'Access & security',
+          desc: 'Access password, security headers, protection plugins and trusted proxies.',
+          descPort: 'Bind an IP access policy or rate-limit plugin to the port service.'
+        },
+        headersCors: {
+          title: 'Headers & CORS',
+          desc: 'Custom request and response headers and browser CORS.'
+        },
+        backendConnection: {
+          title: 'Backend connection',
+          desc: 'Load balancing, backend HTTPS verification and SNI, User-Agent, client IP pass-through, redirect rewriting and timeouts.',
+          descPort: 'Load balancing across several backends.'
+        },
+        media: {
+          title: 'Media',
+          desc: 'Rillight media acceleration.'
+        },
+        routingRelay: {
+          title: 'Routing & Relay',
+          desc: 'Connection path, Relay listeners per hop, traffic obfuscation and egress.'
+        },
+        protocol: {
+          title: 'Protocol',
+          desc: 'HTTP/3 and HTTPS settings.',
+          descPort: 'Listen address and PROXY protocol.'
+        },
+        loggingMeta: {
+          title: 'Logging & tags',
+          desc: 'Access log, service tags and migrated legacy fields.'
+        }
+      },
       basicTitle: 'Identity & Nodes',
       basicDesc: 'Renaming does not push a new revision; changing the entry node triggers cross-node entry cutover.',
       nameLabel: 'Service Name',
@@ -257,7 +300,7 @@ export default {
       validationBlocked: 'Fix highlighted validation errors before saving',
       accessTitle: 'Address & Backend',
       advancedTitle: 'Advanced settings',
-      advancedDesc: 'Collapsed by default. Sections changed from their defaults are marked "Customized".',
+      advancedDesc: 'Collapsed by default; groups with non-default values show “N changed”.',
       navAria: 'Settings sections',
       navHasError: 'This section has errors',
       sectionPickerLabel: 'Jump to section',
@@ -334,6 +377,8 @@ export default {
         sameNodeEntryNotice: 'Entry configuration changed on the same node; it will be updated atomically in a single revision without cross-node cutover.'
       },
       confirm: {
+        changesTitle: 'Confirm changes',
+        changesSubtitle: 'These are the changes you are about to save.',
         title: 'Confirm Entry Change',
         nodeMoveTitle: 'Confirm Entry Node Migration',
         subtitle: 'The following entry or node changes affect how clients connect. Review before saving.',

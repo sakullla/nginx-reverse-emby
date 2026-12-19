@@ -688,105 +688,99 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
   return input
 }
 
-/** The 5 unified advanced WorkbenchSection keys shared by create, clone, and edit modes. */
-export const WORKBENCH_SECTION_KEYS = Object.freeze([
+// ---- Intent groups of the advanced options (publish/edit form) ----
+
+/**
+ * Advanced option groups, in display order. Each group is one disclosure in
+ * the form and one entry in its mini-nav. headersCors and media exist only
+ * for web services.
+ */
+export const ADVANCED_GROUP_KEYS = Object.freeze([
   'accessSecurity',
   'headersCors',
-  'protocolUpstream',
+  'backendConnection',
+  'media',
   'routingRelay',
+  'protocol',
   'loggingMeta'
 ])
 
+/** Groups shown for a service kind. */
+export function advancedGroupsForKind(kind = 'web') {
+  if (kind === 'port') return ADVANCED_GROUP_KEYS.filter((key) => key !== 'headersCors' && key !== 'media')
+  return [...ADVANCED_GROUP_KEYS]
+}
+
+function hasCustomTimeouts(draft) {
+  return parseOptionalInt(draft.timeouts?.dial_ms) > 0 ||
+    parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 ||
+    parseOptionalInt(draft.timeouts?.response_header_ms) > 0
+}
+
 /**
- * Count customized items across the 5 unified advanced workbench sections
- * (isomorphic between web & port, create & edit).
+ * Number of non-default settings per advanced group (the "N changed" marker).
+ * Settings that live in the required block (address, backends, backend
+ * source, entry node) are not counted.
  */
-export function computeWorkbenchCustomizations(draft) {
-  if (!draft) {
-    return {
-      accessSecurity: 0,
-      headersCors: 0,
-      protocolUpstream: 0,
-      routingRelay: 0,
-      loggingMeta: 0
-    }
-  }
+export function computeAdvancedGroupCustomizations(draft) {
+  const counts = Object.fromEntries(ADVANCED_GROUP_KEYS.map((key) => [key, 0]))
+  if (!draft) return counts
   const hasCrossNode = Boolean(text(draft.service_agent_id) && text(draft.service_agent_id) !== text(draft.entry_agent_id))
-  const routingRelay =
+  counts.routingRelay =
     (hasCrossNode ? 1 : 0) +
-    (draft.path_mode !== 'auto' ? 1 : 0) +
+    (draft.path_mode && draft.path_mode !== 'auto' ? 1 : 0) +
     ((draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.length > 0) ? 1 : 0) +
     (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
     (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
     (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
-
-  const loggingMeta =
-    (draft.access_log_mode !== 'inherit' ? 1 : 0) +
+  counts.loggingMeta =
+    (draft.access_log_mode && draft.access_log_mode !== 'inherit' ? 1 : 0) +
     (splitListText(draft.tags_text).length > 0 ? 1 : 0) +
     (draft.legacy_unmapped && Object.keys(draft.legacy_unmapped).length > 0 ? 1 : 0)
+  const lbChanged = Boolean(draft.load_balancing_strategy) && draft.load_balancing_strategy !== 'adaptive'
 
   if (draft.kind === 'web') {
     const sec = draft.security_headers || {}
-    const accessSecurity =
+    counts.accessSecurity =
       (draft.basic_auth?.enabled ? 1 : 0) +
       ((sec.hsts || text(sec.x_frame_options) || text(sec.referrer_policy)) ? 1 : 0) +
       (splitListText(draft.trusted_proxy_ranges_text).length > 0 ? 1 : 0) +
       (text(draft.policy_ref_id) ? 1 : 0)
-
-    const headersCors =
+    counts.headersCors =
       ((draft.custom_headers || []).some((h) => text(h.name)) ? 1 : 0) +
       ((draft.response_headers || []).some((h) => text(h.name)) ? 1 : 0) +
       (draft.cors?.enabled ? 1 : 0)
-
-    const multiBackends = draft.web_backend_mode === 'plugin_provider' ||
-      (draft.web_backends || []).filter((b) => text(b.url)).length > 1
-    const protocolUpstream =
-      (draft.http3_mode !== 'inherit' ? 1 : 0) +
-      (draft.rillight_acceleration ? 1 : 0) +
-      (draft.proxy_redirect === false ? 1 : 0) +
-      (draft.pass_proxy_headers === true ? 1 : 0) +
-      (text(draft.user_agent) ? 1 : 0) +
-      (multiBackends ? 1 : 0) +
-      (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0) +
+    counts.backendConnection =
+      (lbChanged ? 1 : 0) +
       ((draft.upstream_tls?.insecure_skip_verify || text(draft.upstream_tls?.server_name)) ? 1 : 0) +
-      ((parseOptionalInt(draft.timeouts?.dial_ms) > 0 || parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 || parseOptionalInt(draft.timeouts?.response_header_ms) > 0) ? 1 : 0)
-
-    return {
-      accessSecurity,
-      headersCors,
-      protocolUpstream,
-      routingRelay,
-      loggingMeta
-    }
+      (text(draft.user_agent) ? 1 : 0) +
+      (draft.pass_proxy_headers === true ? 1 : 0) +
+      (draft.proxy_redirect === false ? 1 : 0) +
+      (hasCustomTimeouts(draft) ? 1 : 0)
+    counts.media = draft.rillight_acceleration ? 1 : 0
+    counts.protocol = draft.http3_mode && draft.http3_mode !== 'inherit' ? 1 : 0
+    return counts
   }
 
-  // Port service (same 5 isomorphic keys; headersCors is always 0 for port)
-  const accessSecurity = text(draft.policy_ref_id) ? 1 : 0
+  counts.accessSecurity = text(draft.policy_ref_id) ? 1 : 0
+  counts.backendConnection = lbChanged ? 1 : 0
   const proxyProtocolCount = draft.protocol === 'tcp'
     ? ((draft.proxy_protocol?.decode ? 1 : 0) +
       (draft.proxy_protocol?.send ? 1 : 0) +
       (splitListText(draft.proxy_protocol?.trusted_peers_text).length > 0 ? 1 : 0))
     : 0
-  const protocolUpstream =
+  counts.protocol =
     (text(draft.listen_host) && text(draft.listen_host) !== '0.0.0.0' ? 1 : 0) +
-    ((draft.port_backends || []).filter((b) => text(b.host)).length > 1 ? 1 : 0) +
-    (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0) +
     proxyProtocolCount
-
-  return {
-    accessSecurity,
-    headersCors: 0,
-    protocolUpstream,
-    routingRelay,
-    loggingMeta
-  }
+  return counts
 }
 
 /**
- * Map a backend or local validation field path to either 'core' (first screen)
- * or one of the 5 unified advanced workbench sections so errors auto-expand and focus.
+ * Map a validation or server field path to 'core' (the required block) or
+ * the advanced group that holds it, so errors and missing-field chips can
+ * open the group and focus the field.
  */
-export function workbenchSectionForFieldError(field, kind = 'web') {
+export function advancedGroupForField(field, kind = 'web') {
   const key = text(field)
   if (!key) return 'core'
   if (
@@ -803,22 +797,26 @@ export function workbenchSectionForFieldError(field, kind = 'web') {
     key.startsWith('options.response_headers') ||
     key.startsWith('options.cors')
   ) {
-    return 'headersCors'
+    return kind === 'port' ? 'core' : 'headersCors'
   }
+  if (key === 'options.rillight_acceleration') return kind === 'port' ? 'core' : 'media'
   if (
     key === 'entry.http3_enabled' ||
     (kind === 'port' && key === 'entry.listen_host') ||
-    key === 'options.rillight_acceleration' ||
+    key.startsWith('options.tuning')
+  ) {
+    return 'protocol'
+  }
+  if (
     key === 'options.proxy_redirect' ||
     key === 'options.pass_proxy_headers' ||
     key === 'options.user_agent' ||
     key.startsWith('options.upstream_tls') ||
     key.startsWith('options.timeouts') ||
-    key.startsWith('options.tuning') ||
     key === 'load_balancing' ||
     key.startsWith('load_balancing.')
   ) {
-    return 'protocolUpstream'
+    return 'backendConnection'
   }
   if (
     key === 'entry_agent_id' ||
@@ -840,57 +838,23 @@ export function workbenchSectionForFieldError(field, kind = 'web') {
   return 'core'
 }
 
-/** Count customized advanced items per thematic editor section for badges & summaries. */
-export function computeEditorCustomizations(draft) {
-  if (!draft) return {}
-  const unified = computeWorkbenchCustomizations(draft)
-  if (draft.kind === 'web') {
-    const protocolPerf =
-      (draft.http3_mode !== 'inherit' ? 1 : 0) +
-      (draft.rillight_acceleration ? 1 : 0) +
-      (draft.proxy_redirect === false ? 1 : 0) +
-      (draft.pass_proxy_headers === true ? 1 : 0) +
-      (text(draft.user_agent) ? 1 : 0)
+// ---- Timeouts: stored in milliseconds, edited in seconds ----
 
-    const multiBackends = draft.web_backend_mode === 'plugin_provider' ||
-      (draft.web_backends || []).filter((b) => text(b.url)).length > 1
-    const backendsLb =
-      (multiBackends ? 1 : 0) +
-      (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0)
-    const upstreamTimeouts =
-      ((draft.upstream_tls?.insecure_skip_verify || text(draft.upstream_tls?.server_name)) ? 1 : 0) +
-      ((parseOptionalInt(draft.timeouts?.dial_ms) > 0 || parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 || parseOptionalInt(draft.timeouts?.response_header_ms) > 0) ? 1 : 0)
+/** Milliseconds (string or number) → seconds text for the input; empty means default. */
+export function msToSecondsText(raw) {
+  const ms = Number(text(raw))
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  const seconds = Math.round(ms) / 1000
+  return String(Number(seconds.toFixed(3)))
+}
 
-    return {
-      ...unified,
-      protocolPerf,
-      backendsLb,
-      upstreamTimeouts
-    }
-  }
-
-  // Port service sections (includes 5 unified keys + legacy keys for existing editor)
-  const portEntryMode =
-    (draft.listen_mode !== 'tcp' ? 1 : 0) +
-    (draft.port_range_enabled ? 1 : 0) +
-    (text(draft.listen_host) && text(draft.listen_host) !== '0.0.0.0' ? 1 : 0) +
-    (draft.listen_mode === 'proxy' && draft.proxy_entry_auth?.enabled ? 1 : 0)
-
-  const portBackends =
-    ((draft.port_backends || []).filter((b) => text(b.host)).length > 1 ? 1 : 0) +
-    (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0)
-
-  const proxyProtocol =
-    (draft.proxy_protocol?.decode ? 1 : 0) +
-    (draft.proxy_protocol?.send ? 1 : 0) +
-    (splitListText(draft.proxy_protocol?.trusted_peers_text).length > 0 ? 1 : 0)
-
-  return {
-    ...unified,
-    portEntryMode,
-    portBackends,
-    proxyProtocol
-  }
+/** Seconds text from the input → milliseconds text for the draft; empty or ≤0 means default (''). */
+export function secondsTextToMs(raw) {
+  const value = text(raw).replace(',', '.')
+  if (!value) return ''
+  const seconds = Number(value)
+  if (!Number.isFinite(seconds) || seconds <= 0) return ''
+  return String(Math.round(seconds * 1000))
 }
 
 export function countExpandedRelayPaths(layers) {

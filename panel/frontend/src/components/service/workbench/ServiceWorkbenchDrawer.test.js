@@ -1,26 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { ref } from 'vue'
 import ServiceWorkbenchDrawer from './ServiceWorkbenchDrawer.vue'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
+import { resetPickerStack } from '../../pickers/pickerStack.js'
+import { resetRecentPicksCache } from '../../pickers/recentPicks.js'
 
-const mockAgents = ref([
-  { id: 'local', name: 'Local Node', status: 'online', config_blocked: '' },
-  { id: 'edge-1', name: 'Edge HK', status: 'online', config_blocked: '' }
-])
+const AGENT_OPTIONS = [
+  { id: 'local', name: 'Local Node', status: 'online', online: true, host: 'local', tags: [] },
+  { id: 'edge-1', name: 'Edge HK', status: 'online', online: true, host: 'hk.example.com', tags: [] }
+]
+const mockFetchAgentOptions = vi.fn()
+const mockFetchRelayListenerOptions = vi.fn()
+const mockFetchAgents = vi.fn()
 const mockPreviewMutateAsync = vi.fn()
 const mockCreateMutateAsync = vi.fn()
 const mockUpdateMutateAsync = vi.fn()
 const mockPatchMutateAsync = vi.fn()
 const mockLiveService = ref(null)
 
-vi.mock('../../../hooks/useAgents', () => ({
-  useAgents: () => ({ data: mockAgents })
+vi.mock('../../../context/useAuthState', () => ({
+  useAuthState: () => ({ hasToken: ref(true) })
 }))
 
-vi.mock('../../../hooks/useRelayListeners', () => ({
-  useAllRelayListeners: () => ({ data: ref([]) })
-}))
+vi.mock('../../../api', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchAgentOptions: (...args) => mockFetchAgentOptions(...args),
+    fetchRelayListenerOptions: (...args) => mockFetchRelayListenerOptions(...args),
+    fetchAgents: (...args) => mockFetchAgents(...args)
+  }
+})
 
 vi.mock('../../../hooks/useEgressProfiles', () => ({
   useEgressProfiles: () => ({ data: ref([]) })
@@ -57,11 +69,15 @@ const EXISTING_WEB_SERVICE = {
 }
 
 const mounted = []
+const queryClients = []
 
 function mountDrawer(props) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  queryClients.push(queryClient)
   const wrapper = mount(ServiceWorkbenchDrawer, {
     attachTo: document.body,
-    props
+    props,
+    global: { plugins: [[VueQueryPlugin, { queryClient }]] }
   })
   mounted.push(wrapper)
   return wrapper
@@ -69,6 +85,19 @@ function mountDrawer(props) {
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  resetPickerStack()
+  resetRecentPicksCache()
+  localStorage.clear()
+  mockFetchAgents.mockReset()
+  mockFetchAgentOptions.mockReset()
+  mockFetchAgentOptions.mockImplementation(async (params = {}) => {
+    let rows = AGENT_OPTIONS
+    if (params.ids) rows = rows.filter((item) => params.ids.includes(item.id))
+    if (params.status === 'upgrade') rows = []
+    return { items: rows, total: rows.length, page: 1, page_size: params.pageSize || 50 }
+  })
+  mockFetchRelayListenerOptions.mockReset()
+  mockFetchRelayListenerOptions.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 })
   mockPreviewMutateAsync.mockReset()
   mockCreateMutateAsync.mockReset()
   mockUpdateMutateAsync.mockReset()
@@ -78,6 +107,7 @@ beforeEach(() => {
 
 afterEach(() => {
   while (mounted.length) mounted.pop().unmount()
+  while (queryClients.length) queryClients.pop().clear()
   document.body.innerHTML = ''
 })
 
@@ -109,15 +139,25 @@ describe('ServiceWorkbenchDrawer', () => {
 
     document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
     await flushPromises()
+    // Publishing shows a one-screen summary first.
+    expect(mockCreateMutateAsync).not.toHaveBeenCalled()
+    const summary = document.body.querySelector('[data-testid="confirm-create-summary"]')
+    expect(summary.textContent).toContain('https://emby-2.example.com')
+    expect(summary.textContent).toContain('http://127.0.0.1:8096')
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
+    await flushPromises()
 
     expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
     expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.frontend_url).toBe('https://emby-2.example.com')
     expect(mockCreateMutateAsync.mock.calls[0][0].input.options.rillight_acceleration).toBe(true)
     expect(wrapper.emitted('created')?.[0]?.[0]?.service?.id).toBe(99)
     expect(document.body.querySelector('[data-testid="wizard-done-btn"]')).toBeTruthy()
+    // Nodes come from /agents/options, never from the full /agents list.
+    expect(mockFetchAgentOptions).toHaveBeenCalled()
+    expect(mockFetchAgents).not.toHaveBeenCalled()
   })
 
-  it('supports edit mode: one-click direct save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
+  it('supports edit mode: confirmed save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
     mockPatchMutateAsync.mockResolvedValue({
       service: { ...EXISTING_WEB_SERVICE, name: 'Emby Renamed' }
     })
@@ -143,8 +183,11 @@ describe('ServiceWorkbenchDrawer', () => {
     await flushPromises()
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
 
-    // Direct save
+    // Save shows the concise change list, then PATCHes.
     document.body.querySelector('[data-testid="editor-save-btn"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).toBeTruthy()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
 
     expect(mockPatchMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
@@ -175,6 +218,8 @@ describe('ServiceWorkbenchDrawer', () => {
 
     document.body.querySelector('[data-testid="editor-save-btn"]').click()
     await flushPromises()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
+    await flushPromises()
     expect(document.body.textContent).toContain('Backend URL rejected by control plane')
 
     // Editing the field again clears the stale server error immediately
@@ -195,6 +240,14 @@ describe('ServiceWorkbenchDrawer en-US zero-leak', () => {
       service: EXISTING_WEB_SERVICE
     })
     await flushPromises()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    const hostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    hostInput.value = 'emby-2.example.com'
+    hostInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="confirm-create-summary"]')).toBeTruthy()
     expect(collectLeakedChinese(document.body)).toEqual([])
   })
 })

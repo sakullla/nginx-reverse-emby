@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-security-headers-field">
-    <BaseField
+    <ServiceField
       :label="t('serviceFields.securityHeaders.presetsLabel')"
       :error="errors['options.security_headers']"
     >
@@ -15,9 +15,9 @@
           {{ t('serviceFields.securityHeaders.presetStrict') }}
         </BaseButton>
       </div>
-    </BaseField>
+    </ServiceField>
 
-    <BaseSwitch
+    <ServiceSwitch
       v-model="draft.security_headers.hsts"
       :label="t('serviceFields.securityHeaders.hstsLabel')"
       :description="t('serviceFields.securityHeaders.hstsDesc')"
@@ -25,7 +25,7 @@
     />
 
     <div v-if="draft.security_headers.hsts" class="svc-subcard">
-      <BaseField :label="t('serviceFields.securityHeaders.hstsMaxAgeLabel')">
+      <ServiceField :label="t('serviceFields.securityHeaders.hstsMaxAgeLabel')">
         <BaseInput
           v-model="draft.security_headers.hsts_max_age"
           input-type="number"
@@ -33,15 +33,15 @@
           mono
           data-testid="security-hsts-max-age"
         />
-      </BaseField>
+      </ServiceField>
       <div class="svc-toggle-pair">
-        <BaseSwitch
+        <ServiceSwitch
           v-model="draft.security_headers.hsts_include_subdomains"
           :label="t('serviceFields.securityHeaders.hstsSubdomainsLabel')"
           size="sm"
           data-testid="security-hsts-subdomains"
         />
-        <BaseSwitch
+        <ServiceSwitch
           v-model="draft.security_headers.hsts_preload"
           :label="t('serviceFields.securityHeaders.hstsPreloadLabel')"
           size="sm"
@@ -51,30 +51,32 @@
     </div>
 
     <div class="svc-grid-2">
-      <BaseField :label="t('serviceFields.securityHeaders.xFrameLabel')">
+      <ServiceField :label="t('serviceFields.securityHeaders.xFrameLabel')">
         <BaseSelect
           v-model="draft.security_headers.x_frame_options"
           :options="xFrameOptions"
           :aria-label="t('serviceFields.securityHeaders.xFrameLabel')"
           data-testid="security-xframe-select"
         />
-      </BaseField>
+      </ServiceField>
 
-      <BaseField :label="t('serviceFields.securityHeaders.referrerLabel')">
+      <ServiceField :label="t('serviceFields.securityHeaders.referrerLabel')">
         <BaseSelect
           v-model="draft.security_headers.referrer_policy"
           :options="referrerOptions"
           :aria-label="t('serviceFields.securityHeaders.referrerLabel')"
           data-testid="security-referrer-select"
         />
-      </BaseField>
+      </ServiceField>
     </div>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { BaseButton, BaseField, BaseInput, BaseSelect, BaseSwitch } from '../../base'
+import { BaseButton, BaseInput, BaseSelect } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { REFERRER_POLICY_OPTIONS, SECURITY_HEADER_PRESETS } from './serviceFormModel'
 import { useI18n } from '../../../i18n'
 

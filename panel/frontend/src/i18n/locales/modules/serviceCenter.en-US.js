@@ -1,6 +1,34 @@
 // Service Center list & detail localization (en-US).
 export default {
   serviceCenter: {
+    views: {
+      title: 'Views',
+      deleteNamed: 'Delete view {name}',
+      empty: 'No saved views yet.',
+      saveLabel: 'Save the current filters as a view',
+      namePlaceholder: 'View name',
+      save: 'Save',
+      allServices: 'All services'
+    },
+    healthStrip: {
+      aria: 'Service health',
+      access: 'Reachability',
+      traffic: 'Traffic',
+      trafficCycle: 'This cycle (entry node)',
+      trafficDisabled: 'Traffic stats are off',
+      attention: 'Needs attention',
+      allGood: 'Nothing needs attention',
+      more: '{count} more',
+      probe: 'Backend probe: {result}',
+      disabled: 'Service is disabled',
+      noProbe: 'Backend not probed yet',
+      nodeUpgrade: 'Node {node} needs an upgrade',
+      nodeOffline: 'Node {node} is offline',
+      openNode: 'Open node',
+      nodeFailed: 'Node {node} failed to apply {message}',
+      cutover: 'Entry node cutover in progress',
+      recheck: 'Check again'
+    },
     common: {
       unnamed: 'Untitled Service',
       pluginBackend: 'Plugin Backend',
@@ -32,6 +60,7 @@ export default {
       attentionFallback: 'This service needs attention. Open details to troubleshoot.'
     },
     path: {
+      relayHops: 'Relay ×{count}',
       auto: 'Auto path',
       direct: 'Direct',
       relay: 'Relay',
@@ -45,6 +74,7 @@ export default {
       notReady: 'Cert pending'
     },
     fields: {
+      cycleTraffic: 'This cycle',
       id: 'Service ID',
       name: 'Service Name',
       kind: 'Type',
@@ -61,6 +91,7 @@ export default {
       nodes: 'Nodes'
     },
     actions: {
+      moreFor: 'More actions for {name}',
       create: 'Publish Service',
       open: 'Open',
       openEntry: 'Open Entry URL',
@@ -88,7 +119,7 @@ export default {
       searchPlaceholder: 'Search by name, domain, port, backend, or ID…',
       searchAria: 'Search services',
       allNodes: 'All Nodes',
-      nodeAria: 'Filter by node',
+      nodeAria: 'Filter by entry node',
       allStatuses: 'All Statuses',
       statusAria: 'Filter by status',
       attentionPill: 'Needs attention ({count})',
@@ -103,9 +134,13 @@ export default {
       sortIdAsc: 'ID ascending',
       sortIdDesc: 'ID descending',
       sortNameAsc: 'Name A–Z',
-      sortStatusAsc: 'By status'
+      sortStatusAsc: 'By status',
+      viaNode: 'Via node',
+      viaNodeAria: 'Filter by a node on the path'
     },
     list: {
+      columnService: 'Service',
+      columnCertificate: 'Certificate',
       tableAria: 'Services list',
       filteredEmptyTitle: 'No matching services',
       filteredEmptyDesc: 'Try adjusting your filters or search keyword, or publish a new service.',

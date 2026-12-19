@@ -181,6 +181,7 @@ import {
   serviceCertificateInfo,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
+import { useServiceRelayFacts } from '../serviceRelayFacts.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -268,15 +269,22 @@ watch(hasResourceAlert, (next) => {
   if (!userToggled.value) isOpen.value = Boolean(props.defaultOpen || next)
 })
 
+// Listener names and sharing services load only while the panel is open.
+const relayFacts = useServiceRelayFacts(computed(() => props.service), {
+  enabled: computed(() => isOpen.value && !props.relayListeners.length)
+})
+const knownListeners = computed(() => (props.relayListeners.length ? props.relayListeners : relayFacts.relayListeners.value))
+const knownServices = computed(() => (props.allServices.length ? props.allServices : relayFacts.referencingServices.value))
+
 const listenerItems = computed(() => {
   const ids = serviceRelayListenerIds(props.service)
   const managedId = Number(props.service?.routing?.managed_listener_id) || 0
   return ids.map((id) => {
-    const found = (props.relayListeners || []).find((item) => Number(item?.id) === id)
+    const found = (knownListeners.value || []).find((item) => Number(item?.id) === id)
     const managed = (managedId > 0 && id === managedId && (found?.managed_by_service_id == null || Number(found.managed_by_service_id) === Number(props.service?.id)))
       || (found?.managed_by_service_id != null && Number(found.managed_by_service_id) === Number(props.service?.id))
     const otherServices = findListenerReferencingServices(id, {
-      allServices: props.allServices,
+      allServices: knownServices.value,
       listener: found,
       excludeServiceIds: [props.service?.id]
     })
@@ -284,7 +292,7 @@ const listenerItems = computed(() => {
       id,
       name: found?.name || t('serviceCenter.resources.listenerFallback', { id }),
       endpoint: found ? `${found.public_host || found.listen_host || '0.0.0.0'}:${found.listen_port || ''}` : `#${id}`,
-      agentName: found?.agent_id ? findAgentName(found.agent_id, props.agents) : '—',
+      agentName: found?.agent_name || (found?.agent_id ? findAgentName(found.agent_id, props.agents) : '—'),
       managed,
       shared: otherServices.length > 0,
       otherServices

@@ -5,7 +5,6 @@
       mode="edit"
       :service="service"
       :agents="agents"
-      :relay-listeners="relayListeners"
       :egress-profiles="egressProfiles"
       :errors="errors"
       :loading="loading"
@@ -27,8 +26,8 @@ defineProps({
     default: 'edit'
   },
   service: { type: Object, default: null },
-  agents: { type: Array, default: () => [] },
-  relayListeners: { type: Array, default: () => [] },
+  // Optional known nodes; without them the form looks nodes up itself.
+  agents: { type: Array, default: null },
   egressProfiles: { type: Array, default: () => [] },
   errors: { type: Object, default: () => ({}) },
   loading: { type: Boolean, default: false },
@@ -45,6 +44,8 @@ defineExpose({
   customizations: computed(() => formRef.value?.customizations),
   hasLocalValidationErrors: computed(() => formRef.value?.hasLocalValidationErrors),
   getInput: () => formRef.value?.getInput?.(),
+  submit: () => formRef.value?.submit?.(),
+  confirm: () => formRef.value?.confirm?.(),
   resetDraft: () => formRef.value?.resetDraft?.(),
   jumpToField: (field) => formRef.value?.jumpToField?.(field)
 })

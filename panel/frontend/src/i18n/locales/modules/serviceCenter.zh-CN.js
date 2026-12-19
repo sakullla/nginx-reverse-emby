@@ -1,6 +1,34 @@
 // Service Center list & detail localization (zh-CN).
 export default {
   serviceCenter: {
+    views: {
+      title: '视图',
+      deleteNamed: '删除视图「{name}」',
+      empty: '还没有保存的视图。',
+      saveLabel: '把当前筛选保存为视图',
+      namePlaceholder: '视图名称',
+      save: '保存',
+      allServices: '全部服务'
+    },
+    healthStrip: {
+      aria: '服务健康概览',
+      access: '可访问性',
+      traffic: '流量',
+      trafficCycle: '本周期（入口节点）',
+      trafficDisabled: '流量统计已关闭',
+      attention: '需要处理',
+      allGood: '没有需要处理的问题',
+      more: '还有 {count} 项',
+      probe: '后端探测：{result}',
+      disabled: '服务已停用',
+      noProbe: '尚未探测后端',
+      nodeUpgrade: '节点 {node} 需要升级',
+      nodeOffline: '节点 {node} 离线',
+      openNode: '查看节点',
+      nodeFailed: '节点 {node} 下发失败 {message}',
+      cutover: '入口节点切换中',
+      recheck: '重新检查'
+    },
     common: {
       unnamed: '未命名服务',
       pluginBackend: '插件后端',
@@ -32,6 +60,7 @@ export default {
       attentionFallback: '服务存在异常，请查看详情排查。'
     },
     path: {
+      relayHops: 'Relay ×{count}',
       auto: '自动路径',
       direct: '直连',
       relay: 'Relay 中继',
@@ -45,6 +74,7 @@ export default {
       notReady: '证书未就绪'
     },
     fields: {
+      cycleTraffic: '本周期流量',
       id: '服务 ID',
       name: '服务名称',
       kind: '类型',
@@ -61,6 +91,7 @@ export default {
       nodes: '节点'
     },
     actions: {
+      moreFor: '「{name}」的更多操作',
       create: '发布服务',
       open: '打开',
       openEntry: '打开访问地址',
@@ -88,7 +119,7 @@ export default {
       searchPlaceholder: '搜索服务名、域名、端口、后端或 ID…',
       searchAria: '搜索服务',
       allNodes: '全部节点',
-      nodeAria: '按节点筛选',
+      nodeAria: '按入口节点筛选',
       allStatuses: '全部状态',
       statusAria: '按状态筛选',
       attentionPill: '需关注 ({count})',
@@ -103,9 +134,13 @@ export default {
       sortIdAsc: 'ID 升序',
       sortIdDesc: 'ID 降序',
       sortNameAsc: '名称 A-Z',
-      sortStatusAsc: '按状态排序'
+      sortStatusAsc: '按状态排序',
+      viaNode: '经过节点',
+      viaNodeAria: '按路径经过的节点筛选'
     },
     list: {
+      columnService: '服务',
+      columnCertificate: '证书到期',
       tableAria: '服务列表',
       filteredEmptyTitle: '没有匹配的服务',
       filteredEmptyDesc: '调整筛选条件或关键字，或者直接发布一个新服务。',

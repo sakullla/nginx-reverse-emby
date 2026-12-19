@@ -36,7 +36,9 @@ const mocks = vi.hoisted(() => ({
   fetchService: vi.fn(),
   fetchAllServices: vi.fn(),
   fetchAgents: vi.fn(),
-  fetchAllRelayListeners: vi.fn(),
+  fetchAgentOptions: vi.fn(),
+  fetchRelayListenerOptions: vi.fn(),
+  fetchServicesPage: vi.fn(),
   fetchEgressProfiles: vi.fn(),
   fetchSystemInfo: vi.fn(),
   fetchTrafficSummary: vi.fn(),
@@ -90,7 +92,9 @@ vi.mock('../../api', () => ({
   fetchService: (...args) => mocks.fetchService(...args),
   fetchAllServices: (...args) => mocks.fetchAllServices(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
-  fetchAllRelayListeners: (...args) => mocks.fetchAllRelayListeners(...args),
+  fetchAgentOptions: (...args) => mocks.fetchAgentOptions(...args),
+  fetchRelayListenerOptions: (...args) => mocks.fetchRelayListenerOptions(...args),
+  fetchServicesPage: (...args) => mocks.fetchServicesPage(...args),
   fetchEgressProfiles: (...args) => mocks.fetchEgressProfiles(...args),
   fetchSystemInfo: (...args) => mocks.fetchSystemInfo(...args),
   fetchTrafficSummary: (...args) => mocks.fetchTrafficSummary(...args),
@@ -125,11 +129,25 @@ const agentsFixture = [
   { id: 'edge-old', name: 'Edge Legacy', status: 'online', config_blocked: 'needs_upgrade' }
 ]
 
-// Realistic backend RelayListener shape (without managed_by_service_id or referenced_by_services)
+// /relay-listeners/options rows.
 const relayListenersFixture = [
-  { id: 1, name: 'svc-1-relay', agent_id: 'local', listen_port: 40001, public_host: 'local.example.com' },
-  { id: 2, name: 'shared-relay', agent_id: 'edge-1', listen_port: 40002, public_host: 'hk.example.com' }
+  { id: 1, name: 'svc-1-relay', agent_id: 'local', agent_name: 'Local Master', host: 'local.example.com', port: 40001, enabled: true, status: 'active', tags: [] },
+  { id: 2, name: 'shared-relay', agent_id: 'edge-1', agent_name: 'Edge HK', host: 'hk.example.com', port: 40002, enabled: true, status: 'active', tags: [] }
 ]
+
+function agentOptionsReply(params = {}) {
+  let rows = agentsFixture
+  if (params.ids) rows = rows.filter((agent) => params.ids.includes(agent.id))
+  if (params.status === 'online') rows = rows.filter((agent) => agent.status === 'online')
+  if (params.status === 'upgrade') rows = rows.filter((agent) => agent.config_blocked === 'needs_upgrade')
+  const size = params.pageSize || 50
+  return {
+    items: rows.slice(0, size).map((agent) => ({ id: agent.id, name: agent.name, status: agent.status, online: agent.status === 'online', host: agent.id, tags: [] })),
+    total: rows.length,
+    page: 1,
+    page_size: size
+  }
+}
 
 const baseWebService = {
   id: 1,
@@ -259,7 +277,18 @@ beforeEach(() => {
   mocks.fetchService.mockResolvedValue(baseWebService)
   mocks.fetchAllServices.mockResolvedValue([baseWebService, peerSharedService])
   mocks.fetchAgents.mockResolvedValue(agentsFixture)
-  mocks.fetchAllRelayListeners.mockResolvedValue(relayListenersFixture)
+  mocks.fetchAgentOptions.mockImplementation(async (params) => agentOptionsReply(params))
+  mocks.fetchRelayListenerOptions.mockImplementation(async (params = {}) => {
+    const rows = params.ids ? relayListenersFixture.filter((item) => params.ids.map(Number).includes(item.id)) : relayListenersFixture
+    return { items: rows, total: rows.length, page: 1, page_size: params.pageSize || 50 }
+  })
+  mocks.fetchServicesPage.mockImplementation(async (params = {}) => {
+    const all = [baseWebService, peerSharedService]
+    const items = params.relayListenerId
+      ? all.filter((service) => (service.routing?.relay_layers || []).flat().includes(Number(params.relayListenerId)))
+      : all
+    return { items, total: items.length, page: 1, page_size: params.pageSize || 20, counts: { all: items.length, web: 0, port: 0, attention: 0 } }
+  })
   mocks.fetchEgressProfiles.mockResolvedValue([{ id: 7, name: 'HK Residential' }])
   mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: true })
   mocks.fetchHTTPBackendProviders.mockResolvedValue([])
@@ -369,7 +398,7 @@ describe('ServiceDetailPage', () => {
     const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
     expect(drawer).not.toBeNull()
 
-    // Direct one-click PATCH save via drawer without raw JSON diff modal
+    // Save shows the short change list, then PATCHes the rename
     const nameInput = drawer.querySelector('[data-testid="editor-service-name-input"] input')
     expect(nameInput).not.toBeNull()
     nameInput.value = 'Jellyfin Drawer Renamed'
@@ -378,6 +407,11 @@ describe('ServiceDetailPage', () => {
     const saveBtn = drawer.querySelector('[data-testid="editor-save-btn"]')
     expect(saveBtn).not.toBeNull()
     saveBtn.click()
+    await flushPromises()
+    await nextTick()
+    expect(mocks.patchService).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="confirm-meta-only-note"]')).not.toBeNull()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
     await nextTick()
 
@@ -459,12 +493,24 @@ describe('ServiceDetailPage', () => {
     expect(metaCard.text()).not.toContain('http://192.168.10.24:8096')
     expect(metaCard.text()).not.toContain('Edge HK')
 
-    // Recent traffic mini card links to activity tab
-    expect(mocks.fetchTrafficTrend).toHaveBeenCalledWith('edge-1', expect.objectContaining({ scope_type: 'service', scope_id: '1' }))
-    expect(wrapper.find('[data-testid="overview-traffic"]').exists()).toBe(true)
-    await wrapper.get('[data-testid="overview-traffic-more"]').trigger('click')
+    // Health strip above the tabs: reachable? traffic? needs attention?
+    const strip = wrapper.get('[data-testid="service-health-strip"]')
+    expect(strip.get('[data-testid="health-tile-access"]').text()).toContain('待生效')
+    expect(strip.get('[data-testid="health-access-detail"]').text()).toContain('entry cutover in progress')
+    expect(strip.get('[data-testid="health-traffic-total"]').text()).toContain('10.0 KiB')
+    expect(strip.find('[data-testid="health-attention-cutover"]').exists()).toBe(true)
+    expect(strip.find('[data-testid="health-attention-client-check"]').exists()).toBe(true)
+    // The 14-day sparkline loads after the first paint.
+    expect(mocks.fetchTrafficTrend).not.toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+    expect(mocks.fetchTrafficTrend).toHaveBeenCalledWith('edge-1', expect.objectContaining({ scope_type: 'service', scope_id: '1', granularity: 'day' }))
+    await strip.get('[data-testid="health-tile-traffic"]').trigger('click')
     await flushPromises()
     expect(route.query.tab).toBe('activity')
+    // No full /services or /agents lists.
+    expect(mocks.fetchAllServices).not.toHaveBeenCalled()
+    expect(mocks.fetchAgents).not.toHaveBeenCalled()
 
     route.query = {}
     await flushPromises()
@@ -569,8 +615,10 @@ describe('ServiceDetailPage', () => {
     await nameInput.setValue('Jellyfin Renamed')
     await nextTick()
 
-    // One-click direct save without forced raw JSON diff modal
+    // Save shows the change list first, then PATCHes
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
 
     expect(mocks.patchService).toHaveBeenCalledWith(
@@ -637,6 +685,8 @@ describe('ServiceDetailPage', () => {
     const resTrigger = wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger')
     expect(resTrigger.attributes('aria-expanded')).toBe('false')
     await resTrigger.trigger('click')
+    await flushPromises()
+    await nextTick()
     expect(resTrigger.attributes('aria-expanded')).toBe('true')
 
     expect(wrapper.find('[data-testid="service-resources-tab"]').exists()).toBe(true)
@@ -921,6 +971,8 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
+    await flushPromises()
     await nextTick()
     expect(wrapper.text()).toContain('backend validation boom')
 
@@ -939,6 +991,8 @@ describe('ServiceDetailPage', () => {
     await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Another Name')
     await nextTick()
     await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await flushPromises()
     await nextTick()
     expect(wrapper.text()).toContain('service 1 error')

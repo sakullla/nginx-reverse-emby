@@ -1,49 +1,58 @@
 <template>
-  <ResourceRow
+  <li
     class="svc-row"
     :class="{
-      'svc-row--attention': hasAttention,
-      'svc-row--danger': attention?.tone === 'danger',
-      'svc-row--has-notice': Boolean(attention),
+      'svc-row--selectable': selectable,
+      'svc-row--selected': selected,
+      'svc-row--muted': service.enabled === false,
       'svc-row--deleting': service.status === 'deleting'
     }"
-    :title="displayName"
-    :to="detailRoute"
-    :selectable="selectable"
-    :selected="selected"
-    :select-label="t('ui.table.selectRow', { name: displayName })"
-    :muted="service.enabled === false"
     :data-testid="`service-row-${service.id}`"
-    @update:selected="$emit('toggle-select', service.id)"
   >
-    <template #leading>
-      <span
-        class="svc-row__kind"
-        :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
-        :title="kindLabel"
-      ></span>
-    </template>
+    <span v-if="selectable" class="svc-row__select">
+      <input
+        type="checkbox"
+        class="svc-row__checkbox"
+        :checked="selected"
+        :aria-label="t('ui.table.selectRow', { name: displayName })"
+        data-testid="resource-row-select"
+        @change="$emit('toggle-select', service.id)"
+      />
+    </span>
 
-    <template #badges>
-      <BaseBadge v-if="portModeLabel" tone="neutral" size="sm" mono>{{ portModeLabel }}</BaseBadge>
-      <button
-        v-for="tag in visibleTags"
-        :key="tag"
-        type="button"
-        class="svc-row__tag"
-        :title="t('serviceCenter.filters.filterByTag', { tag })"
-        data-testid="service-row-tag"
-        @click="$emit('select-tag', tag)"
-      >#{{ tag }}</button>
-      <span
-        v-if="hiddenTags.length"
-        class="svc-row__tag svc-row__tag--more"
-        :title="hiddenTags.map((tag) => `#${tag}`).join(' ')"
-      >+{{ hiddenTags.length }}</span>
-    </template>
+    <!-- Status -->
+    <span class="svc-row__status" data-testid="service-row-status">
+      <ServiceStatusBadge :service="service" size="sm" :show-cutover="false" />
+    </span>
 
-    <template #subtitle>
-      <span class="svc-row__address">
+    <!-- Name + access address (copy / open), tags, attention -->
+    <div class="svc-row__main">
+      <div class="svc-row__title-line">
+        <span
+          class="svc-row__kind"
+          :class="service.kind === 'web' ? 'i-ph-globe-simple' : 'i-ph-plugs-connected'"
+          role="img"
+          :aria-label="kindLabel"
+          :title="kindLabel"
+        ></span>
+        <RouterLink class="svc-row__name" :to="detailRoute" :title="displayName" data-testid="resource-row-title">{{ displayName }}</RouterLink>
+        <button
+          v-for="tag in visibleTags"
+          :key="tag"
+          type="button"
+          class="svc-row__tag"
+          :title="t('serviceCenter.filters.filterByTag', { tag })"
+          data-testid="service-row-tag"
+          @click="$emit('select-tag', tag)"
+        >#{{ tag }}</button>
+        <span
+          v-if="hiddenTags.length"
+          class="svc-row__tag svc-row__tag--more"
+          :title="hiddenTags.map((tag) => `#${tag}`).join(' ')"
+        >+{{ hiddenTags.length }}</span>
+      </div>
+      <div class="svc-row__address">
+        <span v-if="portModeLabel" class="svc-row__mode">{{ portModeLabel }}</span>
         <span class="svc-row__address-text" :title="entryAddress">{{ entryAddress || '—' }}</span>
         <button
           v-if="entryAddress"
@@ -68,15 +77,13 @@
         >
           <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
         </a>
-      </span>
-
+      </div>
       <span
         v-if="attention"
         class="svc-row__notice"
         :class="`svc-row__notice--${attention.tone}`"
         data-testid="service-row-attention"
       >
-        <span class="svc-row__notice-icon" :class="attentionIcon" aria-hidden="true"></span>
         <span class="svc-row__notice-text" :title="attention.reason">{{ attention.reason }}</span>
         <RouterLink
           v-if="attention.action?.key === 'upgrade'"
@@ -98,58 +105,64 @@
           @click="handleAttentionAction"
         >{{ attention.action.label }}</button>
       </span>
-    </template>
+    </div>
 
-    <template #meta>
+    <div class="svc-row__facts">
+    <!-- Backend -->
+    <span
+      class="svc-row__cell svc-row__backend"
+      :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`"
+      data-testid="service-row-backend"
+    >
+      <span class="svc-row__cell-label">{{ t('serviceCenter.fields.backends') }}</span>
+      <span class="svc-row__mono">{{ backendsSummary }}</span>
+    </span>
+
+    <!-- Entry node + path badge -->
+    <span class="svc-row__cell svc-row__node" data-testid="service-row-route">
+      <span class="svc-row__cell-label">{{ t('serviceCenter.fields.entryNode') }}</span>
+      <span v-if="showNode" class="svc-row__node-name" :title="nodesText">{{ nodesText }}</span>
       <span
-        class="svc-row__backend"
-        :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`"
-        data-testid="service-row-backend"
-      >
-        <span class="svc-row__backend-arrow" aria-hidden="true">→</span>
-        <span class="svc-row__backend-text">{{ backendsSummary }}</span>
-      </span>
+        v-if="showPathBadge"
+        class="svc-row__path"
+        :class="`svc-row__path--${pathBadge.tone}`"
+        data-testid="service-row-path"
+      >{{ pathBadge.label }}</span>
+      <span v-if="!showNode && !showPathBadge" class="svc-row__muted">—</span>
+    </span>
 
+    <!-- Cycle traffic -->
+    <span v-if="trafficStatsEnabled" class="svc-row__cell svc-row__traffic" data-testid="service-row-traffic">
+      <span class="svc-row__cell-label">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+      <button
+        v-if="traffic"
+        type="button"
+        class="svc-row__traffic-btn"
+        :title="trafficTitle"
+        @click="$emit('open-traffic', service)"
+      >{{ formatBytes(traffic.usedBytes) }}</button>
+      <span v-else class="svc-row__muted">{{ t('serviceCenter.traffic.noData') }}</span>
+    </span>
+
+    <!-- Certificate expiry -->
+    <span class="svc-row__cell svc-row__cert-cell">
+      <span class="svc-row__cell-label">{{ t('serviceCenter.fields.certificate') }}</span>
       <span
-        v-if="showRouteInfo || certInfo.applicable"
-        class="svc-row__route"
-        :class="{ 'svc-row__route--cert-only': !showRouteInfo }"
-        data-testid="service-row-route"
+        v-if="certInfo.applicable"
+        class="svc-row__cert"
+        :class="`svc-row__cert--${certTone}`"
+        :title="certTitle"
+        data-testid="service-row-cert"
       >
-        <template v-if="showRouteInfo">
-          <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
-          <span class="svc-row__nodes" :title="nodesText">{{ nodesText }}</span>
-        </template>
-        <span
-          v-if="certInfo.applicable"
-          class="svc-row__cert"
-          :class="[`svc-row__cert--${certInfo.tone}`, certIcon]"
-          :title="certTitle"
-          role="img"
-          :aria-label="certTitle"
-          data-testid="service-row-cert"
-        ></span>
+        <span :class="certInfo.tone === 'danger' ? 'i-ph-lock-simple-open' : 'i-ph-lock-simple'" aria-hidden="true"></span>
+        {{ certText }}
       </span>
+      <span v-else class="svc-row__muted">—</span>
+    </span>
+    </div>
 
-      <span v-if="trafficStatsEnabled" class="svc-row__traffic" data-testid="service-row-traffic">
-        <TrafficBar
-          v-if="trafficState?.state === 'ready' && trafficState.bucket"
-          compact
-          :accounted="trafficState.bucket.accounted_bytes"
-          :rx="trafficState.bucket.rx_bytes"
-          :tx="trafficState.bucket.tx_bytes"
-          :node-total="trafficState.nodeTotal"
-          @click="$emit('open-traffic', service)"
-        />
-        <span v-else class="svc-row__muted">{{ t('serviceCenter.traffic.noData') }}</span>
-      </span>
-    </template>
-
-    <template #status>
-      <ServiceStatusBadge :service="service" size="sm" />
-    </template>
-
-    <template #actions>
+    <!-- Switch + menu -->
+    <span class="svc-row__actions" data-testid="resource-row-actions">
       <BaseSwitch
         v-if="service.status !== 'deleting'"
         :model-value="service.enabled === true"
@@ -159,61 +172,49 @@
         data-testid="service-row-toggle"
         @update:model-value="$emit('toggle-enabled', service, $event)"
       />
-      <button
-        v-if="service.status !== 'deleting'"
-        type="button"
-        class="svc-row__edit-btn"
-        :aria-label="t('serviceCenter.actions.edit')"
-        :title="t('serviceCenter.actions.edit')"
-        data-testid="service-row-edit"
-        @click="$emit('edit', service)"
-      >
-        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-      </button>
       <BaseMenu
         :items="menuItems"
         variant="icon"
-        :aria-label="t('serviceCenter.actions.more')"
+        :aria-label="t('serviceCenter.actions.moreFor', { name: displayName })"
         align="end"
         @select="handleMenuSelect"
       />
-    </template>
-  </ResourceRow>
+    </span>
+  </li>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { BaseBadge, BaseMenu, BaseSwitch, ResourceRow } from '../../base'
-import TrafficBar from '../../traffic/TrafficBar.vue'
+import { BaseMenu, BaseSwitch } from '../../base'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import { copyText } from '../../../utils/clipboard.js'
+import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
 import {
-  findAgentName,
-  isSingleNodeCluster,
+  daysUntil,
+  formatShortDate,
   safeHttpHref,
   serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateInfo,
+  serviceCycleTraffic,
   serviceDisplayName,
   serviceEntrySummary,
-  serviceHasNeedsUpgrade,
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
-  serviceNeedsAttention,
-  servicePathInfo,
+  serviceNodeName,
+  servicePathBadge,
   servicePortModeLabel
 } from './servicePresenter.js'
 
 const MAX_TAGS = 2
+const CERT_SOON_DAYS = 14
 
 const props = defineProps({
   service: { type: Object, required: true },
-  agents: { type: Array, default: () => [] },
-  singleNode: { type: Boolean, default: undefined },
-  trafficState: { type: Object, default: null },
+  singleNode: { type: Boolean, default: false },
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
@@ -240,26 +241,28 @@ const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
 const entryAddress = computed(() => serviceEntrySummary(props.service))
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
-const pathInfo = computed(() => servicePathInfo(props.service, t))
+const pathBadge = computed(() => servicePathBadge(props.service, t))
 const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
-const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 const canRetry = computed(() => serviceCanRetry(props.service))
 const attention = computed(() => serviceAttentionSummary(props.service, t))
-const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
-
-const isSingleNode = computed(() => (
-  props.singleNode === undefined ? isSingleNodeCluster(props.agents) : props.singleNode
-))
+const traffic = computed(() => serviceCycleTraffic(props.service))
 
 const isSimpleDirect = computed(() => {
-  const mode = pathInfo.value.mode
   const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
-  return sameNode && (mode === 'direct' || mode === 'auto')
+  return sameNode && !pathBadge.value.relay
 })
 
-// Single-node direct services hide redundant node/direct badges to save horizontal room.
-const showRouteInfo = computed(() => !(isSingleNode.value && isSimpleDirect.value))
+// Single-node direct services hide the redundant node name and 直连 badge.
+const showNode = computed(() => !(props.singleNode && isSimpleDirect.value))
+const showPathBadge = computed(() => !(props.singleNode && isSimpleDirect.value))
+
+const nodesText = computed(() => {
+  const entry = serviceNodeName(props.service, props.service?.entry_agent_id) || '—'
+  const sid = props.service?.service_agent_id
+  if (!sid || sid === props.service?.entry_agent_id) return entry
+  return `${entry} → ${serviceNodeName(props.service, sid)}`
+})
 
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
@@ -267,27 +270,26 @@ const upgradeNodeLink = computed(() => {
   return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
 })
 
-const attentionIcon = computed(() => {
-  if (attention.value?.tone === 'danger') return 'i-ph-warning-circle'
-  if (attention.value?.tone === 'warning') return 'i-ph-warning'
-  return 'i-ph-info'
-})
-
 const tags = computed(() => (Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []))
 const visibleTags = computed(() => tags.value.slice(0, MAX_TAGS))
 const hiddenTags = computed(() => tags.value.slice(MAX_TAGS))
 
-const nodesText = computed(() => {
-  const entry = findAgentName(props.service?.entry_agent_id, props.agents) || '—'
-  const sid = props.service?.service_agent_id
-  if (!sid || sid === props.service?.entry_agent_id) return entry
-  return `${entry} → ${findAgentName(sid, props.agents)}`
+const trafficTitle = computed(() => {
+  const range = [formatShortDate(traffic.value?.cycleStart), formatShortDate(traffic.value?.cycleEnd)].filter(Boolean).join(' – ')
+  return range ? `${t('serviceCenter.fields.cycleTraffic')}: ${range}` : t('serviceCenter.fields.cycleTraffic')
 })
 
-const certIcon = computed(() => (
-  certInfo.value.tone === 'danger' ? 'i-ph-lock-simple-open' : 'i-ph-lock-simple'
-))
-
+const certDays = computed(() => (certInfo.value.state === 'ready' ? daysUntil(certInfo.value.expiry) : null))
+const certTone = computed(() => {
+  if (certInfo.value.state === 'ready' && certDays.value !== null && certDays.value < CERT_SOON_DAYS) return 'warning'
+  return certInfo.value.tone
+})
+const certText = computed(() => {
+  if (certInfo.value.state === 'ready') {
+    return certInfo.value.expiry ? formatShortDate(certInfo.value.expiry) : t('serviceCenter.certificate.ready')
+  }
+  return certInfo.value.label
+})
 const certTitle = computed(() => {
   const label = `${t('serviceCenter.fields.certificate')}: ${certInfo.value.label}`
   return certInfo.value.detail ? `${label} — ${certInfo.value.detail}` : label
@@ -339,45 +341,122 @@ function handleMenuSelect(item) {
 </script>
 
 <style scoped>
-.svc-row__kind {
-  width: 1.125rem;
-  height: 1.125rem;
+/* Dense row. Columns are shared with the list header in ServicesListPage
+   through --svc-cols; below 960px of list width the row folds into two
+   lines (name + switch/menu, then the other facts). */
+.svc-row {
+  display: grid;
+  grid-template-columns: var(--svc-cols);
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  box-sizing: border-box;
+  min-height: 3.25rem;
+  padding: var(--space-1-5) var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+  min-width: 0;
+  transition: background-color var(--duration-fast) var(--ease-default);
 }
 
-.svc-row--attention :deep(.resource-row__leading) {
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
+.svc-row:last-child {
+  border-bottom: 0;
 }
 
-.svc-row--danger :deep(.resource-row__leading) {
-  background: var(--color-danger-50);
-  color: var(--color-danger-text);
+.svc-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.svc-row--selectable {
+  grid-template-columns: 1.25rem var(--svc-cols);
+}
+
+.svc-row--selected {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+.svc-row--muted .svc-row__name,
+.svc-row--muted .svc-row__address-text {
+  color: var(--color-text-tertiary);
 }
 
 .svc-row--deleting {
   opacity: 0.72;
 }
 
-.svc-row--has-notice :deep(.resource-row__subtitle) {
+.svc-row__select {
+  display: inline-flex;
+  align-items: center;
+}
+
+.svc-row__checkbox {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+
+.svc-row__status {
+  display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.svc-row__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.svc-row__title-line {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  white-space: normal;
-  overflow: visible;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.svc-row__kind {
+  flex-shrink: 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--color-text-tertiary);
+}
+
+.svc-row__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-row__name:hover {
+  color: var(--color-primary);
+}
+
+.svc-row__name:focus-visible,
+.svc-row__tag:focus-visible,
+.svc-row__icon-btn:focus-visible,
+.svc-row__notice-action:focus-visible,
+.svc-row__traffic-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-radius: var(--radius-sm);
 }
 
 .svc-row__tag {
-  display: inline-flex;
-  align-items: center;
-  height: 1.25rem;
-  max-width: 8rem;
+  flex-shrink: 0;
+  max-width: 7rem;
   padding: 0 var(--space-1-5);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--color-bg-subtle);
   color: var(--color-text-tertiary);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -389,35 +468,36 @@ button.svc-row__tag:hover {
   color: var(--color-primary);
 }
 
-button.svc-row__tag:focus-visible,
-.svc-row__icon-btn:focus-visible,
-.svc-row__edit-btn:focus-visible,
-.svc-row__notice-action:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .svc-row__tag--more {
   cursor: default;
 }
 
 .svc-row__address {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 100%;
   min-width: 0;
-  vertical-align: middle;
+}
+
+.svc-row__mode {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs, 3px);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
 }
 
 .svc-row__address-text {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .svc-row__icon-btn {
@@ -442,44 +522,31 @@ button.svc-row__tag:focus-visible,
 }
 
 .svc-row__icon-btn:hover {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-active, var(--color-bg-hover));
   color: var(--color-primary);
 }
 
 .svc-row__notice {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  max-width: 100%;
   min-width: 0;
-  height: 1.25rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
-  line-height: 1.25rem;
-  align-self: flex-start;
+  line-height: 1.35;
 }
 
-.svc-row__notice--danger {
-  background: var(--color-danger-50);
-  color: var(--color-danger-text);
-}
-
-.svc-row__notice--warning {
-  background: var(--color-warning-50);
-  color: var(--color-warning-text);
-}
-
-.svc-row__notice--info {
-  background: var(--color-info-50);
-  color: var(--color-info-text);
-}
-
-.svc-row__notice-icon {
+.svc-row__notice::before {
+  content: '';
   flex-shrink: 0;
-  width: 0.8125rem;
-  height: 0.8125rem;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
 }
+
+.svc-row__notice--danger { color: var(--color-danger-text); }
+.svc-row__notice--warning { color: var(--color-warning-text); }
+.svc-row__notice--info { color: var(--color-info-text, var(--color-primary)); }
 
 .svc-row__notice-text {
   min-width: 0;
@@ -490,9 +557,8 @@ button.svc-row__tag:focus-visible,
 
 .svc-row__notice-action {
   flex-shrink: 0;
-  padding: 0 var(--space-1);
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -503,197 +569,156 @@ button.svc-row__tag:focus-visible,
   white-space: nowrap;
 }
 
-.svc-row__notice-action:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.svc-row__backend {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: 11rem;
-  min-width: 0;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.svc-row__backend-arrow {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-}
-
-.svc-row__backend-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.svc-row__route {
-  display: inline-flex;
+.svc-row__cell {
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-  max-width: 14rem;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
 }
 
-.svc-row__route--cert-only {
-  max-width: none;
+.svc-row__cell-label {
+  display: none;
 }
 
-.svc-row__nodes {
+.svc-row__mono {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-row__node-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-xs);
 }
 
-.svc-row__cert {
+.svc-row__path {
   flex-shrink: 0;
-  width: 0.9375rem;
-  height: 0.9375rem;
-  color: var(--color-text-muted);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-medium);
+  line-height: 1.125rem;
+  white-space: nowrap;
 }
 
-.svc-row__cert--success { color: var(--color-success-text); }
-.svc-row__cert--warning { color: var(--color-warning-text); }
-.svc-row__cert--danger { color: var(--color-danger-text); }
-.svc-row__cert--primary { color: var(--color-primary); }
-
-.svc-row__traffic {
-  display: inline-flex;
-  align-items: center;
-  width: 7.5rem;
+.svc-row__path--primary {
+  background: var(--color-primary-50);
+  color: var(--color-primary);
 }
 
-.svc-row__traffic :deep(.traffic-bar--compact) {
-  width: 100%;
+.svc-row__path--warning {
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+}
+
+.svc-row__traffic-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.svc-row__traffic-btn:hover {
+  color: var(--color-primary);
 }
 
 .svc-row__muted {
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
 }
 
-.svc-row__edit-btn {
+.svc-row__cert {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+  gap: var(--space-1);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.svc-row__edit-btn > span {
-  width: 0.9375rem;
-  height: 0.9375rem;
+.svc-row__cert > span {
+  flex-shrink: 0;
+  width: 0.8125rem;
+  height: 0.8125rem;
 }
 
-.svc-row__edit-btn:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-primary);
+.svc-row__cert--success { color: var(--color-text-secondary); }
+.svc-row__cert--warning { color: var(--color-warning-text); }
+.svc-row__cert--danger { color: var(--color-danger-text); }
+.svc-row__cert--primary { color: var(--color-primary); }
+
+.svc-row__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
 }
 
-/* 1024px-1279px: drop traffic bar first while keeping backend target visible. */
-@media (max-width: 1279px) {
-  .svc-row__traffic {
-    display: none;
-  }
-
-  .svc-row__backend {
-    width: auto;
-    max-width: 10rem;
-    flex: 0 1 10rem;
-  }
-
-  .svc-row__route {
-    max-width: 10.5rem;
-  }
+/* Wide: the facts wrapper does not exist for layout; its cells are grid
+   columns. */
+.svc-row__facts {
+  display: contents;
 }
 
-/* Below 900px: collapse inline backend column to keep narrow tablets uncluttered. */
-@media (max-width: 899px) {
-  .svc-row__backend {
-    display: none;
-  }
-}
-
-/* Desktop: keep the name/address column readable and tags on one line. */
-@media (min-width: 641px) {
-  .svc-row :deep(.resource-row__main) {
-    flex: 1 1 12.5rem;
-    min-width: 11rem;
+/* Two-line layout when the list is narrower than 960px: name and the
+   switch/menu on line 1, status and the other facts on line 2. */
+@container svc-list (max-width: 960px) {
+  .svc-row,
+  .svc-row--selectable {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main main actions"
+      "status facts facts";
+    padding: var(--space-2-5) var(--space-3);
   }
 
-  .svc-row :deep(.resource-row__badges) {
-    flex: 0 4 auto;
-    flex-wrap: nowrap;
-    overflow: hidden;
+  .svc-row--selectable {
+    grid-template-columns: 1.25rem auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "select main main actions"
+      ". status facts facts";
   }
 
-  .svc-row__route {
-    flex: 0 1 auto;
-  }
-}
+  .svc-row__select { grid-area: select; }
+  .svc-row__main { grid-area: main; }
+  .svc-row__actions { grid-area: actions; }
+  .svc-row__status { grid-area: status; }
 
-/* Phones: line 1 holds the name, tags and address next to the switch and
-   menu; status, path and nodes share line 2. */
-@media (max-width: 640px) {
-  .svc-row::after {
-    content: '';
-    order: 9;
-    flex: 0 0 100%;
-    height: 0;
-    margin-top: calc(-1 * var(--space-1-5));
-  }
-
-  .svc-row :deep(.resource-row__main) {
-    flex: 1 1 0;
-  }
-
-  .svc-row :deep(.resource-row__status) {
-    order: 10;
-    margin-left: var(--row-indent);
-  }
-
-  .svc-row :deep(.resource-row__meta) {
-    order: 11;
-    flex: 1 1 0;
+  .svc-row__facts {
+    grid-area: facts;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
-    margin-left: 0;
-    max-width: none;
   }
 
-  .svc-row :deep(.resource-row__title) {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .svc-row__address-text {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .svc-row__route {
+  .svc-row__cell {
     max-width: 100%;
   }
 
-  .svc-row__edit-btn {
-    display: none;
+  .svc-row__backend {
+    max-width: 14rem;
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .svc-row__edit-btn {
-    transition: none;
+  .svc-row__cell-label {
+    display: inline;
+    color: var(--color-text-muted);
+  }
+
+  .svc-row__backend .svc-row__cell-label,
+  .svc-row__node .svc-row__cell-label {
+    display: none;
   }
 }
 </style>

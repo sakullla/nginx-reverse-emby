@@ -9,6 +9,7 @@ export default {
     exitStay: 'Keep Editing',
     exitLeave: 'Leave',
     actions: {
+      confirmPublish: 'Publish',
       cancel: 'Cancel',
       refreshPreview: 'Recalculate',
       createService: 'Publish',
@@ -210,6 +211,9 @@ export default {
       proxyAuthUsernameRequired: 'Username is required when proxy authentication is enabled'
     },
     workbench: {
+      requiredAria: 'Required settings',
+      confirmCreateTitle: 'Confirm publishing',
+      confirmCreateSubtitle: 'Check the summary, then publish. Progress on each node shows next.',
       createTitle: 'Publish New Service',
       cloneTitle: 'Duplicate Service',
       editTitle: 'Edit Service',

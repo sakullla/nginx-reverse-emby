@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-web-entry-field">
-    <BaseField
+    <ServiceField
       v-if="showFrontendUrl"
       :label="t('serviceFields.webEntry.frontendUrl')"
       :description="t('serviceFields.webEntry.frontendUrlDesc')"
@@ -31,18 +31,18 @@
           />
         </div>
       </template>
-    </BaseField>
+    </ServiceField>
 
     <template v-if="showHttpsOptions && isHttps">
       <div v-if="showRedirect" class="svc-https-inline">
-        <BaseField :error="errors['entry.redirect_http_to_https']">
-          <BaseSwitch
+        <ServiceField :error="errors['entry.redirect_http_to_https']">
+          <ServiceSwitch
             v-model="draft.redirect_http_to_https"
             :label="t('serviceFields.webEntry.redirectLabel')"
             :description="t('serviceFields.webEntry.redirectDesc')"
             data-testid="redirect-http-switch"
           />
-        </BaseField>
+        </ServiceField>
 
         <p v-if="showHttpsNotice" class="svc-https-note" data-testid="web-https-auto-notice">
           <span class="i-ph-lock-simple" aria-hidden="true" />
@@ -51,7 +51,7 @@
       </div>
 
       <div v-if="(showRedirect && showRedirectStatus && draft.redirect_http_to_https) || showHttp3" class="svc-grid-2">
-        <BaseField
+        <ServiceField
           v-if="showRedirect && showRedirectStatus && draft.redirect_http_to_https"
           :label="t('serviceFields.webEntry.redirectStatusLabel')"
           :error="errors['entry.redirect_http_status']"
@@ -63,9 +63,9 @@
             name="redirect-http-status"
             data-testid="redirect-status-select"
           />
-        </BaseField>
+        </ServiceField>
 
-        <BaseField
+        <ServiceField
           v-if="showHttp3"
           :label="t('serviceFields.webEntry.http3Label')"
           :description="t('serviceFields.webEntry.http3Desc')"
@@ -78,7 +78,7 @@
             :aria-label="t('serviceFields.webEntry.http3Label')"
             data-testid="http3-mode-segmented"
           />
-        </BaseField>
+        </ServiceField>
       </div>
     </template>
   </div>
@@ -86,7 +86,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseField, BaseInput, BaseSegmented, BaseSelect, BaseSwitch } from '../../base'
+import { BaseInput, BaseSegmented, BaseSelect } from '../../base'
+import ServiceField from './ServiceField.vue'
+import ServiceSwitch from './ServiceSwitch.vue'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
 
