@@ -17,6 +17,8 @@ const route = reactive({
   query: {}
 })
 
+const routerGuards = []
+
 const mocks = vi.hoisted(() => ({
   routerReplace: vi.fn((loc) => {
     if (loc && typeof loc === 'object' && 'query' in loc) {
@@ -24,6 +26,13 @@ const mocks = vi.hoisted(() => ({
     }
   }),
   routerPush: vi.fn(),
+  routerBeforeEach: vi.fn((guard) => {
+    routerGuards.push(guard)
+    return () => {
+      const idx = routerGuards.indexOf(guard)
+      if (idx >= 0) routerGuards.splice(idx, 1)
+    }
+  }),
   fetchService: vi.fn(),
   fetchAllServices: vi.fn(),
   fetchAgents: vi.fn(),
@@ -47,17 +56,33 @@ const mocks = vi.hoisted(() => ({
   fetchAgentTask: vi.fn()
 }))
 
+function formatRouterTo(to) {
+  if (typeof to === 'string') return to
+  const base = to?.path || to?.name || ''
+  if (to?.query && Object.keys(to.query).length > 0) {
+    const params = new URLSearchParams(to.query).toString()
+    return params ? `${base}?${params}` : base
+  }
+  return base
+}
+
 vi.mock('vue-router', () => ({
   routerKey: Symbol('router'),
   useRoute: () => route,
   useRouter: () => ({
     replace: mocks.routerReplace,
     push: mocks.routerPush,
-    resolve: (to) => ({ href: typeof to === 'string' ? to : (to?.path || '/services') })
+    beforeEach: mocks.routerBeforeEach,
+    resolve: (to) => ({ href: formatRouterTo(to) || '/services' })
   }),
   RouterLink: {
     props: ['to'],
-    template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name || \'\')"><slot /></a>'
+    computed: {
+      href() {
+        return formatRouterTo(this.to)
+      }
+    },
+    template: '<a :href="href"><slot /></a>'
   }
 }))
 
@@ -192,7 +217,12 @@ const peerSharedService = {
 
 const RouterLinkStub = {
   props: ['to'],
-  template: '<a :href="typeof to === \'string\' ? to : (to?.path || to?.name || \'\')"><slot /></a>'
+  computed: {
+    href() {
+      return formatRouterTo(this.to)
+    }
+  },
+  template: '<a :href="href"><slot /></a>'
 }
 
 const mounted = []
@@ -224,6 +254,7 @@ beforeEach(() => {
   setLocale('zh-CN', { persist: false })
   route.params = { id: '1' }
   route.query = {}
+  routerGuards.length = 0
   vi.clearAllMocks()
   mocks.fetchService.mockResolvedValue(baseWebService)
   mocks.fetchAllServices.mockResolvedValue([baseWebService, peerSharedService])
@@ -561,7 +592,8 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="service-traffic-accounted"]').text()).toContain('10.0 KiB')
     expect(wrapper.find('[data-testid="service-logs-tab"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="logs-panel-access"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toContain('/logs')
+    expect(wrapper.get('[data-testid="detail-open-full-logs"]').attributes('href')).toBe('/logs?service_id=1')
+    expect(wrapper.get('[data-testid="detail-open-alerts"]').attributes('href')).toBe('/notifications?service_id=1')
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('edge-1', expect.objectContaining({ service_id: '1' }))
 
     await wrapper.get('[data-testid="access-filter-agent"] .base-select__trigger').trigger('click')
@@ -781,6 +813,17 @@ describe('ServiceDetailPage', () => {
     await nextTick()
 
     await openTab(wrapper, 1)
+    // Verify unsaved settings leave confirmation dialog has zero leaked Chinese in en-US
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Jellyfin Unsaved')
+    await nextTick()
+    await wrapper.findAll('[role="tab"]')[0].trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).not.toBeNull()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    await nextTick()
+
     await wrapper.get('[data-testid="detail-delete-btn"]').trigger('click')
     await nextTick()
     expect(collectLeakedChinese(document.body)).toEqual([])
@@ -793,5 +836,147 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     await nextTick()
     expect(collectLeakedChinese(errWrapper.element)).toEqual([])
+  })
+
+  it('guards unsaved settings changes on tab switch, router navigation, service switch, and beforeunload', async () => {
+    route.query = { tab: 'settings' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    // Clean state: beforeunload does not block
+    const cleanUnload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanUnload)
+    expect(cleanUnload.defaultPrevented).toBe(false)
+
+    // Edit service name -> now dirty
+    const nameInput = wrapper.get('[data-testid="editor-service-name-input"] input')
+    await nameInput.setValue('Jellyfin Unsaved Edit')
+    await nextTick()
+
+    // Dirty state: beforeunload blocks
+    const dirtyUnload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyUnload)
+    expect(dirtyUnload.defaultPrevented).toBe(true)
+
+    // Attempt to switch tab -> ConfirmDialog opens; cancelling keeps settings tab and edits intact
+    await wrapper.findAll('[role="tab"]')[0].trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="editor-service-name-input"] input').element.value).toBe('Jellyfin Unsaved Edit')
+
+    // Router guard: staying on same service & settings tab is allowed without dialog
+    expect(routerGuards.length).toBeGreaterThan(0)
+    const guard = routerGuards[routerGuards.length - 1]
+    const sameTabResult = guard(
+      { name: 'service-detail', path: '/services/1', params: { id: '1' }, query: { tab: 'settings' } },
+      { name: 'service-detail', path: '/services/1', params: { id: '1' }, query: { tab: 'settings' } }
+    )
+    expect(sameTabResult).toBe(true)
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).toBeNull()
+
+    // Router guard: leaving to service list opens dialog; cancelling resolves false
+    const leaveListPromise = guard(
+      { name: 'services', path: '/services', params: {}, query: {} },
+      { name: 'service-detail', path: '/services/1', params: { id: '1' }, query: { tab: 'settings' } }
+    )
+    await nextTick()
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await expect(leaveListPromise).resolves.toBe(false)
+
+    // Router guard: navigating to another serviceId opens dialog; confirming resolves true
+    const switchServicePromise = guard(
+      { name: 'service-detail', path: '/services/2', params: { id: '2' }, query: { tab: 'settings' } },
+      { name: 'service-detail', path: '/services/1', params: { id: '1' }, query: { tab: 'settings' } }
+    )
+    await nextTick()
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await expect(switchServicePromise).resolves.toBe(true)
+
+    // Switching tab and confirming leaves settings tab
+    await wrapper.findAll('[role="tab"]')[0].trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-test="detail-settings-leave-dialog"]')).not.toBeNull()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-testid="service-overview-tab"]').exists()).toBe(true)
+    expect(route.query.tab).toBeUndefined()
+  })
+
+  it('clears stale settings submit errors when leaving settings tab or switching serviceId', async () => {
+    route.query = { tab: 'settings' }
+    mocks.patchService.mockRejectedValueOnce(new Error('backend validation boom'))
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Bad Name')
+    await nextTick()
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('backend validation boom')
+
+    // Leaving settings tab (confirming discard) clears previous submit error
+    await wrapper.findAll('[role="tab"]')[0].trigger('click')
+    await nextTick()
+    document.body.querySelector('[data-test="confirm-dialog-confirm"]').click()
+    await flushPromises()
+    await nextTick()
+
+    await openTab(wrapper, 1)
+    expect(wrapper.text()).not.toContain('backend validation boom')
+
+    // Switching serviceId also clears previous submit error
+    mocks.patchService.mockRejectedValueOnce(new Error('service 1 error'))
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Another Name')
+    await nextTick()
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).toContain('service 1 error')
+
+    mocks.fetchService.mockResolvedValueOnce(healthyWebService)
+    route.params = { id: '3' }
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.text()).not.toContain('service 1 error')
+  })
+
+  it('withholds overview healthy badge when active service has pending certificate or unhealthy node', async () => {
+    // Active service with pending/issuing certificate
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 11,
+      certificate: { state: 'issuing', domain: 'emby.example.com' }
+    })
+    route.params = { id: '11' }
+    const certPendingWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(certPendingWrapper.find('[data-testid="overview-healthy-badge"]').exists()).toBe(false)
+    certPendingWrapper.unmount()
+    mounted.pop()
+
+    // Active service with an offline/failed node
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 12,
+      nodes: [
+        { agent_id: 'local', name: 'Local Master', roles: ['entry'], state: 'offline', applied_revision: 3, required_revision: 3, online: false }
+      ]
+    })
+    route.params = { id: '12' }
+    const offlineNodeWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(offlineNodeWrapper.find('[data-testid="overview-healthy-badge"]').exists()).toBe(false)
   })
 })

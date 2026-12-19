@@ -410,10 +410,20 @@ const troubleshootingGuide = computed(() => {
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 
+const hasUnhealthyNode = computed(() => {
+  const nodes = Array.isArray(props.service?.nodes) ? props.service.nodes : []
+  return nodes.some((node) => (
+    node?.online === false
+    || ['failed', 'offline', 'blocked', 'missing'].includes(node?.state)
+    || node?.blocked === 'needs_upgrade'
+  ))
+})
+
 const isPathHealthy = computed(() => (
   props.service?.status === 'active'
   && issues.value.length === 0
-  && certInfo.value.state !== 'error'
+  && (!certInfo.value.applicable || certInfo.value.state === 'ready')
+  && !hasUnhealthyNode.value
   && reachability.value?.tone !== 'danger'
 ))
 

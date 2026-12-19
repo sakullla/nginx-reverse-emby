@@ -141,6 +141,7 @@
           <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
             <ServiceSettingsEditor
+              ref="settingsEditorRef"
               mode="edit"
               :service="service"
               :agents="agents"
@@ -186,6 +187,7 @@
             <SectionCard
               :title="t('serviceCenter.detail.logsTitle')"
               heading-tag="h3"
+              class="service-detail-page__logs-card"
               data-testid="service-logs-tab"
             >
               <template #actions>
@@ -196,6 +198,14 @@
                   data-testid="detail-open-full-logs"
                 >
                   {{ t('serviceCenter.detail.logsOpenFull') }}
+                </BaseButton>
+                <BaseButton
+                  variant="ghost"
+                  size="sm"
+                  :to="{ path: '/notifications', query: { service_id: String(service.id) } }"
+                  data-testid="detail-open-alerts"
+                >
+                  {{ t('serviceCenter.links.viewAlerts') }}
                 </BaseButton>
               </template>
               <AccessLogsPanel
@@ -260,17 +270,30 @@
       @cancel="closeDeleteModal"
       @confirm="confirmDelete"
     />
+
+    <ConfirmDialog
+      v-model="leaveConfirmOpen"
+      :title="t('serviceWizard.workbench.discardTitle')"
+      :message="t('serviceWizard.workbench.discardBody')"
+      :confirm-text="t('serviceWizard.exitLeave')"
+      :cancel-text="t('serviceWizard.exitStay')"
+      tone="danger"
+      data-test="detail-settings-leave-dialog"
+      @confirm="resolveLeaveSettings(true)"
+      @cancel="resolveLeaveSettings(false)"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
   BaseMenu,
   BaseSwitch,
   BaseTabs,
+  ConfirmDialog,
   CopyField,
   ErrorState,
   PageHeader,
@@ -339,6 +362,77 @@ function readTabFromQuery() {
 
 const activeTab = ref(readTabFromQuery())
 const openedFromLegacyResources = ref(readRawTabFromQuery() === 'resources')
+const settingsEditorRef = ref(null)
+const settingsErrors = ref({})
+const settingsSubmitError = ref('')
+
+function clearSettingsErrors() {
+  settingsErrors.value = {}
+  settingsSubmitError.value = ''
+}
+
+const hasUnsavedSettings = computed(() => (
+  activeTab.value === 'settings' && Boolean(settingsEditorRef.value?.diff?.hasChanges)
+))
+
+// ---- Unsaved settings leave guard ----
+
+const leaveConfirmOpen = ref(false)
+let leaveResolver = null
+let leavePromise = null
+let removeRouterGuard = null
+let bypassLeaveGuard = false
+
+function askLeaveSettings() {
+  if (leavePromise) return leavePromise
+  leaveConfirmOpen.value = true
+  leavePromise = new Promise((resolve) => {
+    leaveResolver = resolve
+  })
+  return leavePromise
+}
+
+function resolveLeaveSettings(leave) {
+  leaveConfirmOpen.value = false
+  const resolve = leaveResolver
+  leaveResolver = null
+  leavePromise = null
+  resolve?.(leave)
+}
+
+async function confirmLeaveSettings() {
+  if (bypassLeaveGuard || !hasUnsavedSettings.value) return true
+  return askLeaveSettings()
+}
+
+function onBeforeUnload(event) {
+  if (bypassLeaveGuard || !hasUnsavedSettings.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => {
+  if (typeof router?.beforeEach === 'function') {
+    removeRouterGuard = router.beforeEach((to, from) => {
+      if (bypassLeaveGuard || !hasUnsavedSettings.value) return true
+      const sameRoute = to.name && from.name
+        ? to.name === from.name
+        : to.path === from.path
+      const sameService = sameRoute
+        && String(to.params?.id || '') === String(from.params?.id || '')
+      const toRawTab = Array.isArray(to.query?.tab) ? to.query.tab[0] : to.query?.tab
+      if (sameService && normalizeTab(toRawTab) === 'settings') return true
+      return askLeaveSettings()
+    })
+  }
+  if (typeof window !== 'undefined') window.addEventListener('beforeunload', onBeforeUnload)
+})
+
+onBeforeUnmount(() => {
+  removeRouterGuard?.()
+  resolveLeaveSettings(false)
+  if (typeof window !== 'undefined') window.removeEventListener('beforeunload', onBeforeUnload)
+})
 
 watch(
   () => route.query?.tab,
@@ -347,12 +441,17 @@ watch(
     const next = normalizeTab(raw)
     if (raw === 'resources') openedFromLegacyResources.value = true
     else if (next !== 'diagnostics') openedFromLegacyResources.value = false
-    if (next !== activeTab.value) activeTab.value = next
+    if (next !== activeTab.value) {
+      if (activeTab.value === 'settings') clearSettingsErrors()
+      activeTab.value = next
+    }
   }
 )
 
 watch(serviceId, () => {
   workbenchOpen.value = false
+  bypassLeaveGuard = false
+  clearSettingsErrors()
 })
 
 const autoRunDiagnostics = computed(() => {
@@ -365,8 +464,14 @@ const tabs = computed(() => VALID_TABS.map((id) => ({
   label: t(`serviceCenter.detail.tabs.${id}`)
 })))
 
-function setTab(next) {
+async function setTab(next) {
   const target = normalizeTab(next)
+  if (target === activeTab.value) return
+  if (activeTab.value === 'settings') {
+    const allowed = await confirmLeaveSettings()
+    if (!allowed) return
+    clearSettingsErrors()
+  }
   activeTab.value = target
   if (target !== 'diagnostics') openedFromLegacyResources.value = false
   const query = { ...route.query }
@@ -461,7 +566,12 @@ function handleMoreSelect(item) {
   else if (id === 'delete') openDeleteModal()
 }
 
-function runDiagnosticsFromMenu() {
+async function runDiagnosticsFromMenu() {
+  if (activeTab.value === 'settings') {
+    const allowed = await confirmLeaveSettings()
+    if (!allowed) return
+    clearSettingsErrors()
+  }
   activeTab.value = 'diagnostics'
   router.replace({ query: { ...route.query, tab: 'diagnostics', run: '1' } })
 }
@@ -474,17 +584,10 @@ const completeCutoverMutation = useCompleteServiceCutover()
 const cancelCutoverMutation = useCancelServiceCutover()
 const deleteMutation = useDeleteService({ notify: false })
 
-const settingsErrors = ref({})
-const settingsSubmitError = ref('')
 const savingSettings = ref(false)
 const patchingClientCheck = ref(false)
 const deleteOpen = ref(false)
 const deleteError = ref('')
-
-function clearSettingsErrors() {
-  settingsErrors.value = {}
-  settingsSubmitError.value = ''
-}
 
 async function handleToggleEnabled(enabled) {
   if (!service.value) return
@@ -564,6 +667,7 @@ async function confirmDelete() {
     messageStore.success(t('serviceCenter.delete.startedToast'))
     closeDeleteModal()
     if (!result?.service || result.service.status !== 'deleting') {
+      bypassLeaveGuard = true
       router.push({ name: 'services' })
     }
   } catch (err) {
@@ -639,5 +743,9 @@ async function confirmDelete() {
 .service-detail-page__stack {
   display: grid;
   gap: var(--space-4);
+}
+
+.service-detail-page__logs-card :deep(.section-block__header) {
+  flex-wrap: wrap;
 }
 </style>
