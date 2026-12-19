@@ -488,7 +488,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import BaseBadge from '../base/BaseBadge.vue'
 import BaseButton from '../base/BaseButton.vue'
@@ -529,6 +529,8 @@ import {
 } from './logHelpers.js'
 
 const { locale, t } = useI18n()
+// Node lookups share the query cache with the NodePicker chip.
+const logQueryClient = inject('VUE_QUERY_CLIENT', null)
 const router = useRouter()
 
 const props = defineProps({
@@ -909,7 +911,7 @@ let ownNodeRequest = 0
 async function resolveOwnNode(id) {
   const request = ++ownNodeRequest
   try {
-    const rows = await fetchLogNodes(panelApi, [id])
+    const rows = await fetchLogNodes(panelApi, [id], { queryClient: logQueryClient })
     if (request === ownNodeRequest && rows.length) ownAgents.value = [...ownAgents.value.filter((a) => a.id !== id), ...rows]
   } catch {
     // The picker still works; only the status pill is missing.
@@ -1019,7 +1021,7 @@ async function ensureStandaloneContext() {
   if (!parentOwnsAgents.value && !currentAgentId.value && !derivedServiceAgents.value.length) {
     ownAgentsError.value = ''
     try {
-      const preferred = await resolvePreferredLogNode(panelApi)
+      const preferred = await resolvePreferredLogNode(panelApi, { queryClient: logQueryClient })
       ownAgents.value = preferred ? [preferred] : []
     } catch (err) {
       ownAgentsError.value = err?.serverMessage || err?.message || t('logs.errorLoadAgents')

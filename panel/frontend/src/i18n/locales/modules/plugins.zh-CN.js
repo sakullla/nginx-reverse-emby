@@ -723,6 +723,11 @@ export default {
       }
     },
     declarative: {
+      servicePicker: {
+        placeholder: '选择服务',
+        search: '搜索服务名称或地址',
+        empty: '没有匹配的服务'
+      },
       boundaryNotice: '此界面仅使用宿主内置组件渲染经过验证的声明式数据，不加载插件 HTML、JavaScript 或远程组件。',
       confirmTitle: '确认执行操作',
       secretHintClear: '保存后将清除现有凭据；如需保留可点击撤销清除，或直接输入新值轮换。',

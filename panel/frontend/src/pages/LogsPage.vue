@@ -96,7 +96,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUpdate, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUpdate, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '../components/base/PageHeader.vue'
 import {
@@ -114,6 +114,9 @@ import * as panelApi from '../api'
 import { useI18n } from '../i18n'
 
 const { t } = useI18n()
+// Node lookups share the query cache with the NodePicker chips.
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+const nodeLookup = { queryClient }
 const route = useRoute()
 const router = useRouter()
 
@@ -305,7 +308,7 @@ async function selectAgent(id, row = null) {
   let next = row && row.id === id ? row : (selectedNode.value?.id === id ? selectedNode.value : null)
   if (!next) {
     try {
-      const [found] = await fetchLogNodes(panelApi, [id])
+      const [found] = await fetchLogNodes(panelApi, [id], nodeLookup)
       if (request !== nodeRequest) return false
       next = found || { id, name: id, status: 'online', is_local: id === 'local' }
     } catch (err) {
@@ -363,18 +366,18 @@ async function resolveInitialAgent() {
   agentsError.value = ''
   try {
     if (routeAgentId.value) {
-      const [found] = await fetchLogNodes(panelApi, [routeAgentId.value])
+      const [found] = await fetchLogNodes(panelApi, [routeAgentId.value], nodeLookup)
       if (found) return selectAgent(found.id, found)
     }
     if (initialServiceId.value) {
       const service = deepLinkedService.value || await loadDeepLinkedService(initialServiceId.value)
       const entryId = String(service?.entry_agent_id || '').trim()
       if (entryId) {
-        const [found] = await fetchLogNodes(panelApi, [entryId])
+        const [found] = await fetchLogNodes(panelApi, [entryId], nodeLookup)
         if (found) return selectAgent(found.id, found)
       }
     }
-    const preferred = await resolvePreferredLogNode(panelApi)
+    const preferred = await resolvePreferredLogNode(panelApi, nodeLookup)
     return selectAgent(preferred?.id || '', preferred)
   } catch (err) {
     agentsError.value = agentErrorMessage(err)
@@ -388,7 +391,7 @@ watch(
   async ([nextRouteAgent, nextServiceId], [prevRouteAgent, prevServiceId]) => {
     if (nextRouteAgent && nextRouteAgent !== prevRouteAgent) {
       try {
-        const [found] = await fetchLogNodes(panelApi, [nextRouteAgent])
+        const [found] = await fetchLogNodes(panelApi, [nextRouteAgent], nodeLookup)
         if (found) {
           selectAgent(found.id, found)
           return

@@ -5,11 +5,13 @@ let declarativeComponentSeq = 0
 </script>
 
 <script setup>
-import { computed, ref, useId, watch } from 'vue'
+import { computed, inject, ref, useId, watch } from 'vue'
 import { evaluateCondition, resolvePointer } from '../../api/pluginCondition.js'
 import { fieldConstraintError, secretConstraintError } from '../../api/pluginSecurity.js'
 import BaseButton from '../base/BaseButton.vue'
 import BaseSelect from '../base/BaseSelect.vue'
+import PluginServicePicker from './PluginServicePicker.vue'
+import { PLUGIN_SERVICE_PICKER_KEY } from './pluginServiceSelection.js'
 import { useI18n } from '../../i18n'
 
 const { t, locale } = useI18n()
@@ -27,6 +29,17 @@ const props = defineProps({
   validationTick: { type: Number, default: 0 }
 })
 const emit = defineEmits(['change', 'secret'])
+
+// Service selects bound by bindServiceOptionsToDocument search and page every
+// service when the host (deploy / instance config modal) provides a picker
+// context and a query client is installed; elsewhere they stay a plain
+// select over the seeded options.
+const servicePickerHost = inject(PLUGIN_SERVICE_PICKER_KEY, null)
+const hasQueryClient = Boolean(inject('VUE_QUERY_CLIENT', null))
+const servicePicker = computed(() => (servicePickerHost && hasQueryClient && props.component.service_picker) || null)
+function pickService(service) {
+  servicePickerHost?.remember?.(service)
+}
 
 // Radio groups must not leak across sibling forms: the page may mount several
 // declarative UIs for the same document (e.g. deploy + instance config), and a
@@ -332,7 +345,21 @@ const error = computed(() => {
     >
       <label :for="selectFieldId" class="declarative-field__label">{{ component.label }}<small v-if="hintText" class="declarative-hint">{{ hintText }}</small></label>
       <p v-if="component.description" class="declarative-field__description">{{ component.description }}</p>
-      <BaseSelect :id="selectFieldId" class="declarative-select" :model-value="value() ?? ''" :options="selectOptions" :disabled="Boolean(component.read_only)" :invalid="Boolean(error)" :aria-label="component.label" data-test="declarative-select" @update:model-value="change(selectValue($event))" />
+      <PluginServicePicker
+        v-if="servicePicker"
+        :id="selectFieldId"
+        :model-value="value() ?? ''"
+        :mode="servicePicker.mode"
+        :kind="servicePicker.kind"
+        :options="selectOptions"
+        :disabled="Boolean(component.read_only)"
+        :invalid="Boolean(error)"
+        :clearable="!component.required"
+        :aria-label="component.label"
+        @pick="pickService"
+        @update:model-value="change($event)"
+      />
+      <BaseSelect v-else :id="selectFieldId" class="declarative-select" :model-value="value() ?? ''" :options="selectOptions" :disabled="Boolean(component.read_only)" :invalid="Boolean(error)" :aria-label="component.label" data-test="declarative-select" @update:model-value="change(selectValue($event))" />
       <small v-if="error" class="declarative-error">{{ error }}</small>
     </div>
 

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const hooks = vi.hoisted(() => ({
   agentsData: { value: [] },
   namesIds: [],
-  detailIds: []
+  detailIds: [],
+  detailQueries: []
 }))
 // Only the agents the operations target are looked up: names through
 // /agents/options?ids= and applied revisions through GET /agents/{id}.
@@ -26,6 +27,7 @@ vi.mock('@tanstack/vue-query', async () => {
     useQueries: ({ queries }) => computed(() => {
       const list = unref(queries)
       hooks.detailIds = list.map((query) => query.queryKey[2])
+      hooks.detailQueries = list
       return list.map((query) => ({ data: hooks.agentsData.value.find((agent) => agent.id === query.queryKey[2]) }))
     })
   }
@@ -40,6 +42,9 @@ describe('OperationStatusList', () => {
     resetOperations()
     resetModalStack()
     hooks.agentsData.value = []
+    hooks.namesIds = []
+    hooks.detailIds = []
+    hooks.detailQueries = []
   })
 
   afterEach(() => {
@@ -132,6 +137,51 @@ describe('OperationStatusList', () => {
     expect(JSON.parse(localStorage.getItem('nre.operations.v1')).map((item) => item.operation_id)).toEqual(['current-failure'])
     // No full agent list: only the operation targets were looked up.
     expect(hooks.namesIds).toEqual(['edge-a'])
+    wrapper.unmount()
+  })
+
+  it('bounds revision lookups for restored multi-node failures and never polls them', async () => {
+    // Many failed multi-node operations restored from localStorage.
+    for (let index = 1; index <= 12; index += 1) {
+      recordAcceptedOperation({
+        operation_id: `op-fail-${index}`,
+        apply_status: 'failed',
+        desired_revision: 5,
+        agents: Array.from({ length: 30 }, (_, n) => ({ agent_id: `edge-${index}-${n}`, apply_status: 'failed', desired_revision: 5 }))
+      })
+    }
+    recordAcceptedOperation({ operation_id: 'op-small-fail', agent_id: 'edge-small', desired_revision: 3, apply_status: 'failed' })
+
+    const wrapper = mount(OperationStatusList)
+    await nextTick()
+
+    // No per-node fan-out: at most four GET /agents/{id}, none polled.
+    expect(hooks.detailIds.length).toBeLessThanOrEqual(4)
+    expect(hooks.detailIds).toEqual(['edge-small'])
+    expect(hooks.detailQueries.every((query) => query.refetchInterval === false)).toBe(true)
+    // Names only for the shown banners, in one ids lookup.
+    expect(wrapper.findAll('.operation-status')).toHaveLength(5)
+    wrapper.unmount()
+  })
+
+  it('polls only the targets of unfinished operations', async () => {
+    recordAcceptedOperation({ operation_id: 'op-run', agent_id: 'edge-run', status_url: '/panel-api/operations/op-run', desired_revision: 9, apply_status: 'applying' })
+    recordAcceptedOperation({ operation_id: 'op-old', agent_id: 'edge-old', desired_revision: 4, apply_status: 'failed' })
+
+    const wrapper = mount(OperationStatusList)
+    await nextTick()
+
+    const byId = Object.fromEntries(hooks.detailQueries.map((query) => [query.queryKey[2], query.refetchInterval]))
+    expect(byId).toEqual({ 'edge-run': 10_000, 'edge-old': false })
+    wrapper.unmount()
+  })
+
+  it('sends no agent request when no operation is stored', async () => {
+    const wrapper = mount(OperationStatusList)
+    await nextTick()
+    expect(hooks.detailIds).toEqual([])
+    expect(hooks.namesIds).toEqual([])
+    expect(wrapper.find('.operation-list').exists()).toBe(false)
     wrapper.unmount()
   })
 

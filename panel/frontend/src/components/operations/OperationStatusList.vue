@@ -47,11 +47,24 @@ const props = defineProps({
 
 const store = useOperationsStore()
 const operations = store.operations
-// Agent data is only loaded for the agents the stored operations target (no
-// full /agents list): names through /agents/options?ids=, and the applied
-// revision of the targets of unfinished or failed operations (the ones a
-// banner can show) through GET /agents/{id} (bounded by MAX_OPERATIONS) to
-// drop operations a newer revision superseded.
+// Agent data is only loaded for the operations a banner shows (at most
+// VISIBLE_OPERATIONS; no full /agents list): their names through one
+// /agents/options?ids= request, and the applied revision of their targets
+// through GET /agents/{id} to drop operations a newer revision superseded.
+// The revision lookups are bounded by MAX_REVISION_LOOKUPS distinct nodes
+// whatever the number of stored operations or targets; an operation whose
+// targets do not fit is not auto-cleared (it can still be dismissed).
+// Only unfinished operations are polled; failed or degraded ones (restored
+// from localStorage) are checked once.
+const VISIBLE_OPERATIONS = 5
+const MAX_REVISION_LOOKUPS = 4
+const REVISION_POLL_MS = 10_000
+
+function isShownOperation(operation) {
+  if (operation.terminal && !['failed', 'degraded'].includes(operation.ui_status)) return false
+  return !(operation.ui_status === 'draining' && operation.completed_at)
+}
+
 function operationTargetIds(list) {
   const ids = new Set()
   for (const operation of list || []) {
@@ -64,16 +77,41 @@ function operationTargetIds(list) {
   }
   return [...ids].sort()
 }
-const targetIds = computed(() => operationTargetIds(operations.value))
-const pendingTargetIds = computed(() => operationTargetIds(operations.value.filter((operation) => (
-  !operation?.terminal || ['failed', 'degraded'].includes(operation?.ui_status)
-))))
+const visibleOperations = computed(() => operations.value
+  .filter(matchesSelectedAgent)
+  .filter(isShownOperation)
+  .slice(0, VISIBLE_OPERATIONS))
+const targetIds = computed(() => operationTargetIds(visibleOperations.value))
+// Distinct nodes whose revision is looked up, operation by operation (all of
+// an operation's targets or none), within MAX_REVISION_LOOKUPS.
+const revisionTargets = computed(() => {
+  const polled = new Set()
+  const once = new Set()
+  for (const operation of visibleOperations.value) {
+    const ids = operationTargetIds([operation])
+    const added = ids.filter((id) => !polled.has(id) && !once.has(id))
+    if (!ids.length || polled.size + once.size + added.length > MAX_REVISION_LOOKUPS) continue
+    for (const id of ids) {
+      if (!operation.terminal) {
+        polled.add(id)
+        once.delete(id)
+      } else if (!polled.has(id)) {
+        once.add(id)
+      }
+    }
+  }
+  return [
+    ...[...polled].sort().map((id) => ({ id, poll: true })),
+    ...[...once].sort().map((id) => ({ id, poll: false }))
+  ]
+})
 const namesQuery = useAgentOptionsByIds(targetIds)
 const revisionQueries = useQueries({
-  queries: computed(() => pendingTargetIds.value.map((id) => ({
+  queries: computed(() => revisionTargets.value.map(({ id, poll }) => ({
     queryKey: ['agents', 'detail', id],
     queryFn: () => api.fetchAgent(id),
-    refetchInterval: 10_000,
+    refetchInterval: poll ? REVISION_POLL_MS : false,
+    staleTime: poll ? 0 : Infinity,
     retry: false,
     shallow: true
   })))
@@ -91,11 +129,6 @@ const agentNameById = computed(() => {
   }
   return names
 })
-const visibleOperations = computed(() => operations.value
-  .filter(matchesSelectedAgent)
-  .filter((operation) => !operation.terminal || ['failed', 'degraded'].includes(operation.ui_status))
-  .filter((operation) => !(operation.ui_status === 'draining' && operation.completed_at))
-  .slice(0, 5))
 const busyID = ref('')
 const pendingAction = ref(null)
 const confirmError = ref('')

@@ -25,6 +25,8 @@ import { copyText } from '../../utils/clipboard.js'
 import { describePluginPermission } from '../../utils/pluginPermissions'
 import {
   bindServiceOptionsToDocument,
+  documentNeedsServiceOptions,
+  documentServiceKind,
   fetchVisibleServices,
   filterAndNormalizeBindings
 } from '../../components/plugins/pluginServiceSelection.js'
@@ -547,9 +549,23 @@ onBeforeUnmount(() => {
   if (copiedEntryTimer) window.clearTimeout(copiedEntryTimer)
 })
 
-async function refreshServices() {
+// The kind the package's service selects filter on, so the seeded page holds
+// services of that kind ('' when mixed, unfiltered or no service select).
+function serviceSeedKind(pkg) {
+  if (!pkg) return ''
   try {
-    services.value = await fetchVisibleServices()
+    const document = pkg.declarative_ui
+      ? enrichDeclarativeUIDocument(pkg.declarative_ui, pkg.config_schema)
+      : { components: schemaToUIComponents(pkg.config_schema) }
+    return documentNeedsServiceOptions(document) ? documentServiceKind(document) : ''
+  } catch {
+    return ''
+  }
+}
+
+async function refreshServices(pkg = detail.value?.package) {
+  try {
+    services.value = await fetchVisibleServices({ kind: serviceSeedKind(pkg) })
   } catch {
     services.value = []
   }
@@ -578,7 +594,7 @@ async function load({ background = false, notifyOnError = false } = {}) {
     // /agents/options?ids= request), never the full node list.
     const [nextAgents] = await Promise.all([
       loadReferencedAgents(nextDetail, nextOperations),
-      refreshServices()
+      refreshServices(nextDetail?.package)
     ])
     const visibleDetail = filterPluginDetailForActor(nextDetail, actor.value)
     if (!visibleDetail) throw new Error(t('plugins.detail.noPermissionView'))

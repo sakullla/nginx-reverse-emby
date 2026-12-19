@@ -45,7 +45,7 @@
       dismissible
       class="agents-page__upgrade"
       data-testid="agents-upgrade-banner"
-      :title="t('agents.upgrade.bannerTitle', { count: needsUpgradeAgents.length })"
+      :title="t('agents.upgrade.bannerTitle', { count: upgradeTotal })"
       @dismiss="dismissUpgradeNotice"
     >
       <p data-testid="agents-upgrade-banner-nodes">{{ upgradeBannerNodesText }}</p>
@@ -54,7 +54,7 @@
           {{ t('agents.upgrade.openGuide') }}
         </BaseButton>
         <BaseButton
-          v-if="needsUpgradeAgents.length === 1"
+          v-if="upgradeTotal === 1 && needsUpgradeAgents.length === 1"
           variant="ghost"
           size="sm"
           data-testid="agents-upgrade-view-node"
@@ -361,6 +361,8 @@ const needsUpgradeAgents = computed(() => {
   if (!upgradeCount.value) return []
   return (upgradeData.value?.items || []).filter(isAgentNeedsUpgrade)
 })
+// The server count; the loaded page (≤100) only supplies names and links.
+const upgradeTotal = computed(() => Math.max(upgradeCount.value, needsUpgradeAgents.value.length))
 const UPGRADE_NOTICE_KEY = 'nre_agents_upgrade_notice_dismissed'
 const upgradeGuideOpen = ref(false)
 const upgradeNoticeDismissedCount = ref(readDismissedCount())
@@ -374,13 +376,13 @@ function readDismissedCount() {
 }
 
 const upgradeNoticeDismissed = computed(() => (
-  upgradeNoticeDismissedCount.value > 0 && upgradeNoticeDismissedCount.value === needsUpgradeAgents.value.length
+  upgradeNoticeDismissedCount.value > 0 && upgradeNoticeDismissedCount.value === upgradeTotal.value
 ))
 
 function dismissUpgradeNotice() {
-  upgradeNoticeDismissedCount.value = needsUpgradeAgents.value.length
+  upgradeNoticeDismissedCount.value = upgradeTotal.value
   try {
-    sessionStorage.setItem(UPGRADE_NOTICE_KEY, String(needsUpgradeAgents.value.length))
+    sessionStorage.setItem(UPGRADE_NOTICE_KEY, String(upgradeTotal.value))
   } catch {
     // Storage unavailable: dismissal lasts for this page only.
   }
@@ -390,9 +392,9 @@ const upgradeBannerNodesText = computed(() => {
   const list = needsUpgradeAgents.value
   if (!list.length) return ''
   const preview = list.slice(0, 3).map((item) => item.name || item.id).join(', ')
-  if (list.length <= 3) return t('agents.upgrade.bannerNodes', { names: preview })
+  if (upgradeTotal.value <= 3) return t('agents.upgrade.bannerNodes', { names: preview })
   return t('agents.upgrade.bannerNodes', {
-    names: t('agents.upgrade.bannerMoreNodes', { names: preview, count: list.length }),
+    names: t('agents.upgrade.bannerMoreNodes', { names: preview, count: upgradeTotal.value }),
   })
 })
 

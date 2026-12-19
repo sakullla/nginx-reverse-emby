@@ -723,6 +723,11 @@ export default {
       }
     },
     declarative: {
+      servicePicker: {
+        placeholder: 'Choose a service',
+        search: 'Search service name or address',
+        empty: 'No matching services'
+      },
       boundaryNotice: 'This form renders validated declarative metadata using built-in host components only; no plugin HTML, JS, or remote UI is loaded.',
       confirmTitle: 'Confirm Action',
       secretHintClear: 'Existing credential will be cleared on save. Undo to keep it, or type a new value to rotate.',

@@ -1,4 +1,5 @@
 import { getAgentStatus } from '../../utils/agentHelpers.js'
+import { agentOptionsQueryOptions } from '../../hooks/useAgentOptions.js'
 
 export const PRESET_MS = Object.freeze({
   '15m': 15 * 60 * 1000,
@@ -365,12 +366,28 @@ export function logNodeFromOption(option) {
   }
 }
 
-/** Resolve node ids into log node rows (one /agents/options?ids= request). */
-export async function fetchLogNodes(api, ids = []) {
-  const wanted = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))]
+/** How long an ids lookup read through the query client stays fresh. */
+const LOG_NODE_LOOKUP_STALE_MS = 30_000
+
+/**
+ * Resolve node ids into log node rows (one /agents/options?ids= request).
+ * With a queryClient the lookup goes through the shared
+ * agentOptionsQueryOptions cache entry, the same one NodePicker's
+ * useAgentOptionsByIds reads for its selected chip, so the page and the
+ * picker never request the same ids twice.
+ */
+export async function fetchLogNodes(api, ids = [], { queryClient = null } = {}) {
+  const wanted = [...new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean))].sort()
   const fetchAgentOptions = safeApiFn(api, 'fetchAgentOptions')
   if (!wanted.length || !fetchAgentOptions) return []
-  const page = await fetchAgentOptions({ ids: wanted, pageSize: Math.min(Math.max(wanted.length, 1), 200) })
+  const params = { ids: wanted, pageSize: Math.min(Math.max(wanted.length, 1), 200) }
+  const page = queryClient && typeof queryClient.fetchQuery === 'function'
+    ? await queryClient.fetchQuery({
+      ...agentOptionsQueryOptions(params),
+      queryFn: () => fetchAgentOptions(params),
+      staleTime: LOG_NODE_LOOKUP_STALE_MS
+    })
+    : await fetchAgentOptions(params)
   return (page?.items || []).map(logNodeFromOption).filter(Boolean)
 }
 
@@ -378,10 +395,10 @@ export async function fetchLogNodes(api, ids = []) {
  * The node a log view opens with: the local node, else the first online
  * node, else the first node (by name). At most three one-row requests.
  */
-export async function resolvePreferredLogNode(api) {
+export async function resolvePreferredLogNode(api, { queryClient = null } = {}) {
   const fetchAgentOptions = safeApiFn(api, 'fetchAgentOptions')
   if (!fetchAgentOptions) return null
-  const [local] = await fetchLogNodes(api, ['local'])
+  const [local] = await fetchLogNodes(api, ['local'], { queryClient })
   if (local) return local
   for (const params of [{ status: 'online', page: 1, pageSize: 1 }, { page: 1, pageSize: 1 }]) {
     const page = await fetchAgentOptions(params)

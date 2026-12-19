@@ -38,9 +38,11 @@ export function agentNeedsUpgrade(agent) {
 /**
  * Build the attention rows. Each row: { key, severity, count, affected, to }.
  * `attention` may be null (not loaded or failed); agent-derived upgrade rows
- * still show in that case.
+ * still show in that case. `upgradeCount` (the server's counts.upgrade) is
+ * the upgrade row's count when given; `agents` then only supplies the link
+ * target (one node), so a short loaded page never caps the count.
  */
-export function buildAttentionItems(attention, agents = []) {
+export function buildAttentionItems(attention, agents = [], { upgradeCount = null } = {}) {
   const a = attention && typeof attention === 'object' ? attention : null
   const list = []
 
@@ -53,10 +55,14 @@ export function buildAttentionItems(attention, agents = []) {
   }
 
   const upgradeAgents = (Array.isArray(agents) ? agents : []).filter(agentNeedsUpgrade)
-  if (upgradeAgents.length > 0) {
+  const serverUpgradeCount = Number(upgradeCount)
+  const upgradeTotal = upgradeCount != null && Number.isFinite(serverUpgradeCount)
+    ? Math.max(0, serverUpgradeCount)
+    : upgradeAgents.length
+  if (upgradeTotal > 0) {
     const ids = upgradeAgents.map((agent) => agent.id).filter(Boolean)
-    const to = ids.length === 1 ? `/agents/${encodeURIComponent(ids[0])}` : '/agents'
-    list.push({ key: 'upgrade', severity: 'warning', count: upgradeAgents.length, affected: 0, to })
+    const to = upgradeTotal === 1 && ids.length === 1 ? `/agents/${encodeURIComponent(ids[0])}` : '/agents'
+    list.push({ key: 'upgrade', severity: 'warning', count: upgradeTotal, affected: 0, to })
   }
 
   if (a) {

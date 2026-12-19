@@ -216,6 +216,9 @@ export function bindServiceOptionsToDocument(document, services, { config = null
     const options = mergeServiceOptions(primary, extras)
     component.type = 'select'
     component.options = options
+    // Rendered with PluginServicePicker (server-side search and paging over
+    // every visible service) where the host provides PLUGIN_SERVICE_PICKER_KEY.
+    component.service_picker = { mode, kind }
     if (!options.length && emptyDescription && !component.description) {
       component.description = emptyDescription
     }
@@ -368,10 +371,40 @@ function hostApiFn(name) {
   }
 }
 
-// Plugin service selects read one name-sorted /services page (never the
-// unpaged full list). PLUGIN_SERVICE_OPTIONS_LIMIT bounds the options a
-// declarative service select offers.
-export const PLUGIN_SERVICE_OPTIONS_LIMIT = 200
+// Plugin hosts read one name-sorted /services page (never the unpaged full
+// list), within the server's 100 page_size cap. It seeds the declarative
+// service selects (their first options and the "no services" check) and the
+// bound-service checklist. The selects themselves search and page every
+// service through PluginServicePicker, which reports each pick to the host
+// through PLUGIN_SERVICE_PICKER_KEY so it joins the field's allowed options.
+export const PLUGIN_SERVICE_OPTIONS_LIMIT = 100
+export const PLUGIN_SERVICE_PICKER_KEY = Symbol('plugin-service-picker')
+
+/** Service rows of `primary` followed by unseen rows of `extra` (by id). */
+export function mergeServiceRows(primary, extra) {
+  const seen = new Set()
+  const rows = []
+  for (const service of [...(Array.isArray(primary) ? primary : []), ...(Array.isArray(extra) ? extra : [])]) {
+    const key = String(service?.id ?? service?.service_id ?? service?.value ?? '').trim()
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    rows.push(service)
+  }
+  return rows
+}
+
+/**
+ * The service kind every service select of the document filters on ('web' or
+ * 'port'), or '' when they are mixed or unfiltered; the host then seeds the
+ * selects with services of that kind only.
+ */
+export function documentServiceKind(document) {
+  const kinds = new Set()
+  walkUIComponents(document?.components, (component) => {
+    if (isServiceSelectComponent(component)) kinds.add(serviceFilterKindForComponent(component))
+  })
+  return kinds.size === 1 ? [...kinds][0] : ''
+}
 
 export async function fetchVisibleServices(options = {}) {
   const kind = String(options.kind || '').trim().toLowerCase()

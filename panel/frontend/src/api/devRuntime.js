@@ -33,6 +33,8 @@ export const fetchAgent = withDevRequestLog('fetchAgent', async (agentId) => {
   const found = (agents || []).find((agent) => String(agent?.id) === String(agentId))
   if (!found) {
     const error = new Error('agent not found')
+    // Same shape as the real client's errors (err.status, err.response.status).
+    error.status = 404
     error.response = { status: 404, data: { message: 'agent not found' } }
     throw error
   }
@@ -78,12 +80,9 @@ export const createCertificate = logged('createCertificate')
 export const updateCertificate = logged('updateCertificate')
 export const deleteCertificate = logged('deleteCertificate')
 export const issueCertificate = logged('issueCertificate')
-/** @deprecated Per-agent fan-out; deleted by T8 once unused. */
-/** @deprecated Per-agent fan-out; deleted by T8 once unused. */
 export const fetchRelayListeners = logged('fetchRelayListeners')
 export const fetchRelayListenersPage = logged('fetchRelayListenersPage')
 export const fetchRelayListenerOptions = logged('fetchRelayListenerOptions')
-/** @deprecated Per-agent fan-out; deleted by T8 once unused. */
 export const createRelayListener = logged('createRelayListener')
 export const updateRelayListener = logged('updateRelayListener')
 export const deleteRelayListener = logged('deleteRelayListener')

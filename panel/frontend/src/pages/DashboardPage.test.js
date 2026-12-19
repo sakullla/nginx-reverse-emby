@@ -193,6 +193,37 @@ describe('DashboardPage health overview', () => {
     expect(wrapper.get('[data-testid="dashboard-view-all-nodes"]').attributes('data-to')).toBe('/agents')
   })
 
+  it('counts upgrade nodes from the server, not from the loaded page', async () => {
+    const upgrade = (id, status = 'online') => ({ id, name: id, status, config_blocked: 'needs_upgrade', needs_upgrade: true })
+    agentsState.list = [
+      { id: 'a1', name: 'edge-1', status: 'online' },
+      { id: 'a2', name: 'edge-2', status: 'offline' },
+      ...Array.from({ length: 40 }, (_, index) => upgrade(`u${index}`))
+    ]
+    setAttention(healthyAttention)
+    const wrapper = await mountPage()
+    // One page of 6 upgrade nodes is loaded; the chip shows all 40.
+    expect(fetchAgentsPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'upgrade', pageSize: 6 }))
+    expect(wrapper.get('[data-testid="attention-upgrade"]').text()).toContain('40 个节点需要升级')
+    // 1 offline + 40 upgrade, 6 tiles shown.
+    expect(wrapper.get('[data-testid="dashboard-nodes-more"]').text()).toContain('还有 35 个')
+  })
+
+  it('counts a node that is offline and needs an upgrade once', async () => {
+    const upgrade = (id, status = 'online') => ({ id, name: id, status, config_blocked: 'needs_upgrade', needs_upgrade: true })
+    agentsState.list = [
+      { id: 'a2', name: 'edge-2', status: 'offline' },
+      ...Array.from({ length: 5 }, (_, index) => ({ id: `d${index}`, name: `d${index}`, status: 'offline' })),
+      upgrade('u1'),
+      upgrade('u2', 'offline')
+    ]
+    setAttention(healthyAttention)
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-testid="attention-upgrade"]').text()).toContain('2 个节点需要升级')
+    // Distinct: 7 offline (one also needs an upgrade) + 1 online upgrade = 8; 6 shown.
+    expect(wrapper.get('[data-testid="dashboard-nodes-more"]').text()).toContain('还有 2 个')
+  })
+
   it('says All clear and only summarizes nodes when everything is healthy', async () => {
     agentsState.list = [{ id: 'local', status: 'online', services_count: { web: 3, port: 0 } }]
     setAttention(healthyAttention)

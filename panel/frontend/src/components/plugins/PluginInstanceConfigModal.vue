@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, useId, watch } from 'vue'
 import { configurePlugin, invokePluginDynamicAction, publishPlugin } from '../../api/plugins'
 import { sanitizePluginText, stripReadOnlyConfigValues } from '../../api/pluginSecurity'
 import { buildFrontendURL, parseFrontendURL } from '../../utils/frontendURL'
@@ -25,7 +25,10 @@ import {
   packageSupportedBindingKinds,
   packageSupportsAgentRPCBindings,
   serviceEntrySummary,
-  serviceToBinding
+  serviceToBinding,
+  PLUGIN_SERVICE_PICKER_KEY,
+  documentServiceKind,
+  mergeServiceRows
 } from './pluginServiceSelection.js'
 
 const { t } = useI18n()
@@ -233,7 +236,16 @@ const rawServicesSource = computed(() => {
   if (Array.isArray(props.httpRules)) return props.httpRules
   return loadedServices.value
 })
-const boundDocument = computed(() => bindServiceOptionsToDocument(props.document || {}, rawServicesSource.value, {
+// Services picked through PluginServicePicker beyond the seeded page join
+// the bound document's options, so the picked value passes option checks.
+const pickedServices = ref([])
+provide(PLUGIN_SERVICE_PICKER_KEY, {
+  remember(service) {
+    if (service && typeof service === 'object') pickedServices.value = mergeServiceRows(pickedServices.value, [service])
+  }
+})
+const documentServicesSource = computed(() => mergeServiceRows(rawServicesSource.value, pickedServices.value))
+const boundDocument = computed(() => bindServiceOptionsToDocument(props.document || {}, documentServicesSource.value, {
   config: props.config,
   emptyDescription: t('plugins.detail.noVisibleServices')
 }))
@@ -378,9 +390,10 @@ function packageDeclaresHTTPBackend(pkg) {
 
 async function loadVisibleServices() {
   loadedServices.value = []
+  pickedServices.value = []
   if ((!needsServiceOptions.value && !packageEligibleForServiceBindings.value) || Array.isArray(props.services) || Array.isArray(props.httpRules)) return
   try {
-    loadedServices.value = await fetchVisibleServices()
+    loadedServices.value = await fetchVisibleServices({ kind: needsServiceOptions.value ? documentServiceKind(props.document) : '' })
   } catch {
     loadedServices.value = []
   }

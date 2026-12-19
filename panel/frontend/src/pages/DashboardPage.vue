@@ -100,6 +100,7 @@ import EmptyState from '../components/base/EmptyState.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import { agentNeedsUpgrade, buildAttentionItems, topSeverity } from '../components/dashboard/attentionItems'
+import { getAgentSyncStatus } from '../utils/syncStatus'
 import { normalizeOnboardingState, useOnboardingPreference } from '../components/dashboard/onboardingState'
 import {
   ATTENTION_NODES_PAGE_SIZE,
@@ -160,9 +161,22 @@ const attentionCandidates = computed(() => {
   }
   return out
 })
+// Counts come from the server; the loaded rows (≤ ATTENTION_NODES_PAGE_SIZE
+// per status) only supply names and links.
+const upgradeTotal = computed(() => Math.max(0, Number(counts.value?.upgrade) || 0))
+// Distinct nodes needing attention: offline + failed (exclusive statuses)
+// plus upgrade nodes that are neither. When every upgrade node is loaded the
+// overlap is exact; otherwise the overlap seen on the loaded page is removed
+// and the result is capped at the node total.
 const attentionNodeTotal = computed(() => {
   if (!counts.value) return null
-  return (Number(counts.value.offline) || 0) + (Number(counts.value.failed) || 0) + upgradeAgents.value.length
+  const down = (Number(counts.value.offline) || 0) + (Number(counts.value.failed) || 0)
+  const upgrade = upgradeTotal.value
+  if (!upgrade) return down
+  const overlap = upgradeAgents.value.filter((agent) => ['offline', 'failed'].includes(getAgentSyncStatus(agent))).length
+  const total = down + upgrade - overlap
+  const all = Number(counts.value.all)
+  return Number.isFinite(all) && all > 0 ? Math.min(total, all) : total
 })
 
 // ---- Attention summary ----
@@ -177,7 +191,7 @@ const attentionFailed = computed(() => !attention.value && (Boolean(attentionIsE
 const attentionLoading = computed(() => !attention.value && !attentionFailed.value)
 const attentionRetrying = computed(() => Boolean(attentionIsFetching?.value))
 
-const attentionItems = computed(() => buildAttentionItems(attention.value, upgradeAgents.value))
+const attentionItems = computed(() => buildAttentionItems(attention.value, upgradeAgents.value, { upgradeCount: upgradeTotal.value }))
 
 // ---- Services (counts from /dashboard/attention) ----
 const serviceSummary = computed(() => attention.value?.services || null)
