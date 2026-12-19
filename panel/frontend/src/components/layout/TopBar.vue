@@ -6,13 +6,13 @@
         <span class="topbar__name">{{ BRAND_NAME }}</span>
       </RouterLink>
       <nav v-else-if="crumbs.title" class="topbar__crumbs" :aria-label="t('nav.breadcrumbAria')">
-        <template v-if="crumbs.section">
+        <template v-for="(ancestor, idx) in crumbs.ancestors" :key="`${idx}-${ancestor.label}`">
           <RouterLink
-            v-if="crumbs.sectionTo"
-            :to="crumbs.sectionTo"
+            v-if="ancestor.to"
+            :to="ancestor.to"
             class="topbar__crumb topbar__crumb--muted"
-          >{{ crumbs.section }}</RouterLink>
-          <span v-else class="topbar__crumb topbar__crumb--muted">{{ crumbs.section }}</span>
+          >{{ ancestor.label }}</RouterLink>
+          <span v-else class="topbar__crumb topbar__crumb--muted">{{ ancestor.label }}</span>
           <span class="topbar__crumb-sep i-ph-caret-right" aria-hidden="true"></span>
         </template>
         <span class="topbar__crumb" aria-current="page">{{ crumbs.title }}</span>
@@ -200,7 +200,7 @@ import { normalizeOnboardingState, useOnboardingPreference } from '../dashboard/
 import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import { translateZhText } from '../../i18n/domTranslator'
-import { navBreadcrumbSection } from './navigation'
+import { navBreadcrumbs } from './navigation'
 
 defineProps({
   compact: { type: Boolean, default: false }
@@ -250,7 +250,7 @@ const ROUTE_TITLE_KEYS = {
 }
 
 const crumbs = computed(() => {
-  const section = navBreadcrumbSection(route.name, t)
+  const ancestors = navBreadcrumbs(route.name, t)
   // The desktop brand lives in the Sidebar; a route without a title shows no crumbs.
   let rawTitle = ''
   if (route.meta?.titleKey) {
@@ -260,8 +260,7 @@ const crumbs = computed(() => {
     rawTitle = routeKey ? t(routeKey) : (locale.value === 'en-US' ? translateZhText(String(route.meta.title)) : String(route.meta.title))
   }
   const title = String(rawTitle || '').split(' · ')[0]
-  if (!section) return { section: '', sectionTo: null, title }
-  return { section: section.label, sectionTo: section.to, title }
+  return { ancestors, title }
 })
 
 const helpOpen = ref(false)

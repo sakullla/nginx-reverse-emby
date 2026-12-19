@@ -80,6 +80,27 @@
                 </div>
               </div>
             </div>
+            <div v-if="pluginAppItems.length" class="result-group" data-testid="global-search-plugin-apps">
+              <div class="result-group__title">{{ t('shell.nav.pluginApps') }}</div>
+              <div
+                v-for="(app, appIdx) in pluginAppItems"
+                :key="app.key"
+                :id="`gs-item-${quickNavItems.length + appIdx}`"
+                class="result-item result-item--plugin-app"
+                :class="{ 'result-item--active': quickNavItems.length + appIdx === activeIndex }"
+                role="option"
+                :aria-selected="quickNavItems.length + appIdx === activeIndex"
+                @click="navigateToPluginApp(app)"
+                @mousemove="activeIndex = quickNavItems.length + appIdx"
+              >
+                <div class="result-item__type-badge result-item__type-badge--plugin">{{ t('globalSearch.types.plugin') }}</div>
+                <div class="result-item__info">
+                  <div class="result-item__url">{{ app.label }}</div>
+                  <div class="result-item__backend">{{ app.href }}</div>
+                </div>
+                <span class="result-item__ext i-ph-arrow-up-right" aria-hidden="true"></span>
+              </div>
+            </div>
           </div>
           <div v-else-if="!indexedResults.length" class="global-search-state">
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -138,7 +159,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, inject, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useModalStack, hasOpenModal } from '../composables/useModalStack'
@@ -147,6 +168,7 @@ import { serviceEntryLabel } from '../api/serviceModel'
 import * as api from '../api'
 import { fetchPlugins } from '../api/plugins'
 import { useI18n } from '../i18n'
+import { normalizePluginAppItems } from './layout/navigation'
 
 const CACHE_TTL_MS = 30_000
 // Each resource type asks its own global endpoint with q for this many rows.
@@ -166,6 +188,8 @@ const emit = defineEmits(['update:open', 'select'])
 const router = useRouter()
 const { t } = useI18n()
 const { depth, register, unregister, isTopModal } = useModalStack('global-search')
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+const pluginAppItems = ref([])
 
 const quickNavItems = computed(() => [
   { id: 'overview', label: t('globalSearch.quickNav.overview'), description: t('globalSearch.quickNav.overviewDesc'), to: '/' },
@@ -215,7 +239,10 @@ const indexedResults = computed(() => {
 
 const flatEntries = computed(() => {
   if (!hasQuery.value) {
-    return quickNavItems.value.map((nav) => ({ kind: 'quick-nav', item: nav }))
+    return [
+      ...quickNavItems.value.map((nav) => ({ kind: 'quick-nav', item: nav })),
+      ...pluginAppItems.value.map((app) => ({ kind: 'plugin-app', item: app }))
+    ]
   }
   return results.value.flatMap((group) =>
     group.items.map((item) => ({ kind: 'result', agentId: group.agentId, item }))
@@ -225,7 +252,11 @@ const flatEntries = computed(() => {
 const hasListbox = computed(() => !isLoading.value && flatEntries.value.length > 0)
 
 watch(flatEntries, (entries) => {
-  activeIndex.value = entries.length ? 0 : -1
+  if (!entries.length) {
+    activeIndex.value = -1
+  } else if (activeIndex.value < 0 || activeIndex.value >= entries.length) {
+    activeIndex.value = 0
+  }
 }, { immediate: true })
 
 watch(activeIndex, async (index) => {
@@ -297,6 +328,8 @@ function handlePanelKeydown(e) {
       e.preventDefault()
       if (entry.kind === 'quick-nav') {
         navigateToQuickNav(entry.item)
+      } else if (entry.kind === 'plugin-app') {
+        navigateToPluginApp(entry.item)
       } else {
         navigateToItem(entry.agentId, entry.item)
       }
@@ -323,10 +356,12 @@ function itemPrimaryText(item) {
   if (item._type === 'agent') return item.name || item.id
   if (item._type === 'service') return item.name || serviceEntryLabel(item) || `#${item.id}`
   if (item._type === 'plugin') return item.name || item.manifest?.name || item.plugin_id || item.id
+  if (item._type === 'plugin-app') return item.label || item.id
   return item.domain || item.name || `#${item.id}`
 }
 
 function itemSecondaryText(item) {
+  if (item._type === 'plugin-app') return item.href || ''
   if (item._type === 'agent') return item.host || getAgentEndpointLabel(item)
   if (item._type === 'service') {
     const entry = serviceEntryLabel(item)
@@ -350,11 +385,38 @@ function itemSecondaryText(item) {
   return ''
 }
 
+async function loadPluginApps({ force = false } = {}) {
+  if (typeof api.fetchPluginUIRoutes !== 'function') {
+    pluginAppItems.value = []
+    return []
+  }
+  try {
+    const routes = queryClient
+      ? await queryClient.fetchQuery({
+        queryKey: ['plugin-ui-routes'],
+        queryFn: api.fetchPluginUIRoutes,
+        staleTime: force ? 0 : CACHE_TTL_MS,
+        retry: false
+      })
+      : await api.fetchPluginUIRoutes()
+    const normalized = normalizePluginAppItems(routes)
+    const prevKey = pluginAppItems.value.map((item) => `${item.key}:${item.label}:${item.href}`).join('|')
+    const nextKey = normalized.map((item) => `${item.key}:${item.label}:${item.href}`).join('|')
+    if (prevKey !== nextKey) {
+      pluginAppItems.value = normalized
+    }
+    return normalized
+  } catch {
+    return pluginAppItems.value
+  }
+}
+
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
     register()
     previousActiveElement = document.activeElement
     activeIndex.value = flatEntries.value.length ? 0 : -1
+    void loadPluginApps()
     clearFocusTimer()
     focusTimer = setTimeout(() => {
       focusTimer = null
@@ -375,6 +437,7 @@ watch(() => props.open, (isOpen) => {
 
 watch(query, (val) => {
   clearTimeout(searchDebounceTimer.value)
+  activeIndex.value = flatEntries.value.length ? 0 : -1
   if (!val?.trim()) {
     searchId.value += 1
     isLoading.value = false
@@ -477,6 +540,17 @@ async function doSearch(val, { force = false } = {}) {
       groupResults.push(makeResult('plugin', '__plugins', null, t('globalSearch.groups.plugins'), null,
         matchedPlugins.map((plugin) => ({ ...plugin, id: plugin.plugin_id || plugin.id, _type: 'plugin' }))))
     }
+    const matchedPluginApps = pluginAppItems.value
+      .filter((app) => !idQuery && (
+        app.label.toLowerCase().includes(q)
+        || app.id.toLowerCase().includes(q)
+        || app.href.toLowerCase().includes(q)
+      ))
+      .slice(0, SEARCH_LIMIT)
+    if (matchedPluginApps.length) {
+      groupResults.push(makeResult('plugin-app', '__plugin_apps', null, t('shell.nav.pluginApps'), null,
+        matchedPluginApps.map((app) => ({ ...app, id: app.id || app.href, _type: 'plugin-app' }))))
+    }
     if (certs.length) {
       groupResults.push(makeResult('cert', '__certs', null, t('globalSearch.groups.certs'), null,
         certs.map((cert) => ({ ...cert, _type: 'cert' }))))
@@ -501,12 +575,19 @@ function navigateToQuickNav(nav) {
   router.push(nav.to)
 }
 
+function navigateToPluginApp(app) {
+  close()
+  if (app?.href && typeof window !== 'undefined') {
+    window.location.assign(app.href)
+  }
+}
+
 function navigateToResult(group) {
   if (group.type === 'agent') {
     router.push('/agents')
   } else if (group.type === 'service') {
     router.push('/services')
-  } else if (group.type === 'plugin') {
+  } else if (group.type === 'plugin' || group.type === 'plugin-app') {
     router.push('/plugins')
   } else if (group.type === 'cert') {
     router.push('/certs')
@@ -527,6 +608,8 @@ function navigateToItem(agentId, item) {
   } else if (item._type === 'plugin') {
     const pluginId = String(item.plugin_id || item.id || '').trim()
     if (pluginId) router.push(`/plugins/${encodeURIComponent(pluginId)}`)
+  } else if (item._type === 'plugin-app') {
+    if (item.href && typeof window !== 'undefined') window.location.assign(item.href)
   } else if (item._type === 'cert') {
     router.push({ path: '/certs', query: { agentId: item.agent_id || agentId || '__all__', search: `#id=${item.id}` } })
   } else if (item._type === 'relay') {
@@ -539,6 +622,7 @@ function badgeClass(item) {
     if (item.kind === 'port') return 'result-item__type-badge--service-port'
     return 'result-item__type-badge--service-web'
   }
+  if (item._type === 'plugin-app') return 'result-item__type-badge--plugin'
   return `result-item__type-badge--${item._type}`
 }
 
@@ -550,7 +634,7 @@ function typeLabel(item) {
   }
   if (item._type === 'cert') return t('globalSearch.types.cert')
   if (item._type === 'relay') return t('globalSearch.types.relay')
-  if (item._type === 'plugin') return t('globalSearch.types.plugin')
+  if (item._type === 'plugin' || item._type === 'plugin-app') return t('globalSearch.types.plugin')
   return t('globalSearch.types.agent')
 }
 
@@ -643,6 +727,7 @@ onUnmounted(() => {
 .result-item__url { font-size: var(--text-sm); font-weight: var(--font-medium); color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .result-item__backend { font-size: var(--text-xs); color: var(--color-text-tertiary); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .result-item--quick-nav .result-item__backend { font-family: var(--font-sans); }
+.result-item__ext { width: 0.875rem; height: 0.875rem; flex-shrink: 0; color: var(--color-text-muted); opacity: 0.65; }
 .global-search-footer { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-2) var(--space-5); border-top: var(--border-width-thin) solid var(--color-border-subtle); color: var(--color-text-secondary); font-size: var(--text-xs); }
 .gs-hint { display: inline-flex; align-items: center; gap: var(--space-1); }
 .gs-hint kbd { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-5); padding: var(--space-0-5) var(--space-1-5); border: var(--border-width-thin) solid var(--color-border-default); border-bottom-width: var(--focus-outline-width); border-radius: var(--radius-sm); background: var(--color-bg-subtle); font-family: inherit; font-size: var(--text-xs); color: var(--color-text-secondary); }

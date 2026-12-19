@@ -22,9 +22,12 @@ export default {
       notifications: '通知',
       extend: '扩展',
       plugins: '插件',
+      pluginsInstalled: '已安装',
       marketplace: '插件市场',
       advanced: '高级',
       pluginApps: '插件应用',
+      showMoreApps: '展开其余 {count} 项',
+      showLessApps: '收起部分应用',
       relayListeners: 'Relay 监听器',
       egressProfiles: '出口 Profile',
       pki: '内部 PKI',
@@ -35,6 +38,7 @@ export default {
       title: '全部入口',
       groups: {
         primary: '常用',
+        observe: '观测',
         secondary: '工具',
         system: '系统'
       }

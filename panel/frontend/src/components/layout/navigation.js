@@ -1,22 +1,30 @@
 // Single navigation config for the application shell. Sidebar, BottomNav (and
 // its "More" drawer) and the TopBar breadcrumb all read this file, so a route
-// gets its entry, active state and breadcrumb section in one place.
+// gets its entry, active state and breadcrumb hierarchy in one place.
 //
 // Structure:
-//   primary    – everyday tasks, always on top: Overview, Services, Nodes, Certs
-//   secondary  – flat, no heading: Logs, Notifications, Plugins
-//   pluginApps – collapsible "插件应用" group holding the external UI pages
-//                declared by plugins; only shown when at least one exists
-//   advanced   – collapsible: Relay, Egress, PKI, Marketplace
-//   footer     – Settings (the sidebar adds the collapse button next to it)
+//   primary  – everyday core tasks, always on top: Overview, Services, Nodes, Certs
+//   observe  – operational observability: Logs, Notifications
+//   plugins  – collapsible Plugins group: Installed, Marketplace, plus any
+//              declared external plugin UI pages as a quiet sub-list
+//   advanced – collapsible Advanced network & trust group: Relay, Egress, PKI
+//   footer   – Settings (the sidebar adds the collapse button next to it)
 //
 // `icon` values are names resolved by NavIcon.vue (Phosphor icons).
 
+export const PLUGINS_GROUP_KEY = 'plugins'
 export const ADVANCED_GROUP_KEY = 'advanced'
 export const PLUGIN_APPS_GROUP_KEY = 'pluginApps'
 
 const ITEMS = {
-  overview: { key: 'overview', labelKey: 'shell.nav.overview', to: '/', icon: 'overview', routeName: 'dashboard', match: ['dashboard'] },
+  overview: {
+    key: 'overview',
+    labelKey: 'shell.nav.overview',
+    to: '/',
+    icon: 'overview',
+    routeName: 'dashboard',
+    match: ['dashboard']
+  },
   services: {
     key: 'services',
     labelKey: 'shell.nav.services',
@@ -25,9 +33,30 @@ const ITEMS = {
     routeName: 'services',
     match: ['services', 'service-create', 'service-detail']
   },
-  nodes: { key: 'nodes', labelKey: 'shell.nav.nodes', to: '/agents', icon: 'nodes', routeName: 'agents', match: ['agents', 'agent-detail'] },
-  certificates: { key: 'certificates', labelKey: 'shell.nav.certificates', to: '/certs', icon: 'certificates', routeName: 'certs', match: ['certs'] },
-  logs: { key: 'logs', labelKey: 'shell.nav.logs', to: '/logs', icon: 'logs', routeName: 'logs', match: ['logs'] },
+  nodes: {
+    key: 'nodes',
+    labelKey: 'shell.nav.nodes',
+    to: '/agents',
+    icon: 'nodes',
+    routeName: 'agents',
+    match: ['agents', 'agent-detail']
+  },
+  certificates: {
+    key: 'certificates',
+    labelKey: 'shell.nav.certificates',
+    to: '/certs',
+    icon: 'certificates',
+    routeName: 'certs',
+    match: ['certs']
+  },
+  logs: {
+    key: 'logs',
+    labelKey: 'shell.nav.logs',
+    to: '/logs',
+    icon: 'logs',
+    routeName: 'logs',
+    match: ['logs']
+  },
   notifications: {
     key: 'notifications',
     labelKey: 'shell.nav.notifications',
@@ -38,12 +67,21 @@ const ITEMS = {
   },
   plugins: {
     key: 'plugins',
-    labelKey: 'shell.nav.plugins',
+    labelKey: 'shell.nav.pluginsInstalled',
     titleKey: 'nav.installedPluginsTitle',
     to: '/plugins',
     icon: 'plugins',
     routeName: 'plugins',
     match: ['plugins', 'plugin-detail']
+  },
+  marketplace: {
+    key: 'marketplace',
+    labelKey: 'shell.nav.marketplace',
+    titleKey: 'nav.marketplaceTitle',
+    to: '/plugins/marketplace',
+    icon: 'marketplace',
+    routeName: 'plugin-marketplace',
+    match: ['plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
   },
   relayListeners: {
     key: 'relayListeners',
@@ -61,36 +99,41 @@ const ITEMS = {
     routeName: 'egress-profiles',
     match: ['egress-profiles']
   },
-  pki: { key: 'pki', labelKey: 'shell.nav.pki', to: '/pki', icon: 'pki', routeName: 'pki', match: ['pki'] },
-  marketplace: {
-    key: 'marketplace',
-    labelKey: 'shell.nav.marketplace',
-    titleKey: 'nav.marketplaceTitle',
-    to: '/plugins/marketplace',
-    icon: 'marketplace',
-    routeName: 'plugin-marketplace',
-    match: ['plugin-marketplace', 'plugin-marketplace-detail', 'plugin-repositories']
+  pki: {
+    key: 'pki',
+    labelKey: 'shell.nav.pki',
+    to: '/pki',
+    icon: 'pki',
+    routeName: 'pki',
+    match: ['pki']
   },
-  settings: { key: 'settings', labelKey: 'shell.nav.settings', to: '/settings', icon: 'settings', routeName: 'settings', match: ['settings'] }
+  settings: {
+    key: 'settings',
+    labelKey: 'shell.nav.settings',
+    to: '/settings',
+    icon: 'settings',
+    routeName: 'settings',
+    match: ['settings']
+  }
 }
 
 export const NAV_SECTIONS = Object.freeze([
   { key: 'primary', items: [ITEMS.overview, ITEMS.services, ITEMS.nodes, ITEMS.certificates] },
-  { key: 'secondary', items: [ITEMS.logs, ITEMS.notifications, ITEMS.plugins] },
+  { key: 'observe', items: [ITEMS.logs, ITEMS.notifications] },
   {
-    key: PLUGIN_APPS_GROUP_KEY,
-    labelKey: 'shell.nav.pluginApps',
+    key: PLUGINS_GROUP_KEY,
+    labelKey: 'shell.nav.plugins',
     collapsible: true,
-    icon: 'pluginApps',
+    icon: 'plugins',
     pluginRoutes: true,
-    items: []
+    items: [ITEMS.plugins, ITEMS.marketplace]
   },
   {
     key: ADVANCED_GROUP_KEY,
     labelKey: 'shell.nav.advanced',
     collapsible: true,
     icon: 'advanced',
-    items: [ITEMS.relayListeners, ITEMS.egressProfiles, ITEMS.pki, ITEMS.marketplace]
+    items: [ITEMS.relayListeners, ITEMS.egressProfiles, ITEMS.pki]
   }
 ])
 
@@ -113,38 +156,48 @@ function resolveItem(item, t) {
 function pluginRouteItem(pluginRoute) {
   return {
     key: `plugin-ui:${pluginRoute.id || pluginRoute.href}`,
-    label: pluginRoute.label,
-    title: '',
+    id: String(pluginRoute.id || '').trim(),
+    label: String(pluginRoute.label || pluginRoute.id || '').trim(),
+    title: String(pluginRoute.label || pluginRoute.id || '').trim(),
     href: pluginRoute.href,
     icon: 'pluginPage',
+    external: true,
     match: []
   }
 }
 
 /**
+ * Deduplicate and normalize declared external plugin UI routes.
+ */
+export function normalizePluginAppItems(pluginRoutes = []) {
+  const apps = []
+  const seen = new Set()
+  for (const pluginRoute of Array.isArray(pluginRoutes) ? pluginRoutes : []) {
+    if (!pluginRoute?.href || seen.has(pluginRoute.href)) continue
+    seen.add(pluginRoute.href)
+    apps.push(pluginRouteItem(pluginRoute))
+  }
+  return apps
+}
+
+/**
  * Resolve the navigation sections with translated labels. Declared plugin UI
- * pages (external hrefs) fill the "Plugin apps" group; a group without items
- * (no plugin pages declared) is left out.
+ * pages (external hrefs) attach to the Plugins group's `pluginApps` sub-list.
  */
 export function buildNavSections(t, pluginRoutes = []) {
+  const normalizedApps = normalizePluginAppItems(pluginRoutes)
   return NAV_SECTIONS.map((section) => {
     const items = section.items.map((item) => resolveItem(item, t))
-    if (section.pluginRoutes) {
-      const seen = new Set()
-      for (const pluginRoute of Array.isArray(pluginRoutes) ? pluginRoutes : []) {
-        if (!pluginRoute?.href || seen.has(pluginRoute.href)) continue
-        seen.add(pluginRoute.href)
-        items.push(pluginRouteItem(pluginRoute))
-      }
-    }
+    const pluginApps = section.pluginRoutes ? normalizedApps : []
     return {
       key: section.key,
       label: section.labelKey ? t(section.labelKey) : '',
       collapsible: Boolean(section.collapsible),
       icon: section.icon || '',
-      items
+      items,
+      pluginApps
     }
-  }).filter((section) => section.items.length > 0)
+  }).filter((section) => section.items.length > 0 || section.pluginApps.length > 0)
 }
 
 export function buildNavFooter(t) {
@@ -171,26 +224,38 @@ export function isNavSectionActive(section, route) {
 }
 
 /**
- * Breadcrumb section for a route, derived from the nav config:
- * - a sub-page (detail, create, repositories) links back to its item;
- * - a page in the Advanced group shows the group name;
- * - top-level pages of the primary/secondary areas and Settings show none.
- * Returns { label, to } or null.
+ * Ordered ancestor breadcrumbs for a route, derived from the nav config:
+ * - top-level pages in unlabelled areas (Primary, Observe, Settings) -> []
+ * - sub-pages in unlabelled areas -> [{ label: item, to: item.to }]
+ * - top-level pages inside a collapsible group -> [{ label: group, to: null }]
+ * - sub-pages inside a collapsible group -> [{ label: group, to: null }, { label: item, to: item.to }]
  */
-export function navBreadcrumbSection(routeName, t) {
+export function navBreadcrumbs(routeName, t) {
   const name = String(routeName || '')
-  if (!name) return null
+  if (!name) return []
   for (const section of NAV_SECTIONS) {
     for (const item of section.items) {
       if (!item.match.includes(name)) continue
-      if (item.routeName !== name) return { label: t(item.labelKey), to: item.to }
-      return section.labelKey ? { label: t(section.labelKey), to: null } : null
+      const trail = []
+      if (section.labelKey) trail.push({ label: t(section.labelKey), to: null })
+      if (item.routeName !== name) trail.push({ label: t(item.labelKey), to: item.to })
+      return trail
     }
   }
   for (const item of NAV_FOOTER) {
-    if (item.match.includes(name) && item.routeName !== name) return { label: t(item.labelKey), to: item.to }
+    if (item.match.includes(name) && item.routeName !== name) {
+      return [{ label: t(item.labelKey), to: item.to }]
+    }
   }
-  return null
+  return []
+}
+
+/**
+ * Direct parent breadcrumb section for a route (last ancestor crumb), or null.
+ */
+export function navBreadcrumbSection(routeName, t) {
+  const trail = navBreadcrumbs(routeName, t)
+  return trail.length ? trail[trail.length - 1] : null
 }
 
 /** Every in-app destination of the navigation (for coverage checks). */

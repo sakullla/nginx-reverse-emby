@@ -3,12 +3,13 @@ import {
   ADVANCED_GROUP_KEY,
   BOTTOM_NAV_KEYS,
   COLLAPSIBLE_GROUP_KEYS,
-  PLUGIN_APPS_GROUP_KEY,
+  PLUGINS_GROUP_KEY,
   NAV_FOOTER,
   NAV_SECTIONS,
   allNavDestinations,
   buildNavSections,
   isNavItemActive,
+  navBreadcrumbs,
   navBreadcrumbSection
 } from './navigation'
 import { t } from '../../i18n'
@@ -21,13 +22,13 @@ const { default: router } = await import('../../router/index.js')
 const allItems = [...NAV_SECTIONS.flatMap((section) => section.items), ...NAV_FOOTER]
 
 describe('navigation config', () => {
-  it('puts Overview, Services, Nodes and Certificates first, with Plugin apps and Advanced as the collapsible groups', () => {
-    expect(NAV_SECTIONS.map((section) => section.key)).toEqual(['primary', 'secondary', PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
+  it('organizes Core, Observe, Plugins and Advanced with clean domain boundaries', () => {
+    expect(NAV_SECTIONS.map((section) => section.key)).toEqual(['primary', 'observe', PLUGINS_GROUP_KEY, ADVANCED_GROUP_KEY])
     expect(NAV_SECTIONS[0].items.map((item) => item.to)).toEqual(['/', '/services', '/agents', '/certs'])
-    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/logs', '/notifications', '/plugins'])
-    expect(NAV_SECTIONS[2].items).toEqual([])
-    expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace'])
-    expect(COLLAPSIBLE_GROUP_KEYS).toEqual([PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
+    expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/logs', '/notifications'])
+    expect(NAV_SECTIONS[2].items.map((item) => item.to)).toEqual(['/plugins', '/plugins/marketplace'])
+    expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/relay-listeners', '/egress-profiles', '/pki'])
+    expect(COLLAPSIBLE_GROUP_KEYS).toEqual([PLUGINS_GROUP_KEY, ADVANCED_GROUP_KEY])
     expect(NAV_FOOTER.map((item) => item.to)).toEqual(['/settings'])
     expect(BOTTOM_NAV_KEYS).toEqual(['overview', 'services', 'nodes'])
   })
@@ -40,7 +41,6 @@ describe('navigation config', () => {
       const name = String(record.name)
       const owner = allItems.find((item) => item.match.includes(name))
       expect(owner, `route ${name} has no navigation entry`).toBeTruthy()
-      // The entry itself points at a real route.
       expect(router.resolve(owner.to).name, owner.to).toBe(owner.routeName)
     }
   })
@@ -61,36 +61,50 @@ describe('navigation config', () => {
     expect(isNavItemActive({ href: '/x' }, { name: 'dashboard', path: '/' })).toBe(false)
   })
 
-  it('derives the breadcrumb section from the config', () => {
-    expect(navBreadcrumbSection('dashboard', t)).toBeNull()
-    expect(navBreadcrumbSection('logs', t)).toBeNull()
-    expect(navBreadcrumbSection('settings', t)).toBeNull()
-    expect(navBreadcrumbSection('service-detail', t)).toEqual({ label: '服务', to: '/services' })
-    expect(navBreadcrumbSection('agent-detail', t)).toEqual({ label: '节点', to: '/agents' })
-    expect(navBreadcrumbSection('plugin-detail', t)).toEqual({ label: '插件', to: '/plugins' })
+  it('derives multi-level breadcrumbs mirroring the navigation hierarchy', () => {
+    expect(navBreadcrumbs('dashboard', t)).toEqual([])
+    expect(navBreadcrumbs('logs', t)).toEqual([])
+    expect(navBreadcrumbs('settings', t)).toEqual([])
+    expect(navBreadcrumbs('service-detail', t)).toEqual([{ label: '服务', to: '/services' }])
+    expect(navBreadcrumbs('agent-detail', t)).toEqual([{ label: '节点', to: '/agents' }])
+    expect(navBreadcrumbs('plugins', t)).toEqual([{ label: '插件', to: null }])
+    expect(navBreadcrumbs('plugin-detail', t)).toEqual([
+      { label: '插件', to: null },
+      { label: '已安装', to: '/plugins' }
+    ])
+    expect(navBreadcrumbs('plugin-marketplace', t)).toEqual([{ label: '插件', to: null }])
+    expect(navBreadcrumbs('plugin-repositories', t)).toEqual([
+      { label: '插件', to: null },
+      { label: '插件市场', to: '/plugins/marketplace' }
+    ])
+    expect(navBreadcrumbs('pki', t)).toEqual([{ label: '高级', to: null }])
+    expect(navBreadcrumbs('unknown', t)).toEqual([])
+
+    // Direct parent helper remains consistent.
     expect(navBreadcrumbSection('plugin-repositories', t)).toEqual({ label: '插件市场', to: '/plugins/marketplace' })
     expect(navBreadcrumbSection('pki', t)).toEqual({ label: '高级', to: null })
-    expect(navBreadcrumbSection('unknown', t)).toBeNull()
+    expect(navBreadcrumbSection('dashboard', t)).toBeNull()
   })
 
-  it('puts plugin UI pages into the collapsible Plugin apps group only', () => {
+  it('attaches deduplicated declared plugin UI pages to the Plugins group pluginApps sub-list', () => {
     const sections = buildNavSections(t, [
       { id: 'dns', label: 'DNS', href: '/panel-api/plugins/dns/' },
       { id: 'broken' },
       { id: 'dns-dup', label: 'DNS again', href: '/panel-api/plugins/dns/' }
     ])
-    expect(sections.map((section) => section.key)).toEqual(['primary', 'secondary', PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
-    const secondary = sections.find((section) => section.key === 'secondary')
-    expect(secondary.items.map((item) => item.to)).toEqual(['/logs', '/notifications', '/plugins'])
-    const apps = sections.find((section) => section.key === PLUGIN_APPS_GROUP_KEY)
-    expect(apps).toMatchObject({ label: '插件应用', collapsible: true })
-    expect(apps.items).toHaveLength(1)
-    expect(apps.items[0]).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS' })
+    expect(sections.map((section) => section.key)).toEqual(['primary', 'observe', PLUGINS_GROUP_KEY, ADVANCED_GROUP_KEY])
+    const pluginsSection = sections.find((section) => section.key === PLUGINS_GROUP_KEY)
+    expect(pluginsSection).toMatchObject({ label: '插件', collapsible: true })
+    expect(pluginsSection.items.map((item) => item.to)).toEqual(['/plugins', '/plugins/marketplace'])
+    expect(pluginsSection.pluginApps).toHaveLength(1)
+    expect(pluginsSection.pluginApps[0]).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS', external: true })
     expect(sections.find((section) => section.key === ADVANCED_GROUP_KEY).label).toBe('高级')
   })
 
-  it('omits the Plugin apps group when no plugin declares a UI page', () => {
-    expect(buildNavSections(t, []).map((section) => section.key)).toEqual(['primary', 'secondary', ADVANCED_GROUP_KEY])
-    expect(buildNavSections(t, undefined).map((section) => section.key)).toEqual(['primary', 'secondary', ADVANCED_GROUP_KEY])
+  it('keeps pluginApps empty when no plugin declares a UI page', () => {
+    const empty = buildNavSections(t, [])
+    expect(empty.map((section) => section.key)).toEqual(['primary', 'observe', PLUGINS_GROUP_KEY, ADVANCED_GROUP_KEY])
+    expect(empty.find((section) => section.key === PLUGINS_GROUP_KEY).pluginApps).toEqual([])
+    expect(buildNavSections(t, undefined).find((section) => section.key === PLUGINS_GROUP_KEY).pluginApps).toEqual([])
   })
 })

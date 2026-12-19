@@ -107,7 +107,9 @@ describe('TopBar title and breadcrumb', () => {
     ['pki', '/pki', 'routes.pki', '高级', '内部 PKI'],
     ['egress-profiles', '/egress-profiles', 'routes.egressProfiles', '高级', '出口 Profile'],
     ['relay-listeners', '/relay-listeners', 'routes.relayListeners', '高级', 'Relay 监听器'],
-  ])('shows the Advanced group as an unlinked section for %s', (name, path, titleKey, section, title) => {
+    ['plugins', '/plugins', 'routes.plugins', '插件', '已安装插件'],
+    ['plugin-marketplace', '/plugins/marketplace', 'routes.pluginMarketplace', '插件', '插件市场'],
+  ])('shows the parent group as an unlinked section for %s', (name, path, titleKey, section, title) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()
     const muted = wrapper.get('.topbar__crumb--muted')
@@ -118,9 +120,8 @@ describe('TopBar title and breadcrumb', () => {
 
   it.each([
     ['notifications', '/notifications', 'routes.notifications', '通知中心'],
-    ['plugins', '/plugins', 'routes.plugins', '已安装插件'],
     ['logs', '/logs', 'routes.logs', '日志中心'],
-  ])('shows no section for the flat secondary page %s', (name, path, titleKey, title) => {
+  ])('shows no section for the flat observe page %s', (name, path, titleKey, title) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()
     expect(wrapper.find('.topbar__crumb--muted').exists()).toBe(false)
@@ -128,15 +129,20 @@ describe('TopBar title and breadcrumb', () => {
   })
 
   it.each([
-    ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', '/services'],
-    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '/plugins/marketplace'],
-    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents'],
-  ])('links the sub-page %s back to its list', (name, path, titleKey, title, section, href) => {
+    ['service-detail', '/services/12', 'routes.serviceDetail', '服务详情', '服务', '/services', null],
+    ['agent-detail', '/agents/local', 'routes.agentDetail', '节点详情', '节点', '/agents', null],
+    ['plugin-detail', '/plugins/waf', 'routes.pluginDetail', '插件详情', '已安装', '/plugins', '插件'],
+    ['plugin-repositories', '/plugins/repositories', 'routes.pluginRepositories', '插件仓库', '插件市场', '/plugins/marketplace', '插件'],
+  ])('links the sub-page %s back to its list (with group ancestor when grouped)', (name, path, titleKey, title, section, href, group) => {
     setRoute({ name, path, meta: { title, titleKey } })
     const wrapper = mountTopBar()
     const link = wrapper.get('a.topbar__crumb--muted')
     expect(link.text()).toBe(section)
     expect(link.attributes('href')).toBe(href)
+    if (group) {
+      const spanCrumb = wrapper.get('span.topbar__crumb--muted')
+      expect(spanCrumb.text()).toBe(group)
+    }
     expect(wrapper.find('[aria-current="page"]').text()).toBe(title)
   })
 

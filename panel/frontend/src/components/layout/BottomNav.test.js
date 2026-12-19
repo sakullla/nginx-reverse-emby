@@ -56,7 +56,7 @@ describe('mobile bottom navigation', () => {
     expect(wrapper.findAll('a.nav-item').map((a) => a.attributes('href'))).toEqual(['/', '/services', '/agents'])
   })
 
-  it('opens a bottom drawer listing every entry grouped like the sidebar', async () => {
+  it('opens a bottom drawer mirroring the redesigned sidebar groups with list rows for Plugins and Advanced', async () => {
     const trigger = render()
     expect(trigger.attributes('aria-haspopup')).toBe('dialog')
     await openDrawer(trigger)
@@ -66,13 +66,16 @@ describe('mobile bottom navigation', () => {
     expect(dialog.getAttribute('role')).toBe('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     const groups = [...dialog.querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'secondary', 'advanced', 'system'])
+    expect(groups).toEqual(['primary', 'observe', 'plugins', 'advanced', 'system'])
     expect(drawerLinks().map((a) => a.getAttribute('href'))).toEqual([
       '/', '/services', '/agents', '/certs',
-      '/logs', '/notifications', '/plugins',
-      '/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace',
+      '/logs', '/notifications',
+      '/plugins', '/plugins/marketplace',
+      '/relay-listeners', '/egress-profiles', '/pki',
       '/settings'
     ])
+    expect(dialog.querySelector('[data-nav-section="plugins"] .more-sheet__row')).toBeTruthy()
+    expect(dialog.querySelector('[data-nav-section="advanced"] .more-sheet__row')).toBeTruthy()
     expect(dialog.textContent).not.toContain('/l4')
   })
 
@@ -126,17 +129,18 @@ describe('mobile bottom navigation', () => {
     expect(drawer()).toBeNull()
   })
 
-  it('includes declared plugin pages and closes after following one', async () => {
-    pluginRoutes.value = [{ id: 'plugin-preview', label: '插件页面', href: '/plugin-ui/preview' }]
+  it('nests declared plugin pages as readable full-width list rows inside Plugins and closes after following one', async () => {
+    pluginRoutes.value = [{ id: 'plugin-preview', label: 'Shadowsocks 账号管理', href: '/plugin-ui/preview' }]
     const trigger = render()
     await openDrawer(trigger)
     const groups = [...drawer().querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
-    expect(groups).toEqual(['primary', 'secondary', 'pluginApps', 'advanced', 'system'])
-    const appsGroup = drawer().querySelector('[data-nav-section="pluginApps"]')
-    expect(appsGroup.querySelector('h3').textContent).toBe('插件应用')
+    expect(groups).toEqual(['primary', 'observe', 'plugins', 'advanced', 'system'])
+    const pluginsGroup = drawer().querySelector('[data-nav-section="plugins"]')
+    expect(pluginsGroup.querySelector('[data-nav-subsection="pluginApps"]').textContent).toContain('插件应用')
     const link = drawerLinks().find((a) => a.getAttribute('href') === '/plugin-ui/preview')
-    expect(appsGroup.contains(link)).toBe(true)
-    expect(link.textContent).toContain('插件页面')
+    expect(pluginsGroup.contains(link)).toBe(true)
+    expect(link.classList.contains('more-sheet__row--app')).toBe(true)
+    expect(link.textContent).toContain('Shadowsocks 账号管理')
     link.click()
     await flushPromises()
     expect(drawer()).toBeNull()

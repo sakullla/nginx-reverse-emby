@@ -78,9 +78,13 @@ describe('en-US shell, theme menu and service placeholders render with zero leak
     await flushPromises()
 
     expect(sidebar.text()).toContain('Overview')
+    expect(sidebar.text()).toContain('Plugins')
+    expect(sidebar.text()).toContain('Installed')
+    expect(sidebar.text()).toContain('Marketplace')
     expect(topbar.text()).toContain('Accent')
     expect(topbar.text()).toContain('Sign out')
     expect(document.body.querySelector('[data-testid="more-drawer"]').textContent).toContain('Relay Listeners')
+    expect(document.body.querySelector('[data-testid="more-drawer"]').textContent).toContain('Observe')
     expect(document.body.querySelector('[data-testid="help-drawer"]')).toBeTruthy()
     for (const wrapper of [sidebar, topbar, bottom]) {
       expect(collectLeakedChinese(wrapper.element)).toEqual([])

@@ -540,22 +540,28 @@ describe('Sidebar group persistence & language toggles', () => {
     await flushPromises()
 
     const headers = sidebar.findAll('button.nav-group__header')
-    expect(headers).toHaveLength(1)
-    const advancedBtn = headers[0]
+    expect(headers).toHaveLength(2)
+    const pluginsBtn = sidebar.get('[data-nav-group-toggle="plugins"]')
+    const advancedBtn = sidebar.get('[data-nav-group-toggle="advanced"]')
+    expect(pluginsBtn.text()).toContain('插件')
     expect(advancedBtn.text()).toContain('高级')
+    expect(pluginsBtn.attributes('aria-expanded')).toBe('false')
     expect(advancedBtn.attributes('aria-expanded')).toBe('false')
 
     await advancedBtn.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual([])
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['plugins'])
 
     setLocale('en-US')
     await nextTick()
-    const enAdvanced = sidebar.get('button.nav-group__header')
+    const enPlugins = sidebar.get('[data-nav-group-toggle="plugins"]')
+    const enAdvanced = sidebar.get('[data-nav-group-toggle="advanced"]')
+    expect(enPlugins.text()).toContain('Plugins')
     expect(enAdvanced.text()).toContain('Advanced')
+    expect(enPlugins.attributes('aria-expanded')).toBe('false')
     expect(enAdvanced.attributes('aria-expanded')).toBe('true')
 
     await enAdvanced.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['advanced'])
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups')).sort()).toEqual(['advanced', 'plugins'])
     expect(enAdvanced.attributes('aria-expanded')).toBe('false')
   })
 

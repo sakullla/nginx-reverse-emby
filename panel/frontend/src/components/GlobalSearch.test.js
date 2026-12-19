@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   fetchAgentOptions: vi.fn(),
   fetchCertificatesPage: vi.fn(),
   fetchRelayListenerOptions: vi.fn(),
-  fetchPlugins: vi.fn()
+  fetchPlugins: vi.fn(),
+  fetchPluginUIRoutes: vi.fn()
 }))
 
 vi.mock('vue-router', () => ({
@@ -30,7 +31,8 @@ vi.mock('../api', () => ({
   fetchService: mocks.fetchService,
   fetchAgentOptions: mocks.fetchAgentOptions,
   fetchCertificatesPage: mocks.fetchCertificatesPage,
-  fetchRelayListenerOptions: mocks.fetchRelayListenerOptions
+  fetchRelayListenerOptions: mocks.fetchRelayListenerOptions,
+  fetchPluginUIRoutes: mocks.fetchPluginUIRoutes
 }))
 
 vi.mock('../api/plugins', () => ({
@@ -107,6 +109,7 @@ beforeEach(() => {
   mocks.fetchCertificatesPage.mockReset().mockImplementation(serverSearch(() => mocks.certs, (cert) => [cert.domain, ...(cert.tags || [])]))
   mocks.fetchRelayListenerOptions.mockReset().mockImplementation(serverSearch(() => mocks.relays, (relay) => [relay.name, relay.host, relay.port]))
   mocks.fetchPlugins.mockReset().mockResolvedValue([])
+  mocks.fetchPluginUIRoutes.mockReset().mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -230,6 +233,26 @@ describe('GlobalSearch service-center search (name, domain, port, ID)', () => {
     await flushPromises()
     expect(mocks.fetchPlugins).toHaveBeenCalledTimes(1)
     expect(mocks.fetchAgentOptions).toHaveBeenCalledTimes(2)
+  })
+
+  it('surfaces declared plugin UI apps in quick nav and search results', async () => {
+    mocks.fetchPluginUIRoutes.mockResolvedValue([
+      { id: 'cloudflare-dns', label: '多 DNS 凭证', href: '/panel-api/plugins/cloudflare-dns/' },
+      { id: 'waf', label: 'Web 防火墙', href: '/panel-api/plugins/waf/' }
+    ])
+    const wrapper = mountSearch()
+    await flushPromises()
+
+    const appsGroup = wrapper.get('[data-testid="global-search-plugin-apps"]')
+    expect(appsGroup.text()).toContain('多 DNS 凭证')
+    expect(appsGroup.text()).toContain('Web 防火墙')
+
+    await wrapper.get('input[name="global-search"]').setValue('dns')
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    const items = wrapper.findAll('.result-item')
+    expect(items.some((el) => el.text().includes('多 DNS 凭证'))).toBe(true)
   })
 })
 

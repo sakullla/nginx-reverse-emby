@@ -22,9 +22,12 @@ export default {
       notifications: 'Notifications',
       extend: 'Extend',
       plugins: 'Plugins',
-      marketplace: 'Plugin Marketplace',
+      pluginsInstalled: 'Installed',
+      marketplace: 'Marketplace',
       advanced: 'Advanced',
       pluginApps: 'Plugin apps',
+      showMoreApps: 'Show {count} more',
+      showLessApps: 'Show fewer',
       relayListeners: 'Relay Listeners',
       egressProfiles: 'Egress Profiles',
       pki: 'Internal PKI',
@@ -34,7 +37,8 @@ export default {
     more: {
       title: 'All pages',
       groups: {
-        primary: 'Everyday',
+        primary: 'Core',
+        observe: 'Observe',
         secondary: 'Tools',
         system: 'System'
       }
