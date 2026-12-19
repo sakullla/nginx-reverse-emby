@@ -142,6 +142,9 @@ type Manager struct {
 	store      Store
 	sessionTTL time.Duration
 	now        func() time.Time
+	// hot holds the authenticated-actor cache, session-touch coalescing and
+	// authorization audit deduplication. Transaction-scoped copies share it.
+	hot *hotPathState
 }
 
 type transactionalStore interface {
@@ -249,13 +252,14 @@ func NewManager(store Store, options Options) *Manager {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Manager{store: store, sessionTTL: ttl, now: now}
+	return &Manager{store: store, sessionTTL: ttl, now: now, hot: newHotPathState()}
 }
 
 func (m *Manager) EnsureDefaults(ctx context.Context) error {
 	if m == nil || m.store == nil {
 		return fmt.Errorf("access manager store is required")
 	}
+	defer m.invalidateActors()
 	permissions := []storage.PermissionRow{
 		{ID: PermissionAll, Description: "all control-plane permissions"},
 		{ID: PermissionResourceRead, Description: "read resources in granted resource groups"},
@@ -300,6 +304,7 @@ func (m *Manager) EnsureDefaults(ctx context.Context) error {
 }
 
 func (m *Manager) CreateUser(ctx context.Context, username, displayName, password string, roleIDs []string) (User, error) {
+	defer m.invalidateActors()
 	username = normalizeUsername(username)
 	roleIDs = uniqueStrings(roleIDs)
 	fields := map[string]string{}
@@ -369,6 +374,9 @@ func (m *Manager) transaction(ctx context.Context, fn func(*Manager) error) erro
 // one database transaction. Failed mutations are rolled back and receive a
 // separate durable failure event.
 func (m *Manager) AuditedMutation(ctx context.Context, actor Actor, action, targetKind, targetID, resourceGroupID string, metadata map[string]any, mutate func(*Manager) (string, error)) error {
+	// Invalidate after the transaction commits so a concurrent request cannot
+	// cache an actor loaded before the mutation became visible.
+	defer m.invalidateActors()
 	canonicalTargetID := targetID
 	err := m.transaction(ctx, func(tx *Manager) error {
 		resolvedTargetID, err := mutate(tx)
@@ -424,6 +432,7 @@ func userFromRow(row storage.UserRow, roles []string) User {
 }
 
 func (m *Manager) SetUserDisplayName(ctx context.Context, userID, displayName string) (User, error) {
+	defer m.invalidateActors()
 	row, err := m.store.GetUser(ctx, userID)
 	if err != nil {
 		return User{}, err
@@ -436,6 +445,7 @@ func (m *Manager) SetUserDisplayName(ctx context.Context, userID, displayName st
 }
 
 func (m *Manager) SetUserRoles(ctx context.Context, userID string, roleIDs []string) (User, error) {
+	defer m.invalidateActors()
 	var user User
 	err := m.transaction(ctx, func(tx *Manager) error {
 		var err error
@@ -503,6 +513,7 @@ func (m *Manager) applyUserRoles(ctx context.Context, userID string, roleIDs []s
 }
 
 func (m *Manager) DisableUser(ctx context.Context, userID string, disabled bool) (User, error) {
+	defer m.invalidateActors()
 	var user User
 	err := m.transaction(ctx, func(tx *Manager) error {
 		var err error
@@ -513,6 +524,7 @@ func (m *Manager) DisableUser(ctx context.Context, userID string, disabled bool)
 }
 
 func (m *Manager) DeleteUser(ctx context.Context, userID string) error {
+	defer m.invalidateActors()
 	return m.transaction(ctx, func(tx *Manager) error {
 		if _, err := tx.GetUser(ctx, userID); err != nil {
 			return err
@@ -547,6 +559,7 @@ func (m *Manager) applyUserDisabled(ctx context.Context, userID string, disabled
 }
 
 func (m *Manager) ChangePassword(ctx context.Context, userID, current, next string) error {
+	defer m.invalidateActors()
 	if err := validatePassword(next, "new_password"); err != nil {
 		return err
 	}
@@ -556,6 +569,7 @@ func (m *Manager) ChangePassword(ctx context.Context, userID, current, next stri
 }
 
 func (m *Manager) ResetPassword(ctx context.Context, userID, next string) error {
+	defer m.invalidateActors()
 	if err := validatePassword(next, "new_password"); err != nil {
 		return err
 	}
@@ -626,14 +640,38 @@ func (m *Manager) Login(ctx context.Context, username, password string) (LoginRe
 	if err != nil {
 		return LoginResult{}, err
 	}
+	if m.hot != nil {
+		// The session row was created with last_seen = now.
+		m.hot.recordTouch(session.ID, now)
+	}
 	return LoginResult{Token: token, ExpiresAt: session.ExpiresAt, Actor: actor}, nil
 }
 
+// AuthenticateSession resolves a session token to its actor. Actors are
+// cached in memory by token digest for actorCacheTTL; session expiry is
+// checked on every call, and every Manager mutation that can change an
+// actor, revoke a session or change rights clears the cache. last_seen is
+// written at most once per sessionTouchInterval per session.
 func (m *Manager) AuthenticateSession(ctx context.Context, token string) (Actor, error) {
 	if strings.TrimSpace(token) == "" {
 		return Actor{}, ErrUnauthorized
 	}
-	session, err := m.store.GetSessionByTokenHash(ctx, tokenDigest(token))
+	digest := tokenDigest(token)
+	if m.hot != nil {
+		now := m.now()
+		if cached, ok := m.hot.lookupActor(digest, now); ok {
+			if !now.Before(cached.expiresAt) {
+				m.hot.dropActor(digest)
+				return Actor{}, ErrUnauthorized
+			}
+			if err := m.touchSession(ctx, cached.actor.SessionID, now); err != nil {
+				return Actor{}, err
+			}
+			return cloneCachedActor(cached.actor), nil
+		}
+	}
+	generation := actorCacheGeneration.Load()
+	session, err := m.store.GetSessionByTokenHash(ctx, digest)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return Actor{}, err
 	}
@@ -656,10 +694,31 @@ func (m *Manager) AuthenticateSession(ctx context.Context, token string) (Actor,
 		return Actor{}, err
 	}
 	actor := newActor(user.ID, user.Username, session.ID, false, permissions, groups)
-	if err := m.store.TouchSession(ctx, session.ID, m.now()); err != nil {
+	now := m.now()
+	if err := m.touchSession(ctx, session.ID, now); err != nil {
 		return Actor{}, err
 	}
-	return actor, nil
+	if m.hot != nil {
+		m.hot.storeActor(cachedActor{digest: digest, actor: actor, expiresAt: session.ExpiresAt, cachedAt: now, generation: generation})
+	}
+	return cloneCachedActor(actor), nil
+}
+
+// touchSession writes last_seen unless this process already wrote it for the
+// session within sessionTouchInterval.
+func (m *Manager) touchSession(ctx context.Context, sessionID string, now time.Time) error {
+	if m.hot == nil {
+		return m.store.TouchSession(ctx, sessionID, now)
+	}
+	previous, had, write := m.hot.reserveTouch(sessionID, now)
+	if !write {
+		return nil
+	}
+	if err := m.store.TouchSession(ctx, sessionID, now); err != nil {
+		m.hot.releaseTouch(sessionID, previous, had)
+		return err
+	}
+	return nil
 }
 
 func BootstrapActor() Actor {
@@ -681,6 +740,7 @@ func (m *Manager) Logout(ctx context.Context, actor Actor) error {
 	if actor.SessionID == "" {
 		return nil
 	}
+	defer m.invalidateActors()
 	return m.AuditedMutation(ctx, actor, "auth.logout", "session", actor.SessionID, "", nil, func(tx *Manager) (string, error) {
 		return actor.SessionID, tx.store.RevokeSession(ctx, actor.SessionID, m.now())
 	})
@@ -716,6 +776,20 @@ func (m *Manager) Authorize(ctx context.Context, actor Actor, permission, target
 	if !allowed {
 		result = "denied"
 		errorName = "forbidden"
+	}
+	if allowed && m.hot != nil {
+		// Successful checks are diagnostic rows: write at most one per
+		// actor, permission, target kind and resource group per window.
+		// Denied checks are always written.
+		key := authorizationAuditKey{actorID: actor.ID, permission: permission, targetKind: targetKind, resourceGroupID: resourceGroupID}
+		if !m.hot.reserveAuthorizationAudit(key, m.now()) {
+			return nil
+		}
+		if err := m.Audit(ctx, actor, "authorization.check", targetKind, targetID, resourceGroupID, result, errorName, map[string]any{"permission": permission}); err != nil {
+			m.hot.releaseAuthorizationAudit(key)
+			return err
+		}
+		return nil
 	}
 	if err := m.Audit(ctx, actor, "authorization.check", targetKind, targetID, resourceGroupID, result, errorName, map[string]any{"permission": permission}); err != nil {
 		return err
@@ -767,6 +841,7 @@ func (m *Manager) resourceBinding(ctx context.Context, kind, id string) (storage
 }
 
 func (m *Manager) CreateRole(ctx context.Context, name, description string, permissionIDs []string) (Role, error) {
+	defer m.invalidateActors()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Role{}, ErrInvalidInput
@@ -783,6 +858,7 @@ func (m *Manager) CreateRole(ctx context.Context, name, description string, perm
 }
 
 func (m *Manager) SetRolePermissions(ctx context.Context, roleID string, permissionIDs []string) (Role, error) {
+	defer m.invalidateActors()
 	role, _, err := m.store.GetRole(ctx, roleID)
 	if err != nil {
 		return Role{}, err
@@ -850,6 +926,7 @@ func (m *Manager) validatePermissions(ctx context.Context, ids []string) error {
 }
 
 func (m *Manager) CreateResourceGroup(ctx context.Context, name, description string) (ResourceGroup, error) {
+	defer m.invalidateActors()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return ResourceGroup{}, ErrInvalidInput
@@ -912,6 +989,7 @@ func (m *Manager) GetResourceGroup(ctx context.Context, actor Actor, id string) 
 }
 
 func (m *Manager) UpdateResourceGroup(ctx context.Context, actor Actor, id, name, description string) (ResourceGroup, error) {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionAccessManage) {
 		return ResourceGroup{}, ErrForbidden
 	}
@@ -935,6 +1013,7 @@ func (m *Manager) UpdateResourceGroup(ctx context.Context, actor Actor, id, name
 }
 
 func (m *Manager) DeleteResourceGroup(ctx context.Context, actor Actor, id string) error {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionSystemAdmin) {
 		return ErrForbidden
 	}
@@ -954,6 +1033,7 @@ func resourceGroupFrom(row storage.ResourceGroupRow, counts storage.ResourceGrou
 }
 
 func (m *Manager) GrantResourceGroup(ctx context.Context, actor Actor, subjectKind, subjectID, groupID string) error {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionSystemAdmin) {
 		return ErrForbidden
 	}
@@ -984,6 +1064,7 @@ func (m *Manager) ListResourceGroupGrants(ctx context.Context, actor Actor) ([]s
 }
 
 func (m *Manager) RevokeResourceGroupGrant(ctx context.Context, actor Actor, subjectKind, subjectID, groupID string) error {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionSystemAdmin) {
 		return ErrForbidden
 	}
@@ -997,6 +1078,7 @@ func (m *Manager) RevokeResourceGroupGrant(ctx context.Context, actor Actor, sub
 }
 
 func (m *Manager) BindResource(ctx context.Context, actor Actor, kind, id, groupID string) error {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionSystemAdmin) {
 		return ErrForbidden
 	}
@@ -1023,6 +1105,7 @@ func (m *Manager) BindResource(ctx context.Context, actor Actor, kind, id, group
 }
 
 func (m *Manager) UnbindResource(ctx context.Context, actor Actor, kind, id string) error {
+	defer m.invalidateActors()
 	if !actor.Has(PermissionSystemAdmin) {
 		return ErrForbidden
 	}

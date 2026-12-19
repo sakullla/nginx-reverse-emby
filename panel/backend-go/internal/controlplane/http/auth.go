@@ -306,6 +306,10 @@ func (d Dependencies) requestResource(method, path string) (string, string, bool
 	}
 	if parts[0] == "agents" && len(parts) >= 4 {
 		if nestedKind, found := kinds[parts[2]]; found {
+			if nestedKind == "relay_listener" && parts[3] == "options" {
+				// Picker options for one node authorize against that node.
+				return "agent", parts[1], true
+			}
 			if nestedKind == "certificate" {
 				return nestedKind, parts[3], true
 			}
@@ -313,6 +317,12 @@ func (d Dependencies) requestResource(method, path string) (string, string, bool
 		}
 	}
 	kind, ok := kinds[parts[0]]
+	if ok && parts[1] == "options" && (kind == "agent" || kind == "relay_listener") {
+		// /agents/options and /relay-listeners/options are list endpoints:
+		// they authorize like /agents and /relay-listeners and filter by
+		// visibility in the handler.
+		return "", "", false
+	}
 	if ok && parts[1] != "" && parts[1] != "monitor-stream" && parts[1] != "register" && parts[1] != "heartbeat" {
 		if kind == "service" {
 			// Collection actions (preview, batch) authorize their targets
