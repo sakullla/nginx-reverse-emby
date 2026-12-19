@@ -140,14 +140,16 @@ func TestChannelReverseV2MultiBackendAndLegacyFailClosed(t *testing.T) {
 		t.Fatalf("legacy agent should not receive tasks on fail-closed multi-backend, got %d", len(legacyDisp.tasks))
 	}
 
-	// 3. Single backend on legacy exit agent succeeds with zero unknown fields
+	// 3. Single backend on legacy exit agent succeeds with zero unknown fields,
+	// even if a default load_balancing_strategy was supplied.
 	singleResp := callChannelReverse(t, legacyMgr, legacyCand, "op-single-legacy", pluginsdk.ChannelReverseRequest{
-		Action:       pluginsdk.ChannelReverseActionEnsure,
-		EntryAgentID: "entry-a",
-		ExitAgentID:  "exit-b",
-		Protocol:     pluginsdk.L4RuleProtocolTCP,
-		BackendHost:  "127.0.0.1",
-		BackendPort:  8080,
+		Action:                pluginsdk.ChannelReverseActionEnsure,
+		EntryAgentID:          "entry-a",
+		ExitAgentID:           "exit-b",
+		Protocol:              pluginsdk.L4RuleProtocolTCP,
+		BackendHost:           "127.0.0.1",
+		BackendPort:           8080,
+		LoadBalancingStrategy: pluginsdk.ChannelReverseLBStrategyFailover,
 	})
 	if singleResp.Error != nil {
 		t.Fatalf("single backend on legacy agent failed: %+v", singleResp.Error)
@@ -276,7 +278,7 @@ func TestChannelReverseProbeV2AndLegacyFallback(t *testing.T) {
 		"state":      pluginsdk.ChannelReverseStateOnline,
 	}
 	legacyDisp.results["exit-b/"+TaskTypeProbeBackendReachability] = map[string]any{
-		"status":     "reachable",
+		"status":     "connected",
 		"latency_ms": float64(9),
 	}
 	fallbackResp := callChannelReverse(t, legacyMgr, legacyCand, "", pluginsdk.ChannelReverseRequest{
@@ -288,6 +290,22 @@ func TestChannelReverseProbeV2AndLegacyFallback(t *testing.T) {
 	})
 	if fallbackResp.Error != nil {
 		t.Fatalf("legacy tcp fallback probe failed: %+v", fallbackResp.Error)
+	}
+	var fallbackTask *recordedV2Task
+	for i := range legacyDisp.tasks {
+		if legacyDisp.tasks[i].agentID == "exit-b" && legacyDisp.tasks[i].taskType == TaskTypeProbeBackendReachability {
+			fallbackTask = &legacyDisp.tasks[i]
+			break
+		}
+	}
+	if fallbackTask == nil {
+		t.Fatal("expected legacy fallback probe to dispatch probe_backend_reachability")
+	}
+	if fallbackTask.payload["mode"] != "tcp" || fallbackTask.payload["target_url"] != "127.0.0.1:8080" {
+		t.Fatalf("unexpected legacy fallback probe payload: %#v", fallbackTask.payload)
+	}
+	if _, hasOldKey := fallbackTask.payload["target"]; hasOldKey {
+		t.Fatalf("legacy fallback probe payload must not use deprecated 'target' key: %#v", fallbackTask.payload)
 	}
 	var fbParsed pluginsdk.ChannelReverseResponse
 	if err := json.Unmarshal(fallbackResp.Payload, &fbParsed); err != nil {

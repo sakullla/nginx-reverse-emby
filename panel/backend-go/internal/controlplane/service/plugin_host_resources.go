@@ -1838,7 +1838,7 @@ func (manager *PluginCapabilityManager) pluginHostL4RuleCreate(ctx context.Conte
 	if agentID == "" {
 		return nil, errPluginHostInvalid
 	}
-	ruleInput := pluginHostL4RuleInput(input)
+	ruleInput := pluginHostL4RuleInput(input, nil)
 	tags := pluginHostL4RuleTags(input.Tags, candidate)
 	ruleInput.Tags = &tags
 	rule, err := rules.Create(ctx, agentID, ruleInput)
@@ -1859,7 +1859,7 @@ func (manager *PluginCapabilityManager) pluginHostL4RuleUpdate(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
-	ruleInput := pluginHostL4RuleInput(input)
+	ruleInput := pluginHostL4RuleInput(input, &rule)
 	if input.Tags != nil {
 		tags := pluginHostL4RuleTags(input.Tags, candidate)
 		ruleInput.Tags = &tags
@@ -1929,7 +1929,7 @@ func (manager *PluginCapabilityManager) resolvePluginHostL4Rule(ctx context.Cont
 	return rule, nil
 }
 
-func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
+func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest, existing *L4Rule) L4RuleInput {
 	ruleInput := L4RuleInput{Enabled: input.Enabled, EgressProfileID: input.EgressProfileID}
 	if name := strings.TrimSpace(input.Name); name != "" {
 		ruleInput.Name = &name
@@ -1955,7 +1955,10 @@ func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
 		ruleInput.LoadBalancing = &L4LoadBalancing{Strategy: input.LoadBalancing.Strategy}
 	}
 	if input.Tuning != nil || input.IPACL != nil || input.Limits != nil {
-		tuning := &L4Tuning{}
+		var tuning L4Tuning
+		if existing != nil {
+			tuning = cloneServiceL4Tuning(existing.Tuning)
+		}
 		if input.Tuning != nil {
 			tuning.ProxyProtocol = L4ProxyProtocolTuning{
 				Decode:       input.Tuning.ProxyProtocol.Decode,
@@ -1975,7 +1978,7 @@ func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
 				IdleTimeoutSeconds: input.Limits.IdleTimeoutSeconds,
 			}
 		}
-		ruleInput.Tuning = tuning
+		ruleInput.Tuning = &tuning
 	}
 	if input.RelayLayers != nil {
 		layers := cloneIntLayers(input.RelayLayers)
@@ -1989,14 +1992,15 @@ func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
 		ruleInput.ListenMode = &mode
 	}
 	if input.SNIHosts != nil {
-		hosts := append([]string(nil), input.SNIHosts...)
+		hosts := append([]string{}, (*input.SNIHosts)...)
 		ruleInput.SNIHosts = &hosts
 	}
-	if input.SNIDefault {
-		sniDefault := true
+	if input.SNIDefault != nil {
+		sniDefault := *input.SNIDefault
 		ruleInput.SNIDefault = &sniDefault
 	}
-	if (len(input.SNIHosts) > 0 || input.SNIDefault) && ruleInput.ListenMode == nil {
+	hasActiveSNI := (input.SNIHosts != nil && len(*input.SNIHosts) > 0) || (input.SNIDefault != nil && *input.SNIDefault)
+	if hasActiveSNI && ruleInput.ListenMode == nil {
 		mode := "tls_sni"
 		ruleInput.ListenMode = &mode
 	}

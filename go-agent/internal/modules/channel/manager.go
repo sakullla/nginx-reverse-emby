@@ -815,6 +815,7 @@ type exitRuntime struct {
 	backendMu       sync.Mutex
 	backendCooldown map[string]time.Time
 	lastHealth      *BackendHealth
+	probeDialTCP    func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 func startExitRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*exitRuntime, error) {
@@ -1106,6 +1107,7 @@ func (r *exitRuntime) recordHealth(health BackendHealth) {
 func (r *exitRuntime) probeBackend(ctx context.Context) SessionStatus {
 	probeCtx, cancel := context.WithTimeout(ctx, defaultProbeTimeout)
 	defer cancel()
+	probeDeadline, _ := probeCtx.Deadline()
 	candidates := r.selectBackendOrder()
 	checkedAt := time.Now().UTC().Format(time.RFC3339)
 	if len(candidates) == 0 {
@@ -1120,21 +1122,39 @@ func (r *exitRuntime) probeBackend(ctx context.Context) SessionStatus {
 		return status
 	}
 
+	dialTCP := r.probeDialTCP
+	if dialTCP == nil {
+		dialTCP = func(dialCtx context.Context, addr string) (net.Conn, error) {
+			dialer := &net.Dialer{}
+			return dialer.DialContext(dialCtx, "tcp", addr)
+		}
+	}
+
 	started := time.Now()
 	var lastErr error
-	for _, addr := range candidates {
+	for idx, addr := range candidates {
+		if probeCtx.Err() != nil {
+			if lastErr == nil {
+				lastErr = probeCtx.Err()
+			}
+			break
+		}
 		attemptStart := time.Now()
 		if r.spec.Protocol == ProtocolUDP {
 			udpAddr, err := net.ResolveUDPAddr("udp", addr)
 			if err != nil {
 				lastErr = err
-				r.markBackendFailure(addr)
+				if probeCtx.Err() == nil {
+					r.markBackendFailure(addr)
+				}
 				continue
 			}
 			socket, err := net.DialUDP("udp", nil, udpAddr)
 			if err != nil {
 				lastErr = err
-				r.markBackendFailure(addr)
+				if probeCtx.Err() == nil {
+					r.markBackendFailure(addr)
+				}
 				continue
 			}
 			_ = socket.Close()
@@ -1155,10 +1175,31 @@ func (r *exitRuntime) probeBackend(ctx context.Context) SessionStatus {
 			return status
 		}
 
-		dialer := &net.Dialer{Timeout: defaultProbeTimeout}
-		conn, err := dialer.DialContext(probeCtx, "tcp", addr)
+		remainingCount := len(candidates) - idx
+		remainingBudget := time.Until(probeDeadline)
+		if remainingBudget <= 0 {
+			if lastErr == nil {
+				lastErr = context.DeadlineExceeded
+			}
+			break
+		}
+		attemptTimeout := remainingBudget
+		if remainingCount > 1 {
+			attemptTimeout = remainingBudget / time.Duration(remainingCount)
+			if attemptTimeout <= 0 {
+				attemptTimeout = remainingBudget
+			}
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(probeCtx, attemptTimeout)
+		conn, err := dialTCP(attemptCtx, addr)
+		attemptCancel()
 		if err != nil {
 			lastErr = err
+			if probeCtx.Err() != nil {
+				// Probe context expired or was canceled; avoid poisoning this or
+				// remaining candidates into cooldown.
+				break
+			}
 			r.markBackendFailure(addr)
 			continue
 		}

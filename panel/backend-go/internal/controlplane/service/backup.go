@@ -2526,10 +2526,7 @@ func backupHTTPRuleFromRule(rule HTTPRule) BackupHTTPRule {
 }
 
 func backupL4RuleFromRule(rule L4Rule) BackupL4Rule {
-	tuning := rule.Tuning
-	if len(rule.Tuning.ProxyProtocol.TrustedPeers) > 0 {
-		tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...)
-	}
+	tuning := cloneServiceL4Tuning(rule.Tuning)
 	return BackupL4Rule{
 		ID:               rule.ID,
 		AgentID:          rule.AgentID,
@@ -2711,10 +2708,7 @@ func httpRuleInputFromBackup(rule BackupHTTPRule, listenerIDMap map[int]int, egr
 func l4RuleInputFromBackup(rule BackupL4Rule, listenerIDMap map[int]int, egressProfileID *int) L4RuleInput {
 	backends := backupL4Backends(rule.Backends, rule.UpstreamHost, rule.UpstreamPort)
 	relayLayers := backupRelayLayers(rule.RelayChain, rule.RelayLayers, listenerIDMap)
-	tuning := rule.Tuning
-	if len(rule.Tuning.ProxyProtocol.TrustedPeers) > 0 {
-		tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...)
-	}
+	tuning := cloneServiceL4Tuning(rule.Tuning)
 	sniHosts := append([]string(nil), rule.SNIHosts...)
 	return L4RuleInput{
 		Name:            backupStringPtr(rule.Name),

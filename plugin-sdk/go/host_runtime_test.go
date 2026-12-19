@@ -578,6 +578,12 @@ func TestPolicyStateManageRequestAndResponseContract(t *testing.T) {
 }
 
 func TestL4RuleRequestExtendedValidation(t *testing.T) {
+	strSlicePtr := func(items ...string) *[]string {
+		s := append([]string{}, items...)
+		return &s
+	}
+	boolPtr := func(v bool) *bool { return &v }
+
 	accessLog := true
 	valid := L4RuleRequest{
 		Action:     L4RuleActionCreate,
@@ -588,8 +594,8 @@ func TestL4RuleRequestExtendedValidation(t *testing.T) {
 		ListenPort: 443,
 		Backends:   []L4RuleBackend{{Host: "127.0.0.1", Port: 20443}},
 		ListenMode: "tls_sni",
-		SNIHosts:   []string{"app.example.com", "*.media.example.com"},
-		SNIDefault: false,
+		SNIHosts:   strSlicePtr("app.example.com", "*.media.example.com"),
+		SNIDefault: boolPtr(false),
 		Tuning: &L4RuleTuning{
 			ProxyProtocol: L4RuleProxyProtocolTuning{
 				Decode:       true,
@@ -611,6 +617,46 @@ func TestL4RuleRequestExtendedValidation(t *testing.T) {
 		t.Fatalf("valid extended L4RuleRequest failed: %v", err)
 	}
 
+	// Explicit SNI clears on update must serialize as [] and false, while nil omits both for legacy hosts.
+	clearReq := L4RuleRequest{
+		Action:     L4RuleActionUpdate,
+		AgentID:    "edge-a",
+		RuleRef:    "12",
+		ListenMode: "tcp",
+		SNIHosts:   strSlicePtr(),
+		SNIDefault: boolPtr(false),
+	}
+	if err := clearReq.Validate(); err != nil {
+		t.Fatalf("valid SNI clear update failed: %v", err)
+	}
+	clearRaw, err := json.Marshal(clearReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(clearRaw), `"sni_hosts":[]`) || !strings.Contains(string(clearRaw), `"sni_default":false`) {
+		t.Fatalf("expected explicit empty sni_hosts and false sni_default on wire, got %s", string(clearRaw))
+	}
+	var clearDecoded L4RuleRequest
+	if err := json.Unmarshal(clearRaw, &clearDecoded); err != nil {
+		t.Fatal(err)
+	}
+	if clearDecoded.SNIHosts == nil || len(*clearDecoded.SNIHosts) != 0 || clearDecoded.SNIDefault == nil || *clearDecoded.SNIDefault {
+		t.Fatalf("SNI clear round-trip lost explicit clears: %+v", clearDecoded)
+	}
+
+	omittedRaw, err := json.Marshal(L4RuleRequest{
+		Action:  L4RuleActionUpdate,
+		AgentID: "edge-a",
+		RuleRef: "12",
+		Name:    "rename-only",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(omittedRaw), "sni_hosts") || strings.Contains(string(omittedRaw), "sni_default") {
+		t.Fatalf("nil SNI fields must be omitted on wire for legacy host compatibility, got %s", string(omittedRaw))
+	}
+
 	tooManyCIDRs := make([]string, L4RuleMaxIPACLCIDRs+1)
 	for i := range tooManyCIDRs {
 		tooManyCIDRs[i] = "10.0.0.1/32"
@@ -620,21 +666,29 @@ func TestL4RuleRequestExtendedValidation(t *testing.T) {
 		// SNI on UDP is rejected
 		{
 			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolUDP, ListenPort: 443,
-			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"a.example.com"},
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: strSlicePtr("a.example.com"),
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolUDP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIDefault: boolPtr(true),
 		},
 		// SNI with non-tls_sni listen mode is rejected
 		{
 			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
-			ListenMode: "tcp", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"a.example.com"},
+			ListenMode: "tcp", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: strSlicePtr("a.example.com"),
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			ListenMode: "tcp", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIDefault: boolPtr(true),
 		},
 		// Invalid SNI host (IP or double wildcard)
 		{
 			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
-			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"1.2.3.4"},
+			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: strSlicePtr("1.2.3.4"),
 		},
 		{
 			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
-			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"*.*.example.com"},
+			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: strSlicePtr("*.*.example.com"),
 		},
 		// Invalid trusted peers CIDR
 		{

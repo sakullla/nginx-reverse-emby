@@ -355,6 +355,16 @@ func cloneSnapshot(snapshot model.Snapshot) model.Snapshot {
 		for i, rule := range snapshot.L4Rules {
 			cloned.L4Rules[i].Backends = slices.Clone(rule.Backends)
 			cloned.L4Rules[i].Tuning.ProxyProtocol.TrustedPeers = slices.Clone(rule.Tuning.ProxyProtocol.TrustedPeers)
+			if rule.Tuning.IPACL != nil {
+				cloned.L4Rules[i].Tuning.IPACL = &model.L4IPACL{
+					AllowCIDRs: slices.Clone(rule.Tuning.IPACL.AllowCIDRs),
+					DenyCIDRs:  slices.Clone(rule.Tuning.IPACL.DenyCIDRs),
+				}
+			}
+			if rule.Tuning.Limits != nil {
+				limitsCopy := *rule.Tuning.Limits
+				cloned.L4Rules[i].Tuning.Limits = &limitsCopy
+			}
 			cloned.L4Rules[i].SNIHosts = slices.Clone(rule.SNIHosts)
 			cloned.L4Rules[i].EgressProfileID = clonePtr(rule.EgressProfileID)
 			cloned.L4Rules[i].RelayChain = slices.Clone(rule.RelayChain)

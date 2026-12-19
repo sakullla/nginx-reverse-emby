@@ -249,3 +249,71 @@ func TestChannelRoundRobinMultiBackendAndUnreachableProbe(t *testing.T) {
 		t.Fatalf("probe error must be single-line sanitized: %q", probed.BackendHealth.Error)
 	}
 }
+
+func TestExitRuntimeProbeSplitsBudgetAndAvoidsCooldownPoisoning(t *testing.T) {
+	// 1. Primary blackholes (blocks until attemptCtx expires), backup is healthy.
+	// With split per-candidate budget, probe must still discover backup and only
+	// put the blackholed primary into cooldown.
+	runtime := &exitRuntime{
+		spec:            SessionSpec{SessionID: "channel/e/x", Role: RoleExit, Protocol: ProtocolTCP},
+		backends:        []string{"blackhole:8080", "healthy:8080"},
+		lbStrategy:      LBStrategyFailover,
+		backendCooldown: make(map[string]time.Time),
+	}
+	runtime.probeDialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
+		if addr == "blackhole:8080" {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+
+	// Use a 200ms parent budget so each candidate gets ~100ms instead of waiting 3s.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	status := runtime.probeBackend(ctx)
+	if status.BackendHealth == nil || !status.BackendHealth.Reachable || status.BackendHealth.ActiveBackend != "healthy:8080" {
+		t.Fatalf("expected backup discovery after primary timeout, got %+v", status.BackendHealth)
+	}
+	runtime.backendMu.Lock()
+	_, primaryCooling := runtime.backendCooldown["blackhole:8080"]
+	_, backupCooling := runtime.backendCooldown["healthy:8080"]
+	runtime.backendMu.Unlock()
+	if !primaryCooling {
+		t.Fatal("expected blackholed primary to enter cooldown")
+	}
+	if backupCooling {
+		t.Fatal("healthy backup must not be in cooldown")
+	}
+
+	// 2. When parent context is already canceled/expired, probe must not dial or
+	// poison any healthy backend into cooldown.
+	poisonCheck := &exitRuntime{
+		spec:            SessionSpec{SessionID: "channel/e/x", Role: RoleExit, Protocol: ProtocolTCP},
+		backends:        []string{"primary:8080", "backup:8080"},
+		lbStrategy:      LBStrategyFailover,
+		backendCooldown: make(map[string]time.Time),
+	}
+	dialed := 0
+	poisonCheck.probeDialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
+		dialed++
+		return nil, ctx.Err()
+	}
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	canceledStatus := poisonCheck.probeBackend(canceledCtx)
+	if canceledStatus.BackendHealth == nil || canceledStatus.BackendHealth.Reachable {
+		t.Fatalf("expected unreachable health on canceled ctx, got %+v", canceledStatus.BackendHealth)
+	}
+	if dialed != 0 {
+		t.Fatalf("expected zero dials on already-canceled ctx, got %d", dialed)
+	}
+	poisonCheck.backendMu.Lock()
+	cooldownCount := len(poisonCheck.backendCooldown)
+	poisonCheck.backendMu.Unlock()
+	if cooldownCount != 0 {
+		t.Fatalf("canceled probe must not poison cooldown map, got %d entries", cooldownCount)
+	}
+}

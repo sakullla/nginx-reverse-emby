@@ -105,7 +105,7 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 	exitSupportsV2 := manager.pluginHostChannelAgentHasCapability(exitRow, channelReverseV2Cap)
 	requestedBackends := pluginHostChannelRequestedBackends(input)
 	lbStrategy := strings.ToLower(strings.TrimSpace(input.LoadBalancingStrategy))
-	requiresMultiBackend := len(requestedBackends) > 1 || lbStrategy != ""
+	requiresMultiBackend := len(requestedBackends) > 1
 	if requiresMultiBackend && !exitSupportsV2 {
 		return nil, errPluginHostChannelMultiBackendUnsupported
 	}
@@ -351,8 +351,8 @@ func (manager *PluginCapabilityManager) pluginHostChannelProbe(ctx context.Conte
 	if (protocol == "" || protocol == pluginsdk.L4RuleProtocolTCP) && len(requestedBackends) > 0 {
 		target := requestedBackends[0]
 		probeResult, probeErr := sessions.DispatchAgentTask(probeCtx, exitRow.ID, TaskTypeProbeBackendReachability, map[string]any{
-			"mode":   "tcp",
-			"target": target,
+			"mode":       "tcp",
+			"target_url": target,
 		})
 		if probeErr == nil {
 			health := pluginHostChannelFallbackReachabilityHealth(probeResult, target)

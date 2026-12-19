@@ -675,6 +675,11 @@ type L4RuleTuning struct {
 // and update carry the rule specification; enable, disable, and delete
 // address an existing rule by RuleRef only. The rule stays host-owned and is
 // attributed to the calling plugin.
+//
+// Pointer-typed optional fields such as SNIHosts, SNIDefault, AccessLogEnabled,
+// Tuning, IPACL, and Limits omit themselves when nil (preserving existing values
+// on update and remaining wire-compatible with legacy hosts) while allowing
+// explicit clears such as &[]string{}, &false, &L4RuleIPACL{}, or &L4RuleLimits{}.
 type L4RuleRequest struct {
 	Action           string               `json:"action"`
 	AgentID          string               `json:"agent_id,omitempty"`
@@ -688,8 +693,8 @@ type L4RuleRequest struct {
 	RelayLayers      [][]int              `json:"relay_layers,omitempty"`
 	RelayObfs        bool                 `json:"relay_obfs,omitempty"`
 	ListenMode       string               `json:"listen_mode,omitempty"`
-	SNIHosts         []string             `json:"sni_hosts,omitempty"`
-	SNIDefault       bool                 `json:"sni_default,omitempty"`
+	SNIHosts         *[]string            `json:"sni_hosts,omitempty"`
+	SNIDefault       *bool                `json:"sni_default,omitempty"`
 	AccessLogEnabled *bool                `json:"access_log_enabled,omitempty"`
 	IPACL            *L4RuleIPACL         `json:"ip_acl,omitempty"`
 	Limits           *L4RuleLimits        `json:"limits,omitempty"`
@@ -788,17 +793,20 @@ func (request L4RuleRequest) validateSpec() error {
 			return err
 		}
 	}
-	if len(request.SNIHosts) > 0 || request.SNIDefault {
+	hasActiveSNI := (request.SNIHosts != nil && len(*request.SNIHosts) > 0) || (request.SNIDefault != nil && *request.SNIDefault)
+	if hasActiveSNI {
 		if request.Protocol == L4RuleProtocolUDP {
 			return errors.New("l4.rule sni requires tcp protocol")
 		}
 		if request.ListenMode != "" && !strings.EqualFold(request.ListenMode, "tls_sni") {
 			return errors.New("l4.rule sni requires listen_mode tls_sni")
 		}
-		if len(request.SNIHosts) > L4RuleMaxSNIHosts {
+	}
+	if request.SNIHosts != nil {
+		if len(*request.SNIHosts) > L4RuleMaxSNIHosts {
 			return fmt.Errorf("l4.rule sni_hosts exceeds limit of %d", L4RuleMaxSNIHosts)
 		}
-		for _, host := range request.SNIHosts {
+		for _, host := range *request.SNIHosts {
 			if err := validateL4SNIHost(host); err != nil {
 				return err
 			}
