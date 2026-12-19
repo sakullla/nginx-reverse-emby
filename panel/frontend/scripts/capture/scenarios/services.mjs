@@ -4,14 +4,16 @@
 // slide-over workbench create/edit/clone + confirm modal, compact cards,
 // filtered empty), service detail (health strip, 4 tabs + slide-over edit,
 // intent-grouped advanced options) and delete modal.
-// Also checks the density target: >= 10 rows in the viewport at 1360x1000 and
-// the first row completely visible within 844px at 390px, and that the list
+// Also checks the density target: >= 11 complete rows in the viewport at
+// 1360x1000 and 900x1000 (two-line rows), >= 4 at 390 with the first row
+// completely visible within 844px, and that the list
 // never asks for /services?all, the full /agents list or per-node relay
 // listener / traffic lists (record with NRE_CAPTURE_RECORD_REQUESTS=1; the
 // services-first-load step holds only the first load of /services).
 // Fixture IDs align with devMocks/areas/services.js (id=1 Emby, id=2 Jellyfin
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
+import { isLargeScale } from '../fixtures.mjs'
 
 function isAttentionService(service) {
   if (!service) return false
@@ -183,6 +185,9 @@ export const steps = [
     name: 'services',
     order: 300,
     async run({ page, width, L, json, capture, open, withMockFlags }) {
+      // The default fixture services (Emby 家庭影院, …) do not exist in the
+      // scale fleet; scale.mjs captures the services list at scale instead.
+      if (isLargeScale) return
       const services = buildFixtureServices()
       let returnEmptyServices = false
 
@@ -331,8 +336,10 @@ export const steps = [
             backendVisible: Boolean(firstBackend && firstBackend.width > 0 && firstBackend.height > 0)
           }
         })
-        if (width >= 1360 && density.visible < 10) {
-          densityProblems.push(`expected >= 10 service rows in the viewport at ${width}px, got ${density.visible}/${density.total}`)
+        // Baseline density (08a0c0dc): 11 complete rows at 1360 and 900, 4 at 390.
+        const minRows = width >= 900 ? 11 : width <= 390 ? 4 : 0
+        if (minRows && density.visible < minRows) {
+          densityProblems.push(`expected >= ${minRows} service rows in the viewport at ${width}px, got ${density.visible}/${density.total}`)
         }
         if (width <= 390 && !density.firstFullyVisiblePhone) {
           densityProblems.push(`first service row is not completely visible within 844px at ${width}px (top=${density.firstTop}, bottom=${density.firstBottom})`)
@@ -392,7 +399,13 @@ export const steps = [
         await capture('services-workbench-clone')
         await closeWorkbenchDrawer()
 
-        // 2. Inline filters: entry node picker open, then saved views
+        // 2. Inline filters: entry node picker open, then saved views.
+        // Narrow screens fold the filter row behind the 筛选 toggle.
+        const filterToggle = page.locator('[data-testid="services-filter-toggle"]')
+        if (await filterToggle.isVisible().catch(() => false)) {
+          await filterToggle.click()
+          await capture('services-filter-row-open')
+        }
         await page.locator('[data-testid="services-filter-row"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="services-filter-agent"] .resource-picker__trigger').click()
         await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })

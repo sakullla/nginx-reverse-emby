@@ -1472,11 +1472,17 @@ defineExpose({
 .svc-wb__mini-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
+  gap: var(--space-2) var(--space-2-5);
   min-width: 0;
+  /* room for the corner count badges on the first line */
+  padding-top: 0.5rem;
 }
 
+/* The chip width depends only on its label: the count badge and the error dot
+   sit on the chip corner, so toggling an option never re-wraps the nav and
+   never shifts the content below it (no scroll jump). */
 .svc-wb__nav-item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
@@ -1514,20 +1520,29 @@ defineExpose({
 }
 
 .svc-wb__nav-count {
+  position: absolute;
+  top: -0.5rem;
+  right: -0.5625rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.125rem;
-  height: 1.125rem;
-  padding: 0 0.3rem;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 0.25rem;
   border-radius: var(--radius-full);
   background: var(--color-primary-50);
   color: var(--color-primary);
-  font-size: 0.6875rem;
+  font-size: 0.625rem;
   font-weight: var(--font-semibold);
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--color-bg-surface);
+  pointer-events: none;
 }
 
 .svc-wb__nav-error {
+  position: absolute;
+  top: -0.125rem;
+  right: -0.125rem;
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
@@ -1728,7 +1743,7 @@ defineExpose({
   }
 
   .svc-wb__mini-nav {
-    gap: var(--space-1);
+    gap: var(--space-2) var(--space-2-5);
   }
 
   .svc-wb__nav-item {

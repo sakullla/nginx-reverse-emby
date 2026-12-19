@@ -61,6 +61,26 @@
         @clear-all="clearFilters"
       >
         <template #actions>
+          <!-- Narrow screens: the filter row folds behind this toggle (active
+               filters stay visible as chips). Hidden on wide screens. -->
+          <button
+            type="button"
+            class="services-list-page__filter-toggle"
+            :class="{ 'services-list-page__filter-toggle--active': activeFilterCount > 0 || filtersOpen }"
+            :aria-expanded="filtersOpen ? 'true' : 'false'"
+            aria-controls="services-filter-row"
+            data-testid="services-filter-toggle"
+            @click="filtersOpen = !filtersOpen"
+          >
+            <span class="i-ph-funnel-simple" aria-hidden="true"></span>
+            <span>{{ t('serviceCenter.filters.toggle') }}</span>
+            <span
+              v-if="activeFilterCount > 0"
+              class="services-list-page__filter-toggle-count"
+              :aria-label="t('serviceCenter.filters.activeCount', { count: activeFilterCount })"
+            >{{ activeFilterCount }}</span>
+          </button>
+
           <button
             v-if="showAttentionPill"
             type="button"
@@ -111,8 +131,13 @@
         </template>
       </FilterToolbar>
 
-      <!-- Filters: always visible, server-side -->
-      <div class="services-list-page__filters" role="group" :aria-label="t('serviceCenter.filters.panelTitle')" data-testid="services-filter-row">
+      <!-- Filters: server-side; always visible on wide screens, behind the
+           toggle on narrow screens -->
+      <div
+        id="services-filter-row"
+        class="services-list-page__filters"
+        :class="{ 'services-list-page__filters--collapsed': !filtersOpen }"
+        role="group" :aria-label="t('serviceCenter.filters.panelTitle')" data-testid="services-filter-row">
         <div class="services-list-page__filter">
           <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
           <NodePicker
@@ -629,6 +654,13 @@ watch(items, (nextItems) => {
   selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
 })
 
+// Narrow screens only (CSS): the filter row is folded until opened.
+const filtersOpen = ref(false)
+const activeFilterCount = computed(() => (
+  [agentFilter.value, viaAgentFilter.value, statusFilter.value, tagFilter.value].filter(Boolean).length +
+  (sortKey.value !== DEFAULT_SORT ? 1 : 0)
+))
+
 const hasActiveFilters = computed(() => Boolean(
   agentFilter.value || viaAgentFilter.value || statusFilter.value || tagFilter.value || qParam.value
 ))
@@ -1012,6 +1044,58 @@ async function confirmDelete() {
   white-space: nowrap;
 }
 
+/* Shown only where the filter row folds (see the 1100px media query). */
+.services-list-page__filter-toggle {
+  display: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.services-list-page__filter-toggle > .i-ph-funnel-simple {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.services-list-page__filter-toggle:hover {
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.services-list-page__filter-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.services-list-page__filter-toggle--active {
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border-default));
+  color: var(--color-text-primary);
+}
+
+.services-list-page__filter-toggle-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3rem;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 0.6875rem;
+  font-weight: var(--font-semibold);
+}
+
 .services-list-page__attention-pill {
   display: inline-flex;
   align-items: center;
@@ -1099,6 +1183,7 @@ async function confirmDelete() {
 }
 
 .services-list-page__list :deep(.resource-list__header) {
+  min-height: 2rem;
   padding: 0;
 }
 
@@ -1223,9 +1308,24 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
+/* Narrow screens: the filter row folds behind the toggle so the list starts
+   right below the toolbar; opened, it uses three columns. */
 @media (max-width: 1100px) {
   .services-list-page__filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .services-list-page__filters--collapsed {
+    display: none;
+  }
+
+  .services-list-page__filter-toggle {
+    display: inline-flex;
+  }
+
+  /* Keep search, kind segments and the tools on one line down to tablets. */
+  .services-list-page :deep(.filter-toolbar__bar > .filter-toolbar__search) {
+    flex-basis: 10rem;
   }
 }
 
@@ -1237,6 +1337,13 @@ async function confirmDelete() {
 }
 
 @media (max-width: 640px) {
+  /* Longer labels (en-US) wrap the tools instead of pushing them off-screen. */
+  .services-list-page :deep(.filter-toolbar__bar > .filter-toolbar__tools) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
   .services-list-page__filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

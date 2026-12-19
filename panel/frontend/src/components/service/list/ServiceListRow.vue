@@ -145,7 +145,7 @@
     </span>
 
     <!-- Certificate expiry -->
-    <span class="svc-row__cell svc-row__cert-cell">
+    <span class="svc-row__cell svc-row__cert-cell" :class="{ 'svc-row__cert-cell--na': !certInfo.applicable }">
       <span class="svc-row__cell-label">{{ t('serviceCenter.fields.certificate') }}</span>
       <span
         v-if="certInfo.applicable"
@@ -343,7 +343,7 @@ function handleMenuSelect(item) {
 <style scoped>
 /* Dense row. Columns are shared with the list header in ServicesListPage
    through --svc-cols; below 960px of list width the row folds into two
-   lines (name + switch/menu, then the other facts). */
+   lines (name + address + switch/menu, then status and the other facts). */
 .svc-row {
   display: grid;
   grid-template-columns: var(--svc-cols);
@@ -351,8 +351,8 @@ function handleMenuSelect(item) {
   column-gap: var(--space-3);
   row-gap: var(--space-1);
   box-sizing: border-box;
-  min-height: 3.25rem;
-  padding: var(--space-1-5) var(--space-4);
+  min-height: 3rem;
+  padding: var(--space-1) var(--space-4);
   border-bottom: 1px solid var(--color-border-subtle);
   min-width: 0;
   transition: background-color var(--duration-fast) var(--ease-default);
@@ -403,7 +403,7 @@ function handleMenuSelect(item) {
 
 .svc-row__main {
   display: grid;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -412,6 +412,7 @@ function handleMenuSelect(item) {
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
+  min-height: 1.25rem;
 }
 
 .svc-row__kind {
@@ -427,6 +428,7 @@ function handleMenuSelect(item) {
   color: var(--color-text-primary);
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
+  line-height: 1.25rem;
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -505,8 +507,8 @@ button.svc-row__tag:hover {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.375rem;
-  height: 1.375rem;
+  width: 1.25rem;
+  height: 1.25rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -532,7 +534,7 @@ button.svc-row__tag:hover {
   gap: var(--space-1-5);
   min-width: 0;
   font-size: var(--text-xs);
-  line-height: 1.35;
+  line-height: 1rem;
 }
 
 .svc-row__notice::before {
@@ -670,23 +672,47 @@ button.svc-row__tag:hover {
   display: contents;
 }
 
-/* Two-line layout when the list is narrower than 960px: name and the
-   switch/menu on line 1, status and the other facts on line 2. */
+/* Two-line layout when the list is narrower than 960px: name, address and
+   the switch/menu on line 1, status and the other facts on line 2. An
+   attention notice adds one short line under line 1. */
 @container svc-list (max-width: 960px) {
   .svc-row,
   .svc-row--selectable {
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "main main actions"
-      "status facts facts";
-    padding: var(--space-2-5) var(--space-3);
+      "status facts actions";
+    row-gap: var(--space-1);
+    padding: var(--space-1-5) var(--space-3);
+  }
+
+  /* Name and address side by side; the address wraps under the name only
+     when the row is too narrow for both (phones). */
+  .svc-row__main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1px var(--space-3);
+  }
+
+  .svc-row__title-line {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+
+  .svc-row__address {
+    flex: 1 1 12rem;
+  }
+
+  .svc-row__notice {
+    flex: 1 0 100%;
   }
 
   .svc-row--selectable {
     grid-template-columns: 1.25rem auto minmax(0, 1fr) auto;
     grid-template-areas:
       "select main main actions"
-      ". status facts facts";
+      ". status facts actions";
   }
 
   .svc-row__select { grid-area: select; }
@@ -699,7 +725,7 @@ button.svc-row__tag:hover {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-3);
+    gap: 2px var(--space-3);
     min-width: 0;
   }
 
@@ -716,9 +742,36 @@ button.svc-row__tag:hover {
     color: var(--color-text-muted);
   }
 
+  /* The certificate text carries its own lock icon; a service without a
+     certificate (ports) shows no certificate cell on the fact line. */
   .svc-row__backend .svc-row__cell-label,
-  .svc-row__node .svc-row__cell-label {
+  .svc-row__node .svc-row__cell-label,
+  .svc-row__cert-cell .svc-row__cell-label,
+  .svc-row__cert-cell--na {
     display: none;
+  }
+}
+
+/* Phones: the switch/menu stay on the name line so the facts get the full
+   row width under it. */
+@container svc-list (max-width: 560px) {
+  .svc-row,
+  .svc-row--selectable {
+    grid-template-areas:
+      "main main actions"
+      "status facts facts";
+    align-items: start;
+  }
+
+  .svc-row--selectable {
+    grid-template-areas:
+      "select main main actions"
+      ". status facts facts";
+  }
+
+  .svc-row__select,
+  .svc-row__status {
+    align-self: start;
   }
 }
 </style>

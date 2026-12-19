@@ -136,7 +136,9 @@ export default {
       sortNameAsc: 'Name A–Z',
       sortStatusAsc: 'By status',
       viaNode: 'Via node',
-      viaNodeAria: 'Filter by a node on the path'
+      viaNodeAria: 'Filter by a node on the path',
+      toggle: 'Filters',
+      activeCount: '{count} active filters'
     },
     list: {
       columnService: 'Service',

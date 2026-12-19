@@ -136,7 +136,9 @@ export default {
       sortNameAsc: '名称 A-Z',
       sortStatusAsc: '按状态排序',
       viaNode: '经过节点',
-      viaNodeAria: '按路径经过的节点筛选'
+      viaNodeAria: '按路径经过的节点筛选',
+      toggle: '筛选',
+      activeCount: '{count} 个筛选条件生效'
     },
     list: {
       columnService: '服务',

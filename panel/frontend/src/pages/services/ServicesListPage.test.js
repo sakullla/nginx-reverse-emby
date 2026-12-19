@@ -536,6 +536,26 @@ describe('ServicesListPage', () => {
     expect(route.query.agentId).toBeUndefined()
   })
 
+  it('folds the filter row behind the narrow-screen toggle, which counts the active filters', async () => {
+    route.query = { agent_id: 'edge-1', status: 'failed', sort: 'name' }
+    const wrapper = mountPage()
+    await settle()
+    const toggle = wrapper.get('[data-testid="services-filter-toggle"]')
+    const row = wrapper.get('[data-testid="services-filter-row"]')
+    expect(toggle.attributes('aria-controls')).toBe(row.attributes('id'))
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.text()).toContain('筛选')
+    expect(toggle.text()).toContain('3')
+    // Folded only by the narrow-screen media query; the controls stay mounted.
+    expect(row.classes()).toContain('services-list-page__filters--collapsed')
+    expect(row.find('[data-testid="services-filter-agent"]').exists()).toBe(true)
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(row.classes()).not.toContain('services-list-page__filters--collapsed')
+    // Active filters stay visible as chips while the row is folded.
+    expect(wrapper.find('[data-testid="filter-chip-agent_id"]').exists()).toBe(true)
+  })
+
   it('saves, applies and deletes saved views in localStorage nre_services_saved_views', async () => {
     route.query = { kind: 'port', agent_id: 'edge-1', status: 'failed' }
     const wrapper = mountPage()

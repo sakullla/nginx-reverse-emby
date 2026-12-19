@@ -7,6 +7,8 @@
 // summary modal, submit result, and single-node hiding (singleNode dev mock
 // flag). Port: 4 access mode cards + quick ports with hidden 0.0.0.0 listen
 // host, range (+ cap error), TLS SNI, proxy.
+import { isLargeScale } from '../fixtures.mjs'
+
 export function createFixtureState() {
   return {
     createdService: null
@@ -135,6 +137,9 @@ export const steps = [
     name: 'services-wizard',
     order: 310,
     async run({ page, L, capture, open, withMockFlags }) {
+      // Relies on default-fixture names and conflicts; scale.mjs covers the
+      // publish form's relay hop pickers at scale.
+      if (isLargeScale) return
       // Non-blocking submit: enabled immediately when required fields are filled.
       const waitSubmitReady = () => page.locator('[data-testid="wizard-submit-btn"]:not([disabled])').waitFor({ timeout: 5000 })
       const center = (locator) => locator.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
