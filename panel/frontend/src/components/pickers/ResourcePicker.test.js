@@ -1,0 +1,364 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import ResourcePicker from './ResourcePicker.vue'
+import { recentStorageKey, resetRecentPicksCache } from './recentPicks.js'
+
+function makeItems(count, offset = 0) {
+  return Array.from({ length: count }, (_, index) => ({ id: `n-${offset + index}`, name: `Node ${offset + index}` }))
+}
+
+let wrapper
+
+function mountPicker(props = {}) {
+  wrapper = mount(ResourcePicker, {
+    attachTo: document.body,
+    props: {
+      kind: 'test',
+      items: makeItems(10),
+      total: 10,
+      'onUpdate:modelValue': (value) => wrapper.setProps({ modelValue: value }),
+      ...props
+    }
+  })
+  return wrapper
+}
+
+const panel = () => document.body.querySelector('.resource-picker__panel')
+const search = () => document.body.querySelector('.resource-picker__search-input')
+const list = () => document.body.querySelector('[role="listbox"]')
+const options = () => Array.from(document.body.querySelectorAll('[role="option"]'))
+const optionByKey = (key) => document.body.querySelector(`[role="option"][data-key="${key}"]:not([data-pinned])`)
+
+async function openPicker() {
+  await wrapper.get('.resource-picker__trigger').trigger('click')
+  await nextTick()
+  await nextTick()
+}
+
+async function key(name, target = search()) {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+  await nextTick()
+  await nextTick()
+}
+
+function activeKey() {
+  const id = search().getAttribute('aria-activedescendant')
+  return id ? document.getElementById(id)?.getAttribute('data-key') : null
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  resetRecentPicksCache()
+})
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+})
+
+describe('ResourcePicker single mode', () => {
+  it('opens a listbox popover, selects one item, closes and remembers it as recent', async () => {
+    mountPicker({ modelValue: '' })
+    const trigger = wrapper.get('.resource-picker__trigger')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(trigger.text()).toContain('请选择')
+    expect(panel()).toBeNull()
+
+    await openPicker()
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(search().getAttribute('role')).toBe('combobox')
+    expect(search().getAttribute('aria-controls')).toBe(list().id)
+    expect(document.activeElement).toBe(search())
+    expect(options().length).toBe(10)
+
+    optionByKey('n-3').click()
+    await nextTick()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual(['n-3'])
+    expect(wrapper.emitted('change').at(-1)[0]).toMatchObject({ id: 'n-3' })
+    expect(panel()).toBeNull()
+    expect(wrapper.get('.resource-picker__trigger').text()).toContain('Node 3')
+    expect(JSON.parse(localStorage.getItem(recentStorageKey('test')))).toEqual(['n-3'])
+  })
+
+  it('clears the single value to emptyValue', async () => {
+    mountPicker({ modelValue: 'n-1', emptyValue: '' })
+    await wrapper.get('.resource-picker__clear').trigger('click')
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([''])
+  })
+
+  it('shows the selected label from knownItems before the list is loaded', () => {
+    mountPicker({ modelValue: 'x-9', items: [], total: 0, knownItems: [{ id: 'x-9', name: 'Tokyo edge' }] })
+    expect(wrapper.get('.resource-picker__trigger').text()).toContain('Tokyo edge')
+  })
+})
+
+describe('ResourcePicker multi mode', () => {
+  it('toggles items without closing and collapses chips to +N', async () => {
+    mountPicker({ multiple: true, modelValue: [], maxChips: 2 })
+    await openPicker()
+    expect(list().getAttribute('aria-multiselectable')).toBe('true')
+
+    optionByKey('n-1').click()
+    await nextTick()
+    optionByKey('n-2').click()
+    await nextTick()
+    optionByKey('n-4').click()
+    await nextTick()
+    expect(panel()).not.toBeNull()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['n-1', 'n-2', 'n-4']])
+    expect(optionByKey('n-2').getAttribute('aria-selected')).toBe('true')
+
+    const chips = wrapper.findAll('.resource-picker__chip')
+    expect(chips.map((chip) => chip.text())).toEqual(['Node 1', 'Node 2', '+1'])
+
+    optionByKey('n-2').click()
+    await nextTick()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['n-1', 'n-4']])
+
+    document.body.querySelector('[data-action="clear"]').click()
+    await nextTick()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([[]])
+  })
+
+  it('selects all matching ids through fetchAllIds and keeps existing picks', async () => {
+    const fetchAllIds = vi.fn().mockResolvedValue({ ids: ['n-1', 'm-1', 'm-2'], total: 3, truncated: false })
+    mountPicker({ multiple: true, modelValue: ['k-0', 'n-1'], total: 4321, fetchAllIds })
+    await openPicker()
+    const button = document.body.querySelector('[data-action="select-all-matching"]')
+    expect(button.textContent).toContain('全选当前筛选结果 (4321)')
+    button.click()
+    await flushPromises()
+    expect(fetchAllIds).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['k-0', 'n-1', 'm-1', 'm-2']])
+
+    // Esc still closes while focus sits on a panel button.
+    const clear = document.body.querySelector('[data-action="clear"]')
+    clear.focus()
+    await key('Escape', clear)
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('.resource-picker__trigger').element)
+  })
+
+  it('reports a truncated or failed select-all', async () => {
+    const fetchAllIds = vi.fn()
+      .mockResolvedValueOnce({ ids: ['a', 'b'], total: 20000, truncated: true })
+      .mockRejectedValueOnce(new Error('boom'))
+    mountPicker({ multiple: true, modelValue: [], total: 20000, fetchAllIds })
+    await openPicker()
+    document.body.querySelector('[data-action="select-all-matching"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.resource-picker__notice').textContent).toContain('仅选择了前 2 项')
+    document.body.querySelector('[data-action="select-all-matching"]').click()
+    await flushPromises()
+    expect(document.body.querySelector('.resource-picker__notice--error').textContent).toContain('全选失败')
+  })
+})
+
+describe('ResourcePicker keyboard and ARIA', () => {
+  const disabledReason = (item) => (item.id === 'n-1' ? 'offline' : '')
+
+  it('supports arrows, Home/End, Enter and Esc and skips disabled options', async () => {
+    mountPicker({ modelValue: '', disabledReason })
+    const trigger = wrapper.get('.resource-picker__trigger')
+    await key('ArrowDown', trigger.element)
+    expect(panel()).not.toBeNull()
+    expect(document.activeElement).toBe(search())
+    expect(activeKey()).toBe('n-0')
+
+    await key('ArrowDown')
+    expect(activeKey()).toBe('n-2')
+    await key('ArrowUp')
+    expect(activeKey()).toBe('n-0')
+    await key('End')
+    expect(activeKey()).toBe('n-9')
+    await key('Home')
+    expect(activeKey()).toBe('n-0')
+
+    const active = document.getElementById(search().getAttribute('aria-activedescendant'))
+    expect(active.classList.contains('resource-picker__option--active')).toBe(true)
+
+    await key('ArrowDown')
+    await key('Enter')
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual(['n-2'])
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(trigger.element)
+
+    await key('ArrowDown', trigger.element)
+    expect(panel()).not.toBeNull()
+    expect(activeKey()).toBe('n-2')
+    await key('Escape')
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(trigger.element)
+    expect(wrapper.emitted('update:modelValue').length).toBe(1)
+  })
+
+  it('opens with type-ahead into the search', async () => {
+    mountPicker({ modelValue: '' })
+    await key('e', wrapper.get('.resource-picker__trigger').element)
+    expect(panel()).not.toBeNull()
+    expect(search().value).toBe('e')
+    expect(wrapper.emitted('update:search').at(-1)).toEqual(['e'])
+  })
+
+  it('marks disabled options with a reason and ignores clicks on them', async () => {
+    mountPicker({ modelValue: '', disabledReason })
+    await openPicker()
+    const disabled = optionByKey('n-1')
+    expect(disabled.getAttribute('aria-disabled')).toBe('true')
+    expect(disabled.getAttribute('title')).toBe('offline')
+    expect(disabled.textContent).toContain('offline')
+    disabled.click()
+    await nextTick()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(panel()).not.toBeNull()
+  })
+
+  it('closes on an outside mousedown without stealing focus', async () => {
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    mountPicker({ modelValue: '' })
+    await openPicker()
+    outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    await nextTick()
+    expect(panel()).toBeNull()
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+})
+
+describe('ResourcePicker data states', () => {
+  it('shows loading, empty and error states with retry', async () => {
+    mountPicker({ items: [], total: 0, loading: true })
+    await openPicker()
+    expect(document.body.querySelector('.resource-picker__state[role="status"]')).not.toBeNull()
+
+    await wrapper.setProps({ loading: false })
+    expect(document.body.querySelector('.resource-picker__state').textContent).toContain('没有匹配的结果')
+
+    await wrapper.setProps({ error: new Error('network down') })
+    const alert = document.body.querySelector('[role="alert"]')
+    expect(alert.textContent).toContain('加载失败')
+    expect(alert.textContent).toContain('network down')
+    alert.querySelector('[data-action="retry"]').click()
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+
+  it('offers retry in the footer when a later page fails', async () => {
+    mountPicker({ items: makeItems(50), total: 120, hasMore: true, error: new Error('page 2 failed') })
+    await openPicker()
+    expect(options().length).toBeGreaterThan(0)
+    document.body.querySelector('.resource-picker__footer [data-action="retry"]').click()
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+  })
+
+  it('emits search and filter updates for the server-side query', async () => {
+    const filterGroups = [{ key: 'status', label: 'Status', options: [{ value: 'all', label: '全部' }, { value: 'online', label: '在线' }] }]
+    mountPicker({ filterGroups, filters: { status: 'all' } })
+    await openPicker()
+    const input = search()
+    input.value = 'tok'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.emitted('update:search').at(-1)).toEqual(['tok'])
+
+    const chip = document.body.querySelector('[data-filter="status:online"]')
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    chip.click()
+    expect(wrapper.emitted('update:filters').at(-1)).toEqual([{ status: 'online' }])
+
+    await wrapper.setProps({ filters: { status: 'online' } })
+    expect(document.body.querySelector('[data-filter="status:online"]').getAttribute('aria-pressed')).toBe('true')
+  })
+})
+
+describe('ResourcePicker at scale', () => {
+  it('keeps the rendered option count bounded with 5000 items and loads more near the end', async () => {
+    mountPicker({ items: makeItems(5000), total: 6000, hasMore: true, multiple: true, modelValue: [] })
+    await openPicker()
+    expect(options().length).toBeLessThanOrEqual(Math.ceil(320 / 48) + 2 * 6)
+    expect(wrapper.emitted('load-more')).toBeUndefined()
+
+    const viewport = list()
+    viewport.scrollTop = 5000 * 48 - 320
+    viewport.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(options().length).toBeLessThanOrEqual(Math.ceil(320 / 48) + 2 * 6)
+    expect(optionByKey('n-4999')).not.toBeNull()
+    expect(wrapper.emitted('load-more')).toHaveLength(1)
+
+    // A pending page does not ask again; End on the last loaded row does once it settles.
+    await wrapper.setProps({ loadingMore: true })
+    viewport.dispatchEvent(new Event('scroll'))
+    expect(wrapper.emitted('load-more')).toHaveLength(1)
+    expect(document.body.querySelector('.resource-picker__footer').textContent).toContain('正在加载更多')
+    await wrapper.setProps({ loadingMore: false })
+    await key('End')
+    expect(activeKey()).toBe('n-4999')
+    expect(wrapper.emitted('load-more').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('renders the selected option in view when keyboard navigation jumps far', async () => {
+    mountPicker({ items: makeItems(5000), total: 5000, modelValue: 'n-2500' })
+    await openPicker()
+    expect(activeKey()).toBe('n-2500')
+    expect(optionByKey('n-2500')).not.toBeNull()
+  })
+})
+
+describe('ResourcePicker recent items', () => {
+  it('pins recent picks while the search and filters are at their defaults', async () => {
+    localStorage.setItem(recentStorageKey('test'), JSON.stringify(['n-7', 'gone']))
+    mountPicker({ modelValue: '' })
+    await openPicker()
+    const pinned = document.body.querySelectorAll('[role="option"][data-pinned="true"]')
+    expect(pinned).toHaveLength(1)
+    expect(pinned[0].getAttribute('data-key')).toBe('n-7')
+    expect(document.body.querySelector('.resource-picker__group-label').textContent).toContain('最近使用')
+
+    const input = search()
+    input.value = 'x'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-pinned="true"]')).toHaveLength(0)
+  })
+
+  it('keeps at most 8 recent picks, newest first', async () => {
+    mountPicker({ multiple: true, modelValue: [] })
+    await openPicker()
+    for (let index = 0; index < 10; index += 1) {
+      optionByKey(`n-${index}`)?.click()
+      await nextTick()
+    }
+    const stored = JSON.parse(localStorage.getItem(recentStorageKey('test')))
+    expect(stored).toHaveLength(8)
+    expect(stored[0]).toBe('n-9')
+  })
+})
+
+describe('ResourcePicker bottom sheet', () => {
+  let width
+  beforeEach(() => {
+    width = window.innerWidth
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+  })
+
+  it('becomes a bottom sheet below 640px', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    mountPicker({ modelValue: '' })
+    await openPicker()
+    expect(panel().classList.contains('resource-picker__panel--sheet')).toBe(true)
+    expect(document.body.querySelector('.resource-picker__backdrop')).not.toBeNull()
+  })
+
+  it('stays a popover at desktop widths', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1360 })
+    mountPicker({ modelValue: '' })
+    await openPicker()
+    expect(panel().classList.contains('resource-picker__panel--sheet')).toBe(false)
+    expect(panel().style.position).toBe('fixed')
+  })
+})
