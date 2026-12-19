@@ -13,6 +13,7 @@ vi.mock('../../context/useAuthState', () => ({ useAuthState: () => ({ hasToken: 
 
 import NodePicker from './NodePicker.vue'
 import { recentStorageKey, resetRecentPicksCache } from './recentPicks.js'
+import { resetPickerStack } from './pickerStack.js'
 
 const TOTAL = 120
 
@@ -80,6 +81,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   resetRecentPicksCache()
+  resetPickerStack()
   api.fetchAgentOptions.mockReset()
   api.fetchAgentOptions.mockImplementation(async (params) => {
     if (params.idsOnly) return { ids: ['n-0', 'n-2', 'n-3'], total: 3, truncated: false }
@@ -168,17 +170,69 @@ describe('NodePicker', () => {
   })
 
   it('selects all matching through ids_only with the active filters', async () => {
-    mountPicker({ modelValue: [], multiple: true, requireOnline: true })
+    api.fetchAgentOptions.mockImplementation(async (params) => {
+      if (params.idsOnly) return { ids: ['n-0', 'n-2', 'n-3'], total: 3, truncated: false }
+      if (params.ids) return { items: params.ids.map((id) => node(Number(String(id).slice(2)))), total: params.ids.length, page: 1, page_size: params.ids.length }
+      return page(params)
+    })
+    mountPicker({ modelValue: [], multiple: true })
     await openPicker()
     const button = document.body.querySelector('[data-action="select-all-matching"]')
     expect(button.textContent).toContain('(120)')
     button.click()
     await settle()
     const idsOnlyCall = api.fetchAgentOptions.mock.calls.map(([params]) => params).find((params) => params.idsOnly)
-    expect(idsOnlyCall).toMatchObject({ idsOnly: true, status: 'online' })
+    expect(idsOnlyCall).toEqual({ idsOnly: true })
     expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['n-0', 'n-2', 'n-3']])
     await settle()
     expect(wrapper.findAll('.resource-picker__chip').map((chip) => chip.text())).toEqual(['Node 0', 'Node 2', 'Node 3'])
+  })
+
+  it('with requireOnline selects every non-offline match, failed and pending included, and counts them', async () => {
+    const status = (index) => (index % 5 === 1 ? 'offline' : index % 5 === 2 ? 'failed' : index % 5 === 3 ? 'pending' : 'online')
+    api.fetchAgentOptions.mockImplementation(async (params) => {
+      const all = Array.from({ length: TOTAL }, (_, index) => ({ ...node(index), status: status(index), online: status(index) !== 'offline' }))
+      const matched = params.status ? all.filter((item) => item.status === params.status) : all
+      if (params.idsOnly) return { ids: matched.map((item) => item.id), total: matched.length, truncated: false }
+      const size = params.pageSize || 50
+      const start = ((params.page || 1) - 1) * size
+      return { items: matched.slice(start, start + size), total: matched.length, page: params.page || 1, page_size: size }
+    })
+    mountPicker({ modelValue: [], multiple: true, requireOnline: true })
+    await openPicker()
+    await settle()
+    // 120 matches, 24 of them offline.
+    const button = document.body.querySelector('[data-action="select-all-matching"]')
+    expect(button.textContent).toContain('(96)')
+    // Failed and pending nodes are online and stay pickable.
+    expect(optionByKey('n-2').getAttribute('aria-disabled')).toBeNull()
+    expect(optionByKey('n-3').getAttribute('aria-disabled')).toBeNull()
+    expect(optionByKey('n-1').getAttribute('aria-disabled')).toBe('true')
+    button.click()
+    await settle()
+    const idsOnlyCalls = api.fetchAgentOptions.mock.calls.map(([params]) => params).filter((params) => params.idsOnly)
+    expect(idsOnlyCalls).toEqual(expect.arrayContaining([{ idsOnly: true }, { idsOnly: true, status: 'offline' }]))
+    const picked = wrapper.emitted('update:modelValue').at(-1)[0]
+    expect(picked).toHaveLength(96)
+    expect(picked).toContain('n-2')
+    expect(picked).toContain('n-3')
+    expect(picked).not.toContain('n-1')
+
+    // The offline chip has nothing to select.
+    document.body.querySelector('[data-filter="status:offline"]').click()
+    await settle()
+    expect(document.body.querySelector('[data-action="select-all-matching"]')).toBeNull()
+  })
+
+  it('pins only recent nodes inside the fixed tag scope', async () => {
+    localStorage.setItem(recentStorageKey('node'), JSON.stringify(['n-4', 'n-5']))
+    mountPicker({ modelValue: '', tag: 'jp' })
+    await openPicker()
+    await settle()
+    expect(listCalls()[0]).toMatchObject({ tag: 'jp' })
+    // n-4 carries jp, n-5 only hk/edge/cn2.
+    const pinned = Array.from(document.body.querySelectorAll('[data-pinned="true"]')).map((row) => row.getAttribute('data-key'))
+    expect(pinned).toEqual(['n-4'])
   })
 
   it('shows an error with retry and recovers', async () => {

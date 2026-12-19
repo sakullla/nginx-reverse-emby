@@ -20,6 +20,7 @@
     :disabled-reason="reasonFor"
     :filter-groups="filterGroups"
     :fetch-all-ids="multiple ? fetchAllIds : null"
+    :recent-filter="inScope"
     :empty-value="emptyValue"
     :placeholder="placeholder || pickerText('listenerPlaceholder')"
     :search-placeholder="searchPlaceholder || pickerText('listenerSearch')"
@@ -38,6 +39,18 @@
     @open="open = true"
     @close="open = false"
   >
+    <template v-if="!agentId" #filters>
+      <div class="relay-listener-picker__node-filter" role="group" :aria-label="pickerText('nodeFilter')">
+        <span class="relay-listener-picker__filter-label" aria-hidden="true">{{ pickerText('nodeFilter') }}</span>
+        <NodePicker
+          v-model="nodeFilter"
+          class="relay-listener-picker__node-select"
+          kind="relay_listener_node_filter"
+          :placeholder="pickerText('allNodes')"
+          :aria-label="pickerText('nodeFilter')"
+        />
+      </div>
+    </template>
     <template #option="{ item, reason }">
       <span class="relay-listener-picker__main">
         <span class="relay-listener-picker__title">
@@ -60,6 +73,7 @@
 // ("已在第 N 跳使用"), so the user sees why they cannot be picked.
 import { computed, ref } from 'vue'
 import ResourcePicker from './ResourcePicker.vue'
+import NodePicker from './NodePicker.vue'
 import { pickerText } from './pickerMessages.js'
 import { listenerStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
@@ -76,8 +90,11 @@ const props = defineProps({
   // Listener ids used by the hops of the chain, in hop order: entry i is hop
   // i + 1 (null for an empty hop). Entries may also be { id, hop }.
   excludeIds: { type: Array, default: () => [] },
-  // Fixed node filter (agent id); empty means every node.
+  // Fixed node filter (agent id); empty means every node and offers a node
+  // filter inside the popover instead.
   agentId: { type: String, default: '' },
+  // Tag chips offered in the popover (for example from facets).
+  tags: { type: Array, default: () => [] },
   // Disabled listeners stay visible but cannot be picked.
   requireEnabled: { type: Boolean, default: false },
   disabledItem: { type: Function, default: null },
@@ -100,7 +117,11 @@ const emit = defineEmits(['update:modelValue', 'change'])
 const pickerRef = ref(null)
 const open = ref(false)
 const search = ref('')
-const filters = ref({ enabled: 'all' })
+const filters = ref({ enabled: 'all', tag: '' })
+// Node chosen in the popover's node filter (only without a fixed agentId).
+const nodeFilter = ref('')
+const scopeAgentId = computed(() => props.agentId || nodeFilter.value || '')
+const activeTag = computed(() => filters.value.tag || '')
 
 const enabledFilter = computed(() => {
   if (filters.value.enabled === 'enabled') return true
@@ -110,8 +131,9 @@ const enabledFilter = computed(() => {
 
 const source = useRelayListenerOptions({
   q: search,
-  agentId: computed(() => props.agentId),
+  agentId: scopeAgentId,
   enabled: enabledFilter,
+  tag: activeTag,
   pageSize: computed(() => props.pageSize),
   queryEnabled: open,
   debounceMs: props.debounceMs
@@ -146,15 +168,33 @@ const knownItems = computed(() => [
   ...(selectedLookup.data.value?.items || [])
 ])
 
-const filterGroups = computed(() => [{
-  key: 'enabled',
-  label: pickerText('statusFilter'),
-  options: [
-    { value: 'all', label: pickerText('filterAll') },
-    { value: 'enabled', label: pickerText('statusEnabled') },
-    { value: 'disabled', label: pickerText('statusDisabled') }
-  ]
-}])
+const filterGroups = computed(() => {
+  const groups = [{
+    key: 'enabled',
+    label: pickerText('statusFilter'),
+    options: [
+      { value: 'all', label: pickerText('filterAll') },
+      { value: 'enabled', label: pickerText('statusEnabled') },
+      { value: 'disabled', label: pickerText('statusDisabled') }
+    ]
+  }]
+  const tagOptions = [...new Set((props.tags || []).map((tag) => String(tag)).filter(Boolean))]
+  if (tagOptions.length) {
+    groups.push({
+      key: 'tag',
+      label: pickerText('tagFilter'),
+      options: [{ value: '', label: pickerText('filterAll') }, ...tagOptions.map((tag) => ({ value: tag, label: tag }))]
+    })
+  }
+  return groups
+})
+
+// Recent picks follow the node scope (fixed agentId or the node filter), so
+// a listener on another node is never offered here.
+function inScope(item) {
+  const agent = scopeAgentId.value
+  return !agent || item?.agent_id === agent
+}
 
 function itemKey(item) {
   return item?.id
@@ -200,7 +240,7 @@ async function fetchAllIds() {
     if (enabled === false) return { ids: [], total: 0, truncated: false }
     enabled = true
   }
-  const result = await fetchAllMatchingRelayListenerIds({ q: source.searchQuery.value, agentId: props.agentId, enabled })
+  const result = await fetchAllMatchingRelayListenerIds({ q: source.searchQuery.value, agentId: scopeAgentId.value, enabled, tag: activeTag.value })
   const ids = (result?.ids || []).filter((id) => !usedHops.value.has(String(id)))
   return { ...result, ids }
 }
@@ -222,6 +262,24 @@ defineExpose({
 </script>
 
 <style scoped>
+.relay-listener-picker__node-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.relay-listener-picker__filter-label {
+  flex: 0 0 auto;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.relay-listener-picker__node-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .relay-listener-picker__main {
   display: flex;
   flex: 1 1 auto;

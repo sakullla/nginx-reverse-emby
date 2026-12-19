@@ -503,7 +503,8 @@ export const MAX_RELAY_LISTENER_OPTION_IDS = 10000
 /**
  * GET /relay-listeners/options: picker rows {id, name, agent_id, agent_name,
  * host, port, enabled, status, tags}. q searches id, name, host, port, node
- * name and tags; agent_id, enabled, exclude_ids and ids filter; ids_only
+ * name and tags; agent_id, enabled, tag (CSV, any of), exclude_ids and ids
+ * filter; ids_only
  * returns { ids, total, truncated } of every match (capped at 10000).
  * page_size is capped at 200.
  */
@@ -514,12 +515,14 @@ export async function fetchRelayListenerOptions(params = {}) {
   const agentId = resolveMockListAgentId(params)
   const enabled = typeof params.enabled === 'boolean' ? params.enabled : null
   const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
+  const tags = parseMockIdList(params.tag)
   const wanted = parseMockIdList(params.ids)
   const wantedSet = wanted.length ? new Set(wanted) : null
   let options = listMockRelayListeners(agentId).map(relayListenerOption).filter((option) => {
     if (wantedSet && !wantedSet.has(String(option.id))) return false
     if (excluded.has(String(option.id))) return false
     if (enabled !== null && option.enabled !== enabled) return false
+    if (tags.length && !tags.some((tag) => option.tags.includes(tag))) return false
     return relayOptionMatches(option, q)
   })
   options = sortMockItems(options, params.sort || 'id', RELAY_SORT_ACCESSORS)

@@ -149,6 +149,17 @@ describe('useRelayListenerOptions', () => {
     expect(api.fetchRelayListenerOptions).toHaveBeenLastCalledWith({ agentId: 'edge', enabled: true, excludeIds: ['2', '3', '9'], pageSize: 50, page: 1 })
     wrapper.unmount()
   })
+
+  it('passes the tag filter as a sorted CSV', async () => {
+    const tag = ref('')
+    const { wrapper } = mountHook(() => useRelayListenerOptions({ tag, debounceMs: 0 }))
+    await flushPromises()
+    expect(api.fetchRelayListenerOptions).toHaveBeenLastCalledWith({ pageSize: 50, page: 1 })
+    tag.value = ['hk', 'edge']
+    await flushPromises()
+    expect(api.fetchRelayListenerOptions).toHaveBeenLastCalledWith({ tag: 'edge,hk', pageSize: 50, page: 1 })
+    wrapper.unmount()
+  })
 })
 
 describe('useTrafficSummaries', () => {

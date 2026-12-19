@@ -148,6 +148,16 @@ describe('dev mock relay listener and certificate filters', () => {
     expect(edge.ids.sort()).toEqual([2, 4])
   })
 
+  it('relay options filter by tag with any-of semantics', async () => {
+    const all = await mocks.fetchRelayListenerOptions({})
+    const tagged = await mocks.fetchRelayListenerOptions({ tag: 'relay' })
+    const anyOf = await mocks.fetchRelayListenerOptions({ tag: 'missing,shared' })
+    const none = await mocks.fetchRelayListenerOptions({ tag: 'missing', idsOnly: true })
+    expect(tagged.total).toBe(all.total)
+    expect(anyOf.total).toBe(all.total)
+    expect(none).toEqual({ ids: [], total: 0, truncated: false })
+  })
+
   it('relay list applies ownership, exclude_ids and sort before total and paging', async () => {
     const byPort = await mocks.fetchRelayListenersPage({ sort: '-listen_port', page: 1, pageSize: 10 })
     expect(byPort.items.map((item) => item.listen_port)).toEqual([9443, 8443, 7443])

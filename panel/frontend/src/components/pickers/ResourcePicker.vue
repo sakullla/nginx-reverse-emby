@@ -9,36 +9,55 @@
       'resource-picker--multiple': multiple
     }"
   >
-    <button
-      :id="triggerId"
-      ref="triggerRef"
-      type="button"
-      class="resource-picker__trigger"
-      aria-haspopup="listbox"
-      :aria-expanded="open ? 'true' : 'false'"
-      :aria-controls="open ? panelId : undefined"
-      :aria-label="ariaLabel || undefined"
-      :aria-invalid="invalid ? 'true' : undefined"
-      :aria-describedby="ariaDescribedby || undefined"
-      :disabled="disabled"
-      @click="toggle"
-      @keydown="onTriggerKeydown"
-    >
-      <span v-if="!selectedKeys.length" class="resource-picker__placeholder">{{ placeholder || pickerText('placeholder') }}</span>
-      <span v-else-if="!multiple" class="resource-picker__value" :title="labelOfKey(selectedKeys[0])">
-        <slot name="value" :item="lookup(selectedKeys[0])" :value="selectedKeys[0]">{{ labelOfKey(selectedKeys[0]) }}</slot>
-      </span>
-      <span v-else class="resource-picker__chips">
-        <span
+    <div class="resource-picker__control" @click="onControlClick">
+      <ul
+        v-if="multiple && selectedKeys.length"
+        class="resource-picker__chips"
+        :aria-label="pickerText('selectedItems')"
+      >
+        <li
           v-for="key in visibleChipKeys"
           :key="String(key)"
           class="resource-picker__chip"
           :title="labelOfKey(key)"
-        >{{ labelOfKey(key) }}</span>
-        <span v-if="hiddenChipCount > 0" class="resource-picker__chip resource-picker__chip--more" :title="pickerText('more', { count: hiddenChipCount })">+{{ hiddenChipCount }}</span>
-      </span>
-      <svg class="resource-picker__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-    </button>
+        >
+          <span class="resource-picker__chip-label">{{ labelOfKey(key) }}</span>
+          <button
+            v-if="!disabled"
+            type="button"
+            class="resource-picker__chip-remove"
+            :aria-label="pickerText('removeItem', { label: labelOfKey(key) })"
+            :data-remove-key="String(key)"
+            @click.stop="removeKey(key)"
+            @keydown="onChipKeydown($event, key)"
+          >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </li>
+      </ul>
+      <button
+        :id="triggerId"
+        ref="triggerRef"
+        type="button"
+        class="resource-picker__trigger"
+        aria-haspopup="listbox"
+        :aria-expanded="open ? 'true' : 'false'"
+        :aria-controls="open ? panelId : undefined"
+        :aria-label="triggerLabel"
+        :aria-invalid="invalid ? 'true' : undefined"
+        :aria-describedby="ariaDescribedby || undefined"
+        :disabled="disabled"
+        @click="toggle"
+        @keydown="onTriggerKeydown"
+      >
+        <span v-if="!selectedKeys.length" class="resource-picker__placeholder">{{ placeholder || pickerText('placeholder') }}</span>
+        <span v-else-if="!multiple" class="resource-picker__value" :title="labelOfKey(selectedKeys[0])">
+          <slot name="value" :item="lookup(selectedKeys[0])" :value="selectedKeys[0]">{{ labelOfKey(selectedKeys[0]) }}</slot>
+        </span>
+        <span v-else-if="hiddenChipCount > 0" class="resource-picker__chip resource-picker__chip--more" :title="pickerText('more', { count: hiddenChipCount })">+{{ hiddenChipCount }}</span>
+        <svg class="resource-picker__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+    </div>
     <button
       v-if="clearable && selectedKeys.length && !disabled"
       type="button"
@@ -51,7 +70,7 @@
     </button>
 
     <Teleport to="body">
-      <div v-if="open && sheet" class="resource-picker__backdrop" aria-hidden="true" @mousedown.prevent="close({ focusTrigger: false })" />
+      <div v-if="open && sheet" class="resource-picker__backdrop" :style="backdropStyle" aria-hidden="true" @mousedown.prevent="close({ focusTrigger: false })" />
       <div
         v-if="open"
         :id="panelId"
@@ -61,7 +80,7 @@
         :style="panelStyle"
         role="dialog"
         :aria-label="ariaLabel || placeholder || pickerText('placeholder')"
-        @keydown.esc.stop.prevent="close()"
+        @keydown="onPanelKeydown"
       >
         <div class="resource-picker__search">
           <svg class="resource-picker__search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -107,18 +126,19 @@
             @click="setFilter(group, option.value)"
           >{{ option.label }}</button>
         </div>
+        <slot name="filters" />
 
         <div v-if="multiple" class="resource-picker__bulk">
           <span class="resource-picker__bulk-count">{{ pickerText('selectedCount', { count: selectedKeys.length }) }}</span>
           <span class="resource-picker__bulk-actions">
             <button
-              v-if="fetchAllIds && total > 0"
+              v-if="fetchAllIds && selectAllTotal > 0"
               type="button"
               class="resource-picker__link"
               data-action="select-all-matching"
               :disabled="selectAll.busy"
               @click="selectAllMatching"
-            >{{ selectAll.busy ? pickerText('selectingAll') : pickerText('selectAllMatching', { count: total }) }}</button>
+            >{{ selectAll.busy ? pickerText('selectingAll') : pickerText('selectAllMatching', { count: selectAllTotal }) }}</button>
             <button
               type="button"
               class="resource-picker__link"
@@ -231,6 +251,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, 
 import VirtualList from './VirtualList.vue'
 import { pickerText } from './pickerMessages.js'
 import { useRecentPicks } from './recentPicks.js'
+import { insideNestedPicker, pushPicker, removePicker } from './pickerStack.js'
 
 const props = defineProps({
   modelValue: { type: [String, Number, Array], default: null },
@@ -256,6 +277,11 @@ const props = defineProps({
   search: { type: String, default: '' },
   // async () => ({ ids, total, truncated }) for "select all matching".
   fetchAllIds: { type: Function, default: null },
+  // How many items "select all matching" would add when it differs from
+  // `total` (for example offline nodes that cannot be picked); null = total.
+  selectAllCount: { type: Number, default: null },
+  // (item) => false hides a recent pick outside the picker's fixed scope.
+  recentFilter: { type: Function, default: null },
   emptyValue: { type: [String, Number], default: '' },
   placeholder: { type: String, default: '' },
   searchPlaceholder: { type: String, default: '' },
@@ -296,6 +322,10 @@ const activeIndex = ref(-1)
 const viewportHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 800)
 const selectAll = reactive({ busy: false, message: '', failed: false })
 const recentPicks = useRecentPicks(props.kind)
+const layer = ref(0)
+const stackEntry = {
+  contains: (target) => Boolean(panelRef.value?.contains(target))
+}
 
 watch(() => props.search, (value) => {
   if ((value || '') !== query.value) query.value = value || ''
@@ -334,6 +364,19 @@ const selectedKeys = computed(() => {
 const selectedSet = computed(() => new Set(selectedKeys.value.map(String)))
 const visibleChipKeys = computed(() => selectedKeys.value.slice(0, Math.max(1, props.maxChips)))
 const hiddenChipCount = computed(() => Math.max(0, selectedKeys.value.length - visibleChipKeys.value.length))
+const selectAllTotal = computed(() => (props.selectAllCount == null ? props.total : Math.max(0, props.selectAllCount)))
+
+// The trigger's accessible name carries the selection, because in multi mode
+// the chips (with their remove buttons) sit outside it.
+const triggerLabel = computed(() => {
+  const base = props.ariaLabel || ''
+  if (!selectedKeys.value.length) return base || undefined
+  if (props.multiple) {
+    const count = pickerText('selectedCount', { count: selectedKeys.value.length })
+    return `${base || props.placeholder || pickerText('placeholder')}: ${count}`
+  }
+  return base ? `${base}: ${labelOfKey(selectedKeys.value[0])}` : undefined
+})
 
 function isSelected(key) {
   return selectedSet.value.has(String(key))
@@ -357,7 +400,8 @@ const filtersAtDefault = computed(() => props.filterGroups.every((group) => filt
 const pinnedKeys = ref([])
 const pinnedItems = computed(() => {
   if (!props.recent || query.value.trim() || !filtersAtDefault.value) return []
-  return pinnedKeys.value.map(lookup).filter(Boolean)
+  const items = pinnedKeys.value.map(lookup).filter(Boolean)
+  return props.recentFilter ? items.filter((item) => props.recentFilter(item) !== false) : items
 })
 
 const rows = computed(() => {
@@ -428,12 +472,28 @@ watch(rows, () => {
   if (!selectable(rows.value[activeIndex.value])) activeIndex.value = initialActive()
 })
 
+// Pickers live in the popover layer, above every stacked modal and drawer
+// (they use --z-modal + depth * 10); a nested picker sits above its parent.
+function layerZ(offset = 0) {
+  const step = layer.value * 2 + offset
+  return step ? `calc(var(--z-popover) + ${step})` : 'var(--z-popover)'
+}
+
+const backdropStyle = computed(() => ({ zIndex: layerZ(0) }))
+
+function setPanelStyle(style) {
+  const current = panelStyle.value
+  const keys = Object.keys(style)
+  if (keys.length === Object.keys(current).length && keys.every((key) => current[key] === style[key])) return
+  panelStyle.value = style
+}
+
 function position() {
   if (typeof window === 'undefined') return
   viewportHeight.value = window.innerHeight
   sheet.value = window.innerWidth < props.sheetBreakpoint
   if (sheet.value) {
-    panelStyle.value = {}
+    setPanelStyle({ zIndex: layerZ(1) })
     return
   }
   const el = rootRef.value
@@ -446,15 +506,16 @@ function position() {
     position: 'fixed',
     left: `${Math.round(left)}px`,
     width: `${Math.round(width)}px`,
-    zIndex: 'var(--z-popover)'
+    zIndex: layerZ(1)
   }
   if (below < props.listHeight + 160 && rect.top > below) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`
   else style.top = `${Math.round(rect.bottom + 4)}px`
-  panelStyle.value = style
+  setPanelStyle(style)
 }
 
 function openPanel(seed = '') {
   if (props.disabled || open.value) return
+  layer.value = pushPicker(stackEntry)
   position()
   pinnedKeys.value = [...recentPicks.keys.value]
   open.value = true
@@ -471,6 +532,7 @@ function openPanel(seed = '') {
 function close({ focusTrigger = true } = {}) {
   if (!open.value) return
   open.value = false
+  removePicker(stackEntry)
   activeIndex.value = -1
   if (query.value) setQuery('')
   emit('close')
@@ -532,6 +594,37 @@ function choose(row) {
     emitValue(next, next.map(lookup).filter(Boolean))
   }
   activeIndex.value = rows.value.indexOf(row)
+}
+
+function removeKey(key) {
+  if (props.disabled) return
+  const current = selectedKeys.value
+  const index = current.findIndex((value) => String(value) === String(key))
+  if (index < 0) return
+  const next = current.filter((_, position) => position !== index)
+  emitValue(next, next.map(lookup).filter(Boolean))
+  // Keep keyboard focus on the chip row: the chip now at this index, the
+  // previous one, or the trigger once no chip is left.
+  nextTick(() => {
+    const buttons = rootRef.value ? Array.from(rootRef.value.querySelectorAll('.resource-picker__chip-remove')) : []
+    const target = buttons[Math.min(index, buttons.length - 1)]
+    if (target) target.focus()
+    else triggerRef.value?.focus()
+  })
+}
+
+function onChipKeydown(event, key) {
+  if (event.key === 'Backspace' || event.key === 'Delete') {
+    event.preventDefault()
+    removeKey(key)
+  }
+}
+
+function onControlClick(event) {
+  // Clicks on the chips area (not on a button) open the picker too.
+  if (props.disabled || event.target?.closest?.('button')) return
+  toggle()
+  if (!open.value) triggerRef.value?.focus()
 }
 
 function clearSelection() {
@@ -622,12 +715,43 @@ function onSearchKeydown(event) {
       event.stopPropagation()
       close()
       break
-    case 'Tab':
-      close({ focusTrigger: false })
-      break
     default:
       break
   }
+}
+
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+
+function panelFocusables() {
+  const panel = panelRef.value
+  if (!panel) return []
+  return Array.from(panel.querySelectorAll(FOCUSABLE)).filter((el) => {
+    for (let node = el; node && node !== panel; node = node.parentElement) {
+      if (node.style?.display === 'none' || node.hidden) return false
+    }
+    return true
+  })
+}
+
+// The panel is a small dialog: Tab cycles through its controls (search,
+// filter chips, nested node filter, select all, clear, retry, close) and Esc
+// closes it back to the trigger. Tab never leaks to an enclosing drawer's trap.
+function onPanelKeydown(event) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    return
+  }
+  if (event.key !== 'Tab') return
+  event.stopPropagation()
+  const focusables = panelFocusables()
+  event.preventDefault()
+  if (!focusables.length) return
+  const index = focusables.indexOf(document.activeElement)
+  const step = event.shiftKey ? -1 : 1
+  const next = index < 0 ? (event.shiftKey ? focusables.length - 1 : 0) : (index + step + focusables.length) % focusables.length
+  focusables[next].focus()
 }
 
 function isPrintable(event) {
@@ -651,11 +775,16 @@ function onTriggerKeydown(event) {
 function onDocumentPointer(event) {
   const target = event.target
   if (rootRef.value?.contains(target) || panelRef.value?.contains(target)) return
+  if (insideNestedPicker(stackEntry, target)) return
   close({ focusTrigger: false })
 }
 
-function onViewportChange() {
-  if (open.value) position()
+function onViewportChange(event) {
+  if (!open.value) return
+  // Scrolling a picker's own list does not move the anchor.
+  const target = event?.type === 'scroll' ? event.target : null
+  if (target && typeof target.closest === 'function' && target.closest('.resource-picker__panel')) return
+  position()
 }
 
 function bindGlobal(active) {
@@ -668,7 +797,10 @@ function bindGlobal(active) {
 }
 
 watch(open, (value) => bindGlobal(value))
-onBeforeUnmount(() => bindGlobal(false))
+onBeforeUnmount(() => {
+  bindGlobal(false)
+  removePicker(stackEntry)
+})
 
 defineExpose({
   open: openPanel,
@@ -687,46 +819,71 @@ defineExpose({
   min-width: 0;
 }
 
-.resource-picker__trigger {
+/* The control is the visible field; in multi mode it holds the removable
+   chips next to the trigger button, which fills the remaining space. */
+.resource-picker__control {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
   min-width: 0;
   min-height: var(--control-height-md);
-  padding: var(--space-1) 3.25rem var(--space-1) var(--space-3);
+  padding: 0 3.25rem 0 var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-xs);
   color: var(--color-text-primary);
-  font: inherit;
   font-size: var(--text-sm);
-  text-align: left;
   cursor: pointer;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default), box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.resource-picker__trigger:hover:not(:disabled) {
+.resource-picker--multiple .resource-picker__control {
+  padding-left: var(--space-1-5);
+}
+
+.resource-picker__control:hover {
   border-color: var(--color-border-strong);
 }
 
-.resource-picker__trigger:focus-visible,
-.resource-picker--open .resource-picker__trigger {
+.resource-picker__control:focus-within,
+.resource-picker--open .resource-picker__control {
   border-color: var(--color-border-focus);
   box-shadow: var(--shadow-focus);
-  outline: none;
 }
 
-.resource-picker--invalid .resource-picker__trigger {
+.resource-picker--invalid .resource-picker__control {
   border-color: var(--color-danger);
 }
 
-.resource-picker__trigger:disabled {
+.resource-picker--disabled .resource-picker__control {
   opacity: 0.5;
-  cursor: not-allowed;
+  border-color: var(--color-border-default);
   background: var(--color-bg-subtle);
+  cursor: not-allowed;
+}
+
+.resource-picker__trigger {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 2.5rem;
+  min-height: calc(var(--control-height-md) - 2px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.resource-picker__trigger:disabled {
+  cursor: not-allowed;
 }
 
 .resource-picker__placeholder {
@@ -745,28 +902,66 @@ defineExpose({
 
 .resource-picker__chips {
   display: flex;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
   gap: var(--space-1);
   min-width: 0;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
+  list-style: none;
 }
 
 .resource-picker__chip {
+  display: inline-flex;
   flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   max-width: 10rem;
-  padding: 1px var(--space-2);
-  overflow: hidden;
+  padding: 1px 2px 1px var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--color-bg-active);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.resource-picker__chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resource-picker__chip-remove {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.resource-picker__chip-remove:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.resource-picker__chip-remove:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 0;
 }
 
 .resource-picker__chip--more {
   flex: 0 0 auto;
+  padding: 1px var(--space-2);
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   font-weight: var(--font-medium);
@@ -800,10 +995,15 @@ defineExpose({
   color: var(--color-text-primary);
 }
 
+.resource-picker__clear:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 0;
+}
+
 .resource-picker__backdrop {
   position: fixed;
   inset: 0;
-  z-index: var(--z-modal-backdrop);
+  z-index: var(--z-popover);
   background: var(--color-overlay);
 }
 
@@ -826,7 +1026,7 @@ defineExpose({
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: var(--z-modal);
+  z-index: calc(var(--z-popover) + 1);
   max-height: 85vh;
   padding: var(--space-3) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
   border-width: 1px 0 0;
@@ -1118,7 +1318,7 @@ defineExpose({
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .resource-picker__trigger {
+  .resource-picker__control {
     transition: none;
   }
 }

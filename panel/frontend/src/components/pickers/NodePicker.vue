@@ -20,6 +20,8 @@
     :disabled-reason="reasonFor"
     :filter-groups="filterGroups"
     :fetch-all-ids="multiple ? fetchAllIds : null"
+    :select-all-count="selectAllCount"
+    :recent-filter="inScope"
     :empty-value="emptyValue"
     :placeholder="placeholder || pickerText('nodePlaceholder')"
     :search-placeholder="searchPlaceholder || pickerText('nodeSearch')"
@@ -57,11 +59,13 @@
 // status/tag filters, infinite pages of 50, ids lookup for the selected and
 // recent chips, and "select all matching" through ids_only.
 import { computed, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import ResourcePicker from './ResourcePicker.vue'
 import { pickerText } from './pickerMessages.js'
 import { nodeStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
-import { fetchAllMatchingAgentIds, useAgentOptions, useAgentOptionsByIds } from '../../hooks/useAgentOptions'
+import { agentOptionsQueryOptions, fetchAllMatchingAgentIds, useAgentOptions, useAgentOptionsByIds } from '../../hooks/useAgentOptions'
+import { useAuthState } from '../../context/useAuthState'
 
 const props = defineProps({
   modelValue: { type: [String, Array], default: '' },
@@ -163,13 +167,55 @@ function reasonFor(item) {
   return props.disabledItem ? props.disabledItem(item) || '' : ''
 }
 
+// Recent picks follow the fixed tag scope: a node without the tag is not
+// offered by this picker, even if it was picked elsewhere.
+function inScope(item) {
+  if (!props.tag) return true
+  return Array.isArray(item?.tags) && item.tags.includes(props.tag)
+}
+
+// With requireOnline only offline nodes are unpickable; failed or pending
+// nodes are online and stay selectable. Under the "all" chip, select all
+// therefore means "matching minus offline", and its count drops the offline
+// total of the same filters (one 1-row query while the panel is open).
+const subtractOffline = computed(() => props.multiple && props.requireOnline && filters.value.status === 'all')
+const { hasToken } = useAuthState()
+const offlineQuery = useQuery({
+  queryKey: computed(() => agentOptionsQueryOptions(offlineParams()).queryKey),
+  queryFn: () => agentOptionsQueryOptions(offlineParams()).queryFn(),
+  enabled: computed(() => Boolean(hasToken.value) && open.value && subtractOffline.value),
+  placeholderData: (previous) => previous,
+  shallow: true
+})
+
+function offlineParams() {
+  const params = { status: 'offline', page: 1, pageSize: 1 }
+  if (source.searchQuery.value) params.q = source.searchQuery.value
+  if (activeTag.value) params.tag = activeTag.value
+  return params
+}
+
+const selectAllCount = computed(() => {
+  if (!props.multiple || !props.requireOnline) return null
+  if (filters.value.status === 'offline') return 0
+  if (!subtractOffline.value) return null
+  const offline = Number(offlineQuery.data.value?.total) || 0
+  return Math.max(0, source.total.value - offline)
+})
+
 async function fetchAllIds() {
-  let status = filters.value.status
-  if (props.requireOnline) {
-    if (status === 'offline') return { ids: [], total: 0, truncated: false }
-    status = 'online'
-  }
-  return fetchAllMatchingAgentIds({ q: source.searchQuery.value, status, tag: activeTag.value })
+  const status = filters.value.status
+  const base = { q: source.searchQuery.value, tag: activeTag.value }
+  if (!props.requireOnline) return fetchAllMatchingAgentIds({ ...base, status })
+  if (status === 'offline') return { ids: [], total: 0, truncated: false }
+  if (status !== 'all') return fetchAllMatchingAgentIds({ ...base, status })
+  const [all, offline] = await Promise.all([
+    fetchAllMatchingAgentIds(base),
+    fetchAllMatchingAgentIds({ ...base, status: 'offline' })
+  ])
+  const skip = new Set((offline?.ids || []).map(String))
+  const ids = (all?.ids || []).filter((id) => !skip.has(String(id)))
+  return { ids, total: ids.length, truncated: Boolean(all?.truncated) }
 }
 
 function loadMore() {

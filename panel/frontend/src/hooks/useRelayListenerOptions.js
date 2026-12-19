@@ -13,7 +13,7 @@ function text(value) {
   return value == null ? '' : String(value).trim()
 }
 
-function filterParams({ q, agentId, enabled, excludeIds, sort } = {}) {
+function filterParams({ q, agentId, enabled, tag, excludeIds, sort } = {}) {
   const params = {}
   const query = text(unref(q))
   if (query) params.q = query
@@ -21,6 +21,8 @@ function filterParams({ q, agentId, enabled, excludeIds, sort } = {}) {
   if (agent && !isAllAgentsFilter(agent)) params.agentId = agent
   const enabledValue = unref(enabled)
   if (typeof enabledValue === 'boolean') params.enabled = enabledValue
+  const tags = normalizeIdList(unref(tag)).sort()
+  if (tags.length) params.tag = tags.join(',')
   const excluded = normalizeIdList(unref(excludeIds)).sort((a, b) => Number(a) - Number(b))
   if (excluded.length) params.excludeIds = excluded
   const sortValue = text(unref(sort))
@@ -31,7 +33,8 @@ function filterParams({ q, agentId, enabled, excludeIds, sort } = {}) {
 /**
  * Infinite /relay-listeners/options source for RelayListenerPicker:
  * server-side search (debounced 250ms) over id, name, host, port, node name
- * and tags; agentId, enabled and excludeIds filters; pages of 50 (≤200).
+ * and tags; agentId, enabled, tag (CSV, any of) and excludeIds filters;
+ * pages of 50 (≤200).
  * Returns the vue-query result plus `items`, `total` and `searchQuery`.
  */
 export function useRelayListenerOptions(options = {}) {
@@ -39,7 +42,7 @@ export function useRelayListenerOptions(options = {}) {
   const searchQuery = useDebouncedRef(() => text(unref(options.q)), options.debounceMs ?? SEARCH_DEBOUNCE_MS)
   const pageSize = computed(() => Number(unref(options.pageSize)) || OPTIONS_DEFAULT_PAGE_SIZE)
   const params = computed(() => ({
-    ...filterParams({ q: searchQuery.value, agentId: options.agentId, enabled: options.enabled, excludeIds: options.excludeIds, sort: options.sort }),
+    ...filterParams({ q: searchQuery.value, agentId: options.agentId, enabled: options.enabled, tag: options.tag, excludeIds: options.excludeIds, sort: options.sort }),
     pageSize: pageSize.value
   }))
   const query = useInfiniteQuery({

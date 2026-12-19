@@ -44,7 +44,11 @@ const MESSAGES = Object.freeze({
     listenerUsedElsewhere: '已被使用',
     listenerDisabledReason: '监听已停用',
     statusFilter: '状态',
-    tagFilter: '标签'
+    tagFilter: '标签',
+    nodeFilter: '节点',
+    allNodes: '全部节点',
+    selectedItems: '已选项',
+    removeItem: '移除 {label}'
   },
   'en-US': {
     placeholder: 'Select',
@@ -87,7 +91,11 @@ const MESSAGES = Object.freeze({
     listenerUsedElsewhere: 'Already in use',
     listenerDisabledReason: 'Listener is disabled',
     statusFilter: 'Status',
-    tagFilter: 'Tags'
+    tagFilter: 'Tags',
+    nodeFilter: 'Node',
+    allNodes: 'All nodes',
+    selectedItems: 'Selected items',
+    removeItem: 'Remove {label}'
   }
 })
 

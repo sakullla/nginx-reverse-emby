@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import ResourcePicker from './ResourcePicker.vue'
 import { recentStorageKey, resetRecentPicksCache } from './recentPicks.js'
+import { resetPickerStack } from './pickerStack.js'
 
 function makeItems(count, offset = 0) {
   return Array.from({ length: count }, (_, index) => ({ id: `n-${offset + index}`, name: `Node ${offset + index}` }))
@@ -50,6 +51,7 @@ function activeKey() {
 beforeEach(() => {
   localStorage.clear()
   resetRecentPicksCache()
+  resetPickerStack()
 })
 
 afterEach(() => {
@@ -360,5 +362,151 @@ describe('ResourcePicker bottom sheet', () => {
     await openPicker()
     expect(panel().classList.contains('resource-picker__panel--sheet')).toBe(false)
     expect(panel().style.position).toBe('fixed')
+  })
+})
+
+describe('ResourcePicker panel keyboard reach', () => {
+  const filterGroups = [{ key: 'status', label: 'Status', options: [{ value: 'all', label: '全部' }, { value: 'online', label: '在线' }] }]
+
+  async function tab(shift = false) {
+    const target = document.activeElement
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: shift, bubbles: true, cancelable: true })
+    target.dispatchEvent(event)
+    await nextTick()
+    return event
+  }
+
+  it('keeps Tab inside the open panel so filters, select all and clear are reachable', async () => {
+    const documentKeys = vi.fn()
+    document.addEventListener('keydown', documentKeys)
+    const fetchAllIds = vi.fn().mockResolvedValue({ ids: ['n-1'], total: 1, truncated: false })
+    mountPicker({ multiple: true, modelValue: ['n-0'], filterGroups, filters: { status: 'all' }, fetchAllIds })
+    await openPicker()
+    expect(document.activeElement).toBe(search())
+
+    const event = await tab()
+    expect(event.defaultPrevented).toBe(true)
+    expect(panel()).not.toBeNull()
+    expect(document.activeElement.getAttribute('data-filter')).toBe('status:all')
+    await tab()
+    expect(document.activeElement.getAttribute('data-filter')).toBe('status:online')
+    document.activeElement.click()
+    expect(wrapper.emitted('update:filters').at(-1)).toEqual([{ status: 'online' }])
+    await tab()
+    expect(document.activeElement.getAttribute('data-action')).toBe('select-all-matching')
+    await tab()
+    expect(document.activeElement.getAttribute('data-action')).toBe('clear')
+    // Wraps back to the search, and Shift+Tab wraps the other way.
+    await tab()
+    expect(document.activeElement).toBe(search())
+    await tab(true)
+    expect(document.activeElement.getAttribute('data-action')).toBe('clear')
+    // An enclosing drawer's document-level Tab trap never sees these keys.
+    expect(documentKeys.mock.calls.filter(([e]) => e.key === 'Tab')).toHaveLength(0)
+    document.removeEventListener('keydown', documentKeys)
+
+    await key('Escape', document.activeElement)
+    expect(panel()).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('.resource-picker__trigger').element)
+  })
+
+  it('reaches the retry button of the error state from the keyboard', async () => {
+    mountPicker({ items: [], total: 0, error: new Error('down') })
+    await openPicker()
+    await tab()
+    expect(document.activeElement.getAttribute('data-action')).toBe('retry')
+    document.activeElement.click()
+    expect(wrapper.emitted('retry')).toHaveLength(1)
+    expect(panel()).not.toBeNull()
+  })
+})
+
+describe('ResourcePicker removable chips', () => {
+  const removeButtons = () => wrapper.findAll('.resource-picker__chip-remove')
+
+  it('removes a single chip by click or Backspace and keeps focus in the chip row', async () => {
+    mountPicker({ multiple: true, modelValue: ['n-1', 'n-2', 'n-3', 'n-4'], maxChips: 3, ariaLabel: '节点' })
+    expect(removeButtons()).toHaveLength(3)
+    expect(removeButtons()[1].attributes('aria-label')).toBe('移除 Node 2')
+    expect(wrapper.get('.resource-picker__trigger').attributes('aria-label')).toBe('节点: 已选 4 项')
+    expect(wrapper.get('.resource-picker__chip--more').text()).toBe('+1')
+
+    await removeButtons()[1].trigger('click')
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['n-1', 'n-3', 'n-4']])
+    expect(panel()).toBeNull()
+    await nextTick()
+    expect(document.activeElement).toBe(removeButtons()[1].element)
+    expect(document.activeElement.getAttribute('data-remove-key')).toBe('n-3')
+
+    await removeButtons()[0].trigger('keydown', { key: 'Backspace' })
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([['n-3', 'n-4']])
+  })
+
+  it('moves focus to the trigger when the last chip goes, and offers no remove when disabled', async () => {
+    mountPicker({ multiple: true, modelValue: ['n-1'] })
+    await removeButtons()[0].trigger('click')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.emitted('update:modelValue').at(-1)).toEqual([[]])
+    expect(document.activeElement).toBe(wrapper.get('.resource-picker__trigger').element)
+
+    await wrapper.setProps({ modelValue: ['n-1', 'n-2'], disabled: true })
+    expect(wrapper.findAll('.resource-picker__chip').length).toBe(2)
+    expect(removeButtons()).toHaveLength(0)
+  })
+
+  it('opens from a click on the chip area', async () => {
+    mountPicker({ multiple: true, modelValue: ['n-1'] })
+    await wrapper.get('.resource-picker__chip-label').trigger('click')
+    await nextTick()
+    expect(panel()).not.toBeNull()
+  })
+})
+
+describe('ResourcePicker scope and counts', () => {
+  it('drops recent picks outside the fixed scope through recentFilter', async () => {
+    localStorage.setItem(recentStorageKey('test'), JSON.stringify(['n-2', 'n-3']))
+    mountPicker({ recentFilter: (item) => item.id !== 'n-2' })
+    await openPicker()
+    const pinned = Array.from(document.body.querySelectorAll('[data-pinned="true"]')).map((row) => row.getAttribute('data-key'))
+    expect(pinned).toEqual(['n-3'])
+  })
+
+  it('labels select all with selectAllCount and hides it at zero', async () => {
+    mountPicker({ multiple: true, modelValue: [], total: 120, selectAllCount: 96, fetchAllIds: vi.fn() })
+    await openPicker()
+    expect(document.body.querySelector('[data-action="select-all-matching"]').textContent).toContain('(96)')
+    await wrapper.setProps({ selectAllCount: 0 })
+    expect(document.body.querySelector('[data-action="select-all-matching"]')).toBeNull()
+  })
+})
+
+describe('ResourcePicker layering and scroll', () => {
+  it('repositions on page scroll but not on scrolls inside its own list', async () => {
+    mountPicker({ items: makeItems(500), total: 500 })
+    const rect = vi.spyOn(wrapper.element, 'getBoundingClientRect')
+    await openPicker()
+    const calls = rect.mock.calls.length
+    const style = panel().getAttribute('style')
+    list().scrollTop = 960
+    list().dispatchEvent(new Event('scroll'))
+    await nextTick()
+    expect(rect.mock.calls.length).toBe(calls)
+    expect(panel().getAttribute('style')).toBe(style)
+    document.dispatchEvent(new Event('scroll'))
+    expect(rect.mock.calls.length).toBe(calls + 1)
+  })
+
+  it('puts the bottom sheet in the popover layer, above stacked modals', async () => {
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    try {
+      mountPicker({ modelValue: '' })
+      await openPicker()
+      expect(panel().style.zIndex).toBe('calc(var(--z-popover) + 1)')
+      expect(document.body.querySelector('.resource-picker__backdrop').style.zIndex).toBe('var(--z-popover)')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    }
   })
 })

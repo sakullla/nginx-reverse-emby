@@ -145,8 +145,8 @@ export function normalizeAgentOption(raw) {
 }
 
 /**
- * GET /relay-listeners/options params: q, agent_id, enabled, exclude_ids,
- * ids, ids_only and page/page_size (≤200).
+ * GET /relay-listeners/options params: q, agent_id, enabled, tag (CSV,
+ * any of), exclude_ids, ids, ids_only and page/page_size (≤200).
  */
 export function buildRelayListenerOptionsParams(params = {}) {
   const idsOnly = params.idsOnly === true || params.ids_only === true
@@ -156,6 +156,8 @@ export function buildRelayListenerOptionsParams(params = {}) {
   const agent = text(params.agentId != null ? params.agentId : params.agent_id)
   if (!ALL_AGENT_FILTERS.has(agent)) query.agent_id = agent
   if (typeof params.enabled === 'boolean') query.enabled = params.enabled
+  const tags = normalizeIdList(params.tag)
+  if (tags.length) query.tag = tags.join(',')
   const excluded = normalizeIdList(params.excludeIds != null ? params.excludeIds : params.exclude_ids)
   if (excluded.length) query.exclude_ids = excluded.join(',')
   const ids = normalizeIdList(params.ids)

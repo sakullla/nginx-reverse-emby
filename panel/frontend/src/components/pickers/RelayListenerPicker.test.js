@@ -12,7 +12,8 @@ vi.mock('../../api', () => api)
 vi.mock('../../context/useAuthState', () => ({ useAuthState: () => ({ hasToken: ref(true) }) }))
 
 import RelayListenerPicker from './RelayListenerPicker.vue'
-import { resetRecentPicksCache } from './recentPicks.js'
+import { recentStorageKey, resetRecentPicksCache } from './recentPicks.js'
+import { resetPickerStack } from './pickerStack.js'
 import { setLocale } from '../../i18n'
 
 function listener(id) {
@@ -25,8 +26,12 @@ function listener(id) {
     port: 7000 + id,
     enabled: id !== 4,
     status: '',
-    tags: []
+    tags: id % 2 ? ['hk'] : ['jp']
   }
+}
+
+function agent(index) {
+  return { id: `edge-${index}`, name: `Edge ${index}`, status: 'online', online: true, mode: 'pull', tags: [], host: `10.0.0.${index}`, last_seen: '' }
 }
 
 let wrapper
@@ -63,11 +68,20 @@ beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   resetRecentPicksCache()
+  resetPickerStack()
+  api.fetchAgentOptions.mockReset()
+  api.fetchAgentOptions.mockImplementation(async (params) => {
+    if (params.ids) return { items: params.ids.map((id) => agent(Number(String(id).split('-')[1]))), total: params.ids.length, page: 1, page_size: params.ids.length }
+    const items = [0, 1, 2].map(agent)
+    return { items, total: items.length, page: 1, page_size: 50 }
+  })
   api.fetchRelayListenerOptions.mockReset()
   api.fetchRelayListenerOptions.mockImplementation(async (params) => {
     if (params.idsOnly) return { ids: [1, 2, 3, 5], total: 4, truncated: false }
     if (params.ids) return { items: params.ids.map((id) => listener(Number(id))), total: params.ids.length, page: 1, page_size: params.ids.length }
     const items = Array.from({ length: 8 }, (_, index) => listener(index + 1))
+      .filter((item) => !params.agentId || item.agent_id === params.agentId)
+      .filter((item) => !params.tag || params.tag.split(',').some((tag) => item.tags.includes(tag)))
     return { items, total: items.length, page: 1, page_size: 50 }
   })
 })
@@ -147,5 +161,71 @@ describe('RelayListenerPicker', () => {
     alert.querySelector('[data-action="retry"]').click()
     await settle()
     expect(optionByKey('1')).not.toBeNull()
+  })
+
+  it('filters by node through the nested node picker without closing the listener panel', async () => {
+    mountPicker()
+    await openPicker()
+    const outerPanel = document.body.querySelector('.resource-picker__panel')
+    const nodeTrigger = outerPanel.querySelector('.node-picker .resource-picker__trigger')
+    expect(nodeTrigger.textContent).toContain('全部节点')
+    nodeTrigger.click()
+    await settle()
+    const panels = document.body.querySelectorAll('.resource-picker__panel')
+    expect(panels).toHaveLength(2)
+    const inner = panels[1]
+    // Pointer and focus inside the nested panel keep the listener panel open.
+    inner.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    await nextTick()
+    expect(document.body.querySelectorAll('.resource-picker__panel')).toHaveLength(2)
+    // The nested panel stacks above its parent.
+    expect(inner.style.zIndex).toBe('calc(var(--z-popover) + 3)')
+    inner.querySelector('[role="option"][data-key="edge-1"]').click()
+    await settle()
+    expect(document.body.querySelectorAll('.resource-picker__panel')).toHaveLength(1)
+    expect(listCalls().at(-1)).toMatchObject({ agentId: 'edge-1' })
+    expect(optionByKey('1')).not.toBeNull()
+    expect(optionByKey('2')).toBeNull()
+
+    // Esc on the closed nested trigger closes the listener panel.
+    const trigger = document.body.querySelector('.node-picker .resource-picker__trigger')
+    trigger.focus()
+    // Vue drops events stamped no later than its listener was attached;
+    // let the fake clock move past the listener panel's re-render.
+    await vi.advanceTimersByTimeAsync(5)
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(document.body.querySelectorAll('.resource-picker__panel')).toHaveLength(0)
+  })
+
+  it('hides the node filter when the node is fixed', async () => {
+    mountPicker({ agentId: 'edge-1' })
+    await openPicker()
+    expect(document.body.querySelector('.relay-listener-picker__node-filter')).toBeNull()
+  })
+
+  it('offers tag chips and sends the tag filter to options and select all', async () => {
+    mountPicker({ multiple: true, modelValue: [], tags: ['hk', 'jp'] })
+    await openPicker()
+    document.body.querySelector('[data-filter="tag:jp"]').click()
+    await settle()
+    expect(listCalls().at(-1)).toMatchObject({ tag: 'jp' })
+    expect(optionByKey('2')).not.toBeNull()
+    expect(optionByKey('1')).toBeNull()
+    document.body.querySelector('[data-action="select-all-matching"]').click()
+    await settle()
+    const idsOnly = api.fetchRelayListenerOptions.mock.calls.map(([params]) => params).find((params) => params.idsOnly)
+    expect(idsOnly).toMatchObject({ tag: 'jp' })
+  })
+
+  it('pins only recent listeners on the scoped node', async () => {
+    localStorage.setItem(recentStorageKey('relay_listener'), JSON.stringify([2, 1]))
+    mountPicker({ agentId: 'edge-1' })
+    await openPicker()
+    await settle()
+    // Listener 1 lives on edge-1, listener 2 on edge-2.
+    const pinned = Array.from(document.body.querySelectorAll('[data-pinned="true"]')).map((row) => row.getAttribute('data-key'))
+    expect(pinned).toEqual(['1'])
+    expect(document.body.querySelector('[data-pinned="true"][data-key="2"]')).toBeNull()
   })
 })
