@@ -17,7 +17,8 @@
      --color-<status>-solid     filled indicator / solid button background
      --color-<status>-on-solid  text colour on the solid background
    All text tones meet WCAG AA (≥ 4.5:1) on canvas, surface and their soft
-   tone in both schemes (asserted by src/styles/themes.contrast.test.mjs).
+   tone in both schemes (asserted by src/context/ThemeContext.test.mjs,
+   using the helpers in src/styles/themeTokens.mjs).
    `--color-<status>` stays the text tone for older call sites, `-50` /
    `-subtle` stay the soft background.
    ============================================= */

@@ -23,7 +23,10 @@ function declarations(body) {
  * Parse themes.css into token maps. `tokens(scheme, accent)` merges the base
  * block, the scheme block and the accent block like the cascade does.
  */
-export function parseThemeTokens(css) {
+export function parseThemeTokens(source) {
+  // Windows checkouts (core.autocrlf) turn themes.css into CRLF; the block
+  // lookups below match on '\n', so normalise line endings first.
+  const css = String(source).replace(/\r\n?/g, '\n')
   const base = declarations(blockBody(css, '[data-theme]'))
   const schemes = {
     light: declarations(blockBody(css, '[data-theme="light"]')),

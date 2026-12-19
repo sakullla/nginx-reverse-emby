@@ -224,18 +224,21 @@ const preferenceValues = reactive(
   flex-direction: column;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-2) var(--space-2-5);
-  border: 1px solid var(--color-border-default);
+  /* Neutral-fill radio tile, not a nested card: no hairline until selected. */
+  border: 1px solid transparent;
   border-radius: var(--radius-lg);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-sunken);
   cursor: pointer;
   font-family: inherit;
   text-align: left;
   transition: background-color var(--duration-fast) var(--ease-default),
+              border-color var(--duration-fast) var(--ease-default),
               box-shadow var(--duration-fast) var(--ease-default);
 }
 
-.theme-card:hover {
-  background: var(--color-bg-hover);
+.theme-card:not(.active):hover {
+  /* sunken and hover share a value in light, so hover shows a hairline. */
+  border-color: var(--color-border-strong);
 }
 
 .theme-card:focus-visible {

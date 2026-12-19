@@ -352,6 +352,17 @@ describe('accent ids stay in sync', () => {
     expect(css).not.toMatch(/data-accent="(indigo|sakura|ocean)"/)
   })
 
+  it('parses a CRLF checkout of themes.css the same as LF', () => {
+    const lf = css.replace(/\r\n?/g, '\n')
+    const crlf = parseThemeTokens(lf.replace(/\n/g, '\r\n'))
+    const plain = parseThemeTokens(lf)
+    for (const scheme of SCHEMES) {
+      for (const id of accentIds) {
+        expect(crlf.tokens(scheme, id), `${scheme}/${id}`).toEqual(plain.tokens(scheme, id))
+      }
+    }
+  })
+
   it('index.html pre-paint script mirrors ThemeContext', () => {
     const html = fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
     const list = /var accents = \[([^\]]+)\]/.exec(html)
