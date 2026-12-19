@@ -124,6 +124,14 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 		return
 	}
 
+	releaseLimit, allowed := s.tryAcquireRuleConnection(rule)
+	if !allowed {
+		outcome = "limited"
+		errMsg = "max connections exceeded"
+		return
+	}
+	defer releaseLimit()
+
 	recorder := traffic.NewL4RuleRecorder(rule.ID)
 	if isProxyEntryRule(rule) {
 		outcome, upstreamAddr, errMsg, bytesIn, bytesOut = s.handleProxyEntryConnection(client, rule, recorder)
@@ -140,6 +148,9 @@ func (s *Server) handleTCPConnection(client net.Conn, rule model.L4Rule) {
 }
 
 func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reader, downstreamProxyInfo *proxyInfo, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string, int64, int64) {
+	if !s.allowClientIP(rule, client.RemoteAddr(), downstreamProxyInfo) {
+		return "denied", "", "ip acl denied", 0, 0
+	}
 	if !s.allowTCPPolicy(rule, client, downstreamSource, downstreamProxyInfo) {
 		return "denied", "", "policy denied", 0, 0
 	}
@@ -174,11 +185,14 @@ func (s *Server) forwardTCPConnection(client net.Conn, downstreamSource io.Reade
 		recorder.Add(int64(len(initialPayload)), 0)
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
-	inBytes, outBytes := copyBidirectionalTCPFrom(client, downstreamSource, upstream, recorder)
+	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeout(client, downstreamSource, upstream, recorder, l4RuleIdleTimeout(rule))
 	return "ok", candidate.address, "", int64(len(initialPayload)) + inBytes, outBytes
 }
 
 func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, recorder *traffic.Recorder) (string, string, string, int64, int64) {
+	if !s.allowClientIP(rule, client.RemoteAddr(), nil) {
+		return "denied", "", "ip acl denied", 0, 0
+	}
 	auth := model.EntryAuth{
 		Enabled:  rule.ProxyEntryAuth.Enabled,
 		Username: rule.ProxyEntryAuth.Username,
@@ -246,7 +260,7 @@ func (s *Server) handleProxyEntryConnection(client net.Conn, rule model.L4Rule, 
 		recorder.FlushIfPendingBelow(32 * 1024)
 	}
 
-	inBytes, outBytes := copyBidirectionalTCP(client, upstream, recorder)
+	inBytes, outBytes := copyBidirectionalTCPFromWithIdleTimeout(client, client, upstream, recorder, l4RuleIdleTimeout(rule))
 	return "ok", req.Target, "", int64(len(req.InitialPayload)) + inBytes, outBytes
 }
 

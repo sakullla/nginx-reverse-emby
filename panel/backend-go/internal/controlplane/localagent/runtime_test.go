@@ -150,6 +150,14 @@ func TestEmbeddedSnapshotProjectsR1L4RangeAndSNIFeatures(t *testing.T) {
 						Send:         true,
 						TrustedPeers: []string{"10.0.0.0/8"},
 					},
+					IPACL: &storage.L4IPACL{
+						AllowCIDRs: []string{"203.0.113.0/24"},
+						DenyCIDRs:  []string{"203.0.113.99/32"},
+					},
+					Limits: &storage.L4Limits{
+						MaxConnections:     128,
+						IdleTimeoutSeconds: 60,
+					},
 				},
 			},
 			{
@@ -175,6 +183,12 @@ func TestEmbeddedSnapshotProjectsR1L4RangeAndSNIFeatures(t *testing.T) {
 	}
 	if !r0.Tuning.ProxyProtocol.Decode || !r0.Tuning.ProxyProtocol.Send || !reflect.DeepEqual(r0.Tuning.ProxyProtocol.TrustedPeers, []string{"10.0.0.0/8"}) {
 		t.Fatalf("proxy protocol fields lost: %+v", r0.Tuning.ProxyProtocol)
+	}
+	if r0.Tuning.IPACL == nil || !reflect.DeepEqual(r0.Tuning.IPACL.AllowCIDRs, []string{"203.0.113.0/24"}) || !reflect.DeepEqual(r0.Tuning.IPACL.DenyCIDRs, []string{"203.0.113.99/32"}) {
+		t.Fatalf("ip_acl fields lost: %+v", r0.Tuning.IPACL)
+	}
+	if r0.Tuning.Limits == nil || r0.Tuning.Limits.MaxConnections != 128 || r0.Tuning.Limits.IdleTimeoutSeconds != 60 {
+		t.Fatalf("limits fields lost: %+v", r0.Tuning.Limits)
 	}
 	r1 := got.L4Rules[1]
 	if r1.ListenMode != "tls_sni" || !r1.SNIDefault || !reflect.DeepEqual(r1.SNIHosts, []string{"app.example.com", "*.media.example.com"}) {

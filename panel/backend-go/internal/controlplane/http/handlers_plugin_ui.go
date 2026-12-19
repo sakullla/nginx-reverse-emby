@@ -7,19 +7,22 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+	pluginsdk "github.com/sakullla/nginx-reverse-emby/plugin-sdk/go"
 )
 
 const pluginUIPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 const (
-	nreActorHeader         = "X-NRE-Actor"
-	nreResourceGroupHeader = "X-NRE-Resource-Group"
+	nreActorHeader         = pluginsdk.HeaderPluginActor
+	nreCanWriteHeader      = pluginsdk.HeaderPluginCanWrite
+	nreResourceGroupHeader = pluginsdk.HeaderPluginResourceGroup
 	panelSessionActor      = "panel/admin"
 )
 
@@ -77,10 +80,12 @@ func (d Dependencies) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 			forward.URL.RawPath = rawSuffix
 		}
 	}
-	for _, key := range []string{"X-NRE-Listener-Grant", "X-NRE-Listener-ID", "X-NRE-Listener-Certificate-Domain", "X-NRE-Agent", nreResourceGroupHeader} {
+	for _, key := range []string{"X-NRE-Listener-Grant", "X-NRE-Listener-ID", "X-NRE-Listener-Certificate-Domain", "X-NRE-Agent", nreResourceGroupHeader, nreActorHeader, nreCanWriteHeader} {
 		forward.Header.Del(key)
 	}
-	forward.Header.Set(nreActorHeader, panelSessionActor)
+	projectedActor, canWrite := d.pluginUIIdentityHeaders(r)
+	forward.Header.Set(nreActorHeader, projectedActor)
+	forward.Header.Set(nreCanWriteHeader, strconv.FormatBool(canWrite))
 	if agentID := strings.TrimSpace(r.URL.Query().Get("agent_id")); agentID != "" {
 		forward.Header.Set("X-NRE-Agent", agentID)
 	}
@@ -99,6 +104,27 @@ func (d Dependencies) handlePluginUI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	handler.ServeHTTP(w, forward)
+}
+
+func (d Dependencies) pluginUIIdentityHeaders(r *http.Request) (string, bool) {
+	actor, authenticated := actorFromRequest(r)
+	if !authenticated {
+		return panelSessionActor, false
+	}
+	if actor.Bootstrap {
+		return panelSessionActor, true
+	}
+	projected := panelSessionActor
+	identity := strings.TrimSpace(actor.Username)
+	if identity == "" {
+		identity = strings.TrimSpace(actor.ID)
+	}
+	identity = strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(identity)
+	if identity != "" {
+		projected = "panel/" + identity
+	}
+	canWrite := actor.Has(authz.PermissionSystemAdmin)
+	return projected, canWrite
 }
 
 func isPluginUIPage(path string) bool {

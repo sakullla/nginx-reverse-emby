@@ -46,3 +46,34 @@ func TestPluginUIHTTPHelpersApplySecurityIdentityAndJSON(t *testing.T) {
 		t.Fatalf("JSON response = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestPluginCanWriteHeaderProjection(t *testing.T) {
+	if canWrite, present := PluginCanWrite(nil); canWrite || present {
+		t.Fatalf("nil request = (%t, %t), want (false, false)", canWrite, present)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if canWrite, present := PluginCanWrite(req); canWrite || present {
+		t.Fatalf("absent header = (%t, %t), want (false, false)", canWrite, present)
+	}
+	for _, tc := range []struct {
+		header  string
+		want    bool
+		present bool
+	}{
+		{"true", true, true},
+		{" TRUE ", true, true},
+		{"1", true, true},
+		{"yes", true, true},
+		{"false", false, true},
+		{"0", false, true},
+		{"no", false, true},
+		{"maybe", false, true}, // unrecognized fails closed
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(HeaderPluginCanWrite, tc.header)
+		got, present := PluginCanWrite(req)
+		if got != tc.want || present != tc.present {
+			t.Fatalf("header %q = (%t, %t), want (%t, %t)", tc.header, got, present, tc.want, tc.present)
+		}
+	}
+}

@@ -17,9 +17,17 @@ import (
 var ErrInvalidArgument = errors.New("invalid argument")
 var ErrRuleNotFound = errors.New("rule not found")
 var ErrL4Unsupported = errors.New("agent does not support L4 rules")
+var ErrL4ACLUnsupported = fmt.Errorf("%w: target agent does not support l4.rule.acl.v1", ErrL4Unsupported)
 
-const redactedProxyPassword = "xxxxx"
-const maxL4PortRangeCount = 1000
+const (
+	redactedProxyPassword    = "xxxxx"
+	maxL4PortRangeCount      = 1000
+	maxL4IPACLCIDRs          = 64
+	maxL4ConnectionsLimit    = 1000000
+	maxL4IdleTimeoutSeconds  = 86400
+	l4RuleACLV1Capability    = "l4.rule.acl.v1"
+	channelReverseV2Cap      = "channel.reverse.v2"
+)
 
 type L4Backend struct {
 	Host string `json:"host"`
@@ -42,8 +50,20 @@ type L4ProxyEntryAuth struct {
 	Password string `json:"password,omitempty"`
 }
 
+type L4IPACL struct {
+	AllowCIDRs []string `json:"allow_cidrs,omitempty"`
+	DenyCIDRs  []string `json:"deny_cidrs,omitempty"`
+}
+
+type L4Limits struct {
+	MaxConnections     int `json:"max_connections,omitempty"`
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
+}
+
 type L4Tuning struct {
 	ProxyProtocol L4ProxyProtocolTuning `json:"proxy_protocol"`
+	IPACL         *L4IPACL              `json:"ip_acl,omitempty"`
+	Limits        *L4Limits             `json:"limits,omitempty"`
 }
 
 type L4Rule struct {
@@ -207,6 +227,38 @@ func normalizeL4RuleInput(input L4RuleInput, fallback L4Rule, suggestedID int) (
 	tuning.ProxyProtocol.TrustedPeers, err = normalizeTrustedPeerRanges(tuning.ProxyProtocol.TrustedPeers)
 	if err != nil {
 		return L4Rule{}, err
+	}
+	if tuning.IPACL != nil {
+		allowCIDRs, aclErr := normalizeTrustedPeerRanges(tuning.IPACL.AllowCIDRs)
+		if aclErr != nil {
+			return L4Rule{}, fmt.Errorf("%w: ip_acl.allow_cidrs: %v", ErrInvalidArgument, aclErr)
+		}
+		if len(allowCIDRs) > maxL4IPACLCIDRs {
+			return L4Rule{}, fmt.Errorf("%w: ip_acl.allow_cidrs exceeds limit of %d", ErrInvalidArgument, maxL4IPACLCIDRs)
+		}
+		denyCIDRs, aclErr := normalizeTrustedPeerRanges(tuning.IPACL.DenyCIDRs)
+		if aclErr != nil {
+			return L4Rule{}, fmt.Errorf("%w: ip_acl.deny_cidrs: %v", ErrInvalidArgument, aclErr)
+		}
+		if len(denyCIDRs) > maxL4IPACLCIDRs {
+			return L4Rule{}, fmt.Errorf("%w: ip_acl.deny_cidrs exceeds limit of %d", ErrInvalidArgument, maxL4IPACLCIDRs)
+		}
+		if len(allowCIDRs) == 0 && len(denyCIDRs) == 0 {
+			tuning.IPACL = nil
+		} else {
+			tuning.IPACL = &L4IPACL{AllowCIDRs: allowCIDRs, DenyCIDRs: denyCIDRs}
+		}
+	}
+	if tuning.Limits != nil {
+		if tuning.Limits.MaxConnections < 0 || tuning.Limits.MaxConnections > maxL4ConnectionsLimit {
+			return L4Rule{}, fmt.Errorf("%w: limits.max_connections must be between 0 and %d", ErrInvalidArgument, maxL4ConnectionsLimit)
+		}
+		if tuning.Limits.IdleTimeoutSeconds < 0 || tuning.Limits.IdleTimeoutSeconds > maxL4IdleTimeoutSeconds {
+			return L4Rule{}, fmt.Errorf("%w: limits.idle_timeout_seconds must be between 0 and %d", ErrInvalidArgument, maxL4IdleTimeoutSeconds)
+		}
+		if tuning.Limits.MaxConnections == 0 && tuning.Limits.IdleTimeoutSeconds == 0 {
+			tuning.Limits = nil
+		}
 	}
 	policyRef, err := normalizeRulePolicyRef(input.PolicyRef, fallback.PolicyRef)
 	if err != nil {
@@ -450,14 +502,45 @@ func normalizeL4LoadBalancingInput(input *L4LoadBalancing, fallback L4LoadBalanc
 }
 
 func normalizeL4TuningInput(protocol string, input *L4Tuning, fallback L4Tuning) L4Tuning {
-	tuning := fallback
+	tuning := cloneServiceL4Tuning(fallback)
 	if input != nil {
-		tuning = *input
+		tuning = cloneServiceL4Tuning(*input)
 	}
 	if protocol == "udp" {
 		tuning.ProxyProtocol = L4ProxyProtocolTuning{}
 	}
 	return tuning
+}
+
+func cloneServiceL4Tuning(tuning L4Tuning) L4Tuning {
+	out := L4Tuning{
+		ProxyProtocol: L4ProxyProtocolTuning{
+			Decode:       tuning.ProxyProtocol.Decode,
+			Send:         tuning.ProxyProtocol.Send,
+			TrustedPeers: append([]string(nil), tuning.ProxyProtocol.TrustedPeers...),
+		},
+	}
+	if tuning.IPACL != nil {
+		out.IPACL = &L4IPACL{
+			AllowCIDRs: append([]string(nil), tuning.IPACL.AllowCIDRs...),
+			DenyCIDRs:  append([]string(nil), tuning.IPACL.DenyCIDRs...),
+		}
+	}
+	if tuning.Limits != nil {
+		copyLimits := *tuning.Limits
+		out.Limits = &copyLimits
+	}
+	return out
+}
+
+func l4RuleUsesACLOrLimits(rule L4Rule) bool {
+	if rule.Tuning.IPACL != nil && (len(rule.Tuning.IPACL.AllowCIDRs) > 0 || len(rule.Tuning.IPACL.DenyCIDRs) > 0) {
+		return true
+	}
+	if rule.Tuning.Limits != nil && (rule.Tuning.Limits.MaxConnections > 0 || rule.Tuning.Limits.IdleTimeoutSeconds > 0) {
+		return true
+	}
+	return false
 }
 
 func normalizeL4ProxyEntryAuth(auth L4ProxyEntryAuth) L4ProxyEntryAuth {

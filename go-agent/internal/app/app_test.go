@@ -669,7 +669,9 @@ var _ pluginrpc.SecretRedeemer = (*control.SyncClient)(nil)
 
 func TestAgentCapabilitiesAdvertiseServiceSnapshotV2(t *testing.T) {
 	names := core.CapabilityNames(appCapabilitySource{platform: "linux", arch: "amd64"})
-	if !slices.Contains(names, model.ServiceSnapshotCapability) {
-		t.Fatalf("agent capabilities %v lack %q", names, model.ServiceSnapshotCapability)
+	for _, want := range []string{model.ServiceSnapshotCapability, "channel.reverse.v2", "l4.rule.acl.v1"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("agent capabilities %v lack %q", names, want)
+		}
 	}
 }

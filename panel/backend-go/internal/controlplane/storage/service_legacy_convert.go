@@ -476,7 +476,10 @@ func (b *legacyServiceBuilder) portService(row L4RuleRow) Service {
 
 func l4TuningEmpty(tuning L4Tuning) bool {
 	proxy := tuning.ProxyProtocol
-	return !proxy.Decode && !proxy.Send && len(proxy.TrustedPeers) == 0
+	hasProxy := proxy.Decode || proxy.Send || len(proxy.TrustedPeers) > 0
+	hasACL := tuning.IPACL != nil && (len(tuning.IPACL.AllowCIDRs) > 0 || len(tuning.IPACL.DenyCIDRs) > 0)
+	hasLimits := tuning.Limits != nil && (tuning.Limits.MaxConnections > 0 || tuning.Limits.IdleTimeoutSeconds > 0)
+	return !hasProxy && !hasACL && !hasLimits
 }
 
 // legacyRouting infers the path mode without changing behavior: no relay

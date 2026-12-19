@@ -19,6 +19,8 @@ const (
 	TaskTypeChannelTeardown = "channel.teardown"
 	// TaskTypeChannelStatus reports the live state of one session.
 	TaskTypeChannelStatus = "channel.status"
+	// TaskTypeChannelProbe actively checks exit-side backend reachability for one session.
+	TaskTypeChannelProbe = "channel.probe"
 )
 
 // ChannelRelayHop is one relay hop the exit role dials through, addressed by
@@ -42,18 +44,40 @@ type ChannelSessionSpec struct {
 	BridgeHost string `json:"bridge_host,omitempty"`
 	BridgePort int    `json:"bridge_port,omitempty"`
 
-	DialAddress    string            `json:"dial_address,omitempty"`
-	BackendAddress string            `json:"backend_address,omitempty"`
-	RelayChain     []ChannelRelayHop `json:"relay_chain,omitempty"`
+	DialAddress           string            `json:"dial_address,omitempty"`
+	BackendAddress        string            `json:"backend_address,omitempty"`
+	Backends              []string          `json:"backends,omitempty"`
+	LoadBalancingStrategy string            `json:"load_balancing_strategy,omitempty"`
+	RelayChain            []ChannelRelayHop `json:"relay_chain,omitempty"`
+}
+
+// ChannelSessionTelemetry is the wire projection of sanitized live session metrics.
+type ChannelSessionTelemetry struct {
+	ActiveConnections int64  `json:"active_connections"`
+	BytesIn           int64  `json:"bytes_in"`
+	BytesOut          int64  `json:"bytes_out"`
+	RTTMS             int64  `json:"rtt_ms,omitempty"`
+	LastActiveAt      string `json:"last_active_at,omitempty"`
+}
+
+// ChannelBackendHealth is the wire projection of an active backend reachability check.
+type ChannelBackendHealth struct {
+	Reachable     bool   `json:"reachable"`
+	LatencyMS     int64  `json:"latency_ms,omitempty"`
+	Error         string `json:"error,omitempty"`
+	CheckedAt     string `json:"checked_at,omitempty"`
+	ActiveBackend string `json:"active_backend,omitempty"`
 }
 
 // ChannelSessionStatus is the wire result of channel session tasks.
 type ChannelSessionStatus struct {
-	SessionID      string `json:"session_id"`
-	State          string `json:"state"`
-	IngressAddress string `json:"ingress_address,omitempty"`
-	BridgeAddress  string `json:"bridge_address,omitempty"`
-	LastError      string `json:"last_error,omitempty"`
+	SessionID      string                   `json:"session_id"`
+	State          string                   `json:"state"`
+	IngressAddress string                   `json:"ingress_address,omitempty"`
+	BridgeAddress  string                   `json:"bridge_address,omitempty"`
+	LastError      string                   `json:"last_error,omitempty"`
+	Telemetry      *ChannelSessionTelemetry `json:"telemetry,omitempty"`
+	BackendHealth  *ChannelBackendHealth    `json:"backend_health,omitempty"`
 }
 
 // ChannelManager applies reverse channel session tasks on one agent.
@@ -61,6 +85,11 @@ type ChannelManager interface {
 	EnsureChannelSession(context.Context, ChannelSessionSpec) (ChannelSessionStatus, error)
 	TeardownChannelSession(context.Context, string) error
 	ChannelSessionStatus(context.Context, string) (ChannelSessionStatus, error)
+}
+
+// ChannelProber is an optional extension of ChannelManager for active backend probing.
+type ChannelProber interface {
+	ProbeChannelSession(context.Context, string) (ChannelSessionStatus, error)
 }
 
 // HandleChannelTask decodes and executes one channel session task. It returns
@@ -106,6 +135,25 @@ func HandleChannelTask(ctx context.Context, manager ChannelManager, task TaskMes
 			return nil, err
 		}
 		return channelStatusResult(status)
+	case TaskTypeChannelProbe:
+		var payload struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := decodeChannelPayload(task.RawPayload, &payload); err != nil {
+			return nil, fmt.Errorf("%s payload: %w", task.TaskType, err)
+		}
+		if strings.TrimSpace(payload.SessionID) == "" {
+			return nil, fmt.Errorf("%s session_id is required", task.TaskType)
+		}
+		prober, ok := manager.(ChannelProber)
+		if !ok {
+			return nil, errors.New("channel probe is not supported by this agent")
+		}
+		status, err := prober.ProbeChannelSession(ctx, payload.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		return channelStatusResult(status)
 	default:
 		return nil, fmt.Errorf("unsupported channel task type %q", task.TaskType)
 	}
@@ -140,6 +188,38 @@ func channelStatusResult(status ChannelSessionStatus) (map[string]any, error) {
 	}
 	if status.LastError != "" {
 		result["last_error"] = status.LastError
+	}
+	if status.Telemetry != nil {
+		telemetry := map[string]any{
+			"active_connections": status.Telemetry.ActiveConnections,
+			"bytes_in":           status.Telemetry.BytesIn,
+			"bytes_out":          status.Telemetry.BytesOut,
+		}
+		if status.Telemetry.RTTMS > 0 {
+			telemetry["rtt_ms"] = status.Telemetry.RTTMS
+		}
+		if status.Telemetry.LastActiveAt != "" {
+			telemetry["last_active_at"] = status.Telemetry.LastActiveAt
+		}
+		result["telemetry"] = telemetry
+	}
+	if status.BackendHealth != nil {
+		health := map[string]any{
+			"reachable": status.BackendHealth.Reachable,
+		}
+		if status.BackendHealth.LatencyMS > 0 {
+			health["latency_ms"] = status.BackendHealth.LatencyMS
+		}
+		if status.BackendHealth.Error != "" {
+			health["error"] = status.BackendHealth.Error
+		}
+		if status.BackendHealth.CheckedAt != "" {
+			health["checked_at"] = status.BackendHealth.CheckedAt
+		}
+		if status.BackendHealth.ActiveBackend != "" {
+			health["active_backend"] = status.BackendHealth.ActiveBackend
+		}
+		result["backend_health"] = health
 	}
 	return result, nil
 }

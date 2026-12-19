@@ -39,7 +39,7 @@ func (e agentRegistrationError) Is(target error) bool {
 	return target == ErrInvalidArgument
 }
 
-var defaultLocalCapabilities = []string{"http_rules", "local_acme", "cert_install", managedCertificateReportsCapability, "l4", "relay_quic", "egress_profiles", packageManifestCapability, storage.PluginGenerationCapability, storage.ServiceSnapshotCapability}
+var defaultLocalCapabilities = []string{"http_rules", "local_acme", "cert_install", managedCertificateReportsCapability, "l4", "l4.rule.acl.v1", "channel.reverse.v2", "relay_quic", "egress_profiles", packageManifestCapability, storage.PluginGenerationCapability, storage.ServiceSnapshotCapability}
 
 const (
 	packageManifestCapability           = "package_manifest_v1"

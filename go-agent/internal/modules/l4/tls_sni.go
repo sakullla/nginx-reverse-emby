@@ -462,6 +462,14 @@ func (s *Server) handleSNITCPConnection(client net.Conn, router *sniRouter) {
 		return
 	}
 
+	releaseLimit, allowed := s.tryAcquireRuleConnection(rule)
+	if !allowed {
+		outcome = "limited"
+		errMsg = "max connections exceeded"
+		return
+	}
+	defer releaseLimit()
+
 	if !rule.Tuning.ProxyProtocol.Decode {
 		downstreamProxyInfo = nil
 	}

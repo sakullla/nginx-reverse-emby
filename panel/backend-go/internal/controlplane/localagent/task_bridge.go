@@ -180,7 +180,7 @@ func (s *LocalTaskSession) handleTask(ctx context.Context, envelope service.Task
 		result, taskErr = s.handlePluginCall(ctx, envelope)
 	case service.TaskTypePluginGenerationRevoke:
 		result, taskErr = s.handlePluginGenerationRevoke(ctx, envelope)
-	case service.TaskTypeChannelEnsure, service.TaskTypeChannelTeardown, service.TaskTypeChannelStatus:
+	case service.TaskTypeChannelEnsure, service.TaskTypeChannelTeardown, service.TaskTypeChannelStatus, service.TaskTypeChannelProbe:
 		result, taskErr = s.handleChannelTask(ctx, envelope)
 	case service.TaskTypeProbeBackendReachability:
 		result, taskErr = probeLocalBackendReachability(ctx, s.agentID, envelope.Payload)

@@ -83,6 +83,8 @@ type Server struct {
 
 	tcpMu           sync.Mutex
 	tcpConns        map[net.Conn]int
+	ruleLimitMu     sync.Mutex
+	ruleConnCounts  map[string]*atomic.Int64
 	closing         bool
 	generationID    string
 	sessions        *l4SessionTracker

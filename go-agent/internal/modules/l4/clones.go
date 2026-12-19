@@ -10,6 +10,16 @@ func cloneL4Rules(rules []model.L4Rule) []model.L4Rule {
 	cloned := moduleutil.CloneL4Rules(rules)
 	for i := range cloned {
 		cloned[i].Tuning.ProxyProtocol.TrustedPeers = append([]string(nil), rules[i].Tuning.ProxyProtocol.TrustedPeers...)
+		if rules[i].Tuning.IPACL != nil {
+			cloned[i].Tuning.IPACL = &model.L4IPACL{
+				AllowCIDRs: append([]string(nil), rules[i].Tuning.IPACL.AllowCIDRs...),
+				DenyCIDRs:  append([]string(nil), rules[i].Tuning.IPACL.DenyCIDRs...),
+			}
+		}
+		if rules[i].Tuning.Limits != nil {
+			limitsCopy := *rules[i].Tuning.Limits
+			cloned[i].Tuning.Limits = &limitsCopy
+		}
 		cloned[i].SNIHosts = append([]string(nil), rules[i].SNIHosts...)
 		cloned[i].PolicyRef = clonePolicyRef(rules[i].PolicyRef)
 		if rules[i].AccessLogEnabled != nil {

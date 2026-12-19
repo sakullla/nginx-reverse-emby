@@ -25,6 +25,7 @@ const (
 	TaskTypeChannelEnsure          = "channel.ensure"
 	TaskTypeChannelTeardown        = "channel.teardown"
 	TaskTypeChannelStatus          = "channel.status"
+	TaskTypeChannelProbe           = "channel.probe"
 	TaskTypeNodeTransferServe      = "node-transfer.serve"
 	TaskTypeNodeTransferReceive    = "node-transfer.receive"
 	TaskTypeNodeTransferStatus     = "node-transfer.status"
@@ -850,7 +851,7 @@ func (s *TaskService) DispatchAgentTask(ctx context.Context, agentID, taskType s
 func isAllowedTaskType(taskType string) bool {
 	switch strings.TrimSpace(taskType) {
 	case TaskTypeDiagnoseHTTPRule, TaskTypeDiagnoseL4TCPRule, TaskTypePKISecurityUpdate, TaskTypePKIForceRotation, TaskTypePluginCall,
-		TaskTypeChannelEnsure, TaskTypeChannelTeardown, TaskTypeChannelStatus, TaskTypePluginGenerationRevoke,
+		TaskTypeChannelEnsure, TaskTypeChannelTeardown, TaskTypeChannelStatus, TaskTypeChannelProbe, TaskTypePluginGenerationRevoke,
 		TaskTypePolicyStateList, TaskTypePolicyStateDelete,
 		TaskTypeNodeTransferServe, TaskTypeNodeTransferReceive, TaskTypeNodeTransferStatus, TaskTypeNodeTransferClose,
 		TaskTypeProbeBackendReachability, TaskTypeQueryAccessLogs, TaskTypeQueryAgentLogs:

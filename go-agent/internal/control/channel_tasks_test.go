@@ -217,4 +217,88 @@ func TestHandleChannelTaskUnsupportedType(t *testing.T) {
 	}
 }
 
+type fakeChannelProberManager struct {
+	fakeChannelManager
+	probeStatus ChannelSessionStatus
+	probeErr    error
+	probedID    string
+}
+
+func (f *fakeChannelProberManager) ProbeChannelSession(_ context.Context, sessionID string) (ChannelSessionStatus, error) {
+	f.probedID = sessionID
+	if f.probeErr != nil {
+		return ChannelSessionStatus{}, f.probeErr
+	}
+	return f.probeStatus, nil
+}
+
+func TestHandleChannelTaskProbeAndTelemetryResult(t *testing.T) {
+	// Manager without ChannelProber fails cleanly on channel.probe
+	if _, err := HandleChannelTask(context.Background(), &fakeChannelManager{}, TaskMessage{
+		TaskID:     "task-probe-unsupported",
+		TaskType:   TaskTypeChannelProbe,
+		RawPayload: map[string]any{"session_id": "channel/a/b"},
+	}); err == nil {
+		t.Fatal("expected error when manager does not implement ChannelProber")
+	}
+
+	prober := &fakeChannelProberManager{
+		probeStatus: ChannelSessionStatus{
+			SessionID: "channel/a/b",
+			State:     "online",
+			Telemetry: &ChannelSessionTelemetry{
+				ActiveConnections: 2,
+				BytesIn:           512,
+				BytesOut:          1024,
+				RTTMS:             7,
+				LastActiveAt:      "2026-12-19T09:00:00Z",
+			},
+			BackendHealth: &ChannelBackendHealth{
+				Reachable:     true,
+				LatencyMS:     4,
+				CheckedAt:     "2026-12-19T09:00:00Z",
+				ActiveBackend: "127.0.0.1:8080",
+			},
+		},
+	}
+	result, err := HandleChannelTask(context.Background(), prober, TaskMessage{
+		TaskID:     "task-probe-ok",
+		TaskType:   TaskTypeChannelProbe,
+		RawPayload: map[string]any{"session_id": "channel/a/b"},
+	})
+	if err != nil {
+		t.Fatalf("HandleChannelTask probe: %v", err)
+	}
+	if prober.probedID != "channel/a/b" {
+		t.Fatalf("probedID = %q", prober.probedID)
+	}
+	health, ok := result["backend_health"].(map[string]any)
+	if !ok || health["reachable"] != true || health["active_backend"] != "127.0.0.1:8080" {
+		t.Fatalf("unexpected backend_health result: %#v", result["backend_health"])
+	}
+	telemetry, ok := result["telemetry"].(map[string]any)
+	if !ok || telemetry["active_connections"] != int64(2) || telemetry["rtt_ms"] != int64(7) {
+		t.Fatalf("unexpected telemetry result: %#v", result["telemetry"])
+	}
+
+	// Ensure accepts backends and load_balancing_strategy
+	if _, err := HandleChannelTask(context.Background(), &prober.fakeChannelManager, TaskMessage{
+		TaskID:   "task-ensure-multi",
+		TaskType: TaskTypeChannelEnsure,
+		RawPayload: map[string]any{
+			"session_id":              "channel/a/b",
+			"role":                    "exit",
+			"protocol":                "tcp",
+			"entry_agent_id":          "a",
+			"exit_agent_id":           "b",
+			"dial_address":            "127.0.0.1:9000",
+			"backend_address":         "127.0.0.1:8080",
+			"backends":                []string{"127.0.0.1:8080", "127.0.0.1:8081"},
+			"load_balancing_strategy": "failover",
+		},
+	}); err != nil {
+		t.Fatalf("multi-backend channel.ensure failed: %v", err)
+	}
+}
+
 var _ = model.RelayListener{}

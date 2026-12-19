@@ -11,6 +11,7 @@ import (
 
 const (
 	HeaderPluginActor             = "X-NRE-Actor"
+	HeaderPluginCanWrite          = "X-NRE-Can-Write"
 	HeaderPluginOperationKey      = "X-NRE-Operation-Key"
 	HeaderPluginResourceGroup     = "X-NRE-Resource-Group"
 	PluginUIContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -65,6 +66,28 @@ func PluginUIActor(request *http.Request) (string, bool) {
 	}
 	actor := strings.TrimSpace(request.Header.Get(HeaderPluginActor))
 	return actor, actor != ""
+}
+
+// PluginCanWrite returns the Host-projected write permission signal from
+// X-NRE-Can-Write. When the header is absent (legacy hosts), present is false
+// so callers may preserve backward compatibility; any unrecognized non-empty
+// header value fails closed (canWrite=false, present=true).
+func PluginCanWrite(request *http.Request) (canWrite bool, present bool) {
+	if request == nil {
+		return false, false
+	}
+	raw := strings.TrimSpace(request.Header.Get(HeaderPluginCanWrite))
+	if raw == "" {
+		return false, false
+	}
+	switch strings.ToLower(raw) {
+	case "true", "1", "yes":
+		return true, true
+	case "false", "0", "no":
+		return false, true
+	default:
+		return false, true
+	}
 }
 
 // WritePluginUIJSON writes one JSON response using the canonical content type.

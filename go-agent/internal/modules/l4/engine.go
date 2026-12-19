@@ -75,7 +75,13 @@ func ValidateRule(rule Rule) error {
 		if protocol != "tcp" && protocol != "udp" {
 			return fmt.Errorf("listen_mode=proxy requires protocol tcp or udp")
 		}
+		if err := validateL4RuleTuning(rule.Tuning); err != nil {
+			return err
+		}
 		return validateProxyEntryRule(rule)
+	}
+	if err := validateL4RuleTuning(rule.Tuning); err != nil {
+		return err
 	}
 	if isTLSSNIRule(rule) {
 		if len(rule.SNIHosts) == 0 && !rule.SNIDefault {

@@ -149,7 +149,11 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 	}
 	if err != nil {
 		code, message, retryable := pluginsdk.ErrorUnavailable, "host resource operation failed", true
-		if errors.Is(err, errPluginHostInvalid) {
+		if errors.Is(err, errPluginHostL4ACLUnsupported) {
+			code, message, retryable = pluginsdk.ErrorInvalidArgument, "target agent does not support l4.rule.acl.v1; upgrade target agent", false
+		} else if errors.Is(err, errPluginHostChannelMultiBackendUnsupported) {
+			code, message, retryable = pluginsdk.ErrorInvalidArgument, "exit agent does not support channel.reverse.v2 multi-backend failover; upgrade exit agent", false
+		} else if errors.Is(err, errPluginHostInvalid) {
 			code, retryable = pluginsdk.ErrorInvalidArgument, false
 		} else if errors.Is(err, errPluginHostDenied) {
 			code, retryable = pluginsdk.ErrorPermissionDenied, false
@@ -166,10 +170,12 @@ func (manager *PluginCapabilityManager) dispatchPluginHostResource(ctx context.C
 }
 
 var (
-	errPluginHostInvalid      = errors.New("plugin host resource request is invalid")
-	errPluginHostDenied       = errors.New("plugin host resource request is denied")
-	errPluginHostUnavailable  = errors.New("plugin host resource request is unavailable")
-	errPluginHostAgentOffline = fmt.Errorf("%w: target agent is offline", errPluginHostUnavailable)
+	errPluginHostInvalid                        = errors.New("plugin host resource request is invalid")
+	errPluginHostDenied                         = errors.New("plugin host resource request is denied")
+	errPluginHostUnavailable                    = errors.New("plugin host resource request is unavailable")
+	errPluginHostAgentOffline                   = fmt.Errorf("%w: target agent is offline", errPluginHostUnavailable)
+	errPluginHostL4ACLUnsupported               = fmt.Errorf("%w: target agent does not support l4.rule.acl.v1", errPluginHostInvalid)
+	errPluginHostChannelMultiBackendUnsupported = fmt.Errorf("%w: exit agent does not support channel.reverse.v2", errPluginHostInvalid)
 )
 
 func pluginHostOperationPermission(operation string) string {
@@ -364,7 +370,7 @@ func pluginHostChannelReverseIsLookup(call pluginsdk.HostRuntimeCall) bool {
 	if decodePluginHostPayload(call.Payload, &input) != nil {
 		return false
 	}
-	return input.Action == pluginsdk.ChannelReverseActionStatus
+	return input.Action == pluginsdk.ChannelReverseActionStatus || input.Action == pluginsdk.ChannelReverseActionProbe
 }
 
 func pluginHostPolicyStateManageIsLookup(call pluginsdk.HostRuntimeCall) bool {
@@ -1837,6 +1843,9 @@ func (manager *PluginCapabilityManager) pluginHostL4RuleCreate(ctx context.Conte
 	ruleInput.Tags = &tags
 	rule, err := rules.Create(ctx, agentID, ruleInput)
 	if err != nil {
+		if errors.Is(err, ErrL4ACLUnsupported) {
+			return nil, errPluginHostL4ACLUnsupported
+		}
 		if errors.Is(err, ErrAgentNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrL4Unsupported) {
 			return nil, errPluginHostInvalid
 		}
@@ -1857,7 +1866,10 @@ func (manager *PluginCapabilityManager) pluginHostL4RuleUpdate(ctx context.Conte
 	}
 	updated, err := rules.Update(ctx, rule.AgentID, rule.ID, ruleInput)
 	if err != nil {
-		if errors.Is(err, ErrRuleNotFound) || errors.Is(err, ErrInvalidArgument) {
+		if errors.Is(err, ErrL4ACLUnsupported) {
+			return nil, errPluginHostL4ACLUnsupported
+		}
+		if errors.Is(err, ErrRuleNotFound) || errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrL4Unsupported) {
 			return nil, errPluginHostInvalid
 		}
 		return nil, err
@@ -1942,12 +1954,28 @@ func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
 	if input.LoadBalancing != nil {
 		ruleInput.LoadBalancing = &L4LoadBalancing{Strategy: input.LoadBalancing.Strategy}
 	}
-	if input.Tuning != nil {
-		ruleInput.Tuning = &L4Tuning{ProxyProtocol: L4ProxyProtocolTuning{
-			Decode:       input.Tuning.ProxyProtocol.Decode,
-			Send:         input.Tuning.ProxyProtocol.Send,
-			TrustedPeers: append([]string(nil), input.Tuning.ProxyProtocol.TrustedPeers...),
-		}}
+	if input.Tuning != nil || input.IPACL != nil || input.Limits != nil {
+		tuning := &L4Tuning{}
+		if input.Tuning != nil {
+			tuning.ProxyProtocol = L4ProxyProtocolTuning{
+				Decode:       input.Tuning.ProxyProtocol.Decode,
+				Send:         input.Tuning.ProxyProtocol.Send,
+				TrustedPeers: append([]string(nil), input.Tuning.ProxyProtocol.TrustedPeers...),
+			}
+		}
+		if input.IPACL != nil {
+			tuning.IPACL = &L4IPACL{
+				AllowCIDRs: append([]string(nil), input.IPACL.AllowCIDRs...),
+				DenyCIDRs:  append([]string(nil), input.IPACL.DenyCIDRs...),
+			}
+		}
+		if input.Limits != nil {
+			tuning.Limits = &L4Limits{
+				MaxConnections:     input.Limits.MaxConnections,
+				IdleTimeoutSeconds: input.Limits.IdleTimeoutSeconds,
+			}
+		}
+		ruleInput.Tuning = tuning
 	}
 	if input.RelayLayers != nil {
 		layers := cloneIntLayers(input.RelayLayers)
@@ -1959,6 +1987,21 @@ func pluginHostL4RuleInput(input pluginsdk.L4RuleRequest) L4RuleInput {
 	}
 	if mode := strings.TrimSpace(input.ListenMode); mode != "" {
 		ruleInput.ListenMode = &mode
+	}
+	if input.SNIHosts != nil {
+		hosts := append([]string(nil), input.SNIHosts...)
+		ruleInput.SNIHosts = &hosts
+	}
+	if input.SNIDefault {
+		sniDefault := true
+		ruleInput.SNIDefault = &sniDefault
+	}
+	if (len(input.SNIHosts) > 0 || input.SNIDefault) && ruleInput.ListenMode == nil {
+		mode := "tls_sni"
+		ruleInput.ListenMode = &mode
+	}
+	if input.AccessLogEnabled != nil {
+		ruleInput.AccessLogEnabled = OptionalBool{Set: true, Value: copyOptionalBoolValue(input.AccessLogEnabled)}
 	}
 	return ruleInput
 }

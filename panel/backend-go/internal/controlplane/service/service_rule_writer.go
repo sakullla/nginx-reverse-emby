@@ -531,6 +531,32 @@ func (w *serviceRuleWriter) ensureAgentSupportsL4(ctx context.Context, agentID s
 	return "", ErrAgentNotFound
 }
 
+func (w *serviceRuleWriter) ensureAgentSupportsL4ACL(ctx context.Context, agentID string) error {
+	resolvedID := strings.TrimSpace(agentID)
+	if resolvedID == "" {
+		resolvedID = w.cfg.LocalAgentID
+	}
+	if w.cfg.EnableLocalAgent && resolvedID == w.cfg.LocalAgentID {
+		return nil
+	}
+	rows, err := w.store.ListAgents(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID != resolvedID {
+			continue
+		}
+		for _, capability := range parseStringArray(row.CapabilitiesJSON) {
+			if strings.EqualFold(capability, l4RuleACLV1Capability) {
+				return nil
+			}
+		}
+		return ErrL4ACLUnsupported
+	}
+	return ErrAgentNotFound
+}
+
 // admitL4Rule normalizes input onto fallback and runs the rule-era L4
 // admission gates.
 func (w *serviceRuleWriter) admitL4Rule(ctx context.Context, agentID string, input L4RuleInput, fallback L4Rule, id int) (L4Rule, error) {
@@ -539,6 +565,11 @@ func (w *serviceRuleWriter) admitL4Rule(ctx context.Context, agentID string, inp
 		return L4Rule{}, err
 	}
 	rule.AgentID = agentID
+	if l4RuleUsesACLOrLimits(rule) {
+		if err := w.ensureAgentSupportsL4ACL(ctx, agentID); err != nil {
+			return L4Rule{}, err
+		}
+	}
 	if err := validateRulePolicyReference(ctx, w.store, agentID, rule.PolicyRef, policyExtensionL4); err != nil {
 		return L4Rule{}, err
 	}

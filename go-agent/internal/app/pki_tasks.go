@@ -82,7 +82,7 @@ func (h *remoteAgentTaskHandler) HandleTask(ctx context.Context, task control.Ta
 		return h.handlePKISecurityUpdate(ctx, task.RawPayload)
 	case control.TaskTypePKIForceRotation:
 		return h.handlePKIForceRotation(ctx, task.RawPayload)
-	case control.TaskTypeChannelEnsure, control.TaskTypeChannelTeardown, control.TaskTypeChannelStatus:
+	case control.TaskTypeChannelEnsure, control.TaskTypeChannelTeardown, control.TaskTypeChannelStatus, control.TaskTypeChannelProbe:
 		return h.handleChannelTask(ctx, task)
 	case control.TaskTypeNodeTransferServe, control.TaskTypeNodeTransferReceive, control.TaskTypeNodeTransferStatus, control.TaskTypeNodeTransferClose:
 		return h.handleNodeTransferTask(ctx, task)

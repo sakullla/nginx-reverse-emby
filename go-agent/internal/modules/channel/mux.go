@@ -51,12 +51,17 @@ type mux struct {
 
 	writeMu sync.Mutex
 
-	mu        sync.Mutex
-	streams   map[uint32]*muxStream
-	nextID    uint32
-	readErr   error
-	lastRead  atomic.Int64
-	lastWrite atomic.Int64
+	mu               sync.Mutex
+	streams          map[uint32]*muxStream
+	nextID           uint32
+	readErr          error
+	lastRead         atomic.Int64
+	lastWrite        atomic.Int64
+	activeStreams    atomic.Int64
+	bytesIn          atomic.Int64
+	bytesOut         atomic.Int64
+	rttNS            atomic.Int64
+	lastActiveUnixNS atomic.Int64
 
 	acceptCh  chan *muxStream
 	pongCh    chan uint64
@@ -85,6 +90,7 @@ func newMux(conn net.Conn, opener bool, keepaliveInterval, keepaliveTimeout time
 	now := time.Now().UnixNano()
 	m.lastRead.Store(now)
 	m.lastWrite.Store(now)
+	m.rttNS.Store(-1)
 	go m.readLoop()
 	// The exit/acceptor side alone initiates probes. Each PING receives one
 	// PONG, so a single bounded loop refreshes both directions without peers
@@ -119,6 +125,7 @@ func (m *mux) keepaliveLoop(interval, timeout time.Duration, probeOnConnect bool
 		sequence++
 		var payload [8]byte
 		binary.BigEndian.PutUint64(payload[:], sequence)
+		pingSentAt := time.Now()
 		if err := m.writeFrame(muxFramePing, 0, payload[:]); err != nil {
 			return
 		}
@@ -129,6 +136,13 @@ func (m *mux) keepaliveLoop(interval, timeout time.Duration, probeOnConnect bool
 			select {
 			case pong := <-m.pongCh:
 				acknowledged = pong == sequence
+				if acknowledged {
+					rtt := time.Since(pingSentAt)
+					if rtt < 0 {
+						rtt = 0
+					}
+					m.rttNS.Store(rtt.Nanoseconds())
+				}
 			case <-deadline.C:
 				m.closeWithError(errMuxKeepalive)
 				return
@@ -187,7 +201,12 @@ func (m *mux) writeFrame(frameType byte, streamID uint32, payload []byte) error 
 			return err
 		}
 	}
-	m.lastWrite.Store(time.Now().UnixNano())
+	now := time.Now().UnixNano()
+	m.lastWrite.Store(now)
+	if frameType == muxFrameData && len(payload) > 0 {
+		m.bytesOut.Add(int64(len(payload)))
+		m.lastActiveUnixNS.Store(now)
+	}
 	_ = m.conn.SetWriteDeadline(time.Time{})
 	return nil
 }
@@ -218,7 +237,8 @@ func (m *mux) readLoop() {
 				return
 			}
 		}
-		m.lastRead.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		m.lastRead.Store(now)
 		switch frameType {
 		case muxFrameOpen:
 			if !m.handleOpen(streamID, payload) {
@@ -228,6 +248,10 @@ func (m *mux) readLoop() {
 		case muxFrameOpenResult:
 			m.handleOpenResult(streamID, payload)
 		case muxFrameData:
+			if len(payload) > 0 {
+				m.bytesIn.Add(int64(len(payload)))
+				m.lastActiveUnixNS.Store(now)
+			}
 			if !m.handleData(streamID, payload) {
 				readErr = fmt.Errorf("channel mux data frame for unknown stream %d", streamID)
 				return
@@ -272,6 +296,7 @@ func (m *mux) handleOpen(streamID uint32, payload []byte) bool {
 		return false
 	}
 	m.streams[streamID] = stream
+	m.activeStreams.Add(1)
 	m.mu.Unlock()
 	select {
 	case m.acceptCh <- stream:
@@ -328,8 +353,11 @@ func (m *mux) handleFin(streamID uint32) {
 
 func (m *mux) handleRst(streamID uint32) {
 	m.mu.Lock()
-	stream := m.streams[streamID]
-	delete(m.streams, streamID)
+	stream, exists := m.streams[streamID]
+	if exists {
+		delete(m.streams, streamID)
+		m.activeStreams.Add(-1)
+	}
 	m.mu.Unlock()
 	if stream != nil {
 		stream.reset()
@@ -351,6 +379,7 @@ func (m *mux) OpenStream(ctx context.Context, udp bool) (*muxStream, error) {
 	m.nextID++
 	stream := newMuxStream(m, id, protocol)
 	m.streams[id] = stream
+	m.activeStreams.Add(1)
 	m.mu.Unlock()
 
 	if err := m.writeFrame(muxFrameOpen, id, []byte{protocol}); err != nil {
@@ -389,7 +418,10 @@ func (m *mux) AcceptStream() (*muxStream, error) {
 
 func (m *mux) removeStream(id uint32) {
 	m.mu.Lock()
-	delete(m.streams, id)
+	if _, exists := m.streams[id]; exists {
+		delete(m.streams, id)
+		m.activeStreams.Add(-1)
+	}
 	m.mu.Unlock()
 }
 
@@ -401,9 +433,11 @@ func (m *mux) closeWithError(err error) {
 		m.mu.Lock()
 		m.readErr = err
 		streams := make([]*muxStream, 0, len(m.streams))
-		for _, stream := range m.streams {
+		for id, stream := range m.streams {
 			streams = append(streams, stream)
+			delete(m.streams, id)
 		}
+		m.activeStreams.Store(0)
 		m.mu.Unlock()
 		_ = m.conn.Close()
 		close(m.done)
@@ -411,6 +445,26 @@ func (m *mux) closeWithError(err error) {
 			stream.reset()
 		}
 	})
+}
+
+func (m *mux) telemetry() (active int64, bytesIn int64, bytesOut int64, rttMS int64, lastActiveNS int64) {
+	if m == nil {
+		return 0, 0, 0, 0, 0
+	}
+	active = m.activeStreams.Load()
+	if active < 0 {
+		active = 0
+	}
+	bytesIn = m.bytesIn.Load()
+	bytesOut = m.bytesOut.Load()
+	if rttNS := m.rttNS.Load(); rttNS >= 0 {
+		rttMS = rttNS / int64(time.Millisecond)
+		if rttNS > 0 && rttMS == 0 {
+			rttMS = 1
+		}
+	}
+	lastActiveNS = m.lastActiveUnixNS.Load()
+	return active, bytesIn, bytesOut, rttMS, lastActiveNS
 }
 
 // Close terminates the mux and every open stream.

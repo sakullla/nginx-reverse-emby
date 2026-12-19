@@ -29,6 +29,9 @@ const (
 
 	StateOnline  = "online"
 	StateOffline = "offline"
+
+	LBStrategyFailover   = "failover"
+	LBStrategyRoundRobin = "round_robin"
 )
 
 const (
@@ -39,7 +42,10 @@ const (
 	defaultKeepaliveTimeout  = 20 * time.Second
 	minimumKeepaliveInterval = time.Second
 	defaultUDPIdleTimeout    = 60 * time.Second
+	defaultProbeTimeout      = 3 * time.Second
+	backendCooldownDuration  = 5 * time.Second
 	maxSessionIDLength       = 190
+	maxSessionBackends       = 16
 )
 
 // Config configures a Manager.
@@ -113,8 +119,31 @@ type SessionSpec struct {
 	DialAddress string
 	// BackendAddress is the exit role local delivery target host:port.
 	BackendAddress string
+	// Backends is an optional ordered list of exit delivery target host:ports.
+	// When non-empty it takes precedence over BackendAddress.
+	Backends []string
+	// LoadBalancingStrategy selects failover (default) or round_robin across Backends.
+	LoadBalancingStrategy string
 	// RelayChain optionally routes the exit dial through host relay listeners.
 	RelayChain []relay.Hop
+}
+
+// SessionTelemetry reports live sanitized session traffic and latency metrics.
+type SessionTelemetry struct {
+	ActiveConnections int64
+	BytesIn           int64
+	BytesOut          int64
+	RTTMS             int64
+	LastActiveAt      string
+}
+
+// BackendHealth reports the latest active backend reachability check on the exit role.
+type BackendHealth struct {
+	Reachable     bool
+	LatencyMS     int64
+	Error         string
+	CheckedAt     string
+	ActiveBackend string
 }
 
 // SessionStatus reports the live state of one session.
@@ -127,6 +156,34 @@ type SessionStatus struct {
 	// BridgeAddress is the entry role bound loopback bridge address.
 	BridgeAddress string
 	LastError     string
+	Telemetry     *SessionTelemetry
+	BackendHealth *BackendHealth
+}
+
+func (spec SessionSpec) effectiveBackends() []string {
+	if len(spec.Backends) > 0 {
+		out := make([]string, 0, len(spec.Backends))
+		for _, addr := range spec.Backends {
+			trimmed := strings.TrimSpace(addr)
+			if trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	}
+	if trimmed := strings.TrimSpace(spec.BackendAddress); trimmed != "" {
+		return []string{trimmed}
+	}
+	return nil
+}
+
+func (spec SessionSpec) normalizedLBStrategy() string {
+	switch strings.ToLower(strings.TrimSpace(spec.LoadBalancingStrategy)) {
+	case LBStrategyRoundRobin:
+		return LBStrategyRoundRobin
+	default:
+		return LBStrategyFailover
+	}
 }
 
 func (spec SessionSpec) validate(agentID string) error {
@@ -151,8 +208,22 @@ func (spec SessionSpec) validate(agentID string) error {
 		if _, _, err := splitHostPortChecked(spec.DialAddress); err != nil {
 			return fmt.Errorf("channel exit session dial address: %w", err)
 		}
-		if _, _, err := splitHostPortChecked(spec.BackendAddress); err != nil {
-			return fmt.Errorf("channel exit session backend address: %w", err)
+		backends := spec.effectiveBackends()
+		if len(backends) == 0 {
+			return errors.New("channel exit session backend address is required")
+		}
+		if len(backends) > maxSessionBackends {
+			return fmt.Errorf("channel exit session exceeds max %d backends", maxSessionBackends)
+		}
+		for index, backend := range backends {
+			if _, _, err := splitHostPortChecked(backend); err != nil {
+				return fmt.Errorf("channel exit session backend[%d]: %w", index, err)
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(spec.LoadBalancingStrategy)) {
+		case "", LBStrategyFailover, LBStrategyRoundRobin:
+		default:
+			return fmt.Errorf("channel exit session load balancing strategy %q is unsupported", spec.LoadBalancingStrategy)
 		}
 	default:
 		return fmt.Errorf("channel session role %q is unsupported", spec.Role)
@@ -184,6 +255,11 @@ func (spec SessionSpec) comparable() SessionSpec {
 	out.BridgeHost = normalizeBridgeHost(spec.BridgeHost)
 	out.ListenPort = 0
 	out.BridgePort = 0
+	out.Backends = spec.effectiveBackends()
+	if len(out.Backends) > 0 {
+		out.BackendAddress = out.Backends[0]
+	}
+	out.LoadBalancingStrategy = spec.normalizedLBStrategy()
 	out.RelayChain = append([]relay.Hop(nil), spec.RelayChain...)
 	return out
 }

@@ -106,7 +106,10 @@ func (m *Module) RegisterProviders(reg module.ProviderRegistry) error {
 }
 
 func (m *Module) Capabilities(module.SnapshotView) []module.Capability {
-	return []module.Capability{{Name: "l4", Enabled: true}}
+	return []module.Capability{
+		{Name: "l4", Enabled: true},
+		{Name: "l4.rule.acl.v1", Enabled: true},
+	}
 }
 
 func (m *Module) Apply(ctx context.Context, req module.ApplyRequest) error {

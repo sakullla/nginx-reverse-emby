@@ -456,13 +456,7 @@ func toEmbeddedSnapshot(snapshot Snapshot) goagentembedded.Snapshot {
 			BackendPortMode: rule.BackendPortMode,
 			Backends:        toEmbeddedL4Backends(rule.Backends),
 			LoadBalancing:   goagentembedded.LoadBalancing{Strategy: rule.LoadBalancing.Strategy},
-			Tuning: goagentembedded.L4Tuning{
-				ProxyProtocol: goagentembedded.L4ProxyProtocolTuning{
-					Decode:       rule.Tuning.ProxyProtocol.Decode,
-					Send:         rule.Tuning.ProxyProtocol.Send,
-					TrustedPeers: append([]string(nil), rule.Tuning.ProxyProtocol.TrustedPeers...),
-				},
-			},
+			Tuning:          toEmbeddedL4Tuning(rule.Tuning),
 			RelayLayers:     cloneRelayLayers(rule.RelayLayers),
 			RelayObfs:       rule.RelayObfs,
 			ListenMode:      rule.ListenMode,
@@ -593,6 +587,22 @@ func toEmbeddedPolicyRef(ref *storage.PolicyRef) *goagentembedded.PolicyRef {
 	}
 	if encoded, err := json.Marshal(ref.StageModes); err == nil {
 		_ = json.Unmarshal(encoded, &result.StageModes)
+	}
+	return result
+}
+
+func toEmbeddedL4Tuning(tuning storage.L4Tuning) goagentembedded.L4Tuning {
+	result := goagentembedded.L4Tuning{
+		ProxyProtocol: goagentembedded.L4ProxyProtocolTuning{
+			Decode:       tuning.ProxyProtocol.Decode,
+			Send:         tuning.ProxyProtocol.Send,
+			TrustedPeers: append([]string(nil), tuning.ProxyProtocol.TrustedPeers...),
+		},
+	}
+	if tuning.IPACL != nil || tuning.Limits != nil {
+		if encoded, err := json.Marshal(tuning); err == nil {
+			_ = json.Unmarshal(encoded, &result)
+		}
 	}
 	return result
 }

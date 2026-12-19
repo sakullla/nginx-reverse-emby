@@ -40,6 +40,7 @@ type session struct {
 type sessionRuntime interface {
 	status() SessionStatus
 	currentMux() *mux
+	probeBackend(context.Context) SessionStatus
 }
 
 // NewManager creates a channel manager. Credentials are required: channel
@@ -192,6 +193,43 @@ func (m *Manager) Status(ctx context.Context, sessionID string) (SessionStatus, 
 	return existing.runtime.status(), nil
 }
 
+// Probe actively checks reachability of the session's configured exit backend(s)
+// and returns the updated status including BackendHealth.
+func (m *Manager) Probe(ctx context.Context, sessionID string) (SessionStatus, error) {
+	if m == nil {
+		return SessionStatus{}, errors.New("channel manager is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return SessionStatus{}, err
+	}
+	if err := validateSessionID(sessionID); err != nil {
+		return SessionStatus{}, err
+	}
+	m.mu.Lock()
+	existing, ok := m.sessions[sessionID]
+	m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return SessionStatus{}, err
+	}
+	if !ok {
+		now := time.Now().UTC().Format(time.RFC3339)
+		return SessionStatus{
+			SessionID: sessionID,
+			State:     StateOffline,
+			LastError: "session is not tracked",
+			BackendHealth: &BackendHealth{
+				Reachable: false,
+				Error:     "session is not tracked",
+				CheckedAt: now,
+			},
+		}, nil
+	}
+	return existing.runtime.probeBackend(ctx), nil
+}
+
 // Close tears down every session.
 func (m *Manager) Close() error {
 	if m == nil {
@@ -224,6 +262,8 @@ func (spec SessionSpec) equal(other SessionSpec) bool {
 		spec.EntryAgentID != other.EntryAgentID || spec.ExitAgentID != other.ExitAgentID ||
 		spec.ListenHost != other.ListenHost || spec.BridgeHost != other.BridgeHost ||
 		spec.DialAddress != other.DialAddress || spec.BackendAddress != other.BackendAddress ||
+		spec.LoadBalancingStrategy != other.LoadBalancingStrategy ||
+		!slices.Equal(spec.Backends, other.Backends) ||
 		len(spec.RelayChain) != len(other.RelayChain) {
 		return false
 	}
@@ -251,10 +291,13 @@ type entryRuntime struct {
 	bridge  net.Listener
 	udp     *net.UDPConn
 
-	mu        sync.Mutex
-	active    *mux
-	probe     channelProbe
-	lastError string
+	mu               sync.Mutex
+	active           *mux
+	probe            channelProbe
+	lastError        string
+	closedBytesIn    int64
+	closedBytesOut   int64
+	lastActiveUnixNS int64
 }
 
 func startEntryRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*entryRuntime, error) {
@@ -357,11 +400,39 @@ func (r *entryRuntime) status() SessionStatus {
 	if r.udp != nil {
 		status.BridgeAddress = r.udp.LocalAddr().String()
 	}
+	bytesIn := r.closedBytesIn
+	bytesOut := r.closedBytesOut
+	lastActiveNS := r.lastActiveUnixNS
+	var activeConns int64
+	var rttMS int64
 	if r.active != nil {
 		status.State = StateOnline
 		status.LastError = ""
+		var curIn, curOut, curLast int64
+		// On the entry side, data written to the mux is client->backend (bytesIn)
+		// and data read from the mux is backend->client (bytesOut).
+		activeConns, curOut, curIn, rttMS, curLast = r.active.telemetry()
+		bytesIn += curIn
+		bytesOut += curOut
+		if curLast > lastActiveNS {
+			lastActiveNS = curLast
+		}
 	}
+	telemetry := &SessionTelemetry{
+		ActiveConnections: activeConns,
+		BytesIn:           bytesIn,
+		BytesOut:          bytesOut,
+		RTTMS:             rttMS,
+	}
+	if lastActiveNS > 0 {
+		telemetry.LastActiveAt = time.Unix(0, lastActiveNS).UTC().Format(time.RFC3339)
+	}
+	status.Telemetry = telemetry
 	return status
+}
+
+func (r *entryRuntime) probeBackend(_ context.Context) SessionStatus {
+	return r.status()
 }
 
 func (r *entryRuntime) acceptIngress(ctx context.Context) {
@@ -434,17 +505,33 @@ func (r *entryRuntime) serveIngressConn(ctx context.Context, conn net.Conn) {
 	muxConn := newMuxOpener(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout)
 	muxConn.identity, muxConn.strict = currentChannelIdentity(state), isStrictChannelMux(tlsConfig, state)
 	r.mu.Lock()
-	previous := r.active
-	r.active = muxConn
-	r.probe = channelProbe{}
-	r.lastError = ""
-	r.mu.Unlock()
-	if previous != nil {
+	if previous := r.active; previous != nil {
+		_, prevOut, prevIn, _, prevLast := previous.telemetry()
+		r.closedBytesIn += prevIn
+		r.closedBytesOut += prevOut
+		if prevLast > r.lastActiveUnixNS {
+			r.lastActiveUnixNS = prevLast
+		}
+		r.active = muxConn
+		r.probe = channelProbe{}
+		r.lastError = ""
+		r.mu.Unlock()
 		_ = previous.Close()
+	} else {
+		r.active = muxConn
+		r.probe = channelProbe{}
+		r.lastError = ""
+		r.mu.Unlock()
 	}
 	securityErr := watchTunnelSecurity(ctx, muxConn, tlsConfig, state)
 	r.mu.Lock()
 	if r.active == muxConn {
+		_, curOut, curIn, _, curLast := muxConn.telemetry()
+		r.closedBytesIn += curIn
+		r.closedBytesOut += curOut
+		if curLast > r.lastActiveUnixNS {
+			r.lastActiveUnixNS = curLast
+		}
 		r.active = nil
 		r.probe = channelProbe{}
 		if securityErr != nil {
@@ -705,27 +792,41 @@ func (r *entryRuntime) pumpUDPAssociation(association *udpAssociation) {
 // ---------------------------------------------------------------------------
 
 type exitRuntime struct {
-	spec SessionSpec
-	cfg  Config
+	spec       SessionSpec
+	cfg        Config
+	backends   []string
+	lbStrategy string
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	first  chan SessionStatus
-	mu     sync.Mutex
-	online bool
-	last   string
-	active *mux
-	probe  channelProbe
+	first            chan SessionStatus
+	mu               sync.Mutex
+	online           bool
+	last             string
+	active           *mux
+	probe            channelProbe
+	closedBytesIn    int64
+	closedBytesOut   int64
+	lastActiveUnixNS int64
+	lastRTTMS        int64
+
+	rrCursor        atomic.Uint64
+	backendMu       sync.Mutex
+	backendCooldown map[string]time.Time
+	lastHealth      *BackendHealth
 }
 
 func startExitRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*exitRuntime, error) {
 	runtimeCtx, cancel := context.WithCancel(ctx)
 	runtime := &exitRuntime{
-		spec:   spec,
-		cfg:    cfg,
-		cancel: cancel,
-		first:  make(chan SessionStatus, 1),
+		spec:            spec,
+		cfg:             cfg,
+		backends:        spec.effectiveBackends(),
+		lbStrategy:      spec.normalizedLBStrategy(),
+		cancel:          cancel,
+		first:           make(chan SessionStatus, 1),
+		backendCooldown: make(map[string]time.Time),
 	}
 	runtime.wg.Add(1)
 	go func() {
@@ -737,18 +838,56 @@ func startExitRuntime(ctx context.Context, cfg Config, spec SessionSpec) (*exitR
 
 func (r *exitRuntime) status() SessionStatus {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	state := StateOffline
 	lastError := r.last
 	if r.online {
 		state = StateOnline
 		lastError = ""
 	}
+	bytesIn := r.closedBytesIn
+	bytesOut := r.closedBytesOut
+	lastActiveNS := r.lastActiveUnixNS
+	rttMS := r.lastRTTMS
+	var activeConns int64
+	if r.active != nil {
+		var curIn, curOut, curRTT, curLast int64
+		activeConns, curIn, curOut, curRTT, curLast = r.active.telemetry()
+		bytesIn += curIn
+		bytesOut += curOut
+		if curRTT > 0 {
+			rttMS = curRTT
+		}
+		if curLast > lastActiveNS {
+			lastActiveNS = curLast
+		}
+	}
+	r.mu.Unlock()
+
+	telemetry := &SessionTelemetry{
+		ActiveConnections: activeConns,
+		BytesIn:           bytesIn,
+		BytesOut:          bytesOut,
+		RTTMS:             rttMS,
+	}
+	if lastActiveNS > 0 {
+		telemetry.LastActiveAt = time.Unix(0, lastActiveNS).UTC().Format(time.RFC3339)
+	}
+
+	r.backendMu.Lock()
+	var health *BackendHealth
+	if r.lastHealth != nil {
+		copyHealth := *r.lastHealth
+		health = &copyHealth
+	}
+	r.backendMu.Unlock()
+
 	return SessionStatus{
-		SessionID: r.spec.SessionID,
-		Role:      RoleExit,
-		State:     state,
-		LastError: lastError,
+		SessionID:     r.spec.SessionID,
+		Role:          RoleExit,
+		State:         state,
+		LastError:     lastError,
+		Telemetry:     telemetry,
+		BackendHealth: health,
 	}
 }
 
@@ -847,7 +986,9 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 	establishedAt := time.Now()
 	state := tlsConn.ConnectionState()
 	strict := isStrictChannelMux(tlsConfig, state)
-	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout, strict)
+	// Always send one immediate lightweight ping on connect so initial channel
+	// RTT telemetry is populated promptly alongside keepalive verification.
+	muxConn := newMuxAcceptor(tlsConn, r.cfg.KeepaliveInterval, r.cfg.KeepaliveTimeout, true)
 	muxConn.identity, muxConn.strict = currentChannelIdentity(state), strict
 	defer muxConn.Close()
 	r.mu.Lock()
@@ -856,7 +997,16 @@ func (r *exitRuntime) connectOnce(ctx context.Context) (time.Duration, error) {
 	r.mu.Unlock()
 	r.reportFirst()
 	defer func() {
+		_, curIn, curOut, curRTT, curLast := muxConn.telemetry()
 		r.mu.Lock()
+		r.closedBytesIn += curIn
+		r.closedBytesOut += curOut
+		if curRTT > 0 {
+			r.lastRTTMS = curRTT
+		}
+		if curLast > r.lastActiveUnixNS {
+			r.lastActiveUnixNS = curLast
+		}
 		r.active, r.online = nil, false
 		r.probe = channelProbe{}
 		r.mu.Unlock()
@@ -904,15 +1054,188 @@ func (r *exitRuntime) dial(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+func (r *exitRuntime) selectBackendOrder() []string {
+	if len(r.backends) <= 1 {
+		return append([]string(nil), r.backends...)
+	}
+	ordered := make([]string, len(r.backends))
+	start := 0
+	if r.lbStrategy == LBStrategyRoundRobin {
+		start = int((r.rrCursor.Add(1) - 1) % uint64(len(r.backends)))
+	}
+	for i := range r.backends {
+		ordered[i] = r.backends[(start+i)%len(r.backends)]
+	}
+	now := time.Now()
+	healthy := make([]string, 0, len(ordered))
+	cooling := make([]string, 0, len(ordered))
+	r.backendMu.Lock()
+	for _, addr := range ordered {
+		if until, ok := r.backendCooldown[addr]; ok && now.Before(until) {
+			cooling = append(cooling, addr)
+		} else {
+			healthy = append(healthy, addr)
+		}
+	}
+	r.backendMu.Unlock()
+	return append(healthy, cooling...)
+}
+
+func (r *exitRuntime) markBackendFailure(addr string) {
+	if len(r.backends) <= 1 {
+		return
+	}
+	r.backendMu.Lock()
+	r.backendCooldown[addr] = time.Now().Add(backendCooldownDuration)
+	r.backendMu.Unlock()
+}
+
+func (r *exitRuntime) markBackendSuccess(addr string) {
+	r.backendMu.Lock()
+	delete(r.backendCooldown, addr)
+	r.backendMu.Unlock()
+}
+
+func (r *exitRuntime) recordHealth(health BackendHealth) {
+	r.backendMu.Lock()
+	copyHealth := health
+	r.lastHealth = &copyHealth
+	r.backendMu.Unlock()
+}
+
+func (r *exitRuntime) probeBackend(ctx context.Context) SessionStatus {
+	probeCtx, cancel := context.WithTimeout(ctx, defaultProbeTimeout)
+	defer cancel()
+	candidates := r.selectBackendOrder()
+	checkedAt := time.Now().UTC().Format(time.RFC3339)
+	if len(candidates) == 0 {
+		health := BackendHealth{
+			Reachable: false,
+			Error:     "no backend configured",
+			CheckedAt: checkedAt,
+		}
+		r.recordHealth(health)
+		status := r.status()
+		status.BackendHealth = &health
+		return status
+	}
+
+	started := time.Now()
+	var lastErr error
+	for _, addr := range candidates {
+		attemptStart := time.Now()
+		if r.spec.Protocol == ProtocolUDP {
+			udpAddr, err := net.ResolveUDPAddr("udp", addr)
+			if err != nil {
+				lastErr = err
+				r.markBackendFailure(addr)
+				continue
+			}
+			socket, err := net.DialUDP("udp", nil, udpAddr)
+			if err != nil {
+				lastErr = err
+				r.markBackendFailure(addr)
+				continue
+			}
+			_ = socket.Close()
+			r.markBackendSuccess(addr)
+			latency := time.Since(attemptStart).Milliseconds()
+			if latency < 0 {
+				latency = 0
+			}
+			health := BackendHealth{
+				Reachable:     true,
+				LatencyMS:     latency,
+				CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+				ActiveBackend: addr,
+			}
+			r.recordHealth(health)
+			status := r.status()
+			status.BackendHealth = &health
+			return status
+		}
+
+		dialer := &net.Dialer{Timeout: defaultProbeTimeout}
+		conn, err := dialer.DialContext(probeCtx, "tcp", addr)
+		if err != nil {
+			lastErr = err
+			r.markBackendFailure(addr)
+			continue
+		}
+		_ = conn.Close()
+		r.markBackendSuccess(addr)
+		latency := time.Since(attemptStart).Milliseconds()
+		if latency < 0 {
+			latency = 0
+		}
+		health := BackendHealth{
+			Reachable:     true,
+			LatencyMS:     latency,
+			CheckedAt:     time.Now().UTC().Format(time.RFC3339),
+			ActiveBackend: addr,
+		}
+		r.recordHealth(health)
+		status := r.status()
+		status.BackendHealth = &health
+		return status
+	}
+
+	errText := "backend probe failed"
+	if lastErr != nil {
+		errText = sanitizeChannelProbeError(lastErr.Error())
+	}
+	health := BackendHealth{
+		Reachable: false,
+		LatencyMS: time.Since(started).Milliseconds(),
+		Error:     errText,
+		CheckedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	r.recordHealth(health)
+	status := r.status()
+	status.BackendHealth = &health
+	return status
+}
+
+func sanitizeChannelProbeError(raw string) string {
+	cleaned := strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(strings.TrimSpace(raw))
+	if len(cleaned) > 256 {
+		cleaned = cleaned[:256]
+	}
+	if cleaned == "" {
+		return "backend probe failed"
+	}
+	return cleaned
+}
+
 func (r *exitRuntime) serveStream(ctx context.Context, stream *muxStream) {
 	if stream.protocol == muxProtocolUDP {
 		r.serveUDPStream(ctx, stream)
 		return
 	}
-	dialer := &net.Dialer{Timeout: r.cfg.ConnectTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", r.spec.BackendAddress)
-	if err != nil {
-		stream.rejectOpen("backend dial failed: " + err.Error())
+	candidates := r.selectBackendOrder()
+	perAttemptTimeout := r.cfg.ConnectTimeout
+	if len(candidates) > 1 && perAttemptTimeout > 5*time.Second {
+		perAttemptTimeout = 5 * time.Second
+	}
+	var conn net.Conn
+	var lastErr error
+	for _, addr := range candidates {
+		dialer := &net.Dialer{Timeout: perAttemptTimeout}
+		attemptConn, err := dialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			lastErr = err
+			r.markBackendFailure(addr)
+			continue
+		}
+		r.markBackendSuccess(addr)
+		conn = attemptConn
+		break
+	}
+	if conn == nil {
+		if lastErr == nil {
+			lastErr = errors.New("no backend configured")
+		}
+		stream.rejectOpen("backend dial failed: " + lastErr.Error())
 		return
 	}
 	defer conn.Close()
@@ -924,14 +1247,31 @@ func (r *exitRuntime) serveStream(ctx context.Context, stream *muxStream) {
 }
 
 func (r *exitRuntime) serveUDPStream(ctx context.Context, stream *muxStream) {
-	backend, err := net.ResolveUDPAddr("udp", r.spec.BackendAddress)
-	if err != nil {
-		stream.rejectOpen("backend address is invalid: " + err.Error())
-		return
+	candidates := r.selectBackendOrder()
+	var socket *net.UDPConn
+	var lastErr error
+	for _, addr := range candidates {
+		backend, err := net.ResolveUDPAddr("udp", addr)
+		if err != nil {
+			lastErr = err
+			r.markBackendFailure(addr)
+			continue
+		}
+		attemptSocket, err := net.DialUDP("udp", nil, backend)
+		if err != nil {
+			lastErr = err
+			r.markBackendFailure(addr)
+			continue
+		}
+		r.markBackendSuccess(addr)
+		socket = attemptSocket
+		break
 	}
-	socket, err := net.DialUDP("udp", nil, backend)
-	if err != nil {
-		stream.rejectOpen("backend dial failed: " + err.Error())
+	if socket == nil {
+		if lastErr == nil {
+			lastErr = errors.New("no backend configured")
+		}
+		stream.rejectOpen("backend dial failed: " + lastErr.Error())
 		return
 	}
 	if err := stream.acceptOpen(); err != nil {

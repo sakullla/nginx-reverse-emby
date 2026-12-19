@@ -40,19 +40,36 @@ func (a channelSessionManager) ChannelSessionStatus(ctx context.Context, session
 	return channelSessionStatusToWire(status), nil
 }
 
+func (a channelSessionManager) ProbeChannelSession(ctx context.Context, sessionID string) (control.ChannelSessionStatus, error) {
+	status, err := a.manager.Probe(ctx, sessionID)
+	if err != nil {
+		return control.ChannelSessionStatus{}, err
+	}
+	return channelSessionStatusToWire(status), nil
+}
+
 func channelSessionSpecFromWire(spec control.ChannelSessionSpec) modulechannel.SessionSpec {
 	out := modulechannel.SessionSpec{
-		SessionID:      strings.TrimSpace(spec.SessionID),
-		Role:           strings.TrimSpace(spec.Role),
-		Protocol:       strings.ToLower(strings.TrimSpace(spec.Protocol)),
-		EntryAgentID:   strings.TrimSpace(spec.EntryAgentID),
-		ExitAgentID:    strings.TrimSpace(spec.ExitAgentID),
-		ListenHost:     strings.TrimSpace(spec.ListenHost),
-		ListenPort:     spec.ListenPort,
-		BridgeHost:     strings.TrimSpace(spec.BridgeHost),
-		BridgePort:     spec.BridgePort,
-		DialAddress:    strings.TrimSpace(spec.DialAddress),
-		BackendAddress: strings.TrimSpace(spec.BackendAddress),
+		SessionID:             strings.TrimSpace(spec.SessionID),
+		Role:                  strings.TrimSpace(spec.Role),
+		Protocol:              strings.ToLower(strings.TrimSpace(spec.Protocol)),
+		EntryAgentID:          strings.TrimSpace(spec.EntryAgentID),
+		ExitAgentID:           strings.TrimSpace(spec.ExitAgentID),
+		ListenHost:            strings.TrimSpace(spec.ListenHost),
+		ListenPort:            spec.ListenPort,
+		BridgeHost:            strings.TrimSpace(spec.BridgeHost),
+		BridgePort:            spec.BridgePort,
+		DialAddress:           strings.TrimSpace(spec.DialAddress),
+		BackendAddress:        strings.TrimSpace(spec.BackendAddress),
+		LoadBalancingStrategy: strings.ToLower(strings.TrimSpace(spec.LoadBalancingStrategy)),
+	}
+	if len(spec.Backends) > 0 {
+		out.Backends = make([]string, 0, len(spec.Backends))
+		for _, backend := range spec.Backends {
+			if trimmed := strings.TrimSpace(backend); trimmed != "" {
+				out.Backends = append(out.Backends, trimmed)
+			}
+		}
 	}
 	if len(spec.RelayChain) > 0 {
 		out.RelayChain = make([]relay.Hop, 0, len(spec.RelayChain))
@@ -68,13 +85,32 @@ func channelSessionSpecFromWire(spec control.ChannelSessionSpec) modulechannel.S
 }
 
 func channelSessionStatusToWire(status modulechannel.SessionStatus) control.ChannelSessionStatus {
-	return control.ChannelSessionStatus{
+	out := control.ChannelSessionStatus{
 		SessionID:      status.SessionID,
 		State:          status.State,
 		IngressAddress: status.IngressAddress,
 		BridgeAddress:  status.BridgeAddress,
 		LastError:      status.LastError,
 	}
+	if status.Telemetry != nil {
+		out.Telemetry = &control.ChannelSessionTelemetry{
+			ActiveConnections: status.Telemetry.ActiveConnections,
+			BytesIn:           status.Telemetry.BytesIn,
+			BytesOut:          status.Telemetry.BytesOut,
+			RTTMS:             status.Telemetry.RTTMS,
+			LastActiveAt:      status.Telemetry.LastActiveAt,
+		}
+	}
+	if status.BackendHealth != nil {
+		out.BackendHealth = &control.ChannelBackendHealth{
+			Reachable:     status.BackendHealth.Reachable,
+			LatencyMS:     status.BackendHealth.LatencyMS,
+			Error:         status.BackendHealth.Error,
+			CheckedAt:     status.BackendHealth.CheckedAt,
+			ActiveBackend: status.BackendHealth.ActiveBackend,
+		}
+	}
+	return out
 }
 
 func (h *remoteAgentTaskHandler) setChannelManager(manager control.ChannelManager) {

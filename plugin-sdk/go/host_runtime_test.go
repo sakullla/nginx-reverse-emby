@@ -576,3 +576,203 @@ func TestPolicyStateManageRequestAndResponseContract(t *testing.T) {
 		t.Fatalf("ManagePolicyState response = %+v", got)
 	}
 }
+
+func TestL4RuleRequestExtendedValidation(t *testing.T) {
+	accessLog := true
+	valid := L4RuleRequest{
+		Action:     L4RuleActionCreate,
+		AgentID:    "edge-a",
+		Name:       "https-passthrough",
+		Protocol:   L4RuleProtocolTCP,
+		ListenHost: "0.0.0.0",
+		ListenPort: 443,
+		Backends:   []L4RuleBackend{{Host: "127.0.0.1", Port: 20443}},
+		ListenMode: "tls_sni",
+		SNIHosts:   []string{"app.example.com", "*.media.example.com"},
+		SNIDefault: false,
+		Tuning: &L4RuleTuning{
+			ProxyProtocol: L4RuleProxyProtocolTuning{
+				Decode:       true,
+				Send:         true,
+				TrustedPeers: []string{"10.0.0.0/8", "127.0.0.1"},
+			},
+		},
+		AccessLogEnabled: &accessLog,
+		IPACL: &L4RuleIPACL{
+			AllowCIDRs: []string{"192.168.1.0/24", "2001:db8::1"},
+			DenyCIDRs:  []string{"192.168.1.99/32"},
+		},
+		Limits: &L4RuleLimits{
+			MaxConnections:     512,
+			IdleTimeoutSeconds: 120,
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid extended L4RuleRequest failed: %v", err)
+	}
+
+	tooManyCIDRs := make([]string, L4RuleMaxIPACLCIDRs+1)
+	for i := range tooManyCIDRs {
+		tooManyCIDRs[i] = "10.0.0.1/32"
+	}
+
+	for _, invalid := range []L4RuleRequest{
+		// SNI on UDP is rejected
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolUDP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"a.example.com"},
+		},
+		// SNI with non-tls_sni listen mode is rejected
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			ListenMode: "tcp", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"a.example.com"},
+		},
+		// Invalid SNI host (IP or double wildcard)
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"1.2.3.4"},
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			ListenMode: "tls_sni", Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}}, SNIHosts: []string{"*.*.example.com"},
+		},
+		// Invalid trusted peers CIDR
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			Tuning:   &L4RuleTuning{ProxyProtocol: L4RuleProxyProtocolTuning{Decode: true, TrustedPeers: []string{"not-a-cidr"}}},
+		},
+		// Invalid IP ACL CIDR / oversized CIDR list
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			IPACL:    &L4RuleIPACL{AllowCIDRs: []string{"10.0.0.1/99"}},
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			IPACL:    &L4RuleIPACL{DenyCIDRs: tooManyCIDRs},
+		},
+		// Negative or out-of-range limits
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			Limits:   &L4RuleLimits{MaxConnections: -1},
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			Limits:   &L4RuleLimits{MaxConnections: L4RuleMaxConnectionsLimit + 1},
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			Limits:   &L4RuleLimits{IdleTimeoutSeconds: -5},
+		},
+		{
+			Action: L4RuleActionCreate, AgentID: "edge-a", Protocol: L4RuleProtocolTCP, ListenPort: 443,
+			Backends: []L4RuleBackend{{Host: "127.0.0.1", Port: 443}},
+			Limits:   &L4RuleLimits{IdleTimeoutSeconds: L4RuleMaxIdleTimeoutSeconds + 1},
+		},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("L4RuleRequest accepted invalid payload: %+v", invalid)
+		}
+	}
+}
+
+func TestChannelReverseExtendedContractValidation(t *testing.T) {
+	ensureMulti := ChannelReverseRequest{
+		Action:       ChannelReverseActionEnsure,
+		EntryAgentID: "entry-a",
+		ExitAgentID:  "exit-b",
+		Protocol:     L4RuleProtocolTCP,
+		Backends: []ChannelReverseBackend{
+			{Host: "127.0.0.1", Port: 8080},
+			{Host: "127.0.0.1", Port: 8081},
+		},
+		LoadBalancingStrategy: ChannelReverseLBStrategyFailover,
+	}
+	if err := ensureMulti.Validate(); err != nil {
+		t.Fatalf("multi-backend ensure failed: %v", err)
+	}
+	statusReq := ChannelReverseRequest{
+		Action:           ChannelReverseActionStatus,
+		SessionRef:       "channel/entry-a/exit-b",
+		IncludeTelemetry: true,
+	}
+	if err := statusReq.Validate(); err != nil {
+		t.Fatalf("status with telemetry failed: %v", err)
+	}
+	probeReq := ChannelReverseRequest{
+		Action:      ChannelReverseActionProbe,
+		SessionRef:  "channel/entry-a/exit-b",
+		Protocol:    L4RuleProtocolTCP,
+		BackendHost: "127.0.0.1",
+		BackendPort: 8080,
+	}
+	if err := probeReq.Validate(); err != nil {
+		t.Fatalf("probe request failed: %v", err)
+	}
+
+	for _, invalid := range []ChannelReverseRequest{
+		{Action: ChannelReverseActionEnsure, EntryAgentID: "entry-a", ExitAgentID: "exit-b", Protocol: L4RuleProtocolTCP},
+		{
+			Action: ChannelReverseActionEnsure, EntryAgentID: "entry-a", ExitAgentID: "exit-b", Protocol: L4RuleProtocolTCP,
+			Backends: []ChannelReverseBackend{{Host: "127.0.0.1", Port: 8080}}, LoadBalancingStrategy: "random",
+		},
+		{
+			Action: ChannelReverseActionEnsure, EntryAgentID: "entry-a", ExitAgentID: "exit-b", Protocol: L4RuleProtocolTCP,
+			Backends: []ChannelReverseBackend{{Host: "127.0.0.1", Port: 0}},
+		},
+		{Action: ChannelReverseActionProbe},
+		{Action: ChannelReverseActionProbe, SessionRef: "channel/entry-a/exit-b", Protocol: "icmp"},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("ChannelReverseRequest accepted invalid payload: %+v", invalid)
+		}
+	}
+
+	supported := true
+	validResp := ChannelReverseResponse{
+		SessionRef: "channel/entry-a/exit-b",
+		State:      ChannelReverseStateOnline,
+		BridgeHost: "127.0.0.1",
+		BridgePort: 20443,
+		Telemetry: &ChannelReverseTelemetry{
+			ActiveConnections: 3,
+			BytesIn:           1024,
+			BytesOut:          2048,
+			RTTMS:             12,
+			LastActiveAt:      "2026-12-19T09:00:00Z",
+		},
+		BackendHealth: &ChannelReverseBackendHealth{
+			Reachable:     true,
+			LatencyMS:     5,
+			CheckedAt:     "2026-12-19T09:00:00Z",
+			ActiveBackend: "127.0.0.1:8080",
+			Supported:     &supported,
+		},
+		Capabilities: &ChannelReverseCapabilities{
+			Telemetry:    true,
+			Probe:        true,
+			MultiBackend: true,
+		},
+	}
+	if err := validResp.Validate(); err != nil {
+		t.Fatalf("valid extended response failed: %v", err)
+	}
+
+	for _, invalid := range []ChannelReverseResponse{
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, Telemetry: &ChannelReverseTelemetry{ActiveConnections: -1}},
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, Telemetry: &ChannelReverseTelemetry{BytesIn: -1}},
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, Telemetry: &ChannelReverseTelemetry{LastActiveAt: "not-rfc3339"}},
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, BackendHealth: &ChannelReverseBackendHealth{LatencyMS: -1}},
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, BackendHealth: &ChannelReverseBackendHealth{Error: "line1\nline2"}},
+		{SessionRef: "channel/a/b", State: ChannelReverseStateOnline, BackendHealth: &ChannelReverseBackendHealth{CheckedAt: "bad"}},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("ChannelReverseResponse accepted invalid payload: %+v", invalid)
+		}
+	}
+}

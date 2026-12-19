@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -622,6 +623,15 @@ const (
 
 	L4RuleProtocolTCP = "tcp"
 	L4RuleProtocolUDP = "udp"
+
+	L4RuleMaxIPACLCIDRs          = 64
+	L4RuleMaxSNIHosts            = 64
+	L4RuleMaxTrustedPeers        = 64
+	L4RuleMaxConnectionsLimit    = 1000000
+	L4RuleMaxIdleTimeoutSeconds  = 86400
+
+	AgentCapabilityChannelReverseV2 = "channel.reverse.v2"
+	AgentCapabilityL4RuleACLV1      = "l4.rule.acl.v1"
 )
 
 // L4RuleBackend is one host:port target of a host-managed L4 rule.
@@ -642,6 +652,20 @@ type L4RuleProxyProtocolTuning struct {
 	TrustedPeers []string `json:"trusted_peers,omitempty"`
 }
 
+// L4RuleIPACL configures inline source IP allow/deny CIDR rules for an L4 rule.
+// Deny rules take precedence over Allow rules; when AllowCIDRs is non-empty,
+// only clients matching AllowCIDRs and not matching DenyCIDRs are admitted.
+type L4RuleIPACL struct {
+	AllowCIDRs []string `json:"allow_cidrs,omitempty"`
+	DenyCIDRs  []string `json:"deny_cidrs,omitempty"`
+}
+
+// L4RuleLimits bounds per-rule concurrency and idle connection/session lifetime.
+type L4RuleLimits struct {
+	MaxConnections     int `json:"max_connections,omitempty"`
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
+}
+
 // L4RuleTuning carries optional per-rule behavior tuning.
 type L4RuleTuning struct {
 	ProxyProtocol L4RuleProxyProtocolTuning `json:"proxy_protocol"`
@@ -652,22 +676,27 @@ type L4RuleTuning struct {
 // address an existing rule by RuleRef only. The rule stays host-owned and is
 // attributed to the calling plugin.
 type L4RuleRequest struct {
-	Action          string               `json:"action"`
-	AgentID         string               `json:"agent_id,omitempty"`
-	Name            string               `json:"name,omitempty"`
-	Protocol        string               `json:"protocol,omitempty"`
-	ListenHost      string               `json:"listen_host,omitempty"`
-	ListenPort      int                  `json:"listen_port,omitempty"`
-	Backends        []L4RuleBackend      `json:"backends,omitempty"`
-	LoadBalancing   *L4RuleLoadBalancing `json:"load_balancing,omitempty"`
-	Tuning          *L4RuleTuning        `json:"tuning,omitempty"`
-	RelayLayers     [][]int              `json:"relay_layers,omitempty"`
-	RelayObfs       bool                 `json:"relay_obfs,omitempty"`
-	ListenMode      string               `json:"listen_mode,omitempty"`
-	EgressProfileID *int                 `json:"egress_profile_id,omitempty"`
-	Enabled         *bool                `json:"enabled,omitempty"`
-	Tags            []string             `json:"tags,omitempty"`
-	RuleRef         string               `json:"rule_ref,omitempty"`
+	Action           string               `json:"action"`
+	AgentID          string               `json:"agent_id,omitempty"`
+	Name             string               `json:"name,omitempty"`
+	Protocol         string               `json:"protocol,omitempty"`
+	ListenHost       string               `json:"listen_host,omitempty"`
+	ListenPort       int                  `json:"listen_port,omitempty"`
+	Backends         []L4RuleBackend      `json:"backends,omitempty"`
+	LoadBalancing    *L4RuleLoadBalancing `json:"load_balancing,omitempty"`
+	Tuning           *L4RuleTuning        `json:"tuning,omitempty"`
+	RelayLayers      [][]int              `json:"relay_layers,omitempty"`
+	RelayObfs        bool                 `json:"relay_obfs,omitempty"`
+	ListenMode       string               `json:"listen_mode,omitempty"`
+	SNIHosts         []string             `json:"sni_hosts,omitempty"`
+	SNIDefault       bool                 `json:"sni_default,omitempty"`
+	AccessLogEnabled *bool                `json:"access_log_enabled,omitempty"`
+	IPACL            *L4RuleIPACL         `json:"ip_acl,omitempty"`
+	Limits           *L4RuleLimits        `json:"limits,omitempty"`
+	EgressProfileID  *int                 `json:"egress_profile_id,omitempty"`
+	Enabled          *bool                `json:"enabled,omitempty"`
+	Tags             []string             `json:"tags,omitempty"`
+	RuleRef          string               `json:"rule_ref,omitempty"`
 }
 
 func (request L4RuleRequest) Validate() error {
@@ -754,6 +783,43 @@ func (request L4RuleRequest) validateSpec() error {
 			return fmt.Errorf("l4.rule listen mode: %w", err)
 		}
 	}
+	if request.Tuning != nil {
+		if err := validateCIDRList("l4.rule proxy_protocol trusted_peers", request.Tuning.ProxyProtocol.TrustedPeers, L4RuleMaxTrustedPeers); err != nil {
+			return err
+		}
+	}
+	if len(request.SNIHosts) > 0 || request.SNIDefault {
+		if request.Protocol == L4RuleProtocolUDP {
+			return errors.New("l4.rule sni requires tcp protocol")
+		}
+		if request.ListenMode != "" && !strings.EqualFold(request.ListenMode, "tls_sni") {
+			return errors.New("l4.rule sni requires listen_mode tls_sni")
+		}
+		if len(request.SNIHosts) > L4RuleMaxSNIHosts {
+			return fmt.Errorf("l4.rule sni_hosts exceeds limit of %d", L4RuleMaxSNIHosts)
+		}
+		for _, host := range request.SNIHosts {
+			if err := validateL4SNIHost(host); err != nil {
+				return err
+			}
+		}
+	}
+	if request.IPACL != nil {
+		if err := validateCIDRList("l4.rule ip_acl allow_cidrs", request.IPACL.AllowCIDRs, L4RuleMaxIPACLCIDRs); err != nil {
+			return err
+		}
+		if err := validateCIDRList("l4.rule ip_acl deny_cidrs", request.IPACL.DenyCIDRs, L4RuleMaxIPACLCIDRs); err != nil {
+			return err
+		}
+	}
+	if request.Limits != nil {
+		if request.Limits.MaxConnections < 0 || request.Limits.MaxConnections > L4RuleMaxConnectionsLimit {
+			return fmt.Errorf("l4.rule limits max_connections must be within 0..%d", L4RuleMaxConnectionsLimit)
+		}
+		if request.Limits.IdleTimeoutSeconds < 0 || request.Limits.IdleTimeoutSeconds > L4RuleMaxIdleTimeoutSeconds {
+			return fmt.Errorf("l4.rule limits idle_timeout_seconds must be within 0..%d", L4RuleMaxIdleTimeoutSeconds)
+		}
+	}
 	if request.EgressProfileID != nil && *request.EgressProfileID <= 0 {
 		return errors.New("l4.rule egress profile id is invalid")
 	}
@@ -802,6 +868,57 @@ func validateL4RuleTag(tag string) error {
 	return nil
 }
 
+func validateCIDRList(field string, entries []string, limit int) error {
+	if len(entries) > limit {
+		return fmt.Errorf("%s exceeds limit of %d", field, limit)
+	}
+	for _, entry := range entries {
+		if entry == "" || entry != strings.TrimSpace(entry) || strings.ContainsAny(entry, "\r\n\x00 \t") {
+			return fmt.Errorf("%s entry %q is invalid", field, entry)
+		}
+		if _, err := netip.ParsePrefix(entry); err != nil {
+			if _, addrErr := netip.ParseAddr(entry); addrErr != nil {
+				return fmt.Errorf("%s entry %q must be a valid IP or CIDR", field, entry)
+			}
+		}
+	}
+	return nil
+}
+
+func validateL4SNIHost(raw string) error {
+	if raw == "" || raw != strings.TrimSpace(raw) {
+		return errors.New("l4.rule sni host is invalid")
+	}
+	host := strings.ToLower(strings.TrimSuffix(raw, "."))
+	if host == "" || len(host) > 253 || strings.ContainsAny(host, " \t\r\n:/\x00") {
+		return fmt.Errorf("l4.rule sni host %q is invalid", raw)
+	}
+	checkHost := host
+	if strings.HasPrefix(host, "*.") {
+		checkHost = host[2:]
+		if checkHost == "" || strings.Contains(checkHost, "*") {
+			return fmt.Errorf("l4.rule wildcard sni host %q is invalid", raw)
+		}
+	} else if strings.Contains(host, "*") {
+		return fmt.Errorf("l4.rule wildcard sni host %q must start with '*.'", raw)
+	}
+	if net.ParseIP(checkHost) != nil {
+		return fmt.Errorf("l4.rule sni host %q cannot be an IP address", raw)
+	}
+	for _, label := range strings.Split(checkHost, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("l4.rule sni host %q is invalid", raw)
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return fmt.Errorf("l4.rule sni host %q is invalid", raw)
+			}
+		}
+	}
+	return nil
+}
+
 // L4RuleResponse reports the host-owned rule reference after a mutation.
 type L4RuleResponse struct {
 	RuleRef string `json:"rule_ref"`
@@ -819,26 +936,66 @@ const (
 	ChannelReverseActionEnsure   = "ensure"
 	ChannelReverseActionStatus   = "status"
 	ChannelReverseActionTeardown = "teardown"
+	ChannelReverseActionProbe    = "probe"
 
 	ChannelReverseStateOnline  = "online"
 	ChannelReverseStateOffline = "offline"
+
+	ChannelReverseLBStrategyFailover   = "failover"
+	ChannelReverseLBStrategyRoundRobin = "round_robin"
+	ChannelReverseMaxBackends          = 16
 )
+
+// ChannelReverseBackend is one exit-side delivery target for a reverse channel.
+type ChannelReverseBackend struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+// ChannelReverseTelemetry reports sanitized live session traffic and RTT metrics.
+type ChannelReverseTelemetry struct {
+	ActiveConnections int64  `json:"active_connections"`
+	BytesIn           int64  `json:"bytes_in"`
+	BytesOut          int64  `json:"bytes_out"`
+	RTTMS             int64  `json:"rtt_ms,omitempty"`
+	LastActiveAt      string `json:"last_active_at,omitempty"`
+}
+
+// ChannelReverseBackendHealth reports the outcome of an active exit-side backend probe.
+type ChannelReverseBackendHealth struct {
+	Reachable     bool   `json:"reachable"`
+	LatencyMS     int64  `json:"latency_ms,omitempty"`
+	Error         string `json:"error,omitempty"`
+	CheckedAt     string `json:"checked_at,omitempty"`
+	ActiveBackend string `json:"active_backend,omitempty"`
+	Supported     *bool  `json:"supported,omitempty"`
+}
+
+// ChannelReverseCapabilities reports which extended features the session's agents support.
+type ChannelReverseCapabilities struct {
+	Telemetry    bool `json:"telemetry"`
+	Probe        bool `json:"probe"`
+	MultiBackend bool `json:"multi_backend"`
+}
 
 // ChannelReverseRequest manages a host-mediated reverse channel session: the
 // exit agent dials out to the entry agent and the host bridges accepted entry
 // traffic back over the established channel. Ensure creates or re-attaches a
-// session (idempotent on SessionRef), status reports connectivity, teardown
-// releases it. An optional relay chain routes the channel through host relay
-// listeners.
+// session (idempotent on SessionRef), status reports connectivity, probe runs
+// an active exit-side backend reachability check, and teardown releases it. An
+// optional relay chain routes the channel through host relay listeners.
 type ChannelReverseRequest struct {
-	Action       string `json:"action"`
-	SessionRef   string `json:"session_ref,omitempty"`
-	EntryAgentID string `json:"entry_agent_id,omitempty"`
-	ExitAgentID  string `json:"exit_agent_id,omitempty"`
-	Protocol     string `json:"protocol,omitempty"`
-	BackendHost  string `json:"backend_host,omitempty"`
-	BackendPort  int    `json:"backend_port,omitempty"`
-	RelayChain   []int  `json:"relay_chain,omitempty"`
+	Action                string                  `json:"action"`
+	SessionRef            string                  `json:"session_ref,omitempty"`
+	EntryAgentID          string                  `json:"entry_agent_id,omitempty"`
+	ExitAgentID           string                  `json:"exit_agent_id,omitempty"`
+	Protocol              string                  `json:"protocol,omitempty"`
+	BackendHost           string                  `json:"backend_host,omitempty"`
+	BackendPort           int                     `json:"backend_port,omitempty"`
+	Backends              []ChannelReverseBackend `json:"backends,omitempty"`
+	LoadBalancingStrategy string                  `json:"load_balancing_strategy,omitempty"`
+	RelayChain            []int                   `json:"relay_chain,omitempty"`
+	IncludeTelemetry      bool                    `json:"include_telemetry,omitempty"`
 }
 
 func (request ChannelReverseRequest) Validate() error {
@@ -855,11 +1012,38 @@ func (request ChannelReverseRequest) Validate() error {
 		default:
 			return fmt.Errorf("channel.reverse protocol %q is unsupported", request.Protocol)
 		}
-		if err := validateL4RuleEndpoint("channel.reverse backend host", request.BackendHost, false); err != nil {
-			return err
+		if len(request.Backends) > ChannelReverseMaxBackends {
+			return fmt.Errorf("channel.reverse backends exceeds limit of %d", ChannelReverseMaxBackends)
 		}
-		if request.BackendPort <= 0 || request.BackendPort > 65535 {
-			return errors.New("channel.reverse backend port is invalid")
+		if len(request.Backends) > 0 {
+			for _, backend := range request.Backends {
+				if err := validateL4RuleEndpoint("channel.reverse backend host", backend.Host, false); err != nil {
+					return err
+				}
+				if backend.Port <= 0 || backend.Port > 65535 {
+					return errors.New("channel.reverse backend port is invalid")
+				}
+			}
+			if request.BackendHost != "" || request.BackendPort != 0 {
+				if err := validateL4RuleEndpoint("channel.reverse backend host", request.BackendHost, false); err != nil {
+					return err
+				}
+				if request.BackendPort <= 0 || request.BackendPort > 65535 {
+					return errors.New("channel.reverse backend port is invalid")
+				}
+			}
+		} else {
+			if err := validateL4RuleEndpoint("channel.reverse backend host", request.BackendHost, false); err != nil {
+				return err
+			}
+			if request.BackendPort <= 0 || request.BackendPort > 65535 {
+				return errors.New("channel.reverse backend port is invalid")
+			}
+		}
+		switch request.LoadBalancingStrategy {
+		case "", ChannelReverseLBStrategyFailover, ChannelReverseLBStrategyRoundRobin:
+		default:
+			return fmt.Errorf("channel.reverse load balancing strategy %q is unsupported", request.LoadBalancingStrategy)
 		}
 		for _, hop := range request.RelayChain {
 			if hop <= 0 {
@@ -880,6 +1064,38 @@ func (request ChannelReverseRequest) Validate() error {
 			return fmt.Errorf("channel.reverse session_ref: %w", err)
 		}
 		return nil
+	case ChannelReverseActionProbe:
+		if strings.TrimSpace(request.SessionRef) == "" {
+			return errors.New("channel.reverse probe session_ref is required")
+		}
+		if err := ValidatePolicyIdentity(request.SessionRef); err != nil {
+			return fmt.Errorf("channel.reverse session_ref: %w", err)
+		}
+		switch request.Protocol {
+		case "", L4RuleProtocolTCP, L4RuleProtocolUDP:
+		default:
+			return fmt.Errorf("channel.reverse protocol %q is unsupported", request.Protocol)
+		}
+		if len(request.Backends) > ChannelReverseMaxBackends {
+			return fmt.Errorf("channel.reverse backends exceeds limit of %d", ChannelReverseMaxBackends)
+		}
+		for _, backend := range request.Backends {
+			if err := validateL4RuleEndpoint("channel.reverse backend host", backend.Host, false); err != nil {
+				return err
+			}
+			if backend.Port <= 0 || backend.Port > 65535 {
+				return errors.New("channel.reverse backend port is invalid")
+			}
+		}
+		if request.BackendHost != "" || request.BackendPort != 0 {
+			if err := validateL4RuleEndpoint("channel.reverse backend host", request.BackendHost, false); err != nil {
+				return err
+			}
+			if request.BackendPort <= 0 || request.BackendPort > 65535 {
+				return errors.New("channel.reverse backend port is invalid")
+			}
+		}
+		return nil
 	default:
 		return fmt.Errorf("channel.reverse action %q is unsupported", request.Action)
 	}
@@ -888,12 +1104,18 @@ func (request ChannelReverseRequest) Validate() error {
 // ChannelReverseResponse reports the session reference and its connectivity
 // state. The bridge endpoint is the entry-agent loopback address an L4 rule
 // backend may point at; it is assigned by the host on ensure.
+// Telemetry, BackendHealth, and Capabilities are only populated when the caller
+// requests them via IncludeTelemetry=true or Action="probe" to preserve strict
+// compatibility with older plugins decoding responses with DisallowUnknownFields.
 type ChannelReverseResponse struct {
-	SessionRef string `json:"session_ref"`
-	State      string `json:"state"`
-	BridgeHost string `json:"bridge_host,omitempty"`
-	BridgePort int    `json:"bridge_port,omitempty"`
-	LastError  string `json:"last_error,omitempty"`
+	SessionRef    string                       `json:"session_ref"`
+	State         string                       `json:"state"`
+	BridgeHost    string                       `json:"bridge_host,omitempty"`
+	BridgePort    int                          `json:"bridge_port,omitempty"`
+	LastError     string                       `json:"last_error,omitempty"`
+	Telemetry     *ChannelReverseTelemetry     `json:"telemetry,omitempty"`
+	BackendHealth *ChannelReverseBackendHealth `json:"backend_health,omitempty"`
+	Capabilities  *ChannelReverseCapabilities  `json:"capabilities,omitempty"`
 }
 
 func (response ChannelReverseResponse) Validate() error {
@@ -917,6 +1139,32 @@ func (response ChannelReverseResponse) Validate() error {
 	}
 	if len(response.LastError) > 512 || strings.ContainsAny(response.LastError, "\r\n\x00") {
 		return errors.New("channel.reverse last error is not safe host text")
+	}
+	if response.Telemetry != nil {
+		if response.Telemetry.ActiveConnections < 0 || response.Telemetry.BytesIn < 0 || response.Telemetry.BytesOut < 0 || response.Telemetry.RTTMS < 0 {
+			return errors.New("channel.reverse telemetry counters must be non-negative")
+		}
+		if response.Telemetry.LastActiveAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, response.Telemetry.LastActiveAt); err != nil {
+				return errors.New("channel.reverse telemetry last_active_at must be RFC3339")
+			}
+		}
+	}
+	if response.BackendHealth != nil {
+		if response.BackendHealth.LatencyMS < 0 {
+			return errors.New("channel.reverse backend_health latency_ms must be non-negative")
+		}
+		if len(response.BackendHealth.Error) > 512 || strings.ContainsAny(response.BackendHealth.Error, "\r\n\x00") {
+			return errors.New("channel.reverse backend_health error is not safe host text")
+		}
+		if len(response.BackendHealth.ActiveBackend) > 259 || strings.ContainsAny(response.BackendHealth.ActiveBackend, "\r\n\x00 ") {
+			return errors.New("channel.reverse backend_health active_backend is invalid")
+		}
+		if response.BackendHealth.CheckedAt != "" {
+			if _, err := time.Parse(time.RFC3339Nano, response.BackendHealth.CheckedAt); err != nil {
+				return errors.New("channel.reverse backend_health checked_at must be RFC3339")
+			}
+		}
 	}
 	return nil
 }

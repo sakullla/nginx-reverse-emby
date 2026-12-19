@@ -375,19 +375,52 @@ func normalizePort(service *storage.Service, previous *storage.ServiceEntryPoint
 	service.Backends = backends
 
 	options := storage.ServiceOptions{LegacyUnmapped: service.Options.LegacyUnmapped}
-	if tuning := service.Options.Tuning; tuning != nil && protocol != "udp" {
-		normalizedTuning := storage.L4Tuning{ProxyProtocol: storage.L4ProxyProtocolTuning{
-			Decode: tuning.ProxyProtocol.Decode,
-			Send:   tuning.ProxyProtocol.Send,
-		}}
-		if tuning.ProxyProtocol.TrustedPeers != nil {
-			peers, err := NormalizeTrustedRanges(tuning.ProxyProtocol.TrustedPeers)
-			if err != nil {
-				errs.add("options.tuning.proxy_protocol.trusted_peers", "%s", err.Error())
+	if tuning := service.Options.Tuning; tuning != nil {
+		normalizedTuning := storage.L4Tuning{}
+		if protocol != "udp" {
+			normalizedTuning.ProxyProtocol = storage.L4ProxyProtocolTuning{
+				Decode: tuning.ProxyProtocol.Decode,
+				Send:   tuning.ProxyProtocol.Send,
 			}
-			normalizedTuning.ProxyProtocol.TrustedPeers = peers
+			if tuning.ProxyProtocol.TrustedPeers != nil {
+				peers, err := NormalizeTrustedRanges(tuning.ProxyProtocol.TrustedPeers)
+				if err != nil {
+					errs.add("options.tuning.proxy_protocol.trusted_peers", "%s", err.Error())
+				}
+				normalizedTuning.ProxyProtocol.TrustedPeers = peers
+			}
 		}
-		if normalizedTuning.ProxyProtocol.Decode || normalizedTuning.ProxyProtocol.Send || len(normalizedTuning.ProxyProtocol.TrustedPeers) > 0 {
+		if tuning.IPACL != nil {
+			allow, allowErr := NormalizeTrustedRanges(tuning.IPACL.AllowCIDRs)
+			if allowErr != nil {
+				errs.add("options.tuning.ip_acl.allow_cidrs", "%s", allowErr.Error())
+			} else if len(allow) > 64 {
+				errs.add("options.tuning.ip_acl.allow_cidrs", "allow_cidrs cannot exceed 64 entries")
+			}
+			deny, denyErr := NormalizeTrustedRanges(tuning.IPACL.DenyCIDRs)
+			if denyErr != nil {
+				errs.add("options.tuning.ip_acl.deny_cidrs", "%s", denyErr.Error())
+			} else if len(deny) > 64 {
+				errs.add("options.tuning.ip_acl.deny_cidrs", "deny_cidrs cannot exceed 64 entries")
+			}
+			if len(allow) > 0 || len(deny) > 0 {
+				normalizedTuning.IPACL = &storage.L4IPACL{AllowCIDRs: allow, DenyCIDRs: deny}
+			}
+		}
+		if tuning.Limits != nil {
+			if tuning.Limits.MaxConnections < 0 || tuning.Limits.MaxConnections > 1000000 {
+				errs.add("options.tuning.limits.max_connections", "max_connections must be between 0 and 1000000")
+			}
+			if tuning.Limits.IdleTimeoutSeconds < 0 || tuning.Limits.IdleTimeoutSeconds > 86400 {
+				errs.add("options.tuning.limits.idle_timeout_seconds", "idle_timeout_seconds must be between 0 and 86400")
+			}
+			if tuning.Limits.MaxConnections > 0 || tuning.Limits.IdleTimeoutSeconds > 0 {
+				limitsCopy := *tuning.Limits
+				normalizedTuning.Limits = &limitsCopy
+			}
+		}
+		if normalizedTuning.ProxyProtocol.Decode || normalizedTuning.ProxyProtocol.Send || len(normalizedTuning.ProxyProtocol.TrustedPeers) > 0 ||
+			normalizedTuning.IPACL != nil || normalizedTuning.Limits != nil {
 			options.Tuning = &normalizedTuning
 		}
 	}

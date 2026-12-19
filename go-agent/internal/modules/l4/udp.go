@@ -54,6 +54,8 @@ type udpSession struct {
 	startedAt             time.Time
 	metricsStarted        bool
 	finishMetricsOnce     sync.Once
+	idleTimeout           time.Duration
+	releaseLimit          func()
 }
 
 func (u *udpSession) finishObservability() {
@@ -382,6 +384,9 @@ func (s *Server) udpReadLoop(conn udpListener, rule model.L4Rule) {
 }
 
 func (s *Server) proxyUDPPacket(listener udpListener, rule model.L4Rule, payload []byte, peer *net.UDPAddr) {
+	if !s.allowClientIP(rule, peer, nil) {
+		return
+	}
 	if isProxyEntryRule(rule) && strings.EqualFold(rule.Protocol, "udp") {
 		s.proxySOCKS5UDPPacket(listener, rule, payload, peer)
 		return
@@ -487,6 +492,13 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		releaseUDPAssociation(listener, peer, associationTarget)
 		return nil, nil
 	}
+	releaseLimit, allowed := s.tryAcquireRuleConnection(rule)
+	if !allowed {
+		s.udpMu.Unlock()
+		s.admissionMu.RUnlock()
+		releaseUDPAssociation(listener, peer, associationTarget)
+		return nil, nil
+	}
 	session := &udpSession{
 		key:               reservationKey,
 		peer:              cloneUDPAddr(peer),
@@ -497,6 +509,8 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		proxyUDPEntry:     isProxyEntryRule(rule) && strings.EqualFold(rule.Protocol, "udp"),
 		associationTarget: associationTarget,
 		ruleID:            rule.ID,
+		idleTimeout:       l4RuleIdleTimeout(rule),
+		releaseLimit:      releaseLimit,
 	}
 	s.udpSessions[reservationKey] = session
 	s.udpMu.Unlock()
@@ -510,6 +524,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		}
 		failUDPSessionInitializationLocked(session, err)
 		s.udpMu.Unlock()
+		if session.releaseLimit != nil {
+			session.releaseLimit()
+		}
 		releaseUDPAssociation(listener, peer, associationTarget)
 		return nil, err
 	}
@@ -532,6 +549,9 @@ func (s *Server) sessionForUDPFlow(rule model.L4Rule, listener udpListener, peer
 		s.udpMu.Unlock()
 		s.admissionMu.RUnlock()
 		_ = upstream.Close()
+		if session.releaseLimit != nil {
+			session.releaseLimit()
+		}
 		releaseUDPAssociation(listener, peer, associationTarget)
 		return nil, installErr
 	}
@@ -875,6 +895,9 @@ func (s *Server) shouldExpireUDPSession(expected *udpSession) bool {
 		return false
 	}
 	_, idleTimeout := s.currentUDPTimeouts()
+	if session.idleTimeout > 0 {
+		idleTimeout = session.idleTimeout
+	}
 	return s.currentTime().Sub(session.lastActive) >= idleTimeout
 }
 
@@ -908,6 +931,9 @@ func (s *Server) closeUDPSessionIfCurrent(key string, expected *udpSession) {
 	}
 	if session != nil {
 		session.finishObservability()
+		if session.releaseLimit != nil {
+			session.releaseLimit()
+		}
 		if session.sessionHandle != nil {
 			session.sessionHandle.Finish()
 		}
@@ -934,6 +960,9 @@ func (s *Server) closeUDPSessions() {
 		}
 		if session != nil {
 			session.finishObservability()
+			if session.releaseLimit != nil {
+				session.releaseLimit()
+			}
 			if session.sessionHandle != nil {
 				session.sessionHandle.Finish()
 			}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/pluginhost"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
@@ -47,6 +48,21 @@ func (manager *PluginCapabilityManager) pluginHostChannelAgentRow(ctx context.Co
 	return storage.AgentRow{}, errPluginHostInvalid
 }
 
+func (manager *PluginCapabilityManager) pluginHostChannelAgentHasCapability(row storage.AgentRow, want string) bool {
+	caps := parseStringArray(row.CapabilitiesJSON)
+	if len(caps) == 0 && strings.TrimSpace(row.CapabilitiesJSON) == "" &&
+		manager != nil && manager.plugins != nil && manager.plugins.cfg.EnableLocalAgent &&
+		strings.TrimSpace(row.ID) == strings.TrimSpace(manager.plugins.cfg.LocalAgentID) {
+		caps = defaultLocalCapabilities
+	}
+	for _, capName := range caps {
+		if strings.EqualFold(strings.TrimSpace(capName), want) {
+			return true
+		}
+	}
+	return false
+}
+
 func (manager *PluginCapabilityManager) pluginHostChannelReverse(ctx context.Context, candidate pluginhost.Candidate, raw json.RawMessage) (map[string]any, error) {
 	var input pluginsdk.ChannelReverseRequest
 	if decodePluginHostPayload(raw, &input) != nil || input.Validate() != nil {
@@ -62,6 +78,8 @@ func (manager *PluginCapabilityManager) pluginHostChannelReverse(ctx context.Con
 		return manager.pluginHostChannelEnsure(ctx, sessions, input)
 	case pluginsdk.ChannelReverseActionStatus:
 		return manager.pluginHostChannelLookup(ctx, sessions, input)
+	case pluginsdk.ChannelReverseActionProbe:
+		return manager.pluginHostChannelProbe(ctx, sessions, input)
 	case pluginsdk.ChannelReverseActionTeardown:
 		return manager.pluginHostChannelTeardown(ctx, sessions, input)
 	default:
@@ -83,6 +101,13 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 	exitRow, err := manager.pluginHostChannelAgentRow(ctx, exitID)
 	if err != nil {
 		return nil, err
+	}
+	exitSupportsV2 := manager.pluginHostChannelAgentHasCapability(exitRow, channelReverseV2Cap)
+	requestedBackends := pluginHostChannelRequestedBackends(input)
+	lbStrategy := strings.ToLower(strings.TrimSpace(input.LoadBalancingStrategy))
+	requiresMultiBackend := len(requestedBackends) > 1 || lbStrategy != ""
+	if requiresMultiBackend && !exitSupportsV2 {
+		return nil, errPluginHostChannelMultiBackendUnsupported
 	}
 	hops, err := manager.pluginHostChannelRelayHops(ctx, input.RelayChain)
 	if err != nil {
@@ -124,10 +149,8 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 		return nil, errPluginHostInvalid
 	}
 
-	candidates := pluginHostChannelBackendHosts(input.BackendHost, entryRow, exitRow)
-
 	var lastResult map[string]any
-	for index, backendHost := range candidates {
+	if requiresMultiBackend {
 		payload := map[string]any{
 			"session_id":      sessionID,
 			"role":            "exit",
@@ -135,7 +158,11 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 			"entry_agent_id":  entryID,
 			"exit_agent_id":   exitID,
 			"dial_address":    net.JoinHostPort(dialHost, strconv.Itoa(ingressPort)),
-			"backend_address": net.JoinHostPort(backendHost, strconv.Itoa(input.BackendPort)),
+			"backend_address": requestedBackends[0],
+			"backends":        requestedBackends,
+		}
+		if lbStrategy != "" {
+			payload["load_balancing_strategy"] = lbStrategy
 		}
 		if len(hops) > 0 {
 			payload["relay_chain"] = hops
@@ -148,10 +175,40 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 			return nil, dispatchErr
 		}
 		lastResult = result
-		if index < len(candidates)-1 && pluginHostChannelState(result) != pluginsdk.ChannelReverseStateOnline {
-			continue
+	} else {
+		primaryHost := strings.TrimSpace(input.BackendHost)
+		primaryPort := input.BackendPort
+		if len(input.Backends) == 1 {
+			primaryHost = strings.TrimSpace(input.Backends[0].Host)
+			primaryPort = input.Backends[0].Port
 		}
-		break
+		candidates := pluginHostChannelBackendHosts(primaryHost, entryRow, exitRow)
+		for index, backendHost := range candidates {
+			payload := map[string]any{
+				"session_id":      sessionID,
+				"role":            "exit",
+				"protocol":        input.Protocol,
+				"entry_agent_id":  entryID,
+				"exit_agent_id":   exitID,
+				"dial_address":    net.JoinHostPort(dialHost, strconv.Itoa(ingressPort)),
+				"backend_address": net.JoinHostPort(backendHost, strconv.Itoa(primaryPort)),
+			}
+			if len(hops) > 0 {
+				payload["relay_chain"] = hops
+			}
+			result, dispatchErr := sessions.DispatchAgentTask(ctx, exitID, TaskTypeChannelEnsure, payload)
+			if dispatchErr != nil {
+				if errors.Is(dispatchErr, errTaskSessionUnavailable) {
+					return nil, errPluginHostUnavailable
+				}
+				return nil, dispatchErr
+			}
+			lastResult = result
+			if index < len(candidates)-1 && pluginHostChannelState(result) != pluginsdk.ChannelReverseStateOnline {
+				continue
+			}
+			break
+		}
 	}
 
 	result := pluginHostChannelResult(sessionID, lastResult)
@@ -162,10 +219,11 @@ func (manager *PluginCapabilityManager) pluginHostChannelEnsure(ctx context.Cont
 
 func (manager *PluginCapabilityManager) pluginHostChannelLookup(ctx context.Context, sessions pluginHostChannelSessions, input pluginsdk.ChannelReverseRequest) (map[string]any, error) {
 	sessionID := strings.TrimSpace(input.SessionRef)
-	entryID, exitID, err := manager.pluginHostChannelSessionOwners(ctx, sessionID)
+	entryRow, exitRow, err := manager.pluginHostChannelSessionOwnerRows(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
+	entryID, exitID := entryRow.ID, exitRow.ID
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -210,7 +268,114 @@ func (manager *PluginCapabilityManager) pluginHostChannelLookup(ctx context.Cont
 			}
 		}
 	}
-	return pluginHostChannelCombinedResult(sessionID, entryStatus, exitStatus), nil
+	output := pluginHostChannelCombinedResult(sessionID, entryStatus, exitStatus)
+	if input.IncludeTelemetry {
+		entrySupportsV2 := manager.pluginHostChannelAgentHasCapability(entryRow, channelReverseV2Cap)
+		exitSupportsV2 := manager.pluginHostChannelAgentHasCapability(exitRow, channelReverseV2Cap)
+		output["capabilities"] = map[string]any{
+			"telemetry":     entrySupportsV2 || exitSupportsV2,
+			"probe":         exitSupportsV2,
+			"multi_backend": exitSupportsV2,
+		}
+		if entrySupportsV2 || exitSupportsV2 {
+			if telemetry := pluginHostChannelCombinedTelemetry(entryStatus, exitStatus); telemetry != nil {
+				output["telemetry"] = telemetry
+			}
+		}
+		if exitSupportsV2 {
+			if health := pluginHostChannelExtractBackendHealth(exitStatus); health != nil {
+				output["backend_health"] = health
+			}
+		}
+	}
+	return output, nil
+}
+
+func (manager *PluginCapabilityManager) pluginHostChannelProbe(ctx context.Context, sessions pluginHostChannelSessions, input pluginsdk.ChannelReverseRequest) (map[string]any, error) {
+	sessionID := strings.TrimSpace(input.SessionRef)
+	entryRow, exitRow, err := manager.pluginHostChannelSessionOwnerRows(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	entrySupportsV2 := manager.pluginHostChannelAgentHasCapability(entryRow, channelReverseV2Cap)
+	exitSupportsV2 := manager.pluginHostChannelAgentHasCapability(exitRow, channelReverseV2Cap)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	capabilities := map[string]any{
+		"telemetry":     entrySupportsV2 || exitSupportsV2,
+		"probe":         exitSupportsV2,
+		"multi_backend": exitSupportsV2,
+	}
+
+	if exitSupportsV2 {
+		exitStatus, dispatchErr := sessions.DispatchAgentTask(probeCtx, exitRow.ID, TaskTypeChannelProbe, map[string]any{"session_id": sessionID})
+		if dispatchErr != nil {
+			if errors.Is(dispatchErr, errTaskSessionUnavailable) {
+				return nil, errPluginHostUnavailable
+			}
+			return nil, dispatchErr
+		}
+		output := pluginHostChannelResult(sessionID, exitStatus)
+		output["capabilities"] = capabilities
+		if health := pluginHostChannelExtractBackendHealth(exitStatus); health != nil {
+			health["supported"] = true
+			output["backend_health"] = health
+		} else {
+			output["backend_health"] = map[string]any{
+				"reachable":  false,
+				"supported":  true,
+				"error":      "probe returned no backend health details",
+				"checked_at": time.Now().UTC().Format(time.RFC3339),
+			}
+		}
+		if telemetry := pluginHostChannelCombinedTelemetry(nil, exitStatus); telemetry != nil {
+			output["telemetry"] = telemetry
+		}
+		return output, nil
+	}
+
+	// Legacy exit agent fallback: try TCP probe_backend_reachability when a TCP
+	// backend target was supplied; otherwise gracefully report probe unsupported.
+	state := pluginsdk.ChannelReverseStateOffline
+	if statusRes, statusErr := sessions.DispatchAgentTask(probeCtx, exitRow.ID, TaskTypeChannelStatus, map[string]any{"session_id": sessionID}); statusErr == nil {
+		if pluginHostChannelState(statusRes) == pluginsdk.ChannelReverseStateOnline {
+			state = pluginsdk.ChannelReverseStateOnline
+		}
+	}
+	requestedBackends := pluginHostChannelRequestedBackends(input)
+	protocol := strings.ToLower(strings.TrimSpace(input.Protocol))
+	if (protocol == "" || protocol == pluginsdk.L4RuleProtocolTCP) && len(requestedBackends) > 0 {
+		target := requestedBackends[0]
+		probeResult, probeErr := sessions.DispatchAgentTask(probeCtx, exitRow.ID, TaskTypeProbeBackendReachability, map[string]any{
+			"mode":   "tcp",
+			"target": target,
+		})
+		if probeErr == nil {
+			health := pluginHostChannelFallbackReachabilityHealth(probeResult, target)
+			return map[string]any{
+				"session_ref":    sessionID,
+				"state":          state,
+				"backend_health": health,
+				"capabilities":   capabilities,
+			}, nil
+		}
+	}
+
+	return map[string]any{
+		"session_ref": sessionID,
+		"state":       state,
+		"backend_health": map[string]any{
+			"reachable":  false,
+			"supported":  false,
+			"error":      "exit agent does not support active channel probe",
+			"checked_at": time.Now().UTC().Format(time.RFC3339),
+		},
+		"capabilities": capabilities,
+	}, nil
 }
 
 func (manager *PluginCapabilityManager) pluginHostChannelTeardown(ctx context.Context, sessions pluginHostChannelSessions, input pluginsdk.ChannelReverseRequest) (map[string]any, error) {
@@ -240,18 +405,186 @@ func (manager *PluginCapabilityManager) pluginHostChannelTeardown(ctx context.Co
 // for. Teardown and status authority follows the session owners recorded in
 // the host-minted ref.
 func (manager *PluginCapabilityManager) pluginHostChannelSessionOwners(ctx context.Context, sessionRef string) (string, string, error) {
+	entryRow, exitRow, err := manager.pluginHostChannelSessionOwnerRows(ctx, sessionRef)
+	if err != nil {
+		return "", "", err
+	}
+	return entryRow.ID, exitRow.ID, nil
+}
+
+func (manager *PluginCapabilityManager) pluginHostChannelSessionOwnerRows(ctx context.Context, sessionRef string) (storage.AgentRow, storage.AgentRow, error) {
 	owners := pluginHostChannelSessionRefOwners(sessionRef)
 	if len(owners) != 2 {
-		return "", "", errPluginHostInvalid
+		return storage.AgentRow{}, storage.AgentRow{}, errPluginHostInvalid
 	}
-	entryID, exitID := owners[0], owners[1]
-	if _, err := manager.pluginHostChannelAgentRow(ctx, entryID); err != nil {
-		return "", "", err
+	entryRow, err := manager.pluginHostChannelAgentRow(ctx, owners[0])
+	if err != nil {
+		return storage.AgentRow{}, storage.AgentRow{}, err
 	}
-	if _, err := manager.pluginHostChannelAgentRow(ctx, exitID); err != nil {
-		return "", "", err
+	exitRow, err := manager.pluginHostChannelAgentRow(ctx, owners[1])
+	if err != nil {
+		return storage.AgentRow{}, storage.AgentRow{}, err
 	}
-	return entryID, exitID, nil
+	return entryRow, exitRow, nil
+}
+
+func pluginHostChannelRequestedBackends(input pluginsdk.ChannelReverseRequest) []string {
+	if len(input.Backends) > 0 {
+		out := make([]string, 0, len(input.Backends))
+		for _, b := range input.Backends {
+			host := strings.TrimSpace(b.Host)
+			if host != "" && b.Port > 0 && b.Port <= 65535 {
+				out = append(out, net.JoinHostPort(host, strconv.Itoa(b.Port)))
+			}
+		}
+		return out
+	}
+	host := strings.TrimSpace(input.BackendHost)
+	if host != "" && input.BackendPort > 0 && input.BackendPort <= 65535 {
+		return []string{net.JoinHostPort(host, strconv.Itoa(input.BackendPort))}
+	}
+	return nil
+}
+
+func pluginHostChannelCombinedTelemetry(entry, exit map[string]any) map[string]any {
+	entryTel, hasEntry := pluginHostChannelMapField(entry, "telemetry")
+	exitTel, hasExit := pluginHostChannelMapField(exit, "telemetry")
+	if !hasEntry && !hasExit {
+		return nil
+	}
+	primary := entryTel
+	secondary := exitTel
+	if !hasEntry {
+		primary = exitTel
+		secondary = nil
+	}
+	active := pluginHostChannelInt64Field(primary, "active_connections")
+	bytesIn := pluginHostChannelInt64Field(primary, "bytes_in")
+	bytesOut := pluginHostChannelInt64Field(primary, "bytes_out")
+	lastActive := pluginHostChannelStringField(primary, "last_active_at")
+	if lastActive == "" && secondary != nil {
+		lastActive = pluginHostChannelStringField(secondary, "last_active_at")
+	}
+	// Exit side initiates keepalive pings so it has the authoritative RTT;
+	// fall back to entry RTT if exit did not report one.
+	rttMS := pluginHostChannelInt64Field(exitTel, "rtt_ms")
+	if rttMS == 0 {
+		rttMS = pluginHostChannelInt64Field(entryTel, "rtt_ms")
+	}
+	out := map[string]any{
+		"active_connections": active,
+		"bytes_in":           bytesIn,
+		"bytes_out":          bytesOut,
+	}
+	if rttMS > 0 {
+		out["rtt_ms"] = rttMS
+	}
+	if lastActive != "" {
+		out["last_active_at"] = lastActive
+	}
+	return out
+}
+
+func pluginHostChannelExtractBackendHealth(status map[string]any) map[string]any {
+	raw, ok := pluginHostChannelMapField(status, "backend_health")
+	if !ok {
+		return nil
+	}
+	reachable, _ := raw["reachable"].(bool)
+	out := map[string]any{
+		"reachable": reachable,
+	}
+	if latency := pluginHostChannelInt64Field(raw, "latency_ms"); latency > 0 {
+		out["latency_ms"] = latency
+	}
+	if errText := sanitizeSingleLineHostText(pluginHostChannelStringField(raw, "error"), 512); errText != "" {
+		out["error"] = errText
+	}
+	if checkedAt := pluginHostChannelStringField(raw, "checked_at"); checkedAt != "" {
+		out["checked_at"] = checkedAt
+	}
+	if activeBackend := sanitizeSingleLineHostText(pluginHostChannelStringField(raw, "active_backend"), 259); activeBackend != "" {
+		out["active_backend"] = activeBackend
+	}
+	return out
+}
+
+func pluginHostChannelFallbackReachabilityHealth(result map[string]any, target string) map[string]any {
+	statusText := strings.ToLower(strings.TrimSpace(pluginHostChannelStringField(result, "status")))
+	reachable := statusText == "reachable" || statusText == "ok" || statusText == "connected"
+	if !reachable {
+		if flag, ok := result["reachable"].(bool); ok {
+			reachable = flag
+		}
+	}
+	out := map[string]any{
+		"reachable":  reachable,
+		"supported":  true,
+		"checked_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	if latency := pluginHostChannelInt64Field(result, "latency_ms"); latency > 0 {
+		out["latency_ms"] = latency
+	}
+	if reachable && target != "" {
+		out["active_backend"] = sanitizeSingleLineHostText(target, 259)
+	}
+	if !reachable {
+		errText := sanitizeSingleLineHostText(pluginHostChannelStringField(result, "error"), 512)
+		if errText == "" {
+			errText = "backend unreachable"
+		}
+		out["error"] = errText
+	}
+	return out
+}
+
+func pluginHostChannelMapField(source map[string]any, key string) (map[string]any, bool) {
+	if source == nil {
+		return nil, false
+	}
+	value, ok := source[key].(map[string]any)
+	return value, ok && value != nil
+}
+
+func pluginHostChannelInt64Field(source map[string]any, key string) int64 {
+	if source == nil {
+		return 0
+	}
+	switch typed := source[key].(type) {
+	case int64:
+		if typed > 0 {
+			return typed
+		}
+	case int:
+		if typed > 0 {
+			return int64(typed)
+		}
+	case float64:
+		if typed > 0 {
+			return int64(typed)
+		}
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return 0
+}
+
+func pluginHostChannelStringField(source map[string]any, key string) string {
+	if source == nil {
+		return ""
+	}
+	value, _ := source[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func sanitizeSingleLineHostText(raw string, maxLen int) string {
+	cleaned := strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(strings.TrimSpace(raw))
+	if maxLen > 0 && len(cleaned) > maxLen {
+		cleaned = cleaned[:maxLen]
+	}
+	return cleaned
 }
 
 // pluginHostChannelRelayHops resolves the requested relay listener chain into

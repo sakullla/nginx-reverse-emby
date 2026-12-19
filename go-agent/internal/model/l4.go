@@ -19,8 +19,20 @@ type L4ProxyEntryAuth struct {
 	Password string `json:"password,omitempty"`
 }
 
+type L4IPACL struct {
+	AllowCIDRs []string `json:"allow_cidrs,omitempty"`
+	DenyCIDRs  []string `json:"deny_cidrs,omitempty"`
+}
+
+type L4Limits struct {
+	MaxConnections     int `json:"max_connections,omitempty"`
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds,omitempty"`
+}
+
 type L4Tuning struct {
 	ProxyProtocol L4ProxyProtocolTuning `json:"proxy_protocol,omitempty"`
+	IPACL         *L4IPACL              `json:"ip_acl,omitempty"`
+	Limits        *L4Limits             `json:"limits,omitempty"`
 }
 
 type L4Rule struct {
