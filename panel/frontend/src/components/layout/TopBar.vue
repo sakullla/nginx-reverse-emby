@@ -426,9 +426,9 @@ async function handleLogout() {
   gap: var(--space-4);
   padding: 0 var(--space-8);
   background: var(--color-bg-chrome);
-  backdrop-filter: blur(var(--chrome-blur)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(160%);
-  border-bottom: 1px solid var(--color-border-subtle);
+  backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
+  border-bottom: 1px solid var(--color-border-default);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
@@ -457,12 +457,11 @@ async function handleLogout() {
 
 .topbar__logo {
   display: flex;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-control);
-  background: var(--gradient-accent, var(--color-brand-bg));
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--color-brand-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
 }
 
@@ -600,8 +599,8 @@ a.topbar__crumb--muted:hover {
   margin-left: var(--space-1);
   border-radius: var(--radius-full);
   border: 0;
-  background: var(--gradient-accent-soft, var(--color-primary-subtle));
-  color: var(--color-primary);
+  background: var(--color-bg-active);
+  color: var(--color-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
@@ -611,7 +610,12 @@ a.topbar__crumb--muted:hover {
 
 .topbar__avatar:hover,
 .topbar__avatar--open {
-  box-shadow: 0 0 0 3px var(--color-primary-100);
+  box-shadow: 0 0 0 3px var(--color-bg-hover), 0 0 0 4px var(--color-border-strong);
+}
+
+.topbar__avatar:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .topbar__menu {
@@ -624,8 +628,8 @@ a.topbar__crumb--muted:hover {
   max-height: calc(100dvh - var(--header-height) - var(--space-4));
   overflow-y: auto;
   padding: var(--space-1-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-container);
+  border: 0;
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover, var(--shadow-lg));
   box-sizing: border-box;
@@ -646,8 +650,8 @@ a.topbar__crumb--muted:hover {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-full);
-  background: var(--gradient-accent-soft, var(--color-primary-subtle));
-  color: var(--color-primary);
+  background: var(--color-bg-active);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   flex-shrink: 0;

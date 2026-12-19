@@ -234,11 +234,10 @@ onMounted(() => {
   right: 0;
   height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
   padding: 0 var(--space-2) env(safe-area-inset-bottom, 0);
-  background: color-mix(in srgb, var(--color-bg-surface) 92%, transparent);
-  border-top: 1px solid var(--color-border-subtle);
-  box-shadow: 0 -6px 20px rgb(var(--shadow-color) / var(--shadow-alpha-sm));
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  background: var(--color-bg-chrome);
+  border-top: 1px solid var(--color-border-default);
+  backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--chrome-blur)) saturate(140%);
   z-index: var(--z-fixed);
   box-sizing: border-box;
 }
@@ -290,13 +289,22 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.nav-item:focus-visible {
+  outline: none;
+}
+
+.nav-item:focus-visible .nav-item__icon {
+  box-shadow: var(--shadow-focus);
+}
+
+/* Flat selection: neutral fill behind the icon, accent icon, primary label */
 .nav-item.active {
-  color: var(--color-primary);
-  font-weight: var(--font-semibold);
+  color: var(--color-text-primary);
 }
 
 .nav-item.active .nav-item__icon {
-  background: var(--color-primary-subtle);
+  background: var(--color-nav-selected);
+  color: var(--color-primary);
 }
 
 /* ---------- More drawer (bottom sheet) ---------- */
@@ -318,7 +326,7 @@ onMounted(() => {
   flex-direction: column;
   border-radius: var(--radius-container-lg, var(--radius-container)) var(--radius-container-lg, var(--radius-container)) 0 0;
   background: var(--color-bg-surface-raised);
-  box-shadow: var(--shadow-xl);
+  box-shadow: 0 0 0 1px var(--color-border-default), var(--shadow-xl);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   box-sizing: border-box;
   outline: none;
@@ -402,7 +410,7 @@ onMounted(() => {
   gap: var(--space-1-5);
   min-height: 4.5rem;
   padding: var(--space-2-5) var(--space-1-5);
-  border-radius: var(--radius-container);
+  border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
@@ -413,9 +421,14 @@ onMounted(() => {
   transition: background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
 }
 
-.more-sheet__item:hover,
-.more-sheet__item:focus-visible {
+.more-sheet__item:hover {
   background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.more-sheet__item:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
   color: var(--color-text-primary);
 }
 
@@ -436,8 +449,8 @@ onMounted(() => {
 }
 
 .more-sheet__item--active {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  background: var(--color-nav-selected);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
 }
 

@@ -137,9 +137,9 @@ const hasConfiguredBadge = computed(() => (
 const resolvedConfiguredText = computed(() => {
   if (props.configuredText) return props.configuredText
   if (props.configuredCount > 0) {
-    return t('workbench.configuredCount', { count: props.configuredCount })
+    return t('workbench.changedCount', { count: props.configuredCount })
   }
-  return t('workbench.configured')
+  return t('workbench.changed')
 })
 
 const isError = computed(() => (
@@ -193,31 +193,26 @@ defineExpose({
 </script>
 
 <style scoped>
+/* One flat disclosure row: a hairline container, no shadow, no tinted body,
+   no nested card. State is carried by the badges, not by coloured borders. */
 .workbench-section {
-  border: 1px solid var(--color-border-subtle);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   overflow: hidden;
-  transition:
-    border-color var(--duration-fast) var(--ease-default),
-    box-shadow var(--duration-fast) var(--ease-default);
+  transition: border-color var(--duration-fast) var(--ease-default);
 }
 
 .workbench-section--open {
-  border-color: var(--color-border-default);
-  box-shadow: var(--shadow-sm);
-}
-
-.workbench-section--configured:not(.workbench-section--error) {
-  border-color: color-mix(in srgb, var(--color-primary) 26%, var(--color-border-default));
+  border-color: var(--color-border-strong);
 }
 
 .workbench-section--error {
-  border-color: color-mix(in srgb, var(--color-danger) 50%, var(--color-border-default));
+  border-color: var(--color-danger-border);
 }
 
 .workbench-section--disabled {
-  opacity: 0.65;
+  opacity: 0.6;
 }
 
 .workbench-section__trigger {
@@ -225,7 +220,8 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3-5, 0.875rem) var(--space-4);
+  min-height: 3rem;
+  padding: var(--space-2-5) var(--space-4);
   border: none;
   background: transparent;
   color: inherit;
@@ -242,7 +238,7 @@ defineExpose({
 
 .workbench-section__trigger:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--color-primary);
+  box-shadow: inset 0 0 0 2px var(--shadow-focus-color);
 }
 
 .workbench-section__trigger:disabled {
@@ -253,31 +249,24 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-subtle);
-  border: 1px solid transparent;
-  color: var(--color-text-secondary);
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--color-text-tertiary);
   flex-shrink: 0;
 }
 
 .workbench-section--configured:not(.workbench-section--error) .workbench-section__icon {
-  background: var(--color-primary-50);
-  border-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
   color: var(--color-primary);
 }
 
 .workbench-section--error .workbench-section__icon {
-  background: var(--color-danger-50);
-  border-color: color-mix(in srgb, var(--color-danger) 24%, transparent);
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 .workbench-section__heading {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 0.125rem;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -298,11 +287,10 @@ defineExpose({
 
 .workbench-section__error-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--color-danger);
-  box-shadow: 0 0 0 3px var(--color-danger-subtle);
+  background: var(--color-danger-solid);
   flex-shrink: 0;
 }
 
@@ -339,7 +327,7 @@ defineExpose({
 
 .workbench-section__body {
   border-top: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
 }
 
 .workbench-section__content {

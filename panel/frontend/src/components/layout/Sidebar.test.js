@@ -99,12 +99,39 @@ describe('Sidebar navigation (navigation.js)', () => {
     expect(advancedHeader(sidebar).attributes('aria-expanded')).toBe('true')
   })
 
-  it('renders declared plugin UI pages in the secondary area', async () => {
+  it('renders declared plugin UI pages in a collapsible Plugin apps group', async () => {
     pluginRoutes.value = [{ id: 'cloudflare-dns', label: '域名 Token', href: '/panel-api/plugins/cloudflare-dns/' }]
     const sidebar = mountSidebar()
     await flushPromises()
-    expect(sectionHrefs(sidebar, 'secondary')).toContain('/panel-api/plugins/cloudflare-dns/')
-    expect(expandedNav(sidebar).text()).toContain('域名 Token')
+    expect(sectionHrefs(sidebar, 'secondary')).toEqual(['/logs', '/notifications', '/plugins'])
+    expect(sectionHrefs(sidebar, 'pluginApps')).toEqual(['/panel-api/plugins/cloudflare-dns/'])
+    const group = expandedNav(sidebar).get('[data-nav-section="pluginApps"]')
+    const header = group.get('.nav-group__header')
+    expect(header.text()).toContain('插件应用')
+    // Starts open; the toggle collapses it and is persisted next to Advanced.
+    expect(header.attributes('aria-expanded')).toBe('true')
+    expect(group.text()).toContain('域名 Token')
+    await header.trigger('click')
+    expect(header.attributes('aria-expanded')).toBe('false')
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups')).sort()).toEqual(['advanced', 'pluginApps'])
+  })
+
+  it('hides the Plugin apps group when no plugin declares a UI page', () => {
+    const sidebar = mountSidebar()
+    expect(sidebar.find('[data-nav-section="pluginApps"]').exists()).toBe(false)
+  })
+
+  it('lists plugin apps in their own popup on the collapsed rail', async () => {
+    localStorage.setItem('sidebar_collapsed', 'true')
+    pluginRoutes.value = [{ id: 'dns', label: 'DNS', href: '/panel-api/plugins/dns/' }]
+    const sidebar = mountSidebar()
+    await flushPromises()
+    const trigger = sidebar.get('button[data-nav-group="pluginApps"]')
+    expect(trigger.attributes('aria-label')).toBe('插件应用')
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    const popup = sidebar.get('#sidebar-popup-pluginApps')
+    expect(popup.findAll('a.sidebar__hover-popup__item').map((a) => a.attributes('href'))).toEqual(['/panel-api/plugins/dns/'])
   })
 
   it('starts with Advanced collapsed and persists the manual toggle', async () => {

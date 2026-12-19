@@ -3,14 +3,17 @@
 // gets its entry, active state and breadcrumb section in one place.
 //
 // Structure:
-//   primary   – everyday tasks, always on top: Overview, Services, Nodes, Certs
-//   secondary – flat, no heading: Logs, Notifications, Plugins (+ plugin pages)
-//   advanced  – the only collapsible group: Relay, Egress, PKI, Marketplace
-//   footer    – Settings (the sidebar adds the collapse button next to it)
+//   primary    – everyday tasks, always on top: Overview, Services, Nodes, Certs
+//   secondary  – flat, no heading: Logs, Notifications, Plugins
+//   pluginApps – collapsible "插件应用" group holding the external UI pages
+//                declared by plugins; only shown when at least one exists
+//   advanced   – collapsible: Relay, Egress, PKI, Marketplace
+//   footer     – Settings (the sidebar adds the collapse button next to it)
 //
 // `icon` values are names resolved by NavIcon.vue (Phosphor icons).
 
 export const ADVANCED_GROUP_KEY = 'advanced'
+export const PLUGIN_APPS_GROUP_KEY = 'pluginApps'
 
 const ITEMS = {
   overview: { key: 'overview', labelKey: 'shell.nav.overview', to: '/', icon: 'overview', routeName: 'dashboard', match: ['dashboard'] },
@@ -73,16 +76,30 @@ const ITEMS = {
 
 export const NAV_SECTIONS = Object.freeze([
   { key: 'primary', items: [ITEMS.overview, ITEMS.services, ITEMS.nodes, ITEMS.certificates] },
-  { key: 'secondary', items: [ITEMS.logs, ITEMS.notifications, ITEMS.plugins], pluginRoutes: true },
+  { key: 'secondary', items: [ITEMS.logs, ITEMS.notifications, ITEMS.plugins] },
+  {
+    key: PLUGIN_APPS_GROUP_KEY,
+    labelKey: 'shell.nav.pluginApps',
+    collapsible: true,
+    icon: 'pluginApps',
+    pluginRoutes: true,
+    items: []
+  },
   {
     key: ADVANCED_GROUP_KEY,
     labelKey: 'shell.nav.advanced',
     collapsible: true,
+    icon: 'advanced',
     items: [ITEMS.relayListeners, ITEMS.egressProfiles, ITEMS.pki, ITEMS.marketplace]
   }
 ])
 
 export const NAV_FOOTER = Object.freeze([ITEMS.settings])
+
+// Collapsible groups, in sidebar order.
+export const COLLAPSIBLE_GROUP_KEYS = Object.freeze(
+  NAV_SECTIONS.filter((section) => section.collapsible).map((section) => section.key)
+)
 
 // The bottom bar keeps these destinations; everything else lives in "More".
 export const BOTTOM_NAV_KEYS = Object.freeze(['overview', 'services', 'nodes'])
@@ -106,23 +123,28 @@ function pluginRouteItem(pluginRoute) {
 
 /**
  * Resolve the navigation sections with translated labels. Declared plugin UI
- * pages (external hrefs) are appended to the secondary section.
+ * pages (external hrefs) fill the "Plugin apps" group; a group without items
+ * (no plugin pages declared) is left out.
  */
 export function buildNavSections(t, pluginRoutes = []) {
   return NAV_SECTIONS.map((section) => {
     const items = section.items.map((item) => resolveItem(item, t))
     if (section.pluginRoutes) {
+      const seen = new Set()
       for (const pluginRoute of Array.isArray(pluginRoutes) ? pluginRoutes : []) {
-        if (pluginRoute?.href) items.push(pluginRouteItem(pluginRoute))
+        if (!pluginRoute?.href || seen.has(pluginRoute.href)) continue
+        seen.add(pluginRoute.href)
+        items.push(pluginRouteItem(pluginRoute))
       }
     }
     return {
       key: section.key,
       label: section.labelKey ? t(section.labelKey) : '',
       collapsible: Boolean(section.collapsible),
+      icon: section.icon || '',
       items
     }
-  })
+  }).filter((section) => section.items.length > 0)
 }
 
 export function buildNavFooter(t) {

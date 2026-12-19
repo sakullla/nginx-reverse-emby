@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ADVANCED_GROUP_KEY,
   BOTTOM_NAV_KEYS,
+  COLLAPSIBLE_GROUP_KEYS,
+  PLUGIN_APPS_GROUP_KEY,
   NAV_FOOTER,
   NAV_SECTIONS,
   allNavDestinations,
@@ -19,12 +21,13 @@ const { default: router } = await import('../../router/index.js')
 const allItems = [...NAV_SECTIONS.flatMap((section) => section.items), ...NAV_FOOTER]
 
 describe('navigation config', () => {
-  it('puts Overview, Services, Nodes and Certificates first and keeps Advanced as the only collapsible group', () => {
-    expect(NAV_SECTIONS.map((section) => section.key)).toEqual(['primary', 'secondary', ADVANCED_GROUP_KEY])
+  it('puts Overview, Services, Nodes and Certificates first, with Plugin apps and Advanced as the collapsible groups', () => {
+    expect(NAV_SECTIONS.map((section) => section.key)).toEqual(['primary', 'secondary', PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
     expect(NAV_SECTIONS[0].items.map((item) => item.to)).toEqual(['/', '/services', '/agents', '/certs'])
     expect(NAV_SECTIONS[1].items.map((item) => item.to)).toEqual(['/logs', '/notifications', '/plugins'])
-    expect(NAV_SECTIONS[2].items.map((item) => item.to)).toEqual(['/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace'])
-    expect(NAV_SECTIONS.filter((section) => section.collapsible).map((section) => section.key)).toEqual([ADVANCED_GROUP_KEY])
+    expect(NAV_SECTIONS[2].items).toEqual([])
+    expect(NAV_SECTIONS[3].items.map((item) => item.to)).toEqual(['/relay-listeners', '/egress-profiles', '/pki', '/plugins/marketplace'])
+    expect(COLLAPSIBLE_GROUP_KEYS).toEqual([PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
     expect(NAV_FOOTER.map((item) => item.to)).toEqual(['/settings'])
     expect(BOTTOM_NAV_KEYS).toEqual(['overview', 'services', 'nodes'])
   })
@@ -70,11 +73,24 @@ describe('navigation config', () => {
     expect(navBreadcrumbSection('unknown', t)).toBeNull()
   })
 
-  it('appends plugin UI pages to the secondary section only', () => {
-    const sections = buildNavSections(t, [{ id: 'dns', label: 'DNS', href: '/panel-api/plugins/dns/' }, { id: 'broken' }])
+  it('puts plugin UI pages into the collapsible Plugin apps group only', () => {
+    const sections = buildNavSections(t, [
+      { id: 'dns', label: 'DNS', href: '/panel-api/plugins/dns/' },
+      { id: 'broken' },
+      { id: 'dns-dup', label: 'DNS again', href: '/panel-api/plugins/dns/' }
+    ])
+    expect(sections.map((section) => section.key)).toEqual(['primary', 'secondary', PLUGIN_APPS_GROUP_KEY, ADVANCED_GROUP_KEY])
     const secondary = sections.find((section) => section.key === 'secondary')
-    expect(secondary.items.at(-1)).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS' })
-    expect(secondary.items).toHaveLength(4)
+    expect(secondary.items.map((item) => item.to)).toEqual(['/logs', '/notifications', '/plugins'])
+    const apps = sections.find((section) => section.key === PLUGIN_APPS_GROUP_KEY)
+    expect(apps).toMatchObject({ label: '插件应用', collapsible: true })
+    expect(apps.items).toHaveLength(1)
+    expect(apps.items[0]).toMatchObject({ href: '/panel-api/plugins/dns/', label: 'DNS' })
     expect(sections.find((section) => section.key === ADVANCED_GROUP_KEY).label).toBe('高级')
+  })
+
+  it('omits the Plugin apps group when no plugin declares a UI page', () => {
+    expect(buildNavSections(t, []).map((section) => section.key)).toEqual(['primary', 'secondary', ADVANCED_GROUP_KEY])
+    expect(buildNavSections(t, undefined).map((section) => section.key)).toEqual(['primary', 'secondary', ADVANCED_GROUP_KEY])
   })
 })

@@ -155,14 +155,15 @@ const { locale, localeOptions, setLocale, t } = useI18n()
 // Swatches identify each accent option independently of the active accent,
 // so they cannot read --color-primary (which follows the page accent). The
 // values mirror the --color-primary tokens in styles/themes.css per scheme.
+// Keep in sync with the accent blocks in styles/themes.css and ThemeContext.
 const ACCENT_SWATCHES = Object.freeze({
-  light: { indigo: '#5b5bd6', sakura: '#b23f6e', green: '#1d7656', ocean: '#2468c0' },
-  dark: { indigo: '#9c9cf7', sakura: '#ecb0cc', green: '#52cc9a', ocean: '#6ea9f2' }
+  light: { blue: '#2563eb', violet: '#6d4fd8', green: '#15803d', orange: '#c2410c' },
+  dark: { blue: '#60a5fa', violet: '#a78bfa', green: '#4ade80', orange: '#fb923c' }
 })
 
 function accentSwatchColor(id) {
   const palette = ACCENT_SWATCHES[resolvedScheme?.value === 'dark' ? 'dark' : 'light']
-  return palette[id] || palette.indigo
+  return palette[id] || palette.blue
 }
 
 function themeLabel(id) {
@@ -217,15 +218,15 @@ const preferenceValues = reactive(
   max-width: 600px;
 }
 
-/* Option tiles: tinted, borderless; the selected one gets an accent ring. */
+/* Option tiles: neutral hairline tiles; the selected one gets an accent ring. */
 .theme-card {
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-2) var(--space-2-5);
-  border: 0;
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   cursor: pointer;
   font-family: inherit;
   text-align: left;
@@ -243,8 +244,8 @@ const preferenceValues = reactive(
 }
 
 .theme-card.active {
-  background: var(--color-primary-subtle);
-  box-shadow: inset 0 0 0 2px var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .theme-card__preview {
@@ -252,7 +253,7 @@ const preferenceValues = reactive(
   height: 72px;
   border-radius: var(--radius-md);
   overflow: hidden;
-  box-shadow: var(--shadow-xs);
+  box-shadow: 0 0 0 1px var(--color-border-default);
 }
 
 .theme-card__pane {
@@ -369,9 +370,9 @@ const preferenceValues = reactive(
   gap: var(--space-1-5);
   min-height: var(--control-height-sm);
   padding: 0 var(--space-3);
-  border: 0;
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-full);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font-family: inherit;
   font-size: var(--text-xs);
@@ -393,10 +394,10 @@ const preferenceValues = reactive(
 }
 
 .accent-pill--active {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-text-primary);
   font-weight: var(--font-semibold);
-  box-shadow: inset 0 0 0 1.5px var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
 }
 
 .accent-pill__dot {

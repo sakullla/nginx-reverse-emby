@@ -585,9 +585,9 @@ describe('SettingsPage', () => {
     })
     const wrapper = mount(Host)
 
-    const sakuraBtn = wrapper.get('[data-testid="accent-option-sakura"]')
-    await sakuraBtn.trigger('click')
-    expect(document.documentElement.getAttribute('data-accent')).toBe('sakura')
+    const orangeBtn = wrapper.get('[data-testid="accent-option-orange"]')
+    await orangeBtn.trigger('click')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('orange')
     expect(wrapper.text()).toContain('Accent Colour')
     expect(wrapper.text()).toContain('By Service')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])

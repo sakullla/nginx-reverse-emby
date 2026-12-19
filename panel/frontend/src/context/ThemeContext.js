@@ -1,11 +1,15 @@
 import { computed, defineComponent, inject, onBeforeUnmount, provide, ref } from 'vue'
 
-// Design system v2 theming.
+// Design system v4 theming (neutral cool grey, one accent).
 //
 // A preference is a colour mode (system / light / dark) plus an accent
 // palette. The document receives the concrete scheme in data-theme
-// ("light" | "dark") and the accent in data-accent. Retired palette ids
-// from the previous design system are migrated on read.
+// ("light" | "dark") and the accent in data-accent. Retired palette and
+// accent ids from earlier design systems are migrated on read.
+//
+// Keep in sync with: the pre-paint script in index.html, the swatches in
+// components/settings/SettingsGeneral.vue, the accent blocks in
+// styles/themes.css and LEGACY_THEMES in scripts/capture/config.mjs.
 export const themes = [
   { id: 'system', emoji: '🖥️', label: '跟随系统', scheme: 'auto' },
   { id: 'light', emoji: '☀️', label: '浅色', scheme: 'light' },
@@ -13,13 +17,13 @@ export const themes = [
 ]
 
 export const accents = [
-  { id: 'indigo', label: '靛蓝' },
-  { id: 'sakura', label: '樱粉' },
-  { id: 'green', label: '清新绿' },
-  { id: 'ocean', label: '海蓝' },
+  { id: 'blue', label: '蓝色' },
+  { id: 'violet', label: '紫色' },
+  { id: 'green', label: '绿色' },
+  { id: 'orange', label: '橙色' },
 ]
 
-export const DEFAULT_ACCENT = 'indigo'
+export const DEFAULT_ACCENT = 'blue'
 export const SYSTEM_LIGHT_THEME = 'light'
 export const SYSTEM_DARK_THEME = 'dark'
 
@@ -29,17 +33,25 @@ export const ACCENT_STORAGE_KEY = 'theme_accent'
 const VALID_THEME_IDS = themes.map((t) => t.id)
 const VALID_ACCENT_IDS = accents.map((a) => a.id)
 
-// Retired theme ids → { mode, accent }. `accent: null` keeps the stored accent.
+// Retired accent ids → current accent. `indigo` was the stored default for
+// everyone, and blue is the new default, so it maps to blue.
+export const LEGACY_ACCENT_MAP = Object.freeze({
+  indigo: 'blue',
+  ocean: 'blue',
+  sakura: 'orange',
+})
+
+// Retired theme ids → { mode, accent }.
 export const LEGACY_THEME_MAP = Object.freeze({
-  business: { mode: 'light', accent: 'indigo' },
-  'business-dark': { mode: 'dark', accent: 'indigo' },
+  business: { mode: 'light', accent: 'blue' },
+  'business-dark': { mode: 'dark', accent: 'blue' },
   'fresh-green': { mode: 'light', accent: 'green' },
-  'sakura-day': { mode: 'light', accent: 'sakura' },
-  'sakura-night': { mode: 'dark', accent: 'sakura' },
-  'neko-dark': { mode: 'dark', accent: 'ocean' },
-  sakura: { mode: 'light', accent: 'sakura' },
-  cyberpunk: { mode: 'light', accent: 'sakura' },
-  midnight: { mode: 'dark', accent: 'sakura' },
+  'sakura-day': { mode: 'light', accent: 'orange' },
+  'sakura-night': { mode: 'dark', accent: 'orange' },
+  'neko-dark': { mode: 'dark', accent: 'blue' },
+  sakura: { mode: 'light', accent: 'orange' },
+  cyberpunk: { mode: 'light', accent: 'orange' },
+  midnight: { mode: 'dark', accent: 'orange' },
 })
 
 const ThemeContextKey = Symbol('ThemeContext')
@@ -60,8 +72,11 @@ export function normalizeThemePreference(value) {
   return resolveThemePreference(value).mode
 }
 
+/** Map a stored or requested accent id (current or retired) to a current id. */
 export function normalizeAccent(value) {
-  return VALID_ACCENT_IDS.includes(value) ? value : DEFAULT_ACCENT
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (VALID_ACCENT_IDS.includes(raw)) return raw
+  return LEGACY_ACCENT_MAP[raw] || DEFAULT_ACCENT
 }
 
 export function themeScheme(id) {
@@ -88,8 +103,8 @@ function writeStorage(key, value) {
 }
 
 /**
- * Read the persisted preference, migrating retired ids in place so the
- * stored value always matches the v2 vocabulary afterwards.
+ * Read the persisted preference, migrating retired theme and accent ids in
+ * place so the stored values always match the current vocabulary afterwards.
  */
 export function readThemePreference() {
   const storedTheme = readStorage(THEME_STORAGE_KEY)
@@ -98,6 +113,8 @@ export function readThemePreference() {
   const accent = normalizeAccent(resolved.accent || storedAccent)
   if (storedTheme && LEGACY_THEME_MAP[storedTheme]) {
     writeStorage(THEME_STORAGE_KEY, resolved.mode)
+    writeStorage(ACCENT_STORAGE_KEY, accent)
+  } else if (storedAccent && LEGACY_ACCENT_MAP[storedAccent]) {
     writeStorage(ACCENT_STORAGE_KEY, accent)
   }
   return { mode: resolved.mode, accent }
@@ -131,7 +148,7 @@ export const ThemeProvider = defineComponent({
       root.setAttribute('data-accent', currentAccent.value)
     }
 
-    // Accepts v2 mode ids and retired palette ids (mapped to mode + accent).
+    // Accepts mode ids and retired palette ids (mapped to mode + accent).
     function setTheme(id) {
       if (typeof id !== 'string') return
       if (!VALID_THEME_IDS.includes(id) && !LEGACY_THEME_MAP[id]) return
@@ -145,10 +162,12 @@ export const ThemeProvider = defineComponent({
       apply()
     }
 
+    // Accepts current accent ids and retired ones (mapped).
     function setAccent(id) {
-      if (!VALID_ACCENT_IDS.includes(id)) return
-      currentAccent.value = id
-      writeStorage(ACCENT_STORAGE_KEY, id)
+      if (!VALID_ACCENT_IDS.includes(id) && !LEGACY_ACCENT_MAP[id]) return
+      const next = normalizeAccent(id)
+      currentAccent.value = next
+      writeStorage(ACCENT_STORAGE_KEY, next)
       apply()
     }
 

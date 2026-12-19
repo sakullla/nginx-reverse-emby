@@ -96,10 +96,11 @@ const resolvedDescription = computed(() => (props.description === undefined ? t(
   width: 64px;
   height: 64px;
   margin-bottom: var(--space-4);
-  border-radius: var(--radius-2xl);
-  background: var(--gradient-accent-soft);
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border-default);
   font-size: var(--text-3xl);
-  color: var(--color-primary);
+  color: var(--color-text-tertiary);
 }
 
 .empty-state-icon :deep(svg) {

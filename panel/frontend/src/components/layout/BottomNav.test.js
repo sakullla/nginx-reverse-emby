@@ -130,7 +130,12 @@ describe('mobile bottom navigation', () => {
     pluginRoutes.value = [{ id: 'plugin-preview', label: '插件页面', href: '/plugin-ui/preview' }]
     const trigger = render()
     await openDrawer(trigger)
+    const groups = [...drawer().querySelectorAll('[data-nav-section]')].map((el) => el.getAttribute('data-nav-section'))
+    expect(groups).toEqual(['primary', 'secondary', 'pluginApps', 'advanced', 'system'])
+    const appsGroup = drawer().querySelector('[data-nav-section="pluginApps"]')
+    expect(appsGroup.querySelector('h3').textContent).toBe('插件应用')
     const link = drawerLinks().find((a) => a.getAttribute('href') === '/plugin-ui/preview')
+    expect(appsGroup.contains(link)).toBe(true)
     expect(link.textContent).toContain('插件页面')
     link.click()
     await flushPromises()

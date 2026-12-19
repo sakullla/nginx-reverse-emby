@@ -24,6 +24,7 @@ export default {
       plugins: '插件',
       marketplace: '插件市场',
       advanced: '高级',
+      pluginApps: '插件应用',
       relayListeners: 'Relay 监听器',
       egressProfiles: '出口 Profile',
       pki: '内部 PKI',
@@ -39,15 +40,24 @@ export default {
       }
     }
   },
+  // WorkbenchSection badge: how many settings in a group differ from defaults.
+  workbench: {
+    changed: '已修改',
+    changedCount: '已改 {count} 项'
+  },
   themes: {
     light: '浅色',
     dark: '深色',
     modeGroup: '外观模式',
     accentGroup: '强调色',
     accents: {
+      blue: '蓝色',
+      violet: '紫色',
+      green: '绿色',
+      orange: '橙色',
+      // Retired ids, still resolvable for older labels
       indigo: '靛蓝',
       sakura: '樱粉',
-      green: '清新绿',
       ocean: '海蓝'
     }
   },
@@ -152,8 +162,18 @@ export default {
     }
   },
   designSystem: {
+    intro: '中性冷灰的令牌与组件：近白/近黑底色、细分隔线、单一强调色，状态色只表达状态。切换外观模式和强调色，或对照下方的明暗并排预览，检查层次、状态与对比度。',
+    nestedBody: '嵌套的分区不画边框、阴影和底色，只用一条细分隔线与上方内容隔开。',
+    toneBorder: '描边',
+    swatchGroups: {
+      backgrounds: '底色与表面',
+      borders: '分隔线',
+      text: '文字',
+      accent: '强调色',
+      charts: '图表'
+    },
     title: '设计系统样张',
-    description: '设计系统 v2 的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次与对比。',
+    description: '中性冷灰设计系统的令牌与组件。切换外观模式和强调色，检查明暗主题下的层次与对比。',
     themeNow: '当前外观：{theme}',
     sections: {
       tokens: '色彩与字体',
@@ -164,6 +184,25 @@ export default {
       feedback: '状态与反馈'
     },
     swatches: {
+      sidebar: '侧栏',
+      raised: '浮层表面',
+      sunken: '凹陷',
+      hover: '悬停',
+      active: '选中',
+      borderSubtle: '弱分隔线',
+      borderStrong: '强分隔线',
+      textSecondary: '次级文字',
+      textTertiary: '三级文字',
+      primaryHover: '强调色悬停',
+      primarySoft: '强调色浅底',
+      brand: '品牌标',
+      chart1: '图表 1',
+      chart2: '图表 2',
+      chart3: '图表 3',
+      chart4: '图表 4',
+      chart5: '图表 5',
+      chart6: '图表 6',
+      chart7: '图表 7',
       canvas: '画布',
       surface: '表面',
       subtle: '次级表面',

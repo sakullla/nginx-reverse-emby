@@ -136,7 +136,7 @@ function onRowKey(event) {
 }
 
 .resource-row:hover {
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-hover);
 }
 
 .resource-row--clickable {
@@ -147,7 +147,7 @@ function onRowKey(event) {
 .resource-row--clickable:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--shadow-focus-color);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-hover);
 }
 
 .resource-row--selected,
@@ -181,8 +181,9 @@ function onRowKey(event) {
   width: var(--row-leading-size);
   height: var(--row-leading-size);
   border-radius: var(--radius-md);
-  background: var(--color-primary-50);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border-default);
+  color: var(--color-text-secondary);
   flex-shrink: 0;
 }
 

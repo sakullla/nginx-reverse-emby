@@ -24,6 +24,7 @@ export default {
       plugins: 'Plugins',
       marketplace: 'Plugin Marketplace',
       advanced: 'Advanced',
+      pluginApps: 'Plugin apps',
       relayListeners: 'Relay Listeners',
       egressProfiles: 'Egress Profiles',
       pki: 'Internal PKI',
@@ -39,15 +40,24 @@ export default {
       }
     }
   },
+  // WorkbenchSection badge: how many settings in a group differ from defaults.
+  workbench: {
+    changed: 'Changed',
+    changedCount: '{count} changed'
+  },
   themes: {
     light: 'Light',
     dark: 'Dark',
     modeGroup: 'Mode',
     accentGroup: 'Accent',
     accents: {
+      blue: 'Blue',
+      violet: 'Purple',
+      green: 'Green',
+      orange: 'Orange',
+      // Retired ids, still resolvable for older labels
       indigo: 'Indigo',
       sakura: 'Sakura',
-      green: 'Green',
       ocean: 'Ocean'
     }
   },
@@ -152,8 +162,18 @@ export default {
     }
   },
   designSystem: {
+    intro: 'Neutral cool-grey tokens and components: near-white / near-black canvas, hairlines, one accent, and status colours used only for status. Switch the mode and accent, or compare light and dark side by side below, to check hierarchy, states and contrast.',
+    nestedBody: 'Nested sections drop their border, shadow and fill and are separated by a single hairline.',
+    toneBorder: 'Border',
+    swatchGroups: {
+      backgrounds: 'Canvas and surfaces',
+      borders: 'Hairlines',
+      text: 'Text',
+      accent: 'Accent',
+      charts: 'Charts'
+    },
     title: 'Design System',
-    description: 'Tokens and components of design system v2. Switch mode and accent to review hierarchy and contrast in light and dark.',
+    description: 'Neutral cool-grey tokens and components. Switch mode and accent to review hierarchy and contrast in light and dark.',
     themeNow: 'Current look: {theme}',
     sections: {
       tokens: 'Colour & type',
@@ -164,6 +184,25 @@ export default {
       feedback: 'Status & feedback'
     },
     swatches: {
+      sidebar: 'Sidebar',
+      raised: 'Raised surface',
+      sunken: 'Sunken',
+      hover: 'Hover',
+      active: 'Selected',
+      borderSubtle: 'Subtle hairline',
+      borderStrong: 'Strong hairline',
+      textSecondary: 'Secondary text',
+      textTertiary: 'Tertiary text',
+      primaryHover: 'Accent hover',
+      primarySoft: 'Accent soft',
+      brand: 'Brand mark',
+      chart1: 'Chart 1',
+      chart2: 'Chart 2',
+      chart3: 'Chart 3',
+      chart4: 'Chart 4',
+      chart5: 'Chart 5',
+      chart6: 'Chart 6',
+      chart7: 'Chart 7',
       canvas: 'Canvas',
       surface: 'Surface',
       subtle: 'Subtle',

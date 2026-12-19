@@ -12,16 +12,21 @@ export default defineConfig({
     })
   ],
   theme: {
-    // Share the design system v2 CSS variable tokens from styles/themes.css
+    // Share the neutral cool-grey CSS variable tokens from styles/themes.css
+    // (single accent: `accent` is an alias of `primary`).
     colors: {
       primary: 'var(--color-primary)',
       accent: 'var(--color-accent)',
       surface: 'var(--color-bg-surface)',
       raised: 'var(--color-bg-surface-raised)',
       canvas: 'var(--color-bg-canvas)',
+      sidebar: 'var(--color-bg-sidebar)',
+      sunken: 'var(--color-bg-sunken)',
       subtle: 'var(--color-bg-subtle)',
       hover: 'var(--color-bg-hover)',
+      active: 'var(--color-bg-active)',
       default: 'var(--color-border-default)',
+      hairline: 'var(--color-border-subtle)',
       strong: 'var(--color-border-strong)',
       success: 'var(--color-success)',
       warning: 'var(--color-warning)',
@@ -48,7 +53,7 @@ export default defineConfig({
   shortcuts: {
     // Buttons are defined once in styles/utilities.css; no shape shortcuts here
     // so the stylesheet stays the single source of truth.
-    'card': 'bg-surface rounded-card border border-default shadow-sm',
+    'card': 'bg-surface rounded-card border border-default',
     'input-base': 'w-full px-3 py-2 rounded-lg bg-surface border border-default text-sm outline-none focus:border-primary transition-all duration-150'
   }
 })

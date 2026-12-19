@@ -406,29 +406,30 @@ const series = computed(() => {
   return datasets
 })
 
-// `token` is the theme chart colour; `color` is the fallback outside a themed document.
+// `token` is the theme chart colour token. Outside a themed document (no
+// computed value) the token reference itself is used, so no colour is hard-coded.
 const seriesStyles = {
-  '用量': { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  Usage: { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
-  RX: { token: '--color-chart-2', color: '#22b8cf', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  TX: { token: '--color-chart-3', color: '#34c38f', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
-  '上期': { token: '--color-chart-6', color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
-  Previous: { token: '--color-chart-6', color: '#a77bf3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
-  '日均预算': { token: '--color-chart-4', color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Daily Budget': { token: '--color-chart-4', color: '#f5a524', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  '月额度': { token: '--color-chart-5', color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  'Monthly Quota': { token: '--color-chart-5', color: '#f0607a', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
-  HTTP: { token: '--color-chart-1', color: '#6d6af5', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  L4: { token: '--color-chart-2', color: '#22b8cf', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
-  Relay: { token: '--color-chart-3', color: '#34c38f', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }
+  '用量': { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  Usage: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.12 },
+  RX: { token: '--color-chart-2', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
+  TX: { token: '--color-chart-3', width: 1.5, dashArray: 0, fillType: 'none', fillOpacity: 0 },
+  '上期': { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  Previous: { token: '--color-chart-6', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.08 },
+  '日均预算': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Daily Budget': { token: '--color-chart-4', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  '月额度': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  'Monthly Quota': { token: '--color-chart-5', width: 1, dashArray: 6, fillType: 'none', fillOpacity: 0 },
+  HTTP: { token: '--color-chart-1', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
+  L4: { token: '--color-chart-2', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 },
+  Relay: { token: '--color-chart-3', width: 2, dashArray: 0, fillType: 'solid', fillOpacity: 0.1 }
 }
 
-const fallbackSeriesStyle = { token: '--color-text-muted', color: '#9ca3af', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
+const fallbackSeriesStyle = { token: '--color-text-muted', width: 1.5, dashArray: 4, fillType: 'none', fillOpacity: 0 }
 
 const chartSeriesStyles = computed(() => {
   return series.value.map((item) => {
     const style = seriesStyles[item.name] || fallbackSeriesStyle
-    return { ...style, color: tokenColor(style.token, style.color) }
+    return { ...style, color: tokenColor(style.token, `var(${style.token})`) }
   })
 })
 

@@ -30,11 +30,14 @@
     <SectionCard :title="t('designSystem.sections.tokens')" data-ds-section="tokens">
       <div class="ds-stack">
         <h3 class="ds-sub">{{ t('designSystem.groups.surfaces') }}</h3>
-        <div class="ds-swatches">
-          <div v-for="swatch in swatches" :key="swatch.token" class="ds-swatch">
-            <span class="ds-swatch__chip" :style="{ background: `var(${swatch.token})` }"></span>
-            <span class="ds-swatch__name">{{ swatch.label }}</span>
-            <code class="ds-swatch__token">{{ swatch.token }}</code>
+        <div v-for="group in swatchGroups" :key="group.key" class="ds-swatch-group" :data-swatch-group="group.key">
+          <p class="ds-swatch-group__label">{{ group.label }}</p>
+          <div class="ds-swatches">
+            <div v-for="swatch in group.items" :key="swatch.token" class="ds-swatch" :data-token="swatch.token">
+              <span class="ds-swatch__chip" :style="{ background: `var(${swatch.token})` }"></span>
+              <span class="ds-swatch__name">{{ swatch.label }}</span>
+              <code class="ds-swatch__token">{{ swatch.token }}</code>
+            </div>
           </div>
         </div>
 
@@ -43,12 +46,14 @@
           <div class="ds-tones__row ds-tones__row--head" role="row">
             <span role="columnheader"></span>
             <span role="columnheader">{{ t('designSystem.toneSoft') }}</span>
+            <span role="columnheader">{{ t('designSystem.toneBorder') }}</span>
             <span role="columnheader">{{ t('designSystem.toneText') }}</span>
             <span role="columnheader">{{ t('designSystem.toneSolid') }}</span>
           </div>
           <div v-for="tone in statusTones" :key="tone" class="ds-tones__row" role="row" :data-tone="tone">
             <span class="ds-tones__name" role="rowheader">{{ t(`designSystem.swatches.${tone}`) }}</span>
             <span role="cell" class="ds-tone ds-tone--soft" :style="{ background: `var(--color-${tone}-soft)`, color: `var(--color-${tone}-text)` }">--color-{{ tone }}-soft</span>
+            <span role="cell" class="ds-tone ds-tone--border" :style="{ boxShadow: `inset 0 0 0 1px var(--color-${tone}-border)`, color: `var(--color-${tone}-text)` }">--color-{{ tone }}-border</span>
             <span role="cell" class="ds-tone ds-tone--text" :style="{ color: `var(--color-${tone}-text)` }">--color-{{ tone }}-text</span>
             <span role="cell" class="ds-tone ds-tone--solid" :style="{ background: `var(--color-${tone}-solid)`, color: `var(--color-${tone}-on-solid)` }">--color-{{ tone }}-solid</span>
           </div>
@@ -95,6 +100,15 @@
       <div class="ds-compare">
         <div v-for="scheme in ['light', 'dark']" :key="scheme" class="ds-compare__pane" :data-theme="scheme" :data-testid="`ds-compare-${scheme}`">
           <p class="ds-compare__label">{{ t(`themes.${scheme}`) }}</p>
+          <ul class="ds-compare__strip" :aria-label="t('designSystem.groups.surfaces')">
+            <li
+              v-for="swatch in compareTokens"
+              :key="swatch.token"
+              class="ds-compare__chip"
+              :style="{ background: `var(${swatch.token})` }"
+              :title="swatch.token"
+            ><span class="visually-hidden">{{ swatch.token }}</span></li>
+          </ul>
           <div class="ds-compare__card">
             <div class="ds-compare__head">
               <strong>Emby</strong>
@@ -104,8 +118,20 @@
             <div class="ds-row">
               <BaseButton size="sm">{{ t('designSystem.publish') }}</BaseButton>
               <BaseButton size="sm" variant="secondary">{{ t('common.cancel') }}</BaseButton>
-              <BaseBadge tone="warning">{{ t('ui.status.blocked') }}</BaseBadge>
+              <BaseButton size="sm" variant="ghost">{{ t('designSystem.ghost') }}</BaseButton>
+              <BaseButton size="sm" variant="danger-soft">{{ t('common.delete') }}</BaseButton>
             </div>
+            <div class="ds-row">
+              <StatusPill v-for="status in statuses" :key="status" :status="status" size="sm" />
+            </div>
+            <div class="ds-row">
+              <BaseBadge v-for="tone in badgeTones" :key="tone" :tone="tone" dot>{{ t(`designSystem.badges.${tone}`) }}</BaseBadge>
+            </div>
+            <div class="ds-row">
+              <BaseInput model-value="media.example.com" mono :aria-label="`${t('designSystem.fieldDomain')} · ${t(`themes.${scheme}`)}`" />
+              <BaseSwitch :model-value="true" :label="t('designSystem.switchHttps')" size="sm" />
+            </div>
+            <BaseCallout tone="warning" compact>{{ t('designSystem.calloutWarnBody') }}</BaseCallout>
           </div>
         </div>
       </div>
@@ -409,9 +435,10 @@
 </template>
 
 <script setup>
-// Development-only gallery for the v3 "soft & friendly" design system
+// Development-only gallery for the v4 "neutral cool grey" design system
 // (route /design-system): every token, component state and shared building
-// block, switchable between light/dark and the four accents.
+// block, switchable between light/dark and the four accents (blue, violet,
+// green, orange), plus a side-by-side light/dark comparison.
 import { computed, ref } from 'vue'
 import {
   BaseBadge, BaseButton, BaseCallout, BaseCombobox, BaseDrawer, BaseField, BaseInput,
@@ -433,11 +460,32 @@ const themeLabel = computed(() => {
   return `${t(`themes.${theme.currentThemeId.value}`)} · ${t(`themes.accents.${theme.currentAccent.value}`)}`
 })
 
-const swatches = computed(() => [
-  ['--color-bg-canvas', 'canvas'], ['--color-bg-surface', 'surface'], ['--color-bg-subtle', 'subtle'],
-  ['--color-border-default', 'border'], ['--color-text-primary', 'text'], ['--color-text-tertiary', 'muted'],
-  ['--color-primary', 'primary'], ['--color-accent', 'accent'], ['--gradient-accent', 'gradient'],
-].map(([token, key]) => ({ token, label: t(`designSystem.swatches.${key}`) })))
+// Every colour token of the neutral system, grouped like themes.css.
+const SWATCH_GROUPS = [
+  ['backgrounds', [
+    ['--color-bg-canvas', 'canvas'], ['--color-bg-sidebar', 'sidebar'], ['--color-bg-surface', 'surface'],
+    ['--color-bg-surface-raised', 'raised'], ['--color-bg-sunken', 'sunken'], ['--color-bg-subtle', 'subtle'],
+    ['--color-bg-hover', 'hover'], ['--color-bg-active', 'active'],
+  ]],
+  ['borders', [
+    ['--color-border-default', 'border'], ['--color-border-subtle', 'borderSubtle'], ['--color-border-strong', 'borderStrong'],
+  ]],
+  ['text', [
+    ['--color-text-primary', 'text'], ['--color-text-secondary', 'textSecondary'],
+    ['--color-text-tertiary', 'textTertiary'], ['--color-text-muted', 'muted'],
+  ]],
+  ['accent', [
+    ['--color-primary', 'primary'], ['--color-primary-hover', 'primaryHover'],
+    ['--color-primary-subtle', 'primarySoft'], ['--color-brand-bg', 'brand'],
+  ]],
+  ['charts', [1, 2, 3, 4, 5, 6, 7].map((index) => [`--color-chart-${index}`, `chart${index}`])],
+]
+const swatchGroups = computed(() => SWATCH_GROUPS.map(([key, items]) => ({
+  key,
+  label: t(`designSystem.swatchGroups.${key}`),
+  items: items.map(([token, labelKey]) => ({ token, label: t(`designSystem.swatches.${labelKey}`) })),
+})))
+const compareTokens = SWATCH_GROUPS.slice(0, 4).flatMap(([, items]) => items.map(([token]) => ({ token })))
 
 const statusTones = ['success', 'warning', 'danger', 'info']
 
@@ -656,6 +704,18 @@ const modalOpen = ref(false)
   gap: var(--space-3);
 }
 
+.ds-swatch-group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ds-swatch-group__label {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
 .ds-swatch {
   display: grid;
   grid-template-columns: 2.25rem minmax(0, 1fr);
@@ -663,9 +723,9 @@ const modalOpen = ref(false)
   column-gap: var(--space-2-5);
   row-gap: 2px;
   align-items: center;
-  padding: var(--space-2-5) var(--space-3);
+  padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
 }
 
 .ds-swatch__chip {
@@ -697,7 +757,7 @@ const modalOpen = ref(false)
 
 .ds-tones__row {
   display: grid;
-  grid-template-columns: 5rem repeat(3, minmax(0, 1fr));
+  grid-template-columns: 5rem repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: var(--space-2);
 }
@@ -824,6 +884,22 @@ const modalOpen = ref(false)
   background: var(--color-bg-canvas);
   color: var(--color-text-primary);
   min-width: 0;
+}
+
+.ds-compare__strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ds-compare__chip {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--color-border-default);
 }
 
 .ds-compare__label {
@@ -1032,7 +1108,8 @@ const modalOpen = ref(false)
   }
 
   .ds-tones__row {
-    grid-template-columns: 4rem repeat(3, minmax(0, 1fr));
+    grid-template-columns: 3.5rem repeat(4, minmax(0, 1fr));
+    gap: var(--space-1);
   }
 }
 </style>

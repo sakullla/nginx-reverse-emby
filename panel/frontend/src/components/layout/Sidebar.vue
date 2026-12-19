@@ -52,19 +52,29 @@
             <span class="nav-group__chevron i-ph-caret-down" :class="{ 'nav-group__chevron--open': isGroupOpen(section.key) }" aria-hidden="true"></span>
           </button>
           <div v-show="isGroupOpen(section.key)" :id="`sidebar-group-${section.key}`" class="nav-group__children">
-            <RouterLink
-              v-for="item in section.items"
-              :key="item.key"
-              :to="item.to"
-              class="sidebar__nav-item sidebar__nav-item--child"
-              :class="{ 'sidebar__nav-item--active': isActive(item) }"
-              :title="item.title || undefined"
-              :aria-label="ariaLabel(item)"
-              :aria-current="isActive(item) ? 'page' : undefined"
-            >
-              <NavIcon :name="item.icon" />
-              <span class="sidebar__nav-label">{{ item.label }}</span>
-            </RouterLink>
+            <template v-for="item in section.items" :key="item.key">
+              <a
+                v-if="item.href"
+                :href="item.href"
+                class="sidebar__nav-item sidebar__nav-item--child"
+                :title="item.title || item.label"
+              >
+                <NavIcon :name="item.icon" />
+                <span class="sidebar__nav-label">{{ item.label }}</span>
+              </a>
+              <RouterLink
+                v-else
+                :to="item.to"
+                class="sidebar__nav-item sidebar__nav-item--child"
+                :class="{ 'sidebar__nav-item--active': isActive(item) }"
+                :title="item.title || undefined"
+                :aria-label="ariaLabel(item)"
+                :aria-current="isActive(item) ? 'page' : undefined"
+              >
+                <NavIcon :name="item.icon" />
+                <span class="sidebar__nav-label">{{ item.label }}</span>
+              </RouterLink>
+            </template>
           </div>
         </div>
       </template>
@@ -105,30 +115,40 @@
           @keydown.escape="releasePinned"
         >
           <button
-            ref="pinTriggerRef"
+            :ref="(el) => setPinTrigger(section.key, el)"
             type="button"
             class="sidebar__nav-icon"
             :class="{ 'sidebar__nav-icon--active': isSectionActive(section) }"
             :aria-label="section.label"
             :aria-expanded="pinnedGroup === section.key ? 'true' : 'false'"
             :aria-controls="`sidebar-popup-${section.key}`"
+            :data-nav-group="section.key"
             @click="togglePinnedGroup(section.key)"
           >
-            <NavIcon name="advanced" />
+            <NavIcon :name="section.icon || 'advanced'" />
           </button>
           <div :id="`sidebar-popup-${section.key}`" class="sidebar__hover-popup">
             <div class="sidebar__hover-popup__title" aria-hidden="true">{{ section.label }}</div>
-            <RouterLink
-              v-for="item in section.items"
-              :key="item.key"
-              :to="item.to"
-              class="sidebar__hover-popup__item"
-              :class="{ 'sidebar__hover-popup__item--active': isActive(item) }"
-              :aria-current="isActive(item) ? 'page' : undefined"
-            >
-              <NavIcon :name="item.icon" />
-              <span>{{ item.label }}</span>
-            </RouterLink>
+            <template v-for="item in section.items" :key="item.key">
+              <a
+                v-if="item.href"
+                :href="item.href"
+                class="sidebar__hover-popup__item"
+              >
+                <NavIcon :name="item.icon" />
+                <span>{{ item.label }}</span>
+              </a>
+              <RouterLink
+                v-else
+                :to="item.to"
+                class="sidebar__hover-popup__item"
+                :class="{ 'sidebar__hover-popup__item--active': isActive(item) }"
+                :aria-current="isActive(item) ? 'page' : undefined"
+              >
+                <NavIcon :name="item.icon" />
+                <span>{{ item.label }}</span>
+              </RouterLink>
+            </template>
           </div>
         </div>
       </template>
@@ -184,6 +204,7 @@ import { BRAND_NAME } from '../../constants/brand'
 import { useI18n } from '../../i18n'
 import {
   ADVANCED_GROUP_KEY,
+  COLLAPSIBLE_GROUP_KEYS,
   buildNavFooter,
   buildNavSections,
   isNavItemActive,
@@ -198,27 +219,33 @@ const { routes: pluginUIRoutes } = usePluginUIRoutes()
 const sections = computed(() => buildNavSections(t, pluginUIRoutes.value || []))
 const footerItems = computed(() => buildNavFooter(t))
 
-// Only the Advanced group collapses. It starts collapsed on a first visit;
-// manual toggles persist in localStorage. Other keys are ignored.
+// Collapsible groups: Plugin apps and Advanced. Advanced starts collapsed on
+// a first visit, Plugin apps starts open; manual toggles persist in
+// localStorage. Unknown (legacy) keys are ignored.
 const COLLAPSED_GROUPS_KEY = 'sidebar_collapsed_groups'
-const COLLAPSIBLE_KEYS = [ADVANCED_GROUP_KEY]
+const DEFAULT_COLLAPSED = [ADVANCED_GROUP_KEY]
 
 function loadCollapsedGroups() {
   try {
     const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
-    if (raw === null) return new Set(COLLAPSIBLE_KEYS)
+    if (raw === null) return new Set(DEFAULT_COLLAPSED)
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return new Set(COLLAPSIBLE_KEYS)
-    return new Set(parsed.filter((key) => COLLAPSIBLE_KEYS.includes(key)))
+    if (!Array.isArray(parsed)) return new Set(DEFAULT_COLLAPSED)
+    return new Set(parsed.filter((key) => COLLAPSIBLE_GROUP_KEYS.includes(key)))
   } catch {
-    return new Set(COLLAPSIBLE_KEYS)
+    return new Set(DEFAULT_COLLAPSED)
   }
 }
 
 const collapsedGroups = ref(loadCollapsedGroups())
 const collapsed = ref(localStorage.getItem('sidebar_collapsed') === 'true')
 const pinnedGroup = ref(null)
-const pinTriggerRef = ref(null)
+const pinTriggers = new Map()
+
+function setPinTrigger(key, el) {
+  if (el) pinTriggers.set(key, el)
+  else pinTriggers.delete(key)
+}
 
 function isActive(item) {
   return isNavItemActive(item, route)
@@ -255,8 +282,8 @@ function togglePinnedGroup(key) {
 
 function releasePinned() {
   if (!pinnedGroup.value) return
+  const trigger = pinTriggers.get(pinnedGroup.value)
   pinnedGroup.value = null
-  const trigger = Array.isArray(pinTriggerRef.value) ? pinTriggerRef.value[0] : pinTriggerRef.value
   trigger?.focus?.()
 }
 
@@ -294,7 +321,7 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   display: flex;
   flex-direction: column;
   background: var(--color-bg-sidebar);
-  border-right: 1px solid var(--color-border-subtle);
+  border-right: 1px solid var(--color-border-default);
   flex-shrink: 0;
   overflow: hidden;
   transition: width var(--duration-normal) var(--ease-default);
@@ -344,12 +371,11 @@ watch(() => route.path, () => { pinnedGroup.value = null })
 
 .sidebar__logo {
   display: flex;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-control);
-  background: var(--gradient-accent, var(--color-brand-bg));
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--color-brand-bg);
   color: var(--color-brand-ink);
-  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
 }
 
@@ -380,7 +406,7 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   padding: var(--space-2) var(--space-3) var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .sidebar__section {
@@ -394,9 +420,9 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   display: flex;
   align-items: center;
   gap: var(--space-2-5);
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -404,6 +430,11 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   transition:
     background var(--duration-fast) var(--ease-default),
     color var(--duration-fast) var(--ease-default);
+}
+
+.sidebar__nav-item:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .sidebar__nav-item :deep(.nav-icon-glyph) {
@@ -427,11 +458,22 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   color: var(--color-text-secondary);
 }
 
+/* Flat selection: a neutral fill plus a thin accent indicator */
 .sidebar__nav-item--active,
 .sidebar__nav-item--active:hover {
   background: var(--color-nav-selected);
   color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
+}
+
+.sidebar__nav-item--active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-nav-indicator);
 }
 
 .sidebar__nav-item--active :deep(.nav-icon-glyph),
@@ -451,10 +493,10 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   align-items: center;
   gap: var(--space-1-5);
   width: 100%;
-  min-height: 1.875rem;
-  padding: 0 var(--space-3);
+  min-height: 1.75rem;
+  padding: 0 var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-tertiary);
   font: inherit;
@@ -514,10 +556,10 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-tertiary);
   cursor: pointer;
@@ -530,6 +572,11 @@ watch(() => route.path, () => { pinnedGroup.value = null })
 .sidebar__nav-icon:hover {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
+}
+
+.sidebar__nav-icon:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .sidebar__nav-icon--active,
@@ -574,8 +621,8 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   z-index: var(--z-popover);
   min-width: 12rem;
   padding: var(--space-1-5);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-container);
+  border: 0;
+  border-radius: var(--radius-lg);
   background: var(--color-bg-surface-raised);
   box-shadow: var(--shadow-popover, var(--shadow-lg));
   opacity: 0;
@@ -613,9 +660,9 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 2.25rem;
+  min-height: 2rem;
   padding: 0 var(--space-2-5);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
@@ -636,7 +683,6 @@ watch(() => route.path, () => { pinnedGroup.value = null })
 .sidebar__hover-popup__item--active {
   background: var(--color-nav-selected);
   color: var(--color-text-primary);
-  font-weight: var(--font-semibold);
 }
 
 .sidebar__hover-popup__item--active :deep(.nav-icon-glyph) {
@@ -650,7 +696,7 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   gap: 2px;
   flex-shrink: 0;
   padding: var(--space-2) var(--space-3) var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--color-border-default);
 }
 
 .sidebar--collapsed .sidebar__footer {
@@ -663,10 +709,10 @@ watch(() => route.path, () => { pinnedGroup.value = null })
   align-items: center;
   gap: var(--space-2-5);
   width: 100%;
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
+  min-height: 2rem;
+  padding: 0 var(--space-2-5);
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-tertiary);
   font: inherit;
@@ -683,7 +729,7 @@ watch(() => route.path, () => { pinnedGroup.value = null })
 }
 
 .sidebar--collapsed .sidebar__collapse-btn {
-  width: 40px;
+  width: 36px;
   justify-content: center;
   padding: 0;
 }

@@ -153,9 +153,9 @@ describe('LoginPage', () => {
     expect(localStorage.getItem('theme')).toBe('dark')
 
     await trigger.trigger('click')
-    const oceanOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('海蓝'))
-    await oceanOption.trigger('click')
-    expect(document.documentElement.getAttribute('data-accent')).toBe('ocean')
-    expect(localStorage.getItem('theme_accent')).toBe('ocean')
+    const orangeOption = themed.findAll('[role="menuitemradio"]').find((btn) => btn.text().includes('橙色'))
+    await orangeOption.trigger('click')
+    expect(document.documentElement.getAttribute('data-accent')).toBe('orange')
+    expect(localStorage.getItem('theme_accent')).toBe('orange')
   })
 })

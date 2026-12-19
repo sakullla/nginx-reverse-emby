@@ -86,7 +86,7 @@ describe('ThemeSelector', () => {
     const groups = w.findAll('[role="group"]')
     expect(groups.map((group) => group.attributes('aria-label'))).toEqual(['外观模式', '强调色'])
     expect(w.get('[data-theme-option="light"]').attributes('aria-checked')).toBe('true')
-    expect(w.get('[data-accent-option="indigo"]').attributes('aria-checked')).toBe('true')
+    expect(w.get('[data-accent-option="blue"]').attributes('aria-checked')).toBe('true')
 
     await w.get('[data-accent-option="green"]').trigger('click')
     await nextTick()

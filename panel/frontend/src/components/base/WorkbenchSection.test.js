@@ -71,15 +71,23 @@ describe('WorkbenchSection', () => {
 
     expect(wrapper.classes()).toContain('workbench-section--configured')
     expect(wrapper.classes()).toContain('workbench-section--error')
-    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('已配置 2 项')
+    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('已改 2 项')
     expect(wrapper.get('[data-test="workbench-section-error"]').text()).toBe('存在错误')
     expect(wrapper.find('[data-test="workbench-section-error-dot"]').exists()).toBe(true)
 
     setLocale('en-US', { persist: false })
     await nextTick()
-    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('2 configured')
+    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('2 changed')
     expect(wrapper.get('[data-test="workbench-section-error"]').text()).toBe('Has errors')
     expect(wrapper.text()).not.toMatch(CJK_RE)
+
+    await wrapper.setProps({ configuredCount: 0, configured: true })
+    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('Changed')
+    setLocale('zh-CN', { persist: false })
+    await nextTick()
+    expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('已修改')
+    setLocale('en-US', { persist: false })
+    await nextTick()
 
     await wrapper.setProps({ configuredText: 'Basic Auth · WAF', errorCount: 3 })
     expect(wrapper.get('[data-test="workbench-section-configured"]').text()).toBe('Basic Auth · WAF')

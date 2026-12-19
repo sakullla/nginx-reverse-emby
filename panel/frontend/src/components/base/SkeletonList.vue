@@ -72,6 +72,14 @@ const resolvedLabel = computed(() => {
   overflow: hidden;
 }
 
+/* Single-level rule (same as ResourceList): inside a SectionCard the
+   placeholder drops its own surface and keeps a hairline frame only. */
+:global(.section-block) .skeleton-list--rows {
+  border-radius: var(--radius-lg);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-border-subtle);
+}
+
 .skeleton-list--rows .skeleton-list__item {
   display: flex;
   align-items: center;

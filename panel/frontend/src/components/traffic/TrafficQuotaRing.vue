@@ -33,7 +33,8 @@ const props = defineProps({
   agents: { type: Array, default: null }
 })
 
-const DISTRIBUTION_COLORS = ['#6d6af5', '#22b8cf', '#34c38f', '#f5a524', '#f0607a', '#a77bf3', '#4aa3f0']
+// Theme chart tokens (styles/themes.css); no hard-coded colours.
+const DISTRIBUTION_COLORS = [1, 2, 3, 4, 5, 7, 6].map((index) => `var(--color-chart-${index})`)
 
 const sortedAgents = computed(() => {
   if (!Array.isArray(props.agents)) return []

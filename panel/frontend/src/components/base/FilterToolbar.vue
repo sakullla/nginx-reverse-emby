@@ -466,9 +466,10 @@ defineExpose({ open: openPanel, close, isOpen: open })
   max-width: 100%;
   height: 1.75rem;
   padding: 0 var(--space-1) 0 var(--space-2-5);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-pill);
-  background: var(--color-primary-100);
-  color: var(--color-primary);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
   box-sizing: border-box;

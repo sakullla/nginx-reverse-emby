@@ -64,28 +64,36 @@ defineProps({
   flex-shrink: 0;
 }
 
+/* Status tones: soft fill + hairline + AA text (fg/bg/border tokens) */
 .base-badge--success {
   background: var(--color-success-soft);
+  border-color: var(--color-success-border);
   color: var(--color-success-text);
 }
 
 .base-badge--warning {
   background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
   color: var(--color-warning-text);
 }
 
 .base-badge--danger {
   background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
   color: var(--color-danger-text);
 }
 
 .base-badge--primary {
-  background: var(--color-primary-100);
+  background: var(--color-primary-subtle);
+  border-color: color-mix(in srgb, var(--color-primary) 26%, transparent);
   color: var(--color-primary);
 }
 
+/* Neutral: the default for labels and tags — no colour, just a hairline */
 .base-badge--neutral {
-  background: var(--color-bg-hover);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
+  color: var(--color-text-secondary);
 }
 
 .base-badge--neutral.base-badge--muted {

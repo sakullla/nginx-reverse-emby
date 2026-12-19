@@ -103,26 +103,31 @@ const displayLabel = computed(() => {
 .status-pill--success {
   color: var(--color-success-solid);
   background: var(--color-success-soft);
+  border-color: var(--color-success-border);
 }
 
 .status-pill--info {
   color: var(--color-info-solid);
   background: var(--color-info-soft);
+  border-color: var(--color-info-border);
 }
 
 .status-pill--warning {
   color: var(--color-warning-solid);
   background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
 }
 
 .status-pill--danger {
   color: var(--color-danger-solid);
   background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
 }
 
 .status-pill--neutral {
   color: var(--color-text-muted);
-  background: var(--color-bg-hover);
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-default);
 }
 
 .status-pill__label {

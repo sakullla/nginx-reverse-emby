@@ -66,11 +66,21 @@ const headingId = `section-card-${useId()}`
 .section-block--pad-sm { --section-pad: var(--space-3-5); }
 .section-block--pad-lg { --section-pad: var(--space-6); }
 
-.section-block--quiet,
-.section-block .section-block {
+/* Quiet: an unbordered sunken block for secondary content */
+.section-block--quiet {
   background: var(--color-bg-subtle);
   box-shadow: none;
   border-radius: var(--radius-lg);
+}
+
+/* One container level only: a section inside a section drops its own
+   surface and becomes a hairline-separated sub-section. */
+.section-block .section-block {
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .section-block__header {

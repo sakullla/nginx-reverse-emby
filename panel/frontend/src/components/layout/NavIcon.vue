@@ -16,6 +16,7 @@ const ICONS = {
   notifications: 'i-ph-bell',
   plugins: 'i-ph-puzzle-piece',
   pluginPage: 'i-ph-arrow-square-out',
+  pluginApps: 'i-ph-app-window',
   relay: 'i-ph-arrows-left-right',
   egress: 'i-ph-globe',
   pki: 'i-ph-key',
