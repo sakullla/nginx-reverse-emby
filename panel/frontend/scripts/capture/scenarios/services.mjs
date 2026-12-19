@@ -202,6 +202,10 @@ export const steps = [
           const kind = (url.searchParams.get('kind') || '').trim().toLowerCase()
           const status = (url.searchParams.get('status') || '').trim().toLowerCase()
           const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+          // relay_listener_id: one id or a comma list (any of the listeners).
+          const listenerIds = (url.searchParams.get('relay_listener_id') || '').split(',').map(Number).filter(Boolean)
+          const usesListener = (item) => [item.routing?.managed_listener_id, ...(item.routing?.relay_layers || []).flat()]
+            .some((id) => listenerIds.includes(Number(id)))
           const counts = {
             all: services.length,
             web: services.filter((item) => item.kind === 'web').length,
@@ -216,6 +220,7 @@ export const steps = [
               return false
             }
             if (q && !item.name.toLowerCase().includes(q)) return false
+            if (listenerIds.length && !usesListener(item)) return false
             return true
           })
           const tags = {}

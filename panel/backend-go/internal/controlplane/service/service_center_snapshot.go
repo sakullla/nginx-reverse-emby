@@ -251,6 +251,11 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		}
 	}
 
+	listenerFilter := query.RelayListenerIDs
+	if query.RelayListenerID > 0 {
+		listenerFilter = append([]int{query.RelayListenerID}, listenerFilter...)
+	}
+
 	var candidates []int
 	switch {
 	case entryAgent != "":
@@ -295,7 +300,7 @@ func (snap *serviceSnapshot) listPage(query ServiceListQuery) (ServiceListPage, 
 		if query.EgressProfileID > 0 && (view.EgressProfileID == nil || *view.EgressProfileID != query.EgressProfileID) {
 			continue
 		}
-		if query.RelayListenerID > 0 && !containsInt(serviceListenerIDs(view.Service), query.RelayListenerID) {
+		if len(listenerFilter) > 0 && !usesAnyListener(serviceListenerIDs(view.Service), listenerFilter) {
 			continue
 		}
 		if q != "" && !strings.Contains(snap.search[index], q) {
@@ -575,4 +580,15 @@ func deepCopyValue(dst, src reflect.Value) {
 	default:
 		dst.Set(src)
 	}
+}
+
+// usesAnyListener reports whether the service listeners include any of the
+// wanted ids.
+func usesAnyListener(listeners []int, wanted []int) bool {
+	for _, id := range wanted {
+		if id > 0 && containsInt(listeners, id) {
+			return true
+		}
+	}
+	return false
 }

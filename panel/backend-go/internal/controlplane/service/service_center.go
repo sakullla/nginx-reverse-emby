@@ -22,12 +22,12 @@ import (
 // every node that has to run its configuration applied it and the
 // certificate (https) is ready.
 const (
-	ServiceStatusActive   = "active"
-	ServiceStatusPending  = "pending"
-	ServiceStatusDegraded = "degraded"
-	ServiceStatusFailed   = "failed"
-	ServiceStatusDisabled = "disabled"
-	ServiceStatusBlocked  = "blocked"
+	ServiceStatusActive    = "active"
+	ServiceStatusPending   = "pending"
+	ServiceStatusDegraded  = "degraded"
+	ServiceStatusFailed    = "failed"
+	ServiceStatusDisabled  = "disabled"
+	ServiceStatusBlocked   = "blocked"
 	ServiceStatusDeleting  = "deleting"
 	ServiceStatusDeleted   = "deleted"
 	ServiceStatusAttention = "attention"
@@ -149,23 +149,25 @@ type ServiceMutationResult struct {
 // AgentID matches the entry node only (R13); ViaAgentID matches a service
 // whose entry, service node or any path node is the agent (the meaning
 // agent_id had before). EgressProfileID and RelayListenerID select the
-// services using that profile or listener. Facets names extra aggregates to
-// return (ServiceFacetTags). Visible, when set, hides the services a
+// services using that profile or listener; RelayListenerIDs (with
+// RelayListenerID) selects the services using any of the listeners. Facets
+// names extra aggregates to return (ServiceFacetTags). Visible, when set, hides the services a
 // restricted caller may not see before anything is counted.
 type ServiceListQuery struct {
-	Kind            string
-	AgentID         string
-	ViaAgentID      string
-	Status          string
-	Tag             string
-	Q               string
-	EgressProfileID int
-	RelayListenerID int
-	Page            int
-	PageSize        int
-	Sort            string
-	Facets          []string
-	Visible         func(ServiceView) (bool, error)
+	Kind             string
+	AgentID          string
+	ViaAgentID       string
+	Status           string
+	Tag              string
+	Q                string
+	EgressProfileID  int
+	RelayListenerID  int
+	RelayListenerIDs []int
+	Page             int
+	PageSize         int
+	Sort             string
+	Facets           []string
+	Visible          func(ServiceView) (bool, error)
 }
 
 // ServiceListPage is one page of services. Counts (all, web, port,

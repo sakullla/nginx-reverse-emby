@@ -184,8 +184,8 @@ export default {
       timeoutTls: 'TLS handshake timeout',
       timeoutRespHeader: 'Response header timeout',
       tlsServerNameDesc: 'Name sent when connecting to the backend over HTTPS; also used to verify its certificate.',
-      timeoutsDesc: 'Leave empty for the default. Values are in seconds and may have decimals.',
-      timeoutDefaultPlaceholder: 'Default',
+      timeoutsDesc: 'Leave empty for the default: connect {dial} s, TLS handshake {tls} s, response header {header} s. Values are in seconds and may have decimals.',
+      timeoutDefaultPlaceholder: 'Default {seconds}',
       secondsUnit: 's'
     },
     proxyProtocol: {

@@ -62,7 +62,9 @@ function positiveId(value) {
  * backend maximum. Omitting page/page_size (all: true) lists every service.
  *
  * agentId (agent_id) selects the entry node only; viaAgentId (via_agent_id)
- * selects services whose path uses the node anywhere. facets ('tags' or
+ * selects services whose path uses the node anywhere. relayListenerId and/or
+ * relayListenerIds (relay_listener_id, a comma list) select the services
+ * using any of the relay listeners. facets ('tags' or
  * ['tags']) asks for tag counts over the other filters.
  */
 export function buildServiceListParams({
@@ -73,6 +75,7 @@ export function buildServiceListParams({
   via_agent_id: viaAgentIdAlias,
   egressProfileId,
   relayListenerId,
+  relayListenerIds,
   facets,
   status,
   tag,
@@ -93,8 +96,10 @@ export function buildServiceListParams({
   if (!ALL_AGENT_FILTERS.has(via)) params.via_agent_id = via
   const egress = positiveId(egressProfileId)
   if (egress) params.egress_profile_id = egress
-  const listener = positiveId(relayListenerId)
-  if (listener) params.relay_listener_id = listener
+  const listeners = [...new Set([relayListenerId, ...(Array.isArray(relayListenerIds) ? relayListenerIds : [])]
+    .map(positiveId)
+    .filter(Boolean))]
+  if (listeners.length) params.relay_listener_id = listeners.join(',')
   const statusValue = text(status).toLowerCase()
   if (statusValue) params.status = statusValue
   const tagValue = text(tag) || (Array.isArray(tags) ? text(tags.find((item) => text(item))) : '')

@@ -372,10 +372,12 @@ describe('ServiceSettingsEditor — required block on top, intent-grouped advanc
     expect(section.text()).toContain('等待响应头超时')
     expect(section.text()).toContain('秒')
     expect(wrapper.text()).not.toMatch(/dial_ms|tls_handshake_ms|response_header_ms|0 表示默认/)
-    // Stored 1500ms shows as 1.5s; empty values show the default placeholder.
+    // Stored 1500ms shows as 1.5s; empty values show the actual default in seconds.
     expect(wrapper.get('[data-testid="timeout-dial-seconds"] input').element.value).toBe('1.5')
+    expect(wrapper.get('[data-testid="timeout-dial-seconds"] input').attributes('placeholder')).toBe('默认 30')
     expect(wrapper.get('[data-testid="timeout-tls-seconds"] input').element.value).toBe('')
-    expect(wrapper.get('[data-testid="timeout-tls-seconds"] input').attributes('placeholder')).toBe('默认')
+    expect(wrapper.get('[data-testid="timeout-tls-seconds"] input').attributes('placeholder')).toBe('默认 10')
+    expect(wrapper.get('[data-testid="timeout-response-header-seconds"] input').attributes('placeholder')).toBe('默认 30')
     await wrapper.get('[data-testid="timeout-dial-seconds"] input').setValue('')
     expect(wrapper.vm.getInput().options?.timeouts).toBeUndefined()
     wrapper.unmount()

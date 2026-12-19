@@ -205,6 +205,7 @@ export default {
       retainedSharedCertificate: 'Shared or independently managed certificates are kept without affecting other services',
       retainedNodes: 'Entry and service nodes remain intact',
       retainedGeneric: 'Shared resource will be kept',
+      sharingIncomplete: 'Not every service sharing these relay listeners could be checked. The listed shared resources may be incomplete; resources still used by other services are kept either way.',
       offlineWarning: 'If any affected node is offline or has not applied yet, the service stays in "Deleting" state instead of disappearing immediately.',
       confirm: 'Confirm Delete',
       submitting: 'Deleting…',

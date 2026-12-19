@@ -284,8 +284,9 @@ beforeEach(() => {
   })
   mocks.fetchServicesPage.mockImplementation(async (params = {}) => {
     const all = [baseWebService, peerSharedService]
-    const items = params.relayListenerId
-      ? all.filter((service) => (service.routing?.relay_layers || []).flat().includes(Number(params.relayListenerId)))
+    const wanted = (params.relayListenerIds || []).map(Number)
+    const items = wanted.length
+      ? all.filter((service) => (service.routing?.relay_layers || []).flat().some((id) => wanted.includes(Number(id))))
       : all
     return { items, total: items.length, page: 1, page_size: params.pageSize || 20, counts: { all: items.length, web: 0, port: 0, attention: 0 } }
   })
@@ -698,6 +699,9 @@ describe('ServiceDetailPage', () => {
     const sharedRefs = wrapper.get('[data-testid="resources-relay-refs-2"]')
     expect(sharedRefs.text()).toContain('Peer SSH Relay')
     expect(sharedRefs.find('a[href="/services/9"]').exists()).toBe(true)
+    // Sharing comes from one batched /services?relay_listener_id=… lookup, not one per listener.
+    const sharingCalls = mocks.fetchServicesPage.mock.calls.map(([params]) => params).filter((params) => params?.relayListenerIds)
+    expect(sharingCalls).toEqual([expect.objectContaining({ relayListenerIds: [1, 2], page: 1 })])
     expect(wrapper.text()).toContain('HK Residential')
     expect(wrapper.text()).toContain('waf:default')
   })

@@ -205,6 +205,7 @@ export default {
       retainedSharedCertificate: '共享或独立管理的证书会保留，不影响其他服务',
       retainedNodes: '入口与服务侧节点本身会保留',
       retainedGeneric: '共享资源将保留',
+      sharingIncomplete: '未能检查所有共用这些中继监听器的服务，上面列出的共享资源可能不完整；仍被其他服务使用的资源都会保留。',
       offlineWarning: '如果相关节点当前离线或尚未应用，服务会保持“删除中”状态而不会直接消失，这不代表入口已经关闭。',
       confirm: '确认删除',
       submitting: '删除中…',

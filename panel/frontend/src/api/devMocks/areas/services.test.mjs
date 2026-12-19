@@ -61,6 +61,21 @@ describe('dev mock service center', () => {
     expect(port.items.map((service) => service.entry.listen_mode)).toEqual(expect.arrayContaining(['tcp', 'tls_sni', 'proxy']))
   })
 
+  it('filters relay_listener_id by any of a comma list', async () => {
+    const usesListener = (service, id) => (service.routing?.relay_layers || []).some((layer) => layer.some((item) => Number(item) === id))
+      || Number(service.routing?.managed_listener_id) === id
+    const one = await mocks.fetchServicesPage({ relayListenerId: 1, page: 1, pageSize: 100 })
+    const two = await mocks.fetchServicesPage({ relayListenerId: 2, page: 1, pageSize: 100 })
+    const both = await mocks.fetchServicesPage({ relayListenerIds: [1, 2], page: 1, pageSize: 100 })
+
+    expect(one.items.length).toBeGreaterThan(0)
+    expect(two.items.length).toBeGreaterThan(0)
+    expect(one.items.every((service) => usesListener(service, 1))).toBe(true)
+    expect(both.items.every((service) => usesListener(service, 1) || usesListener(service, 2))).toBe(true)
+    expect(new Set(both.items.map((service) => service.id))).toEqual(new Set([...one.items, ...two.items].map((service) => service.id)))
+    expect(both.total).toBe(both.items.length)
+  })
+
   it('covers every observable status', async () => {
     const statuses = new Set((await mocks.fetchAllServices()).map((service) => service.status))
     for (const status of ['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting']) {

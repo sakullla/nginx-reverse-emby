@@ -97,7 +97,7 @@
         <h4 class="svc-field-group__title">
           {{ t('serviceFields.upstream.timeoutsTitle') }}
           <InfoTip
-            :content="t('serviceFields.upstream.timeoutsDesc')"
+            :content="t('serviceFields.upstream.timeoutsDesc', { dial: TIMEOUT_DEFAULT_SECONDS.dial_ms, tls: TIMEOUT_DEFAULT_SECONDS.tls_handshake_ms, header: TIMEOUT_DEFAULT_SECONDS.response_header_ms })"
             :label="t('serviceFields.common.aboutField', { field: t('serviceFields.upstream.timeoutsTitle') })"
             placement="bottom"
           />
@@ -118,7 +118,7 @@
                   input-type="number"
                   inputmode="decimal"
                   mono
-                  :placeholder="t('serviceFields.upstream.timeoutDefaultPlaceholder')"
+                  :placeholder="t('serviceFields.upstream.timeoutDefaultPlaceholder', { seconds: TIMEOUT_DEFAULT_SECONDS[item.key] })"
                   :aria-describedby="describedBy"
                   :invalid="invalid"
                   :data-testid="item.testId"
@@ -139,7 +139,7 @@ import { computed, reactive } from 'vue'
 import { BaseInput, BaseSelect, InfoTip } from '../../base'
 import ServiceField from './ServiceField.vue'
 import ServiceSwitch from './ServiceSwitch.vue'
-import { USER_AGENT_PRESETS, msToSecondsText, secondsTextToMs } from './serviceFormModel'
+import { TIMEOUT_DEFAULT_SECONDS, USER_AGENT_PRESETS, msToSecondsText, secondsTextToMs } from './serviceFormModel'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({

@@ -103,9 +103,8 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 	if id := parseOptionalIntQuery(values.Get("egress_profile_id")); id != nil {
 		query.EgressProfileID = *id
 	}
-	if id := parseOptionalIntQuery(values.Get("relay_listener_id")); id != nil {
-		query.RelayListenerID = *id
-	}
+	// relay_listener_id takes one id or a comma list (any of the listeners).
+	query.RelayListenerIDs = parseIntCSVQuery(values.Get("relay_listener_id"))
 	for _, field := range []struct {
 		name   string
 		target *int

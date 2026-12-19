@@ -184,8 +184,8 @@ export default {
       timeoutTls: 'TLS 握手超时',
       timeoutRespHeader: '等待响应头超时',
       tlsServerNameDesc: '连接后端 HTTPS 时发送的域名，也用于校验后端证书。',
-      timeoutsDesc: '留空使用默认值。数值单位为秒，可填小数。',
-      timeoutDefaultPlaceholder: '默认',
+      timeoutsDesc: '留空使用默认值：连接 {dial} 秒，TLS 握手 {tls} 秒，等待响应头 {header} 秒。数值单位为秒，可填小数。',
+      timeoutDefaultPlaceholder: '默认 {seconds}',
       secondsUnit: '秒'
     },
     proxyProtocol: {

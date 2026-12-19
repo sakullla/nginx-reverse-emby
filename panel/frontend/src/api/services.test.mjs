@@ -83,6 +83,13 @@ describe('service list queries', () => {
     expect(services.buildServiceListParams({ tags: ['', 'edge'], all: true })).toEqual({ tag: 'edge' })
   })
 
+  it('sends relay listener ids as one comma list (any of the listeners)', () => {
+    expect(services.buildServiceListParams({ relayListenerId: 7, all: true })).toEqual({ relay_listener_id: '7' })
+    expect(services.buildServiceListParams({ relayListenerIds: [9, '12', 9, 0, 'x'], all: true })).toEqual({ relay_listener_id: '9,12' })
+    expect(services.buildServiceListParams({ relayListenerId: 3, relayListenerIds: [3, 4], all: true })).toEqual({ relay_listener_id: '3,4' })
+    expect(services.buildServiceListParams({ relayListenerIds: [], all: true })).toEqual({})
+  })
+
   it('lists every service without paging params', async () => {
     requests.get.mockResolvedValueOnce({ data: { services: [webView] } })
 

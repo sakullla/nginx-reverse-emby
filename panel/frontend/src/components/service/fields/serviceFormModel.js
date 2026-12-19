@@ -840,6 +840,17 @@ export function advancedGroupForField(field, kind = 'web') {
 
 // ---- Timeouts: stored in milliseconds, edited in seconds ----
 
+/**
+ * What an empty timeout means, in seconds: the agent's default upstream
+ * transport (go-agent model.Default HTTPTransport: dial 30s, TLS handshake
+ * 10s, response header 30s).
+ */
+export const TIMEOUT_DEFAULT_SECONDS = Object.freeze({
+  dial_ms: 30,
+  tls_handshake_ms: 10,
+  response_header_ms: 30
+})
+
 /** Milliseconds (string or number) → seconds text for the input; empty means default. */
 export function msToSecondsText(raw) {
   const ms = Number(text(raw))

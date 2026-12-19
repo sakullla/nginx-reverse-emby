@@ -335,6 +335,43 @@ func TestServiceListEntryOnlyAgentFilterAndViaAgent(t *testing.T) {
 	}
 }
 
+// RelayListenerIDs selects the services using any of the listeners, in one
+// page; RelayListenerID alone keeps working and joins the list.
+func TestServiceListRelayListenerIDsAnyOf(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.addSharedListener(9, "home", 9443)
+	h.addListener(storage.RelayListenerRow{ID: 11, AgentID: "home", Name: "second", ListenPort: 9444, PublicPort: 9444, PublicHost: "203.0.113.9"})
+	add := func(name, host string, layers [][]int) {
+		input := webInput("edge-a", "", "http://"+host, "http://198.51.100.20:8096")
+		input.Name = name
+		if layers != nil {
+			input.Routing = storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: layers}
+		}
+		h.create(input)
+	}
+	add("via-9", "a.example.com", [][]int{{9}})
+	add("via-11", "b.example.com", [][]int{{11}})
+	add("via-both", "c.example.com", [][]int{{9}, {11}})
+	add("direct", "d.example.com", nil)
+	h.applyAll()
+
+	for _, tc := range []struct {
+		query ServiceListQuery
+		want  string
+	}{
+		{ServiceListQuery{RelayListenerIDs: []int{9, 11}, Sort: "name"}, "via-11,via-9,via-both"},
+		{ServiceListQuery{RelayListenerIDs: []int{11}, Sort: "name"}, "via-11,via-both"},
+		{ServiceListQuery{RelayListenerIDs: []int{404}, Sort: "name"}, ""},
+		{ServiceListQuery{RelayListenerID: 9, Sort: "name"}, "via-9,via-both"},
+		{ServiceListQuery{RelayListenerID: 9, RelayListenerIDs: []int{11}, Sort: "name"}, "via-11,via-9,via-both"},
+	} {
+		page, err := h.svc.ListPage(context.Background(), tc.query)
+		if err != nil || pageNames(page) != tc.want || page.Total != len(page.Items) {
+			t.Fatalf("%+v = %s (total %d) %v, want %s", tc.query, pageNames(page), page.Total, err, tc.want)
+		}
+	}
+}
+
 // Counts follow every filter except kind; tag facets follow every filter
 // except tag; Visible hides services before anything is counted.
 func TestServiceListCountsFacetsAndVisibility(t *testing.T) {

@@ -573,12 +573,14 @@ function queryServices(params = {}) {
   const query = buildServiceListParams(params)
   const views = listViews()
   const q = text(query.q).toLowerCase()
+  // relay_listener_id is one id or a comma list (any of the listeners).
+  const listenerFilter = text(query.relay_listener_id).split(',').map((item) => item.trim()).filter(Boolean)
   const matches = (view, { skipKind = false, skipTag = false } = {}) => {
     if (!skipKind && query.kind && view.kind !== query.kind) return false
     if (query.agent_id && view.entry_agent_id !== query.agent_id) return false
     if (query.via_agent_id && !serviceUsesAgent(view, query.via_agent_id)) return false
     if (query.egress_profile_id && Number(view.egress_profile_id) !== Number(query.egress_profile_id)) return false
-    if (query.relay_listener_id && !serviceUsesRelayListener(view, query.relay_listener_id)) return false
+    if (listenerFilter.length && !listenerFilter.some((id) => serviceUsesRelayListener(view, id))) return false
     if (query.status) {
       if (query.status === SERVICE_ATTENTION_STATUS) {
         if (!serviceNeedsAttention(view)) return false

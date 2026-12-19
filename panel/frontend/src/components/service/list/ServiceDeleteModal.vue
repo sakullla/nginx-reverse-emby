@@ -76,6 +76,10 @@
         </ul>
       </section>
 
+      <BaseCallout v-if="sharingIncomplete" tone="info" compact data-testid="service-delete-sharing-incomplete">
+        {{ t('serviceCenter.delete.sharingIncomplete') }}
+      </BaseCallout>
+
       <BaseCallout tone="warning" compact data-testid="service-delete-offline-note">
         {{ t('serviceCenter.delete.offlineWarning') }}
       </BaseCallout>
@@ -156,6 +160,9 @@ const impactServices = computed(() => {
   }
   return [...byId.values()]
 })
+
+// The bounded sharing lookup could not read every sharing service.
+const sharingIncomplete = computed(() => !props.allServices.length && !relayFacts.loading.value && !relayFacts.sharingComplete.value)
 
 const impact = computed(() => computeDeleteImpact(targetList.value, {
   agents: impactAgents.value,

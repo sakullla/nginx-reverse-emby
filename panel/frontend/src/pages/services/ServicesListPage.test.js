@@ -250,13 +250,14 @@ beforeEach(() => {
   mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: true })
   mocks.fetchTrafficSummary.mockResolvedValue({ used_bytes: 0, services: [] })
   mocks.fetchServicesPage.mockImplementation(async (params = {}) => {
-    if (params.relayListenerId) {
-      // Services sharing a listener (delete impact).
-      const extra = Number(params.relayListenerId) === 20
+    if (params.relayListenerIds) {
+      // Services sharing any of the listeners (delete impact), one batched request.
+      const wanted = params.relayListenerIds.map(Number)
+      const extra = wanted.includes(20)
         ? [{ id: 99, kind: 'port', name: 'Peer Using Shared Relay', entry_agent_id: 'edge-1', routing: { path_mode: 'relay', relay_layers: [[20]] } }]
         : []
-      const items = [...sampleServices.filter((service) => (service.routing?.relay_layers || []).flat().includes(Number(params.relayListenerId))), ...extra]
-      return { items, total: items.length, page: 1, page_size: 20, counts: { all: items.length, web: 0, port: 0, attention: 0 } }
+      const items = [...sampleServices.filter((service) => (service.routing?.relay_layers || []).flat().some((id) => wanted.includes(Number(id)))), ...extra]
+      return { items, total: items.length, page: 1, page_size: params.pageSize || 100, counts: { all: items.length, web: 0, port: 0, attention: 0 } }
     }
     return {
       items: sampleServices,
@@ -314,7 +315,11 @@ async function openRowMenu(wrapper, id, label) {
 }
 
 function listRequests() {
-  return mocks.fetchServicesPage.mock.calls.map(([params]) => params).filter((params) => !params.relayListenerId)
+  return mocks.fetchServicesPage.mock.calls.map(([params]) => params).filter((params) => !params.relayListenerIds)
+}
+
+function sharingRequests() {
+  return mocks.fetchServicesPage.mock.calls.map(([params]) => params).filter((params) => params.relayListenerIds)
 }
 
 describe('ServicesListPage', () => {
@@ -751,9 +756,9 @@ describe('ServicesListPage', () => {
       await wrapper.get('[data-bulk-action="delete"]').trigger('click')
       await settle()
 
-      // Names come from /relay-listeners/options?ids, sharing from /services?relay_listener_id.
+      // Names come from /relay-listeners/options?ids, sharing from one /services?relay_listener_id=… lookup.
       expect(mocks.fetchRelayListenerOptions).toHaveBeenCalledWith(expect.objectContaining({ ids: ['10'] }))
-      expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ relayListenerId: 10 }))
+      expect(sharingRequests()).toEqual([expect.objectContaining({ relayListenerIds: [10], page: 1, pageSize: 100 })])
       const cleanedText = document.body.querySelector('[data-testid="service-delete-cleaned"]')?.textContent || ''
       const retainedText = document.body.querySelector('[data-testid="service-delete-retained"]')?.textContent || ''
       expect(cleanedText).toContain('svc-1-relay (#10)')
@@ -792,6 +797,30 @@ describe('ServicesListPage', () => {
     expect(localStorage.getItem('nre_services_view_mode')).toBe('list')
   })
 
+  it('says so in the delete preview when the bounded sharing lookup could not read every sharing service', async () => {
+    const defaultImpl = mocks.fetchServicesPage.getMockImplementation()
+    mocks.fetchServicesPage.mockImplementation(async (params = {}) => {
+      if (!params.relayListenerIds) return defaultImpl(params)
+      const items = Array.from({ length: params.pageSize }, (_, index) => ({ id: 1000 + params.page * params.pageSize + index, kind: 'web', name: `peer-${index}`, routing: { relay_layers: [[10]] } }))
+      return { items, total: 100000, page: params.page, page_size: params.pageSize, counts: { all: 100000, web: 100000, port: 0, attention: 0 } }
+    })
+    const wrapper = mountPage()
+    await settle()
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    await nextTick()
+    await wrapper.findAll('[data-testid="resource-row-select"]')[0].setValue(true)
+    await nextTick()
+    await wrapper.get('[data-bulk-action="delete"]').trigger('click')
+    await settle()
+
+    // Paged only up to the bound, never one request per listener.
+    expect(sharingRequests().map((params) => params.page)).toEqual([1, 2, 3, 4, 5])
+    expect(sharingRequests().every((params) => params.relayListenerIds.join(',') === '10')).toBe(true)
+    expect(document.body.querySelector('[data-testid="service-delete-sharing-incomplete"]')?.textContent || '').toContain('未能检查所有共用这些中继监听器的服务')
+    document.body.querySelector('[data-testid="service-delete-cancel"]').click()
+    await settle()
+  })
+
   it('supports bulk disable with partial-failure selection and bulk delete with shared listeners retained', async () => {
     const wrapper = mountPage()
     await settle()
@@ -824,9 +853,13 @@ describe('ServicesListPage', () => {
     await boxesAgain[0].setValue(true)
     await boxesAgain[1].setValue(true)
     await nextTick()
+    mocks.fetchServicesPage.mockClear()
     await wrapper.get('[data-bulk-action="delete"]').trigger('click')
     await settle()
 
+    // Three listeners (10, 20, 21) → one batched sharing lookup, not one per listener.
+    expect(sharingRequests()).toEqual([expect.objectContaining({ relayListenerIds: [10, 20, 21], page: 1 })])
+    expect(document.body.querySelector('[data-testid="service-delete-sharing-incomplete"]')).toBeNull()
     const modalText = document.body.textContent || ''
     expect(modalText).toContain('批量删除 2 个服务')
     expect(modalText).toContain('https://emby.example.com')
