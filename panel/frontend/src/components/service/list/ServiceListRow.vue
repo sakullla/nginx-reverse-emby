@@ -518,6 +518,7 @@ button.svc-row__tag:hover {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  line-height: 1.125rem;
 }
 
 .svc-row__mode {
@@ -563,6 +564,7 @@ button.svc-row__tag:hover {
   flex-shrink: 0;
   width: 1.375rem;
   height: 1.375rem;
+  margin: -2px 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -746,15 +748,20 @@ button.svc-row__tag:hover {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-1);
+  gap: 2px;
+}
+
+.svc-row__actions :deep(.base-menu__trigger--icon) {
+  width: var(--control-height-icon-sm);
+  min-height: var(--control-height-icon-sm);
 }
 
 .svc-row__quick-edit {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -787,7 +794,7 @@ button.svc-row__tag:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 2.125rem;
+  min-width: 2rem;
 }
 
 @media (hover: none) {

@@ -1427,16 +1427,16 @@ async function confirmDelete() {
 }
 
 /* Dense list: column sizes shared by the header and every row.
-   Balanced for 1440px (service + entry node get extra breathing room, traffic right-aligned). */
+   Balanced for 1360–1440px so IPv4:port backends stay unclipped while service and entry node stay readable. */
 .services-list-page__list-wrap {
-  --svc-cols: 6rem minmax(13rem, 2.5fr) minmax(8rem, 1.25fr) minmax(8.5rem, 1.35fr) 5.5rem 6.25rem 6rem;
+  --svc-cols: 5.75rem minmax(12rem, 2.2fr) minmax(9.5rem, 1.55fr) minmax(8.5rem, 1.3fr) 5.5rem 6.25rem 5.75rem;
   position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
 .services-list-page__list-wrap--no-traffic {
-  --svc-cols: 6rem minmax(13rem, 2.5fr) minmax(8rem, 1.25fr) minmax(8.5rem, 1.35fr) 6.25rem 6rem;
+  --svc-cols: 5.75rem minmax(12rem, 2.2fr) minmax(9.5rem, 1.55fr) minmax(8.5rem, 1.3fr) 6.25rem 5.75rem;
 }
 
 .services-list-page__list-wrap--fetching .services-list-page__list,
@@ -1470,9 +1470,9 @@ async function confirmDelete() {
   overflow: visible;
 }
 
-/* Compact tinted column header (one text line). */
+/* Compact tinted column header (one text line; kept at 1.75rem to preserve >=14 rows density). */
 .services-list-page__list :deep(.resource-list__header) {
-  min-height: 2rem;
+  min-height: 1.75rem;
   padding: 0;
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   background: var(--color-bg-subtle);
@@ -1513,7 +1513,7 @@ async function confirmDelete() {
   align-items: center;
   gap: var(--space-1);
   justify-self: start;
-  padding: 2px var(--space-1);
+  padding: 1px var(--space-1);
   margin-left: calc(var(--space-1) * -1);
   border: 0;
   border-radius: var(--radius-sm);
