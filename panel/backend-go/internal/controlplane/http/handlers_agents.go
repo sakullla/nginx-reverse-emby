@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/pkg/pkicrypto"
@@ -88,6 +90,15 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 	writeJSON(w, http.StatusOK, response)
 }
 
+// agentListParams are the query parameters that switch GET /agents to the
+// paged list contract.
+var agentListParams = []string{"page", "page_size", "q", "status", "mode", "tag", "sort"}
+
+// handleAgents serves GET /agents. Without list parameters it returns the
+// full list exactly as before ({agents}); with any of page, page_size, q,
+// status, mode, tag or sort it returns one filtered, sorted page with
+// {agents, total, page, page_size, counts}. Restricted actors only see the
+// agents they may access, before anything is counted.
 func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 	agents, err := d.AgentService.List(r.Context())
 	if err != nil {
@@ -101,10 +112,139 @@ func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	values := r.URL.Query()
+	paged := false
+	for _, name := range agentListParams {
+		if values.Has(name) {
+			paged = true
+			break
+		}
+	}
+	if !paged {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"agents": redactAgentSummaries(agents),
+		})
+		return
+	}
+	query, ok := parseAgentListQuery(w, values, service.DefaultListPageSize, service.MaxListPageSize)
+	if !ok {
+		return
+	}
+	page := service.FilterAgentList(agents, query)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"agents": redactAgentSummaries(agents),
+		"ok":        true,
+		"agents":    redactAgentSummaries(page.Agents),
+		"total":     page.Total,
+		"page":      page.Page,
+		"page_size": page.PageSize,
+		"counts":    page.Counts,
 	})
+}
+
+// handleAgentOptions serves GET /agents/options, the lightweight picker
+// source: {items:[{id,name,status,online,mode,tags,host,last_seen}], total,
+// page, page_size}. ids=a,b resolves selected agents; ids_only=1 returns
+// {ids, total} of every match (capped at 10000) for select-all. It is served
+// from the agent snapshot with the visibility rules of /agents.
+func (d Dependencies) handleAgentOptions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET")
+		writeJSON(w, http.StatusMethodNotAllowed, errorPayload("method not allowed"))
+		return
+	}
+	agents, err := d.AgentService.List(r.Context())
+	if err != nil {
+		status, payload := mapServiceError(err)
+		writeJSON(w, status, payload)
+		return
+	}
+	agents, err = d.filterAgents(r.Context(), agents)
+	if err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	values := r.URL.Query()
+	query, ok := parseAgentListQuery(w, values, service.DefaultAgentOptionsPageSize, service.MaxAgentOptionsPageSize)
+	if !ok {
+		return
+	}
+	query.IDs = parseCSVQuery(values.Get("ids"))
+	if query.Sort == "" {
+		query.Sort = "name"
+	}
+	if idsOnly := parseOptionalBoolQuery(values.Get("ids_only")); idsOnly != nil && *idsOnly {
+		query.Page, query.PageSize = 1, 0
+		page := service.FilterAgentList(agents, query)
+		ids := make([]string, 0, min(len(page.Matched), service.MaxAgentOptionIDs))
+		for _, agent := range page.Matched {
+			if len(ids) >= service.MaxAgentOptionIDs {
+				break
+			}
+			ids = append(ids, agent.ID)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"ids":       ids,
+			"total":     page.Total,
+			"truncated": page.Total > len(ids),
+		})
+		return
+	}
+	page := service.FilterAgentList(agents, query)
+	items := make([]service.AgentOption, 0, len(page.Agents))
+	for _, agent := range page.Agents {
+		items = append(items, service.AgentOptionOf(agent))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"items":     items,
+		"total":     page.Total,
+		"page":      page.Page,
+		"page_size": page.PageSize,
+	})
+}
+
+// parseAgentListQuery reads q, status, mode, tag, sort (with an optional
+// order=asc|desc), page and page_size; page_size defaults to defaultSize and
+// is capped at maxSize. Malformed numbers are rejected with 400.
+func parseAgentListQuery(w http.ResponseWriter, values url.Values, defaultSize, maxSize int) (service.AgentListQuery, bool) {
+	query := service.AgentListQuery{
+		Q:      strings.TrimSpace(values.Get("q")),
+		Status: strings.TrimSpace(values.Get("status")),
+		Mode:   strings.TrimSpace(values.Get("mode")),
+		Tag:    strings.TrimSpace(values.Get("tag")),
+		Sort:   strings.TrimSpace(values.Get("sort")),
+		Page:   1, PageSize: defaultSize,
+	}
+	if query.Sort != "" && !strings.HasPrefix(query.Sort, "-") && strings.EqualFold(strings.TrimSpace(values.Get("order")), "desc") {
+		query.Sort = "-" + query.Sort
+	}
+	for _, field := range []struct {
+		name   string
+		target *int
+	}{{"page", &query.Page}, {"page_size", &query.PageSize}} {
+		raw := strings.TrimSpace(values.Get(field.name))
+		if raw == "" {
+			continue
+		}
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, errorPayload("invalid "+field.name))
+			return service.AgentListQuery{}, false
+		}
+		*field.target = parsed
+	}
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = defaultSize
+	}
+	if query.PageSize > maxSize {
+		query.PageSize = maxSize
+	}
+	return query, true
 }
 
 func (d Dependencies) handleAgent(w http.ResponseWriter, r *http.Request) {

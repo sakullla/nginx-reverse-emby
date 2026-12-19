@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	agentembedded "github.com/sakullla/nginx-reverse-emby/go-agent/embedded"
@@ -427,6 +428,32 @@ type agentService struct {
 	managedCertificateUpdateMu sync.Mutex
 	monitorMu                  sync.Mutex
 	monitorSubscribers         map[chan AgentMonitorUpdate]struct{}
+
+	// Read model: List serves a cached snapshot (stores that report a
+	// fingerprint only); Register, Update, Delete, Apply and heartbeats that
+	// change what the list shows invalidate it through bus. The TTL is
+	// measured with snapshotClock, or with now (the clock agent status is
+	// derived from) when it is nil.
+	bus            *InvalidationBus
+	snapshots      readSnapshotCache[agentSnapshot]
+	snapshotTTL    time.Duration
+	snapshotClock  func() time.Time
+	snapshotBuilds atomic.Int64
+}
+
+func (s *agentService) readModelClock() time.Time {
+	if s.snapshotClock != nil {
+		return s.snapshotClock()
+	}
+	return s.now()
+}
+
+// agentSnapshot is one cached, read-only agent list.
+type agentSnapshot struct {
+	generation  uint64
+	fingerprint string
+	builtAt     time.Time
+	agents      []AgentSummary
 }
 
 type heartbeatTrafficService interface {
@@ -460,6 +487,8 @@ func NewAgentService(cfg config.Config, store agentStore) *agentService {
 		now:                time.Now,
 		bundledCache:       make(map[string]bundledPackageCacheEntry),
 		monitorSubscribers: make(map[chan AgentMonitorUpdate]struct{}),
+		bus:                DefaultInvalidationBus(),
+		snapshotTTL:        DefaultReadSnapshotTTL,
 	}
 	if mutationStore, ok := store.(revision.Store); ok {
 		svc.settingsMutation = newMutationExecutor(
@@ -544,20 +573,61 @@ func (s *agentService) triggerDDNSReconcile(ctx context.Context, agentID string)
 	s.ddnsReconciler.ReconcileAfterHeartbeat(ctx, agentID)
 }
 
+func (s *agentService) invalidate() {
+	if s != nil {
+		s.bus.Invalidate()
+	}
+}
+
+// List returns every agent summary. Stores that report a read-model
+// fingerprint (the SQL store) are served from a snapshot rebuilt under
+// singleflight when invalidated, when the fingerprint changed or after
+// DefaultReadSnapshotTTL; other stores are read on every call. The slice
+// is the caller's own; its elements must be treated as read-only.
 func (s *agentService) List(ctx context.Context) ([]AgentSummary, error) {
+	generation := s.bus.Generation()
+	fingerprint, cacheable, err := readModelFingerprint(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	if !cacheable {
+		return s.listUncached(ctx)
+	}
+	if current := s.snapshots.load(); current != nil &&
+		snapshotFresh(current.builtAt, current.generation, current.fingerprint, s.readModelClock(), s.snapshotTTL, generation, fingerprint) {
+		return append([]AgentSummary(nil), current.agents...), nil
+	}
+	value, err, _ := s.snapshots.group.Do(snapshotKey(generation, fingerprint), func() (any, error) {
+		if current := s.snapshots.load(); current != nil &&
+			snapshotFresh(current.builtAt, current.generation, current.fingerprint, s.readModelClock(), s.snapshotTTL, generation, fingerprint) {
+			return current, nil
+		}
+		builtAt := s.readModelClock()
+		agents, err := s.listUncached(context.WithoutCancel(ctx))
+		if err != nil {
+			return nil, err
+		}
+		s.snapshotBuilds.Add(1)
+		built := &agentSnapshot{generation: generation, fingerprint: fingerprint, builtAt: builtAt, agents: agents}
+		s.snapshots.store(built, func(current, next *agentSnapshot) bool { return next.generation >= current.generation })
+		return built, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append([]AgentSummary(nil), value.(*agentSnapshot).agents...), nil
+}
+
+// listUncached reads the agent summaries. With a summary-input store the
+// services are loaded and compiled once for every agent, the local one
+// included.
+func (s *agentService) listUncached(ctx context.Context) ([]AgentSummary, error) {
 	rows, err := s.store.ListAgents(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	agents := make([]AgentSummary, 0, len(rows)+1)
-	if s.cfg.EnableLocalAgent {
-		summary, err := s.localSummary(ctx)
-		if err != nil {
-			return nil, err
-		}
-		agents = append(agents, summary)
-	}
 	var inputs storage.AgentSummaryInputs
 	loader, directSummary := s.store.(agentSummaryInputStore)
 	if directSummary {
@@ -565,6 +635,18 @@ func (s *agentService) List(ctx context.Context) ([]AgentSummary, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if s.cfg.EnableLocalAgent {
+		var summary AgentSummary
+		if directSummary {
+			summary, err = s.localSummaryFromRows(ctx, rows, inputs.WebServiceCounts[s.cfg.LocalAgentID], inputs.PortServiceCounts[s.cfg.LocalAgentID])
+		} else {
+			summary, err = s.localSummary(ctx)
+		}
+		if err != nil {
+			return nil, err
+		}
+		agents = append(agents, summary)
 	}
 
 	for _, row := range rows {
@@ -613,6 +695,7 @@ func (s *agentService) GetByToken(ctx context.Context, agentToken string) (Agent
 }
 
 func (s *agentService) Register(ctx context.Context, request RegisterRequest, headerAgentToken string) (AgentSummary, error) {
+	defer s.invalidate()
 	name := strings.TrimSpace(request.Name)
 	if name == "" {
 		return AgentSummary{}, agentRegistrationError("name is required")
@@ -804,6 +887,7 @@ func (s *agentService) ListHTTPRules(ctx context.Context, agentID string) ([]HTT
 }
 
 func (s *agentService) Update(ctx context.Context, agentID string, input UpdateAgentRequest) (AgentSummary, error) {
+	defer s.invalidate()
 	isLocal := s.cfg.EnableLocalAgent && agentID == s.cfg.LocalAgentID
 	var row storage.AgentRow
 	var err error
@@ -1030,6 +1114,7 @@ func normalizeStoredTrafficStatsInterval(raw string) string {
 }
 
 func (s *agentService) Delete(ctx context.Context, agentID string) (AgentSummary, error) {
+	defer s.invalidate()
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
 		return AgentSummary{}, fmt.Errorf("%w: agent id is required", ErrInvalidArgument)
@@ -1244,6 +1329,7 @@ func localFallbackStats() AgentStats {
 }
 
 func (s *agentService) Apply(ctx context.Context, agentID string) (ApplyAgentResult, error) {
+	defer s.invalidate()
 	isLocal := s.cfg.EnableLocalAgent && agentID == s.cfg.LocalAgentID
 	var row storage.AgentRow
 	if !isLocal {
@@ -1498,6 +1584,9 @@ func (s *agentService) Heartbeat(ctx context.Context, request HeartbeatRequest, 
 		if err := s.store.SaveAgent(ctx, row); err != nil {
 			return HeartbeatReply{}, err
 		}
+	}
+	if agentHeartbeatChangesSummary(previousRow, row, s.agentStatus(previousRow)) {
+		s.invalidate()
 	}
 	if reportStore, ok := s.store.(agentPluginRuntimeReportStore); ok {
 		for _, status := range request.PluginStatuses {
@@ -2033,6 +2122,16 @@ func (s *agentService) ensureAgentExists(ctx context.Context, agentID string) er
 		return nil
 	}
 
+	if getter, ok := s.store.(agentRowGetter); ok {
+		_, found, err := getter.GetAgent(ctx, agentID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrAgentNotFound
+		}
+		return nil
+	}
 	rows, err := s.store.ListAgents(ctx)
 	if err != nil {
 		return err
@@ -2043,6 +2142,11 @@ func (s *agentService) ensureAgentExists(ctx context.Context, agentID string) er
 		}
 	}
 	return ErrAgentNotFound
+}
+
+// agentRowGetter is the single-row agent lookup of the SQL store.
+type agentRowGetter interface {
+	GetAgent(context.Context, string) (storage.AgentRow, bool, error)
 }
 
 func (s *agentService) findAgentByToken(ctx context.Context, agentToken string) (storage.AgentRow, error) {
@@ -2068,6 +2172,16 @@ func (s *agentService) findAgentByToken(ctx context.Context, agentToken string) 
 }
 
 func (s *agentService) findAgentByID(ctx context.Context, agentID string) (storage.AgentRow, error) {
+	if getter, ok := s.store.(agentRowGetter); ok {
+		row, found, err := getter.GetAgent(ctx, agentID)
+		if err != nil {
+			return storage.AgentRow{}, err
+		}
+		if !found || row.ID != agentID {
+			return storage.AgentRow{}, ErrAgentNotFound
+		}
+		return row, nil
+	}
 	rows, err := s.store.ListAgents(ctx)
 	if err != nil {
 		return storage.AgentRow{}, err
@@ -2081,9 +2195,18 @@ func (s *agentService) findAgentByID(ctx context.Context, agentID string) (stora
 }
 
 func (s *agentService) localSummary(ctx context.Context) (AgentSummary, error) {
-	localState, err := s.store.LoadLocalAgentState(ctx)
-	if err != nil {
-		return AgentSummary{}, err
+	if loader, ok := s.store.(agentSummaryInputStore); ok {
+		// One services load and compile (the per-agent counts) instead of
+		// one per runtime kind.
+		inputs, err := loader.LoadAgentSummaryInputs(ctx, s.cfg.LocalAgentID)
+		if err != nil {
+			return AgentSummary{}, err
+		}
+		agentRows, err := s.localSettingsRows(ctx)
+		if err != nil {
+			return AgentSummary{}, err
+		}
+		return s.localSummaryFromRows(ctx, agentRows, inputs.WebServiceCounts[s.cfg.LocalAgentID], inputs.PortServiceCounts[s.cfg.LocalAgentID])
 	}
 	localRules, err := s.store.ListHTTPRules(ctx, s.cfg.LocalAgentID)
 	if err != nil {
@@ -2094,6 +2217,29 @@ func (s *agentService) localSummary(ctx context.Context) (AgentSummary, error) {
 		return AgentSummary{}, err
 	}
 	agentRows, err := s.store.ListAgents(ctx)
+	if err != nil {
+		return AgentSummary{}, err
+	}
+	return s.localSummaryFromRows(ctx, agentRows, len(localRules), len(localL4Rules))
+}
+
+// localSettingsRows returns the stored settings row of the local agent (a
+// single-row lookup when the store supports it).
+func (s *agentService) localSettingsRows(ctx context.Context) ([]storage.AgentRow, error) {
+	if getter, ok := s.store.(agentRowGetter); ok {
+		row, found, err := getter.GetAgent(ctx, s.cfg.LocalAgentID)
+		if err != nil || !found {
+			return nil, err
+		}
+		return []storage.AgentRow{row}, nil
+	}
+	return s.store.ListAgents(ctx)
+}
+
+// localSummaryFromRows projects the local agent from its state, its stored
+// settings row (looked up in agentRows) and its service counts.
+func (s *agentService) localSummaryFromRows(ctx context.Context, agentRows []storage.AgentRow, webCount, portCount int) (AgentSummary, error) {
+	localState, err := s.store.LoadLocalAgentState(ctx)
 	if err != nil {
 		return AgentSummary{}, err
 	}
@@ -2144,7 +2290,7 @@ func (s *agentService) localSummary(ctx context.Context) (AgentSummary, error) {
 		DdnsStatus:           parseDdnsStatus(settings.DdnsStatusJSON),
 		DdnsConfig:           ddnsConfig,
 		Capabilities:         append([]string(nil), defaultLocalCapabilities...),
-		ServicesCount:        AgentServicesCount{Web: len(localRules), Port: len(localL4Rules)},
+		ServicesCount:        AgentServicesCount{Web: webCount, Port: portCount},
 	}, nil
 }
 
@@ -2662,6 +2808,29 @@ func monitorPersistentAgentStats(stats AgentStats) AgentStats {
 	return persisted
 }
 
+// agentHeartbeatChangesSummary reports whether a heartbeat changed what the
+// agent list or the service states show: identity and package fields,
+// revisions and apply result, addresses, or an offline agent coming back.
+// A plain liveness heartbeat (last_seen_at, stats) does not invalidate the
+// cached read models; its effect is bounded by their TTL.
+func agentHeartbeatChangesSummary(previous, next storage.AgentRow, previousStatus string) bool {
+	return previousStatus != "online" ||
+		agentHeartbeatRequiresFullSave(previous, next) ||
+		previous.Version != next.Version ||
+		previous.Platform != next.Platform ||
+		previous.RuntimePackageVersion != next.RuntimePackageVersion ||
+		previous.RuntimePackagePlatform != next.RuntimePackagePlatform ||
+		previous.RuntimePackageArch != next.RuntimePackageArch ||
+		previous.RuntimePackageSHA256 != next.RuntimePackageSHA256 ||
+		previous.CurrentRevision != next.CurrentRevision ||
+		previous.LastApplyRevision != next.LastApplyRevision ||
+		previous.LastApplyStatus != next.LastApplyStatus ||
+		previous.LastApplyMessage != next.LastApplyMessage ||
+		previous.LastSeenIP != next.LastSeenIP ||
+		previous.LastSeenIPv4 != next.LastSeenIPv4 ||
+		previous.LastSeenIPv6 != next.LastSeenIPv6
+}
+
 func agentHeartbeatRequiresFullSave(previous, next storage.AgentRow) bool {
 	trim := func(value string) string {
 		return strings.TrimSpace(value)
@@ -2710,4 +2879,301 @@ func randomAgentControlToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buffer[:]), nil
+}
+
+// ---- agent list query (GET /agents paged mode, GET /agents/options) ----
+
+// Agent list status values. They follow the panel's agent status: offline
+// wins, then a failed apply, then a pending revision; upgrade marks agents
+// that need an agent upgrade before they can receive configuration.
+const (
+	AgentListStatusOnline  = "online"
+	AgentListStatusOffline = "offline"
+	AgentListStatusFailed  = "failed"
+	AgentListStatusPending = "pending"
+	AgentListStatusUpgrade = "upgrade"
+)
+
+const (
+	// MaxAgentOptionsPageSize caps /agents/options pages.
+	MaxAgentOptionsPageSize = 200
+	// DefaultAgentOptionsPageSize is the /agents/options page size when none
+	// is given.
+	DefaultAgentOptionsPageSize = 50
+	// MaxAgentOptionIDs caps ids_only results (select all matching).
+	MaxAgentOptionIDs = 10000
+)
+
+// AgentListQuery filters, sorts and pages agent summaries in memory (over
+// the cached agent snapshot). Q searches id, name, agent URL, DDNS domain,
+// reported addresses and tags ("#id=<id>" matches one ID exactly). Status
+// is one of the AgentListStatus values; Mode and Tag match exactly; IDs
+// keeps only the listed agents. Sort is a field (name, last_seen_at,
+// services_count, web_services_count, port_services_count, status, id),
+// "-" prefixed for descending; empty keeps the list order.
+type AgentListQuery struct {
+	Q        string
+	Status   string
+	Mode     string
+	Tag      string
+	IDs      []string
+	Sort     string
+	Page     int
+	PageSize int
+}
+
+// AgentListPage is one filtered page. Total counts every match; Counts
+// (all and each status) follow every filter except status.
+type AgentListPage struct {
+	Agents   []AgentSummary
+	Total    int
+	Page     int
+	PageSize int
+	Counts   map[string]int
+	// Matched is every match in sort order (before paging).
+	Matched []AgentSummary
+}
+
+// AgentOption is the lightweight picker row of /agents/options.
+type AgentOption struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Status   string   `json:"status"`
+	Online   bool     `json:"online"`
+	Mode     string   `json:"mode"`
+	Tags     []string `json:"tags"`
+	Host     string   `json:"host"`
+	LastSeen string   `json:"last_seen"`
+}
+
+// AgentListStatus is the panel status of an agent (see the AgentListStatus
+// constants; upgrade is reported through ConfigBlocked, not here).
+func AgentListStatus(agent AgentSummary) string {
+	if strings.EqualFold(strings.TrimSpace(agent.Status), "offline") {
+		return AgentListStatusOffline
+	}
+	desired := agent.DesiredRevision
+	current := agent.CurrentRevision
+	if current < 0 {
+		current = 0
+	}
+	lastApply := agent.LastApplyRevision
+	if lastApply < 0 {
+		lastApply = current
+	}
+	failed := agentListApplyFailed(agent, current, lastApply)
+	if desired > current {
+		if failed && lastApply >= desired {
+			return AgentListStatusFailed
+		}
+		return AgentListStatusPending
+	}
+	if failed {
+		return AgentListStatusFailed
+	}
+	return AgentListStatusOnline
+}
+
+func agentListApplyFailed(agent AgentSummary, current, lastApply int) bool {
+	status := agent.LastApplyStatus
+	if status == "" || status == "success" {
+		return false
+	}
+	message := strings.ToLower(agent.LastApplyMessage)
+	if strings.Contains(message, "/api/agent-revisions/") && strings.Contains(message, "/report failed") && lastApply <= current {
+		return false
+	}
+	return true
+}
+
+func agentMatchesListStatus(agent AgentSummary, status string) bool {
+	if status == AgentListStatusUpgrade {
+		return strings.TrimSpace(agent.ConfigBlocked) != ""
+	}
+	return AgentListStatus(agent) == status
+}
+
+// AgentHostLabel is the display address of an agent: the DDNS domain, the
+// agent URL host or the last reported address.
+func AgentHostLabel(agent AgentSummary) string {
+	if domain := strings.TrimSpace(agent.DdnsDomain); domain != "" {
+		return domain
+	}
+	if raw := strings.TrimSpace(agent.AgentURL); raw != "" {
+		if parsed, err := url.Parse(raw); err == nil && parsed.Hostname() != "" {
+			return parsed.Hostname()
+		}
+	}
+	for _, value := range []string{agent.LastSeenIP, agent.LastSeenIPv4, agent.LastSeenIPv6} {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// AgentOptionOf projects an agent summary into its picker row.
+func AgentOptionOf(agent AgentSummary) AgentOption {
+	tags := agent.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return AgentOption{
+		ID: agent.ID, Name: agent.Name, Status: AgentListStatus(agent),
+		Online: !strings.EqualFold(strings.TrimSpace(agent.Status), "offline"),
+		Mode:   agent.Mode, Tags: tags, Host: AgentHostLabel(agent), LastSeen: agent.LastSeenAt,
+	}
+}
+
+func agentMatchesListQuery(agent AgentSummary, q string) bool {
+	if q == "" {
+		return true
+	}
+	if strings.HasPrefix(q, "#id=") {
+		return agent.ID == strings.TrimSpace(strings.TrimPrefix(q, "#id="))
+	}
+	needle := strings.ToLower(q)
+	values := []string{agent.ID, agent.Name, agent.AgentURL, agent.DdnsDomain, agent.LastSeenIP, agent.LastSeenIPv4, agent.LastSeenIPv6}
+	values = append(values, agent.Tags...)
+	for _, value := range values {
+		if value != "" && strings.Contains(strings.ToLower(value), needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// FilterAgentList applies an AgentListQuery. Page <= 0 is page 1;
+// PageSize <= 0 returns every match on one page.
+func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage {
+	q := strings.TrimSpace(query.Q)
+	status := strings.ToLower(strings.TrimSpace(query.Status))
+	mode := strings.TrimSpace(query.Mode)
+	tag := strings.TrimSpace(query.Tag)
+	var wanted map[string]struct{}
+	if len(query.IDs) > 0 {
+		wanted = make(map[string]struct{}, len(query.IDs))
+		for _, id := range query.IDs {
+			if id = strings.TrimSpace(id); id != "" {
+				wanted[id] = struct{}{}
+			}
+		}
+	}
+	counts := map[string]int{
+		"all":                  0,
+		AgentListStatusOnline:  0,
+		AgentListStatusOffline: 0,
+		AgentListStatusFailed:  0,
+		AgentListStatusPending: 0,
+		AgentListStatusUpgrade: 0,
+	}
+	matched := make([]AgentSummary, 0, len(agents))
+	for _, agent := range agents {
+		if wanted != nil {
+			if _, ok := wanted[agent.ID]; !ok {
+				continue
+			}
+		}
+		if mode != "" && agent.Mode != mode {
+			continue
+		}
+		if tag != "" && !containsString(agent.Tags, tag) {
+			continue
+		}
+		if !agentMatchesListQuery(agent, q) {
+			continue
+		}
+		counts["all"]++
+		counts[AgentListStatus(agent)]++
+		if strings.TrimSpace(agent.ConfigBlocked) != "" {
+			counts[AgentListStatusUpgrade]++
+		}
+		if status != "" && !agentMatchesListStatus(agent, status) {
+			continue
+		}
+		matched = append(matched, agent)
+	}
+	sortAgentList(matched, query.Sort)
+	page, pageSize := query.Page, query.PageSize
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = len(matched)
+		if pageSize == 0 {
+			pageSize = 1
+		}
+	}
+	start, end := len(matched), len(matched)
+	if pageIndex := page - 1; pageIndex <= (len(matched)-1)/pageSize {
+		start = pageIndex * pageSize
+		end = start + pageSize
+		if end > len(matched) {
+			end = len(matched)
+		}
+	}
+	return AgentListPage{
+		Agents: append([]AgentSummary{}, matched[start:end]...), Total: len(matched),
+		Page: page, PageSize: pageSize, Counts: counts, Matched: matched,
+	}
+}
+
+func sortAgentList(agents []AgentSummary, order string) {
+	order = strings.TrimSpace(order)
+	if order == "" {
+		return
+	}
+	desc := strings.HasPrefix(order, "-")
+	key := strings.TrimPrefix(order, "-")
+	byName := func(left, right *AgentSummary) int {
+		if compared := strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name)); compared != 0 {
+			return compared
+		}
+		return strings.Compare(left.ID, right.ID)
+	}
+	total := func(agent *AgentSummary) int { return agent.ServicesCount.Web + agent.ServicesCount.Port }
+	primary := func(left, right *AgentSummary) int { return 0 }
+	switch key {
+	case "name":
+		primary = byName
+	case "id":
+		primary = func(left, right *AgentSummary) int { return strings.Compare(left.ID, right.ID) }
+	case "status":
+		primary = func(left, right *AgentSummary) int { return strings.Compare(AgentListStatus(*left), AgentListStatus(*right)) }
+	case "services_count":
+		primary = func(left, right *AgentSummary) int { return total(left) - total(right) }
+	case "web_services_count", "http_rules_count":
+		primary = func(left, right *AgentSummary) int { return left.ServicesCount.Web - right.ServicesCount.Web }
+	case "port_services_count", "l4_rules_count":
+		primary = func(left, right *AgentSummary) int { return left.ServicesCount.Port - right.ServicesCount.Port }
+	case "last_seen_at":
+		primary = func(left, right *AgentSummary) int {
+			return agentLastSeenUnix(left).Compare(agentLastSeenUnix(right))
+		}
+	default:
+		return
+	}
+	slices.SortStableFunc(agents, func(left, right AgentSummary) int {
+		compared := primary(&left, &right)
+		if desc {
+			compared = -compared
+		}
+		if compared != 0 {
+			return compared
+		}
+		// Ties stay ascending by name, then ID, in both directions.
+		return byName(&left, &right)
+	})
+}
+
+func agentLastSeenUnix(agent *AgentSummary) time.Time {
+	if agent.IsLocal {
+		// The local agent is always live.
+		return time.Unix(1<<40, 0)
+	}
+	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(agent.LastSeenAt))
+	if err != nil {
+		return time.Time{}
+	}
+	return parsed
 }

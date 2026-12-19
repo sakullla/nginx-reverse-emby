@@ -63,6 +63,16 @@ func (h *scHarness) apply(agentIDs ...string) {
 	}
 }
 
+// reconcile runs one reconciler pass. List and Get are read-only: deletions
+// and cutovers advance in the reconciler (every 20s in production) and in
+// the explicit operations.
+func (h *scHarness) reconcile() {
+	h.t.Helper()
+	if err := h.svc.Reconcile(context.Background()); err != nil {
+		h.t.Fatalf("reconcile: %v", err)
+	}
+}
+
 func (h *scHarness) applyAll() {
 	ids := make([]string, 0, len(h.agents.agents))
 	for id := range h.agents.agents {
@@ -97,8 +107,10 @@ func (h *scHarness) create(input ServiceInput) ServiceMutationResult {
 	return result
 }
 
+// get reads a service the way the panel does after the reconciler ran.
 func (h *scHarness) get(id int) ServiceView {
 	h.t.Helper()
+	h.reconcile()
 	view, err := h.svc.Get(context.Background(), id)
 	if err != nil {
 		h.t.Fatalf("get %d: %v", id, err)
@@ -833,7 +845,8 @@ func TestServiceCenterListPageAttentionFilterAndCounts(t *testing.T) {
 		t.Fatalf("counts[attention] = %d, want 4 (counts=%#v)", allPage.Counts[ServiceStatusAttention], allPage.Counts)
 	}
 
-	// status=attention returns the 4 services needing attention and preserves global counts.
+	// status=attention returns the 4 services needing attention; counts
+	// follow every filter except kind, so all equals the attention set.
 	attentionPage, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusAttention})
 	if err != nil {
 		t.Fatal(err)
@@ -841,7 +854,7 @@ func TestServiceCenterListPageAttentionFilterAndCounts(t *testing.T) {
 	if attentionPage.Total != 4 || len(attentionPage.Items) != 4 {
 		t.Fatalf("attention page total=%d len=%d, want 4", attentionPage.Total, len(attentionPage.Items))
 	}
-	if attentionPage.Counts["all"] != 6 || attentionPage.Counts[ServiceStatusAttention] != 4 {
+	if attentionPage.Counts["all"] != 4 || attentionPage.Counts[ServiceStatusAttention] != 4 {
 		t.Fatalf("attention page counts = %#v", attentionPage.Counts)
 	}
 	gotIDs := make(map[int]bool, len(attentionPage.Items))

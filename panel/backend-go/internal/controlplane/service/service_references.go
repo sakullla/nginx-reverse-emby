@@ -283,3 +283,82 @@ func ruleEntriesReferencingListener(ctx context.Context, store interface {
 	}
 	return sortServiceReferences(refs), nil
 }
+
+// serviceCertificateHostIndex maps the HTTPS entry hosts of web services
+// (current and cutover-previous configurations) to the services using
+// them, so certificate usage is found by host lookups instead of matching
+// every certificate against every service.
+type serviceCertificateHostIndex struct {
+	byHost   map[string][]int
+	byParent map[string][]int
+	refs     []ServiceReference
+	hosts    []string
+}
+
+func newServiceCertificateHostIndex(services []storage.Service) *serviceCertificateHostIndex {
+	index := &serviceCertificateHostIndex{byHost: map[string][]int{}, byParent: map[string][]int{}}
+	for _, service := range services {
+		for _, config := range serviceRuntimeConfigs(service) {
+			if config.Kind != storage.ServiceKindWeb {
+				continue
+			}
+			host, ok := serviceHTTPSHost(config.Entry.FrontendURL)
+			if !ok {
+				continue
+			}
+			position := len(index.refs)
+			index.refs = append(index.refs, serviceReferenceOf(service))
+			index.hosts = append(index.hosts, host)
+			index.byHost[host] = append(index.byHost[host], position)
+			if dot := strings.IndexByte(host, '.'); dot >= 0 {
+				parent := host[dot+1:]
+				index.byParent[parent] = append(index.byParent[parent], position)
+			}
+		}
+	}
+	return index
+}
+
+// usage returns the services whose HTTPS entry host the certificate covers,
+// with the result of servicesUsingCertificate.
+func (index *serviceCertificateHostIndex) usage(cert ManagedCertificate) []ServiceReference {
+	refs := []ServiceReference{}
+	if !cert.Enabled || !strings.EqualFold(defaultString(cert.Usage, "https"), "https") && cert.Usage != "mixed" {
+		return refs
+	}
+	scope := defaultString(cert.Scope, "domain")
+	domain := strings.ToLower(normalizeCertificateHost(cert.Domain))
+	candidates := append([]int(nil), index.byHost[domain]...)
+	if scope != "ip" && isWildcardCertificateDomain(domain) {
+		candidates = append(candidates, index.byParent[strings.TrimPrefix(domain, "*.")]...)
+	}
+	seen := map[int]struct{}{}
+	probe := ManagedCertificate{Domain: cert.Domain, Scope: scope}
+	for _, position := range candidates {
+		ref := index.refs[position]
+		if _, dup := seen[ref.ID]; dup {
+			continue
+		}
+		host := index.hosts[position]
+		if (scope == "ip") != isIPAddress(host) {
+			continue
+		}
+		if doesManagedCertificateMatchHost(probe, host) {
+			seen[ref.ID] = struct{}{}
+			refs = append(refs, ref)
+		}
+	}
+	return sortServiceReferences(refs)
+}
+
+// servicesUsingCertificates is the batch form of servicesUsingCertificate:
+// result[i] lists the services using certs[i]. It indexes the services once
+// (O(S + C) lookups instead of O(C×S) matches).
+func servicesUsingCertificates(services []storage.Service, certs []ManagedCertificate) [][]ServiceReference {
+	index := newServiceCertificateHostIndex(services)
+	result := make([][]ServiceReference, len(certs))
+	for position, cert := range certs {
+		result[position] = index.usage(cert)
+	}
+	return result
+}

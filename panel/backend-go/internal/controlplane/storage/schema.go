@@ -172,6 +172,9 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 	if err := upgradeExistingLegacyRuleTables(tx); err != nil {
 		return err
 	}
+	if err := ensureServiceAgentIndex(tx); err != nil {
+		return err
+	}
 	if err := cleanupLegacyPluginIndexes(ctx, db); err != nil {
 		return err
 	}
@@ -1681,4 +1684,21 @@ func canonicalJSONIsEmptyArray(raw string) bool {
 	default:
 		return false
 	}
+}
+
+// serviceAgentIndexName indexes services.service_agent_id for the direct
+// queries by service node (the services table already indexes kind and
+// entry_agent_id through its model tags).
+const serviceAgentIndexName = "idx_services_service_agent"
+
+// ensureServiceAgentIndex adds the service-node index idempotently. Existing
+// rows are untouched, so no data migration is needed.
+func ensureServiceAgentIndex(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&ServiceRow{}) {
+		return nil
+	}
+	if tx.Migrator().HasIndex(&ServiceRow{}, serviceAgentIndexName) {
+		return nil
+	}
+	return tx.Exec("CREATE INDEX " + serviceAgentIndexName + " ON services(service_agent_id)").Error
 }

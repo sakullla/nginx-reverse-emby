@@ -79,6 +79,93 @@ func (s *GormStore) ListAgents(ctx context.Context) ([]AgentRow, error) {
 	return agents, nil
 }
 
+// GetAgent reads one agent row by ID (a single-row lookup instead of loading
+// the whole agents table). found is false when no such agent exists.
+func (s *GormStore) GetAgent(ctx context.Context, agentID string) (AgentRow, bool, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return AgentRow{}, false, nil
+	}
+	var rows []AgentRow
+	if err := s.db.WithContext(ctx).Where("id = ?", agentID).Limit(1).Find(&rows).Error; err != nil {
+		return AgentRow{}, false, err
+	}
+	if len(rows) == 0 {
+		return AgentRow{}, false, nil
+	}
+	normalizeAgentRow(&rows[0])
+	return rows[0], true, nil
+}
+
+// readModelFingerprintQuery aggregates, in one statement, the columns whose
+// change makes cached read models (service and agent snapshots) outdated:
+// service rows, relay listeners, managed certificates, the revision
+// columns of agents and the local agent apply state. Heartbeat-only columns
+// (last_seen_at, reported stats) are deliberately left out so heartbeats do
+// not defeat the cache; their effect is bounded by the cache TTL.
+const readModelFingerprintQuery = `SELECT
+ (SELECT COUNT(*) FROM services) AS services_count,
+ (SELECT COALESCE(MAX(updated_at), '') FROM services) AS services_updated,
+ (SELECT COALESCE(SUM(revision), 0) FROM services) AS services_revision,
+ (SELECT COUNT(*) FROM relay_listeners) AS listeners_count,
+ (SELECT COALESCE(SUM(revision), 0) FROM relay_listeners) AS listeners_revision,
+ (SELECT COUNT(*) FROM managed_certificates) AS certs_count,
+ (SELECT COALESCE(SUM(revision), 0) FROM managed_certificates) AS certs_revision,
+ (SELECT COALESCE(MAX(last_issue_at), '') FROM managed_certificates) AS certs_issued,
+ (SELECT COUNT(*) FROM agents) AS agents_count,
+ (SELECT COALESCE(SUM(desired_revision), 0) FROM agents) AS agents_desired,
+ (SELECT COALESCE(SUM(last_apply_revision), 0) FROM agents) AS agents_applied,
+ (SELECT COALESCE(SUM(current_revision), 0) FROM agents) AS agents_current,
+ (SELECT COALESCE(MAX(desired_revision), 0) FROM local_agent_state) AS local_desired,
+ (SELECT COALESCE(MAX(last_apply_revision), 0) FROM local_agent_state) AS local_applied,
+ (SELECT COALESCE(MAX(current_revision), 0) FROM local_agent_state) AS local_current,
+ (SELECT COALESCE(MAX(last_apply_status), '') FROM local_agent_state) AS local_status,
+ (SELECT COUNT(*) FROM version_policy) AS version_policies_count,
+ (SELECT COUNT(*) FROM egress_profiles) AS egress_count,
+ (SELECT COALESCE(SUM(revision), 0) FROM egress_profiles) AS egress_revision`
+
+// ReadModelFingerprint returns a cheap digest of the data behind the cached
+// service and agent read models. It is one SQL statement; equal values mean
+// none of the tracked columns changed since the previous call.
+func (s *GormStore) ReadModelFingerprint(ctx context.Context) (string, error) {
+	rows, err := s.db.WithContext(ctx).Raw(readModelFingerprintQuery).Rows()
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if !rows.Next() {
+		return "", rows.Err()
+	}
+	values := make([]any, len(columns))
+	targets := make([]any, len(columns))
+	for index := range values {
+		targets[index] = &values[index]
+	}
+	if err := rows.Scan(targets...); err != nil {
+		return "", err
+	}
+	var builder strings.Builder
+	for index, value := range values {
+		if index > 0 {
+			builder.WriteByte('|')
+		}
+		switch typed := value.(type) {
+		case nil:
+		case []byte:
+			builder.Write(typed)
+		case time.Time:
+			builder.WriteString(typed.UTC().Format(time.RFC3339Nano))
+		default:
+			fmt.Fprint(&builder, typed)
+		}
+	}
+	return builder.String(), rows.Err()
+}
+
 func (s *GormStore) GetAgentTrafficState(ctx context.Context, agentID string) (bool, string, bool, error) {
 	if agentID == "" || agentID == s.localAgentID {
 		return false, "", false, nil

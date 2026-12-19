@@ -472,6 +472,7 @@ func NewRouter(deps Dependencies) (http.Handler, error) {
 		mux.Handle(prefix+"/pki/activation", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePKIActivation)))
 		mux.Handle(prefix+"/pki/operations/{operationID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handlePKIOperation)))
 		mux.Handle(prefix+"/agents", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgents)))
+		mux.Handle(prefix+"/agents/options", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentOptions)))
 		mux.Handle(prefix+"/agents/monitor-stream", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgentMonitorStream)))
 		mux.Handle(prefix+"/metrics", resolved.requireMetricsOrPanelToken(http.HandlerFunc(resolved.handleObservabilityMetrics)))
 		mux.Handle(prefix+"/agents/{agentID}", resolved.requirePanelToken(http.HandlerFunc(resolved.handleAgent)))

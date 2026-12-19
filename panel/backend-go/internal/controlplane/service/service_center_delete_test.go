@@ -57,6 +57,7 @@ func TestServiceCenterDeleteRemovesUnusedManagedListener(t *testing.T) {
 		t.Fatalf("required revisions = %#v", deletion.RequiredRevision)
 	}
 	h.applyAll()
+	h.reconcile() // deletions finish in the reconciler, not on reads
 	if _, err := h.svc.Get(context.Background(), id); !errors.Is(err, ErrServiceNotFound) {
 		t.Fatalf("applied deletion still visible: %v", err)
 	}
@@ -87,6 +88,7 @@ func TestServiceCenterDeleteKeepsSharedListener(t *testing.T) {
 		t.Fatalf("kept listener still owned by the deleted service: %v", *row.ManagedByServiceID)
 	}
 	h.applyAll()
+	h.reconcile() // deletions finish in the reconciler, not on reads
 	if view := h.get(other.Service.ID); view.Status != ServiceStatusActive {
 		t.Fatalf("remaining service affected: %s (%s)", view.Status, view.StatusReason)
 	}
@@ -127,6 +129,7 @@ func TestServiceCenterDeleteWaitsForOfflineNode(t *testing.T) {
 	}
 	h.setOffline("edge-a", false)
 	h.apply("edge-a")
+	h.reconcile() // deletions finish in the reconciler, not on reads
 	if _, err := h.svc.Get(context.Background(), created.Service.ID); !errors.Is(err, ErrServiceNotFound) {
 		t.Fatalf("deletion did not finish after the node applied it: %v", err)
 	}

@@ -79,15 +79,32 @@ func (d Dependencies) handleServices(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// listServices serves GET /services. agent_id (or the legacy agentId)
+// selects the entry node only; via_agent_id selects services whose path
+// uses the node anywhere. Counts follow every filter except kind and
+// facets=tags returns tag counts over every filter except tag. Restricted
+// actors only see (and count) the services whose entry they may access.
 func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 	values := r.URL.Query()
+	agentID := strings.TrimSpace(values.Get("agent_id"))
+	if agentID == "" {
+		agentID = strings.TrimSpace(values.Get("agentId"))
+	}
 	query := service.ServiceListQuery{
-		Kind:    strings.TrimSpace(values.Get("kind")),
-		AgentID: strings.TrimSpace(values.Get("agent_id")),
-		Status:  strings.TrimSpace(values.Get("status")),
-		Tag:     strings.TrimSpace(values.Get("tag")),
-		Q:       strings.TrimSpace(values.Get("q")),
-		Sort:    strings.TrimSpace(values.Get("sort")),
+		Kind:       strings.TrimSpace(values.Get("kind")),
+		AgentID:    agentID,
+		ViaAgentID: strings.TrimSpace(values.Get("via_agent_id")),
+		Status:     strings.TrimSpace(values.Get("status")),
+		Tag:        strings.TrimSpace(values.Get("tag")),
+		Q:          strings.TrimSpace(values.Get("q")),
+		Sort:       strings.TrimSpace(values.Get("sort")),
+		Facets:     parseCSVQuery(values.Get("facets")),
+	}
+	if id := parseOptionalIntQuery(values.Get("egress_profile_id")); id != nil {
+		query.EgressProfileID = *id
+	}
+	if id := parseOptionalIntQuery(values.Get("relay_listener_id")); id != nil {
+		query.RelayListenerID = *id
 	}
 	for _, field := range []struct {
 		name   string
@@ -107,95 +124,19 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 	if query.PageSize > service.MaxListPageSize {
 		query.PageSize = service.MaxListPageSize
 	}
-	if !d.accessFilteringActive(r.Context()) {
-		page, err := d.ServiceService.ListPage(r.Context(), query)
-		if err != nil {
-			writeServiceError(w, err)
-			return
+	if d.accessFilteringActive(r.Context()) {
+		ctx := r.Context()
+		query.Visible = func(view service.ServiceView) (bool, error) {
+			return d.serviceVisible(ctx, view)
 		}
-		writeServiceListPage(w, page)
-		return
 	}
-	// Restricted actors see the services whose entry they may access; filter
-	// before paging so totals stay exact. Counts keep the unrestricted
-	// semantics (every visible service by kind, independent of the list
-	// filters) so the kind tabs do not change with the active filter.
-	requestedPage, requestedSize := query.Page, query.PageSize
-	everything, err := d.ServiceService.ListPage(r.Context(), service.ServiceListQuery{Page: 1})
+	page, err := d.ServiceService.ListPage(r.Context(), query)
 	if err != nil {
+		// Visibility checks fail with access-control errors (401/403).
 		writeServiceError(w, err)
 		return
 	}
-	visibleIDs := make(map[int]struct{}, len(everything.Items))
-	counts := map[string]int{
-		"all":                          0,
-		storage.ServiceKindWeb:         0,
-		storage.ServiceKindPort:        0,
-		service.ServiceStatusAttention: 0,
-	}
-	for _, view := range everything.Items {
-		ok, err := d.serviceVisible(r.Context(), view)
-		if err != nil {
-			writeAccessError(w, err)
-			return
-		}
-		if ok {
-			visibleIDs[view.ID] = struct{}{}
-			counts["all"]++
-			counts[view.Kind]++
-			if service.ServiceNeedsAttention(view) {
-				counts[service.ServiceStatusAttention]++
-			}
-		}
-	}
-	query.Page, query.PageSize = 1, 0
-	all, err := d.ServiceService.ListPage(r.Context(), query)
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-	visible := make([]service.ServiceView, 0, len(all.Items))
-	for _, view := range all.Items {
-		if _, ok := visibleIDs[view.ID]; ok {
-			visible = append(visible, view)
-		}
-	}
-	writeServiceListPage(w, pageServiceViews(visible, requestedPage, requestedSize, counts))
-}
-
-func pageServiceViews(views []service.ServiceView, page, pageSize int, counts map[string]int) service.ServiceListPage {
-	if counts == nil {
-		counts = map[string]int{
-			"all":                          len(views),
-			storage.ServiceKindWeb:         0,
-			storage.ServiceKindPort:        0,
-			service.ServiceStatusAttention: 0,
-		}
-		for _, view := range views {
-			counts[view.Kind]++
-			if service.ServiceNeedsAttention(view) {
-				counts[service.ServiceStatusAttention]++
-			}
-		}
-	}
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = len(views)
-		if pageSize == 0 {
-			pageSize = 1
-		}
-	}
-	start := (page - 1) * pageSize
-	if start > len(views) {
-		start = len(views)
-	}
-	end := start + pageSize
-	if end > len(views) {
-		end = len(views)
-	}
-	return service.ServiceListPage{Items: views[start:end], Total: len(views), Page: page, PageSize: pageSize, Counts: counts}
+	writeServiceListPage(w, page)
 }
 
 func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage) {
@@ -203,14 +144,18 @@ func writeServiceListPage(w http.ResponseWriter, page service.ServiceListPage) {
 	if items == nil {
 		items = []service.ServiceView{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"ok":        true,
 		"services":  items,
 		"total":     page.Total,
 		"page":      page.Page,
 		"page_size": page.PageSize,
 		"counts":    page.Counts,
-	})
+	}
+	if page.Facets != nil {
+		payload["facets"] = page.Facets
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (d Dependencies) serviceVisible(ctx context.Context, view service.ServiceView) (bool, error) {

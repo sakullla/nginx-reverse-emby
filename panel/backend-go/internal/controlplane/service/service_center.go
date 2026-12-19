@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
@@ -143,23 +144,40 @@ type ServiceMutationResult struct {
 	Warnings  []string          `json:"warnings,omitempty"`
 }
 
+// ServiceListQuery filters, sorts and pages the service list.
+//
+// AgentID matches the entry node only (R13); ViaAgentID matches a service
+// whose entry, service node or any path node is the agent (the meaning
+// agent_id had before). EgressProfileID and RelayListenerID select the
+// services using that profile or listener. Facets names extra aggregates to
+// return (ServiceFacetTags). Visible, when set, hides the services a
+// restricted caller may not see before anything is counted.
 type ServiceListQuery struct {
-	Kind     string
-	AgentID  string
-	Status   string
-	Tag      string
-	Q        string
-	Page     int
-	PageSize int
-	Sort     string
+	Kind            string
+	AgentID         string
+	ViaAgentID      string
+	Status          string
+	Tag             string
+	Q               string
+	EgressProfileID int
+	RelayListenerID int
+	Page            int
+	PageSize        int
+	Sort            string
+	Facets          []string
+	Visible         func(ServiceView) (bool, error)
 }
 
+// ServiceListPage is one page of services. Counts (all, web, port,
+// attention) follow every filter except kind; Facets["tags"] maps each tag
+// to its count over every filter except tag.
 type ServiceListPage struct {
-	Items    []ServiceView  `json:"items"`
-	Total    int            `json:"total"`
-	Page     int            `json:"page"`
-	PageSize int            `json:"page_size"`
-	Counts   map[string]int `json:"counts"`
+	Items    []ServiceView             `json:"items"`
+	Total    int                       `json:"total"`
+	Page     int                       `json:"page"`
+	PageSize int                       `json:"page_size"`
+	Counts   map[string]int            `json:"counts"`
+	Facets   map[string]map[string]int `json:"facets,omitempty"`
 }
 
 // serviceCenterStore is the persistence ServiceService needs outside the
@@ -259,6 +277,12 @@ type ServiceServiceDeps struct {
 	// certificate issuer selection.
 	DNSTokenProviderReady func() bool
 	DNSCredential         func(context.Context, string) (DNSCredential, error)
+	// Invalidation is the bus the snapshot follows and every mutation
+	// publishes to; nil uses DefaultInvalidationBus.
+	Invalidation *InvalidationBus
+	// SnapshotTTL bounds how long an uninvalidated snapshot is reused;
+	// zero uses DefaultReadSnapshotTTL.
+	SnapshotTTL time.Duration
 }
 
 // serviceCertificateIssuer reschedules issuance of a managed certificate
@@ -293,6 +317,14 @@ type ServiceService struct {
 	locksMu  sync.Mutex
 	locks    map[int]*sync.Mutex
 	reserved map[int]struct{}
+
+	// Read model: List, ListPage, Get and Reconcile read the snapshot;
+	// mutations invalidate it through bus.
+	bus            *InvalidationBus
+	snapshots      readSnapshotCache[serviceSnapshot]
+	snapshotTTL    time.Duration
+	snapshotClock  func() time.Time
+	snapshotBuilds atomic.Int64
 }
 
 func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceService {
@@ -300,9 +332,16 @@ func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceServi
 		cfg: cfg, store: deps.Store, agents: deps.Agents, relays: deps.Relays, certs: deps.Certs,
 		probes: deps.Probes, committer: deps.Committer, certPlans: deps.Certificates,
 		allocateID: deps.AllocateID, now: deps.Now,
+		bus: deps.Invalidation, snapshotTTL: deps.SnapshotTTL, snapshotClock: time.Now,
 	}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.bus == nil {
+		s.bus = DefaultInvalidationBus()
+	}
+	if s.snapshotTTL <= 0 {
+		s.snapshotTTL = DefaultReadSnapshotTTL
 	}
 	if s.probes == nil && deps.Tasks != nil {
 		s.probes = taskServiceProbeRunner{tasks: deps.Tasks, timeout: serviceProbeTimeout}
@@ -324,9 +363,43 @@ func NewServiceService(cfg config.Config, deps ServiceServiceDeps) *ServiceServi
 	if s.allocateID == nil {
 		s.allocateID = s.defaultAllocateID
 	}
+	// Every revision commit and service-managed listener change invalidates
+	// the snapshot as soon as it happened, also inside multi-step writes
+	// (cutover retirement, deletion cleanup).
+	if s.committer != nil {
+		s.committer = invalidatingServiceCommitter{inner: s.committer, bus: s.bus}
+	}
+	if s.relays != nil {
+		s.relays = invalidatingServiceRelays{serviceCenterRelayAPI: s.relays, bus: s.bus}
+	}
 	s.locks = map[int]*sync.Mutex{}
 	s.reserved = map[int]struct{}{}
 	return s
+}
+
+type invalidatingServiceCommitter struct {
+	inner serviceCommitter
+	bus   *InvalidationBus
+}
+
+func (c invalidatingServiceCommitter) Commit(ctx context.Context, commit serviceCommit) (serviceCommitResult, error) {
+	defer c.bus.Invalidate()
+	return c.inner.Commit(ctx, commit)
+}
+
+type invalidatingServiceRelays struct {
+	serviceCenterRelayAPI
+	bus *InvalidationBus
+}
+
+func (r invalidatingServiceRelays) Create(ctx context.Context, agentID string, input RelayListenerInput) (RelayListener, error) {
+	defer r.bus.Invalidate()
+	return r.serviceCenterRelayAPI.Create(ctx, agentID, input)
+}
+
+func (r invalidatingServiceRelays) Delete(ctx context.Context, agentID string, id int) (RelayListener, error) {
+	defer r.bus.Invalidate()
+	return r.serviceCenterRelayAPI.Delete(ctx, agentID, id)
 }
 
 func (s *ServiceService) serviceMutex(id int) *sync.Mutex {
@@ -401,25 +474,15 @@ func (s *ServiceService) defaultAllocateID(ctx context.Context) (int, error) {
 	return next, nil
 }
 
-// List returns every service with its observed state.
+// List returns every service with its observed state. It reads the cached
+// snapshot and never writes: deletions and cutovers advance in Reconcile and
+// in the explicit operations.
 func (s *ServiceService) List(ctx context.Context) ([]ServiceView, error) {
-	facts, err := s.loadFacts(ctx)
+	snap, err := s.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	services := append([]storage.Service(nil), facts.services...)
-	views := make([]ServiceView, 0, len(services))
-	for _, service := range services {
-		current, gone, err := s.observe(ctx, service, facts)
-		if err != nil {
-			return nil, err
-		}
-		if gone {
-			continue
-		}
-		views = append(views, s.present(current, facts))
-	}
-	return views, nil
+	return append([]ServiceView(nil), snap.views...), nil
 }
 
 // ServiceNeedsAttention reports whether a service needs operator attention:
@@ -438,68 +501,14 @@ func ServiceNeedsAttention(view ServiceView) bool {
 	return false
 }
 
-// ListPage filters, sorts and pages the observed services.
+// ListPage filters, counts, sorts and pages the observed services from the
+// snapshot indexes.
 func (s *ServiceService) ListPage(ctx context.Context, query ServiceListQuery) (ServiceListPage, error) {
-	views, err := s.List(ctx)
+	snap, err := s.snapshot(ctx)
 	if err != nil {
 		return ServiceListPage{}, err
 	}
-	counts := map[string]int{
-		"all":                  len(views),
-		storage.ServiceKindWeb: 0,
-		storage.ServiceKindPort: 0,
-		ServiceStatusAttention: 0,
-	}
-	filtered := make([]ServiceView, 0, len(views))
-	q := strings.ToLower(strings.TrimSpace(query.Q))
-	for _, view := range views {
-		counts[view.Kind]++
-		if ServiceNeedsAttention(view) {
-			counts[ServiceStatusAttention]++
-		}
-		if kind := strings.TrimSpace(query.Kind); kind != "" && kind != "all" && view.Kind != kind {
-			continue
-		}
-		if agentID := strings.TrimSpace(query.AgentID); agentID != "" && !serviceUsesAgent(view, agentID) {
-			continue
-		}
-		if status := strings.TrimSpace(query.Status); status != "" {
-			if status == ServiceStatusAttention {
-				if !ServiceNeedsAttention(view) {
-					continue
-				}
-			} else if view.Status != status {
-				continue
-			}
-		}
-		if tag := strings.TrimSpace(query.Tag); tag != "" && !containsString(view.Tags, tag) {
-			continue
-		}
-		if q != "" && !serviceMatchesQuery(view, q) {
-			continue
-		}
-		filtered = append(filtered, view)
-	}
-	sortServiceViews(filtered, query.Sort)
-	page, pageSize := query.Page, query.PageSize
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = len(filtered)
-		if pageSize == 0 {
-			pageSize = 1
-		}
-	}
-	start := (page - 1) * pageSize
-	end := start + pageSize
-	if start > len(filtered) {
-		start = len(filtered)
-	}
-	if end > len(filtered) {
-		end = len(filtered)
-	}
-	return ServiceListPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize, Counts: counts}, nil
+	return snap.listPage(query)
 }
 
 func serviceUsesAgent(view ServiceView, agentID string) bool {
@@ -515,74 +524,50 @@ func serviceUsesAgent(view ServiceView, agentID string) bool {
 }
 
 func serviceMatchesQuery(view ServiceView, q string) bool {
-	values := []string{view.Name, strconv.Itoa(view.ID), view.Entry.FrontendURL, view.EntryAgentID, view.ServiceAgentID}
-	if view.Entry.ListenPort > 0 {
-		values = append(values, strconv.Itoa(view.Entry.ListenPort))
-	}
-	values = append(values, view.Entry.SNIHosts...)
-	values = append(values, view.Tags...)
-	for _, backend := range view.Backends {
-		values = append(values, backend.URL, backend.Host)
-	}
-	for _, value := range values {
-		if strings.Contains(strings.ToLower(value), q) {
-			return true
-		}
-	}
-	return false
+	return strings.Contains(serviceSearchText(view), strings.ToLower(q))
 }
 
 func sortServiceViews(views []ServiceView, order string) {
-	order = strings.TrimSpace(order)
-	desc := strings.HasPrefix(order, "-")
-	key := strings.TrimPrefix(order, "-")
-	less := func(i, j int) bool { return views[i].ID < views[j].ID }
-	switch key {
-	case "name":
-		less = func(i, j int) bool {
-			if views[i].Name == views[j].Name {
-				return views[i].ID < views[j].ID
-			}
-			return strings.ToLower(views[i].Name) < strings.ToLower(views[j].Name)
-		}
-	case "updated_at":
-		less = func(i, j int) bool {
-			if views[i].UpdatedAt == views[j].UpdatedAt {
-				return views[i].ID < views[j].ID
-			}
-			return views[i].UpdatedAt < views[j].UpdatedAt
-		}
-	case "status":
-		less = func(i, j int) bool {
-			if views[i].Status == views[j].Status {
-				return views[i].ID < views[j].ID
-			}
-			return views[i].Status < views[j].Status
-		}
+	indexes := make([]int, len(views))
+	for index := range indexes {
+		indexes[index] = index
 	}
-	sort.SliceStable(views, func(i, j int) bool {
-		if desc {
-			return less(j, i)
-		}
-		return less(i, j)
-	})
+	sortServiceIndexes(views, indexes, order)
+	sorted := make([]ServiceView, len(views))
+	for position, index := range indexes {
+		sorted[position] = views[index]
+	}
+	copy(views, sorted)
 }
 
-// Get returns one observed service. A deletion that completed while
-// observing returns ErrServiceNotFound.
+// Get returns one observed service from the snapshot. A service the
+// snapshot does not know yet (written by a path that does not publish to
+// the invalidation bus) forces one rebuild before ErrServiceNotFound.
 func (s *ServiceService) Get(ctx context.Context, id int) (ServiceView, error) {
-	service, facts, err := s.loadService(ctx, id)
-	if err != nil {
-		return ServiceView{}, err
-	}
-	current, gone, err := s.observe(ctx, service, facts)
-	if err != nil {
-		return ServiceView{}, err
-	}
-	if gone {
+	if id <= 0 {
 		return ServiceView{}, ErrServiceNotFound
 	}
-	return s.present(current, facts), nil
+	snap, err := s.snapshot(ctx)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	if index, ok := snap.byID[id]; ok {
+		return snap.views[index], nil
+	}
+	if _, found, err := s.store.GetService(ctx, id); err != nil {
+		return ServiceView{}, err
+	} else if !found {
+		return ServiceView{}, ErrServiceNotFound
+	}
+	s.invalidate()
+	snap, err = s.snapshot(ctx)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	if index, ok := snap.byID[id]; ok {
+		return snap.views[index], nil
+	}
+	return ServiceView{}, ErrServiceNotFound
 }
 
 // observe advances one service from the observed node state unless a write
@@ -611,12 +596,39 @@ func (s *ServiceService) observe(ctx context.Context, service storage.Service, f
 }
 
 // Reconcile advances every service once: automatic cutover retirement,
-// cutover and deletion completion. Get and List do the same per service.
-// The caller schedules it periodically so cutovers and deletions finish
-// without anyone opening the panel.
+// cutover and deletion completion. It is the only read-triggered place
+// these advance (List and Get are read-only). The snapshot tells whether
+// anything is pending; only then fresh facts are loaded. The caller
+// schedules it periodically so cutovers and deletions finish without anyone
+// opening the panel.
 func (s *ServiceService) Reconcile(ctx context.Context) error {
-	_, err := s.List(ctx)
-	return err
+	snap, err := s.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if !snap.pending {
+		return nil
+	}
+	facts, err := s.loadFacts(ctx)
+	if err != nil {
+		return err
+	}
+	advanced := false
+	defer func() {
+		if advanced {
+			s.invalidate()
+		}
+	}()
+	for _, service := range append([]storage.Service(nil), facts.services...) {
+		if !serviceIsDeleting(service) && service.State.Cutover == nil {
+			continue
+		}
+		advanced = true
+		if _, _, err := s.observe(ctx, service, facts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Preview is a dry run of create (id nil) or replace (id set): it returns
@@ -655,6 +667,7 @@ func (s *ServiceService) Preview(ctx context.Context, id *int, input ServiceInpu
 // mutation. Field errors are returned as servicespec errors and nothing is
 // written.
 func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (ServiceMutationResult, error) {
+	defer s.invalidate()
 	id, release, err := s.reserveServiceID(ctx)
 	defer release()
 	if err != nil {
@@ -679,6 +692,7 @@ func (s *ServiceService) Create(ctx context.Context, input ServiceInput) (Servic
 // Update replaces the service definition. Entry changes on the same node are
 // applied atomically; entry moves to another node start a cutover.
 func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput) (ServiceMutationResult, error) {
+	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
@@ -697,6 +711,7 @@ func (s *ServiceService) Update(ctx context.Context, id int, input ServiceInput)
 
 // Patch changes name, tags, enabled or the client check.
 func (s *ServiceService) Patch(ctx context.Context, id int, patch ServicePatch) (ServiceMutationResult, error) {
+	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
@@ -762,6 +777,7 @@ func (s *ServiceService) patch(ctx context.Context, facts *serviceFacts, previou
 // Retry re-probes, re-plans and re-publishes the current configuration. On a
 // deleting service it retries the cleanup of managed resources.
 func (s *ServiceService) Retry(ctx context.Context, id int) (ServiceMutationResult, error) {
+	defer s.invalidate()
 	unlock := s.lockService(id)
 	defer unlock()
 	previous, facts, err := s.loadService(ctx, id)
@@ -818,6 +834,7 @@ func (s *ServiceService) reissueCertificate(ctx context.Context, result ServiceM
 
 // Batch applies enable, disable or delete to each service independently.
 func (s *ServiceService) Batch(ctx context.Context, input ServiceBatchInput) (ServiceBatchResult, error) {
+	defer s.invalidate()
 	action := strings.ToLower(strings.TrimSpace(input.Action))
 	switch action {
 	case ServiceBatchEnable, ServiceBatchDisable, ServiceBatchDelete:
@@ -907,6 +924,7 @@ func (s *ServiceService) batchDeleteOrder(ctx context.Context, ids []int) []int 
 func (s *ServiceService) persistPlan(ctx context.Context, facts *serviceFacts, plan *servicePlan, kind string, request any, previous *storage.Service) (ServiceMutationResult, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	defer s.invalidate()
 	if plan.recheck {
 		// Planning ran without the commit lock (probes may take seconds);
 		// references and entry conflicts are checked again on fresh facts.
@@ -1042,6 +1060,13 @@ type serviceFacts struct {
 	egressProfiles []storage.EgressProfileRow
 	certificates   []storage.ManagedCertificateRow
 	certsLoaded    bool
+
+	// Lookup indexes, built once per facts load (see
+	// service_center_snapshot.go).
+	listenerByID    map[int]int
+	listenerIndexed int
+	offline         map[string]bool
+	certHosts       *certificateHostIndex
 }
 
 func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {
@@ -1071,12 +1096,23 @@ func (s *ServiceService) loadFacts(ctx context.Context) (*serviceFacts, error) {
 		facts.agentIDs = append(facts.agentIDs, id)
 	}
 	if s.certs != nil {
-		certs, err := s.certs.List(ctx, "")
-		if err != nil {
-			return nil, err
-		}
-		for _, cert := range certs {
-			facts.certificates = append(facts.certificates, managedCertificateToRow(cert))
+		if direct, ok := s.certs.(*certificateService); ok && direct.store != nil {
+			// The rows are all the service center needs; the certificate
+			// service's List would also match every certificate against
+			// every service for its usage column.
+			rows, err := direct.store.ListManagedCertificates(ctx)
+			if err != nil {
+				return nil, err
+			}
+			facts.certificates = rows
+		} else {
+			certs, err := s.certs.List(ctx, "")
+			if err != nil {
+				return nil, err
+			}
+			for _, cert := range certs {
+				facts.certificates = append(facts.certificates, managedCertificateToRow(cert))
+			}
 		}
 		facts.certsLoaded = true
 	}
@@ -1133,10 +1169,8 @@ func (f *serviceFacts) maxRuntimeID() int {
 }
 
 func (f *serviceFacts) listener(id int) (storage.RelayListenerRow, bool) {
-	for _, row := range f.listenerRows {
-		if row.ID == id {
-			return row, true
-		}
+	if position, ok := f.listenerIndex()[id]; ok {
+		return f.listenerRows[position], true
 	}
 	return storage.RelayListenerRow{}, false
 }
@@ -1146,19 +1180,11 @@ func (f *serviceFacts) agent(id string) (AgentSummary, bool) {
 	return agent, ok
 }
 
+// cloneService returns a deep copy of a service (typed reflection copy; no
+// JSON round trip). Entry tokens are kept.
 func cloneService(service storage.Service) storage.Service {
-	data, err := json.Marshal(service)
-	if err != nil {
-		return service
-	}
 	var cloned storage.Service
-	if err := json.Unmarshal(data, &cloned); err != nil {
-		return service
-	}
-	cloned.EntryToken = service.EntryToken
-	if service.State.Cutover != nil && service.State.Cutover.Previous != nil && cloned.State.Cutover != nil && cloned.State.Cutover.Previous != nil {
-		cloned.State.Cutover.Previous.Config.EntryToken = service.State.Cutover.Previous.Config.EntryToken
-	}
+	deepCopyValue(reflect.ValueOf(&cloned).Elem(), reflect.ValueOf(service))
 	return cloned
 }
 

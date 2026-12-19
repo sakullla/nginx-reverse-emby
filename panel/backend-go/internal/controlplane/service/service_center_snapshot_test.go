@@ -1,0 +1,543 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
+	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/storage"
+)
+
+// fingerprintScStore is the harness store plus a controllable read-model
+// fingerprint, which makes the service snapshot cacheable (as with the SQL
+// store).
+type fingerprintScStore struct {
+	*scStore
+	mu          sync.Mutex
+	fingerprint string
+	calls       int
+}
+
+func (s *fingerprintScStore) ReadModelFingerprint(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	return s.fingerprint, nil
+}
+
+func (s *fingerprintScStore) setFingerprint(value string) {
+	s.mu.Lock()
+	s.fingerprint = value
+	s.mu.Unlock()
+}
+
+// gatedScAgents blocks the first List call until gate is closed, so tests
+// can hold a snapshot build open.
+type gatedScAgents struct {
+	*scAgents
+	gate    chan struct{}
+	entered chan struct{}
+	calls   atomic.Int64
+}
+
+func (a *gatedScAgents) List(ctx context.Context) ([]AgentSummary, error) {
+	if a.calls.Add(1) == 1 && a.gate != nil {
+		close(a.entered)
+		<-a.gate
+	}
+	return a.scAgents.List(ctx)
+}
+
+type snapshotHarness struct {
+	*scHarness
+	fp     *fingerprintScStore
+	bus    *InvalidationBus
+	clock  time.Time
+	agents *gatedScAgents
+}
+
+// newSnapshotHarness rebuilds the harness service on a fingerprinting
+// store, a private invalidation bus and a controllable snapshot clock.
+func newSnapshotHarness(t *testing.T, gated bool) *snapshotHarness {
+	t.Helper()
+	base := newServiceCenterHarness(t)
+	h := &snapshotHarness{scHarness: base, fp: &fingerprintScStore{scStore: base.store, fingerprint: "v1"}, bus: NewInvalidationBus(),
+		clock: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)}
+	h.agents = &gatedScAgents{scAgents: base.agents}
+	if gated {
+		h.agents.gate = make(chan struct{})
+		h.agents.entered = make(chan struct{})
+	}
+	base.svc = NewServiceService(config.Config{LocalAgentID: "local", EnableLocalAgent: true}, ServiceServiceDeps{
+		Store: h.fp, Agents: h.agents, Relays: base.relays, Certs: base.certs, Probes: base.probes,
+		Committer: base.committer, Certificates: base.planner, Now: func() time.Time { return base.clock },
+		Invalidation: h.bus,
+	})
+	base.svc.snapshotClock = func() time.Time { return h.clock }
+	return h
+}
+
+func (h *snapshotHarness) page(query ServiceListQuery) ServiceListPage {
+	h.t.Helper()
+	page, err := h.svc.ListPage(context.Background(), query)
+	if err != nil {
+		h.t.Fatalf("list page: %v", err)
+	}
+	return page
+}
+
+func pageNames(page ServiceListPage) string {
+	names := []string{}
+	for _, item := range page.Items {
+		names = append(names, item.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func TestServiceSnapshotReusedUntilInvalidatedFingerprintOrTTL(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	input := webInput("edge-a", "", "http://one.example.com", "http://10.0.0.8:8096")
+	input.Name = "one"
+	created := h.create(input)
+	h.applyAll()
+
+	first := h.page(ServiceListQuery{})
+	builds := h.svc.snapshotBuilds.Load()
+	if first.Total != 1 || pageNames(first) != "one" {
+		t.Fatalf("first page = %#v", first)
+	}
+	// Reads inside the TTL share the snapshot: no rebuild for ListPage,
+	// List or Get.
+	h.page(ServiceListQuery{Q: "one"})
+	if _, err := h.svc.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Get(context.Background(), created.Service.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.svc.snapshotBuilds.Load(); got != builds {
+		t.Fatalf("reads inside the TTL rebuilt the snapshot: %d -> %d builds", builds, got)
+	}
+
+	// A store change that neither publishes nor changes the fingerprint is
+	// only seen after the TTL.
+	stored := h.store.services[created.Service.ID]
+	stored.Name = "renamed-behind-the-back"
+	h.store.services[created.Service.ID] = stored
+	if names := pageNames(h.page(ServiceListQuery{})); names != "one" {
+		t.Fatalf("snapshot not reused inside the TTL: %s", names)
+	}
+	h.clock = h.clock.Add(DefaultReadSnapshotTTL)
+	if names := pageNames(h.page(ServiceListQuery{})); names != "renamed-behind-the-back" {
+		t.Fatalf("snapshot not rebuilt after the TTL: %s", names)
+	}
+
+	// A changed fingerprint rebuilds immediately.
+	stored.Name = "fingerprinted"
+	h.store.services[created.Service.ID] = stored
+	h.fp.setFingerprint("v2")
+	if names := pageNames(h.page(ServiceListQuery{})); names != "fingerprinted" {
+		t.Fatalf("fingerprint change not picked up: %s", names)
+	}
+
+	// Mutations through the service are visible to the next read at once.
+	second := webInput("edge-b", "", "http://two.example.com", "http://10.0.0.9:8096")
+	second.Name = "two"
+	createdTwo := h.create(second)
+	if page := h.page(ServiceListQuery{Sort: "name"}); page.Total != 2 || pageNames(page) != "fingerprinted,two" {
+		t.Fatalf("create not visible: %#v", pageNames(page))
+	}
+	newName := "two-renamed"
+	if _, err := h.svc.Patch(context.Background(), createdTwo.Service.ID, ServicePatch{Name: &newName}); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := h.svc.Get(context.Background(), createdTwo.Service.ID); err != nil || view.Name != newName {
+		t.Fatalf("patch not visible: %v %v", view.Name, err)
+	}
+	if _, err := h.svc.Delete(context.Background(), createdTwo.Service.ID); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := h.svc.Get(context.Background(), createdTwo.Service.ID); err != nil || view.Status != ServiceStatusDeleting {
+		t.Fatalf("delete not visible: %v %v", view.Status, err)
+	}
+	// Agent mutations publish to the same bus.
+	before := h.svc.snapshotBuilds.Load()
+	h.bus.Invalidate()
+	h.page(ServiceListQuery{})
+	if h.svc.snapshotBuilds.Load() != before+1 {
+		t.Fatal("bus invalidation did not rebuild the snapshot")
+	}
+}
+
+func TestServiceSnapshotGetFindsServicesWrittenOutsideTheBus(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	h.page(ServiceListQuery{})
+	// A service row written by another writer (rule-shaped API, backup
+	// import) without publishing: Get still finds it.
+	row := cloneService(h.stored(h.create(webInput("edge-a", "", "http://one.example.com", "http://10.0.0.8:8096")).Service.ID))
+	row.ID = 77
+	row.Entry.FrontendURL = "http://other.example.com"
+	h.page(ServiceListQuery{})
+	h.store.services[77] = row
+	if view, err := h.svc.Get(context.Background(), 77); err != nil || view.ID != 77 {
+		t.Fatalf("get of a row written outside the bus = %v %v", view.ID, err)
+	}
+	if _, err := h.svc.Get(context.Background(), 78); err == nil {
+		t.Fatal("unknown service found")
+	}
+}
+
+func TestServiceSnapshotSingleflightAndGenerationKeys(t *testing.T) {
+	h := newSnapshotHarness(t, true)
+	const readers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, readers)
+	for range readers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := h.svc.ListPage(context.Background(), ServiceListQuery{})
+			errs <- err
+		}()
+	}
+	<-h.agents.entered
+	// Give the other readers time to join the in-flight build.
+	time.Sleep(50 * time.Millisecond)
+	// A reader after an invalidation never joins a build that started
+	// before it: it builds on its own (and is not blocked by the gate).
+	h.bus.Invalidate()
+	if _, err := h.svc.ListPage(context.Background(), ServiceListQuery{}); err != nil {
+		t.Fatal(err)
+	}
+	close(h.agents.gate)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if builds := h.svc.snapshotBuilds.Load(); builds != 2 {
+		t.Fatalf("snapshot builds = %d, want 2 (one shared by %d concurrent readers, one after the invalidation)", builds, readers)
+	}
+	if calls := h.agents.calls.Load(); calls != 2 {
+		t.Fatalf("agent list loads = %d, want 2", calls)
+	}
+	// The newer snapshot is kept: the next read is served from cache.
+	h.page(ServiceListQuery{})
+	if builds := h.svc.snapshotBuilds.Load(); builds != 2 {
+		t.Fatalf("snapshot rebuilt after concurrent builds settled: %d", builds)
+	}
+}
+
+// List and Get never write: a deletion that the nodes applied finishes in
+// Reconcile, not on a read.
+func TestServiceListIsReadOnly(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	created := h.create(portInput("edge-a", "", 2222, "10.0.0.5", 22))
+	h.applyAll()
+	if _, err := h.svc.Delete(context.Background(), created.Service.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.applyAll()
+	saves := h.store.saves
+	h.clock = h.clock.Add(time.Hour)
+	for range 3 {
+		page := h.page(ServiceListQuery{})
+		if page.Total != 1 || page.Items[0].Status != ServiceStatusDeleting {
+			t.Fatalf("list during deletion = %#v", page)
+		}
+		if view, err := h.svc.Get(context.Background(), created.Service.ID); err != nil || view.Status != ServiceStatusDeleting {
+			t.Fatalf("get during deletion = %v %v", view.Status, err)
+		}
+	}
+	if _, exists := h.store.services[created.Service.ID]; !exists || h.store.saves != saves {
+		t.Fatal("a read advanced the deletion")
+	}
+	if err := h.svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := h.store.services[created.Service.ID]; exists {
+		t.Fatal("reconcile did not finish the applied deletion")
+	}
+	if page := h.page(ServiceListQuery{}); page.Total != 0 {
+		t.Fatalf("finished deletion still listed: %#v", page)
+	}
+}
+
+// Reconcile loads fresh facts only when the snapshot has something to
+// advance.
+func TestServiceReconcileSkipsWhenNothingIsPending(t *testing.T) {
+	h := newSnapshotHarness(t, false)
+	h.create(webInput("edge-a", "", "http://one.example.com", "http://10.0.0.8:8096"))
+	h.applyAll()
+	h.page(ServiceListQuery{})
+	loads := h.agents.calls.Load()
+	if err := h.svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.agents.calls.Load() != loads {
+		t.Fatal("reconcile loaded facts with nothing pending")
+	}
+}
+
+// agent_id matches the entry node only (R13); via_agent_id keeps the old
+// "any path node" meaning.
+func TestServiceListEntryOnlyAgentFilterAndViaAgent(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.addSharedListener(9, "home", 9443)
+	relayed := webInput("edge-a", "", "http://relayed.example.com", "http://198.51.100.20:8096")
+	relayed.Name = "relayed"
+	relayed.Routing = storage.ServiceRouting{PathMode: storage.ServicePathCustom, RelayLayers: [][]int{{9}}}
+	h.create(relayed)
+	direct := webInput("home", "", "http://direct.example.com", "http://10.0.0.9:8096")
+	direct.Name = "direct"
+	h.create(direct)
+	h.applyAll()
+
+	page, err := h.svc.ListPage(context.Background(), ServiceListQuery{AgentID: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageNames(page) != "direct" || page.Total != 1 {
+		t.Fatalf("agent_id=home = %s, want only the service entered on home", pageNames(page))
+	}
+	for _, item := range page.Items {
+		if item.EntryAgentID != "home" {
+			t.Fatalf("entry filter returned entry %s", item.EntryAgentID)
+		}
+	}
+	via, err := h.svc.ListPage(context.Background(), ServiceListQuery{ViaAgentID: "home", Sort: "name"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageNames(via) != "direct,relayed" {
+		t.Fatalf("via_agent_id=home = %s, want the relayed service too", pageNames(via))
+	}
+	entryA, err := h.svc.ListPage(context.Background(), ServiceListQuery{AgentID: "edge-a"})
+	if err != nil || pageNames(entryA) != "relayed" {
+		t.Fatalf("agent_id=edge-a = %s %v", pageNames(entryA), err)
+	}
+	both, err := h.svc.ListPage(context.Background(), ServiceListQuery{AgentID: "edge-a", ViaAgentID: "home"})
+	if err != nil || pageNames(both) != "relayed" {
+		t.Fatalf("agent_id=edge-a&via_agent_id=home = %s %v", pageNames(both), err)
+	}
+	byListener, err := h.svc.ListPage(context.Background(), ServiceListQuery{RelayListenerID: 9})
+	if err != nil || pageNames(byListener) != "relayed" {
+		t.Fatalf("relay_listener_id=9 = %s %v", pageNames(byListener), err)
+	}
+}
+
+// Counts follow every filter except kind; tag facets follow every filter
+// except tag; Visible hides services before anything is counted.
+func TestServiceListCountsFacetsAndVisibility(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	add := func(input ServiceInput, name string, tags ...string) int {
+		input.Name = name
+		input.Tags = tags
+		return h.create(input).Service.ID
+	}
+	add(webInput("edge-a", "", "http://media.example.com", "http://10.0.0.1:8096"), "media", "media", "home")
+	add(webInput("edge-a", "", "http://books.example.com", "http://10.0.0.2:8096"), "books", "media", "books")
+	add(portInput("edge-a", "", 2222, "10.0.0.3", 22), "ssh", "ops")
+	hidden := add(webInput("edge-b", "", "http://other.example.com", "http://10.0.0.4:8096"), "other", "media")
+	h.applyAll()
+	h.fail("edge-b", "bind: address already in use")
+
+	count := func(query ServiceListQuery) ServiceListPage {
+		t.Helper()
+		page, err := h.svc.ListPage(context.Background(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	wantCounts := func(label string, page ServiceListPage, all, web, port, attention int) {
+		t.Helper()
+		got := page.Counts
+		if got["all"] != all || got[storage.ServiceKindWeb] != web || got[storage.ServiceKindPort] != port || got[ServiceStatusAttention] != attention {
+			t.Fatalf("%s counts = %v, want all=%d web=%d port=%d attention=%d", label, got, all, web, port, attention)
+		}
+	}
+	wantCounts("unfiltered", count(ServiceListQuery{}), 4, 3, 1, 1)
+	wantCounts("kind=port keeps counts", count(ServiceListQuery{Kind: storage.ServiceKindPort}), 4, 3, 1, 1)
+	wantCounts("tag=media", count(ServiceListQuery{Tag: "media"}), 3, 3, 0, 1)
+	wantCounts("q=books", count(ServiceListQuery{Q: "books"}), 1, 1, 0, 0)
+	wantCounts("status=attention", count(ServiceListQuery{Status: ServiceStatusAttention}), 1, 1, 0, 1)
+	wantCounts("status=active", count(ServiceListQuery{Status: ServiceStatusActive}), 3, 2, 1, 0)
+	wantCounts("agent_id=edge-b", count(ServiceListQuery{AgentID: "edge-b"}), 1, 1, 0, 1)
+	wantCounts("no match", count(ServiceListQuery{Q: "zzz"}), 0, 0, 0, 0)
+
+	facets := count(ServiceListQuery{Facets: []string{ServiceFacetTags}, Tag: "books", Kind: storage.ServiceKindWeb})
+	tags := facets.Facets[ServiceFacetTags]
+	if !reflect.DeepEqual(tags, map[string]int{"media": 3, "home": 1, "books": 1}) || pageNames(facets) != "books" {
+		t.Fatalf("tag facets (web, tag excluded) = %v items %s", tags, pageNames(facets))
+	}
+	if page := count(ServiceListQuery{}); page.Facets != nil {
+		t.Fatalf("facets returned without being requested: %v", page.Facets)
+	}
+
+	visible := func(view ServiceView) (bool, error) { return view.ID != hidden, nil }
+	restricted := count(ServiceListQuery{Visible: visible, Facets: []string{ServiceFacetTags}})
+	wantCounts("restricted", restricted, 3, 2, 1, 0)
+	if restricted.Total != 3 || restricted.Facets[ServiceFacetTags]["media"] != 2 {
+		t.Fatalf("restricted page = total %d facets %v", restricted.Total, restricted.Facets)
+	}
+	for _, item := range restricted.Items {
+		if item.ID == hidden {
+			t.Fatal("restricted list returned a hidden service")
+		}
+	}
+	if _, err := h.svc.ListPage(context.Background(), ServiceListQuery{Visible: func(ServiceView) (bool, error) {
+		return false, fmt.Errorf("visibility unavailable")
+	}}); err == nil {
+		t.Fatal("visibility errors are not reported")
+	}
+
+	// Paging boundaries.
+	paged := count(ServiceListQuery{Sort: "name", PageSize: 2, Page: 2})
+	if pageNames(paged) != "other,ssh" || paged.Total != 4 {
+		t.Fatalf("page 2 = %s total %d", pageNames(paged), paged.Total)
+	}
+	if beyond := count(ServiceListQuery{PageSize: 2, Page: 1 << 30}); len(beyond.Items) != 0 || beyond.Total != 4 {
+		t.Fatalf("page beyond the end = %#v", beyond)
+	}
+	if desc := count(ServiceListQuery{Sort: "-name"}); pageNames(desc) != "ssh,other,media,books" {
+		t.Fatalf("sort -name = %s", pageNames(desc))
+	}
+}
+
+// The host index returns what the linear certificate scan returned.
+func TestCertificateHostIndexMatchesLinearScan(t *testing.T) {
+	rows := []storage.ManagedCertificateRow{
+		{ID: 1, Domain: "*.example.com", Enabled: true, Scope: "domain", Revision: 3},
+		{ID: 2, Domain: "media.example.com", Enabled: true, Scope: "domain", Revision: 1},
+		{ID: 3, Domain: "MEDIA.example.com", Enabled: true, Scope: "domain", Revision: 5, TargetAgentIDs: `["edge-a"]`},
+		{ID: 4, Domain: "media.example.com", Enabled: false, Scope: "domain"},
+		{ID: 5, Domain: "*.deep.example.com", Enabled: true, Scope: "domain"},
+		{ID: 6, Domain: "203.0.113.7", Enabled: true, Scope: "ip"},
+		{ID: 7, Domain: "*.example.com", Enabled: true, Scope: "domain", Revision: 9, TargetAgentIDs: `["edge-b"]`},
+		{ID: 8, Domain: "[2001:db8::1]", Enabled: true, Scope: "ip"},
+		{ID: 9, Domain: "*", Enabled: true, Scope: "domain"},
+	}
+	index := newCertificateHostIndex(rows)
+	hosts := []string{"media.example.com", "Media.Example.com", "books.example.com", "a.b.example.com", "x.deep.example.com",
+		"example.com", "203.0.113.7", "2001:db8::1", "[2001:db8::1]", "*.example.com", "unknown.test", ".example.com", ""}
+	for _, agentID := range []string{"", "edge-a", "edge-b"} {
+		for _, host := range hosts {
+			for _, scope := range []string{"domain", "ip"} {
+				want, _, wantFound := findBestManagedCertificateForHost(rows, agentID, host, scope)
+				got, gotFound := index.best(agentID, host, scope)
+				if wantFound != gotFound || want.ID != got.ID {
+					t.Fatalf("agent %q host %q scope %s: index = %d/%v, scan = %d/%v", agentID, host, scope, got.ID, gotFound, want.ID, wantFound)
+				}
+			}
+		}
+	}
+}
+
+// The batch certificate usage returns what matching each certificate
+// against every service returned.
+func TestServicesUsingCertificatesMatchesPerCertificateScan(t *testing.T) {
+	web := func(id int, url string) storage.Service {
+		return storage.Service{ID: id, Name: fmt.Sprintf("s%d", id), Kind: storage.ServiceKindWeb, Enabled: true, EntryAgentID: "edge-a",
+			Entry: storage.ServiceEntryPoint{FrontendURL: url}}
+	}
+	cutover := web(5, "https://new.example.com")
+	cutover.State.Cutover = &storage.ServiceCutover{Previous: &storage.ServiceCutoverEntry{Config: web(0, "https://old.example.com")}}
+	deleting := web(6, "https://media.example.com")
+	deleting.State.Deletion = &storage.ServiceDeletion{Pending: true}
+	services := []storage.Service{
+		web(1, "https://media.example.com"), web(2, "https://books.example.com:8443/x"), web(3, "http://plain.example.com"),
+		web(4, "https://203.0.113.7"), cutover, deleting, web(7, "https://[2001:db8::1]"), web(8, "https://a.b.example.com"),
+		{ID: 9, Kind: storage.ServiceKindPort, Entry: storage.ServiceEntryPoint{Protocol: "tcp", ListenPort: 22}},
+	}
+	certs := []ManagedCertificate{
+		{ID: 1, Domain: "*.example.com", Enabled: true, Scope: "domain"},
+		{ID: 2, Domain: "media.example.com", Enabled: true},
+		{ID: 3, Domain: "MEDIA.EXAMPLE.COM", Enabled: true, Usage: "mixed"},
+		{ID: 4, Domain: "media.example.com", Enabled: true, Usage: "relay_tunnel"},
+		{ID: 5, Domain: "203.0.113.7", Enabled: true, Scope: "ip"},
+		{ID: 6, Domain: "203.0.113.7", Enabled: true, Scope: "domain"},
+		{ID: 7, Domain: "old.example.com", Enabled: true},
+		{ID: 8, Domain: "*.example.com", Enabled: false},
+		{ID: 9, Domain: "2001:db8::1", Enabled: true, Scope: "ip"},
+		{ID: 10, Domain: "*.b.example.com", Enabled: true},
+	}
+	batch := servicesUsingCertificates(services, certs)
+	for index, cert := range certs {
+		want := servicesUsingCertificate(services, cert)
+		if !reflect.DeepEqual(batch[index], want) {
+			t.Fatalf("cert %d (%s): batch %v, scan %v", cert.ID, cert.Domain, batch[index], want)
+		}
+	}
+}
+
+// cloneService is a deep copy: equal, and nothing shared.
+func TestCloneServiceIsDeepAndKeepsEntryTokens(t *testing.T) {
+	enabled := true
+	profile := 4
+	original := storage.Service{
+		ID: 3, Kind: storage.ServiceKindWeb, Name: "media", Tags: []string{"a"}, EntryToken: "secret-token",
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://media.example.com", HTTP3Enabled: &enabled, SNIHosts: []string{"x"}},
+		Backends: []storage.ServiceBackend{{URL: "http://10.0.0.1"}},
+		Routing:  storage.ServiceRouting{RelayLayers: [][]int{{1, 2}, {3}}},
+		Options: storage.ServiceOptions{BasicAuth: &storage.HTTPBasicAuth{Enabled: true, Users: []storage.HTTPBasicAuthUser{{Username: "u", PasswordHash: "h"}}},
+			LegacyUnmapped: map[string]json.RawMessage{"k": json.RawMessage(`{"a":1}`)}},
+		EgressProfileID: &profile,
+		State: storage.ServiceState{Cutover: &storage.ServiceCutover{RequiredRevision: map[string]int{"a": 1},
+			Previous: &storage.ServiceCutoverEntry{EntryToken: "prev", Config: storage.Service{EntryToken: "prev-config", Tags: []string{"p"}}}}},
+	}
+	clone := cloneService(original)
+	if !reflect.DeepEqual(clone, original) {
+		t.Fatalf("clone differs:\n%#v\n%#v", clone, original)
+	}
+	clone.Tags[0] = "changed"
+	clone.Entry.SNIHosts[0] = "changed"
+	*clone.Entry.HTTP3Enabled = false
+	clone.Routing.RelayLayers[0][0] = 99
+	clone.Options.BasicAuth.Users[0].PasswordHash = "changed"
+	clone.Options.LegacyUnmapped["k"][0] = 'X'
+	*clone.EgressProfileID = 9
+	clone.State.Cutover.RequiredRevision["a"] = 7
+	clone.State.Cutover.Previous.Config.Tags[0] = "changed"
+	if original.Tags[0] != "a" || original.Entry.SNIHosts[0] != "x" || !*original.Entry.HTTP3Enabled || original.Routing.RelayLayers[0][0] != 1 ||
+		original.Options.BasicAuth.Users[0].PasswordHash != "h" || original.Options.LegacyUnmapped["k"][0] != '{' || *original.EgressProfileID != 4 ||
+		original.State.Cutover.RequiredRevision["a"] != 1 || original.State.Cutover.Previous.Config.Tags[0] != "p" {
+		t.Fatalf("clone shares memory with the original: %#v", original)
+	}
+}
+
+func TestServiceSearchTextMatchesPerValueSearch(t *testing.T) {
+	view := ServiceView{Service: storage.Service{ID: 12, Name: "Media", EntryAgentID: "edge-a", Tags: []string{"Home"},
+		Entry:    storage.ServiceEntryPoint{FrontendURL: "https://media.example.com", ListenPort: 8443, SNIHosts: []string{"sni.example.com"}},
+		Backends: []storage.ServiceBackend{{URL: "http://10.0.0.8:8096"}, {Host: "backend.lan"}}}}
+	for _, q := range []string{"media", "12", "edge-a", "home", "8443", "sni.example", "10.0.0.8", "backend.lan"} {
+		if !serviceMatchesQuery(view, q) {
+			t.Fatalf("q=%s did not match", q)
+		}
+	}
+	// No match across two values.
+	for _, q := range []string{"mediahttps", "edge-a12", "nothing"} {
+		if serviceMatchesQuery(view, q) {
+			t.Fatalf("q=%s matched", q)
+		}
+	}
+	views := []ServiceView{{Service: storage.Service{ID: 2, Name: "b"}}, {Service: storage.Service{ID: 1, Name: "B"}}, {Service: storage.Service{ID: 3, Name: "a"}}}
+	sortServiceViews(views, "name")
+	ids := []int{}
+	for _, item := range views {
+		ids = append(ids, item.ID)
+	}
+	// Case-insensitive name order; equal names keep their order (stable).
+	if !reflect.DeepEqual(ids, []int{3, 2, 1}) {
+		t.Fatalf("sort by name = %v", ids)
+	}
+}

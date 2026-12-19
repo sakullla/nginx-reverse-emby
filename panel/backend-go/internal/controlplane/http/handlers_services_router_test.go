@@ -270,26 +270,48 @@ func TestServiceCenterRouterContract(t *testing.T) {
 		return out
 	}
 	t.Run("list filters, pages, sorts and counts", func(t *testing.T) {
+		// Counts follow every filter except kind (R13).
 		for _, tc := range []struct {
-			query string
-			names string
-			total float64
+			query          string
+			names          string
+			total          float64
+			all, web, port float64
 		}{
-			{"kind=web&sort=name", "Books,Hidden,Media", 3},
-			{"kind=port", "SSH", 1},
-			{"tag=books", "Books", 1},
-			{"q=media.example", "Media", 1},
-			{"agent_id=edge-r", "Hidden", 1},
-			{"kind=web&sort=name&page=2&page_size=2", "Media", 3},
+			{"kind=web&sort=name", "Books,Hidden,Media", 3, 4, 3, 1},
+			{"kind=port", "SSH", 1, 4, 3, 1},
+			{"tag=books", "Books", 1, 1, 1, 0},
+			{"q=media.example", "Media", 1, 1, 1, 0},
+			{"agent_id=edge-r", "Hidden", 1, 1, 1, 0},
+			{"agentId=edge-r", "Hidden", 1, 1, 1, 0},
+			{"via_agent_id=edge-v&sort=name", "Books,Media,SSH", 3, 3, 2, 1},
+			{"agent_id=edge-v&kind=web&sort=name", "Books,Media", 2, 3, 2, 1},
+			{"kind=web&sort=name&page=2&page_size=2", "Media", 3, 4, 3, 1},
+			{"kind=web&page=9&page_size=2", "", 3, 4, 3, 1},
+			{"q=nothing-matches", "", 0, 0, 0, 0},
 		} {
 			code, body := h.do(http.MethodGet, "/panel-api/services?"+tc.query, nil, nil)
 			if code != http.StatusOK || strings.Join(names(body), ",") != tc.names || body["total"] != tc.total {
 				t.Fatalf("%s = %d names %v total %v", tc.query, code, names(body), body["total"])
 			}
 			counts, _ := body["counts"].(map[string]any)
-			if counts["all"] != float64(4) || counts["web"] != float64(3) || counts["port"] != float64(1) {
-				t.Fatalf("%s counts = %v, want the unfiltered counts", tc.query, counts)
+			if counts["all"] != tc.all || counts["web"] != tc.web || counts["port"] != tc.port {
+				t.Fatalf("%s counts = %v, want all=%v web=%v port=%v", tc.query, counts, tc.all, tc.web, tc.port)
 			}
+			if _, present := body["facets"]; present {
+				t.Fatalf("%s returned facets without facets=tags", tc.query)
+			}
+		}
+	})
+
+	t.Run("tag facets follow every filter except tag", func(t *testing.T) {
+		code, body := h.do(http.MethodGet, "/panel-api/services?facets=tags&tag=books&agent_id=edge-v", nil, nil)
+		if code != http.StatusOK || strings.Join(names(body), ",") != "Books" {
+			t.Fatalf("facets list = %d %v", code, body)
+		}
+		facets, _ := body["facets"].(map[string]any)
+		tags, _ := facets["tags"].(map[string]any)
+		if len(tags) != 2 || tags["media"] != float64(2) || tags["books"] != float64(1) {
+			t.Fatalf("tag facets = %v, want media=2 books=1", facets)
 		}
 	})
 

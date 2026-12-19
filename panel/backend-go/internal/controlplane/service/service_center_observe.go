@@ -131,6 +131,7 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 		if err := s.store.DeleteService(ctx, service.ID); err != nil {
 			return service, false, err
 		}
+		s.invalidate()
 		facts.remove(service.ID)
 		return service, true, nil
 	}
@@ -207,6 +208,7 @@ func (s *ServiceService) refresh(ctx context.Context, service storage.Service, f
 func (s *ServiceService) saveObservedState(ctx context.Context, facts *serviceFacts, next, expected storage.Service) (storage.Service, bool, bool, error) {
 	err := s.saveServiceIfCurrent(ctx, next, expected)
 	if err == nil {
+		s.invalidate()
 		facts.replace(next)
 		return next, true, false, nil
 	}
@@ -419,7 +421,7 @@ func serviceCertificateState(service storage.Service, facts *serviceFacts) *stor
 	if serviceHostIsIP(host) {
 		scope = "ip"
 	}
-	cert, _, found := findBestManagedCertificateForHost(facts.certificates, service.EntryAgentID, host, scope)
+	cert, found := facts.certificateHosts().best(service.EntryAgentID, host, scope)
 	if !found {
 		return &storage.ServiceCertificateState{State: "pending", Domain: host}
 	}
@@ -496,12 +498,7 @@ func (s *ServiceService) present(service storage.Service, facts *serviceFacts) S
 		deletion := *service.State.Deletion
 		view.Deletion = &deletion
 	}
-	offline := map[string]bool{}
-	for _, agentID := range facts.agentIDs {
-		if agent, ok := facts.agent(agentID); ok && serviceAgentOffline(agent) {
-			offline[agentID] = true
-		}
-	}
+	offline := facts.offlineAgents()
 
 	for _, node := range view.Nodes {
 		check := ServiceCheck{Kind: ServiceCheckApply, AgentID: node.AgentID, Target: fmt.Sprintf("revision %d", node.RequiredRevision), Message: node.Message}
