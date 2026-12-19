@@ -148,61 +148,113 @@
         id="services-filter-row"
         class="services-list-page__filters"
         :class="{ 'services-list-page__filters--collapsed': !filtersOpen }"
-        role="group" :aria-label="t('serviceCenter.filters.panelTitle')" data-testid="services-filter-row">
-        <div class="services-list-page__filter">
-          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
-          <NodePicker
-            :model-value="agentFilter"
-            kind="services_filter_entry"
-            :placeholder="t('serviceCenter.filters.allNodes')"
-            :aria-label="t('serviceCenter.filters.nodeAria')"
-            data-testid="services-filter-agent"
-            @update:model-value="setQueryFilter('agent_id', $event)"
-          />
+        role="group"
+        :aria-label="t('serviceCenter.filters.panelTitle')"
+        data-testid="services-filter-row"
+      >
+        <div class="services-list-page__filters-grid">
+          <div class="services-list-page__filter">
+            <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.entryNode') }}</span>
+            <NodePicker
+              :model-value="agentFilter"
+              kind="services_filter_entry"
+              :placeholder="t('serviceCenter.filters.allNodes')"
+              :aria-label="t('serviceCenter.filters.nodeAria')"
+              data-testid="services-filter-agent"
+              @update:model-value="setQueryFilter('agent_id', $event)"
+            />
+          </div>
+          <div class="services-list-page__filter">
+            <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.viaNode') }}</span>
+            <NodePicker
+              :model-value="viaAgentFilter"
+              kind="services_filter_via"
+              :placeholder="t('serviceCenter.filters.allNodes')"
+              :aria-label="t('serviceCenter.filters.viaNodeAria')"
+              data-testid="services-filter-via"
+              @update:model-value="setQueryFilter('via_agent_id', $event)"
+            />
+          </div>
+          <div class="services-list-page__filter">
+            <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.status') }}</span>
+            <BaseSelect
+              :model-value="statusFilter"
+              :options="statusOptions"
+              :aria-label="t('serviceCenter.filters.statusAria')"
+              data-testid="services-filter-status"
+              @update:model-value="setQueryFilter('status', $event)"
+            />
+          </div>
+          <div class="services-list-page__filter">
+            <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.tags') }}</span>
+            <BaseSelect
+              :model-value="tagFilter"
+              :options="tagOptions"
+              :aria-label="t('serviceCenter.filters.tagAria')"
+              data-testid="services-filter-tag"
+              @update:model-value="setQueryFilter('tag', $event)"
+            />
+          </div>
+          <div class="services-list-page__filter">
+            <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.sortLabel') }}</span>
+            <BaseSelect
+              :model-value="sortKey"
+              :options="sortOptions"
+              :aria-label="t('serviceCenter.filters.sortAria')"
+              data-testid="services-filter-sort"
+              @update:model-value="setQueryFilter('sort', $event)"
+            />
+          </div>
         </div>
-        <div class="services-list-page__filter">
-          <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.viaNode') }}</span>
-          <NodePicker
-            :model-value="viaAgentFilter"
-            kind="services_filter_via"
-            :placeholder="t('serviceCenter.filters.allNodes')"
-            :aria-label="t('serviceCenter.filters.viaNodeAria')"
-            data-testid="services-filter-via"
-            @update:model-value="setQueryFilter('via_agent_id', $event)"
-          />
-        </div>
-        <div class="services-list-page__filter">
-          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.status') }}</span>
-          <BaseSelect
-            :model-value="statusFilter"
-            :options="statusOptions"
-            :aria-label="t('serviceCenter.filters.statusAria')"
-            data-testid="services-filter-status"
-            @update:model-value="setQueryFilter('status', $event)"
-          />
-        </div>
-        <div class="services-list-page__filter">
-          <span class="services-list-page__filter-label">{{ t('serviceCenter.fields.tags') }}</span>
-          <BaseSelect
-            :model-value="tagFilter"
-            :options="tagOptions"
-            :aria-label="t('serviceCenter.filters.tagAria')"
-            data-testid="services-filter-tag"
-            @update:model-value="setQueryFilter('tag', $event)"
-          />
-        </div>
-        <div class="services-list-page__filter">
-          <span class="services-list-page__filter-label">{{ t('serviceCenter.filters.sortLabel') }}</span>
-          <BaseSelect
-            :model-value="sortKey"
-            :options="sortOptions"
-            :aria-label="t('serviceCenter.filters.sortAria')"
-            data-testid="services-filter-sort"
-            @update:model-value="setQueryFilter('sort', $event)"
-          />
+        <div v-if="activeFilterCount > 0" class="services-list-page__filters-foot">
+          <button
+            type="button"
+            class="services-list-page__filters-reset"
+            data-testid="services-filters-reset"
+            @click="clearFilters"
+          >
+            <span class="i-ph-arrow-counter-clockwise" aria-hidden="true"></span>
+            {{ t('serviceCenter.actions.resetFilters') }}
+          </button>
         </div>
       </div>
     </template>
+
+    <!-- Batch partial failure details -->
+    <BaseCallout
+      v-if="batchFailureNotice"
+      tone="warning"
+      compact
+      :title="t('serviceCenter.list.batchPartialTitle', { succeeded: batchFailureNotice.succeeded, failed: batchFailureNotice.failed })"
+      data-testid="services-batch-failure-notice"
+    >
+      <ul class="services-list-page__batch-errors">
+        <li v-for="entry in batchFailureNotice.items" :key="entry.id">
+          <strong>{{ entry.name }}</strong>
+          <span v-if="entry.error"> — {{ entry.error }}</span>
+        </li>
+      </ul>
+      <template #actions>
+        <BaseButton
+          v-if="batchFailureNotice.action && selectedIds.length"
+          variant="secondary"
+          size="sm"
+          :loading="batchMutation.isPending.value"
+          data-testid="services-batch-retry-failed"
+          @click="retryFailedBatch"
+        >
+          {{ t('serviceCenter.actions.retryFailed') }}
+        </BaseButton>
+        <BaseButton
+          variant="ghost"
+          size="sm"
+          data-testid="services-batch-dismiss"
+          @click="batchFailureNotice = null"
+        >
+          {{ t('serviceCenter.actions.dismiss') }}
+        </BaseButton>
+      </template>
+    </BaseCallout>
 
     <ErrorState
       v-if="isError"
@@ -253,9 +305,15 @@
       data-testid="services-filtered-empty"
     >
       <template #action>
-        <BaseButton variant="secondary" size="sm" data-testid="services-empty-clear-btn" @click="clearAllConditions">
-          {{ t('serviceCenter.actions.clearFilters') }}
-        </BaseButton>
+        <div class="services-list-page__empty-actions">
+          <BaseButton variant="secondary" size="sm" data-testid="services-empty-clear-btn" @click="clearAllConditions">
+            {{ t('serviceCenter.actions.clearFilters') }}
+          </BaseButton>
+          <BaseButton variant="primary" size="sm" data-testid="services-empty-create-btn" @click="openCreateWorkbench()">
+            <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
+            {{ t('serviceShell.list.create') }}
+          </BaseButton>
+        </div>
       </template>
     </EmptyState>
 
@@ -263,8 +321,12 @@
       <div
         v-if="viewMode === 'list'"
         class="services-list-page__list-wrap"
-        :class="{ 'services-list-page__list-wrap--no-traffic': !trafficStatsEnabled }"
+        :class="{
+          'services-list-page__list-wrap--no-traffic': !trafficStatsEnabled,
+          'services-list-page__list-wrap--fetching': isRefetching
+        }"
       >
+        <div v-if="isRefetching" class="services-list-page__progress" aria-hidden="true" data-testid="services-refetch-bar"></div>
         <ResourceList
           :aria-label="t('serviceCenter.list.tableAria')"
           class="services-list-page__list"
@@ -274,17 +336,54 @@
             <div
               class="services-list-page__columns"
               :class="{ 'services-list-page__columns--selectable': bulkMode }"
-              aria-hidden="true"
               data-testid="services-list-columns"
             >
-              <span v-if="bulkMode"></span>
-              <span>{{ t('serviceCenter.fields.status') }}</span>
-              <span>{{ t('serviceCenter.list.columnService') }}</span>
+              <span v-if="bulkMode" class="services-list-page__col-check">
+                <input
+                  type="checkbox"
+                  class="services-list-page__select-all-box"
+                  :checked="allPageSelected"
+                  :indeterminate.prop="somePageSelected && !allPageSelected"
+                  :aria-label="t('serviceCenter.list.selectAllAria')"
+                  data-testid="services-select-all-checkbox"
+                  @change="toggleSelectAllPage"
+                />
+              </span>
+              <button
+                type="button"
+                class="services-list-page__col-sort"
+                :class="{ 'services-list-page__col-sort--active': sortKey === 'status' }"
+                :aria-label="t('serviceCenter.list.sortColumnAria', { column: t('serviceCenter.fields.status') })"
+                data-testid="services-sort-col-status"
+                @click="toggleColumnSort('status')"
+              >
+                <span>{{ t('serviceCenter.fields.status') }}</span>
+                <span
+                  class="services-list-page__col-sort-icon"
+                  :class="sortKey === 'status' ? 'i-ph-caret-down-bold' : 'i-ph-caret-up-down'"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <button
+                type="button"
+                class="services-list-page__col-sort"
+                :class="{ 'services-list-page__col-sort--active': sortKey === 'name' }"
+                :aria-label="t('serviceCenter.list.sortColumnAria', { column: t('serviceCenter.list.columnService') })"
+                data-testid="services-sort-col-name"
+                @click="toggleColumnSort('name')"
+              >
+                <span>{{ t('serviceCenter.list.columnService') }}</span>
+                <span
+                  class="services-list-page__col-sort-icon"
+                  :class="sortKey === 'name' ? 'i-ph-caret-down-bold' : 'i-ph-caret-up-down'"
+                  aria-hidden="true"
+                ></span>
+              </button>
               <span>{{ t('serviceCenter.fields.backends') }}</span>
               <span>{{ t('serviceCenter.fields.entryNode') }}</span>
-              <span v-if="trafficStatsEnabled">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
+              <span v-if="trafficStatsEnabled" class="services-list-page__col-right">{{ t('serviceCenter.fields.cycleTraffic') }}</span>
               <span>{{ t('serviceCenter.list.columnCertificate') }}</span>
-              <span></span>
+              <span class="services-list-page__col-right">{{ t('serviceCenter.list.columnActions') }}</span>
             </div>
           </template>
           <ServiceListRow
@@ -296,6 +395,7 @@
             :selectable="bulkMode"
             :selected="selectedIds.includes(service.id)"
             :toggling="togglingId === service.id"
+            :retrying="retryingId === service.id"
             @toggle-select="toggleSelectId"
             @toggle-enabled="handleToggleEnabled"
             @edit="openEditWorkbench"
@@ -312,6 +412,7 @@
       <div
         v-else
         class="services-list-page__grid"
+        :class="{ 'services-list-page__grid--fetching': isRefetching }"
         data-testid="services-cards-grid"
       >
         <ServiceCard
@@ -323,6 +424,7 @@
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
           :toggling="togglingId === service.id"
+          :retrying="retryingId === service.id"
           @toggle-select="toggleSelectId"
           @toggle-enabled="handleToggleEnabled"
           @edit="openEditWorkbench"
@@ -404,10 +506,11 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   BaseButton,
+  BaseCallout,
   BaseSelect,
   EmptyState,
   ErrorState,
@@ -424,6 +527,7 @@ import {
   ServiceDeleteModal,
   ServiceListRow,
   ServiceSavedViews,
+  serviceDisplayName,
   viewQueryFromRoute
 } from '../../components/service/list'
 import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
@@ -562,6 +666,7 @@ const total = computed(() => Number(listData.value.total) || 0)
 const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0, attention: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const isLoading = computed(() => servicesQuery.isLoading.value)
+const isRefetching = computed(() => Boolean(servicesQuery.isFetching?.value) && !servicesQuery.isLoading.value)
 const isError = computed(() => servicesQuery.isError.value)
 const loadErrorMessage = computed(() => servicesQuery.error.value?.message || '')
 const refetch = () => servicesQuery.refetch()
@@ -616,8 +721,10 @@ const deleteMutation = useDeleteService({ notify: false })
 const batchMutation = useBatchServices()
 
 const togglingId = ref(null)
+const retryingId = ref(null)
 const bulkMode = ref(false)
 const selectedIds = ref([])
+const batchFailureNotice = ref(null)
 const deleteTargets = ref(null)
 const deleteError = ref('')
 const deleteSubmitting = ref(false)
@@ -733,7 +840,10 @@ const sortOptions = computed(() => [
   { value: 'status', label: t('serviceCenter.filters.sortStatusAsc') }
 ])
 
-const pageSizeOptions = PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))
+const pageSizeOptions = computed(() => PAGE_SIZES.map((size) => ({
+  value: String(size),
+  label: t('serviceCenter.list.pageSizeOption', { size })
+})))
 
 function nodeLabel(id) {
   return nodeLabels.value[id] || id
@@ -783,6 +893,10 @@ function setKind(next) {
 
 function setQueryFilter(key, value) {
   updateQuery({ [key]: key === 'sort' && value === DEFAULT_SORT ? '' : value })
+}
+
+function toggleColumnSort(column) {
+  setQueryFilter('sort', sortKey.value === column ? DEFAULT_SORT : column)
 }
 
 function toggleAttentionFilter() {
@@ -847,23 +961,85 @@ async function handleToggleEnabled(service, enabled) {
 }
 
 async function handleRetryService(service) {
+  if (!service || retryingId.value === service.id) return
+  retryingId.value = service.id
   try {
     await retryMutation.mutateAsync(service.id)
   } catch {
     // useRetryService already shows the error.
+  } finally {
+    if (retryingId.value === service.id) retryingId.value = null
   }
 }
 
 // Bulk selection & actions
 function toggleBulkMode() {
   bulkMode.value = !bulkMode.value
-  if (!bulkMode.value) selectedIds.value = []
+  if (!bulkMode.value) {
+    selectedIds.value = []
+    batchFailureNotice.value = null
+  }
 }
 
 function exitBulkMode() {
   bulkMode.value = false
   selectedIds.value = []
+  batchFailureNotice.value = null
 }
+
+function buildBatchFailureNotice(action, result) {
+  const byId = new Map(items.value.map((svc) => [svc.id, svc]))
+  const failedItems = (result?.items || [])
+    .filter((item) => !item.ok)
+    .map((item) => {
+      const svc = byId.get(item.id)
+      return {
+        id: item.id,
+        name: svc ? serviceDisplayName(svc, t) : `#${item.id}`,
+        error: item.error || ''
+      }
+    })
+  if (!failedItems.length) return null
+  return {
+    action,
+    succeeded: Number(result?.succeeded) || 0,
+    failed: Number(result?.failed) || failedItems.length,
+    items: failedItems
+  }
+}
+
+function retryFailedBatch() {
+  const action = batchFailureNotice.value?.action
+  if (!action || !selectedIds.value.length) return
+  if (action === 'delete') openBatchDelete()
+  else runBatchAction(action)
+}
+
+function onGlobalKeydown(event) {
+  if (workbenchOpen.value || Boolean(deleteTargets.value)) return
+  const target = event.target
+  const tag = target?.tagName?.toLowerCase()
+  const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable)
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditable) {
+    const searchEl = document.querySelector('[data-testid="services-filters"] [data-testid="filter-toolbar-search"]')
+    if (searchEl) {
+      event.preventDefault()
+      searchEl.focus()
+    }
+    return
+  }
+  if (event.key === 'Escape' && bulkMode.value && !isEditable) {
+    exitBulkMode()
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onGlobalKeydown)
+})
 
 function toggleSelectId(id) {
   if (selectedIds.value.includes(id)) {
@@ -886,6 +1062,7 @@ function toggleSelectAllPage() {
 
 async function runBatchAction(action) {
   if (!selectedIds.value.length) return
+  batchFailureNotice.value = null
   try {
     const result = await batchMutation.mutateAsync({ action, ids: [...selectedIds.value] })
     if (result?.failed > 0) {
@@ -893,6 +1070,7 @@ async function runBatchAction(action) {
       if (failedIds.length) {
         selectedIds.value = failedIds
       }
+      batchFailureNotice.value = buildBatchFailureNotice(action, result)
     } else {
       exitBulkMode()
     }
@@ -935,6 +1113,7 @@ async function confirmDelete() {
       if (result?.failed > 0) {
         const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
         if (failedIds.length) selectedIds.value = failedIds
+        batchFailureNotice.value = buildBatchFailureNotice('delete', result)
         closeDeleteModal()
       } else {
         exitBulkMode()
@@ -1033,17 +1212,75 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
-/* Filter row (behind the toggle): one row on desktop, two columns on
-   phones. */
+/* Filter row (behind the toggle): crisp flat panel separating filters from the table. */
 .services-list-page__filters.services-list-page__filters--collapsed {
   display: none;
 }
 
 .services-list-page__filters {
   display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
+  min-width: 0;
+}
+
+.services-list-page__filters-grid {
+  display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-2) var(--space-3);
   min-width: 0;
+}
+
+.services-list-page__filters-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-1-5);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.services-list-page__filters-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.services-list-page__filters-reset:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.services-list-page__filters-reset:focus-visible,
+.services-list-page__col-sort:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.services-list-page__batch-errors {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  font-size: var(--text-xs);
+  display: grid;
+  gap: 2px;
+}
+
+.services-list-page__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
 }
 
 /* Label beside the control, so the filter row costs one control height. */
@@ -1189,25 +1426,60 @@ async function confirmDelete() {
   box-shadow: var(--shadow-xs);
 }
 
-/* Dense list: column sizes shared by the header and every row. */
+/* Dense list: column sizes shared by the header and every row.
+   Balanced for 1440px (service + entry node get extra breathing room, traffic right-aligned). */
 .services-list-page__list-wrap {
-  --svc-cols: 7rem minmax(13rem, 2.2fr) minmax(8rem, 1.3fr) minmax(8rem, 1.1fr) 5.5rem 6.5rem 4.75rem;
+  --svc-cols: 6rem minmax(13rem, 2.5fr) minmax(8rem, 1.25fr) minmax(8.5rem, 1.35fr) 5.5rem 6.25rem 6rem;
+  position: relative;
   container: svc-list / inline-size;
   min-width: 0;
 }
 
 .services-list-page__list-wrap--no-traffic {
-  --svc-cols: 7rem minmax(13rem, 2.2fr) minmax(8rem, 1.3fr) minmax(8rem, 1.1fr) 6.5rem 4.75rem;
+  --svc-cols: 6rem minmax(13rem, 2.5fr) minmax(8rem, 1.25fr) minmax(8.5rem, 1.35fr) 6.25rem 6rem;
 }
 
+.services-list-page__list-wrap--fetching .services-list-page__list,
+.services-list-page__grid--fetching {
+  opacity: 0.72;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: 2px;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: linear-gradient(90deg, transparent 0%, var(--color-primary) 50%, transparent 100%);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: svc-refetch-slide 1.1s var(--ease-default) infinite;
+}
+
+@keyframes svc-refetch-slide {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+/* Allow row action menus on the bottom rows to escape the list container without clipping. */
 .services-list-page__list {
   min-width: 0;
+  overflow: visible;
 }
 
-/* Compact column header (one text line). */
+/* Compact tinted column header (one text line). */
 .services-list-page__list :deep(.resource-list__header) {
-  min-height: 1.75rem;
+  min-height: 2rem;
   padding: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--color-bg-subtle);
+}
+
+.services-list-page__list :deep(.resource-list__rows > .svc-row:last-child) {
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
 }
 
 .services-list-page__columns {
@@ -1221,6 +1493,58 @@ async function confirmDelete() {
 
 .services-list-page__columns--selectable {
   grid-template-columns: 1.25rem var(--svc-cols);
+}
+
+.services-list-page__col-check {
+  display: inline-flex;
+  align-items: center;
+}
+
+.services-list-page__select-all-box {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.services-list-page__col-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: start;
+  padding: 2px var(--space-1);
+  margin-left: calc(var(--space-1) * -1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__col-sort:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.services-list-page__col-sort--active {
+  color: var(--color-primary);
+}
+
+.services-list-page__col-sort-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  opacity: 0.7;
+}
+
+.services-list-page__col-sort--active .services-list-page__col-sort-icon {
+  opacity: 1;
+}
+
+.services-list-page__col-right {
+  text-align: right;
 }
 
 @container svc-list (max-width: 960px) {
@@ -1258,11 +1582,16 @@ async function confirmDelete() {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--duration-fast) var(--ease-default);
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .services-list-page__example:hover {
-  border-color: var(--color-border-strong);
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--color-border-strong));
+  box-shadow: var(--shadow-surface-hover);
+  transform: translateY(-1px);
 }
 
 .services-list-page__example:focus-visible {
@@ -1305,10 +1634,22 @@ async function confirmDelete() {
 }
 
 .services-list-page__example-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   margin-top: var(--space-0-5);
   color: var(--color-primary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+}
+
+.services-list-page__example-hint::after {
+  content: '→';
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__example:hover .services-list-page__example-hint::after {
+  transform: translateX(2px);
 }
 
 .services-list-page__pagination {
@@ -1333,7 +1674,7 @@ async function confirmDelete() {
 
 /* Tablets: the opened filter row uses three columns. */
 @media (max-width: 1100px) {
-  .services-list-page__filters {
+  .services-list-page__filters-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
@@ -1358,7 +1699,7 @@ async function confirmDelete() {
     min-width: 0;
   }
 
-  .services-list-page__filters {
+  .services-list-page__filters-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1391,8 +1732,11 @@ async function confirmDelete() {
 
 @media (prefers-reduced-motion: reduce) {
   .services-list-page__attention-pill,
-  .services-list-page__example {
+  .services-list-page__example,
+  .services-list-page__example-hint::after,
+  .services-list-page__progress {
     transition: none;
+    animation: none;
   }
 }
 </style>

@@ -26,8 +26,11 @@
       </div>
 
       <div class="svc-delete__columns">
-        <section class="svc-delete__panel" data-testid="service-delete-stopped">
-          <h4 class="svc-delete__panel-title">{{ t('serviceCenter.delete.stoppedTitle') }}</h4>
+        <section class="svc-delete__panel svc-delete__panel--stopped" data-testid="service-delete-stopped">
+          <h4 class="svc-delete__panel-title">
+            <span class="svc-delete__panel-icon svc-delete__panel-icon--danger i-ph-stop-circle" aria-hidden="true"></span>
+            {{ t('serviceCenter.delete.stoppedTitle') }}
+          </h4>
           <ul class="svc-delete__list">
             <li
               v-for="(entry, index) in impact.stopped"
@@ -42,7 +45,10 @@
         </section>
 
         <section class="svc-delete__panel" data-testid="service-delete-retained">
-          <h4 class="svc-delete__panel-title">{{ t('serviceCenter.delete.retainedTitle') }}</h4>
+          <h4 class="svc-delete__panel-title">
+            <span class="svc-delete__panel-icon svc-delete__panel-icon--safe i-ph-shield-check" aria-hidden="true"></span>
+            {{ t('serviceCenter.delete.retainedTitle') }}
+          </h4>
           <ul class="svc-delete__list">
             <li
               v-for="(item, index) in impact.retained"
@@ -62,7 +68,10 @@
         class="svc-delete__panel"
         data-testid="service-delete-cleaned"
       >
-        <h4 class="svc-delete__panel-title">{{ t('serviceCenter.delete.cleanedTitle') }}</h4>
+        <h4 class="svc-delete__panel-title">
+          <span class="svc-delete__panel-icon svc-delete__panel-icon--warn i-ph-broom" aria-hidden="true"></span>
+          {{ t('serviceCenter.delete.cleanedTitle') }}
+        </h4>
         <ul class="svc-delete__list">
           <li
             v-for="(item, index) in impact.cleaned"
@@ -218,11 +227,24 @@ function handleModalUpdate(nextOpen) {
 }
 
 .svc-delete__panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
   margin: 0;
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
   color: var(--color-text-secondary);
 }
+
+.svc-delete__panel-icon {
+  flex-shrink: 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.svc-delete__panel-icon--danger { color: var(--color-danger-text); }
+.svc-delete__panel-icon--safe { color: var(--color-success-text); }
+.svc-delete__panel-icon--warn { color: var(--color-warning-text); }
 
 .svc-delete__list {
   list-style: none;

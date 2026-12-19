@@ -98,7 +98,8 @@
                 :data-testid="`wizard-template-${tpl.id}`"
                 @click="selectWebPreset(tpl.id)"
               >
-                {{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}
+                <span v-if="WEB_PRESET_ICONS[tpl.id]" class="svc-wb__preset-icon" :class="WEB_PRESET_ICONS[tpl.id]" aria-hidden="true"></span>
+                <span>{{ t(`serviceWizard.typeStep.templates.${tpl.id}.title`) }}</span>
               </button>
             </div>
           </div>
@@ -165,7 +166,8 @@
               :data-testid="`quick-port-${preset.id}`"
               @click="handlePortQuickPreset(preset.id)"
             >
-              {{ t(preset.labelKey) }}
+              <span v-if="PORT_PRESET_ICONS[preset.id]" class="svc-wb__preset-icon" :class="PORT_PRESET_ICONS[preset.id]" aria-hidden="true"></span>
+              <span>{{ t(preset.labelKey) }}</span>
             </button>
           </div>
         </div>
@@ -288,12 +290,23 @@
     <!-- Advanced options: collapsed groups by intent, with a mini-nav -->
     <section class="svc-wb__advanced" :aria-labelledby="advancedHeadingId" data-testid="workbench-advanced-sections">
       <div class="svc-wb__advanced-head">
-        <h3 :id="advancedHeadingId" class="svc-wb__section-heading">
-          {{ t('serviceFields.editor.advancedTitle') }}
-          <span v-if="totalCustomized > 0" class="svc-wb__advanced-count" data-testid="workbench-advanced-changed">
-            {{ t('serviceFields.editor.groupChanged', { count: totalCustomized }) }}
-          </span>
-        </h3>
+        <div class="svc-wb__advanced-title-row">
+          <h3 :id="advancedHeadingId" class="svc-wb__section-heading">
+            {{ t('serviceFields.editor.advancedTitle') }}
+            <span v-if="totalCustomized > 0" class="svc-wb__advanced-count" data-testid="workbench-advanced-changed">
+              {{ t('serviceFields.editor.groupChanged', { count: totalCustomized }) }}
+            </span>
+          </h3>
+          <button
+            v-if="openGroupCount >= 2"
+            type="button"
+            class="svc-wb__collapse-all"
+            data-testid="workbench-collapse-all"
+            @click="collapseAllGroups"
+          >
+            {{ t('serviceWizard.workbench.collapseAll') }}
+          </button>
+        </div>
         <nav class="svc-wb__mini-nav" :aria-label="t('serviceFields.editor.navAria')" data-testid="workbench-mini-nav">
           <button
             v-for="group in groups"
@@ -479,29 +492,29 @@
       </div>
     </section>
 
-    <!-- Edit mode: expandable human-readable changes (never raw JSON) -->
-    <div
-      v-if="mode === 'edit' && changesOpen && humanChanges.length"
-      class="svc-wb__changes-panel"
-      data-testid="editor-human-changes-panel"
-    >
-      <ul class="svc-wb__changes-list">
-        <li
-          v-for="item in humanChanges"
-          :key="item.key"
-          class="svc-wb__change-item"
-          :data-change-key="item.key"
-        >
-          <span class="svc-wb__change-label">{{ item.label }}</span>
-          <span class="svc-wb__change-before">{{ item.beforeText }}</span>
-          <span class="svc-wb__change-arrow i-ph-arrow-right" aria-hidden="true" />
-          <span class="svc-wb__change-after">{{ item.afterText }}</span>
-        </li>
-      </ul>
-    </div>
+    <!-- Sticky footer wrapper: keeps expandable diff tray visible above actions regardless of scroll position -->
+    <div v-if="!hideFooter" class="svc-wb__footer-wrap">
+      <div
+        v-if="mode === 'edit' && changesOpen && humanChanges.length"
+        class="svc-wb__changes-panel"
+        data-testid="editor-human-changes-panel"
+      >
+        <ul class="svc-wb__changes-list">
+          <li
+            v-for="item in humanChanges"
+            :key="item.key"
+            class="svc-wb__change-item"
+            :data-change-key="item.key"
+          >
+            <span class="svc-wb__change-label">{{ item.label }}</span>
+            <span class="svc-wb__change-before">{{ item.beforeText }}</span>
+            <span class="svc-wb__change-arrow i-ph-arrow-right" aria-hidden="true" />
+            <span class="svc-wb__change-after">{{ item.afterText }}</span>
+          </li>
+        </ul>
+      </div>
 
-    <!-- Sticky footer -->
-    <div v-if="!hideFooter" class="svc-wb__footer" data-testid="editor-footer">
+      <div class="svc-wb__footer" data-testid="editor-footer">
       <div class="svc-wb__footer-status">
         <div v-if="missing.length" class="svc-wb__missing" data-testid="composer-incomplete">
           <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.incompleteTitle') }}:</span>
@@ -585,6 +598,7 @@
           </BaseButton>
         </template>
       </div>
+      </div>
     </div>
 
     <!-- Concise summary before every submit (create: what will be published; edit: what changes) -->
@@ -604,7 +618,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
 import { BaseButton, BaseCallout, BaseInput, WorkbenchSection } from '../../base'
 import {
   ServiceBackendsField,
@@ -657,6 +671,18 @@ const GROUP_SECTION_IDS = Object.freeze({
   routingRelay: 'routing-relay',
   protocol: 'protocol',
   loggingMeta: 'logging-meta'
+})
+
+const WEB_PRESET_ICONS = Object.freeze({
+  webEmby: 'i-ph-film-strip',
+  webNas: 'i-ph-hard-drives',
+  webSite: 'i-ph-globe-simple'
+})
+
+const PORT_PRESET_ICONS = Object.freeze({
+  portSsh: 'i-ph-terminal-window',
+  portGameTcp: 'i-ph-game-controller',
+  portDatabase: 'i-ph-database'
 })
 
 const FIELD_FOCUS_SELECTORS = {
@@ -845,11 +871,24 @@ watch(
   { immediate: true }
 )
 
+function onFormKeydown(event) {
+  if (props.mode !== 'edit' || props.hideFooter || confirmModalOpen.value) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    if (canSubmit.value) handlePrimarySubmit()
+  }
+}
+
 onMounted(() => {
   if (props.mode === 'clone') {
     const targetField = draft.kind === 'web' ? 'entry.frontend_url' : 'entry.listen_port'
     nextTick(() => jumpToField(targetField))
   }
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onFormKeydown)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onFormKeydown)
 })
 
 // Single-node rule: hide node choices on the first screen when at most one
@@ -1030,6 +1069,12 @@ const groups = computed(() => advancedGroupsForKind(draft.kind).map((key) => ({
   hasError: sectionHasError(key)
 })))
 
+const openGroupCount = computed(() => groups.value.filter((group) => Boolean(openSections[group.key])).length)
+
+function collapseAllGroups() {
+  for (const key of Object.keys(openSections)) openSections[key] = false
+}
+
 function expandErrorSections(errorsObj) {
   const keys = Object.keys(errorsObj || {}).filter((key) => Boolean(errorsObj[key]))
   let firstField = ''
@@ -1091,14 +1136,15 @@ const createSummary = computed(() => {
     value: draft.kind === 'web' ? t('serviceWizard.typeStep.webTitle') : t('serviceWizard.typeStep.portTitle')
   })
   if (draft.kind === 'web') {
-    items.push({ key: 'address', label: t('serviceCenter.fields.entryAddress'), value: composeFrontendUrl(draft.frontend_protocol, draft.frontend_host) })
+    items.push({ key: 'address', label: t('serviceCenter.fields.entryAddress'), value: composeFrontendUrl(draft.frontend_protocol, draft.frontend_host), mono: true })
   } else {
     const end = String(draft.listen_port_end ?? '').trim()
     const port = String(draft.listen_port ?? '').trim()
     items.push({
       key: 'address',
       label: t('serviceCenter.fields.entryAddress'),
-      value: `${String(draft.protocol || 'tcp').toUpperCase()} :${port}${draft.port_range_enabled && end ? `-${end}` : ''}`
+      value: `${String(draft.protocol || 'tcp').toUpperCase()} :${port}${draft.port_range_enabled && end ? `-${end}` : ''}`,
+      mono: true
     })
   }
   const input = candidateInput.value
@@ -1111,12 +1157,33 @@ const createSummary = computed(() => {
     items.push({
       key: 'backends',
       label: t('serviceCenter.fields.backends'),
-      value: backends.length > 1 ? t('serviceCenter.common.multipleBackends', { first: label, count: backends.length }) : label
+      value: backends.length > 1 ? t('serviceCenter.common.multipleBackends', { first: label, count: backends.length }) : label,
+      mono: !first.plugin_provider
     })
   }
   items.push({ key: 'entry', label: t('serviceWizard.backendStep.entryNodeLabel'), value: agentLabel(draft.entry_agent_id) || '—' })
   if (draft.service_agent_id && draft.service_agent_id !== draft.entry_agent_id) {
     items.push({ key: 'service', label: t('serviceWizard.backendStep.serviceNodeLabel'), value: agentLabel(draft.service_agent_id) })
+  }
+  const previewCert = props.preview?.plan?.certificate
+  if (previewCert?.domain && (previewCert.action === 'reuse' || previewCert.action === 'issue')) {
+    items.push({
+      key: 'certificate',
+      label: t('serviceWizard.workbench.confirmPreviewCert'),
+      value: previewCert.action === 'reuse'
+        ? t('serviceWizard.workbench.previewBar.certReuseHint', { domain: previewCert.domain })
+        : t('serviceWizard.workbench.previewBar.certIssueHint', { domain: previewCert.domain })
+    })
+  }
+  const previewListener = props.preview?.plan?.listener
+  if (previewListener?.action) {
+    const actionKey = `serviceWizard.confirmStep.listenerActions.${previewListener.action}`
+    const actionText = t(actionKey)
+    items.push({
+      key: 'relay',
+      label: t('serviceWizard.workbench.confirmPreviewRelay'),
+      value: actionText === actionKey ? previewListener.name : `${actionText} (${previewListener.listen_port ? `:${previewListener.listen_port}` : previewListener.name})`
+    })
   }
   const changedGroups = groups.value.filter((group) => group.count > 0)
   if (changedGroups.length) {
@@ -1267,6 +1334,7 @@ defineExpose({
 
 <style scoped>
 .svc-wb {
+  --wb-surface: var(--color-bg-surface);
   display: grid;
   gap: var(--space-5);
   min-width: 0;
@@ -1395,6 +1463,9 @@ defineExpose({
 }
 
 .svc-wb__preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: 0.25rem var(--space-2-5);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-full);
@@ -1405,6 +1476,13 @@ defineExpose({
   font-weight: var(--font-medium);
   cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-default), background var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.svc-wb__preset-icon {
+  flex-shrink: 0;
+  width: 0.875rem;
+  height: 0.875rem;
+  opacity: 0.8;
 }
 
 .svc-wb__preset-chip:hover {
@@ -1460,7 +1538,35 @@ defineExpose({
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2) 0;
-  background: var(--color-bg-surface);
+  background: var(--wb-surface);
+}
+
+.svc-wb__advanced-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.svc-wb__collapse-all {
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.svc-wb__collapse-all:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.svc-wb__collapse-all:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .svc-wb__advanced-count {
@@ -1535,7 +1641,7 @@ defineExpose({
   font-size: 0.625rem;
   font-weight: var(--font-semibold);
   line-height: 1;
-  box-shadow: 0 0 0 2px var(--color-bg-surface);
+  box-shadow: 0 0 0 2px var(--wb-surface);
   pointer-events: none;
 }
 
@@ -1566,9 +1672,22 @@ defineExpose({
   margin: var(--space-3) 0;
 }
 
-.svc-wb__changes-panel {
-  padding: var(--space-3) 0;
+.svc-wb__footer-wrap {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  background: var(--wb-surface);
   border-top: 1px solid var(--color-border-subtle);
+  box-shadow: 0 -6px 16px -8px rgb(var(--shadow-color) / var(--shadow-alpha-md));
+}
+
+.svc-wb__changes-panel {
+  max-height: 11rem;
+  overflow-y: auto;
+  padding: var(--space-2-5) var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
   min-width: 0;
 }
 
@@ -1616,17 +1735,13 @@ defineExpose({
 }
 
 .svc-wb__footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--color-border-subtle);
-  background: var(--color-bg-surface);
+  background: var(--wb-surface);
 }
 
 .svc-wb__footer-status {
@@ -1725,11 +1840,19 @@ defineExpose({
 }
 
 .svc-wb--in-drawer {
+  --wb-surface: var(--color-bg-surface-raised);
   padding: var(--space-5) var(--space-5) 0;
 }
 
-.svc-wb--in-drawer .svc-wb__footer {
+.svc-wb--in-drawer .svc-wb__footer-wrap {
   margin: 0 calc(-1 * var(--space-5));
+}
+
+.svc-wb--in-drawer .svc-wb__changes-panel {
+  padding: var(--space-2-5) var(--space-5);
+}
+
+.svc-wb--in-drawer .svc-wb__footer {
   padding: var(--space-3-5, 0.875rem) var(--space-5);
 }
 
@@ -1754,8 +1877,15 @@ defineExpose({
     padding: var(--space-2-5) var(--space-3);
   }
 
-  .svc-wb--in-drawer .svc-wb__footer {
+  .svc-wb--in-drawer .svc-wb__footer-wrap {
     margin: 0 calc(-1 * var(--space-4));
+  }
+
+  .svc-wb--in-drawer .svc-wb__changes-panel {
+    padding: var(--space-2-5) var(--space-4);
+  }
+
+  .svc-wb--in-drawer .svc-wb__footer {
     padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom, 0px));
   }
 }

@@ -5,7 +5,10 @@
       'svc-row--selectable': selectable,
       'svc-row--selected': selected,
       'svc-row--muted': service.enabled === false,
-      'svc-row--deleting': service.status === 'deleting'
+      'svc-row--deleting': service.status === 'deleting',
+      'svc-row--danger': attention?.tone === 'danger',
+      'svc-row--warning': attention?.tone === 'warning',
+      'svc-row--info': attention?.tone === 'info'
     }"
     :data-testid="`service-row-${service.id}`"
   >
@@ -52,31 +55,33 @@
         >+{{ hiddenTags.length }}</span>
       </div>
       <div class="svc-row__address">
-        <span v-if="portModeLabel" class="svc-row__mode">{{ portModeLabel }}</span>
-        <span class="svc-row__address-text" :title="entryAddress">{{ entryAddress || '—' }}</span>
-        <button
-          v-if="entryAddress"
-          type="button"
-          class="svc-row__icon-btn"
-          :aria-label="copyLabel"
-          :title="copyLabel"
-          data-testid="service-row-copy"
-          @click="copyAddress"
-        >
-          <span :class="copied ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
-        </button>
-        <a
-          v-if="openHref"
-          class="svc-row__icon-btn"
-          :href="openHref"
-          target="_blank"
-          rel="noopener noreferrer"
-          :aria-label="t('serviceCenter.actions.openEntry')"
-          :title="t('serviceCenter.actions.openEntry')"
-          data-testid="service-row-open"
-        >
-          <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-        </a>
+        <span v-if="portModeLabel" class="svc-row__mode">{{ portModeLabel }}</span><template v-if="portModeLabel && displayAddress">{{ ' ' }}</template><span class="svc-row__address-text" :title="entryAddress">{{ displayAddress || '—' }}</span>
+        <span v-if="entryAddress || openHref" class="svc-row__address-actions">
+          <button
+            v-if="entryAddress"
+            type="button"
+            class="svc-row__icon-btn"
+            :class="{ 'svc-row__icon-btn--copied': copied }"
+            :aria-label="copyLabel"
+            :title="copyLabel"
+            data-testid="service-row-copy"
+            @click="copyAddress"
+          >
+            <span :class="copied ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+          </button>
+          <a
+            v-if="openHref"
+            class="svc-row__icon-btn"
+            :href="openHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('serviceCenter.actions.openEntry')"
+            :title="t('serviceCenter.actions.openEntry')"
+            data-testid="service-row-open"
+          >
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
+        </span>
       </div>
       <span
         v-if="attention"
@@ -101,9 +106,10 @@
           v-else-if="attention.action"
           type="button"
           class="svc-row__notice-action"
+          :disabled="attention.action.key === 'retry' && retrying"
           data-testid="service-row-attention-action"
           @click="handleAttentionAction"
-        >{{ attention.action.label }}</button>
+        >{{ attention.action.key === 'retry' && retrying ? t('serviceCenter.list.retrying') : attention.action.label }}</button>
       </span>
     </div>
 
@@ -145,33 +151,46 @@
     </span>
 
     <!-- Certificate expiry -->
-    <span class="svc-row__cell svc-row__cert-cell" :class="{ 'svc-row__cert-cell--na': !certInfo.applicable }">
+    <span class="svc-row__cell svc-row__cert-cell" :class="{ 'svc-row__cert-cell--na': !certDisplay.applicable }">
       <span class="svc-row__cell-label">{{ t('serviceCenter.fields.certificate') }}</span>
       <span
-        v-if="certInfo.applicable"
+        v-if="certDisplay.applicable"
         class="svc-row__cert"
-        :class="`svc-row__cert--${certTone}`"
-        :title="certTitle"
+        :class="`svc-row__cert--${certDisplay.tone}`"
+        :title="certDisplay.title"
         data-testid="service-row-cert"
       >
-        <span :class="certInfo.tone === 'danger' ? 'i-ph-lock-simple-open' : 'i-ph-lock-simple'" aria-hidden="true"></span>
-        {{ certText }}
+        <span :class="certDisplay.tone === 'danger' ? 'i-ph-lock-simple-open' : 'i-ph-lock-simple'" aria-hidden="true"></span>
+        {{ certDisplay.text }}
       </span>
       <span v-else class="svc-row__muted">—</span>
     </span>
     </div>
 
-    <!-- Switch + menu -->
+    <!-- Quick edit + Switch + menu -->
     <span class="svc-row__actions" data-testid="resource-row-actions">
-      <BaseSwitch
+      <button
         v-if="service.status !== 'deleting'"
-        :model-value="service.enabled === true"
-        size="sm"
-        :disabled="toggling"
-        :aria-label="t('serviceCenter.actions.toggleEnabled', { name: displayName })"
-        data-testid="service-row-toggle"
-        @update:model-value="$emit('toggle-enabled', service, $event)"
-      />
+        type="button"
+        class="svc-row__quick-edit"
+        :aria-label="`${t('serviceCenter.actions.quickEdit')}: ${displayName}`"
+        :title="t('serviceCenter.actions.quickEdit')"
+        data-testid="service-row-quick-edit"
+        @click="$emit('edit', service)"
+      >
+        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+      </button>
+      <span class="svc-row__toggle-slot">
+        <BaseSwitch
+          v-if="service.status !== 'deleting'"
+          :model-value="service.enabled === true"
+          size="sm"
+          :disabled="toggling"
+          :aria-label="t('serviceCenter.actions.toggleEnabled', { name: displayName })"
+          data-testid="service-row-toggle"
+          @update:model-value="$emit('toggle-enabled', service, $event)"
+        />
+      </span>
       <BaseMenu
         :items="menuItems"
         variant="icon"
@@ -192,15 +211,15 @@ import { copyText } from '../../../utils/clipboard.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
 import { useI18n } from '../../../i18n'
 import {
-  daysUntil,
   formatShortDate,
   safeHttpHref,
   serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
-  serviceCertificateInfo,
+  serviceCertificateDisplay,
   serviceCycleTraffic,
   serviceDisplayName,
+  serviceEntryDisplayAddress,
   serviceEntrySummary,
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
@@ -210,7 +229,6 @@ import {
 } from './servicePresenter.js'
 
 const MAX_TAGS = 2
-const CERT_SOON_DAYS = 14
 
 const props = defineProps({
   service: { type: Object, required: true },
@@ -218,7 +236,8 @@ const props = defineProps({
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
-  toggling: { type: Boolean, default: false }
+  toggling: { type: Boolean, default: false },
+  retrying: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
@@ -240,10 +259,11 @@ const displayName = computed(() => serviceDisplayName(props.service, t))
 const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
 const entryAddress = computed(() => serviceEntrySummary(props.service))
+const displayAddress = computed(() => serviceEntryDisplayAddress(props.service))
 const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const pathBadge = computed(() => servicePathBadge(props.service, t))
 const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
-const certInfo = computed(() => serviceCertificateInfo(props.service, t))
+const certDisplay = computed(() => serviceCertificateDisplay(props.service, t))
 const canRetry = computed(() => serviceCanRetry(props.service))
 const attention = computed(() => serviceAttentionSummary(props.service, t))
 const traffic = computed(() => serviceCycleTraffic(props.service))
@@ -277,22 +297,6 @@ const hiddenTags = computed(() => tags.value.slice(MAX_TAGS))
 const trafficTitle = computed(() => {
   const range = [formatShortDate(traffic.value?.cycleStart), formatShortDate(traffic.value?.cycleEnd)].filter(Boolean).join(' – ')
   return range ? `${t('serviceCenter.fields.cycleTraffic')}: ${range}` : t('serviceCenter.fields.cycleTraffic')
-})
-
-const certDays = computed(() => (certInfo.value.state === 'ready' ? daysUntil(certInfo.value.expiry) : null))
-const certTone = computed(() => {
-  if (certInfo.value.state === 'ready' && certDays.value !== null && certDays.value < CERT_SOON_DAYS) return 'warning'
-  return certInfo.value.tone
-})
-const certText = computed(() => {
-  if (certInfo.value.state === 'ready') {
-    return certInfo.value.expiry ? formatShortDate(certInfo.value.expiry) : t('serviceCenter.certificate.ready')
-  }
-  return certInfo.value.label
-})
-const certTitle = computed(() => {
-  const label = `${t('serviceCenter.fields.certificate')}: ${certInfo.value.label}`
-  return certInfo.value.detail ? `${label} — ${certInfo.value.detail}` : label
 })
 
 const copied = ref(false)
@@ -374,6 +378,33 @@ function handleMenuSelect(item) {
   background: color-mix(in srgb, var(--color-primary) 6%, transparent);
 }
 
+.svc-row--danger {
+  background: color-mix(in srgb, var(--color-danger-50) 58%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-danger-solid);
+}
+
+.svc-row--warning {
+  background: color-mix(in srgb, var(--color-warning-50) 55%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-warning-solid);
+}
+
+.svc-row--info {
+  background: color-mix(in srgb, var(--color-info-50) 45%, transparent);
+  box-shadow: inset 3px 0 0 var(--color-info-solid);
+}
+
+.svc-row--danger:hover {
+  background: color-mix(in srgb, var(--color-danger-50) 85%, var(--color-bg-hover));
+}
+
+.svc-row--warning:hover {
+  background: color-mix(in srgb, var(--color-warning-50) 85%, var(--color-bg-hover));
+}
+
+.svc-row--info:hover {
+  background: color-mix(in srgb, var(--color-info-50) 80%, var(--color-bg-hover));
+}
+
 .svc-row--muted .svc-row__name,
 .svc-row--muted .svc-row__address-text {
   color: var(--color-text-tertiary);
@@ -441,6 +472,7 @@ function handleMenuSelect(item) {
 .svc-row__name:focus-visible,
 .svc-row__tag:focus-visible,
 .svc-row__icon-btn:focus-visible,
+.svc-row__quick-edit:focus-visible,
 .svc-row__notice-action:focus-visible,
 .svc-row__traffic-btn:focus-visible {
   outline: none;
@@ -448,24 +480,31 @@ function handleMenuSelect(item) {
   border-radius: var(--radius-sm);
 }
 
+/* Quiet tag styling so the service title remains unmistakably primary. */
 .svc-row__tag {
   flex-shrink: 0;
-  max-width: 7rem;
-  padding: 0 var(--space-1-5);
-  border: 0;
+  max-width: 6.5rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
+  background: transparent;
+  color: var(--color-text-muted);
   font: inherit;
   font-size: 0.6875rem;
-  line-height: 1.125rem;
+  font-weight: var(--font-normal);
+  line-height: 1.0625rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 button.svc-row__tag:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
   background: var(--color-primary-50);
   color: var(--color-primary);
 }
@@ -502,13 +541,28 @@ button.svc-row__tag:hover {
   white-space: nowrap;
 }
 
+.svc-row__address-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  opacity: 0.3;
+  transition: opacity var(--duration-fast) var(--ease-default);
+}
+
+.svc-row:hover .svc-row__address-actions,
+.svc-row:focus-within .svc-row__address-actions,
+.svc-row__address-actions:has(.svc-row__icon-btn--copied) {
+  opacity: 1;
+}
+
 .svc-row__icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1.375rem;
+  height: 1.375rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -516,6 +570,9 @@ button.svc-row__tag:hover {
   color: var(--color-text-muted);
   cursor: pointer;
   text-decoration: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
 }
 
 .svc-row__icon-btn > span {
@@ -526,6 +583,17 @@ button.svc-row__tag:hover {
 .svc-row__icon-btn:hover {
   background: var(--color-bg-active, var(--color-bg-hover));
   color: var(--color-primary);
+}
+
+.svc-row__icon-btn--copied,
+.svc-row__icon-btn--copied:hover {
+  color: var(--color-success-text);
+}
+
+@media (hover: none) {
+  .svc-row__address-actions {
+    opacity: 1;
+  }
 }
 
 .svc-row__notice {
@@ -571,6 +639,12 @@ button.svc-row__tag:hover {
   white-space: nowrap;
 }
 
+.svc-row__notice-action:disabled {
+  opacity: 0.55;
+  cursor: wait;
+  text-decoration: none;
+}
+
 .svc-row__cell {
   display: flex;
   align-items: center;
@@ -602,23 +676,32 @@ button.svc-row__tag:hover {
 .svc-row__path {
   flex-shrink: 0;
   padding: 0 var(--space-1-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-pill);
-  background: var(--color-bg-subtle);
-  color: var(--color-text-tertiary);
+  background: transparent;
+  color: var(--color-text-muted);
   font-size: 0.6875rem;
   font-weight: var(--font-medium);
-  line-height: 1.125rem;
+  line-height: 1.0625rem;
   white-space: nowrap;
 }
 
 .svc-row__path--primary {
+  border-color: color-mix(in srgb, var(--color-primary) 26%, transparent);
   background: var(--color-primary-50);
   color: var(--color-primary);
 }
 
 .svc-row__path--warning {
+  border-color: var(--color-warning-border);
   background: var(--color-warning-50);
   color: var(--color-warning-text);
+}
+
+.svc-row__traffic {
+  justify-content: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .svc-row__traffic-btn {
@@ -664,6 +747,53 @@ button.svc-row__tag:hover {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
+}
+
+.svc-row__quick-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-default),
+    background-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.svc-row__quick-edit > span {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.svc-row:hover .svc-row__quick-edit,
+.svc-row:focus-within .svc-row__quick-edit {
+  opacity: 1;
+}
+
+.svc-row__quick-edit:hover {
+  background: var(--color-bg-active, var(--color-bg-hover));
+  color: var(--color-primary);
+}
+
+.svc-row__toggle-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.125rem;
+}
+
+@media (hover: none) {
+  .svc-row__quick-edit {
+    display: none;
+  }
 }
 
 /* Wide: the facts wrapper does not exist for layout; its cells are grid
@@ -735,6 +865,19 @@ button.svc-row__tag:hover {
 
   .svc-row__backend {
     max-width: 14rem;
+  }
+
+  .svc-row__traffic {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .svc-row__quick-edit {
+    display: none;
+  }
+
+  .svc-row__toggle-slot {
+    min-width: 0;
   }
 
   .svc-row__cell-label {

@@ -27,7 +27,8 @@ export default {
       openNode: 'Open node',
       nodeFailed: 'Node {node} failed to apply {message}',
       cutover: 'Entry node cutover in progress',
-      recheck: 'Check again'
+      recheck: 'Check again',
+      viewTrend: 'View trend'
     },
     common: {
       unnamed: 'Untitled Service',
@@ -69,6 +70,8 @@ export default {
     certificate: {
       ready: 'Cert ready',
       expiresAt: 'Expires {date}',
+      expiresInDays: 'Expires in {days}d',
+      expired: 'Expired',
       preparing: 'Preparing cert',
       failed: 'Cert failed',
       notReady: 'Cert pending'
@@ -96,6 +99,7 @@ export default {
       open: 'Open',
       openEntry: 'Open Entry URL',
       edit: 'Edit',
+      quickEdit: 'Quick edit',
       editConfig: 'Edit Configuration',
       editSettings: 'Edit Settings',
       clone: 'Duplicate',
@@ -110,6 +114,9 @@ export default {
       bulkMode: 'Bulk Actions',
       exitBulk: 'Exit Bulk Mode',
       clearFilters: 'Clear Filters',
+      resetFilters: 'Reset filters',
+      retryFailed: 'Retry failed',
+      dismiss: 'Dismiss',
       toggleEnabled: 'Toggle enabled state for {name}',
       viewCards: 'Card view',
       viewList: 'List view',
@@ -143,6 +150,12 @@ export default {
     list: {
       columnService: 'Service',
       columnCertificate: 'Certificate',
+      columnActions: 'Actions',
+      selectAllAria: 'Select all services on this page',
+      sortColumnAria: 'Sort by {column}',
+      pageSizeOption: '{size} / page',
+      batchPartialTitle: 'Batch action partially failed ({succeeded} succeeded, {failed} failed)',
+      retrying: 'Retrying…',
       tableAria: 'Services list',
       filteredEmptyTitle: 'No matching services',
       filteredEmptyDesc: 'Try adjusting your filters or search keyword, or publish a new service.',
@@ -274,6 +287,7 @@ export default {
       externalVerifyHint: 'A passing node-side probe does not prove public firewall or DNS reachability. Run the command above from an external client to verify.',
       nodesTitle: 'Node Apply Progress',
       revisionLabel: 'Config rev r{rev}',
+      revisionShort: 'Rev r{rev}',
       noNodes: 'No node status reported yet.',
       summaryTitle: 'Key Information',
       runtimeTitle: 'Traffic Path & Health',

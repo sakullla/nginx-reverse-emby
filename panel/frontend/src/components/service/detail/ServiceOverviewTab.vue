@@ -286,7 +286,12 @@
         class="svc-overview__info"
         data-testid="overview-summary-card"
       >
-        <dl class="svc-overview__facts">
+        <template #actions>
+          <span class="svc-overview__meta-id svc-overview__mono">
+            #{{ service.id }} · {{ t('serviceCenter.overview.revisionShort', { rev: service.revision || 1 }) }}
+          </span>
+        </template>
+        <dl class="svc-overview__facts" :class="{ 'svc-overview__facts--wide': !hasTrafficSlot }">
           <div class="svc-overview__fact">
             <dt>{{ t('serviceCenter.fields.kind') }}</dt>
             <dd :title="kindDisplay">{{ kindDisplay }}</dd>
@@ -299,7 +304,13 @@
             <dt>{{ t('serviceCenter.fields.tags') }}</dt>
             <dd>
               <div v-if="serviceTags.length" class="svc-overview__tags">
-                <span v-for="tag in serviceTags" :key="tag" class="svc-overview__tag">#{{ tag }}</span>
+                <RouterLink
+                  v-for="tag in serviceTags"
+                  :key="tag"
+                  class="svc-overview__tag"
+                  :to="{ name: 'services', query: { tag } }"
+                  :title="t('serviceCenter.filters.filterByTag', { tag })"
+                >#{{ tag }}</RouterLink>
               </div>
               <span v-else class="svc-overview__muted">—</span>
             </dd>
@@ -318,6 +329,7 @@
 
 <script setup>
 import { computed, ref, useId, useSlots } from 'vue'
+import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseButton, BaseCallout, CopyField, SectionCard } from '../../base'
 import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
 import { serviceReachability } from './serviceHealth.js'
@@ -641,11 +653,19 @@ function resourceKindLabel(kind) {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.svc-overview__meta-id {
+  color: var(--color-text-muted);
+}
+
 .svc-overview__facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3) var(--space-4);
   margin: 0;
+}
+
+.svc-overview__facts--wide {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .svc-overview__fact {
@@ -680,11 +700,20 @@ function resourceKindLabel(kind) {
   display: inline-flex;
   align-items: center;
   padding: 1px var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-family: var(--font-mono);
+  text-decoration: none;
+  transition: border-color var(--duration-fast) var(--ease-default), background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.svc-overview__tag:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
+  background: var(--color-primary-50);
+  color: var(--color-primary);
 }
 
 .svc-overview__error-line {
@@ -703,10 +732,15 @@ function resourceKindLabel(kind) {
   .svc-overview__bottom {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .svc-overview__facts--wide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 480px) {
-  .svc-overview__facts {
+  .svc-overview__facts,
+  .svc-overview__facts--wide {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -64,6 +64,19 @@ export function serviceEntrySummary(service = {}) {
   return label
 }
 
+/**
+ * Address text displayed next to the port mode badge in dense rows and cards.
+ * Drops the leading TCP/UDP prefix when the mode badge already conveys it,
+ * avoiding "TCP  TCP 0.0.0.0:25565" duplication while copy/title keep the full summary.
+ */
+export function serviceEntryDisplayAddress(service = {}) {
+  const summary = serviceEntrySummary(service)
+  if (service?.kind !== 'port') return summary
+  const mode = text(service?.entry?.listen_mode).toLowerCase() || 'tcp'
+  if (mode === 'proxy') return summary
+  return summary.replace(/^(TCP|UDP)\s+/i, '')
+}
+
 export function serviceBackendLabels(service = {}, t) {
   const backends = Array.isArray(service?.backends) ? service.backends : []
   return backends.map((backend) => {
@@ -215,6 +228,45 @@ export function serviceCertificateInfo(service = {}, t) {
     detail: text(cert?.domain),
     tone: 'warning',
     expiry
+  }
+}
+
+const CERT_EXPIRING_SOON_DAYS = 14
+
+/**
+ * Unified certificate badge presentation for both ServiceListRow and ServiceCard.
+ * Highlights expired (<0d) as danger and expiring-soon (<14d) as warning with days tooltip.
+ */
+export function serviceCertificateDisplay(service = {}, t, now = Date.now()) {
+  const info = serviceCertificateInfo(service, t)
+  if (!info.applicable) {
+    return { ...info, tone: 'neutral', text: '', title: '', days: null }
+  }
+  const days = info.state === 'ready' ? daysUntil(info.expiry, now) : null
+  let tone = info.tone
+  let shortText = info.label
+  let daysHint = ''
+  if (info.state === 'ready') {
+    shortText = info.expiry ? formatShortDate(info.expiry) : t('serviceCenter.certificate.ready')
+    if (days !== null) {
+      if (days < 0) {
+        tone = 'danger'
+        daysHint = t('serviceCenter.certificate.expired')
+      } else if (days < CERT_EXPIRING_SOON_DAYS) {
+        tone = 'warning'
+        daysHint = t('serviceCenter.certificate.expiresInDays', { days })
+      }
+    }
+  }
+  const parts = [`${t('serviceCenter.fields.certificate')}: ${info.label}`]
+  if (daysHint) parts.push(daysHint)
+  if (info.detail) parts.push(info.detail)
+  return {
+    ...info,
+    tone,
+    text: shortText,
+    title: parts.join(' — '),
+    days
   }
 }
 

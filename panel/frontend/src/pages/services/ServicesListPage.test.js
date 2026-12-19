@@ -364,7 +364,55 @@ describe('ServicesListPage', () => {
     expect(row.findAll('[data-testid="service-row-tag"]')).toHaveLength(2)
     expect(row.text()).toContain('+1')
     expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('TCP 0.0.0.0:25565')
+    const portRow = wrapper.get('[data-testid="service-row-2"]')
+    expect(portRow.text()).toContain('TCP 0.0.0.0:25565')
+    expect(portRow.text()).not.toContain('TCP TCP')
+  })
+
+  it('supports quick-edit from row, sortable column headers, header select-all, and batch partial-failure callout', async () => {
+    const wrapper = mountPage()
+    await settle()
+
+    // Quick-edit opens the edit drawer directly in one click
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-quick-edit"]').trigger('click')
+    await settle()
+    const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(drawer?.textContent).toContain('编辑服务')
+    drawer.querySelector('.drawer__close').click()
+    await settle()
+
+    // Column header sort toggles ?sort=name and back to default
+    await wrapper.get('[data-testid="services-sort-col-name"]').trigger('click')
+    await settle()
+    expect(route.query.sort).toBe('name')
+    await wrapper.get('[data-testid="services-sort-col-name"]').trigger('click')
+    await settle()
+    expect(route.query.sort).toBeUndefined()
+
+    // Header select-all checkbox in bulk mode + partial-failure details callout
+    await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
+    await nextTick()
+    const selectAll = wrapper.get('[data-testid="services-select-all-checkbox"]')
+    await selectAll.setValue(true)
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="resource-row-select"]').every((box) => box.element.checked)).toBe(true)
+
+    mocks.batchServices.mockResolvedValueOnce({
+      action: 'disable',
+      items: [
+        { id: 1, ok: true },
+        { id: 2, ok: false, error: 'agent disconnected' }
+      ],
+      succeeded: 1,
+      failed: 1
+    })
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await settle()
+    const notice = wrapper.get('[data-testid="services-batch-failure-notice"]')
+    expect(notice.text()).toContain('Minecraft Server')
+    expect(notice.text()).toContain('agent disconnected')
+    await notice.get('[data-testid="services-batch-dismiss"]').trigger('click')
+    expect(wrapper.find('[data-testid="services-batch-failure-notice"]').exists()).toBe(false)
   })
 
   it('first load sends one paged /services request with facets and no /services?all, /agents, per-node relay or traffic requests', async () => {

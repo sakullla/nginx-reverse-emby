@@ -27,7 +27,8 @@ export default {
       openNode: '查看节点',
       nodeFailed: '节点 {node} 下发失败 {message}',
       cutover: '入口节点切换中',
-      recheck: '重新检查'
+      recheck: '重新检查',
+      viewTrend: '查看趋势'
     },
     common: {
       unnamed: '未命名服务',
@@ -69,6 +70,8 @@ export default {
     certificate: {
       ready: '证书就绪',
       expiresAt: '到期 {date}',
+      expiresInDays: '{days} 天后到期',
+      expired: '已过期',
       preparing: '证书准备中',
       failed: '证书失败',
       notReady: '证书未就绪'
@@ -96,6 +99,7 @@ export default {
       open: '打开',
       openEntry: '打开访问地址',
       edit: '编辑',
+      quickEdit: '快速编辑',
       editConfig: '编辑配置',
       editSettings: '编辑设置',
       clone: '复制服务',
@@ -110,6 +114,9 @@ export default {
       bulkMode: '批量管理',
       exitBulk: '退出批量',
       clearFilters: '清除筛选',
+      resetFilters: '重置筛选',
+      retryFailed: '重试失败项',
+      dismiss: '关闭',
       toggleEnabled: '切换服务 {name} 的启用状态',
       viewCards: '卡片视图',
       viewList: '列表视图',
@@ -143,6 +150,12 @@ export default {
     list: {
       columnService: '服务',
       columnCertificate: '证书到期',
+      columnActions: '操作',
+      selectAllAria: '全选本页服务',
+      sortColumnAria: '按{column}排序',
+      pageSizeOption: '{size} 条/页',
+      batchPartialTitle: '部分批量操作失败（{succeeded} 个成功，{failed} 个失败）',
+      retrying: '重试中…',
       tableAria: '服务列表',
       filteredEmptyTitle: '没有匹配的服务',
       filteredEmptyDesc: '调整筛选条件或关键字，或者直接发布一个新服务。',
@@ -274,6 +287,7 @@ export default {
       externalVerifyHint: '节点侧探测成功不代表公网防火墙和 DNS 已放行，建议在真实客户端执行以上命令验证。',
       nodesTitle: '节点生效进度',
       revisionLabel: '配置版本 r{rev}',
+      revisionShort: '版本 r{rev}',
       noNodes: '暂无关联节点状态。',
       summaryTitle: '关键信息',
       runtimeTitle: '运行路径与健康总览',

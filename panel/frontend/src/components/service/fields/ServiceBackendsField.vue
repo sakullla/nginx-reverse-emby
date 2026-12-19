@@ -28,6 +28,7 @@
             :key="`web-backend-${index}`"
             class="svc-list-row"
           >
+            <span v-if="draft.web_backends.length > 1" class="svc-list-row__idx" aria-hidden="true">#{{ index + 1 }}</span>
             <BaseInput
               v-model="backend.url"
               class="svc-list-row__grow"
@@ -37,29 +38,36 @@
               :invalid="Boolean(fieldError(`backends[${index}].url`) || backendsError)"
               :data-testid="`web-backend-url-${index}`"
             />
-            <div v-if="allowMultiple" class="svc-list-row__actions">
-              <BaseButton
-                v-if="draft.web_backends.length > 1 && index > 0"
-                variant="ghost"
+            <div v-if="allowMultiple && draft.web_backends.length > 1" class="svc-list-row__actions">
+              <BaseIconButton
+                v-if="index > 0"
                 size="sm"
+                :title="t('serviceFields.common.moveUp')"
                 :aria-label="t('serviceFields.common.moveUp')"
                 @click="moveWebBackend(index, -1)"
-              >↑</BaseButton>
-              <BaseButton
-                v-if="draft.web_backends.length > 1 && index < draft.web_backends.length - 1"
-                variant="ghost"
+              >
+                <span class="i-ph-arrow-up" aria-hidden="true"></span>
+              </BaseIconButton>
+              <BaseIconButton
+                v-if="index < draft.web_backends.length - 1"
                 size="sm"
+                :title="t('serviceFields.common.moveDown')"
                 :aria-label="t('serviceFields.common.moveDown')"
                 @click="moveWebBackend(index, 1)"
-              >↓</BaseButton>
-              <BaseButton
-                v-if="draft.web_backends.length > 1"
-                variant="danger-soft"
+              >
+                <span class="i-ph-arrow-down" aria-hidden="true"></span>
+              </BaseIconButton>
+              <BaseIconButton
                 size="sm"
+                tone="danger"
+                :title="t('serviceFields.common.remove')"
+                :aria-label="t('serviceFields.common.remove')"
                 @click="removeWebBackend(index)"
-              >{{ t('serviceFields.common.remove') }}</BaseButton>
+              >
+                <span class="i-ph-trash" aria-hidden="true"></span>
+              </BaseIconButton>
             </div>
-            <FieldError v-if="fieldError(`backends[${index}].url`)">{{ fieldError(`backends[${index}].url`) }}</FieldError>
+            <FieldError v-if="fieldError(`backends[${index}].url`)" class="svc-span-all">{{ fieldError(`backends[${index}].url`) }}</FieldError>
           </div>
 
           <div v-if="allowMultiple" class="svc-list-footer">
@@ -181,7 +189,9 @@
             v-for="(backend, index) in draft.port_backends"
             :key="`port-backend-${index}`"
             class="svc-port-backend-row"
+            :class="{ 'svc-port-backend-row--indexed': draft.port_backends.length > 1 }"
           >
+            <span v-if="draft.port_backends.length > 1" class="svc-list-row__idx" aria-hidden="true">#{{ index + 1 }}</span>
             <BaseInput
               v-model="backend.host"
               class="svc-port-backend-row__host"
@@ -200,12 +210,35 @@
               :invalid="Boolean(fieldError(`backends[${index}].port`) || backendsError)"
               :data-testid="`port-backend-port-${index}`"
             />
-            <BaseButton
-              v-if="allowMultiple && draft.port_backends.length > 1"
-              variant="danger-soft"
-              size="sm"
-              @click="removePortBackend(index)"
-            >{{ t('serviceFields.common.remove') }}</BaseButton>
+            <div v-if="allowMultiple && draft.port_backends.length > 1" class="svc-list-row__actions">
+              <BaseIconButton
+                v-if="index > 0"
+                size="sm"
+                :title="t('serviceFields.common.moveUp')"
+                :aria-label="t('serviceFields.common.moveUp')"
+                @click="movePortBackend(index, -1)"
+              >
+                <span class="i-ph-arrow-up" aria-hidden="true"></span>
+              </BaseIconButton>
+              <BaseIconButton
+                v-if="index < draft.port_backends.length - 1"
+                size="sm"
+                :title="t('serviceFields.common.moveDown')"
+                :aria-label="t('serviceFields.common.moveDown')"
+                @click="movePortBackend(index, 1)"
+              >
+                <span class="i-ph-arrow-down" aria-hidden="true"></span>
+              </BaseIconButton>
+              <BaseIconButton
+                size="sm"
+                tone="danger"
+                :title="t('serviceFields.common.remove')"
+                :aria-label="t('serviceFields.common.remove')"
+                @click="removePortBackend(index)"
+              >
+                <span class="i-ph-trash" aria-hidden="true"></span>
+              </BaseIconButton>
+            </div>
             <FieldError v-if="fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`)" class="svc-span-all">
               {{ fieldError(`backends[${index}].host`) || fieldError(`backends[${index}].port`) }}
             </FieldError>
@@ -238,7 +271,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { BaseButton, BaseCallout, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
+import { BaseButton, BaseCallout, BaseIconButton, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
 import ServiceField from './ServiceField.vue'
 import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
@@ -407,6 +440,13 @@ function removePortBackend(index) {
   if (props.draft.port_backends.length <= 1) return
   props.draft.port_backends.splice(index, 1)
 }
+
+function movePortBackend(index, delta) {
+  const next = index + delta
+  if (next < 0 || next >= props.draft.port_backends.length) return
+  const [item] = props.draft.port_backends.splice(index, 1)
+  props.draft.port_backends.splice(next, 0, item)
+}
 </script>
 
 <style scoped>
@@ -430,6 +470,15 @@ function removePortBackend(index) {
   min-width: 0;
 }
 
+.svc-list-row__idx {
+  flex-shrink: 0;
+  min-width: 1.5rem;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .svc-list-row__grow {
   flex: 1 1 14rem;
   min-width: 0;
@@ -438,7 +487,7 @@ function removePortBackend(index) {
 .svc-list-row__actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 2px;
   flex-shrink: 0;
 }
 
@@ -485,9 +534,13 @@ function removePortBackend(index) {
 .svc-port-backend-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 8rem) auto;
-  align-items: start;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.svc-port-backend-row--indexed {
+  grid-template-columns: auto minmax(0, 1fr) minmax(5.5rem, 8rem) auto;
 }
 
 .svc-span-all {

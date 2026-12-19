@@ -293,6 +293,7 @@ const hasHints = computed(() => (
   gap: var(--space-1-5);
   max-width: 100%;
   padding: 0.25rem var(--space-2-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -302,6 +303,7 @@ const hasHints = computed(() => (
 }
 
 .path-preview__node--route {
+  border-color: transparent;
   background: transparent;
   padding-inline: var(--space-1-5);
   color: var(--color-text-secondary);

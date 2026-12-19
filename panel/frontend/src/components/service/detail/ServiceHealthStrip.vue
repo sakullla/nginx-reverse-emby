@@ -24,7 +24,13 @@
       data-testid="health-tile-traffic"
       @click="$emit('open-tab', 'activity')"
     >
-      <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.traffic') }}</span>
+      <div class="svc-strip__label-row">
+        <span class="svc-strip__label">{{ t('serviceCenter.healthStrip.traffic') }}</span>
+        <span v-if="trafficStatsEnabled" class="svc-strip__trend-cue">
+          {{ t('serviceCenter.healthStrip.viewTrend') }}
+          <span class="i-ph-caret-right" aria-hidden="true"></span>
+        </span>
+      </div>
       <span class="svc-strip__value svc-strip__value--metric" data-testid="health-traffic-total">
         {{ trafficText }}
       </span>
@@ -37,7 +43,8 @@
         aria-hidden="true"
         data-testid="health-traffic-spark"
       >
-        <polyline :points="sparkPoints" />
+        <polygon class="svc-strip__spark-area" :points="sparkAreaPoints" />
+        <polyline class="svc-strip__spark-line" :points="sparkPoints" />
       </svg>
     </button>
 
@@ -157,6 +164,7 @@ const sparkPoints = computed(() => {
   const step = 100 / (values.length - 1)
   return values.map((value, index) => `${(index * step).toFixed(1)},${(22 - (value / max) * 20).toFixed(1)}`).join(' ')
 })
+const sparkAreaPoints = computed(() => (sparkPoints.value ? `0,24 ${sparkPoints.value} 100,24` : ''))
 
 // ---- 需要处理: attention items with a fix link ----
 
@@ -266,10 +274,32 @@ const attentionItems = computed(() => {
   box-shadow: var(--shadow-focus);
 }
 
+.svc-strip__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .svc-strip__label {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
+}
+
+.svc-strip__trend-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-muted);
+  font-size: var(--text-2xs);
+  opacity: 0.7;
+  transition: color var(--duration-fast) var(--ease-default), opacity var(--duration-fast) var(--ease-default);
+}
+
+.svc-strip__tile--action:hover .svc-strip__trend-cue {
+  color: var(--color-primary);
+  opacity: 1;
 }
 
 .svc-strip__value {
@@ -314,11 +344,15 @@ const attentionItems = computed(() => {
 
 .svc-strip__spark {
   width: 100%;
-  max-width: 12rem;
+  max-width: 13rem;
   height: 1.5rem;
 }
 
-.svc-strip__spark polyline {
+.svc-strip__spark-area {
+  fill: var(--color-primary-subtle);
+}
+
+.svc-strip__spark-line {
   fill: none;
   stroke: var(--color-primary);
   stroke-width: 1.5;

@@ -381,7 +381,8 @@ describe('ServiceDetailPage', () => {
     await nextTick()
 
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs.map((tab) => tab.text())).toEqual(['概览', '设置', '流量与日志', '诊断'])
+    expect(tabs.map((tab) => tab.get('.base-tabs__label').text())).toEqual(['概览', '设置', '流量与日志', '诊断'])
+    expect(tabs[3].get('.base-tabs__badge').text()).toBe('2')
 
     expect(wrapper.text()).toContain('Jellyfin Cinema')
     expect(wrapper.find('[data-testid="detail-status"]').exists()).toBe(true)

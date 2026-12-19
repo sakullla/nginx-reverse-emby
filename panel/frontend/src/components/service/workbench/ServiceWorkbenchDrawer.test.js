@@ -228,6 +228,27 @@ describe('ServiceWorkbenchDrawer', () => {
     await flushPromises()
     expect(document.body.textContent).not.toContain('Backend URL rejected by control plane')
   })
+
+  it('offers collapse-all when multiple advanced groups are expanded', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'create',
+      initialKind: 'web'
+    })
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-testid="workbench-collapse-all"]')).toBeNull()
+    document.body.querySelector('[data-testid="workbench-nav-accessSecurity"]').click()
+    await flushPromises()
+    document.body.querySelector('[data-testid="workbench-nav-media"]').click()
+    await flushPromises()
+
+    const collapseBtn = document.body.querySelector('[data-testid="workbench-collapse-all"]')
+    expect(collapseBtn).not.toBeNull()
+    collapseBtn.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="workbench-collapse-all"]')).toBeNull()
+  })
 })
 
 describe('ServiceWorkbenchDrawer en-US zero-leak', () => {

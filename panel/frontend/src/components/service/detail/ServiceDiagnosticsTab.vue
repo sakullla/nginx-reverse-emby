@@ -113,7 +113,7 @@
         </div>
         <div class="svc-diag__stat">
           <span class="svc-diag__stat-label">{{ t('serviceCenter.diagnostics.avgLatency') }}</span>
-          <strong class="svc-diag__stat-value">{{ formatLatency(summary.avg_latency_ms) }}</strong>
+          <strong class="svc-diag__stat-value" :class="latencyToneClass(summary.avg_latency_ms)">{{ formatLatency(summary.avg_latency_ms) }}</strong>
         </div>
       </div>
 
@@ -142,7 +142,7 @@
                 <BaseBadge :tone="hopIsOk(hop) ? 'success' : 'danger'" size="sm">
                   {{ hopIsOk(hop) ? t('serviceCenter.diagnostics.ok') : t('serviceCenter.diagnostics.fail') }}
                 </BaseBadge>
-                <span class="svc-diag__mono">{{ hopHasLatency(hop) ? `${hop.latency_ms} ms` : '—' }}</span>
+                <span class="svc-diag__mono" :class="latencyToneClass(hop.latency_ms)">{{ hopHasLatency(hop) ? `${hop.latency_ms} ms` : '—' }}</span>
               </div>
             </div>
           </div>
@@ -160,7 +160,11 @@
           @click="showBackends = !showBackends"
         >
           <span>{{ t('serviceCenter.diagnostics.backendsTitle') }} ({{ backendSummaries.length }})</span>
-          <span>{{ showBackends ? '▾' : '▸' }}</span>
+          <span
+            class="svc-diag__caret i-ph-caret-down"
+            :class="{ 'svc-diag__caret--open': showBackends }"
+            aria-hidden="true"
+          ></span>
         </button>
 
         <div v-if="showBackends" class="svc-diag__backend-list">
@@ -178,7 +182,7 @@
             </div>
 
             <div class="svc-diag__backend-metrics">
-              <span>{{ t('serviceCenter.diagnostics.latency') }}: <strong>{{ formatLatency(backend.summary?.avg_latency_ms) }}</strong></span>
+              <span>{{ t('serviceCenter.diagnostics.latency') }}: <strong :class="latencyToneClass(backend.summary?.avg_latency_ms)">{{ formatLatency(backend.summary?.avg_latency_ms) }}</strong></span>
               <span>{{ t('serviceCenter.diagnostics.succeeded') }}: <strong>{{ backend.summary?.succeeded ?? 0 }} / {{ backend.summary?.sent ?? 0 }}</strong></span>
               <span>{{ t('serviceCenter.diagnostics.failed') }}: <strong>{{ backend.summary?.failed ?? 0 }}</strong></span>
             </div>
@@ -202,7 +206,11 @@
           @click="showSamples = !showSamples"
         >
           <span>{{ t('serviceCenter.diagnostics.samplesTitle') }} ({{ samples.length }})</span>
-          <span>{{ showSamples ? '▾' : '▸' }}</span>
+          <span
+            class="svc-diag__caret i-ph-caret-down"
+            :class="{ 'svc-diag__caret--open': showSamples }"
+            aria-hidden="true"
+          ></span>
         </button>
 
         <div v-if="showSamples" class="svc-diag__sample-list">
@@ -383,6 +391,14 @@ function formatLatency(value) {
   return Number.isFinite(n) && n > 0 ? `${n} ms` : '—'
 }
 
+function latencyToneClass(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  if (n >= 300) return 'svc-diag__lat--danger'
+  if (n >= 100) return 'svc-diag__lat--warning'
+  return 'svc-diag__lat--good'
+}
+
 function formatPercent(value) {
   if (value == null) return '—'
   const n = Number(value)
@@ -495,11 +511,27 @@ defineExpose({ runDiagnostics })
 }
 
 .svc-diag__pulse {
-  width: 12px;
-  height: 12px;
+  position: relative;
+  width: 10px;
+  height: 10px;
   border-radius: var(--radius-full);
   background: var(--color-primary);
   flex-shrink: 0;
+}
+
+.svc-diag__pulse::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: var(--color-primary);
+  opacity: 0.35;
+  animation: svc-diag-pulse 1.5s var(--ease-default) infinite;
+}
+
+@keyframes svc-diag-pulse {
+  0% { transform: scale(0.65); opacity: 0.45; }
+  75%, 100% { transform: scale(1.8); opacity: 0; }
 }
 
 .svc-diag__running-title {
@@ -589,6 +621,21 @@ defineExpose({ runDiagnostics })
   cursor: pointer;
 }
 
+.svc-diag__caret {
+  width: 1rem;
+  height: 1rem;
+  color: var(--color-text-muted);
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.svc-diag__caret--open {
+  transform: rotate(180deg);
+}
+
+.svc-diag__lat--good { color: var(--color-success-text); }
+.svc-diag__lat--warning { color: var(--color-warning-text); }
+.svc-diag__lat--danger { color: var(--color-danger-text); }
+
 .svc-diag__path-card,
 .svc-diag__backend {
   display: grid;
@@ -665,6 +712,14 @@ defineExpose({ runDiagnostics })
 @media (max-width: 760px) {
   .svc-diag__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-diag__pulse::after,
+  .svc-diag__caret {
+    animation: none;
+    transition: none;
   }
 }
 </style>

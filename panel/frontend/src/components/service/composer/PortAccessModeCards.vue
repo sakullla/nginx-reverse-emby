@@ -15,7 +15,10 @@
         :data-testid="`wizard-port-mode-${mode.id}`"
         @click="selectPortMode(mode.id)"
       >
-        <span class="wiz-mode-card__title">{{ mode.title }}</span>
+        <span class="wiz-mode-card__head">
+          <span class="wiz-mode-card__dot" aria-hidden="true"></span>
+          <span class="wiz-mode-card__title">{{ mode.title }}</span>
+        </span>
         <span class="wiz-mode-card__desc">{{ mode.desc }}</span>
       </button>
     </div>
@@ -94,12 +97,12 @@ function selectPortMode(id) {
 .wiz-mode-card {
   display: grid;
   align-content: start;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
   padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-surface);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -108,6 +111,7 @@ function selectPortMode(id) {
 }
 
 .wiz-mode-card:hover {
+  border-color: var(--color-border-strong);
   background: var(--color-bg-hover);
 }
 
@@ -120,6 +124,28 @@ function selectPortMode(id) {
 .wiz-mode-card:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+.wiz-mode-card__head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.wiz-mode-card__dot {
+  flex-shrink: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-surface);
+  box-sizing: border-box;
+}
+
+.wiz-mode-card--active .wiz-mode-card__dot {
+  border-color: var(--color-primary);
+  border-width: 4px;
 }
 
 .wiz-mode-card__title {

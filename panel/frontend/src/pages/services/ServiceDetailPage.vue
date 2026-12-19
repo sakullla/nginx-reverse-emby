@@ -454,10 +454,50 @@ const autoRunDiagnostics = computed(() => {
   return activeTab.value === 'diagnostics' && run === '1'
 })
 
-const tabs = computed(() => VALID_TABS.map((id) => ({
-  id,
-  label: t(`serviceCenter.detail.tabs.${id}`)
-})))
+const diagnosticsIssueCount = computed(() => {
+  const svc = service.value
+  if (!svc) return 0
+  let count = 0
+  const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
+  for (const node of nodes) {
+    const applied = node?.state === 'applied'
+      && node?.online !== false
+      && node?.blocked !== 'needs_upgrade'
+      && (node?.applied_revision ?? 0) >= (node?.required_revision ?? 0)
+    if (!applied) count += 1
+  }
+  const checks = Array.isArray(svc.checks) ? svc.checks : []
+  for (const check of checks) {
+    const st = String(check?.status || '').toLowerCase()
+    if (check?.stale || ['failed', 'error', 'blocked', 'pending'].includes(st)) count += 1
+  }
+  return count
+})
+
+const hasDiagnosticsDanger = computed(() => {
+  const svc = service.value
+  if (!svc) return false
+  if (svc.status === 'failed') return true
+  const nodes = Array.isArray(svc.nodes) ? svc.nodes : []
+  if (nodes.some((n) => n?.state === 'failed')) return true
+  const checks = Array.isArray(svc.checks) ? svc.checks : []
+  return checks.some((c) => ['failed', 'error'].includes(String(c?.status || '').toLowerCase()) && !c?.stale)
+})
+
+const tabs = computed(() => VALID_TABS.map((id) => {
+  const tab = {
+    id,
+    label: t(`serviceCenter.detail.tabs.${id}`)
+  }
+  if (id === 'diagnostics' && diagnosticsIssueCount.value > 0) {
+    tab.badge = diagnosticsIssueCount.value
+    tab.badgeTone = hasDiagnosticsDanger.value ? 'danger' : 'warning'
+  } else if (id === 'settings' && hasUnsavedSettings.value) {
+    tab.badge = '•'
+    tab.badgeTone = 'primary'
+  }
+  return tab
+}))
 
 async function setTab(next) {
   const target = normalizeTab(next)

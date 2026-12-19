@@ -4,7 +4,9 @@ import {
   daysUntil,
   findListenerReferencingServices,
   isSingleNodeCluster,
+  serviceCertificateDisplay,
   serviceCycleTraffic,
+  serviceEntryDisplayAddress,
   serviceNodeName,
   servicePathBadge,
   serviceRelayHopCount,
@@ -249,5 +251,34 @@ describe('servicePresenter dense row helpers', () => {
     expect(daysUntil('2026-12-29T00:00:00Z', now)).toBe(10)
     expect(daysUntil('2026-12-18T00:00:00Z', now)).toBe(-1)
     expect(daysUntil('', now)).toBeNull()
+  })
+
+  it('deduplicates leading protocol prefixes in port display addresses while preserving web and proxy labels', () => {
+    expect(serviceEntryDisplayAddress({ kind: 'web', entry: { frontend_url: 'https://emby.example.com' } }))
+      .toBe('https://emby.example.com')
+    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 25565, listen_mode: 'tcp' } }))
+      .toBe('0.0.0.0:25565')
+    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'udp', listen_host: '0.0.0.0', listen_port: 30000, listen_port_end: 30100, listen_mode: 'tcp' } }))
+      .toBe('0.0.0.0:30000-30100')
+    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 8443, listen_mode: 'tls_sni', sni_hosts: ['stream.example.com'] } }))
+      .toBe('0.0.0.0:8443 (stream.example.com)')
+    expect(serviceEntryDisplayAddress({ kind: 'port', entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 1080, listen_mode: 'proxy' } }))
+      .toBe('TCP 0.0.0.0:1080')
+  })
+
+  it('computes unified certificate display tone and expiry hints for healthy, expiring-soon, and expired certs', () => {
+    const now = Date.parse('2026-12-19T00:00:00Z')
+    const base = { kind: 'web', entry: { frontend_url: 'https://emby.example.com' } }
+
+    const healthy = serviceCertificateDisplay({ ...base, certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2027-06-01T00:00:00Z' } }, tt, now)
+    expect(healthy).toMatchObject({ applicable: true, tone: 'success', text: '2027-06-01' })
+
+    const soon = serviceCertificateDisplay({ ...base, certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2026-12-28T00:00:00Z' } }, tt, now)
+    expect(soon).toMatchObject({ applicable: true, tone: 'warning', text: '2026-12-28', days: 9 })
+    expect(soon.title).toContain('serviceCenter.certificate.expiresInDays')
+
+    const expired = serviceCertificateDisplay({ ...base, certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2026-12-10T00:00:00Z' } }, tt, now)
+    expect(expired).toMatchObject({ applicable: true, tone: 'danger', text: '2026-12-10' })
+    expect(expired.title).toContain('serviceCenter.certificate.expired')
   })
 })

@@ -17,7 +17,7 @@
           :data-summary-key="item.key"
         >
           <dt>{{ item.label }}</dt>
-          <dd>{{ item.value || '—' }}</dd>
+          <dd :class="{ 'svc-confirm__mono': item.mono }">{{ item.value || '—' }}</dd>
         </div>
       </dl>
 
@@ -93,7 +93,10 @@
           :class="{ 'svc-confirm__row--high-risk': item.highRisk }"
           :data-change-key="item.key"
         >
-          <span class="svc-confirm__label">{{ item.label }}</span>
+          <div class="svc-confirm__row-head">
+            <span class="svc-confirm__label">{{ item.label }}</span>
+            <BaseBadge v-if="item.highRisk" tone="warning" size="sm">{{ t('serviceWizard.workbench.confirmHighRiskBadge') }}</BaseBadge>
+          </div>
           <div class="svc-confirm__values">
             <span class="svc-confirm__before">{{ item.beforeText }}</span>
             <span class="svc-confirm__arrow i-ph-arrow-right" aria-hidden="true" />
@@ -101,9 +104,10 @@
           </div>
         </li>
       </ul>
-      <p v-if="diff.isMetaOnly" class="svc-confirm__note" data-testid="confirm-meta-only-note">
-        {{ t('serviceFields.editor.diff.metaOnlyNotice') }}
-      </p>
+      <div v-if="diff.isMetaOnly" class="svc-confirm__meta-note" data-testid="confirm-meta-only-note">
+        <BaseBadge tone="success" size="sm">{{ t('serviceWizard.workbench.confirmMetaOnlyBadge') }}</BaseBadge>
+        <span class="svc-confirm__note">{{ t('serviceFields.editor.diff.metaOnlyNotice') }}</span>
+      </div>
       </template>
     </div>
 
@@ -126,7 +130,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseButton, BaseCallout, BaseField, BaseModal } from '../../base'
+import { BaseBadge, BaseButton, BaseCallout, BaseField, BaseModal } from '../../base'
 import { buildHumanReadableChanges } from '../editor/serviceDiff'
 import { useI18n } from '../../../i18n'
 
@@ -277,6 +281,25 @@ const humanChanges = computed(() => (
   color: var(--color-text-primary);
   font-weight: var(--font-medium);
   word-break: break-word;
+}
+
+.svc-confirm__mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.svc-confirm__meta-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.svc-confirm__row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .svc-confirm__note {
