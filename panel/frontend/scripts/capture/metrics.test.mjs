@@ -38,11 +38,18 @@ describe('serviceFirstScreenProblems', () => {
   })
 
   it('requires at least 10 complete rows at 1360px and ignores the mobile rule there', () => {
+    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 10, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
     expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 11, firstRowTop: 300, firstRowBottom: 340 }), 1360)).toEqual([])
     expect(serviceFirstScreenProblems(metric({ viewport: { width: 1360, height: 1000 }, visibleRows: 9 }), 1360)[0]).toContain('>= 10')
   })
 
-  it('has no targets at the intermediate width', () => {
+  it('enforces the exact 844px phone-height boundary at 390px', () => {
+    expect(serviceFirstScreenProblems(metric({ firstRowTop: 720, firstRowBottom: 844 }), 390)).toEqual([])
+    expect(serviceFirstScreenProblems(metric({ firstRowTop: 720, firstRowBottom: 845 }), 390)[0]).toContain('within 844px')
+  })
+
+  it('has no density row-count failures at intermediate widths (900px / 1024px)', () => {
     expect(serviceFirstScreenProblems(metric({ visibleRows: 0, firstRowTop: 2000, firstRowBottom: 2100 }), 900)).toEqual([])
+    expect(serviceFirstScreenProblems(metric({ viewport: { width: 1024, height: 1000 }, visibleRows: 8, firstRowTop: 280, firstRowBottom: 336 }), 1024)).toEqual([])
   })
 })

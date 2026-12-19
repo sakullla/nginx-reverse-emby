@@ -73,7 +73,7 @@ export default {
       descPort: '填写上游服务的 IP/域名与端口，支持多后端负载均衡。',
       modeLabel: '后端来源',
       modeUrl: 'HTTP / HTTPS 地址',
-      modePluginProvider: '插件提供者（Plugin Provider）',
+      modePluginProvider: '插件提供者',
       urlPlaceholder: 'http://127.0.0.1:8096',
       hostLabel: '后端主机',
       hostPlaceholder: '127.0.0.1 或内网域名',

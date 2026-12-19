@@ -1,10 +1,20 @@
-// Capture scenario: Service Center list (true empty, compact rows, cards, filter
-// panel, filtered empty), service detail (4 tabs) and delete confirmation modal.
+// Capture scenario: Service Center list (true empty 3-card starters, compact
+// rows, mid-width backend visibility, needs-attention filter, slide-over
+// workbench create/edit/clone + high-risk confirm modal, cards, filter panel,
+// filtered empty), service detail (4 tabs + slide-over edit) and delete modal.
 // Also checks the density target: >= 10 rows in the viewport at 1360x1000 and
-// the first row in the viewport at 390px.
+// the first row completely visible within 844px at 390px.
 // Fixture IDs align with devMocks/areas/services.js (id=1 Emby, id=2 Jellyfin
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
+
+function isAttentionService(service) {
+  if (!service) return false
+  if (['failed', 'degraded', 'blocked'].includes(service.status)) return true
+  if (service.certificate?.state === 'error' || service.state?.certificate?.state === 'error') return true
+  if (service.cutover?.last_error) return true
+  return false
+}
 
 function buildFixtureServices() {
   return [
@@ -50,7 +60,7 @@ function buildFixtureServices() {
       routing: { path_mode: 'relay', relay_layers: [[1], [2]], managed_listener_id: 1, relay_listen_port: 40001 },
       options: { proxy_redirect: true, pass_proxy_headers: true },
       egress_profile_id: 1,
-      policy_ref: { policy_id: 'waf:default' },
+      policy_ref: { id: 'policy:official.waf:default' },
       revision: 4,
       updated_at: '2026-12-16T08:00:00Z',
       path: { requested: 'relay', mode: 'relay', summary: 'edge-hk → relay → local', determined: true },
@@ -75,6 +85,31 @@ function buildFixtureServices() {
         { kind: 'certificate', agent_id: 'edge-hk', target: 'jf.example.com', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
         { kind: 'cutover', agent_id: 'edge-hk', status: 'pending', checked_at: '2026-12-16T08:00:00Z', stale: false },
         { kind: 'probe', agent_id: 'local', target: 'http://192.168.10.24:8096', status: 'ok', message: 'reachable', checked_at: '2026-12-15T09:00:00Z', stale: true }
+      ]
+    },
+    {
+      id: 3,
+      kind: 'web',
+      name: '证书签发失败',
+      entry_agent_id: 'local',
+      enabled: true,
+      status: 'degraded',
+      status_reason: 'certificate: ACME DNS challenge failed',
+      tags: ['https'],
+      entry: { frontend_url: 'https://broken-cert.example.com' },
+      backends: [{ url: 'http://127.0.0.1:3000' }],
+      load_balancing: { strategy: 'adaptive' },
+      routing: { path_mode: 'auto' },
+      options: { proxy_redirect: true },
+      revision: 2,
+      updated_at: '2026-12-16T07:45:00Z',
+      path: { requested: 'auto', mode: 'direct', summary: 'local → backend', determined: true },
+      certificate: { state: 'error', domain: 'broken-cert.example.com', last_error: 'ACME DNS challenge failed' },
+      nodes: [
+        { agent_id: 'local', name: '本机 Agent', roles: ['entry'], state: 'applied', applied_revision: 2, required_revision: 2, online: true }
+      ],
+      checks: [
+        { kind: 'certificate', agent_id: 'local', target: 'broken-cert.example.com', status: 'failed', message: 'ACME DNS challenge failed', checked_at: '2026-12-16T07:45:00Z', stale: false }
       ]
     },
     {
@@ -143,17 +178,24 @@ export const steps = [
         }
         if (pathname === '/services' && method === 'GET') {
           if (returnEmptyServices) {
-            return json(route, { services: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0 } })
+            return json(route, { services: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0, attention: 0 } })
           }
           const kind = (url.searchParams.get('kind') || '').trim().toLowerCase()
+          const status = (url.searchParams.get('status') || '').trim().toLowerCase()
           const q = (url.searchParams.get('q') || '').trim().toLowerCase()
           const counts = {
             all: services.length,
             web: services.filter((item) => item.kind === 'web').length,
-            port: services.filter((item) => item.kind === 'port').length
+            port: services.filter((item) => item.kind === 'port').length,
+            attention: services.filter(isAttentionService).length
           }
           const filtered = services.filter((item) => {
             if (kind && item.kind !== kind) return false
+            if (status === 'attention') {
+              if (!isAttentionService(item)) return false
+            } else if (status && item.status !== status) {
+              return false
+            }
             if (q && !item.name.toLowerCase().includes(q)) return false
             return true
           })
@@ -203,23 +245,43 @@ export const steps = [
         return route.fallback()
       }
 
+      const openRowMenuAndSelect = async (rowTestId, itemId) => {
+        const row = page.locator(`[data-testid="${rowTestId}"]`)
+        await row.locator('.base-menu__trigger').click()
+        const menuItem = row.locator(`[data-menu-item="${itemId}"]`)
+        await menuItem.waitFor({ timeout: 4000 })
+        await menuItem.click()
+      }
+
+      const closeWorkbenchDrawer = async () => {
+        const drawer = page.locator('[data-testid="service-workbench-drawer"]')
+        if (!(await drawer.isVisible().catch(() => false))) return
+        const cancelBtn = drawer.locator('[data-testid="wizard-cancel-btn"]')
+        if (await cancelBtn.isVisible().catch(() => false)) {
+          await cancelBtn.click()
+        } else {
+          await drawer.locator('.drawer__close').click()
+        }
+        await drawer.waitFor({ state: 'hidden', timeout: 5000 })
+      }
+
       await page.route('**/panel-api/**', routeHandler)
       const densityProblems = []
       try {
-        // 0. True Empty State (both web & port examples). DEV builds read the
-        // in-browser mocks, preview builds the route handler above.
-        // The mock flags live in localStorage: load the app origin first.
+        // 0. True Empty State (3 plain-language scenario starter cards).
+        // DEV builds read the in-browser mocks, preview builds the route handler above.
         await open('/services', L('发布服务', 'Publish Service'))
         returnEmptyServices = true
         await withMockFlags({ emptyServices: true }, async () => {
-          await page.locator('main').getByText(L('还没有服务', 'No services yet')).first().waitFor({ timeout: 20000 })
+          await page.locator('[data-testid="services-empty"]').waitFor({ timeout: 20000 })
           await page.locator('[data-testid="services-example-web"]').waitFor({ timeout: 5000 })
           await page.locator('[data-testid="services-example-port"]').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="services-example-proxy"]').waitFor({ timeout: 5000 })
           await capture('services-empty')
         }, { urlPath: '/services' })
         returnEmptyServices = false
 
-        // 1. Populated list: compact rows (default view)
+        // 1. Populated list: compact rows (default view) + mid-width backend check
         await page.evaluate(() => localStorage.removeItem('nre_services_view_mode'))
         await open('/services', 'Emby 家庭影院')
         await page.locator('[data-testid="services-data-table"]').waitFor({ timeout: 5000 })
@@ -231,20 +293,82 @@ export const steps = [
             return rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
           })
           const first = rows[0]?.getBoundingClientRect()
+          const firstBackend = rows[0]?.querySelector('[data-testid="service-row-backend"]')?.getBoundingClientRect()
           return {
             total: rows.length,
             visible: fullyVisible.length,
-            firstInViewport: Boolean(first && first.top >= 0 && first.top < window.innerHeight)
+            firstTop: first ? Math.round(first.top) : null,
+            firstBottom: first ? Math.round(first.bottom) : null,
+            firstInViewport: Boolean(first && first.top >= 0 && first.top < window.innerHeight),
+            firstFullyVisiblePhone: Boolean(first && first.height > 0 && first.top >= 0 && first.bottom <= Math.min(window.innerHeight, 844)),
+            backendVisible: Boolean(firstBackend && firstBackend.width > 0 && firstBackend.height > 0)
           }
         })
         if (width >= 1360 && density.visible < 10) {
           densityProblems.push(`expected >= 10 service rows in the viewport at ${width}px, got ${density.visible}/${density.total}`)
         }
-        if (width <= 390 && !density.firstInViewport) {
-          densityProblems.push(`first service row is not in the viewport at ${width}px`)
+        if (width <= 390 && !density.firstFullyVisiblePhone) {
+          densityProblems.push(`first service row is not completely visible within 844px at ${width}px (top=${density.firstTop}, bottom=${density.firstBottom})`)
         }
-        console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first in viewport=${density.firstInViewport}`)
+        if (width >= 1024 && !density.backendVisible) {
+          densityProblems.push(`backend target summary is hidden at ${width}px`)
+        }
+        console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first=(${density.firstTop}..${density.firstBottom}), backendVisible=${density.backendVisible}`)
         await capture('services-list')
+
+        // 1b. Needs-Attention one-click filter capsule (?status=attention)
+        const attentionBtn = page.locator('[data-testid="services-attention-filter"]')
+        await attentionBtn.waitFor({ timeout: 5000 })
+        await attentionBtn.click()
+        await page.waitForURL(/status=attention/)
+        await page.locator('[data-testid="service-row-attention"]').first().waitFor({ timeout: 5000 })
+        await capture('services-attention')
+        await attentionBtn.click()
+        await page.locator('[data-testid="service-row-1"]').waitFor({ timeout: 5000 })
+
+        // 1c. Slide-Over Workbench Drawer: Create
+        await page.locator('[data-testid="services-create"]').click()
+        await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="service-path-preview-bar"]').waitFor({ timeout: 5000 })
+        await capture('services-workbench-create')
+        await closeWorkbenchDrawer()
+
+        // 1d. Slide-Over Workbench Drawer: Edit + High-Risk Confirm Save Modal (entry node migration)
+        const editBtn = page.locator('[data-testid="service-row-1"] [data-testid="service-row-edit"]')
+        if (await editBtn.isVisible().catch(() => false)) {
+          await editBtn.click()
+        } else {
+          await openRowMenuAndSelect('service-row-1', 'edit')
+        }
+        await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="editor-save-btn"]').waitFor({ timeout: 5000 })
+        await capture('services-workbench-edit')
+
+        // Switch entry node to trigger high-risk cutover confirmation modal
+        const entrySelectTrigger = page.locator('[data-testid="editor-entry-agent-select"] button')
+        if (await entrySelectTrigger.isVisible().catch(() => false)) {
+          await entrySelectTrigger.click()
+          const alternateOption = page.locator('.base-select__list li[role="option"]:not([aria-selected="true"])').first()
+          await alternateOption.waitFor({ timeout: 4000 })
+          await alternateOption.click()
+          await page.locator('[data-testid="editor-save-btn"]:not([disabled])').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="editor-save-btn"]').click()
+          await page.locator('[data-testid="service-confirm-save-content"]').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="confirm-cutover-picker"]').waitFor({ timeout: 5000 })
+          await page.locator('[data-testid="confirm-human-changes"]').waitFor({ timeout: 5000 })
+          await capture('services-confirm-save-modal')
+          await page.keyboard.press('Escape')
+          await page.locator('[data-testid="service-confirm-save-content"]').waitFor({ state: 'hidden', timeout: 4000 })
+          await page.locator('[data-testid="editor-reset-btn"]').click()
+        }
+        await closeWorkbenchDrawer()
+
+        // 1e. Slide-Over Workbench Drawer: Clone
+        await openRowMenuAndSelect('service-row-1', 'clone')
+        await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
+        await page.locator('[data-testid="workbench-clone-notice"]').waitFor({ timeout: 5000 })
+        await capture('services-workbench-clone')
+        await closeWorkbenchDrawer()
 
         // 2. Filter panel (node / status / tag / sort)
         // Popover on wide screens, drawer on narrow ones: both have the Done button.
@@ -276,19 +400,24 @@ export const steps = [
         await open('/rules', 'Emby 家庭影院')
         await page.waitForURL(/kind=web/)
 
-        // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + relay topology)
+        // 7. Service Detail: Overview tab (id=2 Jellyfin parallel cutover + unified runtime path)
         await open('/services/2', 'Jellyfin 平滑切换')
+        await page.locator('[data-testid="overview-runtime-card"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="service-topology-diagram"]').waitFor({ timeout: 5000 })
         await capture('service-detail-overview')
 
-        // 8. Detail: Settings Tab (Common + Advanced)
+        // 7b. Detail top "Edit Configuration" button opens unified slide-over workbench
+        await page.locator('[data-testid="detail-edit-btn"]').click()
+        await page.locator('[data-testid="service-workbench-drawer"]').waitFor({ timeout: 5000 })
+        await closeWorkbenchDrawer()
+
+        // 8. Detail: Settings Tab (?tab=settings renders unified workbench form + danger zone)
         await page.locator('[role="tab"]').nth(1).click()
         await page.locator('[data-testid="service-settings-editor"]').waitFor({ timeout: 5000 })
         await capture('service-detail-settings')
 
-        // 8b. Settings: expand an advanced section with subcards (upstream TLS +
-        // timeouts) to check the flat, single-level hierarchy in both themes.
-        const upstreamSection = page.locator('[data-editor-section="upstream-timeouts"]')
+        // 8b. Settings: expand Proxy & Upstream Tuning section (upstream TLS + timeouts)
+        const upstreamSection = page.locator('[data-test="workbench-section-protocol-upstream"]')
         await upstreamSection.locator('.workbench-section__trigger').first().click()
         await page.locator('[data-testid="upstream-timeouts-section"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="upstream-tls-section"]').scrollIntoViewIfNeeded()
@@ -309,11 +438,17 @@ export const steps = [
         await page.locator('[data-testid="logs-panel-access"]').waitFor({ timeout: 5000 })
         await capture('service-detail-activity')
 
-        // 11. Detail: Diagnostics Tab (diagnostics, checks, client check, resources)
+        // 11. Detail: Diagnostics Tab (live probe hero + layered collapsible sync, resources & client check)
         await page.locator('[role="tab"]').nth(3).click()
         await page.locator('[data-testid="diagnostic-run-btn"]').click()
         await page.locator('[data-testid="diagnostic-conclusion"]').waitFor({ timeout: 10000 })
+        await page.locator('[data-testid="diagnostics-sync-section"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="service-resources-tab"]').waitFor({ timeout: 5000 })
+        const resourcesTrigger = page.locator('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').first()
+        if ((await resourcesTrigger.getAttribute('aria-expanded')) === 'false') {
+          await resourcesTrigger.click()
+          await page.locator('[data-testid="resources-nodes-section"]').waitFor({ timeout: 4000 })
+        }
         await capture('service-detail-diagnostics')
       } finally {
         await page.unroute('**/panel-api/**', routeHandler)
