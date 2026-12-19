@@ -90,15 +90,17 @@ const bars = computed(() => {
 <style scoped>
 .svc-traffic-mini {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3) var(--space-4);
   min-width: 0;
 }
 
 .svc-traffic-mini__total {
   display: grid;
   gap: 2px;
+  min-width: 0;
 }
 
 .svc-traffic-mini__value {
@@ -116,13 +118,14 @@ const bars = computed(() => {
 }
 
 .svc-traffic-mini__chart {
-  flex: 0 1 14rem;
-  width: 14rem;
+  flex: 1 1 9.5rem;
+  max-width: 14rem;
+  min-width: 7.5rem;
   height: 2.75rem;
 }
 
 .svc-traffic-mini__bar {
   fill: var(--color-primary);
-  opacity: 0.75;
+  opacity: 0.78;
 }
 </style>

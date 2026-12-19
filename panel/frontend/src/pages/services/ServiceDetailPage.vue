@@ -58,13 +58,13 @@
         />
         <BaseButton
           v-if="service.status !== 'deleting' && activeTab !== 'settings'"
-          variant="secondary"
+          variant="primary"
           size="sm"
           data-testid="detail-edit-btn"
-          @click="setTab('settings')"
+          @click="openEditDrawer"
         >
           <span class="i-ph-pencil-simple" aria-hidden="true"></span>
-          {{ t('serviceCenter.detail.edit') }}
+          {{ t('serviceCenter.actions.editConfig') }}
         </BaseButton>
         <span data-testid="detail-more-menu">
           <BaseMenu
@@ -82,8 +82,30 @@
       v-if="serviceQuery.isError.value"
       :title="isNotFound ? t('serviceCenter.detail.notFoundTitle') : t('serviceCenter.detail.loadErrorTitle')"
       :message="isNotFound ? t('serviceCenter.detail.notFoundDesc') : (serviceQuery.error.value?.message || '')"
+      :retry-label="t('serviceCenter.actions.retry')"
+      data-testid="detail-error-state"
       @retry="serviceQuery.refetch"
-    />
+    >
+      <template #action>
+        <BaseButton
+          variant="secondary"
+          size="sm"
+          :to="{ name: 'services' }"
+          data-testid="detail-error-back-btn"
+        >
+          {{ t('serviceShell.backToList') }}
+        </BaseButton>
+        <BaseButton
+          v-if="!isNotFound"
+          variant="primary"
+          size="sm"
+          data-testid="detail-error-retry-btn"
+          @click="serviceQuery.refetch()"
+        >
+          {{ t('serviceCenter.actions.retry') }}
+        </BaseButton>
+      </template>
+    </ErrorState>
 
     <template v-else>
       <BaseTabs
@@ -98,7 +120,7 @@
         <SkeletonList v-if="!service && serviceQuery.isFetching.value" :rows="3" />
 
         <template v-else-if="service">
-          <!-- Overview: daily information -->
+          <!-- Overview: unified runtime path, health & concise metadata -->
           <ServiceOverviewTab
             v-if="activeTab === 'overview'"
             :service="service"
@@ -116,7 +138,7 @@
             </template>
           </ServiceOverviewTab>
 
-          <!-- Settings: Common + Advanced sections -->
+          <!-- Settings (?tab=settings): unified ServiceWorkbenchForm + danger zone -->
           <div v-else-if="activeTab === 'settings'" class="service-detail-page__stack">
             <ServiceSettingsEditor
               mode="edit"
@@ -187,7 +209,7 @@
             </SectionCard>
           </div>
 
-          <!-- Diagnostics: run diagnostics, checks, apply progress, client confirmation, related resources -->
+          <!-- Diagnostics: prominent live probe hero + layered collapsible sync, resources & client check -->
           <div v-else-if="activeTab === 'diagnostics'" class="service-detail-page__stack" data-testid="service-diagnostics-panel">
             <SectionCard padding="md">
               <ServiceDiagnosticsTab
@@ -201,18 +223,32 @@
               :agents="agents"
               :patching-client-check="patchingClientCheck"
               @update-client-check="handleUpdateClientCheck"
-            />
-            <ServiceResourcesTab
-              :service="service"
-              :agents="agents"
-              :relay-listeners="relayListeners"
-              :all-services="allServices"
-              :egress-profiles="egressProfiles"
-            />
+            >
+              <template #after-sync>
+                <ServiceResourcesTab
+                  :service="service"
+                  :agents="agents"
+                  :relay-listeners="relayListeners"
+                  :all-services="allServices"
+                  :egress-profiles="egressProfiles"
+                  :default-open="openedFromLegacyResources"
+                />
+              </template>
+            </ServiceHealthPanel>
           </div>
         </template>
       </div>
     </template>
+
+    <!-- Unified Slide-Over Workbench Drawer for Edit & Clone -->
+    <ServiceWorkbenchDrawer
+      v-model="workbenchOpen"
+      :mode="workbenchMode"
+      :service="service"
+      :agents="agents"
+      :relay-listeners="relayListeners"
+      :egress-profiles="egressProfiles"
+    />
 
     <ServiceDeleteModal
       :services="deleteOpen ? [service] : null"
@@ -242,6 +278,7 @@ import {
   SkeletonList
 } from '../../components/base'
 import { ServiceSettingsEditor } from '../../components/service/editor'
+import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
 import {
   ServiceDeleteModal,
   ServiceStatusBadge,
@@ -287,24 +324,36 @@ const router = useRouter()
 
 const serviceId = computed(() => String(route.params?.id || '').trim())
 
+function readRawTabFromQuery() {
+  return Array.isArray(route.query?.tab) ? route.query.tab[0] : route.query?.tab
+}
+
 function normalizeTab(raw) {
   const value = LEGACY_TABS[raw] || raw
   return VALID_TABS.includes(value) ? value : 'overview'
 }
 
 function readTabFromQuery() {
-  const raw = Array.isArray(route.query?.tab) ? route.query.tab[0] : route.query?.tab
-  return normalizeTab(raw)
+  return normalizeTab(readRawTabFromQuery())
 }
 
 const activeTab = ref(readTabFromQuery())
+const openedFromLegacyResources = ref(readRawTabFromQuery() === 'resources')
+
 watch(
   () => route.query?.tab,
   () => {
-    const next = readTabFromQuery()
+    const raw = readRawTabFromQuery()
+    const next = normalizeTab(raw)
+    if (raw === 'resources') openedFromLegacyResources.value = true
+    else if (next !== 'diagnostics') openedFromLegacyResources.value = false
     if (next !== activeTab.value) activeTab.value = next
   }
 )
+
+watch(serviceId, () => {
+  workbenchOpen.value = false
+})
 
 const autoRunDiagnostics = computed(() => {
   const run = Array.isArray(route.query?.run) ? route.query.run[0] : route.query?.run
@@ -319,6 +368,7 @@ const tabs = computed(() => VALID_TABS.map((id) => ({
 function setTab(next) {
   const target = normalizeTab(next)
   activeTab.value = target
+  if (target !== 'diagnostics') openedFromLegacyResources.value = false
   const query = { ...route.query }
   if (target === 'overview') delete query.tab
   else query.tab = target
@@ -364,8 +414,29 @@ const entryAddress = computed(() => (service.value ? serviceEntrySummary(service
 const openHref = computed(() => (service.value?.kind === 'web' ? safeHttpHref(service.value?.entry?.frontend_url) : ''))
 const canRetry = computed(() => serviceCanRetry(service.value))
 
+// Unified Workbench Drawer (edit & clone)
+const workbenchOpen = ref(false)
+const workbenchMode = ref('edit')
+
+function openEditDrawer() {
+  if (!service.value || service.value.status === 'deleting') return
+  workbenchMode.value = 'edit'
+  workbenchOpen.value = true
+}
+
+function openCloneDrawer() {
+  if (!service.value || service.value.status === 'deleting') return
+  workbenchMode.value = 'clone'
+  workbenchOpen.value = true
+}
+
 const moreItems = computed(() => {
   const items = []
+  items.push({
+    id: 'clone',
+    label: t('serviceCenter.actions.clone'),
+    disabled: service.value?.status === 'deleting'
+  })
   if (canRetry.value) items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
   items.push({
     id: 'diagnose',
@@ -384,7 +455,8 @@ const moreItems = computed(() => {
 
 function handleMoreSelect(item) {
   const id = typeof item === 'string' ? item : item?.id
-  if (id === 'retry') handleRetry()
+  if (id === 'clone') openCloneDrawer()
+  else if (id === 'retry') handleRetry()
   else if (id === 'diagnose') runDiagnosticsFromMenu()
   else if (id === 'delete') openDeleteModal()
 }

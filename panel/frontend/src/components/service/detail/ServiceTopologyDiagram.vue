@@ -1,16 +1,41 @@
 <template>
-  <div class="svc-topo" data-testid="service-topology-diagram">
-    <div class="svc-topo__header">
+  <div
+    class="svc-topo"
+    :class="{ 'svc-topo--embedded': embedded }"
+    data-testid="service-topology-diagram"
+  >
+    <div v-if="!embedded" class="svc-topo__header">
       <h4 class="svc-topo__title">{{ t('serviceCenter.topology.title') }}</h4>
       <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
     </div>
 
     <div class="svc-topo__flow" role="list" :aria-label="t('serviceCenter.topology.aria')">
-      <!-- Client -->
-      <div class="svc-topo__node svc-topo__node--client" role="listitem">
+      <!-- Client / Entry address -->
+      <div class="svc-topo__node svc-topo__node--client" role="listitem" data-testid="topology-client-node">
         <span class="svc-topo__role">{{ t('serviceCenter.topology.client') }}</span>
         <strong class="svc-topo__label">{{ service.kind === 'web' ? t('serviceCenter.topology.browser') : t('serviceCenter.topology.tcpUdpClient') }}</strong>
-        <code class="svc-topo__sub">{{ entryAddress }}</code>
+        <div v-if="interactiveEntry && entryAddress" class="svc-topo__entry-row">
+          <CopyField
+            :value="entryAddress"
+            :label="t('serviceCenter.fields.entryAddress')"
+            inline
+            mono
+            data-testid="topology-entry-copy"
+          />
+          <a
+            v-if="openHref"
+            class="svc-topo__open-link"
+            :href="openHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('serviceCenter.actions.openEntry')"
+            :title="t('serviceCenter.actions.openEntry')"
+            data-testid="topology-open-entry"
+          >
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
+        </div>
+        <code v-else class="svc-topo__sub">{{ entryAddress || '—' }}</code>
       </div>
 
       <span class="svc-topo__connector" aria-hidden="true">→</span>
@@ -23,7 +48,14 @@
           data-testid="topology-entry-node"
         >
           <span class="svc-topo__role">{{ t('serviceCenter.topology.entryNode') }}</span>
-          <strong class="svc-topo__label">{{ entryNodeLabel }}</strong>
+          <RouterLink
+            v-if="entryAgentId"
+            class="svc-topo__label svc-topo__node-link"
+            :to="`/agents/${encodeURIComponent(entryAgentId)}`"
+          >
+            {{ entryNodeLabel }}
+          </RouterLink>
+          <strong v-else class="svc-topo__label">{{ entryNodeLabel }}</strong>
           <span class="svc-topo__meta">
             <StatusPill :status="nodePillStatus(entryNode)" :label="nodeStateLabel(entryNode)" size="sm" />
           </span>
@@ -35,7 +67,14 @@
           data-testid="topology-retiring-node"
         >
           <span class="svc-topo__role">{{ t('serviceCenter.topology.retiringEntry') }}</span>
-          <strong class="svc-topo__label">{{ cutoverOldNodeLabel }}</strong>
+          <RouterLink
+            v-if="cutoverOldAgentId"
+            class="svc-topo__label svc-topo__node-link"
+            :to="`/agents/${encodeURIComponent(cutoverOldAgentId)}`"
+          >
+            {{ cutoverOldNodeLabel }}
+          </RouterLink>
+          <strong v-else class="svc-topo__label">{{ cutoverOldNodeLabel }}</strong>
           <span class="svc-topo__meta">
             <BaseBadge tone="warning" size="sm">
               {{ service.cutover?.old_entry_serving ? t('serviceCenter.cutover.oldServing') : t('serviceCenter.cutover.oldStopping') }}
@@ -56,7 +95,14 @@
           <span class="svc-topo__role">
             {{ isCustomRelay ? t('serviceCenter.topology.customRelay') : t('serviceCenter.topology.serviceNode') }}
           </span>
-          <strong class="svc-topo__label">{{ relayStageLabel }}</strong>
+          <RouterLink
+            v-if="serviceNode?.agent_id"
+            class="svc-topo__label svc-topo__node-link"
+            :to="`/agents/${encodeURIComponent(serviceNode.agent_id)}`"
+          >
+            {{ relayStageLabel }}
+          </RouterLink>
+          <strong v-else class="svc-topo__label">{{ relayStageLabel }}</strong>
           <span v-if="relayStageDetail" class="svc-topo__sub">{{ relayStageDetail }}</span>
           <span v-if="serviceNode" class="svc-topo__meta">
             <StatusPill :status="nodePillStatus(serviceNode)" :label="nodeStateLabel(serviceNode)" size="sm" />
@@ -99,43 +145,54 @@
 
 <script setup>
 import { computed } from 'vue'
-import { BaseBadge, StatusPill } from '../../base'
+import { RouterLink } from 'vue-router'
+import { BaseBadge, CopyField, StatusPill } from '../../base'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
+  safeHttpHref,
   serviceBackendLabels,
   serviceEntrySummary,
   servicePathInfo,
   serviceRelayListenerIds
 } from '../list/servicePresenter.js'
+import { nodePillStatus as pillStatus, nodeStateLabel as stateLabel } from './serviceHealth.js'
 
 const props = defineProps({
   service: { type: Object, required: true },
-  agents: { type: Array, default: () => [] }
+  agents: { type: Array, default: () => [] },
+  embedded: { type: Boolean, default: false },
+  interactiveEntry: { type: Boolean, default: true }
 })
 
 const { t } = useI18n()
 
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const entryAddress = computed(() => serviceEntrySummary(props.service))
+const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
 const backendLabels = computed(() => serviceBackendLabels(props.service, t))
 const isProxyEntry = computed(() => props.service?.kind === 'port' && props.service?.entry?.listen_mode === 'proxy')
 
 const nodesList = computed(() => (Array.isArray(props.service?.nodes) ? props.service.nodes : []))
-const entryNode = computed(() => nodesList.value.find((n) => n.agent_id === props.service?.entry_agent_id) || null)
+const entryAgentId = computed(() => String(props.service?.entry_agent_id || '').trim())
+const entryNode = computed(() => nodesList.value.find((n) => n.agent_id === entryAgentId.value) || null)
 const serviceNode = computed(() => {
   const sid = props.service?.service_agent_id
-  if (!sid || sid === props.service?.entry_agent_id) return null
+  if (!sid || sid === entryAgentId.value) return null
   return nodesList.value.find((n) => n.agent_id === sid) || null
 })
 
-const entryNodeLabel = computed(() => entryNode.value?.name || findAgentName(props.service?.entry_agent_id, props.agents) || '—')
+const entryNodeLabel = computed(() => entryNode.value?.name || findAgentName(entryAgentId.value, props.agents) || '—')
 
-const cutoverOldNodeLabel = computed(() => {
-  const fromId = props.service?.cutover?.from_agent_id
-  if (!fromId || fromId === props.service?.entry_agent_id) return ''
-  return findAgentName(fromId, props.agents)
+const cutoverOldAgentId = computed(() => {
+  const fromId = String(props.service?.cutover?.from_agent_id || '').trim()
+  if (!fromId || fromId === entryAgentId.value) return ''
+  return fromId
 })
+
+const cutoverOldNodeLabel = computed(() => (
+  cutoverOldAgentId.value ? findAgentName(cutoverOldAgentId.value, props.agents) : ''
+))
 
 const relayListenerIds = computed(() => serviceRelayListenerIds(props.service))
 const isCustomRelay = computed(() => pathInfo.value.mode === 'custom' && !serviceNode.value)
@@ -148,7 +205,7 @@ const showRelayStage = computed(() => {
 
 const relayStageLabel = computed(() => {
   if (serviceNode.value) return serviceNode.value.name || findAgentName(serviceNode.value.agent_id, props.agents)
-  if (props.service?.service_agent_id && props.service.service_agent_id !== props.service.entry_agent_id) {
+  if (props.service?.service_agent_id && props.service.service_agent_id !== entryAgentId.value) {
     return findAgentName(props.service.service_agent_id, props.agents)
   }
   const layers = Array.isArray(props.service?.routing?.relay_layers) ? props.service.routing.relay_layers : []
@@ -173,20 +230,11 @@ const lbStrategyLabel = computed(() => {
 })
 
 function nodePillStatus(node) {
-  if (!node) return 'unknown'
-  if (node.state === 'applied') return 'active'
-  if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return 'blocked'
-  if (node.state === 'offline') return 'offline'
-  if (node.state === 'failed') return 'failed'
-  return 'pending'
+  return node ? pillStatus(node) : 'unknown'
 }
 
 function nodeStateLabel(node) {
-  if (!node) return t('serviceCenter.nodeState.unknown')
-  if (node.state === 'blocked' || node.blocked === 'needs_upgrade') return t('serviceCenter.nodeState.needsUpgrade')
-  const key = `serviceCenter.nodeState.${node.state}`
-  const translated = t(key)
-  return translated === key ? node.state : translated
+  return node ? stateLabel(node, t) : t('serviceCenter.nodeState.unknown')
 }
 
 function nodeCardClass(node) {
@@ -206,6 +254,13 @@ function nodeCardClass(node) {
   background: var(--color-bg-surface);
   min-width: 0;
   box-shadow: var(--shadow-surface);
+}
+
+.svc-topo--embedded {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .svc-topo__header {
@@ -246,9 +301,13 @@ function nodeCardClass(node) {
   flex: 1 1 0;
   min-width: 10.5rem;
   padding: var(--space-3);
-  border: 1px solid transparent;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
+}
+
+.svc-topo__node--client {
+  border-color: color-mix(in srgb, var(--color-primary) 24%, var(--color-border-subtle));
 }
 
 .svc-topo__node--retiring {
@@ -283,6 +342,50 @@ function nodeCardClass(node) {
   font-weight: var(--font-semibold);
   color: var(--color-text-primary);
   overflow-wrap: anywhere;
+}
+
+.svc-topo__node-link {
+  text-decoration: none;
+}
+
+.svc-topo__node-link:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.svc-topo__entry-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.svc-topo__entry-row :deep(.copy-field) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.svc-topo__open-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-default);
+}
+
+.svc-topo__open-link:hover {
+  background: var(--color-bg-hover);
+}
+
+.svc-topo__open-link:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .svc-topo__sub {
@@ -338,6 +441,12 @@ function nodeCardClass(node) {
   .svc-topo__connector {
     transform: rotate(90deg);
     padding: 2px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-topo__open-link {
+    transition: none;
   }
 }
 </style>

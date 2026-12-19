@@ -1,6 +1,6 @@
 <template>
   <div class="svc-overview" data-testid="service-overview-tab">
-    <!-- One issue at a time, by priority; the rest fold into "N more". -->
+    <!-- Prioritized issue banners (one at a time; remaining fold behind "N more") -->
     <div v-if="issues.length" class="svc-overview__issues">
       <template v-for="(issue, index) in issues" :key="issue">
         <template v-if="index === 0 || showAllIssues">
@@ -161,77 +161,82 @@
       </button>
     </div>
 
-    <div class="svc-overview__grid">
-      <!-- Access: can it be reached, and how to check -->
-      <SectionCard
-        :title="t('serviceCenter.overview.accessTitle')"
-        heading-tag="h3"
-        class="svc-overview__access"
-        data-testid="overview-access-card"
-      >
-        <template v-if="openHref" #actions>
-          <BaseButton
-            variant="primary"
+    <!-- Unified Runtime Path & Health Overview (single source of truth for entry, nodes, backends, cert, reachability) -->
+    <SectionCard
+      :title="t('serviceCenter.overview.runtimeTitle')"
+      heading-tag="h3"
+      class="svc-overview__runtime"
+      data-testid="overview-runtime-card"
+    >
+      <template #actions>
+        <div class="svc-overview__runtime-actions">
+          <BaseBadge :tone="pathInfo.tone" size="sm" data-testid="overview-path-badge">
+            {{ pathInfo.label }}
+          </BaseBadge>
+          <BaseBadge
+            v-if="isPathHealthy"
+            tone="success"
             size="sm"
-            :href="openHref"
-            target="_blank"
-            data-testid="overview-open-entry"
+            data-testid="overview-healthy-badge"
           >
-            {{ t('serviceCenter.actions.openEntry') }}
+            {{ t('serviceCenter.overview.pathHealthy') }}
+          </BaseBadge>
+          <BaseButton
+            v-if="service.status !== 'deleting'"
+            variant="ghost"
+            size="sm"
+            data-testid="overview-diagnostics-shortcut"
+            @click="$emit('open-tab', 'diagnostics')"
+          >
+            {{ t('serviceCenter.actions.runDiagnostics') }}
           </BaseButton>
-        </template>
+        </div>
+      </template>
 
-        <CopyField
-          :value="entryAddress"
-          :label="t('serviceCenter.fields.entryAddress')"
-          mono
-          data-testid="overview-entry-copy"
-        />
+      <ServiceTopologyDiagram :service="service" :agents="agents" embedded />
 
-        <div v-if="reachability" class="svc-overview__reach" data-testid="overview-reachability">
+      <!-- Health signals strip: Certificate + Backend reachability -->
+      <div
+        v-if="certInfo.applicable || reachability"
+        class="svc-overview__signals"
+        data-testid="overview-health-signals"
+      >
+        <div v-if="certInfo.applicable" class="svc-overview__signal" data-testid="overview-cert-status">
+          <span class="svc-overview__label">{{ t('serviceCenter.fields.certificate') }}</span>
+          <BaseBadge :tone="certInfo.tone" size="sm">{{ certInfo.label }}</BaseBadge>
+          <span v-if="certInfo.state === 'error' && certInfo.detail" class="svc-overview__error-line">
+            {{ certInfo.detail }}
+          </span>
+          <code v-else-if="certInfo.detail" class="svc-overview__mono svc-overview__muted">{{ certInfo.detail }}</code>
+        </div>
+
+        <div v-if="reachability" class="svc-overview__signal" data-testid="overview-reachability">
           <span class="svc-overview__label">{{ t('serviceCenter.overview.reachabilityLabel') }}</span>
           <BaseBadge :tone="reachability.tone" size="sm">{{ reachability.label }}</BaseBadge>
           <BaseBadge v-if="reachability.stale" tone="warning" size="sm">{{ t('serviceCenter.checks.stale') }}</BaseBadge>
           <span v-if="reachability.checkedAt" class="svc-overview__muted">{{ formatServiceTimestamp(reachability.checkedAt, locale) }}</span>
         </div>
+      </div>
 
-        <div v-if="verifyCommand" class="svc-overview__verify">
-          <button
-            type="button"
-            class="svc-overview__disclosure"
-            :aria-expanded="verifyOpen ? 'true' : 'false'"
-            :aria-controls="verifyPanelId"
-            data-testid="overview-verify-toggle"
-            @click="verifyOpen = !verifyOpen"
-          >
-            <span class="svc-overview__disclosure-icon i-ph-caret-right" :class="{ 'svc-overview__disclosure-icon--open': verifyOpen }" aria-hidden="true"></span>
-            {{ t('serviceCenter.overview.howToVerify') }}
-          </button>
-          <div v-show="verifyOpen" :id="verifyPanelId" class="svc-overview__verify-body">
-            <CopyField
-              :value="verifyCommand"
-              :label="t('serviceCenter.overview.verifyCommandLabel')"
-              mono
-              data-testid="overview-verify-command"
-            />
-            <p class="svc-overview__hint">{{ t('serviceCenter.overview.externalVerifyHint') }}</p>
-          </div>
-        </div>
-      </SectionCard>
+      <!-- Footer utility bar: Collapsible client verification + quick observability links -->
+      <div class="svc-overview__runtime-footer">
+        <button
+          v-if="verifyCommand"
+          type="button"
+          class="svc-overview__disclosure"
+          :aria-expanded="verifyOpen ? 'true' : 'false'"
+          :aria-controls="verifyPanelId"
+          data-testid="overview-verify-toggle"
+          @click="verifyOpen = !verifyOpen"
+        >
+          <span
+            class="svc-overview__disclosure-icon i-ph-caret-right"
+            :class="{ 'svc-overview__disclosure-icon--open': verifyOpen }"
+            aria-hidden="true"
+          ></span>
+          {{ t('serviceCenter.overview.verifyCollapse') }}
+        </button>
 
-      <!-- Key information -->
-      <SectionCard
-        :title="t('serviceCenter.overview.summaryTitle')"
-        heading-tag="h3"
-        class="svc-overview__info"
-        data-testid="overview-summary-card"
-      >
-        <dl class="svc-overview__facts">
-          <div v-for="item in summaryItems" :key="item.key" class="svc-overview__fact">
-            <dt>{{ item.label }}</dt>
-            <dd :class="{ 'svc-overview__mono': item.mono }" :title="item.value">{{ item.value }}</dd>
-          </div>
-        </dl>
         <div class="svc-overview__links">
           <BaseButton
             variant="ghost"
@@ -252,19 +257,67 @@
             {{ t('serviceCenter.links.viewAlerts') }}
           </BaseButton>
         </div>
+      </div>
+
+      <div
+        v-if="verifyCommand"
+        v-show="verifyOpen"
+        :id="verifyPanelId"
+        class="svc-overview__verify-body"
+      >
+        <CopyField
+          :value="verifyCommand"
+          :label="t('serviceCenter.overview.verifyCommandLabel')"
+          mono
+          data-testid="overview-verify-command"
+        />
+        <p class="svc-overview__hint">{{ t('serviceCenter.overview.externalVerifyHint') }}</p>
+      </div>
+    </SectionCard>
+
+    <!-- Bottom 2-column row: Non-duplicate concise service metadata + Recent traffic mini card -->
+    <div
+      class="svc-overview__bottom"
+      :class="{ 'svc-overview__bottom--single': !hasTrafficSlot }"
+    >
+      <SectionCard
+        :title="t('serviceCenter.overview.metaTitle')"
+        heading-tag="h3"
+        class="svc-overview__info"
+        data-testid="overview-summary-card"
+      >
+        <dl class="svc-overview__facts">
+          <div class="svc-overview__fact">
+            <dt>{{ t('serviceCenter.fields.kind') }}</dt>
+            <dd :title="kindDisplay">{{ kindDisplay }}</dd>
+          </div>
+          <div class="svc-overview__fact">
+            <dt>{{ t('serviceCenter.fields.path') }}</dt>
+            <dd :title="pathInfo.label">{{ pathInfo.label }}</dd>
+          </div>
+          <div class="svc-overview__fact">
+            <dt>{{ t('serviceCenter.fields.tags') }}</dt>
+            <dd>
+              <div v-if="serviceTags.length" class="svc-overview__tags">
+                <span v-for="tag in serviceTags" :key="tag" class="svc-overview__tag">#{{ tag }}</span>
+              </div>
+              <span v-else class="svc-overview__muted">—</span>
+            </dd>
+          </div>
+          <div class="svc-overview__fact">
+            <dt>{{ t('serviceCenter.fields.updatedAt') }}</dt>
+            <dd class="svc-overview__mono" :title="updatedAtDisplay">{{ updatedAtDisplay }}</dd>
+          </div>
+        </dl>
       </SectionCard>
+
+      <slot name="traffic" />
     </div>
-
-    <!-- Path: entry → service side → backend -->
-    <ServiceTopologyDiagram :service="service" :agents="agents" />
-
-    <!-- Recent traffic (provided by the page; hidden when traffic stats are off) -->
-    <slot name="traffic" />
   </div>
 </template>
 
 <script setup>
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, useSlots } from 'vue'
 import { BaseBadge, BaseButton, BaseCallout, CopyField, SectionCard } from '../../base'
 import ServiceTopologyDiagram from './ServiceTopologyDiagram.vue'
 import { serviceReachability } from './serviceHealth.js'
@@ -273,16 +326,14 @@ import { getTroubleshootingGuide } from '../../../utils/troubleshooting.js'
 import {
   findAgentName,
   formatServiceTimestamp,
-  safeHttpHref,
-  serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateInfo,
   serviceConnectivityCommand,
-  serviceEntrySummary,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
   serviceNeedsUpgradeNodes,
-  servicePathInfo
+  servicePathInfo,
+  servicePortModeLabel
 } from '../list/servicePresenter.js'
 
 const props = defineProps({
@@ -295,21 +346,22 @@ const props = defineProps({
 
 defineEmits(['retry', 'complete-cutover', 'cancel-cutover', 'open-tab'])
 
+const slots = useSlots()
 const { locale, t } = useI18n()
 
 const verifyOpen = ref(false)
 const verifyPanelId = `svc-overview-verify-${useId()}`
 const showAllIssues = ref(false)
 
-const entryAddress = computed(() => serviceEntrySummary(props.service))
-const openHref = computed(() => (props.service?.kind === 'web' ? safeHttpHref(props.service?.entry?.frontend_url) : ''))
+const hasTrafficSlot = computed(() => Boolean(slots.traffic))
 const verifyCommand = computed(() => serviceConnectivityCommand(props.service, props.agents))
 const reachability = computed(() => serviceReachability(props.service, t))
 
 const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 const upgradeNodes = computed(() => serviceNeedsUpgradeNodes(props.service))
 const upgradeNodeNames = computed(() => (
-  upgradeNodes.value.map((n) => n.name || findAgentName(n.agent_id, props.agents)).join(', ') || findAgentName(props.service?.entry_agent_id, props.agents)
+  upgradeNodes.value.map((n) => n.name || findAgentName(n.agent_id, props.agents)).join(', ')
+  || findAgentName(props.service?.entry_agent_id, props.agents)
 ))
 const upgradeGuideRoute = computed(() => {
   const targetId = upgradeNodes.value[0]?.agent_id || props.service?.entry_agent_id
@@ -358,29 +410,24 @@ const troubleshootingGuide = computed(() => {
 const pathInfo = computed(() => servicePathInfo(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 
-const nodesText = computed(() => {
-  const entry = findAgentName(props.service?.entry_agent_id, props.agents) || '—'
-  const sid = props.service?.service_agent_id
-  if (!sid || sid === props.service?.entry_agent_id) return entry
-  return `${entry} → ${findAgentName(sid, props.agents)}`
+const isPathHealthy = computed(() => (
+  props.service?.status === 'active'
+  && issues.value.length === 0
+  && certInfo.value.state !== 'error'
+  && reachability.value?.tone !== 'danger'
+))
+
+const kindDisplay = computed(() => {
+  const base = serviceKindLabel(props.service, t)
+  const portMode = servicePortModeLabel(props.service, t)
+  return portMode ? `${base} · ${portMode}` : base
 })
 
-const summaryItems = computed(() => {
-  const items = [
-    { key: 'backends', label: t('serviceCenter.fields.backends'), value: serviceBackendsSummary(props.service, t), mono: true },
-    { key: 'path', label: t('serviceCenter.fields.path'), value: pathInfo.value.label },
-    { key: 'nodes', label: t('serviceCenter.fields.nodes'), value: nodesText.value }
-  ]
-  if (certInfo.value.applicable) {
-    items.push({ key: 'cert', label: t('serviceCenter.fields.certificate'), value: certInfo.value.label })
-  }
-  items.push(
-    { key: 'kind', label: t('serviceCenter.fields.kind'), value: serviceKindLabel(props.service, t) },
-    { key: 'tags', label: t('serviceCenter.fields.tags'), value: props.service.tags?.length ? props.service.tags.map((tag) => `#${tag}`).join(' ') : '—' },
-    { key: 'updated', label: t('serviceCenter.fields.updatedAt'), value: formatServiceTimestamp(props.service.updated_at, locale.value), mono: true }
-  )
-  return items
-})
+const serviceTags = computed(() => (
+  Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []
+))
+
+const updatedAtDisplay = computed(() => formatServiceTimestamp(props.service?.updated_at, locale.value))
 
 function resourceKindLabel(kind) {
   const key = `serviceCenter.resourceKinds.${kind}`
@@ -472,19 +519,28 @@ function resourceKindLabel(kind) {
   gap: 2px;
 }
 
-.svc-overview__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-  min-width: 0;
-}
-
-.svc-overview__reach {
+.svc-overview__runtime-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1-5);
+}
+
+.svc-overview__signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.svc-overview__signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
 }
 
 .svc-overview__label {
@@ -498,16 +554,20 @@ function resourceKindLabel(kind) {
   font-size: var(--text-xs);
 }
 
-.svc-overview__verify {
-  display: grid;
-  gap: var(--space-2);
+.svc-overview__runtime-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .svc-overview__disclosure {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  justify-self: start;
   padding: var(--space-1) var(--space-1-5);
   margin-left: calc(var(--space-1-5) * -1);
   border: 0;
@@ -536,6 +596,9 @@ function resourceKindLabel(kind) {
 .svc-overview__verify-body {
   display: grid;
   gap: var(--space-1-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
 }
 
 .svc-overview__hint {
@@ -543,6 +606,29 @@ function resourceKindLabel(kind) {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
   line-height: 1.5;
+}
+
+.svc-overview__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.svc-overview__links span {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.svc-overview__bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.svc-overview__bottom--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .svc-overview__facts {
@@ -573,16 +659,22 @@ function resourceKindLabel(kind) {
   font-size: var(--text-sm);
 }
 
-.svc-overview__links {
+.svc-overview__tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  margin-left: calc(var(--space-2) * -1);
+  white-space: normal;
 }
 
-.svc-overview__links span {
-  width: 0.875rem;
-  height: 0.875rem;
+.svc-overview__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
 }
 
 .svc-overview__error-line {
@@ -597,15 +689,21 @@ function resourceKindLabel(kind) {
   font-size: var(--text-xs);
 }
 
-@media (max-width: 960px) {
-  .svc-overview__grid {
+@media (max-width: 860px) {
+  .svc-overview__bottom {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .svc-overview__facts {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-overview__disclosure-icon {
+    transition: none;
   }
 }
 </style>

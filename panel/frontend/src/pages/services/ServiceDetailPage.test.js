@@ -33,6 +33,10 @@ const mocks = vi.hoisted(() => ({
   fetchTrafficSummary: vi.fn(),
   fetchTrafficTrend: vi.fn(),
   fetchAgentAccessLogs: vi.fn(),
+  fetchHTTPBackendProviders: vi.fn(),
+  fetchPluginCapabilitiesStatus: vi.fn(),
+  previewService: vi.fn(),
+  createService: vi.fn(),
   patchService: vi.fn(),
   updateService: vi.fn(),
   retryService: vi.fn(),
@@ -44,6 +48,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-router', () => ({
+  routerKey: Symbol('router'),
   useRoute: () => route,
   useRouter: () => ({
     replace: mocks.routerReplace,
@@ -65,6 +70,9 @@ vi.mock('../../api', () => ({
   fetchSystemInfo: (...args) => mocks.fetchSystemInfo(...args),
   fetchTrafficSummary: (...args) => mocks.fetchTrafficSummary(...args),
   fetchTrafficTrend: (...args) => mocks.fetchTrafficTrend(...args),
+  fetchHTTPBackendProviders: (...args) => mocks.fetchHTTPBackendProviders(...args),
+  previewService: (...args) => mocks.previewService(...args),
+  createService: (...args) => mocks.createService(...args),
   patchService: (...args) => mocks.patchService(...args),
   updateService: (...args) => mocks.updateService(...args),
   retryService: (...args) => mocks.retryService(...args),
@@ -77,6 +85,13 @@ vi.mock('../../api', () => ({
 
 vi.mock('../../api/logs', () => ({
   fetchAgentAccessLogs: (...args) => mocks.fetchAgentAccessLogs(...args)
+}))
+
+vi.mock('../../api/plugins', () => ({
+  fetchPluginCapabilitiesStatus: (...args) => mocks.fetchPluginCapabilitiesStatus(...args),
+  fetchPluginPackageDetail: vi.fn(async () => ({ permissions: [] })),
+  installPlugin: vi.fn(async () => ({})),
+  enablePlugin: vi.fn(async () => ({}))
 }))
 
 const agentsFixture = [
@@ -137,6 +152,35 @@ const baseWebService = {
   ]
 }
 
+const healthyWebService = {
+  id: 3,
+  kind: 'web',
+  name: 'Emby Home',
+  entry_agent_id: 'local',
+  enabled: true,
+  status: 'active',
+  status_reason: '',
+  tags: ['media'],
+  entry: { frontend_url: 'https://emby.example.com', redirect_http_to_https: true, redirect_http_status: 301 },
+  backends: [{ url: 'http://127.0.0.1:8096' }],
+  load_balancing: { strategy: 'adaptive' },
+  routing: { path_mode: 'auto' },
+  options: { proxy_redirect: true },
+  revision: 3,
+  updated_at: '2026-12-16T08:00:00Z',
+  path: { requested: 'auto', mode: 'direct', summary: 'local -> backend', determined: true },
+  certificate: { state: 'ready', domain: 'emby.example.com', not_after: '2027-06-01' },
+  client_check: { confirmed: true, confirmed_at: '2026-12-16T08:00:00Z', stale: false },
+  nodes: [
+    { agent_id: 'local', name: 'Local Master', roles: ['entry'], state: 'applied', applied_revision: 3, required_revision: 3, online: true }
+  ],
+  checks: [
+    { kind: 'apply', agent_id: 'local', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
+    { kind: 'certificate', agent_id: 'local', target: 'emby.example.com', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false },
+    { kind: 'probe', agent_id: 'local', target: 'http://127.0.0.1:8096', status: 'ok', checked_at: '2026-12-16T08:00:00Z', stale: false }
+  ]
+}
+
 const peerSharedService = {
   id: 9,
   kind: 'port',
@@ -157,7 +201,7 @@ const queryClients = []
 function mountPage() {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, staleTime: 0 },
+      queries: { retry: false, retryDelay: 0, staleTime: 0 },
       mutations: { retry: false }
     }
   })
@@ -187,6 +231,10 @@ beforeEach(() => {
   mocks.fetchAllRelayListeners.mockResolvedValue(relayListenersFixture)
   mocks.fetchEgressProfiles.mockResolvedValue([{ id: 7, name: 'HK Residential' }])
   mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: true })
+  mocks.fetchHTTPBackendProviders.mockResolvedValue([])
+  mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({ capabilities: [] })
+  mocks.previewService.mockResolvedValue({ ok: true, warnings: [], plan: {} })
+  mocks.createService.mockResolvedValue({ service: { ...baseWebService, id: 101, name: 'Jellyfin Cinema（副本）' } })
   mocks.fetchTrafficSummary.mockResolvedValue({
     used_bytes: 20480,
     policy: { direction: 'both' },
@@ -266,7 +314,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
   }
 
-  it('shows four tabs and a header with type, status, copyable address, enable switch, edit and more menu', async () => {
+  it('shows four tabs, header actions, opens unified ServiceWorkbenchDrawer on Edit Config and Clone from more menu', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
@@ -279,33 +327,74 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.get('[data-testid="detail-entry-copy"]').text()).toContain('https://jf.example.com')
     expect(wrapper.get('[data-testid="detail-open-entry"]').attributes('href')).toBe('https://jf.example.com')
     expect(wrapper.get('[data-testid="detail-enable-switch"]').text()).toContain('已启用')
+    expect(wrapper.get('[data-testid="detail-edit-btn"]').text()).toContain('编辑配置')
     expect(wrapper.find('[data-testid="detail-more-menu"] .base-menu__trigger').exists()).toBe(true)
 
+    // Primary "Edit Configuration" button opens slide-over ServiceWorkbenchDrawer (not switching tabs)
     await wrapper.get('[data-testid="detail-edit-btn"]').trigger('click')
     await flushPromises()
-    expect(route.query.tab).toBe('settings')
-    expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="detail-edit-btn"]').exists()).toBe(false)
+    await nextTick()
+    expect(route.query.tab).toBeUndefined()
+    const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(drawer).not.toBeNull()
+
+    // Direct one-click PATCH save via drawer without raw JSON diff modal
+    const nameInput = drawer.querySelector('[data-testid="editor-service-name-input"] input')
+    expect(nameInput).not.toBeNull()
+    nameInput.value = 'Jellyfin Drawer Renamed'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    const saveBtn = drawer.querySelector('[data-testid="editor-save-btn"]')
+    expect(saveBtn).not.toBeNull()
+    saveBtn.click()
+    await flushPromises()
+    await nextTick()
+
+    expect(mocks.patchService).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ name: 'Jellyfin Drawer Renamed' }),
+      expect.any(Object)
+    )
+    expect(mocks.updateService).not.toHaveBeenCalled()
+    expect(mocks.fetchService).toHaveBeenCalledTimes(2)
+
+    // More menu includes "Duplicate" (复制服务) which opens ServiceWorkbenchDrawer in clone mode
+    await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+    await nextTick()
+    const cloneItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('复制服务'))
+    expect(cloneItem).toBeTruthy()
+    cloneItem.click()
+    await flushPromises()
+    await nextTick()
+
+    const cloneNotice = document.body.querySelector('[data-testid="workbench-clone-notice"]')
+    expect(cloneNotice).not.toBeNull()
+    const cloneHostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    expect(cloneHostInput?.value).toBe('')
   })
 
-  it('maps bookmarks of the former tabs to the merged tabs', async () => {
+  it('maps legacy tab bookmarks (traffic, logs, resources) and auto-expands resources for ?tab=resources', async () => {
     for (const [legacy, expected] of [['traffic', 'service-activity-tab'], ['logs', 'service-activity-tab'], ['resources', 'service-diagnostics-panel']]) {
       route.query = { tab: legacy }
       const wrapper = mountPage()
       await flushPromises()
       await nextTick()
       expect(wrapper.find(`[data-testid="${expected}"]`).exists(), legacy).toBe(true)
+      if (legacy === 'resources') {
+        const trigger = wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger')
+        expect(trigger.attributes('aria-expanded')).toBe('true')
+      }
       wrapper.unmount()
       mounted.pop()
     }
   })
 
-  it('renders Overview with the most important notice, access card, key information, topology and recent traffic', async () => {
+  it('deduplicates Overview into unified runtime path & health card + concise non-duplicate metadata and traffic mini card', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
-    // Parallel cutover is the only notice and offers complete/cancel
+    // Parallel cutover banner prioritized at top with complete/cancel actions
     expect(wrapper.find('[data-testid="overview-cutover-banner"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="overview-more-issues"]').exists()).toBe(false)
     await wrapper.get('[data-testid="cutover-complete-btn"]').trigger('click')
@@ -315,20 +404,31 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     expect(mocks.cancelServiceCutover).toHaveBeenCalledWith(1, expect.any(Object))
 
-    // Access card: address, reachability, how to verify
-    const access = wrapper.get('[data-testid="overview-access-card"]')
-    expect(access.text()).toContain('https://jf.example.com')
-    expect(access.find('[data-testid="overview-reachability"]').exists()).toBe(true)
-    expect(access.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
-    await access.get('[data-testid="overview-verify-toggle"]').trigger('click')
-    expect(access.get('[data-testid="overview-verify-command"]').isVisible()).toBe(true)
-    expect(wrapper.get('[data-testid="overview-verify-command"]').text()).toContain('curl -I https://jf.example.com')
+    // Old separate Access Card is gone — unified into overview-runtime-card
+    expect(wrapper.find('[data-testid="overview-access-card"]').exists()).toBe(false)
+    const runtimeCard = wrapper.get('[data-testid="overview-runtime-card"]')
+    expect(runtimeCard.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
+    expect(runtimeCard.get('[data-testid="topology-entry-copy"]').text()).toContain('https://jf.example.com')
+    expect(runtimeCard.get('[data-testid="topology-open-entry"]').attributes('href')).toBe('https://jf.example.com')
+    expect(runtimeCard.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
+    expect(runtimeCard.find('[data-testid="overview-cert-status"]').exists()).toBe(true)
+    expect(runtimeCard.find('[data-testid="overview-reachability"]').exists()).toBe(true)
 
-    expect(wrapper.find('[data-testid="overview-summary-card"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="service-topology-diagram"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
+    // External client verification command collapses by default and expands on click
+    expect(runtimeCard.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
+    await runtimeCard.get('[data-testid="overview-verify-toggle"]').trigger('click')
+    expect(runtimeCard.get('[data-testid="overview-verify-command"]').isVisible()).toBe(true)
+    expect(runtimeCard.get('[data-testid="overview-verify-command"]').text()).toContain('curl -I https://jf.example.com')
 
-    // Recent traffic links to the activity tab
+    // Concise metadata card does NOT repeat entry URL, backend URL, or node names
+    const metaCard = wrapper.get('[data-testid="overview-summary-card"]')
+    expect(metaCard.text()).toContain('网站')
+    expect(metaCard.text()).toContain('#media')
+    expect(metaCard.text()).not.toContain('https://jf.example.com')
+    expect(metaCard.text()).not.toContain('http://192.168.10.24:8096')
+    expect(metaCard.text()).not.toContain('Edge HK')
+
+    // Recent traffic mini card links to activity tab
     expect(mocks.fetchTrafficTrend).toHaveBeenCalledWith('edge-1', expect.objectContaining({ scope_type: 'service', scope_id: '1' }))
     expect(wrapper.find('[data-testid="overview-traffic"]').exists()).toBe(true)
     await wrapper.get('[data-testid="overview-traffic-more"]').trigger('click')
@@ -337,12 +437,36 @@ describe('ServiceDetailPage', () => {
 
     route.query = {}
     await flushPromises()
-    // Links to logs & notifications filtered by service_id
+    await nextTick()
     expect(wrapper.get('[data-testid="overview-logs-link"]').attributes('href')).toContain('/logs')
     expect(wrapper.get('[data-testid="overview-alerts-link"]').attributes('href')).toContain('/notifications')
   })
 
-  it('shows one prioritized notice at a time: needs upgrade first, deleting with retry', async () => {
+  it('shows healthy badge on active healthy overview and collapses all diagnostics detail sections by default', async () => {
+    mocks.fetchService.mockResolvedValueOnce(healthyWebService)
+    mocks.fetchAllServices.mockResolvedValueOnce([healthyWebService])
+    route.params = { id: '3' }
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="overview-healthy-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-status-banner"]').exists()).toBe(false)
+
+    // Switch to Diagnostics tab: all 3 layered sections default collapsed for a healthy service
+    await openTab(wrapper, 3)
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('[data-testid="diagnostics-client-check-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+
+    // Clicking a section trigger expands it on demand
+    await wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('r3 / r3')
+  })
+
+  it('shows one prioritized notice at a time: needs upgrade first, deleting with retry, and failure troubleshooting', async () => {
     mocks.fetchService.mockResolvedValueOnce({
       ...baseWebService,
       status: 'blocked',
@@ -377,28 +501,45 @@ describe('ServiceDetailPage', () => {
     expect(deletingWrapper.find('[data-testid="overview-deleting-banner"]').exists()).toBe(true)
     expect(deletingWrapper.text()).toContain('shared listener is used by other services')
     expect(deletingWrapper.find('[data-testid="detail-enable-switch"]').exists()).toBe(false)
+    expect(deletingWrapper.find('[data-testid="detail-edit-btn"]').exists()).toBe(false)
     await deletingWrapper.get('[data-testid="overview-deleting-retry"]').trigger('click')
+    await flushPromises()
+    expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
+    deletingWrapper.unmount()
+    mounted.pop()
+
+    mocks.fetchService.mockResolvedValueOnce({
+      ...baseWebService,
+      status: 'failed',
+      status_reason: 'upstream connection refused',
+      cutover: null
+    })
+    const failedWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(failedWrapper.find('[data-testid="overview-status-banner"]').exists()).toBe(true)
+    await failedWrapper.get('[data-testid="overview-retry-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
   })
 
-  it('embeds ServiceSettingsEditor in settings tab and uses PATCH for metadata-only renames', async () => {
+  it('embeds unified ServiceSettingsEditor in ?tab=settings and uses one-click PATCH for metadata-only renames', async () => {
     route.query = { tab: 'settings' }
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
     expect(wrapper.find('[data-testid="service-settings-editor"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="detail-edit-btn"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="detail-danger-zone"]').exists()).toBe(true)
+
     const nameInput = wrapper.get('[data-testid="editor-service-name-input"] input')
     await nameInput.setValue('Jellyfin Renamed')
     await nextTick()
 
-    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
-    await nextTick()
-    const confirmBtn = document.body.querySelector('[data-testid="confirm-diff-save"]')
-    expect(confirmBtn).not.toBeNull()
-    confirmBtn.click()
+    // One-click direct save without forced raw JSON diff modal
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await flushPromises()
 
     expect(mocks.patchService).toHaveBeenCalledWith(
@@ -409,7 +550,7 @@ describe('ServiceDetailPage', () => {
     expect(mocks.updateService).not.toHaveBeenCalled()
   })
 
-  it('combines traffic and logs in one tab and keeps diagnostics, checks, client confirmation and resources together', async () => {
+  it('combines traffic and logs in one tab and auto-expands troubled diagnostics layers (sync, checks, client check, resources)', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
@@ -432,7 +573,7 @@ describe('ServiceDetailPage', () => {
     await nextTick()
     expect(mocks.fetchAgentAccessLogs).toHaveBeenCalledWith('local', expect.objectContaining({ service_id: '1' }))
 
-    // Diagnostics
+    // Diagnostics hero
     await openTab(wrapper, 3)
     await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
     await flushPromises()
@@ -442,22 +583,30 @@ describe('ServiceDetailPage', () => {
     expect(wrapper.find('[data-testid="diagnostic-relay-paths"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="diagnostic-backend-quality"]').text()).toContain('极佳')
 
-    // Checks with stale probes and node roles
+    // Sync & checks auto-expanded because of pending cutover + stale probe
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('已过期')
     expect(wrapper.get('[data-testid="overview-check-probe"]').text()).toContain('Local Master')
     expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('路径判定')
     expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('入口切换')
+    expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('r4 / r4')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay 中继')
     expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('旧入口')
 
-    // Stale client_check ({ confirmed: false, confirmed_at, stale: true })
+    // Client check auto-expanded because stale: true
+    expect(wrapper.get('[data-testid="diagnostics-client-check-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('[data-testid="client-check-badge"]').text()).toContain('配置已变更（需复核）')
     expect(wrapper.find('[data-testid="client-check-stale"]').exists()).toBe(true)
     await wrapper.get('[data-testid="client-check-confirm-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.patchService).toHaveBeenCalledWith(1, { client_check: { confirmed: true } }, expect.any(Object))
 
-    // Related resources (shared listener referencing services)
+    // Related resources collapsed (nodes online & cert ready) -> expand on click and verify shared refs
+    const resTrigger = wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger')
+    expect(resTrigger.attributes('aria-expanded')).toBe('false')
+    await resTrigger.trigger('click')
+    expect(resTrigger.attributes('aria-expanded')).toBe('true')
+
     expect(wrapper.find('[data-testid="service-resources-tab"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('svc-1-relay')
     expect(wrapper.get('[data-testid="resources-relay-1"]').text()).toContain('由本服务自动管理')
@@ -497,6 +646,72 @@ describe('ServiceDetailPage', () => {
     expect(document.body.textContent).toContain('会保留的共享资源')
   })
 
+  it('renders clear 404 and load error states with back-to-list and retry actions', async () => {
+    mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+    const notFoundWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(notFoundWrapper.find('[data-testid="detail-error-state"]').exists()).toBe(true)
+    expect(notFoundWrapper.find('[data-testid="detail-error-back-btn"]').exists()).toBe(true)
+    expect(notFoundWrapper.find('[data-testid="detail-error-retry-btn"]').exists()).toBe(false)
+    notFoundWrapper.unmount()
+    mounted.pop()
+
+    mocks.fetchService.mockRejectedValue(new Error('network down'))
+    const errWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 20))
+    await flushPromises()
+    await nextTick()
+    expect(errWrapper.find('[data-testid="detail-error-back-btn"]').exists()).toBe(true)
+    expect(errWrapper.find('[data-testid="detail-error-retry-btn"]').exists()).toBe(true)
+  })
+
+  it('shows UDP probe notice on diagnostics tab and port mode metadata on overview for UDP port services', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 8,
+      kind: 'port',
+      name: 'WireGuard UDP',
+      entry: { protocol: 'udp', listen_host: '0.0.0.0', listen_port: 51820, listen_mode: 'tcp' },
+      backends: [{ host: '192.168.1.5', port: 51820 }],
+      certificate: null
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="overview-cert-status"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="topology-open-entry"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="overview-summary-card"]').text()).toContain('UDP')
+
+    await openTab(wrapper, 3)
+    expect(wrapper.find('[data-testid="diagnostic-udp-notice"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="diagnostic-run-btn"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('auto-expands related resources section on diagnostics tab when certificate fails or node is offline', async () => {
+    mocks.fetchService.mockResolvedValueOnce({
+      ...healthyWebService,
+      id: 4,
+      status: 'degraded',
+      certificate: { state: 'error', domain: 'broken.example.com', last_error: 'ACME challenge failed' },
+      nodes: [
+        { agent_id: 'local', name: 'Local Master', roles: ['entry'], state: 'offline', applied_revision: 2, required_revision: 3, online: false }
+      ]
+    })
+    route.params = { id: '4' }
+    route.query = { tab: 'diagnostics' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.get('[data-testid="diagnostics-sync-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="resources-cert-section"]').text()).toContain('ACME challenge failed')
+  })
+
   it('runs diagnostics from the more menu', async () => {
     const wrapper = mountPage()
     await flushPromises()
@@ -512,7 +727,7 @@ describe('ServiceDetailPage', () => {
     expect(mocks.diagnoseService).toHaveBeenCalledWith(1)
   })
 
-  it('renders all 4 tabs (including Diagnostics results) and delete modal in en-US with zero leaked Chinese', async () => {
+  it('renders all 4 tabs, edit/clone drawers, delete modal, and error state in en-US with zero leaked Chinese', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
@@ -529,6 +744,7 @@ describe('ServiceDetailPage', () => {
         expect(wrapper.get('[data-testid="overview-node-local"]').text()).toContain('Relay')
         expect(wrapper.get('[data-testid="overview-check-path"]').text()).toContain('Path Selection')
         expect(wrapper.get('[data-testid="overview-check-cutover"]').text()).toContain('Entry Cutover')
+        await wrapper.get('[data-testid="diagnostics-resources-section"] .workbench-section__trigger').trigger('click')
         await wrapper.get('[data-testid="diagnostic-run-btn"]').trigger('click')
         await flushPromises()
         await nextTick()
@@ -537,9 +753,45 @@ describe('ServiceDetailPage', () => {
       expect(collectLeakedChinese(wrapper.element)).toEqual([])
     }
 
+    // Open Edit Workbench Drawer in en-US
+    await openTab(wrapper, 0)
+    await wrapper.get('[data-testid="detail-edit-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+
+    // Close edit drawer then open Clone Workbench Drawer in en-US
+    let closeBtn = document.body.querySelector('[data-testid="service-workbench-drawer"] .base-drawer__close')
+    closeBtn?.click()
+    await flushPromises()
+    await nextTick()
+
+    await wrapper.get('[data-testid="detail-more-menu"] .base-menu__trigger').trigger('click')
+    await nextTick()
+    const cloneItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('Duplicate'))
+    expect(cloneItem).toBeTruthy()
+    cloneItem.click()
+    await flushPromises()
+    await nextTick()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+
+    closeBtn = document.body.querySelector('[data-testid="service-workbench-drawer"] .base-drawer__close')
+    closeBtn?.click()
+    await flushPromises()
+    await nextTick()
+
     await openTab(wrapper, 1)
     await wrapper.get('[data-testid="detail-delete-btn"]').trigger('click')
     await nextTick()
     expect(collectLeakedChinese(document.body)).toEqual([])
+    wrapper.unmount()
+    mounted.pop()
+
+    // Error state in en-US
+    mocks.fetchService.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+    const errWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(collectLeakedChinese(errWrapper.element)).toEqual([])
   })
 })
