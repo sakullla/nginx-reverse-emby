@@ -365,6 +365,44 @@ export function draftFromServiceView(view = {}) {
   return draft
 }
 
+/**
+ * Clone an existing ServiceView into a new-service draft:
+ * - Preserves non-conflicting configuration (backends, advanced options, nodes, tags, routing).
+ * - Clears conflict-prone entry identifiers (web domain, port listen port/range, TLS SNI hosts/default, relay listen port).
+ * - Appends a copy suffix to the name when present.
+ * - Drops control-plane/legacy-migration artifacts and marks basic_auth users as non-existing so passwords can be re-entered if needed.
+ */
+export function cloneDraftFromServiceView(view = {}, { copySuffix = ' (Copy)' } = {}) {
+  const draft = draftFromServiceView(view)
+  draft.enabled = true
+  const baseName = text(draft.name)
+  const suffix = typeof copySuffix === 'string' && copySuffix ? copySuffix : ' (Copy)'
+  if (baseName) {
+    draft.name = baseName.endsWith(suffix) ? baseName : `${baseName}${suffix}`
+  }
+  if (draft.kind === 'web') {
+    draft.frontend_host = ''
+  } else {
+    draft.listen_port = ''
+    draft.listen_port_end = ''
+    if (draft.listen_mode === 'tls_sni') {
+      draft.sni_hosts_text = ''
+      draft.sni_default = false
+    }
+  }
+  draft.relay_listen_port = ''
+  draft.legacy_unmapped = null
+  draft._original_policy_ref = null
+  if (draft.basic_auth && Array.isArray(draft.basic_auth.users)) {
+    draft.basic_auth.users = draft.basic_auth.users.map((user) => ({
+      username: text(user?.username),
+      password: '',
+      existing: false
+    }))
+  }
+  return draft
+}
+
 function parseOptionalInt(raw) {
   const s = text(raw)
   if (!s) return 0
@@ -650,9 +688,43 @@ export function draftToServiceInput(draft, { includeCutover = false } = {}) {
   return input
 }
 
-/** Count customized advanced items per thematic editor section for badges & summaries. */
-export function computeEditorCustomizations(draft) {
-  if (!draft) return {}
+/** The 5 unified advanced WorkbenchSection keys shared by create, clone, and edit modes. */
+export const WORKBENCH_SECTION_KEYS = Object.freeze([
+  'accessSecurity',
+  'headersCors',
+  'protocolUpstream',
+  'routingRelay',
+  'loggingMeta'
+])
+
+/**
+ * Count customized items across the 5 unified advanced workbench sections
+ * (isomorphic between web & port, create & edit).
+ */
+export function computeWorkbenchCustomizations(draft) {
+  if (!draft) {
+    return {
+      accessSecurity: 0,
+      headersCors: 0,
+      protocolUpstream: 0,
+      routingRelay: 0,
+      loggingMeta: 0
+    }
+  }
+  const hasCrossNode = Boolean(text(draft.service_agent_id) && text(draft.service_agent_id) !== text(draft.entry_agent_id))
+  const routingRelay =
+    (hasCrossNode ? 1 : 0) +
+    (draft.path_mode !== 'auto' ? 1 : 0) +
+    ((draft.relay_layers || []).some((layer) => Array.isArray(layer) && layer.length > 0) ? 1 : 0) +
+    (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
+    (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
+    (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
+
+  const loggingMeta =
+    (draft.access_log_mode !== 'inherit' ? 1 : 0) +
+    (splitListText(draft.tags_text).length > 0 ? 1 : 0) +
+    (draft.legacy_unmapped && Object.keys(draft.legacy_unmapped).length > 0 ? 1 : 0)
+
   if (draft.kind === 'web') {
     const sec = draft.security_headers || {}
     const accessSecurity =
@@ -666,8 +738,113 @@ export function computeEditorCustomizations(draft) {
       ((draft.response_headers || []).some((h) => text(h.name)) ? 1 : 0) +
       (draft.cors?.enabled ? 1 : 0)
 
-    // Redirect and backends live in the always-visible "Common" section;
-    // the counts below cover the advanced sections only.
+    const multiBackends = draft.web_backend_mode === 'plugin_provider' ||
+      (draft.web_backends || []).filter((b) => text(b.url)).length > 1
+    const protocolUpstream =
+      (draft.http3_mode !== 'inherit' ? 1 : 0) +
+      (draft.rillight_acceleration ? 1 : 0) +
+      (draft.proxy_redirect === false ? 1 : 0) +
+      (draft.pass_proxy_headers === true ? 1 : 0) +
+      (text(draft.user_agent) ? 1 : 0) +
+      (multiBackends ? 1 : 0) +
+      (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0) +
+      ((draft.upstream_tls?.insecure_skip_verify || text(draft.upstream_tls?.server_name)) ? 1 : 0) +
+      ((parseOptionalInt(draft.timeouts?.dial_ms) > 0 || parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 || parseOptionalInt(draft.timeouts?.response_header_ms) > 0) ? 1 : 0)
+
+    return {
+      accessSecurity,
+      headersCors,
+      protocolUpstream,
+      routingRelay,
+      loggingMeta
+    }
+  }
+
+  // Port service (same 5 isomorphic keys; headersCors is always 0 for port)
+  const accessSecurity = text(draft.policy_ref_id) ? 1 : 0
+  const proxyProtocolCount = draft.protocol === 'tcp'
+    ? ((draft.proxy_protocol?.decode ? 1 : 0) +
+      (draft.proxy_protocol?.send ? 1 : 0) +
+      (splitListText(draft.proxy_protocol?.trusted_peers_text).length > 0 ? 1 : 0))
+    : 0
+  const protocolUpstream =
+    (text(draft.listen_host) && text(draft.listen_host) !== '0.0.0.0' ? 1 : 0) +
+    ((draft.port_backends || []).filter((b) => text(b.host)).length > 1 ? 1 : 0) +
+    (draft.load_balancing_strategy !== 'adaptive' ? 1 : 0) +
+    proxyProtocolCount
+
+  return {
+    accessSecurity,
+    headersCors: 0,
+    protocolUpstream,
+    routingRelay,
+    loggingMeta
+  }
+}
+
+/**
+ * Map a backend or local validation field path to either 'core' (first screen)
+ * or one of the 5 unified advanced workbench sections so errors auto-expand and focus.
+ */
+export function workbenchSectionForFieldError(field, kind = 'web') {
+  const key = text(field)
+  if (!key) return 'core'
+  if (
+    key.startsWith('options.basic_auth') ||
+    key.startsWith('options.security_headers') ||
+    key.startsWith('options.trusted_proxy_ranges') ||
+    key === 'policy_ref' ||
+    key.startsWith('policy_ref.')
+  ) {
+    return 'accessSecurity'
+  }
+  if (
+    key.startsWith('options.custom_headers') ||
+    key.startsWith('options.response_headers') ||
+    key.startsWith('options.cors')
+  ) {
+    return 'headersCors'
+  }
+  if (
+    key === 'entry.http3_enabled' ||
+    (kind === 'port' && key === 'entry.listen_host') ||
+    key === 'options.rillight_acceleration' ||
+    key === 'options.proxy_redirect' ||
+    key === 'options.pass_proxy_headers' ||
+    key === 'options.user_agent' ||
+    key.startsWith('options.upstream_tls') ||
+    key.startsWith('options.timeouts') ||
+    key.startsWith('options.tuning') ||
+    key === 'load_balancing' ||
+    key.startsWith('load_balancing.')
+  ) {
+    return 'protocolUpstream'
+  }
+  if (
+    key === 'entry_agent_id' ||
+    key === 'service_agent_id' ||
+    key === 'routing' ||
+    key.startsWith('routing.') ||
+    key === 'egress_profile_id'
+  ) {
+    return 'routingRelay'
+  }
+  if (
+    key === 'access_log_enabled' ||
+    key === 'tags' ||
+    key.startsWith('tags[') ||
+    key.startsWith('options.legacy_unmapped')
+  ) {
+    return 'loggingMeta'
+  }
+  return 'core'
+}
+
+/** Count customized advanced items per thematic editor section for badges & summaries. */
+export function computeEditorCustomizations(draft) {
+  if (!draft) return {}
+  const unified = computeWorkbenchCustomizations(draft)
+  if (draft.kind === 'web') {
     const protocolPerf =
       (draft.http3_mode !== 'inherit' ? 1 : 0) +
       (draft.rillight_acceleration ? 1 : 0) +
@@ -684,30 +861,15 @@ export function computeEditorCustomizations(draft) {
       ((draft.upstream_tls?.insecure_skip_verify || text(draft.upstream_tls?.server_name)) ? 1 : 0) +
       ((parseOptionalInt(draft.timeouts?.dial_ms) > 0 || parseOptionalInt(draft.timeouts?.tls_handshake_ms) > 0 || parseOptionalInt(draft.timeouts?.response_header_ms) > 0) ? 1 : 0)
 
-    const routingRelay =
-      (draft.path_mode !== 'auto' ? 1 : 0) +
-      ((draft.relay_layers || []).some((l) => l.length > 0) ? 1 : 0) +
-      (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
-      (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
-      (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
-
-    const loggingMeta =
-      (draft.access_log_mode !== 'inherit' ? 1 : 0) +
-      (splitListText(draft.tags_text).length > 0 ? 1 : 0) +
-      (draft.legacy_unmapped && Object.keys(draft.legacy_unmapped).length > 0 ? 1 : 0)
-
     return {
-      accessSecurity,
-      headersCors,
+      ...unified,
       protocolPerf,
       backendsLb,
-      upstreamTimeouts,
-      routingRelay,
-      loggingMeta
+      upstreamTimeouts
     }
   }
 
-  // Port service sections
+  // Port service sections (includes 5 unified keys + legacy keys for existing editor)
   const portEntryMode =
     (draft.listen_mode !== 'tcp' ? 1 : 0) +
     (draft.port_range_enabled ? 1 : 0) +
@@ -723,25 +885,11 @@ export function computeEditorCustomizations(draft) {
     (draft.proxy_protocol?.send ? 1 : 0) +
     (splitListText(draft.proxy_protocol?.trusted_peers_text).length > 0 ? 1 : 0)
 
-  const routingRelay =
-    (draft.path_mode !== 'auto' ? 1 : 0) +
-    ((draft.relay_layers || []).some((l) => l.length > 0) ? 1 : 0) +
-    (draft.relay_obfs && canUseRelayObfs(draft) ? 1 : 0) +
-    (parseOptionalInt(draft.relay_listen_port) > 0 || text(draft.relay_public_host) ? 1 : 0) +
-    (parseOptionalInt(draft.egress_profile_id) > 0 ? 1 : 0)
-
-  const loggingMeta =
-    (text(draft.policy_ref_id) ? 1 : 0) +
-    (draft.access_log_mode !== 'inherit' ? 1 : 0) +
-    (splitListText(draft.tags_text).length > 0 ? 1 : 0) +
-    (draft.legacy_unmapped && Object.keys(draft.legacy_unmapped).length > 0 ? 1 : 0)
-
   return {
+    ...unified,
     portEntryMode,
     portBackends,
-    proxyProtocol,
-    routingRelay,
-    loggingMeta
+    proxyProtocol
   }
 }
 

@@ -4,6 +4,7 @@
 
 export const SERVICE_KINDS = Object.freeze(['web', 'port'])
 export const SERVICE_STATUSES = Object.freeze(['active', 'pending', 'degraded', 'failed', 'disabled', 'blocked', 'deleting'])
+export const SERVICE_ATTENTION_STATUS = 'attention'
 export const SERVICE_BATCH_ACTIONS = Object.freeze(['enable', 'disable', 'delete'])
 export const SERVICE_SORT_KEYS = Object.freeze(['id', 'name', 'updated_at', 'status'])
 export const SERVICE_PATH_MODES = Object.freeze(['auto', 'direct', 'relay', 'custom'])
@@ -129,7 +130,8 @@ export function normalizeServiceListResponse(data = {}) {
     counts: {
       all: Number(counts.all) || 0,
       web: Number(counts.web) || 0,
-      port: Number(counts.port) || 0
+      port: Number(counts.port) || 0,
+      attention: Number(counts.attention) || 0
     }
   }
 }
@@ -258,6 +260,17 @@ export function serviceAgentIds(view = {}) {
     if (text(node?.agent_id)) ids.add(text(node.agent_id))
   }
   return [...ids]
+}
+
+/** True when a service needs operator attention: failed/degraded/blocked, certificate error, or cutover error. */
+export function serviceNeedsAttention(view = {}) {
+  const status = text(view?.status).toLowerCase()
+  if (status === 'failed' || status === 'degraded' || status === 'blocked') return true
+  const certState = text(view?.certificate?.state || view?.state?.certificate?.state).toLowerCase()
+  if (certState === 'error') return true
+  const cutoverErr = text(view?.cutover?.last_error || view?.state?.cutover?.last_error)
+  if (cutoverErr) return true
+  return false
 }
 
 /** Human readable entry: frontend URL (web) or protocol host:port[-end] (port). */

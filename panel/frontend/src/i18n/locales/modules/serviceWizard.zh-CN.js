@@ -2,7 +2,7 @@
 export default {
   serviceWizard: {
     pageTitle: '发布服务',
-    pageDescription: '填好后端和访问地址即可发布，右侧会实时试算发布计划。',
+    pageDescription: '填好访问地址和后端目标即可发布，顶部实时预览流量路径。',
     backToServices: '返回服务列表',
     exitConfirmTitle: '放弃当前填写的内容？',
     exitConfirmBody: '离开后不会创建任何服务，已填写的内容不会保存。',
@@ -208,6 +208,53 @@ export default {
       udpSniUnsupported: 'UDP 不支持 TLS 按域名分流，请改用 TCP',
       portBackendRequired: '请至少填写一个有效的后端主机和端口（1-65535）',
       proxyAuthUsernameRequired: '启用代理认证时必须填写用户名'
+    },
+    workbench: {
+      createTitle: '发布新服务',
+      cloneTitle: '复制服务',
+      editTitle: '编辑服务',
+      cloneNotice: '已复制原服务的非冲突配置，请填写新的访问域名或端口后再发布。',
+      cloneNameSuffix: '（副本）',
+      discardTitle: '放弃未保存的更改？',
+      discardBody: '关闭后当前修改不会保存。',
+      presetLabel: '常用场景预设',
+      presetApplied: '已应用「{name}」预设：{summary}',
+      presetReset: '取消预设',
+      presetHighlights: {
+        webEmby: 'HTTPS 自动跳转 + Rillight 媒体流式加速',
+        webNas: 'HTTPS 自动跳转 + 自动准备证书',
+        webSite: 'HTTPS 自动跳转 + 标准网站反代'
+      },
+      quickPortsLabel: '常用端口快捷填充',
+      quickPorts: {
+        ssh: 'SSH (22)',
+        game: '游戏 (25565)',
+        database: '数据库 (3306)'
+      },
+      crossNodeToggle: '后端在另一台节点上（跨节点转发）',
+      crossNodeHint: '开启后可指定后端所在节点，系统会自动选择或建立中转路径。',
+      httpsAutoNotice: '将优先复用匹配证书，否则自动签发 HTTPS 证书；签发失败不会悄悄降级为 HTTP。',
+      previewBar: {
+        aria: '实时流量路径预览',
+        entryPlaceholderWeb: '填写访问域名',
+        entryPlaceholderPort: '填写对外端口',
+        backendPlaceholder: '填写后端地址',
+        singleNode: '直连本机',
+        autoRelay: '经 {entry} → {service}',
+        customRelay: '自定义 {hops} 跳中转',
+        checkingHint: '正在检测冲突与证书…',
+        certReuseHint: '将复用已有证书（{domain}）',
+        certIssueHint: '发布后自动签发证书（{domain}）',
+        conflictHint: '检测到冲突：{message}',
+        httpsRedirectBadge: 'HTTP 自动跳转',
+        authBadge: '需认证',
+        proxyEntryTarget: '按客户端请求动态转发'
+      },
+      result: {
+        detailsToggle: '查看下发详情',
+        detailsHide: '收起下发详情',
+        done: '完成'
+      }
     }
   }
 }

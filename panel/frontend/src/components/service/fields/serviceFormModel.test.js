@@ -1,15 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import {
+  WORKBENCH_SECTION_KEYS,
   canUseRelayObfs,
+  cloneDraftFromServiceView,
   computeEditorCustomizations,
+  computeWorkbenchCustomizations,
   countExpandedRelayPaths,
   createEmptyDraft,
   draftFromServiceView,
   draftToServiceInput,
   hasInvalidPolicyOverlay,
-  parsePolicyOverlay
+  parsePolicyOverlay,
+  workbenchSectionForFieldError
 } from './serviceFormModel'
-import { WIZARD_TEMPLATES, applyWizardTemplate, revertWizardTemplate } from '../composer/serviceTemplates'
+import {
+  EMPTY_STARTER_CARDS,
+  PORT_QUICK_PRESETS,
+  WIZARD_TEMPLATES,
+  applyPortQuickPreset,
+  applyWizardTemplate,
+  getWebScenePresets,
+  revertWizardTemplate
+} from '../composer/serviceTemplates'
 
 describe('serviceFormModel', () => {
   it('round-trips web plugin_provider backend and preserves stored basic_auth usernames without passwords', () => {
@@ -226,5 +238,158 @@ describe('serviceFormModel', () => {
     expect(draft.port_range_enabled).toBe(false)
     expect(draft.proxy_entry_auth).toEqual({ enabled: true, username: 'ops', password: '' })
     expect(draft.listen_port).toBe('40000')
+  })
+
+  it('clones web and port services by preserving non-conflicting config, appending copy suffix, and clearing conflict-prone entry fields', () => {
+    const webView = {
+      id: 11,
+      kind: 'web',
+      name: 'Emby Media',
+      entry_agent_id: 'edge-1',
+      service_agent_id: 'local',
+      enabled: false,
+      tags: ['media', 'hd'],
+      entry: { frontend_url: 'https://emby.example.com', redirect_http_to_https: true, redirect_http_status: 308, http3_enabled: true },
+      backends: [{ url: 'http://127.0.0.1:8096' }],
+      load_balancing: { strategy: 'round_robin' },
+      routing: { path_mode: 'relay', relay_layers: [[1]], relay_obfs: true, relay_listen_port: 40001 },
+      options: {
+        rillight_acceleration: true,
+        basic_auth: { enabled: true, realm: 'Private', users: [{ username: 'alice' }] },
+        legacy_unmapped: { stale: true }
+      },
+      policy_ref: { id: 'policy:official.waf:default', overlay: { mode: 'block' } },
+      egress_profile_id: 5,
+      access_log_enabled: false
+    }
+
+    const webClone = cloneDraftFromServiceView(webView, { copySuffix: '（副本）' })
+    expect(webClone.name).toBe('Emby Media（副本）')
+    expect(webClone.enabled).toBe(true)
+    expect(webClone.frontend_protocol).toBe('https://')
+    expect(webClone.frontend_host).toBe('')
+    expect(webClone.redirect_http_to_https).toBe(true)
+    expect(webClone.redirect_http_status).toBe(308)
+    expect(webClone.http3_mode).toBe('on')
+    expect(webClone.web_backends).toEqual([{ url: 'http://127.0.0.1:8096' }])
+    expect(webClone.entry_agent_id).toBe('edge-1')
+    expect(webClone.service_agent_id).toBe('local')
+    expect(webClone.relay_listen_port).toBe('')
+    expect(webClone.relay_obfs).toBe(true)
+    expect(webClone.rillight_acceleration).toBe(true)
+    expect(webClone.policy_ref_id).toBe('policy:official.waf:default')
+    expect(webClone._original_policy_ref).toBeNull()
+    expect(webClone.legacy_unmapped).toBeNull()
+    expect(webClone.basic_auth.users).toEqual([{ username: 'alice', password: '', existing: false }])
+
+    // Does not double-append copy suffix
+    const doubleClone = cloneDraftFromServiceView({ ...webView, name: 'Emby Media（副本）' }, { copySuffix: '（副本）' })
+    expect(doubleClone.name).toBe('Emby Media（副本）')
+
+    const portView = {
+      id: 22,
+      kind: 'port',
+      name: 'TLS Mux',
+      entry_agent_id: 'local',
+      enabled: true,
+      tags: ['sni'],
+      entry: {
+        protocol: 'tcp',
+        listen_host: '0.0.0.0',
+        listen_port: 443,
+        listen_port_end: 0,
+        listen_mode: 'tls_sni',
+        sni_hosts: ['stream.example.com'],
+        sni_default: true
+      },
+      backends: [{ host: '10.0.0.8', port: 8443 }],
+      load_balancing: { strategy: 'adaptive' },
+      routing: { path_mode: 'direct' },
+      options: { tuning: { proxy_protocol: { decode: true, send: false } } }
+    }
+
+    const portClone = cloneDraftFromServiceView(portView)
+    expect(portClone.name).toBe('TLS Mux (Copy)')
+    expect(portClone.listen_port).toBe('')
+    expect(portClone.listen_port_end).toBe('')
+    expect(portClone.sni_hosts_text).toBe('')
+    expect(portClone.sni_default).toBe(false)
+    expect(portClone.listen_mode).toBe('tls_sni')
+    expect(portClone.port_backends).toEqual([{ host: '10.0.0.8', port: '8443' }])
+    expect(portClone.proxy_protocol.decode).toBe(true)
+  })
+
+  it('computes isomorphic 5-group workbench customization counts and maps field errors to workbench sections', () => {
+    const emptyWeb = computeWorkbenchCustomizations(createEmptyDraft('web'))
+    const emptyPort = computeWorkbenchCustomizations(createEmptyDraft('port'))
+    expect(Object.keys(emptyWeb)).toEqual([...WORKBENCH_SECTION_KEYS])
+    expect(Object.keys(emptyPort)).toEqual([...WORKBENCH_SECTION_KEYS])
+    expect(Object.values(emptyWeb).every((n) => n === 0)).toBe(true)
+    expect(Object.values(emptyPort).every((n) => n === 0)).toBe(true)
+
+    const web = createEmptyDraft('web', { entryAgentId: 'edge-1' })
+    web.basic_auth.enabled = true
+    web.policy_ref_id = 'policy:official.waf:default'
+    web.cors.enabled = true
+    web.rillight_acceleration = true
+    web.upstream_tls.insecure_skip_verify = true
+    web.service_agent_id = 'local'
+    web.path_mode = 'relay'
+    web.tags_text = 'media'
+    const webCounts = computeWorkbenchCustomizations(web)
+    expect(webCounts).toEqual({
+      accessSecurity: 2,
+      headersCors: 1,
+      protocolUpstream: 2,
+      routingRelay: 2,
+      loggingMeta: 1
+    })
+
+    const port = createEmptyDraft('port', { entryAgentId: 'local' })
+    port.policy_ref_id = 'policy:official.ip-policy:l4-lan-only'
+    port.listen_host = '127.0.0.1'
+    port.proxy_protocol.decode = true
+    port.egress_profile_id = '3'
+    port.access_log_mode = 'on'
+    const portCounts = computeWorkbenchCustomizations(port)
+    expect(portCounts).toEqual({
+      accessSecurity: 1,
+      headersCors: 0,
+      protocolUpstream: 2,
+      routingRelay: 1,
+      loggingMeta: 1
+    })
+
+    // UDP drops PROXY Protocol from protocolUpstream count
+    port.protocol = 'udp'
+    expect(computeWorkbenchCustomizations(port).protocolUpstream).toBe(1)
+
+    expect(workbenchSectionForFieldError('entry.frontend_url', 'web')).toBe('core')
+    expect(workbenchSectionForFieldError('options.basic_auth.users[0]', 'web')).toBe('accessSecurity')
+    expect(workbenchSectionForFieldError('policy_ref.overlay', 'port')).toBe('accessSecurity')
+    expect(workbenchSectionForFieldError('options.cors.allow_origins', 'web')).toBe('headersCors')
+    expect(workbenchSectionForFieldError('options.timeouts.dial_ms', 'web')).toBe('protocolUpstream')
+    expect(workbenchSectionForFieldError('entry.listen_host', 'port')).toBe('protocolUpstream')
+    expect(workbenchSectionForFieldError('routing.relay_layers', 'web')).toBe('routingRelay')
+    expect(workbenchSectionForFieldError('tags', 'web')).toBe('loggingMeta')
+  })
+
+  it('exposes 3 streamlined web scene presets, lightweight port quick presets, and 3 empty starter cards', () => {
+    expect(getWebScenePresets().map((tpl) => tpl.id)).toEqual(['webEmby', 'webNas', 'webSite'])
+    expect(PORT_QUICK_PRESETS.map((item) => item.id)).toEqual(['portSsh', 'portGameTcp', 'portDatabase'])
+    expect(EMPTY_STARTER_CARDS.map((item) => item.id)).toEqual(['web', 'port', 'proxy'])
+
+    const draft = createEmptyDraft('port', { entryAgentId: 'local' })
+    applyPortQuickPreset(draft, 'portSsh')
+    expect(draft.listen_port).toBe('2222')
+    expect(draft.port_backends).toEqual([{ host: '127.0.0.1', port: '22' }])
+    expect(draft.tags_text).toBe('ssh')
+
+    // Does not clobber already-entered port/backend
+    draft.listen_port = '2200'
+    draft.port_backends = [{ host: '10.0.0.5', port: '22' }]
+    applyPortQuickPreset(draft, 'portDatabase')
+    expect(draft.listen_port).toBe('2200')
+    expect(draft.port_backends).toEqual([{ host: '10.0.0.5', port: '22' }])
   })
 })

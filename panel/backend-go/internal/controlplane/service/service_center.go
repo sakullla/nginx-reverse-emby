@@ -27,8 +27,9 @@ const (
 	ServiceStatusFailed   = "failed"
 	ServiceStatusDisabled = "disabled"
 	ServiceStatusBlocked  = "blocked"
-	ServiceStatusDeleting = "deleting"
-	ServiceStatusDeleted  = "deleted"
+	ServiceStatusDeleting  = "deleting"
+	ServiceStatusDeleted   = "deleted"
+	ServiceStatusAttention = "attention"
 )
 
 // Batch actions accepted by ServiceService.Batch.
@@ -421,25 +422,55 @@ func (s *ServiceService) List(ctx context.Context) ([]ServiceView, error) {
 	return views, nil
 }
 
+// ServiceNeedsAttention reports whether a service needs operator attention:
+// failed/degraded/blocked status, certificate error, or a cutover failure.
+func ServiceNeedsAttention(view ServiceView) bool {
+	switch view.Status {
+	case ServiceStatusFailed, ServiceStatusDegraded, ServiceStatusBlocked:
+		return true
+	}
+	if view.Certificate != nil && strings.EqualFold(strings.TrimSpace(view.Certificate.State), "error") {
+		return true
+	}
+	if view.Cutover != nil && strings.TrimSpace(view.Cutover.LastError) != "" {
+		return true
+	}
+	return false
+}
+
 // ListPage filters, sorts and pages the observed services.
 func (s *ServiceService) ListPage(ctx context.Context, query ServiceListQuery) (ServiceListPage, error) {
 	views, err := s.List(ctx)
 	if err != nil {
 		return ServiceListPage{}, err
 	}
-	counts := map[string]int{"all": len(views), storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+	counts := map[string]int{
+		"all":                  len(views),
+		storage.ServiceKindWeb: 0,
+		storage.ServiceKindPort: 0,
+		ServiceStatusAttention: 0,
+	}
 	filtered := make([]ServiceView, 0, len(views))
 	q := strings.ToLower(strings.TrimSpace(query.Q))
 	for _, view := range views {
 		counts[view.Kind]++
+		if ServiceNeedsAttention(view) {
+			counts[ServiceStatusAttention]++
+		}
 		if kind := strings.TrimSpace(query.Kind); kind != "" && kind != "all" && view.Kind != kind {
 			continue
 		}
 		if agentID := strings.TrimSpace(query.AgentID); agentID != "" && !serviceUsesAgent(view, agentID) {
 			continue
 		}
-		if status := strings.TrimSpace(query.Status); status != "" && view.Status != status {
-			continue
+		if status := strings.TrimSpace(query.Status); status != "" {
+			if status == ServiceStatusAttention {
+				if !ServiceNeedsAttention(view) {
+					continue
+				}
+			} else if view.Status != status {
+				continue
+			}
 		}
 		if tag := strings.TrimSpace(query.Tag); tag != "" && !containsString(view.Tags, tag) {
 			continue

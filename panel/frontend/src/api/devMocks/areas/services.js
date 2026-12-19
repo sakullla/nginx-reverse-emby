@@ -7,12 +7,14 @@ import { mockAgents } from './_agentFixtures.js'
 import { makeServiceHealthy, readMockScenario } from './_scenarios.js'
 import { buildMockDiagnosticResult, queueMockDiagnosticCompletion } from './tasks.js'
 import {
+  SERVICE_ATTENTION_STATUS,
   SERVICE_KINDS,
   SERVICE_LIST_MAX_PAGE_SIZE,
   buildServiceBatchInput,
   buildServiceListParams,
   normalizeServiceError,
-  normalizeServiceView
+  normalizeServiceView,
+  serviceNeedsAttention
 } from '../../serviceModel.js'
 import { groupRulesByAgent, serviceToHttpRule, serviceToL4Rule } from '../../serviceLegacyAdapters.js'
 
@@ -300,7 +302,7 @@ function localSpecialServices(nextId) {
       entry_agent_id: 'local',
       enabled: true,
       tags: ['UDP', 'range'],
-      entry: { protocol: 'udp', listen_host: '0.0.0.0', listen_port: 30000, listen_port_end: 30100, listen_mode: 'tcp', backend_port_mode: 'same' },
+      entry: { protocol: 'udp', listen_host: '0.0.0.0', listen_port: 30000, listen_port_end: 30100, listen_mode: 'tcp', backend_port_mode: 'offset' },
       backends: [{ host: '10.0.0.40', port: 30000 }],
       load_balancing: { strategy: 'adaptive' },
       routing: { path_mode: 'auto' },
@@ -533,13 +535,22 @@ function sortViews(views, order) {
 function queryServices(params = {}) {
   const query = buildServiceListParams(params)
   const views = listViews()
-  const counts = { all: views.length, web: 0, port: 0 }
-  for (const view of views) counts[view.kind] = (counts[view.kind] || 0) + 1
+  const counts = { all: views.length, web: 0, port: 0, attention: 0 }
+  for (const view of views) {
+    counts[view.kind] = (counts[view.kind] || 0) + 1
+    if (serviceNeedsAttention(view)) counts.attention += 1
+  }
   const q = text(query.q).toLowerCase()
   const filtered = sortViews(views.filter((view) => {
     if (query.kind && view.kind !== query.kind) return false
     if (query.agent_id && !serviceUsesAgent(view, query.agent_id)) return false
-    if (query.status && view.status !== query.status) return false
+    if (query.status) {
+      if (query.status === SERVICE_ATTENTION_STATUS) {
+        if (!serviceNeedsAttention(view)) return false
+      } else if (view.status !== query.status) {
+        return false
+      }
+    }
     if (query.tag && !view.tags.includes(query.tag)) return false
     if (q && !serviceMatchesQuery(view, q)) return false
     return true
@@ -973,16 +984,29 @@ export async function batchServices(action, ids, options = {}) {
 
 export async function fetchHTTPBackendProviders(agentId) {
   await mockLatency()
-  return agentId === 'local'
-    ? [{
-        instance_id: 'accelerator-sources',
-        plugin_id: 'accelerator-sources',
-        provider_id: 'default',
-        display_name: '加速源',
-        agent_id: 'local',
-        ready_generation: 'dev-generation',
-        state: 'active'
-      }]
+  return text(agentId) === 'local'
+    ? [
+        {
+          kind: 'plugin_provider',
+          instance_id: 'accelerator-sources',
+          plugin_id: 'accelerator-sources',
+          provider_id: 'default',
+          display_name: 'Accelerator Sources (Default)',
+          agent_id: 'local',
+          ready_generation: 'dev-generation',
+          state: 'active'
+        },
+        {
+          kind: 'published_port',
+          instance_id: 'local-port-offer',
+          plugin_id: 'published-port-helper',
+          display_name: 'Local Published Port (8096)',
+          agent_id: 'local',
+          state: 'active',
+          resource_id: 'res-emby-8096',
+          port: 8096
+        }
+      ]
     : []
 }
 

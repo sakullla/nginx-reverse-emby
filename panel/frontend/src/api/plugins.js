@@ -51,6 +51,16 @@ export async function fetchPluginCapabilitiesStatus({ ids = [], agentId = '', ex
   const normalizedIds = Array.isArray(ids)
     ? ids.map((id) => String(id || '').trim()).filter(Boolean)
     : String(ids || '').split(',').map((id) => id.trim()).filter(Boolean)
+  if (import.meta.env.DEV && !import.meta.env.VITEST) {
+    const { fetchPluginCapabilitiesStatus: mockFetch } = await import('./devMocks/areas/plugins.js')
+    const mocked = await mockFetch({ ids: normalizedIds, agentId, extensionPoint })
+    return {
+      capabilities: Array.isArray(mocked?.capabilities)
+        ? mocked.capabilities.map((item) => redactPluginProjection(item))
+        : [],
+      marketplace_available: mocked?.marketplace_available === true
+    }
+  }
   const params = {}
   if (normalizedIds.length > 0) params.ids = normalizedIds.join(',')
   if (String(agentId || '').trim()) params.agent_id = String(agentId).trim()

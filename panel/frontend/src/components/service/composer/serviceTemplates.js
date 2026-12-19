@@ -180,6 +180,72 @@ function hasUserContent(key, value) {
   return String(value ?? '').trim() !== ''
 }
 
+/** Streamlined website scene preset IDs shown at the top of the unified workbench. */
+export const WEB_SCENE_PRESET_IDS = Object.freeze(['webEmby', 'webNas', 'webSite'])
+
+/** Lightweight single-port quick-fill presets (no overlap with access mode cards). */
+export const PORT_QUICK_PRESETS = Object.freeze([
+  {
+    id: 'portSsh',
+    labelKey: 'serviceWizard.workbench.quickPorts.ssh',
+    listen_port: '2222',
+    backend_port: '22',
+    tags_text: 'ssh'
+  },
+  {
+    id: 'portGameTcp',
+    labelKey: 'serviceWizard.workbench.quickPorts.game',
+    listen_port: '25565',
+    backend_port: '25565',
+    tags_text: 'game'
+  },
+  {
+    id: 'portDatabase',
+    labelKey: 'serviceWizard.workbench.quickPorts.database',
+    listen_port: '3306',
+    backend_port: '3306',
+    tags_text: 'database'
+  }
+])
+
+/** Beginner scenario starter cards shown in the empty Services list state. */
+export const EMPTY_STARTER_CARDS = Object.freeze([
+  { id: 'web', kind: 'web', templateId: 'webEmby' },
+  { id: 'port', kind: 'port', templateId: 'portGameTcp' },
+  { id: 'proxy', kind: 'port', templateId: 'portProxy' }
+])
+
+export function getWebScenePresets() {
+  return WEB_SCENE_PRESET_IDS.map((id) => findWizardTemplate(id)).filter(Boolean)
+}
+
+/**
+ * Fill empty single-port fields from a lightweight quick preset without
+ * clobbering user-typed port/host values.
+ */
+export function applyPortQuickPreset(draft, presetId) {
+  const preset = PORT_QUICK_PRESETS.find((item) => item.id === presetId)
+  if (!preset || !draft) return false
+  draft.kind = 'port'
+  draft.protocol = 'tcp'
+  draft.listen_mode = 'tcp'
+  draft.port_range_enabled = false
+  draft.listen_port_end = ''
+  if (!String(draft.listen_port ?? '').trim()) draft.listen_port = preset.listen_port
+  const firstBackend = Array.isArray(draft.port_backends) && draft.port_backends[0]
+    ? draft.port_backends[0]
+    : { host: '', port: '' }
+  const nextHost = String(firstBackend.host || '').trim() || '127.0.0.1'
+  const nextPort = String(firstBackend.port ?? '').trim() || preset.backend_port
+  if (!Array.isArray(draft.port_backends) || draft.port_backends.length === 0) {
+    draft.port_backends = [{ host: nextHost, port: nextPort }]
+  } else if (!String(firstBackend.host || '').trim() && !String(firstBackend.port ?? '').trim()) {
+    draft.port_backends[0] = { host: nextHost, port: nextPort }
+  }
+  if (!String(draft.tags_text || '').trim()) draft.tags_text = preset.tags_text
+  return true
+}
+
 export function findWizardTemplate(templateId) {
   return WIZARD_TEMPLATES.find((item) => item.id === templateId) || null
 }

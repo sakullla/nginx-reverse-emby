@@ -119,7 +119,9 @@ export default {
       exampleWebTitle: 'Publish a website',
       exampleWebDesc: 'e.g. publish http://127.0.0.1:8096 as https://emby.example.com',
       examplePortTitle: 'Forward a port',
-      examplePortDesc: 'e.g. expose a game server on port 25565'
+      examplePortDesc: 'e.g. expose a game server on port 25565',
+      exampleProxyTitle: 'Create a proxy entry',
+      exampleProxyDesc: 'e.g. expose an authenticated SOCKS / HTTP proxy on port 1080'
     },
     create: {
       title: 'Publish Service',

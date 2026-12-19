@@ -1,8 +1,10 @@
 // Pure presentation helpers for the Service Center list and detail views.
 // Keeps formatting, traffic no-data rules, delete-impact computation and
 // connectivity hints deterministic and testable without Vue or transport.
-import { serviceEntryLabel } from '../../../api/serviceModel.js'
+import { serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
+
+export { serviceNeedsAttention }
 
 function text(value) {
   return value == null ? '' : String(value).trim()
@@ -251,6 +253,101 @@ export function serviceCanRetry(service = {}) {
   if (service.certificate?.state === 'error' || service.state?.certificate?.state === 'error') return true
   if (service.cutover?.last_error) return true
   return false
+}
+
+/**
+ * Compact single-line plain-language attention notice and recommended inline
+ * quick action for non-healthy or transitional services. Returns null for
+ * normal active/disabled services so default list rows remain ultra-compact.
+ */
+export function serviceAttentionSummary(service = {}, t) {
+  if (!service) return null
+  if (serviceHasNeedsUpgrade(service)) {
+    return {
+      tone: 'warning',
+      reason: t('serviceCenter.needsUpgrade.cardNotice'),
+      action: { key: 'upgrade', label: t('serviceCenter.needsUpgrade.viewGuide') }
+    }
+  }
+  if (service.status === 'deleting' || service.deletion?.pending) {
+    return {
+      tone: 'info',
+      reason: t('serviceCenter.deleting.cardNotice'),
+      action: null
+    }
+  }
+  if (service.cutover) {
+    if (text(service.cutover.last_error)) {
+      return {
+        tone: 'danger',
+        reason: text(service.cutover.last_error),
+        action: { key: 'retry', label: t('serviceCenter.actions.retry') }
+      }
+    }
+    if (service.cutover.mode === 'parallel') {
+      return {
+        tone: 'info',
+        reason: t('serviceCenter.cutover.cardParallelNotice'),
+        action: { key: 'detail', label: t('serviceCenter.actions.manageCutover') }
+      }
+    }
+    return {
+      tone: 'info',
+      reason: t('serviceCenter.cutover.cardReplaceNotice'),
+      action: null
+    }
+  }
+  const cert = service.certificate || service.state?.certificate || null
+  if (text(cert?.state).toLowerCase() === 'error') {
+    return {
+      tone: 'danger',
+      reason: text(cert?.last_error) || t('serviceCenter.certificate.failed'),
+      action: { key: 'retry', label: t('serviceCenter.actions.retry') }
+    }
+  }
+  if (service.status === 'failed') {
+    return {
+      tone: 'danger',
+      reason: text(service.status_reason) || t('serviceCenter.status.attentionFallback'),
+      action: { key: 'retry', label: t('serviceCenter.actions.retry') }
+    }
+  }
+  if (service.status === 'degraded') {
+    return {
+      tone: 'warning',
+      reason: text(service.status_reason) || t('serviceCenter.status.attentionFallback'),
+      action: { key: 'diagnose', label: t('serviceCenter.actions.diagnose') }
+    }
+  }
+  return null
+}
+
+/** True when the environment has at most one registered node. */
+export function isSingleNodeCluster(agents = []) {
+  const list = Array.isArray(agents) ? agents.filter((agent) => text(agent?.id)) : []
+  return list.length <= 1
+}
+
+/**
+ * Single-node zero-noise rule for the service workbench first screen:
+ * hide entry/service node and relay concepts when there is at most one online
+ * node and the draft does not already use cross-node or custom relay routing.
+ */
+export function shouldHideRoutingOnFirstScreen(agents = [], draft = null) {
+  const list = Array.isArray(agents) ? agents.filter((agent) => text(agent?.id)) : []
+  const onlineCount = list.filter((agent) => agent.status === 'online').length
+  if (onlineCount > 1) return false
+  if (!draft) return true
+  const entryId = text(draft.entry_agent_id)
+  const serviceId = text(draft.service_agent_id)
+  if (serviceId && serviceId !== entryId) return false
+  const pathMode = text(draft.path_mode).toLowerCase() || 'auto'
+  if (pathMode === 'relay' || pathMode === 'custom') return false
+  if (Array.isArray(draft.relay_layers) && draft.relay_layers.some((layer) => Array.isArray(layer) && layer.length > 0)) {
+    return false
+  }
+  if (Number(draft.egress_profile_id) > 0) return false
+  return true
 }
 
 export function serviceCheckTone(check = {}) {

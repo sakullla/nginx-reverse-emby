@@ -119,7 +119,9 @@ export default {
       exampleWebTitle: '发布网站',
       exampleWebDesc: '例如把 http://127.0.0.1:8096 发布为 https://emby.example.com',
       examplePortTitle: '转发端口',
-      examplePortDesc: '例如把游戏服务器的 25565 端口开放到公网'
+      examplePortDesc: '例如把游戏服务器的 25565 端口开放到公网',
+      exampleProxyTitle: '创建代理入口',
+      exampleProxyDesc: '例如在 1080 端口提供带账号认证的 SOCKS / HTTP 代理入口'
     },
     create: {
       title: '发布服务',

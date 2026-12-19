@@ -774,6 +774,115 @@ func TestServiceCenterListPageFiltersAndSorts(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].EntryAgentID != "edge-b" {
 		t.Fatalf("agent page = %#v err %v", page, err)
 	}
+	if page.Counts[ServiceStatusAttention] != 0 {
+		t.Fatalf("all-healthy counts[attention] = %d, want 0", page.Counts[ServiceStatusAttention])
+	}
+}
+
+func TestServiceCenterListPageAttentionFilterAndCounts(t *testing.T) {
+	h := newServiceCenterHarness(t)
+	h.agents.agents["legacy"] = AgentSummary{ID: "legacy", Name: "legacy", Status: "online", Capabilities: nil}
+
+	// 1. Healthy active web service (should NOT need attention)
+	healthy := h.create(webInput("edge-a", "", "http://ok.example.com", "http://10.0.0.1:8080"))
+
+	// 2. Disabled port service (should NOT need attention)
+	disabledInput := portInput("edge-a", "", 2223, "10.0.0.2", 22)
+	disabled := false
+	disabledInput.Enabled = &disabled
+	h.create(disabledInput)
+
+	// 3. Failed port service (edge-b fails apply)
+	failedSvc := h.create(portInput("edge-b", "", 2224, "10.0.0.3", 22))
+
+	// 4. Blocked web service (legacy agent lacks service_snapshot_v2)
+	blockedSvc := h.create(webInput("legacy", "", "http://blocked.example.com", "http://10.0.0.4:8080"))
+
+	// 5. Degraded / certificate error HTTPS web service (real cert error observed via h.certs)
+	h.certs.items = append(h.certs.items, ManagedCertificate{
+		ID:        99,
+		Domain:    "cert-err.example.com",
+		Scope:     "domain",
+		Usage:     "https",
+		Enabled:   true,
+		Status:    "error",
+		LastError: "ACME HTTP-01 challenge failed",
+	})
+	certErrSvc := h.create(webInput("edge-a", "", "https://cert-err.example.com", "http://10.0.0.5:8080"))
+
+	// 6. Cutover failure web service (parallel cutover from edge-a to edge-b where edge-b fails apply)
+	cutoverErrSvc := h.create(webInput("edge-a", "", "http://cutover-err.example.com", "http://10.0.0.6:8080"))
+	h.apply("edge-a", "home", "local")
+	moved := webInput("edge-b", "", "http://cutover-err.example.com", "http://10.0.0.6:8080")
+	moved.CutoverMode = storage.ServiceCutoverParallel
+	if _, err := h.svc.Update(context.Background(), cutoverErrSvc.Service.ID, moved); err != nil {
+		t.Fatalf("cutover update: %v", err)
+	}
+	h.apply("edge-a", "home", "local")
+	h.fail("edge-b", "bind: address already in use")
+
+	// Unfiltered page reports exact counts across all dimensions.
+	allPage, err := h.svc.ListPage(context.Background(), ServiceListQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allPage.Counts["all"] != 6 || allPage.Counts[storage.ServiceKindWeb] != 4 || allPage.Counts[storage.ServiceKindPort] != 2 {
+		t.Fatalf("unfiltered counts = %#v, want all=6 web=4 port=2", allPage.Counts)
+	}
+	if allPage.Counts[ServiceStatusAttention] != 4 {
+		t.Fatalf("counts[attention] = %d, want 4 (counts=%#v)", allPage.Counts[ServiceStatusAttention], allPage.Counts)
+	}
+
+	// status=attention returns the 4 services needing attention and preserves global counts.
+	attentionPage, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusAttention})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attentionPage.Total != 4 || len(attentionPage.Items) != 4 {
+		t.Fatalf("attention page total=%d len=%d, want 4", attentionPage.Total, len(attentionPage.Items))
+	}
+	if attentionPage.Counts["all"] != 6 || attentionPage.Counts[ServiceStatusAttention] != 4 {
+		t.Fatalf("attention page counts = %#v", attentionPage.Counts)
+	}
+	gotIDs := make(map[int]bool, len(attentionPage.Items))
+	for _, item := range attentionPage.Items {
+		gotIDs[item.ID] = true
+	}
+	for _, wantID := range []int{failedSvc.Service.ID, blockedSvc.Service.ID, certErrSvc.Service.ID, cutoverErrSvc.Service.ID} {
+		if !gotIDs[wantID] {
+			t.Fatalf("attention page missing service #%d, got %v", wantID, gotIDs)
+		}
+	}
+	if gotIDs[healthy.Service.ID] {
+		t.Fatalf("attention page unexpectedly included healthy service #%d", healthy.Service.ID)
+	}
+
+	// Single-status filtering stays 100% compatible.
+	failedOnly, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusFailed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failedOnly.Total != 1 || failedOnly.Items[0].ID != failedSvc.Service.ID {
+		t.Fatalf("failed-only page = %#v", failedOnly)
+	}
+	activeOnly, err := h.svc.ListPage(context.Background(), ServiceListQuery{Status: ServiceStatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activeOnly.Total != 1 || activeOnly.Items[0].ID != healthy.Service.ID {
+		t.Fatalf("active-only page = %#v", activeOnly)
+	}
+
+	// Direct boundary check for ServiceNeedsAttention.
+	if ServiceNeedsAttention(ServiceView{Status: ServiceStatusActive}) {
+		t.Fatal("active service without errors should not need attention")
+	}
+	if !ServiceNeedsAttention(ServiceView{Status: ServiceStatusPending, Certificate: &storage.ServiceCertificateState{State: "error"}}) {
+		t.Fatal("pending service with cert error should need attention")
+	}
+	if !ServiceNeedsAttention(ServiceView{Status: ServiceStatusPending, Cutover: &ServiceCutoverView{LastError: "failed"}}) {
+		t.Fatal("pending service with cutover error should need attention")
+	}
 }
 
 func TestServiceCenterViewRedactsSecrets(t *testing.T) {

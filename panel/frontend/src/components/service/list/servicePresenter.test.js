@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { computeDeleteImpact, findListenerReferencingServices } from './servicePresenter.js'
+import {
+  computeDeleteImpact,
+  findListenerReferencingServices,
+  isSingleNodeCluster,
+  serviceAttentionSummary,
+  serviceNeedsAttention,
+  shouldHideRoutingOnFirstScreen
+} from './servicePresenter.js'
 
 const t = (key) => key
 
@@ -113,5 +120,96 @@ describe('servicePresenter relay listener ownership and delete impact', () => {
 
     expect(impact.cleaned).toHaveLength(0)
     expect(impact.retained.some((item) => item.kind === 'relay_listener' && item.id === '')).toBe(true)
+  })
+})
+
+describe('servicePresenter attention & single-node helpers', () => {
+  it('identifies attention services and returns concise single-line inline notice only for non-healthy or transitional rows', () => {
+    expect(serviceNeedsAttention({ status: 'active' })).toBe(false)
+    expect(serviceNeedsAttention({ status: 'disabled' })).toBe(false)
+    expect(serviceNeedsAttention({ status: 'failed' })).toBe(true)
+    expect(serviceNeedsAttention({ status: 'degraded' })).toBe(true)
+    expect(serviceNeedsAttention({ status: 'blocked' })).toBe(true)
+    expect(serviceNeedsAttention({ status: 'pending', certificate: { state: 'error' } })).toBe(true)
+    expect(serviceNeedsAttention({ status: 'pending', cutover: { last_error: 'apply failed' } })).toBe(true)
+
+    expect(serviceAttentionSummary({ status: 'active' }, t)).toBeNull()
+    expect(serviceAttentionSummary({ status: 'disabled' }, t)).toBeNull()
+
+    expect(serviceAttentionSummary({ status: 'blocked' }, t)).toMatchObject({
+      tone: 'warning',
+      action: { key: 'upgrade' }
+    })
+    expect(serviceAttentionSummary({ status: 'failed', status_reason: 'port in use' }, t)).toMatchObject({
+      tone: 'danger',
+      reason: 'port in use',
+      action: { key: 'retry' }
+    })
+    expect(serviceAttentionSummary({ status: 'degraded', status_reason: 'cert error' }, t)).toMatchObject({
+      tone: 'warning',
+      action: { key: 'diagnose' }
+    })
+    expect(serviceAttentionSummary({ status: 'pending', cutover: { mode: 'parallel' } }, t)).toMatchObject({
+      tone: 'info',
+      action: { key: 'detail' }
+    })
+    expect(serviceAttentionSummary({ status: 'deleting' }, t)).toMatchObject({
+      tone: 'info',
+      action: null
+    })
+  })
+
+  it('hides routing on first screen only when <= 1 online node and draft has no cross-node or custom relay config', () => {
+    const single = [{ id: 'local', status: 'online' }]
+    const multi = [{ id: 'local', status: 'online' }, { id: 'edge-1', status: 'online' }]
+
+    expect(isSingleNodeCluster(single)).toBe(true)
+    expect(isSingleNodeCluster(multi)).toBe(false)
+
+    expect(shouldHideRoutingOnFirstScreen(single, { entry_agent_id: 'local', service_agent_id: '', path_mode: 'auto' })).toBe(true)
+    expect(shouldHideRoutingOnFirstScreen(multi, { entry_agent_id: 'local', service_agent_id: '', path_mode: 'auto' })).toBe(false)
+    expect(shouldHideRoutingOnFirstScreen(single, { entry_agent_id: 'local', service_agent_id: 'edge-1', path_mode: 'auto' })).toBe(false)
+    expect(shouldHideRoutingOnFirstScreen(single, { entry_agent_id: 'local', path_mode: 'relay' })).toBe(false)
+    expect(shouldHideRoutingOnFirstScreen(single, { entry_agent_id: 'local', path_mode: 'auto', egress_profile_id: '2' })).toBe(false)
+  })
+
+  it('verifies DEV mocks for status=attention, counts.attention, offset port range, http-backend-providers, and plugin capabilities', async () => {
+    const devMocks = await import('../../../api/devMocks/index.js')
+    const allPage = await devMocks.fetchServicesPage({ page: 1, pageSize: 20 })
+    expect(allPage.counts.all).toBeGreaterThan(0)
+    expect(allPage.counts.attention).toBeGreaterThan(0)
+
+    const attentionPage = await devMocks.fetchServicesPage({ status: 'attention', page: 1, pageSize: 50 })
+    expect(attentionPage.total).toBe(allPage.counts.attention)
+    expect(attentionPage.items.length).toBeGreaterThan(0)
+    expect(attentionPage.items.every((item) => serviceNeedsAttention(item))).toBe(true)
+
+    // Verify port range seed uses valid backend_port_mode: 'offset' (never 'same')
+    const allPortServices = await devMocks.fetchAllServices({ kind: 'port' })
+    const rangeSvc = allPortServices.find((item) => Number(item.entry?.listen_port_end) > Number(item.entry?.listen_port))
+    expect(rangeSvc).toBeTruthy()
+    expect(rangeSvc.entry.backend_port_mode).toBe('offset')
+
+    // Verify http-backend-providers includes both plugin_provider and published_port samples
+    const providers = await devMocks.fetchHTTPBackendProviders('local')
+    expect(providers.some((item) => item.kind === 'plugin_provider' && item.instance_id && item.provider_id)).toBe(true)
+    expect(providers.some((item) => item.kind === 'published_port' && item.port > 0)).toBe(true)
+
+    // Verify plugin capabilities DEV mock responds cleanly without network 404
+    const capRes = await devMocks.fetchPluginCapabilitiesStatus({
+      ids: ['waf', 'ip-policy', 'rate-limit'],
+      agentId: 'local',
+      extensionPoint: 'http.request'
+    })
+    expect(capRes.marketplace_available).toBe(true)
+    expect(capRes.capabilities.map((item) => item.plugin_id)).toEqual(['waf', 'ip-policy', 'rate-limit'])
+    expect(capRes.capabilities[0].policies.length).toBeGreaterThan(0)
+
+    const l4Caps = await devMocks.fetchPluginCapabilitiesStatus({
+      ids: ['ip-policy', 'rate-limit'],
+      agentId: 'local',
+      extensionPoint: 'l4.accept'
+    })
+    expect(l4Caps.capabilities[0].policies.every((p) => p.kind === 'l4.accept')).toBe(true)
   })
 })

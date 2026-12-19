@@ -83,6 +83,14 @@ export default {
       pluginInstancePlaceholder: 'e.g. official-media-1',
       pluginProviderIdLabel: 'Provider ID',
       pluginProviderIdPlaceholder: 'e.g. default',
+      pluginSelectLabel: 'Select Plugin Provider',
+      pluginSelectPlaceholder: 'Choose an active provider on this node…',
+      pluginLoading: 'Loading available providers on this node…',
+      pluginEmpty: 'No active plugin providers found on this node. You can enter IDs manually.',
+      pluginLoadError: 'Could not load plugin providers; switched to manual entry.',
+      pluginManualToggle: 'Enter instance & provider IDs manually',
+      pluginPickerToggle: 'Pick from provider list',
+      pluginPublishedPortNote: '{count} published-port offer(s) detected on this node — enter them as standard HTTP URLs.',
       addBackend: 'Add Backend',
       lbLabel: 'Load Balancing Strategy',
       lbDesc: 'How traffic is distributed when multiple backends are configured.',
@@ -215,6 +223,9 @@ export default {
       egressDefault: 'Direct outbound (no egress profile)'
     },
     policyLogging: {
+      visualTitle: 'Security Plugins',
+      visualDesc: 'Enable or bind WAF, IP policy, or rate-limit plugins available on this node.',
+      manualOverrideTitle: 'Custom Policy ID & JSON Overlay (Advanced)',
       policyIdLabel: 'WASM / Plugin Policy ID',
       policyIdDesc: 'Attach a published plugin policy identity (e.g. WAF or rate limit); leave empty for none.',
       policyIdPlaceholder: 'e.g. policy:official.waf:default',
@@ -225,8 +236,10 @@ export default {
       accessLogLabel: 'Access Logging',
       accessLogDesc: 'Control access log emission for this service; overrides the node default.',
       tagsLabel: 'Tags',
-      tagsDesc: 'Comma or Enter separated labels for filtering and grouping.',
+      tagsDesc: 'Press Enter or comma to add tags for filtering and grouping.',
       tagsPlaceholder: 'e.g. media, production',
+      tagsInputPlaceholder: 'Type a tag and press Enter…',
+      tagsRemoveAria: 'Remove tag {tag}',
       legacyUnmappedTitle: 'Preserved Legacy Migration Fields (Read-only)',
       legacyUnmappedDesc: 'These fields were preserved verbatim during rule migration so no data is lost:'
     },
@@ -255,12 +268,18 @@ export default {
           desc: 'Name, nodes, address and backend.'
         },
         accessSecurity: {
-          title: 'Access Control & Security',
-          desc: 'Basic Auth, security headers, trusted proxy ranges, and WASM/WAF policy.'
+          title: 'Access Security & Protection',
+          desc: 'Basic Auth, security headers, security plugins, and trusted proxy ranges.',
+          descPort: 'Bind L4 IP policy or rate-limit security plugins for this port service.'
         },
         headersCors: {
           title: 'Request/Response Headers & CORS',
-          desc: 'Custom upstream request headers, response header mutations, and CORS.'
+          desc: 'Custom upstream request headers, response header rewrites, and browser CORS.'
+        },
+        protocolUpstream: {
+          title: 'Proxy & Upstream Tuning',
+          descWeb: 'Rillight acceleration, HTTP/3, redirect rewrite, proxy headers, plugin backends, load balancing, upstream TLS & timeouts.',
+          descPort: 'Custom listen host, multi-backend load balancing, and PROXY Protocol.'
         },
         protocolPerf: {
           title: 'Protocol & Performance',
@@ -283,12 +302,12 @@ export default {
           desc: 'Inbound decode, outbound send, and trusted peer CIDRs.'
         },
         routingRelay: {
-          title: 'Routing, Multi-Hop Relay & Egress Profile',
-          desc: 'Path mode, custom relay layers, obfuscation, and outbound egress profile.'
+          title: 'Cross-Node Relay & Egress',
+          desc: 'Entry/service nodes, path mode, custom multi-hop relay, obfuscation, and egress profile.'
         },
         loggingMeta: {
-          title: 'Policy, Access Logging & Tags',
-          desc: 'Policy binding, access log override, service tags, and legacy preserved fields.'
+          title: 'Logging, Tags & Compatibility',
+          desc: 'Access logging override, service tags, and read-only legacy preserved fields.'
         },
         policyLogging: {
           title: 'Policy & Access Logging',
@@ -313,7 +332,70 @@ export default {
         metaOnlyNotice: 'Only name or tags changed; no node revision or certificate renewal will be triggered.',
         entryChangeNotice: 'Entry node changed; nodes will apply the migration using the selected cross-node cutover mode.',
         sameNodeEntryNotice: 'Entry configuration changed on the same node; it will be updated atomically in a single revision without cross-node cutover.'
+      },
+      confirm: {
+        title: 'Confirm Entry Change',
+        nodeMoveTitle: 'Confirm Entry Node Migration',
+        subtitle: 'The following entry or node changes affect how clients connect. Review before saving.',
+        viewChanges: 'Review changes ({count})',
+        hideChanges: 'Hide changes',
+        directSaveBtn: 'Save Changes',
+        saving: 'Saving…'
       }
+    },
+    diffFields: {
+      name: 'Service Name',
+      tags: 'Tags',
+      enabled: 'Enabled State',
+      entryAgent: 'Entry Node',
+      serviceAgent: 'Service Node',
+      entry: 'Public Entry',
+      backends: 'Backend Targets',
+      loadBalancing: 'Load Balancing',
+      routing: 'Forwarding & Relay Path',
+      basicAuth: 'HTTP Basic Auth',
+      customHeaders: 'Custom Request Headers',
+      responseHeaders: 'Custom Response Headers',
+      securityHeaders: 'Security Headers',
+      cors: 'CORS Policy',
+      upstreamTls: 'Upstream TLS',
+      timeouts: 'Upstream Timeouts',
+      passProxyHeaders: 'Pass Proxy Headers',
+      proxyRedirect: '302/307 Redirect Rewrite',
+      rillightAcceleration: 'Rillight Streaming Acceleration',
+      userAgent: 'Custom Upstream User-Agent',
+      trustedProxyRanges: 'Trusted Proxy Ranges',
+      proxyProtocol: 'PROXY Protocol',
+      policyRef: 'Security Policy Plugin',
+      egressProfile: 'Egress Profile',
+      accessLog: 'Access Logging'
+    },
+    diffValues: {
+      sameAsEntry: 'Same as entry node',
+      defaultSetting: 'Default',
+      usersCount: '{count} user(s)',
+      headersCount: '{count} ({names})',
+      moreItems: '{first} (+{count} more)',
+      hopsCount: '{count}-hop relay',
+      obfsOn: 'Obfs enabled',
+      withOverlay: 'with custom overlay',
+      tlsInsecure: 'Skip cert verify',
+      tlsSni: 'SNI: {host}',
+      timeoutDial: 'Dial {ms}ms',
+      timeoutTls: 'TLS {ms}ms',
+      timeoutHeader: 'Header {ms}ms',
+      ppDecode: 'Decode',
+      ppSend: 'Send',
+      ppPeers: '{count} trusted peer(s)',
+      corsOrigins: 'Origins: {origins}',
+      corsAllOrigins: 'Enabled',
+      http3On: 'HTTP/3 on',
+      http3Off: 'HTTP/3 off',
+      redirectHttps: 'HTTP to HTTPS ({status})',
+      proxyAuthOn: 'Auth enabled',
+      sniMode: 'TLS SNI ({hosts})',
+      sniDefault: 'with default fallback',
+      pluginBackend: 'Plugin {provider} ({instance})'
     }
   }
 }

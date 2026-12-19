@@ -83,6 +83,14 @@ export default {
       pluginInstancePlaceholder: '例如：official-media-1',
       pluginProviderIdLabel: '提供者 ID',
       pluginProviderIdPlaceholder: '例如：default',
+      pluginSelectLabel: '选择插件提供者',
+      pluginSelectPlaceholder: '从当前节点已启用的提供者中选择…',
+      pluginLoading: '正在读取节点可用提供者…',
+      pluginEmpty: '当前节点暂无可用的插件提供者，可切换到手动填写。',
+      pluginLoadError: '无法读取插件提供者目录，已自动切换为手动输入兜底。',
+      pluginManualToggle: '手动填写实例与提供者 ID',
+      pluginPickerToggle: '从列表选择提供者',
+      pluginPublishedPortNote: '检测到 {count} 个已发布端口提供项，可作为普通 HTTP 地址填写。',
       addBackend: '添加后端',
       lbLabel: '负载均衡策略',
       lbDesc: '存在多个后端时如何分配流量。',
@@ -215,6 +223,9 @@ export default {
       egressDefault: '直接出网（不使用出口 Profile）'
     },
     policyLogging: {
+      visualTitle: '安全防护插件',
+      visualDesc: '一键启用或绑定当前节点上可用的 WAF、IP 策略与速率限制插件。',
+      manualOverrideTitle: '自定义策略 ID 与 JSON 覆盖（高级）',
       policyIdLabel: 'WASM / 插件策略 ID',
       policyIdDesc: '绑定已发布的插件策略标识（如 waf、ip-policy）；留空表示不绑定。',
       policyIdPlaceholder: '例如：policy:official.waf:default',
@@ -225,8 +236,10 @@ export default {
       accessLogLabel: '访问日志记录',
       accessLogDesc: '控制该服务是否输出访问日志，可覆盖节点全局默认配置。',
       tagsLabel: '服务标签',
-      tagsDesc: '用逗号或回车分隔多个标签，用于列表筛选与分类。',
+      tagsDesc: '输入标签后按回车或逗号添加，用于列表筛选与分类。',
       tagsPlaceholder: '例如：media, production',
+      tagsInputPlaceholder: '输入标签并按回车添加…',
+      tagsRemoveAria: '移除标签 {tag}',
       legacyUnmappedTitle: '保留的历史迁移字段（只读）',
       legacyUnmappedDesc: '以下字段来自旧版规则迁移，系统将原样保留以避免数据丢失：'
     },
@@ -255,12 +268,18 @@ export default {
           desc: '名称、节点、访问地址与后端。'
         },
         accessSecurity: {
-          title: '访问控制与安全',
-          desc: 'Basic Auth、安全响应头、受信任代理网段与 WASM/WAF 策略。'
+          title: '访问安全与防护',
+          desc: 'Basic Auth、安全响应头、安全防护插件与受信任代理网段。',
+          descPort: '为端口服务绑定 L4 IP 访问策略或速率限制插件。'
         },
         headersCors: {
-          title: '请求头、响应头与 CORS',
-          desc: '自定义转发请求头、响应头改写与浏览器跨域策略。'
+          title: '请求响应头与跨域',
+          desc: '自定义转发请求头、响应头改写与浏览器 CORS 跨域策略。'
+        },
+        protocolUpstream: {
+          title: '代理与上游调优',
+          descWeb: 'Rillight 加速、HTTP/3、重定向重写、透传代理头、插件后端、负载均衡、上游 TLS 与超时。',
+          descPort: '自定义监听地址、多后端负载均衡与 PROXY Protocol。'
         },
         protocolPerf: {
           title: '协议与加速',
@@ -283,12 +302,12 @@ export default {
           desc: '配置入站解码、出站发送与受信任来源网段。'
         },
         routingRelay: {
-          title: '路由、多跳 Relay 与出口 Profile',
-          desc: '路径模式、自定义多跳 Relay 监听器、混淆开关与出口 Profile。'
+          title: '跨节点中转与出口',
+          desc: '入口/服务侧节点、路径模式、自定义多跳 Relay、流量混淆与出口 Profile。'
         },
         loggingMeta: {
-          title: '策略、访问日志与标签',
-          desc: '策略绑定、访问日志开关、服务标签与迁移保留项。'
+          title: '日志、标签与兼容保留',
+          desc: '访问日志开关、服务标签与历史迁移只读保留项。'
         },
         policyLogging: {
           title: '策略与访问日志',
@@ -313,7 +332,70 @@ export default {
         metaOnlyNotice: '本次仅修改名称或标签，不会触发配置重新下发或证书重签。',
         entryChangeNotice: '本次迁移了入口节点，保存后将按所选跨节点切换方式应用到相关节点。',
         sameNodeEntryNotice: '本次在当前入口节点内修改了入口配置，将在单次 revision 中原子替换，无需跨节点切换。'
+      },
+      confirm: {
+        title: '确认入口地址变更',
+        nodeMoveTitle: '确认迁移入口节点',
+        subtitle: '以下入口或节点变更会影响客户端连接方式，请确认无误后保存。',
+        viewChanges: '查看修改详情（{count} 项）',
+        hideChanges: '收起修改详情',
+        directSaveBtn: '保存更改',
+        saving: '正在保存…'
       }
+    },
+    diffFields: {
+      name: '服务名称',
+      tags: '服务标签',
+      enabled: '启停状态',
+      entryAgent: '入口节点',
+      serviceAgent: '服务侧节点',
+      entry: '对外访问入口',
+      backends: '后端目标',
+      loadBalancing: '负载均衡策略',
+      routing: '转发与中转路径',
+      basicAuth: 'HTTP 访问密码 (Basic Auth)',
+      customHeaders: '自定义请求头',
+      responseHeaders: '自定义响应头',
+      securityHeaders: '安全响应头',
+      cors: 'CORS 跨域配置',
+      upstreamTls: '上游 TLS 设置',
+      timeouts: '上游超时配置',
+      passProxyHeaders: '透传代理头',
+      proxyRedirect: '302/307 重定向重写',
+      rillightAcceleration: 'Rillight 媒体流式加速',
+      userAgent: '自定义上游 User-Agent',
+      trustedProxyRanges: '受信任代理网段',
+      proxyProtocol: 'PROXY Protocol',
+      policyRef: '安全策略插件',
+      egressProfile: '出口 Profile',
+      accessLog: '访问日志'
+    },
+    diffValues: {
+      sameAsEntry: '与入口节点相同',
+      defaultSetting: '默认',
+      usersCount: '{count} 个账号',
+      headersCount: '{count} 条（{names}）',
+      moreItems: '{first} 等 +{count} 项',
+      hopsCount: '{count} 跳中转',
+      obfsOn: '已开启流量混淆',
+      withOverlay: '含自定义覆盖',
+      tlsInsecure: '跳过证书校验',
+      tlsSni: 'SNI: {host}',
+      timeoutDial: '建连 {ms}ms',
+      timeoutTls: '握手 {ms}ms',
+      timeoutHeader: '响应头 {ms}ms',
+      ppDecode: '入站解码',
+      ppSend: '上游发送',
+      ppPeers: '{count} 个可信来源',
+      corsOrigins: '允许来源：{origins}',
+      corsAllOrigins: '已开启',
+      http3On: 'HTTP/3 开启',
+      http3Off: 'HTTP/3 关闭',
+      redirectHttps: 'HTTP 跳转 HTTPS ({status})',
+      proxyAuthOn: '需账号认证',
+      sniMode: 'TLS SNI ({hosts})',
+      sniDefault: '含兜底路由',
+      pluginBackend: '插件 {provider} ({instance})'
     }
   }
 }

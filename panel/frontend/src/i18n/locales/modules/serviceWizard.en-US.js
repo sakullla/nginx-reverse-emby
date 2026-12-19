@@ -2,7 +2,7 @@
 export default {
   serviceWizard: {
     pageTitle: 'Publish Service',
-    pageDescription: 'Fill in the backend and the address to publish; the plan on the right updates as you type.',
+    pageDescription: 'Enter the public address and backend target to publish; the path bar updates live.',
     backToServices: 'Back to Services',
     exitConfirmTitle: 'Discard what you entered?',
     exitConfirmBody: 'No service is created if you leave now, and your inputs will not be saved.',
@@ -208,6 +208,53 @@ export default {
       udpSniUnsupported: 'TLS SNI routing is only supported for TCP',
       portBackendRequired: 'Add at least one valid backend host and port (1-65535)',
       proxyAuthUsernameRequired: 'Username is required when proxy authentication is enabled'
+    },
+    workbench: {
+      createTitle: 'Publish New Service',
+      cloneTitle: 'Duplicate Service',
+      editTitle: 'Edit Service',
+      cloneNotice: 'Non-conflicting settings were copied. Set a new domain or port before publishing.',
+      cloneNameSuffix: ' (Copy)',
+      discardTitle: 'Discard unsaved changes?',
+      discardBody: 'Your current edits will be lost if you close now.',
+      presetLabel: 'Quick presets',
+      presetApplied: 'Applied "{name}" preset: {summary}',
+      presetReset: 'Clear preset',
+      presetHighlights: {
+        webEmby: 'HTTPS redirect + Rillight streaming acceleration',
+        webNas: 'HTTPS redirect + automatic HTTPS certificate',
+        webSite: 'HTTPS redirect + standard web reverse proxy'
+      },
+      quickPortsLabel: 'Quick port presets',
+      quickPorts: {
+        ssh: 'SSH (22)',
+        game: 'Game (25565)',
+        database: 'Database (3306)'
+      },
+      crossNodeToggle: 'Backend is on another node (cross-node forwarding)',
+      crossNodeHint: 'Enable to select the node reaching your backend; relay routing is configured automatically.',
+      httpsAutoNotice: 'Reuses a matching certificate when available, or issues one automatically; never silently falls back to HTTP.',
+      previewBar: {
+        aria: 'Live traffic path preview',
+        entryPlaceholderWeb: 'Enter public domain',
+        entryPlaceholderPort: 'Enter public port',
+        backendPlaceholder: 'Enter backend target',
+        singleNode: 'Direct',
+        autoRelay: 'Via {entry} → {service}',
+        customRelay: 'Custom {hops}-hop relay',
+        checkingHint: 'Checking conflicts & certificate…',
+        certReuseHint: 'Reuses existing certificate ({domain})',
+        certIssueHint: 'Will auto-issue certificate ({domain})',
+        conflictHint: 'Conflict detected: {message}',
+        httpsRedirectBadge: 'HTTP→HTTPS',
+        authBadge: 'Auth',
+        proxyEntryTarget: 'Dynamic proxy destination'
+      },
+      result: {
+        detailsToggle: 'Show dispatch details',
+        detailsHide: 'Hide dispatch details',
+        done: 'Done'
+      }
     }
   }
 }
