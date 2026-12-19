@@ -997,7 +997,7 @@ async function confirmDelete() {
     color var(--duration-fast) var(--ease-default);
 }
 
-.services-list-page__attention-pill:hover {
+.services-list-page__attention-pill:not(.services-list-page__attention-pill--active):hover {
   border-color: color-mix(in srgb, var(--color-warning-text) 55%, var(--color-border-default));
   background: color-mix(in srgb, var(--color-warning-50) 80%, var(--color-warning-text) 10%);
 }
@@ -1005,6 +1005,12 @@ async function confirmDelete() {
 .services-list-page__attention-pill--active {
   border-color: var(--color-warning-text);
   background: var(--color-warning-text);
+  color: var(--color-bg-surface);
+}
+
+.services-list-page__attention-pill--active:hover {
+  border-color: color-mix(in srgb, var(--color-warning-text) 88%, var(--color-text-primary));
+  background: color-mix(in srgb, var(--color-warning-text) 88%, var(--color-text-primary));
   color: var(--color-bg-surface);
 }
 

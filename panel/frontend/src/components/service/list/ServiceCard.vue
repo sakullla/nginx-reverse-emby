@@ -336,6 +336,10 @@ function handleMenuSelect(item) {
   box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-surface);
 }
 
+.svc-card--selected:hover {
+  box-shadow: inset 0 0 0 1.5px var(--color-primary), var(--shadow-surface-hover);
+}
+
 .svc-card--disabled .svc-card__name,
 .svc-card--deleting {
   opacity: 0.72;
