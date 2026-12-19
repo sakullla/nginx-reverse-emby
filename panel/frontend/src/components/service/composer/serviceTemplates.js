@@ -239,7 +239,7 @@ export function applyPortQuickPreset(draft, presetId) {
   const nextPort = String(firstBackend.port ?? '').trim() || preset.backend_port
   if (!Array.isArray(draft.port_backends) || draft.port_backends.length === 0) {
     draft.port_backends = [{ host: nextHost, port: nextPort }]
-  } else if (!String(firstBackend.host || '').trim() && !String(firstBackend.port ?? '').trim()) {
+  } else if (!String(firstBackend.host || '').trim() || !String(firstBackend.port ?? '').trim()) {
     draft.port_backends[0] = { host: nextHost, port: nextPort }
   }
   if (!String(draft.tags_text || '').trim()) draft.tags_text = preset.tags_text

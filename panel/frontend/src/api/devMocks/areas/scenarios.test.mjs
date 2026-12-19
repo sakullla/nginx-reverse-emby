@@ -62,7 +62,7 @@ describe('dev mock scenario flags (panel_dev_mock_flags)', () => {
 
     expect(page.items).toEqual([])
     expect(page.total).toBe(0)
-    expect(page.counts).toEqual({ all: 0, web: 0, port: 0 })
+    expect(page.counts).toEqual({ all: 0, web: 0, port: 0, attention: 0 })
     expect(web.total).toBe(0)
     expect(await mocks.fetchAllServices()).toEqual([])
     expect(attention.services).toMatchObject({ total: 0, web: 0, port: 0, by_status: {}, attention: [] })

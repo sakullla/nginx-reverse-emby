@@ -400,6 +400,54 @@ func TestServiceCenterRouterContract(t *testing.T) {
 		}
 	})
 
+	t.Run("restricted list includes attention count and status=attention filter", func(t *testing.T) {
+		ctx := context.Background()
+		stored, found, err := h.store.GetService(ctx, mediaID)
+		if err != nil || !found {
+			t.Fatalf("media service found=%v err=%v", found, err)
+		}
+		origEnabled := stored.Enabled
+		origCutover := stored.State.Cutover
+		previous := stored
+		previous.State = storage.ServiceState{}
+		stored.Enabled = true
+		stored.State.Cutover = &storage.ServiceCutover{
+			Mode:      "parallel",
+			LastError: "simulated cutover failure",
+			Previous: &storage.ServiceCutoverEntry{
+				EntryToken: stored.EntryToken,
+				Revision:   stored.Revision,
+				Config:     previous,
+			},
+		}
+		if err := h.store.SaveService(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			stored.Enabled = origEnabled
+			stored.State.Cutover = origCutover
+			_ = h.store.SaveService(ctx, stored)
+		}()
+
+		code, body := h.do(http.MethodGet, "/panel-api/services", nil, h.restricted())
+		if code != http.StatusOK {
+			t.Fatalf("restricted list = %d %v", code, body)
+		}
+		counts, _ := body["counts"].(map[string]any)
+		if got, _ := counts["attention"].(float64); got != 1 {
+			t.Fatalf("restricted counts.attention = %v, want 1 (counts=%v)", counts["attention"], counts)
+		}
+
+		code, body = h.do(http.MethodGet, "/panel-api/services?status=attention", nil, h.restricted())
+		if code != http.StatusOK {
+			t.Fatalf("restricted list status=attention = %d %v", code, body)
+		}
+		items, _ := body["services"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("restricted status=attention services len = %d, want 1 (body=%v)", len(items), body)
+		}
+	})
+
 	t.Run("audit action names", func(t *testing.T) {
 		for _, action := range []string{"service.create", "service.batch", "service.diagnose", "service.cutover"} {
 			if h.auditCount(action) == 0 {

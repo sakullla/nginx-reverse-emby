@@ -127,7 +127,12 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	visibleIDs := make(map[int]struct{}, len(everything.Items))
-	counts := map[string]int{"all": 0, storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+	counts := map[string]int{
+		"all":                          0,
+		storage.ServiceKindWeb:         0,
+		storage.ServiceKindPort:        0,
+		service.ServiceStatusAttention: 0,
+	}
 	for _, view := range everything.Items {
 		ok, err := d.serviceVisible(r.Context(), view)
 		if err != nil {
@@ -138,6 +143,9 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 			visibleIDs[view.ID] = struct{}{}
 			counts["all"]++
 			counts[view.Kind]++
+			if service.ServiceNeedsAttention(view) {
+				counts[service.ServiceStatusAttention]++
+			}
 		}
 	}
 	query.Page, query.PageSize = 1, 0
@@ -157,9 +165,17 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 
 func pageServiceViews(views []service.ServiceView, page, pageSize int, counts map[string]int) service.ServiceListPage {
 	if counts == nil {
-		counts = map[string]int{"all": len(views), storage.ServiceKindWeb: 0, storage.ServiceKindPort: 0}
+		counts = map[string]int{
+			"all":                          len(views),
+			storage.ServiceKindWeb:         0,
+			storage.ServiceKindPort:        0,
+			service.ServiceStatusAttention: 0,
+		}
 		for _, view := range views {
 			counts[view.Kind]++
+			if service.ServiceNeedsAttention(view) {
+				counts[service.ServiceStatusAttention]++
+			}
 		}
 	}
 	if page <= 0 {
