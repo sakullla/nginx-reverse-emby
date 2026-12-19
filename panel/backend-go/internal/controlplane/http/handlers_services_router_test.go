@@ -402,40 +402,41 @@ func TestServiceCenterRouterContract(t *testing.T) {
 
 	t.Run("restricted list includes attention count and status=attention filter", func(t *testing.T) {
 		ctx := context.Background()
-		stored, found, err := h.store.GetService(ctx, mediaID)
-		if err != nil || !found {
-			t.Fatalf("media service found=%v err=%v", found, err)
+		allAgents, err := h.store.ListAgents(ctx)
+		if err != nil {
+			t.Fatalf("list agents: %v", err)
 		}
-		origEnabled := stored.Enabled
-		origCutover := stored.State.Cutover
-		previous := stored
-		previous.State = storage.ServiceState{}
-		stored.Enabled = true
-		stored.State.Cutover = &storage.ServiceCutover{
-			Mode:      "parallel",
-			LastError: "simulated cutover failure",
-			Previous: &storage.ServiceCutoverEntry{
-				EntryToken: stored.EntryToken,
-				Revision:   stored.Revision,
-				Config:     previous,
-			},
+		origAgents := map[string]storage.AgentRow{}
+		for _, row := range allAgents {
+			if row.ID != "edge-v" && row.ID != "edge-r" {
+				continue
+			}
+			origAgents[row.ID] = row
+			row.LastApplyRevision = 9999
+			row.LastApplyStatus = "failed"
+			row.LastApplyMessage = "simulated apply failure"
+			if err := h.store.SaveAgent(ctx, row); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := h.store.SaveService(ctx, stored); err != nil {
-			t.Fatal(err)
+		if len(origAgents) != 2 {
+			t.Fatalf("expected edge-v and edge-r in store, got %d", len(origAgents))
 		}
 		defer func() {
-			stored.Enabled = origEnabled
-			stored.State.Cutover = origCutover
-			_ = h.store.SaveService(ctx, stored)
+			for _, row := range origAgents {
+				_ = h.store.SaveAgent(ctx, row)
+			}
 		}()
 
+		// Restricted actor has 3 visible services on edge-v (mediaID is disabled by the earlier batch test,
+		// so 2 enabled services fail apply; hidden edge-r is excluded).
 		code, body := h.do(http.MethodGet, "/panel-api/services", nil, h.restricted())
 		if code != http.StatusOK {
 			t.Fatalf("restricted list = %d %v", code, body)
 		}
 		counts, _ := body["counts"].(map[string]any)
-		if got, _ := counts["attention"].(float64); got != 1 {
-			t.Fatalf("restricted counts.attention = %v, want 1 (counts=%v)", counts["attention"], counts)
+		if got, _ := counts["attention"].(float64); got != 2 {
+			t.Fatalf("restricted counts.attention = %v, want 2 (counts=%v)", counts["attention"], counts)
 		}
 
 		code, body = h.do(http.MethodGet, "/panel-api/services?status=attention", nil, h.restricted())
@@ -443,8 +444,18 @@ func TestServiceCenterRouterContract(t *testing.T) {
 			t.Fatalf("restricted list status=attention = %d %v", code, body)
 		}
 		items, _ := body["services"].([]any)
-		if len(items) != 1 {
-			t.Fatalf("restricted status=attention services len = %d, want 1 (body=%v)", len(items), body)
+		if len(items) != 2 {
+			t.Fatalf("restricted status=attention services len = %d, want 2 (body=%v)", len(items), body)
+		}
+
+		// Admin sees the 2 visible failed services on edge-v plus the hidden failed service on edge-r.
+		code, body = h.do(http.MethodGet, "/panel-api/services", nil, nil)
+		if code != http.StatusOK {
+			t.Fatalf("admin list = %d %v", code, body)
+		}
+		adminCounts, _ := body["counts"].(map[string]any)
+		if got, _ := adminCounts["attention"].(float64); got != 3 {
+			t.Fatalf("admin counts.attention = %v, want 3 (counts=%v)", adminCounts["attention"], adminCounts)
 		}
 	})
 
