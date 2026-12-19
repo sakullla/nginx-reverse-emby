@@ -84,7 +84,105 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		return err
 	}
 
-	if err := tx.AutoMigrate(
+	if err := tx.AutoMigrate(bootstrapSchemaModels()...); err != nil {
+		return err
+	}
+	if err := convertMySQLTablesToBinaryCollation(ctx, db, bootstrapSchemaModels()); err != nil {
+		return err
+	}
+	if err := upgradeExistingLegacyRuleTables(tx); err != nil {
+		return err
+	}
+	if err := ensureServiceAgentIndex(tx); err != nil {
+		return err
+	}
+	if err := cleanupLegacyPluginIndexes(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillPluginVariantReferences(ctx, db); err != nil {
+		return err
+	}
+	if err := migratePluginRuntimeProjection(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillPluginRollbackResourceGroups(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillPluginOperationScopes(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillPluginAgentRuntimeAuthority(ctx, db); err != nil {
+		return err
+	}
+	if err := normalizeLegacyControlPlanePluginTargets(ctx, db, defaultPluginTargetID); err != nil {
+		return err
+	}
+	if err := backfillPluginOwnershipAndAcquisitions(ctx, db, defaultPluginTargetID); err != nil {
+		return err
+	}
+	if err := backfillPolicyEntryTokens(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillMarketplaceSignatureTrust(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillMarketplaceRepositorySources(ctx, db); err != nil {
+		return err
+	}
+	if err := reconcileTerminalMarketplaceRefreshStaging(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillMarketplaceDirectoryCleanup(ctx, db); err != nil {
+		return err
+	}
+	if err := migrateQuotaUsageScopes(ctx, db); err != nil {
+		return err
+	}
+	if err := migratePKIIdentityOwnerSlots(ctx, db); err != nil {
+		return err
+	}
+
+	if options.TrafficStatsEnabled {
+		if err := tx.AutoMigrate(trafficSchemaModels()...); err != nil {
+			return err
+		}
+		if err := convertMySQLTablesToBinaryCollation(ctx, db, trafficSchemaModels()); err != nil {
+			return err
+		}
+		if err := backfillTrafficAgentIndex(ctx, db); err != nil {
+			return err
+		}
+	}
+
+	if options.SQLiteLegacyMigrations {
+		if err := bootstrapSQLiteLegacySchema(ctx, db); err != nil {
+			return err
+		}
+	}
+
+	if err := migrateLegacyRuleCanonicalFields(ctx, db); err != nil {
+		return err
+	}
+
+	if err := normalizeAgentDefaultsOnce(ctx, db); err != nil {
+		return err
+	}
+	if err := backfillSecurityResourceOwnershipAndQuota(ctx, db); err != nil {
+		return err
+	}
+
+	return tx.
+		Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&LocalAgentStateRow{
+			ID:              1,
+			LastApplyStatus: "success",
+		}).Error
+}
+
+// bootstrapSchemaModels lists the models that BootstrapSchema migrates on
+// every driver.
+func bootstrapSchemaModels() []any {
+	return []any{
 		&DatasetSourceRow{}, &DatasetVersionRow{}, &DatasetBindingRow{}, &DatasetUploadRow{},
 		&AgentRow{},
 		&ServiceRow{},
@@ -166,102 +264,22 @@ func BootstrapSchema(ctx context.Context, db *gorm.DB, options SchemaOptions) er
 		&AlertDeliveryRow{},
 		&AlertTrafficThresholdRow{},
 		&AlertNodeStateRow{},
-	); err != nil {
-		return err
 	}
-	if err := upgradeExistingLegacyRuleTables(tx); err != nil {
-		return err
-	}
-	if err := ensureServiceAgentIndex(tx); err != nil {
-		return err
-	}
-	if err := cleanupLegacyPluginIndexes(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillPluginVariantReferences(ctx, db); err != nil {
-		return err
-	}
-	if err := migratePluginRuntimeProjection(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillPluginRollbackResourceGroups(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillPluginOperationScopes(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillPluginAgentRuntimeAuthority(ctx, db); err != nil {
-		return err
-	}
-	if err := normalizeLegacyControlPlanePluginTargets(ctx, db, defaultPluginTargetID); err != nil {
-		return err
-	}
-	if err := backfillPluginOwnershipAndAcquisitions(ctx, db, defaultPluginTargetID); err != nil {
-		return err
-	}
-	if err := backfillPolicyEntryTokens(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillMarketplaceSignatureTrust(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillMarketplaceRepositorySources(ctx, db); err != nil {
-		return err
-	}
-	if err := reconcileTerminalMarketplaceRefreshStaging(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillMarketplaceDirectoryCleanup(ctx, db); err != nil {
-		return err
-	}
-	if err := migrateQuotaUsageScopes(ctx, db); err != nil {
-		return err
-	}
-	if err := migratePKIIdentityOwnerSlots(ctx, db); err != nil {
-		return err
-	}
+}
 
-	if options.TrafficStatsEnabled {
-		if err := tx.AutoMigrate(
-			&AgentTrafficPolicyRow{},
-			&AgentTrafficBaselineRow{},
-			&AgentTrafficAgentRow{},
-			&AgentTrafficRawCursorRow{},
-			&AgentTrafficHourlyBucketRow{},
-			&AgentTrafficDailySummaryRow{},
-			&AgentTrafficMonthlySummaryRow{},
-			&AgentTrafficEventRow{},
-		); err != nil {
-			return err
-		}
-		if err := backfillTrafficAgentIndex(ctx, db); err != nil {
-			return err
-		}
+// trafficSchemaModels lists the models migrated when traffic statistics are
+// enabled.
+func trafficSchemaModels() []any {
+	return []any{
+		&AgentTrafficPolicyRow{},
+		&AgentTrafficBaselineRow{},
+		&AgentTrafficAgentRow{},
+		&AgentTrafficRawCursorRow{},
+		&AgentTrafficHourlyBucketRow{},
+		&AgentTrafficDailySummaryRow{},
+		&AgentTrafficMonthlySummaryRow{},
+		&AgentTrafficEventRow{},
 	}
-
-	if options.SQLiteLegacyMigrations {
-		if err := bootstrapSQLiteLegacySchema(ctx, db); err != nil {
-			return err
-		}
-	}
-
-	if err := migrateLegacyRuleCanonicalFields(ctx, db); err != nil {
-		return err
-	}
-
-	if err := normalizeAgentDefaultsOnce(ctx, db); err != nil {
-		return err
-	}
-	if err := backfillSecurityResourceOwnershipAndQuota(ctx, db); err != nil {
-		return err
-	}
-
-	return tx.
-		Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&LocalAgentStateRow{
-			ID:              1,
-			LastApplyStatus: "success",
-		}).Error
 }
 
 func preparePostgresPluginRuntimeStateBinaryColumn(ctx context.Context, db *gorm.DB, driver string) error {

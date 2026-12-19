@@ -912,7 +912,7 @@ func (s *GormStore) UpdateIdempotencyResponseJSON(ctx context.Context, scope, ke
 		return false, fmt.Errorf("idempotency response identity and payload are required")
 	}
 	result := s.db.WithContext(ctx).Model(&IdempotencyRecordRow{}).
-		Where("scope = ? AND key = ? AND operation_id = ?", scope, key, operationID).
+		Where("scope = ? AND idempotency_records.key = ? AND operation_id = ?", scope, key, operationID).
 		Update("response_json", responseJSON)
 	return result.RowsAffected == 1, result.Error
 }
@@ -1176,7 +1176,7 @@ func loadOrCreateNormalizedSnapshotArtifact(tx *gorm.DB, kind string, payload []
 
 func (s *GormStore) BootstrapRevisionLedger(ctx context.Context) error {
 	var marker MetaRow
-	err := s.db.WithContext(ctx).Where("key = ?", revisionLedgerBaselineMarkerKey).First(&marker).Error
+	err := s.db.WithContext(ctx).Where("meta.key = ?", revisionLedgerBaselineMarkerKey).First(&marker).Error
 	if err == nil {
 		return nil
 	}

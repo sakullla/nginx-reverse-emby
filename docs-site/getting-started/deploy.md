@@ -229,6 +229,8 @@ environment:
   NRE_DATABASE_DSN: "nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4"
 ```
 
+MySQL 需要 8.0.17 或更高版本（推荐 8.4），不支持 MariaDB。控制面板启动时会把表统一为 `utf8mb4` + 区分大小写的 `utf8mb4_0900_bin` 排序规则；已有 MySQL 库首次升级时会对仍使用其他排序规则的表做一次转换，请先备份。如需在 DSN 中自定义 `sql_mode`，请不要包含 `NO_ZERO_DATE` 和 `NO_ZERO_IN_DATE`。
+
 已有 SQLite 数据需要迁移？见 [数据迁移](../operations/migration.md)。
 
 ## 关闭不需要的模块（可选）

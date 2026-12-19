@@ -223,7 +223,7 @@ func (s *GormStore) StorePluginListeners(ctx context.Context, row PluginRuntimeS
 			return err
 		}
 		var current PluginRuntimeStateRow
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("instance_id = ? AND key = ?", row.InstanceID, row.Key).Take(&current).Error
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("instance_id = ? AND plugin_runtime_state.key = ?", row.InstanceID, row.Key).Take(&current).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -482,7 +482,7 @@ func retireListenerCertificates(tx *gorm.DB, previous, next []ManagedCertificate
 		return nil
 	}
 	var states []PluginRuntimeStateRow
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("instance_id", "certificate_bindings").Where("plugin_id = ? AND key = ? AND certificate_bindings <> ''", ListenerCertificatePlugin, ListenerStateKey).Find(&states).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("instance_id", "certificate_bindings").Where("plugin_id = ? AND plugin_runtime_state.key = ? AND certificate_bindings <> ''", ListenerCertificatePlugin, ListenerStateKey).Find(&states).Error; err != nil {
 		return err
 	}
 	for _, state := range states {
@@ -509,7 +509,7 @@ func retireListenerCertificates(tx *gorm.DB, previous, next []ManagedCertificate
 			}
 			updated = string(encoded)
 		}
-		if err := tx.Model(&PluginRuntimeStateRow{}).Where("instance_id = ? AND key = ?", state.InstanceID, ListenerStateKey).Update("certificate_bindings", updated).Error; err != nil {
+		if err := tx.Model(&PluginRuntimeStateRow{}).Where("instance_id = ? AND plugin_runtime_state.key = ?", state.InstanceID, ListenerStateKey).Update("certificate_bindings", updated).Error; err != nil {
 			return err
 		}
 	}

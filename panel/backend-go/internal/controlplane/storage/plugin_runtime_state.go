@@ -15,7 +15,7 @@ func (s *GormStore) GetPluginRuntimeState(ctx context.Context, instanceID, key s
 		return nil, false, errors.New("plugin runtime state identity is required")
 	}
 	var row PluginRuntimeStateRow
-	err := s.db.WithContext(ctx).Where("instance_id = ? AND key = ?", instanceID, key).Take(&row).Error
+	err := s.db.WithContext(ctx).Where("instance_id = ? AND plugin_runtime_state.key = ?", instanceID, key).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, nil
 	}

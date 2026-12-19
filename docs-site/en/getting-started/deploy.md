@@ -127,6 +127,8 @@ environment:
   NRE_DATABASE_DSN: "nre:nre@tcp(mysql:3306)/nre?parseTime=true&charset=utf8mb4"
 ```
 
+MySQL needs version 8.0.17 or later (8.4 recommended); MariaDB is not supported. At startup the control plane switches its tables to `utf8mb4` with the case-sensitive `utf8mb4_0900_bin` collation. On an existing MySQL database, the first upgraded start converts every table still on another collation once, so back the database up first. If you set a custom `sql_mode` in the DSN, leave out `NO_ZERO_DATE` and `NO_ZERO_IN_DATE`.
+
 ## Outbound Proxy (Optional)
 
 Marketplace Git refreshes and control-plane HTTP clients honor `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`. Keep `localhost,127.0.0.1,::1` and internal networks in `NO_PROXY` so control traffic is never routed through the outbound proxy.

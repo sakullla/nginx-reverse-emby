@@ -176,7 +176,8 @@ func (s *GormStore) ListPluginPolicyEvents(ctx context.Context, query PluginPoli
 	}
 	if query.Path != "" {
 		escaped := escapePolicyEventLike(query.Path)
-		db = db.Where("path LIKE ? ESCAPE '\\'", "%"+escaped+"%")
+		// '!' rather than a backslash: MySQL reads '\' as an open literal.
+		db = db.Where("path LIKE ? ESCAPE '!'", "%"+escaped+"%")
 	}
 	if query.Disposition != "" {
 		db = db.Where("(disposition = ? OR action = ?)", query.Disposition, query.Disposition)
@@ -396,7 +397,7 @@ func truncatePolicyEventUTF8(value string, maxBytes int) string {
 }
 
 func escapePolicyEventLike(value string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	replacer := strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
 	return replacer.Replace(value)
 }
 

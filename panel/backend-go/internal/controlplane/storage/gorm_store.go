@@ -16,7 +16,6 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/config"
-	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -336,7 +335,7 @@ func resolveDialector(driver string, cfg StoreConfig) (gorm.Dialector, error) {
 	case "postgres":
 		return postgres.Open(cfg.DSN), nil
 	case "mysql":
-		return mysql.Open(cfg.DSN), nil
+		return newMySQLDialector(cfg.DSN), nil
 	case "sqlite":
 		dsn, err := resolveSQLiteDSN(cfg)
 		if err != nil {

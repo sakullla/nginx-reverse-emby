@@ -54,7 +54,7 @@ func (s *GormStore) WithRevisionMutation(ctx context.Context, mutate RevisionMut
 		}
 		for _, recordKey := range decision.DeleteIdempotencyRecords {
 			if err := tx.Where(
-				"scope = ? AND key = ? AND request_fingerprint = ? AND operation_id = ? AND expires_at = ?",
+				"scope = ? AND idempotency_records.key = ? AND request_fingerprint = ? AND operation_id = ? AND expires_at = ?",
 				strings.TrimSpace(recordKey.Scope),
 				strings.TrimSpace(recordKey.Key),
 				recordKey.RequestFingerprint,
@@ -127,7 +127,7 @@ func (s *GormStore) getIdempotencyRecord(ctx context.Context, scope, key string,
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	err := query.
-		Where("scope = ? AND key = ?", strings.TrimSpace(scope), strings.TrimSpace(key)).
+		Where("scope = ? AND idempotency_records.key = ?", strings.TrimSpace(scope), strings.TrimSpace(key)).
 		First(&row).Error
 	if err == nil {
 		return row, true, nil

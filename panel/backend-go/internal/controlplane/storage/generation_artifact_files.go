@@ -352,7 +352,7 @@ func (s *GormStore) runtimeArtifactCompactionPending(ctx context.Context) (bool,
 		return false, nil
 	}
 	var marker MetaRow
-	err := s.db.WithContext(ctx).Where("key = ?", generationArtifactCompactionMarkerKey).First(&marker).Error
+	err := s.db.WithContext(ctx).Where("meta.key = ?", generationArtifactCompactionMarkerKey).First(&marker).Error
 	if err == nil && marker.Value == "complete" {
 		return false, nil
 	}

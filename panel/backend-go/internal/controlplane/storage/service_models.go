@@ -54,7 +54,7 @@ type ServiceRow struct {
 	Kind              string `gorm:"column:kind;not null;default:'';index:idx_services_kind"`
 	Name              string `gorm:"column:name;not null;default:''"`
 	EntryAgentID      string `gorm:"column:entry_agent_id;not null;default:'';index:idx_services_entry_agent"`
-	ServiceAgentID    string `gorm:"column:service_agent_id;not null;default:''"`
+	ServiceAgentID    string `gorm:"column:service_agent_id;not null;default:'';index:idx_services_service_agent"`
 	Enabled           bool   `gorm:"column:enabled;not null;default:false"`
 	TagsJSON          string `gorm:"column:tags;not null;default:'[]'"`
 	EntryJSON         string `gorm:"column:entry;not null;default:'{}'"`

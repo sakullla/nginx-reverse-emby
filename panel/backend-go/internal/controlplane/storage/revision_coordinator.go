@@ -1382,7 +1382,7 @@ func loadCoordinatorActionReplayTx(
 	}
 	var record IdempotencyRecordRow
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("scope = ? AND key = ?", strings.TrimSpace(input.Scope), strings.TrimSpace(input.Key)).
+		Where("scope = ? AND idempotency_records.key = ?", strings.TrimSpace(input.Scope), strings.TrimSpace(input.Key)).
 		First(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return coordinatorActionReplayPayload{}, false, nil
@@ -1391,7 +1391,7 @@ func loadCoordinatorActionReplayTx(
 		return coordinatorActionReplayPayload{}, false, err
 	}
 	if !record.ExpiresAt.After(now) {
-		if err := tx.Where("scope = ? AND key = ? AND operation_id = ?", record.Scope, record.Key, record.OperationID).
+		if err := tx.Where("scope = ? AND idempotency_records.key = ? AND operation_id = ?", record.Scope, record.Key, record.OperationID).
 			Delete(&IdempotencyRecordRow{}).Error; err != nil {
 			return coordinatorActionReplayPayload{}, false, err
 		}

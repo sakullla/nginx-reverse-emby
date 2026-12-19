@@ -37,7 +37,7 @@ func (s *GormStore) ClaimPluginCapabilityOperation(ctx context.Context, scope, k
 	claimed := false
 	err = s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		var existing IdempotencyRecordRow
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND key = ?", scope, key).First(&existing).Error
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND idempotency_records.key = ?", scope, key).First(&existing).Error
 		if err == nil && existing.ExpiresAt.After(now) {
 			if existing.RequestFingerprint != fingerprint || existing.OperationID != operationID {
 				return ErrPluginCapabilityOperationConflict
@@ -53,7 +53,7 @@ func (s *GormStore) ClaimPluginCapabilityOperation(ctx context.Context, scope, k
 				return err
 			}
 			updated := tx.Model(&IdempotencyRecordRow{}).
-				Where("scope = ? AND key = ? AND response_json = ?", scope, key, existing.ResponseJSON).
+				Where("scope = ? AND idempotency_records.key = ? AND response_json = ?", scope, key, existing.ResponseJSON).
 				Update("response_json", string(pendingJSON))
 			if updated.Error != nil {
 				return updated.Error
@@ -69,7 +69,7 @@ func (s *GormStore) ClaimPluginCapabilityOperation(ctx context.Context, scope, k
 			return err
 		}
 		if err == nil {
-			if deleteErr := tx.Where("scope = ? AND key = ?", scope, key).Delete(&IdempotencyRecordRow{}).Error; deleteErr != nil {
+			if deleteErr := tx.Where("scope = ? AND idempotency_records.key = ?", scope, key).Delete(&IdempotencyRecordRow{}).Error; deleteErr != nil {
 				return deleteErr
 			}
 		}
@@ -94,7 +94,7 @@ func PluginCapabilityOperationRecovered(record IdempotencyRecordRow) bool {
 func (s *GormStore) RenewPluginCapabilityOperation(ctx context.Context, scope, key, operationID, claimToken string, now time.Time) error {
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		var existing IdempotencyRecordRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND key = ? AND operation_id = ?", scope, key, operationID).First(&existing).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND idempotency_records.key = ? AND operation_id = ?", scope, key, operationID).First(&existing).Error; err != nil {
 			return err
 		}
 		var pending pluginCapabilityPendingClaim
@@ -107,7 +107,7 @@ func (s *GormStore) RenewPluginCapabilityOperation(ctx context.Context, scope, k
 			return err
 		}
 		updated := tx.Model(&IdempotencyRecordRow{}).
-			Where("scope = ? AND key = ? AND operation_id = ? AND response_json = ?", scope, key, operationID, existing.ResponseJSON).
+			Where("scope = ? AND idempotency_records.key = ? AND operation_id = ? AND response_json = ?", scope, key, operationID, existing.ResponseJSON).
 			Update("response_json", string(encoded))
 		if updated.Error != nil {
 			return updated.Error
@@ -122,7 +122,7 @@ func (s *GormStore) RenewPluginCapabilityOperation(ctx context.Context, scope, k
 func (s *GormStore) CompletePluginCapabilityOperation(ctx context.Context, scope, key, operationID, claimToken, responseJSON string) error {
 	return s.writeTransaction(ctx, func(tx *gorm.DB) error {
 		var existing IdempotencyRecordRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND key = ? AND operation_id = ?", scope, key, operationID).First(&existing).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND idempotency_records.key = ? AND operation_id = ?", scope, key, operationID).First(&existing).Error; err != nil {
 			return err
 		}
 		var pending pluginCapabilityPendingClaim
@@ -130,7 +130,7 @@ func (s *GormStore) CompletePluginCapabilityOperation(ctx context.Context, scope
 			return errors.New("plugin capability operation ownership fence was lost")
 		}
 		updated := tx.Model(&IdempotencyRecordRow{}).
-			Where("scope = ? AND key = ? AND operation_id = ? AND response_json = ?", scope, key, operationID, existing.ResponseJSON).
+			Where("scope = ? AND idempotency_records.key = ? AND operation_id = ? AND response_json = ?", scope, key, operationID, existing.ResponseJSON).
 			Update("response_json", responseJSON)
 		if updated.Error != nil {
 			return updated.Error

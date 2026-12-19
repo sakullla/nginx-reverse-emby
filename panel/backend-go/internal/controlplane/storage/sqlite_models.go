@@ -135,7 +135,7 @@ type ManagedCertificateRow struct {
 
 type ManagedCertificateGenerationRow struct {
 	ID           string `gorm:"column:id;primaryKey"`
-	Domain       string `gorm:"column:domain;not null;index:idx_managed_certificate_generations_domain"`
+	Domain       string `gorm:"column:domain;not null;index:idx_managed_certificate_generations_domain;mysqlsize:255"` // DNS names reach 253 characters
 	State        string `gorm:"column:state;not null;index:idx_managed_certificate_generations_domain_state"`
 	MaterialHash string `gorm:"column:material_hash;not null"`
 	CreatedAt    string `gorm:"column:created_at;not null"`
@@ -316,7 +316,7 @@ type RevisionEventRow struct {
 
 type IdempotencyRecordRow struct {
 	Scope              string    `gorm:"column:scope;primaryKey"`
-	Key                string    `gorm:"column:key;primaryKey"`
+	Key                string    `gorm:"column:key;primaryKey;mysqlsize:256"` // panel Idempotency-Key headers may hold 256 bytes
 	RequestFingerprint string    `gorm:"column:request_fingerprint;not null"`
 	OperationID        string    `gorm:"column:operation_id;not null;index:idx_idempotency_operation"`
 	ResponseJSON       string    `gorm:"column:response_json;not null;default:''"`

@@ -374,7 +374,7 @@ func (s *GormStore) LoadLocalAgentState(ctx context.Context) (LocalAgentStateRow
 func (s *GormStore) LoadLocalRuntimeState(ctx context.Context) (RuntimeState, error) {
 	var row MetaRow
 	err := s.db.WithContext(ctx).
-		Where("key = ?", localRuntimeStateMetaKey).
+		Where("meta.key = ?", localRuntimeStateMetaKey).
 		First(&row).Error
 	if err == nil {
 		var state RuntimeState
@@ -1034,7 +1034,7 @@ func (s *GormStore) SaveLocalRuntimeState(ctx context.Context, agentID string, r
 		if localAgentStateRowsEqual(currentState, row) {
 			var existingMeta MetaRow
 			err := tx.WithContext(ctx).
-				Where("key = ?", localRuntimeStateMetaKey).
+				Where("meta.key = ?", localRuntimeStateMetaKey).
 				Limit(1).
 				Find(&existingMeta).Error
 			if err != nil {
