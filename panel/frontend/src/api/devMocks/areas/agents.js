@@ -1,9 +1,148 @@
-// Area: agents (list, rename, update, apply, delete).
-import { api, isDev, longRunningRequest, sleep } from './_shared.js'
+// Area: agents (list, paged list, options, rename, update, apply, delete).
+import { api, isDev, longRunningRequest, parseMockIdList, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { removeMockServicesOfAgent } from './services.js'
 import { normalizeAgentList, normalizeAgentSummary } from '../../serviceReferences.js'
+import { AGENT_LIST_STATUSES, normalizeAgentOption } from '../../listContracts.js'
 
+/** Ids of the mock fleet (the DEV request log describes per-node fan-out with them). */
+export function mockAgentIds() {
+  return mockAgents.map((agent) => agent.id)
+}
+
+export const MAX_AGENT_OPTIONS_PAGE_SIZE = 200
+export const MAX_AGENT_OPTION_IDS = 10000
+
+/** Panel status of an agent, as service.AgentListStatus computes it. */
+export function mockAgentListStatus(agent) {
+  if (String(agent?.status || '').toLowerCase() === 'offline') return 'offline'
+  const desired = Number(agent?.desired_revision) || 0
+  const current = Math.max(Number(agent?.current_revision) || 0, 0)
+  const lastApply = agent?.last_apply_revision == null ? current : Number(agent.last_apply_revision)
+  const failed = Boolean(agent?.last_apply_status) && agent.last_apply_status !== 'success'
+  if (desired > current) return failed && lastApply >= desired ? 'failed' : 'pending'
+  return failed ? 'failed' : 'online'
+}
+
+function agentMatchesStatus(agent, status) {
+  if (status === 'upgrade') return Boolean(String(agent?.config_blocked || '').trim())
+  return mockAgentListStatus(agent) === status
+}
+
+function agentHost(agent) {
+  if (agent?.ddns_domain) return agent.ddns_domain
+  if (agent?.agent_url) {
+    try {
+      return new URL(agent.agent_url).hostname
+    } catch {
+      // fall through to the reported address
+    }
+  }
+  return agent?.last_seen_ip || ''
+}
+
+function agentMatchesQuery(agent, q) {
+  if (!q) return true
+  if (q.startsWith('#id=')) return agent.id === q.slice(4).trim()
+  const needle = q.toLowerCase()
+  return [agent.id, agent.name, agent.agent_url, agent.ddns_domain, agent.last_seen_ip, ...(agent.tags || [])]
+    .some((value) => value && String(value).toLowerCase().includes(needle))
+}
+
+const AGENT_SORTS = {
+  name: (a, b) => String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()),
+  id: (a, b) => a.id.localeCompare(b.id),
+  status: (a, b) => mockAgentListStatus(a).localeCompare(mockAgentListStatus(b)),
+  services_count: (a, b) => ((a.services_count?.web || 0) + (a.services_count?.port || 0)) - ((b.services_count?.web || 0) + (b.services_count?.port || 0)),
+  last_seen_at: (a, b) => (a.is_local ? Infinity : Date.parse(a.last_seen_at || '') || 0) - (b.is_local ? Infinity : Date.parse(b.last_seen_at || '') || 0)
+}
+
+function byNameThenId(a, b) {
+  return AGENT_SORTS.name(a, b) || a.id.localeCompare(b.id)
+}
+
+/**
+ * Mirrors service.FilterAgentList: q/mode/tag/ids filter first, counts (all
+ * plus each status and upgrade) follow every filter except status, then the
+ * status filter, sort (field or -field; ties by name) and paging apply.
+ */
+function filterMockAgents(params = {}, { defaultPageSize = 20, maxPageSize = 100, defaultSort = '' } = {}) {
+  const q = String(params.q ?? '').trim()
+  const status = String(params.status ?? '').trim().toLowerCase()
+  const mode = String(params.mode ?? '').trim()
+  const tag = String(params.tag ?? '').trim()
+  const ids = parseMockIdList(params.ids)
+  const wanted = ids.length ? new Set(ids) : null
+  const counts = Object.fromEntries(['all', ...AGENT_LIST_STATUSES].map((key) => [key, 0]))
+  const matched = []
+  for (const agent of mockAgents) {
+    if (wanted && !wanted.has(agent.id)) continue
+    if (mode && agent.mode !== mode) continue
+    if (tag && !(agent.tags || []).includes(tag)) continue
+    if (!agentMatchesQuery(agent, q)) continue
+    counts.all += 1
+    counts[mockAgentListStatus(agent)] += 1
+    if (String(agent.config_blocked || '').trim()) counts.upgrade += 1
+    if (status && !agentMatchesStatus(agent, status)) continue
+    matched.push(agent)
+  }
+  const order = String(params.sort || defaultSort).trim()
+  const compare = AGENT_SORTS[order.replace(/^-/, '')]
+  if (compare) {
+    const desc = order.startsWith('-')
+    matched.sort((a, b) => (desc ? compare(b, a) : compare(a, b)) || byNameThenId(a, b))
+  }
+  const pageNum = Number(params.page)
+  const page = Number.isInteger(pageNum) && pageNum > 0 ? pageNum : 1
+  const sizeNum = Number(params.pageSize ?? params.page_size)
+  const pageSize = Math.min(Number.isInteger(sizeNum) && sizeNum > 0 ? sizeNum : defaultPageSize, maxPageSize)
+  const start = (page - 1) * pageSize
+  return { matched, items: matched.slice(start, start + pageSize), total: matched.length, page, page_size: pageSize, counts }
+}
+
+/** GET /agents in paged mode: { items, total, page, page_size, counts }. */
+export async function fetchAgentsPage(params = {}) {
+  await sleep(250)
+  const result = filterMockAgents(params)
+  return {
+    items: normalizeAgentList(result.items),
+    total: result.total,
+    page: result.page,
+    page_size: result.page_size,
+    counts: result.counts
+  }
+}
+
+function agentOption(agent) {
+  return {
+    id: agent.id,
+    name: agent.name || agent.id,
+    status: mockAgentListStatus(agent),
+    online: String(agent.status || '').toLowerCase() !== 'offline',
+    mode: agent.mode || '',
+    tags: Array.isArray(agent.tags) ? [...agent.tags] : [],
+    host: agentHost(agent),
+    last_seen: agent.last_seen_at || ''
+  }
+}
+
+/**
+ * GET /agents/options: { items:[{id,name,status,online,mode,tags,host,
+ * last_seen}], total, page, page_size } sorted by name; ids=a,b resolves
+ * selected agents; ids_only returns { ids, total, truncated } (≤10000).
+ */
+export async function fetchAgentOptions(params = {}) {
+  await sleep(150)
+  if (params.idsOnly === true || params.ids_only === true || params.ids_only === '1') {
+    const result = filterMockAgents({ ...params, page: 1, pageSize: mockAgents.length || 1 }, { maxPageSize: Number.MAX_SAFE_INTEGER, defaultSort: 'name' })
+    const ids = result.matched.slice(0, MAX_AGENT_OPTION_IDS).map((agent) => agent.id)
+    return { ids, total: result.total, truncated: result.total > ids.length }
+  }
+  const result = filterMockAgents(params, { defaultPageSize: 50, maxPageSize: MAX_AGENT_OPTIONS_PAGE_SIZE, defaultSort: 'name' })
+  return { items: result.items.map((agent) => normalizeAgentOption(agentOption(agent))), total: result.total, page: result.page, page_size: result.page_size }
+}
+
+/** Full agent list (GET /agents without list params). Pages use fetchAgentsPage/fetchAgentOptions. */
 export async function fetchAgents() {
   if (isDev) {
     await sleep()

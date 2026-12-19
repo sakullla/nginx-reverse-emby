@@ -8,11 +8,13 @@
 //   allHealthy     every node online and synced, every service active, no
 //                  expiring or failed certificates, nothing needs attention
 //   singleNode     only the local node (and only what runs on it)
+//   scale          deterministic scale fleet from scripts/capture/scale.mjs:
+//                  5000 agents, 5000 relay listeners, 1000 services
 //
 // Without flags the default fixtures are unchanged. Flags combine.
 import { readDevMockFlags } from './_shared.js'
 
-export const MOCK_SCENARIO_FLAGS = Object.freeze(['emptyServices', 'allHealthy', 'singleNode'])
+export const MOCK_SCENARIO_FLAGS = Object.freeze(['emptyServices', 'allHealthy', 'singleNode', 'scale'])
 
 export function readMockScenario() {
   const flags = readDevMockFlags() || {}

@@ -4,14 +4,19 @@ import {
   isDev,
   longRunningRequest,
   paginateMockItems,
+  parseMockIdList,
   resolveMockListAgentId,
-  sleep
+  resolveMockListPagination,
+  sleep,
+  sortMockItems
 } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { fetchAgents } from './agents.js'
 import { isMockSystemRelayCA, mockCertsByAgent } from './certs.js'
 import { LOCAL_AGENT_ID, readMockScenario } from './_scenarios.js'
+import { defaultScaleFixtures, listenersByAgent } from '../../../../scripts/capture/scale.mjs'
 
+/** @deprecated Per-agent fan-out; use fetchRelayListenersPage or fetchRelayListenerOptions. Deleted by T8. */
 export async function fetchAllAgentsRelayListeners(agentIds) {
   if (isDev) {
     await sleep()
@@ -104,6 +109,12 @@ const mockRelayListenersByAgent = {
   ]
 }
 
+// Scenario flag scale: the 5000 deterministic listeners of the scale fleet.
+if (readMockScenario().scale) {
+  for (const agentId of Object.keys(mockRelayListenersByAgent)) delete mockRelayListenersByAgent[agentId]
+  Object.assign(mockRelayListenersByAgent, listenersByAgent(defaultScaleFixtures().listeners))
+}
+
 // Scenario flag singleNode (panel_dev_mock_flags): only the local listeners.
 if (readMockScenario().singleNode) {
   for (const agentId of Object.keys(mockRelayListenersByAgent)) {
@@ -111,7 +122,27 @@ if (readMockScenario().singleNode) {
   }
 }
 
-let mockRelayListenerIdCounter = 5
+let mockRelayListenerIdCounter = Math.max(5, ...Object.values(mockRelayListenersByAgent).flat().map((item) => Number(item.id) || 0))
+
+// id → listener index for path lookups (via_agent_id); dropped on writes.
+let listenerIndex = null
+
+function invalidateListenerIndex() {
+  listenerIndex = null
+}
+
+/** Stored listener by id (any agent), or null. */
+export function mockRelayListenerById(id) {
+  if (!listenerIndex) {
+    listenerIndex = new Map()
+    for (const [agentId, listeners] of Object.entries(mockRelayListenersByAgent)) {
+      for (const listener of listeners || []) {
+        listenerIndex.set(Number(listener.id), { ...listener, agent_id: String(listener.agent_id || agentId) })
+      }
+    }
+  }
+  return listenerIndex.get(Number(id)) || null
+}
 
 function findMockRelayListenerCertificate(agentId, certificateId) {
   const certificates = mockCertsByAgent[agentId] || []
@@ -294,6 +325,7 @@ export async function fetchRelayListeners(agentId) {
   return data.listeners || []
 }
 
+/** @deprecated Per-agent fan-out (GET /agents + one request per agent); use fetchRelayListenerOptions. Deleted by T8. */
 export async function fetchAllRelayListeners() {
   if (isDev) {
     await sleep()
@@ -344,6 +376,7 @@ export async function createRelayListener(agentId, payload) {
     }
     mockRelayListenersByAgent[agentId] = mockRelayListenersByAgent[agentId] || []
     mockRelayListenersByAgent[agentId].push(item)
+    invalidateListenerIndex()
     return normalizeMockRelayListenerRecord(item)
   }
   const { data } = await api.post(
@@ -363,6 +396,7 @@ export async function updateRelayListener(agentId, id, payload) {
     if (idx === -1) return null
     const normalizedPayload = normalizeMockRelayListenerPayload(agentId, { ...list[idx], ...payload })
     list[idx] = normalizeMockRelayListenerRecord({ ...list[idx], ...normalizedPayload })
+    invalidateListenerIndex()
     return normalizeMockRelayListenerRecord(list[idx])
   }
   const { data } = await api.put(
@@ -380,6 +414,7 @@ export async function deleteRelayListener(agentId, id) {
     const list = mockRelayListenersByAgent[agentId] || []
     const idx = list.findIndex((item) => String(item.id) === String(id))
     if (idx === -1) return null
+    invalidateListenerIndex()
     return list.splice(idx, 1)[0]
   }
   const { data } = await api.delete(
@@ -410,10 +445,90 @@ function listMockRelayListeners(agentId) {
   )
 }
 
+const RELAY_SORT_ACCESSORS = Object.freeze({
+  id: (item) => Number(item.id),
+  name: (item) => item.name,
+  port: (item) => Number(item.listen_port) || 0,
+  listen_port: (item) => Number(item.listen_port) || 0,
+  agent_name: (item) => item.agent_name,
+  enabled: (item) => (item.enabled ? 1 : 0)
+})
+
+function relayOwnershipFilter(value) {
+  const ownership = String(value || '').trim().toLowerCase()
+  if (ownership === 'service_managed' || ownership === 'managed') return (item) => Number(item.managed_by_service_id) > 0
+  if (ownership === 'manual') return (item) => !(Number(item.managed_by_service_id) > 0)
+  return null
+}
+
+/**
+ * GET /relay-listeners (paged): q (or "#id=N"), agent_id, enabled, plus
+ * sort (field or -field), ownership (manual | service_managed) and
+ * exclude_ids, all applied before total and paging.
+ */
 export async function fetchRelayListenersPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
-  return paginateMockItems(listMockRelayListeners(agentId), params)
+  const ownership = relayOwnershipFilter(params.ownership)
+  const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
+  return paginateMockItems(listMockRelayListeners(agentId), {
+    ...params,
+    filter: (item) => (!ownership || ownership(item)) && !excluded.has(String(item.id)),
+    sortAccessors: RELAY_SORT_ACCESSORS
+  })
+}
+
+function relayListenerOption(listener) {
+  return {
+    id: Number(listener.id),
+    name: String(listener.name || ''),
+    agent_id: String(listener.agent_id || ''),
+    agent_name: String(listener.agent_name || listener.agent_id || ''),
+    host: String(listener.public_host || listener.bind_hosts?.[0] || ''),
+    port: Number(listener.public_port || listener.listen_port) || 0,
+    enabled: listener.enabled !== false,
+    status: listener.enabled === false ? 'disabled' : 'active',
+    tags: Array.isArray(listener.tags) ? [...listener.tags] : []
+  }
+}
+
+function relayOptionMatches(option, q) {
+  if (!q) return true
+  const values = [String(option.id), `#${option.id}`, option.name, option.host, String(option.port), option.agent_name, option.agent_id, ...option.tags]
+  return values.some((value) => String(value || '').toLowerCase().includes(q))
+}
+
+export const MAX_RELAY_LISTENER_OPTION_IDS = 10000
+
+/**
+ * GET /relay-listeners/options: picker rows {id, name, agent_id, agent_name,
+ * host, port, enabled, status, tags}. q searches id, name, host, port, node
+ * name and tags; agent_id, enabled, exclude_ids and ids filter; ids_only
+ * returns { ids, total, truncated } of every match (capped at 10000).
+ * page_size is capped at 200.
+ */
+export async function fetchRelayListenerOptions(params = {}) {
+  await sleep(150)
+  const { page, q } = resolveMockListPagination(params)
+  const pageSize = Math.min(Math.max(Number(params.pageSize ?? params.page_size) || 50, 1), 200)
+  const agentId = resolveMockListAgentId(params)
+  const enabled = typeof params.enabled === 'boolean' ? params.enabled : null
+  const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
+  const wanted = parseMockIdList(params.ids)
+  const wantedSet = wanted.length ? new Set(wanted) : null
+  let options = listMockRelayListeners(agentId).map(relayListenerOption).filter((option) => {
+    if (wantedSet && !wantedSet.has(String(option.id))) return false
+    if (excluded.has(String(option.id))) return false
+    if (enabled !== null && option.enabled !== enabled) return false
+    return relayOptionMatches(option, q)
+  })
+  options = sortMockItems(options, params.sort || 'id', RELAY_SORT_ACCESSORS)
+  if (params.idsOnly === true || params.ids_only === true || params.ids_only === '1') {
+    const ids = options.slice(0, MAX_RELAY_LISTENER_OPTION_IDS).map((option) => option.id)
+    return { ids, total: options.length, truncated: options.length > ids.length }
+  }
+  const start = (page - 1) * pageSize
+  return { items: options.slice(start, start + pageSize), total: options.length, page, page_size: pageSize }
 }
 
 export { mockRelayListenersByAgent }

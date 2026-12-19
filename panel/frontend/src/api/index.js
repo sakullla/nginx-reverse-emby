@@ -18,7 +18,10 @@ export const consumeAgentMonitorStream = (...args) => loadImplementation().then(
 export const fetchSystemInfo = (...args) => loadImplementation().then((m) => m.fetchSystemInfo(...args))
 export const exportBackup = (...args) => loadImplementation().then((m) => m.exportBackup(...args))
 export const importBackup = (...args) => loadImplementation().then((m) => m.importBackup(...args))
+/** Full agent list. Pages use fetchAgentsPage (paged) or fetchAgentOptions (pickers). */
 export const fetchAgents = (...args) => loadImplementation().then((m) => m.fetchAgents(...args))
+export const fetchAgentsPage = (...args) => loadImplementation().then((m) => m.fetchAgentsPage(...args))
+export const fetchAgentOptions = (...args) => loadImplementation().then((m) => m.fetchAgentOptions(...args))
 export const updateAgent = (...args) => loadImplementation().then((m) => m.updateAgent(...args))
 export const fetchAgentStats = (...args) => loadImplementation().then((m) => m.fetchAgentStats(...args))
 export const fetchEgressProfiles = (...args) => loadImplementation().then((m) => m.fetchEgressProfiles(...args))
@@ -49,10 +52,14 @@ export const createCertificate = (...args) => loadImplementation().then((m) => m
 export const updateCertificate = (...args) => loadImplementation().then((m) => m.updateCertificate(...args))
 export const deleteCertificate = (...args) => loadImplementation().then((m) => m.deleteCertificate(...args))
 export const issueCertificate = (...args) => loadImplementation().then((m) => m.issueCertificate(...args))
+/** @deprecated Per-agent fan-out; use fetchCertificatesPage. Deleted by T8 once unused. */
 export const fetchAllAgentsCertificates = (...args) => loadImplementation().then((m) => m.fetchAllAgentsCertificates(...args))
+/** @deprecated Per-agent fan-out; use fetchRelayListenersPage / fetchRelayListenerOptions. Deleted by T8 once unused. */
 export const fetchAllAgentsRelayListeners = (...args) => loadImplementation().then((m) => m.fetchAllAgentsRelayListeners(...args))
 export const fetchRelayListeners = (...args) => loadImplementation().then((m) => m.fetchRelayListeners(...args))
 export const fetchRelayListenersPage = (...args) => loadImplementation().then((m) => m.fetchRelayListenersPage(...args))
+export const fetchRelayListenerOptions = (...args) => loadImplementation().then((m) => m.fetchRelayListenerOptions(...args))
+/** @deprecated GET /agents plus one request per agent; use fetchRelayListenerOptions. Deleted by T8 once unused. */
 export const fetchAllRelayListeners = (...args) => loadImplementation().then((m) => m.fetchAllRelayListeners(...args))
 export const createRelayListener = (...args) => loadImplementation().then((m) => m.createRelayListener(...args))
 export const updateRelayListener = (...args) => loadImplementation().then((m) => m.updateRelayListener(...args))
@@ -63,6 +70,7 @@ export const fetchBackupResourceCounts = (...args) => loadImplementation().then(
 export const fetchTrafficPolicy = (...args) => loadImplementation().then((m) => m.fetchTrafficPolicy(...args))
 export const updateTrafficPolicy = (...args) => loadImplementation().then((m) => m.updateTrafficPolicy(...args))
 export const fetchTrafficSummary = (...args) => loadImplementation().then((m) => m.fetchTrafficSummary(...args))
+export const fetchTrafficSummaries = (...args) => loadImplementation().then((m) => m.fetchTrafficSummaries(...args))
 export const fetchTrafficTrend = (...args) => loadImplementation().then((m) => m.fetchTrafficTrend(...args))
 export const calibrateTraffic = (...args) => loadImplementation().then((m) => m.calibrateTraffic(...args))
 export const cleanupTraffic = (...args) => loadImplementation().then((m) => m.cleanupTraffic(...args))

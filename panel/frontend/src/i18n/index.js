@@ -1,6 +1,4 @@
-import { computed, ref } from 'vue'
-import zhCN from './locales/zh-CN'
-import enUS from './locales/en-US'
+import { computed, ref, shallowReactive } from 'vue'
 
 export const LOCALE_STORAGE_KEY = 'nre_locale'
 export const DEFAULT_LOCALE = 'zh-CN'
@@ -11,10 +9,73 @@ export const LOCALE_OPTIONS = Object.freeze([
   { value: 'en-US', label: 'EN', fullLabel: 'English' }
 ])
 
-const MESSAGES = Object.freeze({
-  'zh-CN': zhCN,
-  'en-US': enUS
+// Locale message bundles are split into their own chunks: only the active
+// locale is loaded at startup (main.js awaits loadLocaleMessages before it
+// mounts) and the other one is fetched when the user switches language.
+const LOCALE_LOADERS = Object.freeze({
+  'zh-CN': () => import('./locales/zh-CN.js'),
+  'en-US': () => import('./locales/en-US.js')
 })
+
+const MESSAGES = shallowReactive({})
+const pendingLoads = new Map()
+
+// Extra per-locale assets (the en-US phrase dictionary of domTranslator.js)
+// register here so a switch waits for them too: { isReady(code), prepare(code) }.
+const localePreparers = new Set()
+
+export function registerLocalePreparer(preparer) {
+  if (!preparer || typeof preparer.isReady !== 'function' || typeof preparer.prepare !== 'function') return () => {}
+  localePreparers.add(preparer)
+  return () => localePreparers.delete(preparer)
+}
+
+function localeReady(code) {
+  if (!MESSAGES[code]) return false
+  for (const preparer of localePreparers) {
+    if (!preparer.isReady(code)) return false
+  }
+  return true
+}
+
+/** Load the bundle and every registered asset of a locale. */
+export function prepareLocale(code) {
+  const normalized = normalizeLocale(code) || DEFAULT_LOCALE
+  return Promise.all([
+    loadLocaleMessages(normalized),
+    ...[...localePreparers].map((preparer) => preparer.prepare(normalized))
+  ]).then(() => MESSAGES[normalized])
+}
+
+/** True once the message bundle of a locale is available to t(). */
+export function isLocaleLoaded(code) {
+  return Boolean(MESSAGES[code])
+}
+
+/** Register a message bundle directly (tests and preloading). */
+export function registerLocaleMessages(code, messages) {
+  const normalized = normalizeLocale(code)
+  if (!normalized || !messages || typeof messages !== 'object') return
+  MESSAGES[normalized] = messages
+}
+
+/** Load the message bundle of a locale once; resolves to the bundle. */
+export function loadLocaleMessages(code) {
+  const normalized = normalizeLocale(code) || DEFAULT_LOCALE
+  if (MESSAGES[normalized]) return Promise.resolve(MESSAGES[normalized])
+  if (pendingLoads.has(normalized)) return pendingLoads.get(normalized)
+  const loader = LOCALE_LOADERS[normalized]
+  const pending = loader()
+    .then((module) => {
+      MESSAGES[normalized] = module.default
+      return module.default
+    })
+    .finally(() => {
+      pendingLoads.delete(normalized)
+    })
+  pendingLoads.set(normalized, pending)
+  return pending
+}
 
 export function isTestEnvironment() {
   try {
@@ -135,12 +196,31 @@ export function initLocale({ persist = true, browserLanguage, storage = safeStor
   return resolved
 }
 
+let localeSwitchRequest = 0
+
+/**
+ * Switch the active locale. When the target bundle is already loaded the
+ * switch is synchronous; otherwise the preference is persisted at once and
+ * the visible locale flips after the bundle arrives, so the UI never renders
+ * untranslated keys.
+ */
 export function setLocale(nextLocale, { persist = true, storage = safeStorage() } = {}) {
   const normalized = normalizeLocale(nextLocale) || DEFAULT_LOCALE
-  locale.value = normalized
-  applyDocumentLang(normalized)
+  const request = ++localeSwitchRequest
   if (persist) {
     persistLocale(normalized, storage)
+  }
+  const activate = () => {
+    if (request !== localeSwitchRequest) return
+    locale.value = normalized
+    applyDocumentLang(normalized)
+  }
+  if (localeReady(normalized)) {
+    activate()
+  } else {
+    prepareLocale(normalized).then(activate, (error) => {
+      console.error('[i18n] failed to load locale', normalized, error)
+    })
   }
   return normalized
 }
@@ -184,7 +264,8 @@ function interpolate(template, params) {
 
 export function t(key, params) {
   const active = locale.value
-  const raw = lookupPath(MESSAGES[active], key) ?? lookupPath(MESSAGES[DEFAULT_LOCALE], key)
+  const raw = lookupPath(MESSAGES[active], key)
+    ?? (active === DEFAULT_LOCALE ? undefined : lookupPath(MESSAGES[DEFAULT_LOCALE], key))
   if (raw === undefined) return String(key)
   return interpolate(raw, params)
 }
@@ -208,8 +289,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if (event.key !== LOCALE_STORAGE_KEY) return
     const next = normalizeLocale(event.newValue)
     if (next && next !== locale.value) {
-      locale.value = next
-      applyDocumentLang(next)
+      setLocale(next, { persist: false })
     }
   })
 }

@@ -6,6 +6,9 @@ import { isDev, sleep } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { makeServiceHealthy, readMockScenario } from './_scenarios.js'
 import { buildMockDiagnosticResult, queueMockDiagnosticCompletion } from './tasks.js'
+import { mockRelayListenerById } from './relay.js'
+import { mockServiceTrafficUsage } from './traffic.js'
+import { defaultScaleFixtures } from '../../../../scripts/capture/scale.mjs'
 import {
   SERVICE_ATTENTION_STATUS,
   SERVICE_KINDS,
@@ -75,8 +78,20 @@ function text(value) {
   return value == null ? '' : String(value).trim()
 }
 
+// Agent lookups go through an index (the scale fleet has 5000 nodes); it is
+// rebuilt whenever the fleet array changes length or an id moved.
+let agentIndex = new Map()
+let agentIndexLength = -1
+
 function agentById(agentId) {
-  return mockAgents.find((agent) => agent.id === agentId) || null
+  if (agentIndexLength !== mockAgents.length) {
+    agentIndex = new Map(mockAgents.map((agent) => [agent.id, agent]))
+    agentIndexLength = mockAgents.length
+  }
+  const agent = agentIndex.get(agentId)
+  if (agent && agent.id === agentId) return agent
+  agentIndexLength = -1
+  return mockAgents.find((item) => item.id === agentId) || null
 }
 
 function webCount(agent) {
@@ -317,6 +332,8 @@ function localSpecialServices(nextId) {
 
 // Stored services (control-plane rows); views are derived on read.
 const mockServices = (() => {
+  // scale: the deterministic 1000-service set of scripts/capture/scale.mjs.
+  if (readMockScenario().scale) return applyServiceScenario(defaultScaleFixtures().services.map(clone))
   const services = []
   let counter = 0
   const nextId = () => ++counter
@@ -351,12 +368,14 @@ let mockServiceIdCounter = mockServices.reduce((max, service) => Math.max(max, s
 const mockIdempotentResults = new Map()
 
 function refreshAgentServiceCounts() {
+  const counts = new Map()
+  for (const service of mockServices) {
+    const entry = counts.get(service.entry_agent_id) || { web: 0, port: 0 }
+    if (service.kind === 'web' || service.kind === 'port') entry[service.kind] += 1
+    counts.set(service.entry_agent_id, entry)
+  }
   for (const agent of mockAgents) {
-    const entries = mockServices.filter((service) => service.entry_agent_id === agent.id)
-    agent.services_count = {
-      web: entries.filter((service) => service.kind === 'web').length,
-      port: entries.filter((service) => service.kind === 'port').length
-    }
+    agent.services_count = counts.get(agent.id) || { web: 0, port: 0 }
   }
 }
 refreshAgentServiceCounts()
@@ -505,9 +524,17 @@ function listViews() {
   return mockServices.map(present)
 }
 
+// via_agent_id: the service path uses the node anywhere (entry, service
+// node, cutover/retiring nodes or a relay hop), the old agent_id meaning.
 function serviceUsesAgent(view, agentId) {
   if (view.entry_agent_id === agentId || view.service_agent_id === agentId) return true
-  return view.nodes.some((node) => node.agent_id === agentId)
+  if (view.nodes.some((node) => node.agent_id === agentId)) return true
+  for (const layer of view.routing?.relay_layers || []) {
+    for (const listenerId of layer) {
+      if (mockRelayListenerById(listenerId)?.agent_id === agentId) return true
+    }
+  }
+  return false
 }
 
 function serviceMatchesQuery(view, q) {
@@ -530,20 +557,28 @@ function sortViews(views, order) {
   return [...views].sort((a, b) => (desc ? compare(b, a) : compare(a, b)))
 }
 
-// Mirrors ServiceService.ListPage: counts cover every service by kind; the
-// filters apply before paging; page_size 0 (omitted) lists everything.
+function serviceUsesRelayListener(view, listenerId) {
+  const id = Number(listenerId)
+  return (view.routing?.relay_layers || []).some((layer) => layer.some((item) => Number(item) === id))
+    || Number(view.routing?.managed_listener_id) === id
+}
+
+// Mirrors ServiceService.ListPage (02 ADR-3):
+// - agent_id matches the entry node only; via_agent_id any path node;
+// - counts (all/web/port/attention) follow every filter except kind;
+// - facets=tags counts tags over every filter except tag;
+// - filters apply before paging; page_size 0 (omitted) lists everything;
+// - page items carry traffic {used_bytes, cycle_start, cycle_end}.
 function queryServices(params = {}) {
   const query = buildServiceListParams(params)
   const views = listViews()
-  const counts = { all: views.length, web: 0, port: 0, attention: 0 }
-  for (const view of views) {
-    counts[view.kind] = (counts[view.kind] || 0) + 1
-    if (serviceNeedsAttention(view)) counts.attention += 1
-  }
   const q = text(query.q).toLowerCase()
-  const filtered = sortViews(views.filter((view) => {
-    if (query.kind && view.kind !== query.kind) return false
-    if (query.agent_id && !serviceUsesAgent(view, query.agent_id)) return false
+  const matches = (view, { skipKind = false, skipTag = false } = {}) => {
+    if (!skipKind && query.kind && view.kind !== query.kind) return false
+    if (query.agent_id && view.entry_agent_id !== query.agent_id) return false
+    if (query.via_agent_id && !serviceUsesAgent(view, query.via_agent_id)) return false
+    if (query.egress_profile_id && Number(view.egress_profile_id) !== Number(query.egress_profile_id)) return false
+    if (query.relay_listener_id && !serviceUsesRelayListener(view, query.relay_listener_id)) return false
     if (query.status) {
       if (query.status === SERVICE_ATTENTION_STATUS) {
         if (!serviceNeedsAttention(view)) return false
@@ -551,14 +586,33 @@ function queryServices(params = {}) {
         return false
       }
     }
-    if (query.tag && !view.tags.includes(query.tag)) return false
+    if (!skipTag && query.tag && !view.tags.includes(query.tag)) return false
     if (q && !serviceMatchesQuery(view, q)) return false
     return true
-  }), query.sort)
+  }
+  const counts = { all: 0, web: 0, port: 0, attention: 0 }
+  for (const view of views) {
+    if (!matches(view, { skipKind: true })) continue
+    counts.all += 1
+    counts[view.kind] = (counts[view.kind] || 0) + 1
+    if (serviceNeedsAttention(view)) counts.attention += 1
+  }
+  const filtered = sortViews(views.filter((view) => matches(view)), query.sort)
   const page = query.page || 1
   const pageSize = query.page_size ? Math.min(query.page_size, SERVICE_LIST_MAX_PAGE_SIZE) : Math.max(filtered.length, 1)
   const start = (page - 1) * pageSize
-  return { items: filtered.slice(start, start + pageSize), total: filtered.length, page, page_size: pageSize, counts }
+  const items = filtered.slice(start, start + pageSize).map((view) => ({ ...view, traffic: mockServiceTrafficUsage(view) }))
+  const result = { items, total: filtered.length, page, page_size: pageSize, counts }
+  const facets = String(query.facets || '').split(',').map(text).filter(Boolean)
+  if (facets.includes('tags')) {
+    const tags = {}
+    for (const view of views) {
+      if (!matches(view, { skipTag: true })) continue
+      for (const tag of view.tags) tags[tag] = (tags[tag] || 0) + 1
+    }
+    result.facets = { tags }
+  }
+  return result
 }
 
 function mockHttpError(status, code, message, extra = {}) {

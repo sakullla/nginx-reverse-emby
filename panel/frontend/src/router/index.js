@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { verifyToken } from '../api'
-import { clearCredentials, clearSessionToken, getStoredAuthToken } from '../api/authState'
+import { clearCredentials, clearSessionToken, getStoredAuthToken, onCredentialIdentityChange } from '../api/authState'
 import { onSetupRequired } from '../api/client'
 import { fetchSetupStatus } from '../api/setup'
 import { buildDocumentTitle } from '../constants/brand'
@@ -232,6 +232,32 @@ onSetupRequired(() => {
   }
 })
 
+// /auth/verify runs once per page load: the verified panel token is cached
+// and later navigations resolve without waiting for the network. A token
+// that later expires is caught by the API client's 401 interceptor, which
+// clears the credentials (App.vue then redirects to login). Any credential
+// change drops the cache so the next navigation verifies again.
+let verifiedToken = null
+let pendingVerification = null
+
+export function resetAuthVerificationCache() {
+  verifiedToken = null
+  pendingVerification = null
+}
+
+onCredentialIdentityChange(() => {
+  if (getStoredAuthToken() !== verifiedToken) resetAuthVerificationCache()
+})
+
+function verifyPanelTokenOnce(token) {
+  if (pendingVerification?.token === token) return pendingVerification.promise
+  const promise = verifyToken(token).finally(() => {
+    if (pendingVerification?.promise === promise) pendingVerification = null
+  })
+  pendingVerification = { token, promise }
+  return promise
+}
+
 // Preserve the attempted destination so a successful login returns the user
 // to the page they actually wanted instead of always landing on the dashboard.
 function loginRedirect(to) {
@@ -262,15 +288,20 @@ export async function authGuard(to, from) {
     Promise.all([AppShell(), DashboardPage()]).catch(() => {})
   }
 
+  if (verifiedToken === token) {
+    return true
+  }
+
   try {
     // Drop leftover panel_session so the API client cannot attach Authorization
     // Bearer and let the backend authenticate the session before X-Panel-Token.
     clearSessionToken()
-    const valid = await verifyToken(token)
+    const valid = await verifyPanelTokenOnce(token)
     if (!valid) {
       clearCredentials()
       return loginRedirect(to)
     }
+    if (getStoredAuthToken() === token) verifiedToken = token
     return true
   } catch (err) {
     // Only 401 from /auth/verify means the token is invalid/expired — clear it.

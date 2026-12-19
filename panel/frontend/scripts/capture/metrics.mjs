@@ -73,3 +73,24 @@ export function serviceFirstScreenProblems(metric, width) {
   }
   return problems
 }
+
+// Long tasks (PerformanceObserver "longtask", ≥50ms main-thread blocks) are
+// reported to the capture through the `__nreRecordLongTask` binding so they
+// survive navigations inside a step. Passed to context.addInitScript.
+export function installLongTaskObserver() {
+  if (typeof PerformanceObserver === 'undefined' || window.__nreLongTaskObserver) return
+  try {
+    const observer = new PerformanceObserver((list) => {
+      const report = window.__nreRecordLongTask
+      if (typeof report !== 'function') return
+      for (const entry of list.getEntries()) {
+        const pending = report({ name: entry.name, startTime: Math.round(entry.startTime), duration: Math.round(entry.duration), path: location.pathname })
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {})
+      }
+    })
+    observer.observe({ type: 'longtask', buffered: true })
+    window.__nreLongTaskObserver = observer
+  } catch {
+    // longtask entries are unsupported in this browser; nothing to record.
+  }
+}

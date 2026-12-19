@@ -1,5 +1,6 @@
 // Mock agent fleet shared by every DEV mock area.
 import { keepOnlyLocalAgent, makeAgentHealthy, readMockScenario } from './_scenarios.js'
+import { defaultScaleFixtures } from '../../../../scripts/capture/scale.mjs'
 
 const mockAgentRegions = [
   { prefix: 'hk', name: '香港', domain: 'hk.nodes.example.com' },
@@ -135,6 +136,8 @@ const mockAgents = [
 // Scenario flags (panel_dev_mock_flags) reshape the fleet before anything
 // derives from it; without flags the fixtures stay as declared above.
 const mockScenario = readMockScenario()
+// scale: replace the hand-written fleet with the deterministic scale fleet.
+if (mockScenario.scale) mockAgents.splice(0, mockAgents.length, ...defaultScaleFixtures().agents)
 if (mockScenario.singleNode) keepOnlyLocalAgent(mockAgents)
 if (mockScenario.allHealthy) mockAgents.forEach(makeAgentHealthy)
 

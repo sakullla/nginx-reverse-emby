@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     pool: 'vmThreads',
-    setupFiles: ['./src/test/setup.js'],
+    setupFiles: ['./src/test/setup.js', './src/i18n/testSetup.js'],
     exclude: [
       'src/components/traffic/trafficTrendHelpers.test.js',
       'src/context/agentSelection.test.mjs',
@@ -33,6 +33,7 @@ export default defineConfig({
       'src/constants/**/*.{test,spec}.{js,mjs}',
       'src/context/**/*.test.mjs',
       'src/hooks/**/*.{test,spec}.{js,mjs}',
+      'src/i18n/**/*.test.{js,mjs}',
       'src/stores/**/*.test.js',
       'src/utils/**/*.{test,spec}.{js,mjs}',
       'scripts/capture/**/*.test.mjs'

@@ -1,7 +1,7 @@
-import { defineComponent, h, provide, inject, ref, watch } from 'vue'
+import { defineComponent, provide, inject, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useAgents } from '../hooks/useAgents'
 import { useQueryClient } from '@tanstack/vue-query'
+import { agentOptionsQueryOptions } from '../hooks/useAgentOptions'
 import { systemInfoQuery } from '../hooks/useSystemInfo'
 import { setPanelTimeZone } from '../utils/panelDateTime.js'
 import { isAllAgentsFilter, normalizeAgentFilter } from '../utils/agentFilter.js'
@@ -9,6 +9,8 @@ import { useAuthState } from './useAuthState'
 import { reconcileSelectedAgent } from './agentSelection.js'
 
 const AgentContextKey = Symbol('AgentContext')
+// At most three ids are looked up (current, default and local node).
+const SELECTION_LOOKUP_PAGE_SIZE = 3
 
 export const AgentProvider = defineComponent({
   name: 'AgentProvider',
@@ -33,8 +35,6 @@ export const AgentProvider = defineComponent({
       }
     }, { immediate: true })
 
-    // useAgents is owned here so we can validate whenever the agents list updates
-    const { data: agentsData } = useAgents()
     const queryClient = useQueryClient()
 
     // Track token reactively so login changes are picked up without remounting
@@ -69,14 +69,52 @@ export const AgentProvider = defineComponent({
 	  }
 	}, { immediate: true })
 
-    watch([agentsData, systemInfo, systemInfoAttempted], ([agents, info, attempted]) => {
-      const next = reconcileSelectedAgent({
+    // The shell no longer polls the full /agents list (02 ADR-7). The
+    // selected node is validated through /agents/options: one ids lookup
+    // for the current, default and local node, plus the first node by name
+    // only when none of them exists. Results share the options cache.
+    let reconcileRequest = 0
+
+    async function loadSelectionCandidates(info) {
+      const current = normalizeAgentFilter(selectedAgentId.value)
+      const ids = [...new Set([current, normalizeAgentFilter(info?.default_agent_id), 'local']
+        .filter((id) => id && !isAllAgentsFilter(id)))]
+      // Sorted ids and a fixed page size keep one cache entry per id set.
+      const byIds = await queryClient.fetchQuery(agentOptionsQueryOptions({ ids, pageSize: SELECTION_LOOKUP_PAGE_SIZE }))
+      const found = new Map((byIds?.items || []).map((item) => [item.id, item]))
+      const candidates = ids.filter((id) => found.has(id)).map((id) => found.get(id))
+      if (candidates.length) return candidates
+      const first = await queryClient.fetchQuery(agentOptionsQueryOptions({ page: 1, pageSize: 1 }))
+      return first?.items || []
+    }
+
+    async function reconcile() {
+      const request = ++reconcileRequest
+      const generation = credentialVersion.value
+      const info = systemInfo.value
+      const attempted = systemInfoAttempted.value
+      const current = normalizeAgentFilter(selectedAgentId.value)
+      if (!hasToken.value) return
+      // Wait for /info unless a node is already selected (it is validated now).
+      if (!current && !info && !attempted) return
+      let agents
+      try {
+        agents = await loadSelectionCandidates(info)
+      } catch (err) {
+        // Keep the current selection on a transient failure.
+        if (request === reconcileRequest) console.error('[AgentContext] agent options lookup failed', err)
+        return
+      }
+      if (request !== reconcileRequest || generation !== credentialVersion.value) return
+      applySelection(reconcileSelectedAgent({
         currentSelectedAgentId: selectedAgentId.value,
         agents,
         systemInfo: info,
         systemInfoAttempted: attempted
-      })
+      }))
+    }
 
+    function applySelection(next) {
       if (next.clear) {
         selectedAgentId.value = null
         localStorage.removeItem('selected_agent_id')
@@ -89,7 +127,11 @@ export const AgentProvider = defineComponent({
       if (next.persist && next.nextSelectedAgentId) {
         localStorage.setItem('selected_agent_id', next.nextSelectedAgentId)
       }
-    })
+    }
+
+    watch([systemInfo, systemInfoAttempted, selectedAgentId], () => {
+      reconcile()
+    }, { immediate: true })
 
     function selectAgent(id) {
       const next = normalizeAgentFilter(id)

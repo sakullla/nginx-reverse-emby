@@ -1,7 +1,16 @@
 // Synthetic /panel-api fixtures. Shell-level endpoints live here; each
 // scenario module may export `createFixtureState()` and `handleApi(ctx)` for
 // its own domain so tasks only touch their own scenario file.
+//
+// NRE_CAPTURE_SCALE=large serves the deterministic scale fleet of
+// ./scale.mjs (5000 agents, 5000 relay listeners) on the shell-level agent
+// endpoints, including the options and batch traffic endpoints; the DEV mocks
+// read the same generator through their `scale` flag.
 import { L } from './config.mjs'
+import { defaultScaleFixtures, scaleTrafficBytes } from './scale.mjs'
+
+export const captureScale = String(process.env.NRE_CAPTURE_SCALE ?? '').trim().toLowerCase()
+export const isLargeScale = captureScale === 'large'
 
 export function json(route, body, status = 200) {
   return route.fulfill({
@@ -169,6 +178,95 @@ function buildHttpBackendProviders(agentId, L) {
   ]
 }
 
+function text(value) {
+  return value == null ? '' : String(value).trim()
+}
+
+function scaleAgentStatus(agent) {
+  if (agent.status === 'offline') return 'offline'
+  if (agent.desired_revision > agent.current_revision) return 'pending'
+  return agent.last_apply_status && agent.last_apply_status !== 'success' ? 'failed' : 'online'
+}
+
+function pageOf(items, url, { defaultSize = 50, maxSize = 200 } = {}) {
+  const page = Math.max(Number(url.searchParams.get('page')) || 1, 1)
+  const size = Math.min(Math.max(Number(url.searchParams.get('page_size')) || defaultSize, 1), maxSize)
+  return { items: items.slice((page - 1) * size, page * size), total: items.length, page, page_size: size }
+}
+
+function idsParam(url, key = 'ids') {
+  return text(url.searchParams.get(key)).split(',').map(text).filter(Boolean)
+}
+
+// Scale-mode agent endpoints (/agents, /agents/options, /relay-listeners/options,
+// /traffic-summaries) over the generated fleet.
+function handleScale({ route, request, url, pathname }) {
+  if (!isLargeScale || request.method() !== 'GET') return undefined
+  const { agents, listeners } = defaultScaleFixtures()
+  const q = text(url.searchParams.get('q')).toLowerCase()
+  if (pathname === '/agents') {
+    if (![...url.searchParams.keys()].some((key) => ['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort'].includes(key))) {
+      return json(route, { agents })
+    }
+    const status = text(url.searchParams.get('status'))
+    const matched = agents.filter((agent) => !q || `${agent.id} ${agent.name} ${agent.tags.join(' ')}`.toLowerCase().includes(q))
+    const counts = { all: matched.length, online: 0, offline: 0, failed: 0, pending: 0, upgrade: 0 }
+    for (const agent of matched) {
+      counts[scaleAgentStatus(agent)] += 1
+      if (agent.config_blocked) counts.upgrade += 1
+    }
+    const filtered = status ? matched.filter((agent) => scaleAgentStatus(agent) === status) : matched
+    const result = pageOf(filtered, url, { defaultSize: 20, maxSize: 100 })
+    return json(route, { agents: result.items, total: result.total, page: result.page, page_size: result.page_size, counts })
+  }
+  if (pathname === '/agents/options') {
+    const ids = new Set(idsParam(url))
+    const status = text(url.searchParams.get('status'))
+    const matched = agents
+      .filter((agent) => (!ids.size || ids.has(agent.id))
+        && (!status || scaleAgentStatus(agent) === status)
+        && (!q || `${agent.id} ${agent.name} ${agent.tags.join(' ')}`.toLowerCase().includes(q)))
+      .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id))
+    if (url.searchParams.get('ids_only') === '1') {
+      const all = matched.slice(0, 10000).map((agent) => agent.id)
+      return json(route, { ids: all, total: matched.length, truncated: matched.length > all.length })
+    }
+    const result = pageOf(matched, url)
+    return json(route, {
+      ...result,
+      items: result.items.map((agent) => ({ id: agent.id, name: agent.name, status: scaleAgentStatus(agent), online: agent.status !== 'offline', mode: agent.mode, tags: agent.tags, host: agent.last_seen_ip, last_seen: agent.last_seen_at }))
+    })
+  }
+  if (pathname === '/relay-listeners/options') {
+    const names = new Map(agents.map((agent) => [agent.id, agent.name]))
+    const ids = new Set(idsParam(url))
+    const excluded = new Set(idsParam(url, 'exclude_ids'))
+    const agentId = text(url.searchParams.get('agent_id'))
+    const rows = listeners
+      .map((listener) => ({ id: listener.id, name: listener.name, agent_id: listener.agent_id, agent_name: names.get(listener.agent_id) || listener.agent_id, host: listener.public_host, port: listener.listen_port, enabled: listener.enabled, status: listener.enabled ? 'active' : 'disabled', tags: listener.tags }))
+      .filter((row) => (!ids.size || ids.has(String(row.id)))
+        && !excluded.has(String(row.id))
+        && (!agentId || row.agent_id === agentId)
+        && (!q || `${row.id} ${row.name} ${row.host} ${row.port} ${row.agent_name} ${row.tags.join(' ')}`.toLowerCase().includes(q)))
+    if (url.searchParams.get('ids_only') === '1') {
+      const all = rows.slice(0, 10000).map((row) => row.id)
+      return json(route, { ids: all, total: rows.length, truncated: rows.length > all.length })
+    }
+    return json(route, pageOf(rows, url))
+  }
+  if (pathname === '/traffic-summaries') {
+    const known = new Set(agents.map((agent) => agent.id))
+    const summaries = {}
+    for (const id of idsParam(url, 'agent_ids').slice(0, 100)) {
+      if (!known.has(id)) continue
+      const bytes = scaleTrafficBytes(id)
+      summaries[id] = { used_bytes: bytes.rx_bytes + bytes.tx_bytes, quota_bytes: null, remaining_bytes: null, blocked: false, direction: 'both', cycle_start: '2026-12-01T00:00:00Z', cycle_end: '2027-01-01T00:00:00Z' }
+    }
+    return json(route, { summaries })
+  }
+  return undefined
+}
+
 function handleCore({ route, request, url, pathname }) {
   if (pathname === '/agents/monitor-stream') {
     return route.fulfill({
@@ -241,6 +339,8 @@ export async function fulfillPanelApi(route, state, scenarioModules) {
   const url = new URL(request.url())
   const pathname = url.pathname.replace(/^\/panel-api/, '') || '/'
   const ctx = { route, request, url, pathname, method: request.method(), json, L }
+  const scaled = handleScale(ctx)
+  if (scaled) return scaled
   const core = handleCore(ctx)
   if (core) return core
   for (const module of scenarioModules) {

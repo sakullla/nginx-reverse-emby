@@ -1,6 +1,50 @@
-import { nextTick, onBeforeUnmount, onMounted, onUpdated, watch } from 'vue'
-import { locale } from './index'
-import { ZH_TO_EN_EXACT, ZH_TO_EN_PATTERNS } from './phraseDictionary'
+import { nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
+import { locale, registerLocalePreparer } from './index'
+
+// The zh→en phrase dictionary is only needed for en-US, so it is a separate
+// chunk loaded on demand. dictionaryVersion lets computed callers of
+// translateZhText re-run once it arrives.
+let ZH_TO_EN_EXACT = null
+let ZH_TO_EN_PATTERNS = []
+let dictionaryLoad = null
+const dictionaryVersion = ref(0)
+
+export function isPhraseDictionaryLoaded() {
+  return ZH_TO_EN_EXACT !== null
+}
+
+/** Register the phrase dictionary directly (tests and preloading). */
+export function registerPhraseDictionary(dictionary) {
+  if (!dictionary || typeof dictionary !== 'object') return
+  ZH_TO_EN_EXACT = dictionary.ZH_TO_EN_EXACT || {}
+  ZH_TO_EN_PATTERNS = Array.isArray(dictionary.ZH_TO_EN_PATTERNS) ? dictionary.ZH_TO_EN_PATTERNS : []
+  dictionaryVersion.value += 1
+}
+
+/** Load the phrase dictionary once; resolves when translateZhText can use it. */
+export function loadPhraseDictionary() {
+  if (ZH_TO_EN_EXACT) return Promise.resolve()
+  if (!dictionaryLoad) {
+    dictionaryLoad = import('./phraseDictionary.js')
+      .then((module) => registerPhraseDictionary(module))
+      .catch((error) => {
+        dictionaryLoad = null
+        throw error
+      })
+  }
+  return dictionaryLoad
+}
+
+// Switching to en-US (setLocale/prepareLocale) waits for the dictionary.
+registerLocalePreparer({
+  isReady: (code) => code !== 'en-US' || isPhraseDictionaryLoaded(),
+  prepare: (code) => (code === 'en-US' ? loadPhraseDictionary() : undefined)
+})
+
+if (locale.value === 'en-US') loadPhraseDictionary().catch(() => {})
+watch(locale, (next) => {
+  if (next === 'en-US') loadPhraseDictionary().catch(() => {})
+})
 
 const CJK_RE = /[\u4e00-\u9fff]/
 const TRANSLATABLE_ATTRS = ['placeholder', 'title', 'aria-label', 'alt']
@@ -8,7 +52,10 @@ const SKIP_ELEMENT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT'])
 const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT'])
 
 export function translateZhText(raw) {
+  // Track the dictionary so computed callers update once it loads.
+  void dictionaryVersion.value
   if (typeof raw !== 'string' || !CJK_RE.test(raw)) return raw
+  if (!ZH_TO_EN_EXACT) return raw
   const match = raw.match(/^(\s*)([\s\S]*?)(\s*)$/)
   if (!match) return raw
   const [, leading, core, trailing] = match
@@ -53,6 +100,7 @@ export function createDomTranslator(rootEl) {
 
   let observer = null
   let isApplying = false
+  let disposed = false
 
   function processTextNode(node) {
     if (!node || node.nodeType !== 3) return
@@ -255,6 +303,12 @@ export function createDomTranslator(rootEl) {
       restoreAll()
       return
     }
+    if (!isPhraseDictionaryLoaded()) {
+      loadPhraseDictionary().then(() => {
+        if (!disposed && locale.value === 'en-US') apply('en-US')
+      }, () => {})
+      return
+    }
     isApplying = true
     try {
       pruneDisconnected()
@@ -266,6 +320,7 @@ export function createDomTranslator(rootEl) {
   }
 
   function disconnect() {
+    disposed = true
     stopObserver()
     restoreAll()
   }

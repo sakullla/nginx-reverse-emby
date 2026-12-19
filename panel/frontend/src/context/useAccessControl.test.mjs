@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient } from '@tanstack/vue-query'
 import { fetchCurrentActor } from '../api/access'
 import { clearCredentials, setSessionToken } from '../api/authState'
 import {
   accessManagementNavigation,
   accessNavForSession,
   accessNavigation,
+  bindAccessControlQueryClient,
+  CURRENT_ACTOR_QUERY_KEY,
   canChangeOwnPassword,
   filterPluginDetailForActor,
   isAccessManagementChildActive,
@@ -48,6 +51,44 @@ describe('useAccessControl identity changes', () => {
     await expect(pending).resolves.toBeNull()
     expect(access.actor.value).toBeNull()
     expect(access.loading.value).toBe(false)
+  })
+})
+
+describe('shared /auth/me query', () => {
+  afterEach(() => {
+    bindAccessControlQueryClient(null)
+    useAccessControl().clearActor()
+    clearCredentials()
+    vi.clearAllMocks()
+  })
+
+  it('sends one /auth/me for concurrent callers and reuses the cached actor', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    bindAccessControlQueryClient(queryClient)
+    fetchCurrentActor.mockResolvedValue({ id: 'admin', permissions: ['*'] })
+
+    const sidebar = useAccessControl()
+    const bottomNav = useAccessControl()
+    const [first, second] = await Promise.all([sidebar.refreshActor(), bottomNav.refreshActor()])
+    expect(fetchCurrentActor).toHaveBeenCalledTimes(1)
+    expect(first).toEqual({ id: 'admin', permissions: ['*'] })
+    expect(second).toEqual(first)
+    expect(queryClient.getQueryData(CURRENT_ACTOR_QUERY_KEY)).toEqual(first)
+
+    await sidebar.refreshActor()
+    expect(fetchCurrentActor).toHaveBeenCalledTimes(1)
+    await sidebar.refreshActor({ force: true })
+    expect(fetchCurrentActor).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares one in-flight request without a query client', async () => {
+    let resolveActor
+    fetchCurrentActor.mockReturnValue(new Promise((resolve) => { resolveActor = resolve }))
+    const access = useAccessControl()
+    const pending = Promise.all([access.refreshActor(), useAccessControl().refreshActor()])
+    resolveActor({ id: 'admin', permissions: ['*'] })
+    await pending
+    expect(fetchCurrentActor).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -3,6 +3,7 @@ import { unref } from 'vue'
 import * as api from '../api'
 import { messageStore } from '../stores/messages'
 import { invalidateResourceList, useResourceListQuery } from './useResourceListQuery'
+import { RELAY_LISTENER_OPTIONS_QUERY_KEY } from './useRelayListenerOptions'
 
 /** @deprecated Prefer useRelayListenersList for list pages; kept for per-agent consumers. */
 export function useRelayListeners(agentId) {
@@ -16,7 +17,11 @@ export function useRelayListeners(agentId) {
   })
 }
 
-/** Cross-agent flat list used by forms; not the paginated list-page path. */
+/**
+ * @deprecated Cross-agent flat list built from GET /agents plus one request
+ * per agent. Use useRelayListenerOptions (pickers) or useRelayListenersList
+ * (lists); deleted by T8 once no consumer remains.
+ */
 export function useAllRelayListeners() {
   return useQuery({
     queryKey: ['relayListeners', 'all'],
@@ -27,6 +32,8 @@ export function useAllRelayListeners() {
 /**
  * Paginated relay listeners list (/relay-listeners).
  * @param {{ agentFilter?: any, page?: any, pageSize?: any, q?: any, enabledFilter?: any, status?: any, filters?: any, enabled?: any }} options
+ * filters also carries the server-side sort, ownership (manual |
+ * service_managed) and excludeIds dimensions.
  */
 export function useRelayListenersList(options = {}) {
   return useResourceListQuery({
@@ -45,6 +52,7 @@ export function useRelayListenersList(options = {}) {
 
 function invalidateRelayListeners(qc) {
   invalidateResourceList(qc, 'relayListeners')
+  qc.invalidateQueries({ queryKey: [RELAY_LISTENER_OPTIONS_QUERY_KEY] })
   qc.invalidateQueries({ queryKey: ['agents'] })
 }
 

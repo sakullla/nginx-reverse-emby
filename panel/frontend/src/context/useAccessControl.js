@@ -6,9 +6,52 @@ import { locale } from '../i18n/index.js'
 const actor = ref(null)
 const loading = ref(false)
 const loadError = ref(null)
+// actorRequest orders refreshes (the latest one owns `loading`); actorEpoch
+// changes when the actor is cleared or the identity changes, dropping every
+// result still in flight.
 let actorRequest = 0
+let actorEpoch = 0
+
+/**
+ * /auth/me is one shared query: every caller of refreshActor (Sidebar,
+ * BottomNav, plugin pages) reads the same ['auth','me'] cache entry, so a
+ * page load sends one request and concurrent callers share it. The query
+ * client is bound by main.js; the credential identity boundary clears it.
+ */
+export const CURRENT_ACTOR_QUERY_KEY = Object.freeze(['auth', 'me'])
+export const CURRENT_ACTOR_STALE_MS = 30_000
+let actorQueryClient = null
+let inflightActor = null
+
+export function bindAccessControlQueryClient(queryClient) {
+  actorQueryClient = queryClient || null
+}
+
+export const currentActorQuery = Object.freeze({
+  queryKey: CURRENT_ACTOR_QUERY_KEY,
+  queryFn: () => fetchCurrentActor(),
+  staleTime: CURRENT_ACTOR_STALE_MS,
+  retry: false
+})
+
+function loadCurrentActor(force) {
+  if (actorQueryClient) {
+    return actorQueryClient.fetchQuery(force ? { ...currentActorQuery, staleTime: 0 } : currentActorQuery)
+  }
+  // No query client (unit tests): still share one in-flight request.
+  if (!inflightActor) {
+    inflightActor = Promise.resolve()
+      .then(() => fetchCurrentActor())
+      .finally(() => {
+        inflightActor = null
+      })
+  }
+  return inflightActor
+}
 
 onCredentialIdentityChange(() => {
+  inflightActor = null
+  actorEpoch += 1
   actorRequest += 1
   actor.value = null
   loading.value = false
@@ -146,27 +189,36 @@ export function useAccessControl() {
   const isBootstrap = computed(() => isBootstrapActor(actor.value))
   const canChangePassword = computed(() => canChangeOwnPassword(actor.value))
 
-  async function refreshActor() {
+  /**
+   * Load the current actor through the shared ['auth','me'] query. A fresh
+   * cached value is reused; pass { force: true } to bypass the cache (for
+   * example after the actor's own rights changed).
+   */
+  async function refreshActor({ force = false } = {}) {
     const request = ++actorRequest
+    const epoch = actorEpoch
     const generation = credentialVersion.value
+    const current = () => epoch === actorEpoch && generation === credentialVersion.value
     loading.value = true
     loadError.value = null
     try {
-      const nextActor = await fetchCurrentActor()
-      if (request !== actorRequest || generation !== credentialVersion.value) return null
+      const nextActor = await loadCurrentActor(force)
+      if (!current()) return null
+      // Concurrent callers share one request, so each of them gets the actor.
       actor.value = nextActor
       return actor.value
     } catch (error) {
-      if (request !== actorRequest || generation !== credentialVersion.value) return null
+      if (!current()) return null
       actor.value = null
       loadError.value = error
       throw error
     } finally {
-      if (request === actorRequest && generation === credentialVersion.value) loading.value = false
+      if (request === actorRequest && current()) loading.value = false
     }
   }
 
   function clearActor() {
+    actorEpoch += 1
     actorRequest += 1
     actor.value = null
     loading.value = false

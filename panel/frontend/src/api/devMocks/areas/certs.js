@@ -152,6 +152,7 @@ export async function issueCertificate(agentId, id) {
   return data.certificate
 }
 
+/** @deprecated Per-agent fan-out; use fetchCertificatesPage. Deleted by T8. */
 export async function fetchAllAgentsCertificates(agentIds) {
   if (isDev) {
     await sleep()
@@ -183,10 +184,38 @@ function listMockCertificates(agentId) {
   )
 }
 
+const CERT_SORT_ACCESSORS = Object.freeze({
+  id: (item) => Number(item.id),
+  domain: (item) => item.domain,
+  not_after: (item) => Date.parse(item.not_after || '') || 0,
+  status: (item) => item.status,
+  last_issue_at: (item) => Date.parse(item.last_issue_at || '') || 0
+})
+
+function expiringWithin(days) {
+  const value = Number(days)
+  if (!Number.isFinite(value) || value <= 0) return null
+  const limit = Date.now() + value * 24 * 60 * 60 * 1000
+  return (item) => {
+    const time = Date.parse(item?.not_after || '')
+    return Number.isFinite(time) && time <= limit
+  }
+}
+
+/**
+ * GET /certificates (paged): q (or "#id=N"), agent_id, enabled, status,
+ * plus sort (field or -field) and expiring_within_days (expired or expiring
+ * within N days), all applied before total and paging.
+ */
 export async function fetchCertificatesPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
-  return paginateMockItems(listMockCertificates(agentId), params)
+  const expiring = expiringWithin(params.expiringWithinDays ?? params.expiring_within_days)
+  return paginateMockItems(listMockCertificates(agentId), {
+    ...params,
+    filter: expiring || undefined,
+    sortAccessors: CERT_SORT_ACCESSORS
+  })
 }
 
 export { mockCertsByAgent, isMockSystemRelayCA }

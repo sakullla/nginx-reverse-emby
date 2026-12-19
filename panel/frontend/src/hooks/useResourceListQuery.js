@@ -108,7 +108,10 @@ export function useResourceListQuery({
         ...normalizeExtendedFilters(filters)
       })
     },
-    placeholderData: (previousData) => previousData
+    placeholderData: (previousData) => previousData,
+    // List pages render the page as-is; deep reactivity over hundreds of
+    // rows only costs time (02 ADR-7).
+    shallow: true
   })
 }
 

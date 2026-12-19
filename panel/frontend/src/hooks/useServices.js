@@ -63,13 +63,19 @@ function invalidateServices(qc, id) {
 
 /**
  * Paged service list (GET /services).
- * @param {{ kind?, agentId?, status?, tag?, q?, page?, pageSize?, sort?, enabled? }} options refs or values
- * Returns the vue-query result whose data is { items, total, page, page_size, counts }.
+ * @param {{ kind?, agentId?, viaAgentId?, egressProfileId?, relayListenerId?, status?, tag?, q?, page?, pageSize?, sort?, facets?, enabled? }} options refs or values
+ * agentId matches the entry node only; viaAgentId any node on the path.
+ * Returns the vue-query result whose data is { items, total, page, page_size, counts, facets };
+ * items carry the cycle traffic {used_bytes, cycle_start, cycle_end} when stats are on.
  */
 export function useServices(options = {}) {
   const params = computed(() => buildServiceListParams({
     kind: unref(options.kind),
     agentId: unref(options.agentId ?? options.agentFilter),
+    viaAgentId: unref(options.viaAgentId),
+    egressProfileId: unref(options.egressProfileId),
+    relayListenerId: unref(options.relayListenerId),
+    facets: unref(options.facets),
     status: unref(options.status),
     tag: unref(options.tag),
     q: unref(options.q),
@@ -81,21 +87,60 @@ export function useServices(options = {}) {
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'page', params.value]),
     queryFn: () => {
       const value = params.value
-      return api.fetchServicesPage({
-        kind: value.kind,
-        agentId: value.agent_id,
-        status: value.status,
-        tag: value.tag,
-        q: value.q,
-        page: value.page,
-        pageSize: value.page_size,
-        sort: value.sort
-      })
+      return api.fetchServicesPage(serviceFetchParams(value))
     },
     enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
     placeholderData: (previous) => previous,
-    refetchInterval: options.refetchInterval
+    refetchInterval: options.refetchInterval,
+    shallow: true
   })
+}
+
+/** buildServiceListParams output → fetchServicesPage/fetchAllServices arguments. */
+function serviceFetchParams(value) {
+  return {
+    kind: value.kind,
+    agentId: value.agent_id,
+    viaAgentId: value.via_agent_id,
+    egressProfileId: value.egress_profile_id,
+    relayListenerId: value.relay_listener_id,
+    facets: value.facets,
+    status: value.status,
+    tag: value.tag,
+    q: value.q,
+    page: value.page,
+    pageSize: value.page_size,
+    sort: value.sort
+  }
+}
+
+/**
+ * Tag facets of the service list (GET /services?facets=tags with a
+ * one-item page): [{ tag, count }] over every filter except tag, most used
+ * first. Replaces deriving tag options from /services?all.
+ */
+export function useServiceFacets(options = {}) {
+  const params = computed(() => buildServiceListParams({
+    kind: unref(options.kind),
+    agentId: unref(options.agentId ?? options.agentFilter),
+    viaAgentId: unref(options.viaAgentId),
+    status: unref(options.status),
+    q: unref(options.q),
+    facets: ['tags'],
+    page: 1,
+    pageSize: 1
+  }))
+  const query = useQuery({
+    queryKey: computed(() => [SERVICES_QUERY_KEY, 'facets', params.value]),
+    queryFn: () => api.fetchServicesPage(serviceFetchParams(params.value)),
+    enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
+    placeholderData: (previous) => previous,
+    shallow: true
+  })
+  const tags = computed(() => Object.entries(query.data.value?.facets?.tags || {})
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag)))
+  return Object.assign(query, { tags })
 }
 
 /** Every visible service matching the filters (pickers, search, counts by node). */
@@ -103,6 +148,9 @@ export function useAllServices(options = {}) {
   const params = computed(() => buildServiceListParams({
     kind: unref(options.kind),
     agentId: unref(options.agentId ?? options.agentFilter),
+    viaAgentId: unref(options.viaAgentId),
+    egressProfileId: unref(options.egressProfileId),
+    relayListenerId: unref(options.relayListenerId),
     status: unref(options.status),
     tag: unref(options.tag),
     q: unref(options.q),
@@ -112,17 +160,13 @@ export function useAllServices(options = {}) {
   return useQuery({
     queryKey: computed(() => [SERVICES_QUERY_KEY, 'all', params.value]),
     queryFn: () => {
-      const value = params.value
-      return api.fetchAllServices({
-        kind: value.kind,
-        agentId: value.agent_id,
-        status: value.status,
-        tag: value.tag,
-        q: value.q,
-        sort: value.sort
-      })
+      const { page, pageSize, ...value } = serviceFetchParams(params.value)
+      void page
+      void pageSize
+      return api.fetchAllServices(value)
     },
-    enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled))))
+    enabled: computed(() => (options.enabled === undefined ? true : Boolean(unref(options.enabled)))),
+    shallow: true
   })
 }
 

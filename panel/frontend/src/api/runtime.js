@@ -11,6 +11,18 @@ import {
   normalizeCertificate,
   normalizeTrafficSummary
 } from './serviceReferences.js'
+import {
+  buildAgentListParams,
+  buildAgentOptionsParams,
+  buildRelayListenerOptionsParams,
+  chunkTrafficSummaryIds,
+  normalizeAgentOption,
+  normalizeAgentsPageResponse,
+  normalizeIdList,
+  normalizeOptionsResponse,
+  normalizeRelayListenerOption,
+  normalizeTrafficSummaries
+} from './listContracts.js'
 export { consumeAgentMonitorStream } from './agentMonitor'
 export {
   fetchServicesPage,
@@ -70,6 +82,8 @@ function parseDownloadFilename(contentDisposition, fallback = 'nre-backup.tar.gz
   return plainMatch?.[1] || fallback
 }
 
+const RELAY_OWNERSHIP_VALUES = Object.freeze({ manual: 'manual', managed: 'service_managed', service_managed: 'service_managed' })
+
 /**
  * Build query params for control-plane list endpoints (T1/T2 contract).
  * Empty / all-agents filter omits agent_id so the backend returns every node.
@@ -77,8 +91,12 @@ function parseDownloadFilename(contentDisposition, fallback = 'nre-backup.tar.gz
  * Optional enabled (boolean) and status (string) are omitted when unset.
  * Optional filter dimensions (tags, certificate/egress/relay ids, sync,
  * referenced) are only sent when they carry a value.
+ * Server-side list extensions (02 ADR-3): sort (field or -field) for
+ * /relay-listeners and /certificates, ownership (manual | service_managed;
+ * "managed" is accepted) and exclude_ids for /relay-listeners, and
+ * expiring_within_days for /certificates.
  */
-export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, enabled, status, tags, certificateId, egressProfileId, relayListenerId, sync, referenced } = {}) {
+export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, enabled, status, tags, certificateId, egressProfileId, relayListenerId, sync, referenced, sort, ownership, excludeIds, expiringWithinDays } = {}) {
   const params = {}
   const rawAgent = agentId != null ? agentId : agentFilter
   if (rawAgent != null && rawAgent !== '' && rawAgent !== '__all__' && rawAgent !== 'all' && rawAgent !== '*') {
@@ -107,6 +125,14 @@ export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, 
   if (typeof referenced === 'boolean') {
     params.referenced = referenced
   }
+  const sortValue = sort == null ? '' : String(sort).trim()
+  if (/^-?[a-z_]+$/i.test(sortValue)) params.sort = sortValue
+  const ownershipValue = RELAY_OWNERSHIP_VALUES[String(ownership ?? '').trim().toLowerCase()]
+  if (ownershipValue) params.ownership = ownershipValue
+  const excluded = normalizeIdList(excludeIds)
+  if (excluded.length) params.exclude_ids = excluded.join(',')
+  const expiring = Number(expiringWithinDays)
+  if (Number.isFinite(expiring) && expiring > 0) params.expiring_within_days = String(Math.trunc(expiring))
   return params
 }
 
@@ -247,9 +273,56 @@ export async function importBackup(file) {
   return normalizeBackupImportResult(data)
 }
 
+/** Full agent list (GET /agents without list params). Pages use fetchAgentsPage/fetchAgentOptions. */
 export async function fetchAgents() {
   const { data } = await api.get('/agents')
   return normalizeAgentList(data.agents)
+}
+
+/**
+ * GET /agents in paged mode (any of page, page_size, q, status, mode, tag,
+ * sort): { items, total, page, page_size, counts: { all, online, offline,
+ * failed, pending, upgrade } }. Counts follow every filter except status.
+ */
+export async function fetchAgentsPage(params = {}) {
+  const { data } = await api.get('/agents', { params: buildAgentListParams(params) })
+  return normalizeAgentsPageResponse(data)
+}
+
+/**
+ * GET /agents/options: picker rows { items:[{ id, name, status, online,
+ * mode, tags, host, last_seen }], total, page, page_size }. Pass ids to
+ * resolve selected agents and idsOnly: true for { ids, total, truncated }
+ * of every match (select all matching, capped at 10000).
+ */
+export async function fetchAgentOptions(params = {}) {
+  const idsOnly = params.idsOnly === true || params.ids_only === true
+  const { data } = await api.get('/agents/options', { params: buildAgentOptionsParams(params) })
+  return normalizeOptionsResponse(data, normalizeAgentOption, { idsOnly })
+}
+
+/**
+ * GET /relay-listeners/options: picker rows { items:[{ id, name, agent_id,
+ * agent_name, host, port, enabled, status, tags }], total, page, page_size }.
+ * Filters: q, agentId, enabled, excludeIds, ids; idsOnly: true returns
+ * { ids, total, truncated }.
+ */
+export async function fetchRelayListenerOptions(params = {}) {
+  const idsOnly = params.idsOnly === true || params.ids_only === true
+  const { data } = await api.get('/relay-listeners/options', { params: buildRelayListenerOptionsParams(params) })
+  return normalizeOptionsResponse(data, normalizeRelayListenerOption, { idsOnly, idType: 'number' })
+}
+
+/**
+ * GET /traffic-summaries?agent_ids=a,b: lightweight cycle summaries for the
+ * given agents, { agentId: { used_bytes, quota_bytes, remaining_bytes,
+ * blocked, direction, cycle_start, cycle_end } }. Ids are sent in batches of
+ * at most 100; agents the actor cannot see are absent.
+ */
+export async function fetchTrafficSummaries(agentIds = []) {
+  const chunks = chunkTrafficSummaryIds(agentIds)
+  const results = await Promise.all(chunks.map((ids) => api.get('/traffic-summaries', { params: { agent_ids: ids.join(',') } })))
+  return Object.assign({}, ...results.map(({ data }) => normalizeTrafficSummaries(data)))
 }
 
 export async function fetchEgressProfiles() {
@@ -345,6 +418,11 @@ export async function issueCertificate(agentId, id) {
   return mutationResource(data, 'certificate', normalizeCertificate)
 }
 
+/**
+ * @deprecated Per-agent fan-out (one request per agent). Use
+ * fetchCertificatesPage (server-side filters) instead; deleted by T8 once no
+ * consumer remains.
+ */
 export async function fetchAllAgentsCertificates(agentIds) {
   const results = await Promise.allSettled(
     agentIds.map((agentId) =>
@@ -357,6 +435,11 @@ export async function fetchAllAgentsCertificates(agentIds) {
   return results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
 }
 
+/**
+ * @deprecated Per-agent fan-out (one request per agent). Use
+ * fetchRelayListenersPage or fetchRelayListenerOptions; deleted by T8 once no
+ * consumer remains.
+ */
 export async function fetchAllAgentsRelayListeners(agentIds) {
   const results = await Promise.allSettled(
     agentIds.map((agentId) =>
@@ -376,6 +459,11 @@ export async function fetchRelayListeners(agentId) {
   return data.listeners || []
 }
 
+/**
+ * @deprecated GET /agents plus one request per agent. Use
+ * fetchRelayListenerOptions (pickers) or fetchRelayListenersPage (lists);
+ * deleted by T8 once no consumer remains.
+ */
 export async function fetchAllRelayListeners() {
   const agents = await fetchAgents()
   const activeAgents = Array.isArray(agents)

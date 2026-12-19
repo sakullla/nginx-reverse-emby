@@ -48,15 +48,32 @@ function normalizeSort(value) {
   return SERVICE_SORT_KEYS.includes(key) ? raw : ''
 }
 
+/** Facets GET /services can aggregate (facets=tags → { tags: { tag: count } }). */
+export const SERVICE_LIST_FACETS = Object.freeze(['tags'])
+
+function positiveId(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? String(Math.trunc(number)) : ''
+}
+
 /**
  * Query params for GET /services. Unset dimensions are omitted; kind "all"
  * and the all-agents filter mean no filter. page_size is clamped to the
  * backend maximum. Omitting page/page_size (all: true) lists every service.
+ *
+ * agentId (agent_id) selects the entry node only; viaAgentId (via_agent_id)
+ * selects services whose path uses the node anywhere. facets ('tags' or
+ * ['tags']) asks for tag counts over the other filters.
  */
 export function buildServiceListParams({
   kind,
   agentId,
   agentFilter,
+  viaAgentId,
+  via_agent_id: viaAgentIdAlias,
+  egressProfileId,
+  relayListenerId,
+  facets,
   status,
   tag,
   tags,
@@ -72,6 +89,12 @@ export function buildServiceListParams({
   if (SERVICE_KINDS.includes(kindValue)) params.kind = kindValue
   const agent = text(agentId != null ? agentId : agentFilter)
   if (!ALL_AGENT_FILTERS.has(agent)) params.agent_id = agent
+  const via = text(viaAgentId != null ? viaAgentId : viaAgentIdAlias)
+  if (!ALL_AGENT_FILTERS.has(via)) params.via_agent_id = via
+  const egress = positiveId(egressProfileId)
+  if (egress) params.egress_profile_id = egress
+  const listener = positiveId(relayListenerId)
+  if (listener) params.relay_listener_id = listener
   const statusValue = text(status).toLowerCase()
   if (statusValue) params.status = statusValue
   const tagValue = text(tag) || (Array.isArray(tags) ? text(tags.find((item) => text(item))) : '')
@@ -80,6 +103,10 @@ export function buildServiceListParams({
   if (query) params.q = query
   const sortValue = normalizeSort(sort)
   if (sortValue) params.sort = sortValue
+  const facetList = (Array.isArray(facets) ? facets : text(facets).split(','))
+    .map((item) => text(item).toLowerCase())
+    .filter((item) => SERVICE_LIST_FACETS.includes(item))
+  if (facetList.length) params.facets = [...new Set(facetList)].join(',')
   if (!all) {
     params.page = positiveInteger(page) || 1
     const size = positiveInteger(pageSize != null ? pageSize : pageSizeAlias) || 20
@@ -114,10 +141,50 @@ export function normalizeServiceView(raw) {
   }
 }
 
-/** Normalize the list envelope into { items, total, page, page_size, counts }. */
+function normalizeServiceTraffic(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const used = Number(raw.used_bytes)
+  return {
+    used_bytes: Number.isFinite(used) && used >= 0 ? used : 0,
+    cycle_start: text(raw.cycle_start),
+    cycle_end: text(raw.cycle_end)
+  }
+}
+
+function normalizeCountMap(raw) {
+  const out = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [key, value] of Object.entries(raw)) {
+    const name = text(key)
+    const number = Number(value)
+    if (name && Number.isFinite(number) && number > 0) out[name] = Math.trunc(number)
+  }
+  return out
+}
+
+/** Normalize the facets object: { tags: { tag: count } } (absent facets are omitted). */
+export function normalizeServiceFacets(raw) {
+  const facets = {}
+  if (!raw || typeof raw !== 'object') return facets
+  for (const [name, counts] of Object.entries(raw)) facets[name] = normalizeCountMap(counts)
+  return facets
+}
+
+/**
+ * Normalize the list envelope into { items, total, page, page_size, counts, facets }.
+ * Items keep the per-page traffic {used_bytes, cycle_start, cycle_end} when the
+ * backend includes it (omitted while traffic stats are disabled).
+ */
 export function normalizeServiceListResponse(data = {}) {
   const raw = Array.isArray(data?.services) ? data.services : (Array.isArray(data?.items) ? data.items : [])
-  const items = raw.map((item) => normalizeServiceView(item))
+  const items = raw.map((item) => {
+    const view = normalizeServiceView(item)
+    if (!view || typeof view !== 'object') return view
+    const traffic = normalizeServiceTraffic(item?.traffic)
+    if (traffic) view.traffic = traffic
+    else delete view.traffic
+    return view
+  })
   const total = Number(data?.total)
   const page = Number(data?.page)
   const pageSize = Number(data?.page_size)
@@ -132,7 +199,8 @@ export function normalizeServiceListResponse(data = {}) {
       web: Number(counts.web) || 0,
       port: Number(counts.port) || 0,
       attention: Number(counts.attention) || 0
-    }
+    },
+    facets: normalizeServiceFacets(data?.facets)
   }
 }
 

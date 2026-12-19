@@ -4,10 +4,16 @@ import { mockAgents } from './_agentFixtures.js'
 import { mockServicesOnAgent } from './services.js'
 import { mockRelayListenersByAgent } from './relay.js'
 import { readMockScenario } from './_scenarios.js'
+import { scaleTrafficBytes } from '../../../../scripts/capture/scale.mjs'
+
+const scaleScenario = readMockScenario().scale
+const MOCK_CYCLE_START = '2026-05-01T00:00:00Z'
+const MOCK_CYCLE_END = '2026-06-01T00:00:00Z'
 
 function getMockStats(agentId) {
-  const rx = agentId === 'local' ? 4_625_219_584 : 712_441_856
-  const tx = agentId === 'local' ? 9_219_637_248 : 1_284_505_600
+  const scaled = scaleScenario ? scaleTrafficBytes(agentId) : null
+  const rx = scaled ? scaled.rx_bytes : (agentId === 'local' ? 4_625_219_584 : 712_441_856)
+  const tx = scaled ? scaled.tx_bytes : (agentId === 'local' ? 9_219_637_248 : 1_284_505_600)
   const services = mockServicesOnAgent(agentId)
   const relayListeners = mockRelayListenersByAgent[agentId] || []
   const bucketMap = (items, rxBase, txBase) => Object.fromEntries(items.map((item, index) => [
@@ -108,8 +114,8 @@ function buildMockTrafficSummary(agentId) {
   return {
     agent_id: id,
     policy: { ...policy },
-    cycle_start: '2026-05-01T00:00:00Z',
-    cycle_end: '2026-06-01T00:00:00Z',
+    cycle_start: MOCK_CYCLE_START,
+    cycle_end: MOCK_CYCLE_END,
     rx_bytes: total.rx_bytes,
     tx_bytes: total.tx_bytes,
     accounted_bytes: usedBytes,
@@ -199,6 +205,51 @@ export async function fetchTrafficSummary(agentId) {
   }
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/traffic-summary`)
   return data.summary
+}
+
+/** Lightweight per-agent summary, the /traffic-summaries entry shape. */
+function buildMockTrafficSummaryLite(agentId) {
+  const summary = buildMockTrafficSummary(agentId)
+  return {
+    used_bytes: summary.used_bytes,
+    quota_bytes: summary.monthly_quota_bytes,
+    remaining_bytes: summary.remaining_bytes,
+    blocked: summary.blocked === true,
+    direction: summary.policy?.direction || 'both',
+    cycle_start: summary.cycle_start,
+    cycle_end: summary.cycle_end
+  }
+}
+
+/**
+ * GET /traffic-summaries?agent_ids=a,b (at most 100 ids per request):
+ * { [agentId]: { used_bytes, quota_bytes, remaining_bytes, blocked,
+ * direction, cycle_start, cycle_end } }. Unknown agents are left out, as the
+ * backend leaves out agents the actor cannot see.
+ */
+export async function fetchTrafficSummaries(agentIds = []) {
+  await sleep(200)
+  const known = new Set(mockAgents.map((agent) => String(agent.id)))
+  const summaries = {}
+  for (const raw of Array.isArray(agentIds) ? agentIds : []) {
+    const id = String(raw || '').trim()
+    if (!id || !known.has(id) || summaries[id]) continue
+    summaries[id] = buildMockTrafficSummaryLite(id)
+  }
+  return summaries
+}
+
+/** Cycle traffic of one service (its entry node's service bucket), as /services items carry it. */
+export function mockServiceTrafficUsage(service) {
+  const agentId = String(service?.entry_agent_id || '')
+  if (!agentId) return null
+  const policy = ensureMockTrafficPolicy(agentId)
+  const bucket = getMockStats(agentId).traffic.services[String(service.id)]
+  return {
+    used_bytes: bucket ? trafficAccountedBytes(bucket, policy.direction) : 0,
+    cycle_start: MOCK_CYCLE_START,
+    cycle_end: MOCK_CYCLE_END
+  }
 }
 
 export async function fetchTrafficTrend(agentId, params = {}) {

@@ -176,10 +176,51 @@ function mockItemMatchesQuery(item, q) {
   return mockItemSearchText(item).includes(q)
 }
 
+/** Comma list or array of ids → trimmed, de-duplicated strings. */
+function parseMockIdList(value) {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(',')
+  return [...new Set(raw.map((item) => String(item ?? '').trim()).filter(Boolean))]
+}
+
+/**
+ * Sort by `field` or `-field` with the given accessors; ties keep the id
+ * order. Unknown fields keep the input order.
+ */
+function sortMockItems(items, order, accessors = {}) {
+  const raw = String(order || '').trim()
+  if (!raw) return items
+  const desc = raw.startsWith('-')
+  const accessor = accessors[raw.replace(/^-/, '')]
+  if (typeof accessor !== 'function') return items
+  const compare = (left, right) => {
+    const a = accessor(left)
+    const b = accessor(right)
+    if (typeof a === 'number' && typeof b === 'number') return a - b
+    return String(a ?? '').toLowerCase().localeCompare(String(b ?? '').toLowerCase())
+  }
+  return [...items].sort((left, right) => {
+    const primary = desc ? compare(right, left) : compare(left, right)
+    if (primary) return primary
+    return String(left?.id ?? '').localeCompare(String(right?.id ?? ''), undefined, { numeric: true })
+  })
+}
+
+/**
+ * Exact id search: q "#id=N" matches the item id only (handled server-side
+ * by the backend list endpoints so total and paging stay correct).
+ */
+function mockExactIdQuery(q) {
+  const match = /^#id=(\S+)$/i.exec(String(q || '').trim())
+  return match ? match[1] : null
+}
+
 function paginateMockItems(items, params = {}) {
   const { page, pageSize, q } = resolveMockListPagination(params)
   let filtered = Array.isArray(items) ? items : []
-  if (q) {
+  const exactId = mockExactIdQuery(q)
+  if (exactId != null) {
+    filtered = filtered.filter((item) => String(item?.id) === exactId)
+  } else if (q) {
     filtered = filtered.filter((item) => mockItemMatchesQuery(item, q))
   }
   if (typeof params.enabled === 'boolean') {
@@ -188,6 +229,12 @@ function paginateMockItems(items, params = {}) {
   const status = params.status == null ? '' : String(params.status).trim().toLowerCase()
   if (status) {
     filtered = filtered.filter((item) => String(item?.status || '').trim().toLowerCase() === status)
+  }
+  if (typeof params.filter === 'function') {
+    filtered = filtered.filter(params.filter)
+  }
+  if (params.sort && params.sortAccessors) {
+    filtered = sortMockItems(filtered, params.sort, params.sortAccessors)
   }
   const total = filtered.length
   const start = (page - 1) * pageSize
@@ -215,5 +262,8 @@ export {
   resolveMockListAgentId,
   resolveMockListPagination,
   mockItemSearchText,
+  mockExactIdQuery,
+  parseMockIdList,
+  sortMockItems,
   paginateMockItems
 }
