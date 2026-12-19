@@ -19,7 +19,9 @@
     <div
       v-if="open"
       :id="panelId"
+      ref="panelRef"
       class="svc-views__panel"
+      :style="panelShift ? { transform: `translateX(${panelShift}px)` } : undefined"
       role="dialog"
       :aria-label="t('serviceCenter.views.title')"
       data-testid="services-saved-views-panel"
@@ -100,7 +102,13 @@ const inputId = `${panelId}-name`
 const rootRef = ref(null)
 const triggerRef = ref(null)
 const inputRef = ref(null)
+const panelRef = ref(null)
 const open = ref(false)
+// Horizontal shift (px) that keeps the right-anchored panel inside the
+// viewport, e.g. when the phone layout turns the trigger icon-only and it sits
+// left of the panel width.
+const panelShift = ref(0)
+const VIEWPORT_INSET = 16
 const draftName = ref('')
 const views = ref(readSavedViews())
 
@@ -121,6 +129,27 @@ function summarize(query = {}) {
   return parts.join(' · ') || t('serviceCenter.views.allServices')
 }
 
+// Measure the unshifted panel and move it back inside the viewport with a
+// 1rem inset (the panel width is capped at 100vw - 2rem, so it always fits).
+async function clampPanel() {
+  if (!open.value) return
+  panelShift.value = 0
+  await nextTick()
+  const panel = panelRef.value
+  if (!panel || typeof panel.getBoundingClientRect !== 'function') return
+  const rect = panel.getBoundingClientRect()
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0
+  if (!viewportWidth || !rect.width) return
+  let shift = 0
+  if (rect.left < VIEWPORT_INSET) shift = VIEWPORT_INSET - rect.left
+  else if (rect.right > viewportWidth - VIEWPORT_INSET) shift = viewportWidth - VIEWPORT_INSET - rect.right
+  panelShift.value = Math.round(shift)
+}
+
+function onWindowResize() {
+  clampPanel()
+}
+
 function onDocumentPointerDown(event) {
   if (rootRef.value?.contains(event.target)) return
   close(false)
@@ -134,14 +163,17 @@ async function toggle() {
   views.value = readSavedViews()
   open.value = true
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
-  await nextTick()
+  window.addEventListener('resize', onWindowResize)
+  await clampPanel()
   inputRef.value?.focus({ preventScroll: true })
 }
 
 function close(restoreFocus) {
   if (!open.value) return
   open.value = false
+  panelShift.value = 0
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  window.removeEventListener('resize', onWindowResize)
   if (restoreFocus) triggerRef.value?.focus({ preventScroll: true })
 }
 
@@ -163,6 +195,7 @@ function save() {
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  window.removeEventListener('resize', onWindowResize)
 })
 </script>
 

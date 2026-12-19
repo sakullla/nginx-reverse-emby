@@ -74,6 +74,49 @@ export function serviceFirstScreenProblems(metric, width) {
   return problems
 }
 
+// Open popovers (menus, pickers, panels, tips) must stay inside the viewport
+// horizontally. The capture overflow check misses content pushed off the left
+// edge (it does not grow scrollWidth), so scenarios measure the rects of their
+// open popovers with measurePopoverRects and check them with
+// popoverViewportProblems.
+
+// Bounding rects of the visible elements matching each selector.
+export async function measurePopoverRects(page, selectors) {
+  return await page.evaluate((list) => {
+    const rects = []
+    for (const selector of list) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (!el.getClientRects().length) continue
+        const style = getComputedStyle(el)
+        if (style.visibility === 'hidden' || style.display === 'none') continue
+        const rect = el.getBoundingClientRect()
+        if (!rect.width || !rect.height) continue
+        rects.push({ selector, left: Math.round(rect.left * 10) / 10, right: Math.round(rect.right * 10) / 10 })
+      }
+    }
+    return { viewportWidth: window.innerWidth, rects }
+  }, selectors)
+}
+
+// Problems for rects outside 0..viewportWidth (0.5px rounding tolerance);
+// empty when every popover fits. `missing` lists selectors that must be open.
+export function popoverViewportProblems(measure, { name = 'popover', width, required = [] } = {}) {
+  const problems = []
+  const viewportWidth = Number(measure?.viewportWidth) || Number(width) || 0
+  const rects = Array.isArray(measure?.rects) ? measure.rects : []
+  for (const selector of required) {
+    if (!rects.some((rect) => rect.selector === selector)) {
+      problems.push(`${name}: expected an open ${selector} at ${width ?? viewportWidth}px`)
+    }
+  }
+  for (const rect of rects) {
+    if (rect.left < -0.5 || rect.right > viewportWidth + 0.5) {
+      problems.push(`${name}: ${rect.selector} spans x=${rect.left}..${rect.right} outside the 0..${viewportWidth} viewport`)
+    }
+  }
+  return problems
+}
+
 // Long tasks (PerformanceObserver "longtask", ≥50ms main-thread blocks) are
 // reported to the capture through the `__nreRecordLongTask` binding so they
 // survive navigations inside a step. Passed to context.addInitScript.

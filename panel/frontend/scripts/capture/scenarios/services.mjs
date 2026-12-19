@@ -6,8 +6,10 @@
 // intent-grouped advanced options) and delete modal.
 // Also checks the density target: >= 14 complete rows in the viewport at
 // 1360x1000, >= 13 (zh-CN) / >= 12 (en-US) at 900x1000 (two-line rows),
-// >= 5 at 390 with the first row completely visible within 844px, and that
-// the list
+// >= 5 at 390 with the first row completely visible within 844px, that
+// every opened popover (saved views, filter row, entry NodePicker, row menu,
+// page InfoTip) and the toolbar tools stay inside 0..viewport width
+// (metrics.mjs popoverViewportProblems), and that the list
 // never asks for /services?all, the full /agents list or per-node relay
 // listener / traffic lists (record with NRE_CAPTURE_RECORD_REQUESTS=1; the
 // services-first-load step holds only the first load of /services).
@@ -15,6 +17,7 @@
 // parallel cutover, id=3 cert failed, id=4 deleting, id=5 Minecraft) so the
 // scenario works cleanly against both Vite dev server and preview builds.
 import { isLargeScale } from '../fixtures.mjs'
+import { measurePopoverRects, popoverViewportProblems } from '../metrics.mjs'
 
 function isAttentionService(service) {
   if (!service) return false
@@ -278,11 +281,29 @@ export const steps = [
         return route.fallback()
       }
 
+      // Open popovers (and the toolbar tools they hang from) must stay inside
+      // 0..viewport width; content pushed off the left edge does not show up
+      // in the capture overflow check.
+      const popoverProblems = []
+      const TOOLBAR_TOOLS = [
+        '[data-testid="services-filters"] .filter-toolbar__tools',
+        '[data-testid="services-filter-toggle"]',
+        '[data-testid="services-saved-views-trigger"]',
+        '[data-testid="services-view-toggle"]'
+      ]
+      const checkPopovers = async (name, selectors, required = selectors) => {
+        const measure = await measurePopoverRects(page, selectors)
+        const problems = popoverViewportProblems(measure, { name, width, required })
+        if (problems.length) popoverProblems.push(...problems)
+        console.log(`services popovers @${width} ${name}: ${measure.rects.map((rect) => `${rect.selector}=${rect.left}..${rect.right}`).join(', ')}`)
+      }
+
       const openRowMenuAndSelect = async (rowTestId, itemId) => {
         const row = page.locator(`[data-testid="${rowTestId}"]`)
         await row.locator('.base-menu__trigger').click()
         const menuItem = row.locator(`[data-menu-item="${itemId}"]`)
         await menuItem.waitFor({ timeout: 4000 })
+        await checkPopovers(`services-row-menu-${itemId}`, [`[data-testid="${rowTestId}"] .base-menu__panel`])
         await menuItem.click()
       }
 
@@ -353,6 +374,15 @@ export const steps = [
         }
         console.log(`services density @${width}: ${density.visible}/${density.total} rows visible, first=(${density.firstTop}..${density.firstBottom}), backendVisible=${density.backendVisible}`)
         await capture('services-list')
+        await checkPopovers('services-list-tools', TOOLBAR_TOOLS)
+
+        // Page explanation InfoTip (bottom placement next to the title).
+        await page.locator('[data-testid="services-page-info"] [data-testid="info-tip-trigger"]').click()
+        await page.locator('[data-testid="info-tip-bubble"]').waitFor({ timeout: 4000 })
+        await page.waitForTimeout(150)
+        await checkPopovers('services-page-info', ['[data-testid="info-tip-bubble"]'])
+        await page.keyboard.press('Escape')
+        await page.locator('[data-testid="info-tip-bubble"]').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
 
         // 1b. Needs-Attention one-click filter capsule (?status=attention)
         const attentionBtn = page.locator('[data-testid="services-attention-filter"]')
@@ -410,10 +440,12 @@ export const steps = [
           await filterToggle.click()
           await capture('services-filter-row-open')
         }
+        await checkPopovers('services-filter-row-open', ['[data-testid="services-filter-row"]', ...TOOLBAR_TOOLS])
         await page.locator('[data-testid="services-filter-row"]').waitFor({ timeout: 5000 })
         await page.locator('[data-testid="services-filter-agent"] .resource-picker__trigger').click()
         await page.locator('.resource-picker__panel [role="option"]').first().waitFor({ timeout: 5000 })
         await capture('services-filter-panel')
+        await checkPopovers('services-filter-panel', ['.resource-picker__panel'])
         await page.keyboard.press('Escape')
         await page.waitForTimeout(200)
 
@@ -421,6 +453,7 @@ export const steps = [
         await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ timeout: 4000 })
         await page.locator('[data-testid="services-view-name"]').fill(L('需关注的网站', 'Websites needing attention'))
         await capture('services-saved-views')
+        await checkPopovers('services-saved-views', ['[data-testid="services-saved-views-panel"]', ...TOOLBAR_TOOLS])
         await page.keyboard.press('Escape')
         await page.locator('[data-testid="services-saved-views-panel"]').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {})
 
@@ -497,7 +530,8 @@ export const steps = [
       } finally {
         await page.unroute('**/panel-api/**', routeHandler)
       }
-      if (densityProblems.length) throw new Error(densityProblems.join('; '))
+      const stepProblems = [...densityProblems, ...popoverProblems]
+      if (stepProblems.length) throw new Error(stepProblems.join('; '))
     }
   }
 ]

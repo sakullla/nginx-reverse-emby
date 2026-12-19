@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PHONE_VIEWPORT_HEIGHT, serviceFirstScreenProblems } from './metrics.mjs'
+import { PHONE_VIEWPORT_HEIGHT, popoverViewportProblems, serviceFirstScreenProblems } from './metrics.mjs'
 
 const metric = (overrides = {}) => ({
   viewport: { width: 390, height: 1000 },
@@ -51,5 +51,30 @@ describe('serviceFirstScreenProblems', () => {
   it('has no density row-count failures at intermediate widths (900px / 1024px)', () => {
     expect(serviceFirstScreenProblems(metric({ visibleRows: 0, firstRowTop: 2000, firstRowBottom: 2100 }), 900)).toEqual([])
     expect(serviceFirstScreenProblems(metric({ viewport: { width: 1024, height: 1000 }, visibleRows: 8, firstRowTop: 280, firstRowBottom: 336 }), 1024)).toEqual([])
+  })
+})
+
+describe('popoverViewportProblems', () => {
+  const panel = '[data-testid="services-saved-views-panel"]'
+
+  it('passes when every open popover is inside 0..viewport width', () => {
+    expect(popoverViewportProblems({ viewportWidth: 390, rects: [{ selector: panel, left: 16, right: 354 }] }, { width: 390, required: [panel] })).toEqual([])
+    expect(popoverViewportProblems({ viewportWidth: 390, rects: [{ selector: panel, left: 0, right: 390 }] }, { width: 390 })).toEqual([])
+  })
+
+  it('fails a panel cut off at the left edge (the T7-A4 saved-views regression)', () => {
+    const problems = popoverViewportProblems({ viewportWidth: 390, rects: [{ selector: panel, left: -48, right: 290 }] }, { name: 'services-saved-views', width: 390 })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('x=-48..290')
+    expect(problems[0]).toContain('services-saved-views')
+  })
+
+  it('fails a panel overflowing the right edge and tolerates sub-pixel rounding', () => {
+    expect(popoverViewportProblems({ viewportWidth: 390, rects: [{ selector: panel, left: 60, right: 398 }] }, { width: 390 })).toHaveLength(1)
+    expect(popoverViewportProblems({ viewportWidth: 390, rects: [{ selector: panel, left: -0.4, right: 390.4 }] }, { width: 390 })).toEqual([])
+  })
+
+  it('reports a required popover that is not open', () => {
+    expect(popoverViewportProblems({ viewportWidth: 390, rects: [] }, { width: 390, required: [panel] })[0]).toContain('expected an open')
   })
 })
