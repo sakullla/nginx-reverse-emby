@@ -44,6 +44,7 @@
             <BaseInput
               v-model="draft.policy_ref_id"
               mono
+              :invalid="Boolean(policyIdError)"
               :placeholder="t('serviceFields.policyLogging.policyIdPlaceholder')"
               data-testid="policy-ref-id-input"
             />

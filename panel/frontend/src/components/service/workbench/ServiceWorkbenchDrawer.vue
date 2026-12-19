@@ -166,6 +166,7 @@ const createResult = ref(null)
 const idempotencyKey = ref(newServiceIdempotencyKey())
 const formDirty = ref(false)
 let bypassDiscardGuard = false
+let lastDraftChangeSig = ''
 
 // Non-blocking preview state
 const previewData = ref(null)
@@ -220,6 +221,7 @@ function resetSession() {
   phase.value = 'form'
   overrideCreateAgain.value = false
   bypassDiscardGuard = false
+  lastDraftChangeSig = ''
   idempotencyKey.value = newServiceIdempotencyKey()
   sessionCounter.value += 1
 }
@@ -267,8 +269,18 @@ function scheduleNonBlockingPreview(input, ready) {
 
 function handleDraftChange(payload) {
   formDirty.value = Boolean(payload?.dirty)
-  if (activeMode.value !== 'edit' && phase.value === 'form') {
+  if (phase.value !== 'form') return
+  const sig = JSON.stringify([
+    payload?.input ?? null,
+    payload?.missing?.length ?? 0,
+    Object.keys(payload?.localErrors || {}).length,
+    Boolean(payload?.dirty)
+  ])
+  if (lastDraftChangeSig && sig !== lastDraftChangeSig && Object.keys(serverErrors.value).length > 0) {
     serverErrors.value = {}
+  }
+  lastDraftChangeSig = sig
+  if (activeMode.value !== 'edit') {
     scheduleNonBlockingPreview(payload?.input, Boolean(payload?.ready))
   }
 }
@@ -396,6 +408,7 @@ function handleCreateAnother() {
   clearErrors()
   createResult.value = null
   formDirty.value = false
+  lastDraftChangeSig = ''
   idempotencyKey.value = newServiceIdempotencyKey()
   overrideCreateAgain.value = true
   phase.value = 'form'

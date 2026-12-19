@@ -476,6 +476,163 @@ describe('ServiceSettingsEditor — Unified 5-section workbench & low-friction s
     expect(wrapper.vm.hasLocalValidationErrors).toBe(true)
     expect(wrapper.emitted('save')).toBeUndefined()
     expect(wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="policy-ref-overlay-textarea"]').element)
+    wrapper.unmount()
+
+    // Server error on policy_ref ID (without invalid overlay) focuses policy-ref-id-input
+    const idErrWrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: serviceWithPolicy,
+        errors: { policy_ref: 'Unknown policy id' }
+      }
+    })
+    await flushPromises()
+    expect(idErrWrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(idErrWrapper.get('[data-testid="policy-ref-id-input"] input').element)
+    idErrWrapper.unmount()
+  })
+
+  it('preserves unsaved edits, expanded sections, and open confirm modal when props.service refreshes with runtime-only polling changes', async () => {
+    const settlingService = {
+      ...BASE_WEB_SERVICE,
+      status: 'pending',
+      nodes: [{ agent_id: 'local', state: 'pending', applied_revision: 1, desired_revision: 2 }]
+    }
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: settlingService,
+        agents: AGENTS
+      }
+    })
+
+    // User makes unsaved edits, expands an advanced section, and opens confirm modal via domain change
+    await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Emby In-Progress')
+    await wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('new-media.example.com')
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
+
+    // Simulate 3s runtime polling delivering a new object reference with updated status/nodes only
+    await wrapper.setProps({
+      service: {
+        ...settlingService,
+        status: 'active',
+        nodes: [{ agent_id: 'local', state: 'applied', applied_revision: 2, desired_revision: 2 }]
+      }
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="editor-service-name-input"] input').element.value).toBe('Emby In-Progress')
+    expect(wrapper.get('[data-testid="frontend-host-input"] input').element.value).toBe('new-media.example.com')
+    expect(wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
+
+    // When editable config actually changes from server (e.g. after save or switching service), draft re-initializes
+    await wrapper.setProps({
+      service: {
+        ...settlingService,
+        name: 'Emby Saved On Server'
+      }
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="editor-service-name-input"] input').element.value).toBe('Emby Saved On Server')
+    expect(wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('blocks edit save & confirm modal when required fields are cleared, shows missing chips, and focuses the missing field', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        agents: AGENTS
+      }
+    })
+
+    // 1. Clearing backend URL blocks direct save and focuses backend input
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-incomplete"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="composer-missing-backends"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="web-backend-url-0"] input').element)
+
+    // 2. Restore backend and clear frontend domain -> blocks confirm modal (no "→ 无" modal) and focuses domain input
+    await wrapper.get('[data-testid="web-backend-url-0"] input').setValue('http://127.0.0.1:8096')
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="composer-missing-entry.frontend_url"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="frontend-host-input"] input').element)
+    wrapper.unmount()
+
+    // 3. Port service: switching to port range without end port shows missing chip and blocks save even with other edits
+    const portWrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: BASE_PORT_SERVICE,
+        agents: AGENTS
+      }
+    })
+    await portWrapper.get('[data-testid="wizard-port-mode-range"]').trigger('click')
+    await flushPromises()
+    expect(portWrapper.find('[data-testid="composer-missing-entry.listen_port_end"]').exists()).toBe(true)
+
+    // Clicking the missing chip jumps straight to listen_port_end
+    await portWrapper.get('[data-testid="composer-missing-entry.listen_port_end"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(portWrapper.get('[data-testid="port-listen-port-end-input"] input').element)
+
+    // Even when another field changes (making diff.hasChanges true), clicking Save is blocked and focuses listen_port_end
+    await portWrapper.get('[data-testid="editor-service-name-input"] input').setValue('Game Range')
+    await portWrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+    expect(portWrapper.emitted('save')).toBeUndefined()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
+    expect(document.activeElement).toBe(portWrapper.get('[data-testid="port-listen-port-end-input"] input').element)
+    portWrapper.unmount()
+  })
+
+  it('keeps entry_agent_id and service_agent_id errors in core (not routingRelay) in multi-node mode and reveals/focuses core selectors', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        agents: AGENTS,
+        errors: { entry_agent_id: 'Entry node unavailable' }
+      }
+    })
+    await flushPromises()
+
+    const routingSection = wrapper.get('[data-test="workbench-section-routing-relay"]')
+    expect(routingSection.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(routingSection.classes()).not.toContain('workbench-section--error')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="editor-entry-agent-select"] button').element)
+
+    // Service agent error reveals cross-node selector in core and focuses it without opening routingRelay
+    await wrapper.setProps({ errors: { service_agent_id: 'Service node unreachable' } })
+    await flushPromises()
+    expect(routingSection.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="editor-service-agent-select"]').exists()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="editor-service-agent-select"] button').element)
     wrapper.unmount()
   })
 

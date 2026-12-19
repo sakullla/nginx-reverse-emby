@@ -329,7 +329,10 @@ describe('ServiceCreatePage — unified workbench flow', () => {
   it('shows non-blocking conflict hint from /services/preview and jumps to field on click', async () => {
     mockPreviewMutateAsync.mockResolvedValue({
       valid: false,
-      errors: [{ field: 'entry.frontend_url', message: 'Domain already in use' }],
+      errors: [
+        { field: 'entry.frontend_url', message: 'Domain already in use' },
+        { field: 'entry_agent_id', message: 'Entry node offline' }
+      ],
       plan: null
     })
 
@@ -337,11 +340,18 @@ describe('ServiceCreatePage — unified workbench flow', () => {
     await wrapper.get('[data-testid="frontend-host-input"] input').setValue('dup.example.com')
     await settlePreview()
 
-    const conflictChip = wrapper.get('[data-testid="preview-bar-conflict"]')
-    expect(conflictChip.text()).toContain('Domain already in use')
-    await conflictChip.trigger('click')
+    const conflictChips = wrapper.findAll('[data-testid="preview-bar-conflict"]')
+    expect(conflictChips[0].text()).toContain('Domain already in use')
+    await conflictChips[0].trigger('click')
     await flushPromises()
     expect(document.activeElement).toBe(wrapper.get('[data-testid="frontend-host-input"] input').element)
+
+    // Multi-node entry_agent_id conflict focuses core node selector without opening routingRelay
+    expect(conflictChips[1].text()).toContain('Entry node offline')
+    await conflictChips[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="wizard-entry-agent-select"] button').element)
   })
 })
 

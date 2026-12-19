@@ -155,6 +155,34 @@ describe('ServiceWorkbenchDrawer', () => {
     expect(wrapper.emitted('saved')?.[0]?.[0]?.isMetaOnly).toBe(true)
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
   })
+
+  it('clears stale server field errors when the user edits fields in edit mode', async () => {
+    const conflictErr = new Error('Backend URL rejected by control plane')
+    conflictErr.fieldErrors = { backends: 'Backend URL rejected by control plane' }
+    mockUpdateMutateAsync.mockRejectedValueOnce(conflictErr)
+
+    mountDrawer({
+      modelValue: true,
+      mode: 'edit',
+      service: EXISTING_WEB_SERVICE
+    })
+    await flushPromises()
+
+    const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
+    backendInput.value = 'http://10.0.0.8:8096'
+    backendInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    document.body.querySelector('[data-testid="editor-save-btn"]').click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Backend URL rejected by control plane')
+
+    // Editing the field again clears the stale server error immediately
+    backendInput.value = 'http://10.0.0.9:8096'
+    backendInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('Backend URL rejected by control plane')
+  })
 })
 
 describe('ServiceWorkbenchDrawer en-US zero-leak', () => {

@@ -662,8 +662,21 @@
       <!-- Edit Footer: One-click direct save + expandable human-readable summary -->
       <template v-else>
         <div class="svc-wb__footer-status">
+          <div v-if="missing.length" class="svc-wb__missing" data-testid="composer-incomplete">
+            <span class="svc-wb__missing-label">{{ t('serviceWizard.composer.incompleteTitle') }}:</span>
+            <button
+              v-for="item in missing"
+              :key="item.field"
+              type="button"
+              class="svc-wb__missing-chip"
+              :data-testid="`composer-missing-${item.field}`"
+              @click="jumpToField(item.field)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
           <span
-            v-if="hasLocalValidationErrors"
+            v-else-if="hasLocalValidationErrors"
             class="svc-wb__status svc-wb__status--error"
             data-testid="editor-footer-status"
           >
@@ -693,7 +706,7 @@
         <div class="svc-wb__footer-actions">
           <BaseButton
             variant="ghost"
-            :disabled="(!diff.hasChanges && !hasLocalValidationErrors) || loading"
+            :disabled="(!diff.hasChanges && !hasLocalValidationErrors && !missing.length) || loading"
             data-testid="editor-reset-btn"
             @click="resetDraft"
           >
@@ -766,9 +779,30 @@ import ServiceConfirmSaveModal from './ServiceConfirmSaveModal.vue'
 import { useI18n } from '../../../i18n'
 
 const FIELD_FOCUS_SELECTORS = {
-  entry_agent_id: '[data-testid="wizard-entry-agent-select"] button, [data-testid="editor-entry-agent-select"] button, [data-testid="workbench-adv-entry-agent-select"] button, [data-testid="workbench-adv-entry-agent-input"] input',
-  service_agent_id: '[data-testid="wizard-service-agent-select"] button, [data-testid="editor-service-agent-select"] button, [data-testid="workbench-adv-service-agent-select"] button',
-  backends: '[data-testid^="web-backend-url-"] input, [data-testid^="port-backend-host-"] input, [data-testid="plugin-provider-select"] button, [data-testid="plugin-provider-instance-id"] input',
+  entry_agent_id: [
+    '[data-testid="wizard-entry-agent-select"] button',
+    '[data-testid="editor-entry-agent-select"] button',
+    '[data-testid="wizard-entry-agent-select"] input',
+    '[data-testid="editor-entry-agent-select"] input',
+    '[data-testid="workbench-adv-entry-agent-select"] button',
+    '[data-testid="workbench-adv-entry-agent-input"] input'
+  ],
+  service_agent_id: [
+    '[data-testid="wizard-service-agent-select"] button',
+    '[data-testid="editor-service-agent-select"] button',
+    '[data-testid="wizard-service-agent-select"] input',
+    '[data-testid="editor-service-agent-select"] input',
+    '[data-testid="workbench-adv-service-agent-select"] button',
+    '[data-testid="workbench-adv-service-agent-input"] input'
+  ],
+  backends: [
+    '[data-testid^="web-backend-url-"] input[aria-invalid="true"]',
+    '[data-testid^="port-backend-host-"] input[aria-invalid="true"]',
+    '[data-testid^="web-backend-url-"] input',
+    '[data-testid^="port-backend-host-"] input',
+    '[data-testid="plugin-provider-select"] button',
+    '[data-testid="plugin-provider-instance-id"] input'
+  ],
   'entry.frontend_url': '[data-testid="frontend-host-input"] input',
   'entry.listen_port': '[data-testid="port-listen-port-input"] input',
   'entry.listen_port_end': '[data-testid="port-listen-port-end-input"] input',
@@ -776,7 +810,12 @@ const FIELD_FOCUS_SELECTORS = {
   'entry.sni_hosts': '[data-testid="sni-hosts-textarea"]',
   'entry.listen_mode': '[data-testid^="wizard-port-mode-"][aria-checked="true"]',
   'entry.proxy_entry_auth.username': '[data-testid="proxy-auth-username"] input',
-  policy_ref: '[data-testid="policy-ref-overlay-textarea"], [data-testid="policy-ref-id-input"] input',
+  policy_ref: [
+    '[data-testid="policy-ref-overlay-textarea"][aria-invalid="true"]',
+    '[data-testid="policy-ref-id-input"] input[aria-invalid="true"]',
+    '[data-testid="policy-ref-overlay-textarea"]',
+    '[data-testid="policy-ref-id-input"] input'
+  ],
   'policy_ref.overlay': '[data-testid="policy-ref-overlay-textarea"]',
   name: '[data-testid="wizard-service-name-input"] input, [data-testid="editor-service-name-input"] input'
 }
@@ -870,8 +909,15 @@ function initDraft() {
 
 initDraft()
 
+// Build a stable key from service ID + editable spec so 3s runtime status polling
+// (pending / deleting / cutover) does not wipe unsaved edits or collapse open sections.
+const serviceConfigKey = computed(() => {
+  if (!props.service) return ''
+  return `${props.service.id ?? ''}:${JSON.stringify(draftToServiceInput(draftFromServiceView(props.service)))}`
+})
+
 watch(
-  () => [props.mode, props.service, props.initialKind, props.initialTemplate],
+  () => [props.mode, serviceConfigKey.value, props.initialKind, props.initialTemplate],
   () => {
     initDraft()
   }
@@ -1069,8 +1115,9 @@ const isDirty = computed(() => (
 
 const canSubmit = computed(() => {
   if (props.loading) return false
+  if (missing.value.length > 0) return false
   if (props.mode === 'edit') return diff.value.hasChanges
-  return missing.value.length === 0
+  return true
 })
 
 function configuredLabel(count) {
@@ -1080,9 +1127,17 @@ function configuredLabel(count) {
     : t('serviceFields.common.customizedCount', { count })
 }
 
+function sectionForField(field) {
+  const key = String(field || '').trim()
+  if (!isSingleNodeEnv.value && (key === 'entry_agent_id' || key === 'service_agent_id')) {
+    return 'core'
+  }
+  return workbenchSectionForFieldError(key, draft.kind)
+}
+
 function sectionHasError(sectionKey) {
   return Object.entries(mergedErrors.value).some(([field, msg]) => (
-    Boolean(msg) && workbenchSectionForFieldError(field, draft.kind) === sectionKey
+    Boolean(msg) && sectionForField(field) === sectionKey
   ))
 }
 
@@ -1091,7 +1146,10 @@ function expandErrorSections(errorsObj) {
   let firstField = ''
   for (const field of keys) {
     if (!firstField) firstField = field
-    const section = workbenchSectionForFieldError(field, draft.kind)
+    if (!isSingleNodeEnv.value && field === 'service_agent_id') {
+      crossNodeEnabled.value = true
+    }
+    const section = sectionForField(field)
     if (section !== 'core' && Object.prototype.hasOwnProperty.call(openSections, section)) {
       openSections[section] = true
     }
@@ -1128,8 +1186,23 @@ watch(
 
 // ---- Focus / Scroll Helpers ----
 
+function queryFocusSelector(container, spec) {
+  if (!container || !spec) return null
+  if (Array.isArray(spec)) {
+    for (const sel of spec) {
+      const found = container.querySelector(sel)
+      if (found) return found
+    }
+    return null
+  }
+  return container.querySelector(spec)
+}
+
 async function jumpToField(field) {
-  const section = workbenchSectionForFieldError(field, draft.kind)
+  if (!isSingleNodeEnv.value && field === 'service_agent_id') {
+    crossNodeEnabled.value = true
+  }
+  const section = sectionForField(field)
   if (section !== 'core' && Object.prototype.hasOwnProperty.call(openSections, section)) {
     openSections[section] = true
   }
@@ -1139,7 +1212,7 @@ async function jumpToField(field) {
   if (!root) return
   const sectionEl = root.querySelector(`[data-workbench-section="${section}"]`) || root
   const selector = FIELD_FOCUS_SELECTORS[field]
-  const target = (selector && sectionEl.querySelector(selector))
+  const target = queryFocusSelector(sectionEl, selector)
     || sectionEl.querySelector('[aria-invalid="true"]')
     || sectionEl.querySelector('.base-field--invalid input, .base-field--invalid textarea, .base-field--invalid button')
     || sectionEl.querySelector('.workbench-section--error .workbench-section__trigger')
@@ -1159,7 +1232,7 @@ function resetDraft() {
 }
 
 function emitConfirmedSave() {
-  if (hasLocalValidationErrors.value) return
+  if (hasLocalValidationErrors.value || missing.value.length > 0) return
   const input = draftToServiceInput(draft, { includeCutover: diff.value.hasNodeMove })
   const payload = {
     input,
@@ -1182,6 +1255,12 @@ function handlePrimarySubmit() {
     return
   }
 
+  // Block submit/confirm modal when required fields are empty and focus the first missing field
+  if (missing.value.length > 0) {
+    jumpToField(missing.value[0].field)
+    return
+  }
+
   if (props.mode === 'edit') {
     if (!diff.value.hasChanges) return
     if (diff.value.requiresConfirm) {
@@ -1193,10 +1272,6 @@ function handlePrimarySubmit() {
   }
 
   // Create / clone mode: non-blocking submit when required fields are filled
-  if (missing.value.length > 0) {
-    jumpToField(missing.value[0].field)
-    return
-  }
   emit('submit', {
     input: draftToServiceInput(draft, { includeCutover: false }),
     draft
