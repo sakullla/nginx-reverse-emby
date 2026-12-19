@@ -276,6 +276,27 @@ describe('CertsPage toolbar & boundary states', () => {
     localStorage.removeItem('view:certs')
   })
 
+  it('loads tag choices from the list facet once the Filters panel opens', async () => {
+    const api = await import('../api')
+    api.fetchCertificatesPage.mockResolvedValueOnce({ items: [], total: 9, page: 1, page_size: 1, facets: { tags: { media: 4, auto: 2 } } })
+    route.query = { agentId: '1', status: 'active', tags: 'old', expiring: 'true', search: 'media' }
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(api.fetchCertificatesPage).not.toHaveBeenCalled()
+
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    toolbar.vm.$emit('filters-open')
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await flushPromises()
+    expect(api.fetchCertificatesPage).toHaveBeenCalled()
+    const params = api.fetchCertificatesPage.mock.calls.at(-1)[0]
+    expect(params).toMatchObject({ agentId: '1', page: 1, pageSize: 1, status: 'active', q: 'media', expiringWithinDays: 30, facets: ['tags'] })
+    expect(params.tags).toBeUndefined()
+    const tagField = toolbar.props('fields').find((field) => field.key === 'tags')
+    expect(tagField.options.map((option) => option.value)).toEqual(['auto', 'media', 'old'])
+  })
+
   it('maps toolbar filter events to URL query updates and clears panel fields at once', async () => {
     const wrapper = mountPage()
     await flushPromises()

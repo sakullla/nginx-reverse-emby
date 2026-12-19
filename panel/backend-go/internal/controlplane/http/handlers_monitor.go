@@ -125,15 +125,13 @@ func (d Dependencies) handleAgentMonitorStream(w http.ResponseWriter, r *http.Re
 }
 
 func (d Dependencies) filterMonitorSnapshot(ctx context.Context, snapshot service.AgentMonitorSnapshot) (service.AgentMonitorSnapshot, error) {
-	visibleAgents := make([]service.AgentMonitorAgent, 0, len(snapshot.Agents))
-	for _, agent := range snapshot.Agents {
-		visible, err := d.visibleResource(ctx, "agent", agent.ID)
-		if err != nil {
-			return service.AgentMonitorSnapshot{}, err
-		}
-		if visible {
-			visibleAgents = append(visibleAgents, agent)
-		}
+	access, err := d.listAccess(ctx, len(snapshot.Agents), "agent")
+	if err != nil {
+		return service.AgentMonitorSnapshot{}, err
+	}
+	visibleAgents, err := filterVisible(access, snapshot.Agents, func(agent service.AgentMonitorAgent) (string, string) { return "agent", agent.ID })
+	if err != nil {
+		return service.AgentMonitorSnapshot{}, err
 	}
 	snapshot.Agents = visibleAgents
 	return snapshot, nil

@@ -121,11 +121,21 @@ func parseOptionalBoolQuery(raw string) *bool {
 }
 
 func writeListPageJSON(w http.ResponseWriter, collectionKey string, items any, meta service.PageMeta) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeListPageWithFacetsJSON(w, collectionKey, items, meta, nil)
+}
+
+// writeListPageWithFacetsJSON writes a paged list; facets (facets=tags:
+// {"tags": {tag: count}}) is included when requested.
+func writeListPageWithFacetsJSON(w http.ResponseWriter, collectionKey string, items any, meta service.PageMeta, facets map[string]map[string]int) {
+	payload := map[string]any{
 		"ok":          true,
 		collectionKey: items,
 		"total":       meta.Total,
 		"page":        meta.Page,
 		"page_size":   meta.PageSize,
-	})
+	}
+	if facets != nil {
+		payload["facets"] = facets
+	}
+	writeJSON(w, http.StatusOK, payload)
 }

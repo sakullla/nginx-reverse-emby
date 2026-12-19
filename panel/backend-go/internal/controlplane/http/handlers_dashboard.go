@@ -207,9 +207,13 @@ func (d Dependencies) dashboardServices(ctx context.Context) ([]service.ServiceV
 	if !d.accessFilteringActive(ctx) {
 		return page.Items, nil
 	}
+	serviceVisible, err := d.serviceViewAccess(ctx)
+	if err != nil {
+		return nil, err
+	}
 	visible := make([]service.ServiceView, 0, len(page.Items))
 	for _, view := range page.Items {
-		ok, err := d.serviceVisible(ctx, view)
+		ok, err := serviceVisible(view)
 		if err != nil {
 			return nil, err
 		}

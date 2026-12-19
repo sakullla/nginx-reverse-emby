@@ -531,18 +531,51 @@ describe('Relay listener managed ownership and service references', () => {
     expect(lastListOptions.filters.value).toMatchObject({ ownership: 'managed' })
   })
 
-  it('loads option lists only after the Filters panel opens, with one request each', async () => {
+  it('loads the tag facet only after the Filters panel opens, with every filter except tags', async () => {
     const api = await import('../api')
+    api.fetchRelayListenersPage.mockResolvedValueOnce({ items: [], total: 7, page: 1, page_size: 1, facets: { tags: { edge: 3, hk: 5 } } })
+    route.query = { agentId: 'local', tags: 'jp', ownership: 'managed', enabled: 'true' }
     const wrapper = mountPage()
     await flushPromises()
     expect(api.fetchRelayListenersPage).not.toHaveBeenCalled()
     expect(api.fetchCertificatesPage).not.toHaveBeenCalled()
 
-    wrapper.findComponent({ name: 'InfraListToolbar' }).vm.$emit('filters-open')
+    const toolbar = wrapper.findComponent({ name: 'InfraListToolbar' })
+    toolbar.vm.$emit('filters-open')
     await flushPromises()
     expect(api.fetchRelayListenersPage).toHaveBeenCalledTimes(1)
-    expect(api.fetchRelayListenersPage).toHaveBeenCalledWith({ agentId: 'local', page: 1, pageSize: 100 })
-    expect(api.fetchCertificatesPage).toHaveBeenCalledTimes(1)
+    const params = api.fetchRelayListenersPage.mock.calls[0][0]
+    expect(params).toMatchObject({ agentId: 'local', page: 1, pageSize: 1, enabled: true, ownership: 'managed', facets: ['tags'] })
+    expect(params.tags).toBeUndefined()
+    // Every faceted tag, plus the selected one the facet does not list.
+    const tagField = toolbar.props('fields').find((field) => field.key === 'tags')
+    expect(tagField.options.map((option) => option.value)).toEqual(['edge', 'hk', 'jp'])
+    // The certificate filter is a picker that loads nothing until opened.
+    const certField = toolbar.props('fields').find((field) => field.key === 'certificate_id')
+    expect(certField.type).toBe('component')
+    expect(certField.component.name || certField.component.__name).toBe('CertificatePicker')
+    expect(certField.props).toMatchObject({ agentId: 'local' })
+    expect(api.fetchCertificatesPage).not.toHaveBeenCalled()
+  })
+
+  it('labels the active certificate filter from an exact id lookup', async () => {
+    const api = await import('../api')
+    const { setAuthToken, clearAuthToken } = await import('../api/authState')
+    setAuthToken('relay-page-test-token')
+    try {
+      api.fetchCertificatesPage.mockResolvedValueOnce({ items: [{ id: 3, domain: 'relay.example.com' }], total: 1, page: 1, page_size: 1 })
+      route.query = { agentId: 'local', cert: '3' }
+      const wrapper = mountPage()
+      await flushPromises()
+
+      expect(api.fetchCertificatesPage).toHaveBeenCalledTimes(1)
+      expect(api.fetchCertificatesPage).toHaveBeenCalledWith({ q: '#id=3', page: 1, pageSize: 1 })
+      expect(lastListOptions.filters.value).toMatchObject({ certificateId: '3' })
+      const certField = wrapper.findComponent({ name: 'InfraListToolbar' }).props('fields').find((field) => field.key === 'certificate_id')
+      expect(certField.options).toEqual([{ value: '3', label: '#3 relay.example.com' }])
+    } finally {
+      clearAuthToken()
+    }
   })
 
   it('shows the managed owner from the listener without loading services', () => {

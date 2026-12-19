@@ -366,18 +366,14 @@ func (d Dependencies) handleTrafficSummaries(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if d.accessFilteringActive(r.Context()) {
-		visible := make([]string, 0, len(ids))
-		for _, id := range ids {
-			ok, err := d.visibleResource(r.Context(), "agent", id)
-			if err != nil {
-				writeAccessError(w, err)
-				return
-			}
-			if ok {
-				visible = append(visible, id)
-			}
+		access, err := d.listAccess(r.Context(), len(ids), "agent")
+		if err == nil {
+			ids, err = filterVisible(access, ids, func(id string) (string, string) { return "agent", id })
 		}
-		ids = visible
+		if err != nil {
+			writeAccessError(w, err)
+			return
+		}
 	}
 	result := service.TrafficSummaryBatch{Summaries: map[string]service.TrafficSummaryLite{}, Failed: map[string]string{}}
 	if len(ids) > 0 {

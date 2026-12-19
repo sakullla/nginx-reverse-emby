@@ -242,6 +242,8 @@ import { useRouter } from 'vue-router'
 import { useI18n } from '../i18n/index.js'
 import { useDeleteAgent } from '../hooks/useAgents'
 import { useAgentsPage } from '../hooks/useAgentsPage'
+import { tagFilterOptions } from '../hooks/useListTagFacets'
+import { tagFacetEntries } from '../api/listContracts.js'
 import { useAgentMonitorStream } from '../hooks/useAgentMonitorStream'
 import { mergeAgentsWithMonitor } from '../utils/agentMonitor.js'
 import { useAgentFilters } from '../hooks/useAgentFilters'
@@ -301,6 +303,7 @@ const { data, isLoading, isError, isFetching, refetch } = useAgentsPage({
   mode: computed(() => listParams.value.mode),
   tag: computed(() => listParams.value.tag),
   sort: computed(() => listParams.value.sort),
+  facets: ['tags'],
   refetchInterval: 10_000,
 })
 const deleteAgent = useDeleteAgent()
@@ -324,16 +327,12 @@ const filterEmpty = computed(() => (
   !isLoading.value && Boolean(data.value) && hasActiveFilters.value && filteredTotal.value === 0
 ))
 
-// Tag choices: tags on the visible page plus the active tag (GET /agents has
-// no tag facet; the search box also matches tags server-side).
-const availableTags = computed(() => {
-  const tags = new Set()
-  for (const agent of pageItems.value) {
-    for (const tag of agent?.tags || []) tags.add(String(tag))
-  }
-  if (tagFilter.value) tags.add(tagFilter.value)
-  return [...tags].sort()
-})
+// Tag choices: the tag facet of the whole list (every filter except tag,
+// served with the page), plus the active tag.
+const availableTags = computed(() => tagFilterOptions(
+  tagFacetEntries(data.value?.facets),
+  tagFilter.value ? [tagFilter.value] : []
+).map((option) => option.value))
 
 watch(view, () => {
   monitorStreamEnabled.value = view.value === 'monitor'

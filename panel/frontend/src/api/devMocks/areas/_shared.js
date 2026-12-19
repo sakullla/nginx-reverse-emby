@@ -214,6 +214,30 @@ function mockExactIdQuery(q) {
   return match ? match[1] : null
 }
 
+/** facets ('tags', ['tags'] or 'tags,x') asks for the tag facet. */
+function wantsMockTagFacet(value) {
+  const raw = Array.isArray(value) ? value : String(value ?? '').split(',')
+  return raw.some((item) => String(item ?? '').trim().toLowerCase() === 'tags')
+}
+
+/** Tag counts over the items (each tag once per item), like service.TagFacet. */
+function mockTagFacet(items) {
+  const counts = {}
+  for (const item of items || []) {
+    for (const tag of new Set(Array.isArray(item?.tags) ? item.tags : [])) {
+      const value = String(tag ?? '').trim()
+      if (value) counts[value] = (counts[value] || 0) + 1
+    }
+  }
+  return counts
+}
+
+/**
+ * Filters (q or "#id=N", enabled, status, params.filter, then tags — any
+ * of, exact), sorts and pages mock list items. With facets=tags the result
+ * carries facets.tags, counted over every filter except tags (as the
+ * backend list endpoints do).
+ */
 function paginateMockItems(items, params = {}) {
   const { page, pageSize, q } = resolveMockListPagination(params)
   let filtered = Array.isArray(items) ? items : []
@@ -233,17 +257,24 @@ function paginateMockItems(items, params = {}) {
   if (typeof params.filter === 'function') {
     filtered = filtered.filter(params.filter)
   }
+  const facets = wantsMockTagFacet(params.facets) ? { tags: mockTagFacet(filtered) } : null
+  const tags = parseMockIdList(params.tags)
+  if (tags.length) {
+    filtered = filtered.filter((item) => Array.isArray(item?.tags) && item.tags.some((tag) => tags.includes(String(tag))))
+  }
   if (params.sort && params.sortAccessors) {
     filtered = sortMockItems(filtered, params.sort, params.sortAccessors)
   }
   const total = filtered.length
   const start = (page - 1) * pageSize
-  return {
+  const result = {
     items: filtered.slice(start, start + pageSize),
     total,
     page,
     page_size: pageSize
   }
+  if (facets) result.facets = facets
+  return result
 }
 
 export {
@@ -265,5 +296,7 @@ export {
   mockExactIdQuery,
   parseMockIdList,
   sortMockItems,
+  wantsMockTagFacet,
+  mockTagFacet,
   paginateMockItems
 }

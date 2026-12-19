@@ -198,6 +198,19 @@ function idsParam(url, key = 'ids') {
   return text(url.searchParams.get(key)).split(',').map(text).filter(Boolean)
 }
 
+/** facets=tags: tag counts over the items (each tag once per item). */
+export function tagFacetOf(items) {
+  const counts = {}
+  for (const item of items) {
+    for (const tag of new Set(item.tags || [])) counts[tag] = (counts[tag] || 0) + 1
+  }
+  return counts
+}
+
+export function wantsTagFacet(url) {
+  return idsParam(url, 'facets').includes('tags')
+}
+
 // Scale-mode agent endpoints (/agents, /agents/options, /relay-listeners/options,
 // /traffic-summaries) over the generated fleet.
 function handleScale({ route, request, url, pathname }) {
@@ -205,11 +218,17 @@ function handleScale({ route, request, url, pathname }) {
   const { agents, listeners } = defaultScaleFixtures()
   const q = text(url.searchParams.get('q')).toLowerCase()
   if (pathname === '/agents') {
-    if (![...url.searchParams.keys()].some((key) => ['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort'].includes(key))) {
+    if (![...url.searchParams.keys()].some((key) => ['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort', 'facets'].includes(key))) {
       return json(route, { agents })
     }
     const status = text(url.searchParams.get('status'))
-    const matched = agents.filter((agent) => !q || `${agent.id} ${agent.name} ${agent.tags.join(' ')}`.toLowerCase().includes(q))
+    const tag = text(url.searchParams.get('tag'))
+    const searched = agents.filter((agent) => !q || `${agent.id} ${agent.name} ${agent.tags.join(' ')}`.toLowerCase().includes(q))
+    // The tag facet follows every filter except tag; counts every filter except status.
+    const facets = wantsTagFacet(url)
+      ? { tags: tagFacetOf(status ? searched.filter((agent) => scaleAgentStatus(agent) === status) : searched) }
+      : undefined
+    const matched = tag ? searched.filter((agent) => agent.tags.includes(tag)) : searched
     const counts = { all: matched.length, online: 0, offline: 0, failed: 0, pending: 0, upgrade: 0 }
     for (const agent of matched) {
       counts[scaleAgentStatus(agent)] += 1
@@ -217,7 +236,7 @@ function handleScale({ route, request, url, pathname }) {
     }
     const filtered = status ? matched.filter((agent) => scaleAgentStatus(agent) === status) : matched
     const result = pageOf(filtered, url, { defaultSize: 20, maxSize: 100 })
-    return json(route, { agents: result.items, total: result.total, page: result.page, page_size: result.page_size, counts })
+    return json(route, { agents: result.items, total: result.total, page: result.page, page_size: result.page_size, counts, ...(facets ? { facets } : {}) })
   }
   if (pathname === '/agents/options') {
     const ids = new Set(idsParam(url))

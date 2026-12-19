@@ -31,6 +31,17 @@
         <span v-if="!field.options?.length" class="infra-filter-fields__empty">{{ t('infra.common.noData') }}</span>
       </div>
 
+      <component
+        :is="field.component"
+        v-else-if="field.type === 'component' && field.component"
+        v-bind="field.props || {}"
+        class="infra-filter-fields__component"
+        :model-value="singleValue(field)"
+        :aria-label="field.label"
+        :data-field-key="field.key"
+        @update:model-value="emitValue(field, $event)"
+      />
+
       <BaseSegmented
         v-else-if="useSegments(field)"
         class="infra-filter-fields__segments"
@@ -65,8 +76,10 @@ import { useI18n } from '../../i18n'
 import { filterBaseline } from './infraFilters.js'
 
 // Renders declarative list filters inside the FilterToolbar panel:
-// short single choices as segments, long single choices as a select and
-// multi-value fields (tags) as toggle chips.
+// short single choices as segments, long single choices as a select,
+// multi-value fields (tags) as toggle chips and `type: 'component'` fields
+// as their own single-value control (`component` with `props`, for example a
+// searchable picker; `options` then only label the active chip).
 const props = defineProps({
   fields: { type: Array, default: () => [] },
   values: { type: Object, default: () => ({}) },

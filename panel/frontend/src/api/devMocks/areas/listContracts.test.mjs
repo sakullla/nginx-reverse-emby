@@ -112,6 +112,21 @@ describe('dev mock agents list contract', () => {
     expect(edge.items.map((agent) => agent.id).sort()).toEqual(['edge-1', 'edge-2'])
   })
 
+  it('counts agent tags over every filter except tag', async () => {
+    const all = await mocks.fetchAgentsPage({ page: 1, pageSize: 1, facets: 'tags' })
+    const edgeOnly = await mocks.fetchAgentsPage({ tag: 'edge', page: 1, pageSize: 1, facets: ['tags'] })
+    const offline = await mocks.fetchAgentsPage({ status: 'offline', page: 1, pageSize: 100, facets: 'tags' })
+    const full = await mocks.fetchAgents()
+
+    expect(all.facets.tags.edge).toBe(full.filter((agent) => agent.tags.includes('edge')).length)
+    expect(edgeOnly.total).toBe(2)
+    expect(edgeOnly.facets.tags).toEqual(all.facets.tags)
+    const offlineTags = {}
+    for (const agent of offline.items) for (const tag of agent.tags) offlineTags[tag] = (offlineTags[tag] || 0) + 1
+    expect(offline.facets.tags).toEqual(offlineTags)
+    expect((await mocks.fetchAgentsPage({ page: 1 })).facets).toBeUndefined()
+  })
+
   it('serves picker options by name with ids lookup and ids_only', async () => {
     const first = await mocks.fetchAgentOptions({ page: 1, pageSize: 5 })
     const second = await mocks.fetchAgentOptions({ page: 2, pageSize: 5 })
@@ -180,6 +195,68 @@ describe('dev mock relay listener and certificate filters', () => {
     expect(Date.parse(expiring.items[0].not_after)).toBe(Math.min(...expected.map((cert) => Date.parse(cert.not_after))))
     expect(exact.items.map((cert) => cert.id)).toEqual([3])
     expect(exact.total).toBe(1)
+  })
+
+  it('certificate and relay lists filter tags and count them over every other filter', async () => {
+    const certs = await mocks.fetchCertificatesPage({ page: 1, pageSize: 100, facets: ['tags'] })
+    const relayTagged = await mocks.fetchCertificatesPage({ tags: ['relay'], page: 1, pageSize: 1, facets: 'tags' })
+    const edgeCerts = await mocks.fetchCertificatesPage({ agentId: 'edge-1', tags: ['uploaded', 'media'], page: 1, pageSize: 100, facets: 'tags' })
+    const countTags = (items) => {
+      const counts = {}
+      for (const item of items) for (const tag of new Set(item.tags || [])) counts[tag] = (counts[tag] || 0) + 1
+      return counts
+    }
+
+    expect(certs.facets.tags).toEqual(countTags(certs.items))
+    expect(relayTagged.total).toBe(certs.items.filter((cert) => cert.tags.includes('relay')).length)
+    expect(relayTagged.facets.tags).toEqual(certs.facets.tags)
+    expect(edgeCerts.items.map((cert) => cert.id).sort()).toEqual([1, 3])
+    const edgeAll = await mocks.fetchCertificatesPage({ agentId: 'edge-1', page: 1, pageSize: 100 })
+    expect(edgeCerts.facets.tags).toEqual(countTags(edgeAll.items))
+    expect(edgeAll.facets).toBeUndefined()
+
+    const listeners = await mocks.fetchRelayListenersPage({ page: 1, pageSize: 100, facets: 'tags' })
+    const someTag = Object.keys(listeners.facets.tags)[0]
+    const tagged = await mocks.fetchRelayListenersPage({ tags: [someTag], page: 1, pageSize: 100, facets: 'tags' })
+    expect(listeners.facets.tags).toEqual(countTags(listeners.items))
+    expect(tagged.total).toBe(listeners.facets.tags[someTag])
+    expect(tagged.facets.tags).toEqual(listeners.facets.tags)
+    const byCert = await mocks.fetchRelayListenersPage({ certificateId: 2, page: 1, pageSize: 100 })
+    expect(byCert.items.length).toBeGreaterThan(0)
+    expect(byCert.items.every((listener) => listener.certificate_id === 2)).toBe(true)
+  })
+
+  it('expiring_within_days keeps expired certificates and treats 0 as a filter, like the backend', async () => {
+    const all = await mocks.fetchCertificatesPage({ page: 1, pageSize: 100 })
+    const expired = all.items.filter((cert) => Date.parse(cert.not_after) < Date.now())
+    const zero = await mocks.fetchCertificatesPage({ expiringWithinDays: 0, page: 1, pageSize: 100 })
+    const week = await mocks.fetchCertificatesPage({ expiring_within_days: '7', page: 1, pageSize: 100 })
+    const unset = await mocks.fetchCertificatesPage({ expiringWithinDays: null, page: 1, pageSize: 100 })
+
+    expect(expired.length).toBeGreaterThan(0)
+    expect(zero.total).toBe(expired.length)
+    expect(zero.items.map((cert) => cert.domain).sort()).toEqual(expired.map((cert) => cert.domain).sort())
+    // 7 days keeps the expired ones and those with at most 7 whole days left.
+    expect(week.total).toBe(all.items.filter((cert) => Date.parse(cert.not_after) < Date.now() + 8 * 24 * 3600 * 1000).length)
+    expect(week.total).toBeGreaterThan(zero.total)
+    expect(unset.total).toBe(all.total)
+  })
+
+  it('expiringWithin follows service.matchesExpiringWithinDays at the day boundaries', async () => {
+    const { expiringWithin } = await import('./certs.js')
+    const now = Date.parse('2026-12-19T00:00:00Z')
+    const at = (hours) => ({ not_after: new Date(now + hours * 3600 * 1000).toISOString() })
+    const zero = expiringWithin(0, now)
+    expect(zero(at(-24 * 400))).toBe(true)
+    expect(zero(at(23))).toBe(true)
+    expect(zero(at(24))).toBe(false)
+    const thirty = expiringWithin(30, now)
+    expect(thirty(at(30 * 24 + 23))).toBe(true)
+    expect(thirty(at(31 * 24))).toBe(false)
+    expect(thirty({ not_after: '' })).toBe(false)
+    expect(thirty({ not_after: 'not a date' })).toBe(false)
+    for (const unset of [undefined, null, '', '  ', -1, 'abc', 1.5]) expect(expiringWithin(unset, now)).toBeNull()
+    expect(expiringWithin('0', now)).toBeTypeOf('function')
   })
 
   it('batch traffic summaries match the per-agent summary', async () => {

@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -51,7 +50,7 @@ func (d Dependencies) handleGlobalCertificates(w http.ResponseWriter, r *http.Re
 	if r.Method == http.MethodGet {
 		query := r.URL.Query()
 		if query.Has("page") || query.Has("page_size") || query.Has("q") || query.Has("agent_id") || query.Has("enabled") || query.Has("status") ||
-			query.Has("sort") || query.Has("expiring_within_days") || query.Has("tags") || query.Has("referenced") {
+			query.Has("sort") || query.Has("expiring_within_days") || query.Has("tags") || query.Has("referenced") || query.Has("facets") {
 			d.handleCertificatesList(w, r)
 			return
 		}
@@ -61,37 +60,37 @@ func (d Dependencies) handleGlobalCertificates(w http.ResponseWriter, r *http.Re
 	d.handleCertificates(w, r)
 }
 
-// certificateFilteredLister returns every filtered, sorted certificate
-// without paging (certificateService.ListFiltered).
-type certificateFilteredLister interface {
-	ListFiltered(context.Context, service.ListQuery) ([]service.ManagedCertificate, error)
-}
-
+// handleCertificatesList serves GET /certificates in paged mode. facets=tags
+// adds facets.tags, the tag counts over every filter except tags (as GET
+// /services). Restricted actors only see (and count) the certificates they
+// may access: one filtered load, one visibility pass, then the page.
 func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
 	query := parseListQuery(r)
+	tagFacet := wantsTagFacet(r.URL.Query().Get("facets"))
 	var certs []service.ManagedCertificate
 	var meta service.PageMeta
+	var facets map[string]map[string]int
 	var err error
-	if d.accessFilteringActive(r.Context()) {
-		if filtered, ok := d.CertificateService.(certificateFilteredLister); ok {
-			// One load and one visibility pass, then one page.
-			var all []service.ManagedCertificate
-			all, err = filtered.ListFiltered(r.Context(), query)
-			if err == nil {
-				all, err = d.filterCertificates(r.Context(), "", all)
-				certs, meta = service.ApplyPage(all, query)
-			}
-		} else {
-			certs, meta, err = authorizedListPage(query, func(q service.ListQuery) ([]service.ManagedCertificate, service.PageMeta, error) {
-				return d.CertificateService.ListPage(r.Context(), q)
-			}, func(items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
-				return d.filterCertificates(r.Context(), "", items)
-			})
+	restricted := d.accessFilteringActive(r.Context())
+	if restricted || tagFacet {
+		request := listPageRequest[service.ManagedCertificate]{
+			query:    query,
+			tagFacet: tagFacet,
+			listAll: func(q service.ListQuery) ([]service.ManagedCertificate, error) {
+				return d.CertificateService.ListFiltered(r.Context(), q)
+			},
+			tags: service.CertificateTags,
 		}
+		if restricted {
+			request.filter = func(items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
+				return d.filterCertificates(r.Context(), "", items)
+			}
+		}
+		certs, meta, facets, err = authorizedListPage(request)
 	} else {
 		certs, meta, err = d.CertificateService.ListPage(r.Context(), query)
 	}
@@ -104,7 +103,7 @@ func (d Dependencies) handleCertificatesList(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, status, payload)
 		return
 	}
-	writeListPageJSON(w, "certificates", certs, meta)
+	writeListPageWithFacetsJSON(w, "certificates", certs, meta, facets)
 }
 
 func (d Dependencies) handleCertificate(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,5 @@
 // Capture scenario: certificates, internal PKI, relay listeners and egress profiles.
-import { isLargeScale } from '../fixtures.mjs'
+import { isLargeScale, tagFacetOf } from '../fixtures.mjs'
 import { defaultScaleFixtures } from '../scale.mjs'
 
 // Node whose relay listeners the create/transport shots start from. The scale
@@ -132,6 +132,29 @@ function matchesQuery(url, values) {
   return values.some((value) => String(value || '').toLowerCase().includes(q))
 }
 
+function csvParam(url, key) {
+  return String(url.searchParams.get(key) || '').split(',').map((item) => item.trim()).filter(Boolean)
+}
+
+// The paged /certificates and /relay-listeners contract: "#id=N" is exact,
+// tags (any of) filters after the facets=tags counts, then one page.
+function pagedList(url, items, searchValues) {
+  const exact = /^#id=(\d+)$/i.exec((url.searchParams.get('q') || '').trim())
+  const matched = exact ? items.filter((item) => String(item.id) === exact[1]) : items.filter((item) => matchesQuery(url, searchValues(item)))
+  const facets = csvParam(url, 'facets').includes('tags') ? { tags: tagFacetOf(matched) } : undefined
+  const tags = csvParam(url, 'tags')
+  const filtered = tags.length ? matched.filter((item) => (item.tags || []).some((tag) => tags.includes(tag))) : matched
+  const page = Math.max(Number(url.searchParams.get('page')) || 1, 1)
+  const size = Math.min(Math.max(Number(url.searchParams.get('page_size')) || 20, 1), 100)
+  return {
+    items: filtered.slice((page - 1) * size, page * size),
+    total: filtered.length,
+    page,
+    page_size: size,
+    ...(facets ? { facets } : {})
+  }
+}
+
 export function createFixtureState() {
   return {
     migration: { enabled: false, phase: 'disabled', mode: 'compat', ready: 0, required: 0 },
@@ -148,8 +171,8 @@ export function handleApi({ route, url, pathname, method, state, json }) {
     const items = state.certificates
       .filter((cert) => !agentId || cert.agent_id === agentId)
       .filter((cert) => !status || cert.status === status)
-      .filter((cert) => matchesQuery(url, [cert.domain, ...(cert.tags || [])]))
-    return json(route, { certificates: items, total: items.length, page: 1, page_size: 20 })
+    const { items: certificates, ...meta } = pagedList(url, items, (cert) => [cert.domain, ...(cert.tags || [])])
+    return json(route, { certificates, ...meta })
   }
   const agentCertsMatch = pathname.match(/^\/agents\/([^/]+)\/certificates$/)
   if (agentCertsMatch && method === 'GET') {
@@ -158,10 +181,12 @@ export function handleApi({ route, url, pathname, method, state, json }) {
   }
   if (pathname === '/relay-listeners' && method === 'GET') {
     const agentId = (url.searchParams.get('agent_id') || '').trim()
+    const certificateId = Number(url.searchParams.get('certificate_id')) || 0
     const items = state.listeners
       .filter((item) => !agentId || item.agent_id === agentId)
-      .filter((item) => matchesQuery(url, [item.name, String(item.listen_port), ...(item.tags || [])]))
-    return json(route, { listeners: items, total: items.length, page: 1, page_size: 20 })
+      .filter((item) => !certificateId || Number(item.certificate_id) === certificateId)
+    const { items: listeners, ...meta } = pagedList(url, items, (item) => [item.name, String(item.listen_port), ...(item.tags || [])])
+    return json(route, { listeners, ...meta })
   }
   const agentRelaysMatch = pathname.match(/^\/agents\/([^/]+)\/relay-listeners$/)
   if (agentRelaysMatch && method === 'GET') {
@@ -422,6 +447,11 @@ export const steps = [
 
       await openFilters(page)
       await capture('relays-filter')
+      // The certificate filter is a searchable picker over /certificates.
+      await page.locator('[data-field-key="certificate_id"] .resource-picker__trigger').filter({ visible: true }).first().click()
+      await page.locator('[role="option"]').filter({ visible: true }).first().waitFor({ timeout: 4000 })
+      await capture('relays-filter-certificate')
+      await page.keyboard.press('Escape')
       await closeFilters(page)
 
       await page.getByRole('button', { name: L('卡片视图', 'Card View') }).click()

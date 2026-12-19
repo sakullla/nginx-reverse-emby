@@ -175,20 +175,31 @@ const CERT_SORT_ACCESSORS = Object.freeze({
   last_issue_at: (item) => Date.parse(item.last_issue_at || '') || 0
 })
 
-function expiringWithin(days) {
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * expiring_within_days as service.matchesExpiringWithinDays: certificates
+ * already expired or with at most N whole days left (expiry before now +
+ * N + 1 days); N = 0 is an active filter. Certificates without a valid
+ * not_after never match. Unset (null, '', non-numeric or negative) means no
+ * filter.
+ */
+export function expiringWithin(days, now = Date.now()) {
+  if (days == null || String(days).trim() === '') return null
   const value = Number(days)
-  if (!Number.isFinite(value) || value <= 0) return null
-  const limit = Date.now() + value * 24 * 60 * 60 * 1000
+  if (!Number.isInteger(value) || value < 0) return null
+  const limit = now + (value + 1) * DAY_MS
   return (item) => {
     const time = Date.parse(item?.not_after || '')
-    return Number.isFinite(time) && time <= limit
+    return Number.isFinite(time) && time < limit
   }
 }
 
 /**
  * GET /certificates (paged): q (or "#id=N"), agent_id, enabled, status,
- * plus sort (field or -field) and expiring_within_days (expired or expiring
- * within N days), all applied before total and paging.
+ * tags, plus sort (field or -field) and expiring_within_days (expired or
+ * expiring within N days), all applied before total and paging; facets=tags
+ * adds the tag counts over every filter except tags.
  */
 export async function fetchCertificatesPage(params = {}) {
   await sleep()

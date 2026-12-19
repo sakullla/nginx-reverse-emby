@@ -1,5 +1,5 @@
 // Area: agents (list, paged list, options, rename, update, apply, delete).
-import { api, isDev, longRunningRequest, parseMockIdList, sleep } from './_shared.js'
+import { api, isDev, longRunningRequest, mockTagFacet, parseMockIdList, sleep, wantsMockTagFacet } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
 import { removeMockServicesOfAgent } from './services.js'
 import { normalizeAgentList, normalizeAgentSummary } from '../../serviceReferences.js'
@@ -65,6 +65,7 @@ function byNameThenId(a, b) {
  * Mirrors service.FilterAgentList: q/mode/tag/ids filter first, counts (all
  * plus each status and upgrade) follow every filter except status, then the
  * status filter, sort (field or -field; ties by name) and paging apply.
+ * facets=tags counts tags over every filter except tag.
  */
 function filterMockAgents(params = {}, { defaultPageSize = 20, maxPageSize = 100, defaultSort = '' } = {}) {
   const q = String(params.q ?? '').trim()
@@ -75,11 +76,13 @@ function filterMockAgents(params = {}, { defaultPageSize = 20, maxPageSize = 100
   const wanted = ids.length ? new Set(ids) : null
   const counts = Object.fromEntries(['all', ...AGENT_LIST_STATUSES].map((key) => [key, 0]))
   const matched = []
+  const facetAgents = []
   for (const agent of mockAgents) {
     if (wanted && !wanted.has(agent.id)) continue
     if (mode && agent.mode !== mode) continue
-    if (tag && !(agent.tags || []).includes(tag)) continue
     if (!agentMatchesQuery(agent, q)) continue
+    if (!status || agentMatchesStatus(agent, status)) facetAgents.push(agent)
+    if (tag && !(agent.tags || []).includes(tag)) continue
     counts.all += 1
     counts[mockAgentListStatus(agent)] += 1
     if (String(agent.config_blocked || '').trim()) counts.upgrade += 1
@@ -97,20 +100,24 @@ function filterMockAgents(params = {}, { defaultPageSize = 20, maxPageSize = 100
   const sizeNum = Number(params.pageSize ?? params.page_size)
   const pageSize = Math.min(Number.isInteger(sizeNum) && sizeNum > 0 ? sizeNum : defaultPageSize, maxPageSize)
   const start = (page - 1) * pageSize
-  return { matched, items: matched.slice(start, start + pageSize), total: matched.length, page, page_size: pageSize, counts }
+  const result = { matched, items: matched.slice(start, start + pageSize), total: matched.length, page, page_size: pageSize, counts }
+  if (wantsMockTagFacet(params.facets)) result.facets = { tags: mockTagFacet(facetAgents) }
+  return result
 }
 
-/** GET /agents in paged mode: { items, total, page, page_size, counts }. */
+/** GET /agents in paged mode: { items, total, page, page_size, counts } (+ facets with facets=tags). */
 export async function fetchAgentsPage(params = {}) {
   await sleep(250)
   const result = filterMockAgents(params)
-  return {
+  const page = {
     items: normalizeAgentList(result.items),
     total: result.total,
     page: result.page,
     page_size: result.page_size,
     counts: result.counts
   }
+  if (result.facets) page.facets = result.facets
+  return page
 }
 
 function agentOption(agent) {

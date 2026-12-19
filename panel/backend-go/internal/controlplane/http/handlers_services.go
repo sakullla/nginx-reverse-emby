@@ -124,10 +124,12 @@ func (d Dependencies) listServices(w http.ResponseWriter, r *http.Request) {
 		query.PageSize = service.MaxListPageSize
 	}
 	if d.accessFilteringActive(r.Context()) {
-		ctx := r.Context()
-		query.Visible = func(view service.ServiceView) (bool, error) {
-			return d.serviceVisible(ctx, view)
+		visible, err := d.serviceViewAccess(r.Context())
+		if err != nil {
+			writeServiceError(w, err)
+			return
 		}
+		query.Visible = visible
 	}
 	page, err := d.ServiceService.ListPage(r.Context(), query)
 	if err != nil {

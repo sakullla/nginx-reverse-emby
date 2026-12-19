@@ -245,14 +245,17 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, markRaw, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
 import { useRelayListenersList, useDeleteRelayListener, useUpdateRelayListener } from '../hooks/useRelayListeners'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
 import { useDebouncedRef } from '../hooks/useDebouncedRef'
+import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
+import { useCertificateOptionById } from '../hooks/useCertificateOptions'
+import CertificatePicker from '../components/pickers/CertificatePicker.vue'
 import * as api from '../api'
 import { parseIdQuery } from '../hooks/useIdSearch'
 import { useTrafficSummaryForResources } from '../hooks/useTrafficSummaryForResources'
@@ -285,10 +288,6 @@ import { resolveMutationAgentId } from '../utils/resolveResourceAgent.js'
 import { DOC_LINKS } from '../constants/docLinks'
 import { messageStore } from '../stores/messages'
 import { formatResourceInUseError } from '../components/relay/serviceReferences.js'
-
-// Tag and certificate choices are sampled from one page of this size when
-// the Filters panel opens (no per-node requests).
-const OPTION_SAMPLE_SIZE = 100
 
 const route = useRoute()
 const router = useRouter()
@@ -374,42 +373,23 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
+// Tag choices load once the Filters panel opens: the tag facet of the whole
+// list (every filter except tags), plus the tags already selected.
 const filterOptionsWanted = ref(false)
 const optionsEnabled = computed(() => filterOptionsWanted.value && hasNodes.value)
+const tagOptions = computed(() => tagFilterOptions(tagFacets.tags.value, tagsValue.value))
 
-const { data: listenerSample } = useQuery({
-  queryKey: computed(() => ['relayListeners', 'tag-options', scopeFilter.value]),
-  enabled: optionsEnabled,
-  queryFn: () => api.fetchRelayListenersPage({ agentId: agentId.value || undefined, page: 1, pageSize: OPTION_SAMPLE_SIZE }),
-  shallow: true
-})
-const tagOptions = computed(() => {
-  const collected = new Set(tagsValue.value)
-  for (const listener of [...(listenerSample.value?.items || []), ...listeners.value]) {
-    for (const tag of listener?.tags || []) collected.add(String(tag))
-  }
-  return [...collected].sort().map((tag) => ({ value: tag, label: tag }))
-})
-
-const { data: certSample } = useQuery({
-  queryKey: computed(() => ['certificates', 'relay-filter-options', scopeFilter.value]),
-  enabled: optionsEnabled,
-  queryFn: () => api.fetchCertificatesPage({ agentId: agentId.value || undefined, page: 1, pageSize: OPTION_SAMPLE_SIZE }),
-  shallow: true
-})
+// The certificate filter is a searchable, paged picker over /certificates
+// (scoped to the selected node); the active certificate is resolved by id
+// for its chip.
+const selectedCertificate = useCertificateOptionById(certificateIdValue)
 const certificateOptions = computed(() => {
-  const seen = new Set()
-  const options = [{ value: '', label: t('infra.common.all') }]
-  for (const cert of certSample.value?.items || []) {
-    const id = String(cert?.id ?? '')
-    if (!id || seen.has(id)) continue
-    seen.add(id)
-    options.push({ value: id, label: cert.domain || `#${id}` })
-  }
   const selected = String(certificateIdValue.value || '')
-  if (selected && !seen.has(selected)) options.push({ value: selected, label: `#${selected}` })
-  return options
+  if (!selected) return []
+  const cert = selectedCertificate.data.value
+  return [{ value: selected, label: cert?.domain ? `#${selected} ${cert.domain}` : `#${selected}` }]
 })
+const certificatePicker = markRaw(CertificatePicker)
 
 const filterFields = computed(() => [
   {
@@ -433,7 +413,14 @@ const filterFields = computed(() => [
     ]
   },
   { key: 'tags', label: t('infra.relay.filterTags'), type: 'multi', options: tagOptions.value },
-  { key: 'certificate_id', label: t('infra.relay.filterCert'), type: 'select', options: certificateOptions.value },
+  {
+    key: 'certificate_id',
+    label: t('infra.relay.filterCert'),
+    type: 'component',
+    component: certificatePicker,
+    props: { agentId: agentId.value || '', placeholder: t('infra.common.all'), kind: 'relay_certificate_filter' },
+    options: certificateOptions.value
+  },
   {
     key: 'sync',
     label: t('infra.relay.filterSync'),
@@ -467,6 +454,17 @@ const listFilters = computed(() => ({
   certificateId: certificateIdValue.value || undefined,
   ownership: ownershipValue.value || undefined
 }))
+
+// Tag facet of the list under every active filter except tags.
+const tagFacets = useListTagFacets({
+  resourceKey: 'relayListeners',
+  fetcher: (params) => api.fetchRelayListenersPage(params),
+  agentFilter,
+  q: listQ,
+  enabledFilter,
+  filters: listFilters,
+  enabled: optionsEnabled
+})
 
 const {
   data: listenersPage,

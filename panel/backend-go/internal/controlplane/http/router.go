@@ -92,6 +92,8 @@ type AlertService interface {
 type RelayListenerService interface {
 	List(context.Context, string) ([]service.RelayListener, error)
 	ListPage(context.Context, service.ListQuery) ([]service.RelayListener, service.PageMeta, error)
+	// ListFiltered returns every filtered, sorted listener without paging.
+	ListFiltered(context.Context, service.ListQuery) ([]service.RelayListener, error)
 	Create(context.Context, string, service.RelayListenerInput) (service.RelayListener, error)
 	Update(context.Context, string, int, service.RelayListenerInput) (service.RelayListener, error)
 	Delete(context.Context, string, int) (service.RelayListener, error)
@@ -100,6 +102,8 @@ type RelayListenerService interface {
 type CertificateService interface {
 	List(context.Context, string) ([]service.ManagedCertificate, error)
 	ListPage(context.Context, service.ListQuery) ([]service.ManagedCertificate, service.PageMeta, error)
+	// ListFiltered returns every filtered, sorted certificate without paging.
+	ListFiltered(context.Context, service.ListQuery) ([]service.ManagedCertificate, error)
 	Create(context.Context, string, service.ManagedCertificateInput) (service.ManagedCertificate, error)
 	Update(context.Context, string, int, service.ManagedCertificateInput) (service.ManagedCertificate, error)
 	Delete(context.Context, string, int) (service.ManagedCertificate, error)

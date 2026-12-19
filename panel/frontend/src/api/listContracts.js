@@ -8,7 +8,13 @@ import { normalizeAgentList } from './serviceReferences.js'
 /** Panel statuses counted by GET /agents (paged) next to `all`. */
 export const AGENT_LIST_STATUSES = Object.freeze(['online', 'offline', 'failed', 'pending', 'upgrade'])
 /** Query parameters that switch GET /agents to the paged contract. */
-export const AGENT_LIST_PARAM_KEYS = Object.freeze(['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort'])
+export const AGENT_LIST_PARAM_KEYS = Object.freeze(['page', 'page_size', 'q', 'status', 'mode', 'tag', 'sort', 'facets'])
+/**
+ * Facets the paged lists (/agents, /certificates, /relay-listeners, like
+ * /services) can aggregate: facets=tags → { tags: { tag: count } }, counted
+ * over every active filter except the tag filter.
+ */
+export const LIST_FACETS = Object.freeze(['tags'])
 /** Backend cap of GET /agents page_size in paged mode. */
 export const AGENT_LIST_MAX_PAGE_SIZE = 100
 /** Backend cap of the options endpoints' page_size. */
@@ -51,6 +57,38 @@ export function normalizeIdList(value) {
   return [...new Set(raw.map((item) => text(item)).filter(Boolean))]
 }
 
+/** 'tags', ['tags'] or 'tags,other' → the supported facets as a comma list ('' when none). */
+export function listFacetsParam(value) {
+  const raw = Array.isArray(value) ? value : text(value).split(',')
+  const facets = [...new Set(raw.map((item) => text(item).toLowerCase()).filter((item) => LIST_FACETS.includes(item)))]
+  return facets.join(',')
+}
+
+/** Normalize a facets object: { tags: { tag: count } } (counts > 0; absent facets omitted). */
+export function normalizeListFacets(raw) {
+  const facets = {}
+  if (!raw || typeof raw !== 'object') return facets
+  for (const [name, counts] of Object.entries(raw)) {
+    const out = {}
+    if (counts && typeof counts === 'object') {
+      for (const [key, value] of Object.entries(counts)) {
+        const tag = text(key)
+        const number = Number(value)
+        if (tag && Number.isFinite(number) && number > 0) out[tag] = Math.trunc(number)
+      }
+    }
+    facets[name] = out
+  }
+  return facets
+}
+
+/** Tag facet → [{ tag, count }], most used first, then by name. */
+export function tagFacetEntries(facets) {
+  return Object.entries(facets?.tags || {})
+    .map(([tag, count]) => ({ tag, count: Number(count) || 0 }))
+    .sort((left, right) => right.count - left.count || left.tag.localeCompare(right.tag))
+}
+
 function pageParams(params, { defaultSize, maxSize }) {
   const page = positiveInteger(params.page) || 1
   const size = positiveInteger(params.pageSize != null ? params.pageSize : params.page_size) || defaultSize
@@ -64,8 +102,8 @@ function sortParam(value) {
 
 /**
  * GET /agents paged-mode params: q, status, mode, tag, sort (field or
- * -field), page and page_size (≤100). Always carries page so the backend
- * answers with the paged envelope.
+ * -field), facets ('tags'), page and page_size (≤100). Always carries page
+ * so the backend answers with the paged envelope.
  */
 export function buildAgentListParams(params = {}) {
   const query = pageParams(params, { defaultSize: 20, maxSize: AGENT_LIST_MAX_PAGE_SIZE })
@@ -79,6 +117,8 @@ export function buildAgentListParams(params = {}) {
   if (tag) query.tag = tag
   const sort = sortParam(params.sort)
   if (sort) query.sort = sort
+  const facets = listFacetsParam(params.facets)
+  if (facets) query.facets = facets
   return query
 }
 
@@ -91,18 +131,24 @@ function normalizeCounts(raw, keys) {
   return counts
 }
 
-/** Normalize { agents, total, page, page_size, counts } into { items, total, page, page_size, counts }. */
+/**
+ * Normalize { agents, total, page, page_size, counts, facets? } into
+ * { items, total, page, page_size, counts } plus facets when the response
+ * carries them (facets=tags).
+ */
 export function normalizeAgentsPageResponse(data = {}) {
   const raw = Array.isArray(data?.agents) ? data.agents : arrayOf(data?.items)
   const items = normalizeAgentList(raw)
   const total = Number(data?.total)
-  return {
+  const result = {
     items,
     total: Number.isFinite(total) && total >= 0 ? total : items.length,
     page: positiveInteger(data?.page) || 1,
     page_size: positiveInteger(data?.page_size) || Math.max(items.length, 1),
     counts: normalizeCounts(data?.counts, AGENT_LIST_STATUSES)
   }
+  if (data?.facets && typeof data.facets === 'object') result.facets = normalizeListFacets(data.facets)
+  return result
 }
 
 /**

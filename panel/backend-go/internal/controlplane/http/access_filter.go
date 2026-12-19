@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/authz"
 	"github.com/sakullla/nginx-reverse-emby/panel/backend-go/internal/controlplane/service"
@@ -30,10 +31,83 @@ func resourceKey(agentID string, id int) string {
 	return agentID + ":" + strconv.Itoa(id)
 }
 
-func (d Dependencies) filterAgents(ctx context.Context, items []service.AgentSummary) ([]service.AgentSummary, error) {
-	result := make([]service.AgentSummary, 0, len(items))
+// listAccess checks the visibility of the items of one list with the
+// answers of visibleResource. For more than one item of a restricted caller
+// it reads the resource bindings of the involved kinds once
+// (authz.ResourceAccess) and checks each item in memory.
+type listAccess struct {
+	ctx        context.Context
+	restricted bool
+	manager    *authz.Manager
+	actor      authz.Actor
+	batch      *authz.ResourceAccess
+}
+
+// listAccess prepares the visibility checks of about items resources of
+// the given kinds.
+func (d Dependencies) listAccess(ctx context.Context, items int, kinds ...string) (*listAccess, error) {
+	if !d.accessFilteringActive(ctx) {
+		return &listAccess{ctx: ctx}, nil
+	}
+	actor, _ := ctx.Value(actorContextKey{}).(authz.Actor)
+	access := &listAccess{ctx: ctx, restricted: true, manager: d.AccessManager, actor: actor}
+	if items < 2 {
+		return access, nil
+	}
+	batch, err := d.AccessManager.ResourceAccess(ctx, actor, kinds...)
+	if err != nil {
+		return nil, err
+	}
+	access.batch = batch
+	return access, nil
+}
+
+func (a *listAccess) visible(kind, id string) (bool, error) {
+	if !a.restricted {
+		return true, nil
+	}
+	if a.batch != nil {
+		return a.batch.CanAccess(a.ctx, kind, id)
+	}
+	return a.manager.CanAccessResource(a.ctx, a.actor, kind, id)
+}
+
+// serviceReferenceVisible: services are authorized through their runtime
+// entry, as in serviceVisible.
+func (a *listAccess) serviceReferenceVisible(ref service.ServiceReference) (bool, error) {
+	return a.visible(serviceReferenceKind(ref), resourceKey(ref.EntryAgentID, ref.ID))
+}
+
+func (a *listAccess) serviceReferences(refs []service.ServiceReference) ([]service.ServiceReference, error) {
+	result := make([]service.ServiceReference, 0, len(refs))
+	for _, ref := range refs {
+		visible, err := a.serviceReferenceVisible(ref)
+		if err != nil {
+			return nil, err
+		}
+		if visible {
+			result = append(result, ref)
+		}
+	}
+	return result, nil
+}
+
+// serviceAccessKinds are the binding kinds that authorize services.
+var serviceAccessKinds = []string{"http_rule", "l4_rule"}
+
+func serviceReferenceKind(ref service.ServiceReference) string {
+	if ref.Kind == storage.ServiceKindPort {
+		return "l4_rule"
+	}
+	return "http_rule"
+}
+
+// filterVisible keeps the items the caller may see; key returns the
+// resource kind and id of an item.
+func filterVisible[T any](access *listAccess, items []T, key func(T) (string, string)) ([]T, error) {
+	result := make([]T, 0, len(items))
 	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "agent", item.ID)
+		visible, err := access.visible(key(item))
 		if err != nil {
 			return nil, err
 		}
@@ -42,46 +116,69 @@ func (d Dependencies) filterAgents(ctx context.Context, items []service.AgentSum
 		}
 	}
 	return result, nil
+}
+
+func (d Dependencies) filterAgents(ctx context.Context, items []service.AgentSummary) ([]service.AgentSummary, error) {
+	access, err := d.listAccess(ctx, len(items), "agent")
+	if err != nil {
+		return nil, err
+	}
+	return filterVisible(access, items, func(item service.AgentSummary) (string, string) { return "agent", item.ID })
 }
 
 func (d Dependencies) filterHTTPRules(ctx context.Context, items []service.HTTPRule) ([]service.HTTPRule, error) {
-	result := make([]service.HTTPRule, 0, len(items))
-	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "http_rule", resourceKey(item.AgentID, item.ID))
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			result = append(result, item)
-		}
+	access, err := d.listAccess(ctx, len(items), "http_rule")
+	if err != nil {
+		return nil, err
 	}
-	return result, nil
+	return filterVisible(access, items, func(item service.HTTPRule) (string, string) {
+		return "http_rule", resourceKey(item.AgentID, item.ID)
+	})
 }
 
 func (d Dependencies) filterRelayListeners(ctx context.Context, items []service.RelayListener) ([]service.RelayListener, error) {
-	result := make([]service.RelayListener, 0, len(items))
-	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "relay_listener", resourceKey(item.AgentID, item.ID))
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			result = append(result, item)
-		}
+	access, err := d.listAccess(ctx, len(items), "relay_listener")
+	if err != nil {
+		return nil, err
 	}
-	return result, nil
+	return filterVisible(access, items, func(item service.RelayListener) (string, string) {
+		return "relay_listener", resourceKey(item.AgentID, item.ID)
+	})
 }
 
+// relayListenerAccess checks relay listeners one by one in memory (options
+// lists, whose size is only known while filtering).
+func (d Dependencies) relayListenerAccess(ctx context.Context) (func(service.RelayListener) (bool, error), error) {
+	access, err := d.listAccess(ctx, 2, "relay_listener")
+	if err != nil {
+		return nil, err
+	}
+	return func(listener service.RelayListener) (bool, error) {
+		return access.visible("relay_listener", resourceKey(listener.AgentID, listener.ID))
+	}, nil
+}
+
+// filterCertificates keeps the certificates the caller may see: the
+// certificate itself and every target agent must be visible. Their
+// UsedByServices keep only the visible services.
 func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []service.ManagedCertificate) ([]service.ManagedCertificate, error) {
+	checks := 0
+	for _, item := range items {
+		checks += 1 + len(item.TargetAgentIDs) + len(item.UsedByServices)
+	}
+	access, err := d.listAccess(ctx, checks, "certificate", "agent", "http_rule", "l4_rule")
+	if err != nil {
+		return nil, err
+	}
 	result := make([]service.ManagedCertificate, 0, len(items))
 	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "certificate", strconv.Itoa(item.ID))
+		visible, err := access.visible("certificate", strconv.Itoa(item.ID))
 		if err != nil {
 			return nil, err
 		}
 		if visible {
 			for _, agentID := range item.TargetAgentIDs {
-				visible, err = d.visibleResource(ctx, "agent", agentID)
+				visible, err = access.visible("agent", agentID)
 				if err != nil {
 					return nil, err
 				}
@@ -92,7 +189,7 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 		}
 		if visible {
 			if item.UsedByServices != nil {
-				refs, err := d.filterServiceReferences(ctx, item.UsedByServices)
+				refs, err := access.serviceReferences(item.UsedByServices)
 				if err != nil {
 					return nil, err
 				}
@@ -111,11 +208,19 @@ func (d Dependencies) filterCertificates(ctx context.Context, _ string, items []
 // service; services are authorized through their runtime entry, as in
 // serviceVisible.
 func (d Dependencies) serviceReferenceVisible(ctx context.Context, ref service.ServiceReference) (bool, error) {
-	kind := "http_rule"
-	if ref.Kind == storage.ServiceKindPort {
-		kind = "l4_rule"
+	return d.visibleResource(ctx, serviceReferenceKind(ref), resourceKey(ref.EntryAgentID, ref.ID))
+}
+
+// serviceViewAccess checks service views one by one in memory (service
+// lists, whose size is only known while filtering).
+func (d Dependencies) serviceViewAccess(ctx context.Context) (func(service.ServiceView) (bool, error), error) {
+	access, err := d.listAccess(ctx, 2, serviceAccessKinds...)
+	if err != nil {
+		return nil, err
 	}
-	return d.visibleResource(ctx, kind, resourceKey(ref.EntryAgentID, ref.ID))
+	return func(view service.ServiceView) (bool, error) {
+		return access.serviceReferenceVisible(service.ServiceReference{ID: view.ID, Kind: view.Kind, EntryAgentID: view.EntryAgentID})
+	}, nil
 }
 
 // filterServiceReferences keeps the references the caller may see.
@@ -123,17 +228,11 @@ func (d Dependencies) filterServiceReferences(ctx context.Context, refs []servic
 	if !d.accessFilteringActive(ctx) {
 		return refs, nil
 	}
-	result := make([]service.ServiceReference, 0, len(refs))
-	for _, ref := range refs {
-		visible, err := d.serviceReferenceVisible(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			result = append(result, ref)
-		}
+	access, err := d.listAccess(ctx, len(refs), serviceAccessKinds...)
+	if err != nil {
+		return nil, err
 	}
-	return result, nil
+	return access.serviceReferences(refs)
 }
 
 // visibleServiceIDSet returns the IDs of the services the caller may see.
@@ -174,11 +273,19 @@ func (d Dependencies) filterAlertDeliveryServices(ctx context.Context, deliverie
 	if !d.accessFilteringActive(ctx) {
 		return nil
 	}
+	checks := 0
+	for _, delivery := range deliveries {
+		checks += len(delivery.AffectedServices)
+	}
+	access, err := d.listAccess(ctx, checks, serviceAccessKinds...)
+	if err != nil {
+		return err
+	}
 	for index := range deliveries {
 		if len(deliveries[index].AffectedServices) == 0 {
 			continue
 		}
-		refs, err := d.filterServiceReferences(ctx, deliveries[index].AffectedServices)
+		refs, err := access.serviceReferences(deliveries[index].AffectedServices)
 		if err != nil {
 			return err
 		}
@@ -198,50 +305,74 @@ func (d Dependencies) restrictServiceReferenceError(ctx context.Context, err err
 	if err == nil || !d.accessFilteringActive(ctx) || !errors.As(err, &referenceErr) {
 		return err
 	}
-	restricted, restrictErr := referenceErr.Restrict(func(ref service.ServiceReference) (bool, error) {
-		return d.serviceReferenceVisible(ctx, ref)
-	})
+	access, accessErr := d.listAccess(ctx, len(referenceErr.Services), serviceAccessKinds...)
+	if accessErr != nil {
+		return accessErr
+	}
+	restricted, restrictErr := referenceErr.Restrict(access.serviceReferenceVisible)
 	if restrictErr != nil {
 		return restrictErr
 	}
 	return restricted
 }
 
-func authorizedListPage[T any](query service.ListQuery, list func(service.ListQuery) ([]T, service.PageMeta, error), filter func([]T) ([]T, error)) ([]T, service.PageMeta, error) {
-	requested := service.NormalizeListQuery(query)
-	scan := requested
-	scan.Page = 1
-	scan.PageSize = service.MaxListPageSize
-	all := make([]T, 0)
-	for {
-		items, meta, err := list(scan)
-		if err != nil {
-			return nil, service.PageMeta{}, err
-		}
-		all = append(all, items...)
-		if len(items) == 0 || len(all) >= meta.Total {
-			break
-		}
-		scan.Page++
+// listPageRequest describes one paged list served by authorizedListPage.
+type listPageRequest[T any] struct {
+	query service.ListQuery
+	// tagFacet asks for the tag counts over every filter except tags.
+	tagFacet bool
+	// listAll returns every item matching the query filters, sorted,
+	// without paging (ListFiltered).
+	listAll func(service.ListQuery) ([]T, error)
+	// filter, when set, keeps the items the caller may see.
+	filter func([]T) ([]T, error)
+	tags   func(T) []string
+}
+
+// authorizedListPage serves one page in a single list pass: one filtered
+// load, one visibility pass over it, then the tag facet, the tag filter and
+// the page. With a tag facet the load ignores the tag filter, which is
+// applied in memory after the facet is counted.
+func authorizedListPage[T any](request listPageRequest[T]) ([]T, service.PageMeta, map[string]map[string]int, error) {
+	requested := service.NormalizeListQuery(request.query)
+	load := requested
+	if request.tagFacet {
+		load.Tags = nil
 	}
-	visible, err := filter(all)
+	all, err := request.listAll(load)
 	if err != nil {
-		return nil, service.PageMeta{}, err
+		return nil, service.PageMeta{}, nil, err
 	}
-	page, meta := service.ApplyPage(visible, requested)
-	return page, meta, nil
+	if request.filter != nil {
+		if all, err = request.filter(all); err != nil {
+			return nil, service.PageMeta{}, nil, err
+		}
+	}
+	var facets map[string]map[string]int
+	if request.tagFacet {
+		facets = map[string]map[string]int{service.ServiceFacetTags: service.TagFacet(all, request.tags)}
+		all = service.FilterByAnyTag(all, requested.Tags, request.tags)
+	}
+	page, meta := service.ApplyPage(all, requested)
+	return page, meta, facets, nil
+}
+
+// wantsTagFacet reports whether facets= (a comma list) asks for tags.
+func wantsTagFacet(raw string) bool {
+	for _, facet := range parseCSVQuery(raw) {
+		if strings.EqualFold(facet, service.ServiceFacetTags) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d Dependencies) filterEgressProfiles(ctx context.Context, items []service.EgressProfile) ([]service.EgressProfile, error) {
-	result := make([]service.EgressProfile, 0, len(items))
-	for _, item := range items {
-		visible, err := d.visibleResource(ctx, "egress_profile", strconv.Itoa(item.ID))
-		if err != nil {
-			return nil, err
-		}
-		if visible {
-			result = append(result, item)
-		}
+	access, err := d.listAccess(ctx, len(items), "egress_profile")
+	if err != nil {
+		return nil, err
 	}
-	return result, nil
+	return filterVisible(access, items, func(item service.EgressProfile) (string, string) {
+		return "egress_profile", strconv.Itoa(item.ID)
+	})
 }

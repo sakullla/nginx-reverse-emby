@@ -16,9 +16,11 @@ import {
   buildAgentOptionsParams,
   buildRelayListenerOptionsParams,
   chunkTrafficSummaryIds,
+  listFacetsParam,
   normalizeAgentOption,
   normalizeAgentsPageResponse,
   normalizeIdList,
+  normalizeListFacets,
   normalizeOptionsResponse,
   normalizeRelayListenerOption,
   normalizeTrafficSummaries
@@ -94,9 +96,11 @@ const RELAY_OWNERSHIP_VALUES = Object.freeze({ manual: 'manual', managed: 'servi
  * Server-side list extensions (02 ADR-3): sort (field or -field) for
  * /relay-listeners and /certificates, ownership (manual | service_managed;
  * "managed" is accepted) and exclude_ids for /relay-listeners, and
- * expiring_within_days for /certificates.
+ * expiring_within_days for /certificates. facets ('tags' or ['tags']) asks
+ * /certificates and /relay-listeners for the tag counts over every filter
+ * except tags.
  */
-export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, enabled, status, tags, certificateId, egressProfileId, relayListenerId, sync, referenced, sort, ownership, excludeIds, expiringWithinDays } = {}) {
+export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, enabled, status, tags, certificateId, egressProfileId, relayListenerId, sync, referenced, sort, ownership, excludeIds, expiringWithinDays, facets } = {}) {
   const params = {}
   const rawAgent = agentId != null ? agentId : agentFilter
   if (rawAgent != null && rawAgent !== '' && rawAgent !== '__all__' && rawAgent !== 'all' && rawAgent !== '*') {
@@ -133,11 +137,14 @@ export function buildListQueryParams({ agentId, agentFilter, page, pageSize, q, 
   if (excluded.length) params.exclude_ids = excluded.join(',')
   const expiring = Number(expiringWithinDays)
   if (Number.isFinite(expiring) && expiring > 0) params.expiring_within_days = String(Math.trunc(expiring))
+  const facetList = listFacetsParam(facets)
+  if (facetList) params.facets = facetList
   return params
 }
 
 /**
- * Normalize a paginated list envelope into { items, total, page, page_size }.
+ * Normalize a paginated list envelope into { items, total, page, page_size }
+ * plus facets ({ tags: { tag: count } }) when the response carries them.
  * collectionKey is the backend array field: rules | certificates | listeners | profiles.
  */
 export function normalizeListPageResponse(data = {}, collectionKey, itemNormalizer) {
@@ -152,12 +159,14 @@ export function normalizeListPageResponse(data = {}, collectionKey, itemNormaliz
   const total = Number(data?.total)
   const page = Number(data?.page)
   const pageSize = Number(data?.page_size)
-  return {
+  const result = {
     items,
     total: Number.isFinite(total) && total >= 0 ? total : items.length,
     page: Number.isInteger(page) && page > 0 ? page : 1,
     page_size: Number.isInteger(pageSize) && pageSize > 0 ? pageSize : 20
   }
+  if (data?.facets && typeof data.facets === 'object') result.facets = normalizeListFacets(data.facets)
+  return result
 }
 
 async function fetchResourcePage(path, collectionKey, params = {}, itemNormalizer) {

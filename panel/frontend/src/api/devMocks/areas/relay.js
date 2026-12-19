@@ -401,18 +401,23 @@ function relayOwnershipFilter(value) {
 }
 
 /**
- * GET /relay-listeners (paged): q (or "#id=N"), agent_id, enabled, plus
- * sort (field or -field), ownership (manual | service_managed) and
- * exclude_ids, all applied before total and paging.
+ * GET /relay-listeners (paged): q (or "#id=N"), agent_id, enabled, tags,
+ * certificate_id, plus sort (field or -field), ownership (manual | service_managed) and
+ * exclude_ids, all applied before total and paging; facets=tags adds the
+ * tag counts over every filter except tags.
  */
 export async function fetchRelayListenersPage(params = {}) {
   await sleep()
   const agentId = resolveMockListAgentId(params)
   const ownership = relayOwnershipFilter(params.ownership)
   const excluded = new Set(parseMockIdList(params.excludeIds ?? params.exclude_ids))
+  const certificateId = Number(params.certificateId ?? params.certificate_id)
+  const byCertificate = Number.isInteger(certificateId) && certificateId > 0
   return paginateMockItems(listMockRelayListeners(agentId), {
     ...params,
-    filter: (item) => (!ownership || ownership(item)) && !excluded.has(String(item.id)),
+    filter: (item) => (!ownership || ownership(item))
+      && !excluded.has(String(item.id))
+      && (!byCertificate || Number(item.certificate_id) === certificateId),
     sortAccessors: RELAY_SORT_ACCESSORS
   })
 }

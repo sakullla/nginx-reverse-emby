@@ -92,13 +92,15 @@ func (d Dependencies) registerAgent(w http.ResponseWriter, r *http.Request, boot
 
 // agentListParams are the query parameters that switch GET /agents to the
 // paged list contract.
-var agentListParams = []string{"page", "page_size", "q", "status", "mode", "tag", "sort"}
+var agentListParams = []string{"page", "page_size", "q", "status", "mode", "tag", "sort", "facets"}
 
 // handleAgents serves GET /agents. Without list parameters it returns the
 // full list exactly as before ({agents}); with any of page, page_size, q,
-// status, mode, tag or sort it returns one filtered, sorted page with
-// {agents, total, page, page_size, counts}. Restricted actors only see the
-// agents they may access, before anything is counted.
+// status, mode, tag, sort or facets it returns one filtered, sorted page with
+// {agents, total, page, page_size, counts}; facets=tags adds
+// facets.tags, the tag counts over every filter except tag (as GET
+// /services). Restricted actors only see the agents they may access, before
+// anything is counted.
 func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 	agents, err := d.AgentService.List(r.Context())
 	if err != nil {
@@ -131,15 +133,20 @@ func (d Dependencies) handleAgents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	query.TagFacet = wantsTagFacet(values.Get("facets"))
 	page := service.FilterAgentList(agents, query)
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"ok":        true,
 		"agents":    redactAgentSummaries(page.Agents),
 		"total":     page.Total,
 		"page":      page.Page,
 		"page_size": page.PageSize,
 		"counts":    page.Counts,
-	})
+	}
+	if page.Facets != nil {
+		payload["facets"] = page.Facets
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // handleAgentOptions serves GET /agents/options, the lightweight picker

@@ -108,31 +108,37 @@ func (d Dependencies) handleRelayListener(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// handleRelayListenersList serves GET /relay-listeners in paged mode.
+// facets=tags adds facets.tags, the tag counts over every filter except tags
+// (as GET /services). Restricted actors only see (and count) the listeners
+// they may access: one filtered load, one visibility pass, then the page.
 func (d Dependencies) handleRelayListenersList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
 	query := parseListQuery(r)
+	tagFacet := wantsTagFacet(r.URL.Query().Get("facets"))
 	var listeners []service.RelayListener
 	var meta service.PageMeta
+	var facets map[string]map[string]int
 	var err error
-	if d.accessFilteringActive(r.Context()) {
-		if filtered, ok := d.RelayListenerService.(relayListenerFilteredLister); ok {
-			// One load and one visibility pass, then one page.
-			var all []service.RelayListener
-			all, err = filtered.ListFiltered(r.Context(), query)
-			if err == nil {
-				all, err = d.filterRelayListeners(r.Context(), all)
-				listeners, meta = service.ApplyPage(all, query)
-			}
-		} else {
-			listeners, meta, err = authorizedListPage(query, func(q service.ListQuery) ([]service.RelayListener, service.PageMeta, error) {
-				return d.RelayListenerService.ListPage(r.Context(), q)
-			}, func(items []service.RelayListener) ([]service.RelayListener, error) {
-				return d.filterRelayListeners(r.Context(), items)
-			})
+	restricted := d.accessFilteringActive(r.Context())
+	if restricted || tagFacet {
+		request := listPageRequest[service.RelayListener]{
+			query:    query,
+			tagFacet: tagFacet,
+			listAll: func(q service.ListQuery) ([]service.RelayListener, error) {
+				return d.RelayListenerService.ListFiltered(r.Context(), q)
+			},
+			tags: service.RelayListenerTags,
 		}
+		if restricted {
+			request.filter = func(items []service.RelayListener) ([]service.RelayListener, error) {
+				return d.filterRelayListeners(r.Context(), items)
+			}
+		}
+		listeners, meta, facets, err = authorizedListPage(request)
 	} else {
 		listeners, meta, err = d.RelayListenerService.ListPage(r.Context(), query)
 	}
@@ -145,13 +151,7 @@ func (d Dependencies) handleRelayListenersList(w http.ResponseWriter, r *http.Re
 		writeJSON(w, status, payload)
 		return
 	}
-	writeListPageJSON(w, "listeners", listeners, meta)
-}
-
-// relayListenerFilteredLister returns every filtered, sorted listener
-// without paging (relayService.ListFiltered).
-type relayListenerFilteredLister interface {
-	ListFiltered(context.Context, service.ListQuery) ([]service.RelayListener, error)
+	writeListPageWithFacetsJSON(w, "listeners", listeners, meta, facets)
 }
 
 // relayListenerOptionsLister serves the picker rows (relayService.Options).
@@ -210,10 +210,12 @@ func (d Dependencies) handleRelayListenerOptions(w http.ResponseWriter, r *http.
 		*field.target = parsed
 	}
 	if d.accessFilteringActive(r.Context()) {
-		ctx := r.Context()
-		query.Visible = func(listener service.RelayListener) (bool, error) {
-			return d.visibleResource(ctx, "relay_listener", resourceKey(listener.AgentID, listener.ID))
+		visible, err := d.relayListenerAccess(r.Context())
+		if err != nil {
+			writeAccessError(w, err)
+			return
 		}
+		query.Visible = visible
 	}
 	page, err := lister.Options(r.Context(), query)
 	if err != nil {

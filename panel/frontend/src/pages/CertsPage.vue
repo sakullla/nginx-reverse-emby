@@ -225,12 +225,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useQueryClient } from '@tanstack/vue-query'
 import { useAgent } from '../context/AgentContext'
 import { useI18n } from '../i18n/index.js'
 import { useCertificatesList, useDeleteCertificate, useIssueCertificate } from '../hooks/useCertificates'
 import { invalidateResourceList } from '../hooks/useResourceListQuery'
 import { useDebouncedRef } from '../hooks/useDebouncedRef'
+import { tagFilterOptions, useListTagFacets } from '../hooks/useListTagFacets'
 import CertificateForm from '../components/CertificateForm.vue'
 import DeleteConfirmDialog from '../components/DeleteConfirmDialog.vue'
 import BaseButton from '../components/base/BaseButton.vue'
@@ -269,8 +270,6 @@ import { formatResourceInUseError } from '../components/relay/serviceReferences.
 // "Expiring soon" = expired or at most 30 days left, filtered server-side so
 // the total and the pages agree with the filter.
 const EXPIRING_WITHIN_DAYS = 30
-// Tag choices are sampled from one page of this size when the Filters panel opens.
-const TAG_SAMPLE_SIZE = 100
 
 const route = useRoute()
 const router = useRouter()
@@ -356,22 +355,10 @@ function onFilterUpdate({ key, value }) {
   setUrlFilter(key, value, { immediate: true })
 }
 
-// Tag choices load once the Filters panel opens: one page of the current
-// scope (no per-node requests), plus the tags already selected.
+// Tag choices load once the Filters panel opens: the tag facet of the whole
+// list (every filter except tags), plus the tags already selected.
 const filterOptionsWanted = ref(false)
-const { data: tagSample } = useQuery({
-  queryKey: computed(() => ['certificates', 'tag-options', scopeFilter.value]),
-  enabled: computed(() => filterOptionsWanted.value && hasNodes.value),
-  queryFn: () => fetchCertificatesPage({ agentId: agentId.value || undefined, page: 1, pageSize: TAG_SAMPLE_SIZE }),
-  shallow: true
-})
-const tagOptions = computed(() => {
-  const collected = new Set(tagsValue.value)
-  for (const cert of [...(tagSample.value?.items || []), ...certificates.value]) {
-    for (const tag of cert?.tags || []) collected.add(String(tag))
-  }
-  return [...collected].sort().map((tag) => ({ value: tag, label: tag }))
-})
+const tagOptions = computed(() => tagFilterOptions(tagFacets.tags.value, tagsValue.value))
 
 const filterFields = computed(() => [
   {
@@ -437,6 +424,18 @@ const listFilters = computed(() => ({
   referenced: referencedFilter.value,
   expiringWithinDays: expiringOnly.value ? EXPIRING_WITHIN_DAYS : undefined
 }))
+
+// Tag facet of the list under every active filter except tags.
+const tagFacets = useListTagFacets({
+  resourceKey: 'certificates',
+  fetcher: (params) => fetchCertificatesPage(params),
+  agentFilter,
+  q: listQ,
+  enabledFilter,
+  status: listStatus,
+  filters: listFilters,
+  enabled: computed(() => filterOptionsWanted.value && hasNodes.value)
+})
 
 const {
   data: certsPage,

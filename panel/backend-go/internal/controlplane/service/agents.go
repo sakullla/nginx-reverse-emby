@@ -2910,7 +2910,8 @@ const (
 // is one of the AgentListStatus values; Mode and Tag match exactly; IDs
 // keeps only the listed agents. Sort is a field (name, last_seen_at,
 // services_count, web_services_count, port_services_count, status, id),
-// "-" prefixed for descending; empty keeps the list order.
+// "-" prefixed for descending; empty keeps the list order. TagFacet asks
+// for the tag counts over every filter except Tag.
 type AgentListQuery struct {
 	Q        string
 	Status   string
@@ -2920,6 +2921,7 @@ type AgentListQuery struct {
 	Sort     string
 	Page     int
 	PageSize int
+	TagFacet bool
 }
 
 // AgentListPage is one filtered page. Total counts every match; Counts
@@ -2932,6 +2934,9 @@ type AgentListPage struct {
 	Counts   map[string]int
 	// Matched is every match in sort order (before paging).
 	Matched []AgentSummary
+	// Facets["tags"] counts the agents carrying each tag over every filter
+	// except tag (only with AgentListQuery.TagFacet).
+	Facets map[string]map[string]int
 }
 
 // AgentOption is the lightweight picker row of /agents/options.
@@ -3067,6 +3072,7 @@ func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage 
 		AgentListStatusPending: 0,
 		AgentListStatusUpgrade: 0,
 	}
+	var tagFacet []AgentSummary
 	matched := make([]AgentSummary, 0, len(agents))
 	for _, agent := range agents {
 		if wanted != nil {
@@ -3077,10 +3083,13 @@ func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage 
 		if mode != "" && agent.Mode != mode {
 			continue
 		}
-		if tag != "" && !containsString(agent.Tags, tag) {
+		if !agentMatchesListQuery(agent, q) {
 			continue
 		}
-		if !agentMatchesListQuery(agent, q) {
+		if query.TagFacet && (status == "" || agentMatchesListStatus(agent, status)) {
+			tagFacet = append(tagFacet, agent)
+		}
+		if tag != "" && !containsString(agent.Tags, tag) {
 			continue
 		}
 		counts["all"]++
@@ -3112,10 +3121,14 @@ func FilterAgentList(agents []AgentSummary, query AgentListQuery) AgentListPage 
 			end = len(matched)
 		}
 	}
-	return AgentListPage{
+	result := AgentListPage{
 		Agents: append([]AgentSummary{}, matched[start:end]...), Total: len(matched),
 		Page: page, PageSize: pageSize, Counts: counts, Matched: matched,
 	}
+	if query.TagFacet {
+		result.Facets = map[string]map[string]int{ServiceFacetTags: TagFacet(tagFacet, AgentTags)}
+	}
+	return result
 }
 
 func sortAgentList(agents []AgentSummary, order string) {

@@ -43,15 +43,20 @@ function fakeAgentsPage(options = {}) {
       status: unref(options.status) || '',
       mode: unref(options.mode) || '',
       tag: unref(options.tag) || '',
-      sort: unref(options.sort) || ''
+      sort: unref(options.sort) || '',
+      facets: unref(options.facets)
     }
     pageCalls.push(params)
     const counts = { all: 0, online: 0, offline: 0, failed: 0, pending: 0, upgrade: 0 }
+    const tagFacet = {}
     const matched = []
     for (const agent of agentsData.value || []) {
       if (params.mode && agent.mode !== params.mode) continue
-      if (params.tag && !(agent.tags || []).includes(params.tag)) continue
       if (params.q && ![agent.id, agent.name, ...(agent.tags || [])].some((value) => String(value || '').toLowerCase().includes(params.q))) continue
+      if (!params.status || fakeStatus(agent) === params.status) {
+        for (const tag of agent.tags || []) tagFacet[tag] = (tagFacet[tag] || 0) + 1
+      }
+      if (params.tag && !(agent.tags || []).includes(params.tag)) continue
       counts.all += 1
       counts[fakeStatus(agent)] = (counts[fakeStatus(agent)] || 0) + 1
       if (agent.config_blocked) counts.upgrade += 1
@@ -59,7 +64,9 @@ function fakeAgentsPage(options = {}) {
       matched.push(agent)
     }
     const start = (params.page - 1) * params.pageSize
-    return { items: matched.slice(start, start + params.pageSize), total: matched.length, page: params.page, page_size: params.pageSize, counts }
+    const page = { items: matched.slice(start, start + params.pageSize), total: matched.length, page: params.page, page_size: params.pageSize, counts }
+    if ((params.facets || []).includes('tags')) page.facets = { tags: tagFacet }
+    return page
   })
   return {
     data,
@@ -319,6 +326,30 @@ describe('AgentsPage list UX', () => {
     }))
     expect(wrapper.get('[data-testid="agents-subtitle"]').text()).toContain('筛选出 1 个节点')
     expect(pageCalls.at(-1)).toMatchObject({ q: 'edge', page: 1, pageSize: 20 })
+  })
+
+  it('offers the tag facet of the whole list, not only the tags of the visible page', async () => {
+    routeQuery = { view: 'list', tag: 'gone' }
+    agentsData.value = Array.from({ length: 25 }, (_, i) => ({
+      id: `a${i}`,
+      name: `agent-${String(i).padStart(2, '0')}`,
+      status: i === 24 ? 'offline' : 'online',
+      tags: i >= 20 ? ['late'] : ['early']
+    }))
+    const wrapper = shallowMount(AgentsPage, {
+      global: { stubs: { BaseModal: BaseModalStub } }
+    })
+    await nextTick()
+
+    expect(pageCalls.at(-1)).toMatchObject({ tag: 'gone', facets: ['tags'] })
+    const bar = wrapper.findComponent({ name: 'AgentFilterBar' })
+    // "late" only exists past the first page; the stale active tag stays removable.
+    expect(bar.props('availableTags')).toEqual(['early', 'gone', 'late'])
+
+    bar.vm.$emit('update:statusFilter', 'offline')
+    await nextTick()
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'AgentFilterBar' }).props('availableTags')).toEqual(['gone', 'late'])
   })
 
   it('keeps the search in the filter toolbar even before any agent exists', () => {

@@ -6,11 +6,13 @@ import { buildAgentListParams } from '../api/listContracts.js'
 
 /**
  * Server-paged agent list (GET /agents with list params): q, status, mode,
- * tag, sort, page, pageSize. Data is { items, total, page, page_size,
- * counts: { all, online, offline, failed, pending, upgrade } }; counts
- * follow every filter except status. Only the visible page polls (pass
- * refetchInterval). Cached under ['agents', 'page', params], so agent
- * mutations that invalidate ['agents'] refresh it.
+ * tag, sort, page, pageSize and facets ('tags'). Data is { items, total,
+ * page, page_size, counts: { all, online, offline, failed, pending, upgrade } }
+ * plus facets: { tags: { tag: count } } with facets 'tags'; counts follow
+ * every filter except status, the tag facet every filter except tag. Only
+ * the visible page polls (pass refetchInterval). Cached under
+ * ['agents', 'page', params], so agent mutations that invalidate ['agents']
+ * refresh it.
  */
 export function useAgentsPage(options = {}) {
   const { hasToken } = useAuthState()
@@ -21,7 +23,8 @@ export function useAgentsPage(options = {}) {
     status: unref(options.status),
     mode: unref(options.mode),
     tag: unref(options.tag),
-    sort: unref(options.sort)
+    sort: unref(options.sort),
+    facets: unref(options.facets)
   }))
   return useQuery({
     queryKey: computed(() => ['agents', 'page', params.value]),

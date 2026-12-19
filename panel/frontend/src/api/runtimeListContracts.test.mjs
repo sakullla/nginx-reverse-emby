@@ -36,6 +36,28 @@ describe('runtime list contract (02 ADR-3/4/5)', () => {
     expect(page.items[0]).toMatchObject({ id: 'edge-1', services_total: 3 })
   })
 
+  it('asks /agents, /certificates and /relay-listeners for tag facets and keeps them', async () => {
+    requests.get
+      .mockResolvedValueOnce({ data: { agents: [], total: 0, facets: { tags: { hk: 3, edge: '2', none: 0 } } } })
+      .mockResolvedValueOnce({ data: { certificates: [{ id: 1, domain: 'a.example', tags: ['media'] }], total: 1, facets: { tags: { media: 1 } } } })
+      .mockResolvedValueOnce({ data: { listeners: [], total: 0, facets: { tags: {} } } })
+      .mockResolvedValueOnce({ data: { listeners: [], total: 0 } })
+
+    const agents = await runtime.fetchAgentsPage({ page: 1, pageSize: 1, tag: 'hk', facets: ['tags', 'unknown'] })
+    const certs = await runtime.fetchCertificatesPage({ page: 1, pageSize: 1, tags: ['media'], facets: ['tags'] })
+    const listeners = await runtime.fetchRelayListenersPage({ page: 1, pageSize: 1, facets: 'tags' })
+    const plain = await runtime.fetchRelayListenersPage({ page: 1 })
+
+    expect(requests.get.mock.calls[0]).toEqual(['/agents', { params: { page: 1, page_size: 1, tag: 'hk', facets: 'tags' } }])
+    expect(agents.facets).toEqual({ tags: { hk: 3, edge: 2 } })
+    expect(requests.get.mock.calls[1]).toEqual(['/certificates', { params: { page: 1, page_size: 1, tags: 'media', facets: 'tags' } }])
+    expect(certs.facets).toEqual({ tags: { media: 1 } })
+    expect(requests.get.mock.calls[2]).toEqual(['/relay-listeners', { params: { page: 1, page_size: 1, facets: 'tags' } }])
+    expect(listeners.facets).toEqual({ tags: {} })
+    expect(requests.get.mock.calls[3][1].params.facets).toBeUndefined()
+    expect(plain).not.toHaveProperty('facets')
+  })
+
   it('clamps the /agents page size to the backend maximum', async () => {
     requests.get.mockResolvedValueOnce({ data: { agents: [], total: 0 } })
     await runtime.fetchAgentsPage({ pageSize: 500 })
