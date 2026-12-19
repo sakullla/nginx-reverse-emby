@@ -1853,14 +1853,11 @@ func (s *GormStore) RefreshResourceGroupBandwidth(ctx context.Context, resourceG
 		if err := lockBandwidthGroupsTx(tx, []string{resourceGroupID}, now); err != nil {
 			return err
 		}
-		if err := deleteStaleAgentBandwidthTx(tx, []string{resourceGroupID}, now); err != nil {
-			return err
-		}
-		current, err := agentBandwidthTotalTx(tx, resourceGroupID, now)
+		totals, err := sweepAgentBandwidthTx(tx, []string{resourceGroupID}, now)
 		if err != nil {
 			return err
 		}
-		decision, err = reconcileResourceGroupQuotaTx(tx, resourceGroupID, agentBandwidthMetric, current, now)
+		decision, err = reconcileResourceGroupQuotaTx(tx, resourceGroupID, agentBandwidthMetric, totals[resourceGroupID], now)
 		return err
 	})
 	return decision, err
@@ -1891,9 +1888,6 @@ func reconcileAgentBandwidthTx(tx *gorm.DB, agentID, resourceGroupID string, cur
 	if err := lockBandwidthGroupsTx(tx, groups, now); err != nil {
 		return QuotaDecision{}, err
 	}
-	if err := deleteStaleAgentBandwidthTx(tx, groups, now); err != nil {
-		return QuotaDecision{}, err
-	}
 	if err := tx.Where("subject_kind = ? AND subject_id = ? AND metric = ? AND resource_group_id <> ? AND resource_group_id <> ''", "agent", agentID, agentBandwidthMetric, resourceGroupID).Delete(&QuotaUsageRow{}).Error; err != nil {
 		return QuotaDecision{}, err
 	}
@@ -1902,17 +1896,22 @@ func reconcileAgentBandwidthTx(tx *gorm.DB, agentID, resourceGroupID string, cur
 	if err != nil {
 		return QuotaDecision{}, err
 	}
-	usage.Current, usage.ResetAt, usage.UpdatedAt = current, nil, now
-	if err := tx.Save(usage).Error; err != nil {
+	// The contribution is stamped explicitly (Save would replace updated_at
+	// with GORM's local-time auto-update stamp), always in UTC.
+	if err := tx.Model(&QuotaUsageRow{}).Where("id = ?", usage.ID).Updates(map[string]any{
+		"current": current, "reset_at": nil, "updated_at": agentBandwidthStamp(now),
+	}).Error; err != nil {
+		return QuotaDecision{}, err
+	}
+	// One sweep after the agent's own contribution is stamped: it drops stale
+	// contributions of every affected group and returns the fresh totals.
+	totals, err := sweepAgentBandwidthTx(tx, groups, now)
+	if err != nil {
 		return QuotaDecision{}, err
 	}
 	var decision QuotaDecision
 	for _, groupID := range groups {
-		total, err := agentBandwidthTotalTx(tx, groupID, now)
-		if err != nil {
-			return QuotaDecision{}, err
-		}
-		groupDecision, err := reconcileResourceGroupQuotaTx(tx, groupID, agentBandwidthMetric, total, now)
+		groupDecision, err := reconcileResourceGroupQuotaTx(tx, groupID, agentBandwidthMetric, totals[groupID], now)
 		if err != nil {
 			return QuotaDecision{}, err
 		}
@@ -1948,17 +1947,12 @@ func removeAgentBandwidthTx(tx *gorm.DB, agentID string, now time.Time) error {
 	if err := tx.Where("subject_kind = ? AND subject_id = ? AND metric = ?", "agent", agentID, agentBandwidthMetric).Delete(&QuotaUsageRow{}).Error; err != nil {
 		return err
 	}
-	if len(groups) > 0 {
-		if err := deleteStaleAgentBandwidthTx(tx, groups, now); err != nil {
-			return err
-		}
+	totals, err := sweepAgentBandwidthTx(tx, groups, now)
+	if err != nil {
+		return err
 	}
 	for _, groupID := range groups {
-		total, err := agentBandwidthTotalTx(tx, groupID, now)
-		if err != nil {
-			return err
-		}
-		if _, err := reconcileResourceGroupQuotaTx(tx, groupID, agentBandwidthMetric, total, now); err != nil {
+		if _, err := reconcileResourceGroupQuotaTx(tx, groupID, agentBandwidthMetric, totals[groupID], now); err != nil {
 			return err
 		}
 	}
@@ -1977,16 +1971,78 @@ func lockBandwidthGroupsTx(tx *gorm.DB, groups []string, now time.Time) error {
 	return nil
 }
 
-func deleteStaleAgentBandwidthTx(tx *gorm.DB, groups []string, now time.Time) error {
-	return tx.Where("subject_kind = ? AND metric = ? AND resource_group_id IN ? AND updated_at < ?", "agent", agentBandwidthMetric, groups, now.Add(-agentBandwidthFreshness)).Delete(&QuotaUsageRow{}).Error
+// agentBandwidthStamp is the updated_at value written for an agent bandwidth
+// contribution observed at now. Contributions are always stamped in UTC so
+// the stored representation does not depend on the host time zone.
+func agentBandwidthStamp(now time.Time) time.Time {
+	return now.UTC()
 }
 
-func agentBandwidthTotalTx(tx *gorm.DB, resourceGroupID string, now time.Time) (int64, error) {
-	var total int64
-	err := tx.Model(&QuotaUsageRow{}).
-		Where("subject_kind = ? AND resource_group_id = ? AND metric = ? AND updated_at >= ?", "agent", resourceGroupID, agentBandwidthMetric, now.Add(-agentBandwidthFreshness)).
-		Select("COALESCE(SUM(current), 0)").Scan(&total).Error
-	return total, err
+// agentBandwidthFresh reports whether a contribution stamped at updatedAt
+// still counts at now. The comparison is done on time.Time instants in Go,
+// never on the stored values in SQL: SQLite keeps timestamps as strings with
+// their zone offset (rows written before contributions were stamped in UTC
+// carry GORM's local-time auto-update stamp), and comparing such strings
+// is only correct when every value uses the same offset.
+func agentBandwidthFresh(updatedAt, now time.Time) bool {
+	return !updatedAt.Before(now.Add(-agentBandwidthFreshness))
+}
+
+// agentBandwidthContributionsTx loads the agent contributions of the given
+// resource groups.
+func agentBandwidthContributionsTx(tx *gorm.DB, groups []string) ([]QuotaUsageRow, error) {
+	var rows []QuotaUsageRow
+	if len(groups) == 0 {
+		return rows, nil
+	}
+	err := tx.Select("id", "subject_id", "resource_group_id", "current", "updated_at").
+		Where("subject_kind = ? AND metric = ? AND resource_group_id IN ?", "agent", agentBandwidthMetric, groups).
+		Order("id ASC").Find(&rows).Error
+	return rows, err
+}
+
+// agentBandwidthCertainlyStaleSlack must exceed how far a stored stamp's wall
+// clock can run behind its instant, i.e. the most negative UTC offset (-12h).
+// SQLite compares the stored strings lexically, so a legacy local-time stamp
+// from a UTC-12 host sorts up to 12h below its instant; with a 15h slack a
+// row whose stored value sorts below now-freshness-slack is stale on every
+// dialect. Stamps whose wall clock runs ahead (positive offsets) only sort
+// later and are left to the exact Go-side check.
+const agentBandwidthCertainlyStaleSlack = 15 * time.Hour
+
+// sweepAgentBandwidthTx deletes the stale agent contributions of the given
+// groups and returns the fresh total per group. Rows that are stale on every
+// dialect are deleted in SQL without being loaded; the remaining rows are
+// loaded once and judged by agentBandwidthFresh, so legacy local-time stamps
+// and host time zones are handled exactly as in ResourceGroupBandwidthStatuses.
+func sweepAgentBandwidthTx(tx *gorm.DB, groups []string, now time.Time) (map[string]int64, error) {
+	totals := make(map[string]int64, len(groups))
+	if len(groups) == 0 {
+		return totals, nil
+	}
+	cutoff := agentBandwidthStamp(now.Add(-agentBandwidthFreshness - agentBandwidthCertainlyStaleSlack))
+	if err := tx.Where("subject_kind = ? AND metric = ? AND resource_group_id IN ? AND updated_at < ?", "agent", agentBandwidthMetric, groups, cutoff).
+		Delete(&QuotaUsageRow{}).Error; err != nil {
+		return nil, err
+	}
+	rows, err := agentBandwidthContributionsTx(tx, groups)
+	if err != nil {
+		return nil, err
+	}
+	stale := make([]string, 0)
+	for _, row := range rows {
+		if !agentBandwidthFresh(row.UpdatedAt, now) {
+			stale = append(stale, row.ID)
+			continue
+		}
+		totals[row.ResourceGroupID] += row.Current
+	}
+	if len(stale) > 0 {
+		if err := tx.Where("id IN ?", stale).Delete(&QuotaUsageRow{}).Error; err != nil {
+			return nil, err
+		}
+	}
+	return totals, nil
 }
 
 func reconcileResourceGroupQuotaTx(tx *gorm.DB, resourceGroupID, metric string, current int64, now time.Time) (QuotaDecision, error) {
@@ -2644,21 +2700,16 @@ func (s *GormStore) ResourceGroupBandwidthStatuses(ctx context.Context, resource
 	if len(groups) == 0 {
 		return out, nil
 	}
-	// The freshness cut-off is applied here rather than in SQL: updated_at
-	// values are written both with explicit (UTC) times and by GORM's
-	// auto-update (local time), and SQLite compares the stored strings, so
-	// an SQL comparison is only right when the host runs in UTC.
-	var contributions []QuotaUsageRow
-	if err := s.db.WithContext(ctx).
-		Select("subject_id", "resource_group_id", "current", "updated_at").
-		Where("subject_kind = ? AND metric = ? AND resource_group_id IN ?", "agent", agentBandwidthMetric, groups).
-		Find(&contributions).Error; err != nil {
+	// Freshness is decided by agentBandwidthFresh, the same Go-side instant
+	// comparison the writing paths use, so reads and writes agree on every
+	// dialect and host time zone.
+	contributions, err := agentBandwidthContributionsTx(s.db.WithContext(ctx), groups)
+	if err != nil {
 		return nil, err
 	}
-	freshSince := now.Add(-agentBandwidthFreshness)
 	totalByGroup := make(map[string]int64, len(groups))
 	for _, contribution := range contributions {
-		if contribution.UpdatedAt.Before(freshSince) {
+		if !agentBandwidthFresh(contribution.UpdatedAt, now) {
 			continue
 		}
 		totalByGroup[contribution.ResourceGroupID] += contribution.Current
@@ -2713,9 +2764,7 @@ func (s *GormStore) RefreshAllResourceGroupBandwidth(ctx context.Context, now ti
 		if err := ctx.Err(); err != nil {
 			return refreshed, err
 		}
-		// RefreshResourceGroupBandwidth compares updated_at in SQL; the rows
-		// it expires were stamped by GORM in local time, so compare in it.
-		if _, err := s.RefreshResourceGroupBandwidth(ctx, groupID, now.Local()); err != nil {
+		if _, err := s.RefreshResourceGroupBandwidth(ctx, groupID, now); err != nil {
 			refreshErr = errors.Join(refreshErr, fmt.Errorf("refresh bandwidth of resource group %s: %w", groupID, err))
 			continue
 		}
