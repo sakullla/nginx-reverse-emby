@@ -34,43 +34,22 @@
         <StatusPill :status="createdService.status || 'pending'" :label="statusLabel" />
       </div>
 
-      <dl class="composer-result__facts">
-        <div class="composer-result__fact composer-result__fact--wide">
-          <dt>{{ t('serviceWizard.progressStep.accessUrlLabel') }}</dt>
-          <dd class="composer-result__access">
-            <CopyField :value="accessTarget" :label="t('serviceWizard.progressStep.accessUrlLabel')" inline />
-            <a
-              v-if="openHref"
-              class="composer-result__open"
-              :href="openHref"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="wizard-open-entry"
-            >
-              {{ t('serviceCenter.actions.open') }}
-              <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
-            </a>
-          </dd>
+      <div class="composer-result__access-card">
+        <span class="composer-result__label">{{ t('serviceWizard.progressStep.accessUrlLabel') }}</span>
+        <div class="composer-result__access">
+          <CopyField :value="accessTarget" :label="t('serviceWizard.progressStep.accessUrlLabel')" inline />
+          <a
+            v-if="openHref"
+            class="composer-result__open"
+            :href="openHref"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="wizard-open-entry"
+          >
+            {{ t('serviceCenter.actions.open') }}
+            <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
+          </a>
         </div>
-        <div class="composer-result__fact">
-          <dt>{{ t('serviceWizard.progressStep.serviceIdLabel') }}</dt>
-          <dd class="composer-result__mono">#{{ createdService.id }}</dd>
-        </div>
-        <div v-if="operationId" class="composer-result__fact">
-          <dt>{{ t('serviceWizard.progressStep.operationLabel') }}</dt>
-          <dd class="composer-result__mono">{{ operationId }}</dd>
-        </div>
-      </dl>
-
-      <div v-if="createdService.nodes?.length" class="composer-result__block" data-testid="wizard-progress-nodes">
-        <h3 class="composer-result__subtitle">{{ t('serviceWizard.progressStep.nodesTitle') }}</h3>
-        <ul class="composer-result__nodes">
-          <li v-for="node in createdService.nodes" :key="node.agent_id" class="composer-result__node">
-            <span class="composer-result__node-name">{{ node.name || node.agent_id }}</span>
-            <span class="composer-result__node-roles">{{ (node.roles || []).map(roleLabel).join(' · ') }}</span>
-            <StatusPill :status="nodePillStatus(node.state)" :label="nodeStateLabel(node.state)" size="sm" />
-          </li>
-        </ul>
       </div>
 
       <div class="composer-result__block" data-testid="wizard-next-steps">
@@ -104,6 +83,52 @@
         </template>
       </div>
 
+      <!-- Engineering dispatch details collapsed by default -->
+      <div class="composer-result__details">
+        <button
+          type="button"
+          class="composer-result__details-toggle"
+          :aria-expanded="detailsOpen ? 'true' : 'false'"
+          data-testid="result-details-toggle"
+          @click="detailsOpen = !detailsOpen"
+        >
+          <span>{{ detailsOpen ? t('serviceWizard.workbench.result.detailsHide') : t('serviceWizard.workbench.result.detailsToggle') }}</span>
+          <span
+            class="composer-result__details-chevron"
+            :class="{ 'composer-result__details-chevron--open': detailsOpen }"
+            aria-hidden="true"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </span>
+        </button>
+
+        <div v-show="detailsOpen" class="composer-result__details-body" data-testid="result-details-panel">
+          <dl class="composer-result__facts">
+            <div class="composer-result__fact">
+              <dt>{{ t('serviceWizard.progressStep.serviceIdLabel') }}</dt>
+              <dd class="composer-result__mono">#{{ createdService.id }}</dd>
+            </div>
+            <div v-if="operationId" class="composer-result__fact">
+              <dt>{{ t('serviceWizard.progressStep.operationLabel') }}</dt>
+              <dd class="composer-result__mono">{{ operationId }}</dd>
+            </div>
+          </dl>
+
+          <div v-if="createdService.nodes?.length" class="composer-result__block" data-testid="wizard-progress-nodes">
+            <h4 class="composer-result__sublabel">{{ t('serviceWizard.progressStep.nodesTitle') }}</h4>
+            <ul class="composer-result__nodes">
+              <li v-for="node in createdService.nodes" :key="node.agent_id" class="composer-result__node">
+                <span class="composer-result__node-name">{{ node.name || node.agent_id }}</span>
+                <span class="composer-result__node-roles">{{ (node.roles || []).map(roleLabel).join(' · ') }}</span>
+                <StatusPill :status="nodePillStatus(node.state)" :label="nodeStateLabel(node.state)" size="sm" />
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
       <div class="composer-result__actions">
         <BaseButton
           variant="primary"
@@ -115,7 +140,20 @@
         <BaseButton variant="secondary" data-testid="wizard-create-another" @click="$emit('create-another')">
           {{ t('serviceWizard.actions.createAnother') }}
         </BaseButton>
-        <BaseButton variant="ghost" data-testid="wizard-back-list" @click="$emit('back-to-list')">
+        <BaseButton
+          v-if="inDrawer"
+          variant="ghost"
+          data-testid="wizard-done-btn"
+          @click="$emit('done')"
+        >
+          {{ t('serviceWizard.workbench.result.done') }}
+        </BaseButton>
+        <BaseButton
+          v-else
+          variant="ghost"
+          data-testid="wizard-back-list"
+          @click="$emit('back-to-list')"
+        >
           {{ t('serviceWizard.actions.backToList') }}
         </BaseButton>
       </div>
@@ -124,7 +162,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { BaseButton, BaseCallout, CopyField, StatusPill } from '../../base'
 import { serviceEntryLabel } from '../../../api/serviceModel'
 import { safeHttpHref, serviceConnectivityCommand } from '../list/servicePresenter.js'
@@ -135,14 +173,26 @@ const props = defineProps({
   submitError: { type: String, default: '' },
   result: { type: Object, default: null },
   liveService: { type: Object, default: null },
-  agents: { type: Array, default: () => [] }
+  agents: { type: Array, default: () => [] },
+  inDrawer: { type: Boolean, default: false }
 })
 
-defineEmits(['view-service', 'create-another', 'back-to-list', 'back-to-confirm'])
+defineEmits(['view-service', 'create-another', 'back-to-list', 'back-to-confirm', 'done'])
 
 const { t } = useI18n()
 
 const createdService = computed(() => props.liveService || props.result?.service || null)
+const detailsOpen = ref(false)
+
+watch(
+  () => createdService.value?.status,
+  (status) => {
+    if (status === 'failed' || status === 'blocked') {
+      detailsOpen.value = true
+    }
+  },
+  { immediate: true }
+)
 
 const accessTarget = computed(() => serviceEntryLabel(createdService.value || {}))
 const openHref = computed(() => (createdService.value?.kind === 'web' ? safeHttpHref(createdService.value?.entry?.frontend_url) : ''))
@@ -212,7 +262,7 @@ function nodeStateLabel(state) {
 <style scoped>
 .composer-result {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -272,9 +322,17 @@ function nodeStateLabel(state) {
   animation: composer-result-spin 0.8s linear infinite;
 }
 
+.composer-result__access-card {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-3-5);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
 .composer-result__facts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3) var(--space-4);
   margin: 0;
 }
@@ -283,10 +341,6 @@ function nodeStateLabel(state) {
   display: grid;
   gap: 2px;
   min-width: 0;
-}
-
-.composer-result__fact--wide {
-  grid-column: 1 / -1;
 }
 
 .composer-result__fact dt,
@@ -339,6 +393,57 @@ function nodeStateLabel(state) {
   color: var(--color-text-primary);
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
+}
+
+.composer-result__sublabel {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+}
+
+.composer-result__details {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+}
+
+.composer-result__details-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  cursor: pointer;
+}
+
+.composer-result__details-toggle:hover {
+  color: var(--color-text-primary);
+}
+
+.composer-result__details-chevron {
+  display: inline-flex;
+  transition: transform var(--duration-fast) var(--ease-default);
+}
+
+.composer-result__details-chevron--open {
+  transform: rotate(180deg);
+}
+
+.composer-result__details-body {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .composer-result__nodes {

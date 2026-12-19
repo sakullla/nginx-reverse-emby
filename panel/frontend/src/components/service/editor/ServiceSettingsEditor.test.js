@@ -1,8 +1,26 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ServiceSettingsEditor from './ServiceSettingsEditor.vue'
-import { createEmptyDraft } from '../fields/serviceFormModel'
 import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
+
+const mockFetchHTTPBackendProviders = vi.fn()
+const mockFetchPluginCapabilitiesStatus = vi.fn()
+
+vi.mock('../../../api', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchHTTPBackendProviders: (...args) => mockFetchHTTPBackendProviders(...args)
+  }
+})
+
+vi.mock('../../../api/plugins', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchPluginCapabilitiesStatus: (...args) => mockFetchPluginCapabilitiesStatus(...args)
+  }
+})
 
 const BASE_WEB_SERVICE = {
   id: 10,
@@ -58,26 +76,86 @@ async function selectBaseOption(wrapper, testId, value) {
   await wrapper.vm.$nextTick()
 }
 
-describe('ServiceSettingsEditor — R6 capability coverage', () => {
-  it('collapses all sections by default and covers every web advanced capability with customized badges', async () => {
+beforeEach(() => {
+  document.body.innerHTML = ''
+  mockFetchHTTPBackendProviders.mockReset()
+  mockFetchPluginCapabilitiesStatus.mockReset()
+  mockFetchHTTPBackendProviders.mockResolvedValue([
+    {
+      kind: 'plugin_provider',
+      instance_id: 'accelerator-sources',
+      plugin_id: 'accelerator-sources',
+      provider_id: 'default',
+      display_name: 'Accelerator Sources (Default)',
+      agent_id: 'local',
+      state: 'active'
+    },
+    {
+      kind: 'published_port',
+      instance_id: 'local-port-offer',
+      plugin_id: 'published-port-helper',
+      display_name: 'Local Published Port (8096)',
+      agent_id: 'local',
+      port: 8096
+    }
+  ])
+  mockFetchPluginCapabilitiesStatus.mockResolvedValue({
+    marketplace_available: true,
+    capabilities: [
+      {
+        plugin_id: 'waf',
+        display_name: 'Official WAF',
+        state: 'enabled',
+        enabled: true,
+        active_version: '1.2.0',
+        policies: [{ policy_id: 'policy:official.waf:default', label: 'Default WAF', kind: 'waf' }]
+      },
+      {
+        plugin_id: 'ip-policy',
+        display_name: 'IP Policy',
+        state: 'not_installed',
+        enabled: false,
+        marketplace_installable: true,
+        marketplace_route: '/plugins/marketplace'
+      }
+    ]
+  })
+})
+
+describe('ServiceSettingsEditor — Unified 5-section workbench & low-friction save', () => {
+  it('collapses all 5 web sections by default, covers every advanced capability, and saves routine edits directly without a JSON diff modal', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: {
         mode: 'edit',
         service: BASE_WEB_SERVICE,
+        agents: AGENTS,
         relayListeners: RELAY_LISTENERS,
         egressProfiles: EGRESS_PROFILES
       }
     })
 
-    // All sections start collapsed
+    // No legacy left anchor nav; 5 unified collapsible WorkbenchSections
+    expect(wrapper.find('[data-testid="editor-anchor-nav"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="service-path-preview-bar"]').exists()).toBe(true)
     const triggers = wrapper.findAll('.workbench-section__trigger')
-    expect(triggers.length).toBe(6)
+    expect(triggers.length).toBe(5)
     for (const trigger of triggers) {
       expect(trigger.attributes('aria-expanded')).toBe('false')
     }
 
-    // 1. Access & Security: Basic Auth, Security Headers, Trusted Proxy Ranges, WASM Policy Ref
-    await wrapper.get('[data-test="editor-section-access-security"] .workbench-section__trigger').trigger('click')
+    // 1. Access Security & Protection: Basic Auth, Security Headers, Visual Policy Card + Manual Override, Trusted Proxy Ranges
+    await wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="inline-plugin-capability-card"]').exists()).toBe(true)
+    // One-click bind via InlinePluginCapabilityCard
+    await wrapper.get('[data-test="plugin-capability-bind-waf"]').trigger('click')
+    expect(wrapper.vm.draft.policy_ref_id).toBe('policy:official.waf:default')
+
+    // Expand manual override to add JSON overlay
+    await wrapper.get('[data-testid="policy-manual-override-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
+
     await wrapper.get('[data-testid="basic-auth-switch"] button').trigger('click')
     await wrapper.get('[data-testid="basic-auth-realm"] input').setValue('Ops Area')
     await wrapper.get('[data-testid="add-basic-auth-user"]').trigger('click')
@@ -85,12 +163,10 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.get('[data-testid="basic-auth-pass-0"] input').setValue('secret123')
     await wrapper.get('[data-testid="sec-preset-strict"]').trigger('click')
     await wrapper.get('[data-testid="trusted-proxy-ranges"]').setValue('10.0.0.0/8\n192.168.0.0/16')
-    await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.waf:default')
-    await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{"mode":"block"}')
-    expect(wrapper.get('[data-test="editor-section-access-security"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="workbench-section-access-security"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // 2. Headers & CORS: custom request headers, response headers, CORS
-    await wrapper.get('[data-test="editor-section-headers-cors"] .workbench-section__trigger').trigger('click')
+    // 2. Headers & CORS
+    await wrapper.get('[data-test="workbench-section-headers-cors"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="add-request-header"]').trigger('click')
     await wrapper.get('[data-testid="custom-header-name-0"] input').setValue('X-Tenant')
     await wrapper.get('[data-testid="custom-header-value-0"] input').setValue('alpha')
@@ -100,23 +176,16 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.get('[data-testid="cors-enable-switch"] button').trigger('click')
     await wrapper.get('[data-testid="cors-allow-origins"]').setValue('https://app.example.com')
     await wrapper.get('[data-testid="cors-allow-credentials"] button').trigger('click')
-    expect(wrapper.get('[data-test="editor-section-headers-cors"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="workbench-section-headers-cors"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // 3. Protocol & Perf: redirect, HTTP/3, rillight, proxy_redirect, pass_proxy_headers, user_agent
-    expect(wrapper.get('[data-test="editor-section-protocol-perf"]').find('[data-test="workbench-section-configured"]').exists()).toBe(false)
-    await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
-    expect(wrapper.get('[data-testid="pass-proxy-headers-switch"] button').attributes('aria-checked')).toBe('false')
+    // 3. Proxy & Upstream Tuning (HTTP/3, Rillight, redirect rewrite, proxy headers, User-Agent, multi-backends, TLS, timeouts)
+    await wrapper.get('[data-test="workbench-section-protocol-upstream"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="redirect-http-switch"] button').trigger('click')
     await wrapper.get('[data-testid="http3-mode-segmented"] [data-value="on"]').trigger('click')
     await wrapper.get('[data-testid="rillight-switch"] button').trigger('click')
     await wrapper.get('[data-testid="proxy-redirect-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pass-proxy-headers-switch"] button').trigger('click')
-    expect(wrapper.get('[data-testid="pass-proxy-headers-switch"] button').attributes('aria-checked')).toBe('true')
     await wrapper.get('[data-testid="user-agent-input"] input').setValue('Emby/4.8.0')
-    expect(wrapper.get('[data-test="editor-section-protocol-perf"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
-
-    // 4. Upstream & Timeouts: multi-backends, upstream TLS, timeouts
-    await wrapper.get('[data-test="editor-section-upstream-timeouts"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="add-web-backend"]').trigger('click')
     await wrapper.get('[data-testid="web-backend-url-1"] input').setValue('http://127.0.0.2:8096')
     await wrapper.get('[data-testid="upstream-tls-insecure-switch"] button').trigger('click')
@@ -124,10 +193,10 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.get('[data-testid="timeout-dial-ms"] input').setValue('4000')
     await wrapper.get('[data-testid="timeout-tls-ms"] input').setValue('5000')
     await wrapper.get('[data-testid="timeout-response-header-ms"] input').setValue('15000')
-    expect(wrapper.get('[data-test="editor-section-upstream-timeouts"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="workbench-section-protocol-upstream"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // 5. Routing & Relay: custom multi-hop relay layers, obfs, egress profile
-    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    // 4. Cross-Node Relay & Egress
+    await wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
     await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await wrapper.get('[data-testid="relay-layer-manual-0"] input').setValue('1')
@@ -136,29 +205,32 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.get('[data-testid="relay-layer-manual-1"] input').setValue('2')
     await wrapper.get('[data-testid="relay-layer-add-btn-1"]').trigger('click')
     await wrapper.get('[data-testid="relay-obfs-switch"] button').trigger('click')
-    // Egress profile
     wrapper.vm.draft.egress_profile_id = '5'
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-test="editor-section-routing-relay"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="workbench-section-routing-relay"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // 6. Logging & Meta: access log, tags, preserved legacy_unmapped
-    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    // 5. Logging, Tags (interactive chips!) & Compatibility
+    await wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="access-log-segmented"] [data-value="off"]').trigger('click')
-    await wrapper.get('[data-testid="service-tags-input"] input').setValue('media, prod')
+    const tagInput = wrapper.get('[data-testid="service-tags-input"] input')
+    await tagInput.setValue('media')
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    await tagInput.setValue('prod')
+    await tagInput.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.findAll('[data-testid="service-tag-chip"]').length).toBe(2)
     expect(wrapper.find('[data-testid="legacy-unmapped-callout"]').exists()).toBe(true)
 
-    // Open diff modal: same-node entry change (redirect/http3) shows atomic update notice and hides cutover picker
-    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
-    const diffTable = document.body.querySelector('[data-testid="service-diff-table"]')
-    expect(diffTable).toBeTruthy()
-    expect(diffTable.textContent).toContain('options.basic_auth')
-    expect(diffTable.textContent).toContain('options.cors')
-    expect(diffTable.textContent).toContain('routing')
-    expect(document.body.querySelector('[data-testid="diff-same-node-entry-notice"]')).toBeTruthy()
-    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
+    // Expandable human-readable changes summary (NO raw dot-paths or JSON)
+    await wrapper.get('[data-testid="editor-toggle-changes-btn"]').trigger('click')
+    const summaryPanel = wrapper.get('[data-testid="editor-human-changes-panel"]')
+    expect(summaryPanel.text()).not.toContain('options.basic_auth')
+    expect(summaryPanel.text()).not.toContain('options.rillight_acceleration')
+    expect(summaryPanel.text()).toContain('HTTP 访问密码')
 
-    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    // Click Save -> routine edit (same entry host & same entry node) saves DIRECTLY without modal!
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
 
     const saved = wrapper.emitted('save')?.[0]?.[0]
     expect(saved).toBeTruthy()
@@ -202,40 +274,54 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     wrapper.unmount()
   })
 
-  it('covers every port advanced capability (multi-backend, port range, SNI, proxy auth, PROXY Protocol, relay, egress, policy, logging)', async () => {
+  it('covers every port capability with 4 unified sections, hides 0.0.0.0 listen_host into advanced, and supports L4 policy binding', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: {
         mode: 'edit',
         service: BASE_PORT_SERVICE,
+        agents: AGENTS,
         relayListeners: RELAY_LISTENERS,
         egressProfiles: EGRESS_PROFILES
       }
     })
 
-    // Port range & backends live in the always-visible Common section
-    const common = wrapper.get('[data-test="editor-section-basics"]')
-    expect(wrapper.find('[data-test="editor-section-port-entry-mode"]').exists()).toBe(false)
-    expect(wrapper.find('[data-test="editor-section-port-backends"]').exists()).toBe(false)
-    await common.get('[data-testid="port-range-switch"] button').trigger('click')
-    await common.get('[data-testid="port-listen-port-end-input"] input').setValue('25600')
-    await common.get('[data-testid="add-port-backend"]').trigger('click')
+    // First screen uses 4 access mode cards and hides listen_host into advanced protocolUpstream
+    const core = wrapper.get('[data-testid="workbench-core-section"]')
+    expect(core.find('[data-testid="wizard-port-mode-single"]').exists()).toBe(true)
+    expect(core.find('[data-testid="port-listen-host-input"]').exists()).toBe(false)
+
+    // Switch to port range via access mode cards and add a second backend
+    await core.get('[data-testid="wizard-port-mode-range"]').trigger('click')
+    await core.get('[data-testid="port-listen-port-end-input"] input').setValue('25600')
+    await core.get('[data-testid="add-port-backend"]').trigger('click')
     await wrapper.get('[data-testid="port-backend-host-1"] input').setValue('10.0.0.9')
     await wrapper.get('[data-testid="port-backend-port-1"] input').setValue('25565')
 
-    // PROXY Protocol
-    await wrapper.get('[data-test="editor-section-proxy-protocol"] .workbench-section__trigger').trigger('click')
+    // Proxy & Upstream Tuning: listen_host + load balancing + PROXY Protocol
+    await wrapper.get('[data-test="workbench-section-protocol-upstream"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.find('[data-testid="port-listen-host-input"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="port-listen-host-input"] input').setValue('127.0.0.1')
     await wrapper.get('[data-testid="pp-decode-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pp-send-switch"] button').trigger('click')
     await wrapper.get('[data-testid="pp-trusted-peers"]').setValue('10.0.0.0/8')
-    expect(wrapper.get('[data-test="editor-section-proxy-protocol"]').find('[data-test="workbench-section-configured"]').exists()).toBe(true)
 
-    // Policy & logging
-    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
+    // Access Security (L4 policy binding)
+    await wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
+    expect(mockFetchPluginCapabilitiesStatus).toHaveBeenCalledWith(expect.objectContaining({
+      ids: ['ip-policy', 'rate-limit'],
+      extensionPoint: 'l4.accept'
+    }))
+    await wrapper.get('[data-testid="policy-manual-override-toggle"]').trigger('click')
     await wrapper.get('[data-testid="policy-ref-id-input"] input').setValue('policy:official.ip:default')
+
+    // Logging & tags
+    await wrapper.get('[data-test="workbench-section-logging-meta"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="access-log-segmented"] [data-value="on"]').trigger('click')
 
     // Relay & egress
-    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').trigger('click')
     await wrapper.get('[data-testid="routing-path-mode"] [data-value="custom"]').trigger('click')
     await wrapper.get('[data-testid="add-relay-layer"]').trigger('click')
     await wrapper.get('[data-testid="relay-layer-manual-0"] input').setValue('1')
@@ -245,6 +331,7 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     await wrapper.vm.$nextTick()
 
     const input = wrapper.vm.getInput()
+    expect(input.entry.listen_host).toBe('127.0.0.1')
     expect(input.entry.listen_port_end).toBe(25600)
     expect(input.entry.backend_port_mode).toBe('offset')
     expect(input.backends).toEqual([{ host: '127.0.0.1', port: 25565 }, { host: '10.0.0.9', port: 25565 }])
@@ -256,35 +343,12 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     expect(input.routing.relay_layers).toEqual([[1]])
     expect(input.routing.relay_obfs).toBe(true)
     expect(input.egress_profile_id).toBe(5)
-
     wrapper.unmount()
   })
 
-  it('flags meta-only edits (tags only) in diff modal without entry cutover picker', async () => {
+  it('saves meta-only renames directly via PATCH without confirmation modal, and shows confirmation modal with cutover picker when moving entry node or changing public domain', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
-      props: {
-        mode: 'edit',
-        service: BASE_WEB_SERVICE
-      }
-    })
-
-    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
-    await wrapper.get('[data-testid="service-tags-input"] input').setValue('media')
-    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
-
-    expect(document.body.querySelector('[data-testid="diff-meta-only-notice"]')).toBeTruthy()
-    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
-
-    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
-    await wrapper.vm.$nextTick()
-    const saved = wrapper.emitted('save')?.[0]?.[0]
-    expect(saved.isMetaOnly).toBe(true)
-    expect(saved.patch).toEqual({ name: 'Emby', tags: ['media'] })
-    wrapper.unmount()
-  })
-
-  it('exposes name/entry_agent_id/service_agent_id in edit mode and gates cutover picker on entry_agent_id change', async () => {
-    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: {
         mode: 'edit',
         service: BASE_WEB_SERVICE,
@@ -292,33 +356,44 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
       }
     })
 
-    // Rename only -> meta-only patch, no cutover picker
+    // 1. Rename only -> direct save with isMetaOnly: true, NO modal
     await wrapper.get('[data-testid="editor-service-name-input"] input').setValue('Emby Renamed')
-    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
-    expect(document.body.querySelector('[data-testid="diff-meta-only-notice"]')).toBeTruthy()
-    expect(document.body.querySelector('[data-testid="diff-cutover-picker"]')).toBeNull()
-    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
     await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeNull()
     expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
       isMetaOnly: true,
       patch: { name: 'Emby Renamed', tags: [] }
     })
 
-    // Move entry_agent_id from local -> edge-1 and set service_agent_id -> shows cutover picker and emits cutover_mode
-    await selectBaseOption(wrapper, 'editor-entry-agent-select', 'edge-1')
-    await selectBaseOption(wrapper, 'editor-service-agent-select', 'local')
-    await wrapper.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+    // 2. Public domain change on same node -> confirmation modal WITHOUT cutover picker
+    await wrapper.get('[data-testid="frontend-host-input"] input').setValue('emby2.example.com')
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('[data-test="service-confirm-save-modal"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="confirm-entry-change-notice"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="confirm-cutover-picker"]')).toBeNull()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('save')?.[1]?.[0]?.input?.entry?.frontend_url).toBe('https://emby2.example.com')
 
-    expect(document.body.querySelector('[data-testid="diff-entry-change-notice"]')).toBeTruthy()
+    // 3. Cross-node entry move -> confirmation modal WITH replace/parallel cutover picker
+    await selectBaseOption(wrapper, 'editor-entry-agent-select', 'edge-1')
+    await wrapper.get('[data-testid="workbench-cross-node-switch"] button').trigger('click')
+    await selectBaseOption(wrapper, 'editor-service-agent-select', 'local')
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(document.body.querySelector('[data-testid="confirm-entry-move-notice"]')).toBeTruthy()
     const parallelRadio = document.body.querySelector('[data-testid="cutover-parallel-radio"]')
     expect(parallelRadio).toBeTruthy()
     parallelRadio.click()
     await wrapper.vm.$nextTick()
 
-    document.body.querySelector('[data-testid="confirm-diff-save"]').click()
+    document.body.querySelector('[data-testid="confirm-save-btn"]').click()
     await wrapper.vm.$nextTick()
 
-    const moved = wrapper.emitted('save')?.[1]?.[0]
+    const moved = wrapper.emitted('save')?.[2]?.[0]
     expect(moved.isMetaOnly).toBe(false)
     expect(moved.input.entry_agent_id).toBe('edge-1')
     expect(moved.input.service_agent_id).toBe('local')
@@ -326,33 +401,85 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
     wrapper.unmount()
   })
 
-  it('blocks opening diff modal and saving when policy_ref overlay JSON is invalid', async () => {
+  it('supports visual plugin provider dropdown via fetchHTTPBackendProviders and falls back to manual inputs on error', async () => {
+    const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: BASE_WEB_SERVICE,
+        agents: AGENTS
+      }
+    })
+
+    // Switch backend mode to plugin_provider inside Proxy & Upstream Tuning
+    await wrapper.get('[data-test="workbench-section-protocol-upstream"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-testid="web-backend-mode"] [data-value="plugin_provider"]').trigger('click')
+    await flushPromises()
+
+    expect(mockFetchHTTPBackendProviders).toHaveBeenCalledWith('local')
+    expect(wrapper.find('[data-testid="plugin-provider-select"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="plugin-provider-published-note"]').exists()).toBe(true)
+
+    await selectBaseOption(wrapper, 'plugin-provider-select', 'accelerator-sources::default')
+    expect(wrapper.vm.getInput().backends).toEqual([{
+      kind: 'plugin_provider',
+      plugin_provider: { instance_id: 'accelerator-sources', provider_id: 'default' }
+    }])
+
+    // Manual toggle works
+    await wrapper.get('[data-testid="plugin-provider-manual-toggle"]').trigger('click')
+    expect(wrapper.find('[data-testid="plugin-provider-instance-id"]').exists()).toBe(true)
+    wrapper.unmount()
+
+    // Fetch error degrades gracefully to manual inputs
+    mockFetchHTTPBackendProviders.mockRejectedValueOnce(new Error('network down'))
+    const fallbackWrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
+      props: {
+        mode: 'edit',
+        service: {
+          ...BASE_WEB_SERVICE,
+          backends: [{ kind: 'plugin_provider', plugin_provider: { instance_id: 'custom-1', provider_id: 'p1' } }]
+        },
+        agents: AGENTS
+      }
+    })
+    await flushPromises()
+    expect(fallbackWrapper.find('[data-testid="plugin-provider-error"]').exists()).toBe(true)
+    expect(fallbackWrapper.find('[data-testid="plugin-provider-instance-id"]').exists()).toBe(true)
+    fallbackWrapper.unmount()
+  })
+
+  it('auto-expands and focuses collapsed advanced section when invalid policy overlay JSON is submitted', async () => {
     const serviceWithPolicy = {
       ...BASE_WEB_SERVICE,
       policy_ref: { id: 'policy:official.waf:default', overlay: { mode: 'block' } }
     }
     const wrapper = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: {
         mode: 'edit',
         service: serviceWithPolicy
       }
     })
 
-    await wrapper.get('[data-test="editor-section-access-security"] .workbench-section__trigger').trigger('click')
+    await wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-testid="policy-ref-overlay-textarea"]').setValue('{broken json')
-    await wrapper.vm.$nextTick()
+    // Collapse the section again, then click Save
+    await wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('false')
 
-    const reviewBtn = wrapper.get('[data-testid="editor-review-diff-btn"]')
-    expect(reviewBtn.attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
+
     expect(wrapper.vm.hasLocalValidationErrors).toBe(true)
-
-    await reviewBtn.trigger('click')
-    expect(document.body.querySelector('[data-testid="service-diff-table"]')).toBeNull()
     expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.get('[data-test="workbench-section-access-security"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     wrapper.unmount()
   })
 
-  it('auto-expands sections with errors and shows options.basic_auth error even when basic_auth is disabled', async () => {
+  it('auto-expands sections with server errors and shows options.basic_auth error', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
       props: {
         mode: 'edit',
@@ -361,28 +488,31 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
       }
     })
 
-    const section = wrapper.get('[data-test="editor-section-access-security"]')
+    await flushPromises()
+    const section = wrapper.get('[data-test="workbench-section-access-security"]')
     expect(section.get('.workbench-section__trigger').attributes('aria-expanded')).toBe('true')
     expect(section.text()).toContain('basic auth users invalid')
     wrapper.unmount()
   })
 
-  it('disables relay_obfs switch when path_mode is auto', async () => {
+  it('hides node selectors on first screen in single-node environment and keeps routing reachable in advanced', async () => {
     const wrapper = mount(ServiceSettingsEditor, {
       props: {
         mode: 'edit',
         service: BASE_WEB_SERVICE,
+        agents: [{ id: 'local', name: 'Local Node', status: 'online', config_blocked: '' }],
         relayListeners: RELAY_LISTENERS
       }
     })
 
-    await wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').trigger('click')
-    const obfsBtn = wrapper.get('[data-testid="relay-obfs-switch"] button')
-    expect(obfsBtn.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="workbench-nodes-block"]').exists()).toBe(false)
+    await wrapper.get('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').trigger('click')
+    expect(wrapper.find('[data-testid="workbench-adv-entry-agent-select"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="relay-obfs-switch"] button').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 
-  it('uses inline BaseSwitch buttons (no hidden checkbox inputs) and causes zero container scroll-jump when toggling tuning switches', async () => {
+  it('uses inline BaseSwitch buttons (zero hidden checkbox inputs) with zero container scroll-jump', async () => {
     const scrollContainer = document.createElement('div')
     scrollContainer.style.overflowY = 'auto'
     scrollContainer.style.height = '240px'
@@ -398,9 +528,7 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
       }
     })
 
-    await wrapper.get('[data-test="editor-section-protocol-perf"] .workbench-section__trigger').trigger('click')
-
-    // Zero hidden checkbox inputs anywhere inside the editor (root cause of legacy drawer scroll-jump)
+    await wrapper.get('[data-test="workbench-section-protocol-upstream"] .workbench-section__trigger').trigger('click')
     expect(wrapper.findAll('input[type="checkbox"]').length).toBe(0)
 
     const scrollIntoViewSpy = vi.fn()
@@ -409,8 +537,7 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
 
     try {
       scrollContainer.scrollTop = 320
-      const switches = ['rillight-switch', 'proxy-redirect-switch', 'pass-proxy-headers-switch']
-      for (const testId of switches) {
+      for (const testId of ['rillight-switch', 'proxy-redirect-switch', 'pass-proxy-headers-switch']) {
         const sw = wrapper.get(`[data-testid="${testId}"]`)
         const btn = sw.get('button[role="switch"]')
         expect(btn.attributes('type')).toBe('button')
@@ -428,113 +555,37 @@ describe('ServiceSettingsEditor — R6 capability coverage', () => {
   })
 })
 
-describe('ServiceSettingsEditor — Common + Advanced layout', () => {
-  it('shows name, nodes, address, backends, load balancing and redirect in the Common section with advanced sections collapsed', async () => {
-    const wrapper = mount(ServiceSettingsEditor, {
-      attachTo: document.body,
-      props: { mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS }
-    })
-    const common = wrapper.get('[data-test="editor-section-basics"]')
-    for (const testId of [
-      'editor-service-name-input',
-      'editor-entry-agent-select',
-      'editor-service-agent-select',
-      'frontend-host-input',
-      'redirect-http-switch',
-      'web-backend-url-0',
-      'web-backend-mode',
-      'load-balancing-select'
-    ]) {
-      expect(common.find(`[data-testid="${testId}"]`).exists(), testId).toBe(true)
-    }
-    // HTTP/3 stays in the advanced protocol section
-    expect(common.find('[data-testid="http3-mode-segmented"]').exists()).toBe(false)
-    for (const trigger of wrapper.findAll('.workbench-section__trigger')) {
-      expect(trigger.attributes('aria-expanded')).toBe('false')
-    }
-    // Save bar is pinned at the bottom of the editor
-    expect(wrapper.get('[data-testid="editor-footer"]').classes()).toContain('svc-editor__footer')
-    wrapper.unmount()
-  })
-
-  it('offers anchor navigation and a section picker that open the target section and mark customized sections', async () => {
-    const wrapper = mount(ServiceSettingsEditor, {
-      attachTo: document.body,
-      props: {
-        mode: 'edit',
-        service: { ...BASE_WEB_SERVICE, options: { ...BASE_WEB_SERVICE.options, basic_auth: { enabled: true, realm: 'Ops', users: [{ username: 'ops' }] } } },
-        agents: AGENTS
-      }
-    })
-    const nav = wrapper.get('[data-testid="editor-anchor-nav"]')
-    const ids = nav.findAll('button').map((item) => item.attributes('data-testid'))
-    expect(ids).toEqual([
-      'editor-nav-basics',
-      'editor-nav-access-security',
-      'editor-nav-headers-cors',
-      'editor-nav-protocol-perf',
-      'editor-nav-upstream-timeouts',
-      'editor-nav-routing-relay',
-      'editor-nav-logging-meta'
-    ])
-    // Customized marker in the navigation
-    expect(nav.get('[data-testid="editor-nav-access-security"]').find('.svc-editor__nav-dot').exists()).toBe(true)
-    expect(nav.get('[data-testid="editor-nav-headers-cors"]').find('.svc-editor__nav-dot').exists()).toBe(false)
-
-    await nav.get('[data-testid="editor-nav-headers-cors"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-test="editor-section-headers-cors"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
-    expect(nav.get('[data-testid="editor-nav-headers-cors"]').attributes('aria-current')).toBe('true')
-
-    await selectBaseOption(wrapper, 'editor-section-select', 'routing-relay')
-    await flushPromises()
-    expect(wrapper.get('[data-test="editor-section-routing-relay"] .workbench-section__trigger').attributes('aria-expanded')).toBe('true')
-    wrapper.unmount()
-  })
-
-  it('renders only the advanced sections in embedded (publisher) mode', async () => {
-    const draft = createEmptyDraft('web', { entryAgentId: 'local' })
-    const wrapper = mount(ServiceSettingsEditor, { props: { mode: 'embedded', draft } })
-    expect(wrapper.find('[data-test="editor-section-basics"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="editor-anchor-nav"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="editor-footer"]').exists()).toBe(false)
-    // Routing lives in the publisher's nodes section; tags in its "More options".
-    expect(wrapper.find('[data-test="editor-section-routing-relay"]').exists()).toBe(false)
-    await wrapper.get('[data-test="editor-section-logging-meta"] .workbench-section__trigger').trigger('click')
-    expect(wrapper.find('[data-testid="service-tags-input"]').exists()).toBe(false)
-    // Backend mode and load balancing without a second backend list
-    await wrapper.get('[data-test="editor-section-upstream-timeouts"] .workbench-section__trigger').trigger('click')
-    expect(wrapper.find('[data-testid="load-balancing-select"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="web-backend-mode"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="web-backend-url-0"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-})
-
 describe('ServiceSettingsEditor en-US zero-leak', () => {
   useEnglishLocale()
 
-  it('renders web and port editors and diff modal without Chinese leaks', async () => {
+  it('renders web and port editors, human summary, and confirmation modal without Chinese leaks', async () => {
     const web = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: { mode: 'edit', service: BASE_WEB_SERVICE, agents: AGENTS, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
     })
     for (const trigger of web.findAll('.workbench-section__trigger')) {
       await trigger.trigger('click')
     }
+    await flushPromises()
     expect(collectLeakedChinese(web.element)).toEqual([])
 
-    // Verify cross-node cutover diff modal in en-US
+    // Verify cross-node confirmation modal in en-US
     await selectBaseOption(web, 'editor-entry-agent-select', 'edge-1')
-    await web.get('[data-testid="editor-review-diff-btn"]').trigger('click')
+    await web.get('[data-testid="editor-toggle-changes-btn"]').trigger('click')
+    expect(collectLeakedChinese(web.element)).toEqual([])
+    await web.get('[data-testid="editor-save-btn"]').trigger('click')
+    await flushPromises()
     expect(collectLeakedChinese(document.body)).toEqual([])
     web.unmount()
 
     const port = mount(ServiceSettingsEditor, {
+      attachTo: document.body,
       props: { mode: 'edit', service: BASE_PORT_SERVICE, agents: AGENTS, relayListeners: RELAY_LISTENERS, egressProfiles: EGRESS_PROFILES }
     })
     for (const trigger of port.findAll('.workbench-section__trigger')) {
       await trigger.trigger('click')
     }
+    await flushPromises()
     expect(collectLeakedChinese(port.element)).toEqual([])
     port.unmount()
   })

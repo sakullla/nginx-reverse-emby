@@ -70,27 +70,101 @@
         </div>
       </BaseField>
 
-      <div v-else-if="showList" class="svc-grid-2" data-testid="web-plugin-provider-fields">
-        <BaseField
-          :label="t('serviceFields.backends.pluginInstanceLabel')"
-          :error="backendsError"
-          required
+      <div v-else-if="showList" class="svc-plugin-provider" data-testid="web-plugin-provider-fields">
+        <p v-if="providersLoading" class="svc-provider-hint" data-testid="plugin-provider-loading">
+          {{ t('serviceFields.backends.pluginLoading') }}
+        </p>
+
+        <BaseCallout
+          v-else-if="providersError"
+          tone="warning"
+          compact
+          data-testid="plugin-provider-error"
         >
-          <BaseInput
-            v-model="draft.plugin_provider.instance_id"
-            mono
-            :placeholder="t('serviceFields.backends.pluginInstancePlaceholder')"
-            data-testid="plugin-provider-instance-id"
-          />
-        </BaseField>
-        <BaseField :label="t('serviceFields.backends.pluginProviderIdLabel')" required>
-          <BaseInput
-            v-model="draft.plugin_provider.provider_id"
-            mono
-            :placeholder="t('serviceFields.backends.pluginProviderIdPlaceholder')"
-            data-testid="plugin-provider-id"
-          />
-        </BaseField>
+          {{ t('serviceFields.backends.pluginLoadError') }}
+        </BaseCallout>
+
+        <template v-if="showVisualPicker">
+          <BaseField
+            :label="t('serviceFields.backends.pluginSelectLabel')"
+            :error="backendsError"
+            required
+          >
+            <BaseSelect
+              :model-value="selectedProviderKey"
+              :options="providerSelectOptions"
+              :placeholder="t('serviceFields.backends.pluginSelectPlaceholder')"
+              :aria-label="t('serviceFields.backends.pluginSelectLabel')"
+              class="svc-select-fill"
+              name="plugin-provider-select"
+              data-testid="plugin-provider-select"
+              @update:model-value="handleProviderSelect"
+            />
+          </BaseField>
+
+          <div class="svc-provider-actions">
+            <button
+              type="button"
+              class="svc-provider-toggle"
+              data-testid="plugin-provider-manual-toggle"
+              @click="manualMode = true"
+            >
+              {{ t('serviceFields.backends.pluginManualToggle') }}
+            </button>
+          </div>
+        </template>
+
+        <template v-else>
+          <p
+            v-if="!providersLoading && !providersError && pluginProviders.length === 0"
+            class="svc-provider-hint"
+            data-testid="plugin-provider-empty"
+          >
+            {{ t('serviceFields.backends.pluginEmpty') }}
+          </p>
+
+          <div class="svc-grid-2">
+            <BaseField
+              :label="t('serviceFields.backends.pluginInstanceLabel')"
+              :error="backendsError"
+              required
+            >
+              <BaseInput
+                v-model="draft.plugin_provider.instance_id"
+                mono
+                :placeholder="t('serviceFields.backends.pluginInstancePlaceholder')"
+                data-testid="plugin-provider-instance-id"
+              />
+            </BaseField>
+            <BaseField :label="t('serviceFields.backends.pluginProviderIdLabel')" required>
+              <BaseInput
+                v-model="draft.plugin_provider.provider_id"
+                mono
+                :placeholder="t('serviceFields.backends.pluginProviderIdPlaceholder')"
+                data-testid="plugin-provider-id"
+              />
+            </BaseField>
+          </div>
+
+          <div v-if="pluginProviders.length > 0" class="svc-provider-actions">
+            <button
+              type="button"
+              class="svc-provider-toggle"
+              data-testid="plugin-provider-picker-toggle"
+              @click="manualMode = false"
+            >
+              {{ t('serviceFields.backends.pluginPickerToggle') }}
+            </button>
+          </div>
+        </template>
+
+        <p
+          v-if="publishedPortCount > 0"
+          class="svc-provider-hint"
+          data-testid="plugin-provider-published-note"
+        >
+          {{ t('serviceFields.backends.pluginPublishedPortNote', { count: publishedPortCount }) }}
+        </p>
       </div>
     </template>
 
@@ -163,14 +237,16 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { BaseButton, BaseField, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
+import { computed, ref, watch } from 'vue'
+import { BaseButton, BaseCallout, BaseField, BaseInput, BaseSegmented, BaseSelect, FieldError } from '../../base'
+import { fetchHTTPBackendProviders } from '../../../api'
 import { SERVICE_DOC_LINKS } from '../../../constants/docLinks'
 import { useI18n } from '../../../i18n'
 
 const props = defineProps({
   draft: { type: Object, required: true },
   errors: { type: Object, default: () => ({}) },
+  entryAgentId: { type: String, default: '' },
   allowMultiple: { type: Boolean, default: true },
   showModeSwitch: { type: Boolean, default: false },
   showLoadBalancing: { type: Boolean, default: false },
@@ -180,11 +256,120 @@ const props = defineProps({
 
 const { t } = useI18n()
 
+const rawProviders = ref([])
+const providersLoading = ref(false)
+const providersError = ref(false)
+const manualMode = ref(false)
+let loadSeq = 0
+
 function fieldError(key) {
   return props.errors?.[key] || ''
 }
 
 const backendsError = computed(() => fieldError('backends'))
+
+const resolvedAgentId = computed(() => (
+  String(props.entryAgentId || props.draft?.entry_agent_id || '').trim()
+))
+
+const pluginProviders = computed(() => (
+  (rawProviders.value || []).filter((item) => (
+    item && (item.kind === 'plugin_provider' || (!item.kind && item.provider_id))
+  ))
+))
+
+const publishedPortCount = computed(() => (
+  (rawProviders.value || []).filter((item) => item && item.kind === 'published_port').length
+))
+
+function providerKey(instanceId, providerId) {
+  const iid = String(instanceId || '').trim()
+  const pid = String(providerId || '').trim()
+  if (!iid && !pid) return ''
+  return `${iid}::${pid}`
+}
+
+const selectedProviderKey = computed(() => (
+  providerKey(props.draft?.plugin_provider?.instance_id, props.draft?.plugin_provider?.provider_id)
+))
+
+const providerSelectOptions = computed(() => {
+  const options = pluginProviders.value.map((item) => {
+    const iid = String(item.instance_id || item.plugin_id || '').trim()
+    const pid = String(item.provider_id || 'default').trim()
+    const title = String(item.display_name || '').trim()
+    const label = title ? `${title} (${iid} / ${pid})` : `${iid} / ${pid}`
+    return {
+      value: providerKey(iid, pid),
+      label
+    }
+  })
+  const currentKey = selectedProviderKey.value
+  if (currentKey && !options.some((opt) => opt.value === currentKey)) {
+    const iid = String(props.draft?.plugin_provider?.instance_id || '').trim()
+    const pid = String(props.draft?.plugin_provider?.provider_id || '').trim()
+    options.unshift({
+      value: currentKey,
+      label: `${iid || '—'} / ${pid || '—'}`
+    })
+  }
+  return options
+})
+
+const showVisualPicker = computed(() => (
+  !manualMode.value && !providersError.value && pluginProviders.value.length > 0
+))
+
+function handleProviderSelect(value) {
+  const raw = String(value || '')
+  if (!raw) {
+    props.draft.plugin_provider.instance_id = ''
+    props.draft.plugin_provider.provider_id = ''
+    return
+  }
+  const sepIdx = raw.indexOf('::')
+  if (sepIdx >= 0) {
+    props.draft.plugin_provider.instance_id = raw.slice(0, sepIdx)
+    props.draft.plugin_provider.provider_id = raw.slice(sepIdx + 2)
+  }
+}
+
+async function loadProviders() {
+  if (!props.showList || props.draft?.kind !== 'web' || props.draft?.web_backend_mode !== 'plugin_provider') {
+    return
+  }
+  const agentId = resolvedAgentId.value
+  if (!agentId) {
+    rawProviders.value = []
+    providersError.value = false
+    providersLoading.value = false
+    return
+  }
+  const seq = ++loadSeq
+  providersLoading.value = true
+  providersError.value = false
+  try {
+    const list = await fetchHTTPBackendProviders(agentId)
+    if (seq !== loadSeq) return
+    rawProviders.value = Array.isArray(list) ? list : []
+  } catch {
+    if (seq !== loadSeq) return
+    rawProviders.value = []
+    providersError.value = true
+  } finally {
+    if (seq === loadSeq) providersLoading.value = false
+  }
+}
+
+watch(
+  () => [props.showList, props.draft?.kind, props.draft?.web_backend_mode, resolvedAgentId.value],
+  ([showList, kind, mode]) => {
+    if (showList && kind === 'web' && mode === 'plugin_provider') {
+      loadProviders()
+    }
+  },
+  { immediate: true }
+)
 
 const webModeOptions = computed(() => [
   { value: 'url', label: t('serviceFields.backends.modeUrl') },
@@ -254,6 +439,46 @@ function removePortBackend(index) {
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
+}
+
+.svc-plugin-provider {
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.svc-select-fill {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.svc-provider-hint {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.svc-provider-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.svc-provider-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.svc-provider-toggle:hover {
+  text-decoration: underline;
 }
 
 .svc-port-backend-row {

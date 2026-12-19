@@ -1,6 +1,6 @@
 <template>
   <div class="svc-field-stack" data-testid="service-port-entry-field">
-    <div class="svc-grid-2">
+    <div :class="showListenMode ? 'svc-grid-2' : 'svc-grid-1'">
       <BaseField
         :label="t('serviceFields.portEntry.protocolLabel')"
         :description="t('serviceFields.portEntry.protocolDesc')"
@@ -32,8 +32,9 @@
       </BaseField>
     </div>
 
-    <div class="svc-grid-3">
+    <div :class="portGridClass">
       <BaseField
+        v-if="showListenHost"
         :label="t('serviceFields.portEntry.listenHostLabel')"
         :description="t('serviceFields.portEntry.listenHostDesc')"
         :error="errors['entry.listen_host']"
@@ -193,6 +194,7 @@ const props = defineProps({
   errors: { type: Object, default: () => ({}) },
   showListenMode: { type: Boolean, default: true },
   showRangeToggle: { type: Boolean, default: true },
+  showListenHost: { type: Boolean, default: true },
   isEdit: { type: Boolean, default: false }
 })
 
@@ -213,12 +215,29 @@ const backendPortModeOptions = computed(() => [
   { value: 'offset', label: t('serviceFields.portEntry.backendPortModeOffset') },
   { value: 'fixed', label: t('serviceFields.portEntry.backendPortModeFixed') }
 ])
+
+const portGridClass = computed(() => {
+  const cols =
+    (props.showListenHost ? 1 : 0) +
+    1 +
+    (props.draft.listen_mode === 'tcp' && props.draft.port_range_enabled ? 1 : 0)
+  if (cols >= 3) return 'svc-grid-3'
+  if (cols === 2) return 'svc-grid-2'
+  return 'svc-grid-1'
+})
 </script>
 
 <style scoped>
 .svc-field-stack {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3-5);
+  min-width: 0;
+}
+
+.svc-grid-1 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -238,11 +257,6 @@ const backendPortModeOptions = computed(() => [
   min-width: 0;
 }
 
-/* Grouped options inside a page card: tinted, without a border, so no
-   bordered card sits inside another card. */
-/* BaseSelect is inline-flex and would size to its longest label (long
-   English option text overflows at 390px); fill the field instead so the
-   value truncates with an ellipsis. */
 .svc-select-fill {
   display: flex;
   width: 100%;

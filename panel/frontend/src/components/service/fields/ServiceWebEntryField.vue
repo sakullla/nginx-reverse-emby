@@ -34,18 +34,25 @@
     </BaseField>
 
     <template v-if="showHttpsOptions && isHttps">
-      <BaseField v-if="showRedirect" :error="errors['entry.redirect_http_to_https']">
-        <BaseSwitch
-          v-model="draft.redirect_http_to_https"
-          :label="t('serviceFields.webEntry.redirectLabel')"
-          :description="t('serviceFields.webEntry.redirectDesc')"
-          data-testid="redirect-http-switch"
-        />
-      </BaseField>
+      <div v-if="showRedirect" class="svc-https-inline">
+        <BaseField :error="errors['entry.redirect_http_to_https']">
+          <BaseSwitch
+            v-model="draft.redirect_http_to_https"
+            :label="t('serviceFields.webEntry.redirectLabel')"
+            :description="t('serviceFields.webEntry.redirectDesc')"
+            data-testid="redirect-http-switch"
+          />
+        </BaseField>
 
-      <div class="svc-grid-2">
+        <p v-if="showHttpsNotice" class="svc-https-note" data-testid="web-https-auto-notice">
+          <span class="i-ph-lock-simple" aria-hidden="true" />
+          <span>{{ t('serviceWizard.workbench.httpsAutoNotice') }}</span>
+        </p>
+      </div>
+
+      <div v-if="(showRedirect && showRedirectStatus && draft.redirect_http_to_https) || showHttp3" class="svc-grid-2">
         <BaseField
-          v-if="showRedirect && draft.redirect_http_to_https"
+          v-if="showRedirect && showRedirectStatus && draft.redirect_http_to_https"
           :label="t('serviceFields.webEntry.redirectStatusLabel')"
           :error="errors['entry.redirect_http_status']"
         >
@@ -88,8 +95,9 @@ const props = defineProps({
   errors: { type: Object, default: () => ({}) },
   showFrontendUrl: { type: Boolean, default: true },
   showHttpsOptions: { type: Boolean, default: true },
-  // Fine-grained HTTPS options (both gated by showHttpsOptions).
   showRedirect: { type: Boolean, default: true },
+  showRedirectStatus: { type: Boolean, default: true },
+  showHttpsNotice: { type: Boolean, default: false },
   showHttp3: { type: Boolean, default: true }
 })
 
@@ -128,7 +136,7 @@ function handleHostInput(raw) {
 <style scoped>
 .svc-field-stack {
   display: grid;
-  gap: var(--space-4);
+  gap: var(--space-3-5);
   min-width: 0;
 }
 
@@ -137,6 +145,33 @@ function handleHostInput(raw) {
   grid-template-columns: 7.25rem minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
+}
+
+.svc-https-inline {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-subtle);
+  min-width: 0;
+}
+
+.svc-https-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.svc-https-note > span:first-child {
+  flex-shrink: 0;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-top: 2px;
+  color: var(--color-primary);
 }
 
 .svc-grid-2 {

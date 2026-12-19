@@ -9,107 +9,28 @@
       </template>
     </PageHeader>
 
-    <SplitLayout
-      v-if="phase === 'compose'"
-      v-model:expanded="summaryExpanded"
-      :aside-label="t('serviceWizard.composer.summaryTitle')"
-      class="service-create-page__layout"
-    >
-      <SectionCard
-        :title="t('serviceWizard.composer.typeTitle')"
-        data-composer-section="type"
-        data-testid="composer-section-type"
-      >
-        <ComposerTypeSection
-          :draft="draft"
-          :selected-template="selectedTemplate"
-          @select-kind="handleSelectKind"
-          @select-template="handleSelectTemplate"
-        />
-      </SectionCard>
+    <SectionCard v-if="phase === 'compose'" padding="lg" class="service-create-page__card">
+      <ServiceWorkbenchForm
+        ref="formRef"
+        :key="sessionKey"
+        mode="create"
+        :initial-kind="initialKind"
+        :initial-template="initialTemplate"
+        :agents="agents"
+        :relay-listeners="relayListeners"
+        :egress-profiles="egressProfiles"
+        :errors="serverErrors"
+        :loading="createLoading"
+        :submit-error="createError"
+        :preview="previewData"
+        :preview-loading="previewLoading"
+        @draft-change="handleDraftChange"
+        @submit="handleSubmit"
+        @cancel="handleExit"
+      />
+    </SectionCard>
 
-      <SectionCard
-        :title="draft.kind === 'web' ? t('serviceWizard.composer.targetTitleWeb') : t('serviceWizard.composer.targetTitlePort')"
-        data-composer-section="target"
-        data-testid="composer-section-target"
-      >
-        <template #actions>
-          <InfoTip
-            :label="t('serviceWizard.backendStep.localhostNoticeTitle')"
-            :content="t('serviceWizard.backendStep.localhostNoticeBody')"
-            placement="bottom"
-          />
-        </template>
-        <ComposerTargetSection :draft="draft" :errors="displayErrors" />
-      </SectionCard>
-
-      <SectionCard
-        :title="t('serviceWizard.composer.nodesTitle')"
-        data-composer-section="nodes"
-        data-testid="composer-section-nodes"
-      >
-        <ComposerNodesSection
-          v-model:open="nodesOpen"
-          :draft="draft"
-          :agents="agents"
-          :errors="displayErrors"
-          :relay-listeners="relayListeners"
-          :egress-profiles="egressProfiles"
-        />
-      </SectionCard>
-
-      <SectionCard data-composer-section="more" data-testid="composer-section-more">
-        <ComposerMoreSection
-          v-model:open="moreOpen"
-          :draft="draft"
-          :errors="displayErrors"
-          :relay-listeners="relayListeners"
-          :egress-profiles="egressProfiles"
-          :has-error="moreHasError"
-        />
-      </SectionCard>
-
-      <template #aside>
-        <ComposerSummary
-          :input="currentInput"
-          :agents="agents"
-          :preview="previewData"
-          :loading="previewLoading"
-          :request-error="previewRequestError"
-          :missing="missing"
-          :local-errors="localErrors"
-          :ready="readyForPreview"
-          @refresh="runPreview"
-          @jump-field="jumpToField"
-        />
-      </template>
-
-      <template #aside-compact>
-        <span data-testid="composer-compact-summary">{{ compactSummary }}</span>
-      </template>
-
-      <template #aside-actions>
-        <BaseButton
-          variant="ghost"
-          class="service-create-page__cancel"
-          data-testid="wizard-cancel-btn"
-          @click="handleExit"
-        >
-          {{ t('serviceWizard.actions.cancel') }}
-        </BaseButton>
-        <BaseButton
-          variant="primary"
-          :loading="createLoading"
-          :disabled="!canSubmit"
-          data-testid="wizard-submit-btn"
-          @click="handleSubmit"
-        >
-          {{ createLoading ? t('serviceWizard.actions.creating') : t('serviceWizard.actions.createService') }}
-        </BaseButton>
-      </template>
-    </SplitLayout>
-
-    <SectionCard v-else padding="lg" class="service-create-page__result">
+    <SectionCard v-else padding="lg" class="service-create-page__card">
       <ComposerResult
         :submitting="createLoading"
         :submit-error="createError"
@@ -138,48 +59,17 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { BaseButton, ConfirmDialog, InfoTip, PageHeader, SectionCard, SplitLayout } from '../../components/base'
-import { createEmptyDraft, draftToServiceInput, hasInvalidPolicyOverlay } from '../../components/service/fields'
-import {
-  ComposerMoreSection,
-  ComposerNodesSection,
-  ComposerResult,
-  ComposerSummary,
-  ComposerTargetSection,
-  ComposerTypeSection,
-  PREVIEW_DEBOUNCE_MS,
-  WIZARD_TEMPLATES,
-  applyWizardTemplate,
-  pickDefaultEntryAgent,
-  rememberEntryAgent,
-  revertWizardTemplate,
-  sectionForFieldError,
-  validateComposerDraft
-} from '../../components/service/composer'
+import { ConfirmDialog, PageHeader, SectionCard } from '../../components/base'
+import { ServiceWorkbenchForm } from '../../components/service/workbench'
+import { ComposerResult, PREVIEW_DEBOUNCE_MS, rememberEntryAgent } from '../../components/service/composer'
 import { newServiceIdempotencyKey } from '../../api/serviceModel'
 import { useAgents } from '../../hooks/useAgents'
 import { useAllRelayListeners } from '../../hooks/useRelayListeners'
 import { useEgressProfiles } from '../../hooks/useEgressProfiles'
 import { useCreateService, useService, useServicePreview } from '../../hooks/useServices'
 import { useI18n } from '../../i18n'
-
-// Where a field's control lives when it has no visible error marker yet
-// (e.g. a required field that is still empty).
-const FIELD_FOCUS_SELECTORS = {
-  entry_agent_id: '[data-testid="wizard-entry-agent-select"] button',
-  service_agent_id: '[data-testid="wizard-service-agent-select"] button',
-  backends: '[data-testid^="web-backend-url-"] input, [data-testid^="port-backend-host-"] input, [data-testid="plugin-provider-instance-id"] input',
-  'entry.frontend_url': '[data-testid="frontend-host-input"] input',
-  'entry.listen_port': '[data-testid="port-listen-port-input"] input',
-  'entry.listen_port_end': '[data-testid="port-listen-port-end-input"] input',
-  'entry.sni_hosts': '[data-testid="sni-hosts-textarea"]',
-  'entry.listen_mode': '[data-testid^="wizard-port-mode-"][aria-checked="true"]',
-  'entry.proxy_entry_auth.username': '[data-testid="proxy-auth-username"] input',
-  name: '[data-testid="wizard-service-name-input"] input',
-  kind: '[data-testid^="wizard-kind-"][aria-checked="true"]'
-}
 
 const { t } = useI18n()
 const route = useRoute()
@@ -195,20 +85,20 @@ const agents = computed(() => (Array.isArray(agentsQuery.data?.value) ? agentsQu
 const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data?.value) ? relayListenersQuery.data.value : []))
 const egressProfiles = computed(() => (Array.isArray(egressProfilesQuery.data?.value) ? egressProfilesQuery.data.value : []))
 
-const initialKind = String(route.query?.kind || '').toLowerCase() === 'port' ? 'port' : 'web'
-const draft = reactive(createEmptyDraft(initialKind))
-const selectedTemplate = ref('')
+const initialKind = ref(String(route.query?.kind || '').toLowerCase() === 'port' ? 'port' : 'web')
+const initialTemplate = ref(String(route.query?.template || ''))
+const sessionKey = ref(0)
+
+const formRef = ref(null)
 const phase = ref('compose')
-const fieldErrors = ref({})
-const nodesOpen = ref(false)
-const moreOpen = ref(false)
-const summaryExpanded = ref(false)
+const serverErrors = ref({})
+const formDirty = ref(false)
 
 const previewData = ref(null)
 const previewLoading = ref(false)
-const previewRequestError = ref('')
 let previewSeq = 0
 let previewTimer = null
+let lastPreviewKey = ''
 
 const createLoading = ref(false)
 const createError = ref('')
@@ -222,82 +112,7 @@ const liveServiceQuery = useService(createdServiceId, {
 })
 const liveService = computed(() => liveServiceQuery.data?.value || null)
 
-// ?template= preselects a scenario (and its kind) once.
-if (route.query?.template) {
-  const tpl = String(route.query.template)
-  if (WIZARD_TEMPLATES.some((item) => item.id === tpl)) {
-    applyWizardTemplate(draft, tpl)
-    selectedTemplate.value = tpl
-  }
-}
-
-// Leaving with unsaved input asks first. The baseline moves with
-// programmatic defaults (template from the URL, default node).
-const snapshot = () => JSON.stringify(draft)
-const baseline = ref(snapshot())
-const dirty = computed(() => phase.value === 'compose' && !submitted.value && snapshot() !== baseline.value)
-
-watch(
-  agents,
-  (list) => {
-    if (!list.length || draft.entry_agent_id) return
-    const pristine = !dirty.value
-    const preferred = pickDefaultEntryAgent(list)
-    if (preferred) draft.entry_agent_id = preferred
-    if (pristine) baseline.value = snapshot()
-  },
-  { immediate: true }
-)
-
-const currentInput = computed(() => draftToServiceInput(draft))
-const validation = computed(() => validateComposerDraft(draft, t))
-const localErrors = computed(() => validation.value.errors)
-const missing = computed(() => validation.value.missing)
-const readyForPreview = computed(() => !missing.value.length && Object.keys(localErrors.value).length === 0)
-
-const displayErrors = computed(() => ({ ...localErrors.value, ...fieldErrors.value }))
-
-const canSubmit = computed(() => Boolean(
-  previewData.value?.valid &&
-  !previewRequestError.value &&
-  !previewLoading.value &&
-  readyForPreview.value &&
-  !createLoading.value &&
-  !hasInvalidPolicyOverlay(draft)
-))
-
-const moreHasError = computed(() => Object.keys(displayErrors.value).some((key) => displayErrors.value[key] && sectionForFieldError(key) === 'more'))
-
-watch(
-  displayErrors,
-  (errors) => {
-    for (const key of Object.keys(errors)) {
-      if (!errors[key]) continue
-      const section = sectionForFieldError(key)
-      if (section === 'more') moreOpen.value = true
-      if (section === 'nodes') nodesOpen.value = true
-    }
-  },
-  { deep: true }
-)
-
-const compactSummary = computed(() => {
-  if (missing.value.length) return t('serviceWizard.composer.compactIncomplete', { count: missing.value.length })
-  const localCount = Object.keys(localErrors.value).length
-  if (localCount) return t('serviceWizard.composer.compactErrors', { count: localCount })
-  if (previewLoading.value) return t('serviceWizard.composer.compactLoading')
-  if (previewRequestError.value) return t('serviceWizard.confirmStep.networkErrorTitle')
-  if (previewData.value && !previewData.value.valid) {
-    return t('serviceWizard.composer.compactErrors', { count: previewData.value.errors?.length || 1 })
-  }
-  if (previewData.value?.valid) {
-    const address = currentInput.value.kind === 'web' ? currentInput.value.entry?.frontend_url : `:${currentInput.value.entry?.listen_port || ''}`
-    return t('serviceWizard.composer.compactReady', { address })
-  }
-  return t('serviceWizard.composer.summaryTitle')
-})
-
-// ---- Automatic preview (debounced, stale answers dropped by sequence) ----
+const dirty = computed(() => phase.value === 'compose' && !submitted.value && formDirty.value)
 
 function clearPreviewTimer() {
   if (previewTimer) {
@@ -306,139 +121,65 @@ function clearPreviewTimer() {
   }
 }
 
-function schedulePreview() {
+function scheduleNonBlockingPreview(input, ready) {
+  if (phase.value !== 'compose') return
+  const key = JSON.stringify(input)
+  if (key === lastPreviewKey && ready) return
+  lastPreviewKey = key
   clearPreviewTimer()
   previewSeq += 1
   previewData.value = null
-  previewRequestError.value = ''
-  if (!readyForPreview.value || phase.value !== 'compose') {
+  if (!ready) {
     previewLoading.value = false
     return
   }
+  const seq = ++previewSeq
   previewLoading.value = true
-  previewTimer = setTimeout(() => {
+  previewTimer = setTimeout(async () => {
     previewTimer = null
-    runPreview()
+    try {
+      const result = await previewMutation.mutateAsync({ input })
+      if (seq !== previewSeq) return
+      previewData.value = result
+    } catch {
+      if (seq !== previewSeq) return
+      previewData.value = null
+    } finally {
+      if (seq === previewSeq) previewLoading.value = false
+    }
   }, PREVIEW_DEBOUNCE_MS)
 }
 
-async function runPreview() {
-  clearPreviewTimer()
-  if (!readyForPreview.value) return
-  const seq = ++previewSeq
-  previewLoading.value = true
-  previewRequestError.value = ''
-  previewData.value = null
-  try {
-    const result = await previewMutation.mutateAsync({ input: currentInput.value })
-    if (seq !== previewSeq) return
-    previewData.value = result
-    if (!result?.valid && Array.isArray(result?.errors)) {
-      const map = {}
-      for (const item of result.errors) {
-        if (item.field && !map[item.field]) map[item.field] = item.message
-      }
-      fieldErrors.value = map
-    } else {
-      fieldErrors.value = {}
-    }
-  } catch (error) {
-    if (seq !== previewSeq) return
-    previewRequestError.value = error?.message || String(error)
-    if (error?.fieldErrors && Object.keys(error.fieldErrors).length) {
-      fieldErrors.value = { ...error.fieldErrors }
-    }
-  } finally {
-    if (seq === previewSeq) previewLoading.value = false
-  }
+function handleDraftChange(payload) {
+  formDirty.value = Boolean(payload?.dirty)
+  serverErrors.value = {}
+  scheduleNonBlockingPreview(payload?.input, Boolean(payload?.ready))
 }
 
-const inputKey = computed(() => JSON.stringify(currentInput.value))
-
-watch([inputKey, readyForPreview], () => {
-  if (phase.value !== 'compose') return
-  // Server field errors describe the previous input; the next preview re-evaluates.
-  fieldErrors.value = {}
-  schedulePreview()
-})
-
-// ---- Type and templates ----
-
-// Switching type or template keeps what the user typed: the draft holds the
-// fields of both types, so only the type changes, and only the unchanged
-// presets of the previous template are undone.
-function handleSelectKind(kind) {
-  if (draft.kind === kind) return
-  if (selectedTemplate.value) revertWizardTemplate(draft, selectedTemplate.value)
-  draft.kind = kind === 'port' ? 'port' : 'web'
-  selectedTemplate.value = ''
-  fieldErrors.value = {}
-}
-
-function handleSelectTemplate(templateId) {
-  if (!applyWizardTemplate(draft, templateId, { previousTemplateId: selectedTemplate.value })) return
-  selectedTemplate.value = templateId
-  fieldErrors.value = {}
-}
-
-// ---- Jump to a field from the summary ----
-
-async function jumpToField(field) {
-  const section = sectionForFieldError(field)
-  if (section === 'nodes') nodesOpen.value = true
-  if (section === 'more') moreOpen.value = true
-  summaryExpanded.value = false
-  await nextTick()
-  await nextTick()
-  if (typeof document === 'undefined') return
-  const sectionEl = document.querySelector(`[data-composer-section="${section}"]`)
-  if (!sectionEl) return
-  const selector = FIELD_FOCUS_SELECTORS[field]
-  const target = (selector && sectionEl.querySelector(selector))
-    || sectionEl.querySelector('[aria-invalid="true"]')
-    || sectionEl.querySelector('.base-field--invalid input, .base-field--invalid textarea, .base-field--invalid button')
-    || sectionEl.querySelector('.workbench-section--error .workbench-section__trigger')
-    || sectionEl.querySelector('input, textarea, select, button')
-  const scrollTarget = target || sectionEl
-  if (typeof scrollTarget.scrollIntoView === 'function') {
-    scrollTarget.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }
-  target?.focus?.({ preventScroll: true })
-}
-
-// ---- Submit ----
-
-async function handleSubmit() {
-  if (!canSubmit.value || createLoading.value) return
+async function handleSubmit({ input }) {
+  if (createLoading.value) return
   clearPreviewTimer()
   createLoading.value = true
   createError.value = ''
   createResult.value = null
-  phase.value = 'result'
+  serverErrors.value = {}
 
   try {
     const result = await createMutation.mutateAsync({
-      input: currentInput.value,
+      input,
       idempotencyKey: idempotencyKey.value
     })
     createResult.value = result
     submitted.value = true
-    rememberEntryAgent(draft.entry_agent_id)
+    formDirty.value = false
+    rememberEntryAgent(input.entry_agent_id)
+    phase.value = 'result'
   } catch (error) {
-    // Field errors return to the form with every other input intact. The
-    // earlier valid preview no longer holds: it is replaced by the rejection,
-    // so publishing stays disabled until the input changes (which re-runs the
-    // preview) or the preview is recalculated.
     if (error?.fieldErrors && Object.keys(error.fieldErrors).length > 0) {
-      phase.value = 'compose'
-      previewSeq += 1
-      previewLoading.value = false
-      previewRequestError.value = ''
-      previewData.value = { valid: false, errors: rejectionErrors(error), plan: null }
-      fieldErrors.value = { ...error.fieldErrors }
+      serverErrors.value = { ...error.fieldErrors }
       idempotencyKey.value = newServiceIdempotencyKey()
       const firstField = error.fields?.[0]?.field || Object.keys(error.fieldErrors)[0]
-      jumpToField(firstField)
+      if (firstField) formRef.value?.jumpToField?.(firstField)
     } else {
       createError.value = error?.message || String(error)
     }
@@ -447,13 +188,7 @@ async function handleSubmit() {
   }
 }
 
-function rejectionErrors(error) {
-  const fields = Array.isArray(error?.fields) ? error.fields.filter((item) => item?.field) : []
-  if (fields.length) return fields.map((item) => ({ field: item.field, message: item.message || error.fieldErrors?.[item.field] || '' }))
-  return Object.entries(error?.fieldErrors || {}).map(([field, message]) => ({ field, message }))
-}
-
-// ---- Leaving ----
+// ---- Leaving guard ----
 
 const leaveOpen = ref(false)
 let leaveResolver = null
@@ -511,28 +246,29 @@ function handleViewService(id) {
 }
 
 function handleCreateAnother() {
-  const entryAgentId = draft.entry_agent_id
-  Object.assign(draft, createEmptyDraft('web', { entryAgentId }))
-  selectedTemplate.value = ''
-  fieldErrors.value = {}
+  clearPreviewTimer()
+  previewSeq += 1
   previewData.value = null
-  previewRequestError.value = ''
+  previewLoading.value = false
+  lastPreviewKey = ''
+  serverErrors.value = {}
   createResult.value = null
   createError.value = ''
   submitted.value = false
-  nodesOpen.value = false
-  moreOpen.value = false
+  formDirty.value = false
+  initialKind.value = 'web'
+  initialTemplate.value = ''
   idempotencyKey.value = newServiceIdempotencyKey()
+  sessionKey.value += 1
   phase.value = 'compose'
-  baseline.value = snapshot()
 }
 </script>
 
 <style scoped>
 .service-create-page {
   display: grid;
-  gap: var(--space-2);
-  max-width: 76rem;
+  gap: var(--space-3);
+  max-width: 54rem;
   margin: 0 auto;
   min-width: 0;
 }
@@ -550,14 +286,7 @@ function handleCreateAnother() {
   color: var(--color-text-primary);
 }
 
-.service-create-page__layout,
-.service-create-page__result {
+.service-create-page__card {
   min-width: 0;
-}
-
-@media (max-width: 640px) {
-  .service-create-page__cancel {
-    display: none;
-  }
 }
 </style>

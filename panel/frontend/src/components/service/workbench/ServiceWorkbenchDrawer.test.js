@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import ServiceWorkbenchDrawer from './ServiceWorkbenchDrawer.vue'
+import { collectLeakedChinese, useEnglishLocale } from '../../../test/zeroLeak'
+
+const mockAgents = ref([
+  { id: 'local', name: 'Local Node', status: 'online', config_blocked: '' },
+  { id: 'edge-1', name: 'Edge HK', status: 'online', config_blocked: '' }
+])
+const mockPreviewMutateAsync = vi.fn()
+const mockCreateMutateAsync = vi.fn()
+const mockUpdateMutateAsync = vi.fn()
+const mockPatchMutateAsync = vi.fn()
+const mockLiveService = ref(null)
+
+vi.mock('../../../hooks/useAgents', () => ({
+  useAgents: () => ({ data: mockAgents })
+}))
+
+vi.mock('../../../hooks/useRelayListeners', () => ({
+  useAllRelayListeners: () => ({ data: ref([]) })
+}))
+
+vi.mock('../../../hooks/useEgressProfiles', () => ({
+  useEgressProfiles: () => ({ data: ref([]) })
+}))
+
+vi.mock('../../../hooks/useServices', () => ({
+  useServicePreview: () => ({ mutateAsync: mockPreviewMutateAsync }),
+  useCreateService: () => ({ mutateAsync: mockCreateMutateAsync }),
+  useUpdateService: () => ({ mutateAsync: mockUpdateMutateAsync }),
+  usePatchService: () => ({ mutateAsync: mockPatchMutateAsync }),
+  useService: () => ({ data: mockLiveService })
+}))
+
+vi.mock('../../../api/plugins', async (importOriginal) => {
+  const actual = await importOriginal()
+  return {
+    ...actual,
+    fetchPluginCapabilitiesStatus: vi.fn().mockResolvedValue({ marketplace_available: true, capabilities: [] })
+  }
+})
+
+const EXISTING_WEB_SERVICE = {
+  id: 10,
+  kind: 'web',
+  name: 'Emby Media',
+  entry_agent_id: 'local',
+  enabled: true,
+  tags: ['media'],
+  entry: { frontend_url: 'https://emby.example.com', redirect_http_to_https: true },
+  backends: [{ url: 'http://127.0.0.1:8096' }],
+  load_balancing: { strategy: 'adaptive' },
+  routing: { path_mode: 'auto' },
+  options: { rillight_acceleration: true }
+}
+
+const mounted = []
+
+function mountDrawer(props) {
+  const wrapper = mount(ServiceWorkbenchDrawer, {
+    attachTo: document.body,
+    props
+  })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  mockPreviewMutateAsync.mockReset()
+  mockCreateMutateAsync.mockReset()
+  mockUpdateMutateAsync.mockReset()
+  mockPatchMutateAsync.mockReset()
+  mockLiveService.value = null
+})
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  document.body.innerHTML = ''
+})
+
+describe('ServiceWorkbenchDrawer', () => {
+  it('supports clone mode: preserves backends & options, appends copy suffix, clears domain, and publishes new service', async () => {
+    mockCreateMutateAsync.mockResolvedValue({
+      service: { id: 99, kind: 'web', name: 'Emby Media（副本）', status: 'pending', entry: { frontend_url: 'https://emby-2.example.com' }, nodes: [] }
+    })
+
+    const wrapper = mountDrawer({
+      modelValue: true,
+      mode: 'clone',
+      service: EXISTING_WEB_SERVICE
+    })
+    await flushPromises()
+
+    expect(document.body.querySelector('[data-testid="workbench-clone-notice"]')).toBeTruthy()
+    const hostInput = document.body.querySelector('[data-testid="frontend-host-input"] input')
+    const backendInput = document.body.querySelector('[data-testid="web-backend-url-0"] input')
+    const nameInput = document.body.querySelector('[data-testid="wizard-service-name-input"] input')
+
+    expect(hostInput.value).toBe('')
+    expect(backendInput.value).toBe('http://127.0.0.1:8096')
+    expect(nameInput.value).toBe('Emby Media（副本）')
+
+    hostInput.value = 'emby-2.example.com'
+    hostInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    document.body.querySelector('[data-testid="wizard-submit-btn"]').click()
+    await flushPromises()
+
+    expect(mockCreateMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.entry.frontend_url).toBe('https://emby-2.example.com')
+    expect(mockCreateMutateAsync.mock.calls[0][0].input.options.rillight_acceleration).toBe(true)
+    expect(wrapper.emitted('created')?.[0]?.[0]?.service?.id).toBe(99)
+    expect(document.body.querySelector('[data-testid="wizard-done-btn"]')).toBeTruthy()
+  })
+
+  it('supports edit mode: one-click direct save via PATCH for rename, closes drawer cleanly, and guards unsaved edits on close', async () => {
+    mockPatchMutateAsync.mockResolvedValue({
+      service: { ...EXISTING_WEB_SERVICE, name: 'Emby Renamed' }
+    })
+
+    const wrapper = mountDrawer({
+      modelValue: true,
+      mode: 'edit',
+      service: EXISTING_WEB_SERVICE
+    })
+    await flushPromises()
+
+    const nameInput = document.body.querySelector('[data-testid="editor-service-name-input"] input')
+    nameInput.value = 'Emby Renamed'
+    nameInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    // Trying to close while dirty opens discard confirmation
+    document.body.querySelector('.drawer__close').click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-test="workbench-discard-dialog"]')).toBeTruthy()
+    // Stay
+    document.body.querySelector('[data-test="confirm-dialog-cancel"]').click()
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    // Direct save
+    document.body.querySelector('[data-testid="editor-save-btn"]').click()
+    await flushPromises()
+
+    expect(mockPatchMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      id: 10,
+      patch: { name: 'Emby Renamed', tags: ['media'] }
+    }))
+    expect(mockUpdateMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.emitted('saved')?.[0]?.[0]?.isMetaOnly).toBe(true)
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
+  })
+})
+
+describe('ServiceWorkbenchDrawer en-US zero-leak', () => {
+  useEnglishLocale()
+
+  it('renders create and clone drawer modes without leaked Chinese', async () => {
+    mountDrawer({
+      modelValue: true,
+      mode: 'clone',
+      service: EXISTING_WEB_SERVICE
+    })
+    await flushPromises()
+    expect(collectLeakedChinese(document.body)).toEqual([])
+  })
+})
