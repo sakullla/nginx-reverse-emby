@@ -341,7 +341,6 @@ vi.mock('../hooks/useSystemInfo', () => ({
   })
 }))
 vi.mock('../hooks/useRelayListeners', () => ({
-  useAllRelayListeners: () => ({ data: ref([]) }),
   useCreateRelayListener: () => ({ isPending: ref(false), mutateAsync: vi.fn() }),
   useUpdateRelayListener: () => ({ isPending: ref(false), mutateAsync: vi.fn() })
 }))

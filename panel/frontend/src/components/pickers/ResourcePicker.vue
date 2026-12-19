@@ -70,7 +70,15 @@
     </button>
 
     <Teleport to="body">
-      <div v-if="open && sheet" class="resource-picker__backdrop" :style="backdropStyle" aria-hidden="true" @mousedown.prevent="close({ focusTrigger: false })" />
+      <div
+        v-if="open && sheet"
+        ref="backdropRef"
+        class="resource-picker__backdrop"
+        :style="backdropStyle"
+        aria-hidden="true"
+        @mousedown.prevent="close({ focusTrigger: false })"
+        @touchstart.prevent="close({ focusTrigger: false })"
+      />
       <div
         v-if="open"
         :id="panelId"
@@ -323,8 +331,12 @@ const viewportHeight = ref(typeof window !== 'undefined' ? window.innerHeight : 
 const selectAll = reactive({ busy: false, message: '', failed: false })
 const recentPicks = useRecentPicks(props.kind)
 const layer = ref(0)
+const backdropRef = ref(null)
+// A nested sheet's backdrop belongs to the nested picker: tapping it closes
+// only that picker, not its parent. touchstart.prevent on the backdrop also
+// stops the follow-up mouse events from landing on the parent's backdrop.
 const stackEntry = {
-  contains: (target) => Boolean(panelRef.value?.contains(target))
+  contains: (target) => Boolean(panelRef.value?.contains(target) || backdropRef.value?.contains(target))
 }
 
 watch(() => props.search, (value) => {

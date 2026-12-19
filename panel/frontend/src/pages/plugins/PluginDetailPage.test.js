@@ -1266,6 +1266,36 @@ describe('PluginDetailPage', () => {
     expect(picker.props('multiple')).toBe(true)
   })
 
+  it('reuses the page services when a modal opens right after load, and refetches once they are stale', async () => {
+    const schema = { type: 'object', properties: { rule_ref: { type: 'string', title: '规则' } } }
+    mocks.listServices.mockResolvedValue([
+      { id: 12, kind: 'web', name: 'media', entry_agent_id: 'edge-a', entry: { frontend_url: 'https://media.example.com' } }
+    ])
+    const now = vi.spyOn(Date, 'now')
+    let clock = 1_000_000
+    now.mockImplementation(() => clock)
+    try {
+      const wrapper = await mountPage(makeDetail({
+        package: { ...makeDetail().package, config_schema: schema },
+        instances: [makeInstance({ config: {} })]
+      }))
+      expect(mocks.listServices).toHaveBeenCalledTimes(1)
+      const modal = await openConfigModal(wrapper)
+      await flushPromises()
+      expect(mocks.listServices).toHaveBeenCalledTimes(1)
+      expect(modal.exists()).toBe(true)
+      await modalButton(modal, '取消').trigger('click')
+      await flushPromises()
+
+      clock += 31_000
+      await openConfigModal(wrapper)
+      await flushPromises()
+      expect(mocks.listServices).toHaveBeenCalledTimes(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('renders rule_ref as a select of host HTTP rules and blocks an empty required value', async () => {
     const schema = {
       type: 'object',
@@ -1297,11 +1327,13 @@ describe('PluginDetailPage', () => {
     ])
     undeployed.unmount()
 
+    // The modal reuses the services the page loaded (fresh for 30 s), so
+    // the empty list is in place before the page mounts.
+    mocks.listServices.mockResolvedValue([])
     const empty = await mountPage(makeDetail({
       package: { ...makeDetail().package, config_schema: schema },
       instances: [makeInstance({ config: {} })]
     }))
-    mocks.listServices.mockResolvedValue([])
     const emptyModal = await openConfigModal(empty)
     await flushPromises()
     expect(emptyModal.text()).toMatch(/当前没有可见的服务/)

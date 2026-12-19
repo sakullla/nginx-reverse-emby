@@ -25,7 +25,9 @@ vi.stubGlobal('localStorage', {
 
 const REMOVED_EXPORTS = [
   'createRule', 'updateRule', 'deleteRule', 'diagnoseRule', 'createL4Rule', 'updateL4Rule', 'deleteL4Rule',
-  'diagnoseL4Rule', 'fetchAccessServices', 'createAccessService'
+  'diagnoseL4Rule', 'fetchAccessServices', 'createAccessService',
+  // per-agent fan-out helpers (T8)
+  'fetchAllRelayListeners', 'fetchAllAgentsRelayListeners', 'fetchAllAgentsCertificates'
 ]
 
 const LEGACY_EXPORTS = [
@@ -76,8 +78,8 @@ describe('dev mock areas', () => {
     const summary = await mocks.fetchTrafficSummary('local')
     expect(summary.services.every((bucket) => bucket.scope_type === 'service')).toBe(true)
     expect(summary).not.toHaveProperty('http_rules')
-    const listeners = await mocks.fetchAllRelayListeners()
-    expect(listeners.some((listener) => listener.agent_name === local.name)).toBe(true)
+    const listeners = await mocks.fetchRelayListenerOptions({ agentId: 'local', pageSize: 200 })
+    expect(listeners.items.some((listener) => listener.agent_name === local.name)).toBe(true)
     const attention = await mocks.fetchDashboardAttention()
     expect(attention.ok).toBe(true)
     expect(attention.certs_total).toBeGreaterThan(0)

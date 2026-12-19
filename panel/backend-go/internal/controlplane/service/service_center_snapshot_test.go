@@ -335,6 +335,22 @@ func TestServiceListEntryOnlyAgentFilterAndViaAgent(t *testing.T) {
 	}
 }
 
+// via_agent_id matches the service side even when no path node lists it, so
+// the node detail page keeps services the node only serves.
+func TestServiceViaAgentMatchesServiceSideOnly(t *testing.T) {
+	view := ServiceView{EntryAgentID: "edge-a", ServiceAgentID: "home"}
+	if !serviceUsesAgent(view, "home") {
+		t.Fatal("serviceUsesAgent ignores the service side")
+	}
+	if got := strings.Join(serviceViewAgents(view), ","); got != "edge-a,home" {
+		t.Fatalf("serviceViewAgents = %s, want edge-a,home", got)
+	}
+	hop := ServiceView{EntryAgentID: "edge-a", Nodes: []ServiceNodeState{{AgentID: "edge-a"}, {AgentID: "relay-1"}}}
+	if !serviceUsesAgent(hop, "relay-1") || serviceUsesAgent(hop, "home") {
+		t.Fatal("serviceUsesAgent must match relay hops and nothing else")
+	}
+}
+
 // RelayListenerIDs selects the services using any of the listeners, in one
 // page; RelayListenerID alone keeps working and joins the list.
 func TestServiceListRelayListenerIDsAnyOf(t *testing.T) {

@@ -1,10 +1,12 @@
 /**
- * useIdSearch — 共享 #id= 解析与跨 agent 记录查找
+ * useIdSearch — 共享 #id= 解析与按节点分组数据中的记录查找
  *
- * 为功能页和全局搜索提供：
- * - parseIdQuery(input): 识别 #id= 语法
- * - findRecordInAgents(allData, id, type): 跨 agent 数据结构中按 id 查找记录
- * - shouldStartCrossAgentIdSearch(...): 判断是否应启动跨 agent #id= 兜底查找
+ * - parseIdQuery(input): 识别 #id= 语法（证书、Relay 页面与全局搜索使用；
+ *   #id= 查询本身由服务端列表接口处理，不再逐节点拉取）
+ * - findRecordInAgents / findAllMatchesInAgents / exactIdItems /
+ *   shouldStartCrossAgentIdSearch: 对调用方已持有的分组数据做纯函数查找，
+ *   不发起任何请求。分组形状为 [{ agentId, certificates | listeners | rules | l4Rules }]，
+ *   服务为扁平数组。
  */
 
 import { isAllAgentsFilter } from '../utils/agentFilter.js'
@@ -59,7 +61,7 @@ export function exactIdItems({ search, pageItems, resolvedMatch, agentFilter, en
 }
 
 /**
- * @deprecated 在 fetchAllAgentsRules 返回结构中查找匹配 id 的规则（规则页面删除后移除）
+ * @deprecated 在 [{ agentId, rules }] 分组中查找匹配 id 的规则（规则时代形状，规则页面删除后移除）
  * @param {Array<{agentId: string, rules: Array}>} allRulesData
  * @param {string} id
  * @returns {{ agentId: string, record: object, type: 'rule' } | null}
@@ -76,7 +78,7 @@ function findRule(allRulesData, id) {
 }
 
 /**
- * @deprecated 在 fetchAllAgentsL4Rules 返回结构中查找匹配 id 的 L4 规则（规则页面删除后移除）
+ * @deprecated 在 [{ agentId, l4Rules }] 分组中查找匹配 id 的 L4 规则（规则时代形状，规则页面删除后移除）
  */
 function findL4Rule(allL4Data, id) {
   for (const group of allL4Data || []) {
@@ -90,7 +92,7 @@ function findL4Rule(allL4Data, id) {
 }
 
 /**
- * 在 fetchAllAgentsCertificates 返回结构中查找匹配 id 的证书
+ * 在 [{ agentId, certificates }] 分组中查找匹配 id 的证书
  */
 function findCertificate(allCertsData, id) {
   for (const group of allCertsData || []) {
@@ -104,7 +106,7 @@ function findCertificate(allCertsData, id) {
 }
 
 /**
- * 在 fetchAllAgentsRelayListeners 返回结构中查找匹配 id 的 relay 监听器
+ * 在 [{ agentId, listeners }] 分组中查找匹配 id 的 relay 监听器
  */
 function findRelayListener(allRelayData, id) {
   for (const group of allRelayData || []) {
@@ -118,7 +120,7 @@ function findRelayListener(allRelayData, id) {
 }
 
 /**
- * 在服务列表（fetchAllServices 的结果，扁平数组）中查找匹配 id 的服务；
+ * 在服务列表（扁平数组）中查找匹配 id 的服务；
  * agentId 为服务入口节点。
  */
 function findService(services, id) {

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchAgentOptions } from '../../api'
 import { usePluginUIRoutesLoader } from '../../components/plugins/pluginUIRoutesCache.js'
 import { fetchResourceGroups } from '../../api/access'
+import { PANEL_QUERY_DEFAULTS } from '../../api/queryClient.js'
 import { useI18n } from '../../i18n/index.js'
 import {
   configurePlugin,
@@ -563,12 +564,29 @@ function serviceSeedKind(pkg) {
   }
 }
 
+// The service options (GET /services?page_size=100) are shared by the page,
+// the deploy modal and the config modal. Like a cached query they stay fresh
+// for the panel staleTime, so opening a modal right after the page (or a
+// background poll) loaded them sends no second request.
+let servicesCache = { kind: null, at: 0, request: null }
 async function refreshServices(pkg = detail.value?.package) {
-  try {
-    services.value = await fetchVisibleServices({ kind: serviceSeedKind(pkg) })
-  } catch {
-    services.value = []
+  const kind = serviceSeedKind(pkg)
+  const cached = servicesCache
+  if (cached.kind === kind) {
+    if (cached.request) return cached.request
+    if (Date.now() - cached.at < PANEL_QUERY_DEFAULTS.staleTime) return
   }
+  const request = (async () => {
+    try {
+      services.value = await fetchVisibleServices({ kind })
+      if (servicesCache.request === request) servicesCache = { kind, at: Date.now(), request: null }
+    } catch {
+      services.value = []
+      if (servicesCache.request === request) servicesCache = { kind: null, at: 0, request: null }
+    }
+  })()
+  servicesCache = { kind, at: 0, request }
+  return request
 }
 
 // Shared with the Sidebar's cached ['plugin-ui-routes'] query.

@@ -11,32 +11,9 @@ import {
   sortMockItems
 } from './_shared.js'
 import { mockAgents } from './_agentFixtures.js'
-import { fetchAgents } from './agents.js'
 import { isMockSystemRelayCA, mockCertsByAgent } from './certs.js'
 import { LOCAL_AGENT_ID, readMockScenario } from './_scenarios.js'
 import { defaultScaleFixtures, listenersByAgent } from '../../../../scripts/capture/scale.mjs'
-
-/** @deprecated Per-agent fan-out; use fetchRelayListenersPage or fetchRelayListenerOptions. Deleted by T8. */
-export async function fetchAllAgentsRelayListeners(agentIds) {
-  if (isDev) {
-    await sleep()
-    return agentIds.map((agentId) => ({
-      agentId,
-      listeners: (mockRelayListenersByAgent[agentId] || []).map((item) => normalizeMockRelayListenerRecord(item))
-    }))
-  }
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/relay-listeners`).then(({ data }) => ({
-        agentId,
-        listeners: data.listeners || []
-      }))
-    )
-  )
-  return results
-    .filter((r) => r.status === 'fulfilled')
-    .map((r) => r.value)
-}
 
 const mockRelayListenersByAgent = {
   local: [
@@ -323,44 +300,6 @@ export async function fetchRelayListeners(agentId) {
   }
   const { data } = await api.get(`/agents/${encodeURIComponent(agentId)}/relay-listeners`)
   return data.listeners || []
-}
-
-/** @deprecated Per-agent fan-out (GET /agents + one request per agent); use fetchRelayListenerOptions. Deleted by T8. */
-export async function fetchAllRelayListeners() {
-  if (isDev) {
-    await sleep()
-    const agentNameById = new Map(mockAgents.map((agent) => [String(agent.id), agent.name || agent.id]))
-    return Object.entries(mockRelayListenersByAgent).flatMap(([agentId, listeners]) =>
-      (listeners || []).map((listener) => ({
-        ...normalizeMockRelayListenerRecord(listener),
-        id: Number(listener.id),
-        agent_id: String(listener.agent_id || agentId),
-        agent_name: agentNameById.get(String(listener.agent_id || agentId)) || String(listener.agent_id || agentId)
-      }))
-    )
-  }
-  const agents = await fetchAgents()
-  const activeAgents = Array.isArray(agents)
-    ? agents.filter((agent) => String(agent?.id || '').trim())
-    : []
-  const agentNameById = new Map(
-    activeAgents.map((agent) => [String(agent.id), agent.name || agent.id])
-  )
-  const results = await Promise.allSettled(
-    activeAgents.map((agent) =>
-      fetchRelayListeners(agent.id).then((listeners) =>
-        (listeners || []).map((listener) => ({
-          ...listener,
-          id: Number(listener.id),
-          agent_id: String(listener.agent_id || agent.id),
-          agent_name: agentNameById.get(String(listener.agent_id || agent.id)) || String(listener.agent_id || agent.id)
-        }))
-      )
-    )
-  )
-  return results
-    .filter((item) => item.status === 'fulfilled')
-    .flatMap((item) => item.value)
 }
 
 export async function createRelayListener(agentId, payload) {

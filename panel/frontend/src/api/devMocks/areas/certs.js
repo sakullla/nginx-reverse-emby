@@ -152,23 +152,6 @@ export async function issueCertificate(agentId, id) {
   return data.certificate
 }
 
-/** @deprecated Per-agent fan-out; use fetchCertificatesPage. Deleted by T8. */
-export async function fetchAllAgentsCertificates(agentIds) {
-  if (isDev) {
-    await sleep()
-    return agentIds.map((agentId) => ({ agentId, certificates: (mockCertsByAgent[agentId] || []).map(withUsedByServices) }))
-  }
-  const results = await Promise.allSettled(
-    agentIds.map((agentId) =>
-      api.get(`/agents/${encodeURIComponent(agentId)}/certificates`).then(({ data }) => ({
-        agentId,
-        certificates: data.certificates || []
-      }))
-    )
-  )
-  return results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
-}
-
 function listMockCertificates(agentId) {
   if (agentId) {
     return (mockCertsByAgent[agentId] || []).map((cert) => ({

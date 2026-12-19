@@ -260,8 +260,11 @@ const identityIPv4 = computed(() => displayIPv4.value || agent.value?.last_seen_
 const displayIPv6 = computed(() => agent.value?.last_seen_ipv6 || agent.value?.ddns_status?.last_resolved_ipv6 || '')
 
 // ---- Related resources ----
+// via_agent_id: every service whose path uses this node (entry, service side,
+// relay hop, retiring entry or pending deletion). agent_id would match the
+// entry node only and drop the other roles.
 const { data: agentServicesData } = useAllServices({
-  agentId,
+  viaAgentId: agentId,
   enabled: computed(() => Boolean(agentId.value)),
 })
 const agentServices = computed(() => (Array.isArray(agentServicesData.value) ? agentServicesData.value : []))

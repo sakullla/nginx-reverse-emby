@@ -18,6 +18,7 @@ let agentsLoadingState = false
 let agentsErrorState = false
 let currentAgentStats
 let mockServices = []
+let servicesQueryOptions = []
 let mockCertificates = []
 let mockRelayListeners = []
 const routerPush = vi.fn()
@@ -118,10 +119,28 @@ vi.mock('../hooks/useAgents', async () => {
   }
 })
 
+// Mirrors the server filters: agent_id matches the entry node only,
+// via_agent_id any node on the path (entry, service side, path nodes).
+function serviceUsesAgent(service, agentId) {
+  if (service.entry_agent_id === agentId || service.service_agent_id === agentId) return true
+  return (service.nodes || []).some((node) => node.agent_id === agentId)
+}
+
 vi.mock('../hooks/useServices', async () => {
-  const { ref } = await import('vue')
+  const { computed, unref } = await import('vue')
   return {
-    useAllServices: () => ({ data: ref(mockServices) })
+    useAllServices: (options = {}) => {
+      servicesQueryOptions.push(options)
+      return {
+        data: computed(() => {
+          const entry = unref(options.agentId)
+          const via = unref(options.viaAgentId)
+          return mockServices.filter((service) => (
+            (!entry || service.entry_agent_id === entry) && (!via || serviceUsesAgent(service, via))
+          ))
+        })
+      }
+    }
   }
 })
 
@@ -220,6 +239,7 @@ beforeEach(() => {
   agentsErrorState = false
   refetchAgentsMock.mockReset()
   mockServices = []
+  servicesQueryOptions = []
   mockCertificates = []
   mockRelayListeners = []
   agentRecord = {
@@ -508,6 +528,100 @@ describe('AgentDetailPage', () => {
     expect(rows[2].text()).toContain('tcp://0.0.0.0:25565')
     expect(rows[2].text()).toContain('192.168.1.20:25565')
     expect(rows[2].text()).toContain('端口')
+  })
+
+  it('lists services that use the node only as service side, relay hop or retiring entry (via_agent_id)', async () => {
+    mockServices = [
+      {
+        id: 31,
+        kind: 'web',
+        name: 'Service Side Only',
+        entry_agent_id: 'edge-2',
+        service_agent_id: 'edge-1',
+        entry: { frontend_url: 'https://side.example.com' },
+        backends: [{ url: 'http://10.0.0.31:8096' }],
+        enabled: true,
+        status: 'active',
+        nodes: [{ agent_id: 'edge-2', roles: ['entry'] }],
+        tags: []
+      },
+      {
+        id: 32,
+        kind: 'port',
+        name: 'Relay Hop Only',
+        entry_agent_id: 'edge-3',
+        entry: { protocol: 'tcp', listen_host: '0.0.0.0', listen_port: 2222 },
+        backends: [{ host: '10.0.0.32', port: 22 }],
+        enabled: true,
+        status: 'active',
+        nodes: [{ agent_id: 'edge-3', roles: ['entry'] }, { agent_id: 'edge-1', roles: ['relay'] }],
+        tags: []
+      },
+      {
+        id: 33,
+        kind: 'web',
+        name: 'Cutover Away',
+        entry_agent_id: 'edge-4',
+        entry: { frontend_url: 'https://cutover.example.com' },
+        backends: [{ url: 'http://10.0.0.33:8096' }],
+        enabled: true,
+        status: 'active',
+        nodes: [{ agent_id: 'edge-4', roles: ['entry'] }, { agent_id: 'edge-1', roles: ['retiring'] }],
+        tags: []
+      },
+      {
+        id: 34,
+        kind: 'web',
+        name: 'Unrelated',
+        entry_agent_id: 'edge-5',
+        entry: { frontend_url: 'https://other.example.com' },
+        backends: [{ url: 'http://10.0.0.34:8096' }],
+        enabled: true,
+        status: 'active',
+        nodes: [{ agent_id: 'edge-5', roles: ['entry'] }],
+        tags: []
+      }
+    ]
+    apiCalls.fetchTrafficSummary.mockResolvedValueOnce({
+      used_bytes: 300,
+      policy: { direction: 'both' },
+      services: [
+        { scope_type: 'service', scope_id: '32', rx_bytes: 4096, tx_bytes: 8192, accounted_bytes: 12288 }
+      ],
+      monthly_quota_bytes: 1099511627776,
+      remaining_bytes: 1099511627476,
+      cycle_start: '2026-05-01T00:00:00Z',
+      cycle_end: '2026-06-01T00:00:00Z',
+      blocked: false
+    })
+
+    const wrapper = await mountPage()
+    // The page asks for every service on the node's path, not entry-only.
+    expect(servicesQueryOptions.length).toBeGreaterThan(0)
+    for (const options of servicesQueryOptions) {
+      expect(options.agentId).toBeUndefined()
+      expect(options.viaAgentId?.value ?? options.viaAgentId).toBe('edge-1')
+    }
+    const servicesCount = wrapper.get('[data-testid="detail-count-services"]').text()
+    expect(servicesCount).toContain('3')
+    expect(servicesCount).toContain('2 网站 · 1 端口')
+
+    await wrapper.get('[data-testid="traffic-summary-open-analysis"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Relay Hop Only (#32)')
+
+    await openTab(wrapper, 'related')
+    const list = rows(wrapper, 'detail-services-list')
+    expect(list).toHaveLength(3)
+    expect(wrapper.text()).not.toContain('Unrelated')
+    expect(wrapper.text()).not.toContain('该节点暂无关联服务')
+
+    const byName = (name) => list.find((row) => row.text().includes(name))
+    expect(byName('Service Side Only').find('[data-testid="detail-service-role-service"]').exists()).toBe(true)
+    expect(byName('Service Side Only').text()).toContain('服务侧')
+    expect(byName('Relay Hop Only').exists()).toBe(true)
+    expect(byName('Cutover Away').find('[data-testid="detail-service-role-retiring"]').exists()).toBe(true)
+    expect(byName('Cutover Away').text()).toContain('切换中')
   })
 
   it('does not duplicate the Deleting badge when a service already has deleting status', async () => {

@@ -50,7 +50,10 @@ function mountPicker(props = {}) {
 }
 
 const optionByKey = (key) => document.body.querySelector(`[role="option"][data-key="${key}"]:not([data-pinned])`)
-const listCalls = () => api.fetchRelayListenerOptions.mock.calls.map(([params]) => params).filter((params) => !params.ids && !params.idsOnly)
+const isCountCall = (params) => params.pageSize === 1
+const listCalls = () => api.fetchRelayListenerOptions.mock.calls.map(([params]) => params).filter((params) => !params.ids && !params.idsOnly && !isCountCall(params))
+const countCalls = () => api.fetchRelayListenerOptions.mock.calls.map(([params]) => params).filter(isCountCall)
+const selectAllButton = () => document.body.querySelector('[data-action="select-all-matching"]')
 
 async function settle() {
   await vi.advanceTimersByTimeAsync(0)
@@ -79,10 +82,14 @@ beforeEach(() => {
   api.fetchRelayListenerOptions.mockImplementation(async (params) => {
     if (params.idsOnly) return { ids: [1, 2, 3, 5], total: 4, truncated: false }
     if (params.ids) return { items: params.ids.map((id) => listener(Number(id))), total: params.ids.length, page: 1, page_size: params.ids.length }
+    const excluded = new Set((params.excludeIds || []).map(String))
     const items = Array.from({ length: 8 }, (_, index) => listener(index + 1))
       .filter((item) => !params.agentId || item.agent_id === params.agentId)
+      .filter((item) => typeof params.enabled !== 'boolean' || item.enabled === params.enabled)
       .filter((item) => !params.tag || params.tag.split(',').some((tag) => item.tags.includes(tag)))
-    return { items, total: items.length, page: 1, page_size: 50 }
+      .filter((item) => !excluded.has(String(item.id)))
+    const pageSize = params.pageSize || 50
+    return { items: items.slice(0, pageSize), total: items.length, page: 1, page_size: pageSize }
   })
 })
 
@@ -216,6 +223,93 @@ describe('RelayListenerPicker', () => {
     await settle()
     const idsOnly = api.fetchRelayListenerOptions.mock.calls.map(([params]) => params).find((params) => params.idsOnly)
     expect(idsOnly).toMatchObject({ tag: 'jp' })
+  })
+
+  it('counts only selectable listeners in select all (used hops and, with requireEnabled, disabled ones excluded)', async () => {
+    // 8 listeners; #4 is disabled; #5 and #6 are used by other hops.
+    mountPicker({ multiple: true, modelValue: [], excludeIds: [5, 6], requireEnabled: true })
+    await openPicker()
+    await settle()
+    expect(countCalls().at(-1)).toMatchObject({ enabled: true, excludeIds: [5, 6], page: 1, pageSize: 1 })
+    expect(selectAllButton().textContent).toContain('(5)')
+    // The list itself still shows every listener, used and disabled ones included.
+    expect(listCalls().at(-1).excludeIds).toBeUndefined()
+    expect(listCalls().at(-1).enabled).toBeUndefined()
+
+    // With requireEnabled the 停用 chip leaves nothing selectable: the action hides.
+    document.body.querySelector('[data-filter="enabled:disabled"]').click()
+    await settle()
+    expect(selectAllButton()).toBeNull()
+    document.body.querySelector('[data-filter="enabled:all"]').click()
+    await settle()
+    expect(selectAllButton().textContent).toContain('(5)')
+  })
+
+  it('keeps the list total for select all when nothing in it is unselectable', async () => {
+    mountPicker({ multiple: true, modelValue: [] })
+    await openPicker()
+    await settle()
+    expect(countCalls()).toHaveLength(0)
+    expect(selectAllButton().textContent).toContain('(8)')
+  })
+
+  it('subtracts used hops without requireEnabled and falls back to the list total if the count fails', async () => {
+    mountPicker({ multiple: true, modelValue: [], excludeIds: [5] })
+    await openPicker()
+    await settle()
+    expect(countCalls().at(-1).enabled).toBeUndefined()
+    expect(selectAllButton().textContent).toContain('(7)')
+    wrapper.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+
+    const base = api.fetchRelayListenerOptions.getMockImplementation()
+    api.fetchRelayListenerOptions.mockImplementation(async (params) => {
+      if (isCountCall(params)) throw new Error('count unavailable')
+      return base(params)
+    })
+    mountPicker({ multiple: true, modelValue: [], excludeIds: [5] })
+    await openPicker()
+    await settle()
+    expect(selectAllButton().textContent).toContain('(8)')
+  })
+
+  describe('below 640px', () => {
+    let width
+    beforeEach(() => {
+      width = window.innerWidth
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+    })
+    afterEach(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    })
+
+    for (const type of ['mousedown', 'touchstart']) {
+      it(`closes only the node-filter sheet on a ${type} on its backdrop`, async () => {
+        mountPicker()
+        await openPicker()
+        document.body.querySelector('.resource-picker__panel .node-picker .resource-picker__trigger').click()
+        await settle()
+        expect(document.body.querySelectorAll('.resource-picker__panel')).toHaveLength(2)
+        const backdrops = document.body.querySelectorAll('.resource-picker__backdrop')
+        expect(backdrops).toHaveLength(2)
+        const event = type === 'touchstart'
+          ? new Event('touchstart', { bubbles: true, cancelable: true })
+          : new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+        backdrops[1].dispatchEvent(event)
+        await settle()
+        expect(event.defaultPrevented).toBe(true)
+        const panels = document.body.querySelectorAll('.resource-picker__panel')
+        expect(panels).toHaveLength(1)
+        expect(panels[0].querySelector('.node-picker')).not.toBeNull()
+        expect(document.body.querySelectorAll('.resource-picker__backdrop')).toHaveLength(1)
+
+        // The listener sheet's own backdrop still closes it.
+        document.body.querySelector('.resource-picker__backdrop').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+        await settle()
+        expect(document.body.querySelectorAll('.resource-picker__panel')).toHaveLength(0)
+      })
+    }
   })
 
   it('pins only recent listeners on the scoped node', async () => {

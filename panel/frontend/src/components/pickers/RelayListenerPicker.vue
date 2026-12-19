@@ -20,6 +20,7 @@
     :disabled-reason="reasonFor"
     :filter-groups="filterGroups"
     :fetch-all-ids="multiple ? fetchAllIds : null"
+    :select-all-count="selectAllCount"
     :recent-filter="inScope"
     :empty-value="emptyValue"
     :placeholder="placeholder || pickerText('listenerPlaceholder')"
@@ -72,12 +73,15 @@
 // already used by another hop of the same chain stay visible but disabled
 // ("已在第 N 跳使用"), so the user sees why they cannot be picked.
 import { computed, ref } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+import * as api from '../../api'
 import ResourcePicker from './ResourcePicker.vue'
 import NodePicker from './NodePicker.vue'
 import { pickerText } from './pickerMessages.js'
 import { listenerStatus } from './pickerStatus.js'
 import { useRecentPicks } from './recentPicks.js'
 import {
+  RELAY_LISTENER_OPTIONS_QUERY_KEY,
   fetchAllMatchingRelayListenerIds,
   useRelayListenerOptions,
   useRelayListenerOptionsByIds
@@ -234,12 +238,52 @@ function reasonFor(item) {
   return props.disabledItem ? props.disabledItem(item) || '' : ''
 }
 
+// Enabled filter for "select all matching": with requireEnabled only
+// enabled listeners can be picked (null: nothing can be picked).
+const selectableEnabled = computed(() => {
+  if (!props.requireEnabled) return enabledFilter.value
+  return enabledFilter.value === false ? null : true
+})
+const usedIdList = computed(() => [...usedHops.value.keys()].map(Number).filter((id) => Number.isFinite(id)).sort((a, b) => a - b))
+
+// The list total counts disabled and already-used listeners, which select
+// all skips. When either can be in the list, ask the server for the exact
+// selectable count (one-row page, same filters, used hops excluded).
+const countParams = computed(() => {
+  const params = { page: 1, pageSize: 1 }
+  const q = String(source.searchQuery.value || '').trim()
+  if (q) params.q = q
+  if (scopeAgentId.value) params.agentId = scopeAgentId.value
+  if (typeof selectableEnabled.value === 'boolean') params.enabled = selectableEnabled.value
+  if (activeTag.value) params.tag = activeTag.value
+  if (usedIdList.value.length) params.excludeIds = usedIdList.value
+  return params
+})
+const needsExactCount = computed(() => props.multiple
+  && selectableEnabled.value !== null
+  && (usedIdList.value.length > 0 || (props.requireEnabled && enabledFilter.value === undefined)))
+const countQuery = useQuery({
+  queryKey: computed(() => [RELAY_LISTENER_OPTIONS_QUERY_KEY, 'selectable-count', countParams.value]),
+  queryFn: () => api.fetchRelayListenerOptions(countParams.value),
+  enabled: computed(() => open.value && needsExactCount.value),
+  shallow: true
+})
+
+// null: the list total is exact. While the exact count loads the action
+// stays hidden (0) instead of showing a number select all would not reach;
+// if the count fails it falls back to the list total.
+const selectAllCount = computed(() => {
+  if (!props.multiple) return null
+  if (selectableEnabled.value === null) return 0
+  if (!needsExactCount.value) return null
+  if (countQuery.isError.value) return null
+  const total = countQuery.data.value?.total
+  return total == null ? 0 : Math.max(0, Number(total) || 0)
+})
+
 async function fetchAllIds() {
-  let enabled = enabledFilter.value
-  if (props.requireEnabled) {
-    if (enabled === false) return { ids: [], total: 0, truncated: false }
-    enabled = true
-  }
+  const enabled = selectableEnabled.value
+  if (enabled === null) return { ids: [], total: 0, truncated: false }
   const result = await fetchAllMatchingRelayListenerIds({ q: source.searchQuery.value, agentId: scopeAgentId.value, enabled, tag: activeTag.value })
   const ids = (result?.ids || []).filter((id) => !usedHops.value.has(String(id)))
   return { ...result, ids }
