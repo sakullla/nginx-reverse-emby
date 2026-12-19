@@ -61,6 +61,25 @@ describe('HealthHero', () => {
     expect(certs.attributes('href')).toBe('/certs?expiring=true')
   })
 
+  it('counts only offline nodes as offline, like the attention list, and names sync-failed nodes apart', () => {
+    // 33 nodes: 20 healthy, 5 offline, 3 sync failed, 5 pending sync.
+    const wrapper = mountHero({ state: 'attention', attentionCount: 2, nodes: { online: 20, total: 33, offline: 5, failed: 3, pending: 5 } })
+    const nodes = wrapper.get('[data-testid="health-stat-nodes"]')
+    expect(nodes.text()).toContain('28 / 33')
+    expect(nodes.get('[data-testid="health-stat-detail"]').text()).toBe('5 个离线 · 3 个同步失败')
+    expect(nodes.text()).not.toContain('13 个离线')
+    expect(nodes.attributes('href')).toBe('/agents?status=offline')
+    expect(nodes.classes()).toContain('health-stat--warn')
+  })
+
+  it('links to the failed nodes when none is offline', () => {
+    const nodes = mountHero({ state: 'attention', nodes: { online: 4, total: 5, offline: 0, failed: 1, pending: 0 } }).get('[data-testid="health-stat-nodes"]')
+    expect(nodes.text()).toContain('5 / 5')
+    expect(nodes.text()).toContain('1 个同步失败')
+    expect(nodes.text()).not.toContain('离线')
+    expect(nodes.attributes('href')).toBe('/agents?status=failed')
+  })
+
   it('shows a dash for numbers that failed to load and positive details when healthy', () => {
     const wrapper = mountHero({
       state: 'clear',

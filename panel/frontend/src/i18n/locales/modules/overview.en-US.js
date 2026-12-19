@@ -35,6 +35,7 @@ export default {
       nodes: 'Nodes online',
       nodesAllOnline: 'All online',
       nodesOffline: '{count} offline',
+      nodesFailed: '{count} sync failed',
       certs: 'Certificates',
       certsExpiring: '{count} expiring soon',
       certsHealthy: 'All valid',

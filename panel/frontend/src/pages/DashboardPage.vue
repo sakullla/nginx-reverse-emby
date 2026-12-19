@@ -245,7 +245,14 @@ const heroServices = computed(() => {
 
 const heroNodes = computed(() => {
   if (agentsLoading.value || agentsLoadError.value || !counts.value) return { online: null, total: null }
-  return { online: onlineCount.value, total: nodeTotal.value }
+  // Server counts with the attention list's semantics: offline is only the
+  // offline status; sync-failed nodes are connected and named apart.
+  return {
+    online: onlineCount.value,
+    total: nodeTotal.value,
+    offline: Number(counts.value.offline) || 0,
+    failed: Number(counts.value.failed) || 0
+  }
 })
 
 const heroCerts = computed(() => ({

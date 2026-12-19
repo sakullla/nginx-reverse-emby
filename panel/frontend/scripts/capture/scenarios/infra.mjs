@@ -1,4 +1,12 @@
 // Capture scenario: certificates, internal PKI, relay listeners and egress profiles.
+import { isLargeScale } from '../fixtures.mjs'
+import { defaultScaleFixtures } from '../scale.mjs'
+
+// Node whose relay listeners the create/transport shots start from. The scale
+// fleet (NRE_CAPTURE_SCALE=large) puts no listener on the local node.
+function relayCreateAgentId() {
+  return isLargeScale ? defaultScaleFixtures().listeners[0].agent_id : 'local'
+}
 
 function buildFixtureCertificates() {
   return [
@@ -434,7 +442,7 @@ export const steps = [
       await capture('relays-delete')
       await closeDeleteDialog(page)
 
-      await open('/relay-listeners?agentId=local', L('Relay 监听器', 'Relay Listeners'))
+      await open(`/relay-listeners?agentId=${relayCreateAgentId()}`, L('Relay 监听器', 'Relay Listeners'))
       await page.locator('[data-testid="relay-row"]').first().waitFor()
       await page.getByRole('button', { name: L('新建监听器', 'New Listener') }).click()
       await page.getByRole('dialog').waitFor()

@@ -1,6 +1,28 @@
 // Capture scenario: nodes list (rows, cards, filters, bulk, join, edit,
 // upgrade guide, empty filter result) and node detail (header, More menu,
 // the four tabs, DDNS and edit modals, needs-upgrade node).
+// Under NRE_CAPTURE_SCALE=large the remote and needs-upgrade nodes come from
+// the scale fleet of ../scale.mjs instead of the default fixture names.
+import { isLargeScale } from '../fixtures.mjs'
+import { defaultScaleFixtures } from '../scale.mjs'
+
+// Detail targets: { path, ready } for the remote node with a sync failure and
+// for a node gated by needs_upgrade.
+function detailTargets(L) {
+  if (isLargeScale) {
+    const { agents } = defaultScaleFixtures()
+    const remote = agents.find((agent) => !agent.is_local && agent.status === 'online' && agent.last_apply_status === 'failed')
+    const upgrade = agents.find((agent) => !agent.is_local && agent.status === 'online' && agent.config_blocked)
+    return {
+      remote: { path: `/agents/${remote.id}?tab=overview`, ready: remote.name },
+      upgrade: { path: `/agents/${upgrade.id}`, ready: upgrade.name }
+    }
+  }
+  return {
+    remote: { path: '/agents/edge-1?tab=overview', ready: L('边缘节点-01', /边缘节点-01|Edge Node-01|edge-1/i) },
+    upgrade: { path: '/agents/us-east-01', ready: L('美东-01', /美东-01|US East-01|us-east-01/i) }
+  }
+}
 
 // Opens the list Filters panel (popover on wide screens, bottom drawer on phones).
 async function openFilters(page) {
@@ -127,14 +149,15 @@ export const steps = [
       await closeDialog()
 
       // Remote node: shared edit modal and the sync-failure callout.
-      await open('/agents/edge-1?tab=overview', L('边缘节点-01', /边缘节点-01|Edge Node-01|edge-1/i))
+      const targets = detailTargets(L)
+      await open(targets.remote.path, targets.remote.ready)
       await page.locator('[data-testid="detail-action-edit"]').click()
       await page.locator('[data-testid="detail-edit-modal-body"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-edit')
       await closeDialog()
 
       // Node gated by needs_upgrade: badge and callout banner across themes/widths.
-      await open('/agents/us-east-01', L('美东-01', /美东-01|US East-01|us-east-01/i))
+      await open(targets.upgrade.path, targets.upgrade.ready)
       await page.locator('[data-testid="detail-needs-upgrade-banner"]').waitFor({ timeout: 4000 })
       await capture('agent-detail-upgrade')
     }

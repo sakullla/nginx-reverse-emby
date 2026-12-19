@@ -89,6 +89,7 @@ import ExportPanel from './data-mgmt/ExportPanel.vue'
 import ImportWizard from './data-mgmt/ImportWizard.vue'
 import MigrationReportSection from './data-mgmt/MigrationReportSection.vue'
 import { fetchBackupResourceCounts, fetchSystemInfo } from '../../api'
+import { systemInfoQuery } from '../../hooks/useSystemInfo'
 import { useI18n } from '../../i18n'
 
 const props = defineProps({
@@ -158,9 +159,14 @@ function refreshCounts() {
     .catch(() => {})
 }
 
+// The migration record rides on the shared ['system-info'] query the shell
+// already loaded, so the Settings first load does not send GET /info twice.
+const queryClient = inject('VUE_QUERY_CLIENT', null)
+
 function loadMigrationRecord() {
-  if (props.migrationRecord || typeof fetchSystemInfo !== 'function') return
-  fetchSystemInfo()
+  if (props.migrationRecord) return
+  const request = queryClient ? queryClient.fetchQuery(systemInfoQuery) : fetchSystemInfo()
+  Promise.resolve(request)
     .then((info) => {
       if (info?.service_center_migration && typeof info.service_center_migration === 'object') {
         loadedMigrationRecord.value = info.service_center_migration

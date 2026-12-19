@@ -113,8 +113,25 @@ const baseStats = computed(() => {
   const unknown = t('overview.health.unknown')
   const servicesTotal = props.services?.total
   const nodesTotal = props.nodes?.total
-  const nodesOnline = props.nodes?.online
-  const nodesOffline = known(nodesTotal) && known(nodesOnline) ? Math.max(0, nodesTotal - nodesOnline) : 0
+  // Same status semantics and categories as the attention list: "offline" is
+  // the server's offline count only; sync-failed nodes are connected (online)
+  // and named apart. Pending nodes are connected and still syncing, so they
+  // count as online without a detail of their own (the attention list does
+  // not list them either).
+  const nodesOffline = known(props.nodes?.offline)
+    ? Math.max(0, props.nodes.offline)
+    : (known(nodesTotal) && known(props.nodes?.online) ? Math.max(0, nodesTotal - props.nodes.online) : 0)
+  const nodesFailed = Math.max(0, Number(props.nodes?.failed) || 0)
+  const nodesOnline = known(props.nodes?.offline) && known(nodesTotal)
+    ? Math.max(0, nodesTotal - nodesOffline)
+    : props.nodes?.online
+  const nodeParts = [
+    nodesOffline > 0 ? t('overview.health.nodesOffline', { count: nodesOffline }) : '',
+    nodesFailed > 0 ? t('overview.health.nodesFailed', { count: nodesFailed }) : ''
+  ].filter(Boolean)
+  let nodesTarget = '/agents'
+  if (nodesOffline > 0) nodesTarget = '/agents?status=offline'
+  else if (nodesFailed > 0) nodesTarget = '/agents?status=failed'
   const certsTotal = props.certs?.total
   const certsExpiring = Number(props.certs?.expiring) || 0
   return [
@@ -129,14 +146,14 @@ const baseStats = computed(() => {
     },
     {
       key: 'nodes',
-      to: nodesOffline > 0 ? '/agents?status=offline' : '/agents',
+      to: nodesTarget,
       icon: 'i-ph-hard-drives',
       label: t('overview.health.nodes'),
       value: known(nodesTotal) && known(nodesOnline) ? `${nodesOnline} / ${nodesTotal}` : unknown,
-      detail: nodesOffline > 0
-        ? t('overview.health.nodesOffline', { count: nodesOffline })
+      detail: nodeParts.length
+        ? nodeParts.join(' · ')
         : (known(nodesTotal) ? t('overview.health.nodesAllOnline') : ''),
-      warn: nodesOffline > 0
+      warn: nodesOffline > 0 || nodesFailed > 0
     },
     {
       key: 'certs',

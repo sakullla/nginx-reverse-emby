@@ -35,6 +35,7 @@ export default {
       nodes: '节点在线',
       nodesAllOnline: '全部在线',
       nodesOffline: '{count} 个离线',
+      nodesFailed: '{count} 个同步失败',
       certs: '证书',
       certsExpiring: '{count} 个即将过期',
       certsHealthy: '均在有效期内',

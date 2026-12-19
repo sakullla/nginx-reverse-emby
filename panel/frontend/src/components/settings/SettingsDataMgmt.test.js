@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import SettingsDataMgmt from './SettingsDataMgmt.vue'
 import { setLocale } from '../../i18n'
 import { collectLeakedChinese } from '../../test/zeroLeak'
@@ -359,6 +360,17 @@ describe('SettingsDataMgmt', () => {
     expect(details.get('[data-testid="migration-section-skipped"]').text()).toContain('http_rule:local:99')
     expect(details.get('[data-testid="migration-section-warnings"]').text()).toContain('relay_listener:8')
     expect(details.get('[data-testid="migration-section-increments"]').text()).toContain('/data/backups/inc-1.tar.gz')
+  })
+
+  it('reads the migration record from the shared system-info query instead of a second GET /info', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } })
+    queryClient.setQueryData(['system-info'], { role: 'master', service_center_migration: createMigrationRecord() })
+
+    const wrapper = mount(SettingsDataMgmt, { global: { plugins: [[VueQueryPlugin, { queryClient }]] } })
+    await flushPromises()
+
+    expect(apiMocks.fetchSystemInfo).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="migration-report-card"]').text()).toContain('/data/backups/pre-service-center-20261217.tar.gz')
   })
 
   it('shows empty state for migration report when control-plane has no migration record', async () => {

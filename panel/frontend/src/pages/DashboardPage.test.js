@@ -186,6 +186,21 @@ describe('DashboardPage health overview', () => {
     expect(useCertificatesSpy).not.toHaveBeenCalled()
   })
 
+  it('labels offline nodes in the hero with the same count as the attention list, failed nodes apart', async () => {
+    agentsState.list = [
+      { id: 'a1', name: 'edge-1', status: 'online' },
+      { id: 'a2', name: 'edge-2', status: 'offline' },
+      { id: 'a3', name: 'edge-3', status: 'online', sync_status: 'failed' },
+      { id: 'a4', name: 'edge-4', status: 'online', sync_status: 'failed' }
+    ]
+    const wrapper = await mountPage()
+    const nodes = wrapper.get('[data-testid="health-stat-nodes"]')
+    // Server counts: online 1, offline 1, failed 2. Failed nodes are connected, not offline.
+    expect(nodes.text()).toContain('3 / 4')
+    expect(nodes.get('[data-testid="health-stat-detail"]').text()).toBe('1 个离线 · 2 个同步失败')
+    expect(wrapper.get('[data-testid="attention-offline"]').text()).toContain('1 个节点离线')
+  })
+
   it('lists only nodes that need attention', async () => {
     const wrapper = await mountPage()
     const tiles = wrapper.get('[data-testid="dashboard-nodes"]').findAll('[data-testid="agent-tile"]')

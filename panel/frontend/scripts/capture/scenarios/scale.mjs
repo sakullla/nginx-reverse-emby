@@ -8,6 +8,14 @@ import { captureScale } from '../fixtures.mjs'
 const large = captureScale === 'large'
 const PICKER_PANEL = '.resource-picker__panel'
 const PICKER_OPTION = `${PICKER_PANEL} [role="option"]`
+// Options a click can choose: a hop picker pins listeners used on earlier
+// hops as disabled rows ("已在第 1 跳使用"), which is correct product behaviour.
+const ENABLED_OPTION = `${PICKER_OPTION}:not([aria-disabled="true"])`
+// Search terms that match the scale fleet of ../scale.mjs: agent names are
+// "<region>-<nnn>" (香港-001, node-0001 is 新加坡-001), listener names
+// "relay-<region tag>-<id>" (relay-sg-0042).
+const NODE_SEARCH = '香港'
+const LISTENER_SEARCH = 'relay-sg'
 
 async function waitOptions(page) {
   await page.locator(PICKER_OPTION).first().waitFor({ timeout: 8000 })
@@ -22,6 +30,38 @@ async function scrollPickerToEnd(page, rounds = 4) {
     }).catch(() => {})
     await page.waitForTimeout(300)
   }
+}
+
+// Footer "已加载 N / 共 M 项" (or "Loaded N of M") as numbers.
+async function pickerLoaded(page) {
+  const footer = (await page.locator(`${PICKER_PANEL} .resource-picker__footer`).first().textContent().catch(() => '')) || ''
+  const numbers = footer.match(/\d+/g) || []
+  return numbers.length >= 2 ? { loaded: Number(numbers[0]), total: Number(numbers[1]) } : null
+}
+
+// Scrolls until every matching option is loaded (bounded), so the shot shows
+// the true end of the list.
+async function scrollPickerToLast(page, maxRounds = 20) {
+  for (let round = 0; round < maxRounds; round += 1) {
+    const state = await pickerLoaded(page)
+    if (state && state.loaded >= state.total) break
+    await scrollPickerToEnd(page, 1)
+  }
+  await scrollPickerToEnd(page, 1)
+}
+
+// Closes the plugin deploy modal; with targets chosen it asks to discard them.
+async function discardDeployModal(page, closeDialog) {
+  const discard = page.locator('[data-test="plugin-unsaved-confirm"] [data-test="confirm-dialog-confirm"]').first()
+  if (!(await discard.isVisible().catch(() => false))) {
+    await page.keyboard.press('Escape')
+    await discard.waitFor({ timeout: 2000 }).catch(() => {})
+  }
+  if (await discard.isVisible().catch(() => false)) {
+    await discard.click()
+    await discard.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {})
+  }
+  await closeDialog()
 }
 
 async function closePicker(page) {
@@ -40,7 +80,12 @@ export const steps = [
       await open('/agents', L('节点管理', 'Nodes'))
       await page.locator('[data-testid="agent-table"]').waitFor({ timeout: 8000 })
       await capture('scale-agents')
-      await open('/relay-listeners', L('中继监听', 'Relay Listeners'))
+      await open('/relay-listeners', L('Relay 监听器', 'Relay Listeners'))
+      // The node scope starts on the local node, which hosts no scale listener: clear it.
+      const scopeClear = page.locator('[data-testid="infra-toolbar-node"] .resource-picker__clear').first()
+      await page.locator('[data-testid="infra-toolbar-node"] .resource-picker__trigger').first().waitFor({ timeout: 8000 })
+      if (await scopeClear.isVisible().catch(() => false)) await scopeClear.click()
+      await page.locator('[data-testid="relay-row"]').first().waitFor({ timeout: 15000 })
       await capture('scale-relays')
     }
   },
@@ -55,37 +100,39 @@ export const steps = [
       await scope.click()
       await waitOptions(page)
       await capture('scale-node-picker-open')
-      await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill('edge-04')
+      await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill(NODE_SEARCH)
       await page.waitForTimeout(500)
-      await waitOptions(page)
+      await page.locator(PICKER_OPTION).filter({ hasText: NODE_SEARCH }).first().waitFor({ timeout: 8000 })
       await capture('scale-node-picker-search')
-      await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill('')
-      await page.waitForTimeout(500)
-      await waitOptions(page)
-      await scrollPickerToEnd(page)
+      // The search narrows 5000 nodes to one region; scroll through its pages to the last option.
+      await scrollPickerToLast(page)
       await capture('scale-node-picker-end')
       await closePicker(page)
 
       // Multi NodePicker: plugin deployment targets (multi-select, select all matching).
       await open('/plugins/official.waf', L('网站防火墙', 'Web Application Firewall'))
       const primary = page.locator('[data-test="plugin-task-primary"]').first()
-      if (!(await primary.isVisible().catch(() => false))) return
+      await primary.waitFor({ timeout: 8000 })
       await primary.click()
       const targets = page.locator('[data-test="deployment-targets"] .resource-picker__trigger').first()
       await targets.waitFor({ timeout: 5000 })
       await targets.click()
       await waitOptions(page)
-      await page.locator(PICKER_OPTION).nth(0).click()
-      await page.locator(PICKER_OPTION).nth(1).click()
+      await page.locator(ENABLED_OPTION).nth(0).click()
+      await page.locator(ENABLED_OPTION).nth(1).click()
       await capture('scale-node-picker-multi')
+      // Select all matching a search: the ids come from one ids_only request, not by paging.
+      await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill(NODE_SEARCH)
+      await page.waitForTimeout(500)
+      await page.locator(PICKER_OPTION).filter({ hasText: NODE_SEARCH }).first().waitFor({ timeout: 8000 })
       const selectAll = page.locator(`${PICKER_PANEL} [data-action="select-all-matching"]`).first()
-      if (await selectAll.isVisible().catch(() => false)) {
-        await selectAll.click()
-        await page.waitForTimeout(800)
-        await capture('scale-node-picker-select-all')
-      }
+      await selectAll.waitFor({ timeout: 5000 })
+      await selectAll.click()
+      await page.locator(`${PICKER_PANEL} [data-action="select-all-matching"]:not([disabled])`).first().waitFor({ timeout: 8000 }).catch(() => {})
+      await page.waitForTimeout(300)
+      await capture('scale-node-picker-select-all')
       await closePicker(page)
-      await closeDialog()
+      await discardDeployModal(page, closeDialog)
     }
   },
   {
@@ -104,14 +151,23 @@ export const steps = [
         await picker.waitFor({ timeout: 5000 })
         await picker.click()
         await waitOptions(page)
+        if (hop === 1) {
+          // The listener chosen on hop 1 is pinned here as a disabled row.
+          await page.locator(`${PICKER_OPTION}[aria-disabled="true"]`).first().waitFor({ timeout: 8000 })
+          await capture('scale-relay-hops-used')
+        }
         if (hop === 2) {
-          await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill('relay-49')
+          await page.locator(`${PICKER_PANEL} .resource-picker__search-input`).first().fill(LISTENER_SEARCH)
           await page.waitForTimeout(500)
-          await waitOptions(page)
+          await page.locator(ENABLED_OPTION).filter({ hasText: LISTENER_SEARCH }).first().waitFor({ timeout: 8000 })
           await capture('scale-relay-hops-picker')
         }
-        await page.locator(PICKER_OPTION).first().click()
+        // capture() scrolls the page to its end and back, which can leave the
+        // anchored panel outside the viewport; a dispatched click still chooses.
+        await page.locator(ENABLED_OPTION).first().dispatchEvent('click')
         await closePicker(page)
+        // Hop pickers hold their listeners as chips.
+        await page.locator(`[data-testid="relay-layer-picker-${hop}"] .resource-picker__chip`).first().waitFor({ timeout: 5000 })
       }
       await capture('scale-relay-hops')
     }
