@@ -24,13 +24,20 @@ const mocks = vi.hoisted(() => ({
       route.query = { ...(loc.query || {}) }
     }
   }),
-  routerPush: vi.fn(),
+  routerPush: vi.fn(() => Promise.resolve()),
   fetchServicesPage: vi.fn(),
   fetchAllServices: vi.fn(),
+  fetchService: vi.fn(),
   fetchAgents: vi.fn(),
   fetchAllRelayListeners: vi.fn(),
+  fetchEgressProfiles: vi.fn(),
+  fetchHTTPBackendProviders: vi.fn(),
+  fetchPluginCapabilitiesStatus: vi.fn(),
   fetchSystemInfo: vi.fn(),
   fetchTrafficSummary: vi.fn(),
+  previewService: vi.fn(),
+  createService: vi.fn(),
+  updateService: vi.fn(),
   patchService: vi.fn(),
   retryService: vi.fn(),
   deleteService: vi.fn(),
@@ -53,10 +60,17 @@ vi.mock('vue-router', () => ({
 vi.mock('../../api', () => ({
   fetchServicesPage: (...args) => mocks.fetchServicesPage(...args),
   fetchAllServices: (...args) => mocks.fetchAllServices(...args),
+  fetchService: (...args) => mocks.fetchService(...args),
   fetchAgents: (...args) => mocks.fetchAgents(...args),
   fetchAllRelayListeners: (...args) => mocks.fetchAllRelayListeners(...args),
+  fetchEgressProfiles: (...args) => mocks.fetchEgressProfiles(...args),
+  fetchHTTPBackendProviders: (...args) => mocks.fetchHTTPBackendProviders(...args),
+  fetchPluginCapabilitiesStatus: (...args) => mocks.fetchPluginCapabilitiesStatus(...args),
   fetchSystemInfo: (...args) => mocks.fetchSystemInfo(...args),
   fetchTrafficSummary: (...args) => mocks.fetchTrafficSummary(...args),
+  previewService: (...args) => mocks.previewService(...args),
+  createService: (...args) => mocks.createService(...args),
+  updateService: (...args) => mocks.updateService(...args),
   patchService: (...args) => mocks.patchService(...args),
   retryService: (...args) => mocks.retryService(...args),
   deleteService: (...args) => mocks.deleteService(...args),
@@ -191,6 +205,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.fetchAgents.mockResolvedValue(sampleAgents)
   mocks.fetchAllRelayListeners.mockResolvedValue(sampleRelayListeners)
+  mocks.fetchEgressProfiles.mockResolvedValue([])
+  mocks.fetchHTTPBackendProviders.mockResolvedValue([])
+  mocks.fetchPluginCapabilitiesStatus.mockResolvedValue({ capabilities: [] })
   mocks.fetchSystemInfo.mockResolvedValue({ traffic_stats_enabled: true })
   mocks.fetchTrafficSummary.mockImplementation(async (agentId) => {
     if (agentId === 'local') {
@@ -206,7 +223,7 @@ beforeEach(() => {
     total: sampleServices.length,
     page: 1,
     page_size: 20,
-    counts: { all: 5, web: 3, port: 2 }
+    counts: { all: 5, web: 3, port: 2, attention: 3 }
   })
   mocks.fetchAllServices.mockResolvedValue([
     ...sampleServices,
@@ -218,6 +235,10 @@ beforeEach(() => {
       routing: { path_mode: 'relay', relay_layers: [[20]] }
     }
   ])
+  mocks.fetchService.mockResolvedValue(sampleServices[0])
+  mocks.previewService.mockResolvedValue({ valid: true, errors: [], plan: { path: { mode: 'direct' } } })
+  mocks.createService.mockResolvedValue({ service: { ...sampleServices[0], id: 42 } })
+  mocks.updateService.mockResolvedValue({ service: sampleServices[0] })
   mocks.patchService.mockResolvedValue({ service: sampleServices[0] })
   mocks.retryService.mockResolvedValue({ service: sampleServices[3] })
   mocks.deleteService.mockResolvedValue({ service: { ...sampleServices[0], status: 'deleting' } })
@@ -250,7 +271,7 @@ describe('ServicesListPage', () => {
     await flushPromises()
   }
 
-  it('renders compact rows by default with type, address, path, nodes, status, switch, menu and at most two tags', async () => {
+  it('renders compact rows by default with type, address, backend, path, nodes, status, switch, edit, menu and at most two tags', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
@@ -269,19 +290,244 @@ describe('ServicesListPage', () => {
     expect(row.text()).toContain('https://emby.example.com')
     expect(row.find('[data-testid="service-row-copy"]').exists()).toBe(true)
     expect(row.get('[data-testid="service-row-open"]').attributes('href')).toBe('https://emby.example.com')
+    expect(row.get('[data-testid="service-row-backend"]').text()).toContain('http://127.0.0.1:8096')
     expect(row.text()).toContain('Relay')
     expect(row.text()).toContain('Local Master')
     expect(row.find('[role="switch"]').exists()).toBe(true)
+    expect(row.find('[data-testid="service-row-edit"]').exists()).toBe(true)
     expect(row.find('.base-menu__trigger').exists()).toBe(true)
     expect(row.findAll('[data-testid="service-row-tag"]')).toHaveLength(2)
     expect(row.text()).toContain('+1')
-    // Backend column for wide screens and the certificate as an icon
-    expect(row.text()).toContain('http://127.0.0.1:8096')
     expect(row.find('[data-testid="service-row-cert"]').exists()).toBe(true)
+    // Healthy rows render no inline attention strip
+    expect(row.find('[data-testid="service-row-attention"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="service-row-2"]').find('[data-testid="service-row-attention"]').exists()).toBe(false)
     // Port services show their access mode label and listener
     expect(wrapper.get('[data-testid="service-row-2"]').text()).toContain('TCP 0.0.0.0:25565')
 
     expect(wrapper.find('[data-testid="services-upgrade-banner"]').exists()).toBe(true)
+  })
+
+  it('shows one-click attention filter pill when counts.attention > 0 and drives ?status=attention filtering', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    const pill = wrapper.get('[data-testid="services-attention-filter"]')
+    expect(pill.text()).toContain('需关注 (3)')
+    expect(pill.attributes('aria-pressed')).toBe('false')
+
+    await pill.trigger('click')
+    await flushPromises()
+    expect(route.query.status).toBe('attention')
+    expect(mocks.fetchServicesPage).toHaveBeenCalledWith(expect.objectContaining({ status: 'attention' }))
+    expect(pill.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[data-testid="filter-chip-status"]').text()).toContain('需关注')
+
+    // Second click clears status=attention
+    await pill.trigger('click')
+    await flushPromises()
+    expect(route.query.status).toBeUndefined()
+    expect(pill.attributes('aria-pressed')).toBe('false')
+
+    // Hidden when counts.attention === 0
+    wrapper.unmount()
+    mounted.pop()
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [sampleServices[0]],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      counts: { all: 1, web: 1, port: 0, attention: 0 }
+    })
+    const healthyWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(healthyWrapper.find('[data-testid="services-attention-filter"]').exists()).toBe(false)
+  })
+
+  it('shows compact inline attention reasons and quick actions on non-healthy rows only', async () => {
+    const cutoverService = {
+      ...sampleServices[0],
+      id: 6,
+      name: 'Cutover App',
+      status: 'pending',
+      cutover: { mode: 'parallel', from_agent_id: 'local', to_agent_id: 'edge-1' }
+    }
+    const degradedNonCert = {
+      ...sampleServices[3],
+      id: 7,
+      name: 'Partial App',
+      certificate: { state: 'ready', domain: 'partial.example.com' },
+      status_reason: 'secondary backend unreachable'
+    }
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [...sampleServices, cutoverService, degradedNonCert],
+      total: 7,
+      page: 1,
+      page_size: 20,
+      counts: { all: 7, web: 5, port: 2, attention: 4 }
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    // Blocked (needs_upgrade) -> upgrade guide link
+    const blockedNotice = wrapper.get('[data-testid="service-row-3"] [data-testid="service-row-attention"]')
+    expect(blockedNotice.text()).toContain('入口节点需升级')
+    expect(blockedNotice.get('[data-testid="service-row-attention-action"]').attributes('href')).toBe('/agents/edge-old')
+
+    // Cert error -> inline retry action
+    const certNotice = wrapper.get('[data-testid="service-row-4"] [data-testid="service-row-attention"]')
+    expect(certNotice.text()).toContain('ACME DNS challenge failed')
+    await certNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
+    await flushPromises()
+    expect(mocks.retryService).toHaveBeenCalledWith(4, expect.any(Object))
+
+    // Failed -> inline retry action
+    const failedNotice = wrapper.get('[data-testid="service-row-5"] [data-testid="service-row-attention"]')
+    expect(failedNotice.text()).toContain('bind: address already in use')
+    await failedNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
+    await flushPromises()
+    expect(mocks.retryService).toHaveBeenCalledWith(5, expect.any(Object))
+
+    // Parallel cutover -> inline detail link
+    const cutoverNotice = wrapper.get('[data-testid="service-row-6"] [data-testid="service-row-attention"]')
+    expect(cutoverNotice.text()).toContain('并行运行')
+    expect(cutoverNotice.get('[data-testid="service-row-attention-action"]').text()).toContain('处理切换')
+
+    // Degraded without cert error -> inline diagnose action
+    const degradedNotice = wrapper.get('[data-testid="service-row-7"] [data-testid="service-row-attention"]')
+    expect(degradedNotice.text()).toContain('secondary backend unreachable')
+    await degradedNotice.get('[data-testid="service-row-attention-action"]').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      name: 'service-detail',
+      params: { id: '7' },
+      query: { tab: 'diagnostics', run: '1' }
+    })
+  })
+
+  it('de-emphasizes redundant direct node info on single-node clusters while keeping backend and cert visible', async () => {
+    mocks.fetchAgents.mockResolvedValue([
+      { id: 'local', name: 'Local Master', status: 'online', config_blocked: '' }
+    ])
+    const singleNodeServices = [
+      {
+        ...sampleServices[0],
+        id: 11,
+        name: 'Direct Web',
+        routing: { path_mode: 'direct' },
+        path: { mode: 'direct', summary: 'local -> backend', determined: true }
+      },
+      {
+        ...sampleServices[0],
+        id: 12,
+        name: 'Relay Web',
+        routing: { path_mode: 'relay', relay_layers: [[10]] },
+        path: { mode: 'relay', summary: 'local -> relay -> backend', determined: true }
+      }
+    ]
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: singleNodeServices,
+      total: 2,
+      page: 1,
+      page_size: 20,
+      counts: { all: 2, web: 2, port: 0, attention: 0 }
+    })
+
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    const directRow = wrapper.get('[data-testid="service-row-11"]')
+    expect(directRow.get('[data-testid="service-row-backend"]').text()).toContain('http://127.0.0.1:8096')
+    expect(directRow.find('[data-testid="service-row-cert"]').exists()).toBe(true)
+    expect(directRow.text()).not.toContain('Local Master')
+    expect(directRow.text()).not.toContain('直连')
+
+    // Relay service still displays its route info even on a single-node cluster
+    const relayRow = wrapper.get('[data-testid="service-row-12"]')
+    expect(relayRow.text()).toContain('Relay')
+
+    // Card view follows the same single-node de-noising rule
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="service-card-11"]').find('[data-testid="service-card-nodes"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="service-card-12"]').find('[data-testid="service-card-nodes"]').exists()).toBe(true)
+  })
+
+  it('opens the slide-over workbench drawer for create, edit (preserving filters), and clone from row and card', async () => {
+    route.query = { kind: 'web', q: 'emby' }
+    const wrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+
+    // 0. Publish Service primary CTA opens slide-over workbench in create mode (no navigation)
+    await wrapper.get('[data-testid="services-create"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    const createDrawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(createDrawer).not.toBeNull()
+    expect(createDrawer.textContent).toContain('发布新服务')
+    createDrawer.querySelector('.drawer__close').click()
+    await flushPromises()
+    await nextTick()
+
+    // 1. Edit from list row opens slide-over drawer without leaving /services or clearing filters
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-edit"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(route.query).toEqual({ kind: 'web', q: 'emby' })
+    const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer.textContent).toContain('编辑服务')
+    expect(drawer.textContent).toContain('Emby Cinema')
+
+    // Close drawer and confirm filters are still intact
+    drawer.querySelector('.drawer__close').click()
+    await flushPromises()
+    await nextTick()
+    expect(route.query).toEqual({ kind: 'web', q: 'emby' })
+
+    // 2. Clone from row menu opens clone drawer with copy suffix and cleared entry domain
+    await wrapper.get('[data-testid="service-row-1"] .base-menu__trigger').trigger('click')
+    await nextTick()
+    const cloneOption = [...document.body.querySelectorAll('[role="menuitem"]')]
+      .find((el) => el.textContent.includes('复制服务'))
+    expect(cloneOption).toBeTruthy()
+    cloneOption.click()
+    await flushPromises()
+    await nextTick()
+
+    const cloneDrawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(cloneDrawer).not.toBeNull()
+    expect(cloneDrawer.textContent).toContain('复制服务')
+    expect(cloneDrawer.querySelector('[data-testid="workbench-clone-notice"]')).not.toBeNull()
+    const nameInput = cloneDrawer.querySelector('[data-testid="wizard-service-name-input"] input')
+    expect(nameInput?.value).toContain('Emby Cinema')
+    const hostInput = cloneDrawer.querySelector('[data-testid="frontend-host-input"] input')
+    expect(hostInput?.value).toBe('')
+
+    // Close clone drawer (no edits yet -> closes without discard guard)
+    cloneDrawer.querySelector('.drawer__close').click()
+    await flushPromises()
+    await nextTick()
+
+    // 3. Clone from card quick action works too
+    await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="service-card-2"] [data-testid="service-card-clone"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    const cardCloneDrawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(cardCloneDrawer).not.toBeNull()
+    expect(cardCloneDrawer.textContent).toContain('复制服务')
+    const portInput = cardCloneDrawer.querySelector('[data-testid="port-listen-port-input"] input')
+    expect(portInput?.value).toBe('')
   })
 
   it('filters by type segment, node, status, tag and keyword with removable chips, keeping URL semantics', async () => {
@@ -351,7 +597,7 @@ describe('ServicesListPage', () => {
       total: 120,
       page: 1,
       page_size: 20,
-      counts: { all: 120, web: 80, port: 40 }
+      counts: { all: 120, web: 80, port: 40, attention: 3 }
     })
     const wrapper = mountPage()
     await flushPromises()
@@ -388,7 +634,7 @@ describe('ServicesListPage', () => {
       total: 0,
       page: 1,
       page_size: 20,
-      counts: { all: 0, web: 0, port: 0 }
+      counts: { all: 0, web: 0, port: 0, attention: 0 }
     })
     await flushPromises()
     await nextTick()
@@ -455,7 +701,7 @@ describe('ServicesListPage', () => {
     expect(localStorage.getItem('nre_services_view_mode')).toBe('list')
   })
 
-  it('supports bulk disable and bulk delete with delete impact modal', async () => {
+  it('supports bulk disable, partial-failure selection preservation, and bulk delete with delete impact modal', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
@@ -469,9 +715,26 @@ describe('ServicesListPage', () => {
     await checkboxes[1].setValue(true)
     await nextTick()
 
+    // Partial failure retains failed ID in bulk selection
+    mocks.batchServices.mockResolvedValueOnce({
+      action: 'disable',
+      items: [{ id: 1, ok: true }, { id: 2, ok: false, error: 'node offline' }],
+      succeeded: 1,
+      failed: 1
+    })
     await wrapper.get('[data-bulk-action="disable"]').trigger('click')
     await flushPromises()
+    await nextTick()
     expect(mocks.batchServices).toHaveBeenCalledWith('disable', [1, 2], expect.any(Object))
+    expect(wrapper.find('[data-bulk-action="disable"]').exists()).toBe(true)
+    const remainingChecked = wrapper.findAll('[data-testid="resource-row-select"]').filter((box) => box.element.checked)
+    expect(remainingChecked).toHaveLength(1)
+
+    // Full success exits bulk mode
+    await wrapper.get('[data-bulk-action="disable"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-bulk-action="disable"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
     await nextTick()
@@ -560,13 +823,13 @@ describe('ServicesListPage', () => {
     expect(again.find('[data-testid="services-upgrade-banner"]').exists()).toBe(false)
   })
 
-  it('renders true empty state with both examples and filtered empty state with clear button', async () => {
-    mocks.fetchServicesPage.mockResolvedValueOnce({
+  it('renders true empty state with 3 scenario starter cards that open the slide-over workbench with matching presets', async () => {
+    mocks.fetchServicesPage.mockResolvedValue({
       items: [],
       total: 0,
       page: 1,
       page_size: 20,
-      counts: { all: 0, web: 0, port: 0 }
+      counts: { all: 0, web: 0, port: 0, attention: 0 }
     })
 
     const wrapper = mountPage()
@@ -576,15 +839,29 @@ describe('ServicesListPage', () => {
     expect(wrapper.find('[data-testid="services-empty"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="services-example-port"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="services-example-proxy"]').exists()).toBe(true)
     // Nothing to filter yet
     expect(wrapper.find('[data-testid="services-filters"]').exists()).toBe(false)
 
+    // Clicking the Proxy starter opens the slide-over workbench prefilled for Proxy Entry
+    await wrapper.get('[data-testid="services-example-proxy"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    const drawer = document.body.querySelector('[data-testid="service-workbench-drawer"]')
+    expect(drawer).not.toBeNull()
+    expect(drawer.querySelector('[data-testid="wizard-proxy-no-backend"]')).not.toBeNull()
+    expect(drawer.querySelector('[data-testid="port-listen-port-input"] input')?.value).toBe('1080')
+    drawer.querySelector('.drawer__close').click()
+    await flushPromises()
+    await nextTick()
+
+    // Filtered empty state
     mocks.fetchServicesPage.mockResolvedValue({
       items: [],
       total: 0,
       page: 1,
       page_size: 20,
-      counts: { all: 5, web: 3, port: 2 }
+      counts: { all: 5, web: 3, port: 2, attention: 0 }
     })
     route.query = { q: 'nonexistent' }
     await flushPromises()
@@ -597,13 +874,14 @@ describe('ServicesListPage', () => {
     expect(route.query.q).toBeUndefined()
   })
 
-  it('renders in en-US with zero leaked Chinese across rows, cards, filter panel, and delete modal', async () => {
+  it('renders in en-US with zero leaked Chinese across attention pill, rows, cards, filter panel, workbench drawer, starter cards, and delete modal', async () => {
     setLocale('en-US', { persist: false })
     const wrapper = mountPage()
     await flushPromises()
     await nextTick()
 
     expect(wrapper.text()).toContain('Publish Service')
+    expect(wrapper.text()).toContain('Needs attention (3)')
     expect(wrapper.text()).toContain('Upgrade needed')
     expect(wrapper.text()).toContain('No data')
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
@@ -612,10 +890,22 @@ describe('ServicesListPage', () => {
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
     await wrapper.get('[data-testid="filter-toolbar-done"]').trigger('click')
 
+    // Open slide-over edit drawer in en-US
+    await wrapper.get('[data-testid="service-row-1"] [data-testid="service-row-edit"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(document.body.textContent).toContain('Edit Service')
+    expect(collectLeakedChinese(document.body)).toEqual([])
+    document.body.querySelector('.drawer__close').click()
+    await flushPromises()
+    await nextTick()
+
+    // Card view in en-US
     await wrapper.get('[data-testid="services-view-cards"]').trigger('click')
     await nextTick()
     expect(collectLeakedChinese(wrapper.element)).toEqual([])
 
+    // Delete modal in en-US
     await wrapper.get('[data-testid="services-bulk-toggle"]').trigger('click')
     await nextTick()
     await wrapper.findAll('[data-testid="service-card-checkbox"]')[1].setValue(true)
@@ -624,5 +914,24 @@ describe('ServicesListPage', () => {
     await nextTick()
     expect(document.body.textContent).toContain('Shared resources kept')
     expect(collectLeakedChinese(document.body)).toEqual([])
+    document.body.querySelector('[data-testid="service-delete-cancel"]').click()
+    await nextTick()
+
+    // Empty starter cards in en-US
+    wrapper.unmount()
+    mounted.pop()
+    mocks.fetchServicesPage.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 20,
+      counts: { all: 0, web: 0, port: 0, attention: 0 }
+    })
+    const emptyWrapper = mountPage()
+    await flushPromises()
+    await nextTick()
+    expect(emptyWrapper.text()).toContain('Publish a Website / Emby / NAS')
+    expect(emptyWrapper.text()).toContain('Create a Proxy Entry')
+    expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
   })
 })

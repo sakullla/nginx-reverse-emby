@@ -11,7 +11,7 @@
         >
           {{ bulkMode ? t('serviceCenter.actions.exitBulk') : t('serviceCenter.actions.bulkMode') }}
         </BaseButton>
-        <BaseButton variant="primary" :to="createLink" data-testid="services-create">
+        <BaseButton variant="primary" data-testid="services-create" @click="openCreateWorkbench()">
           <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('serviceShell.list.create') }}
         </BaseButton>
@@ -44,7 +44,7 @@
       </button>
     </div>
 
-    <!-- Search + type segments always visible; node/status/tag/sort under "Filter" -->
+    <!-- Search + type segments always visible; attention capsule + filters + view toggle -->
     <FilterToolbar
       v-if="!trulyEmpty"
       :search="searchText"
@@ -62,7 +62,7 @@
       @clear-all="clearFilters"
     >
       <template #filters>
-        <BaseField :label="t('serviceCenter.fields.entryNode')">
+        <BaseField v-if="agents.length > 1 || agentFilter" :label="t('serviceCenter.fields.entryNode')">
           <BaseSelect
             :model-value="agentFilter"
             :options="agentOptions"
@@ -105,6 +105,20 @@
       </template>
 
       <template #actions>
+        <button
+          v-if="showAttentionPill"
+          type="button"
+          class="services-list-page__attention-pill"
+          :class="{ 'services-list-page__attention-pill--active': isAttentionActive }"
+          :aria-pressed="isAttentionActive ? 'true' : 'false'"
+          :aria-label="t('serviceCenter.filters.attentionAria')"
+          data-testid="services-attention-filter"
+          @click="toggleAttentionFilter"
+        >
+          <span class="services-list-page__attention-dot" aria-hidden="true"></span>
+          <span>{{ t('serviceCenter.filters.attentionPill', { count: attentionCount }) }}</span>
+        </button>
+
         <div
           class="services-list-page__view-toggle"
           role="group"
@@ -150,29 +164,33 @@
     <!-- Loading Skeleton -->
     <SkeletonList v-else-if="isLoading && !items.length" :rows="6" />
 
-    <!-- True Empty State (no services at all — shows two scenario examples) -->
+    <!-- True Empty State (no services at all — 3 plain-language scenario starter cards) -->
     <EmptyState
       v-else-if="trulyEmpty"
       illustration="services"
-      :title="t('serviceShell.list.emptyTitle')"
+      :title="t('serviceCenter.list.starterTitle')"
       :description="t('serviceCenter.list.emptyDescription')"
       data-testid="services-empty"
     >
       <template #action>
-        <div class="services-list-page__examples">
-          <RouterLink
-            v-for="example in examples"
-            :key="example.kind"
+        <div class="services-list-page__examples" data-testid="services-starter-grid">
+          <button
+            v-for="starter in starterCards"
+            :key="starter.id"
+            type="button"
             class="services-list-page__example"
-            :to="{ name: 'service-create', query: { kind: example.kind } }"
-            :data-testid="`services-example-${example.kind}`"
+            :data-testid="`services-example-${starter.id}`"
+            @click="openCreateWorkbench({ kind: starter.kind, templateId: starter.templateId })"
           >
-            <span class="services-list-page__example-icon" :class="example.icon" aria-hidden="true"></span>
-            <span class="services-list-page__example-text">
-              <span class="services-list-page__example-title">{{ example.title }}</span>
-              <span class="services-list-page__example-desc">{{ example.description }}</span>
+            <span class="services-list-page__example-icon-wrap" aria-hidden="true">
+              <span class="services-list-page__example-icon" :class="starter.icon"></span>
             </span>
-          </RouterLink>
+            <span class="services-list-page__example-text">
+              <span class="services-list-page__example-title">{{ starter.title }}</span>
+              <span class="services-list-page__example-desc">{{ starter.description }}</span>
+              <span class="services-list-page__example-hint">{{ starter.hint }}</span>
+            </span>
+          </button>
         </div>
       </template>
     </EmptyState>
@@ -206,6 +224,7 @@
           :key="service.id"
           :service="service"
           :agents="agents"
+          :single-node="singleNode"
           :traffic-state="trafficStateFor(service)"
           :traffic-stats-enabled="trafficStatsEnabled"
           :selectable="bulkMode"
@@ -213,7 +232,8 @@
           :toggling="togglingId === service.id"
           @toggle-select="toggleSelectId"
           @toggle-enabled="handleToggleEnabled"
-          @edit="goToEdit"
+          @edit="openEditWorkbench"
+          @clone="openCloneWorkbench"
           @diagnose="goToDiagnostics"
           @retry="handleRetryService"
           @delete="openSingleDelete"
@@ -232,13 +252,15 @@
           :key="service.id"
           :service="service"
           :agents="agents"
+          :single-node="singleNode"
           :traffic-state="trafficStateFor(service)"
           :selectable="bulkMode"
           :selected="selectedIds.includes(service.id)"
           :toggling="togglingId === service.id"
           @toggle-select="toggleSelectId"
           @toggle-enabled="handleToggleEnabled"
-          @edit="goToEdit"
+          @edit="openEditWorkbench"
+          @clone="openCloneWorkbench"
           @diagnose="goToDiagnostics"
           @retry="handleRetryService"
           @delete="openSingleDelete"
@@ -309,11 +331,23 @@
       @cancel="closeDeleteModal"
       @confirm="confirmDelete"
     />
+
+    <!-- Unified Slide-Over Service Workbench (create / clone / edit without leaving list) -->
+    <ServiceWorkbenchDrawer
+      v-if="workbenchMounted"
+      v-model="workbenchOpen"
+      :mode="workbenchMode"
+      :service="workbenchService"
+      :initial-kind="workbenchInitialKind"
+      :initial-template="workbenchInitialTemplate"
+      :agents="agents"
+      :relay-listeners="relayListeners"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQueries } from '@tanstack/vue-query'
 import {
@@ -333,8 +367,12 @@ import {
   ServiceDeleteModal,
   ServiceListRow,
   findAgentName,
-  resolveServiceTrafficState
+  isSingleNodeCluster,
+  resolveServiceTrafficState,
+  serviceNeedsAttention
 } from '../../components/service/list'
+import { ServiceWorkbenchDrawer } from '../../components/service/workbench'
+import { EMPTY_STARTER_CARDS } from '../../components/service/composer/serviceTemplates.js'
 import {
   useAllServices,
   useBatchServices,
@@ -347,7 +385,7 @@ import { useAgents } from '../../hooks/useAgents.js'
 import { useAllRelayListeners } from '../../hooks/useRelayListeners.js'
 import { useSystemInfo } from '../../hooks/useSystemInfo.js'
 import { fetchTrafficSummary } from '../../api'
-import { SERVICE_STATUSES } from '../../api/serviceModel.js'
+import { SERVICE_ATTENTION_STATUS, SERVICE_STATUSES } from '../../api/serviceModel.js'
 import { messageStore } from '../../stores/messages.js'
 import { useI18n } from '../../i18n'
 
@@ -355,6 +393,27 @@ const KINDS = ['all', 'web', 'port']
 const VIEW_MODE_KEY = 'nre_services_view_mode'
 const UPGRADE_NOTICE_KEY = 'nre_services_upgrade_notice_dismissed'
 const DEFAULT_SORT = 'id'
+
+const STARTER_META = Object.freeze({
+  web: {
+    icon: 'i-ph-globe-simple',
+    titleKey: 'serviceCenter.list.starterWebTitle',
+    descKey: 'serviceCenter.list.starterWebDesc',
+    hintKey: 'serviceCenter.list.starterWebHint'
+  },
+  port: {
+    icon: 'i-ph-plugs-connected',
+    titleKey: 'serviceCenter.list.starterPortTitle',
+    descKey: 'serviceCenter.list.starterPortDesc',
+    hintKey: 'serviceCenter.list.starterPortHint'
+  },
+  proxy: {
+    icon: 'i-ph-shield-check',
+    titleKey: 'serviceCenter.list.starterProxyTitle',
+    descKey: 'serviceCenter.list.starterProxyDesc',
+    hintKey: 'serviceCenter.list.starterProxyHint'
+  }
+})
 
 const { t } = useI18n()
 const route = useRoute()
@@ -425,11 +484,11 @@ const agentsQuery = useAgents()
 const systemInfoQuery = useSystemInfo()
 const relayListenersQuery = useAllRelayListeners()
 
-const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0 } })
+const listData = computed(() => servicesQuery.data.value || { items: [], total: 0, page: 1, page_size: 20, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 const items = computed(() => listData.value.items || [])
 const allServices = computed(() => (Array.isArray(allServicesQuery.data.value) ? allServicesQuery.data.value : items.value))
 const total = computed(() => Number(listData.value.total) || 0)
-const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0 })
+const counts = computed(() => listData.value.counts || { all: 0, web: 0, port: 0, attention: 0 })
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const isLoading = computed(() => servicesQuery.isLoading.value)
 const isError = computed(() => servicesQuery.isError.value)
@@ -437,9 +496,19 @@ const loadErrorMessage = computed(() => servicesQuery.error.value?.message || ''
 const refetch = () => servicesQuery.refetch()
 
 const agents = computed(() => (Array.isArray(agentsQuery.data.value) ? agentsQuery.data.value : []))
+const singleNode = computed(() => isSingleNodeCluster(agents.value))
 const relayListeners = computed(() => (Array.isArray(relayListenersQuery.data.value) ? relayListenersQuery.data.value : []))
 const upgradeBlockedAgents = computed(() => agents.value.filter((a) => a?.config_blocked === 'needs_upgrade'))
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
+
+// Attention count prefers backend counts.attention (including explicit 0); falls back when omitted by legacy mocks.
+const attentionCount = computed(() => {
+  const raw = servicesQuery.data.value?.counts?.attention
+  if (raw != null && Number.isFinite(Number(raw))) return Math.max(0, Number(raw))
+  return allServices.value.filter((item) => serviceNeedsAttention(item)).length
+})
+const isAttentionActive = computed(() => statusFilter.value === SERVICE_ATTENTION_STATUS)
+const showAttentionPill = computed(() => attentionCount.value > 0 || isAttentionActive.value)
 
 // Upgrade notice: dismissed per session for the current number of affected nodes.
 function readDismissedNotice() {
@@ -510,6 +579,45 @@ const deleteTargets = ref(null)
 const deleteError = ref('')
 const deleteSubmitting = ref(false)
 
+// Slide-over Workbench Drawer state (lazy-mounted on first open)
+const workbenchMounted = ref(false)
+const workbenchOpen = ref(false)
+const workbenchMode = ref('create')
+const workbenchService = ref(null)
+const workbenchInitialKind = ref('web')
+const workbenchInitialTemplate = ref('')
+
+async function openWorkbench({ mode = 'create', service = null, initialKind = '', initialTemplate = '' } = {}) {
+  workbenchMode.value = mode
+  workbenchService.value = service
+  workbenchInitialKind.value = initialKind || (kind.value === 'all' ? 'web' : kind.value)
+  workbenchInitialTemplate.value = initialTemplate || ''
+  if (!workbenchMounted.value) {
+    workbenchMounted.value = true
+    await nextTick()
+  }
+  workbenchOpen.value = true
+}
+
+function openCreateWorkbench({ kind: targetKind = '', templateId = '' } = {}) {
+  openWorkbench({
+    mode: 'create',
+    service: null,
+    initialKind: targetKind || (kind.value === 'all' ? 'web' : kind.value),
+    initialTemplate: templateId
+  })
+}
+
+function openEditWorkbench(service) {
+  if (!service) return
+  openWorkbench({ mode: 'edit', service })
+}
+
+function openCloneWorkbench(service) {
+  if (!service) return
+  openWorkbench({ mode: 'clone', service })
+}
+
 watch(items, (nextItems) => {
   const valid = new Set(nextItems.map((item) => item.id))
   selectedIds.value = selectedIds.value.filter((id) => valid.has(id))
@@ -537,14 +645,16 @@ const kindOptions = computed(() => KINDS.map((value) => {
   }
 }))
 
-const createLink = computed(() => (kind.value === 'all'
-  ? { name: 'service-create' }
-  : { name: 'service-create', query: { kind: kind.value } }))
-
-const examples = computed(() => [
-  { kind: 'web', icon: 'i-ph-globe-simple', title: t('serviceShell.list.exampleWebTitle'), description: t('serviceShell.list.exampleWebDesc') },
-  { kind: 'port', icon: 'i-ph-plugs-connected', title: t('serviceShell.list.examplePortTitle'), description: t('serviceShell.list.examplePortDesc') }
-])
+const starterCards = computed(() => EMPTY_STARTER_CARDS.map((item) => {
+  const meta = STARTER_META[item.id] || STARTER_META.web
+  return {
+    ...item,
+    icon: meta.icon,
+    title: t(meta.titleKey),
+    description: t(meta.descKey),
+    hint: t(meta.hintKey)
+  }
+}))
 
 const agentOptions = computed(() => [
   { value: '', label: t('serviceCenter.filters.allNodes') },
@@ -556,6 +666,7 @@ const agentOptions = computed(() => [
 
 const statusOptions = computed(() => [
   { value: '', label: t('serviceCenter.filters.allStatuses') },
+  { value: SERVICE_ATTENTION_STATUS, label: t('serviceCenter.status.attention') },
   ...SERVICE_STATUSES.map((value) => ({
     value,
     label: t(`serviceCenter.status.${value}`)
@@ -631,6 +742,10 @@ function setQueryFilter(key, value) {
   updateQuery({ [key]: key === 'sort' && value === DEFAULT_SORT ? '' : value })
 }
 
+function toggleAttentionFilter() {
+  setQueryFilter('status', isAttentionActive.value ? '' : SERVICE_ATTENTION_STATUS)
+}
+
 function removeChip(key) {
   updateQuery({ [key]: '' })
 }
@@ -661,10 +776,6 @@ function setPageSize(next) {
 }
 
 // Navigation helpers
-function goToEdit(service) {
-  router.push({ name: 'service-detail', params: { id: String(service.id) }, query: { tab: 'settings' } })
-}
-
 function goToDiagnostics(service) {
   router.push({ name: 'service-detail', params: { id: String(service.id) }, query: { tab: 'diagnostics', run: '1' } })
 }
@@ -677,13 +788,19 @@ async function handleToggleEnabled(service, enabled) {
   togglingId.value = service.id
   try {
     await patchMutation.mutateAsync({ id: service.id, patch: { enabled } })
+  } catch {
+    // Error toast is already surfaced by usePatchService; UI stays on previous backend state.
   } finally {
     togglingId.value = null
   }
 }
 
 async function handleRetryService(service) {
-  await retryMutation.mutateAsync(service.id)
+  try {
+    await retryMutation.mutateAsync(service.id)
+  } catch {
+    // Error toast is already surfaced by useRetryService.
+  }
 }
 
 // Bulk selection & actions
@@ -718,8 +835,19 @@ function toggleSelectAllPage() {
 
 async function runBatchAction(action) {
   if (!selectedIds.value.length) return
-  await batchMutation.mutateAsync({ action, ids: [...selectedIds.value] })
-  exitBulkMode()
+  try {
+    const result = await batchMutation.mutateAsync({ action, ids: [...selectedIds.value] })
+    if (result?.failed > 0) {
+      const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
+      if (failedIds.length) {
+        selectedIds.value = failedIds
+      }
+    } else {
+      exitBulkMode()
+    }
+  } catch {
+    // Preserve current filters and selection on error so operator can retry.
+  }
 }
 
 // Delete modal
@@ -750,11 +878,18 @@ async function confirmDelete() {
       await deleteMutation.mutateAsync(list[0].id)
       if (bulkMode.value) exitBulkMode()
       messageStore.success(t('serviceCenter.delete.startedToast'))
+      closeDeleteModal()
     } else {
-      await batchMutation.mutateAsync({ action: 'delete', ids: list.map((item) => item.id) })
-      exitBulkMode()
+      const result = await batchMutation.mutateAsync({ action: 'delete', ids: list.map((item) => item.id) })
+      if (result?.failed > 0) {
+        const failedIds = (result.items || []).filter((item) => !item.ok).map((item) => item.id)
+        if (failedIds.length) selectedIds.value = failedIds
+        closeDeleteModal()
+      } else {
+        exitBulkMode()
+        closeDeleteModal()
+      }
     }
-    closeDeleteModal()
   } catch (err) {
     deleteError.value = err?.message || t('common.failed')
   } finally {
@@ -835,9 +970,50 @@ async function confirmDelete() {
 }
 
 .services-list-page__notice-close:focus-visible,
-.services-list-page__view-btn:focus-visible {
+.services-list-page__view-btn:focus-visible,
+.services-list-page__attention-pill:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+.services-list-page__attention-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-warning-text) 28%, var(--color-border-default));
+  border-radius: var(--radius-pill);
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-default),
+    border-color var(--duration-fast) var(--ease-default),
+    color var(--duration-fast) var(--ease-default);
+}
+
+.services-list-page__attention-pill:hover {
+  border-color: color-mix(in srgb, var(--color-warning-text) 55%, var(--color-border-default));
+  background: color-mix(in srgb, var(--color-warning-50) 80%, var(--color-warning-text) 10%);
+}
+
+.services-list-page__attention-pill--active {
+  border-color: var(--color-warning-text);
+  background: var(--color-warning-text);
+  color: var(--color-bg-surface);
+}
+
+.services-list-page__attention-dot {
+  flex-shrink: 0;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: var(--radius-full);
+  background: currentColor;
 }
 
 .services-list-page__view-toggle {
@@ -885,26 +1061,36 @@ async function confirmDelete() {
 
 .services-list-page__examples {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 16rem));
+  grid-template-columns: repeat(3, minmax(0, 17rem));
   gap: var(--space-3);
+  width: 100%;
+  max-width: 54rem;
 }
 
 .services-list-page__example {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: var(--space-2-5);
   padding: var(--space-4);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-card);
   background: var(--color-bg-surface);
   box-shadow: var(--shadow-surface);
   color: inherit;
+  font: inherit;
   text-align: left;
-  text-decoration: none;
-  transition: box-shadow var(--duration-fast) var(--ease-default), transform var(--duration-fast) var(--ease-default);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-default),
+    box-shadow var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
 }
 
 .services-list-page__example:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 42%, var(--color-border-default));
   box-shadow: var(--shadow-surface-hover);
+  transform: translateY(-1px);
 }
 
 .services-list-page__example:focus-visible {
@@ -912,11 +1098,20 @@ async function confirmDelete() {
   box-shadow: var(--shadow-focus);
 }
 
-.services-list-page__example-icon {
-  flex-shrink: 0;
-  width: 1.5rem;
-  height: 1.5rem;
+.services-list-page__example-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-50);
   color: var(--color-primary);
+}
+
+.services-list-page__example-icon {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 .services-list-page__example-text {
@@ -927,13 +1122,21 @@ async function confirmDelete() {
 
 .services-list-page__example-title {
   color: var(--color-text-primary);
+  font-size: var(--text-sm);
   font-weight: var(--font-semibold);
 }
 
 .services-list-page__example-desc {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: 1.5;
+}
+
+.services-list-page__example-hint {
+  margin-top: var(--space-0-5);
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
 }
 
 .services-list-page__pagination {
@@ -956,13 +1159,27 @@ async function confirmDelete() {
   gap: var(--space-2);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 820px) {
   .services-list-page__examples {
     grid-template-columns: minmax(0, 1fr);
+    max-width: 26rem;
   }
+}
 
+@media (max-width: 640px) {
   .services-list-page__notice-text {
     white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .services-list-page__attention-pill,
+  .services-list-page__example {
+    transition: none;
+  }
+
+  .services-list-page__example:hover {
+    transform: none;
   }
 }
 </style>

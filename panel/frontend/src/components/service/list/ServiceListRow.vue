@@ -3,6 +3,8 @@
     class="svc-row"
     :class="{
       'svc-row--attention': hasAttention,
+      'svc-row--danger': attention?.tone === 'danger',
+      'svc-row--has-notice': Boolean(attention),
       'svc-row--deleting': service.status === 'deleting'
     }"
     :title="displayName"
@@ -67,12 +69,57 @@
           <span class="i-ph-arrow-square-out" aria-hidden="true"></span>
         </a>
       </span>
+
+      <span
+        v-if="attention"
+        class="svc-row__notice"
+        :class="`svc-row__notice--${attention.tone}`"
+        data-testid="service-row-attention"
+      >
+        <span class="svc-row__notice-icon" :class="attentionIcon" aria-hidden="true"></span>
+        <span class="svc-row__notice-text" :title="attention.reason">{{ attention.reason }}</span>
+        <RouterLink
+          v-if="attention.action?.key === 'upgrade'"
+          class="svc-row__notice-action"
+          :to="upgradeNodeLink"
+          data-testid="service-row-attention-action"
+        >{{ attention.action.label }}</RouterLink>
+        <RouterLink
+          v-else-if="attention.action?.key === 'detail'"
+          class="svc-row__notice-action"
+          :to="detailRoute"
+          data-testid="service-row-attention-action"
+        >{{ attention.action.label }}</RouterLink>
+        <button
+          v-else-if="attention.action"
+          type="button"
+          class="svc-row__notice-action"
+          data-testid="service-row-attention-action"
+          @click="handleAttentionAction"
+        >{{ attention.action.label }}</button>
+      </span>
     </template>
 
     <template #meta>
-      <span class="svc-row__route">
-        <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
-        <span class="svc-row__nodes" :title="nodesText">{{ nodesText }}</span>
+      <span
+        class="svc-row__backend"
+        :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`"
+        data-testid="service-row-backend"
+      >
+        <span class="svc-row__backend-arrow" aria-hidden="true">→</span>
+        <span class="svc-row__backend-text">{{ backendsSummary }}</span>
+      </span>
+
+      <span
+        v-if="showRouteInfo || certInfo.applicable"
+        class="svc-row__route"
+        :class="{ 'svc-row__route--cert-only': !showRouteInfo }"
+        data-testid="service-row-route"
+      >
+        <template v-if="showRouteInfo">
+          <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
+          <span class="svc-row__nodes" :title="nodesText">{{ nodesText }}</span>
+        </template>
         <span
           v-if="certInfo.applicable"
           class="svc-row__cert"
@@ -83,8 +130,8 @@
           data-testid="service-row-cert"
         ></span>
       </span>
-      <span class="svc-row__wide svc-row__backend" :title="backendsSummary">{{ backendsSummary }}</span>
-      <span v-if="trafficStatsEnabled" class="svc-row__wide svc-row__traffic" data-testid="service-row-traffic">
+
+      <span v-if="trafficStatsEnabled" class="svc-row__traffic" data-testid="service-row-traffic">
         <TrafficBar
           v-if="trafficState?.state === 'ready' && trafficState.bucket"
           compact
@@ -112,6 +159,17 @@
         data-testid="service-row-toggle"
         @update:model-value="$emit('toggle-enabled', service, $event)"
       />
+      <button
+        v-if="service.status !== 'deleting'"
+        type="button"
+        class="svc-row__edit-btn"
+        :aria-label="t('serviceCenter.actions.edit')"
+        :title="t('serviceCenter.actions.edit')"
+        data-testid="service-row-edit"
+        @click="$emit('edit', service)"
+      >
+        <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+      </button>
       <BaseMenu
         :items="menuItems"
         variant="icon"
@@ -125,6 +183,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { BaseBadge, BaseMenu, BaseSwitch, ResourceRow } from '../../base'
 import TrafficBar from '../../traffic/TrafficBar.vue'
 import ServiceStatusBadge from './ServiceStatusBadge.vue'
@@ -132,7 +191,9 @@ import { copyText } from '../../../utils/clipboard.js'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
+  isSingleNodeCluster,
   safeHttpHref,
+  serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateInfo,
@@ -140,6 +201,8 @@ import {
   serviceEntrySummary,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
+  serviceNeedsUpgradeNodes,
+  serviceNeedsAttention,
   servicePathInfo,
   servicePortModeLabel
 } from './servicePresenter.js'
@@ -149,6 +212,7 @@ const MAX_TAGS = 2
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  singleNode: { type: Boolean, default: undefined },
   trafficState: { type: Object, default: null },
   trafficStatsEnabled: { type: Boolean, default: true },
   selectable: { type: Boolean, default: false },
@@ -160,6 +224,7 @@ const emit = defineEmits([
   'toggle-select',
   'toggle-enabled',
   'edit',
+  'clone',
   'diagnose',
   'retry',
   'delete',
@@ -180,7 +245,33 @@ const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 const canRetry = computed(() => serviceCanRetry(props.service))
-const hasAttention = computed(() => ['failed', 'degraded', 'blocked'].includes(props.service?.status) || needsUpgrade.value)
+const attention = computed(() => serviceAttentionSummary(props.service, t))
+const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
+
+const isSingleNode = computed(() => (
+  props.singleNode === undefined ? isSingleNodeCluster(props.agents) : props.singleNode
+))
+
+const isSimpleDirect = computed(() => {
+  const mode = pathInfo.value.mode
+  const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
+  return sameNode && (mode === 'direct' || mode === 'auto')
+})
+
+// Single-node direct services hide redundant node/direct badges to save horizontal room.
+const showRouteInfo = computed(() => !(isSingleNode.value && isSimpleDirect.value))
+
+const upgradeNodeLink = computed(() => {
+  const nodes = serviceNeedsUpgradeNodes(props.service)
+  const targetId = nodes[0]?.agent_id || props.service?.entry_agent_id
+  return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
+})
+
+const attentionIcon = computed(() => {
+  if (attention.value?.tone === 'danger') return 'i-ph-warning-circle'
+  if (attention.value?.tone === 'warning') return 'i-ph-warning'
+  return 'i-ph-info'
+})
 
 const tags = computed(() => (Array.isArray(props.service?.tags) ? props.service.tags.filter(Boolean) : []))
 const visibleTags = computed(() => tags.value.slice(0, MAX_TAGS))
@@ -193,11 +284,9 @@ const nodesText = computed(() => {
   return `${entry} → ${findAgentName(sid, props.agents)}`
 })
 
-const certIcon = computed(() => {
-  if (certInfo.value.tone === 'danger') return 'i-ph-lock-simple-open'
-  if (certInfo.value.tone === 'success') return 'i-ph-lock-simple'
-  return 'i-ph-lock-simple'
-})
+const certIcon = computed(() => (
+  certInfo.value.tone === 'danger' ? 'i-ph-lock-simple-open' : 'i-ph-lock-simple'
+))
 
 const certTitle = computed(() => {
   const label = `${t('serviceCenter.fields.certificate')}: ${certInfo.value.label}`
@@ -223,10 +312,18 @@ onBeforeUnmount(() => {
   if (copiedTimer) clearTimeout(copiedTimer)
 })
 
+function handleAttentionAction() {
+  const key = attention.value?.action?.key
+  if (key === 'retry') emit('retry', props.service)
+  else if (key === 'diagnose') emit('diagnose', props.service)
+}
+
 const menuItems = computed(() => {
+  const deleting = props.service?.status === 'deleting'
   const items = [
-    { id: 'edit', label: t('serviceCenter.actions.editSettings') },
-    { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: props.service?.status === 'deleting' }
+    { id: 'edit', label: t('serviceCenter.actions.edit'), disabled: deleting },
+    { id: 'clone', label: t('serviceCenter.actions.clone'), disabled: deleting },
+    { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: deleting }
   ]
   if (canRetry.value) {
     items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
@@ -252,8 +349,21 @@ function handleMenuSelect(item) {
   color: var(--color-warning-text);
 }
 
+.svc-row--danger :deep(.resource-row__leading) {
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+}
+
 .svc-row--deleting {
   opacity: 0.72;
+}
+
+.svc-row--has-notice :deep(.resource-row__subtitle) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  white-space: normal;
+  overflow: visible;
 }
 
 .svc-row__tag {
@@ -280,7 +390,9 @@ button.svc-row__tag:hover {
 }
 
 button.svc-row__tag:focus-visible,
-.svc-row__icon-btn:focus-visible {
+.svc-row__icon-btn:focus-visible,
+.svc-row__edit-btn:focus-visible,
+.svc-row__notice-action:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -313,8 +425,8 @@ button.svc-row__tag:focus-visible,
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.375rem;
+  height: 1.375rem;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -334,12 +446,100 @@ button.svc-row__tag:focus-visible,
   color: var(--color-primary);
 }
 
+.svc-row__notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: 100%;
+  min-width: 0;
+  height: 1.25rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+  align-self: flex-start;
+}
+
+.svc-row__notice--danger {
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+}
+
+.svc-row__notice--warning {
+  background: var(--color-warning-50);
+  color: var(--color-warning-text);
+}
+
+.svc-row__notice--info {
+  background: var(--color-info-50);
+  color: var(--color-info-text);
+}
+
+.svc-row__notice-icon {
+  flex-shrink: 0;
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
+
+.svc-row__notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.svc-row__notice-action {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: var(--font-semibold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.svc-row__notice-action:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.svc-row__backend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 11rem;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.svc-row__backend-arrow {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.svc-row__backend-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .svc-row__route {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-  max-width: 16rem;
+  max-width: 14rem;
+}
+
+.svc-row__route--cert-only {
+  max-width: none;
 }
 
 .svc-row__nodes {
@@ -360,21 +560,12 @@ button.svc-row__tag:focus-visible,
 .svc-row__cert--success { color: var(--color-success-text); }
 .svc-row__cert--warning { color: var(--color-warning-text); }
 .svc-row__cert--danger { color: var(--color-danger-text); }
-
-.svc-row__backend {
-  width: 11rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
+.svc-row__cert--primary { color: var(--color-primary); }
 
 .svc-row__traffic {
   display: inline-flex;
   align-items: center;
-  width: 8rem;
+  width: 7.5rem;
 }
 
 .svc-row__traffic :deep(.traffic-bar--compact) {
@@ -386,9 +577,51 @@ button.svc-row__tag:focus-visible,
   font-size: var(--text-xs);
 }
 
-/* Backend and traffic columns only on wide screens. */
+.svc-row__edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.svc-row__edit-btn > span {
+  width: 0.9375rem;
+  height: 0.9375rem;
+}
+
+.svc-row__edit-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-primary);
+}
+
+/* 1024px-1279px: drop traffic bar first while keeping backend target visible. */
 @media (max-width: 1279px) {
-  .svc-row__wide {
+  .svc-row__traffic {
+    display: none;
+  }
+
+  .svc-row__backend {
+    width: auto;
+    max-width: 10rem;
+    flex: 0 1 10rem;
+  }
+
+  .svc-row__route {
+    max-width: 10.5rem;
+  }
+}
+
+/* Below 900px: collapse inline backend column to keep narrow tablets uncluttered. */
+@media (max-width: 899px) {
+  .svc-row__backend {
     display: none;
   }
 }
@@ -396,8 +629,8 @@ button.svc-row__tag:focus-visible,
 /* Desktop: keep the name/address column readable and tags on one line. */
 @media (min-width: 641px) {
   .svc-row :deep(.resource-row__main) {
-    flex: 1 1 14rem;
-    min-width: 14rem;
+    flex: 1 1 12.5rem;
+    min-width: 11rem;
   }
 
   .svc-row :deep(.resource-row__badges) {
@@ -414,7 +647,6 @@ button.svc-row__tag:focus-visible,
 /* Phones: line 1 holds the name, tags and address next to the switch and
    menu; status, path and nodes share line 2. */
 @media (max-width: 640px) {
-  /* Flex line break between the actions (line 1) and status/meta (line 2). */
   .svc-row::after {
     content: '';
     order: 9;
@@ -452,6 +684,16 @@ button.svc-row__tag:focus-visible,
 
   .svc-row__route {
     max-width: 100%;
+  }
+
+  .svc-row__edit-btn {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-row__edit-btn {
+    transition: none;
   }
 }
 </style>

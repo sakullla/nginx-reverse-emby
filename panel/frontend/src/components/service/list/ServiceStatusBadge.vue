@@ -8,8 +8,9 @@
     />
     <BaseBadge
       v-if="showCutoverBadge"
-      tone="primary"
+      :tone="cutoverBadgeTone"
       size="sm"
+      :title="cutoverErrorTitle"
       data-testid="service-cutover-badge"
     >
       {{ cutoverBadgeLabel }}
@@ -50,9 +51,20 @@ const label = computed(() => {
   return translated === key ? pillStatus.value : translated
 })
 
-const reasonTitle = computed(() => String(props.service?.status_reason || ''))
+const reasonTitle = computed(() => (
+  String(
+    props.service?.status_reason ||
+    props.service?.certificate?.last_error ||
+    props.service?.state?.certificate?.last_error ||
+    ''
+  ).trim()
+))
 
 const showCutoverBadge = computed(() => props.showCutover && Boolean(props.service?.cutover) && status.value !== 'deleting')
+
+const cutoverErrorTitle = computed(() => String(props.service?.cutover?.last_error || '').trim() || undefined)
+
+const cutoverBadgeTone = computed(() => (cutoverErrorTitle.value ? 'danger' : 'primary'))
 
 const cutoverBadgeLabel = computed(() => {
   const mode = props.service?.cutover?.mode

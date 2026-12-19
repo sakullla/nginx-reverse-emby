@@ -5,7 +5,8 @@
       'svc-card--selected': selected,
       'svc-card--disabled': service.enabled === false,
       'svc-card--deleting': service.status === 'deleting',
-      'svc-card--attention': hasAttention
+      'svc-card--attention': hasAttention,
+      'svc-card--danger': attention?.tone === 'danger'
     }"
     :data-testid="`service-card-${service.id}`"
   >
@@ -30,7 +31,7 @@
       ></span>
       <RouterLink
         class="svc-card__name"
-        :to="{ name: 'service-detail', params: { id: String(service.id) } }"
+        :to="detailRoute"
         data-testid="service-card-link"
       >
         {{ displayName }}
@@ -82,10 +83,20 @@
     </div>
 
     <div class="svc-card__meta">
-      <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
-      <span class="svc-card__nodes" :title="t('serviceCenter.fields.entryNode')">
-        {{ entryAgentLabel }}<template v-if="serviceAgentLabel"> → {{ serviceAgentLabel }}</template>
+      <span
+        class="svc-card__backend"
+        :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`"
+        data-testid="service-card-backend"
+      >
+        <span class="svc-card__backend-arrow" aria-hidden="true">→</span>
+        <span class="svc-card__backend-text">{{ backendsSummary }}</span>
       </span>
+      <template v-if="showRouteInfo">
+        <BaseBadge :tone="pathInfo.tone" size="sm">{{ pathInfo.label }}</BaseBadge>
+        <span class="svc-card__nodes" :title="t('serviceCenter.fields.entryNode')" data-testid="service-card-nodes">
+          {{ entryAgentLabel }}<template v-if="serviceAgentLabel"> → {{ serviceAgentLabel }}</template>
+        </span>
+      </template>
       <BaseBadge
         v-if="certInfo.applicable"
         :tone="certInfo.tone"
@@ -94,7 +105,6 @@
       >
         {{ certInfo.label }}
       </BaseBadge>
-      <span class="svc-card__backend" :title="`${t('serviceCenter.fields.backends')}: ${backendsSummary}`">{{ backendsSummary }}</span>
     </div>
 
     <div v-if="trafficState && trafficState.state !== 'disabled'" class="svc-card__traffic" data-testid="service-card-traffic">
@@ -111,39 +121,83 @@
       <span v-else class="svc-card__traffic-nodata" data-testid="service-card-traffic-nodata">{{ t('serviceCenter.traffic.noData') }}</span>
     </div>
 
-    <div v-if="noticeText" class="svc-card__notice" :class="`svc-card__notice--${noticeTone}`" data-testid="service-card-notice">
-      <span class="svc-card__notice-text">{{ noticeText }}</span>
+    <div
+      v-if="attention"
+      class="svc-card__notice"
+      :class="`svc-card__notice--${attention.tone}`"
+      data-testid="service-card-notice"
+    >
+      <span class="svc-card__notice-text">{{ attention.reason }}</span>
       <RouterLink
-        v-if="needsUpgrade"
+        v-if="attention.action?.key === 'upgrade'"
         class="svc-card__notice-link"
         :to="upgradeNodeLink"
         data-testid="service-card-upgrade-link"
       >
-        {{ t('serviceCenter.needsUpgrade.viewGuide') }}
+        {{ attention.action.label }}
+      </RouterLink>
+      <RouterLink
+        v-else-if="attention.action?.key === 'detail'"
+        class="svc-card__notice-link"
+        :to="detailRoute"
+        data-testid="service-card-cutover-link"
+      >
+        {{ attention.action.label }}
       </RouterLink>
       <BaseButton
-        v-else-if="canRetry && service.status !== 'pending'"
+        v-else-if="attention.action?.key === 'retry'"
         variant="ghost"
         size="sm"
         data-testid="service-card-retry"
         @click="$emit('retry', service)"
       >
-        {{ t('serviceCenter.actions.retry') }}
+        {{ attention.action.label }}
+      </BaseButton>
+      <BaseButton
+        v-else-if="attention.action?.key === 'diagnose'"
+        variant="ghost"
+        size="sm"
+        data-testid="service-card-diagnose"
+        @click="$emit('diagnose', service)"
+      >
+        {{ attention.action.label }}
       </BaseButton>
     </div>
 
-    <div v-if="service.tags?.length" class="svc-card__tags">
-      <button
-        v-for="tag in service.tags"
-        :key="tag"
-        type="button"
-        class="svc-card__tag"
-        :title="t('serviceCenter.filters.filterByTag', { tag })"
-        data-testid="service-card-tag"
-        @click="$emit('select-tag', tag)"
-      >
-        #{{ tag }}
-      </button>
+    <div v-if="service.tags?.length || service.status !== 'deleting'" class="svc-card__footer">
+      <div v-if="service.tags?.length" class="svc-card__tags">
+        <button
+          v-for="tag in service.tags"
+          :key="tag"
+          type="button"
+          class="svc-card__tag"
+          :title="t('serviceCenter.filters.filterByTag', { tag })"
+          data-testid="service-card-tag"
+          @click="$emit('select-tag', tag)"
+        >
+          #{{ tag }}
+        </button>
+      </div>
+      <div v-if="service.status !== 'deleting'" class="svc-card__quick-actions">
+        <button
+          type="button"
+          class="svc-card__action-btn"
+          data-testid="service-card-edit"
+          @click="$emit('edit', service)"
+        >
+          <span class="i-ph-pencil-simple" aria-hidden="true"></span>
+          <span>{{ t('serviceCenter.actions.edit') }}</span>
+        </button>
+        <button
+          type="button"
+          class="svc-card__action-btn"
+          data-testid="service-card-clone"
+          @click="$emit('clone', service)"
+        >
+          <span class="i-ph-copy-simple" aria-hidden="true"></span>
+          <span>{{ t('serviceCenter.actions.clone') }}</span>
+        </button>
+      </div>
     </div>
   </article>
 </template>
@@ -157,7 +211,9 @@ import ServiceStatusBadge from './ServiceStatusBadge.vue'
 import { useI18n } from '../../../i18n'
 import {
   findAgentName,
+  isSingleNodeCluster,
   safeHttpHref,
+  serviceAttentionSummary,
   serviceBackendsSummary,
   serviceCanRetry,
   serviceCertificateInfo,
@@ -165,6 +221,7 @@ import {
   serviceEntrySummary,
   serviceHasNeedsUpgrade,
   serviceKindLabel,
+  serviceNeedsAttention,
   serviceNeedsUpgradeNodes,
   servicePathInfo,
   servicePortModeLabel
@@ -173,6 +230,7 @@ import {
 const props = defineProps({
   service: { type: Object, required: true },
   agents: { type: Array, default: () => [] },
+  singleNode: { type: Boolean, default: undefined },
   trafficState: { type: Object, default: null },
   selectable: { type: Boolean, default: false },
   selected: { type: Boolean, default: false },
@@ -183,6 +241,7 @@ const emit = defineEmits([
   'toggle-select',
   'toggle-enabled',
   'edit',
+  'clone',
   'diagnose',
   'retry',
   'delete',
@@ -192,6 +251,7 @@ const emit = defineEmits([
 
 const { t } = useI18n()
 
+const detailRoute = computed(() => ({ name: 'service-detail', params: { id: String(props.service.id) } }))
 const displayName = computed(() => serviceDisplayName(props.service, t))
 const kindLabel = computed(() => serviceKindLabel(props.service, t))
 const portModeLabel = computed(() => servicePortModeLabel(props.service, t))
@@ -208,7 +268,20 @@ const backendsSummary = computed(() => serviceBackendsSummary(props.service, t))
 const certInfo = computed(() => serviceCertificateInfo(props.service, t))
 const needsUpgrade = computed(() => serviceHasNeedsUpgrade(props.service))
 const canRetry = computed(() => serviceCanRetry(props.service))
-const hasAttention = computed(() => ['failed', 'degraded', 'blocked'].includes(props.service?.status) || needsUpgrade.value)
+const attention = computed(() => serviceAttentionSummary(props.service, t))
+const hasAttention = computed(() => serviceNeedsAttention(props.service) || needsUpgrade.value)
+
+const isSingleNode = computed(() => (
+  props.singleNode === undefined ? isSingleNodeCluster(props.agents) : props.singleNode
+))
+
+const isSimpleDirect = computed(() => {
+  const mode = pathInfo.value.mode
+  const sameNode = !props.service?.service_agent_id || props.service.service_agent_id === props.service?.entry_agent_id
+  return sameNode && (mode === 'direct' || mode === 'auto')
+})
+
+const showRouteInfo = computed(() => !(isSingleNode.value && isSimpleDirect.value))
 
 const upgradeNodeLink = computed(() => {
   const nodes = serviceNeedsUpgradeNodes(props.service)
@@ -216,30 +289,12 @@ const upgradeNodeLink = computed(() => {
   return targetId ? `/agents/${encodeURIComponent(targetId)}` : '/agents'
 })
 
-const noticeTone = computed(() => {
-  if (props.service?.status === 'failed') return 'danger'
-  if (needsUpgrade.value || props.service?.status === 'degraded' || props.service?.status === 'deleting') return 'warning'
-  return 'info'
-})
-
-const noticeText = computed(() => {
-  if (props.service?.status === 'deleting') return t('serviceCenter.deleting.cardNotice')
-  if (needsUpgrade.value) return t('serviceCenter.needsUpgrade.cardNotice')
-  if (props.service?.cutover) {
-    return props.service.cutover.mode === 'parallel'
-      ? t('serviceCenter.cutover.cardParallelNotice')
-      : t('serviceCenter.cutover.cardReplaceNotice')
-  }
-  if (props.service?.status === 'failed' || props.service?.status === 'degraded') {
-    return props.service.status_reason || t('serviceCenter.status.attentionFallback')
-  }
-  return ''
-})
-
 const menuItems = computed(() => {
+  const deleting = props.service?.status === 'deleting'
   const items = [
-    { id: 'edit', label: t('serviceCenter.actions.editSettings') },
-    { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: props.service?.status === 'deleting' }
+    { id: 'edit', label: t('serviceCenter.actions.edit'), disabled: deleting },
+    { id: 'clone', label: t('serviceCenter.actions.clone'), disabled: deleting },
+    { id: 'diagnose', label: t('serviceCenter.actions.diagnose'), disabled: deleting }
   ]
   if (canRetry.value) {
     items.push({ id: 'retry', label: t('serviceCenter.actions.retry') })
@@ -317,6 +372,10 @@ function handleMenuSelect(item) {
   color: var(--color-warning-text);
 }
 
+.svc-card--danger .svc-card__kind {
+  color: var(--color-danger-text);
+}
+
 .svc-card__name {
   min-width: 0;
   overflow: hidden;
@@ -382,13 +441,25 @@ function handleMenuSelect(item) {
 }
 
 .svc-card__backend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   flex: 1 1 8rem;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+}
+
+.svc-card__backend-arrow {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.svc-card__backend-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-mono);
 }
 
 .svc-card__traffic {
@@ -436,10 +507,22 @@ function handleMenuSelect(item) {
   font-weight: var(--font-semibold);
 }
 
+.svc-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-1-5);
+  border-top: 1px solid var(--color-border-subtle);
+  margin-top: auto;
+}
+
 .svc-card__tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .svc-card__tag {
@@ -459,8 +542,51 @@ function handleMenuSelect(item) {
   color: var(--color-primary);
 }
 
-.svc-card__tag:focus-visible {
+.svc-card__quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.svc-card__action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 1.625rem;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-default), color var(--duration-fast) var(--ease-default);
+}
+
+.svc-card__action-btn > span:first-child {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.svc-card__action-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-primary);
+}
+
+.svc-card__tag:focus-visible,
+.svc-card__action-btn:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svc-card,
+  .svc-card__action-btn {
+    transition: none;
+  }
 }
 </style>
