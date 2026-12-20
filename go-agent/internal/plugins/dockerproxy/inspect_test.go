@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -377,6 +378,535 @@ func TestInspectSafeTargetLimitsAndAdversarialRejection(t *testing.T) {
 		}
 		if badRunner.args != nil {
 			t.Fatalf("denied request %+v invoked runner with %q", bad, badRunner.args)
+		}
+	}
+}
+
+func TestInspectSafeStateErrorAndHealthFailingStreak(t *testing.T) {
+	t.Parallel()
+
+	longErr := "启动失败\n\t原因: " + strings.Repeat("端口占用错误", 30) + "\x00\x07\x1b[31m\x7f"
+	longErrJSON, err := json.Marshal(longErr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawJSON := fmt.Sprintf(`[
+		{
+			"Id": "111111111111",
+			"Name": "/api-1",
+			"State": {
+				"Status": "created",
+				"ExitCode": 128,
+				"Error": "driver failed:\r\n\tBind for 0.0.0.0:8080 failed: port is already allocated\u0000\u0007\u001b",
+				"Health": {
+					"Status": "unhealthy",
+					"FailingStreak": 5,
+					"Log": [{"Start": "2026-12-20T00:00:00Z", "End": "2026-12-20T00:00:01Z", "ExitCode": 1, "Output": "connection refused"}]
+				}
+			},
+			"Config": {
+				"Image": "example/api:1.0",
+				"Env": ["API_SECRET=NEVER_LEAK_ME"]
+			}
+		},
+		{
+			"Id": "222222222222",
+			"Name": "/utf8-long-err",
+			"State": {
+				"Status": "exited",
+				"ExitCode": 1,
+				"Error": %s,
+				"Health": {
+					"Status": "healthy",
+					"FailingStreak": 0
+				}
+			},
+			"Config": {"Image": "alpine:3.21"}
+		},
+		{
+			"Id": "333333333333",
+			"Name": "/control-only-err",
+			"State": {
+				"Status": "running",
+				"Error": "\u0000\r\n\t\u0007\u001b",
+				"Health": {
+					"Status": "healthy",
+					"FailingStreak": -2
+				}
+			},
+			"Config": {"Image": "alpine:3.21"}
+		}
+	]`, longErrJSON)
+
+	runner := &recordingRunner{output: []byte(rawJSON)}
+	h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+	payload, _ := json.Marshal(Request{Args: []string{"container", "inspect-safe", "111111111111", "222222222222", "333333333333"}})
+	req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+	req.Header.Set(credentialHeader, "secret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "NEVER_LEAK_ME") {
+		t.Fatalf("response leaked env secret: %s", rec.Body.String())
+	}
+	var resp Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	var items []ScrubbedContainer
+	if err := json.Unmarshal(resp.Output, &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("len(items)=%d want 3", len(items))
+	}
+
+	if want := "driver failed: Bind for 0.0.0.0:8080 failed: port is already allocated"; items[0].StateError != want {
+		t.Fatalf("items[0].StateError = %q want %q", items[0].StateError, want)
+	}
+	if items[0].HealthFailingStreak != 5 {
+		t.Fatalf("items[0].HealthFailingStreak = %d want 5", items[0].HealthFailingStreak)
+	}
+	if !reflect.DeepEqual(items[0].EnvKeys, []string{"API_SECRET"}) {
+		t.Fatalf("items[0].EnvKeys = %q want [API_SECRET]", items[0].EnvKeys)
+	}
+
+	if len(items[1].StateError) == 0 || len(items[1].StateError) > maxStateErrorBytes || !utf8.ValidString(items[1].StateError) {
+		t.Fatalf("items[1].StateError invalid: len=%d valid=%v val=%q", len(items[1].StateError), utf8.ValidString(items[1].StateError), items[1].StateError)
+	}
+	for _, r := range items[1].StateError {
+		if unicode.IsControl(r) {
+			t.Fatalf("items[1].StateError contains control rune %U: %q", r, items[1].StateError)
+		}
+	}
+	if items[1].HealthFailingStreak != 0 {
+		t.Fatalf("items[1].HealthFailingStreak = %d want 0", items[1].HealthFailingStreak)
+	}
+
+	if items[2].StateError != "" || items[2].HealthFailingStreak != 0 {
+		t.Fatalf("items[2] should omit control-only error and negative streak: %+v", items[2])
+	}
+}
+
+func TestVolumeInspectSafeScrubsSecretsAndEnforcesLimits(t *testing.T) {
+	t.Parallel()
+
+	rawJSON := `[
+		{
+			"CreatedAt": "2026-12-20T01:02:03Z",
+			"Driver": "local",
+			"Labels": {
+				"com.docker.compose.project": "media",
+				"org.opencontainers.image.authors": "Maintainer Team",
+				"app.db.password": "LABEL_DB_SECRET_1",
+				"api_token": "LABEL_TOKEN_2",
+				"client_secret": "LABEL_CLIENT_SECRET_3",
+				"auth_header": "Bearer LABEL_BEARER_4",
+				"ssh_key": "LABEL_SSH_KEY_5",
+				"note": "line1\n\tline2\u0000"
+			},
+			"Mountpoint": "/var/lib/docker/volumes/media_data/_data",
+			"Name": "media_data",
+			"Options": {
+				"type": "cifs",
+				"device": "cifs://admin:URL_PASS_SECRET_6@nas.local/media",
+				"o": "addr=10.0.0.5,username=alice,password=CIFS_PASS_SECRET_7,credentials=/root/.smbcreds,secret_key=OPT_SEC_8,user=bob:INLINE_USER_PASS_9,=ORPHAN_OPT_SECRET_10,vers=3.0,rw",
+				"token": "OPT_TOKEN_11",
+				"backup_secret": "OPT_SECRET_12"
+			},
+			"Scope": "local",
+			"Status": {
+				"unwhitelisted": "UNWHITELISTED_STATUS_SECRET_13"
+			}
+		}
+	]`
+
+	runner := &recordingRunner{output: []byte(rawJSON)}
+	h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+	payload, _ := json.Marshal(Request{Args: []string{"volume", "inspect-safe", "media_data"}})
+	req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+	req.Header.Set(credentialHeader, "secret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if runner.dir != "" {
+		t.Fatalf("volume inspect-safe dir=%q want empty", runner.dir)
+	}
+	if wantArgs := []string{"volume", "inspect", "media_data"}; !reflect.DeepEqual(runner.args, wantArgs) {
+		t.Fatalf("runner args=%q want %q", runner.args, wantArgs)
+	}
+
+	bodyText := rec.Body.String()
+	for _, secret := range []string{
+		"LABEL_DB_SECRET_1",
+		"LABEL_TOKEN_2",
+		"LABEL_CLIENT_SECRET_3",
+		"LABEL_BEARER_4",
+		"LABEL_SSH_KEY_5",
+		"URL_PASS_SECRET_6",
+		"CIFS_PASS_SECRET_7",
+		"/root/.smbcreds",
+		"OPT_SEC_8",
+		"INLINE_USER_PASS_9",
+		"ORPHAN_OPT_SECRET_10",
+		"OPT_TOKEN_11",
+		"OPT_SECRET_12",
+		"UNWHITELISTED_STATUS_SECRET_13",
+	} {
+		if strings.Contains(bodyText, secret) {
+			t.Fatalf("volume inspect-safe response leaked secret %q: %s", secret, bodyText)
+		}
+	}
+
+	var resp Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.ExitCode != 0 || resp.Error != "" {
+		t.Fatalf("unexpected error resp: %+v", resp)
+	}
+	var vols []ScrubbedVolume
+	if err := json.Unmarshal(resp.Output, &vols); err != nil {
+		t.Fatalf("unmarshal ScrubbedVolume: %v", err)
+	}
+	if len(vols) != 1 {
+		t.Fatalf("len(vols)=%d want 1", len(vols))
+	}
+	v := vols[0]
+	if v.Name != "media_data" || v.Driver != "local" || v.Scope != "local" || v.Mountpoint != "/var/lib/docker/volumes/media_data/_data" || v.CreatedAt != "2026-12-20T01:02:03Z" {
+		t.Fatalf("volume metadata = %+v", v)
+	}
+	if v.Labels["com.docker.compose.project"] != "media" || v.Labels["org.opencontainers.image.authors"] != "Maintainer Team" || v.Labels["note"] != "line1 line2" {
+		t.Fatalf("benign labels altered: %+v", v.Labels)
+	}
+	for _, sensitiveKey := range []string{"app.db.password", "api_token", "client_secret", "auth_header", "ssh_key"} {
+		if v.Labels[sensitiveKey] != inspectRedactedValue {
+			t.Fatalf("label %q = %q want %q", sensitiveKey, v.Labels[sensitiveKey], inspectRedactedValue)
+		}
+	}
+	if v.Options["type"] != "cifs" || v.Options["device"] != "cifs://[REDACTED]@nas.local/media" {
+		t.Fatalf("volume options = %+v", v.Options)
+	}
+	if v.Options["token"] != inspectRedactedValue || v.Options["backup_secret"] != inspectRedactedValue {
+		t.Fatalf("sensitive options not redacted: %+v", v.Options)
+	}
+	wantO := "addr=10.0.0.5,username=alice,password=[REDACTED],credentials=[REDACTED],secret_key=[REDACTED],user=[REDACTED],[REDACTED],vers=3.0,rw"
+	if v.Options["o"] != wantO {
+		t.Fatalf("options[o] = %q want %q", v.Options["o"], wantO)
+	}
+
+	// Runner error and malformed JSON must never leak raw stdout.
+	for _, tc := range []struct {
+		name   string
+		output []byte
+		err    error
+	}{
+		{name: "runner error", output: []byte(`[{"Name":"v1","Options":{"password":"RAW_LEAK"}}]`), err: errors.New("exit status 1")},
+		{name: "malformed json", output: []byte(`[{"Name":"v1","Options":{"password":"RAW_LEAK"}`), err: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errRunner := &recordingRunner{output: tc.output, err: tc.err}
+			eh := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: errRunner}
+			p, _ := json.Marshal(Request{Args: []string{"volume", "inspect-safe", "v1"}})
+			r := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(p))
+			r.Header.Set(credentialHeader, "secret")
+			w := httptest.NewRecorder()
+			eh.ServeHTTP(w, r)
+			if strings.Contains(w.Body.String(), "RAW_LEAK") {
+				t.Fatalf("volume inspect-safe leaked raw output: %s", w.Body.String())
+			}
+			var er Response
+			if err := json.Unmarshal(w.Body.Bytes(), &er); err != nil {
+				t.Fatal(err)
+			}
+			if er.ExitCode != 1 || len(er.Output) != 0 || er.Error == "" {
+				t.Fatalf("expected error without output, got %+v", er)
+			}
+		})
+	}
+
+	// 1 MiB output limit enforcement.
+	var hugeVols strings.Builder
+	hugeVols.WriteByte('[')
+	val250 := strings.Repeat("a", 250)
+	for i := 0; i < 64; i++ {
+		if i > 0 {
+			hugeVols.WriteByte(',')
+		}
+		fmt.Fprintf(&hugeVols, `{"Name":"vol-%02d","Labels":{`, i)
+		for k := 0; k < 64; k++ {
+			if k > 0 {
+				hugeVols.WriteByte(',')
+			}
+			fmt.Fprintf(&hugeVols, `"k%02d":%q`, k, val250)
+		}
+		hugeVols.WriteString(`}}`)
+	}
+	hugeVols.WriteByte(']')
+	hugeRunner := &recordingRunner{output: []byte(hugeVols.String())}
+	hugeH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: hugeRunner}
+	hugePayload, _ := json.Marshal(Request{Args: []string{"volume", "inspect-safe", "vol-00"}})
+	hugeReq := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(hugePayload))
+	hugeReq.Header.Set(credentialHeader, "secret")
+	hugeRec := httptest.NewRecorder()
+	hugeH.ServeHTTP(hugeRec, hugeReq)
+	var hugeResp Response
+	if err := json.Unmarshal(hugeRec.Body.Bytes(), &hugeResp); err != nil {
+		t.Fatal(err)
+	}
+	if hugeResp.ExitCode != 1 || len(hugeResp.Output) != 0 || !strings.Contains(hugeResp.Error, "exceeds the limit") {
+		t.Fatalf("expected volume output limit error, got %+v", hugeResp)
+	}
+
+	// 64 targets allowed; 0/65/flags/escapes/workspace fields rejected without invoking runner.
+	targets64 := make([]string, maxInspectTargets)
+	for i := range targets64 {
+		targets64[i] = fmt.Sprintf("vol-%02d", i)
+	}
+	args64 := append([]string{"volume", "inspect-safe"}, targets64...)
+	okRunner := &recordingRunner{output: []byte(`[]`)}
+	okH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: okRunner}
+	p64, _ := json.Marshal(Request{Args: args64})
+	r64 := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(p64))
+	r64.Header.Set(credentialHeader, "secret")
+	w64 := httptest.NewRecorder()
+	okH.ServeHTTP(w64, r64)
+	if w64.Code != http.StatusOK {
+		t.Fatalf("64 volume targets status=%d body=%s", w64.Code, w64.Body.String())
+	}
+
+	args65 := append(append([]string(nil), args64...), "vol-64")
+	denied := []Request{
+		{Args: args65},
+		{Args: []string{"volume", "inspect-safe"}},
+		{Args: []string{"volume", "inspect-safe", "--format", "{{json .}}", "media_data"}},
+		{Args: []string{"volume", "inspect-safe", "../escape"}},
+		{Args: []string{"volume", "inspect-safe", ".hidden"}},
+		{Args: []string{"volume", "inspect-safe", "media_data"}, AppID: "media"},
+		{Args: []string{"volume", "inspect-safe", "media_data"}, Compose: "services: {}"},
+		{Args: []string{"volume", "inspect-safe", "media_data"}, Env: "A=B"},
+		{Args: []string{"volume", "inspect", "media_data"}},
+	}
+	for _, bad := range denied {
+		badRunner := &recordingRunner{}
+		badH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: badRunner}
+		data, _ := json.Marshal(bad)
+		r := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(data))
+		r.Header.Set(credentialHeader, "secret")
+		w := httptest.NewRecorder()
+		badH.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("denied volume request %+v status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+		if badRunner.args != nil {
+			t.Fatalf("denied volume request %+v invoked runner with %q", bad, badRunner.args)
+		}
+	}
+}
+
+func TestNetworkInspectSafeProjectsWhitelistAndEnforcesLimits(t *testing.T) {
+	t.Parallel()
+
+	rawJSON := `[
+		{
+			"Name": "/media_default",
+			"Id": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+			"Created": "2026-12-20T02:00:00Z",
+			"Scope": "local",
+			"Driver": "bridge",
+			"EnableIPv6": true,
+			"Internal": true,
+			"Attachable": true,
+			"Ingress": false,
+			"IPAM": {
+				"Driver": "default",
+				"Options": {"secret_ipam": "IPAM_SECRET_1"},
+				"Config": [
+					{"Subnet": "172.18.0.0/16", "Gateway": "172.18.0.1"},
+					{"Subnet": "fd00:1::/64", "Gateway": "fd00:1::1"},
+					{"Subnet": "", "Gateway": ""}
+				]
+			},
+			"Containers": {
+				"bbbbbbbbbbbb": {
+					"Name": "/media-worker-1",
+					"EndpointID": "ep2",
+					"MacAddress": "02:42:ac:12:00:03",
+					"IPv4Address": "172.18.0.3/16",
+					"IPv6Address": "fd00:1::3/64"
+				},
+				"aaaaaaaaaaaa": {
+					"Name": "/media-api-1",
+					"EndpointID": "ep1",
+					"MacAddress": "02:42:ac:12:00:02",
+					"IPv4Address": "172.18.0.2/16",
+					"IPv6Address": ""
+				}
+			},
+			"Options": {
+				"com.docker.network.bridge.name": "br-media",
+				"secret_option": "NET_OPT_SECRET_2"
+			},
+			"Labels": {
+				"secret_label": "NET_LABEL_SECRET_3"
+			}
+		}
+	]`
+
+	runner := &recordingRunner{output: []byte(rawJSON)}
+	h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+	payload, _ := json.Marshal(Request{Args: []string{"network", "inspect-safe", "media_default"}})
+	req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+	req.Header.Set(credentialHeader, "secret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if runner.dir != "" {
+		t.Fatalf("network inspect-safe dir=%q want empty", runner.dir)
+	}
+	if wantArgs := []string{"network", "inspect", "media_default"}; !reflect.DeepEqual(runner.args, wantArgs) {
+		t.Fatalf("runner args=%q want %q", runner.args, wantArgs)
+	}
+
+	bodyText := rec.Body.String()
+	for _, secret := range []string{"IPAM_SECRET_1", "NET_OPT_SECRET_2", "NET_LABEL_SECRET_3"} {
+		if strings.Contains(bodyText, secret) {
+			t.Fatalf("network inspect-safe leaked unwhitelisted data %q: %s", secret, bodyText)
+		}
+	}
+
+	var resp Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.ExitCode != 0 || resp.Error != "" {
+		t.Fatalf("unexpected error resp: %+v", resp)
+	}
+	var nets []ScrubbedNetwork
+	if err := json.Unmarshal(resp.Output, &nets); err != nil {
+		t.Fatalf("unmarshal ScrubbedNetwork: %v", err)
+	}
+	if len(nets) != 1 {
+		t.Fatalf("len(nets)=%d want 1", len(nets))
+	}
+	n := nets[0]
+	if n.Name != "media_default" || n.Driver != "bridge" || n.Scope != "local" || n.Created != "2026-12-20T02:00:00Z" || !n.Internal || !n.Attachable || n.Ingress || !n.EnableIPv6 {
+		t.Fatalf("network metadata = %+v", n)
+	}
+	if len(n.Subnets) != 2 || n.Subnets[0].Subnet != "172.18.0.0/16" || n.Subnets[0].Gateway != "172.18.0.1" || n.Subnets[1].Subnet != "fd00:1::/64" {
+		t.Fatalf("network subnets = %+v", n.Subnets)
+	}
+	if len(n.Containers) != 2 || n.Containers[0].Name != "media-api-1" || n.Containers[0].ID != "aaaaaaaaaaaa" || n.Containers[0].IPv4Address != "172.18.0.2/16" || n.Containers[1].Name != "media-worker-1" || n.Containers[1].IPv6Address != "fd00:1::3/64" {
+		t.Fatalf("network containers = %+v", n.Containers)
+	}
+
+	// Runner error and malformed JSON must never leak raw stdout.
+	for _, tc := range []struct {
+		name   string
+		output []byte
+		err    error
+	}{
+		{name: "runner error", output: []byte(`[{"Name":"n1","Options":{"token":"RAW_NET_LEAK"}}]`), err: errors.New("exit status 1")},
+		{name: "malformed json", output: []byte(`[{"Name":"n1","Options":{"token":"RAW_NET_LEAK"}`), err: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errRunner := &recordingRunner{output: tc.output, err: tc.err}
+			eh := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: errRunner}
+			p, _ := json.Marshal(Request{Args: []string{"network", "inspect-safe", "n1"}})
+			r := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(p))
+			r.Header.Set(credentialHeader, "secret")
+			w := httptest.NewRecorder()
+			eh.ServeHTTP(w, r)
+			if strings.Contains(w.Body.String(), "RAW_NET_LEAK") {
+				t.Fatalf("network inspect-safe leaked raw output: %s", w.Body.String())
+			}
+			var er Response
+			if err := json.Unmarshal(w.Body.Bytes(), &er); err != nil {
+				t.Fatal(err)
+			}
+			if er.ExitCode != 1 || len(er.Output) != 0 || er.Error == "" {
+				t.Fatalf("expected error without output, got %+v", er)
+			}
+		})
+	}
+
+	// 1 MiB output limit enforcement.
+	var hugeNet strings.Builder
+	hugeNet.WriteString(`[{"Id":"net1","Name":"huge","Containers":{`)
+	for i := 0; i < 8000; i++ {
+		if i > 0 {
+			hugeNet.WriteByte(',')
+		}
+		fmt.Fprintf(&hugeNet, `"%064x":{"Name":"container-%05d","IPv4Address":"172.18.0.2/16","MacAddress":"02:42:ac:12:00:02"}`, i, i)
+	}
+	hugeNet.WriteString(`}}]`)
+	hugeRunner := &recordingRunner{output: []byte(hugeNet.String())}
+	hugeH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: hugeRunner}
+	hugePayload, _ := json.Marshal(Request{Args: []string{"network", "inspect-safe", "huge"}})
+	hugeReq := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(hugePayload))
+	hugeReq.Header.Set(credentialHeader, "secret")
+	hugeRec := httptest.NewRecorder()
+	hugeH.ServeHTTP(hugeRec, hugeReq)
+	var hugeResp Response
+	if err := json.Unmarshal(hugeRec.Body.Bytes(), &hugeResp); err != nil {
+		t.Fatal(err)
+	}
+	if hugeResp.ExitCode != 1 || len(hugeResp.Output) != 0 || !strings.Contains(hugeResp.Error, "exceeds the limit") {
+		t.Fatalf("expected network output limit error, got %+v", hugeResp)
+	}
+
+	// 64 targets allowed; 0/65/flags/escapes/workspace fields rejected without invoking runner.
+	targets64 := make([]string, maxInspectTargets)
+	for i := range targets64 {
+		targets64[i] = fmt.Sprintf("net-%02d", i)
+	}
+	args64 := append([]string{"network", "inspect-safe"}, targets64...)
+	okRunner := &recordingRunner{output: []byte(`[]`)}
+	okH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: okRunner}
+	p64, _ := json.Marshal(Request{Args: args64})
+	r64 := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(p64))
+	r64.Header.Set(credentialHeader, "secret")
+	w64 := httptest.NewRecorder()
+	okH.ServeHTTP(w64, r64)
+	if w64.Code != http.StatusOK {
+		t.Fatalf("64 network targets status=%d body=%s", w64.Code, w64.Body.String())
+	}
+
+	args65 := append(append([]string(nil), args64...), "net-64")
+	denied := []Request{
+		{Args: args65},
+		{Args: []string{"network", "inspect-safe"}},
+		{Args: []string{"network", "inspect-safe", "--format", "{{json .}}", "bridge"}},
+		{Args: []string{"network", "inspect-safe", "../escape"}},
+		{Args: []string{"network", "inspect-safe", ".hidden"}},
+		{Args: []string{"network", "inspect-safe", "/bridge"}},
+		{Args: []string{"network", "inspect-safe", "bridge"}, AppID: "media"},
+		{Args: []string{"network", "inspect-safe", "bridge"}, Compose: "services: {}"},
+		{Args: []string{"network", "inspect-safe", "bridge"}, Env: "A=B"},
+		{Args: []string{"network", "inspect", "bridge"}},
+	}
+	for _, bad := range denied {
+		badRunner := &recordingRunner{}
+		badH := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: badRunner}
+		data, _ := json.Marshal(bad)
+		r := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(data))
+		r.Header.Set(credentialHeader, "secret")
+		w := httptest.NewRecorder()
+		badH.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("denied network request %+v status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+		if badRunner.args != nil {
+			t.Fatalf("denied network request %+v invoked runner with %q", bad, badRunner.args)
 		}
 	}
 }
