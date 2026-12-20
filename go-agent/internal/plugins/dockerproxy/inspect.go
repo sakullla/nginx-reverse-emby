@@ -447,7 +447,7 @@ func scrubDockerInspectJSON(raw []byte) ([]ScrubbedContainer, error) {
 			FinishedAt:    normalizeInspectTimestamp(item.State.FinishedAt),
 			State:         item.State.Status,
 			Status:        item.State.Status,
-			StateError:    scrubSingleLineText(item.State.Error, maxStateErrorBytes),
+			StateError:    scrubSingleLineText(scrubURLUserinfo(item.State.Error), maxStateErrorBytes),
 			RestartCount:  item.RestartCount,
 			OOMKilled:     item.State.OOMKilled,
 			ExitCode:      item.State.ExitCode,
@@ -788,9 +788,12 @@ func scrubInspectMap(values map[string]string, isMountOptions bool) map[string]s
 			continue
 		}
 		rawVal := values[rawKey]
+		unboundedKey := scrubSingleLineText(rawKey, len(rawKey))
 		switch {
-		case isSensitiveInspectKey(cleanKey):
+		case isSensitiveInspectKey(rawKey) || isSensitiveInspectKey(cleanKey) || isSensitiveInspectKey(unboundedKey):
 			result[cleanKey] = inspectRedactedValue
+		case result[cleanKey] == inspectRedactedValue:
+			// Keep redaction if another key truncated to cleanKey was sensitive.
 		case isMountOptions && strings.EqualFold(cleanKey, "o"):
 			result[cleanKey] = scrubMountOptionsValue(rawVal)
 		default:
@@ -828,7 +831,7 @@ func scrubMountOptionsValue(raw string) string {
 				}
 				continue
 			}
-			if isSensitiveInspectKey(key) || ((strings.EqualFold(key, "user") || strings.EqualFold(key, "username")) && strings.Contains(val, ":")) {
+			if isSensitiveInspectKey(key) || ((strings.EqualFold(key, "user") || strings.EqualFold(key, "username")) && strings.ContainsAny(val, ":%")) {
 				out = append(out, key+"="+inspectRedactedValue)
 			} else {
 				out = append(out, key+"="+scrubURLUserinfo(val))

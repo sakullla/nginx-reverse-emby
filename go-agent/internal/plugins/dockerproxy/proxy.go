@@ -17,10 +17,12 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
@@ -81,6 +83,8 @@ func (ExecRunner) Run(ctx context.Context, dir string, args ...string) ([]byte, 
 	command.Dir = dir
 	if supportsStream(args) {
 		command.Env = composeProgressEnv(os.Environ())
+	} else if composeConfigQuietRequest(args) {
+		command.Env = composeConfigQuietEnv(os.Environ())
 	}
 	return command.CombinedOutput()
 }
@@ -90,6 +94,8 @@ func (ExecRunner) RunStream(ctx context.Context, dir string, output io.Writer, a
 	command.Dir = dir
 	if supportsStream(args) {
 		command.Env = composeProgressEnv(os.Environ())
+	} else if composeConfigQuietRequest(args) {
+		command.Env = composeConfigQuietEnv(os.Environ())
 	}
 	syncWriter := &lockedWriter{dst: output}
 	command.Stdout = syncWriter
@@ -119,6 +125,41 @@ func composeProgressEnv(base []string) []string {
 		"COMPOSE_ANSI=never",
 		"BUILDKIT_PROGRESS=plain",
 	)
+}
+
+var composeConfigQuietAllowedEnv = map[string]struct{}{
+	"PATH":              {},
+	"HOME":              {},
+	"USER":              {},
+	"LOGNAME":           {},
+	"TMPDIR":            {},
+	"XDG_RUNTIME_DIR":   {},
+	"DOCKER_HOST":       {},
+	"DOCKER_CONFIG":     {},
+	"DOCKER_CONTEXT":    {},
+	"DOCKER_TLS_VERIFY": {},
+	"DOCKER_CERT_PATH":  {},
+	"LANG":              {},
+	"LC_ALL":            {},
+	"LC_CTYPE":          {},
+	"TZ":                {},
+}
+
+// composeConfigQuietEnv builds a minimal allowlisted environment for
+// `docker compose config --quiet` so host go-agent credentials in os.Environ()
+// cannot be interpolated into Compose drafts or echoed in validation errors.
+func composeConfigQuietEnv(base []string) []string {
+	env := make([]string, 0, len(composeConfigQuietAllowedEnv)+1)
+	for _, entry := range base {
+		key, _, hasEq := strings.Cut(entry, "=")
+		if !hasEq {
+			continue
+		}
+		if _, allowed := composeConfigQuietAllowedEnv[key]; allowed {
+			env = append(env, entry)
+		}
+	}
+	return append(env, "COMPOSE_ANSI=never")
 }
 
 func acceptsStream(header string) bool {
@@ -444,11 +485,12 @@ func (handler *handler) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 	}
 	output, runErr := handler.runner.Run(request.Context(), dir, args...)
 	if composeConfigQuietRequest(args) {
-		// Never return rendered compose YAML or interpolated .env output on success.
+		// Never return rendered compose YAML or interpolated .env output on success,
+		// and always scrub and bound diagnostic output on validation failure.
 		if runErr == nil {
 			output = nil
-		} else if len(output) > maxComposeConfigErrorBytes {
-			output = []byte(truncateUTF8Bytes(string(output), maxComposeConfigErrorBytes))
+		} else {
+			output = []byte(scrubComposeConfigError(string(output), collectComposeEnvValues(input.Env, dir)))
 		}
 	}
 	if logs && len(output) > maxLogSnapshotBytes {
@@ -830,6 +872,352 @@ func validateArgs(args []string) error {
 
 func composeConfigQuietRequest(args []string) bool {
 	return len(args) == 3 && args[0] == "compose" && args[1] == "config" && args[2] == "--quiet"
+}
+
+func scrubComposeConfigError(raw string, envValues []string) string {
+	if raw == "" {
+		return ""
+	}
+	if len(raw) > maxOutputBytes {
+		raw = truncateUTF8Bytes(raw, maxOutputBytes)
+	}
+	cleaned := stripControlCharsPreserveNewlines(raw)
+	for _, secret := range envValues {
+		if secret == "" || secret == inspectRedactedValue {
+			continue
+		}
+		cleaned = strings.ReplaceAll(cleaned, secret, inspectRedactedValue)
+	}
+	cleaned = scrubURLUserinfo(cleaned)
+	cleaned = scrubSensitiveKeyValues(cleaned)
+	if len(cleaned) > maxComposeConfigErrorBytes {
+		cleaned = truncateUTF8Bytes(cleaned, maxComposeConfigErrorBytes)
+	}
+	return cleaned
+}
+
+func collectComposeEnvValues(inputEnv, dir string) []string {
+	seen := make(map[string]struct{})
+	add := func(content string) {
+		for _, val := range extractDotEnvValues(content) {
+			seen[val] = struct{}{}
+		}
+	}
+	if inputEnv != "" {
+		add(inputEnv)
+	}
+	if dir != "" {
+		envPath := filepath.Join(dir, ".env")
+		if info, statErr := os.Lstat(envPath); statErr == nil && info.Mode().IsRegular() {
+			if f, err := os.Open(envPath); err == nil {
+				raw, readErr := io.ReadAll(io.LimitReader(f, 1<<20))
+				_ = f.Close()
+				if readErr == nil && len(raw) > 0 {
+					add(string(raw))
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	values := make([]string, 0, len(seen))
+	for val := range seen {
+		values = append(values, val)
+	}
+	sort.Slice(values, func(i, j int) bool {
+		if len(values[i]) != len(values[j]) {
+			return len(values[i]) > len(values[j])
+		}
+		return values[i] < values[j]
+	})
+	return values
+}
+
+func extractDotEnvValues(content string) []string {
+	var out []string
+	addCandidate := func(key, raw string) {
+		cleaned := strings.TrimSpace(stripControlCharsPreserveNewlines(raw))
+		if isTrivialComposeEnvValue(key, cleaned) {
+			return
+		}
+		out = append(out, cleaned)
+	}
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "export ") || strings.HasPrefix(trimmed, "export\t") {
+			trimmed = strings.TrimSpace(trimmed[len("export"):])
+		}
+		key, rawVal, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val := strings.TrimSpace(rawVal)
+		if val == "" {
+			continue
+		}
+		if val[0] == '"' || val[0] == '\'' {
+			if closing := findClosingDotEnvQuote(val); closing > 0 {
+				inner := val[1:closing]
+				addCandidate(key, inner)
+				if val[0] == '"' {
+					if unescaped, err := strconv.Unquote(val[:closing+1]); err == nil && unescaped != inner {
+						addCandidate(key, unescaped)
+					}
+				}
+			} else {
+				addCandidate(key, val)
+				addCandidate(key, val[1:])
+			}
+		} else {
+			addCandidate(key, val)
+			if idx := indexDotEnvInlineComment(val); idx > 0 {
+				addCandidate(key, val[:idx])
+			}
+		}
+	}
+	return out
+}
+
+func findClosingDotEnvQuote(val string) int {
+	if len(val) < 2 {
+		return -1
+	}
+	quote := val[0]
+	for i := 1; i < len(val); i++ {
+		if quote == '"' && val[i] == '\\' && i+1 < len(val) {
+			i++
+			continue
+		}
+		if val[i] == quote {
+			return i
+		}
+	}
+	return -1
+}
+
+func indexDotEnvInlineComment(val string) int {
+	for i := 1; i < len(val); i++ {
+		if val[i] == '#' && (val[i-1] == ' ' || val[i-1] == '\t') {
+			return i
+		}
+	}
+	return -1
+}
+
+func isTrivialComposeEnvValue(key, val string) bool {
+	if len(val) < 4 || val == inspectRedactedValue {
+		return true
+	}
+	if isSensitiveInspectKey(key) {
+		return false
+	}
+	switch strings.ToLower(val) {
+	case "true", "false", "null", "none", "local", "bridge", "host",
+		"always", "unless-stopped", "on-failure", "http", "https",
+		"latest", "default", "info", "warn", "debug", "error",
+		"localhost", "0.0.0.0", "127.0.0.1":
+		return true
+	default:
+		return false
+	}
+}
+
+func stripControlCharsPreserveNewlines(value string) string {
+	if value == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(value))
+	for i := 0; i < len(value); {
+		if value[i] == '\x1b' && i+1 < len(value) && value[i+1] == '[' {
+			j := i + 2
+			for j < len(value) && value[j] >= 0x30 && value[j] <= 0x3f {
+				j++
+			}
+			for j < len(value) && value[j] >= 0x20 && value[j] <= 0x2f {
+				j++
+			}
+			if j < len(value) && value[j] >= 0x40 && value[j] <= 0x7e {
+				i = j + 1
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(value[i:])
+		i += size
+		switch r {
+		case '\r':
+			if i < len(value) && value[i] == '\n' {
+				i++
+			}
+			b.WriteByte('\n')
+		case '\n':
+			b.WriteByte('\n')
+		case '\t':
+			b.WriteByte(' ')
+		default:
+			if unicode.IsControl(r) {
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func scrubSensitiveKeyValues(text string) string {
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	for idx, line := range lines {
+		lines[idx] = scrubSensitiveKeyValuesLine(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func scrubSensitiveKeyValuesLine(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	for i := 0; i < len(line); {
+		// Redact standalone "Bearer <token>" values.
+		if (i == 0 || !isKeyIdentChar(line[i-1])) && matchWordFold(line, i, "Bearer") {
+			valStart := skipSpaces(line, i+len("Bearer"))
+			if valStart > i+len("Bearer") && valStart < len(line) {
+				valEnd := scanSecretValue(line, valStart)
+				if valEnd > valStart {
+					b.WriteString(line[i:valStart])
+					b.WriteString(inspectRedactedValue)
+					i = valEnd
+					continue
+				}
+			}
+		}
+
+		// Parse quoted or unquoted key followed by '=' or ':' (excluding '://').
+		keyText, keyEnd, ok := scanKeyToken(line, i)
+		if ok {
+			sepIdx := skipSpaces(line, keyEnd)
+			if sepIdx < len(line) && (line[sepIdx] == '=' || (line[sepIdx] == ':' && !strings.HasPrefix(line[sepIdx:], "://"))) {
+				if isSensitiveInspectKey(keyText) {
+					valStart := skipSpaces(line, sepIdx+1)
+					if valStart < len(line) {
+						valEnd := scanSecretValue(line, valStart)
+						if valEnd > valStart {
+							b.WriteString(line[i:valStart])
+							b.WriteString(inspectRedactedValue)
+							i = valEnd
+							continue
+						}
+					}
+				}
+			}
+		}
+
+		b.WriteByte(line[i])
+		i++
+	}
+	return b.String()
+}
+
+func scanKeyToken(line string, start int) (string, int, bool) {
+	if start >= len(line) {
+		return "", start, false
+	}
+	if line[start] == '"' || line[start] == '\'' {
+		quote := line[start]
+		j := start + 1
+		for j < len(line) && isKeyIdentChar(line[j]) {
+			j++
+		}
+		if j > start+1 && j < len(line) && line[j] == quote {
+			return line[start+1 : j], j + 1, true
+		}
+		return "", start, false
+	}
+	if start > 0 && isKeyIdentChar(line[start-1]) {
+		return "", start, false
+	}
+	j := start
+	for j < len(line) && isKeyIdentChar(line[j]) {
+		j++
+	}
+	if j == start {
+		return "", start, false
+	}
+	return line[start:j], j, true
+}
+
+func scanSecretValue(line string, start int) int {
+	if start >= len(line) {
+		return start
+	}
+	if line[start] == '"' || line[start] == '\'' {
+		quote := line[start]
+		j := start + 1
+		for j < len(line) {
+			if line[j] == '\\' && quote == '"' && j+1 < len(line) {
+				j += 2
+				continue
+			}
+			if line[j] == quote {
+				return j + 1
+			}
+			j++
+		}
+		return len(line)
+	}
+	for _, scheme := range []string{"Bearer", "Basic", "Token"} {
+		if matchWordFold(line, start, scheme) {
+			tokStart := skipSpaces(line, start+len(scheme))
+			if tokStart > start+len(scheme) && tokStart < len(line) {
+				tokEnd := scanUnquotedSecretToken(line, tokStart)
+				if tokEnd > tokStart {
+					return tokEnd
+				}
+			}
+		}
+	}
+	return scanUnquotedSecretToken(line, start)
+}
+
+func scanUnquotedSecretToken(line string, start int) int {
+	j := start
+	for j < len(line) {
+		switch line[j] {
+		case ' ', ',', ';', ')', ']', '}', '"', '\'':
+			return j
+		}
+		j++
+	}
+	return j
+}
+
+func skipSpaces(line string, start int) int {
+	j := start
+	for j < len(line) && line[j] == ' ' {
+		j++
+	}
+	return j
+}
+
+func isKeyIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '-'
+}
+
+func matchWordFold(s string, start int, word string) bool {
+	end := start + len(word)
+	if end > len(s) || !strings.EqualFold(s[start:end], word) {
+		return false
+	}
+	if end < len(s) && isKeyIdentChar(s[end]) {
+		return false
+	}
+	return true
 }
 
 func composeImageQuery(args []string) bool {

@@ -491,6 +491,99 @@ func TestInspectSafeStateErrorAndHealthFailingStreak(t *testing.T) {
 	}
 }
 
+func TestVolumeInspectSafeRedactsCIFSPercentAndLongSensitiveKeys(t *testing.T) {
+	t.Parallel()
+
+	longLabelKey := strings.Repeat("a", maxInspectKeyBytes+12) + "_password"
+	longOptionKey := strings.Repeat("b", maxInspectKeyBytes+12) + "_token"
+	longCtrlKey := strings.Repeat("c", maxInspectKeyBytes+12) + "_pass\x00word"
+	collideSensitiveKey := strings.Repeat("d", maxInspectKeyBytes+4) + "_secret"
+	collideBenignKey := strings.Repeat("d", maxInspectKeyBytes+4) + "_zzz"
+
+	rawObj := []map[string]any{
+		{
+			"Name":       "nas_media",
+			"Driver":     "local",
+			"Scope":      "local",
+			"Mountpoint": "/var/lib/docker/volumes/nas_media/_data",
+			"Labels": map[string]string{
+				longLabelKey:        "LONG_LABEL_SECRET_1",
+				longCtrlKey:         "LONG_CTRL_SECRET_2",
+				collideSensitiveKey: "COLLIDE_SECRET_3",
+				collideBenignKey:    "BENIGN_COLLIDE_VALUE",
+				"safe_label":        "ok",
+			},
+			"Options": map[string]string{
+				"type":        "cifs",
+				longOptionKey: "LONG_OPT_SECRET_4",
+				"o":           "addr=10.0.0.8,user=alice%CIFS_PERCENT_PASS_5,username=CORP/bob%CIFS_PERCENT_PASS_6,user=carol:CIFS_COLON_PASS_7,username=dave,vers=3.0",
+			},
+		},
+	}
+	rawJSON, err := json.Marshal(rawObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &recordingRunner{output: rawJSON}
+	h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+	payload, _ := json.Marshal(Request{Args: []string{"volume", "inspect-safe", "nas_media"}})
+	req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+	req.Header.Set(credentialHeader, "secret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	bodyText := rec.Body.String()
+	for _, secret := range []string{
+		"LONG_LABEL_SECRET_1",
+		"LONG_CTRL_SECRET_2",
+		"COLLIDE_SECRET_3",
+		"LONG_OPT_SECRET_4",
+		"CIFS_PERCENT_PASS_5",
+		"CIFS_PERCENT_PASS_6",
+		"CIFS_COLON_PASS_7",
+	} {
+		if strings.Contains(bodyText, secret) {
+			t.Fatalf("volume inspect-safe leaked secret %q: %s", secret, bodyText)
+		}
+	}
+
+	var resp Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	var vols []ScrubbedVolume
+	if err := json.Unmarshal(resp.Output, &vols); err != nil {
+		t.Fatal(err)
+	}
+	if len(vols) != 1 {
+		t.Fatalf("len(vols)=%d want 1", len(vols))
+	}
+	v := vols[0]
+	if v.Labels[strings.Repeat("a", maxInspectKeyBytes)] != inspectRedactedValue {
+		t.Fatalf("long label key not redacted: %+v", v.Labels)
+	}
+	if v.Labels[strings.Repeat("c", maxInspectKeyBytes)] != inspectRedactedValue {
+		t.Fatalf("long control label key not redacted: %+v", v.Labels)
+	}
+	if v.Labels[strings.Repeat("d", maxInspectKeyBytes)] != inspectRedactedValue {
+		t.Fatalf("colliding sensitive label key lost redaction: %+v", v.Labels)
+	}
+	if v.Labels["safe_label"] != "ok" {
+		t.Fatalf("safe_label altered: %+v", v.Labels)
+	}
+	if v.Options[strings.Repeat("b", maxInspectKeyBytes)] != inspectRedactedValue {
+		t.Fatalf("long option key not redacted: %+v", v.Options)
+	}
+	wantO := "addr=10.0.0.8,user=[REDACTED],username=[REDACTED],user=[REDACTED],username=dave,vers=3.0"
+	if v.Options["o"] != wantO {
+		t.Fatalf("options[o] = %q want %q", v.Options["o"], wantO)
+	}
+}
+
 func TestVolumeInspectSafeScrubsSecretsAndEnforcesLimits(t *testing.T) {
 	t.Parallel()
 
