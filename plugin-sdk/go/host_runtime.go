@@ -81,7 +81,11 @@ type HostRuntimeClient struct {
 }
 
 func NewHostRuntimeClientFromEnvironment() (*HostRuntimeClient, error) {
-	endpoint := strings.TrimSpace(os.Getenv(EnvPluginHostEndpoint))
+	return NewHostRuntimeClient(os.Getenv(EnvPluginHostEndpoint), os.Getenv("NRE_PLUGIN_COOKIE_FILE"))
+}
+
+func NewHostRuntimeClient(endpoint, cookieFile string) (*HostRuntimeClient, error) {
+	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		return nil, errors.New("plugin host runtime endpoint is unavailable")
 	}
@@ -89,8 +93,7 @@ func NewHostRuntimeClientFromEnvironment() (*HostRuntimeClient, error) {
 	if !ok || network != "unix" || strings.TrimSpace(address) == "" {
 		return nil, errors.New("plugin host runtime endpoint is invalid")
 	}
-	cookieFile := strings.TrimSpace(os.Getenv("NRE_PLUGIN_COOKIE_FILE"))
-	credential, err := os.ReadFile(cookieFile)
+	credential, err := os.ReadFile(strings.TrimSpace(cookieFile))
 	if err != nil || strings.TrimSpace(string(credential)) == "" {
 		return nil, errors.New("plugin host runtime credential is unavailable")
 	}
