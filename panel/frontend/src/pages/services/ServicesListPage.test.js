@@ -998,16 +998,39 @@ describe('ServicesListPage', () => {
 
   it.each([
     [{ all: 0, online: 0, upgrade: 0 }, '先连接一台机器'],
-    [{ all: 1, online: 0, upgrade: 0 }, '先让节点恢复在线'],
+    [{ all: 1, online: 0, offline: 1, upgrade: 0 }, '先让节点恢复在线'],
+    [{ all: 1, online: 0, pending: 1, upgrade: 0 }, '检查节点是否就绪'],
+    [{ all: 1, online: 0, failed: 1, upgrade: 0 }, '检查节点是否就绪'],
     [{ all: 1, online: 1, upgrade: 1 }, '先升级节点，再发布']
   ])('directs a first-time publisher to the missing prerequisite for %o', async (counts, title) => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
     mocks.fetchAgentOptions.mockResolvedValue({ items: [], counts, total: counts.online })
     const wrapper = mountPage()
     await settle()
-    expect(wrapper.get('[data-testid="services-node-required"]').text()).toContain(title)
+    const action = wrapper.get('[data-testid="services-node-required"]')
+    expect(action.text()).toContain(title)
+    expect(action.getComponent({ name: 'BaseButton' }).props('to').query.status)
+      .toBe(counts.offline ? 'offline' : undefined)
     expect(wrapper.find('[data-testid="services-starter-grid"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="services-create"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['online', '先升级节点，再发布'],
+    ['offline', ''],
+    [null, '检查节点是否就绪']
+  ])('checks which node needs an upgrade in a mixed fleet (%s)', async (status, title) => {
+    mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
+    const counts = { all: 2, online: 1, offline: 1, upgrade: 1 }
+    mocks.fetchAgentOptions.mockImplementation(async params => ({
+      items: params.status === 'upgrade' && status ? [{ id: 'old', status }] : [],
+      counts,
+      total: 1
+    }))
+    const wrapper = mountPage()
+    await settle()
+    if (title) expect(wrapper.get('[data-testid="services-node-required"]').text()).toContain(title)
+    expect(wrapper.find('[data-testid="services-example-web"]').exists()).toBe(!title)
   })
 
   it('renders the true empty state with starters, and a filtered empty state with a clear action', async () => {

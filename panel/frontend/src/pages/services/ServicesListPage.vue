@@ -273,7 +273,7 @@
       data-testid="services-fleet-error"
       @retry="retryFleet"
     />
-    <SkeletonList v-else-if="trulyEmpty && !fleet.loaded.value" :rows="3" />
+    <SkeletonList v-else-if="trulyEmpty && (!fleet.loaded.value || starterUpgrades.isLoading.value)" :rows="3" />
     <EmptyState
       v-else-if="trulyEmpty && nodeIssue"
       illustration="nodes"
@@ -556,6 +556,9 @@ import ServiceSavedViews from '../../components/service/list/ServiceSavedViews.v
 import { serviceDisplayName } from '../../components/service/list/servicePresenter.js'
 import { viewQueryFromRoute } from '../../components/service/list/savedViews.js'
 import { EMPTY_STARTER_CARDS } from '../../components/service/composer/serviceTemplates.js'
+import { useQuery } from '@tanstack/vue-query'
+import { agentOptionsQueryOptions } from '../../hooks/useAgentOptions'
+import { onboardingNodeIssue, ATTENTION_NODES_PAGE_SIZE } from '../../components/dashboard/fleetQueries'
 import { agentsFromServices, useAgentFleet, useAgentLookup } from '../../components/service/serviceAgents.js'
 
 const ServiceWorkbenchDrawer = defineAsyncComponent(() => import('../../components/service/workbench/ServiceWorkbenchDrawer.vue'))
@@ -707,13 +710,6 @@ const singleNode = computed(() => fleet.singleNode.value === true)
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const upgradeCount = computed(() => fleet.upgradeTotal.value)
 
-// Only block the starter when the existing fleet summary establishes a
-// missing prerequisite. Mixed fleets can still publish on healthy nodes.
-const nodeIssue = computed(() => {
-  if (!fleet.total.value) return 'join'
-  if (upgradeCount.value === fleet.total.value) return 'upgrade'
-  return fleet.onlineTotal.value ? '' : 'offline'
-})
 const fleetError = computed(() => fleet.onlineQuery.isError.value || fleet.allQuery.isError.value)
 function retryFleet() {
   for (const query of [fleet.onlineQuery, fleet.allQuery]) {
@@ -841,6 +837,21 @@ const trulyEmpty = computed(() => (
   !hasActiveFilters.value &&
   (kind.value === 'all' || Number(counts.value.all) === 0)
 ))
+
+// Upgrade overlaps the other statuses. Only fetch a bounded sample when
+// the counts alone cannot tell us whether a first service can be published.
+const starterUpgrades = useQuery({
+  ...agentOptionsQueryOptions({ status: 'upgrade', page: 1, pageSize: ATTENTION_NODES_PAGE_SIZE }),
+  enabled: computed(() => trulyEmpty.value && fleet.loaded.value &&
+    fleet.onlineTotal.value > 0 && fleet.onlineTotal.value <= upgradeCount.value &&
+    upgradeCount.value < fleet.total.value)
+})
+const nodeIssue = computed(() => onboardingNodeIssue({
+  all: fleet.total.value,
+  online: fleet.onlineTotal.value,
+  offline: fleet.onlineQuery.data.value?.counts?.offline,
+  upgrade: upgradeCount.value
+}, starterUpgrades.data.value?.items?.filter(node => node.status)))
 
 const kindOptions = computed(() => KINDS.map((value) => ({
   value,
