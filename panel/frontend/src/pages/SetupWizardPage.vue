@@ -1,219 +1,215 @@
 <template>
-  <div class="setup-page">
-    <div class="setup-backdrop" aria-hidden="true">
-      <span class="setup-backdrop__glow setup-backdrop__glow--a"></span>
-      <span class="setup-backdrop__glow setup-backdrop__glow--b"></span>
-    </div>
+  <AuthShell
+    variant="setup"
+    wide
+    :headline-line1="t('setup.heroHeadlineLine1')"
+    :headline-line2="t('setup.heroHeadlineLine2')"
+    :lede="t('setup.heroLede')"
+  >
+    <template #highlights>
+      <ol class="setup-steps">
+        <li v-for="(key, index) in heroStepKeys" :key="key" class="setup-steps__item">
+          <span class="setup-steps__index">0{{ index + 1 }}</span>
+          <span class="setup-steps__text">{{ t(key) }}</span>
+        </li>
+      </ol>
+    </template>
 
-    <div class="setup-toolbar">
-      <LanguageSwitcher compact />
-      <ThemeSelector v-if="themeContext" />
-    </div>
+    <section v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
+      <div class="setup-card__header">
+        <span class="setup-card__eyebrow">
+          <span class="i-ph-terminal" aria-hidden="true"></span>
+          <code>BOOTSTRAP</code>
+        </span>
+        <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
+        <p class="setup-card__subtitle">{{ t('setup.subtitle') }}</p>
+      </div>
 
-    <main class="setup-main">
-      <div v-if="!completedTokens" class="setup-card" data-testid="setup-form-card">
-        <div class="setup-card__art" aria-hidden="true">
-          <svg class="setup-art" viewBox="0 0 280 96" fill="none" focusable="false">
-            <path class="setup-art__link" d="M62 48H112M168 48H218" />
-            <rect class="setup-art__plate" x="18" y="26" width="44" height="44" rx="12" />
-            <path class="setup-art__ring" d="M30 42l6 6-6 6M40 56h12" />
-            <rect class="setup-art__node" x="218" y="24" width="44" height="48" rx="12" />
-            <rect class="setup-art__key" x="232" y="44" width="16" height="14" rx="3" />
-            <path class="setup-art__ring" d="M235 44v-4a5 5 0 0 1 10 0v4" />
-            <circle class="setup-art__spark" cx="96" cy="22" r="3" />
-            <circle class="setup-art__spark" cx="190" cy="80" r="2" />
-          </svg>
-          <span class="setup-card__mark"><BrandMark /></span>
-        </div>
+      <ol class="setup-progress" :aria-label="t('setup.progressAria')">
+        <li
+          v-for="(step, index) in progressSteps"
+          :key="step.id"
+          class="setup-progress__step"
+          :class="{ 'setup-progress__step--active': index < 2 }"
+        >
+          <span class="setup-progress__num">{{ index + 1 }}</span>
+          <span class="setup-progress__label">{{ step.label }}</span>
+        </li>
+      </ol>
 
-        <div class="setup-card__header">
-          <h1 class="setup-card__title">{{ t('setup.title') }}</h1>
-          <p class="setup-card__subtitle">{{ t('setup.subtitle') }}</p>
-        </div>
-
-        <ol class="setup-progress" :aria-label="t('setup.progressAria')">
-          <li
-            v-for="(step, index) in progressSteps"
-            :key="step.id"
-            class="setup-progress__step"
-            :class="{ 'setup-progress__step--active': index < 2 }"
+      <form class="setup-form" @submit.prevent="handleSubmit">
+        <div class="form-group">
+          <label for="setup-code-input" class="setup-label">{{ t('setup.codeLabel') }}</label>
+          <input
+            id="setup-code-input"
+            v-model="setupCode"
+            type="text"
+            class="input input--mono"
+            :class="{ 'input--error': error }"
+            data-testid="setup-code-input"
+            :placeholder="t('setup.codePlaceholder')"
+            :disabled="submitting"
+            autocomplete="off"
+            spellcheck="false"
+            autofocus
+            :aria-invalid="error ? 'true' : undefined"
+            :aria-describedby="error ? 'setup-error' : 'setup-code-hint'"
+            @input="error = ''"
           >
-            <span class="setup-progress__num">{{ index + 1 }}</span>
-            <span class="setup-progress__label">{{ step.label }}</span>
-          </li>
-        </ol>
+          <p id="setup-code-hint" class="setup-hint">
+            {{ t('setup.codeHintPrefix') }}<code>docker logs nginx-reverse-emby</code>{{ t('setup.codeHintMid') }}<code>One-time Setup Code</code>{{ t('setup.codeHintSuffix') }}
+          </p>
+        </div>
 
-        <form class="setup-form" @submit.prevent="handleSubmit">
+        <fieldset class="setup-mode">
+          <legend class="setup-label setup-mode__legend">{{ t('setup.modeLegend') }}</legend>
+          <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'auto' }">
+            <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto">
+            <span>
+              <strong>{{ t('setup.modeAutoTitle') }}</strong>
+              <small>{{ t('setup.modeAutoDesc') }}</small>
+            </span>
+          </label>
+          <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'custom' }">
+            <input v-model="tokenMode" type="radio" value="custom" :disabled="submitting" data-testid="setup-mode-custom">
+            <span>
+              <strong>{{ t('setup.modeCustomTitle') }}</strong>
+              <small>{{ t('setup.modeCustomDesc') }}</small>
+            </span>
+          </label>
+        </fieldset>
+
+        <div v-if="tokenMode === 'custom'" class="setup-custom-fields" data-testid="setup-custom-fields">
           <div class="form-group">
-            <label for="setup-code-input" class="setup-label">{{ t('setup.codeLabel') }}</label>
-            <input
-              id="setup-code-input"
-              v-model="setupCode"
-              type="text"
-              class="input input--mono"
-              :class="{ 'input--error': error }"
-              data-testid="setup-code-input"
-              :placeholder="t('setup.codePlaceholder')"
-              :disabled="submitting"
-              autocomplete="off"
-              spellcheck="false"
-              autofocus
-              :aria-invalid="error ? 'true' : undefined"
-              :aria-describedby="error ? 'setup-error' : 'setup-code-hint'"
-            >
-            <p id="setup-code-hint" class="setup-hint">
-              {{ t('setup.codeHintPrefix') }}<code>docker logs nginx-reverse-emby</code>{{ t('setup.codeHintMid') }}<code>One-time Setup Code</code>{{ t('setup.codeHintSuffix') }}
-            </p>
-          </div>
-
-          <fieldset class="setup-mode">
-            <legend class="setup-label setup-mode__legend">{{ t('setup.modeLegend') }}</legend>
-            <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'auto' }">
-              <input v-model="tokenMode" type="radio" value="auto" :disabled="submitting" data-testid="setup-mode-auto">
-              <span>
-                <strong>{{ t('setup.modeAutoTitle') }}</strong>
-                <small>{{ t('setup.modeAutoDesc') }}</small>
-              </span>
-            </label>
-            <label class="setup-mode__option" :class="{ 'setup-mode__option--active': tokenMode === 'custom' }">
-              <input v-model="tokenMode" type="radio" value="custom" :disabled="submitting" data-testid="setup-mode-custom">
-              <span>
-                <strong>{{ t('setup.modeCustomTitle') }}</strong>
-                <small>{{ t('setup.modeCustomDesc') }}</small>
-              </span>
-            </label>
-          </fieldset>
-
-          <div v-if="tokenMode === 'custom'" class="setup-custom-fields" data-testid="setup-custom-fields">
-            <div class="form-group">
-              <label for="setup-panel-token" class="setup-label">{{ t('setup.customPanelTokenLabel') }}</label>
-              <div class="input-wrap">
-                <input
-                  id="setup-panel-token"
-                  v-model="customPanelToken"
-                  :type="revealCustom ? 'text' : 'password'"
-                  class="input input--with-action"
-                  data-testid="setup-panel-token-input"
-                  :placeholder="t('setup.customTokenPlaceholder')"
-                  :disabled="submitting"
-                  autocomplete="new-password"
-                >
-                <button
-                  type="button"
-                  class="reveal-btn"
-                  :aria-pressed="revealCustom"
-                  :aria-label="revealCustom ? t('common.hide') : t('common.show')"
-                  :title="revealCustom ? t('common.hide') : t('common.show')"
-                  @click="revealCustom = !revealCustom"
-                >
-                  <span :class="revealCustom ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
-                </button>
-              </div>
-            </div>
-            <div class="form-group">
-              <label for="setup-register-token" class="setup-label">{{ t('setup.customRegisterTokenLabel') }}</label>
+            <label for="setup-panel-token" class="setup-label">{{ t('setup.customPanelTokenLabel') }}</label>
+            <div class="input-wrap">
               <input
-                id="setup-register-token"
-                v-model="customRegisterToken"
+                id="setup-panel-token"
+                v-model="customPanelToken"
                 :type="revealCustom ? 'text' : 'password'"
-                class="input"
-                data-testid="setup-register-token-input"
+                class="input input--mono input--with-action"
+                data-testid="setup-panel-token-input"
                 :placeholder="t('setup.customTokenPlaceholder')"
                 :disabled="submitting"
                 autocomplete="new-password"
+                @input="error = ''"
               >
+              <button
+                type="button"
+                class="reveal-btn"
+                :aria-pressed="revealCustom"
+                :aria-label="revealCustom ? t('common.hide') : t('common.show')"
+                :title="revealCustom ? t('common.hide') : t('common.show')"
+                @click="revealCustom = !revealCustom"
+              >
+                <span :class="revealCustom ? 'i-ph-eye-slash' : 'i-ph-eye'" aria-hidden="true"></span>
+              </button>
             </div>
           </div>
-
-          <FieldError v-if="error" id="setup-error" class="setup-error" data-testid="setup-error">{{ error }}</FieldError>
-
-          <BaseButton
-            type="submit"
-            variant="primary"
-            size="lg"
-            :loading="submitting"
-            class="btn--full"
-            data-testid="setup-submit"
-          >
-            {{ t('setup.submit') }}
-          </BaseButton>
-        </form>
-      </div>
-
-      <div v-else class="setup-card setup-card--done" data-testid="setup-complete-card">
-        <div class="setup-card__header">
-          <div class="setup-done-badge" aria-hidden="true">
-            <span class="i-ph-check-bold"></span>
+          <div class="form-group">
+            <label for="setup-register-token" class="setup-label">{{ t('setup.customRegisterTokenLabel') }}</label>
+            <input
+              id="setup-register-token"
+              v-model="customRegisterToken"
+              :type="revealCustom ? 'text' : 'password'"
+              class="input input--mono"
+              data-testid="setup-register-token-input"
+              :placeholder="t('setup.customTokenPlaceholder')"
+              :disabled="submitting"
+              autocomplete="new-password"
+              @input="error = ''"
+            >
           </div>
-          <h1 class="setup-card__title">{{ t('setup.doneTitle') }}</h1>
-          <p class="setup-card__subtitle">{{ t('setup.doneSubtitlePrefix') }}<code>bootstrap.json</code>{{ t('setup.doneSubtitleSuffix') }}</p>
         </div>
 
-        <ol class="setup-progress" :aria-label="t('setup.progressAria')">
-          <li
-            v-for="(step, index) in progressSteps"
-            :key="step.id"
-            class="setup-progress__step"
-            :class="{ 'setup-progress__step--done': step.done, 'setup-progress__step--active': step.current }"
-          >
-            <span class="setup-progress__num">
-              <span v-if="step.done" class="i-ph-check-bold" aria-hidden="true"></span>
-              <template v-else>{{ index + 1 }}</template>
-            </span>
-            <span class="setup-progress__label">{{ step.label }}</span>
-          </li>
-        </ol>
-
-        <BaseCallout tone="warning" compact role="alert" class="setup-warning">
-          {{ t('setup.doneWarning') }}
-        </BaseCallout>
-
-        <div class="token-cards">
-          <div class="token-card">
-            <div class="token-card__head">
-              <span class="token-card__label">{{ t('setup.panelTokenLabel') }}</span>
-              <BaseButton
-                variant="secondary"
-                size="sm"
-                data-testid="copy-panel-token"
-                @click="copyTokenValue('panel', completedTokens.panel_token)"
-              >
-                <span :class="copiedKey === 'panel' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
-                {{ copiedKey === 'panel' ? t('common.copied') : t('common.copy') }}
-              </BaseButton>
-            </div>
-            <code class="token-card__value" data-testid="generated-panel-token">{{ completedTokens.panel_token }}</code>
-          </div>
-
-          <div class="token-card">
-            <div class="token-card__head">
-              <span class="token-card__label">{{ t('setup.registerTokenLabel') }}</span>
-              <BaseButton
-                variant="secondary"
-                size="sm"
-                data-testid="copy-register-token"
-                @click="copyTokenValue('register', completedTokens.register_token)"
-              >
-                <span :class="copiedKey === 'register' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
-                {{ copiedKey === 'register' ? t('common.copied') : t('common.copy') }}
-              </BaseButton>
-            </div>
-            <code class="token-card__value" data-testid="generated-register-token">{{ completedTokens.register_token }}</code>
-          </div>
-        </div>
+        <FieldError v-if="error" id="setup-error" class="setup-error" data-testid="setup-error">{{ error }}</FieldError>
 
         <BaseButton
+          type="submit"
           variant="primary"
           size="lg"
+          :loading="submitting"
           class="btn--full"
-          data-testid="enter-panel-btn"
-          @click="enterPanel"
+          data-testid="setup-submit"
         >
-          {{ t('setup.enterPanel') }}
+          {{ t('setup.submit') }}
         </BaseButton>
+      </form>
+    </section>
+
+    <section v-else class="setup-card setup-card--done" data-testid="setup-complete-card">
+      <div class="setup-card__header">
+        <div class="setup-done-badge" aria-hidden="true">
+          <span class="i-ph-check-bold"></span>
+        </div>
+        <h1 class="setup-card__title">{{ t('setup.doneTitle') }}</h1>
+        <p class="setup-card__subtitle">{{ t('setup.doneSubtitlePrefix') }}<code>bootstrap.json</code>{{ t('setup.doneSubtitleSuffix') }}</p>
       </div>
-    </main>
-  </div>
+
+      <ol class="setup-progress" :aria-label="t('setup.progressAria')">
+        <li
+          v-for="(step, index) in progressSteps"
+          :key="step.id"
+          class="setup-progress__step"
+          :class="{ 'setup-progress__step--done': step.done, 'setup-progress__step--active': step.current }"
+        >
+          <span class="setup-progress__num">
+            <span v-if="step.done" class="i-ph-check-bold" aria-hidden="true"></span>
+            <template v-else>{{ index + 1 }}</template>
+          </span>
+          <span class="setup-progress__label">{{ step.label }}</span>
+        </li>
+      </ol>
+
+      <BaseCallout tone="warning" compact role="alert" class="setup-warning">
+        {{ t('setup.doneWarning') }}
+      </BaseCallout>
+
+      <div class="token-cards">
+        <div class="token-card">
+          <div class="token-card__head">
+            <span class="token-card__label">{{ t('setup.panelTokenLabel') }}</span>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              data-testid="copy-panel-token"
+              @click="copyTokenValue('panel', completedTokens.panel_token)"
+            >
+              <span :class="copiedKey === 'panel' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+              {{ copiedKey === 'panel' ? t('common.copied') : t('common.copy') }}
+            </BaseButton>
+          </div>
+          <code class="token-card__value" data-testid="generated-panel-token">{{ completedTokens.panel_token }}</code>
+        </div>
+
+        <div class="token-card">
+          <div class="token-card__head">
+            <span class="token-card__label">{{ t('setup.registerTokenLabel') }}</span>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              data-testid="copy-register-token"
+              @click="copyTokenValue('register', completedTokens.register_token)"
+            >
+              <span :class="copiedKey === 'register' ? 'i-ph-check' : 'i-ph-copy'" aria-hidden="true"></span>
+              {{ copiedKey === 'register' ? t('common.copied') : t('common.copy') }}
+            </BaseButton>
+          </div>
+          <code class="token-card__value" data-testid="generated-register-token">{{ completedTokens.register_token }}</code>
+        </div>
+      </div>
+
+      <BaseButton
+        variant="primary"
+        size="lg"
+        class="btn--full"
+        data-testid="enter-panel-btn"
+        @click="enterPanel"
+      >
+        {{ t('setup.enterPanel') }}
+      </BaseButton>
+    </section>
+  </AuthShell>
 </template>
 
 <script setup>
@@ -222,20 +218,17 @@ import { useRouter } from 'vue-router'
 import { completeSetup, fetchSetupStatus } from '../api/setup'
 import { markSetupCompleted } from '../router'
 import { useAuthState } from '../context/useAuthState'
-import { useOptionalTheme } from '../context/ThemeContext'
 import { copyText } from '../utils/clipboard'
 import { messageStore } from '../stores/messages'
 import { BaseButton, BaseCallout, FieldError } from '../components/base'
-import BrandMark from '../components/base/BrandMark.vue'
-import ThemeSelector from '../components/base/ThemeSelector.vue'
-import LanguageSwitcher from '../components/base/LanguageSwitcher.vue'
-import { BRAND_NAME } from '../constants/brand'
+import AuthShell from '../components/layout/AuthShell.vue'
 import { useI18n } from '../i18n'
 
 const router = useRouter()
-const themeContext = useOptionalTheme()
 const { clearCredentials, setToken } = useAuthState()
 const { t } = useI18n()
+
+const heroStepKeys = ['setup.step1', 'setup.step2', 'setup.step3']
 
 const setupCode = ref('')
 const tokenMode = ref('auto')
@@ -343,159 +336,97 @@ async function enterPanel() {
 </script>
 
 <style scoped>
-/* Same look as the login page: a centered card on a soft brand gradient,
-   colours taken only from tokens. */
-.setup-page {
-  position: relative;
-  min-height: 100dvh;
+/* Showcase step rail inside AuthShell #highlights */
+.setup-steps {
   display: flex;
   flex-direction: column;
-  background:
-    linear-gradient(160deg, color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-canvas)) 0%, var(--color-bg-canvas) 55%, color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-canvas)) 100%);
-  overflow: hidden;
-  isolation: isolate;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.setup-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-}
-
-.setup-backdrop__glow {
-  position: absolute;
-  border-radius: var(--radius-full);
-  filter: blur(64px);
-}
-
-.setup-backdrop__glow--a {
-  top: -12rem;
-  left: -10rem;
-  width: 34rem;
-  height: 34rem;
-  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
-}
-
-.setup-backdrop__glow--b {
-  right: -12rem;
-  bottom: -14rem;
-  width: 38rem;
-  height: 38rem;
-  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-}
-
-.setup-toolbar {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  z-index: 10;
+.setup-steps__item {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
 }
 
-.setup-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
+.setup-steps__index {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-16) var(--space-4) var(--space-8);
+  min-width: 26px;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-primary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: var(--font-semibold);
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
+.setup-steps__text {
+  line-height: 1.5;
+}
+
+/* Right-pane hairline setup card */
 .setup-card {
   width: 100%;
-  max-width: 460px;
-  padding: var(--space-6) var(--space-8) var(--space-8);
+  max-width: 480px;
+  padding: var(--space-8);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-container-lg);
   background: var(--color-bg-surface);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-sm);
   box-sizing: border-box;
-}
-
-.setup-card--done {
-  padding-top: var(--space-8);
-}
-
-.setup-card__art {
-  display: grid;
-  place-items: center;
-  margin-bottom: var(--space-4);
-}
-
-.setup-card__art > * {
-  grid-area: 1 / 1;
-}
-
-.setup-art {
-  width: 100%;
-  max-width: 280px;
-  height: auto;
-}
-
-.setup-art__link {
-  stroke: var(--illus-line);
-  stroke-width: 2;
-  stroke-dasharray: 4 5;
-  stroke-linecap: round;
-}
-
-.setup-art__plate {
-  fill: var(--illus-accent-soft);
-}
-
-.setup-art__ring {
-  stroke: var(--illus-accent);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.setup-art__node {
-  fill: var(--illus-surface);
-  stroke: var(--illus-line);
-  stroke-width: 1.5;
-}
-
-.setup-art__key {
-  fill: var(--illus-accent);
-}
-
-.setup-art__spark {
-  fill: var(--illus-accent-soft);
-}
-
-.setup-card__mark {
-  display: flex;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-xl);
-  background: var(--color-brand-bg);
-  color: var(--color-brand-ink);
-  box-shadow: var(--shadow-md);
 }
 
 .setup-card__header {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.setup-card__eyebrow {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  margin-bottom: var(--space-5);
-  text-align: center;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--font-medium);
+}
+
+.setup-card__eyebrow code {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  color: var(--color-text-primary);
 }
 
 .setup-done-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
-  margin-bottom: var(--space-1);
-  border-radius: var(--radius-full);
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--color-success-border);
+  border-radius: var(--radius-lg);
   background: var(--color-success-soft);
   color: var(--color-success-text);
-  font-size: 1.5rem;
+  font-size: 1.25rem;
 }
 
 .setup-card__title {
@@ -503,6 +434,7 @@ async function enterPanel() {
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
   letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
   color: var(--color-text-primary);
 }
 
@@ -510,14 +442,15 @@ async function enterPanel() {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .setup-card__subtitle code,
 .setup-hint code {
   font-family: var(--font-mono);
-  font-size: 0.92em;
-  padding: 0 0.3em;
+  font-size: 0.9em;
+  padding: 0.05em 0.35em;
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xs);
   background: var(--color-bg-subtle);
   color: var(--color-text-primary);
@@ -526,11 +459,13 @@ async function enterPanel() {
 .setup-progress {
   display: flex;
   align-items: center;
-  justify-content: center;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  gap: var(--space-2) var(--space-3-5);
   margin: 0 0 var(--space-5);
-  padding: 0;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
   list-style: none;
 }
 
@@ -550,9 +485,11 @@ async function enterPanel() {
   width: 20px;
   height: 20px;
   border-radius: var(--radius-full);
-  background: var(--color-bg-hover);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
   color: var(--color-text-secondary);
-  font-size: var(--text-2xs);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   font-weight: var(--font-semibold);
   flex-shrink: 0;
 }
@@ -562,11 +499,17 @@ async function enterPanel() {
 }
 
 .setup-progress__step--active .setup-progress__num {
+  border-color: var(--color-primary);
   background: var(--color-primary-subtle);
   color: var(--color-primary);
 }
 
+.setup-progress__step--done {
+  color: var(--color-text-secondary);
+}
+
 .setup-progress__step--done .setup-progress__num {
+  border-color: var(--color-success-border);
   background: var(--color-success-soft);
   color: var(--color-success-text);
 }
@@ -593,7 +536,7 @@ async function enterPanel() {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-  line-height: 1.55;
+  line-height: 1.6;
 }
 
 .input-wrap {
@@ -606,17 +549,19 @@ async function enterPanel() {
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-control);
-  background: var(--color-bg-surface);
+  background: var(--color-bg-canvas);
   font-size: var(--text-sm);
   color: var(--color-text-primary);
   outline: none;
   font-family: inherit;
   box-sizing: border-box;
   transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default),
               box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .input::placeholder {
+  font-family: var(--font-sans);
   color: var(--color-text-muted);
   opacity: 1;
 }
@@ -630,11 +575,12 @@ async function enterPanel() {
 }
 
 .input--with-action {
-  padding-right: 3rem;
+  padding-right: 2.85rem;
 }
 
 .input:focus {
   border-color: var(--color-border-focus);
+  background: var(--color-bg-surface);
   box-shadow: var(--shadow-focus);
 }
 
@@ -695,20 +641,22 @@ async function enterPanel() {
   margin-bottom: var(--space-1-5);
 }
 
-/* Choice tiles: tinted and borderless; the selected one gets an accent ring. */
 .setup-mode__option {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-3);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-subtle);
+  background: var(--color-bg-canvas);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-default),
+  transition: border-color var(--duration-fast) var(--ease-default),
+              background-color var(--duration-fast) var(--ease-default),
               box-shadow var(--duration-fast) var(--ease-default);
 }
 
 .setup-mode__option:hover {
+  border-color: var(--color-border-strong);
   background: var(--color-bg-hover);
 }
 
@@ -718,8 +666,8 @@ async function enterPanel() {
 
 .setup-mode__option--active,
 .setup-mode__option--active:hover {
-  background: var(--color-primary-subtle);
-  box-shadow: inset 0 0 0 1.5px var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-50);
 }
 
 .setup-mode__option input {
@@ -747,13 +695,15 @@ async function enterPanel() {
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
 
 .setup-error {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-md);
   background: var(--color-danger-soft);
   color: var(--color-danger-text);
@@ -777,6 +727,7 @@ async function enterPanel() {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
+  border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
   background: var(--color-bg-subtle);
 }
@@ -796,6 +747,7 @@ async function enterPanel() {
 
 .token-card__value {
   padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-md);
   background: var(--color-bg-surface);
   color: var(--color-text-primary);
@@ -810,13 +762,8 @@ async function enterPanel() {
 }
 
 @media (max-width: 640px) {
-  .setup-main {
-    justify-content: flex-start;
-    padding: calc(var(--space-16) + var(--space-2)) var(--space-4) var(--space-6);
-  }
-
   .setup-card {
-    padding: var(--space-5) var(--space-5) var(--space-6);
+    padding: var(--space-6) var(--space-5);
   }
 
   .setup-card__title {
