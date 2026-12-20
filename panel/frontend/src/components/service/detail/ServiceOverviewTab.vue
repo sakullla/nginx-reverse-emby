@@ -51,7 +51,7 @@
           <!-- Entry cutover -->
           <BaseCallout
             v-else-if="issue === 'cutover'"
-            :tone="service.cutover.last_error ? 'danger' : 'info'"
+            :tone="guidance.tone"
             :title="cutoverTitle"
             data-testid="overview-cutover-banner"
           >
@@ -70,12 +70,13 @@
               <summary>{{ t('serviceCenter.guide.techReason') }}</summary>
               {{ service.cutover.last_error }}
             </details>
-            <p v-else class="svc-overview__callout-body">
-              {{ isParallelCutover ? t('serviceCenter.cutover.parallelHelp') : t('serviceCenter.cutover.replaceHelp') }}
+            <p v-else-if="canCompleteCutover || guidance.key === 'automatic'" class="svc-overview__callout-body">
+              {{ canCompleteCutover ? t('serviceCenter.cutover.parallelHelp') : t('serviceCenter.cutover.replaceHelp') }}
             </p>
             <template #actions>
-              <template v-if="isParallelCutover">
+              <template v-if="isParallelCutover && service.cutover.old_entry_serving">
                 <BaseButton
+                  v-if="canCompleteCutover"
                   variant="primary"
                   size="sm"
                   :loading="completingCutover"
@@ -216,7 +217,6 @@
         <div v-if="reachability" class="svc-overview__signal" data-testid="overview-reachability">
           <span class="svc-overview__label">{{ t('serviceCenter.overview.reachabilityLabel') }}</span>
           <BaseBadge :tone="reachability.tone" size="sm">{{ reachability.label }}</BaseBadge>
-          <BaseBadge v-if="reachability.stale" tone="warning" size="sm">{{ t('serviceCenter.checks.stale') }}</BaseBadge>
           <span v-if="reachability.checkedAt" class="svc-overview__muted">{{ formatServiceTimestamp(reachability.checkedAt, locale) }}</span>
         </div>
       </div>
@@ -387,8 +387,10 @@ const upgradeGuideRoute = computed(() => {
 })
 
 const isParallelCutover = computed(() => props.service?.cutover?.mode === 'parallel')
+const guidance = computed(() => serviceGuidance(props.service, t, locale.value))
+const canCompleteCutover = computed(() => guidance.value.key === 'cutover')
 const cutoverTitle = computed(() => (
-  isParallelCutover.value
+  canCompleteCutover.value
     ? t('serviceCenter.cutover.parallelTitle')
     : t('serviceCenter.cutover.replaceTitle')
 ))
@@ -442,8 +444,7 @@ const isPathHealthy = computed(() => (
   && issues.value.length === 0
   && (!certInfo.value.applicable || certInfo.value.state === 'ready')
   && !hasUnhealthyNode.value
-  && ['confirmed', 'unverified', 'stale'].includes(serviceGuidance(props.service, t).key)
-  && !reachability.value?.stale
+  && ['confirmed', 'unverified', 'stale'].includes(guidance.value.key)
   && reachability.value?.tone !== 'danger'
 ))
 

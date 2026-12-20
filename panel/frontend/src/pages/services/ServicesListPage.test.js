@@ -660,7 +660,10 @@ describe('ServicesListPage', () => {
       id: 6,
       name: 'Cutover App',
       status: 'pending',
-      cutover: { mode: 'parallel', from_agent_id: 'local', to_agent_id: 'edge-1' }
+      cutover: {
+        mode: 'parallel', from_agent_id: 'local', to_agent_id: 'edge-1',
+        new_entry_ready: true, old_entry_serving: true, awaiting_completion: true
+      }
     }
     const degradedNonCert = {
       ...sampleServices[3],

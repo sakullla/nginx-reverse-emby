@@ -44,25 +44,40 @@ export function clientCheckState(clientCheck, t) {
 const PROBE_OK = new Set(['ok', 'connected', 'ready'])
 const PROBE_BAD = new Set(['failed', 'error', 'blocked', 'http_status'])
 
-/**
- * One-line reachability summary for the overview, from the most recent
- * backend probe check. Returns null when no probe was recorded.
- */
-export function serviceReachability(service = {}, t) {
+// Ignore a direct probe when the service reaches the app through a relay.
+// Retain the newest check per target, then prioritize actual failures over
+// inconclusive checks and successes across multiple backends.
+export function serviceProbe(service = {}) {
+  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
   const checks = Array.isArray(service?.checks) ? service.checks : []
-  const probes = checks.filter((check) => check?.kind === 'probe')
-  if (!probes.length) return null
-  const latest = [...probes].sort((a, b) => String(b.checked_at || '').localeCompare(String(a.checked_at || '')))[0]
-  const status = String(latest.status || '')
+  const probes = new Map()
+  for (const check of checks) {
+    if (check?.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
+    const prior = probes.get(check.target)
+    const time = Date.parse(check.checked_at) || 0
+    if (prior && prior.time > time) continue
+    const timeout = check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')
+    const failed = !timeout && PROBE_BAD.has(check.status)
+    probes.set(check.target, { check, time, timeout, failed, agentId: check.agent_id || dial })
+  }
+  return [...probes.values()].sort((a, b) =>
+    Number(b.failed) - Number(a.failed) || Number(b.timeout) - Number(a.timeout) || b.time - a.time
+  )[0] || null
+}
+
+export function serviceReachability(service = {}, t) {
+  const probe = serviceProbe(service)
+  if (!probe) return null
+  const { check, timeout, failed } = probe
+  const status = check.status
   let tone = 'neutral'
-  if (PROBE_OK.has(status)) tone = 'success'
-  else if (PROBE_BAD.has(status)) tone = 'danger'
+  if (timeout) tone = 'warning'
+  else if (PROBE_OK.has(status)) tone = 'success'
+  else if (failed) tone = 'danger'
   else if (status === 'pending') tone = 'primary'
   return {
     tone,
-    label: checkStatusLabel(latest, t),
-    stale: Boolean(latest.stale),
-    checkedAt: latest.checked_at || '',
-    message: latest.message || ''
+    label: timeout ? t('serviceCenter.guide.timeoutTitle') : checkStatusLabel(check, t),
+    checkedAt: check.checked_at || ''
   }
 }

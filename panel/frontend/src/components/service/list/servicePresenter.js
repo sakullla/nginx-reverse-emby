@@ -3,6 +3,7 @@
 // connectivity hints deterministic and testable without Vue or transport.
 import { serviceEntryLabel, serviceNeedsAttention } from '../../../api/serviceModel.js'
 import { formatBytes } from '../../../utils/trafficStats.js'
+import { serviceProbe } from '../detail/serviceHealth.js'
 
 export { serviceNeedsAttention }
 
@@ -401,37 +402,30 @@ export function serviceGuidance(service, t, locale) {
   if (serviceHasNeedsUpgrade(service)) return guide('upgrade', 'warning')
   const offline = nodes.find(n => n.state === 'offline' || n.online === false || n.state === 'missing')
   if (offline) return guide('offline', 'warning', { node: offline.name || offline.agent_id })
-  if (cutover) {
-    if (cutover.last_error) return guide('cutoverError', 'danger')
-    if (cutover.old_entry_serving) return guide('cutover', 'info')
-    return guide('switching', 'info')
-  }
   const failed = nodes.find(n => n.state === 'failed')
   if (failed) return guide('applyError', 'danger', { node: failed.name || failed.agent_id })
   if (cert.state === 'error' || (cert.state === 'ready' && daysUntil(cert.expiry) < 0)) return guide('certError', 'danger')
+  if (cutover?.last_error) return guide('cutoverError', 'danger')
+  if (status === 'failed' || status === 'blocked') return guide('failure', 'danger')
   const waiting = nodes.find(n => n.state === 'pending')
   if (waiting) return guide('waiting', 'info', { node: waiting.name || waiting.agent_id })
-  if (status === 'failed' || status === 'blocked') return guide('failure', 'danger')
   if (cert.state === 'pending') return guide('certificate', 'info')
-  if (status === 'pending') return guide('saved', 'info')
-
-  // Ignore obsolete checks and probes from an unused direct route.
-  const dial = service.path?.mode === 'relay' ? service.service_agent_id : service.entry_agent_id
-  const probes = new Map()
-  for (const check of service.checks || []) {
-    if (check.kind !== 'probe' || check.stale || (dial && check.agent_id && check.agent_id !== dial)) continue
-    const prev = probes.get(check.target)
-    if (!prev || !(Date.parse(prev.checked_at) > Date.parse(check.checked_at))) probes.set(check.target, check)
-  }
-  for (const check of probes.values()) {
-    const location = {
-      node: serviceNodeName(service, check.agent_id || dial) || t('serviceCenter.fields.entryNode'),
-      target: check.target || serviceBackendsSummary(service, t)
-    }
-    if (check.status === 'timeout' || /timed?\s*out|deadline exceeded|超时/i.test(check.message || '')) return guide('timeout', 'warning', location)
-    if (['failed', 'error', 'blocked'].includes(check.status)) return guide('probe', 'danger', location)
+  const probe = serviceProbe(service)
+  if (probe?.failed || probe?.timeout) {
+    return guide(probe.timeout ? 'timeout' : 'probe', probe.timeout ? 'warning' : 'danger', {
+      node: serviceNodeName(service, probe.agentId) || t('serviceCenter.fields.entryNode'),
+      target: probe.check.target || serviceBackendsSummary(service, t)
+    })
   }
   if (status === 'degraded') return guide('partial', 'warning')
+  if (cutover) {
+    if (cutover.mode === 'replace') return guide('automatic', 'info')
+    if (cutover.mode === 'parallel' && cutover.old_entry_serving && cutover.new_entry_ready && cutover.awaiting_completion) {
+      return guide('cutover', 'info')
+    }
+    return guide('switching', 'info')
+  }
+  if (status === 'pending') return guide('saved', 'info')
   if (status !== 'active') return guide('unknown', 'info')
   if (client?.confirmed && !client.stale) {
     return guide('confirmed', 'success', { time: formatServiceTimestamp(client.confirmed_at, locale) })
@@ -452,10 +446,14 @@ export function serviceAttentionSummary(service = {}, t) {
     case 'deleting':
       return notice(null, null, t('serviceCenter.deleting.cardNotice'))
     case 'cutover':
+      return notice('detail', 'serviceCenter.actions.manageCutover', t('serviceCenter.cutover.cardParallelNotice'))
+    case 'automatic':
+      return notice(null, null, t('serviceCenter.cutover.cardReplaceNotice'))
     case 'switching':
-      return service.cutover.mode === 'parallel'
-        ? notice('detail', 'serviceCenter.actions.manageCutover', t('serviceCenter.cutover.cardParallelNotice'))
-        : notice(null, null, t('serviceCenter.cutover.cardReplaceNotice'))
+      return notice('detail', 'serviceCenter.guide.progress')
+    case 'waiting':
+    case 'certificate':
+      return service.cutover ? notice('detail', 'serviceCenter.guide.progress') : null
     case 'cutoverError':
     case 'applyError':
     case 'certError':

@@ -51,7 +51,8 @@ const label = computed(() => {
   return translated === key ? pillStatus.value : translated
 })
 
-const reasonTitle = computed(() => serviceGuidance(props.service, t, locale.value).text)
+const guidance = computed(() => serviceGuidance(props.service, t, locale.value))
+const reasonTitle = computed(() => guidance.value.text)
 
 const showCutoverBadge = computed(() => props.showCutover && Boolean(props.service?.cutover) && status.value !== 'deleting')
 
@@ -60,8 +61,7 @@ const cutoverErrorTitle = computed(() => String(props.service?.cutover?.last_err
 const cutoverBadgeTone = computed(() => (cutoverErrorTitle.value ? 'danger' : 'primary'))
 
 const cutoverBadgeLabel = computed(() => {
-  const mode = props.service?.cutover?.mode
-  return mode === 'parallel'
+  return guidance.value.key === 'cutover'
     ? t('serviceCenter.cutover.badgeParallel')
     : t('serviceCenter.cutover.badgeReplacing')
 })

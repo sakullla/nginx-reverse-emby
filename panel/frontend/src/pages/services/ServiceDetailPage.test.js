@@ -483,7 +483,8 @@ describe('ServiceDetailPage', () => {
     expect(runtimeCard.get('[data-testid="topology-open-entry"]').attributes('href')).toBe('https://jf.example.com')
     expect(runtimeCard.find('[data-testid="topology-retiring-node"]').exists()).toBe(true)
     expect(runtimeCard.find('[data-testid="overview-cert-status"]').exists()).toBe(true)
-    expect(runtimeCard.find('[data-testid="overview-reachability"]').exists()).toBe(true)
+    // The only probe in this payload belongs to a previous revision.
+    expect(runtimeCard.find('[data-testid="overview-reachability"]').exists()).toBe(false)
 
     // External client verification command collapses by default and expands on click
     expect(runtimeCard.get('[data-testid="overview-verify-command"]').isVisible()).toBe(false)
@@ -605,6 +606,44 @@ describe('ServiceDetailPage', () => {
     await failedWrapper.get('[data-testid="overview-retry-btn"]').trigger('click')
     await flushPromises()
     expect(mocks.retryService).toHaveBeenCalledWith(1, expect.any(Object))
+  })
+
+  it.each([
+    ['waiting for the new node', { nodes: [{ state: 'pending', name: 'Edge HK' }] }, '等待 Edge HK'],
+    ['failed on the new node', { nodes: [{ state: 'failed', name: 'Edge HK' }] }, 'Edge HK 无法应用配置'],
+    ['certificate failed', { certificate: { state: 'error' } }, '证书不可用'],
+    ['preparing', { cutover: { ...baseWebService.cutover, new_entry_ready: false } }, '查看新旧入口'],
+    ['not awaiting confirmation', { cutover: { ...baseWebService.cutover, awaiting_completion: false } }, '查看新旧入口'],
+    ['automatic', { cutover: { ...baseWebService.cutover, mode: 'replace' } }, '自动停用旧入口']
+  ])('only offers manual completion when ready, excluding %s', async (_, override, message) => {
+    mocks.fetchService.mockResolvedValueOnce({ ...baseWebService, ...override })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="health-tile-access"]').text()).toContain(message)
+    const banner = wrapper.get('[data-testid="overview-cutover-banner"]')
+    expect(banner.text()).not.toContain('新旧入口并行')
+    expect(banner.text()).not.toContain('完成切换')
+    expect(banner.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)
+  })
+
+  it.each([
+    ['bypassed direct failure', [], '配置已生效', null],
+    ['active relay success', [{ agent_id: 'local', status: 'ok' }], '配置已生效', '正常'],
+    ['timeout', [{ agent_id: 'local', status: 'failed', message: 'i/o timeout' }], '检查超时', '检查超时']
+  ])('matches the active path in both access and probe summaries for %s', async (_, active, heading, expected) => {
+    const checks = [
+      ...active.map(item => ({ kind: 'probe', checked_at: '2026-12-16T08:00:00Z', ...item })),
+      { kind: 'probe', agent_id: 'edge-1', status: 'failed', checked_at: '2026-12-16T09:00:00Z' }
+    ]
+    mocks.fetchService.mockResolvedValueOnce({ ...baseWebService, status: 'active', client_check: null, cutover: null, checks })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="health-tile-access"]').text()).toContain(heading)
+    const signal = wrapper.find('[data-testid="overview-reachability"]')
+    if (expected) {
+      expect(signal.text()).toContain(expected)
+      expect(signal.text()).not.toContain('失败')
+    } else expect(signal.exists()).toBe(false)
   })
 
   it('keeps verification commands secondary and updates the next action when the node applies', async () => {

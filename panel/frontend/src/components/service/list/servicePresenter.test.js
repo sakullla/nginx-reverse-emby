@@ -257,6 +257,20 @@ describe('servicePresenter dense row helpers', () => {
     expect(daysUntil('', now)).toBeNull()
   })
 
+  it('requires a ready entry and a pending manual decision before inviting cutover completion', () => {
+    const cutover = { old_entry_serving: true, mode: 'parallel', new_entry_ready: true, awaiting_completion: true }
+    const svc = { status: 'pending', cutover }
+    expect(serviceAttentionSummary(svc, t).reason).toBe('serviceCenter.cutover.cardParallelNotice')
+    for (const override of [{ new_entry_ready: false }, { awaiting_completion: false }, { old_entry_serving: false }]) {
+      const waiting = { ...svc, cutover: { ...cutover, ...override } }
+      expect(serviceAttentionSummary(waiting, t).action.label).toBe('serviceCenter.guide.progress')
+    }
+    expect(serviceAttentionSummary({ ...svc, cutover: { ...cutover, mode: 'replace' } }, t).reason)
+      .toBe('serviceCenter.cutover.cardReplaceNotice')
+    expect(serviceAttentionSummary({ ...svc, nodes: [{ state: 'failed' }] }, t).action.key).toBe('retry')
+    expect(serviceAttentionSummary({ ...svc, nodes: [{ state: 'pending' }] }, t).action.label).toBe('serviceCenter.guide.progress')
+  })
+
   it('uses a client address from the entry machine and never a wildcard or relay host', () => {
     const port = {
       kind: 'port', entry_agent_id: 'edge',

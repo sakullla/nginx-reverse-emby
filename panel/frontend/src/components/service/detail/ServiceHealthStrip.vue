@@ -199,7 +199,8 @@ const attentionItems = computed(() => {
   if (service.cutover) {
     items.push({
       key: 'cutover', tone, text: t('serviceCenter.healthStrip.cutover'),
-      action: 'open', tab: 'overview', actionLabel: t('serviceCenter.actions.manageCutover')
+      action: 'open', tab: 'overview',
+      actionLabel: key === 'cutover' ? t('serviceCenter.actions.manageCutover') : t('serviceCenter.guide.progress')
     })
   }
   if (key === 'probe') {
