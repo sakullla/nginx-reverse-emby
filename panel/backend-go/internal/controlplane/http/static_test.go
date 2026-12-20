@@ -142,7 +142,11 @@ func TestStaticHandlerServesJoinAgentPowerShellScript(t *testing.T) {
 				"New-ScheduledTaskTrigger -AtLogOn -User $currentUser",
 				"Get-DefaultDataDir -PreferSystemScope:$isAdmin",
 				"[System.Text.Encoding]::UTF8.GetBytes($payloadJson)",
-				"& $NssmPath install $ServiceName $psExe '-NoProfile' '-NonInteractive' '-ExecutionPolicy' 'Bypass' '-File' $LauncherPath",
+				"function Install-NativeWindowsService",
+				"function Invoke-UpgradeAgent",
+				"--env-file",
+				"failureflag $ServiceName 1",
+				"D:P(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)",
 			} {
 				if !strings.Contains(body, required) {
 					t.Fatalf("script missing required contract snippet %q", required)

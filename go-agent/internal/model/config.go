@@ -169,9 +169,9 @@ type RelayTimeoutConfig struct {
 
 func Default() Config {
 	return Config{
-		AgentID:           defaultAgentID,
-		AgentName:         defaultAgentName,
-		DataDir:           defaultDataDir,
+		AgentID:           defaultAgentIDForOS(),
+		AgentName:         defaultAgentNameForOS(),
+		DataDir:           defaultDataDirForOS(),
 		HeartbeatInterval: defaultHeartbeat,
 		HTTPTransport: HTTPTransportConfig{
 			DialTimeout:           30 * time.Second,
@@ -592,4 +592,30 @@ func hashFile(path string) string {
 		return ""
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func resolveWindowsDataDir(getenv func(string) string) string {
+	lookup := func(keys ...string) string {
+		if getenv == nil {
+			return ""
+		}
+		for _, key := range keys {
+			if value := strings.TrimSpace(getenv(key)); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	base := lookup("ProgramData", "PROGRAMDATA")
+	if base == "" {
+		base = lookup("LOCALAPPDATA", "LocalAppData")
+	}
+	if base == "" {
+		base = `C:\ProgramData`
+	}
+	base = strings.TrimRight(base, `\/`)
+	if base == "" {
+		return `C:\ProgramData\nre-agent`
+	}
+	return base + `\nre-agent`
 }

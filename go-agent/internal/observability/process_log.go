@@ -273,8 +273,18 @@ func (h *teeSlogHandler) WithGroup(name string) slog.Handler {
 // InstallProcessLogCapture hooks standard log and slog.Default() into the given
 // ring buffer while still forwarding all output to stderr. Safe to call multiple times.
 func InstallProcessLogCapture(buf *ProcessLogBuffer) {
+	InstallProcessLogCaptureTo(buf, os.Stderr)
+}
+
+// InstallProcessLogCaptureTo hooks standard log and slog.Default() into the given
+// ring buffer while forwarding output to sink (defaults to os.Stderr when nil).
+// Safe to call multiple times.
+func InstallProcessLogCaptureTo(buf *ProcessLogBuffer, sink io.Writer) {
 	if buf == nil {
 		buf = DefaultProcessLogBuffer()
+	}
+	if sink == nil {
+		sink = os.Stderr
 	}
 	installProcessLogCaptureMu.Lock()
 	defer installProcessLogCaptureMu.Unlock()
@@ -282,11 +292,11 @@ func InstallProcessLogCapture(buf *ProcessLogBuffer) {
 		return
 	}
 	processLogCaptureInstalled = true
-	log.SetOutput(io.MultiWriter(os.Stderr, buf.LineWriter("stderr")))
-	// Wrap a fresh stderr slog handler directly rather than slog.Default().Handler()
+	log.SetOutput(io.MultiWriter(sink, buf.LineWriter("stderr")))
+	// Wrap a fresh slog handler directly rather than slog.Default().Handler()
 	// (whose defaultHandler delegates to log.Default()), avoiding double-capture and
 	// ensuring every slog attribute passes through teeSlogHandler redaction once.
-	wrapped := slog.New(buf.WrapSlogHandler(slog.NewTextHandler(os.Stderr, nil)))
+	wrapped := slog.New(buf.WrapSlogHandler(slog.NewTextHandler(sink, nil)))
 	slog.SetDefault(wrapped)
 	defaultRecorder.SetLogger(wrapped)
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"unsafe"
 
@@ -17,6 +18,8 @@ var (
 	hostMetricsKernel32           = windows.NewLazySystemDLL("kernel32.dll")
 	hostMetricsGetSystemTimes     = hostMetricsKernel32.NewProc("GetSystemTimes")
 	hostMetricsGlobalMemoryStatus = hostMetricsKernel32.NewProc("GlobalMemoryStatusEx")
+	hostMetricsIphlpapi           = windows.NewLazySystemDLL("iphlpapi.dll")
+	hostMetricsGetIfEntry2        = hostMetricsIphlpapi.NewProc("GetIfEntry2")
 )
 
 type memoryStatusEx struct {
@@ -79,9 +82,10 @@ func readDiskUsage(ctx context.Context, path string) (*diskSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	absolutePath, err := filepath.Abs(path)
+	resolved := resolveWindowsDiskPath(path, os.Getenv)
+	absolutePath, err := filepath.Abs(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("resolve filesystem path %q: %w", path, err)
+		return nil, fmt.Errorf("resolve filesystem path %q: %w", resolved, err)
 	}
 	pathPointer, err := windows.UTF16PtrFromString(absolutePath)
 	if err != nil {
@@ -109,22 +113,14 @@ func readNetworkCounters(ctx context.Context) ([]networkCounter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list network interfaces: %w", err)
 	}
-	counters := make([]networkCounter, 0, len(interfaces))
-	for _, networkInterface := range interfaces {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	return collectWindowsNetworkCounters(ctx, interfaces, func(index int) (uint32, uint64, uint64, error) {
+		row := windows.MibIfRow2{InterfaceIndex: uint32(index)}
+		r0, _, _ := hostMetricsGetIfEntry2.Call(uintptr(unsafe.Pointer(&row)))
+		if r0 != 0 {
+			return 0, 0, 0, windows.Errno(r0)
 		}
-		row := windows.MibIfRow2{InterfaceIndex: uint32(networkInterface.Index)}
-		if err := windows.GetIfEntry2Ex(windows.MibIfTableNormal, &row); err != nil {
-			return nil, fmt.Errorf("read network interface %q: %w", networkInterface.Name, err)
-		}
-		counters = append(counters, networkCounter{
-			Name:      networkInterface.Name,
-			BytesRecv: row.InOctets,
-			BytesSent: row.OutOctets,
-		})
-	}
-	return counters, nil
+		return row.Type, row.InOctets, row.OutOctets, nil
+	})
 }
 
 func filetimeTicks(value windows.Filetime) uint64 {

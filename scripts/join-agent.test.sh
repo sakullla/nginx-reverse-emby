@@ -944,4 +944,32 @@ if ! grep -Fq 'rm -f /usr/local/bin/nginx-reverse-emby-agent-uninstall.sh' "$uni
     exit 1
 fi
 
+ps1_script="${script_dir}/join-agent.ps1"
+if [ ! -f "$ps1_script" ]; then
+    printf 'missing Windows join script: %s\n' "$ps1_script" >&2
+    exit 1
+fi
+for required_ps1_pattern in \
+    '[Net.SecurityProtocolType]::Tls12' \
+    '[switch]$Upgrade' \
+    '[switch]$Repair' \
+    'PROCESSOR_ARCHITEW6432' \
+    'D:P(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)' \
+    '--env-file' \
+    'failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/30000' \
+    'failureflag $ServiceName 1' \
+    'function Install-NativeWindowsService' \
+    'function Invoke-UpgradeAgent' \
+    'function Install-VerifiedBinary' \
+    'Remove-LegacyScheduledTask' \
+    'Test-IsNssmManagedService' \
+    '__DEFAULT_MASTER_URL__' \
+    '__DEFAULT_ASSET_BASE_URL__'
+do
+    if ! grep -Fq -- "$required_ps1_pattern" "$ps1_script"; then
+        printf 'join-agent.ps1 missing required contract pattern: %s\n' "$required_ps1_pattern" >&2
+        exit 1
+    fi
+done
+
 printf 'join-agent manifest and PKI credential tests passed\n'

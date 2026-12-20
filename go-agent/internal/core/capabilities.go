@@ -21,7 +21,7 @@ func HotUpgradeCapabilityNames(goos, goarch string, selfCheckReady bool) []strin
 		return nil
 	}
 	capabilities := []string{PackageManifestCapability}
-	if selfCheckReady {
+	if selfCheckReady && SupportsHotUpgrade(goos, goarch) {
 		capabilities = append(capabilities, GenerationCapabilityV1, HotUpgradeCapabilityV1)
 	}
 	return capabilities

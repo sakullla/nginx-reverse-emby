@@ -44,19 +44,41 @@ func moveFileWriteThrough(source, target string, replace bool) error {
 // through these write-through commit operations instead.
 func syncDirectory(string) error { return nil }
 
-func restrictPath(path string, directory bool) error {
+func currentWindowsPrivateACLPolicy() (windowsPrivateACLPolicy, *windows.SID, *windows.SID, *windows.SID, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return windowsPrivateACLPolicy{}, nil, nil, nil, err
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return windowsPrivateACLPolicy{}, nil, nil, nil, err
+	}
+	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return windowsPrivateACLPolicy{}, nil, nil, nil, err
+	}
+	isSystem := user.User.Sid.Equals(system)
+	isAdmin := false
+	if !isSystem {
+		// Token(0) asks CheckTokenMembership to evaluate the current thread or
+		// process token safely without failing with ERROR_NO_IMPERSONATION_TOKEN.
+		isAdmin, _ = windows.Token(0).IsMember(administrators)
+	}
+	policy := windowsPrivateACLPolicy{
+		Privileged:        isSystem || isAdmin,
+		CurrentUserSID:    user.User.Sid.String(),
+		SystemSID:         system.String(),
+		AdministratorsSID: administrators.String(),
+	}
+	return policy, user.User.Sid, system, administrators, nil
+}
+
+func restrictPath(path string, directory bool) error {
+	policy, userSID, systemSID, administratorsSID, err := currentWindowsPrivateACLPolicy()
 	if err != nil {
 		return err
 	}
-	inheritance := ""
-	if directory {
-		inheritance = "OICI"
-	}
-	descriptor, err := windows.SecurityDescriptorFromString(fmt.Sprintf(
-		"D:P(A;%s;GA;;;%s)(A;%s;GA;;;SY)(A;%s;GA;;;BA)",
-		inheritance, user.User.Sid.String(), inheritance, inheritance,
-	))
+	descriptor, err := windows.SecurityDescriptorFromString(policy.sddl(directory))
 	if err != nil {
 		return err
 	}
@@ -64,10 +86,18 @@ func restrictPath(path string, directory bool) error {
 	if err != nil {
 		return err
 	}
+	ownerSID := userSID
+	if policy.Privileged {
+		if userSID.Equals(systemSID) {
+			ownerSID = systemSID
+		} else {
+			ownerSID = administratorsSID
+		}
+	}
 	if err := windows.SetNamedSecurityInfo(
 		path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		user.User.Sid, nil, acl, nil,
+		ownerSID, nil, acl, nil,
 	); err != nil {
 		return err
 	}
@@ -105,28 +135,18 @@ func verifyPrivateSecurityDescriptor(descriptor *windows.SECURITY_DESCRIPTOR, di
 	if err != nil || dacl == nil {
 		return fmt.Errorf("PKI path has no restrictive DACL: %s", path)
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	policy, _, _, _, err := currentWindowsPrivateACLPolicy()
 	if err != nil {
 		return err
 	}
 	owner, _, err := descriptor.Owner()
-	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+	if err != nil || owner == nil {
 		return fmt.Errorf("PKI path owner is not the current process identity: %s", path)
 	}
-	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	if err != nil {
+	if err := policy.verifyOwner(owner.String(), path); err != nil {
 		return err
 	}
-	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
-		return err
-	}
-	wanted := map[string]struct{}{
-		user.User.Sid.String():  {},
-		system.String():         {},
-		administrators.String(): {},
-	}
-	seen := make(map[string]struct{}, len(wanted))
+	aceSIDs := make([]string, 0, dacl.AceCount)
 	for index := uint32(0); index < uint32(dacl.AceCount); index++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, index, &ace); err != nil {
@@ -144,18 +164,9 @@ func verifyPrivateSecurityDescriptor(descriptor *windows.SECURITY_DESCRIPTOR, di
 			return fmt.Errorf("PKI path DACL mask %#x does not grant its owner full control: %s", ace.Mask, path)
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		name := sid.String()
-		if _, ok := wanted[name]; !ok {
-			return fmt.Errorf("PKI path DACL grants an unexpected principal %s: %s", name, path)
-		}
-		seen[name] = struct{}{}
+		aceSIDs = append(aceSIDs, sid.String())
 	}
-	for name := range wanted {
-		if _, ok := seen[name]; !ok {
-			return fmt.Errorf("PKI path DACL omits required principal %s: %s", name, path)
-		}
-	}
-	return nil
+	return policy.verifyPrincipals(aceSIDs, path)
 }
 
 func migratePrivatePath(path string, directory bool) error {

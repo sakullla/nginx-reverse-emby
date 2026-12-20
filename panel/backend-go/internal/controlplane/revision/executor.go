@@ -671,7 +671,7 @@ func snapshotForTargetPackageEligibility(snapshot storage.Snapshot, target Targe
 		return snapshot
 	}
 	switch strings.ToLower(strings.TrimSpace(target.Platform)) {
-	case "linux-amd64", "linux-arm64":
+	case "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64":
 	default:
 		snapshot.VersionPackage = nil
 		return snapshot

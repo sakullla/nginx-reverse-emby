@@ -36,6 +36,7 @@ import (
 	stdruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,6 +110,7 @@ type App struct {
 	hotRestartDrainTimeout time.Duration
 	hotRestartChild        bool
 	coldRestart            coldRestartFunc
+	restartRequested       atomic.Bool
 	processStreams         *ingress.ProcessStreamRegistry
 	processPackets         *ingress.ProcessPacketRegistry
 }
@@ -579,7 +581,7 @@ func New(cfg Config) (*App, error) {
 		executablePath,
 		os.Args,
 		os.Environ(),
-		app.hotRestartReplacement,
+		app.packageReplacementExec(),
 		nil,
 	)
 	app.setConfiguredModules(modules)
@@ -1096,6 +1098,7 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 	}
 	if err := syncOnce(); err != nil {
 		if errors.Is(err, core.ErrRestartRequested) {
+			a.restartRequested.Store(true)
 			return nil
 		}
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -1137,6 +1140,7 @@ func (a *App) runControlLoop(ctx context.Context, startup Snapshot) error {
 			return nil
 		case <-ticker.C:
 			if err := syncOnce(); errors.Is(err, core.ErrRestartRequested) {
+				a.restartRequested.Store(true)
 				return nil
 			}
 		}

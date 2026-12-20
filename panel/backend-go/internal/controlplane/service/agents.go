@@ -2457,9 +2457,9 @@ func (s *agentService) resolveDesiredPackage(pkg *storage.VersionPackage, platfo
 
 func supportsBundledAgentPackage(platform string) bool {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
-	case "linux-amd64", "linux-arm64":
-		// Heartbeat delivery is the compatibility channel that upgrades legacy
-		// Linux agents before they can advertise package_manifest_v1.
+	case "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64":
+		// Heartbeat delivery is the compatibility channel that serves bundled
+		// agent packages for supported Linux and Windows platforms.
 		return true
 	default:
 		return false
@@ -2473,7 +2473,7 @@ func (s *agentService) bundledAgentPackageInfo(platform string) *storage.Version
 }
 
 func bundledAgentPackageInfoCached(assetRoot string, platform string, mu *sync.Mutex, cache map[string]bundledPackageCacheEntry) *storage.VersionPackage {
-	normalizedPlatform := strings.TrimSpace(platform)
+	normalizedPlatform := strings.ToLower(strings.TrimSpace(platform))
 	normalizedRoot := strings.TrimSpace(assetRoot)
 	if normalizedPlatform == "" || normalizedRoot == "" {
 		return nil
@@ -2482,6 +2482,9 @@ func bundledAgentPackageInfoCached(assetRoot string, platform string, mu *sync.M
 		return nil
 	}
 	filename := "nre-agent-" + normalizedPlatform
+	if strings.HasPrefix(normalizedPlatform, "windows-") {
+		filename += ".exe"
+	}
 	assetPath := filepath.Join(normalizedRoot, filename)
 	info, err := os.Stat(assetPath)
 	if err != nil || info.IsDir() {

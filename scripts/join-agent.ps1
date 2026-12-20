@@ -1,19 +1,30 @@
 <#
 .SYNOPSIS
-    Join a Windows host to an NRE (Nginx Reverse Emby) control plane as a Go Agent.
+    Join, upgrade, or uninstall a Windows host as an NRE (Nginx Reverse Emby) Go Agent.
 
 .DESCRIPTION
     Downloads nre-agent-windows-{amd64|arm64}.exe and its manifest, verifies SHA-256 and size,
     registers the agent (supports pinned-CA PKI enrollment via enroll-control, direct one-time
     PKI enrollment token registration with local ECDSA P-256 key/CSR/response staging, and
     legacy fixed register tokens), persists configuration with restricted Windows ACLs, and
-    installs a background Windows Scheduled Task (or NSSM Windows Service when available).
+    installs a native Windows Service (no NSSM required) when running as Administrator or a
+    Windows Scheduled Task fallback for non-admin / -InstallTask installs.
+
+    Use -Upgrade (or -Repair) to verify and replace an existing agent binary using saved
+    agent.env settings (from panel assets or GitHub Releases via -AssetBaseUrl) and migrate
+    or restart the Windows Service cleanly.
 
 .EXAMPLE
     & ([scriptblock]::Create((irm 'https://panel.example.com/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
 
 .EXAMPLE
     .\join-agent.ps1 -MasterUrl 'http://192.168.1.10:8080' -RegisterToken 'TOKEN' -FixedRegisterToken -InstallService
+
+.EXAMPLE
+    & ([scriptblock]::Create((irm 'https://panel.example.com/panel-api/public/join-agent.ps1'))) -Upgrade
+
+.EXAMPLE
+    .\join-agent.ps1 -Upgrade -AssetBaseUrl 'https://github.com/owner/repo/releases/latest/download'
 
 .EXAMPLE
     .\join-agent.ps1 -Uninstall
@@ -38,6 +49,8 @@ param(
     [switch]$ForcePkiReenroll,
     [switch]$InstallService,
     [switch]$InstallTask,
+    [switch]$Upgrade,
+    [switch]$Repair,
     [switch]$Uninstall,
     [switch]$Help
 )
@@ -57,24 +70,34 @@ if ($DefaultMasterUrl -like '__DEFAULT_*__') { $DefaultMasterUrl = '' }
 if ($DefaultAssetBaseUrl -like '__DEFAULT_*__') { $DefaultAssetBaseUrl = '' }
 
 $ServiceName = 'nre-agent'
+$ServiceDisplayName = 'NRE Go Agent'
+$ServiceDescription = 'NRE (Nginx Reverse Emby) Go Agent'
 $ScheduledTaskName = 'NRE-Agent'
+$script:UseSystemScopeAcl = $false
 
 function Show-Usage {
     $exampleMaster = if ($DefaultMasterUrl) { $DefaultMasterUrl } else { 'https://panel.example.com' }
     Write-Output @"
 Usage:
   join-agent.ps1 -RegisterToken TOKEN [options]
+  join-agent.ps1 -Upgrade [-MasterUrl URL] [-AssetBaseUrl URL] [-DataDir DIR]
+  join-agent.ps1 -Repair  [-MasterUrl URL] [-AssetBaseUrl URL] [-DataDir DIR]
   join-agent.ps1 -Uninstall [-DataDir DIR]
 
 Required for join:
   -RegisterToken TOKEN         Master registration token (or one-time PKI enrollment token)
+
+Modes:
+  -Upgrade                     Upgrade existing agent binary (SHA-256 verified) and migrate/restart service
+  -Repair                      Alias for -Upgrade (repairs binary, ACLs, and native Windows Service)
+  -Uninstall                   Stop and remove local NRE Agent runtime
 
 Optional:
   -MasterUrl URL               Master control-plane URL, including any proxy prefix
   -ControlUrl URL              Dedicated Agent HTTPS origin
   -ControlCaSha256 HEX         Trusted enrollment CA fingerprint (SHA-256 hex)
   -ControlTransportMode MODE   Agent transport policy (compat or strict)
-  -AssetBaseUrl URL            Control-plane asset base URL
+  -AssetBaseUrl URL            Agent asset base URL (panel /panel-api/public/agent-assets or GitHub Releases URL)
   -AgentName NAME              Agent display name (default: current hostname)
   -AgentToken TOKEN            Agent heartbeat token (default: auto-generated)
   -AgentUrl URL                Optional public URL for display / direct access
@@ -85,14 +108,15 @@ Optional:
   -ManifestUrl URL             Manifest URL override (requires -BinaryUrl)
   -FixedRegisterToken          Use reusable master token with legacy registration (no Relay mTLS)
   -ForcePkiReenroll            Re-enroll tunnel certificate
-  -InstallService              Install and start background service / startup scheduled task
+  -InstallService              Install and start native Windows Service (Administrator; Scheduled Task fallback for non-admin)
   -InstallTask                 Install and start native Windows Scheduled Task
-  -Uninstall                   Stop and remove local NRE Agent runtime
   -Help                        Show this help message
 
 Examples:
   & ([scriptblock]::Create((irm '$exampleMaster/join-agent.ps1'))) -RegisterToken 'TOKEN' -InstallService
   .\join-agent.ps1 -MasterUrl '$exampleMaster' -RegisterToken 'TOKEN' -FixedRegisterToken -InstallService
+  & ([scriptblock]::Create((irm '$exampleMaster/panel-api/public/join-agent.ps1'))) -Upgrade
+  .\join-agent.ps1 -Upgrade -AssetBaseUrl 'https://github.com/owner/repo/releases/latest/download'
   .\join-agent.ps1 -Uninstall
 "@
 }
@@ -307,11 +331,20 @@ function Get-Sha256HexBytes {
 function Set-RestrictedAcl {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][ValidateSet('directory', 'file')][string]$Kind
+        [Parameter(Mandatory = $true)][ValidateSet('directory', 'file')][string]$Kind,
+        [Nullable[bool]]$SystemScope = $null
     )
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $useSystemScope = if ($null -ne $SystemScope) { [bool]$SystemScope } else { [bool]$script:UseSystemScopeAcl }
     $inheritance = if ($Kind -eq 'directory') { 'OICI' } else { '' }
-    $sddl = "D:P(A;$inheritance;GA;;;$sid)(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
+    if ($useSystemScope) {
+        # In admin/system scope, restrict DACL to NT AUTHORITY\SYSTEM and BUILTIN\Administrators
+        # without an individual admin SID so the SYSTEM service and elevated admin tools share
+        # a clean, deterministic security descriptor.
+        $sddl = "D:P(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
+    } else {
+        $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $sddl = "D:P(A;$inheritance;GA;;;$sid)(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
+    }
     $sections = [System.Security.AccessControl.AccessControlSections]::Access
     $acl = Get-Acl -LiteralPath $Path
     if ($null -eq $acl) {
@@ -319,6 +352,57 @@ function Set-RestrictedAcl {
     }
     $acl.SetSecurityDescriptorSddlForm($sddl, $sections)
     Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Clear-ReadOnlyAttribute {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        return
+    }
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and (($item.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+            $item.Attributes = $item.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)
+        }
+    } catch {
+    }
+}
+
+function Remove-FileBestEffort {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return
+    }
+    try {
+        Clear-ReadOnlyAttribute -Path $Path
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    } catch {
+    }
+}
+
+function Repair-PrivateTreeAcl {
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDataDir,
+        [Parameter(Mandatory = $true)][string]$EnvPath
+    )
+    if (Test-Path -LiteralPath $EnvPath -PathType Leaf) {
+        Assert-SafeNonSymlinkPath -Path $EnvPath -ExpectedKind 'file' -Label 'Agent env file'
+        Set-RestrictedAcl -Path $EnvPath -Kind 'file'
+    }
+    $pkiRoot = Join-Path $RootDataDir 'pki'
+    if (-not (Test-Path -LiteralPath $pkiRoot -PathType Container)) {
+        return
+    }
+    Assert-SafeNonSymlinkPath -Path $pkiRoot -ExpectedKind 'directory' -Label 'PKI directory'
+    Set-RestrictedAcl -Path $pkiRoot -Kind 'directory'
+    $items = Get-ChildItem -LiteralPath $pkiRoot -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($item in $items) {
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            continue
+        }
+        $kind = if ($item.PSIsContainer) { 'directory' } else { 'file' }
+        Set-RestrictedAcl -Path $item.FullName -Kind $kind
+    }
 }
 
 function Assert-SafeNonSymlinkPath {
@@ -1269,6 +1353,190 @@ function Stage-PkiRegistrationResponse {
     }
 }
 
+function Invoke-ScCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Arguments,
+        [switch]$IgnoreError
+    )
+    $scExe = Join-Path $env:SystemRoot 'System32\sc.exe'
+    if (-not (Test-Path -LiteralPath $scExe -PathType Leaf)) {
+        $scExe = 'sc.exe'
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $scExe
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $psi
+    [void]$process.Start()
+
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    $process.WaitForExit()
+    $stdout = $stdoutTask.GetAwaiter().GetResult()
+    $stderr = $stderrTask.GetAwaiter().GetResult()
+
+    if (-not $IgnoreError -and $process.ExitCode -ne 0) {
+        $detail = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join ' '
+        $detail = ($detail -replace '[\r\n]+', ' ').Trim()
+        throw "sc.exe $Arguments failed (exit code $($process.ExitCode)): $detail"
+    }
+
+    return [pscustomobject]@{
+        ExitCode = $process.ExitCode
+        Stdout   = $stdout
+        Stderr   = $stderr
+    }
+}
+
+function Wait-ServiceStatus {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$DesiredStatus,
+        [int]$TimeoutSeconds = 15,
+        [switch]$AllowMissing
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+        if ($null -eq $svc) {
+            if ($AllowMissing) {
+                return $true
+            }
+            return $false
+        }
+        if ([string]$svc.Status -ieq $DesiredStatus) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    $finalSvc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if ($null -eq $finalSvc) {
+        return [bool]$AllowMissing
+    }
+    return ([string]$finalSvc.Status -ieq $DesiredStatus)
+}
+
+function Test-IsNssmManagedService {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    try {
+        if (-not (Test-Path -LiteralPath $regPath)) {
+            return $false
+        }
+        $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue
+        $imagePath = [string](Get-JsonPropertyValue -Object $props -Name 'ImagePath')
+        if ($imagePath -match '(?i)nssm(\.exe)?\b') {
+            return $true
+        }
+        $paramsPath = Join-Path $regPath 'Parameters'
+        if (Test-Path -LiteralPath $paramsPath) {
+            $paramProps = Get-ItemProperty -LiteralPath $paramsPath -ErrorAction SilentlyContinue
+            $nssmApp = [string](Get-JsonPropertyValue -Object $paramProps -Name 'Application')
+            if (-not [string]::IsNullOrWhiteSpace($nssmApp)) {
+                return $true
+            }
+        }
+    } catch {
+    }
+    return $false
+}
+
+function Get-InstalledServiceDataDir {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    try {
+        if (-not (Test-Path -LiteralPath $regPath)) {
+            return ''
+        }
+        $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue
+        $imagePath = [string](Get-JsonPropertyValue -Object $props -Name 'ImagePath')
+        if ([string]::IsNullOrWhiteSpace($imagePath)) {
+            return ''
+        }
+        if ($imagePath -match '--env-file\s+"([^"]+)"') {
+            return (Split-Path -Parent $Matches[1])
+        }
+        if ($imagePath -match '--env-file\s+([^\s]+)') {
+            return (Split-Path -Parent $Matches[1])
+        }
+        if ($imagePath -match '"([^"]+\\bin\\nre-agent\.exe)"') {
+            return (Split-Path -Parent (Split-Path -Parent $Matches[1]))
+        }
+    } catch {
+    }
+    return ''
+}
+
+function Remove-LegacyScheduledTask {
+    if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+        $task = Get-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+        if ($null -ne $task) {
+            try {
+                Stop-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+            } catch {
+            }
+            if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $ScheduledTaskName -Confirm:$false -ErrorAction SilentlyContinue
+            }
+            Write-Host "[SERVICE] Removed legacy Windows Scheduled Task: $ScheduledTaskName"
+        }
+    } else {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & schtasks.exe /Query /TN $ScheduledTaskName 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $null = & schtasks.exe /End /TN $ScheduledTaskName 2>$null
+                $null = & schtasks.exe /Delete /TN $ScheduledTaskName /F 2>$null
+                Write-Host "[SERVICE] Removed legacy Windows Scheduled Task: $ScheduledTaskName"
+            }
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+    }
+}
+
+function Remove-ExistingWindowsService {
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($null -eq $svc) {
+        return
+    }
+    if ($svc.Status -ne 'Stopped') {
+        try {
+            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+        } catch {
+        }
+        [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
+    }
+
+    $wasNssm = Test-IsNssmManagedService -Name $ServiceName
+    $nssmCmd = Get-Command nssm.exe -ErrorAction SilentlyContinue
+    if ($wasNssm -and $null -ne $nssmCmd) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & $nssmCmd.Source remove $ServiceName confirm 2>$null
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+    } else {
+        [void](Invoke-ScCommand -Arguments "delete $ServiceName" -IgnoreError)
+    }
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($null -eq (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 function Stop-ExistingWindowsAgent {
     param([string]$TargetBinPath)
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
@@ -1286,19 +1554,82 @@ function Stop-ExistingWindowsAgent {
             Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
         } catch {
         }
+        [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
     }
     if (-not [string]::IsNullOrWhiteSpace($TargetBinPath)) {
         $normalizedTarget = [System.IO.Path]::GetFullPath($TargetBinPath)
+        $stoppedAny = $false
         Get-Process -Name 'nre-agent' -ErrorAction SilentlyContinue | ForEach-Object {
             try {
                 if ($_.Path -and ([System.IO.Path]::GetFullPath($_.Path) -ieq $normalizedTarget)) {
                     Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+                    $stoppedAny = $true
                 }
             } catch {
             }
         }
-        Start-Sleep -Milliseconds 400
+        if ($stoppedAny) {
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while ([DateTime]::UtcNow -lt $deadline) {
+                $stillRunning = @(Get-Process -Name 'nre-agent' -ErrorAction SilentlyContinue | Where-Object {
+                    try {
+                        $_.Path -and ([System.IO.Path]::GetFullPath($_.Path) -ieq $normalizedTarget)
+                    } catch {
+                        $false
+                    }
+                })
+                if ($stillRunning.Count -eq 0) {
+                    break
+                }
+                Start-Sleep -Milliseconds 200
+            }
+        } else {
+            Start-Sleep -Milliseconds 300
+        }
     }
+}
+
+function Install-VerifiedBinary {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourcePath,
+        [Parameter(Mandatory = $true)][string]$DestPath
+    )
+    $oldPath = "$DestPath.old"
+    $sourceManifest = "$SourcePath.manifest.json"
+    $destManifest = "$DestPath.manifest.json"
+
+    Remove-FileBestEffort -Path $oldPath
+    Clear-ReadOnlyAttribute -Path $DestPath
+
+    $replaced = $false
+    try {
+        Move-Item -LiteralPath $SourcePath -Destination $DestPath -Force
+        $replaced = $true
+    } catch {
+        if (Test-Path -LiteralPath $DestPath -PathType Leaf) {
+            Move-Item -LiteralPath $DestPath -Destination $oldPath -Force
+            try {
+                Move-Item -LiteralPath $SourcePath -Destination $DestPath -Force
+                $replaced = $true
+            } catch {
+                if (-not (Test-Path -LiteralPath $DestPath -PathType Leaf) -and (Test-Path -LiteralPath $oldPath -PathType Leaf)) {
+                    try {
+                        Move-Item -LiteralPath $oldPath -Destination $DestPath -Force
+                    } catch {
+                    }
+                }
+                throw
+            }
+        } else {
+            throw
+        }
+    }
+
+    if ($replaced -and (Test-Path -LiteralPath $sourceManifest -PathType Leaf)) {
+        Clear-ReadOnlyAttribute -Path $destManifest
+        Move-Item -LiteralPath $sourceManifest -Destination $destManifest -Force
+    }
+    Remove-FileBestEffort -Path $oldPath
 }
 
 function Write-AgentLauncher {
@@ -1371,9 +1702,9 @@ function Install-ScheduledTaskRuntime {
             -RestartCount 999 `
             -RestartInterval (New-TimeSpan -Minutes 1)
 
-        Register-ScheduledTask -TaskName $ScheduledTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'NRE Go Agent' -Force | Out-Null
+        Register-ScheduledTask -TaskName $ScheduledTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description $ServiceDisplayName -Force | Out-Null
         Start-ScheduledTask -TaskName $ScheduledTaskName
-        Write-Host "[JOIN] Installed and started Windows Scheduled Task: $ScheduledTaskName"
+        Write-Host "[SERVICE] Installed and started Windows Scheduled Task: $ScheduledTaskName"
         return
     }
 
@@ -1388,45 +1719,189 @@ function Install-ScheduledTaskRuntime {
         throw "Failed to create Scheduled Task '$ScheduledTaskName' via schtasks.exe (exit code $LASTEXITCODE)"
     }
     & schtasks.exe /Run /TN $ScheduledTaskName | Out-Null
-    Write-Host "[JOIN] Installed and started Windows Scheduled Task: $ScheduledTaskName"
+    Write-Host "[SERVICE] Installed and started Windows Scheduled Task: $ScheduledTaskName"
 }
 
-function Install-NssmServiceRuntime {
+function Install-NativeWindowsService {
     param(
-        [Parameter(Mandatory = $true)][string]$NssmPath,
-        [Parameter(Mandatory = $true)][string]$LauncherPath,
-        [Parameter(Mandatory = $true)][string]$WorkingDir
+        [Parameter(Mandatory = $true)][string]$BinPath,
+        [Parameter(Mandatory = $true)][string]$EnvPath,
+        [Parameter(Mandatory = $true)][string]$RootDataDir
     )
-    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) {
-        $psExe = 'powershell.exe'
-    }
+    Ensure-RealDirectory -Path (Join-Path $RootDataDir 'logs')
+
+    # Clean up any legacy Scheduled Task so only the native Windows Service runs.
+    Remove-LegacyScheduledTask
+
+    $scBinPath = '\"' + $BinPath + '\" --env-file \"' + $EnvPath + '\"'
     $existingSvc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    $configuredInPlace = $false
+
     if ($null -ne $existingSvc) {
-        & $NssmPath remove $ServiceName confirm | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "nssm remove failed with exit code $LASTEXITCODE"
+        if ($existingSvc.Status -ne 'Stopped') {
+            try {
+                Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+            } catch {
+            }
+            [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
+        }
+
+        if (Test-IsNssmManagedService -Name $ServiceName) {
+            Write-Host "[SERVICE] Migrating legacy NSSM service '$ServiceName' to native Windows Service..."
+            Remove-ExistingWindowsService
+        } else {
+            $configRes = Invoke-ScCommand -Arguments "config $ServiceName binPath= `"$scBinPath`" start= auto obj= LocalSystem DisplayName= `"$ServiceDisplayName`"" -IgnoreError
+            if ($configRes.ExitCode -eq 0) {
+                $configuredInPlace = $true
+            } else {
+                Remove-ExistingWindowsService
+            }
         }
     }
-    & $NssmPath install $ServiceName $psExe '-NoProfile' '-NonInteractive' '-ExecutionPolicy' 'Bypass' '-File' $LauncherPath | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "nssm install failed with exit code $LASTEXITCODE"
+
+    if (-not $configuredInPlace) {
+        [void](Invoke-ScCommand -Arguments "create $ServiceName binPath= `"$scBinPath`" start= auto DisplayName= `"$ServiceDisplayName`"")
     }
-    & $NssmPath set $ServiceName AppDirectory $WorkingDir | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm set AppDirectory failed with exit code $LASTEXITCODE" }
-    & $NssmPath set $ServiceName DisplayName 'NRE Go Agent' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm set DisplayName failed with exit code $LASTEXITCODE" }
-    & $NssmPath set $ServiceName Start SERVICE_AUTO_START | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm set Start failed with exit code $LASTEXITCODE" }
-    & $NssmPath set $ServiceName AppStdout (Join-Path $WorkingDir 'agent.stdout.log') | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm set AppStdout failed with exit code $LASTEXITCODE" }
-    & $NssmPath set $ServiceName AppStderr (Join-Path $WorkingDir 'agent.stderr.log') | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "nssm set AppStderr failed with exit code $LASTEXITCODE" }
-    & $NssmPath start $ServiceName | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "nssm start failed with exit code $LASTEXITCODE"
+
+    [void](Invoke-ScCommand -Arguments "description $ServiceName `"$ServiceDescription`"" -IgnoreError)
+    # Configure SCM automatic recovery for both unexpected crashes and planned self-update restarts.
+    [void](Invoke-ScCommand -Arguments "failure $ServiceName reset= 86400 actions= restart/5000/restart/15000/restart/30000")
+    [void](Invoke-ScCommand -Arguments "failureflag $ServiceName 1")
+
+    Start-Service -Name $ServiceName
+    if (-not (Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Running' -TimeoutSeconds 15)) {
+        $logPath = Join-Path (Join-Path $RootDataDir 'logs') 'agent.log'
+        throw "Windows Service '$ServiceName' failed to reach Running state. Inspect logs at: $logPath"
     }
-    Write-Host "[JOIN] Installed and started Windows Service via NSSM: $ServiceName"
+
+    $logFile = Join-Path (Join-Path $RootDataDir 'logs') 'agent.log'
+    Write-Host "[SERVICE] Installed and started native Windows Service: $ServiceName ($ServiceDisplayName)"
+    Write-Host "[SERVICE] Logs:    $logFile"
+    Write-Host "[SERVICE] Manage:  Get-Service $ServiceName | Restart-Service $ServiceName"
+}
+
+function Resolve-ExistingInstallDir {
+    param(
+        [string]$ExplicitDataDir,
+        [bool]$IsAdmin
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ExplicitDataDir)) {
+        return [System.IO.Path]::GetFullPath($ExplicitDataDir)
+    }
+    $sysDir = Get-DefaultDataDir -PreferSystemScope:$true
+    $usrDir = Get-DefaultDataDir -PreferSystemScope:$false
+    $candidates = if ($IsAdmin) { @($sysDir, $usrDir) } else { @($usrDir, $sysDir) }
+    foreach ($candidate in $candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath (Join-Path $candidate 'agent.env') -PathType Leaf)) {
+            return [System.IO.Path]::GetFullPath($candidate)
+        }
+    }
+    $svcDir = Get-InstalledServiceDataDir -Name $ServiceName
+    if (-not [string]::IsNullOrWhiteSpace($svcDir) -and (Test-Path -LiteralPath (Join-Path $svcDir 'agent.env') -PathType Leaf)) {
+        return [System.IO.Path]::GetFullPath($svcDir)
+    }
+    return [System.IO.Path]::GetFullPath((Get-DefaultDataDir -PreferSystemScope:$IsAdmin))
+}
+
+function Invoke-UpgradeAgent {
+    param(
+        [bool]$IsAdmin,
+        [string]$Arch,
+        [string]$Platform,
+        [string]$AssetName,
+        [string]$ExplicitDataDir,
+        [string]$ExplicitMasterUrl,
+        [string]$ExplicitAssetBaseUrl,
+        [string]$CustomBinaryUrl,
+        [string]$CustomManifestUrl,
+        [string]$LocalScriptDir,
+        [bool]$PreferInstallService,
+        [bool]$PreferInstallTask
+    )
+    $resolvedDataDir = Resolve-ExistingInstallDir -ExplicitDataDir $ExplicitDataDir -IsAdmin:$IsAdmin
+    $envPath = Join-Path $resolvedDataDir 'agent.env'
+    if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+        throw "Existing NRE Agent configuration not found at $envPath. Run join-agent.ps1 with -RegisterToken to join first, or pass -DataDir."
+    }
+
+    $savedEnv = Read-AgentEnv -EnvPath $envPath
+    $resolvedMasterUrl = $ExplicitMasterUrl
+    if ([string]::IsNullOrWhiteSpace($resolvedMasterUrl) -and $savedEnv.ContainsKey('NRE_MASTER_URL')) {
+        $resolvedMasterUrl = $savedEnv['NRE_MASTER_URL']
+    }
+    if ([string]::IsNullOrWhiteSpace($resolvedMasterUrl)) {
+        $resolvedMasterUrl = $DefaultMasterUrl
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedMasterUrl)) {
+        $resolvedMasterUrl = Normalize-MasterUrl $resolvedMasterUrl
+        if (-not (Test-ValidMasterUrl $resolvedMasterUrl)) {
+            throw "Invalid MasterUrl: $resolvedMasterUrl (expected http://host:port or https://host with optional proxy path)"
+        }
+    }
+
+    $resolvedAssetBaseUrl = Trim-TrailingSlash $ExplicitAssetBaseUrl
+    if ([string]::IsNullOrWhiteSpace($resolvedAssetBaseUrl)) {
+        if (-not [string]::IsNullOrWhiteSpace($resolvedMasterUrl)) {
+            if (-not [string]::IsNullOrWhiteSpace($DefaultAssetBaseUrl) -and [string]::IsNullOrWhiteSpace($ExplicitMasterUrl) -and $resolvedMasterUrl -eq $DefaultMasterUrl) {
+                $resolvedAssetBaseUrl = Trim-TrailingSlash $DefaultAssetBaseUrl
+            } else {
+                $resolvedAssetBaseUrl = "$resolvedMasterUrl/panel-api/public/agent-assets"
+            }
+        } elseif (-not [string]::IsNullOrWhiteSpace($DefaultAssetBaseUrl)) {
+            $resolvedAssetBaseUrl = Trim-TrailingSlash $DefaultAssetBaseUrl
+        }
+    }
+
+    $savedCtrlUrl = if ($savedEnv.ContainsKey('NRE_AGENT_CONTROL_URL')) { $savedEnv['NRE_AGENT_CONTROL_URL'] } else { '' }
+    $savedCtrlCa = if ($savedEnv.ContainsKey('NRE_AGENT_CONTROL_CA_SHA256')) { $savedEnv['NRE_AGENT_CONTROL_CA_SHA256'] } else { '' }
+    $savedCtrlMode = if ($savedEnv.ContainsKey('NRE_CONTROL_TRANSPORT_MODE')) { $savedEnv['NRE_CONTROL_TRANSPORT_MODE'] } else { '' }
+    $authControl = Test-UsesAuthenticatedControl -CtrlUrl $savedCtrlUrl -CtrlCaSha256 $savedCtrlCa -CtrlMode $savedCtrlMode -Dir $resolvedDataDir
+
+    $binDir = Join-Path $resolvedDataDir 'bin'
+    $binPath = Join-Path $binDir 'nre-agent.exe'
+    $binTmpPath = Join-Path $binDir "nre-agent.tmp.$PID.exe"
+    $launcherPath = Join-Path $binDir 'run-agent.ps1'
+
+    Ensure-RealDirectory -Path $resolvedDataDir
+    Ensure-RealDirectory -Path $binDir
+    Remove-FileBestEffort -Path $binTmpPath
+    Remove-FileBestEffort -Path "$binTmpPath.manifest.json"
+
+    Write-Host "[UPGRADE] Upgrading NRE Go Agent ($Platform) in $resolvedDataDir"
+    Copy-OrDownloadBinary `
+        -AssetName $AssetName `
+        -ExpectedPlatform $Platform `
+        -DestPath $binTmpPath `
+        -LocalScriptDir $LocalScriptDir `
+        -CustomBinaryUrl $CustomBinaryUrl `
+        -CustomManifestUrl $CustomManifestUrl `
+        -AssetsRootUrl $resolvedAssetBaseUrl `
+        -NormalizedMasterUrl $resolvedMasterUrl `
+        -AuthenticatedControl:$authControl
+
+    Stop-ExistingWindowsAgent -TargetBinPath $binPath
+    Repair-PrivateTreeAcl -RootDataDir $resolvedDataDir -EnvPath $envPath
+    Install-VerifiedBinary -SourcePath $binTmpPath -DestPath $binPath
+    Write-AgentLauncher -LauncherPath $launcherPath -EnvPath $envPath -BinPath $binPath -WorkingDir $resolvedDataDir
+
+    Write-Host "[UPGRADE] Agent binary: $binPath"
+    Write-Host "[UPGRADE] Agent env:    $envPath"
+
+    if ($PreferInstallTask) {
+        if ($IsAdmin) {
+            Remove-ExistingWindowsService
+        }
+        Install-ScheduledTaskRuntime -LauncherPath $launcherPath -WorkingDir $resolvedDataDir -IsAdmin:$IsAdmin
+    } elseif ($IsAdmin) {
+        Install-NativeWindowsService -BinPath $binPath -EnvPath $envPath -RootDataDir $resolvedDataDir
+    } else {
+        if ($PreferInstallService) {
+            Write-Warning '[UPGRADE] Native Windows Service requires Administrator PowerShell; falling back to user-scope Scheduled Task.'
+        }
+        Install-ScheduledTaskRuntime -LauncherPath $launcherPath -WorkingDir $resolvedDataDir -IsAdmin:$false
+    }
+
+    Write-Host "[UPGRADE] Completed verified Windows Agent upgrade ($Platform)."
 }
 
 function Invoke-UninstallAgent {
@@ -1436,29 +1911,24 @@ function Invoke-UninstallAgent {
     } else {
         $sysDir = Get-DefaultDataDir -PreferSystemScope:$true
         $usrDir = Get-DefaultDataDir -PreferSystemScope:$false
-        if (Test-Path -LiteralPath $sysDir) { $sysDir } else { $usrDir }
+        if (Test-Path -LiteralPath $sysDir) {
+            $sysDir
+        } elseif (Test-Path -LiteralPath $usrDir) {
+            $usrDir
+        } else {
+            $svcDir = Get-InstalledServiceDataDir -Name $ServiceName
+            if (-not [string]::IsNullOrWhiteSpace($svcDir)) { $svcDir } else { $usrDir }
+        }
     }
     $binPath = Join-Path (Join-Path $resolvedDir 'bin') 'nre-agent.exe'
     Stop-ExistingWindowsAgent -TargetBinPath $binPath
-
-    if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
-        if (Get-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue) {
-            Unregister-ScheduledTask -TaskName $ScheduledTaskName -Confirm:$false -ErrorAction SilentlyContinue
-        }
-    } else {
-        & schtasks.exe /Delete /TN $ScheduledTaskName /F 2>$null | Out-Null
-    }
-
-    if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-        $nssmCmd = Get-Command nssm.exe -ErrorAction SilentlyContinue
-        if ($null -ne $nssmCmd) {
-            & $nssmCmd.Source remove $ServiceName confirm 2>$null | Out-Null
-        } else {
-            & sc.exe delete $ServiceName 2>$null | Out-Null
-        }
-    }
+    Remove-LegacyScheduledTask
+    Remove-ExistingWindowsService
 
     if (Test-Path -LiteralPath $resolvedDir) {
+        Get-ChildItem -LiteralPath $resolvedDir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            Clear-ReadOnlyAttribute -Path $_.FullName
+        }
         Remove-Item -LiteralPath $resolvedDir -Recurse -Force
     }
     Write-Host "[UNINSTALL] Local Windows agent runtime removed ($resolvedDir). Delete the agent record from the control panel if it is no longer needed."
@@ -1478,9 +1948,28 @@ if ($ControlTransportMode -and $ControlTransportMode -notin @('compat', 'strict'
 }
 
 $isAdmin = Test-IsAdministrator
+$script:UseSystemScopeAcl = $isAdmin
 $arch = Get-WindowsArch
 $platform = "windows-$arch"
 $assetName = "nre-agent-$platform.exe"
+$scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { '' }
+
+if ($Upgrade -or $Repair) {
+    Invoke-UpgradeAgent `
+        -IsAdmin:$isAdmin `
+        -Arch $arch `
+        -Platform $platform `
+        -AssetName $assetName `
+        -ExplicitDataDir $DataDir `
+        -ExplicitMasterUrl $MasterUrl `
+        -ExplicitAssetBaseUrl $AssetBaseUrl `
+        -CustomBinaryUrl $BinaryUrl `
+        -CustomManifestUrl $ManifestUrl `
+        -LocalScriptDir $scriptDir `
+        -PreferInstallService:$InstallService `
+        -PreferInstallTask:$InstallTask
+    return
+}
 
 if ([string]::IsNullOrWhiteSpace($DataDir)) {
     $DataDir = Get-DefaultDataDir -PreferSystemScope:$isAdmin
@@ -1585,9 +2074,8 @@ if ($FixedRegisterToken -and $ForcePkiReenroll) {
 Ensure-RealDirectory -Path $DataDir
 Ensure-RealDirectory -Path $BinDir
 
-$scriptDir = if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $PSScriptRoot } else { '' }
-Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
+Remove-FileBestEffort -Path $BinTmpPath
+Remove-FileBestEffort -Path "$BinTmpPath.manifest.json"
 
 $pkiActiveRegistrationPresent = $false
 $pkiStagedRegistrationPresent = $false
@@ -1597,16 +2085,6 @@ $pkiSecurityAckRaw = ''
 $binaryReady = $false
 
 if ($authenticatedControl) {
-    Ensure-TunnelPkiDirectoryChain -RootDataDir $DataDir
-    Assert-SafeNonSymlinkPath -Path (Join-Path $DataDir 'pki\identities\agent\pending') -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
-    if (-not $ForcePkiReenroll) {
-        $staged = Load-StagedRegistrationIfPresent -RootDataDir $DataDir -ControlTokenPersisted:$agentControlTokenPersisted
-        if ($null -ne $staged) {
-            $agentId = $staged.AgentId
-            $pkiDomainId = $staged.DomainId
-            $pkiStagedRegistrationPresent = $true
-        }
-    }
     Write-Host "[JOIN] Preparing $assetName in $BinPath"
     Copy-OrDownloadBinary `
         -AssetName $assetName `
@@ -1619,6 +2097,21 @@ if ($authenticatedControl) {
         -NormalizedMasterUrl $MasterUrl `
         -AuthenticatedControl:$authenticatedControl
     $binaryReady = $true
+
+    # Stop any running SYSTEM service/task before running check-control/enroll-control
+    # or modifying PKI files and ACLs under DataDir.
+    Stop-ExistingWindowsAgent -TargetBinPath $BinPath
+
+    Ensure-TunnelPkiDirectoryChain -RootDataDir $DataDir
+    Assert-SafeNonSymlinkPath -Path (Join-Path $DataDir 'pki\identities\agent\pending') -ExpectedKind 'directory' -Label 'Stored tunnel enrollment directory'
+    if (-not $ForcePkiReenroll) {
+        $staged = Load-StagedRegistrationIfPresent -RootDataDir $DataDir -ControlTokenPersisted:$agentControlTokenPersisted
+        if ($null -ne $staged) {
+            $agentId = $staged.AgentId
+            $pkiDomainId = $staged.DomainId
+            $pkiStagedRegistrationPresent = $true
+        }
+    }
 
     if (-not $ForcePkiReenroll -and -not $pkiStagedRegistrationPresent -and -not [string]::IsNullOrWhiteSpace($agentId)) {
         $checkEnv = @{
@@ -1636,11 +2129,14 @@ if ($authenticatedControl) {
         }
     }
     if (-not $pkiActiveRegistrationPresent -and -not $pkiStagedRegistrationPresent -and [string]::IsNullOrWhiteSpace($ControlCaSha256)) {
-        Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
+        Remove-FileBestEffort -Path $BinTmpPath
+        Remove-FileBestEffort -Path "$BinTmpPath.manifest.json"
         throw 'Provide the current trusted CA fingerprint (-ControlCaSha256) for Agent recovery'
     }
 } elseif (-not $FixedRegisterToken) {
+    if (Test-Path -LiteralPath $BinPath -PathType Leaf) {
+        Stop-ExistingWindowsAgent -TargetBinPath $BinPath
+    }
     $prep = Prepare-LocalTunnelEnrollment `
         -RootDataDir $DataDir `
         -CurrentAgentId $agentId `
@@ -1727,8 +2223,8 @@ if ($pkiActiveRegistrationPresent) {
     }
     $result = Invoke-NativeAgentProcess -FilePath $BinTmpPath -Arguments $enrollArgs -Environment $enrollEnv -StdinText $payloadJson
     if ($result.ExitCode -ne 0) {
-        Remove-Item -LiteralPath $BinTmpPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath "$BinTmpPath.manifest.json" -Force -ErrorAction SilentlyContinue
+        Remove-FileBestEffort -Path $BinTmpPath
+        Remove-FileBestEffort -Path "$BinTmpPath.manifest.json"
         throw "Agent PKI enrollment failed (exit code $($result.ExitCode)): $($result.Stderr.Trim())"
     }
     $stagedResult = Stage-PkiRegistrationResponse -RawResponseJson $result.Stdout -RootDataDir $DataDir -EnvPath $EnvFile -EnvMap $envMap
@@ -1788,22 +2284,25 @@ if (-not $binaryReady) {
 Write-AgentLauncher -LauncherPath $LauncherPath -EnvPath $EnvFile -BinPath $BinPath -WorkingDir $DataDir
 
 Stop-ExistingWindowsAgent -TargetBinPath $BinPath
-Move-Item -LiteralPath $BinTmpPath -Destination $BinPath -Force
-Move-Item -LiteralPath "$BinTmpPath.manifest.json" -Destination "$BinPath.manifest.json" -Force
+Install-VerifiedBinary -SourcePath $BinTmpPath -DestPath $BinPath
 
 Write-Host "[JOIN] Agent binary: $BinPath"
 Write-Host "[JOIN] Agent env:    $EnvFile"
 
 if ($InstallTask) {
+    if ($isAdmin) {
+        Remove-ExistingWindowsService
+    }
     Install-ScheduledTaskRuntime -LauncherPath $LauncherPath -WorkingDir $DataDir -IsAdmin:$isAdmin
 } elseif ($InstallService) {
-    $nssmCmd = Get-Command nssm.exe -ErrorAction SilentlyContinue
-    if ($isAdmin -and $null -ne $nssmCmd) {
-        Install-NssmServiceRuntime -NssmPath $nssmCmd.Source -LauncherPath $LauncherPath -WorkingDir $DataDir
+    if ($isAdmin) {
+        Install-NativeWindowsService -BinPath $BinPath -EnvPath $EnvFile -RootDataDir $DataDir
     } else {
-        Install-ScheduledTaskRuntime -LauncherPath $LauncherPath -WorkingDir $DataDir -IsAdmin:$isAdmin
+        Write-Warning '[JOIN] Native Windows Service requires Administrator PowerShell; falling back to user-scope Scheduled Task.'
+        Install-ScheduledTaskRuntime -LauncherPath $LauncherPath -WorkingDir $DataDir -IsAdmin:$false
     }
 } else {
     Write-Host "[JOIN] Start command:"
-    Write-Host "  powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$LauncherPath`""
+    Write-Host "  & `"$BinPath`" --env-file `"$EnvFile`""
+    Write-Host "  (or: powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$LauncherPath`")"
 }

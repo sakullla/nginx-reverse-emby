@@ -70,6 +70,7 @@ func (m *UpdateManager) cleanupPackagesLocked(ctx context.Context, targetSHA str
 	cutoff := time.Now().Add(-updatePackageGracePeriod)
 	removed := 0
 	var cleanupErr error
+	binaryName := m.packageBinaryName()
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return errors.Join(cleanupErr, err)
@@ -83,7 +84,7 @@ func (m *UpdateManager) cleanupPackagesLocked(ctx context.Context, targetSHA str
 			continue
 		}
 		directory := filepath.Join(m.packageRoot(), name)
-		if _, err := m.readPackage(filepath.Join(directory, packageBinaryFile)); err != nil {
+		if _, err := m.readPackage(filepath.Join(directory, binaryName)); err != nil {
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("validate obsolete package %s: %w", name, err))
 			continue
 		}
@@ -95,15 +96,23 @@ func (m *UpdateManager) cleanupPackagesLocked(ctx context.Context, targetSHA str
 		}
 		known := true
 		for _, child := range children {
-			if (child.Name() != packageBinaryFile && child.Name() != packageManifestFile) || !child.Type().IsRegular() {
+			if (child.Name() != binaryName && child.Name() != packageManifestFile) || !child.Type().IsRegular() {
 				known = false
 			}
 		}
 		if !known {
 			continue
 		}
-		for _, path := range []string{filepath.Join(directory, packageBinaryFile), filepath.Join(directory, packageManifestFile), directory} {
-			if err := os.Remove(path); err != nil {
+		targets := []struct {
+			path  string
+			isDir bool
+		}{
+			{path: filepath.Join(directory, binaryName), isDir: false},
+			{path: filepath.Join(directory, packageManifestFile), isDir: false},
+			{path: directory, isDir: true},
+		}
+		for _, target := range targets {
+			if err := removeObsoletePath(target.path, target.isDir); err != nil {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("remove obsolete package %s: %w", name, err))
 				known = false
 				break
@@ -123,6 +132,22 @@ func (m *UpdateManager) cleanupPackagesLocked(ctx context.Context, targetSHA str
 func isPackageDigestDirectory(name string) bool {
 	decoded, err := hex.DecodeString(name)
 	return err == nil && len(decoded) == 32 && name == strings.ToLower(name)
+}
+
+func removeObsoletePath(path string, isDir bool) error {
+	clearMode := os.FileMode(0o600)
+	if isDir {
+		clearMode = 0o700
+	}
+	if runtime.GOOS == "windows" {
+		_ = os.Chmod(path, clearMode)
+	}
+	err := os.Remove(path)
+	if err != nil && errors.Is(err, os.ErrPermission) {
+		_ = os.Chmod(path, clearMode)
+		err = os.Remove(path)
+	}
+	return err
 }
 
 func (m *UpdateManager) livePackageDigests() ([]string, error) {

@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
@@ -90,8 +91,39 @@ func NewUpdateManager(root, executablePath string, argv, env []string, execFn Ex
 }
 
 func SupportsPackageManifest(goos, goarch string) bool {
-	return strings.EqualFold(strings.TrimSpace(goos), "linux") &&
-		(strings.EqualFold(strings.TrimSpace(goarch), "amd64") || strings.EqualFold(strings.TrimSpace(goarch), "arm64"))
+	osName := strings.ToLower(strings.TrimSpace(goos))
+	archName := strings.ToLower(strings.TrimSpace(goarch))
+	if archName != "amd64" && archName != "arm64" {
+		return false
+	}
+	return osName == "linux" || osName == "windows"
+}
+
+func SupportsHotUpgrade(goos, goarch string) bool {
+	osName := strings.ToLower(strings.TrimSpace(goos))
+	archName := strings.ToLower(strings.TrimSpace(goarch))
+	return osName == "linux" && (archName == "amd64" || archName == "arm64")
+}
+
+func packageBinaryNameForPlatform(platform string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(platform)), "windows-") {
+		return packageBinaryFile + ".exe"
+	}
+	return packageBinaryFile
+}
+
+func (m *UpdateManager) packageBinaryName() string {
+	if m == nil {
+		return packageBinaryFile
+	}
+	return packageBinaryNameForPlatform(m.platform)
+}
+
+func storeFileMode(unixMode os.FileMode) os.FileMode {
+	if runtime.GOOS == "windows" {
+		return unixMode | 0o200
+	}
+	return unixMode
 }
 
 func (m *UpdateManager) Preflight(pkg model.VersionPackage) error {
@@ -117,7 +149,7 @@ func (m *UpdateManager) Stage(ctx context.Context, pkg model.VersionPackage) (st
 	}()
 	packageRoot := m.packageRoot()
 	targetDir := filepath.Join(packageRoot, manifest.SHA256)
-	targetPath := filepath.Join(targetDir, packageBinaryFile)
+	targetPath := filepath.Join(targetDir, m.packageBinaryName())
 	if err := m.validateStorePath(targetDir); err != nil {
 		return "", err
 	}
@@ -205,7 +237,7 @@ func (m *UpdateManager) Stage(ctx context.Context, pkg model.VersionPackage) (st
 		cleanup()
 		return "", fmt.Errorf("sha256 mismatch: expected %s got %s", manifest.SHA256, actual)
 	}
-	if err := tmpFile.Chmod(0o555); err != nil {
+	if err := tmpFile.Chmod(storeFileMode(0o555)); err != nil {
 		cleanup()
 		return "", err
 	}
@@ -224,7 +256,7 @@ func (m *UpdateManager) Stage(ctx context.Context, pkg model.VersionPackage) (st
 	if err := m.syncDirectory(targetDir); err != nil {
 		return "", &filesystemCommitUncertainError{err: err}
 	}
-	if err := m.writeAtomicJSON(filepath.Join(targetDir, packageManifestFile), manifest, 0o444); err != nil {
+	if err := m.writeAtomicJSON(filepath.Join(targetDir, packageManifestFile), manifest, storeFileMode(0o444)); err != nil {
 		return "", err
 	}
 	return targetPath, nil
@@ -420,7 +452,7 @@ func (m *UpdateManager) promoteInstalledPackage(pointer PackagePointer) error {
 		cleanup()
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
+	if err := tmp.Chmod(storeFileMode(mode)); err != nil {
 		cleanup()
 		return err
 	}
@@ -432,7 +464,7 @@ func (m *UpdateManager) promoteInstalledPackage(pointer PackagePointer) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
+	if err := replaceInstalledExecutable(tmpPath, targetPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
@@ -596,7 +628,7 @@ func (m *UpdateManager) importExecutable(sourcePath string) (PackagePointer, err
 		return PackagePointer{}, err
 	}
 	targetDir := filepath.Join(m.packageRoot(), manifest.SHA256)
-	targetPath := filepath.Join(targetDir, packageBinaryFile)
+	targetPath := filepath.Join(targetDir, m.packageBinaryName())
 	if err := m.validateStorePath(targetDir); err != nil {
 		return PackagePointer{}, err
 	}
@@ -631,7 +663,7 @@ func (m *UpdateManager) importExecutable(sourcePath string) (PackagePointer, err
 			os.Remove(tmpPath)
 			return PackagePointer{}, err
 		}
-		if err := tmpFile.Chmod(0o555); err != nil {
+		if err := tmpFile.Chmod(storeFileMode(0o555)); err != nil {
 			tmpFile.Close()
 			os.Remove(tmpPath)
 			return PackagePointer{}, err
@@ -650,7 +682,7 @@ func (m *UpdateManager) importExecutable(sourcePath string) (PackagePointer, err
 			return PackagePointer{}, err
 		}
 	}
-	if err := m.writeAtomicJSON(filepath.Join(targetDir, packageManifestFile), manifest, 0o444); err != nil {
+	if err := m.writeAtomicJSON(filepath.Join(targetDir, packageManifestFile), manifest, storeFileMode(0o444)); err != nil {
 		return PackagePointer{}, err
 	}
 	return m.readPackage(targetPath)
@@ -680,7 +712,7 @@ func (m *UpdateManager) recoverPackage(binaryPath string, expected model.Package
 	if len(entries) == 0 {
 		return PackagePointer{}, false, nil
 	}
-	if len(entries) != 1 || entries[0].Name() != packageBinaryFile || entries[0].Type()&os.ModeSymlink != 0 {
+	if len(entries) != 1 || entries[0].Name() != m.packageBinaryName() || entries[0].Type()&os.ModeSymlink != 0 {
 		return PackagePointer{}, false, errors.New("incomplete package directory contains unexpected files")
 	}
 	info, err := os.Lstat(binaryPath)
@@ -691,7 +723,7 @@ func (m *UpdateManager) recoverPackage(binaryPath string, expected model.Package
 	if err != nil || digest != expected.SHA256 {
 		return PackagePointer{}, false, errors.New("incomplete package binary does not match manifest digest")
 	}
-	if err := m.writeAtomicJSON(manifestPath, expected, 0o444); err != nil {
+	if err := m.writeAtomicJSON(manifestPath, expected, storeFileMode(0o444)); err != nil {
 		return PackagePointer{}, false, err
 	}
 	pointer, err := m.readPackage(binaryPath)
@@ -729,7 +761,7 @@ func versionPackageManifest(pkg model.VersionPackage, platform string) (model.Pa
 			filename = decodedFilename
 		}
 		if filename == "" || filename == "." || filename == "/" {
-			filename = packageBinaryFile
+			filename = packageBinaryNameForPlatform(platform)
 		}
 	}
 	if filename == "" || filename != filepath.Base(filename) || strings.ContainsAny(filename, `/\\`) || filename == "." || filename == ".." {
@@ -741,7 +773,7 @@ func versionPackageManifest(pkg model.VersionPackage, platform string) (model.Pa
 	}
 	parts := strings.Split(packagePlatform, "-")
 	if len(parts) != 2 || !SupportsPackageManifest(parts[0], parts[1]) {
-		return model.PackageManifest{}, fmt.Errorf("hot upgrade is unsupported on platform %q", packagePlatform)
+		return model.PackageManifest{}, fmt.Errorf("package update is unsupported on platform %q", packagePlatform)
 	}
 	return model.PackageManifest{
 		SchemaVersion: model.PackageManifestVersion,
@@ -768,7 +800,7 @@ func (m *UpdateManager) readPackage(binaryPath string) (PackagePointer, error) {
 	if err := m.validateStorePath(absPath); err != nil {
 		return PackagePointer{}, err
 	}
-	if filepath.Base(absPath) != packageBinaryFile {
+	if filepath.Base(absPath) != m.packageBinaryName() {
 		return PackagePointer{}, errors.New("package path does not name the immutable binary")
 	}
 	packageDirInfo, err := os.Lstat(filepath.Dir(absPath))
@@ -1127,4 +1159,55 @@ func withEnv(env []string, key, value string) []string {
 		nextEnv = append(nextEnv, prefix+value)
 	}
 	return nextEnv
+}
+
+func replaceInstalledExecutable(tmpPath, targetPath string) error {
+	if runtime.GOOS != "windows" {
+		return os.Rename(tmpPath, targetPath)
+	}
+	return swapExecutableWithBackup(tmpPath, targetPath, os.Rename, func(path string) error {
+		_ = os.Chmod(path, 0o600)
+		return os.Remove(path)
+	}, os.Lstat, func() int64 { return time.Now().UnixNano() })
+}
+
+func swapExecutableWithBackup(
+	tmpPath, targetPath string,
+	renameFn func(string, string) error,
+	removeFn func(string) error,
+	lstatFn func(string) (os.FileInfo, error),
+	nowNano func() int64,
+) error {
+	if _, err := lstatFn(targetPath); os.IsNotExist(err) {
+		return renameFn(tmpPath, targetPath)
+	} else if err != nil {
+		return err
+	}
+
+	backupPath := targetPath + ".old"
+	if _, err := lstatFn(backupPath); err == nil {
+		if removeErr := removeFn(backupPath); removeErr != nil {
+			// A previous failed activation in the same process may still hold
+			// an image lock on targetPath+".old". Pick a unique sibling name;
+			// next startup cleans up all targetPath+".old*" files.
+			backupPath = fmt.Sprintf("%s.old.%d", targetPath, nowNano())
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	if err := renameFn(targetPath, backupPath); err != nil {
+		return err
+	}
+	if err := renameFn(tmpPath, targetPath); err != nil {
+		if rollbackErr := renameFn(backupPath, targetPath); rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("rollback executable swap: %w", rollbackErr))
+		}
+		return err
+	}
+	// Best-effort immediate cleanup succeeds when targetPath is not the active
+	// running image (for example during rollback or tests); when it is locked by
+	// the running Windows image, next startup removes the .old file.
+	_ = removeFn(backupPath)
+	return nil
 }

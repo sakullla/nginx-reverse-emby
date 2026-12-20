@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/app"
@@ -16,13 +17,32 @@ import (
 )
 
 func main() {
-	if filepath.Base(os.Args[0]) == "docker" && os.Getenv(dockerproxy.EndpointEnv) != "" {
+	if strings.EqualFold(strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"), "docker") && os.Getenv(dockerproxy.EndpointEnv) != "" {
 		os.Exit(dockerproxy.RunCLI(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 	}
+	cleanupStaleOldBinary()
+
+	opts, positionalArgs, parseErr := parseCLIArgs(os.Args[1:])
+	if parseErr == nil && len(positionalArgs) == 0 && isWindowsService() {
+		if err := runWindowsService(opts); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	observability.InstallProcessLogCapture(observability.DefaultProcessLogBuffer())
-	if len(os.Args) > 1 && os.Args[1] == "enroll-control" {
-		replacePending := len(os.Args) == 3 && os.Args[2] == "--reenroll"
-		if len(os.Args) != 2 && !replacePending {
+	if parseErr != nil {
+		log.Fatal(parseErr)
+	}
+	if opts.envFile != "" {
+		if err := loadEnvFile(opts.envFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	if len(positionalArgs) > 0 && positionalArgs[0] == "enroll-control" {
+		replacePending := len(positionalArgs) == 2 && positionalArgs[1] == "--reenroll"
+		if len(positionalArgs) != 1 && !replacePending {
 			log.Fatal("usage: nre-agent enroll-control [--reenroll]")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -36,7 +56,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if len(os.Args) == 2 && os.Args[1] == "check-control" {
+	if len(positionalArgs) == 1 && positionalArgs[0] == "check-control" {
 		if err := app.CheckAgentControl(context.Background(), cfg); err != nil {
 			log.Fatal(err)
 		}
