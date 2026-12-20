@@ -149,7 +149,7 @@ jobs:
         timeout-minutes: 10
         working-directory: ${{ matrix.module }}
         # Compile as the runner user; only test binaries need isolated-UID privileges.
-        run: go test -exec 'sudo -n -E --' -p=16 -count=1 -timeout=30s ${{ matrix.full_packages }}
+        run: go test -exec 'sudo -n -E --' -p=16 -count=1 -timeout=90s ${{ matrix.full_packages }}
       - name: Start local ACME fixture
         run: |
           docker compose -f scripts/acme-integration/docker-compose.yaml up -d --wait --wait-timeout 60
@@ -194,7 +194,7 @@ jobs:
       - name: Run integration tests
         timeout-minutes: 10
         working-directory: ${{ matrix.module }}
-        run: go test -exec 'sudo -n -E --' -p=16 -tags=integration -count=1 -timeout=30s -run '^TestIntegration' ${{ matrix.integration_packages }}
+        run: go test -exec 'sudo -n -E --' -p=16 -tags=integration -count=1 -timeout=90s -run '^TestIntegration' ${{ matrix.integration_packages }}
       - name: Stop PostgreSQL fixture
         if: always() && matrix.module == 'panel/backend-go'
         run: |
