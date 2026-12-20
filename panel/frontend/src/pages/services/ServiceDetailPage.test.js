@@ -621,6 +621,7 @@ describe('ServiceDetailPage', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="health-tile-access"]').text()).toContain(message)
     const banner = wrapper.get('[data-testid="overview-cutover-banner"]')
+    if (override.nodes || override.certificate) expect(banner.text()).not.toContain('新入口已就绪')
     expect(banner.text()).not.toContain('新旧入口并行')
     expect(banner.text()).not.toContain('完成切换')
     expect(banner.find('[data-testid="cutover-complete-btn"]').exists()).toBe(false)

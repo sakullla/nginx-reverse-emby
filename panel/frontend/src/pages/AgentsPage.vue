@@ -1,5 +1,16 @@
 <template>
   <div class="agents-page" :class="{ 'agents-page--bulk-active': bulkBarVisible }">
+    <BaseButton
+      v-if="router.currentRoute?.value?.query?.from === 'services'"
+      to="/services"
+      variant="ghost"
+      size="sm"
+      style="align-self: flex-start"
+      data-testid="agents-resume-publish"
+    >
+      <span class="i-ph-arrow-left" aria-hidden="true"></span>
+      {{ t('serviceWizard.backToServices') }}
+    </BaseButton>
     <PageHeader :title="t('agents.page.title')">
       <template #description>
         <span data-testid="agents-subtitle">{{ subtitleText }}</span>

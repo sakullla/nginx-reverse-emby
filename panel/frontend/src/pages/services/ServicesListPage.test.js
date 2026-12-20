@@ -996,6 +996,20 @@ describe('ServicesListPage', () => {
     expect(again.find('[data-testid="services-upgrade-banner"]').exists()).toBe(false)
   })
 
+  it.each([
+    [{ all: 0, online: 0, upgrade: 0 }, '先连接一台机器'],
+    [{ all: 1, online: 0, upgrade: 0 }, '先让节点恢复在线'],
+    [{ all: 1, online: 1, upgrade: 1 }, '先升级节点，再发布']
+  ])('directs a first-time publisher to the missing prerequisite for %o', async (counts, title) => {
+    mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, counts: { all: 0 } })
+    mocks.fetchAgentOptions.mockResolvedValue({ items: [], counts, total: counts.online })
+    const wrapper = mountPage()
+    await settle()
+    expect(wrapper.get('[data-testid="services-node-required"]').text()).toContain(title)
+    expect(wrapper.find('[data-testid="services-starter-grid"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="services-create"]').exists()).toBe(false)
+  })
+
   it('renders the true empty state with starters, and a filtered empty state with a clear action', async () => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, counts: { all: 0, web: 0, port: 0, attention: 0 } })
 
@@ -1080,7 +1094,7 @@ describe('ServicesListPage', () => {
     mocks.fetchServicesPage.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, counts: { all: 0, web: 0, port: 0, attention: 0 } })
     const emptyWrapper = mountPage()
     await settle()
-    expect(emptyWrapper.text()).toContain('Publish a Website / Emby / NAS')
+    expect(emptyWrapper.get('[data-testid="services-example-web"]').text()).toContain('Open an app in a browser')
     expect(collectLeakedChinese(emptyWrapper.element)).toEqual([])
   })
 })

@@ -666,7 +666,7 @@ describe('AgentDetailPage', () => {
     expect(rows[1].find('[data-testid="detail-service-role-deleting"]').exists()).toBe(true)
   })
 
-  it('links empty services publish CTA directly to /services/new without ignored query params', async () => {
+  it('keeps the current node when publishing from its empty services tab', async () => {
     mockServices = []
     const wrapper = await mountPage()
     await openTab(wrapper, 'related')
@@ -674,7 +674,7 @@ describe('AgentDetailPage', () => {
     const publishLink = wrapper.findAllComponents({ name: 'RouterLink' })
       .find((link) => link.attributes('data-testid') === 'detail-services-publish')
     expect(publishLink).toBeTruthy()
-    expect(publishLink.props('to')).toBe('/services/new')
+    expect(publishLink.props('to')).toEqual({ path: '/services/new', query: { agent_id: routeParams.id } })
   })
 
   it('navigates to service detail page when a service row is clicked', async () => {

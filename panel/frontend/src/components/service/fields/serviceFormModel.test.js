@@ -418,7 +418,9 @@ describe('serviceFormModel', () => {
   it('exposes 3 streamlined web scene presets, lightweight port quick presets, and 3 empty starter cards', () => {
     expect(getWebScenePresets().map((tpl) => tpl.id)).toEqual(['webEmby', 'webNas', 'webSite'])
     expect(PORT_QUICK_PRESETS.map((item) => item.id)).toEqual(['portSsh', 'portGameTcp', 'portDatabase'])
-    expect(EMPTY_STARTER_CARDS.map((item) => item.id)).toEqual(['web', 'port', 'proxy'])
+    expect(EMPTY_STARTER_CARDS.map((item) => [item.id, item.templateId])).toEqual([
+      ['web', ''], ['port', ''], ['proxy', 'portProxy']
+    ])
 
     const draft = createEmptyDraft('port', { entryAgentId: 'local' })
     applyPortQuickPreset(draft, 'portSsh')

@@ -122,6 +122,7 @@
       />
 
       <BaseTabs
+        class="service-detail-page__tabs"
         :model-value="activeTab"
         :tabs="tabs"
         :aria-label="t('serviceShell.detail.tabsAria')"
@@ -806,5 +807,31 @@ async function confirmDelete() {
 
 .service-detail-page__logs-card :deep(.section-block__header) {
   flex-wrap: wrap;
+}
+/* Keep all destinations visible, including long localized names and counts. */
+@media (max-width: 540px) {
+  .service-detail-page__tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+    border-bottom: none;
+    overflow: visible;
+  }
+
+  .service-detail-page__tabs :deep(.base-tabs__tab) {
+    min-height: 44px;
+    padding: var(--space-2);
+    border-radius: var(--radius-md);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .service-detail-page__tabs :deep(.base-tabs__tab--active) {
+    background: var(--color-primary-50);
+  }
+
+  .service-detail-page__tabs :deep(.base-tabs__tab--active)::after {
+    display: none;
+  }
 }
 </style>

@@ -142,6 +142,7 @@ export const steps = [
       if (!large) return
       await open('/services/new', L('发布服务', 'Publish Service'))
       await page.locator('[data-testid="workbench-core-section"]').waitFor({ timeout: 8000 })
+      await page.locator('[data-testid="workbench-advanced-toggle"]').click()
       await page.locator('[data-test="workbench-section-routing-relay"] .workbench-section__trigger').click()
       await page.locator('[data-testid="routing-path-mode"]').waitFor({ timeout: 5000 })
       await page.locator('[data-testid="routing-path-mode"] [data-value="custom"]').click()

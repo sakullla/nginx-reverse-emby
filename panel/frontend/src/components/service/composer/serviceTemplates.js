@@ -207,8 +207,9 @@ export const PORT_QUICK_PRESETS = Object.freeze([
 
 /** Beginner scenario starter cards shown in the empty Services list state. */
 export const EMPTY_STARTER_CARDS = Object.freeze([
-  { id: 'web', kind: 'web', templateId: 'webEmby' },
-  { id: 'port', kind: 'port', templateId: 'portGameTcp' },
+  // A broad goal does not imply Emby tuning or a particular game port.
+  { id: 'web', kind: 'web', templateId: '' },
+  { id: 'port', kind: 'port', templateId: '' },
   { id: 'proxy', kind: 'port', templateId: 'portProxy' }
 ])
 

@@ -21,7 +21,7 @@
         >
           {{ bulkMode ? t('serviceCenter.actions.exitBulk') : t('serviceCenter.actions.bulkMode') }}
         </BaseButton>
-        <BaseButton variant="primary" data-testid="services-create" @click="openCreateWorkbench()">
+        <BaseButton v-if="!trulyEmpty" variant="primary" data-testid="services-create" @click="openCreateWorkbench()">
           <span class="services-list-page__plus i-ph-plus-bold" aria-hidden="true"></span>
           {{ t('serviceShell.list.create') }}
         </BaseButton>
@@ -30,7 +30,7 @@
 
     <!-- Needs-upgrade notice: one thin line, dismissible for this session -->
     <div
-      v-if="showUpgradeNotice"
+      v-if="showUpgradeNotice && !trulyEmpty"
       class="services-list-page__notice"
       role="status"
       data-testid="services-upgrade-banner"
@@ -265,6 +265,30 @@
 
     <SkeletonList v-else-if="isLoading && !items.length" :rows="8" />
 
+    <ErrorState
+      v-else-if="trulyEmpty && fleetError"
+      :title="t('overview.onboarding.checkTitle')"
+      :message="t('overview.onboarding.checkHint')"
+      :retry-label="t('common.retry')"
+      data-testid="services-fleet-error"
+      @retry="retryFleet"
+    />
+    <SkeletonList v-else-if="trulyEmpty && !fleet.loaded.value" :rows="3" />
+    <EmptyState
+      v-else-if="trulyEmpty && nodeIssue"
+      illustration="nodes"
+      :title="t('overview.onboarding.' + nodeIssue + 'Title')"
+      :description="t('overview.onboarding.' + nodeIssue + 'Hint')"
+      data-testid="services-node-required"
+    >
+      <template #action>
+        <BaseButton
+          :to="{ path: '/agents', query: { from: 'services', ...(nodeIssue === 'offline' ? { status: 'offline' } : {}) } }"
+        >
+          {{ t('overview.onboarding.' + nodeIssue + 'Action') }}
+        </BaseButton>
+      </template>
+    </EmptyState>
     <!-- No services at all: three plain-language starters -->
     <EmptyState
       v-else-if="trulyEmpty"
@@ -682,6 +706,20 @@ const refetch = () => servicesQuery.refetch()
 const singleNode = computed(() => fleet.singleNode.value === true)
 const trafficStatsEnabled = computed(() => systemInfoQuery.data.value?.traffic_stats_enabled !== false)
 const upgradeCount = computed(() => fleet.upgradeTotal.value)
+
+// Only block the starter when the existing fleet summary establishes a
+// missing prerequisite. Mixed fleets can still publish on healthy nodes.
+const nodeIssue = computed(() => {
+  if (!fleet.total.value) return 'join'
+  if (upgradeCount.value === fleet.total.value) return 'upgrade'
+  return fleet.onlineTotal.value ? '' : 'offline'
+})
+const fleetError = computed(() => fleet.onlineQuery.isError.value || fleet.allQuery.isError.value)
+function retryFleet() {
+  for (const query of [fleet.onlineQuery, fleet.allQuery]) {
+    if (query.isError.value) query.refetch()
+  }
+}
 
 const nodeLabels = computed(() => {
   const labels = {}

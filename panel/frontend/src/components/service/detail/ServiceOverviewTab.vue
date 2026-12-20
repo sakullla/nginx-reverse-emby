@@ -62,7 +62,11 @@
               </BaseBadge>
               <span class="svc-overview__arrow" aria-hidden="true">→</span>
               <span>{{ findAgentName(service.cutover.to_agent_id, agents) || '—' }}</span>
-              <BaseBadge :tone="service.cutover.new_entry_ready ? 'success' : 'primary'" size="sm">
+              <BaseBadge
+                v-if="['cutover', 'automatic', 'switching'].includes(guidance.key)"
+                :tone="service.cutover.new_entry_ready ? 'success' : 'primary'"
+                size="sm"
+              >
                 {{ service.cutover.new_entry_ready ? t('serviceCenter.cutover.newReady') : t('serviceCenter.cutover.newPreparing') }}
               </BaseBadge>
             </p>

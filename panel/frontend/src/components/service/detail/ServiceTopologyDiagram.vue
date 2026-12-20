@@ -493,6 +493,7 @@ function nodeCardClass(node) {
 
   .svc-topo__node,
   .svc-topo__group {
+    box-sizing: border-box;
     min-width: 0;
     width: 100%;
   }

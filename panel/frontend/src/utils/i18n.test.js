@@ -544,24 +544,24 @@ describe('Sidebar group persistence & language toggles', () => {
     const pluginsBtn = sidebar.get('[data-nav-group-toggle="plugins"]')
     const networkBtn = sidebar.get('[data-nav-group-toggle="network"]')
     expect(pluginsBtn.text()).toContain('插件')
-    expect(networkBtn.text()).toContain('网络与节点')
+    expect(networkBtn.text()).toContain('接入管理')
     expect(pluginsBtn.attributes('aria-expanded')).toBe('true')
     expect(networkBtn.attributes('aria-expanded')).toBe('true')
 
     await pluginsBtn.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups'))).toEqual(['plugins'])
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups')).sort()).toEqual(['plugins', 'security'])
 
     setLocale('en-US')
     await nextTick()
     const enPlugins = sidebar.get('[data-nav-group-toggle="plugins"]')
     const enNetwork = sidebar.get('[data-nav-group-toggle="network"]')
     expect(enPlugins.text()).toContain('Plugins')
-    expect(enNetwork.text()).toContain('Network & Nodes')
+    expect(enNetwork.text()).toContain('Access')
     expect(enPlugins.attributes('aria-expanded')).toBe('false')
     expect(enNetwork.attributes('aria-expanded')).toBe('true')
 
     await enNetwork.trigger('click')
-    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups')).sort()).toEqual(['network', 'plugins'])
+    expect(JSON.parse(localStorage.getItem('sidebar_collapsed_groups')).sort()).toEqual(['network', 'plugins', 'security'])
     expect(enNetwork.attributes('aria-expanded')).toBe('false')
   })
 
@@ -696,7 +696,7 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
     expect(sidebar.text()).toContain('Logs')
     expect(sidebar.text()).not.toContain('HTTP Rules')
     expect(sidebar.text()).not.toContain('Nginx Proxy')
-    expect(topbar.text()).toContain('Network & Nodes')
+    expect(topbar.text()).toContain('Advanced networking')
     expect(topbar.text()).toContain('Relay Listeners')
     expect(collectLeakedChinese(sidebar.element)).toEqual([])
     expect(collectLeakedChinese(topbar.element)).toEqual([])
@@ -1010,7 +1010,8 @@ describe('en-US rendering with zero leaked Chinese across key views', () => {
 
       expect(document.body.textContent).toContain('Generation 2')
       expect(document.body.textContent).toContain('Emby Media')
-      expect(document.body.textContent).toContain('Stale')
+      // An expired node probe cannot establish current reachability.
+      expect(svcOverview.find('[data-testid="overview-reachability"]').exists()).toBe(false)
       expect(document.body.textContent).toContain('Shared resources kept')
       expect(document.body.textContent).toContain('Selected 6 / 6 items')
       expect(document.body.textContent).toContain('Relay Listeners')
