@@ -70,6 +70,83 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: go test -p=16 -tags=fast -short -count=1 -timeout=30s ${{ matrix.fast_packages }}
 
+  go-agent-windows-cross:
+    if: github.event_name != 'schedule'
+    name: Windows Cross-Build & Vet (go-agent)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go-agent/go.mod
+          cache-dependency-path: |
+            plugin-sdk/go.sum
+            go-agent/go.sum
+      - name: Cross-compile and vet windows/amd64
+        working-directory: go-agent
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          go build ./...
+          go vet ./...
+      - name: Cross-compile and vet windows/arm64
+        working-directory: go-agent
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: arm64
+        run: |
+          go build ./...
+          go vet ./...
+
+  go-agent-windows-fast:
+    if: github.event_name != 'schedule'
+    name: Fast Go Windows (go-agent)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Validate join-agent.ps1 PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/join-agent.ps1').Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          & '.\scripts\join-agent.ps1' -Help | Out-Null
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go-agent/go.mod
+          cache-dependency-path: |
+            plugin-sdk/go.sum
+            go-agent/go.sum
+      - name: Run go vet on Windows
+        working-directory: go-agent
+        run: go vet ./...
+      - name: Run fast Windows tests
+        timeout-minutes: 10
+        working-directory: go-agent
+        run: >-
+          go test -p=16 -tags=fast -short -count=1 -timeout=60s
+          ./cmd/nre-agent ./internal/app ./internal/control ./internal/core ./internal/generation ./internal/model ./internal/module
+          ./internal/modules/certs ./internal/modules/channel ./internal/modules/ddns ./internal/modules/diagnostics
+          ./internal/modules/egress ./internal/modules/hostmetrics ./internal/modules/http ./internal/modules/l4
+          ./internal/modules/relay ./internal/modules/traffic/... ./internal/observability ./internal/plugins/dockerproxy
+          ./internal/plugins/hostapi ./internal/plugins/network ./internal/plugins/policy ./internal/plugins/rpc
+          ./pkg/acmeflow ./pkg/acmeflow/cloudflare
+
   frontend-fast:
     if: github.event_name != 'schedule'
     name: Fast Frontend
