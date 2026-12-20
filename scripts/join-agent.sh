@@ -424,7 +424,14 @@ persist_installed_join_script() {
             cp "$SCRIPT_DIR/join-agent.sh" "$JOIN_SCRIPT_PATH"
         fi
     else
-        download_agent_asset "$MASTER_URL/panel-api/public/join-agent.sh" "$JOIN_SCRIPT_PATH" 300
+        join_tmp="$(mktemp "$JOIN_SCRIPT_PATH.XXXXXX")"
+        if ! download_agent_asset "$MASTER_URL/panel-api/public/join-agent.sh" "$join_tmp" 300 ||
+            ! grep -q '^#!/bin/sh' "$join_tmp" || ! sh -n "$join_tmp"; then
+            rm -f "$join_tmp"
+            echo "Failed to download a valid join-agent.sh" >&2
+            exit 1
+        fi
+        mv "$join_tmp" "$JOIN_SCRIPT_PATH"
     fi
     chmod 755 "$JOIN_SCRIPT_PATH"
 }
@@ -578,11 +585,12 @@ use_local_bootstrap_assets() {
 }
 
 download_agent_asset() {
+    # Only retry idempotent downloads. Enrollment may consume a one-time token.
+    set -- --connect-timeout 15 --max-time "$3" --retry 2 --retry-delay 2 -o "$2" -- "$1"
     if uses_authenticated_control; then
-        curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time "$3" "$1" -o "$2"
-    else
-        curl -fsSL --connect-timeout 15 --max-time "$3" "$1" -o "$2"
+        set -- --proto '=https' --proto-redir '=https' "$@"
     fi
+    curl -fsSL --compressed "$@"
 }
 
 copy_or_download_binary() {
@@ -590,38 +598,37 @@ copy_or_download_binary() {
     dest_path="$2"
     local_path=""
 
-    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../panel/public/agent-assets/$asset_name" ]; then
-        local_path="$SCRIPT_DIR/../panel/public/agent-assets/$asset_name"
-    elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$asset_name" ]; then
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$asset_name" ]; then
         local_path="$SCRIPT_DIR/$asset_name"
+    elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../panel/public/agent-assets/$asset_name" ]; then
+        local_path="$SCRIPT_DIR/../panel/public/agent-assets/$asset_name"
     fi
 
     mkdir -p "$(dirname -- "$dest_path")"
-
-    if [ -n "$local_path" ] && [ -f "$local_path" ]; then
+    if [ -z "$BINARY_URL" ] && [ -n "$local_path" ]; then
         [ -f "$local_path.manifest.json" ] || { echo "Package manifest missing: $local_path.manifest.json" >&2; exit 1; }
         cp "$local_path" "$dest_path"
         cp "$local_path.manifest.json" "$dest_path.manifest.json"
-    elif [ -n "$BINARY_URL" ]; then
-        echo "[JOIN] Downloading nre-agent from $BINARY_URL ..." >&2
-        download_manifest_url="$MANIFEST_URL"
-        if [ -z "$download_manifest_url" ]; then
-            download_manifest_url="$(companion_manifest_url "$BINARY_URL")"
-        fi
-        download_agent_asset "$BINARY_URL" "$dest_path" 1800
-        download_agent_asset "$download_manifest_url" "$dest_path.manifest.json" 1800
-    elif use_local_bootstrap_assets && [ "${ASSET_BASE_URL#https://}" = "$ASSET_BASE_URL" ]; then
-        echo "Place the trusted Agent binary and manifest beside join-agent.sh for HTTP panel enrollment" >&2
-        exit 1
     else
-        [ -n "$ASSET_BASE_URL" ] || {
-            echo "Missing nre-agent binary source. Re-run with --asset-base-url URL or --binary-url URL." >&2
+        download_url="$BINARY_URL"
+        if [ -z "$download_url" ]; then
+            if use_local_bootstrap_assets && [ "${ASSET_BASE_URL#https://}" = "$ASSET_BASE_URL" ]; then
+                echo "Place the trusted Agent binary and manifest beside join-agent.sh for HTTP panel enrollment" >&2
+                exit 1
+            fi
+            [ -n "$ASSET_BASE_URL" ] || {
+                echo "Missing nre-agent binary source. Re-run with --asset-base-url URL or --binary-url URL." >&2
+                exit 1
+            }
+            download_url="$ASSET_BASE_URL/$asset_name"
+        fi
+        download_manifest_url="${MANIFEST_URL:-$(companion_manifest_url "$download_url")}"
+        echo "[JOIN] Downloading $asset_name ..." >&2
+        if ! download_agent_asset "$download_url" "$dest_path" 1800 ||
+            ! download_agent_asset "$download_manifest_url" "$dest_path.manifest.json" 1800; then
+            rm -f "$dest_path" "$dest_path.manifest.json"
             exit 1
-        }
-
-        echo "[JOIN] Downloading $asset_name from $ASSET_BASE_URL ..." >&2
-        download_agent_asset "$ASSET_BASE_URL/$asset_name" "$dest_path" 1800
-        download_agent_asset "$ASSET_BASE_URL/$asset_name.manifest.json" "$dest_path.manifest.json" 1800
+        fi
     fi
     if ! verify_binary_manifest "$dest_path" "$dest_path.manifest.json" "$asset_name"; then
         rm -f "$dest_path" "$dest_path.manifest.json"
@@ -2263,6 +2270,16 @@ done
 if [ -n "$MANIFEST_URL" ] && [ -z "$BINARY_URL" ]; then
     echo "--manifest-url requires --binary-url" >&2
     exit 1
+fi
+
+if [ "$INSTALL_SYSTEMD" = 1 ] && [ "$INSTALL_LAUNCHD" = 1 ]; then
+    echo "Choose only one of --install-systemd and --install-launchd" >&2
+    exit 2
+fi
+if { [ "$INSTALL_SYSTEMD" = 1 ] && [ "$PLATFORM" != linux ]; } ||
+    { [ "$INSTALL_LAUNCHD" = 1 ] && [ "$PLATFORM" != darwin ]; }; then
+    echo "Unsupported service manager for $PLATFORM" >&2
+    exit 2
 fi
 
 case "$COMMAND" in

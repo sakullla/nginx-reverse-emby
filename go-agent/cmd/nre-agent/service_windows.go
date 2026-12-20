@@ -112,7 +112,10 @@ func (h *windowsServiceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, 
 				changes <- req.CurrentStatus
 			case svc.Stop, svc.Shutdown:
 				log.Printf("[agent] Windows Service %q stopping", h.serviceName)
-				changes <- svc.Status{State: svc.StopPending}
+				changes <- svc.Status{
+					State:    svc.StopPending,
+					WaitHint: uint32(windowsServiceStopTimeout.Milliseconds()),
+				}
 				cancel()
 				select {
 				case runErr := <-runDone:

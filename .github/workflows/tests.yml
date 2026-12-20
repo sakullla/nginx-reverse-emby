@@ -69,6 +69,11 @@ jobs:
         timeout-minutes: 10
         working-directory: ${{ matrix.module }}
         run: go test -p=16 -tags=fast -short -count=1 -timeout=30s ${{ matrix.fast_packages }}
+      - name: Test deployment and enrollment scripts
+        if: matrix.module == 'go-agent'
+        run: |
+          sh scripts/deploy-compose.test.sh
+          sh scripts/join-agent.test.sh
 
   go-agent-windows-cross:
     if: github.event_name != 'schedule'
@@ -125,6 +130,12 @@ jobs:
             exit 1
           }
           & '.\scripts\join-agent.ps1' -Help | Out-Null
+      - name: Test installer on PowerShell 7
+        shell: pwsh
+        run: ./scripts/join-agent.test.ps1
+      - name: Test installer on Windows PowerShell 5.1
+        shell: powershell
+        run: ./scripts/join-agent.test.ps1
       - name: Set up Go
         uses: actions/setup-go@v7
         with:

@@ -2,7 +2,9 @@ package http
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -329,7 +331,11 @@ func (d Dependencies) handlePublicAgentAsset(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	info, err := os.Stat(assetPath)
-	if err != nil || info.IsDir() {
+	if errors.Is(err, os.ErrNotExist) && strings.HasPrefix(assetName, "nre-agent-") {
+		serveCompressedAgent(w, r, assetPath+".gz")
+		return
+	}
+	if err != nil || !info.Mode().IsRegular() {
 		writeJSON(w, http.StatusNotFound, errorPayload("asset not found"))
 		return
 	}
@@ -337,6 +343,48 @@ func (d Dependencies) handlePublicAgentAsset(w http.ResponseWriter, r *http.Requ
 	serveFile(w, r, assetPath, staticContentType(assetPath), map[string]string{
 		"Cache-Control": "public, max-age=300",
 	})
+}
+
+func serveCompressedAgent(w http.ResponseWriter, r *http.Request, path string) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		writeJSON(w, http.StatusNotFound, errorPayload("asset not found"))
+		return
+	}
+	const cache = "public, max-age=300"
+	if acceptsStaticGzip(r.Header.Values("Accept-Encoding")) {
+		serveFile(w, r, path, "application/octet-stream", map[string]string{
+			"Cache-Control": cache, "Content-Encoding": "gzip",
+		})
+		return
+	}
+
+	// Legacy installers expect raw bytes. Each build produces a single gzip
+	// member below 4 GiB, so its ISIZE trailer gives the length even on HEAD.
+	f, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	var size [4]byte
+	if _, err := f.ReadAt(size[:], info.Size()-4); err != nil {
+		http.Error(w, "invalid agent package", http.StatusInternalServerError)
+		return
+	}
+	reader, err := gzip.NewReader(f)
+	if err != nil {
+		http.Error(w, "invalid agent package", http.StatusInternalServerError)
+		return
+	}
+	defer reader.Close()
+	w.Header().Set("Cache-Control", cache)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatUint(uint64(binary.LittleEndian.Uint32(size[:])), 10))
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, reader)
+	}
 }
 
 func publicAssetName(requestPath string) string {

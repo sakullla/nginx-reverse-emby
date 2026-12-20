@@ -49,8 +49,7 @@ func (w *rotatingLogWriter) Write(p []byte) (int, error) {
 	}
 	if w.maxBytes > 0 && w.size > 0 && w.size+int64(len(p)) > w.maxBytes {
 		if err := w.rotateLocked(); err != nil {
-			// Continue writing to existing handle if rotation fails.
-			_ = err
+			return 0, err
 		}
 	}
 	n, err := w.file.Write(p)
@@ -64,17 +63,16 @@ func (w *rotatingLogWriter) rotateLocked() error {
 		_ = w.file.Close()
 		w.file = nil
 	}
-	backup := w.path + ".1"
-	_ = os.Chmod(backup, 0o644)
-	_ = os.Remove(backup)
-	_ = os.Rename(w.path, backup)
-
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// A Windows log viewer may hold the backup open. Keep appending to the
+	// current log if replacement fails, then retry on the next write.
+	if err := os.Rename(w.path, w.path+".1"); err == nil {
+		w.size = 0
+	}
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
 	w.file = f
-	w.size = 0
 	return nil
 }
 

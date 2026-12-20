@@ -3,6 +3,8 @@
 package service
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -183,5 +185,42 @@ func TestWindowsAgentResolveDesiredPackageAndSyncStatus(t *testing.T) {
 	if alignedSummary.DesiredPackageSHA256 != bundledSHA || alignedSummary.PackageSyncStatus != "aligned" {
 		t.Fatalf("aligned summary = desired:%q status:%q, want %q/aligned",
 			alignedSummary.DesiredPackageSHA256, alignedSummary.PackageSyncStatus, bundledSHA)
+	}
+}
+
+func TestBundledCompressedAgentUsesExecutableDigest(t *testing.T) {
+	dir := t.TempDir()
+	const filename = "nre-agent-windows-amd64.exe"
+	path := filepath.Join(dir, filename+".gz")
+	data := []byte("MZ-test-agent")
+	sum := sha256.Sum256(data)
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cache := make(map[string]bundledPackageCacheEntry)
+	var mu sync.Mutex
+	lookup := func() *storage.VersionPackage {
+		return bundledAgentPackageInfoCached(dir, "windows-amd64", &mu, cache)
+	}
+	for range 2 {
+		pkg := lookup()
+		if pkg == nil || pkg.Size != int64(len(data)) || pkg.SHA256 != hex.EncodeToString(sum[:]) ||
+			pkg.Filename != filename || pkg.URL != "/panel-api/public/agent-assets/"+filename {
+			t.Fatalf("unexpected package: %+v", pkg)
+		}
+	}
+	if err := os.WriteFile(path, buf.Bytes()[:buf.Len()-1], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if lookup() != nil {
+		t.Fatal("truncated gzip was offered for upgrade")
 	}
 }

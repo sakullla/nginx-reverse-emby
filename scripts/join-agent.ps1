@@ -121,11 +121,6 @@ Examples:
 "@
 }
 
-if ($Help) {
-    Show-Usage
-    return
-}
-
 function Get-JsonPropertyValue {
     param(
         [object]$Object,
@@ -279,22 +274,13 @@ function Test-ValidMasterUrl {
 }
 
 function Get-WindowsArch {
-    $raw = ''
-    try {
-        $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-        if ($null -ne $osArch) {
-            $raw = $osArch.ToString().ToLowerInvariant()
-        }
-    } catch {
-    }
+    # A translated process can report its emulated architecture on ARM64.
+    $raw = $env:PROCESSOR_ARCHITEW6432
     if ([string]::IsNullOrWhiteSpace($raw)) {
-        $envArch = if (-not [string]::IsNullOrWhiteSpace($env:PROCESSOR_ARCHITEW6432)) {
-            $env:PROCESSOR_ARCHITEW6432
-        } else {
-            $env:PROCESSOR_ARCHITECTURE
-        }
-        if ($envArch) {
-            $raw = $envArch.ToLowerInvariant()
+        try {
+            $raw = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+        } catch {
+            $raw = $env:PROCESSOR_ARCHITECTURE
         }
     }
     switch ($raw) {
@@ -346,12 +332,23 @@ function Set-RestrictedAcl {
         $sddl = "D:P(A;$inheritance;GA;;;$sid)(A;$inheritance;GA;;;SY)(A;$inheritance;GA;;;BA)"
     }
     $sections = [System.Security.AccessControl.AccessControlSections]::Access
-    $acl = Get-Acl -LiteralPath $Path
-    if ($null -eq $acl) {
-        throw "Failed to read ACL for private path: $Path"
+    # Supply only the DACL. Reapplying an entire descriptor can require
+    # SeSecurityPrivilege to write audit rules on an already protected file.
+    $acl = if ($Kind -eq 'directory') {
+        New-Object System.Security.AccessControl.DirectorySecurity
+    } else {
+        New-Object System.Security.AccessControl.FileSecurity
     }
     $acl.SetSecurityDescriptorSddlForm($sddl, $sections)
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        $item.SetAccessControl($acl)
+    } else {
+        [System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+    }
+    if (-not (Get-Acl -LiteralPath $Path).AreAccessRulesProtected) {
+        throw "Failed to disable inherited permissions for private path: $Path"
+    }
 }
 
 function Clear-ReadOnlyAttribute {
@@ -822,7 +819,7 @@ function Invoke-AssetDownload {
         [bool]$RequireHttps
     )
     if ($RequireHttps -and -not $Url.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to download Agent asset over non-HTTPS URL during authenticated enrollment: $Url"
+        throw "Refusing to download Agent asset over non-HTTPS URL during authenticated enrollment"
     }
     $params = @{
         Uri             = $Url
@@ -830,7 +827,22 @@ function Invoke-AssetDownload {
         UseBasicParsing = $true
         TimeoutSec      = 600
     }
-    Invoke-WebRequest @params | Out-Null
+    # Windows PowerShell 5.1 progress rendering can dominate binary downloads.
+    $ProgressPreference = 'SilentlyContinue'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Invoke-WebRequest @params | Out-Null
+            return
+        } catch {
+            Remove-FileBestEffort -Path $Destination
+            $response = $_.Exception.PSObject.Properties['Response']
+            $status = if ($response -and $response.Value) { [int]$response.Value.StatusCode } else { 0 }
+            if ($attempt -ge 3 -or ($status -ge 400 -and $status -lt 500 -and $status -notin 408, 429)) {
+                throw
+            }
+            Start-Sleep -Seconds $attempt
+        }
+    }
 }
 
 function Verify-BinaryManifest {
@@ -872,7 +884,17 @@ function Verify-BinaryManifest {
     if ($actualSize -ne $expectedSize) {
         throw "Package size mismatch: got $actualSize bytes, expected $expectedSize bytes"
     }
-    $actualSha = (Get-FileHash -LiteralPath $BinaryPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stream = [System.IO.File]::OpenRead($BinaryPath)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $actualSha = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
     if ($actualSha -ne $expectedSha) {
         throw "Package SHA-256 mismatch: got $actualSha, expected $expectedSha"
     }
@@ -891,48 +913,38 @@ function Copy-OrDownloadBinary {
         [bool]$AuthenticatedControl
     )
     $localPath = ''
-    if (-not [string]::IsNullOrWhiteSpace($LocalScriptDir)) {
-        $candidate1 = Join-Path $LocalScriptDir "..\panel\public\agent-assets\$AssetName"
-        $candidate2 = Join-Path $LocalScriptDir $AssetName
-        if (Test-Path -LiteralPath $candidate1 -PathType Leaf) {
-            $localPath = $candidate1
-        } elseif (Test-Path -LiteralPath $candidate2 -PathType Leaf) {
-            $localPath = $candidate2
+    if ($LocalScriptDir -and -not $CustomBinaryUrl) {
+        foreach ($relative in @($AssetName, "..\panel\public\agent-assets\$AssetName")) {
+            $candidate = Join-Path $LocalScriptDir $relative
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $localPath = $candidate
+                break
+            }
         }
     }
-
     $destManifestPath = "$DestPath.manifest.json"
-    $useLocalBootstrap = $AuthenticatedControl -and $NormalizedMasterUrl.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase)
-
-    if (-not [string]::IsNullOrWhiteSpace($localPath)) {
-        $localManifest = "$localPath.manifest.json"
-        if (-not (Test-Path -LiteralPath $localManifest -PathType Leaf)) {
-            throw "Package manifest missing: $localManifest"
-        }
-        Write-Host "[JOIN] Using local Agent binary: $localPath"
-        Copy-Item -LiteralPath $localPath -Destination $DestPath -Force
-        Copy-Item -LiteralPath $localManifest -Destination $destManifestPath -Force
-    } elseif (-not [string]::IsNullOrWhiteSpace($CustomBinaryUrl)) {
-        $dlManifestUrl = if (-not [string]::IsNullOrWhiteSpace($CustomManifestUrl)) {
-            $CustomManifestUrl
-        } else {
-            Get-CompanionManifestUrl $CustomBinaryUrl
-        }
-        Write-Host "[JOIN] Downloading $AssetName from $CustomBinaryUrl ..."
-        Invoke-AssetDownload -Url $CustomBinaryUrl -Destination $DestPath -RequireHttps:$AuthenticatedControl
-        Invoke-AssetDownload -Url $dlManifestUrl -Destination $destManifestPath -RequireHttps:$AuthenticatedControl
-    } elseif ($useLocalBootstrap -and -not $AssetsRootUrl.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Place the trusted Agent binary ($AssetName) and manifest ($AssetName.manifest.json) beside join-agent.ps1 for HTTP panel enrollment"
-    } else {
-        if ([string]::IsNullOrWhiteSpace($AssetsRootUrl)) {
-            throw "Missing nre-agent binary source. Re-run with -AssetBaseUrl URL or -BinaryUrl URL."
-        }
-        Write-Host "[JOIN] Downloading $AssetName from $AssetsRootUrl ..."
-        Invoke-AssetDownload -Url "$AssetsRootUrl/$AssetName" -Destination $DestPath -RequireHttps:$AuthenticatedControl
-        Invoke-AssetDownload -Url "$AssetsRootUrl/$AssetName.manifest.json" -Destination $destManifestPath -RequireHttps:$AuthenticatedControl
-    }
-
     try {
+        if ($localPath) {
+            Write-Host "[JOIN] Using local Agent binary: $localPath"
+            Copy-Item -LiteralPath "$localPath.manifest.json" -Destination $destManifestPath -Force
+            Copy-Item -LiteralPath $localPath -Destination $DestPath -Force
+        } else {
+            if (-not $CustomBinaryUrl) {
+                if ($AuthenticatedControl -and $NormalizedMasterUrl -like 'http://*' -and $AssetsRootUrl -notlike 'https://*') {
+                    throw "Place the trusted Agent binary ($AssetName) and manifest ($AssetName.manifest.json) beside join-agent.ps1 for HTTP panel enrollment"
+                }
+                if (-not $AssetsRootUrl) {
+                    throw "Missing nre-agent binary source. Re-run with -AssetBaseUrl URL or -BinaryUrl URL."
+                }
+                $CustomBinaryUrl = "$AssetsRootUrl/$AssetName"
+            }
+            if (-not $CustomManifestUrl) {
+                $CustomManifestUrl = Get-CompanionManifestUrl $CustomBinaryUrl
+            }
+            Write-Host "[JOIN] Downloading $AssetName ..."
+            Invoke-AssetDownload -Url $CustomBinaryUrl -Destination $DestPath -RequireHttps:$AuthenticatedControl
+            Invoke-AssetDownload -Url $CustomManifestUrl -Destination $destManifestPath -RequireHttps:$AuthenticatedControl
+        }
         Verify-BinaryManifest -BinaryPath $DestPath -ManifestPath $destManifestPath -ExpectedFilename $AssetName -ExpectedPlatform $ExpectedPlatform
         Write-Host "[JOIN] Verified SHA-256 manifest for $AssetName"
     } catch {
@@ -1501,17 +1513,22 @@ function Remove-LegacyScheduledTask {
     }
 }
 
+function Stop-AgentServiceAndWait {
+    # The native service allows up to 25 seconds for shutdown. Do not force
+    # kill an SCM-managed process that could restart during replacement.
+    [void](Invoke-ScCommand -Arguments "stop $ServiceName" -IgnoreError)
+    if (-not (Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 30 -AllowMissing)) {
+        throw "Windows Service '$ServiceName' did not stop. Check Administrator permissions and service logs."
+    }
+}
+
 function Remove-ExistingWindowsService {
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($null -eq $svc) {
         return
     }
     if ($svc.Status -ne 'Stopped') {
-        try {
-            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-        } catch {
-        }
-        [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
+        Stop-AgentServiceAndWait
     }
 
     $wasNssm = Test-IsNssmManagedService -Name $ServiceName
@@ -1550,11 +1567,7 @@ function Stop-ExistingWindowsAgent {
     }
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($null -ne $svc -and $svc.Status -ne 'Stopped') {
-        try {
-            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-        } catch {
-        }
-        [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
+        Stop-AgentServiceAndWait
     }
     if (-not [string]::IsNullOrWhiteSpace($TargetBinPath)) {
         $normalizedTarget = [System.IO.Path]::GetFullPath($TargetBinPath)
@@ -1594,81 +1607,50 @@ function Install-VerifiedBinary {
         [Parameter(Mandatory = $true)][string]$SourcePath,
         [Parameter(Mandatory = $true)][string]$DestPath
     )
-    $oldPath = "$DestPath.old"
     $sourceManifest = "$SourcePath.manifest.json"
     $destManifest = "$DestPath.manifest.json"
-
-    Remove-FileBestEffort -Path $oldPath
-    Clear-ReadOnlyAttribute -Path $DestPath
-
-    $replaced = $false
+    if (-not (Test-Path -LiteralPath $sourceManifest -PathType Leaf)) {
+        throw "Package manifest missing: $sourceManifest"
+    }
+    $backup = "$DestPath.rollback.$PID"
+    $hadBinary = Test-Path -LiteralPath $DestPath -PathType Leaf
+    if ($hadBinary) {
+        Clear-ReadOnlyAttribute -Path $DestPath
+        [IO.File]::Replace($SourcePath, $DestPath, $backup)
+    } else {
+        [IO.File]::Move($SourcePath, $DestPath)
+    }
     try {
-        Move-Item -LiteralPath $SourcePath -Destination $DestPath -Force
-        $replaced = $true
-    } catch {
-        if (Test-Path -LiteralPath $DestPath -PathType Leaf) {
-            Move-Item -LiteralPath $DestPath -Destination $oldPath -Force
-            try {
-                Move-Item -LiteralPath $SourcePath -Destination $DestPath -Force
-                $replaced = $true
-            } catch {
-                if (-not (Test-Path -LiteralPath $DestPath -PathType Leaf) -and (Test-Path -LiteralPath $oldPath -PathType Leaf)) {
-                    try {
-                        Move-Item -LiteralPath $oldPath -Destination $DestPath -Force
-                    } catch {
-                    }
-                }
-                throw
-            }
+        if (Test-Path -LiteralPath $destManifest -PathType Leaf) {
+            Clear-ReadOnlyAttribute -Path $destManifest
+            [IO.File]::Replace($sourceManifest, $destManifest, "$backup.manifest.json")
         } else {
-            throw
+            [IO.File]::Move($sourceManifest, $destManifest)
         }
+    } catch {
+        # Never leave the previous manifest paired with the new executable.
+        if ($hadBinary) {
+            [IO.File]::Replace($backup, $DestPath, $SourcePath)
+        } else {
+            [IO.File]::Move($DestPath, $SourcePath)
+        }
+        throw
     }
-
-    if ($replaced -and (Test-Path -LiteralPath $sourceManifest -PathType Leaf)) {
-        Clear-ReadOnlyAttribute -Path $destManifest
-        Move-Item -LiteralPath $sourceManifest -Destination $destManifest -Force
-    }
-    Remove-FileBestEffort -Path $oldPath
+    Remove-FileBestEffort -Path $backup
+    Remove-FileBestEffort -Path "$backup.manifest.json"
 }
 
 function Write-AgentLauncher {
-    param(
-        [Parameter(Mandatory = $true)][string]$LauncherPath,
-        [Parameter(Mandatory = $true)][string]$EnvPath,
-        [Parameter(Mandatory = $true)][string]$BinPath,
-        [Parameter(Mandatory = $true)][string]$WorkingDir
-    )
-    $escapedEnv = $EnvPath.Replace("'", "''")
-    $escapedBin = $BinPath.Replace("'", "''")
-    $escapedDir = $WorkingDir.Replace("'", "''")
-    $launcherContent = @"
-`$ErrorActionPreference = 'Stop'
-`$envFile = '$escapedEnv'
-`$binPath = '$escapedBin'
-`$dataDir = '$escapedDir'
-
-if (Test-Path -LiteralPath `$envFile -PathType Leaf) {
-    foreach (`$rawLine in [System.IO.File]::ReadAllLines(`$envFile)) {
-        `$line = `$rawLine.Trim()
-        if ([string]::IsNullOrWhiteSpace(`$line) -or `$line.StartsWith('#')) { continue }
-        `$idx = `$line.IndexOf('=')
-        if (`$idx -le 0) { continue }
-        `$key = `$line.Substring(0, `$idx).Trim()
-        `$val = `$line.Substring(`$idx + 1).Trim()
-        if (`$val.Length -ge 2 -and `$val.StartsWith("'") -and `$val.EndsWith("'")) {
-            `$val = `$val.Substring(1, `$val.Length - 2).Replace("'\''", "'")
-        } elseif (`$val.Length -ge 2 -and `$val.StartsWith('"') -and `$val.EndsWith('"')) {
-            `$val = `$val.Substring(1, `$val.Length - 2)
-        }
-        [System.Environment]::SetEnvironmentVariable(`$key, `$val, 'Process')
-    }
-}
-
-Set-Location -LiteralPath `$dataDir
-& `$binPath
-exit `$LASTEXITCODE
-"@
+    param([Parameter(Mandatory = $true)][string]$LauncherPath)
+    # ASCII-only so Windows PowerShell 5.1 can launch from international paths.
+    # The executable handles env parsing for both task and service modes.
+    $launcherContent = @'
+$ErrorActionPreference = 'Stop'
+$dataDir = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $dataDir
+& (Join-Path $PSScriptRoot 'nre-agent.exe') --env-file (Join-Path $dataDir 'agent.env')
+exit $LASTEXITCODE
+'@
     Write-Utf8NoBomFile -Path $LauncherPath -Content ($launcherContent + "`r`n")
 }
 
@@ -1719,6 +1701,9 @@ function Install-ScheduledTaskRuntime {
         throw "Failed to create Scheduled Task '$ScheduledTaskName' via schtasks.exe (exit code $LASTEXITCODE)"
     }
     & schtasks.exe /Run /TN $ScheduledTaskName | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to start Scheduled Task '$ScheduledTaskName' (exit code $LASTEXITCODE)"
+    }
     Write-Host "[SERVICE] Installed and started Windows Scheduled Task: $ScheduledTaskName"
 }
 
@@ -1739,11 +1724,7 @@ function Install-NativeWindowsService {
 
     if ($null -ne $existingSvc) {
         if ($existingSvc.Status -ne 'Stopped') {
-            try {
-                Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-            } catch {
-            }
-            [void](Wait-ServiceStatus -Name $ServiceName -DesiredStatus 'Stopped' -TimeoutSeconds 15 -AllowMissing)
+            Stop-AgentServiceAndWait
         }
 
         if (Test-IsNssmManagedService -Name $ServiceName) {
@@ -1882,7 +1863,7 @@ function Invoke-UpgradeAgent {
     Stop-ExistingWindowsAgent -TargetBinPath $binPath
     Repair-PrivateTreeAcl -RootDataDir $resolvedDataDir -EnvPath $envPath
     Install-VerifiedBinary -SourcePath $binTmpPath -DestPath $binPath
-    Write-AgentLauncher -LauncherPath $launcherPath -EnvPath $envPath -BinPath $binPath -WorkingDir $resolvedDataDir
+    Write-AgentLauncher -LauncherPath $launcherPath
 
     Write-Host "[UPGRADE] Agent binary: $binPath"
     Write-Host "[UPGRADE] Agent env:    $envPath"
@@ -1934,6 +1915,16 @@ function Invoke-UninstallAgent {
     Write-Host "[UNINSTALL] Local Windows agent runtime removed ($resolvedDir). Delete the agent record from the control panel if it is no longer needed."
 }
 
+if ($Help) {
+    Show-Usage
+    return
+}
+if ($InstallService -and $InstallTask) {
+    throw 'Choose only one of -InstallService and -InstallTask'
+}
+if ($Uninstall -and ($Upgrade -or $Repair -or $InstallService -or $InstallTask)) {
+    throw '-Uninstall cannot be combined with installation or upgrade options'
+}
 if ($Uninstall) {
     Invoke-UninstallAgent -TargetDataDir $DataDir
     return
@@ -2281,7 +2272,7 @@ if (-not $binaryReady) {
         -AuthenticatedControl:$authenticatedControl
 }
 
-Write-AgentLauncher -LauncherPath $LauncherPath -EnvPath $EnvFile -BinPath $BinPath -WorkingDir $DataDir
+Write-AgentLauncher -LauncherPath $LauncherPath
 
 Stop-ExistingWindowsAgent -TargetBinPath $BinPath
 Install-VerifiedBinary -SourcePath $BinTmpPath -DestPath $BinPath

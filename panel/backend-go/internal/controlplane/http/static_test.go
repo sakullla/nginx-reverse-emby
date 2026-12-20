@@ -1,10 +1,13 @@
 package http
 
 import (
+	"bytes"
+	"compress/gzip"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -134,7 +137,8 @@ func TestStaticHandlerServesJoinAgentPowerShellScript(t *testing.T) {
 			}
 			for _, required := range []string{
 				"Get-Acl -LiteralPath",
-				"Set-Acl -LiteralPath",
+				"$item.SetAccessControl($acl)",
+				"[System.IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)",
 				"Prepare-LocalTunnelEnrollment",
 				"Stage-PkiRegistrationResponse",
 				"pki_enrollment_request_id",
@@ -208,4 +212,52 @@ func TestStaticHandlerJoinAgentPowerShellRespectsPanelPublicPathAndEscaping(t *t
 			}
 		})
 	}
+}
+
+func TestBundledAgentDownloadNegotiatesEncoding(t *testing.T) {
+	dir := t.TempDir()
+	const name = "nre-agent-windows-arm64.exe"
+	path := filepath.Join(dir, name)
+	raw := strings.Repeat("MZ agent", 100)
+	var packed bytes.Buffer
+	w := gzip.NewWriter(&packed)
+	if _, err := w.Write([]byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".gz", packed.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dependencies{Config: config.Config{PublicAgentAssetsDir: dir}}
+	check := func(method, accept, encoding, body string) {
+		t.Helper()
+		r := httptest.NewRequest(method, "/panel-api/public/agent-assets/"+name, nil)
+		r.Header.Set("Accept-Encoding", accept)
+		resp := httptest.NewRecorder()
+		d.handlePublicAgentAsset(resp, r)
+		if resp.Code != 200 || resp.Header().Get("Content-Length") != strconv.Itoa(len(body)) ||
+			resp.Header().Get("Content-Encoding") != encoding || resp.Header().Get("Content-Type") != "application/octet-stream" {
+			t.Fatalf("%s %q: %d %v", method, accept, resp.Code, resp.Header())
+		}
+		if body != "override" && resp.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatal("missing Vary")
+		}
+		if method == http.MethodHead {
+			body = ""
+		}
+		if resp.Body.String() != body {
+			t.Fatalf("%s %q: wrong payload", method, accept)
+		}
+	}
+	for _, method := range []string{"GET", "HEAD"} {
+		check(method, "", "", raw)
+		check(method, "gzip;q=0, *", "", raw)
+		check(method, "br, gzip", "gzip", packed.String())
+	}
+	if err := os.WriteFile(path, []byte("override"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "gzip", "", "override")
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -2466,8 +2467,6 @@ func supportsBundledAgentPackage(platform string) bool {
 	}
 }
 
-var fileSHA256Func = fileSHA256
-
 func (s *agentService) bundledAgentPackageInfo(platform string) *storage.VersionPackage {
 	return bundledAgentPackageInfoCached(s.cfg.PublicAgentAssetsDir, platform, &s.bundledCacheMu, s.bundledCache)
 }
@@ -2487,7 +2486,12 @@ func bundledAgentPackageInfoCached(assetRoot string, platform string, mu *sync.M
 	}
 	assetPath := filepath.Join(normalizedRoot, filename)
 	info, err := os.Stat(assetPath)
-	if err != nil || info.IsDir() {
+	compressed := errors.Is(err, os.ErrNotExist)
+	if compressed {
+		assetPath += ".gz"
+		info, err = os.Stat(assetPath)
+	}
+	if err != nil || !info.Mode().IsRegular() {
 		return nil
 	}
 	cacheKey := filepath.Clean(assetPath)
@@ -2501,8 +2505,8 @@ func bundledAgentPackageInfoCached(assetRoot string, platform string, mu *sync.M
 		mu.Unlock()
 	}
 
-	shaValue, err := fileSHA256Func(assetPath)
-	if err != nil || shaValue == "" {
+	shaValue, size, err := agentPackageDigest(assetPath, compressed)
+	if err != nil || size == 0 {
 		return nil
 	}
 	pkg := storage.VersionPackage{
@@ -2510,7 +2514,7 @@ func bundledAgentPackageInfoCached(assetRoot string, platform string, mu *sync.M
 		URL:      "/panel-api/public/agent-assets/" + filename,
 		SHA256:   shaValue,
 		Filename: filename,
-		Size:     info.Size(),
+		Size:     size,
 	}
 	if mu != nil && cache != nil {
 		mu.Lock()
@@ -2541,18 +2545,29 @@ func isSafeBundledAgentPlatform(platform string) bool {
 	return true
 }
 
-func fileSHA256(path string) (string, error) {
+// Heartbeats describe the executable, regardless of its on-disk encoding.
+func agentPackageDigest(path string, compressed bool) (string, int64, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer file.Close()
 
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
+	var body io.Reader = file
+	if compressed {
+		reader, err := gzip.NewReader(file)
+		if err != nil {
+			return "", 0, err
+		}
+		defer reader.Close()
+		body = reader
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	hash := sha256.New()
+	size, err := io.Copy(hash, body)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), size, nil
 }
 
 // agentDeletionServiceStore is the service persistence agent deletion uses
@@ -3155,7 +3170,9 @@ func sortAgentList(agents []AgentSummary, order string) {
 	case "id":
 		primary = func(left, right *AgentSummary) int { return strings.Compare(left.ID, right.ID) }
 	case "status":
-		primary = func(left, right *AgentSummary) int { return strings.Compare(AgentListStatus(*left), AgentListStatus(*right)) }
+		primary = func(left, right *AgentSummary) int {
+			return strings.Compare(AgentListStatus(*left), AgentListStatus(*right))
+		}
 	case "services_count":
 		primary = func(left, right *AgentSummary) int { return total(left) - total(right) }
 	case "web_services_count", "http_rules_count":

@@ -241,7 +241,7 @@ assert_eq "default download timeouts" "$(cat "$curl_timeout_log")" \
     fi
 
     curl() {
-        [ "$*" = "-fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 https://assets.example/nre-agent -o $BIN_PATH" ] ||
+        [ "$*" = "-fsSL --compressed --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 --retry 2 --retry-delay 2 -o $BIN_PATH -- https://assets.example/nre-agent" ] ||
             { echo "Unexpected network request from adopted Agent: $*" >&2; exit 1; }
     }
     if (copy_or_download_binary "nre-agent-linux-amd64" "$BIN_PATH" >/dev/null 2>&1); then
