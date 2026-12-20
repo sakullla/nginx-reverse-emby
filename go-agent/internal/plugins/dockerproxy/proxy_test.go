@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
@@ -1031,6 +1032,125 @@ func TestHandlerComposeConfigQuietAndZeroStdoutLeakage(t *testing.T) {
 		}
 	})
 
+	t.Run("failure scrubs input.Env, URL userinfo, sensitive key/value pairs, Bearer tokens, and control chars", func(t *testing.T) {
+		rawErr := "\x1b[31mvalidating compose.yaml:\x1b[0m services.web.ports.0 must be a string\r\n" +
+			"services.web.environment: PLAIN_ENV_SECRET_111\x00\x07\tQUOTED_ENV_SECRET_222\n" +
+			"unterminated: UNCLOSED_ENV_SECRET_333\n" +
+			"url: postgres://admin:URL_PASS_SECRET_444@db.local:5432/app\n" +
+			"env_pair: DB_PASSWORD=INLINE_EQ_SECRET_555 \"API_TOKEN=QUOTED_EQ_SECRET_666\"\n" +
+			"yaml_pair: \"client_secret\": \"COLON_QUOTED_SECRET_777\" Authorization: Bearer AUTH_BEARER_888\n" +
+			"standalone: Bearer STANDALONE_BEARER_999\n" +
+			"Basic syntax check failed\n"
+		runner := &recordingRunner{output: []byte(rawErr), err: errors.New("exit status 15")}
+		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
+		payload, _ := json.Marshal(Request{
+			Args:    []string{"compose", "config", "--quiet"},
+			AppID:   "media",
+			Compose: "services:\n  web:\n    ports: invalid\n",
+			Env: strings.Join([]string{
+				"# comment",
+				"export MY_PLAIN=PLAIN_ENV_SECRET_111 # trailing comment",
+				`MY_QUOTED="QUOTED_ENV_SECRET_222" # trailing comment after quote`,
+				`MY_BROKEN="UNCLOSED_ENV_SECRET_333`,
+				"ENABLED=true",
+				"PORT=80",
+			}, "\n") + "\n",
+		})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		bodyText := rec.Body.String()
+		for _, secret := range []string{
+			"PLAIN_ENV_SECRET_111",
+			"QUOTED_ENV_SECRET_222",
+			"UNCLOSED_ENV_SECRET_333",
+			"URL_PASS_SECRET_444",
+			"INLINE_EQ_SECRET_555",
+			"QUOTED_EQ_SECRET_666",
+			"COLON_QUOTED_SECRET_777",
+			"AUTH_BEARER_888",
+			"STANDALONE_BEARER_999",
+		} {
+			if strings.Contains(bodyText, secret) {
+				t.Fatalf("compose config --quiet failure leaked secret %q: %s", secret, bodyText)
+			}
+		}
+		var resp Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		out := string(resp.Output)
+		if resp.ExitCode != 1 || len(out) == 0 || len(out) > maxComposeConfigErrorBytes {
+			t.Fatalf("unexpected scrubbed error resp: exit=%d len=%d out=%q", resp.ExitCode, len(out), out)
+		}
+		for _, r := range out {
+			if r != '\n' && unicode.IsControl(r) {
+				t.Fatalf("scrubbed output contains control rune %U: %q", r, out)
+			}
+		}
+		if !strings.Contains(out, "\n") {
+			t.Fatalf("scrubbed output should preserve newlines: %q", out)
+		}
+		for _, want := range []string{
+			"validating compose.yaml: services.web.ports.0 must be a string",
+			"postgres://[REDACTED]@db.local:5432/app",
+			"DB_PASSWORD=[REDACTED]",
+			`"API_TOKEN=[REDACTED]"`,
+			`"client_secret": [REDACTED]`,
+			"Authorization: [REDACTED]",
+			"Bearer [REDACTED]",
+			"Basic syntax check failed",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("scrubbed output missing %q: %q", want, out)
+			}
+		}
+	})
+
+	t.Run("failure scrubs pre-existing workspace dir/.env even when request.Env is empty", func(t *testing.T) {
+		workspaceRoot := t.TempDir()
+		appDir := filepath.Join(workspaceRoot, "media")
+		if err := os.MkdirAll(appDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(appDir, ".env"), []byte("APP_SECRET='DISK_ONLY_SECRET_VALUE'\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		runner := &recordingRunner{
+			output: []byte("validating compose.yaml: invalid port DISK_ONLY_SECRET_VALUE:80\n"),
+			err:    errors.New("exit status 15"),
+		}
+		h := &handler{cookie: "secret", workspaceRoot: workspaceRoot, runner: runner}
+		payload, _ := json.Marshal(Request{
+			Args:    []string{"compose", "config", "--quiet"},
+			AppID:   "media",
+			Compose: "services:\n  web:\n    ports: ['${APP_SECRET}:80']\n",
+		})
+		req := httptest.NewRequest(http.MethodPost, proxyPath, bytes.NewReader(payload))
+		req.Header.Set(credentialHeader, "secret")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "DISK_ONLY_SECRET_VALUE") {
+			t.Fatalf("compose config --quiet leaked dir/.env secret: %s", rec.Body.String())
+		}
+		var resp Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(resp.Output), "invalid port [REDACTED]:80") {
+			t.Fatalf("unexpected scrubbed output: %q", string(resp.Output))
+		}
+	})
+
 	t.Run("non-quiet compose config is rejected without invoking runner", func(t *testing.T) {
 		runner := &recordingRunner{output: []byte("SECRET=LEAK")}
 		h := &handler{cookie: "secret", workspaceRoot: t.TempDir(), runner: runner}
@@ -1480,6 +1600,83 @@ func TestComposeProgressEnvAndStreamSupport(t *testing.T) {
 	}
 	// Verify ExecRunner implements StreamingRunner at compile time.
 	var _ StreamingRunner = ExecRunner{}
+}
+
+func TestComposeConfigQuietEnvFiltersHostSecrets(t *testing.T) {
+	base := []string{
+		"PATH=/usr/local/bin:/usr/bin:/bin",
+		"HOME=/root",
+		"USER=agent",
+		"LOGNAME=agent",
+		"TMPDIR=/tmp",
+		"XDG_RUNTIME_DIR=/run/user/1000",
+		"DOCKER_HOST=unix:///var/run/docker.sock",
+		"DOCKER_CONFIG=/etc/docker",
+		"DOCKER_CONTEXT=default",
+		"DOCKER_TLS_VERIFY=1",
+		"DOCKER_CERT_PATH=/etc/docker/certs",
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+		"LC_CTYPE=C.UTF-8",
+		"TZ=UTC",
+		"NRE_AGENT_TOKEN=SUPER_SECRET_AGENT_TOKEN",
+		"AWS_SECRET_ACCESS_KEY=SUPER_SECRET_AWS_KEY",
+		"DB_PASSWORD=SUPER_SECRET_DB_PASS",
+		"HTTP_PROXY=http://user:PROXY_PASS@proxy.internal:8080",
+		"COMPOSE_FILE=/etc/shadow",
+		"COMPOSE_ANSI=always",
+		"MALFORMED_ENTRY_WITHOUT_EQ",
+	}
+
+	filtered := composeConfigQuietEnv(base)
+	joined := strings.Join(filtered, "\n")
+
+	for _, want := range []string{
+		"PATH=/usr/local/bin:/usr/bin:/bin",
+		"HOME=/root",
+		"USER=agent",
+		"LOGNAME=agent",
+		"TMPDIR=/tmp",
+		"XDG_RUNTIME_DIR=/run/user/1000",
+		"DOCKER_HOST=unix:///var/run/docker.sock",
+		"DOCKER_CONFIG=/etc/docker",
+		"DOCKER_CONTEXT=default",
+		"DOCKER_TLS_VERIFY=1",
+		"DOCKER_CERT_PATH=/etc/docker/certs",
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+		"LC_CTYPE=C.UTF-8",
+		"TZ=UTC",
+		"COMPOSE_ANSI=never",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("composeConfigQuietEnv missing %q: %v", want, filtered)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"NRE_AGENT_TOKEN",
+		"SUPER_SECRET_AGENT_TOKEN",
+		"AWS_SECRET_ACCESS_KEY",
+		"SUPER_SECRET_AWS_KEY",
+		"DB_PASSWORD",
+		"SUPER_SECRET_DB_PASS",
+		"HTTP_PROXY",
+		"PROXY_PASS",
+		"COMPOSE_FILE",
+		"COMPOSE_ANSI=always",
+		"MALFORMED_ENTRY_WITHOUT_EQ",
+	} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("composeConfigQuietEnv leaked %q: %v", forbidden, filtered)
+		}
+	}
+
+	// Empty base must still return non-nil slice so exec.Cmd.Env never inherits os.Environ().
+	emptyFiltered := composeConfigQuietEnv(nil)
+	if emptyFiltered == nil || !reflect.DeepEqual(emptyFiltered, []string{"COMPOSE_ANSI=never"}) {
+		t.Fatalf("composeConfigQuietEnv(nil) = %#v, want [COMPOSE_ANSI=never]", emptyFiltered)
+	}
 }
 
 func TestRunCLITruncatedStreamWithoutDoneReturnsError(t *testing.T) {
