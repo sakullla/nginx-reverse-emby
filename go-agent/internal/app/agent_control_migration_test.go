@@ -65,6 +65,7 @@ func TestAgentMigrationAdoptsOriginalAddressAndResumesStrict(t *testing.T) {
 	if testing.Short() {
 		t.Skip("uses real HTTP and mutually authenticated TLS")
 	}
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
 	fixture := newAgentMigrationFixture(t)
@@ -269,6 +270,7 @@ func TestAgentMigrationPreservesDedicatedOnlyAddress(t *testing.T) {
 	if testing.Short() {
 		t.Skip("uses real outer and inner TLS")
 	}
+	t.Parallel()
 	fixture := newAgentMigrationFixture(t)
 	key, err := pkicrypto.GenerateKey(pkicrypto.MLDSA65, rand.Reader)
 	if err != nil {

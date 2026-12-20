@@ -13,7 +13,30 @@ import (
 	"github.com/sakullla/nginx-reverse-emby/go-agent/internal/model"
 )
 
+func closePublicTLSPair(a, b net.Conn) {
+	// net.Pipe is unbuffered and tls.Conn.Close sets a 5s write deadline to send
+	// close_notify; drain the peer concurrently so Close completes immediately.
+	if a != nil {
+		go func() { _, _ = io.Copy(io.Discard, a) }()
+	}
+	if b != nil {
+		go func() { _, _ = io.Copy(io.Discard, b) }()
+	}
+	done := make(chan struct{})
+	go func() {
+		if b != nil {
+			_ = b.Close()
+		}
+		close(done)
+	}()
+	if a != nil {
+		_ = a.Close()
+	}
+	<-done
+}
+
 func TestPublicCertificateHandshakeUsesRequestedServerCertificate(t *testing.T) {
+	t.Parallel()
 	manager := mustNewManager(t, t.TempDir())
 	t.Cleanup(func() { _ = manager.Close() })
 	first := mustCreateTLSMaterial(t, certificateSpec{commonName: "one.example"})
@@ -39,8 +62,7 @@ func TestPublicCertificateHandshakeUsesRequestedServerCertificate(t *testing.T) 
 		t.Fatal("handshake selected a certificate other than the requested id")
 	}
 	exchangePublicCertificate(t, app, client, "ping", "pong")
-	_ = app.Close()
-	_ = client.Close()
+	closePublicTLSPair(app, client)
 
 	renewed := mustCreateTLSMaterial(t, certificateSpec{commonName: "one.example"})
 	if err := manager.Apply(context.Background(), []model.ManagedCertificateBundle{
@@ -55,8 +77,7 @@ func TestPublicCertificateHandshakeUsesRequestedServerCertificate(t *testing.T) 
 	renewedApp, renewedClient := handshakePublicCertificate(t, func(raw net.Conn) (net.Conn, error) {
 		return manager.HandshakeServer(context.Background(), 1, raw)
 	}, "two.example")
-	defer renewedApp.Close()
-	defer renewedClient.Close()
+	defer closePublicTLSPair(renewedApp, renewedClient)
 	renewedState := renewedClient.ConnectionState()
 	if len(renewedState.PeerCertificates) != 1 || !renewedState.PeerCertificates[0].Equal(renewed.Leaf) || renewedState.PeerCertificates[0].Equal(first.Leaf) {
 		t.Fatal("renewed handshake did not present the current certificate")
@@ -64,6 +85,7 @@ func TestPublicCertificateHandshakeUsesRequestedServerCertificate(t *testing.T) 
 }
 
 func TestPreparedPublicCertificateDoesNotFallBack(t *testing.T) {
+	t.Parallel()
 	manager := mustNewManager(t, t.TempDir())
 	t.Cleanup(func() { _ = manager.Close() })
 	active := mustCreateTLSMaterial(t, certificateSpec{commonName: "active.example"})
@@ -83,8 +105,7 @@ func TestPreparedPublicCertificateDoesNotFallBack(t *testing.T) {
 	app, client := handshakePublicCertificate(t, func(raw net.Conn) (net.Conn, error) {
 		return prepared.HandshakeServer(context.Background(), 4, raw)
 	}, "active.example")
-	defer app.Close()
-	defer client.Close()
+	defer closePublicTLSPair(app, client)
 	peer := client.ConnectionState().PeerCertificates
 	if len(peer) != 1 || !peer[0].Equal(preparedMaterial.Leaf) || peer[0].Equal(active.Leaf) {
 		t.Fatal("prepared handshake fell back to another certificate")
@@ -99,6 +120,7 @@ func TestPreparedPublicCertificateDoesNotFallBack(t *testing.T) {
 }
 
 func TestPublicCertificateRefusesInternalDisabledAndMaterialFree(t *testing.T) {
+	t.Parallel()
 	manager := mustNewManager(t, t.TempDir())
 	t.Cleanup(func() { _ = manager.Close() })
 	internal := mustCreateTLSMaterial(t, certificateSpec{commonName: "internal.example"})
